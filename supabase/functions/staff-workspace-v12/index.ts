@@ -53,6 +53,7 @@ setPhysicalPdfLib(PDFLib);
 import {taxAction} from './tax-review-actions.ts';
 import {engagementAction} from './engagement-actions.ts';
 import {engagementLetterAction} from './engagement-letter-actions.ts';
+import {acceptancePackAction} from './acceptance-pack-actions.ts';
 import {onboardingRunAction} from './onboarding-run-actions.ts';
 import {aupAction} from './aup-actions.ts';
 import {kraAction} from './kra-actions.ts';
@@ -631,6 +632,7 @@ async function action(id:any,p:any){
   const tax=await taxAction(tx,a,p);if(tax!==undefined)return tax;
   const onboardingRun=await onboardingRunAction(tx,a,p);if(onboardingRun!==undefined)return onboardingRun;
   const letters=await engagementLetterAction(tx,a,p);if(letters!==undefined)return letters;
+  const acceptance=await acceptancePackAction(tx,a,p);if(acceptance!==undefined)return acceptance;
   const engagement=await engagementAction(tx,a,p);if(engagement!==undefined)return engagement;
   const aup=await aupAction(tx,a,p);if(aup!==undefined)return aup;
   const kra=await kraAction(tx,a,p);if(kra!==undefined)return kra;
