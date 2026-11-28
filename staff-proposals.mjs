@@ -99,6 +99,7 @@ export function bindProposals(ctx){
     field('company_name','Registered client name *','','text','required maxlength="200"')+
     `<label>Handling firm *<select name="firm_id" required>${firmOptions}</select></label>`+
     field('kra_pin','KRA PIN','','text','maxlength="11"')+
+    `<label>Financial year-end month *<select name="year_end_month" required><option value="">Choose the month…</option>${Array.from({length:12},(_,i)=>`<option value="${i+1}">${new Intl.DateTimeFormat('en',{month:'long'}).format(new Date(2000,i,1))}</option>`).join('')}</select><small>There is no default. The financial year ends on the last day of this month.</small></label>`+
     select('branch_location','Branch',['Nairobi','Bungoma','Kisii','Other'])+
     legalStructureFields({rows:structureRows(workspace),esc,options})+
     field('proposal_reason','Note for the reviewer','','text','maxlength="300"'),

@@ -69,10 +69,11 @@ async function runRow(tx:any,a:any,common:any,row:any,keep:boolean){
   return {ok:true,out:{record_ref:String(ps[0].project_id),note:`${done} activated`+(fails.length?`; ${fails.length} left: ${fails[0]}`:'')}};
  }
  if(common.operation==='KYC_VERIFY'){
-  const k=(await tx`select revision,verified_by,is_pep,risk_rating from erp_private.client_compliance where client_id=${c.client_id}`)[0];
+  const k=(await tx`select revision,verified_by,is_pep,pep_status,risk_rating from erp_private.client_compliance where client_id=${c.client_id}`)[0];
   if(!k)return {ok:false,reason:'This client has no KYC file yet.'};
   if(k.verified_by)return {ok:false,reason:'This KYC file is already verified.'};
   if(k.is_pep||k.risk_rating==='High')return {ok:false,reason:'Enhanced due diligence applies. Verify this file on its own and have the Engagement Partner or MLRO approve it.'};
+  if(!k.pep_status)return {ok:false,reason:'The PEP status is not recorded. Record it on the KYC file first; an empty status is not treated as “not a PEP”.'};
   const r=await attempt(tx,keep,t=>engagementAction(t,a,{action:'compliance_verify',client_id:c.client_id,revision:String(k.revision)}));
   if(!r.ok)return r;return {ok:true,out:{record_ref:String(c.client_id),note:'Verified'}};
  }

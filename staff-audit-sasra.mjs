@@ -1,7 +1,7 @@
 // S3: Partner gates for SACCO audits. Home page: firm policy, SASRA eligibility, ratio table, figure definitions.
 // Audit file tab "SASRA & quality": eligibility, report date and assembly deadline, prudential figures, ratio check, EQCR.
 // No SASRA figure is stored in this file: the Partner enters every ratio from the source.
-const POLICY=[['AUDIT_FILE_LOCK_DAYS','Days allowed to assemble the final file'],['AUDIT_FILE_LOCK_ANCHOR','Those days run from'],['SACCO_DT_REQUIRES_EQCR','Deposit-taking SACCOs need an EQCR (second Partner review)']];
+const POLICY=[['AUDIT_FILE_LOCK_DAYS','Days allowed to assemble the final file'],['AUDIT_FILE_LOCK_ANCHOR','Those days run from'],['SACCO_DT_REQUIRES_EQCR','Deposit-taking SACCOs need an EQCR (second Partner review)'],['SOLE_PRACTITIONER_EXEMPTION','Sole Practitioner Exemption: the only active Partner may waive the EQCR on audits of clients that are not SACCOs or public interest entities']];
 const TYPES=[['DT_SACCO','Deposit-taking SACCO'],['NWDT_SACCO','Non-withdrawable-deposit-taking SACCO']];
 export const typeLabel=t=>TYPES.find(x=>x[0]===t)?.[1]||'Not a SACCO';
 export function policyText(row){
@@ -83,10 +83,11 @@ export function createSasraUI(ctx){
  function eqcr(file,eq){
   if(!eq.required)return `<section class="card section-space"><h3>Engagement quality control review (EQCR)</h3><p class="muted">Not required for this file under the current firm policy.</p></section>`;
   const mine=(eq.my_conflicts||[]);
-  return `<section class="card section-space"><div class="section-head"><h3>Engagement quality control review (EQCR)</h3><div class="actions">${eq.can_act?'<button class="primary" data-sasra-eqcr="Approve">Approve EQCR</button><button data-sasra-eqcr="Return">Return the file</button>':''}</div></div>
-   <p>${eq.approved?badge('EQCR approved','ok')+` <small>${esc(eq.last_by||'')} · ${day(eq.last_at)}</small>`:badge(eq.last_kind==='EQCR approval void'?'Approval withdrawn: the file was returned':'EQCR approval needed','bad')}</p>
+  return `<section class="card section-space"><div class="section-head"><h3>Engagement quality control review (EQCR)</h3><div class="actions">${eq.can_act?'<button class="primary" data-sasra-eqcr="Approve">Approve EQCR</button><button data-sasra-eqcr="Return">Return the file</button>':''}${eq.waiver_available?'<button data-sasra-waive>Sign Sole Practitioner Declaration</button>':''}</div></div>
+   <p>${eq.waived?badge('EQCR waived: sole practitioner','warn')+` <small>${esc(eq.last_by||'')} · ${day(eq.last_at)}</small>`:eq.approved?badge('EQCR approved','ok')+` <small>${esc(eq.last_by||'')} · ${day(eq.last_at)}</small>`:badge(eq.last_kind==='EQCR approval void'?'Approval withdrawn: the file was returned':'EQCR approval needed','bad')}</p>
    <p class="muted">A second Partner who took no part in the engagement gives the EQCR while the file is In Review. Final sign-off stays blocked until then.</p>
    ${eq.eligible_partners===0?'<p class="missing">No Partner is free of a part in this engagement, so no one can give the EQCR. A Partner decision is needed (for example an external reviewer).</p>':`<p class="muted">${esc(eq.eligible_partners)} Partner(s) could give the EQCR.</p>`}
+   ${eq.waiver_blocked?'<p class="info">The Sole Practitioner Exemption does not apply to SACCOs or public interest entities. A second reviewer must give the EQCR, even if the firm has one Partner.</p>':''}
    ${partner()&&mine.length?`<p class="info">You cannot give the EQCR on this file: you ${esc(mine.join('; '))}.</p>`:''}
    ${partner()&&!mine.length&&!eq.can_act&&file.file_status!=='In Review'?'<p class="info">The EQCR is given when the file is In Review.</p>':''}</section>`;
  }
@@ -104,7 +105,7 @@ export function createSasraUI(ctx){
   const H=ctx.sasra?.()||{},F=ctx.snapshot?.()?.sasra||null;
   if(b.dataset.sasraPolicy){
    const row=(H.policy||[]).find(r=>r.key===b.dataset.sasraPolicy);if(!row)return true;
-   const input=row.key==='AUDIT_FILE_LOCK_DAYS'?field('value','Days (1 to 365) *',row.value,'number','required min="1" max="365"'):row.key==='AUDIT_FILE_LOCK_ANCHOR'?select('value','Count the days from *',[['REPORT_DATE','The audit report date'],['YEAR_END','The financial year end']],row.value):select('value','Needs an EQCR? *',[['true','Yes'],['false','No']],row.value);
+   const input=row.key==='AUDIT_FILE_LOCK_DAYS'?field('value','Days (1 to 365) *',row.value,'number','required min="1" max="365"'):row.key==='AUDIT_FILE_LOCK_ANCHOR'?select('value','Count the days from *',[['REPORT_DATE','The audit report date'],['YEAR_END','The financial year end']],row.value):select('value',row.key==='SOLE_PRACTITIONER_EXEMPTION'?'Switch on the Sole Practitioner Exemption? *':'Needs an EQCR? *',[['true','Yes'],['false','No']],row.value);
    modal('Partner setting · '+(POLICY.find(x=>x[0]===row.key)?.[1]||row.key),form(input+area('note','Why this value *','',true),'Save setting'),f=>request({action:'audit_policy_save',key:row.key,value:f.get('value'),note:f.get('note')}),()=>refresh());return true;
   }
   if(b.dataset.sasraElig){const [c,fm]=b.dataset.sasraElig.split('|');eligibilityModal(c,fm);return true;}
@@ -141,6 +142,9 @@ export function createSasraUI(ctx){
   }
   if(b.hasAttribute('data-sasra-report-date')){
    modal('Audit report date',form(field('audit_report_date','Date of the audit report *',F?.assembly?.report_date?String(F.assembly.report_date).slice(0,10):'','date','required')+(F?.assembly?.report_date?area('note','Why the date is changing *','',true):''),'Save date'),f=>request({action:'audit_report_date_save',audit_file_id:file.audit_file_id,audit_report_date:f.get('audit_report_date'),note:f.get('note')}),()=>refresh());return true;
+  }
+  if(b.hasAttribute('data-sasra-waive')){
+   modal('Sole Practitioner Declaration',form(`<p class="info full">I declare that I am the firm’s only active Partner, that this client is not a SACCO or a public interest entity, and that no independent reviewer is available for this file. This is recorded in the audit trail and ends if the firm gains a second Partner or the file is returned.</p><label class="full"><input type="checkbox" name="declaration" required>I make this declaration</label>`+area('reasons','Reasons, and what you did instead of an independent review *','',true,2000),'Sign declaration'),f=>request({action:'audit_eqcr_waive',audit_file_id:file.audit_file_id,declaration:f.has('declaration'),reasons:f.get('reasons')}),()=>refresh());return true;
   }
   if(b.dataset.sasraEqcr){
    const approve=b.dataset.sasraEqcr==='Approve';

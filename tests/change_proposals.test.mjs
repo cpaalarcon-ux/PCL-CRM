@@ -19,7 +19,7 @@ test('proposals: the right people check and approve, nobody approves their own w
  await tx`insert into erp_private.clients(client_id,company_name,owner_staff_id) values(${C},'UAT Fictional Old Name Ltd',${actors.MANAGER.staff_id})`;await tx`insert into erp_private.client_firm_links(client_id,firm_id) values(${C},${F})`;
  const P=id();await tx`insert into erp_private.projects(project_id,client_id,handling_firm_id,project_name,service_code,owner_staff_id) values(${P},${C},${F},'UAT Fictional proposals project','TAX-COMP',${actors.MANAGER.staff_id})`;
  for(const role of ['ASSISTANT','SUPERVISOR'])await tx`insert into erp_private.project_assignments(project_id,staff_id,handling_firm_id,role_on_job) values(${P},${actors[role].staff_id},${F},${role})`;
- const newClient={action:'client_save',company_name:'UAT Fictional New Client Ltd',kra_pin:'A123456789Z',branch_location:'Kisii',legal_structure:'Limited Company',legal_subtype:'Private Limited Company',firm_ids:[F]};
+ const newClient={action:'client_save',company_name:'UAT Fictional New Client Ltd',kra_pin:'A123456789Z',branch_location:'Kisii',year_end_month:'6',legal_structure:'Limited Company',legal_subtype:'Private Limited Company',firm_ids:[F]};
  await assert.rejects(()=>propose('ASSISTANT',newClient),/locked|authorization/i);
  await as('PARTNER',a=>policyAction(tx,a,{action:'policy_sign',policy_code:'ASSISTANT_DATA_ENTRY',confirm:true}));// Assistants may propose only after the Partner has signed
  const entry={client_id:C,company_name:'UAT Fictional New Name Ltd',revision:1,proposal_reason:'Name on the certificate of incorporation'};
@@ -95,6 +95,8 @@ test('proposals: the right people check and approve, nobody approves their own w
  await tx`insert into erp_private.firms(firm_id,firm_code,legal_name) values(${otherFirm},'PRQAX','Out-of-scope proposals firm')`;
  await assert.rejects(()=>propose('ASSISTANT',{...newClient,firm_ids:[otherFirm]}),/handling firm that your account can access/);
  await assert.rejects(()=>propose('ASSISTANT',{...newClient,firm_ids:[]}),/Select at least one handling firm/);
+ await assert.rejects(()=>propose('ASSISTANT',{...newClient,year_end_month:''}),/Choose the month the financial year ends/,'no default: a blank month is refused, not read as December');
+ await assert.rejects(()=>propose('ASSISTANT',{...newClient,year_end_month:'13'}),/Choose the month the financial year ends/);
  await assert.rejects(()=>propose('ASSISTANT',{...newClient,kra_pin:'INVALID'}),/Check the KRA PIN format/);
  await assert.rejects(()=>propose('ASSISTANT',{...newClient,legal_structure:'',legal_subtype:''}),/Choose the client’s Legal structure and Subcategory/);
  await assert.rejects(()=>propose('ASSISTANT',{...newClient,legal_subtype:'Public Body'}),/subcategory does not belong/);

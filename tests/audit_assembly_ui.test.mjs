@@ -119,7 +119,7 @@ test('wiring: migration, server, snapshot, tabs and cache busters',()=>{
  assert.doesNotMatch(mig,/\b\d+\s+(years|months)\b/i,'no retention period in years or months');
  const act=rd(fx+'audit-actions.ts');
  assert.match(act,/assemblyAction\(tx,a,p\)/);assert.match(act,/assemblyWorkspace\(tx,file\.audit_file_id\)/);assert.match(act,/return \{sasra,sacco,pack,assembly,populations/);assert.match(act,/if\(!file\)return \{sacco:null,pack:null,assembly:null/);
- assert.match(rd(fx+'sasra-actions.ts'),/'AUDIT_DEADLINE_LOCK_ENFORCED'(,'AUDIT_LOCK_EXTENSION_ALLOWED')?\]/);
+ assert.match(rd(fx+'sasra-actions.ts'),/'AUDIT_DEADLINE_LOCK_ENFORCED'(,'AUDIT_LOCK_EXTENSION_ALLOWED')?(,'SOLE_PRACTITIONER_EXEMPTION')?\]/);
  const aud=rd('staff-audit.mjs');
  assert.match(aud,/import \{createAssemblyUI\} from '\.\/staff-audit-assembly\.mjs\?v=/);assert.match(aud,/activeTab==='Assembly & milestones'\?assembly\.panel\(file,s\)/);assert.match(aud,/await assembly\.handle\(b,selectedFile\(\)\)/);
  const busters=new Set([...aud.matchAll(/staff-audit-(?:pack|sacco|assembly)\.mjs\?v=([\w-]+)/g)].map(x=>x[1]));assert.equal(busters.size,1,[...busters].join());
