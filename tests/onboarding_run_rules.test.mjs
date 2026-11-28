@@ -30,5 +30,5 @@ test('the screen escapes names, offers a button only where there is work, and is
  assert.match(h,/data-run-op="KYC_VERIFY"/);assert.match(h,/data-run-op="ENGAGEMENT_ACTIVATE"/);assert.ok(!/data-run-op="ENGAGEMENT"/.test(h),'no button for a step with nobody waiting');
  const ui=fs.readFileSync(new URL('../staff-improvements.mjs',import.meta.url),'utf8');assert.match(ui,/client_setup_onboarding_run/);
  assert.match(fs.readFileSync(new URL('../staff-pilot.mjs',import.meta.url),'utf8'),/data-v3="onboarding-run"/);
- assert.match(fs.readFileSync(new URL('../staff-bulk-setup.mjs',import.meta.url),'utf8'),/open\(preset=''\)/);
+ assert.match(fs.readFileSync(new URL('../staff-bulk-setup.mjs',import.meta.url),'utf8'),/open\(preset=''\)/);assert.match(h,/data-run-op="ONBOARD_RUN"/);
 });

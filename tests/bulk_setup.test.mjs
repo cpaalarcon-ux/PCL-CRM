@@ -23,7 +23,7 @@ test('a run is checked as a whole first: a request-level problem stops it, a row
  // Payroll returns expand to one row per client and return, in the fixed order.
  const p=expandRun({operation:'PAYROLL_RETURNS',return_codes:['SHIF','NSSF','NSSF'],effective_from:'2026-01-01',note:' a  note ',rows:[{client_id:U(9)},{client_id:U(8)}]});
  assert.deepEqual(p.rows.map(x=>x.key),['NSSF','SHIF','NSSF','SHIF']);assert.equal(p.common.note,'a note');assert.deepEqual(p.common.return_codes,['NSSF','SHIF']);
- assert.equal(Object.keys(OPERATIONS).length,8);
+ assert.equal(Object.keys(OPERATIONS).length,9);
 });
 
 test('verdicts and the summary: every skipped row has a reason, and exceptions are listed apart',()=>{
@@ -90,4 +90,15 @@ test('bulk charts: the screen builds the right request for each chart operation'
  assert.deepEqual(buildPayload({operation:'CHART_PROPOSE',effective_from:'2026-01-01',note:'n',selected:sel}),{operation:'CHART_PROPOSE',effective_from:'2026-01-01',note:'n',rows:[{client_id:'c1',client_label:'A'}]});
  const a=buildPayload({operation:'CHART_APPROVE',review_note:'Checked it all',books_pack_reviewed:false,selected:sel});
  assert.equal(a.operation,'CHART_APPROVE');assert.equal(a.books_pack_reviewed,false);assert.equal(a.review_note,'Checked it all');
+});
+
+test('run onboarding: needs a source, a chart date, and does not change what each client is asked for',async()=>{
+ const {expandRun}=await import('../supabase/functions/staff-workspace-v12/bulk-setup-rules.mjs');
+ const {buildPayload}=await import('../staff-bulk-setup.mjs');
+ const id='11111111-1111-4111-8111-111111111111';
+ const ok={operation:'ONBOARD_RUN',source_kind:'BRS',source_note:'',effective_from:'2026-01-01',note:'',rows:[{client_id:id}]};
+ const r=expandRun(ok);assert.equal(r.rows.length,1);assert.equal(r.common.operation,'ONBOARD_RUN');
+ assert.ok(expandRun({...ok,source_kind:''}).problem);
+ assert.ok(expandRun({...ok,effective_from:'2026-13-45'}).problem);
+ assert.deepEqual(Object.keys(buildPayload({operation:'ONBOARD_RUN',source_kind:'BRS',effective_from:'2026-01-01',rows:[{client_id:id}]})).sort(),['effective_from','note','operation','rows','source_kind','source_note']);
 });
