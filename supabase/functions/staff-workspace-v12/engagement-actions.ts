@@ -13,8 +13,8 @@ const PEP_STATUSES=['Not a PEP','PEP','Family member or close associate of a PEP
 const KYC_FIELDS=['entity_type','risk_rating','is_pep','pep_status','sanctions_date','sanctions_result','conflict_checked','review_due','notes'];
 const LEGACY_DOCS:[string,string][]=[['incorporation_document','REGISTRATION_IDENTITY'],['pin_document','KRA_PIN'],['directors_document','DIRECTORS_CR12'],['members_document','REGISTER_MEMBERS'],['bo_document','BENEFICIAL_OWNERSHIP']];
 const isoDay=(v:any)=>v?String(v instanceof Date?v.toISOString():v).slice(0,10):null;
-async function kycRules(tx:any){return await tx`select rule_code,label,accepted_forms,renewal_days,required_for_entities from erp_private.kyc_evidence_rules where rule_status<>'Retired' order by rule_code`;}
-async function kycSnapshot(tx:any,cid:string){
+export async function kycRules(tx:any){return await tx`select rule_code,label,accepted_forms,renewal_days,required_for_entities from erp_private.kyc_evidence_rules where rule_status<>'Retired' order by rule_code`;}
+export async function kycSnapshot(tx:any,cid:string){
  const compliance=(await tx`select entity_type,risk_rating,is_pep,pep_status,sanctions_date,sanctions_result,conflict_checked,review_due,notes from erp_private.client_compliance where client_id=${cid}`)[0]||null;
  const evidence=await tx`select evidence_id,document_type,evidence_form,covered_items,document_id,document_reference,evidence_date,expires_on from erp_private.client_kyc_evidence where client_id=${cid} and deleted_at is null order by evidence_id`;
  const owners=await tx`select owner_id,full_name,ownership_percentage,control_basis from erp_private.beneficial_owners where client_id=${cid} and deleted_at is null order by owner_id`;
@@ -22,7 +22,7 @@ async function kycSnapshot(tx:any,cid:string){
  const group=(await tx`select group_status,ultimate_parent_client_id,ultimate_parent_name,ultimate_parent_country,operates_in_other_countries from erp_private.client_group_profile where client_id=${cid}`)[0]||null;
  return {compliance,evidence,owners,parties,group};
 }
-async function kycChanged(tx:any,a:any,cid:string,before:any,changed:string[],reason:string){
+export async function kycChanged(tx:any,a:any,cid:string,before:any,changed:string[],reason:string){
  if(!changed.length)return null;
  await tx`update erp_private.client_compliance set last_edited_by=${a.staff_id} where client_id=${cid}`;
  const c=(await tx`select verified_by from erp_private.client_compliance where client_id=${cid} for update`)[0];
@@ -50,7 +50,9 @@ export async function kycRequiredCodes(tx:any,structure:string|null,subtype:stri
 export function kycGaps(entityType:string,rules:any[],evidence:any[],on:string,requiredCodes:string[]|null=null){
  return rules.filter((r:any)=>requiredCodes?requiredCodes.includes(r.rule_code):r.required_for_entities.includes(entityType||'Company')).filter((r:any)=>!evidence.some((e:any)=>(e.covered_items||[]).includes(r.rule_code)&&kycCurrent(e,r,on))).map((r:any)=>r.label);
 }
-async function addEvidence(tx:any,a:any,cid:string,p:any,rules:any[]){
+// extra is passed only by the Excel evidence loader: the colleague who sighted or checked the document and the date they did so.
+// The normal action never reads it, so nobody can name another person as the one who sighted a document through the ordinary screens.
+export async function addEvidence(tx:any,a:any,cid:string,p:any,rules:any[],extra:any={}){
  const type=choice(p.document_type,rules.map((r:any)=>r.rule_code)),rule=rules.find((r:any)=>r.rule_code===type),form=choice(p.evidence_form,['upload','physical','online']);
  if(!rule.accepted_forms.includes(form))fail(400,`${rule.label} cannot be evidenced by a ${form} record under the current KYC rule.`);
  const covered=[...new Set([type,...(Array.isArray(p.covered_items)?p.covered_items:[]).map((x:any)=>String(x))])];
@@ -65,7 +67,7 @@ async function addEvidence(tx:any,a:any,cid:string,p:any,rules:any[]){
  if(form==='physical'){ref=text(p.document_reference,200);location=text(p.physical_location,200);copy=choice(p.copy_type,['Original','Certified copy']);}
  if(form==='online'){onlineSource=text(p.online_source,200);onlineRef=text(p.online_reference,200);}
  return one(await tx`insert into erp_private.client_kyc_evidence(client_id,document_type,evidence_form,covered_items,document_id,document_reference,evidence_date,expires_on,physical_location,copy_type,sighted_by,sighted_at,online_source,online_reference,checked_by,checked_at,recorded_by)
-  values(${cid},${type},${form},${tx.array(covered)},${doc},${ref},${evidenceDate},${expires},${location},${copy},${form==='physical'?a.staff_id:null},${form==='physical'?evidenceDate:null},${onlineSource},${onlineRef},${form==='online'?a.staff_id:null},${form==='online'?evidenceDate:null},${a.staff_id}) returning evidence_id,covered_items`);
+  values(${cid},${type},${form},${tx.array(covered)},${doc},${ref},${evidenceDate},${expires},${location},${copy},${form==='physical'?(extra.by||a.staff_id):null},${form==='physical'?(extra.on||evidenceDate):null},${onlineSource},${onlineRef},${form==='online'?(extra.by||a.staff_id):null},${form==='online'?(extra.on||evidenceDate):null},${a.staff_id}) returning evidence_id,covered_items`);
 }
 export async function engagementAction(tx:any,a:any,p:any):Promise<any>{
  if(!['compliance_save','compliance_evidence_save','compliance_evidence_remove','compliance_verify','edd_approve','owner_add','owner_share_amend','party_add','party_end','group_profile_save','licence_add','licence_end','engagement_checklist','reference_service_add','reference_service_confirm','engagement_read','engagement_save','engagement_save_activate','engagement_activate','engagement_finalize'].includes(p.action))return undefined;
