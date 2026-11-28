@@ -12,10 +12,11 @@ export const OPERATIONS=Object.freeze({
  ENGAGEMENT_ACTIVATE:'Activate the draft engagements of several clients (KYC, letter and opening TB must be ready)',
  KYC_VERIFY:'Verify the KYC files of several clients (a different Manager or Partner from the last editor)',
  SECTIONS_SEND:'Send the set-up sections of several clients for approval (the minimum must be met)',
- ENGAGEMENT_TEAM:'Add one person to the engagement team of several clients'
+ ENGAGEMENT_TEAM:'Add one person to the engagement team of several clients',
+ ONBOARD_RUN:'Run onboarding: do the next preparing step for each client (send set-up, prepare the chart)'
 });
 export const CHART_ITEM='Client chart of accounts';
-export const ITEMS=Object.freeze({ENGAGEMENT_ACTIVATE:'Draft engagements',KYC_VERIFY:'KYC file',SECTIONS_SEND:'Set-up sections',ENGAGEMENT_TEAM:'Engagement team'});
+export const ITEMS=Object.freeze({ENGAGEMENT_ACTIVATE:'Draft engagements',KYC_VERIFY:'KYC file',SECTIONS_SEND:'Set-up sections',ENGAGEMENT_TEAM:'Engagement team',ONBOARD_RUN:'Next step'});
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const DATE=/^\d{4}-\d{2}-\d{2}$/;
 const clean=v=>String(v??'').replace(/\s+/g,' ').trim();
@@ -60,6 +61,13 @@ export function expandRun(p){
   const kind=clean(p.source_kind),note=clean(p.source_note).slice(0,500);
   const problem=sourceProblem(kind,note);if(problem)return {problem};
   common={operation:op,source_kind:kind,source_note:note};
+  items=[ITEMS[op]];
+ }else if(op==='ONBOARD_RUN'){
+  const kind=clean(p.source_kind),snote=clean(p.source_note).slice(0,500),from=clean(p.effective_from),cnote=clean(p.note);
+  const problem=sourceProblem(kind,snote);if(problem)return {problem};
+  if(!validDate(from))return {problem:'Choose the date the charts apply from.'};
+  if(cnote.length>500)return {problem:'The chart note is too long (500 characters at most).'};
+  common={operation:op,source_kind:kind,source_note:snote,effective_from:from,note:cnote||null};
   items=[ITEMS[op]];
  }else if(op==='ENGAGEMENT_TEAM'){
   if(!isId(p.team_staff))return {problem:'Choose the person to add to the engagement teams.'};

@@ -7,6 +7,7 @@ export function buildPayload(state){
  const rows=(state.selected||[]).map(c=>({client_id:c.client_id,client_label:c.client_label||null,...(c.firm_id?{firm_id:c.firm_id}:{})}));
  if(state.operation==='ENGAGEMENT')return {operation:'ENGAGEMENT',template_id:state.template_id,service_code:state.service_code,period_start:state.period_start,period_end:state.period_end,scope:state.scope,responsible_staff:state.responsible_staff,reviewer_staff:state.reviewer_staff,rows};
  if(state.operation==='ENGAGEMENT_ACTIVATE'||state.operation==='KYC_VERIFY')return {operation:state.operation,review_note:state.review_note||'',rows};
+ if(state.operation==='ONBOARD_RUN')return {operation:'ONBOARD_RUN',source_kind:state.source_kind||'',source_note:state.source_note||'',effective_from:state.effective_from||'',note:state.note||'',rows};
  if(state.operation==='SECTIONS_SEND')return {operation:'SECTIONS_SEND',source_kind:state.source_kind||'',source_note:state.source_note||'',rows};
  if(state.operation==='ENGAGEMENT_TEAM')return {operation:'ENGAGEMENT_TEAM',team_staff:state.team_staff||'',rows};
  if(state.operation==='CHART_PROPOSE')return {operation:'CHART_PROPOSE',effective_from:state.effective_from,note:state.note||'',rows};
@@ -43,6 +44,13 @@ export function optionsHtml(opts,{esc=e0}={}){
   <fieldset class="full" data-op="KYC_VERIFY" hidden><legend>Verify KYC files</legend>
    <label class="full">Why you are verifying (at least 10 characters)<input name="review_note" required minlength="10" maxlength="2000"></label>
    <p class="muted full">The normal verification applies: you cannot verify a file you last edited, and missing or expired evidence stops that client. A client that needs enhanced due diligence is left for its own screen.</p>
+  </fieldset>
+  <fieldset class="full" data-op="ONBOARD_RUN" hidden><legend>Run onboarding</legend>
+   <label>Where the set-up information came from<select name="source_kind" required><option value="">Choose</option>${['BRS','KRA','Permanent file','Client document','Other approved source'].map(k=>`<option value="${esc(k)}">${esc(k)}</option>`).join('')}</select></label>
+   <label>Source note (optional)<input name="source_note" maxlength="500"></label>
+   <label>Charts apply from<input type="date" name="effective_from" required></label>
+   <label>Chart note (optional)<input name="note" maxlength="500"></label>
+   <p class="muted full">Each ticked client gets the next preparing step it is at: its set-up is sent for approval, or its chart of accounts is prepared. Approving, verifying KYC, signed letters, the opening TB and activation are done by the people who decide them. Clients that cannot move are listed below with what they are waiting for.</p>
   </fieldset>
   <fieldset class="full" data-op="SECTIONS_SEND" hidden><legend>Send set-up for approval</legend>
    <label>Where the information came from<select name="source_kind" required><option value="">Choose</option>${['BRS','KRA','Permanent file','Client document','Other approved source'].map(k=>`<option value="${esc(k)}">${esc(k)}</option>`).join('')}</select></label>
