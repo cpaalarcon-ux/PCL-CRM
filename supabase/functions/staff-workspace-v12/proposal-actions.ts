@@ -1,3 +1,4 @@
+import {yearEndMonth,YEAR_END_MESSAGE} from './year-end-rules.mjs';
 import {fail,text,uuid} from './validation.mjs';
 import {isProposableAction} from './staff-rights-catalog.mjs';
 import {requireAssistantEntryAuthorised} from './policy-actions.ts';
@@ -38,6 +39,7 @@ export async function createProposal(tx:any,a:any,p:any){
  if(p.client_id){clientId=uuid(p.client_id);if(!(await tx`select client_id from erp_private.clients where client_id=${clientId}`).length)fail(403,'This record is not available to your account.');}
  if(action==='client_save'&&!clientId){
   await readClientEntry(tx,p);
+  if(!p.batch_ref&&yearEndMonth(p.year_end_month)===null)fail(400,YEAR_END_MESSAGE);
   const firms=[...new Set(handlingFirmIds(p).map(id=>id.toLowerCase()))];
   const allowed=await tx`select firm_id from erp_private.firms where firm_id=any(${firms}::uuid[]) and is_active and deleted_at is null and erp_private.firm_allowed(firm_id)`;
   if(allowed.length!==firms.length)fail(403,'Choose a handling firm that your account can access.');

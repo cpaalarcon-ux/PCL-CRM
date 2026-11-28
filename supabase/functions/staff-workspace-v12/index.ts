@@ -1,3 +1,4 @@
+import {yearEndMonth,yearEndDayFor,YEAR_END_MESSAGE} from './year-end-rules.mjs';
 import JSZip from 'jszip';
 import release from './release.json' with {type:'json'};
 import {allowsPartnerRecoveryLink,partnerRecoveryConfig,sendPartnerRecoveryEmail} from './partner-recovery.mjs';
@@ -781,6 +782,9 @@ async function action(id:any,p:any){
    const cid=p.client_id?uuid(p.client_id):crypto.randomUUID();
    if(p.purchase_setup)fail(409,'Business activities are maintained in Client setup as a dated multi-select batch. Save the client first, then preview and submit the activity change for independent review.');
    const {name,pin,sector,branch,cat,isUatFixture}=await readClientEntry(tx,p);
+   // A new client must say which month its financial year ends. There is no default: a blank answer is not 31 December.
+   const yeMonth=yearEndMonth(p.year_end_month),yeValid=yeMonth!==null;
+   if(!p.client_id&&!p.batch_ref&&!yeValid)fail(400,YEAR_END_MESSAGE);
    if(p.client_id){
     const rev=revision(p.revision);
     const rows=await tx`update erp_private.clients set company_name=${name},kra_pin=${pin},primary_sector=${sector},branch_location=${branch},client_category=coalesce(${cat},client_category)
@@ -788,6 +792,7 @@ async function action(id:any,p:any){
     if(!rows.length)fail(409,'Client changed or is unavailable. Refresh before editing.');
    }else await tx`insert into erp_private.clients(client_id,company_name,kra_pin,primary_sector,branch_location,client_category,record_status,owner_staff_id,is_uat_fixture)
     values(${cid},${name},${pin},${sector},${branch},${cat},'Existing',${a.staff_id},${isUatFixture})`;
+   if(!p.client_id&&yeValid)await tx`update erp_private.clients set year_end_month=${yeMonth},year_end_day=${yearEndDayFor(yeMonth)} where client_id=${cid}`;
    await applyLegalStructure(tx,a,cid,p,!p.client_id);
    for(const firm of handlingFirmIds(p)){
     const [allowed]=await tx`select erp_private.firm_allowed(${firm}::uuid) as ok`;if(!allowed.ok)deny();
