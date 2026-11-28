@@ -12,7 +12,8 @@ import {createKycGridUI} from './staff-kyc-grid.mjs?v=20261122-loc-v1';
 import {createComplianceUI} from './staff-compliance.mjs?v=20261121-comply-v1';
 import {createAmlUI} from './staff-aml.mjs?v=20261121-fill-v1';
 import {createServiceSetupUI} from './staff-service-setup.mjs?v=20261121-wiz-v1';
-import {runHtml} from './staff-onboarding-run.mjs?v=20261128-v2';
+import {runHtml} from './staff-onboarding-run.mjs?v=20261128-v3';
+import {queueHtml as acceptQueueHtml,packHtml as acceptPackHtml} from './staff-acceptance.mjs?v=20261128-v1';
 import {lettersHtml,linkHtml,linkDoneHtml} from './staff-engagement-letters.mjs?v=20261128-v1';
 import {panelHtml,queueHtml,collectSubmit,collectDecisions,readyHtml,readyDoneHtml} from './staff-setup-review.mjs?v=20261116-setupreview-v1&rev=20261119-nav&all=20261126-v1&names=20261127-v1&ready=20261127-v1';
 import {bulkSubmitHtml,collectBulk,bulkResultHtml,showScreen,tickShown,untickAll,BULK_MAX} from './staff-setup-bulk.mjs?v=20261126-v1&min=20261127-v1&screen=20261127-v1';
@@ -83,8 +84,24 @@ export function createImprovementUI(ctx){
   show('Onboarding run',runHtml(r,{esc}));
   $('#editorBody').querySelectorAll('[data-run-go]').forEach(b=>b.onclick=async()=>{
    const go=b.dataset.runGo,op=b.dataset.runOp||'';
-   if(go==='setup-bulk')await setupBulk();else if(go==='setup-approve-ready')await setupApproveReady();else if(go==='engagement-letters')await engagementLetters();else if(go==='bulk-setup')await bulk.open(op);
+   if(go==='setup-bulk')await setupBulk();else if(go==='setup-approve-ready')await setupApproveReady();else if(go==='engagement-letters')await engagementLetters();else if(go==='bulk-setup')await bulk.open(op);else if(go==='acceptance')await acceptanceQueue();
   });
+ }
+
+ async function acceptanceQueue(){
+  const r=await request({action:'client_setup_acceptance_queue'});
+  show('Client acceptance',acceptQueueHtml(r,{esc,shortDate}));
+  const host=$('#editorBody');
+  host.querySelectorAll('[data-accept-open]').forEach(b=>b.onclick=()=>acceptancePack(b.dataset.acceptOpen));
+  host.querySelector('#acceptPickGo')?.addEventListener('click',()=>{const v=host.querySelector('#acceptPick')?.value;if(v)acceptancePack(v);else notice('Choose a client.',true);});
+ }
+ async function acceptancePack(clientId){
+  const s=await request({action:'client_setup_acceptance_read',client_id:clientId});
+  show('Client acceptance',acceptPackHtml(s,{esc,shortDate})+'<div class="actions"><button type="button" id="acceptBack">Back to the list</button></div>');
+  const host=$('#editorBody');
+  host.querySelector('#acceptBack')?.addEventListener('click',acceptanceQueue);
+  host.querySelector('#acceptSubmit')?.addEventListener('click',async e=>{e.target.disabled=true;try{await request({action:'client_setup_acceptance_submit',client_id:clientId,note:host.querySelector('#acceptSubmitNote')?.value||''});notice('Submitted for the Manager.');await acceptancePack(clientId);}catch(err){notice(err.message,true);e.target.disabled=false;}});
+  host.querySelector('#acceptDecide')?.addEventListener('click',async e=>{e.target.disabled=true;try{await request({action:'client_setup_acceptance_decide',pack_id:e.target.dataset.pack,decision:host.querySelector('#acceptDecision').value,note:host.querySelector('#acceptNote').value});notice('Recorded.');await acceptancePack(clientId);}catch(err){notice(err.message,true);e.target.disabled=false;}});
  }
 
  async function engagementLetters(state=''){
