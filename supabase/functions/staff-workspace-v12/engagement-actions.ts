@@ -278,13 +278,7 @@ export async function engagementAction(tx:any,a:any,p:any):Promise<any>{
   const pendingSetupChange=(await tx`select change_id from erp_private.client_setup_change_sets where client_id=${project.client_id} and status='Pending review' limit 1`).length>0;
   const k=(await tx`select * from erp_private.client_compliance where client_id=${project.client_id}`)[0];
   const iso=(v:any)=>v instanceof Date?v.toISOString().slice(0,10):String(v).slice(0,10);
-  const [opening]=await tx`select c.opening_balance_status,s.starts_on from erp_private.clients c left join erp_private.project_schedules s on s.project_id=${project.project_id} and s.deleted_at is null where c.client_id=${project.client_id}`;
-  if(opening.opening_balance_status!=='No opening balances'){
-   const effectiveOn=opening.starts_on?iso(opening.starts_on):today();
-   const posted=await tx`select j.journal_id from erp_private.ledger_journals j join erp_private.ledger_periods lp using(period_id)
-    where lp.client_id=${project.client_id} and lp.starts_on<=${effectiveOn} and lp.ends_on>=${effectiveOn} and j.kind='Opening' and j.status='Posted' limit 1`;
-   if(!posted.length)fail(400,'The project stays Draft until the opening TB for its financial year is independently posted. Create the client year, import and balance the staged TB, then have a different Manager or Partner post it.');
-  }
+  // Partner decision 30 Nov 2026: the opening TB no longer blocks activation. Ledger-based services are blocked at first posting instead (opening-tb-gate-rules.mjs).
   if(!k?.verified_by||!k.review_due||iso(k.review_due)<today())fail(400,'Verify the current client KYC file before activation. Open Clients → KYC / contacts.');
   if((k.is_pep||k.risk_rating==='High')&&!k.edd_approved_by)fail(400,'The Engagement Partner must approve enhanced due diligence.');
   // Partner decision 29 Nov 2026: the activation minimum is legal identity, owners and KYC, services and activities, and a year end a Manager confirmed against a source.
