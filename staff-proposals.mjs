@@ -96,6 +96,20 @@ function syncPick(){
  bar.hidden=!st.count;document.getElementById('pickCount').textContent=`${st.count} ticked`;
  bar.querySelector('[data-pick-run="check"]').hidden=!st.check.length;bar.querySelector('[data-pick-run="approve"]').hidden=!st.approve.length;
 }
+// A load records one group at a time (the server has a limited amount of processing time per request). The same file is sent again until nothing remains; the batch reference
+// from the first group ties the groups together, and anything already recorded is skipped. A group that fails saves nothing and stops the loop, so progress is never lost or repeated.
+export async function loadInGroups(request,file,uploadKind,onProgress){
+ let ref='',recorded=0,out=null;const clients=[];
+ for(let guard=0;guard<60;guard++){
+  const up=new FormData();up.set('file',file);up.set('mode','load');if(ref)up.set('batch_ref',ref);
+  try{out=await request(up,{file:true,uploadKind});}catch(err){err.recorded=recorded;err.batch_ref=ref;throw err;}
+  if(out.status==='VALIDATION_FAILED'){out.recorded_before=recorded;out.batch_ref=ref||out.batch_ref;return out;}
+  ref=out.batch_ref||ref;recorded+=out.recorded||0;clients.push(...(out.clients||[]));
+  if(onProgress)onProgress(recorded,out.remaining||0);
+  if(!out.recorded||!(out.remaining>0))break;
+ }
+ return {...out,batch_ref:ref||out.batch_ref,recorded,clients,message:out.recorded||recorded?`${recorded} recorded${ref?' under '+ref:''}.${out.remaining>0?` ${out.remaining} more could not be recorded in this run. Load the same workbook again to continue.`:' They still need verifying in the normal way by a different Manager or Partner.'}`:out.message};
+}
 let pendingKycWorkbook=null,pendingKycProfileWorkbook=null;
 export function bindProposals(ctx){
  const {esc,field,select,options,form,modal,request,data}=ctx;
@@ -119,11 +133,11 @@ export function bindProposals(ctx){
   if(e.target.closest('[data-kyc-profile="load"]')){
    if(!pendingKycProfileWorkbook||!['MANAGER','PARTNER'].includes(data().me?.category_code))return;
    const btn=e.target.closest('button');btn.disabled=true;
-   const up=new FormData();up.set('file',pendingKycProfileWorkbook);up.set('mode','load');
-   try{const out=await request(up,{file:true,uploadKind:'kyc_profile_batch'});pendingKycProfileWorkbook=null;
-    if(out.status==='VALIDATION_FAILED'){modal('Nothing was recorded',batchIssuesHtml(out,esc));return;}
+   const file=pendingKycProfileWorkbook,label=btn.textContent;
+   try{const out=await loadInGroups(request,file,'kyc_profile_batch',(n,left)=>{btn.textContent=left?`Recorded ${n}, ${left} to go…`:`Recorded ${n}`;});pendingKycProfileWorkbook=null;
+    if(out.status==='VALIDATION_FAILED'){const done=out.recorded_before?`<p class="info">${esc(out.recorded_before)} were already recorded under ${esc(out.batch_ref)} before this problem. Nothing else was saved. Fix the row below and load the same workbook again; clients already recorded are skipped.</p>`:'';modal('Nothing more was recorded',done+batchIssuesHtml(out,esc));return;}
     modal('KYC profiles recorded',kycProfileResultHtml(out,esc));}
-   catch(err){btn.disabled=false;modal('Nothing was recorded',`<p class="missing">${esc(err.message||'The profiles could not be recorded.')}</p>`);}
+   catch(err){btn.disabled=false;btn.textContent=label;modal(err.recorded?'Stopped part-way':'Nothing was recorded',`<p class="missing">${esc(err.message||'The profiles could not be recorded.')}</p>${err.recorded?`<p class="info">${esc(err.recorded)} were recorded under ${esc(err.batch_ref)} before this. Load the same workbook again to continue; clients already recorded are skipped.</p>`:''}`);}
    return;
   }
   if(e.target.closest('[data-kyc-evidence="start"]')){
@@ -145,11 +159,11 @@ export function bindProposals(ctx){
   if(e.target.closest('[data-kyc-evidence="load"]')){
    if(!pendingKycWorkbook||!['MANAGER','PARTNER'].includes(data().me?.category_code))return;
    const btn=e.target.closest('button');btn.disabled=true;
-   const up=new FormData();up.set('file',pendingKycWorkbook);up.set('mode','load');
-   try{const out=await request(up,{file:true,uploadKind:'kyc_evidence_batch'});pendingKycWorkbook=null;
-    if(out.status==='VALIDATION_FAILED'){modal('Nothing was recorded',batchIssuesHtml(out,esc));return;}
+   const file=pendingKycWorkbook,label=btn.textContent;
+   try{const out=await loadInGroups(request,file,'kyc_evidence_batch',(n,left)=>{btn.textContent=left?`Recorded ${n}, ${left} to go…`:`Recorded ${n}`;});pendingKycWorkbook=null;
+    if(out.status==='VALIDATION_FAILED'){const done=out.recorded_before?`<p class="info">${esc(out.recorded_before)} were already recorded under ${esc(out.batch_ref)} before this problem. Nothing else was saved. Fix the row below and load the same workbook again; documents already recorded are skipped.</p>`:'';modal('Nothing more was recorded',done+batchIssuesHtml(out,esc));return;}
     modal('KYC evidence recorded',kycEvidenceResultHtml(out,esc));}
-   catch(err){btn.disabled=false;modal('Nothing was recorded',`<p class="missing">${esc(err.message||'The documents could not be recorded.')}</p>`);}
+   catch(err){btn.disabled=false;btn.textContent=label;modal(err.recorded?'Stopped part-way':'Nothing was recorded',`<p class="missing">${esc(err.message||'The documents could not be recorded.')}</p>${err.recorded?`<p class="info">${esc(err.recorded)} were recorded under ${esc(err.batch_ref)} before this. Load the same workbook again to continue; documents already recorded are skipped.</p>`:''}`);}
    return;
   }
   if(e.target.closest('[data-propose="new-client"]')){

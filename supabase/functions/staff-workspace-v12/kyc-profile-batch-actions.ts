@@ -12,6 +12,9 @@ import {checkProfileRows,profileKey,PROFILE_KEYS,MAX_PROFILE_ROWS,entityFor} fro
 // Clients are matched on the KRA PIN with the name as a second check. A client that already has a KYC profile is left alone, never overwritten.
 // The screening date and the colleague who did the screening are recorded as the PEP screening date and screener; the Manager or Partner who loads the file is recorded as the editor.
 // Nothing here verifies a KYC file. A different Manager or Partner verifies it later, a PEP or High-risk client still needs enhanced due diligence approval, and evidence is recorded separately.
+// A request has a limited amount of processing time, and each profile goes through the full KYC save. A load therefore records one group at a time:
+// the caller sends the same file again until nothing remains, and clients already recorded are skipped each time. A group is saved all together or not at all.
+export const PROFILE_GROUP=40;
 const norm=(v:any)=>String(v??'').toLowerCase().replace(/[^a-z0-9]/g,'');
 const iso=(v:any)=>v?new Date(v).toISOString().slice(0,10):null;
 export async function kycProfileBatchStage(tx:any,a:any,f:FormData){
@@ -38,11 +41,13 @@ export async function kycProfileBatchStage(tx:any,a:any,f:FormData){
  // A client that already has a KYC profile is set aside before any row is checked, so an unfinished row for such a client cannot hold up the rest of the file.
  const skipped:any[]=[],todo:any[]=[];
  for(const r of rows){const m=byPin.get(String(r.values.pin||'').replace(/\s+/g,'').toUpperCase())||[];if(m.length===1&&m[0].has_kyc)skipped.push({row:r.row,client:m[0].company_name,reason:'Already has a KYC profile. Left unchanged.'});else todo.push(r);}
+ if(!todo.length&&skipped.length)return {status:mode==='preview'?'PREVIEW':'LOADED',batch_ref:null,clients:[],skipped_existing:skipped,not_ready:0,notices:[],checked:0,recorded:0,would_record:0,remaining:0,message:'Nothing new to record: every client in the workbook already has a KYC profile.'};
  const staff=await tx`select staff_id,full_name from erp_private.active_staff_names()`;
  const chk=checkProfileRows(todo,{staff,today:today()}),errors:any[]=[...chk.errors],notices:any[]=[...chk.notices];
  const failed=(message:string)=>({status:'VALIDATION_FAILED',message,errors,notices,checked:chk.records.length});
  if(errors.length)return failed('Nothing was recorded. Fix these rows in the workbook and upload it again.');
- const ref='KP-'+new Date().toISOString().slice(0,10).replaceAll('-','')+'-'+crypto.randomUUID().replace(/[^a-z0-9]/gi,'').slice(0,4).toUpperCase();
+ const given=String(f.get('batch_ref')||''),ref=/^KP-\d{8}-[A-Z0-9]{4}$/.test(given)?given:'KP-'+new Date().toISOString().slice(0,10).replaceAll('-','')+'-'+crypto.randomUUID().replace(/[^a-z0-9]/gi,'').slice(0,4).toUpperCase();
+ const groupSize=Math.min(PROFILE_GROUP,Math.max(1,Math.floor(Number(f.get('limit'))||PROFILE_GROUP)));
  const jobs:any[]=[];
  for(const r of chk.records){
   const m=byPin.get(r.pin)||[];
@@ -54,15 +59,20 @@ export async function kycProfileBatchStage(tx:any,a:any,f:FormData){
  }
  if(errors.length)return failed('Nothing was recorded. Fix these rows and upload the workbook again.');
  const save=async(t:any,j:any)=>{await engagementAction(t,a,j.input);await t`update erp_private.client_compliance set pep_screened_on=${j.r.screening_date},pep_screened_by=${j.r.by} where client_id=${j.c.client_id}`;};
- // First pass changes nothing and finds every row the KYC save would refuse.
- for(const j of jobs){const res=await attempt(tx,false,t=>save(t,j));if(!res.ok)errors.push({row:j.r.row,column:'Clients',issue:`${j.c.company_name}: ${res.reason}`,suggestion:null});}
- if(errors.length)return failed('Nothing was recorded. These rows cannot be recorded as they are.');
- const clientsOut=jobs.map(j=>({row:j.r.row,client:j.c.company_name,pin:j.r.pin,risk:j.r.risk,pep_status:j.r.pep_status,screening_date:j.r.screening_date,review_due:j.r.review_due,screened_by:j.r.by_name})).sort((x,y)=>x.client.localeCompare(y.client));
- const base={batch_ref:null as any,clients:clientsOut,skipped_existing:skipped,not_ready:chk.not_ready,notices,checked:chk.records.length};
- if(mode==='preview')return {status:'PREVIEW',...base,recorded:0,would_record:jobs.length,
-  message:jobs.length?`${jobs.length} KYC profile${jobs.length===1?'':'s'} are ready to record. Nothing has been saved yet.`:'Nothing new to record.'};
- for(const j of jobs)await save(tx,j);
- if(jobs.length)await tx`insert into erp_private.audit_events(actor_auth_id,database_role,table_name,action,record_key,after_values) values(${a.auth_user_id},current_user,'kyc_profile_batches','KYC_PROFILE_BATCH_LOADED',${crypto.randomUUID()},${tx.json({batch_ref:ref,file_name:String(file.name).slice(0,200),recorded:jobs.length,skipped_existing:skipped.length,not_ready:chk.not_ready})})`;
- return {status:'LOADED',...base,batch_ref:jobs.length?ref:null,recorded:jobs.length,would_record:0,
-  message:jobs.length?`${jobs.length} KYC profile${jobs.length===1?'':'s'} recorded under ${ref}. They still need verifying in the normal way by a different Manager or Partner.`:'Nothing new to record.'};
+ const group=jobs.slice(0,groupSize),remaining=jobs.length-group.length;
+ const view=(list:any[])=>list.map(j=>({row:j.r.row,client:j.c.company_name,pin:j.r.pin,risk:j.r.risk,pep_status:j.r.pep_status,screening_date:j.r.screening_date,review_due:j.r.review_due,screened_by:j.r.by_name})).sort((x,y)=>x.client.localeCompare(y.client));
+ const base={batch_ref:null as any,skipped_existing:skipped,not_ready:chk.not_ready,notices,checked:chk.records.length};
+ if(mode==='preview'){
+  // The rules above were checked for every row. The save itself is tried, without keeping it, on the first group only.
+  for(const j of group){const res=await attempt(tx,false,t=>save(t,j));if(!res.ok)errors.push({row:j.r.row,column:'Clients',issue:`${j.c.company_name}: ${res.reason}`,suggestion:null});}
+  if(errors.length)return failed('Nothing was recorded. These rows cannot be recorded as they are.');
+  return {status:'PREVIEW',...base,clients:view(jobs),recorded:0,would_record:jobs.length,remaining:jobs.length,group_size:PROFILE_GROUP,
+   message:jobs.length?`${jobs.length} KYC profile${jobs.length===1?'':'s'} are ready to record. Nothing has been saved yet.`+(jobs.length>PROFILE_GROUP?` They are recorded in groups of ${PROFILE_GROUP}; the rest are checked as each group is saved.`:''):'Nothing new to record.'};
+ }
+ let failedJob:any=null;
+ const res=await attempt(tx,true,async(t:any)=>{for(const j of group){try{await save(t,j);}catch(e){failedJob=j;throw e;}}});
+ if(!res.ok){errors.push({row:failedJob?.r.row??0,column:'Clients',issue:`${failedJob?.c.company_name||'A client'}: ${res.reason}`,suggestion:null});return failed('This group was not recorded and nothing from it was saved. Fix the row and load the workbook again; clients already recorded are skipped.');}
+ if(group.length)await tx`insert into erp_private.audit_events(actor_auth_id,database_role,table_name,action,record_key,after_values) values(${a.auth_user_id},current_user,'kyc_profile_batches','KYC_PROFILE_BATCH_LOADED',${crypto.randomUUID()},${tx.json({batch_ref:ref,file_name:String(file.name).slice(0,200),recorded:group.length,remaining,skipped_existing:skipped.length,not_ready:chk.not_ready})})`;
+ return {status:'LOADED',...base,batch_ref:group.length?ref:null,clients:view(group),recorded:group.length,would_record:0,remaining,
+  message:group.length?`${group.length} KYC profile${group.length===1?'':'s'} recorded under ${ref}.`+(remaining?` ${remaining} more to record.`:' They still need verifying in the normal way by a different Manager or Partner.'):'Nothing new to record.'};
 }
