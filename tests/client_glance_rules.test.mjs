@@ -16,3 +16,10 @@ test('glance: next actions come from states and open flags only',()=>{
  assert.deepEqual(n.map(x=>[x.kind,x.key]),[['activation','year_end'],['flag','f1']]);assert.match(n[0].text,/Manager confirms|Manager confirm/i);assert.equal(n[1].text,'No tax data: check iTax');
  assert.equal(yearEndLabel(2,2028),'29/02');assert.equal(yearEndLabel(12,2026),'31/12');assert.equal(yearEndLabel(null,2026),'');
 });
+
+import fs from 'node:fs';
+test('activation checks the same four items the glance page shows, and keeps the existing checks',()=>{
+ const eng=fs.readFileSync(new URL('../supabase/functions/staff-workspace-v12/engagement-actions.ts',import.meta.url),'utf8');
+ assert.match(eng,/clientMinimum\(tx,project\.client_id,clientRow\)/);assert.match(eng,/Complete the client set-up before activation/);
+ for(const keep of ['Verify the current client KYC file before activation','Upload and verify a current signed engagement letter PDF','independently posted'])assert.ok(eng.includes(keep),'kept: '+keep);
+});
