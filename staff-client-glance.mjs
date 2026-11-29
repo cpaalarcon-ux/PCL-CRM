@@ -1,6 +1,7 @@
 // Client at a glance (29 Nov 2026). One page that shows what is recorded about a client, what the activation minimum still needs, and what to do next.
 // It reads one server action and shows what that action returns; Managers and Partners can also confirm the year end and work the pending items here.
 // The server and the database enforce every rule again; this file only shows what they allow.
+import {missingPayeCompanions} from './staff-obligation-defaults.mjs?v=20261130-v1';
 export function createGlanceUI(ctx){
  const {esc,field,select,form,modal,request,notice,shortDate}=ctx;
  const state={cid:null,host:null,data:null};
@@ -19,12 +20,13 @@ export function createGlanceUI(ctx){
   const lead=x.lead?`<h3>From the lead</h3><div class="scroll"><table><tbody>${[['Engagement scope',x.lead.engagement_scope],['Proposed fee',x.lead.proposed_fee?`${x.lead.proposed_fee} ${String(x.lead.fee_frequency||'').toLowerCase()}`:''],['Activity code',x.lead.activity_code],['Entity type',x.lead.entity_type],['Registration number',x.lead.registration_number],['Directors',(x.lead.directors||[]).join(', ')],['Expected year end',x.lead.expected_year_end?MONTHS[x.lead.expected_year_end-1]:'']].map(([l,v])=>`<tr><th>${esc(l)}</th><td style="white-space:pre-wrap">${esc(v||'Not recorded')}</td></tr>`).join('')}</tbody></table></div><p class="muted">What the lead stated. None of it is confirmed until recorded and checked on the set-up sections.</p>`:'';
   const kyc=x.kyc?`${x.kyc.verified?'<span class="badge good">KYC verified</span>':'<span class="badge warn">KYC not verified</span>'} · risk ${esc(x.kyc.risk_rating||'not set')} · ${esc(x.kyc.pep_status||'PEP status not set')}${x.kyc.review_due?` · review due ${esc(shortDate(x.kyc.review_due))}`:''}`:'KYC not started';
   const obl=x.obligations.length?x.obligations.map(o=>`${esc(o.obligation_code)} (${esc(o.applicable==='YES'?'confirmed':o.applicable==='NO'?'not applicable':'to confirm')})`).join(', '):'None recorded yet';
+  const gap=missingPayeCompanions(x.obligations.map(o=>o.obligation_code)),suggest=gap.length?`<p class="info">This client has PAYE. By the firm’s default it normally also has ${esc(gap.join(', '))}. Add them in the tax profile as “to confirm” and confirm each one, or leave them out if they do not apply.</p>`:'';
   const act=x.activities.length?x.activities.map(a=>`${esc(a.activity_name)} (${esc(a.pack_code)})`).join(', '):'None recorded yet';
   const manage=x.can_manage?`<div class="actions">${btn('year_end','Confirm the year end',id)}${btn('flag','Add a pending item',id)}</div>`:'';
   return `<p class="info">${x.ready_for_activation?'The activation minimum is complete.':'The activation minimum is not complete yet.'} A signed engagement letter is still needed on each project, and the chart of accounts and opening trial balance are checked before posting.</p>
   <h3>Activation minimum</h3><div class="scroll"><table><tbody>${rows}</tbody></table></div>
   <h3>Next actions</h3>${next}${manage}
-  <h3>The client</h3><div class="scroll"><table><tbody><tr><th>KRA PIN</th><td>${esc(c.kra_pin||'Not recorded')}</td></tr><tr><th>Sector and branch</th><td>${esc([c.primary_sector,c.branch_location].filter(Boolean).join(' · '))}</td></tr><tr><th>Year end</th><td>${ye}</td></tr><tr><th>KYC</th><td>${kyc}</td></tr><tr><th>Owners recorded</th><td>${esc(String(x.owners))}</td></tr><tr><th>Activities</th><td>${act}</td></tr><tr><th>Obligations</th><td>${obl}</td></tr></tbody></table></div>${lead}`;
+  <h3>The client</h3><div class="scroll"><table><tbody><tr><th>KRA PIN</th><td>${esc(c.kra_pin||'Not recorded')}</td></tr><tr><th>Sector and branch</th><td>${esc([c.primary_sector,c.branch_location].filter(Boolean).join(' · '))}</td></tr><tr><th>Year end</th><td>${ye}</td></tr><tr><th>KYC</th><td>${kyc}</td></tr><tr><th>Owners recorded</th><td>${esc(String(x.owners))}</td></tr><tr><th>Activities</th><td>${act}</td></tr><tr><th>Obligations</th><td>${obl}</td></tr></tbody></table></div>${suggest}${lead}`;
  }
  async function paint(host,cid){
   state.cid=cid;state.host=host;host.innerHTML='<p class="muted">Loading…</p>';
@@ -44,11 +46,16 @@ export function createGlanceUI(ctx){
   modal('Resolve this item',form('<label class="full">How was it resolved? *<textarea name="note" required minlength="5" maxlength="1000"></textarea></label>','Resolve'),
    f=>request({action:'flag_resolve',flag_id:flagId,resolution_note:f.get('note')}),()=>repaint(),{refreshWorkspace:false,successMessage:'Resolved.'});
  }
+ function bulk(){
+  modal('Pending items by PIN list',form(select('flag_type','Kind *',KINDS.filter(k=>k[0]!=='PENDING_COMPLIANCE_CONFIRMATION'),'')+`<label class="full">What needs doing? *<textarea name="description" required minlength="3" maxlength="1000"></textarea></label><label class="full">KRA PINs, one per line *<textarea name="pins" required rows="8"></textarea></label><p class="info full">Each client gets one open item. A client that already has the same open item is skipped. PINs that are not on a client you can see are listed afterwards.</p>`,'Add'),
+   f=>request({action:'flag_add_many',flag_type:f.get('flag_type'),description:f.get('description'),pins:f.get('pins')}),r=>{const bits=[`${r?.added??0} added`,`${r?.already_open??0} already open`];if(r?.not_found?.length)bits.push(`not found: ${r.not_found.join(', ')}`);if(r?.not_pins?.length)bits.push(`not a KRA PIN: ${r.not_pins.join(', ')}`);notice(bits.join(' · '));},{refreshWorkspace:false});
+ }
  async function handle(a,id){
+  if(a==='bulk')return bulk();
   if(a==='year_end')return yearEnd(id);
   if(a==='flag')return addFlag(id);
   if(a==='resolve')return resolve(id);
  }
- if(typeof document!=='undefined')document.addEventListener('click',async e=>{const b=e.target.closest?.('[data-glance]');if(!b)return;e.preventDefault();try{await handle(b.dataset.glance,b.dataset.id);}catch(err){notice(err.message,true);}});
+ if(typeof document!=='undefined')document.addEventListener('click',async e=>{if(e.target.closest?.('[data-glance-bulk]')){e.preventDefault();try{bulk();}catch(err){notice(err.message,true);}return;}const b=e.target.closest?.('[data-glance]');if(!b)return;e.preventDefault();try{await handle(b.dataset.glance,b.dataset.id);}catch(err){notice(err.message,true);}});
  return {paint,handle,html};
 }
