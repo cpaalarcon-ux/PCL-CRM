@@ -38,7 +38,7 @@ export async function kycProfileBatchStage(tx:any,a:any,f:FormData){
  // A client that already has a KYC profile is set aside before any row is checked, so an unfinished row for such a client cannot hold up the rest of the file.
  const skipped:any[]=[],todo:any[]=[];
  for(const r of rows){const m=byPin.get(String(r.values.pin||'').replace(/\s+/g,'').toUpperCase())||[];if(m.length===1&&m[0].has_kyc)skipped.push({row:r.row,client:m[0].company_name,reason:'Already has a KYC profile. Left unchanged.'});else todo.push(r);}
- const staff=await tx`select staff_id,full_name from erp_private.staff_members where deleted_at is null and access_status='Active'`;
+ const staff=await tx`select staff_id,full_name from erp_private.active_staff_names()`;
  const chk=checkProfileRows(todo,{staff,today:today()}),errors:any[]=[...chk.errors],notices:any[]=[...chk.notices];
  const failed=(message:string)=>({status:'VALIDATION_FAILED',message,errors,notices,checked:chk.records.length});
  if(errors.length)return failed('Nothing was recorded. Fix these rows in the workbook and upload it again.');

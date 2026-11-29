@@ -30,7 +30,7 @@ export async function kycEvidenceBatchStage(tx:any,a:any,f:FormData){
   const raw=heads.map((_,i)=>val(sheet.getRow(r).getCell(i+1)));if(raw.every(v=>v==null||String(v).trim()===''))continue;
   const values:any={};heads.forEach((h,i)=>{if(COLUMNS.includes(h))values[h]=raw[i];});rows.push({row:r,values});
  }
- const rules=await kycRules(tx),staff=await tx`select staff_id,full_name from erp_private.staff_members where deleted_at is null and access_status='Active'`;
+ const rules=await kycRules(tx),staff=await tx`select staff_id,full_name from erp_private.active_staff_names()`;
  const chk=checkEvidenceRows(rows,{rules,staff,today:today()}),errors:any[]=[...chk.errors],notices:any[]=[...chk.notices];
  const failed=(message:string)=>({status:'VALIDATION_FAILED',message,errors,notices,checked:chk.records.length});
  if(errors.length)return failed('Nothing was recorded. Fix these rows in the workbook and upload it again.');
