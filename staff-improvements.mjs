@@ -8,7 +8,7 @@ import {createScopeUI} from './staff-engagement-scope.mjs?v=20261121-scope-v1';
 import {createOnboardingAllocUI} from './staff-onboarding-alloc.mjs?v=20261209-onb-v1&screen=20261211-v1&names=20261127-v1';
 import {createClientTeamUI} from './staff-client-team.mjs?v=20261212-team-v2';
 import {createUnderstandingUI} from './staff-understanding.mjs?v=20261121-und-v1';
-import {createGlanceUI} from './staff-client-glance.mjs?v=20261130-glance-v3';
+import {createGlanceUI} from './staff-client-glance.mjs?v=20261130-glance-v4';
 import {createKycGridUI} from './staff-kyc-grid.mjs?v=20261122-loc-v1';
 import {createComplianceUI} from './staff-compliance.mjs?v=20261121-comply-v1';
 import {createAmlUI} from './staff-aml.mjs?v=20261121-fill-v1';

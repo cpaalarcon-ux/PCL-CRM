@@ -21,9 +21,9 @@ test('glance tab is wired into the client file',()=>{
 });
 test('pending items by PIN list: button for leaders on the Clients page, handler, and cache tokens bumped',()=>{
  const pilot=fs.readFileSync(new URL('../staff-pilot.mjs',import.meta.url),'utf8'),ui=fs.readFileSync(new URL('../staff-client-glance.mjs',import.meta.url),'utf8');
- assert.match(pilot,/data-glance-bulk[^>]*>Pending items by PIN list/);assert.ok((pilot.match(/glance=20261130-v3/g)||[]).length>=2);
+ assert.match(pilot,/data-glance-bulk[^>]*>Pending items by PIN list/);assert.ok((pilot.match(/glance=20261130-v4/g)||[]).length>=2);
  assert.match(ui,/action:'flag_add_many'/);assert.match(ui,/KINDS\.filter\(k=>k\[0\]!=='PENDING_COMPLIANCE_CONFIRMATION'\)/);
- assert.match(fs.readFileSync(new URL('../staff-improvements.mjs',import.meta.url),'utf8'),/glance-v3/);
+ assert.match(fs.readFileSync(new URL('../staff-improvements.mjs',import.meta.url),'utf8'),/glance-v4/);
 });
 import {missingPayeCompanions,PAYE_COMPANIONS} from '../staff-obligation-defaults.mjs';
 test('PAYE brings Housing levy, SHIF, NSSF and NITA as a suggestion only',()=>{
@@ -31,4 +31,8 @@ test('PAYE brings Housing levy, SHIF, NSSF and NITA as a suggestion only',()=>{
  assert.deepEqual(missingPayeCompanions(['PAYE','NSSF']),['Housing levy','SHIF','NITA']);assert.deepEqual(missingPayeCompanions(['VAT']),[]);assert.deepEqual(missingPayeCompanions(['PAYE',...PAYE_COMPANIONS]),[]);assert.deepEqual(missingPayeCompanions(null),[]);
  const h=createGlanceUI(ctx).html({...base,obligations:[{obligation_code:'PAYE',applicable:'TO_CONFIRM'}]});assert.match(h,/also has Housing levy, SHIF, NSSF, NITA/);
  assert.doesNotMatch(createGlanceUI(ctx).html({...base,obligations:[{obligation_code:'VAT',applicable:'YES'}]}),/also has/);
+});
+test('Clients screen has the bulk import and bulk confirm buttons',()=>{
+ const pilot=fs.readFileSync(new URL('../staff-pilot.mjs',import.meta.url),'utf8');
+ assert.match(pilot,/data-setup-import[^>]*>Bulk Import Setup Data/);assert.match(pilot,/data-setup-confirm-list[^>]*>Bulk Confirm Year Ends/);
 });
