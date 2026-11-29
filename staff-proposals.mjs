@@ -9,7 +9,7 @@ export const canPropose=role=>PROPOSER_ROLES.includes(role);
 export function addClientButton(data){
  const {category_code:role,restricted_rights:rights}=data.me||{};
  if(rights?.includes('client.details')||!canUseAction(rights,{action:'client_save'},'clients'))return '';
- if(['MANAGER','PARTNER'].includes(role))return '<button type="button" class="primary" data-new="client">+ Add client</button>'+(canUseAction(rights,{action:'compliance_evidence_save'},'clients')?'<button type="button" class="secondary" data-kyc-evidence="start">Load KYC evidence from Excel</button>':'');
+ if(['MANAGER','PARTNER'].includes(role))return '<button type="button" class="primary" data-new="client">+ Add client</button>'+(canUseAction(rights,{action:'compliance_evidence_save'},'clients')?'<button type="button" class="secondary" data-kyc-profile="start">Load KYC profiles from Excel</button><button type="button" class="secondary" data-kyc-evidence="start">Load KYC evidence from Excel</button>':'');
  if(!canPropose(role)||!data.firms?.length||(role==='ASSISTANT'&&!assistantEntryOpen(data)))return '';
  return '<button type="button" class="primary" data-propose="new-client">+ Add client</button><button type="button" class="secondary" data-propose="client-batch">Propose clients from Excel</button><button type="button" class="secondary" data-propose="owner-batch">Propose owners and contacts from Excel</button><button type="button" class="secondary" data-propose="owner-amend">Propose owner share changes from Excel</button>';
 }
@@ -58,6 +58,11 @@ export function ownerBatchResultHtml(out,esc=v=>String(v??'')){
  const skipped=out.skipped_existing||[],notices=out.notices||[];
  return `<p class="info">${esc(out.message)}</p><p>Owners proposed: <b>${esc(out.owners)}</b> · Contacts proposed: <b>${esc(out.contacts)}</b> · Already on file or waiting (left unchanged): <b>${skipped.length}</b>${notices.length?` · Values not recorded: <b>${notices.length}</b>`:''}</p>${notices.length?`<p><b>Not recorded</b></p><ul>${notices.slice(0,50).map(x=>`<li>Row ${esc(x.row)} · ${esc(x.column)}: ${esc(x.issue)}</li>`).join('')}</ul>${notices.length>50?`<p class="muted">Showing the first 50 of ${notices.length}.</p>`:''}`:''}`;
 }
+export function kycProfileResultHtml(out,esc=v=>String(v??'')){
+ const skipped=out.skipped_existing||[],clients=out.clients||[],loaded=out.status==='LOADED';
+ const rows=clients.map(c=>`<tr><td><b>${esc(c.client)}</b><br><small>${esc(c.pin)}</small></td><td>${esc(c.risk)}</td><td>${esc(c.pep_status)}</td><td>${esc(c.screening_date)}</td><td>${esc(c.review_due)}</td><td>${esc(c.screened_by)}</td></tr>`).join('');
+ return `<p class="info">${esc(out.message)}</p>${out.not_ready?`<p>Rows with no screening entered yet, left for a later load: <b>${esc(out.not_ready)}</b></p>`:''}${rows?`<table><thead><tr><th>Client</th><th>Risk</th><th>PEP status</th><th>Screened on</th><th>Next review (default)</th><th>Screened by</th></tr></thead><tbody>${rows}</tbody></table><p><small>The next review date is a default: 24 months for a Low-risk client who is not a PEP, 12 months otherwise. Change it on the client’s KYC file if the firm’s policy differs.</small></p>`:''}${skipped.length?`<p>Already have a KYC profile, left unchanged: <b>${skipped.length}</b></p><details><summary>Show them</summary><ul>${skipped.map(x=>`<li>Row ${esc(x.row)} · ${esc(x.client)}</li>`).join('')}</ul></details>`:''}${!loaded&&out.would_record?'<p><button type="button" class="primary" data-kyc-profile="load">Record these profiles</button></p>':''}`;
+}
 export function kycEvidenceResultHtml(out,esc=v=>String(v??'')){
  const skipped=out.skipped_existing||[],clients=out.clients||[],loaded=out.status==='LOADED';
  const rows=clients.map(c=>`<tr><td><b>${esc(c.client)}</b></td><td>${c.documents.map(d=>`${esc(d.document)} (${esc(d.form)}${d.reference?' · '+esc(d.reference):''})`).join('<br>')}</td></tr>`).join('');
@@ -91,10 +96,36 @@ function syncPick(){
  bar.hidden=!st.count;document.getElementById('pickCount').textContent=`${st.count} ticked`;
  bar.querySelector('[data-pick-run="check"]').hidden=!st.check.length;bar.querySelector('[data-pick-run="approve"]').hidden=!st.approve.length;
 }
-let pendingKycWorkbook=null;
+let pendingKycWorkbook=null,pendingKycProfileWorkbook=null;
 export function bindProposals(ctx){
  const {esc,field,select,options,form,modal,request,data}=ctx;
  document.addEventListener('click',async e=>{
+  if(e.target.closest('[data-kyc-profile="start"]')){
+   if(!['MANAGER','PARTNER'].includes(data().me?.category_code))return;
+   modal('Load KYC profiles from an Excel workbook',form(
+    '<p class="info full">Use the “Clients” sheet of the client workbook. Every client with a risk rating, PEP status, conflict review, screening date, result and the colleague who screened is checked first; nothing is saved at this step. Clients with nothing entered yet are left for a later load, and clients that already have a KYC profile are never overwritten. You see what would be recorded for each client, then confirm. You are recorded as the person who loaded it; a different Manager or Partner verifies each file afterwards, and PEP or High-risk clients still need enhanced due diligence approval.</p>'+
+    field('file','Workbook (.xlsx) *','','file','required accept=".xlsx"'),
+    'Check and preview'
+   ),async f=>{
+    const file=f.get('file');if(!file||!file.name)throw Error('Choose the workbook.');
+    pendingKycProfileWorkbook=file;
+    const up=new FormData();up.set('file',file);up.set('mode','preview');
+    const out=await request(up,{file:true,uploadKind:'kyc_profile_batch'});
+    if(out.status==='VALIDATION_FAILED'){setTimeout(()=>modal('Nothing was recorded',batchIssuesHtml(out,esc)),20);return;}
+    setTimeout(()=>modal('Preview: nothing saved yet',kycProfileResultHtml(out,esc)),20);
+   },undefined,{successMessage:'Workbook checked. See the preview.'});
+   return;
+  }
+  if(e.target.closest('[data-kyc-profile="load"]')){
+   if(!pendingKycProfileWorkbook||!['MANAGER','PARTNER'].includes(data().me?.category_code))return;
+   const btn=e.target.closest('button');btn.disabled=true;
+   const up=new FormData();up.set('file',pendingKycProfileWorkbook);up.set('mode','load');
+   try{const out=await request(up,{file:true,uploadKind:'kyc_profile_batch'});pendingKycProfileWorkbook=null;
+    if(out.status==='VALIDATION_FAILED'){modal('Nothing was recorded',batchIssuesHtml(out,esc));return;}
+    modal('KYC profiles recorded',kycProfileResultHtml(out,esc));}
+   catch(err){btn.disabled=false;modal('Nothing was recorded',`<p class="missing">${esc(err.message||'The profiles could not be recorded.')}</p>`);}
+   return;
+  }
   if(e.target.closest('[data-kyc-evidence="start"]')){
    if(!['MANAGER','PARTNER'].includes(data().me?.category_code))return;
    modal('Load KYC evidence from an Excel workbook',form(
