@@ -1,0 +1,54 @@
+// Client at a glance (29 Nov 2026). One page that shows what is recorded about a client, what the activation minimum still needs, and what to do next.
+// It reads one server action and shows what that action returns; Managers and Partners can also confirm the year end and work the pending items here.
+// The server and the database enforce every rule again; this file only shows what they allow.
+export function createGlanceUI(ctx){
+ const {esc,field,select,form,modal,request,notice,shortDate}=ctx;
+ const state={cid:null,host:null,data:null};
+ const MONTHS=['January','February','March','April','May','June','July','August','September','October','November','December'];
+ const KINDS=[['PENDING_PEP_SCREENER','PEP status or named screener'],['PENDING_SCOPE','Firm scope unclear'],['PENDING_OWNERSHIP_REVIEW','Ownership review pending'],['PENDING_ITAX_CHECK','iTax check pending'],['PENDING_REVIEW','Other review pending'],['PENDING_COMPLIANCE_CONFIRMATION','Compliance Lead to confirm']];
+ const kindLabel=k=>(KINDS.find(x=>x[0]===k)||[k,k])[1];
+ const SOURCES=[['BRS','BRS (company registry)'],['KRA','KRA (iTax profile)'],['CLIENT','The client']];
+ const badge=s=>`<span class="badge ${s==='Done'?'good':s==='Proposed'?'warn':'bad'}">${esc(s==='Done'?'Done':s==='Proposed'?'Proposed':'Missing')}</span>`;
+ const btn=(a,l,id='',extra='')=>`<button type="button" data-glance="${a}" data-id="${esc(id)}" ${extra}>${esc(l)}</button>`;
+ const NAMES={identity:'Legal identity',owners_kyc:'Owners and KYC',activities:'Services and activities',year_end:'Year end'};
+ function html(x){
+  const c=x.client,id=c.client_id,m=x.minimum;
+  const ye=x.year_end?`${esc(MONTHS[x.year_end.month-1])} · confirmed by ${esc(x.year_end.confirmed_by_name||'a Manager')} against ${esc(x.year_end.source)} (${esc(x.year_end.reference)}) on ${esc(shortDate(x.year_end.confirmed_at))}`:(c.year_end_month?`${esc(MONTHS[c.year_end_month-1])} on the record, <b>not yet confirmed</b>`:'Not recorded');
+  const rows=Object.keys(NAMES).map(k=>`<tr><th>${esc(NAMES[k])}</th><td>${badge(m[k])}</td></tr>`).join('');
+  const next=x.next_actions.length?`<ol>${x.next_actions.map(n=>`<li><b>${esc(n.kind==='flag'?kindLabel(n.label):NAMES[n.key]||n.label)}</b> · ${esc(n.text)}${n.kind==='flag'&&x.can_manage?` ${btn('resolve','Resolve',n.key)}`:''}</li>`).join('')}</ol>`:'<p class="muted">Nothing is waiting. The activation minimum is complete.</p>';
+  const lead=x.lead?`<h3>From the lead</h3><div class="scroll"><table><tbody>${[['Engagement scope',x.lead.engagement_scope],['Proposed fee',x.lead.proposed_fee?`${x.lead.proposed_fee} ${String(x.lead.fee_frequency||'').toLowerCase()}`:''],['Activity code',x.lead.activity_code],['Entity type',x.lead.entity_type],['Registration number',x.lead.registration_number],['Directors',(x.lead.directors||[]).join(', ')],['Expected year end',x.lead.expected_year_end?MONTHS[x.lead.expected_year_end-1]:'']].map(([l,v])=>`<tr><th>${esc(l)}</th><td style="white-space:pre-wrap">${esc(v||'Not recorded')}</td></tr>`).join('')}</tbody></table></div><p class="muted">What the lead stated. None of it is confirmed until recorded and checked on the set-up sections.</p>`:'';
+  const kyc=x.kyc?`${x.kyc.verified?'<span class="badge good">KYC verified</span>':'<span class="badge warn">KYC not verified</span>'} · risk ${esc(x.kyc.risk_rating||'not set')} · ${esc(x.kyc.pep_status||'PEP status not set')}${x.kyc.review_due?` · review due ${esc(shortDate(x.kyc.review_due))}`:''}`:'KYC not started';
+  const obl=x.obligations.length?x.obligations.map(o=>`${esc(o.obligation_code)} (${esc(o.applicable==='YES'?'confirmed':o.applicable==='NO'?'not applicable':'to confirm')})`).join(', '):'None recorded yet';
+  const act=x.activities.length?x.activities.map(a=>`${esc(a.activity_name)} (${esc(a.pack_code)})`).join(', '):'None recorded yet';
+  const manage=x.can_manage?`<div class="actions">${btn('year_end','Confirm the year end',id)}${btn('flag','Add a pending item',id)}</div>`:'';
+  return `<p class="info">${x.ready_for_activation?'The activation minimum is complete.':'The activation minimum is not complete yet.'} A signed engagement letter is still needed on each project, and the chart of accounts and opening trial balance are checked before posting.</p>
+  <h3>Activation minimum</h3><div class="scroll"><table><tbody>${rows}</tbody></table></div>
+  <h3>Next actions</h3>${next}${manage}
+  <h3>The client</h3><div class="scroll"><table><tbody><tr><th>KRA PIN</th><td>${esc(c.kra_pin||'Not recorded')}</td></tr><tr><th>Sector and branch</th><td>${esc([c.primary_sector,c.branch_location].filter(Boolean).join(' · '))}</td></tr><tr><th>Year end</th><td>${ye}</td></tr><tr><th>KYC</th><td>${kyc}</td></tr><tr><th>Owners recorded</th><td>${esc(String(x.owners))}</td></tr><tr><th>Activities</th><td>${act}</td></tr><tr><th>Obligations</th><td>${obl}</td></tr></tbody></table></div>${lead}`;
+ }
+ async function paint(host,cid){
+  state.cid=cid;state.host=host;host.innerHTML='<p class="muted">Loading…</p>';
+  try{state.data=await request({action:'client_glance',client_id:cid});host.innerHTML=html(state.data);}
+  catch(e){host.innerHTML=`<p class="info">${esc(e.message||'The client summary could not be loaded.')}</p>`;}
+ }
+ const repaint=()=>state.host&&state.cid?paint(state.host,state.cid):null;
+ function yearEnd(id){
+  modal('Confirm the year end',form(select('year_end_month','Year-end month *',MONTHS.map((n,i)=>[String(i+1),n]),state.data?.client?.year_end_month?String(state.data.client.year_end_month):'')+select('source','Confirmed against *',SOURCES,'')+field('source_reference','Reference *','','text','required minlength="5" maxlength="300"')+'<p class="info full">Give the document, the iTax profile date or the client’s letter you checked. A year end is not confirmed without a source and a reference. Your name and the date are recorded.</p>','Confirm'),
+   f=>request({action:'year_end_confirm',client_id:id,year_end_month:f.get('year_end_month'),source:f.get('source'),source_reference:f.get('source_reference')}),()=>repaint(),{refreshWorkspace:false,successMessage:'Year end confirmed.'});
+ }
+ function addFlag(id){
+  modal('Add a pending item',form(select('flag_type','Kind *',KINDS,'')+`<label class="full">What needs doing? *<textarea name="description" required minlength="3" maxlength="1000"></textarea></label>`,'Add'),
+   f=>request({action:'flag_add',client_id:id,flag_type:f.get('flag_type'),description:f.get('description')}),()=>repaint(),{refreshWorkspace:false,successMessage:'Pending item added.'});
+ }
+ function resolve(flagId){
+  modal('Resolve this item',form('<label class="full">How was it resolved? *<textarea name="note" required minlength="5" maxlength="1000"></textarea></label>','Resolve'),
+   f=>request({action:'flag_resolve',flag_id:flagId,resolution_note:f.get('note')}),()=>repaint(),{refreshWorkspace:false,successMessage:'Resolved.'});
+ }
+ async function handle(a,id){
+  if(a==='year_end')return yearEnd(id);
+  if(a==='flag')return addFlag(id);
+  if(a==='resolve')return resolve(id);
+ }
+ if(typeof document!=='undefined')document.addEventListener('click',async e=>{const b=e.target.closest?.('[data-glance]');if(!b)return;e.preventDefault();try{await handle(b.dataset.glance,b.dataset.id);}catch(err){notice(err.message,true);}});
+ return {paint,handle,html};
+}

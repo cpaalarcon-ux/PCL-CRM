@@ -36,6 +36,9 @@ export function effectiveStaffAreas(role,restricted=[]){
 
 const PREFIX_AREAS=[
   [/^lead_/, 'leads'],
+  [/^client_glance$/, 'clients'],
+  [/^flag_/, 'clients'],
+  [/^year_end_/, 'clients'],
   [/^(?:staff_save|staff_disable|staff_access_|staff_right_|staff_rights_|account_link|manager_password_reset_targets|master_staff_)/,'staff_access'],
   [/^(?:firm_save|firm_details|practice_|firm_logo|sector_save|settings_hub_|settings_overview_|settings_record_|settings_owners_|settings_approval(?:s)?_|settings_starter_|bank_starter_confirm_|reference_|holiday_|deadline_|go_live_|policy_(?:sign|revoke)|rate_(?:save|approve|impact|test|legal_confirm)|tax_manager_|tax_role_|annual_due_rule_|release_(?:check_save|read))/, 'settings'],
   [/^(?:client_save|onboarding_batch_|onboarding_template_|client_lifecycle|client_status_set|client_held_work|client_routing_|client_vault_|client_master_|aml_|client_setup_|bulk_setup_|client_year_rollover_|client_holder_|client_template_|client_comm_|client_scope_|client_onboarding_alloc_|client_team_|client_batch_|owner_batch_|client_understanding_|client_pf_|client_register_|client_card_flags$|client_work_ready$|client_status_policy_|kyc_proposal_|client_proposal_|client_classify_|compliance_|edd_approve|owner_add|owner_share_amend|party_add|party_end|group_profile_save|licence_add|licence_end|contact_save|tax_profile_|v3_client_|v3_identity_|v3_activity_|v3_activities_|v3_stock_|v3_books_pack_|v3_vat_|v3_category_|v3_bank_|v3_opening_balance|v3_partners_add)/,'clients'],
