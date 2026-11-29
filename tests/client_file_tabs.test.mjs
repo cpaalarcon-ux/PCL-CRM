@@ -8,7 +8,7 @@ const data={me:{category_code:'MANAGER'},clients:[{client_id:'c1',company_name:'
 const ctx=(over={})=>({data,clientId:'c1',esc,shortDate:x=>String(x).slice(0,10),badge:s=>esc(s),staffName:id=>id,structureLabel:()=>'',leader:true,...over});
 
 test('seven tabs; Set-up sits after Projects & Tasks and Tax Obligations is now Tax & returns',()=>{
- assert.deepEqual(PROFILE_TABS.map(x=>x[0]),['overview','contacts','projects','setup','documents','activity','tax','aml','understanding']);
+ assert.deepEqual(PROFILE_TABS.map(x=>x[0]),['overview','glance','contacts','projects','setup','documents','activity','tax','aml','understanding']);
  assert.equal(PROFILE_TABS.find(x=>x[0]==='setup')[1],'Set-up');assert.equal(PROFILE_TABS.find(x=>x[0]==='tax')[1],'Tax & returns');
 });
 
