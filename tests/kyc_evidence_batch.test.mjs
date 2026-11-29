@@ -67,6 +67,16 @@ test('evidence loader: Manager or Partner previews, then records physical and on
  assert.equal((await tx`select count(*)::int n from erp_private.audit_events where action='KYC_EVIDENCE_BATCH_LOADED'`)[0].n,1);
  // 5. The same file again records nothing new.
  const again=await stage('MANAGER',await upload(sheet(good),'load'));assert.equal(again.recorded,0);assert.equal(again.skipped_existing.length,3);assert.equal(again.batch_ref,null);assert.equal(await count(),3);
+ // 5b. Large files are recorded one group of whole clients at a time. The same file is sent again until nothing remains; the batch reference ties the groups together.
+ await as('MANAGER',a=>engagementAction(tx,a,{...profile,client_id:C3}));
+ const more=[{...base,document_reference:'PIN-G1'},{...base,client_name:'Fictional Two Ltd',kra_pin:'P000000022B',document_reference:'PIN-G2'},{...base,client_name:'Fictional Three Ltd',kra_pin:'P000000029J',document_reference:'PIN-G3'}];
+ const grp=async(extra)=>{const f=await upload(sheet(more),'load');for(const [k,v] of Object.entries(extra))f.set(k,v);return f;};
+ const gp=await stage('MANAGER',await upload(sheet(more),'preview'));assert.equal(gp.would_record,3);assert.equal(gp.remaining,3);assert.equal(await count(),3);
+ const g1=await stage('MANAGER',await grp({limit:'1'}));assert.equal(g1.status,'LOADED');assert.equal(g1.recorded,1);assert.equal(g1.remaining,2);assert.equal(g1.clients.length,1);assert.match(g1.batch_ref,/^KE-\d{8}-/);assert.equal(await count(),4);
+ const g2=await stage('MANAGER',await grp({limit:'1',batch_ref:g1.batch_ref}));assert.equal(g2.recorded,1);assert.equal(g2.remaining,1);assert.equal(g2.batch_ref,g1.batch_ref);
+ const g3=await stage('MANAGER',await grp({limit:'1',batch_ref:g1.batch_ref}));assert.equal(g3.recorded,1);assert.equal(g3.remaining,0);assert.equal(await count(),6);
+ assert.equal((await tx`select count(*)::int n from erp_private.audit_events where action='KYC_EVIDENCE_BATCH_LOADED' and after_values->>'batch_ref'=${g1.batch_ref}`)[0].n,3);
+ const g4=await stage('MANAGER',await grp({limit:'1',batch_ref:g1.batch_ref}));assert.equal(g4.recorded,0);assert.equal(g4.remaining,0);assert.equal(await count(),6);
  // 6. The loader does not verify the KYC file.
  assert.equal((await tx`select count(*)::int n from erp_private.client_compliance where verified_by is not null`)[0].n,0);
 });
