@@ -80,3 +80,11 @@ test('evidence loader: Manager or Partner previews, then records physical and on
  // 6. The loader does not verify the KYC file.
  assert.equal((await tx`select count(*)::int n from erp_private.client_compliance where verified_by is not null`)[0].n,0);
 });
+
+test('evidence rules: the printed document date is optional; the date the firm saw it is used instead',()=>{
+ const r=checkEvidenceRows(rows([{...phys,date_on_document:''},{client_name:'Fictional One Ltd',document_type:'KRA PIN',form:'Online',online_source:'iTax',online_reference:'TCC-9',checked_by:'fictional seller',checked_on:'2026-11-20'}]),ctx);
+ assert.deepEqual(r.errors,[]);assert.equal(r.records[0].evidence_date,'2026-11-20');assert.equal(r.records[1].evidence_date,'2026-11-20');
+ const given=checkEvidenceRows(rows([phys]),ctx);assert.equal(given.records[0].evidence_date,'2019-03-04');
+ const e=checkEvidenceRows(rows([{...phys,date_on_document:'',expiry_date:'01/01/2020'}]),ctx);assert.match(JSON.stringify(e.errors),/expiry date is before the date the document was seen/);
+ assert.match(JSON.stringify(checkEvidenceRows(rows([{...phys,date_on_document:'soon'}]),ctx).errors),/“soon” is not a date/);
+});
