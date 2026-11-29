@@ -4,7 +4,7 @@ import {docRequestShell} from './staff-doc-requests.mjs?v=20261109-dr-v1';
 import {lifecycleBar,routingCard,lifecycleBadge,commAccessCard,commExternalAllowed} from './staff-client-lifecycle.mjs?v=20261109-ptm-v1&rev=20261119-nav&status=20261127-v1';
 import {clientSpine,spineHtml} from './staff-setup-spine.mjs?v=20261118-ready-v1';
 import {gatesHtml} from './staff-work-ready.mjs?v=20261118-ready-v1';
-export const PROFILE_TABS=[['overview','Overview'],['contacts','Contacts'],['projects','Projects & Tasks'],['setup','Set-up'],['documents','Documents / KYC'],['activity','Communication & Activity'],['tax','Tax & returns'],['aml','AML scope'],['understanding','Understanding the client']];
+export const PROFILE_TABS=[['overview','Overview'],['glance','At a glance'],['contacts','Contacts'],['projects','Projects & Tasks'],['setup','Set-up'],['documents','Documents / KYC'],['activity','Communication & Activity'],['tax','Tax & returns'],['aml','AML scope'],['understanding','Understanding the client']];
 
 export function clientProfile(ctx){
  const {data:d,clientId,tab='overview',esc,shortDate,badge,staffName,structureLabel,progress,status,step,leader,wr,requireChart}=ctx;
@@ -42,6 +42,7 @@ export function clientProfile(ctx){
   },
   credentials:()=>host('credentials'),
   aml:()=>host('aml'),
+  glance:()=>host('glance'),
   understanding:()=>host('understanding'),
   setup:()=>`${leader?host('setup'):''}`,
   tax:()=>{

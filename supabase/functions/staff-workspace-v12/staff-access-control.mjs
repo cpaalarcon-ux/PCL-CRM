@@ -36,6 +36,7 @@ export function effectiveStaffAreas(role,restricted=[]){
 
 const PREFIX_AREAS=[
   [/^lead_/, 'leads'],
+  [/^client_glance$/, 'clients'],
   [/^flag_/, 'clients'],
   [/^year_end_/, 'clients'],
   [/^(?:staff_save|staff_disable|staff_access_|staff_right_|staff_rights_|account_link|manager_password_reset_targets|master_staff_)/,'staff_access'],

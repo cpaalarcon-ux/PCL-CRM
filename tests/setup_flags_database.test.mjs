@@ -44,4 +44,13 @@ test('Data flags and year-end confirmation: who may act, what is refused, what i
  await act('PARTNER',{action:'year_end_confirm',client_id:C1,year_end_month:6,source:'CLIENT',source_reference:'Client letter dated 2026-11-20'});
  const ye=await act('MANAGER',{action:'year_end_list',client_id:C1});assert.equal(ye.history.length,2);assert.equal(ye.current.year_end_month,6);assert.equal(ye.current.source,'CLIENT');assert.equal(ye.current.confirmed_by_name,'Fictional PARTNER');
  assert.equal((await tx`select count(*)::int n from erp_private.audit_events where action='YEAR_END_CONFIRMED'`)[0].n,2);
+
+ const {clientGlanceAction}=await import('../supabase/functions/staff-workspace-v12/client-glance-actions.ts');
+ const g=await as('MANAGER',a=>clientGlanceAction(tx,a,{action:'client_glance',client_id:C1}));
+ assert.equal(g.can_manage,true);assert.equal(g.client.company_name,'Fictional Flag One Ltd');assert.equal(g.year_end.month,6);assert.equal(g.year_end.source,'CLIENT');assert.equal(g.year_end.confirmed_by_name,'Fictional PARTNER');
+ assert.equal(g.minimum.year_end,'Done');assert.equal(g.minimum.identity,'Missing','no registration number or entity recorded');assert.equal(g.ready_for_activation,false);
+ assert.deepEqual(g.flags.map(f=>f.flag_type),['PENDING_ITAX_CHECK']);assert.ok(g.next_actions.some(x=>x.kind==='flag'));assert.ok(g.next_actions.some(x=>x.key==='identity'));
+ const g2=await as('MANAGER',a=>clientGlanceAction(tx,a,{action:'client_glance',client_id:C2}));assert.equal(g2.year_end,null);assert.equal(g2.minimum.year_end,'Missing');
+ const gs=await as('SUPERVISOR',a=>clientGlanceAction(tx,a,{action:'client_glance',client_id:C1})).catch(e=>e);
+ assert.ok(gs instanceof Error||gs.flags.length===0,'a Supervisor never sees the flags');
 });
