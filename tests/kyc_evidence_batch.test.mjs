@@ -18,7 +18,8 @@ test('evidence rules: headings, dates and each form are read and every problem n
  assert.equal(headKey('Document reference (number on the document) *'),'document_reference');assert.equal(headKey('Client name *'),'client_name');assert.equal(headKey('Sighted by (staff name) *'),'sighted_by');
  assert.equal(readDate('04/03/2019'),'2019-03-04');assert.equal(readDate('2019-03-04'),'2019-03-04');assert.equal(readDate('31/02/2019'),null);assert.equal(readDate('4/3/19'),null);assert.equal(readDate(new Date('2026-11-20T00:00:00Z')),'2026-11-20');assert.equal(readDate(''),'');
  const ok=checkEvidenceRows(rows([phys,{client_name:'Fictional One Ltd',document_type:'KRA PIN',form:'Online',date_on_document:'2026-11-01',online_source:'iTax',online_reference:'TCC-9',checked_by:'fictional seller',checked_on:'2026-11-20'},{client_name:'(example) Fictional One Ltd',document_type:'nonsense'}]),ctx);
- assert.deepEqual(ok.errors,[]);assert.equal(ok.records.length,2);assert.equal(ok.records[0].evidence_date,'2019-03-04');assert.equal(ok.records[0].by,'s1');assert.equal(ok.records[1].evidence_form,'online');
+ assert.deepEqual(ok.errors,[]);assert.equal(ok.records.length,2);
+ for(const n of ['Fictional Seller-PCL0013','Fictional Seller (PLC0013)','FICTIONAL SELLER - PCL0013'])assert.equal(checkEvidenceRows(rows([{...phys,sighted_by:n}]),ctx).records[0].by,'s1');assert.equal(ok.records[0].evidence_date,'2019-03-04');assert.equal(ok.records[0].by,'s1');assert.equal(ok.records[1].evidence_form,'online');
  const bad=JSON.stringify(checkEvidenceRows(rows([
   {...phys,client_name:''},{...phys,document_type:'MADE_UP'},{...phys,form:'upload'},{...phys,form:'online',document_type:'BANK_MANDATE'},{...phys,form:'maybe'},
   {...phys,date_on_document:'2027-01-01'},{...phys,date_on_document:'soon'},{...phys,expiry_date:'01/01/2018'},{...phys,document_reference:''},{...phys,physical_location:''},{...phys,copy_type:'Photocopy'},

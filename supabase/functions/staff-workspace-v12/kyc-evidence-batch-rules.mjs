@@ -28,7 +28,8 @@ export function checkEvidenceRows(rows,ctx){
  if(rows.length>MAX_EVIDENCE_ROWS)err(1,'Rows',`The sheet has ${rows.length} rows. Load up to ${MAX_EVIDENCE_ROWS} at a time.`,'Split the workbook.');
  const rules=new Map(ctx.rules.map(r=>[r.rule_code,r])),byLabel=new Map(ctx.rules.map(r=>[low(r.label),r]));
  const staffBy=new Map();for(const m of ctx.staff){const k=low(m.full_name);staffBy.set(k,[...(staffBy.get(k)||[]),m.staff_id]);}
- const person=(row,column,name)=>{const k=low(name),m=staffBy.get(k)||[];
+ // The workbook writes the colleague as “NAME-PCL0013” or “NAME (PCL0013)”. The staff number is dropped and the name alone is matched, because staff numbers have been mistyped before.
+ const person=(row,column,name)=>{const k=low(String(name).replace(/\s*[-–(]?\s*P[CL]{2}\d{4}\)?\s*$/i,'')),m=staffBy.get(k)||[];
   if(!m.length){err(row,column,`“${s(name)}” is not an active member of staff.`,'Type the name exactly as it appears in the staff list.');return null;}
   if(m.length>1){err(row,column,`“${s(name)}” matches ${m.length} staff members.`,'Ask for the names to be made distinct before loading.');return null;}
   return m[0];};
