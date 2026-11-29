@@ -1,5 +1,6 @@
 import {fail,text,uuid,choice,date,revision,branches} from './validation.mjs';
 import {one,leader} from './suite-actions.ts';
+import {cleanScoping,leadFacts} from './lead-scoping-rules.mjs';
 export async function leadAction(tx:any,a:any,p:any):Promise<any>{
  if(!['lead_save','lead_convert'].includes(p.action))return undefined;
  if(p.action==='lead_convert')leader(a);else if(!['PARTNER','MANAGER','SUPERVISOR','ASSISTANT'].includes(a.category_code))fail(403,'Your role cannot work on leads.');
@@ -19,9 +20,12 @@ export async function leadAction(tx:any,a:any,p:any):Promise<any>{
   one(await tx`select service_code from erp_private.services where service_code=${service}`);
   if(old&&old.firm_id!==firm)fail(400,'Keep the same handling firm or create a separate lead.');
   const stage=choice(p.stage||'New Lead',['New Lead','Contacted','Scoping & KYC','Proposal Sent','Negotiation','Accepted','Lost']),temperature=choice(p.temperature||'Cold',['Cold','Warm','Hot']),source=choice(p.lead_source,['Referral','Website','Networking','Existing Client (Cross-sell)','Tender','Other']),contact=text(p.contact_name||'',160,false),phone=text(p.phone||'',40,false),notes=text(p.notes||'',8000,false),followup=date(p.followup_date);
-  if(old){await tx`update erp_private.leads set company_name=${name},kra_pin=${pin},contact_name=${contact},email=${email},phone=${phone},primary_sector=${sector},branch_location=${branch},service_code=${service},lead_source=${source},temperature=${temperature},stage=${stage},notes=${notes},followup_date=${followup} where lead_id=${old.lead_id}`;return {lead_id:old.lead_id};}
+  const codes=(await tx`select code from erp_private.activity_codes where is_active`).map((r:any)=>r.code),sc=cleanScoping(p,codes);if(!sc.ok)fail(400,sc.error);const q=sc.value;
+  if(old){await tx`update erp_private.leads set expected_year_end=${q.expected_year_end},entity_type=${q.entity_type},registration_number=${q.registration_number},directors=${tx.array(q.directors)},activity_code=${q.activity_code},engagement_scope=${q.engagement_scope},proposed_fee=${q.proposed_fee},fee_frequency=${q.fee_frequency} where lead_id=${old.lead_id}`;
+  await tx`update erp_private.leads set company_name=${name},kra_pin=${pin},contact_name=${contact},email=${email},phone=${phone},primary_sector=${sector},branch_location=${branch},service_code=${service},lead_source=${source},temperature=${temperature},stage=${stage},notes=${notes},followup_date=${followup} where lead_id=${old.lead_id}`;return {lead_id:old.lead_id};}
   const request=uuid(p.request_id),exists=await tx`select lead_id from erp_private.leads where request_id=${request}`;if(exists.length)return exists[0];
-  return one(await tx`insert into erp_private.leads(request_id,firm_id,company_name,kra_pin,contact_name,email,phone,primary_sector,branch_location,service_code,lead_source,temperature,stage,notes,followup_date,owner_id,is_uat_fixture) values(${request},${firm},${name},${pin},${contact},${email},${phone},${sector},${branch},${service},${source},${temperature},${stage},${notes},${followup},${a.staff_id},${isUatFixture}) returning lead_id`);
+  const made=one(await tx`insert into erp_private.leads(request_id,firm_id,company_name,kra_pin,contact_name,email,phone,primary_sector,branch_location,service_code,lead_source,temperature,stage,notes,followup_date,owner_id,is_uat_fixture) values(${request},${firm},${name},${pin},${contact},${email},${phone},${sector},${branch},${service},${source},${temperature},${stage},${notes},${followup},${a.staff_id},${isUatFixture}) returning lead_id`);
+  await tx`update erp_private.leads set expected_year_end=${q.expected_year_end},entity_type=${q.entity_type},registration_number=${q.registration_number},directors=${tx.array(q.directors)},activity_code=${q.activity_code},engagement_scope=${q.engagement_scope},proposed_fee=${q.proposed_fee},fee_frequency=${q.fee_frequency} where lead_id=${made.lead_id}`;return made;
  }
  if(!old)fail(400,'Choose a lead to convert.');
  if(old.stage==='Lost')fail(400,'Reopen this lead before preparing a client record.');
@@ -36,6 +40,7 @@ export async function leadAction(tx:any,a:any,p:any):Promise<any>{
  await tx`insert into erp_private.client_firm_links(client_id,firm_id) values(${cid},${old.firm_id}) on conflict(client_id,firm_id) do nothing`;
  one(await tx`select client_id from erp_private.client_firm_links where client_id=${cid} and firm_id=${old.firm_id} and deleted_at is null`);
  if(old.contact_name&&!p.client_id)await tx`insert into erp_private.client_contacts(client_id,full_name,email_address,phone_number) values(${cid},${old.contact_name},${old.email},${old.phone})`;
+ if(!p.client_id)for(const f of leadFacts(old)){await tx`insert into erp_private.client_field_facts(client_id,field_key,value,source_kind,source_reference,recorded_by) values(${cid},${f.field_key},${f.value},'Client statement',${'Lead '+old.lead_id},${a.staff_id})`;}
  await tx`update erp_private.leads set stage='Converted',client_id=${cid},converted_at=now() where lead_id=${old.lead_id}`;
  return {client_id:cid,message:'Client record prepared. Complete KYC and the signed engagement letter before activating a project.'};
 }
