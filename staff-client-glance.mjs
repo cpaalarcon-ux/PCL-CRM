@@ -77,12 +77,28 @@ export function createGlanceUI(ctx){
   try{const r=await request({action:'setup_import_confirm',batch_id:btn.dataset.setupConfirm});modal('Confirmed',`<p class="info">${esc(r.message)}</p>`+rowList(r.skipped||[],[['Row',x=>x.row],['Client',x=>x.client],['Skipped because',x=>x.reason]]));}
   catch(err){btn.disabled=false;notice(err.message,true);}
  }
+
+ // Engagement letters held in the physical file, recorded by reference (29 Nov 2026).
+ function letterRecord(){
+  modal('Record engagement letters by reference',form('<p class="info full">One letter per line: KRA PIN, letter reference, signed date (YYYY-MM-DD), expiry date (optional), where it is kept (optional). A letter in the physical file needs no PDF. A different Manager or Partner confirms it afterwards.</p><label class="full">Letters *<textarea name="lines" rows="8" required placeholder="P000000001A, EL-2026-001, 2026-01-15, , Cabinet 2 shelf 3"></textarea></label>','Record'),
+   async f=>await request({action:'letter_ref_record',lines:f.get('lines')}),
+   out=>{setTimeout(()=>modal(out?.status==='VALIDATION_FAILED'?'Nothing was recorded':'Recorded',`<p class="${out?.status==='VALIDATION_FAILED'?'missing':'info'}">${esc(out.message)}</p>`+(out.errors?rowList(out.errors,[['Line',r=>r.line],['Problem',r=>r.issue]]):'')),20);},{refreshWorkspace:false,successMessage:'Checked.'});
+ }
+ async function letterConfirmList(){
+  const out=await request({action:'letter_ref_list'});
+  const rows=(out.rows||[]).map(r=>`<tr><td>${esc(r.company_name)}</td><td>${esc(r.reference)}</td><td>${esc(r.signed_on?String(r.signed_on).slice(0,10):'')}</td><td>${esc(r.physical_location||'')}</td><td>${esc(r.recorded_by_name||'')}</td><td>${r.confirmed_at?'Confirmed by '+esc(r.confirmed_by_name||''):'Pending'}</td></tr>`).join('');
+  modal('Engagement letters on file',`<p class="info">${esc(out.pending)} pending · ${esc(out.confirmed)} confirmed. Confirm only letters you have sighted or that you accept on the recorder’s word; a Manager other than the recorder confirms.</p>${rows?`<div class="scroll"><table><thead><tr><th>Client</th><th>Reference</th><th>Signed</th><th>Kept at</th><th>Recorded by</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p class="info">No letters recorded yet.</p>'}${out.pending?'<div class="actions"><button type="button" data-letter-confirm-all>Confirm all pending letters</button></div>':''}`);
+ }
+ async function letterConfirmAll(btn){
+  btn.disabled=true;
+  try{const r=await request({action:'letter_ref_confirm'});modal('Confirmed',`<p class="info">${esc(r.message)}</p>`);}catch(err){btn.disabled=false;notice(err.message,true);}
+ }
  async function handle(a,id){
   if(a==='bulk')return bulk();
   if(a==='year_end')return yearEnd(id);
   if(a==='flag')return addFlag(id);
   if(a==='resolve')return resolve(id);
  }
- if(typeof document!=='undefined')document.addEventListener('click',async e=>{if(e.target.closest?.('[data-setup-import]')){e.preventDefault();importSetup();return;}if(e.target.closest?.('[data-setup-confirm-list]')){e.preventDefault();try{await confirmList();}catch(err){notice(err.message,true);}return;}{const sb=e.target.closest?.('[data-setup-stage]');if(sb){e.preventDefault();await stageSetup(sb);return;}const cb=e.target.closest?.('[data-setup-confirm]');if(cb){e.preventDefault();await confirmBatch(cb);return;}}if(e.target.closest?.('[data-glance-bulk]')){e.preventDefault();try{bulk();}catch(err){notice(err.message,true);}return;}const b=e.target.closest?.('[data-glance]');if(!b)return;e.preventDefault();try{await handle(b.dataset.glance,b.dataset.id);}catch(err){notice(err.message,true);}});
+ if(typeof document!=='undefined')document.addEventListener('click',async e=>{if(e.target.closest?.('[data-letter-record]')){e.preventDefault();letterRecord();return;}if(e.target.closest?.('[data-letter-list]')){e.preventDefault();try{await letterConfirmList();}catch(err){notice(err.message,true);}return;}{const lb=e.target.closest?.('[data-letter-confirm-all]');if(lb){e.preventDefault();await letterConfirmAll(lb);return;}}if(e.target.closest?.('[data-setup-import]')){e.preventDefault();importSetup();return;}if(e.target.closest?.('[data-setup-confirm-list]')){e.preventDefault();try{await confirmList();}catch(err){notice(err.message,true);}return;}{const sb=e.target.closest?.('[data-setup-stage]');if(sb){e.preventDefault();await stageSetup(sb);return;}const cb=e.target.closest?.('[data-setup-confirm]');if(cb){e.preventDefault();await confirmBatch(cb);return;}}if(e.target.closest?.('[data-glance-bulk]')){e.preventDefault();try{bulk();}catch(err){notice(err.message,true);}return;}const b=e.target.closest?.('[data-glance]');if(!b)return;e.preventDefault();try{await handle(b.dataset.glance,b.dataset.id);}catch(err){notice(err.message,true);}});
  return {paint,handle,html};
 }

@@ -46,6 +46,7 @@ import {managerResetTargets} from './manager-reset-targets.mjs';
 import {leadAction} from './lead-actions.ts';
 import {setupFlagsAction} from './setup-flags-actions.ts';
 import {setupImportAction,setupImportStage} from './setup-import-actions.ts';
+import {letterReferenceAction} from './letter-reference-actions.ts';
 import {clientGlanceAction} from './client-glance-actions.ts';
 import {workspaceAction} from './workspace-actions.ts';
 import {workbookAction} from './workbook-actions.ts';
@@ -631,6 +632,7 @@ async function action(id:any,p:any){
   const lead=await leadAction(tx,a,p);if(lead!==undefined)return lead;
   const flags=await setupFlagsAction(tx,a,p);if(flags!==undefined)return flags;
   const setupImport=await setupImportAction(tx,a,p);if(setupImport!==undefined)return setupImport;
+  const letterRef=await letterReferenceAction(tx,a,p);if(letterRef!==undefined)return letterRef;
   const glance=await clientGlanceAction(tx,a,p);if(glance!==undefined)return glance;
   const procedure=await procedureAction(tx,a,p,taxAction);if(procedure!==undefined)return procedure;
   const suite=await suiteAction(tx,a,p);if(suite!==undefined)return suite;

@@ -21,9 +21,9 @@ test('glance tab is wired into the client file',()=>{
 });
 test('pending items by PIN list: button for leaders on the Clients page, handler, and cache tokens bumped',()=>{
  const pilot=fs.readFileSync(new URL('../staff-pilot.mjs',import.meta.url),'utf8'),ui=fs.readFileSync(new URL('../staff-client-glance.mjs',import.meta.url),'utf8');
- assert.match(pilot,/data-glance-bulk[^>]*>Pending items by PIN list/);assert.ok((pilot.match(/glance=20261130-v4/g)||[]).length>=2);
+ assert.match(pilot,/data-glance-bulk[^>]*>Pending items by PIN list/);assert.ok((pilot.match(/glance=20261130-v5/g)||[]).length>=2);
  assert.match(ui,/action:'flag_add_many'/);assert.match(ui,/KINDS\.filter\(k=>k\[0\]!=='PENDING_COMPLIANCE_CONFIRMATION'\)/);
- assert.match(fs.readFileSync(new URL('../staff-improvements.mjs',import.meta.url),'utf8'),/glance-v4/);
+ assert.match(fs.readFileSync(new URL('../staff-improvements.mjs',import.meta.url),'utf8'),/glance-v5/);
 });
 import {missingPayeCompanions,PAYE_COMPANIONS} from '../staff-obligation-defaults.mjs';
 test('PAYE brings Housing levy, SHIF, NSSF and NITA as a suggestion only',()=>{

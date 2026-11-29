@@ -1,5 +1,6 @@
 import {fail,text,uuid,choice,date,revision} from './validation.mjs';
 import {clientMinimum,MINIMUM} from './client-glance-actions.ts';
+import {confirmedLetterOnFile} from './letter-reference-actions.ts';
 import {currentSectors} from './activity-sectors.ts';
 import {syncClientDependencyTasks} from './dependency-tasks.ts';
 import {number,day} from './suite-rules.mjs';
@@ -285,7 +286,9 @@ export async function engagementAction(tx:any,a:any,p:any):Promise<any>{
   const clientRow=(await tx`select client_id,company_name,kra_pin,legal_entity_type,year_end_month from erp_private.clients where client_id=${project.client_id}`)[0],minimum=await clientMinimum(tx,project.client_id,clientRow);
   const unmet=MINIMUM.filter(([key])=>minimum.states[key]!=='Done').map(([,label])=>label);
   if(unmet.length)fail(400,'Complete the client set-up before activation: '+unmet.join(', ')+'. Open the client file and look at the At a glance tab.');
-  if(!e?.signed_letter_id||!e.letter_verified_by||e.letter_expires_on&&iso(e.letter_expires_on)<today())fail(400,'Upload and verify a current signed engagement letter PDF, then save the engagement controls.');
+  // A letter held in the physical file counts once it is recorded by reference and confirmed by a different Manager or Partner (letter_reference actions).
+  const pdfLetterOk=!!(e?.signed_letter_id&&e.letter_verified_by&&!(e.letter_expires_on&&iso(e.letter_expires_on)<today()));
+  if(!pdfLetterOk&&!(await confirmedLetterOnFile(tx,project.client_id,today())))fail(400,'Record the engagement letter and have it confirmed by a Manager or Partner (by reference or signed PDF) before activation.');
   if(project.sme_audit_exempt&&project.service_code.startsWith('AUD-')&&!project.audit_requested)fail(400,'Confirm that the client has requested an optional audit before activating it.');
   await tx`update erp_private.projects set status='Active' where project_id=${project.project_id}`;await syncClientDependencyTasks(tx,a,project.client_id);
   const [generated]=await tx`select erp_private.generate_project_tasks(${project.project_id}::uuid) generated`;

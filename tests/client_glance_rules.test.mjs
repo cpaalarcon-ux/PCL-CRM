@@ -21,5 +21,5 @@ import fs from 'node:fs';
 test('activation checks the same four items the glance page shows, and keeps the existing checks',()=>{
  const eng=fs.readFileSync(new URL('../supabase/functions/staff-workspace-v12/engagement-actions.ts',import.meta.url),'utf8');
  assert.match(eng,/clientMinimum\(tx,project\.client_id,clientRow\)/);assert.match(eng,/Complete the client set-up before activation/);
- for(const keep of ['Verify the current client KYC file before activation','Upload and verify a current signed engagement letter PDF'])assert.ok(eng.includes(keep),'kept: '+keep);
+ for(const keep of ['Verify the current client KYC file before activation','Record the engagement letter and have it confirmed'])assert.ok(eng.includes(keep),'kept: '+keep);
 });
