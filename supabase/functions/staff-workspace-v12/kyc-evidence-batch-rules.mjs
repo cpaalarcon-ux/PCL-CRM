@@ -45,7 +45,7 @@ export function checkEvidenceRows(rows,ctx){
   if(!FORMS.includes(form)){err(row,'Form',form?`“${s(v.form)}” is not physical or online.`:'The form is blank.','Choose physical or online.');continue;}
   if(!rule.accepted_forms.includes(form)){err(row,'Form',`${rule.label} cannot be evidenced by a ${form} record under the current KYC rule.`,null);continue;}
   const on=readDate(v.date_on_document),exp=readDate(v.expiry_date);
-  if(on===null)err(row,'Date on document',`“${s(v.date_on_document)}” is not a date.`,'Use dd/mm/yyyy.');else if(!on)err(row,'Date on document','The date on the document is blank.','Enter the date shown on the document.');else if(on>ctx.today)err(row,'Date on document','The date cannot be in the future.',null);
+  if(on===null)err(row,'Date on document',`“${s(v.date_on_document)}” is not a date.`,'Use dd/mm/yyyy, or leave it blank.');else if(on&&on>ctx.today)err(row,'Date on document','The date cannot be in the future.',null);
   if(exp===null)err(row,'Expiry date',`“${s(v.expiry_date)}” is not a date.`,'Use dd/mm/yyyy or leave blank.');else if(exp&&on&&exp<on)err(row,'Expiry date','The expiry date is before the date on the document.',null);
   const rec={row,client_name:client,pin,document_type:rule.rule_code,label:rule.label,evidence_form:form,evidence_date:on||null,expires_on:exp||null,notes:s(v.notes)};
   const need=(col,val,label,hint)=>{if(!s(val)){err(row,label,`${label} is blank.`,hint);return false;}return true;};
@@ -64,6 +64,8 @@ export function checkEvidenceRows(rows,ctx){
    Object.assign(rec,{online_source:s(v.online_source),online_reference:s(v.online_reference),by:who,on:when||null});
    if(!(a&&b&&who&&when))continue;
   }
+  if(!rec.evidence_date)rec.evidence_date=rec.on;
+  if(rec.expires_on&&rec.evidence_date&&rec.expires_on<rec.evidence_date){err(row,'Expiry date','The expiry date is before the date the document was seen.',null);continue;}
   const k=[low(client),rec.document_type,form,low(rec.document_reference||rec.online_reference)].join('|');
   if(seen.has(k)){err(row,'Document reference',`${client}: ${rule.label} with this reference is listed twice.`,'List each document once.');continue;}
   seen.add(k);records.push(rec);

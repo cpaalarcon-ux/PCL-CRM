@@ -27,7 +27,7 @@ export async function kycEvidenceBatchStage(tx:any,a:any,f:FormData){
  let headRow=0;for(let r=1;r<=Math.min(sheet.rowCount,15)&&!headRow;r++)if(headKey(val(sheet.getRow(r).getCell(1)))==='client_name')headRow=r;
  if(!headRow)fail(400,'The KYC Evidence sheet needs its heading row (the first heading is “Client name”).');
  const heads=Array.from({length:sheet.columnCount},(_,i)=>headKey(val(sheet.getRow(headRow).getCell(i+1))));
- for(const h of ['client_name','document_type','form','date_on_document'])if(!heads.includes(h))fail(400,`The KYC Evidence sheet needs a column named ${h.replaceAll('_',' ')}.`);
+ for(const h of ['client_name','document_type','form'])if(!heads.includes(h))fail(400,`The KYC Evidence sheet needs a column named ${h.replaceAll('_',' ')}.`);
  const rows:any[]=[];
  for(let r=headRow+1;r<=sheet.rowCount&&rows.length<=MAX_EVIDENCE_ROWS;r++){
   const raw=heads.map((_,i)=>val(sheet.getRow(r).getCell(i+1)));if(raw.every(v=>v==null||String(v).trim()===''))continue;
