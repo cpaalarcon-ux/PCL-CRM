@@ -50,12 +50,39 @@ export function createGlanceUI(ctx){
   modal('Pending items by PIN list',form(select('flag_type','Kind *',KINDS.filter(k=>k[0]!=='PENDING_COMPLIANCE_CONFIRMATION'),'')+`<label class="full">What needs doing? *<textarea name="description" required minlength="3" maxlength="1000"></textarea></label><label class="full">KRA PINs, one per line *<textarea name="pins" required rows="8"></textarea></label><p class="info full">Each client gets one open item. A client that already has the same open item is skipped. PINs that are not on a client you can see are listed afterwards.</p>`,'Add'),
    f=>request({action:'flag_add_many',flag_type:f.get('flag_type'),description:f.get('description'),pins:f.get('pins')}),r=>{const bits=[`${r?.added??0} added`,`${r?.already_open??0} already open`];if(r?.not_found?.length)bits.push(`not found: ${r.not_found.join(', ')}`);if(r?.not_pins?.length)bits.push(`not a KRA PIN: ${r.not_pins.join(', ')}`);notice(bits.join(' · '));},{refreshWorkspace:false});
  }
+
+ // Bulk Import Setup Data (30 Nov 2026): upload stages rows only; "Bulk Confirm Year Ends" is the Manager's confirmation.
+ let pendingSetupFile=null;
+ const rowList=(items,cols)=>items.length?`<div class="scroll"><table><thead><tr>${cols.map(c=>`<th>${esc(c[0])}</th>`).join('')}</tr></thead><tbody>${items.map(r=>`<tr>${cols.map(c=>`<td>${esc(c[1](r)??'')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`:'';
+ function importSetup(){
+  modal('Bulk Import Setup Data',form('<p class="info full">Excel columns: Client Name, KRA PIN, Activity Code, Year End Month, Confirmation Source (BRS, KRA or Client). The upload checks the file and stages the rows. Nothing is approved until a Manager confirms.</p>'+field('file','Workbook (.xlsx) *','','file','required accept=".xlsx"'),'Check and preview'),
+   async f=>{const file=f.get('file');if(!file||!file.name)throw Error('Choose the workbook.');pendingSetupFile=file;const up=new FormData();up.set('file',file);up.set('mode','preview');return await request(up,{file:true,uploadKind:'setup_import'});},
+   out=>{
+    if(out?.status==='VALIDATION_FAILED'){setTimeout(()=>modal('Nothing was staged',`<p class="missing">${esc(out.message)}</p>`+rowList(out.errors,[['Row',r=>r.row],['Column',r=>r.column||''],['Problem',r=>r.issue]])),20);return;}
+    setTimeout(()=>modal('Preview: nothing saved yet',`<p class="info">${esc(out.message)}</p>`+rowList(out.notices||[],[['Row',r=>r.row],['Note',r=>r.issue]])+rowList(out.clients||[],[['Row',r=>r.row],['Client',r=>r.client],['Activity',r=>r.activity_code||''],['Year end',r=>r.year_end_month||''],['Source',r=>r.source||'']])+'<div class="actions"><button type="button" data-setup-stage>Stage for Manager confirmation</button></div>'),20);
+   },{refreshWorkspace:false,successMessage:'Workbook checked. See the preview.'});
+ }
+ async function stageSetup(btn){
+  if(!pendingSetupFile)return;btn.disabled=true;
+  try{const up=new FormData();up.set('file',pendingSetupFile);up.set('mode','load');const out=await request(up,{file:true,uploadKind:'setup_import'});pendingSetupFile=null;modal('Staged',`<p class="info">${esc(out.message)}</p>`);}
+  catch(err){btn.disabled=false;notice(err.message,true);}
+ }
+ async function confirmList(){
+  const out=await request({action:'setup_import_list'});
+  const rows=(out.batches||[]).map(b=>`<tr><td>${esc(b.batch_ref)}</td><td>${esc(b.file_name)}</td><td>${esc(b.uploaded_by_name)}</td><td>${esc(b.pending)} pending · ${esc(b.confirmed)} confirmed · ${esc(b.skipped)} skipped</td><td>${b.pending?`<button type="button" data-setup-confirm="${esc(b.batch_id)}">Bulk Confirm Year Ends</button>`:''}</td></tr>`).join('');
+  modal('Bulk Confirm Year Ends',`<p class="info">A different Manager or Partner from the uploader confirms. Each year end is recorded with the source named in the file and the batch and row as its reference, and the activity is added from its code.</p>${rows?`<div class="scroll"><table><thead><tr><th>Batch</th><th>File</th><th>Uploaded by</th><th>Rows</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p class="info">No imports yet.</p>'}`);
+ }
+ async function confirmBatch(btn){
+  btn.disabled=true;
+  try{const r=await request({action:'setup_import_confirm',batch_id:btn.dataset.setupConfirm});modal('Confirmed',`<p class="info">${esc(r.message)}</p>`+rowList(r.skipped||[],[['Row',x=>x.row],['Client',x=>x.client],['Skipped because',x=>x.reason]]));}
+  catch(err){btn.disabled=false;notice(err.message,true);}
+ }
  async function handle(a,id){
   if(a==='bulk')return bulk();
   if(a==='year_end')return yearEnd(id);
   if(a==='flag')return addFlag(id);
   if(a==='resolve')return resolve(id);
  }
- if(typeof document!=='undefined')document.addEventListener('click',async e=>{if(e.target.closest?.('[data-glance-bulk]')){e.preventDefault();try{bulk();}catch(err){notice(err.message,true);}return;}const b=e.target.closest?.('[data-glance]');if(!b)return;e.preventDefault();try{await handle(b.dataset.glance,b.dataset.id);}catch(err){notice(err.message,true);}});
+ if(typeof document!=='undefined')document.addEventListener('click',async e=>{if(e.target.closest?.('[data-setup-import]')){e.preventDefault();importSetup();return;}if(e.target.closest?.('[data-setup-confirm-list]')){e.preventDefault();try{await confirmList();}catch(err){notice(err.message,true);}return;}{const sb=e.target.closest?.('[data-setup-stage]');if(sb){e.preventDefault();await stageSetup(sb);return;}const cb=e.target.closest?.('[data-setup-confirm]');if(cb){e.preventDefault();await confirmBatch(cb);return;}}if(e.target.closest?.('[data-glance-bulk]')){e.preventDefault();try{bulk();}catch(err){notice(err.message,true);}return;}const b=e.target.closest?.('[data-glance]');if(!b)return;e.preventDefault();try{await handle(b.dataset.glance,b.dataset.id);}catch(err){notice(err.message,true);}});
  return {paint,handle,html};
 }
