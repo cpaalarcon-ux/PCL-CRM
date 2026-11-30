@@ -8,7 +8,7 @@ export const STAGES=Object.freeze([
  {key:'KYC',label:'Verify KYC',action:'bulk-setup',op:'KYC_VERIFY',help:'The KYC file is not verified.'},
  {key:'NO_ENGAGEMENT',label:'Set up a service',action:'bulk-setup',op:'ENGAGEMENT',help:'No engagement has been set up.'},
  {key:'LETTER',label:'Signed engagement letter',action:'engagement-letters',help:'A draft engagement has no verified signed letter.'},
- {key:'ACTIVATE',label:'Activate the engagement',action:'bulk-setup',op:'ENGAGEMENT_ACTIVATE',help:'Ready to activate.'},
+ {key:'ACTIVATE',label:'Review and activate engagement',action:'bulk-setup',op:'ENGAGEMENT_ACTIVATE',help:'Preview eligibility and resolve any remaining setup items before activation.'},
  {key:'DONE',label:'Active',action:'',help:'An engagement is active.'}
 ]);
 const done=s=>s==='Approved';

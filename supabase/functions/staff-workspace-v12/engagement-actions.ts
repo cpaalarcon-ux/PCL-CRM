@@ -55,7 +55,7 @@ export function kycGaps(entityType:string,rules:any[],evidence:any[],on:string,r
 // extra is passed only by the Excel evidence loader: the colleague who sighted or checked the document and the date they did so.
 // The normal action never reads it, so nobody can name another person as the one who sighted a document through the ordinary screens.
 export async function addEvidence(tx:any,a:any,cid:string,p:any,rules:any[],extra:any={}){
- const type=choice(p.document_type,rules.map((r:any)=>r.rule_code)),rule=rules.find((r:any)=>r.rule_code===type),form=choice(p.evidence_form,['upload','physical','online']);
+ const type=choice(p.document_type,rules.map((r:any)=>r.rule_code)),rule=rules.find((r:any)=>r.rule_code===type),sourceForm=choice(p.evidence_form,['upload','physical','physical_returned','online']),form=sourceForm==='physical_returned'?'physical':sourceForm;
  if(!rule.accepted_forms.includes(form))fail(400,`${rule.label} cannot be evidenced by a ${form} record under the current KYC rule.`);
  const covered=[...new Set([type,...(Array.isArray(p.covered_items)?p.covered_items:[]).map((x:any)=>String(x))])];
  for(const x of covered)if(!rules.some((r:any)=>r.rule_code===x))fail(400,'Choose covered requirements from the KYC evidence list.');
@@ -65,8 +65,14 @@ export async function addEvidence(tx:any,a:any,cid:string,p:any,rules:any[],extr
   // A file proposed by an Assistant or Supervisor sits in 'KYC Pending' and becomes evidence only when a Manager or Partner approves the proposal that carries it.
   const pending=(await tx`select document_id from erp_private.documents where document_id=${doc} and client_id=${cid} and category='KYC Pending' and deleted_at is null`).length>0;
   if(pending){if(!p.proposal_applied)fail(400,'This file was proposed by a colleague. Approve the proposal to record it as evidence.');await tx`select erp_private.kyc_promote_document(${doc}::uuid,${cid}::uuid)`;}
-  one(await tx`select document_id from erp_private.documents where document_id=${doc} and client_id=${cid} and category='Permanent File' and is_locked`);}
- if(form==='physical'){ref=text(p.document_reference,200);location=text(p.physical_location,200);copy=choice(p.copy_type,['Original','Certified copy']);}
+  one(await tx`select document_id from erp_private.documents where document_id=${doc} and client_id=${cid} and category='Permanent File' and is_locked and deleted_at is null and archived_at is null`);}
+ if(sourceForm==='physical_returned'){
+  const returnedOn=date(p.returned_on);
+  if(!returnedOn||returnedOn<evidenceDate||returnedOn>today())fail(400,'Enter the date the original was returned, on or after the sighting date and no later than today.');
+  ref=ref||'RETURNED-'+evidenceDate+'-'+returnedOn;
+  location='Original seen and returned to client on '+returnedOn+'.';
+  copy='Original';
+ }else if(form==='physical'){ref=text(p.document_reference,200);location=text(p.physical_location,200);copy=choice(p.copy_type,['Original','Certified copy']);}
  if(form==='online'){onlineSource=text(p.online_source,200);onlineRef=text(p.online_reference,200);}
  return one(await tx`insert into erp_private.client_kyc_evidence(client_id,document_type,evidence_form,covered_items,document_id,document_reference,evidence_date,expires_on,physical_location,copy_type,sighted_by,sighted_at,online_source,online_reference,checked_by,checked_at,recorded_by)
   values(${cid},${type},${form},${tx.array(covered)},${doc},${ref},${evidenceDate},${expires},${location},${copy},${form==='physical'?(extra.by||a.staff_id):null},${form==='physical'?(extra.on||evidenceDate):null},${onlineSource},${onlineRef},${form==='online'?(extra.by||a.staff_id):null},${form==='online'?(extra.on||evidenceDate):null},${a.staff_id}) returning evidence_id,covered_items`);
