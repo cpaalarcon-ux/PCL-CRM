@@ -9,7 +9,7 @@ export function familyOf(rows,structure,subtype){
  if(!structure)return null;
  if(subtype)return rows.find(r=>r.structure===structure&&r.subtype===subtype)?.engine_family||null;
  const set=[...new Set(rows.filter(r=>r.structure===structure).map(r=>r.engine_family))];
- return set.length===1?set[0]:null;
+ return set.length===1?set[0]:({'Limited Company':'Limited company','Partnership':'Partnership','Individual':'Sole proprietor','Non-Profit Organisation':'Non-profit organisation','Co-operative Society':'Co-operative society'}[structure]||null);
 }
 export function familyHint(rows,structure,subtype){
  if(!structure)return 'Choose the legal structure first. It guides the setup, checklists and accounting; tax obligations are still activated only after verification.';
@@ -42,7 +42,7 @@ export function bindLegalStructure(root,rows,esc,options){
  subtype.addEventListener('change',refresh);
  refresh();
 }
-export const structureLabel=(c,esc)=>c.legal_structure?`${esc(c.legal_structure)}${c.legal_subtype?` · ${esc(c.legal_subtype)}`:' · subcategory missing'}`:'Legal structure missing';
+export const structureLabel=(c,esc)=>c.legal_structure?`${esc(c.legal_structure)}${c.legal_subtype?` · ${esc(c.legal_subtype)}`:' · subcategory not set'}`:'Legal structure missing';
 export function structureFilter(rows,esc){
  return `<label class="inline-filter">Legal structure <select id="clientStructureFilter"><option value="">All</option>${structuresOf(rows).map(s=>`<option value="${esc(s)}">${esc(s)}</option>`).join('')}<option value="__missing">Not classified</option></select></label>`;
 }
@@ -52,7 +52,7 @@ export const unclassified=clients=>clients.filter(c=>!c.legal_structure);
 export function classifyTable({clients,rows,esc,options}){
  const structures=structuresOf(rows);
  return `<p class="info full">Choose the Legal structure from each client’s registration document. The Subcategory is optional and can be added later. Leave a row blank to classify it later. Everything you fill in is saved together, and each client gets its own audit entry.</p>
-  <div class="scroll full"><table><thead><tr><th>Client</th><th>Now</th><th>Legal structure</th><th>Subcategory (optional)</th></tr></thead><tbody>${clients.map(c=>`<tr data-classify="${esc(c.client_id)}"><td>${esc(c.company_name)}<small>${esc(c.kra_pin||'KRA PIN missing')}</small></td><td><small>${esc(c.legal_structure?`${c.legal_structure} · subcategory missing`:c.client_category?`Older category: ${c.client_category}`:'Not classified')}</small></td>
+  <div class="scroll full"><table><thead><tr><th>Client</th><th>Now</th><th>Legal structure</th><th>Subcategory (optional)</th></tr></thead><tbody>${clients.map(c=>`<tr data-classify="${esc(c.client_id)}"><td>${esc(c.company_name)}<small>${esc(c.kra_pin||'KRA PIN missing')}</small></td><td><small>${esc(c.legal_structure?`${c.legal_structure} · subcategory not set`:c.client_category?`Older category: ${c.client_category}`:'Not classified')}</small></td>
    <td><select name="structure_${esc(c.client_id)}" aria-label="Legal structure for ${esc(c.company_name)}">${options(structures,c.legal_structure,'Choose…')}</select></td>
    <td><select name="subtype_${esc(c.client_id)}" aria-label="Subcategory for ${esc(c.company_name)}">${options(subtypesOf(rows,c.legal_structure),'',c.legal_structure?'Choose…':'Choose a structure first')}</select></td></tr>`).join('')}</tbody></table></div>
   <label class="full">Note for the audit trail (optional)<textarea name="note" maxlength="1000" placeholder="For example, classified from the registration certificates on file"></textarea></label>`;
