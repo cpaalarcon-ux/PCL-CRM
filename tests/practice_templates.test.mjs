@@ -56,6 +56,8 @@ test('wiring: actions routed and gated, database guards, button for leaders, bui
  assert.match(m,/GRANT SELECT,INSERT ON erp_private\.firm_practice_declarations TO erp_api/);assert.match(m,/GRANT SELECT,INSERT ON erp_private\.service_template_submissions TO erp_api/);assert.doesNotMatch(m,/GRANT[^;]*UPDATE/);
  assert.match(m,/FORCE ROW LEVEL SECURITY/);assert.match(m,/service_templates_submitter_guard/);assert.match(m,/practitioners>1/);assert.match(m,/cannot declare fewer practitioners/);
  const imp=rd('staff-improvements.mjs'),pilot=rd('staff-pilot.mjs');assert.match(imp,/staff-service-categories\.mjs\?v=20261116-dates-v1/);assert.match(imp,/if\(a==='categories'\)await categories\.open\(\)/);assert.match(pilot,/staff-improvements\.mjs\?v=20261119-drafts2-v1/);
- assert.ok(pilot.match(/isLeader\(\)\?'<div class="actions">'[^\n]*data-v3="categories"/),'the button is in the leaders\' row');
+ assert.match(pilot,/const leaderView=isLeader\(\),/);
+ const leaderTools=pilot.match(/\$\{leaderView\?`<section><h3>KYC and engagement letters[\s\S]*?<\/div><\/section>`:''\}/)?.[0]||'';
+ assert.match(leaderTools,/data-v3="categories"/,'service categories remain in the setup tools for leaders');
  assert.match(rd(fx+'release.json'),/2026-11-19\.2906/);assert.match(rd('staff-pilot.html'),/data-build="2026-11-19\.2906"/);
 });
