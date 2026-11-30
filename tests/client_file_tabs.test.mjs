@@ -48,7 +48,7 @@ test('the old long window is split in two and every entry point lands in the fil
 
 test('the page paints the host after every render of the tab, for Managers and Partners only, and shows a failure in place',()=>{
  const p=rd('staff-pilot.mjs');
- assert.match(p,/if\(view==='clientfile'&&\(\(isLeader\(\)&&\['setup','tax'\]\.includes\(clientTab\)\)\|\|\['aml','understanding'\]\.includes\(clientTab\)\)\)void improvements\.paintClientTab\(clientTab,selectedClient\)\.catch\(/);
+ assert.match(p,/if\(view==='clientfile'&&\(\(isLeader\(\)&&\['setup','tax'\]\.includes\(clientTab\)\)\|\|\['glance','aml','understanding'\]\.includes\(clientTab\)\)\)void improvements\.paintClientTab\(clientTab,selectedClient\)\.catch\(/);
  assert.match(p,/staff-improvements\.mjs\?v=20261119-drafts2-v1/);
 });
 
@@ -61,4 +61,20 @@ test('names: the card menu says Set-up and opens the tab; the old seven-name win
 test('presentation only: no new server action and nothing posts or approves',()=>{
  for(const f of ['staff-client-profile.mjs'])assert.doesNotMatch(rd(f),/request\(|fetch\(/);
  assert.match(rd('staff-improvements.mjs'),/action:'v3_client_read'/);
+});
+
+
+test('client setup lists private Permanent File documents and sighting notes, while audit files stay in the project',()=>{
+ const fixture={...data,documents:[
+  {client_id:'c1',document_id:'digital',category:'Permanent File',doc_ref:'DOC-2026-00021',file_name:'Client PIN.pdf'},
+  {client_id:'c1',project_id:'a1',document_id:'audit',category:'Working Papers',file_name:'Audit bank confirmation.pdf'},
+ ],suite:{...data.suite,kyc_evidence:[
+  {client_id:'c1',document_type:'KRA PIN',evidence_form:'upload',document_id:'digital'},
+  {client_id:'c1',document_type:'CR12',evidence_form:'physical',physical_location:'Original seen and returned to client on 2026-11-26.'},
+ ]}};
+ const h=clientProfile(ctx({tab:'documents',data:fixture}));
+ assert.match(h,/Client setup documents/);
+ assert.match(h,/DOC-2026-00021/);
+ assert.match(h,/Original seen and returned to client/);
+ assert.doesNotMatch(h,/Audit bank confirmation/);
 });

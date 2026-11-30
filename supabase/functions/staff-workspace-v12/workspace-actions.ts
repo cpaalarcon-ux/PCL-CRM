@@ -15,7 +15,7 @@ async function requireScheduleObligations(tx:any,s:any,cid:string){
 }
 export async function projectTaskGate(tx:any,pid:string,cid:string,effectiveOn:string){
  const project=one(await tx`select status from erp_private.projects where project_id=${pid} and deleted_at is null`);
- if(project.status!=='Active')return {ready:false,reason:'Project is Draft. Complete the engagement checks and activate it after resolving the opening-balance step.'};
+ if(project.status!=='Active')return {ready:false,reason:'Project is Draft. Complete the engagement checks and activate it.'};
  const client=one(await tx`select opening_balance_status from erp_private.clients where client_id=${cid} and deleted_at is null`);
  if(client.opening_balance_status==='No opening balances')return {ready:true,reason:''};
  const [posted]=await tx`select j.journal_id from erp_private.ledger_journals j join erp_private.ledger_periods lp using(period_id)

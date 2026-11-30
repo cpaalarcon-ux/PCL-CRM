@@ -34,5 +34,5 @@ test('PAYE brings Housing levy, SHIF, NSSF and NITA as a suggestion only',()=>{
 });
 test('Clients screen has the bulk import and bulk confirm buttons',()=>{
  const pilot=fs.readFileSync(new URL('../staff-pilot.mjs',import.meta.url),'utf8');
- assert.match(pilot,/data-setup-import[^>]*>Bulk Import Setup Data/);assert.match(pilot,/data-setup-confirm-list[^>]*>Bulk Confirm Year Ends/);
+ assert.match(pilot,/data-setup-import[^>]*>Import activities and year-ends/);assert.match(pilot,/data-setup-confirm-list[^>]*>Confirm activities and year-ends/);
 });

@@ -39,7 +39,7 @@ export function optionsHtml(opts,{esc=e0}={}){
   </fieldset>
   <fieldset class="full" data-op="ENGAGEMENT_ACTIVATE" hidden><legend>Activate draft engagements</legend>
    <label class="full">Why you are activating (at least 10 characters)<input name="review_note" required minlength="10" maxlength="2000"></label>
-   <p class="muted full">Every draft engagement of each ticked client goes through the normal activation. One that is missing verified KYC, enhanced due diligence approval, a verified signed letter or a posted opening TB is listed below with the missing item.</p>
+   <p class="muted full">Every draft engagement of each ticked client goes through the normal activation. One that is missing verified KYC, enhanced due diligence approval, a verified signed letter or required client set-up information is listed below with the missing item.</p>
   </fieldset>
   <fieldset class="full" data-op="KYC_VERIFY" hidden><legend>Verify KYC files</legend>
    <label class="full">Why you are verifying (at least 10 characters)<input name="review_note" required minlength="10" maxlength="2000"></label>
@@ -50,7 +50,7 @@ export function optionsHtml(opts,{esc=e0}={}){
    <label>Source note (optional)<input name="source_note" maxlength="500"></label>
    <label>Charts apply from<input type="date" name="effective_from" required></label>
    <label>Chart note (optional)<input name="note" maxlength="500"></label>
-   <p class="muted full">Each ticked client gets the next preparing step it is at: its set-up is sent for approval, or its chart of accounts is prepared. Approving, verifying KYC, signed letters, the opening TB and activation are done by the people who decide them. Clients that cannot move are listed below with what they are waiting for.</p>
+   <p class="muted full">Each ticked client gets the next preparing step it is at: its set-up is sent for approval, or its chart of accounts is prepared. Approvals, KYC verification, signed letters and activation have their own steps. Clients that cannot move are listed below with what they are waiting for.</p>
   </fieldset>
   <fieldset class="full" data-op="SECTIONS_SEND" hidden><legend>Send set-up for approval</legend>
    <label>Where the information came from<select name="source_kind" required><option value="">Choose</option>${['BRS','KRA','Permanent file','Client document','Other approved source'].map(k=>`<option value="${esc(k)}">${esc(k)}</option>`).join('')}</select></label>
@@ -120,8 +120,12 @@ export function createBulkSetupUI(ctx){
   h.querySelector('#bulkCount').textContent=picked().length+' ticked';
   const apply=h.querySelector('[data-bulk="apply"]');if(apply){const ok=previewed&&previewed.key===payloadKey(buildPayload(state()))&&previewed.ready>0;apply.disabled=!ok;const box=h.querySelector('#bulkConfirm');if(box){box.disabled=!ok;if(!ok)box.checked=false;}}
  };
- async function open(preset=''){
+ async function open(preset='',clientIds){
   opts=await request({action:'bulk_setup_options'});previewed=null;
+  if(clientIds){
+   const allowed=new Set(clientIds);
+   opts={...opts,clients:opts.clients.filter(client=>allowed.has(client.client_id))};
+  }
   show('Bulk client set-up',optionsHtml(opts,{esc}));
   const h=host();if(preset&&opts.operations.some(o=>o.code===preset))h.querySelector('[name=operation]').value=preset;sync();
   h.oninput=ev=>{if(ev.target.id==='bulkSearch'){h.querySelector('#bulkClients').innerHTML=clientRows(opts.clients,{esc,search:ev.target.value});}sync();};

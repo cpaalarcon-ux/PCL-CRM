@@ -13,7 +13,7 @@ import {createKycGridUI} from './staff-kyc-grid.mjs?v=20261122-loc-v1';
 import {createComplianceUI} from './staff-compliance.mjs?v=20261121-comply-v1';
 import {createAmlUI} from './staff-aml.mjs?v=20261121-fill-v1';
 import {createServiceSetupUI} from './staff-service-setup.mjs?v=20261121-wiz-v1';
-import {runHtml} from './staff-onboarding-run.mjs?v=20261128-v3';
+import {runHtml} from './staff-onboarding-run.mjs?v=20261128-v3&clientqueue=20261130-v1';
 import {queueHtml as acceptQueueHtml,packHtml as acceptPackHtml} from './staff-acceptance.mjs?v=20261128-v1';
 import {lettersHtml,linkHtml,linkDoneHtml} from './staff-engagement-letters.mjs?v=20261128-v1';
 import {panelHtml,queueHtml,collectSubmit,collectDecisions,readyHtml,readyDoneHtml} from './staff-setup-review.mjs?v=20261116-setupreview-v1&rev=20261119-nav&all=20261126-v1&names=20261127-v1&ready=20261127-v1';
@@ -21,7 +21,7 @@ import {bulkSubmitHtml,collectBulk,bulkResultHtml,showScreen,tickShown,untickAll
 import {setupChecklistHtml} from './staff-setup-checklist.mjs?v=20261125-checklist-v1';
 import {queueHtml as tasksQueueHtml,queueBody as tasksQueueBody,configurationHtml} from './staff-setup-tasks.mjs?v=20261116-choices-v1';
 import {createClientChoicesUI} from './staff-client-choices.mjs?v=20261116-choices-v1';
-import {createBulkSetupUI} from './staff-bulk-setup.mjs?v=20261116-dates-v1&rev=20261119-nav&charts=20261128-v1&ops=20261128-v1&run=20261128-v2&batch=20261128-v1';
+import {createBulkSetupUI} from './staff-bulk-setup.mjs?v=20261116-dates-v1&rev=20261119-nav&charts=20261128-v1&ops=20261128-v1&run=20261128-v2&batch=20261128-v1&clientqueue=20261130-v1';
 import {createServiceCategoriesUI} from './staff-service-categories.mjs?v=20261116-dates-v1';
 import {nextSetupStep} from './staff-setup-order.mjs?v=20261119-stock-v1';
 import {booksPackHtml,booksGapBanner,approvalModalHtml,bindReasonGate,missingItems,BOOKS_PACK_CONFIRM} from './staff-books-pack.mjs?v=20261119-stock-v1';
@@ -83,10 +83,15 @@ export function createImprovementUI(ctx){
 
  async function onboardingRun(){
   const r=await request({action:'client_setup_onboarding_run'});
-  show('Onboarding run',runHtml(r,{esc}));
-  $('#editorBody').querySelectorAll('[data-run-go]').forEach(b=>b.onclick=async()=>{
+  show('Onboarding queue',runHtml(r,{esc}));
+  const host=$('#editorBody');
+  host.querySelectorAll('[data-run-client]').forEach(b=>b.onclick=()=>openFile(b.dataset.runClient,'glance'));
+  host.querySelectorAll('[data-run-go]').forEach(b=>b.onclick=async()=>{
    const go=b.dataset.runGo,op=b.dataset.runOp||'';
-   if(go==='setup-bulk')await setupBulk();else if(go==='setup-approve-ready')await setupApproveReady();else if(go==='engagement-letters')await engagementLetters();else if(go==='bulk-setup')await bulk.open(op);else if(go==='acceptance')await acceptanceQueue();
+   if(go==='setup-bulk')await setupBulk();else if(go==='setup-approve-ready')await setupApproveReady();else if(go==='engagement-letters')await engagementLetters();else if(go==='bulk-setup'){
+    const stage=b.dataset.runStage,rows=(r.rows||[]).filter(row=>stage?row.stage===stage:['SEND','CHART_PREPARE'].includes(row.stage));
+    await bulk.open(op,rows.map(row=>row.client_id));
+   }else if(go==='acceptance')await acceptanceQueue();
   });
  }
 

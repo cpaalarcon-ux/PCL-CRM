@@ -6,12 +6,18 @@ import {assistantEntryOpen} from './staff-policies.mjs?v=20261109-dr-v1';
 import {legalStructureFields,structureRows} from './staff-legal-structure.mjs?v=20261110-taxrole-v3';
 export const PROPOSER_ROLES=Object.freeze(['ASSISTANT','SUPERVISOR']);
 export const canPropose=role=>PROPOSER_ROLES.includes(role);
-export function addClientButton(data){
+export function addClientButton(data,part='all'){
  const {category_code:role,restricted_rights:rights}=data.me||{};
  if(rights?.includes('client.details')||!canUseAction(rights,{action:'client_save'},'clients'))return '';
- if(['MANAGER','PARTNER'].includes(role))return '<button type="button" class="primary" data-new="client">+ Add client</button>'+(canUseAction(rights,{action:'compliance_evidence_save'},'clients')?'<button type="button" class="secondary" data-kyc-profile="start">Load KYC profiles from Excel</button><button type="button" class="secondary" data-kyc-evidence="start">Load KYC evidence from Excel</button>':'');
- if(!canPropose(role)||!data.firms?.length||(role==='ASSISTANT'&&!assistantEntryOpen(data)))return '';
- return '<button type="button" class="primary" data-propose="new-client">+ Add client</button><button type="button" class="secondary" data-propose="client-batch">Propose clients from Excel</button><button type="button" class="secondary" data-propose="owner-batch">Propose owners and contacts from Excel</button><button type="button" class="secondary" data-propose="owner-amend">Propose owner share changes from Excel</button>';
+ const leader=['MANAGER','PARTNER'].includes(role);
+ if(!leader&&(!canPropose(role)||!data.firms?.length||(role==='ASSISTANT'&&!assistantEntryOpen(data))))return '';
+ const add=leader?'<button type="button" data-new="client">+ Add client</button>':'<button type="button" data-propose="new-client">+ Add client</button>';
+ const tools=leader
+  ? (canUseAction(rights,{action:'compliance_evidence_save'},'clients')?'<button type="button" data-kyc-profile="start">Load KYC profiles from Excel</button><button type="button" data-kyc-evidence="start">Load KYC evidence from Excel</button>':'')
+  : '<button type="button" data-propose="client-batch">Propose clients from Excel</button><button type="button" data-propose="owner-batch">Propose owners and contacts from Excel</button><button type="button" data-propose="owner-amend">Propose owner share changes from Excel</button>';
+ if(part==='add')return add;
+ if(part==='tools')return tools;
+ return add+tools;
 }
 export const PROPOSAL_HELP='Your entry is saved as a proposal and nothing on the client record changes yet. Every proposal is checked by a Supervisor, Manager or Partner other than the person who proposed it; a Manager or Partner who neither prepared nor checked it then approves it. Each step needs a note of at least 10 characters.';
 export const KYC_HELP='The file is stored where only Managers and Partners can open it. It becomes KYC evidence only after a Supervisor, Manager or Partner checks it and a different Manager or Partner approves it. The client must already have a saved KYC profile.';

@@ -88,6 +88,14 @@ test('client batch loader: the assistant prepares, a supervisor checks, a manage
  await batch('MANAGER2',{action:'client_batch_check',batch_ref:s2.batch_ref,note:'Matches the workbook entry'});
  activityFails=true;const d2=await batch('PARTNER',{action:'client_batch_approve',batch_ref:s2.batch_ref,note:'Approved after the check'});
  assert.equal(d2.done.length,1);assert.match(d2.done[0].activity,/not prepared: .*dependency-map/);assert.equal(await clientCount(),4);
+ const deleted=id();
+ await tx`insert into erp_private.clients(client_id,company_name,kra_pin,record_status,deleted_at,owner_staff_id) values(${deleted},'UAT Fictional Deleted Ltd','P000000099D','Existing',now(),${actors.MANAGER.staff_id})`;
+ const retry={...good,'Client Import':[...good['Client Import'],['UAT Fictional Deleted Ltd','P000000099D','Construction','','Corporate']]};
+ const result=await stage('ASSISTANT',await upload(retry,F));
+ assert.equal(result.status,'PROPOSED');
+ assert.match(result.skipped_existing.find(r=>r.row===5)?.reason||'',/PIN is already reserved/);
+ assert.ok((await tx`select deleted_at from erp_private.clients where client_id=${deleted}`)[0].deleted_at);
+
 });
 test('the proposals screen offers the workbook button to preparers and batch buttons to the right reviewers',async()=>{
  const ui=await import('../staff-proposals.mjs?x='+Date.now());

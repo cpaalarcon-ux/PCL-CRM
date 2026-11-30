@@ -75,10 +75,16 @@ export async function clientBatchStage(tx:any,a:any,f:FormData){
  const check=checkClientRows(merged,{sectors,activitySectors:sectorForActivity});
  if(check.errors.length)return {status:'VALIDATION_FAILED',message:'Nothing was proposed. Fix these rows in the workbook and upload it again.',...check};
  const ref='CB-'+new Date().toISOString().slice(0,10).replaceAll('-','')+'-'+crypto.randomUUID().slice(0,4).toUpperCase();
+ const pins=merged.map(r=>pinOf(r.values.kra_pin)).filter(Boolean);
+ const reserved=new Set((await tx`select pin from erp_private.client_import_reserved_pins(${tx.array(pins)}::text[],${firm}::uuid)`).map((r:any)=>r.pin));
  const skipped:any[]=[],jobs:any[]=[],updates:any[]=[],missing:any[]=[],notices:any[]=[...check.notices];
  for(const {row,values:v} of merged){
   const name=String(v.company_name).trim(),pin=pinOf(v.kra_pin)||null;
   const same=await tx`select client_id,company_name,kra_pin,primary_sector,branch_location,client_category from erp_private.clients where deleted_at is null and ((${pin}::text is not null and kra_pin=${pin}) or lower(btrim(company_name))=lower(btrim(${name})))`;
+  if(pin&&reserved.has(pin)&&!same.some((r:any)=>pinOf(r.kra_pin)===pin)){
+   skipped.push({row,name,reason:'This PIN is already reserved. Ask a Manager to review the existing record before importing it.'});
+   continue;
+  }
   if(same.length&&!updateMode){skipped.push({row,name,reason:'Already a client. Existing details are never overwritten.'});continue;}
   if(same.length>1){skipped.push({row,name,reason:'More than one client matches this name or PIN. Change it on the client record.'});continue;}
   const d=det.get(pinOf(v.kra_pin))||{},x=act.get(pinOf(v.kra_pin))||{},c=con.get(pinOf(v.kra_pin))||{};

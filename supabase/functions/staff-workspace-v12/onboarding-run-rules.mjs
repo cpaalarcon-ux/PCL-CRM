@@ -8,12 +8,11 @@ export const STAGES=Object.freeze([
  {key:'KYC',label:'Verify KYC',action:'bulk-setup',op:'KYC_VERIFY',help:'The KYC file is not verified.'},
  {key:'NO_ENGAGEMENT',label:'Set up a service',action:'bulk-setup',op:'ENGAGEMENT',help:'No engagement has been set up.'},
  {key:'LETTER',label:'Signed engagement letter',action:'engagement-letters',help:'A draft engagement has no verified signed letter.'},
- {key:'OPENING',label:'Opening trial balance',action:'',help:'The opening TB for the financial year is not posted. This is done on the client, by a different Manager or Partner.'},
- {key:'ACTIVATE',label:'Activate the engagement',action:'bulk-setup',op:'ENGAGEMENT_ACTIVATE',help:'Ready to activate.'},
+ {key:'ACTIVATE',label:'Review and activate engagement',action:'bulk-setup',op:'ENGAGEMENT_ACTIVATE',help:'Preview eligibility and resolve any remaining setup items before activation.'},
  {key:'DONE',label:'Active',action:'',help:'An engagement is active.'}
 ]);
 const done=s=>s==='Approved';
-// c: {sections:{code:status}, chart:'Approved'|'Draft'|null, kyc_verified, drafts:[{letter_ok}], active:number, opening_required, opening_posted}
+// c: {sections:{code:status}, chart:'Approved'|'Draft'|null, kyc_verified, drafts:[{letter_ok}], active:number}
 export function stageOf(c){
  const drafts=c.drafts||[];
  if((c.active||0)>0&&!drafts.length)return 'DONE';
@@ -24,7 +23,6 @@ export function stageOf(c){
  if(!c.kyc_verified)return 'KYC';
  if(!drafts.length)return 'NO_ENGAGEMENT';
  if(drafts.some(d=>!d.letter_ok))return 'LETTER';
- if(c.opening_required&&!c.opening_posted)return 'OPENING';
  return 'ACTIVATE';
 }
 export function summarise(rows){

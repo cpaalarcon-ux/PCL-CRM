@@ -82,4 +82,13 @@ test('KYC uses evidence records, needs an independent verifier and reopens revie
  c=await compliance();await assert.rejects(()=>kyc('MANAGER',{action:'compliance_verify',revision:c.revision}),/shares add to 60%\. They must total 100%/);
  await kyc('PARTNER',{action:'owner_add',full_name:'Fictional Owner Two',identity_reference:'Not recorded: identity document not yet sighted',ownership_percentage:40,control_basis:'Director',change_reason:'Fictional owner added'});
  c=await compliance();await kyc('MANAGER',{action:'compliance_verify',revision:c.revision});
+ const returned={action:'compliance_evidence_save',document_type:'REGISTRATION_IDENTITY',evidence_form:'physical_returned',evidence_date:today,change_reason:'Fictional original returned to the client'};
+ await assert.rejects(()=>kyc('PARTNER',returned),/date the original was returned/);
+ const saved=await kyc('PARTNER',{...returned,returned_on:today});
+ const sighting=(await tx`select * from erp_private.client_kyc_evidence where evidence_id=${saved.evidence_id}`)[0];
+ assert.equal(sighting.evidence_form,'physical');
+ assert.equal(sighting.document_id,null);
+ assert.equal(sighting.copy_type,'Original');
+ assert.equal(sighting.physical_location,'Original seen and returned to client on '+today+'.');
+ c=await compliance();await kyc('MANAGER',{action:'compliance_verify',revision:c.revision});
 });
