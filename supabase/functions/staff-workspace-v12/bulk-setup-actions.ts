@@ -5,6 +5,12 @@ import {clientChoicesAction} from './client-choices-actions.ts';
 import {serviceTemplateAction} from './service-template-actions.ts';
 import {requireProjectSetup} from './workspace-actions.ts';
 import {requireRightChart} from './legal-structure-actions.ts';
+import {clientChartAction} from './client-chart.ts';
+import {engagementAction} from './engagement-actions.ts';
+import {clientSetupReviewAction} from './client-setup-review-actions.ts';
+import {SECTION_CODES} from './setup-review-rules.mjs';
+import {assign} from './workspace-actions.ts';
+import {loadStages} from './onboarding-run-actions.ts';
 // Build 2842: bulk client set-up. One choice is applied to many clients. Every row goes through the existing single-client action inside its own savepoint, so a row that passes
 // is applied exactly as if a Manager had done it by hand, a row that fails changes nothing and is listed with its reason, and independent review is unchanged (a bulk run approves
 // nothing and posts nothing). The preview runs the same checks and writes nothing. The audit record is in bulk_setup_runs and bulk_setup_rows (20261118100000_bulk_setup.sql).
@@ -45,6 +51,61 @@ async function runRow(tx:any,a:any,common:any,row:any,keep:boolean){
   if(!r.ok)return r;
   const o=r.out||{};return {ok:true,out:{record_ref:String(o.setup_id||''),note:o.released?`${o.tasks_created||0} task${o.tasks_created===1?'':'s'} created`:'Waiting: '+(o.waiting_reason||'the project is not ready for tasks yet')}};
  }
+ if(common.operation==='ONBOARD_RUN'){
+  // Does only the preparing step the client is at. Approvals, KYC, letters, opening TB and activation stay with the people who decide them.
+  const k=(await tx`select client_id,opening_balance_status from erp_private.clients where client_id=${c.client_id}`)[0];
+  const stage=(await loadStages(tx,[k])).get(c.client_id);
+  const waiting:any={APPROVE_SETUP:'Nothing to prepare: the set-up is waiting for a Manager or Partner to approve it.',CHART_APPROVE:'Nothing to prepare: the chart is waiting for a different Manager or Partner to approve it.',KYC:'Nothing to prepare: the KYC file needs to be verified.',NO_ENGAGEMENT:'Choose a service for this client with Set up a service.',LETTER:'Nothing to prepare: a signed engagement letter must be uploaded and verified.',OPENING:'Nothing to prepare: the opening trial balance is posted on the client by a different Manager or Partner.',ACTIVATE:'Nothing to prepare: this client is ready to be activated.',DONE:'Nothing to do: an engagement is already active.'};
+  if(stage==='SEND')return runRow(tx,a,{...common,operation:'SECTIONS_SEND'},row,keep);
+  if(stage==='CHART_PREPARE')return runRow(tx,a,{...common,operation:'CHART_PROPOSE'},row,keep);
+  return {ok:false,reason:waiting[stage]||'Nothing to prepare.'};
+ }
+ if(common.operation==='ENGAGEMENT_ACTIVATE'){
+  const ps=await tx`select project_id,project_name from erp_private.projects where client_id=${c.client_id} and status='Draft' and deleted_at is null order by created_at`;
+  if(!ps.length)return {ok:false,reason:'This client has no draft engagement to activate.'};
+  let done=0;const fails:string[]=[];
+  for(const x of ps){const r=await attempt(tx,keep,t=>engagementAction(t,a,{action:'engagement_activate',project_id:x.project_id}));if(r.ok)done++;else fails.push(`${x.project_name}: ${r.reason}`);}
+  if(!done)return {ok:false,reason:fails[0]+(fails.length>1?` (and ${fails.length-1} more engagement${fails.length>2?'s':''})`:'')};
+  return {ok:true,out:{record_ref:String(ps[0].project_id),note:`${done} activated`+(fails.length?`; ${fails.length} left: ${fails[0]}`:'')}};
+ }
+ if(common.operation==='KYC_VERIFY'){
+  const k=(await tx`select revision,verified_by,is_pep,pep_status,risk_rating from erp_private.client_compliance where client_id=${c.client_id}`)[0];
+  if(!k)return {ok:false,reason:'This client has no KYC file yet.'};
+  if(k.verified_by)return {ok:false,reason:'This KYC file is already verified.'};
+  if(k.is_pep||k.risk_rating==='High')return {ok:false,reason:'Enhanced due diligence applies. Verify this file on its own and have the Engagement Partner or MLRO approve it.'};
+  if(!k.pep_status)return {ok:false,reason:'The PEP status is not recorded. Record it on the KYC file first; an empty status is not treated as “not a PEP”.'};
+  const r=await attempt(tx,keep,t=>engagementAction(t,a,{action:'compliance_verify',client_id:c.client_id,revision:String(k.revision)}));
+  if(!r.ok)return r;return {ok:true,out:{record_ref:String(c.client_id),note:'Verified'}};
+ }
+ if(common.operation==='SECTIONS_SEND'){
+  const r=await attempt(tx,keep,t=>clientSetupReviewAction(t,a,{action:'client_setup_section_submit_many',client_ids:[c.client_id],sections:SECTION_CODES.map((code:string)=>({section_code:code,source_kind:common.source_kind,source_note:common.source_note}))}));
+  if(!r.ok)return r;
+  const o=r.out||{};if((o.held||[]).length)return {ok:false,reason:o.held[0].reason};
+  if(!(o.submitted||[]).length)return {ok:false,reason:'Nothing to send: every section is empty or already sent.'};
+  return {ok:true,out:{record_ref:String(c.client_id),note:`${o.submitted.length} section${o.submitted.length===1?'':'s'} sent`}};
+ }
+ if(common.operation==='ENGAGEMENT_TEAM'){
+  const ps=await tx`select project_id,project_name,handling_firm_id from erp_private.projects where client_id=${c.client_id} and status in ('Draft','Active') and deleted_at is null order by created_at`;
+  if(!ps.length)return {ok:false,reason:'This client has no open engagement.'};
+  let done=0;const fails:string[]=[];
+  for(const x of ps){const r=await attempt(tx,keep,t=>assign(t,x.project_id,x.handling_firm_id,common.team_staff));if(r.ok)done++;else fails.push(`${x.project_name}: ${r.reason}`);}
+  if(!done)return {ok:false,reason:fails[0]};
+  return {ok:true,out:{record_ref:String(ps[0].project_id),note:`Added to ${done} engagement${done===1?'':'s'}`+(fails.length?`; ${fails.length} left: ${fails[0]}`:'')}};
+ }
+ if(common.operation==='CHART_PROPOSE'){
+  // The same proposal a preparer makes by hand: it needs a confirmed legal entity, at least one approved activity and no accounts in use outside the proposed chart.
+  const r=await attempt(tx,keep,t=>clientChartAction(t,a,{action:'v3_client_chart_propose',client_id:c.client_id,effective_from:common.effective_from,note:common.note||'Prepared in bulk'}));
+  if(!r.ok)return r;
+  return {ok:true,out:{record_ref:String(r.out?.version_id||''),note:keep?'Chart is waiting for review':'A draft chart would be created'}};
+ }
+ if(common.operation==='CHART_APPROVE'){
+  // The same review a Manager or Partner makes by hand: a different person from the preparer, a check first for an Assistant's chart, and the stock-settings reason when they are incomplete.
+  const d=(await tx`select version_id,revision from erp_private.client_chart_versions where client_id=${c.client_id} and status='Draft' order by prepared_at desc limit 1`)[0];
+  if(!d)return {ok:false,reason:'No chart is waiting for review for this client.'};
+  const r=await attempt(tx,keep,t=>clientChartAction(t,a,{action:'v3_client_chart_review',version_id:d.version_id,revision:String(d.revision),status:'Approved',review_note:common.review_note,books_pack_reviewed:keep?common.books_pack_reviewed:true}));
+  if(!r.ok)return r;
+  return {ok:true,out:{record_ref:String(d.version_id),note:keep?'Chart approved':'Would be approved'}};
+ }
  const r=await attempt(tx,keep,t=>clientChoicesAction(t,a,{action:'client_setup_returns_choose',client_id:c.client_id,return_code:row.input.return_code,effective_from:common.effective_from,note:common.note}));
  if(!r.ok)return r;
  return {ok:true,out:{record_ref:String(r.out?.selection_id||(keep?'':'preview')),note:keep?null:'Would be chosen'}};
@@ -81,6 +142,7 @@ export async function bulkSetupAction(tx:any,a:any,p:any):Promise<any>{
  }
  // bulk_setup_apply: every row is checked again as it is applied; the preview is never trusted.
  if(p.confirm!==true)fail(400,'Check the preview and confirm before applying.');
+ if(common.operation==='CHART_APPROVE'&&!common.books_pack_reviewed)fail(400,'Confirm that you reviewed the Books set-up pack (stock settings, stock categories and VAT categories) for these charts before approving.');
  await tx`select pg_advisory_xact_lock(hashtextextended(${a.staff_id+':bulk-setup'},0))`;
  const results=[];
  for(const row of rows){const r=await runRow(tx,a,common,row,true);results.push(verdict(row,r.ok,r.ok?r.out:{reason:r.reason}));}

@@ -1,4 +1,6 @@
 import {fail,text,uuid,choice,date,revision} from './validation.mjs';
+import {clientMinimum,MINIMUM} from './client-glance-actions.ts';
+import {confirmedLetterOnFile} from './letter-reference-actions.ts';
 import {currentSectors} from './activity-sectors.ts';
 import {syncClientDependencyTasks} from './dependency-tasks.ts';
 import {number,day} from './suite-rules.mjs';
@@ -9,19 +11,20 @@ import {one,leader,today} from './suite-actions.ts';
 // Before verification, edits are free. After verification, only a real change reopens review: it is
 // written as a dated change version naming the changed items, and a different Manager or Partner
 // verifies again (Gate A).
-const KYC_FIELDS=['entity_type','risk_rating','is_pep','sanctions_date','sanctions_result','conflict_checked','review_due','notes'];
+const PEP_STATUSES=['Not a PEP','PEP','Family member or close associate of a PEP'];
+const KYC_FIELDS=['entity_type','risk_rating','is_pep','pep_status','sanctions_date','sanctions_result','conflict_checked','review_due','notes'];
 const LEGACY_DOCS:[string,string][]=[['incorporation_document','REGISTRATION_IDENTITY'],['pin_document','KRA_PIN'],['directors_document','DIRECTORS_CR12'],['members_document','REGISTER_MEMBERS'],['bo_document','BENEFICIAL_OWNERSHIP']];
 const isoDay=(v:any)=>v?String(v instanceof Date?v.toISOString():v).slice(0,10):null;
-async function kycRules(tx:any){return await tx`select rule_code,label,accepted_forms,renewal_days,required_for_entities from erp_private.kyc_evidence_rules where rule_status<>'Retired' order by rule_code`;}
-async function kycSnapshot(tx:any,cid:string){
- const compliance=(await tx`select entity_type,risk_rating,is_pep,sanctions_date,sanctions_result,conflict_checked,review_due,notes from erp_private.client_compliance where client_id=${cid}`)[0]||null;
+export async function kycRules(tx:any){return await tx`select rule_code,label,accepted_forms,renewal_days,required_for_entities from erp_private.kyc_evidence_rules where rule_status<>'Retired' order by rule_code`;}
+export async function kycSnapshot(tx:any,cid:string){
+ const compliance=(await tx`select entity_type,risk_rating,is_pep,pep_status,sanctions_date,sanctions_result,conflict_checked,review_due,notes from erp_private.client_compliance where client_id=${cid}`)[0]||null;
  const evidence=await tx`select evidence_id,document_type,evidence_form,covered_items,document_id,document_reference,evidence_date,expires_on from erp_private.client_kyc_evidence where client_id=${cid} and deleted_at is null order by evidence_id`;
  const owners=await tx`select owner_id,full_name,ownership_percentage,control_basis from erp_private.beneficial_owners where client_id=${cid} and deleted_at is null order by owner_id`;
  const parties=await tx`select party_id,role,full_name,holder_client_id,shareholding_percentage,appointed_on from erp_private.client_parties where client_id=${cid} and ceased_on is null order by party_id`;
  const group=(await tx`select group_status,ultimate_parent_client_id,ultimate_parent_name,ultimate_parent_country,operates_in_other_countries from erp_private.client_group_profile where client_id=${cid}`)[0]||null;
  return {compliance,evidence,owners,parties,group};
 }
-async function kycChanged(tx:any,a:any,cid:string,before:any,changed:string[],reason:string){
+export async function kycChanged(tx:any,a:any,cid:string,before:any,changed:string[],reason:string){
  if(!changed.length)return null;
  await tx`update erp_private.client_compliance set last_edited_by=${a.staff_id} where client_id=${cid}`;
  const c=(await tx`select verified_by from erp_private.client_compliance where client_id=${cid} for update`)[0];
@@ -49,7 +52,9 @@ export async function kycRequiredCodes(tx:any,structure:string|null,subtype:stri
 export function kycGaps(entityType:string,rules:any[],evidence:any[],on:string,requiredCodes:string[]|null=null){
  return rules.filter((r:any)=>requiredCodes?requiredCodes.includes(r.rule_code):r.required_for_entities.includes(entityType||'Company')).filter((r:any)=>!evidence.some((e:any)=>(e.covered_items||[]).includes(r.rule_code)&&kycCurrent(e,r,on))).map((r:any)=>r.label);
 }
-async function addEvidence(tx:any,a:any,cid:string,p:any,rules:any[]){
+// extra is passed only by the Excel evidence loader: the colleague who sighted or checked the document and the date they did so.
+// The normal action never reads it, so nobody can name another person as the one who sighted a document through the ordinary screens.
+export async function addEvidence(tx:any,a:any,cid:string,p:any,rules:any[],extra:any={}){
  const type=choice(p.document_type,rules.map((r:any)=>r.rule_code)),rule=rules.find((r:any)=>r.rule_code===type),form=choice(p.evidence_form,['upload','physical','online']);
  if(!rule.accepted_forms.includes(form))fail(400,`${rule.label} cannot be evidenced by a ${form} record under the current KYC rule.`);
  const covered=[...new Set([type,...(Array.isArray(p.covered_items)?p.covered_items:[]).map((x:any)=>String(x))])];
@@ -64,7 +69,7 @@ async function addEvidence(tx:any,a:any,cid:string,p:any,rules:any[]){
  if(form==='physical'){ref=text(p.document_reference,200);location=text(p.physical_location,200);copy=choice(p.copy_type,['Original','Certified copy']);}
  if(form==='online'){onlineSource=text(p.online_source,200);onlineRef=text(p.online_reference,200);}
  return one(await tx`insert into erp_private.client_kyc_evidence(client_id,document_type,evidence_form,covered_items,document_id,document_reference,evidence_date,expires_on,physical_location,copy_type,sighted_by,sighted_at,online_source,online_reference,checked_by,checked_at,recorded_by)
-  values(${cid},${type},${form},${tx.array(covered)},${doc},${ref},${evidenceDate},${expires},${location},${copy},${form==='physical'?a.staff_id:null},${form==='physical'?evidenceDate:null},${onlineSource},${onlineRef},${form==='online'?a.staff_id:null},${form==='online'?evidenceDate:null},${a.staff_id}) returning evidence_id,covered_items`);
+  values(${cid},${type},${form},${tx.array(covered)},${doc},${ref},${evidenceDate},${expires},${location},${copy},${form==='physical'?(extra.by||a.staff_id):null},${form==='physical'?(extra.on||evidenceDate):null},${onlineSource},${onlineRef},${form==='online'?(extra.by||a.staff_id):null},${form==='online'?(extra.on||evidenceDate):null},${a.staff_id}) returning evidence_id,covered_items`);
 }
 export async function engagementAction(tx:any,a:any,p:any):Promise<any>{
  if(!['compliance_save','compliance_evidence_save','compliance_evidence_remove','compliance_verify','edd_approve','owner_add','owner_share_amend','party_add','party_end','group_profile_save','licence_add','licence_end','engagement_checklist','reference_service_add','reference_service_confirm','engagement_read','engagement_save','engagement_save_activate','engagement_activate','engagement_finalize'].includes(p.action))return undefined;
@@ -200,17 +205,20 @@ export async function engagementAction(tx:any,a:any,p:any):Promise<any>{
  }
  if(p.action==='compliance_save'){
   const cid=uuid(p.client_id);one(await tx`select client_id from erp_private.clients where client_id=${cid}`);const old=(await tx`select * from erp_private.client_compliance where client_id=${cid} for update`)[0];if(old&&String(old.revision)!==revision(p.revision))fail(409,'The compliance file changed. Refresh first.');
+  // Every client is screened for PEP status, whatever its sector or risk rating. A profile without a recorded status is not saved, so it never reaches the Manager.
+  const pepStatus=PEP_STATUSES.includes(String(p.pep_status||''))?String(p.pep_status):null;if(!pepStatus)fail(400,'Record the PEP status: not a PEP, a PEP, or a family member or close associate of a PEP.');
+  const pepNote=text(p.pep_note||'',1000,false);if(pepStatus!=='Not a PEP'&&pepNote.length<10)fail(400,'Record who the PEP is and the relationship, in at least 10 characters.');
   const before=await kycSnapshot(tx,cid),inc=date(p.incorporation_date);if(inc&&inc>today())fail(400,'Incorporation date cannot be in the future.');
   // Step 2: when the client has a Legal structure + Subcategory, the KYC entity type follows it (the database enforces this); a client without one still chooses.
   const master=(await tx`select t.kyc_entity_type from erp_private.clients c join erp_private.legal_structure_types t on t.structure=c.legal_structure and t.subtype=c.legal_subtype where c.client_id=${cid}`)[0];
-  const next:any={entity_type:master?master.kyc_entity_type:choice(p.entity_type,['Company','Partnership','Sole proprietor','Other']),risk_rating:choice(p.risk_rating,['Low','Medium','High']),is_pep:p.is_pep===true,sanctions_date:date(p.sanctions_date),sanctions_result:text(p.sanctions_result||'',2000,false),conflict_checked:p.conflict_checked===true,review_due:date(p.review_due),notes:text(p.notes||'',4000,false)};
+  const next:any={entity_type:master?master.kyc_entity_type:choice(p.entity_type,['Company','Partnership','Sole proprietor','Other']),risk_rating:choice(p.risk_rating,['Low','Medium','High']),pep_status:pepStatus,is_pep:pepStatus!=='Not a PEP',sanctions_date:date(p.sanctions_date),sanctions_result:text(p.sanctions_result||'',2000,false),conflict_checked:p.conflict_checked===true,review_due:date(p.review_due),notes:text(p.notes||'',4000,false)};
   const client=one(await tx`select incorporation_date,is_pie,sme_audit_exempt,audit_requested from erp_private.clients where client_id=${cid}`);
   const changed=KYC_FIELDS.filter(k=>{const was=old?.[k],now=next[k];return ['sanctions_date','review_due'].includes(k)?isoDay(was)!==now:String(was??'')!==String(now??'');});
   if(isoDay(client.incorporation_date)!==inc||client.is_pie!==(p.is_pie===true)||client.sme_audit_exempt!==(p.sme_audit_exempt===true)||client.audit_requested!==(p.audit_requested===true))changed.push('client_profile');
   await tx`update erp_private.clients set incorporation_date=${inc},is_pie=${p.is_pie===true},sme_audit_exempt=${p.sme_audit_exempt===true},audit_requested=${p.audit_requested===true} where client_id=${cid}`;
-  await tx`insert into erp_private.client_compliance(client_id,entity_type,risk_rating,is_pep,sanctions_date,sanctions_result,conflict_checked,review_due,notes,last_edited_by)
-   values(${cid},${next.entity_type},${next.risk_rating},${next.is_pep},${next.sanctions_date},${next.sanctions_result},${next.conflict_checked},${next.review_due},${next.notes},${a.staff_id})
-   on conflict(client_id) do update set entity_type=excluded.entity_type,risk_rating=excluded.risk_rating,is_pep=excluded.is_pep,sanctions_date=excluded.sanctions_date,sanctions_result=excluded.sanctions_result,conflict_checked=excluded.conflict_checked,review_due=excluded.review_due,notes=excluded.notes`;
+  await tx`insert into erp_private.client_compliance(client_id,entity_type,risk_rating,is_pep,pep_status,pep_note,pep_screened_on,pep_screened_by,sanctions_date,sanctions_result,conflict_checked,review_due,notes,last_edited_by)
+   values(${cid},${next.entity_type},${next.risk_rating},${next.is_pep},${next.pep_status},${pepNote||null},current_date,${a.staff_id},${next.sanctions_date},${next.sanctions_result},${next.conflict_checked},${next.review_due},${next.notes},${a.staff_id})
+   on conflict(client_id) do update set entity_type=excluded.entity_type,risk_rating=excluded.risk_rating,is_pep=excluded.is_pep,pep_status=excluded.pep_status,pep_note=excluded.pep_note,pep_screened_on=excluded.pep_screened_on,pep_screened_by=excluded.pep_screened_by,sanctions_date=excluded.sanctions_date,sanctions_result=excluded.sanctions_result,conflict_checked=excluded.conflict_checked,review_due=excluded.review_due,notes=excluded.notes`;
   // Legacy callers may still send document links; they become upload-form evidence records.
   const rules=await kycRules(tx);
   for(const [key,rule] of LEGACY_DOCS)if(p[key]){const doc=uuid(p[key]);if(!(await tx`select evidence_id from erp_private.client_kyc_evidence where client_id=${cid} and document_type=${rule} and document_id=${doc} and deleted_at is null`).length){const d=one(await tx`select uploaded_at from erp_private.documents where document_id=${doc} and client_id=${cid} and category='Permanent File' and is_locked`);await addEvidence(tx,a,cid,{document_type:rule,evidence_form:'upload',document_id:doc,evidence_date:isoDay(d.uploaded_at)},rules);changed.push(rule);}}
@@ -222,10 +230,11 @@ export async function engagementAction(tx:any,a:any,p:any):Promise<any>{
   const c=one(await tx`select x.*,c.missing_fields,c.legal_structure,c.legal_subtype from erp_private.client_compliance x join erp_private.clients c using(client_id) where client_id=${uuid(p.client_id)} for update of x`);
   if(String(c.revision)!==revision(p.revision))fail(409,'Compliance details changed. Refresh first.');
   if(p.action==='edd_approve'){if(!(await tx`select erp_private.is_mlro() as ok`)[0].ok)fail(403,'Only the Engagement Partner or the appointed MLRO may approve enhanced due diligence.');if(!c.verified_by)fail(400,'Verify the KYC file first.');await tx`update erp_private.client_compliance set edd_approved_by=${a.staff_id},edd_approved_at=now(),notes=notes||E'\nEDD: '||${text(p.reason,2000)} where client_id=${c.client_id}`;return {ok:true};}
+  if(!c.pep_status)fail(400,'Record the PEP status before verifying this KYC file.');
   if(c.last_edited_by===a.staff_id)fail(403,'You made the latest KYC change. A different Manager or Partner must verify this file.');
   const pending=await tx`select version_id,recorded_by from erp_private.client_kyc_change_versions where client_id=${c.client_id} and status='Pending review' for update`;
   if(pending.some((v:any)=>v.recorded_by===a.staff_id))fail(403,'You recorded a pending KYC change. A different Manager or Partner must verify this file.');
-  if(c.missing_fields.length||!c.legal_structure||!c.legal_subtype||!c.conflict_checked||!c.sanctions_date||!c.sanctions_result||!c.review_due)fail(400,'Complete client fields, conflict review, screening and next review date.');
+  if(c.missing_fields.length||!c.legal_structure||!c.conflict_checked||!c.sanctions_date||!c.sanctions_result||!c.review_due)fail(400,'Complete client fields, conflict review, screening and next review date.');
   const evidence=await tx`select * from erp_private.client_kyc_evidence where client_id=${c.client_id} and deleted_at is null`,required=await kycRequiredCodes(tx,c.legal_structure,c.legal_subtype),gaps=kycGaps(c.entity_type,await kycRules(tx),evidence,today(),required);
   if(gaps.length)fail(400,'Current KYC evidence is missing or expired for: '+gaps.join(', ')+'.');
   if((required?required.includes('BENEFICIAL_OWNERSHIP'):c.entity_type==='Company')&&!(await tx`select owner_id from erp_private.beneficial_owners where client_id=${c.client_id} and deleted_at is null`).length)fail(400,'This client’s KYC requires at least one beneficial owner or controller record.');
@@ -270,16 +279,16 @@ export async function engagementAction(tx:any,a:any,p:any):Promise<any>{
   const pendingSetupChange=(await tx`select change_id from erp_private.client_setup_change_sets where client_id=${project.client_id} and status='Pending review' limit 1`).length>0;
   const k=(await tx`select * from erp_private.client_compliance where client_id=${project.client_id}`)[0];
   const iso=(v:any)=>v instanceof Date?v.toISOString().slice(0,10):String(v).slice(0,10);
-  const [opening]=await tx`select c.opening_balance_status,s.starts_on from erp_private.clients c left join erp_private.project_schedules s on s.project_id=${project.project_id} and s.deleted_at is null where c.client_id=${project.client_id}`;
-  if(opening.opening_balance_status!=='No opening balances'){
-   const effectiveOn=opening.starts_on?iso(opening.starts_on):today();
-   const posted=await tx`select j.journal_id from erp_private.ledger_journals j join erp_private.ledger_periods lp using(period_id)
-    where lp.client_id=${project.client_id} and lp.starts_on<=${effectiveOn} and lp.ends_on>=${effectiveOn} and j.kind='Opening' and j.status='Posted' limit 1`;
-   if(!posted.length)fail(400,'The project stays Draft until the opening TB for its financial year is independently posted. Create the client year, import and balance the staged TB, then have a different Manager or Partner post it.');
-  }
+  // Partner decision 30 Nov 2026: the opening TB no longer blocks activation. Ledger-based services are blocked at first posting instead (opening-tb-gate-rules.mjs).
   if(!k?.verified_by||!k.review_due||iso(k.review_due)<today())fail(400,'Verify the current client KYC file before activation. Open Clients → KYC / contacts.');
   if((k.is_pep||k.risk_rating==='High')&&!k.edd_approved_by)fail(400,'The Engagement Partner must approve enhanced due diligence.');
-  if(!e?.signed_letter_id||!e.letter_verified_by||e.letter_expires_on&&iso(e.letter_expires_on)<today())fail(400,'Upload and verify a current signed engagement letter PDF, then save the engagement controls.');
+  // Partner decision 29 Nov 2026: the activation minimum is legal identity, owners and KYC, services and activities, and a year end a Manager confirmed against a source.
+  const clientRow=(await tx`select client_id,company_name,kra_pin,legal_entity_type,year_end_month from erp_private.clients where client_id=${project.client_id}`)[0],minimum=await clientMinimum(tx,project.client_id,clientRow);
+  const unmet=MINIMUM.filter(([key])=>minimum.states[key]!=='Done').map(([,label])=>label);
+  if(unmet.length)fail(400,'Complete the client set-up before activation: '+unmet.join(', ')+'. Open the client file and look at the At a glance tab.');
+  // A letter held in the physical file counts once it is recorded by reference and confirmed by a different Manager or Partner (letter_reference actions).
+  const pdfLetterOk=!!(e?.signed_letter_id&&e.letter_verified_by&&!(e.letter_expires_on&&iso(e.letter_expires_on)<today()));
+  if(!pdfLetterOk&&!(await confirmedLetterOnFile(tx,project.client_id,today())))fail(400,'Record the engagement letter and have it confirmed by a Manager or Partner (by reference or signed PDF) before activation.');
   if(project.sme_audit_exempt&&project.service_code.startsWith('AUD-')&&!project.audit_requested)fail(400,'Confirm that the client has requested an optional audit before activating it.');
   await tx`update erp_private.projects set status='Active' where project_id=${project.project_id}`;await syncClientDependencyTasks(tx,a,project.client_id);
   const [generated]=await tx`select erp_private.generate_project_tasks(${project.project_id}::uuid) generated`;

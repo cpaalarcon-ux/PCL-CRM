@@ -5,7 +5,7 @@ import {day,round} from './suite-rules.mjs';
 import {sheetRows} from './owner-batch-actions.ts';
 import {nextNumber} from './suite-actions.ts';
 import {checkPriorBilling,clientKey,PRIOR_SHEET,PRIOR_COLUMNS,MAX_PRIOR_ROWS} from './prior-billing-rules.mjs';
-// Billing brought over from the previous system. See migration 20261215500000_prior_billing.sql for what these records are and are not.
+// Billing brought over from the previous system. See migration 20261219160000_prior_billing.sql for what these records are and are not.
 // Stage: a person with the Finance right uploads the load file; every line is checked; one error and nothing is kept.
 // Approve: a different Partner. Only then do the documents appear under each client.
 const ACTIONS=['prior_billing_batches','prior_billing_decide','prior_billing_client','prior_receipt_add','prior_receipt_reverse'];

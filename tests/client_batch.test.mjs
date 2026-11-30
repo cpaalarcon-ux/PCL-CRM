@@ -21,9 +21,12 @@ const book=async sheets=>{const wb=new ExcelJS.Workbook();for(const [name,rows] 
 const upload=async(sheets,firm)=>{const f=new FormData();f.set('firm_id',firm);f.set('file',new File([await book(sheets)],'clients.xlsx',{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));return f;};
 const good={
  'Client Import':[['company_name','kra_pin','primary_sector','branch_location','client_category'],
-  ['UAT Fictional Builders Ltd','P000000011A','Construction','Bungoma','Corporate'],
-  ['UAT Fictional Goods Trader','A000000012B','Wholesale & Retail','Bungoma','Individual'],
-  ['UAT Fictional Existing Ltd','P000000013C','Construction','Bungoma','Corporate']],
+  ['UAT Fictional Builders Ltd','P000000011A','Construction','','Corporate'],
+  ['UAT Fictional Goods Trader','A000000012B','Wholesale & Retail','','Individual'],
+  ['UAT Fictional Existing Ltd','P000000013C','Construction','','Corporate']],
+ 'Branches':[['client_kra_pin','client_name','branch_location','branch_name_or_address','is_primary'],
+  ['P000000011A','UAT Fictional Builders Ltd','Kisii','','No'],['P000000011A','UAT Fictional Builders Ltd','Bungoma','','Yes'],
+  ['A000000012B','UAT Fictional Goods Trader','Bungoma','','Yes'],['P000000013C','UAT Fictional Existing Ltd','Bungoma','','Yes']],
  'Client Details':[['company_name','kra_pin','trading_name','legal_entity_type','incorporation_date','year_end_month','year_end_day'],
   ['UAT Fictional Builders Ltd','P000000011A','UAT Fictional Builders Ltd','Limited company','19/12/2017',12,31],
   ['UAT Fictional Goods Trader','A000000012B','Fictional Goods Corner','Sole proprietor','2020-02-03',6,30],
@@ -57,7 +60,7 @@ test('client batch loader: the assistant prepares, a supervisor checks, a manage
  assert.ok(out.notices.some(n=>n.column==='contact_email'),'a value that is not valid is left out and listed');
  const ref=out.batch_ref,props=await tx`select * from erp_private.change_proposals where payload->>'batch_ref'=${ref} order by (payload->>'batch_row')::int`;
  assert.equal(props.length,3);assert.ok(props.every(p=>p.status==='Proposed'&&p.proposed_by===actors.ASSISTANT.staff_id));
- assert.equal(props[0].payload.import_facts.incorporation_date,'2017-12-19');assert.equal(props[0].payload.import_facts.year_end,'12-31');assert.equal(props[0].payload.import_facts.contact_email,'ken@example.com');
+ assert.equal(props[0].payload.import_facts.incorporation_date,undefined,'incorporation date is keyed in the client understanding, never imported');assert.equal(props[0].payload.branch_location,'Bungoma','branch comes from the Branches sheet');assert.equal(props[0].payload.import_facts.year_end,'12-31');assert.equal(props[0].payload.import_facts.contact_email,'ken@example.com');
  assert.equal(props[1].payload.import_facts.trading_name,'Fictional Goods Corner');assert.equal(props[0].payload.import_facts.trading_name,undefined,'a trading name equal to the registered name is not repeated');
  assert.equal(props[0].payload.legal_subtype,'Private Limited Company');assert.match(props[0].reason,/assumed/);assert.equal(props[1].payload.legal_subtype,'Sole Proprietor');assert.doesNotMatch(props[1].reason,/assumed/);
  assert.equal(props[0].payload.planned_activity.activity_code,'construction');assert.equal(await clientCount(),1,'no client exists until approval');
@@ -72,7 +75,7 @@ test('client batch loader: the assistant prepares, a supervisor checks, a manage
  assert.equal(done.done.length,2);assert.equal(done.held.length,1);assert.equal(done.held[0].name,'UAT Fictional Existing Ltd');assert.match(done.held[0].reason,/already exists/,'a client already on file is held back, never overwritten');assert.equal(done.done[0].activity,'submitted');assert.equal(calls.filter(c=>c.action==='v3_activities_submit').length,2);
  assert.equal(await clientCount(),3);
  const f1=await tx`select field_key,value,source_kind,status,recorded_by from erp_private.client_field_facts where client_id=${done.done[0].client_id} order by field_key`;
- assert.deepEqual(f1.map(x=>x.field_key),['contact_email','contact_person','contact_phone','incorporation_date','year_end']);
+ assert.deepEqual(f1.map(x=>x.field_key),['contact_email','contact_person','contact_phone','year_end']);
  assert.ok(f1.every(x=>x.source_kind==='Import'&&x.recorded_by===actors.MANAGER.staff_id));
  assert.ok((await tx`select 1 from erp_private.change_proposals where payload->>'batch_ref'=${ref} and status='Approved' and decided_by=${actors.MANAGER.staff_id}`).length===2);
  assert.equal((await tx`select status from erp_private.change_proposals where payload->>'batch_ref'=${ref} and payload->>'company_name'='UAT Fictional Existing Ltd'`)[0].status,'Checked','the held proposal stays open for the reviewer to return');
@@ -119,7 +122,7 @@ test('update mode: an existing client gets a change proposal carrying only what 
  assert.equal(p.client_id,cid);assert.equal(p.payload.primary_sector,'Construction');
  assert.equal(p.payload.branch_location,undefined,'a blank workbook cell is not proposed');assert.equal(p.payload.client_category,undefined);
  assert.deepEqual(Object.keys(p.payload.import_facts).sort(),['year_end'],'a recorded incorporation date is kept, only the new fact is proposed');
- assert.ok(out.notices.some(n=>n.column==='incorporation_date'&&/already recorded/.test(n.issue)));
+ assert.ok(!out.notices.some(n=>n.column==='incorporation_date'),'incorporation date is no longer read from the workbook');
  assert.match(p.reason,/primary sector: \(blank\) → Construction/);
  await batch('PARTNER',{action:'client_batch_check',batch_ref:out.batch_ref,note:'Matches the workbook entry'});
  const ap=await batch('MANAGER',{action:'client_batch_approve',batch_ref:out.batch_ref,note:'Approved after the check'});

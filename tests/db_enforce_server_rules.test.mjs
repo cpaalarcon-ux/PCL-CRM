@@ -23,7 +23,7 @@ test('Step 1: server-only rules are also enforced by the database',async t=>{
  // ---- 1. KYC verification ------------------------------------------------------------------------------------------------------------------
  const verify=(role,by)=>asActor(role,`update erp_private.client_compliance set verified_by=$2,verified_at=now() where client_id=$1`,[C,by]);
  await assert.rejects(()=>verify('MANAGER2',M2),/Complete the client fields/,'conflict, screening and review date are missing');
- await db.query(`update erp_private.client_compliance set conflict_checked=true,sanctions_date=current_date,sanctions_result='Clear',review_due=current_date+365 where client_id=$1`,[C]);
+ await db.query(`update erp_private.client_compliance set pep_status='Not a PEP',conflict_checked=true,sanctions_date=current_date,sanctions_result='Clear',review_due=current_date+365 where client_id=$1`,[C]);
  await assert.rejects(()=>verify('MANAGER',M),/latest KYC change/,'the last editor cannot verify');
  await assert.rejects(()=>verify('ASSISTANT',actors.ASSISTANT.staff_id),/Only a Manager or Partner/);
  await assert.rejects(()=>verify('MANAGER2',M),/signed-in/,'the verifier must be the signed-in person');

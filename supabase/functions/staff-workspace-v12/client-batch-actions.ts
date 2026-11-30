@@ -35,6 +35,8 @@ function sheetRows(sheet:any){
 }
 const pinOf=(v:any)=>String(v??'').trim().toUpperCase();
 const CORE=['primary_sector','branch_location','client_category'];
+// Branch comes only from the Branches sheet (the row marked primary, or the only row). Incorporation and document dates are keyed in the client's understanding, not imported here.
+const isYes=(v:any)=>/^(yes|y|true)$/i.test(String(v??'').trim());
 // The workbook says which accounting family a client is in (Limited company, Partnership, Sole proprietor). The ERP also needs the subcategory. A column named legal_structure and legal_subtype
 // on Client Details is used as written. Otherwise a sole proprietor is certain; a company or partnership is taken as the most common subcategory and the proposal says so, so the checker confirms it
 // against the certificate. Any other family is not guessed.
@@ -56,17 +58,19 @@ export async function clientBatchStage(tx:any,a:any,f:FormData){
  const names=(await readWorkbookSheet(bytes,null)).sheets.map((s:any)=>String(s.name));
  if(!names.includes('Client Import'))fail(400,'The workbook needs a sheet named “Client Import”.');
  const read=async(name:string)=>names.includes(name)?sheetRows((await readWorkbookSheet(bytes,name)).sheet):[];
- const base=await read('Client Import'),details=await read('Client Details'),activities=await read('Industry & Activities'),contacts=await read('Contacts');
+ const base=await read('Client Import'),details=await read('Client Details'),activities=await read('Industry & Activities'),contacts=await read('Contacts'),branches=await read('Branches');
  if(!base.length)fail(400,'The Client Import sheet has no clients.');
  if(base.length>MAX_ROWS)fail(400,`Load up to ${MAX_ROWS} clients at a time.`);
  const byPin=(rows:any[])=>{const m=new Map<string,any>();for(const r of rows){const p=pinOf(r.values.kra_pin||r.values.client_kra_pin);if(p&&!m.has(p))m.set(p,r.values);}return m;};
  const det=byPin(details),act=byPin(activities),con=byPin(contacts);
+ const primaryBranch=new Map<string,string>();
+ for(const r of branches){const p=pinOf(r.values.kra_pin||r.values.client_kra_pin),loc=String(r.values.branch_location||'').trim();if(!p||!loc)continue;if(isYes(r.values.is_primary)||!primaryBranch.has(p))primaryBranch.set(p,loc);}
  const sectors=(await tx`select name from erp_private.sectors where deleted_at is null order by name`).map((x:any)=>x.name);
  const merged=base.map(({row,values:v}:any)=>{
   const d=det.get(pinOf(v.kra_pin))||{},x=act.get(pinOf(v.kra_pin))||{};
   const month=Number(d.year_end_month),day=Number(d.year_end_day);
-  return {row,values:{company_name:v.company_name,kra_pin:v.kra_pin,primary_sector:v.primary_sector,branch_location:v.branch_location,client_category:v.client_category,
-   incorporation_date:d.incorporation_date||'',year_end:month&&day?String(month).padStart(2,'0')+'-'+String(day).padStart(2,'0'):'',activity_code:x.activity_code||'',pack_code:x.pack_code||''}};
+  return {row,values:{company_name:v.company_name,kra_pin:v.kra_pin,primary_sector:v.primary_sector,branch_location:primaryBranch.get(pinOf(v.kra_pin))||'',client_category:v.client_category,
+   incorporation_date:'',year_end:month&&day?String(month).padStart(2,'0')+'-'+String(day).padStart(2,'0'):'',activity_code:x.activity_code||'',pack_code:x.pack_code||''}};
  });
  const check=checkClientRows(merged,{sectors,activitySectors:sectorForActivity});
  if(check.errors.length)return {status:'VALIDATION_FAILED',message:'Nothing was proposed. Fix these rows in the workbook and upload it again.',...check};
@@ -80,7 +84,7 @@ export async function clientBatchStage(tx:any,a:any,f:FormData){
   const d=det.get(pinOf(v.kra_pin))||{},x=act.get(pinOf(v.kra_pin))||{},c=con.get(pinOf(v.kra_pin))||{};
   const facts:any={};
   const put=(k:string,raw:any)=>{const s=String(raw??'').trim();if(!s)return;const clean=cleanValue(k,s,{});if(clean.ok)facts[k]=clean.value;else notices.push({row,column:k,issue:'Not recorded: '+clean.error,suggestion:null});};
-  put('incorporation_date',normaliseDate(v.incorporation_date)||v.incorporation_date);put('year_end',normaliseYearEnd(v.year_end)||v.year_end);
+  put('year_end',normaliseYearEnd(v.year_end)||v.year_end);
   if(d.trading_name&&String(d.trading_name).trim().toLowerCase()!==name.toLowerCase())put('trading_name',d.trading_name);
   put('contact_person',c.full_name);put('contact_email',c.email_address);put('contact_phone',c.phone_number);
   if(same.length===1){

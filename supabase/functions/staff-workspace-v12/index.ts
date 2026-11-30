@@ -1,3 +1,4 @@
+import {yearEndMonth,yearEndDayFor,YEAR_END_MESSAGE} from './year-end-rules.mjs';
 import JSZip from 'jszip';
 import release from './release.json' with {type:'json'};
 import {allowsPartnerRecoveryLink,partnerRecoveryConfig,sendPartnerRecoveryEmail} from './partner-recovery.mjs';
@@ -43,6 +44,10 @@ import {readWorkspace,readWorkspaceLanding} from './workspace-read.ts';
 import {setupLinkState,setupLinkMessages} from './setup-link-rules.mjs';
 import {managerResetTargets} from './manager-reset-targets.mjs';
 import {leadAction} from './lead-actions.ts';
+import {setupFlagsAction} from './setup-flags-actions.ts';
+import {setupImportAction,setupImportStage} from './setup-import-actions.ts';
+import {letterReferenceAction} from './letter-reference-actions.ts';
+import {clientGlanceAction} from './client-glance-actions.ts';
 import {workspaceAction} from './workspace-actions.ts';
 import {workbookAction} from './workbook-actions.ts';
 import {suiteRead,suiteAction,setPdfLib} from './suite-actions.ts';
@@ -51,6 +56,9 @@ setPdfLib(PDFLib);
 setPhysicalPdfLib(PDFLib);
 import {taxAction} from './tax-review-actions.ts';
 import {engagementAction} from './engagement-actions.ts';
+import {engagementLetterAction} from './engagement-letter-actions.ts';
+import {acceptancePackAction} from './acceptance-pack-actions.ts';
+import {onboardingRunAction} from './onboarding-run-actions.ts';
 import {aupAction} from './aup-actions.ts';
 import {kraAction} from './kra-actions.ts';
 import {incomingAction} from './incoming-actions.ts';
@@ -120,6 +128,8 @@ import {clientBatchAction,clientBatchStage} from './client-batch-actions.ts';
 import {onboardingTemplateAction,onboardingTemplateStage} from './onboarding-template-actions.ts';
 import {ownerBatchAction,ownerBatchStage} from './owner-batch-actions.ts';
 import {priorBillingAction,priorBillingStage} from './prior-billing-actions.ts';
+import {kycEvidenceBatchStage} from './kyc-evidence-batch-actions.ts';
+import {kycProfileBatchStage} from './kyc-profile-batch-actions.ts';
 import {proposalSelectAction} from './proposal-select-actions.ts';
 import {ownerAmendStage} from './owner-amend-actions.ts';
 import {monthWorkAction} from './month-work-actions.ts';
@@ -621,6 +631,10 @@ async function action(id:any,p:any){
   const exported=await suiteExport(tx,a,p,admin.storage.from(BUCKET));if(exported!==undefined)return exported;
   const config=await taxConfigAction(tx,a,p);if(config!==undefined)return config;
   const lead=await leadAction(tx,a,p);if(lead!==undefined)return lead;
+  const flags=await setupFlagsAction(tx,a,p);if(flags!==undefined)return flags;
+  const setupImport=await setupImportAction(tx,a,p);if(setupImport!==undefined)return setupImport;
+  const letterRef=await letterReferenceAction(tx,a,p);if(letterRef!==undefined)return letterRef;
+  const glance=await clientGlanceAction(tx,a,p);if(glance!==undefined)return glance;
   const procedure=await procedureAction(tx,a,p,taxAction);if(procedure!==undefined)return procedure;
   const prior=await priorBillingAction(tx,a,p);if(prior!==undefined)return prior;
   const suite=await suiteAction(tx,a,p);if(suite!==undefined)return suite;
@@ -628,6 +642,9 @@ async function action(id:any,p:any){
   const taxManager=await taxManagerAction(tx,a,p);if(taxManager!==undefined)return taxManager; // before taxAction, which owns the tax_ prefix
   const credit=await creditAction(tx,a,p);if(credit!==undefined)return credit; // before taxAction, which owns the tax_ prefix and rejects unknown tax_ actions
   const tax=await taxAction(tx,a,p);if(tax!==undefined)return tax;
+  const onboardingRun=await onboardingRunAction(tx,a,p);if(onboardingRun!==undefined)return onboardingRun;
+  const letters=await engagementLetterAction(tx,a,p);if(letters!==undefined)return letters;
+  const acceptance=await acceptancePackAction(tx,a,p);if(acceptance!==undefined)return acceptance;
   const engagement=await engagementAction(tx,a,p);if(engagement!==undefined)return engagement;
   const aup=await aupAction(tx,a,p);if(aup!==undefined)return aup;
   const kra=await kraAction(tx,a,p);if(kra!==undefined)return kra;
@@ -779,6 +796,9 @@ async function action(id:any,p:any){
    const cid=p.client_id?uuid(p.client_id):crypto.randomUUID();
    if(p.purchase_setup)fail(409,'Business activities are maintained in Client setup as a dated multi-select batch. Save the client first, then preview and submit the activity change for independent review.');
    const {name,pin,sector,branch,cat,isUatFixture}=await readClientEntry(tx,p);
+   // A new client must say which month its financial year ends. There is no default: a blank answer is not 31 December.
+   const yeMonth=yearEndMonth(p.year_end_month),yeValid=yeMonth!==null;
+   if(!p.client_id&&!p.batch_ref&&!yeValid)fail(400,YEAR_END_MESSAGE);
    if(p.client_id){
     const rev=revision(p.revision);
     const rows=await tx`update erp_private.clients set company_name=${name},kra_pin=${pin},primary_sector=${sector},branch_location=${branch},client_category=coalesce(${cat},client_category)
@@ -786,6 +806,7 @@ async function action(id:any,p:any){
     if(!rows.length)fail(409,'Client changed or is unavailable. Refresh before editing.');
    }else await tx`insert into erp_private.clients(client_id,company_name,kra_pin,primary_sector,branch_location,client_category,record_status,owner_staff_id,is_uat_fixture)
     values(${cid},${name},${pin},${sector},${branch},${cat},'Existing',${a.staff_id},${isUatFixture})`;
+   if(!p.client_id&&yeValid)await tx`update erp_private.clients set year_end_month=${yeMonth},year_end_day=${yearEndDayFor(yeMonth)} where client_id=${cid}`;
    await applyLegalStructure(tx,a,cid,p,!p.client_id);
    for(const firm of handlingFirmIds(p)){
     const [allowed]=await tx`select erp_private.firm_allowed(${firm}::uuid) as ok`;if(!allowed.ok)deny();
@@ -875,6 +896,9 @@ Deno.serve(async(req:Request)=>{
    if(req.headers.get('x-erp-upload-kind')==='onboarding_template'){const form=await req.formData();const result=await scoped(id,async(tx,a)=>{await requireStaffArea(tx,a,'clients');await requireActionRight(tx,a,{action:'onboarding_template_propose'});return onboardingTemplateStage(tx,a,form);});return new Response(JSON.stringify(result),{headers});}
    if(req.headers.get('x-erp-upload-kind')==='client_batch'){const form=await req.formData();const result=await scoped(id,async(tx,a)=>{await requireStaffArea(tx,a,'clients');await requireActionRight(tx,a,{action:'client_batch_propose'});return clientBatchStage(tx,a,form);});return new Response(JSON.stringify(result),{headers});}
    if(req.headers.get('x-erp-upload-kind')==='prior_billing'){const form=await req.formData();const result=await scoped(id,async(tx,a)=>{await requireStaffArea(tx,a,'billing_wip');await requireActionRight(tx,a,{action:'prior_billing_stage'});return priorBillingStage(tx,a,form);});return new Response(JSON.stringify(result),{headers});}
+   if(req.headers.get('x-erp-upload-kind')==='kyc_profile_batch'){const form=await req.formData();const result=await scoped(id,async(tx,a)=>{await requireStaffArea(tx,a,'clients');await requireActionRight(tx,a,{action:'compliance_save'});return kycProfileBatchStage(tx,a,form);});return new Response(JSON.stringify(result),{headers});}
+   if(req.headers.get('x-erp-upload-kind')==='kyc_evidence_batch'){const form=await req.formData();const result=await scoped(id,async(tx,a)=>{await requireStaffArea(tx,a,'clients');await requireActionRight(tx,a,{action:'compliance_evidence_save'});return kycEvidenceBatchStage(tx,a,form);});return new Response(JSON.stringify(result),{headers});}
+   if(req.headers.get('x-erp-upload-kind')==='setup_import'){const form=await req.formData();const result=await scoped(id,async(tx,a)=>{await requireStaffArea(tx,a,'clients');await requireActionRight(tx,a,{action:'setup_import_stage'});return setupImportStage(tx,a,form);});return new Response(JSON.stringify(result),{headers});}
    if(req.headers.get('x-erp-upload-kind')==='owner_batch'){const form=await req.formData();const result=await scoped(id,async(tx,a)=>{await requireStaffArea(tx,a,'clients');await requireActionRight(tx,a,{action:'owner_batch_propose'});return form.get('mode')==='amend'?ownerAmendStage(tx,a,form):ownerBatchStage(tx,a,form);});return new Response(JSON.stringify(result),{headers});}
    if(req.headers.get('x-erp-upload-kind')==='master') {const form=await req.formData(),dataset=String(form.get('dataset')||''),area=dataset==='Staff'?'staff_access':'clients';const result=await scoped(id,async(tx,a)=>{await requireStaffArea(tx,a,area);await requireActionRight(tx,a,{action:dataset==='Staff'?'master_staff_import':'client_master_import'});return masterImport(tx,a,form);});return new Response(JSON.stringify(result),{headers});}
    const result=await upload(req,id);return new Response(JSON.stringify(result),{headers});

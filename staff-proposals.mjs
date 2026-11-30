@@ -9,7 +9,7 @@ export const canPropose=role=>PROPOSER_ROLES.includes(role);
 export function addClientButton(data){
  const {category_code:role,restricted_rights:rights}=data.me||{};
  if(rights?.includes('client.details')||!canUseAction(rights,{action:'client_save'},'clients'))return '';
- if(['MANAGER','PARTNER'].includes(role))return '<button type="button" class="primary" data-new="client">+ Add client</button>';
+ if(['MANAGER','PARTNER'].includes(role))return '<button type="button" class="primary" data-new="client">+ Add client</button>'+(canUseAction(rights,{action:'compliance_evidence_save'},'clients')?'<button type="button" class="secondary" data-kyc-profile="start">Load KYC profiles from Excel</button><button type="button" class="secondary" data-kyc-evidence="start">Load KYC evidence from Excel</button>':'');
  if(!canPropose(role)||!data.firms?.length||(role==='ASSISTANT'&&!assistantEntryOpen(data)))return '';
  return '<button type="button" class="primary" data-propose="new-client">+ Add client</button><button type="button" class="secondary" data-propose="client-batch">Propose clients from Excel</button><button type="button" class="secondary" data-propose="owner-batch">Propose owners and contacts from Excel</button><button type="button" class="secondary" data-propose="owner-amend">Propose owner share changes from Excel</button>';
 }
@@ -58,6 +58,16 @@ export function ownerBatchResultHtml(out,esc=v=>String(v??'')){
  const skipped=out.skipped_existing||[],notices=out.notices||[];
  return `<p class="info">${esc(out.message)}</p><p>Owners proposed: <b>${esc(out.owners)}</b> · Contacts proposed: <b>${esc(out.contacts)}</b> · Already on file or waiting (left unchanged): <b>${skipped.length}</b>${notices.length?` · Values not recorded: <b>${notices.length}</b>`:''}</p>${notices.length?`<p><b>Not recorded</b></p><ul>${notices.slice(0,50).map(x=>`<li>Row ${esc(x.row)} · ${esc(x.column)}: ${esc(x.issue)}</li>`).join('')}</ul>${notices.length>50?`<p class="muted">Showing the first 50 of ${notices.length}.</p>`:''}`:''}`;
 }
+export function kycProfileResultHtml(out,esc=v=>String(v??'')){
+ const skipped=out.skipped_existing||[],clients=out.clients||[],loaded=out.status==='LOADED';
+ const rows=clients.map(c=>`<tr><td><b>${esc(c.client)}</b><br><small>${esc(c.pin)}</small></td><td>${esc(c.risk)}</td><td>${esc(c.pep_status)}</td><td>${esc(c.screening_date)}</td><td>${esc(c.review_due)}</td><td>${esc(c.screened_by)}</td></tr>`).join('');
+ return `<p class="info">${esc(out.message)}</p>${out.not_ready?`<p>Rows with no screening entered yet, left for a later load: <b>${esc(out.not_ready)}</b></p>`:''}${rows?`<table><thead><tr><th>Client</th><th>Risk</th><th>PEP status</th><th>Screened on</th><th>Next review (default)</th><th>Screened by</th></tr></thead><tbody>${rows}</tbody></table><p><small>The next review date is a default: 24 months for a Low-risk client who is not a PEP, 12 months otherwise. Change it on the client’s KYC file if the firm’s policy differs.</small></p>`:''}${skipped.length?`<p>Already have a KYC profile, left unchanged: <b>${skipped.length}</b></p><details><summary>Show them</summary><ul>${skipped.map(x=>`<li>Row ${esc(x.row)} · ${esc(x.client)}</li>`).join('')}</ul></details>`:''}${!loaded&&out.would_record?'<p><button type="button" class="primary" data-kyc-profile="load">Record these profiles</button></p>':''}`;
+}
+export function kycEvidenceResultHtml(out,esc=v=>String(v??'')){
+ const skipped=out.skipped_existing||[],clients=out.clients||[],loaded=out.status==='LOADED';
+ const rows=clients.map(c=>`<tr><td><b>${esc(c.client)}</b></td><td>${c.documents.map(d=>`${esc(d.document)} (${esc(d.form)}${d.reference?' · '+esc(d.reference):''})`).join('<br>')}</td></tr>`).join('');
+ return `<p class="info">${esc(out.message)}</p>${rows?`<table><thead><tr><th>Client</th><th>${loaded?'Recorded':'Will be recorded'}</th></tr></thead><tbody>${rows}</tbody></table>`:''}${skipped.length?`<p>Already on file, left unchanged: <b>${skipped.length}</b></p><details><summary>Show them</summary><ul>${skipped.map(x=>`<li>Row ${esc(x.row)} · ${esc(x.client)} · ${esc(x.document)}</li>`).join('')}</ul></details>`:''}${!loaded&&out.would_record?'<p><button type="button" class="primary" data-kyc-evidence="load">Record these documents</button></p>':''}`;
+}
 export function proposalsCard(data,esc=v=>String(v??''),nameOf=()=>''){
  const list=data.proposals||[];if(!list.length||!data.me)return '';
  const rows=list.map(p=>{
@@ -86,9 +96,76 @@ function syncPick(){
  bar.hidden=!st.count;document.getElementById('pickCount').textContent=`${st.count} ticked`;
  bar.querySelector('[data-pick-run="check"]').hidden=!st.check.length;bar.querySelector('[data-pick-run="approve"]').hidden=!st.approve.length;
 }
+// A load records one group at a time (the server has a limited amount of processing time per request). The same file is sent again until nothing remains; the batch reference
+// from the first group ties the groups together, and anything already recorded is skipped. A group that fails saves nothing and stops the loop, so progress is never lost or repeated.
+export async function loadInGroups(request,file,uploadKind,onProgress){
+ let ref='',recorded=0,out=null;const clients=[];
+ for(let guard=0;guard<60;guard++){
+  const up=new FormData();up.set('file',file);up.set('mode','load');if(ref)up.set('batch_ref',ref);
+  try{out=await request(up,{file:true,uploadKind});}catch(err){err.recorded=recorded;err.batch_ref=ref;throw err;}
+  if(out.status==='VALIDATION_FAILED'){out.recorded_before=recorded;out.batch_ref=ref||out.batch_ref;return out;}
+  ref=out.batch_ref||ref;recorded+=out.recorded||0;clients.push(...(out.clients||[]));
+  if(onProgress)onProgress(recorded,out.remaining||0);
+  if(!out.recorded||!(out.remaining>0))break;
+ }
+ return {...out,batch_ref:ref||out.batch_ref,recorded,clients,message:out.recorded||recorded?`${recorded} recorded${ref?' under '+ref:''}.${out.remaining>0?` ${out.remaining} more could not be recorded in this run. Load the same workbook again to continue.`:' They still need verifying in the normal way by a different Manager or Partner.'}`:out.message};
+}
+let pendingKycWorkbook=null,pendingKycProfileWorkbook=null;
 export function bindProposals(ctx){
  const {esc,field,select,options,form,modal,request,data}=ctx;
  document.addEventListener('click',async e=>{
+  if(e.target.closest('[data-kyc-profile="start"]')){
+   if(!['MANAGER','PARTNER'].includes(data().me?.category_code))return;
+   modal('Load KYC profiles from an Excel workbook',form(
+    '<p class="info full">Use the “Clients” sheet of the client workbook. Every client with a risk rating, PEP status, conflict review, screening date, result and the colleague who screened is checked first; nothing is saved at this step. Clients with nothing entered yet are left for a later load, and clients that already have a KYC profile are never overwritten. You see what would be recorded for each client, then confirm. You are recorded as the person who loaded it; a different Manager or Partner verifies each file afterwards, and PEP or High-risk clients still need enhanced due diligence approval.</p>'+
+    field('file','Workbook (.xlsx) *','','file','required accept=".xlsx"'),
+    'Check and preview'
+   ),async f=>{
+    const file=f.get('file');if(!file||!file.name)throw Error('Choose the workbook.');
+    pendingKycProfileWorkbook=file;
+    const up=new FormData();up.set('file',file);up.set('mode','preview');
+    const out=await request(up,{file:true,uploadKind:'kyc_profile_batch'});
+    if(out.status==='VALIDATION_FAILED'){setTimeout(()=>modal('Nothing was recorded',batchIssuesHtml(out,esc)),20);return;}
+    setTimeout(()=>modal('Preview: nothing saved yet',kycProfileResultHtml(out,esc)),20);
+   },undefined,{successMessage:'Workbook checked. See the preview.'});
+   return;
+  }
+  if(e.target.closest('[data-kyc-profile="load"]')){
+   if(!pendingKycProfileWorkbook||!['MANAGER','PARTNER'].includes(data().me?.category_code))return;
+   const btn=e.target.closest('button');btn.disabled=true;
+   const file=pendingKycProfileWorkbook,label=btn.textContent;
+   try{const out=await loadInGroups(request,file,'kyc_profile_batch',(n,left)=>{btn.textContent=left?`Recorded ${n}, ${left} to go…`:`Recorded ${n}`;});pendingKycProfileWorkbook=null;
+    if(out.status==='VALIDATION_FAILED'){const done=out.recorded_before?`<p class="info">${esc(out.recorded_before)} were already recorded under ${esc(out.batch_ref)} before this problem. Nothing else was saved. Fix the row below and load the same workbook again; clients already recorded are skipped.</p>`:'';modal('Nothing more was recorded',done+batchIssuesHtml(out,esc));return;}
+    modal('KYC profiles recorded',kycProfileResultHtml(out,esc));}
+   catch(err){btn.disabled=false;btn.textContent=label;modal(err.recorded?'Stopped part-way':'Nothing was recorded',`<p class="missing">${esc(err.message||'The profiles could not be recorded.')}</p>${err.recorded?`<p class="info">${esc(err.recorded)} were recorded under ${esc(err.batch_ref)} before this. Load the same workbook again to continue; clients already recorded are skipped.</p>`:''}`);}
+   return;
+  }
+  if(e.target.closest('[data-kyc-evidence="start"]')){
+   if(!['MANAGER','PARTNER'].includes(data().me?.category_code))return;
+   modal('Load KYC evidence from an Excel workbook',form(
+    '<p class="info full">Use the “KYC Evidence” sheet of the client workbook: one row for each document seen (physical) or register check (online). Every row is checked first and nothing is saved at this step. You will see what would be recorded for each client, then confirm. The client must already have its KYC profile saved. Files to upload are attached on the client’s KYC file, not here. The colleague named as having sighted or checked each document must be an active member of staff; you are recorded as the person who recorded it.</p>'+
+    field('file','Workbook (.xlsx) *','','file','required accept=".xlsx"'),
+    'Check and preview'
+   ),async f=>{
+    const file=f.get('file');if(!file||!file.name)throw Error('Choose the workbook.');
+    pendingKycWorkbook=file;
+    const up=new FormData();up.set('file',file);up.set('mode','preview');
+    const out=await request(up,{file:true,uploadKind:'kyc_evidence_batch'});
+    if(out.status==='VALIDATION_FAILED'){setTimeout(()=>modal('Nothing was recorded',batchIssuesHtml(out,esc)),20);return;}
+    setTimeout(()=>modal('Preview: nothing saved yet',kycEvidenceResultHtml(out,esc)),20);
+   },undefined,{successMessage:'Workbook checked. See the preview.'});
+   return;
+  }
+  if(e.target.closest('[data-kyc-evidence="load"]')){
+   if(!pendingKycWorkbook||!['MANAGER','PARTNER'].includes(data().me?.category_code))return;
+   const btn=e.target.closest('button');btn.disabled=true;
+   const file=pendingKycWorkbook,label=btn.textContent;
+   try{const out=await loadInGroups(request,file,'kyc_evidence_batch',(n,left)=>{btn.textContent=left?`Recorded ${n}, ${left} to go…`:`Recorded ${n}`;});pendingKycWorkbook=null;
+    if(out.status==='VALIDATION_FAILED'){const done=out.recorded_before?`<p class="info">${esc(out.recorded_before)} were already recorded under ${esc(out.batch_ref)} before this problem. Nothing else was saved. Fix the row below and load the same workbook again; documents already recorded are skipped.</p>`:'';modal('Nothing more was recorded',done+batchIssuesHtml(out,esc));return;}
+    modal('KYC evidence recorded',kycEvidenceResultHtml(out,esc));}
+   catch(err){btn.disabled=false;btn.textContent=label;modal(err.recorded?'Stopped part-way':'Nothing was recorded',`<p class="missing">${esc(err.message||'The documents could not be recorded.')}</p>${err.recorded?`<p class="info">${esc(err.recorded)} were recorded under ${esc(err.batch_ref)} before this. Load the same workbook again to continue; documents already recorded are skipped.</p>`:''}`);}
+   return;
+  }
   if(e.target.closest('[data-propose="new-client"]')){
    const workspace=data(),firms=workspace.firms||[];
    if(!canPropose(workspace.me?.category_code)||!addClientButton(workspace))return;
@@ -99,6 +176,7 @@ export function bindProposals(ctx){
     field('company_name','Registered client name *','','text','required maxlength="200"')+
     `<label>Handling firm *<select name="firm_id" required>${firmOptions}</select></label>`+
     field('kra_pin','KRA PIN','','text','maxlength="11"')+
+    `<label>Financial year-end month *<select name="year_end_month" required><option value="">Choose the month…</option>${Array.from({length:12},(_,i)=>`<option value="${i+1}">${new Intl.DateTimeFormat('en',{month:'long'}).format(new Date(2000,i,1))}</option>`).join('')}</select><small>There is no default. The financial year ends on the last day of this month.</small></label>`+
     select('branch_location','Branch',['Nairobi','Bungoma','Kisii','Other'])+
     legalStructureFields({rows:structureRows(workspace),esc,options})+
     field('proposal_reason','Note for the reviewer','','text','maxlength="300"'),

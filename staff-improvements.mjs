@@ -8,16 +8,20 @@ import {createScopeUI} from './staff-engagement-scope.mjs?v=20261121-scope-v1';
 import {createOnboardingAllocUI} from './staff-onboarding-alloc.mjs?v=20261209-onb-v1&screen=20261211-v1&names=20261127-v1';
 import {createClientTeamUI} from './staff-client-team.mjs?v=20261212-team-v2';
 import {createUnderstandingUI} from './staff-understanding.mjs?v=20261121-und-v1';
+import {createGlanceUI} from './staff-client-glance.mjs?v=20261130-glance-v5';
 import {createKycGridUI} from './staff-kyc-grid.mjs?v=20261122-loc-v1';
 import {createComplianceUI} from './staff-compliance.mjs?v=20261121-comply-v1';
 import {createAmlUI} from './staff-aml.mjs?v=20261121-fill-v1';
 import {createServiceSetupUI} from './staff-service-setup.mjs?v=20261121-wiz-v1';
-import {panelHtml,queueHtml,collectSubmit,collectDecisions} from './staff-setup-review.mjs?v=20261116-setupreview-v1&rev=20261119-nav&all=20261126-v1&names=20261127-v1';
+import {runHtml} from './staff-onboarding-run.mjs?v=20261128-v3';
+import {queueHtml as acceptQueueHtml,packHtml as acceptPackHtml} from './staff-acceptance.mjs?v=20261128-v1';
+import {lettersHtml,linkHtml,linkDoneHtml} from './staff-engagement-letters.mjs?v=20261128-v1';
+import {panelHtml,queueHtml,collectSubmit,collectDecisions,readyHtml,readyDoneHtml} from './staff-setup-review.mjs?v=20261116-setupreview-v1&rev=20261119-nav&all=20261126-v1&names=20261127-v1&ready=20261127-v1';
 import {bulkSubmitHtml,collectBulk,bulkResultHtml,showScreen,tickShown,untickAll,BULK_MAX} from './staff-setup-bulk.mjs?v=20261126-v1&min=20261127-v1&screen=20261127-v1';
 import {setupChecklistHtml} from './staff-setup-checklist.mjs?v=20261125-checklist-v1';
 import {queueHtml as tasksQueueHtml,queueBody as tasksQueueBody,configurationHtml} from './staff-setup-tasks.mjs?v=20261116-choices-v1';
 import {createClientChoicesUI} from './staff-client-choices.mjs?v=20261116-choices-v1';
-import {createBulkSetupUI} from './staff-bulk-setup.mjs?v=20261116-dates-v1&rev=20261119-nav';
+import {createBulkSetupUI} from './staff-bulk-setup.mjs?v=20261116-dates-v1&rev=20261119-nav&charts=20261128-v1&ops=20261128-v1&run=20261128-v2&batch=20261128-v1';
 import {createServiceCategoriesUI} from './staff-service-categories.mjs?v=20261116-dates-v1';
 import {nextSetupStep} from './staff-setup-order.mjs?v=20261119-stock-v1';
 import {booksPackHtml,booksGapBanner,approvalModalHtml,bindReasonGate,missingItems,BOOKS_PACK_CONFIRM} from './staff-books-pack.mjs?v=20261119-stock-v1';
@@ -34,6 +38,7 @@ export function createImprovementUI(ctx){
  const onboardingAlloc=createOnboardingAllocUI(ctx);
  const team=createClientTeamUI(ctx);
  const understanding=createUnderstandingUI(ctx);
+ const glance=createGlanceUI(ctx);
  const master=createClientMasterUI(ctx,{show:(...a)=>show(...a),button,templateBlock:t=>setup.clientTypeBlock(t),scopeButton:id=>scope.button(id)});
  const grid=createKycGridUI(ctx,{show:(...a)=>show(...a),openList:id=>master.open(id)});
  const aml=createAmlUI(ctx,{show:(...a)=>show(...a)});
@@ -65,6 +70,57 @@ export function createImprovementUI(ctx){
   show('Set-up to-do list',tasksQueueHtml(res,{esc}));
   const host=$('#editorBody'),repaint=()=>{const list=host.querySelector('#setupTaskList');if(list)list.innerHTML=tasksQueueBody(res,{esc,search:host.querySelector('#setupTaskSearch')?.value||'',who:host.querySelector('#setupTaskWho')?.value||''});};
   host.querySelector('#setupTaskSearch')?.addEventListener('input',repaint);host.querySelector('#setupTaskWho')?.addEventListener('change',repaint);
+ }
+
+ async function setupApproveReady(){
+  const r=await request({action:'client_setup_section_approve_ready',dry_run:true});
+  show('Approve all ready',readyHtml(r,{esc}));
+  const host=$('#editorBody'),ok=host.querySelector('#readyConfirm'),go=host.querySelector('#readyApply'),note=host.querySelector('#readyNote');
+  const sync=()=>{if(go)go.disabled=!(ok?.checked&&String(note?.value||'').trim().length>=10);};
+  ok?.addEventListener('change',sync);note?.addEventListener('input',sync);
+  if(go)go.onclick=async()=>{go.disabled=true;try{const out=await request({action:'client_setup_section_approve_ready',dry_run:false,note:note.value});show('Approve all ready',readyDoneHtml(out,{esc}));notice('Approved.');}catch(err){notice(err.message,true);go.disabled=false;}};
+ }
+
+ async function onboardingRun(){
+  const r=await request({action:'client_setup_onboarding_run'});
+  show('Onboarding run',runHtml(r,{esc}));
+  $('#editorBody').querySelectorAll('[data-run-go]').forEach(b=>b.onclick=async()=>{
+   const go=b.dataset.runGo,op=b.dataset.runOp||'';
+   if(go==='setup-bulk')await setupBulk();else if(go==='setup-approve-ready')await setupApproveReady();else if(go==='engagement-letters')await engagementLetters();else if(go==='bulk-setup')await bulk.open(op);else if(go==='acceptance')await acceptanceQueue();
+  });
+ }
+
+ async function acceptanceQueue(){
+  const r=await request({action:'client_setup_acceptance_queue'});
+  show('Client acceptance',acceptQueueHtml(r,{esc,shortDate}));
+  const host=$('#editorBody');
+  host.querySelectorAll('[data-accept-open]').forEach(b=>b.onclick=()=>acceptancePack(b.dataset.acceptOpen));
+  host.querySelector('#acceptPickGo')?.addEventListener('click',()=>{const v=host.querySelector('#acceptPick')?.value;if(v)acceptancePack(v);else notice('Choose a client.',true);});
+ }
+ async function acceptancePack(clientId){
+  const s=await request({action:'client_setup_acceptance_read',client_id:clientId});
+  show('Client acceptance',acceptPackHtml(s,{esc,shortDate})+'<div class="actions"><button type="button" id="acceptBack">Back to the list</button></div>');
+  const host=$('#editorBody');
+  host.querySelector('#acceptBack')?.addEventListener('click',acceptanceQueue);
+  host.querySelector('#acceptSubmit')?.addEventListener('click',async e=>{e.target.disabled=true;try{await request({action:'client_setup_acceptance_submit',client_id:clientId,note:host.querySelector('#acceptSubmitNote')?.value||''});notice('Submitted for the Manager.');await acceptancePack(clientId);}catch(err){notice(err.message,true);e.target.disabled=false;}});
+  host.querySelector('#acceptDecide')?.addEventListener('click',async e=>{e.target.disabled=true;try{await request({action:'client_setup_acceptance_decide',pack_id:e.target.dataset.pack,decision:host.querySelector('#acceptDecision').value,note:host.querySelector('#acceptNote').value});notice('Recorded.');await acceptancePack(clientId);}catch(err){notice(err.message,true);e.target.disabled=false;}});
+ }
+
+ async function engagementLetters(state=''){
+  const r=await request({action:'engagement_letters_list',state});
+  show('Engagement letters',lettersHtml(r,{esc,state}));
+  const host=$('#editorBody');
+  host.querySelectorAll('[data-letter-state]').forEach(b=>b.onclick=()=>engagementLetters(b.dataset.letterState));
+  host.querySelector('#letterShowAll')?.addEventListener('click',()=>engagementLetters(''));
+  host.querySelector('#letterLinkReady')?.addEventListener('click',async()=>{
+   const d=await request({action:'engagement_letters_link_ready',dry_run:true});
+   show('Link uploaded letters',linkHtml(d,{esc})+'<div class="actions"><button type="button" id="letterBack">Back to the list</button></div>');
+   const ok=host.querySelector('#letterConfirm'),go=host.querySelector('#letterApply'),note=host.querySelector('#letterNote');
+   const sync=()=>{if(go)go.disabled=!(ok?.checked&&String(note?.value||'').trim().length>=10);};
+   ok?.addEventListener('change',sync);note?.addEventListener('input',sync);
+   host.querySelector('#letterBack')?.addEventListener('click',()=>engagementLetters(''));
+   if(go)go.onclick=async()=>{go.disabled=true;try{const out=await request({action:'engagement_letters_link_ready',dry_run:false,note:note.value});show('Link uploaded letters',linkDoneHtml(out,{esc}));notice('Linked.');}catch(err){notice(err.message,true);go.disabled=false;}};
+  });
  }
 
  async function setupBulk(){
@@ -100,7 +156,7 @@ export function createImprovementUI(ctx){
   const hasPolicy=r.policies.length>0,dependencyList=r.dependencies?.length?table(['Configured workflow','Enabled by','Sources'],r.dependencies.map(x=>[esc(x.label),esc((x.caused_by||[]).join(', ')),esc(x.source_count)])):'<p class="muted">No current dependency is configured by the dated activity/obligation map.</p>',pending=(r.setup_changes||[]).filter(x=>x.status==='Pending review'),obligationRows=(r.obligations||[]).filter(x=>x.profile_status==='Verified');
   return {setup:`${setupChecklistHtml({r,id,pending,isLeader:leader(),isReviewer:reviewer(),esc,button})}${configurationHtml(cfg,{esc})}${r.activities.length?'':'<p class="info">Add one or more dated business activities before configuring stock or contract work.</p>'}<details class="setup-advanced"><summary>Details and history</summary><h3>Activities</h3>${table(['Activity','Pack / income stream','Effective','Turnover share','Evidence'],r.activities.map(x=>[esc(x.activity_name),esc(x.pack_code+' / '+x.income_stream),shortDate(x.effective_from)+' – '+(x.effective_to?shortDate(x.effective_to):'Ongoing'),x.turnover_share==null?'Not allocated':esc(x.turnover_share)+'%',esc(x.evidence)]))}<h3>Current dependency map</h3><p class="muted">Map ${esc(r.dependency_map?.[0]?.version_label||'not released')} · ${esc(r.dependency_map?.[0]?.status||'unavailable')} · one workflow appears once even when multiple selections enable it.</p><p class="muted">Dependency links describe configured work. Filing tasks still require confirmed registration, applicability, client status, evidence and the linked firm.</p>${dependencyList}<h3>Setup changes waiting for review</h3>${pending.length?table(['Submitted','Requested impact','Action'],pending.map(x=>[shortDate(x.submitted_at),esc((x.preview?.activities_to_add||[]).map(y=>y.activity_name).join(', ')||'End activity')+(x.preview?.activities_to_end?.length?' · end '+x.preview.activities_to_end.map(y=>y.activity_name).join(', '):''),leader()&&x.submitted_by!==me().staff_id?button('activity-review','Review & apply',x.change_id):'Waiting for an independent Manager / Partner'])):'<p class="muted">No activity changes are waiting for review.</p>'}<h3>Verified reporting periods</h3>${table(['Period','Internal / return / payment deadline','Rule evidence'],r.periods.map(x=>[shortDate(x.starts_on)+' – '+shortDate(x.ends_on),[x.internal_due_date,x.return_due_date,x.payment_due_date].map(v=>v?shortDate(v):'Not set').join(' / '),esc(x.deadline_rule_reference)]))}<h3>Stock settings history</h3><p class="muted">Stock methods and count schedules are per activity. Purchase mapping uses the method in force on each invoice date.</p>${table(['Activity','Stock method','Count frequency','Effective from'],r.policies.map(x=>[esc(r.activities.find(a=>a.activity_id===x.activity_id)?.activity_name),esc(x.inventory_method),esc(x.count_frequency),shortDate(x.effective_from)]))}${r.partners.length?'<h3>Partner agreement windows</h3>'+table(['Partner / recipient','Share','Period','Agreement'],r.partners.map(x=>[esc(x.partner_name+' / '+x.recipient_type),esc(x.profit_percentage)+'%',shortDate(x.effective_from)+' – '+shortDate(x.effective_to),esc(x.agreement_reference)])):''}</details>`,tax:`<h3>Active tax obligations</h3>${obligationRows.length?table(['Obligation','Registered / applies / client status','Effective','Firm handles'],obligationRows.map(x=>[esc(x.obligation_code),esc(x.registered+' / '+x.applicable+' / '+x.client_status),shortDate(x.effective_from)+' – '+shortDate(x.effective_to),esc((x.handling_firm_ids||[]).map(fid=>d().firms.find(f=>f.firm_id===fid)?.firm_code||'Firm').join(', ')||'No linked firm selected')])):'<p class="muted">No verified dated obligations are active. Draft positions stay in the tax profile until an independent Manager or Partner verifies them.</p>'}`};
  }
- async function paintClientTab(tab,id){const host=$('#clientTabHost');if(host&&tab==='aml'&&host.dataset.id===id){await compliance.paintScope(host,id);return;}if(host&&tab==='understanding'&&host.dataset.id===id){await understanding.paint(host,id);return;}if(!host||!['setup','tax'].includes(tab))return;const r=await loadClient(id),cfg=tab==='setup'?await request({action:'client_setup_tasks_read',client_id:id}).catch(()=>null):null;
+ async function paintClientTab(tab,id){const host=$('#clientTabHost');if(host&&tab==='aml'&&host.dataset.id===id){await compliance.paintScope(host,id);return;}if(host&&tab==='understanding'&&host.dataset.id===id){await understanding.paint(host,id);return;}if(host&&tab==='glance'&&host.dataset.id===id){await glance.paint(host,id);return;}if(!host||!['setup','tax'].includes(tab))return;const r=await loadClient(id),cfg=tab==='setup'?await request({action:'client_setup_tasks_read',client_id:id}).catch(()=>null):null;
   const now=$('#clientTabHost');if(!now||now.dataset.tab!==tab||now.dataset.id!==id)return;now.innerHTML=clientParts(r,cfg,id)[tab];}
 const reviewerPick=list=>`<label class="full">Send to reviewer<select name="requested_reviewer_id"><option value="">Any Manager or Partner</option>${(list||[]).map(x=>`<option value="${esc(x.staff_id)}">${esc(x.full_name)} · ${esc(x.category_code==='PARTNER'?'Partner':'Manager')}</option>`).join('')}</select></label><p class="info full">Choose the Manager or Partner who knows this client or has time to review it. Leave it as "Any" and the first available one takes it. A Partner can always step in.</p>`;
 // Missing stock settings never block approval. Pressing Approve opens a modal that lists them and asks for a reason; Confirm Approval stays disabled until it is long enough.
@@ -198,7 +254,7 @@ function period(){const id=clientData.client.client_id;show('Add verified report
  function readiness(pid){show('KRA return export readiness',form(select('kind','Return type',['VAT3','IT1','IT2P','IT2C','P10'])+field('starts_on','Period start *','','date','required')+field('ends_on','Period end *','','date','required'),'Check readiness'),send('v3_export_readiness',{project_id:pid}),r=>show('Return export readiness',`<p class="info">${esc(r.label)}</p><ul>${r.issues.map(x=>`<li>${esc(x)}</li>`).join('')}</ul><p>No portal submission or KRA import file has been generated.</p>`));}
  document.addEventListener('click',async e=>{const b=e.target.closest('[data-v3]');if(!b)return;b.disabled=true;try{const a=b.dataset.v3,id=b.dataset.id;
   if(['identity','vat-cats','activity','period','partners','stock-policy','stock-policy-step'].includes(a)&&clientData?.client?.client_id!==id)await loadClient(id);
-  if(a==='team'){await team.open(id,b.dataset.project||'');}if(a==='client')await client(id);if(a==='setup-review')await setupReview(id);if(a==='setup-queue')await setupQueue();if(a==='setup-bulk')await setupBulk();if(a==='setup-tasks')await setupTasks();if(a==='bulk-setup')await bulk.open();if(a==='categories')await categories.open();if(a==='returns')await choices.returns(id);if(a==='exceptions')await choices.exceptions(id);if(a==='skip-step')await afterStep(id,b.dataset.key);if(a==='master')await grid.open(id);if(a==='master-list')await master.open(id);if(a==='aml')await aml.open(id);if(a==='aml-queue')await aml.openOverview();if(a==='setup')await setup.open(id);if(master.isAction(a))await master.handle(a,id,b.dataset.key);if(a==='identity')identity();if(a==='vat-cats')vatCats();if(a==='chart')await chart(id);if(a==='activity')activity();if(a==='activity-review')reviewActivity(id);if(a==='period')period();if(a==='partners')partners();if(a==='stock-policy')policy();if(a==='stock-policy-step')policy({step:true});if(a==='project')await project(id);if(a==='stock-vat')stockVat();if(a==='stock-new')stockNew();if(a==='stock-open')await stockOpen(b.dataset.project,id);if(a==='stock-edit')stockEdit();
+  if(a==='team'){await team.open(id,b.dataset.project||'');}if(a==='client')await client(id);if(a==='setup-review')await setupReview(id);if(a==='setup-queue')await setupQueue();if(a==='setup-approve-ready')await setupApproveReady();if(a==='setup-bulk')await setupBulk();if(a==='onboarding-run')await onboardingRun();if(a==='engagement-letters')await engagementLetters();if(a==='setup-tasks')await setupTasks();if(a==='bulk-setup')await bulk.open(b.dataset.op||'');if(a==='categories')await categories.open();if(a==='returns')await choices.returns(id);if(a==='exceptions')await choices.exceptions(id);if(a==='skip-step')await afterStep(id,b.dataset.key);if(a==='master')await grid.open(id);if(a==='master-list')await master.open(id);if(a==='aml')await aml.open(id);if(a==='aml-queue')await aml.openOverview();if(a==='setup')await setup.open(id);if(master.isAction(a))await master.handle(a,id,b.dataset.key);if(a==='identity')identity();if(a==='vat-cats')vatCats();if(a==='chart')await chart(id);if(a==='activity')activity();if(a==='activity-review')reviewActivity(id);if(a==='period')period();if(a==='partners')partners();if(a==='stock-policy')policy();if(a==='stock-policy-step')policy({step:true});if(a==='project')await project(id);if(a==='stock-vat')stockVat();if(a==='stock-new')stockNew();if(a==='stock-open')await stockOpen(b.dataset.project,id);if(a==='stock-edit')stockEdit();
   if(a==='stock-submit'){const {pid,record:c}=stockData;await request({action:'v3_stock_submit',project_id:pid,control_id:c.control_id,revision:c.revision});await stockOpen(pid,c.control_id);}
   if(a==='stock-review'){const {pid,record:c}=stockData;show('Independent stock review',form(select('status','Decision',['Approved','Returned'],'Returned')+area('review_note','Review conclusion and evidence')+select('variance_evidence_id','Independent variance evidence if applicable',docs(pid))+'<p class="info full">Approval retains the source snapshot. A margin estimate remains provisional after approval and cannot certify annual stock.</p>'),send('v3_stock_review',{project_id:pid,control_id:c.control_id,revision:c.revision}),()=>stockOpen(pid,c.control_id));}
   if(a==='category-decide')await categoryDecide(id);if(a==='bank')await bank(b.dataset.project,id);if(a==='bank-defer')bankDefer();if(a==='bank-add')bankAdd();
