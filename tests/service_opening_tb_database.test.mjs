@@ -34,7 +34,7 @@ test('opening TB gate checks the exact journal year and the year containing the 
  const {requireOpeningTb}=await import('../supabase/functions/staff-workspace-v12/opening-tb-gate.ts');
  const tx=async(parts,...values)=>(await fixture.query(parts.reduce((sql,piece,i)=>sql+piece+(i<values.length?'$'+(i+1):''),''),values)).rows;
  const journal=()=>requireOpeningTb(tx,'tax','2025-07-01','2026-06-30','Adjustment',true);
- const tax=()=>requireOpeningTb(tx,'tax','2026-01-01','2026-01-31','Tax return');
+ const tax=()=>requireOpeningTb(tx,'tax',new Date('2026-01-01'),new Date('2026-01-31'),'Tax return');
  await assert.rejects(journal,/Required financial period: 2025-07-01 to 2026-06-30/);
  await assert.rejects(tax,/Opening Trial Balance required/);
  await fixture.exec(`update erp_private.ledger_journals set status='Posted' where period_id='next'`);

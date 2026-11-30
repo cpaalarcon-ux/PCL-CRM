@@ -1,3 +1,4 @@
+import {requireOpeningTb} from './opening-tb-gate.ts';
 import {fail,uuid,choice,revision} from './validation.mjs';
 import {logPayrollRead} from './payroll-access-log.ts';
 import {LAYOUTS,KINDS,ID_TYPES,P10_EMPLOYEE_TYPES,identifierIssues,buildFile,totalsAgree,reconcileToJournal,toCsv,fileName} from './statutory-file-rules.mjs';
@@ -90,6 +91,7 @@ export async function statutoryFileAction(tx:any,a:any,p:any):Promise<any>{
   extra_tables:(built.extra_tables||[]).map((x:any)=>({key:x.key,label:x.label,columns:x.columns,row_count:x.rows.length,totals:showTotals(x.totals),preview:x.rows.slice(0,50)}))};
  if(p.release===true){
   if(!ready)fail(409,'This file is not ready to release: '+issues.slice(0,3).join(' ')+(issues.length>3?` (and ${issues.length-3} more)`:''));
+  await requireOpeningTb(tx,project.project_id,imp.starts_on,imp.ends_on,'Tax return');
   const csv=toCsv(layout.columns,built.rows),sha=await hex(csv);
   const rec=one(await tx`insert into erp_private.statutory_file_exports(client_id,project_id,import_id,journal_id,file_kind,layout_code,month,row_count,totals,reconciliation,notes,content_sha256,generated_by,profile_id,profile_version,rounding)
    values(${cid},${project.project_id},${imp.import_id},${posted!.journal_id},${kind},${layout.code},${day(imp.starts_on)},${built.rows.length},${tx.json({totals:out.totals,section_e:out.section_e,extra:out.extra_tables.map((x:any)=>({key:x.key,row_count:x.row_count,totals:x.totals}))})},${tx.json({status:reconciliation.status,lines:reconciliation.lines,journal_reference:reconciliation.journal_reference})},${tx.json(out.notes)},${sha},${a.staff_id},${profile!.profile_id},${profile!.version},${tx.json(built.rounding||{})}) returning export_id`);
