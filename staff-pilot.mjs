@@ -1,6 +1,6 @@
 import {clearWorkspaceTiming,recordAreaOpening,recordWorkspaceTiming,summarizeWorkspaceTiming,timingRows} from './staff-workspace-timing.mjs?v=20261125-v2';
 let documentKind='Evidence';
-import {addClientButton,proposalsCard,proposeButtons,bindProposals} from './staff-proposals.mjs?v=20261109-kyc-v1&kycev=20261129-v1&kycgroups=20261130-v1&create-client=20261128-v2&batch=20261125-v3&fold=20261125-v1&pick=20261126-v1&clientqueue=20261130-v1';
+import {addClientButton,proposalsCard,proposeButtons,bindProposals} from './staff-proposals.mjs?v=20261109-kyc-v1&kycev=20261129-v1&kycgroups=20261130-v1&create-client=20261128-v2&batch=20261125-v3&fold=20261125-v1&pick=20261126-v1&clientqueue=20261130-v1&subopt=20261130-v2';
 import {policyCard,otherPoliciesCard,goLiveCard,bindGoLive,policyWarnings,assistantLockBanner,assistantEntryOpen,bindPolicies} from './staff-policies.mjs?v=20261109-dr-v1';
 import {createContentSwap} from './staff-content-swap.mjs?v=20261125-scroll-v1&fold=20261125-v1&single=20261125-v1';
 import {foldRecordLists,observeRecordLists} from './staff-record-lists.mjs?v=20261125-v1';
@@ -9,7 +9,7 @@ import {bankRemovalHtml,isConnectionDrop,connectionDropMessage,alreadyImportedNo
 import {createOnboardingBatchUI} from './staff-onboarding-batch.mjs?v=20261214-ob-v1';
 import {createSetupPipelineUI} from './staff-setup-pipeline.mjs?v=20261125-pipe-v1';
 import {createMonthWorkUI} from './staff-month-work.mjs?v=20261125-month-v1';
-import {createImprovementUI} from './staff-improvements.mjs?v=20261119-drafts2-v1&onb=20261209-onb&screen=20261211-v1&team=20261212-v2&bulk=20261126-v1&names=20261127-v1&min=20261127-v1&screen=20261127-v1&ready=20261127-v1&charts=20261128-v1&letters=20261128-v1&ops=20261128-v1&run=20261128-v3&batch=20261128-v1&accept=20261128-v1&glance=20261130-v5&setup=20261130-v2&clientqueue=20261130-v1';
+import {createImprovementUI} from './staff-improvements.mjs?v=20261119-drafts2-v1&onb=20261209-onb&screen=20261211-v1&team=20261212-v2&bulk=20261126-v1&names=20261127-v1&min=20261127-v1&screen=20261127-v1&ready=20261127-v1&charts=20261128-v1&letters=20261128-v1&ops=20261128-v1&run=20261128-v3&batch=20261128-v1&accept=20261128-v1&glance=20261130-v5&setup=20261130-v2&clientqueue=20261130-v1&subopt=20261130-v2';
 import {createProcedureUI} from './staff-procedures.mjs?v=20261121-folder-v1';
 import {workspaceRoute,taskWorkspace} from './staff-task-workspace.mjs?v=20261119-nav-v1&rev=20261119-2904&single=20261125-v1';
 import {needsWorkspaceConfirmation,workspaceContext,workspaceRecordMatches,workspaceScopeHash} from './staff-workspace-navigation.mjs?v=20261125-v1';
@@ -47,10 +47,10 @@ import {incomingCardHtml} from './staff-incoming.mjs?v=20261110-taxrole-v3';
 import {moduleLinks,GROUP_ENGAGEMENTS,GROUP_COMPLIANCE,readOpen,writeOpen,openForView,badgeView,badgeHtml,rollupBadge,WORKSPACE_AREAS,WORKSPACE_ROLES as roles} from './staff-nav.mjs?v=20261121-comply-v1&landing=20261125-v1';
 import {statusPolicyCard} from './staff-work-ready.mjs?v=20261118-ready-v1';
 import {clientProgress,nextStep,clientStatus,cardStatus,stateCounts,clientCard,chipRow} from './staff-client-cards.mjs?v=20261119-tabs-v1&rev=20261119-nav&register=20261125-v1&status=20261127-v1';
-import {structureRows,legalStructureFields,bindLegalStructure,structureLabel,structureFilter,unclassified,classifyTable,bindClassifyTable,classifyItems} from './staff-legal-structure.mjs?v=20261110-taxrole-v3&subopt=20261127-v1';
+import {structureRows,legalStructureFields,bindLegalStructure,structureLabel,structureFilter,unclassified,classifyTable,bindClassifyTable,classifyItems} from './staff-legal-structure.mjs?v=20261110-taxrole-v3&subopt=20261130-v2';
 import {scheduleChecks,verifiedClientTaxProfile} from './staff-client-obligations.mjs?v=20261106-othertax-v1';
 import {createAuditUI} from './staff-audit.mjs?v=20261110-taxrole-v3&rev=20261119-nav&vault=20261130-v2';
-import {createSetupGuideUI} from './staff-setup-guide.mjs?v=20261118-ready-v1';
+import {createSetupGuideUI} from './staff-setup-guide.mjs?v=20261118-ready-v1&subopt=20261130-v2';
 import {currentReportingMonth,previousReportingMonthStart,monthEndDate} from './staff-reporting-calendar.mjs?v=20261102-reporting-calendar-v1';
 import {tabsFor,normaliseTab,STAFF_TABS,tabBarHtml,bindTabKeys,reachLine,emptyPeople,roleSummaryHtml,filterBarHtml,bindStaffFilter,accessPaneHtml,approvalsPaneHtml} from './staff-access-screen.mjs?v=20261211-screen';
 import {renderAccessGuide,categoryProfileBlock} from './staff-access-guide.mjs?v=20261106-rights-v1&reset=20261122-v1&cat=20261209-profile';
@@ -178,7 +178,7 @@ function syncViewStaff(){if(viewStaffFor!==data.me.staff_id){viewStaff=VS_DEFAUL
 function staffAttendancePanel(){return hasPicker(viewStaffOpts)?'<section class="card section-space" id="staffAttendance"><p class="muted">Loading attendance…</p></section>':'';}
 async function paintStaffAttendance(){const box=$('#staffAttendance');if(!box||!hasPicker(viewStaffOpts))return;const sel=viewStaff;try{const r=await request({action:'presence_team',target_staff_id:targetOf(sel,data.me.staff_id)});const now=$('#staffAttendance');if(!now||sel!==viewStaff)return;now.innerHTML=`<div class="section-head"><h2>${esc(attendanceTitle(sel,viewStaffOpts))}</h2><button type="button" data-staff-att="refresh">Refresh</button></div>`+attendanceCards(r.rows,esc);}catch(e){const now=$('#staffAttendance');if(now)now.innerHTML=`<h2>Attendance</h2><p class="info">${esc(e.message)}</p>`;}}
 function filtered(){const projects=data.projects.filter(p=>!firm||p.handling_firm_id===firm),ids=new Set(projects.map(x=>x.project_id));return {projects,tasks:(['projects','task'].includes(view)?narrowTasks(data.tasks,viewStaff,data.me.staff_id):data.tasks).filter(t=>!firm||ids.has(t.project_id)),clients:data.clients.filter(c=>!firm||data.client_firms?.some(l=>l.client_id===c.client_id&&l.firm_id===firm)),documents:data.documents.filter(d=>!firm||d.handling_firm_id===firm)};}
-const clientMissing=c=>[...(c.missing_fields||[]),...(!c.legal_structure?['Legal structure']:!c.legal_subtype?['Legal structure subcategory']:[]),...(!c.legal_entity_type?['Legal Entity Type']:[]),...(String(c.entity_evidence||'').trim().length<10?['Legal entity evidence']:[]),...(!c.year_end_month||!c.year_end_day?['Financial year-end']:[])];
+const clientMissing=c=>[...(c.missing_fields||[]),...(!c.legal_structure?['Legal structure']:[]),...(!c.legal_entity_type?['Legal Entity Type']:[]),...(String(c.entity_evidence||'').trim().length<10?['Legal entity evidence']:[]),...(!c.year_end_month||!c.year_end_day?['Financial year-end']:[])];
 function viewClientFile(clientId){const c=data.clients.find(x=>x.client_id===clientId&&x.details_visible);if(!c){notice('Client details are available after the project or task is allocated to you.',true);return;}const fields=[['KRA PIN',c.kra_pin],['Sector',c.primary_sector],['Branch',c.branch_location],['Legal structure',c.legal_structure],['Subcategory',c.legal_subtype],['Accounting family (legal entity type)',c.legal_entity_type],['Financial year-end',c.year_end_month&&c.year_end_day?`${String(c.year_end_day).padStart(2,'0')}/${String(c.year_end_month).padStart(2,'0')}`:'' ],['Incorporation date',c.incorporation_date],['Entity evidence',c.entity_evidence]],projects=data.projects.filter(p=>p.client_id===clientId);modal('Client file · '+c.company_name,`<p class="muted">Read-only client details for work assigned to you.</p><div class="scroll"><table><tbody>${fields.map(([label,value])=>`<tr><th>${esc(label)}</th><td>${esc(value||'Not recorded')}</td></tr>`).join('')}</tbody></table></div><h3>Assigned project work</h3>${projects.length?`<div class="actions">${projects.map(p=>`<button type="button" data-open-project="${p.project_id}">${esc(p.project_name)}</button>`).join('')}</div>`:'<p class="muted">No project is currently linked to this client.</p>'}`);}
 const clientName=id=>data.clients.find(x=>x.client_id===id)?.company_name||'Assigned record';
 const projectName=id=>data.projects.find(x=>x.project_id===id)?.project_name||'Assigned task';
@@ -289,7 +289,7 @@ async function loadClientMappingReadiness(){if(!isLeader()||clientMappingReadine
 function classifyClients(){
  const list=unclassified(data.clients),rows=structureRows(data);
  if(!list.length){notice('Every client already has a Legal structure.');return;}
- modal('Set client type',form(classifyTable({clients:list,rows,esc,options}),'Save classifications'),f=>{const items=classifyItems(f);if(!items.length)throw Error('Choose a Legal structure and Subcategory for at least one client.');return request({action:'client_classify_save',items,note:f.get('note')||''});},result=>notice(`${result.classified} client(s) classified.`));
+ modal('Set client type',form(classifyTable({clients:list,rows,esc,options}),'Save classifications'),f=>{const items=classifyItems(f);if(!items.length)throw Error('Choose a Legal structure for at least one client.');return request({action:'client_classify_save',items,note:f.get('note')||''});},result=>notice(`${result.classified} client(s) classified.`));
  bindClassifyTable($('#editor'),rows,options);
 }
 let cardFlags=new Map(),cardWip=new Map(),cardFacts={key:'',at:0,busy:false};
