@@ -13,7 +13,7 @@ export const FIELDS=[
  {key:'kra_pin',label:'KRA PIN',entities:null,check:v=>/^[A-Z][0-9]{9}[A-Z]$/.test(v),hint:'One letter, nine digits, one letter.',master:'kra_pin',upper:true},
  {key:'registration_number',label:'Registration number',entities:REGISTERED,check:v=>v.length>=3,hint:'Company, society or business registration number.'},
  {key:'national_id',label:'ID or passport number',entities:['Sole proprietor'],check:v=>v.length>=5,hint:'Of the owner.'},
- {key:'incorporation_date',label:'Date of incorporation or registration',entities:COMPANY,check:v=>/^\d{4}-\d{2}-\d{2}$/.test(v)&&!Number.isNaN(Date.parse(v)),hint:'YYYY-MM-DD'},
+ {key:'incorporation_date',label:'Date of incorporation or registration',entities:[],check:v=>/^\d{4}-\d{2}-\d{2}$/.test(v)&&!Number.isNaN(Date.parse(v)),hint:'YYYY-MM-DD'},
  {key:'registered_address',label:'Registered address',entities:null,check:v=>v.length>=5,hint:'Physical or postal address of record.'},
  {key:'contact_person',label:'Main contact',entities:null,check:v=>v.length>=2,hint:'Who the firm deals with day to day.'},
  {key:'contact_phone',label:'Contact phone',entities:null,check:v=>/^\+?\d{9,13}$/.test(v.replace(/[\s-]/g,'')),hint:'Digits only, 9 to 13.'},
