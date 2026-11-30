@@ -22,12 +22,12 @@ test('Acceptance pack: Manager, MLRO, Partner; stale on change; Not applicable b
  const A=id(),B=id(),M2=actors.MANAGER2.staff_id;
  const act=(role,p)=>as(role,a=>acceptancePackAction(tx,a,p));
  const sql=(q,v=[])=>db.query(q,v).then(r=>r.rows);
- const mk=async(c,name)=>{ // owned by the Supervisor who prepares the pack
-  await tx`insert into erp_private.clients(client_id,company_name,owner_staff_id,legal_entity_type,legal_structure,legal_subtype,entity_evidence,year_end_month,year_end_day) values(${c},${name},${actors.SUPERVISOR.staff_id},'Limited company','Limited Company','Private Limited Company','Fictional verified incorporation',6,30)`;
+ const mk=async(c,name,subtype='Private Limited Company')=>{ // owned by the Supervisor who prepares the pack
+  await tx`insert into erp_private.clients(client_id,company_name,owner_staff_id,legal_entity_type,legal_structure,legal_subtype,entity_evidence,year_end_month,year_end_day) values(${c},${name},${actors.SUPERVISOR.staff_id},'Limited company','Limited Company',${subtype},'Fictional verified incorporation',6,30)`;
   await tx`update erp_private.clients set is_uat_fixture=true where client_id=${c}`;
   await tx`insert into erp_private.client_firm_links(client_id,firm_id) values(${c},${F})`;
  };
- await mk(A,'UAT FICTIONAL ACCEPT ALPHA LIMITED');await mk(B,'UAT FICTIONAL ACCEPT BETA LIMITED');
+ await mk(A,'UAT FICTIONAL ACCEPT ALPHA LIMITED',null);await mk(B,'UAT FICTIONAL ACCEPT BETA LIMITED');
  await tx`insert into erp_private.staff_capabilities(staff_id,capability) values(${M2},'MLRO')`;
  const submit=(role,c,note='Fictional: prepared from the KYC file')=>act(role,{action:'client_setup_acceptance_submit',client_id:c,note});
  const decide=(role,pack,decision,note='')=>act(role,{action:'client_setup_acceptance_decide',pack_id:pack,decision,note});
@@ -44,6 +44,7 @@ test('Acceptance pack: Manager, MLRO, Partner; stale on change; Not applicable b
  await assert.rejects(()=>submit('SUPERVISOR',A),/already waiting/);
  let st=await read('MANAGER',A);assert.equal(st.pack.status,'Pending Manager');assert.equal(st.stale,false);assert.equal(st.next_step,'Manager');assert.equal(st.can_decide,true);
  assert.equal((await read('SUPERVISOR',A)).can_decide,false,'the preparer cannot decide');
+ assert.ok(st.checks.some(c=>c.code==='identity'&&c.ok===true),'legal identity is complete without a subcategory');
  assert.ok(st.checks.some(c=>c.code==='kyc'&&c.ok===false),'unverified KYC is shown, not hidden');
  // 2. Manager step: not the preparer, not an Assistant. Returning needs a reason.
  await assert.rejects(()=>decide('SUPERVISOR',v1.pack_id,'Approved'),/first review|prepared this pack/);
