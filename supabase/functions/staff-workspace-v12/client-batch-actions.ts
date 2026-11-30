@@ -37,13 +37,13 @@ const pinOf=(v:any)=>String(v??'').trim().toUpperCase();
 const CORE=['primary_sector','branch_location','client_category'];
 // Branch comes only from the Branches sheet (the row marked primary, or the only row). Incorporation and document dates are keyed in the client's understanding, not imported here.
 const isYes=(v:any)=>/^(yes|y|true)$/i.test(String(v??'').trim());
-// The workbook says which accounting family a client is in (Limited company, Partnership, Sole proprietor). The ERP also needs the subcategory. A column named legal_structure and legal_subtype
+// The workbook says which accounting family a client is in (Limited company, Partnership, Sole proprietor). The subcategory is optional. The legal_structure and legal_subtype columns
 // on Client Details is used as written. Otherwise a sole proprietor is certain; a company or partnership is taken as the most common subcategory and the proposal says so, so the checker confirms it
 // against the certificate. Any other family is not guessed.
-const FAMILY:any={'limited company':['Limited Company','Private Limited Company',true],'partnership':['Partnership','General Partnership',true],'sole proprietor':['Individual','Sole Proprietor',false]};
+const FAMILY:any={'limited company':['Limited Company','Private Limited Company',true],'partnership':['Partnership','General Partnership',true],'sole proprietor':['Individual','Sole Proprietor',false],'co-operative society':['Co-operative Society',null,false]};
 function structureFor(d:any){
  const s=String(d.legal_structure||'').trim(),t=String(d.legal_subtype||'').trim();
- if(s&&t)return {legal_structure:s,legal_subtype:t,assumed:false};
+ if(s)return {legal_structure:s,legal_subtype:t||null,assumed:false};
  const m=FAMILY[String(d.legal_entity_type||'').trim().toLowerCase()];
  return m?{legal_structure:m[0],legal_subtype:m[1],assumed:m[2]}:null;
 }
@@ -75,10 +75,16 @@ export async function clientBatchStage(tx:any,a:any,f:FormData){
  const check=checkClientRows(merged,{sectors,activitySectors:sectorForActivity});
  if(check.errors.length)return {status:'VALIDATION_FAILED',message:'Nothing was proposed. Fix these rows in the workbook and upload it again.',...check};
  const ref='CB-'+new Date().toISOString().slice(0,10).replaceAll('-','')+'-'+crypto.randomUUID().slice(0,4).toUpperCase();
+ const pins=merged.map(r=>pinOf(r.values.kra_pin)).filter(Boolean);
+ const reserved=new Set((await tx`select pin from erp_private.client_import_reserved_pins(${tx.array(pins)}::text[],${firm}::uuid)`).map((r:any)=>r.pin));
  const skipped:any[]=[],jobs:any[]=[],updates:any[]=[],missing:any[]=[],notices:any[]=[...check.notices];
  for(const {row,values:v} of merged){
   const name=String(v.company_name).trim(),pin=pinOf(v.kra_pin)||null;
   const same=await tx`select client_id,company_name,kra_pin,primary_sector,branch_location,client_category from erp_private.clients where deleted_at is null and ((${pin}::text is not null and kra_pin=${pin}) or lower(btrim(company_name))=lower(btrim(${name})))`;
+  if(pin&&reserved.has(pin)&&!same.some((r:any)=>pinOf(r.kra_pin)===pin)){
+   skipped.push({row,name,reason:'This PIN is already reserved. Ask a Manager to review the existing record before importing it.'});
+   continue;
+  }
   if(same.length&&!updateMode){skipped.push({row,name,reason:'Already a client. Existing details are never overwritten.'});continue;}
   if(same.length>1){skipped.push({row,name,reason:'More than one client matches this name or PIN. Change it on the client record.'});continue;}
   const d=det.get(pinOf(v.kra_pin))||{},x=act.get(pinOf(v.kra_pin))||{},c=con.get(pinOf(v.kra_pin))||{};
@@ -101,7 +107,7 @@ export async function clientBatchStage(tx:any,a:any,f:FormData){
   }
   const planned=x.activity_code?{activity_code:String(x.activity_code).trim().toLowerCase(),effective_from:normaliseDate(x.effective_from)||'',evidence:String(x.evidence||'Client workbook').slice(0,500)}:null;
   const ls=structureFor(d);
-  if(!ls){missing.push({row,column:'Legal entity type',issue:Object.keys(d).length?`${name}: the Client Details sheet does not say what kind of entity this is (Limited company, Partnership or Sole proprietor).`:`${name}: this PIN has no row on the Client Details sheet, so the kind of entity is not known.`,suggestion:String(v.client_category||'').trim()==='Individual'?'Sole proprietor':null});continue;}
+  if(!ls){missing.push({row,column:'Legal entity type',issue:Object.keys(d).length?`${name}: the Client Details sheet does not say what kind of entity this is (for example, Limited company, Partnership, Sole proprietor or Co-operative society).`:`${name}: this PIN has no row on the Client Details sheet, so the kind of entity is not known.`,suggestion:String(v.client_category||'').trim()==='Individual'?'Sole proprietor':null});continue;}
   if(ls.assumed)notices.push({row,column:'Legal subcategory',issue:`${ls.legal_subtype} is assumed from “${d.legal_entity_type}”. The checker confirms it against the certificate.`,suggestion:null});
   jobs.push({row,name,pin,input:{action:'client_save',company_name:name,kra_pin:pin,primary_sector:v.primary_sector||null,branch_location:v.branch_location||null,client_category:v.client_category||null,...(ls?{legal_structure:ls.legal_structure,legal_subtype:ls.legal_subtype}:{}),firm_ids:[firm],
    proposal_reason:`Batch ${ref} · workbook row ${row}${ls?.assumed?` · ${ls.legal_subtype} assumed from the workbook: confirm on the certificate`:''}`.slice(0,300),batch_ref:ref,batch_row:row,import_facts:facts,planned_activity:planned&&planned.effective_from?planned:null}});

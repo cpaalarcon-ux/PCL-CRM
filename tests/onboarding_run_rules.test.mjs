@@ -13,7 +13,7 @@ test('each client is placed at the first step it has not finished',()=>{
  assert.equal(stageOf({...base,kyc_verified:false}),'KYC');
  assert.equal(stageOf({...base,drafts:[]}),'NO_ENGAGEMENT');
  assert.equal(stageOf({...base,drafts:[{letter_ok:true},{letter_ok:false}]}),'LETTER');
- assert.equal(stageOf({...base,opening_required:true}),'OPENING');
+ assert.equal(stageOf({...base,opening_required:true}),'ACTIVATE','an opening TB does not gate engagement activation');
  assert.equal(stageOf({...base,opening_required:true,opening_posted:true}),'ACTIVATE');
  assert.equal(stageOf(base),'ACTIVATE');
  assert.equal(stageOf({sections:{},drafts:[],active:2}),'DONE','a client with an active engagement and no draft one is finished');

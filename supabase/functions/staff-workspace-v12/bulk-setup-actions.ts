@@ -53,9 +53,9 @@ async function runRow(tx:any,a:any,common:any,row:any,keep:boolean){
  }
  if(common.operation==='ONBOARD_RUN'){
   // Does only the preparing step the client is at. Approvals, KYC, letters, opening TB and activation stay with the people who decide them.
-  const k=(await tx`select client_id,opening_balance_status from erp_private.clients where client_id=${c.client_id}`)[0];
+  const k=(await tx`select client_id from erp_private.clients where client_id=${c.client_id}`)[0];
   const stage=(await loadStages(tx,[k])).get(c.client_id);
-  const waiting:any={APPROVE_SETUP:'Nothing to prepare: the set-up is waiting for a Manager or Partner to approve it.',CHART_APPROVE:'Nothing to prepare: the chart is waiting for a different Manager or Partner to approve it.',KYC:'Nothing to prepare: the KYC file needs to be verified.',NO_ENGAGEMENT:'Choose a service for this client with Set up a service.',LETTER:'Nothing to prepare: a signed engagement letter must be uploaded and verified.',OPENING:'Nothing to prepare: the opening trial balance is posted on the client by a different Manager or Partner.',ACTIVATE:'Nothing to prepare: this client is ready to be activated.',DONE:'Nothing to do: an engagement is already active.'};
+  const waiting:any={APPROVE_SETUP:'Nothing to prepare: the set-up is waiting for a Manager or Partner to approve it.',CHART_APPROVE:'Nothing to prepare: the chart is waiting for a different Manager or Partner to approve it.',KYC:'Nothing to prepare: the KYC file needs to be verified.',NO_ENGAGEMENT:'Choose a service for this client with Set up a service.',LETTER:'Nothing to prepare: a signed engagement letter must be uploaded and verified.',ACTIVATE:'Nothing to prepare: this client is ready to be activated.',DONE:'Nothing to do: an engagement is already active.'};
   if(stage==='SEND')return runRow(tx,a,{...common,operation:'SECTIONS_SEND'},row,keep);
   if(stage==='CHART_PREPARE')return runRow(tx,a,{...common,operation:'CHART_PROPOSE'},row,keep);
   return {ok:false,reason:waiting[stage]||'Nothing to prepare.'};

@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';import {createRequire} from 'node:module';
-import {applyLegalStructure,requireClassified,requireRightChart,classifyClientsAction} from '../supabase/functions/staff-workspace-v12/legal-structure-actions.ts';
+import {applyLegalStructure,validateNewClientStructure,requireClassified,requireRightChart,classifyClientsAction} from '../supabase/functions/staff-workspace-v12/legal-structure-actions.ts';
 import {familyFor,STRUCTURES} from '../supabase/functions/staff-workspace-v12/legal-structure.mjs';
 import {familyOf,familyHint,legalStructureFields,unclassified,classifyTable,classifyItems} from '../staff-legal-structure.mjs';
 const require=createRequire(import.meta.url),{PGlite}=require(require.resolve('@electric-sql/pglite',{paths:[process.env.PCL_TEST_MODULES||process.cwd()]}));
@@ -36,7 +36,8 @@ test('Legal structure: mandatory classification, accounting family, audit trail 
  await tx`insert into erp_private.projects(project_id,client_id,handling_firm_id,project_name,service_code,owner_staff_id) values(${P},${C},${F},'Mlima Traders accounts','TAX-COMP',${actors.MANAGER.staff_id})`;
 
  // A new client must be classified; a half choice or a mismatched pair is refused.
- await assert.rejects(()=>save('MANAGER',{},true),/Choose the client’s Legal structure and Subcategory/);
+ await assert.rejects(()=>save('MANAGER',{},true),/Choose the client’s Legal structure/);
+ await assert.doesNotReject(()=>as('MANAGER',()=>validateNewClientStructure(tx,{legal_structure:'Co-operative Society'})));
  await assert.rejects(()=>save('MANAGER',{legal_structure:'Partnership'}),/Choose the Subcategory/);
  await assert.rejects(()=>save('MANAGER',{legal_structure:'Partnership',legal_subtype:'SACCO'}),/does not belong/);
  await assert.rejects(()=>save('MANAGER',{legal_structure:'Charity',legal_subtype:'NGO'}),/Choose a Legal structure/);

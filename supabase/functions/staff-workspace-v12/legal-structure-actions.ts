@@ -3,7 +3,7 @@ import {STRUCTURES,pairOk,pairRetired,familyFor} from './legal-structure.mjs';
 const deny=():never=>fail(403,'You do not have access to this action.');
 async function readLegalStructurePair(tx:any,p:any,isNew:boolean,subtypeOptional=false){
  const structure=p.legal_structure?String(p.legal_structure):null,subtype=p.legal_subtype?String(p.legal_subtype):null;
- if(!structure&&!subtype){if(isNew)fail(400,'Choose the client’s Legal structure and Subcategory.');return null;}
+ if(!structure&&!subtype){if(isNew)fail(400,'Choose the client’s Legal structure.');return null;}
  if(!structure||!STRUCTURES.includes(structure))fail(400,'Choose a Legal structure.');
  if(!subtype&&!subtypeOptional)fail(400,'Choose the Subcategory for this legal structure.');
  if(!subtype){const types=await tx`select structure,subtype,engine_family,retired from erp_private.legal_structure_types`;return {structure,subtype:null,types};}
@@ -12,12 +12,12 @@ async function readLegalStructurePair(tx:any,p:any,isNew:boolean,subtypeOptional
  return {structure,subtype,types};
 }
 export async function validateNewClientStructure(tx:any,p:any){
- const pair=await readLegalStructurePair(tx,p,true);
+ const pair=await readLegalStructurePair(tx,p,true,true);
  if(pair&&pairRetired(pair.types,pair.structure,pair.subtype))retiredStructure();
 }
 const retiredStructure=()=>fail(400,'That subcategory is retired. Choose Deposit-taking SACCO, Non-withdrawable-deposit-taking SACCO or another current subcategory.');
 // A change to an existing classification requires a Manager or Partner and an audit note. Existing accounting records keep their family.
-export async function applyLegalStructure(tx:any,a:any,cid:string,p:any,isNew:boolean,subtypeOptional=false){
+export async function applyLegalStructure(tx:any,a:any,cid:string,p:any,isNew:boolean,subtypeOptional=isNew){
  const pair=await readLegalStructurePair(tx,p,isNew,subtypeOptional);
  if(!pair)return {changed:false};
  const {structure,subtype,types}=pair;
@@ -25,7 +25,7 @@ export async function applyLegalStructure(tx:any,a:any,cid:string,p:any,isNew:bo
  if(!c)deny();
  if(c.legal_structure===structure&&c.legal_subtype===subtype)return {changed:false};
  if(subtype&&pairRetired(types,structure,subtype))retiredStructure();
- const family=familyFor(types,structure,subtype),revising=!!c.legal_structure&&!!c.legal_subtype;
+ const family=familyFor(types,structure,subtype),revising=!!c.legal_structure;
  const note=text(p.legal_structure_reason||'',1000,false);
  if(revising){
   if(!['PARTNER','MANAGER'].includes(a.category_code))deny();
