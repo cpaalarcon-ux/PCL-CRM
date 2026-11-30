@@ -98,9 +98,9 @@ test('proposals: the right people check and approve, nobody approves their own w
  await assert.rejects(()=>propose('ASSISTANT',{...newClient,year_end_month:''}),/Choose the month the financial year ends/,'no default: a blank month is refused, not read as December');
  await assert.rejects(()=>propose('ASSISTANT',{...newClient,year_end_month:'13'}),/Choose the month the financial year ends/);
  await assert.rejects(()=>propose('ASSISTANT',{...newClient,kra_pin:'INVALID'}),/Check the KRA PIN format/);
- await assert.rejects(()=>propose('ASSISTANT',{...newClient,legal_structure:'',legal_subtype:''}),/Choose the client’s Legal structure and Subcategory/);
+ await assert.rejects(()=>propose('ASSISTANT',{...newClient,legal_structure:'',legal_subtype:''}),/Choose the client’s Legal structure/);
  await assert.rejects(()=>propose('ASSISTANT',{...newClient,legal_subtype:'Public Body'}),/subcategory does not belong/);
- const draft=await propose('ASSISTANT',newClient),draftRow=await row(draft.proposal_id);
+ const draft=await propose('ASSISTANT',{...newClient,legal_subtype:''}),draftRow=await row(draft.proposal_id);
  assert.equal(draftRow.client_id,null);
  assert.equal(draftRow.status,'Proposed');
  assert.equal(draftRow.payload.company_name,newClient.company_name);
@@ -118,6 +118,6 @@ test('proposals: the right people check and approve, nobody approves their own w
   return {ok:true,client_id:cid};
  });
  assert.deepEqual(await newClientRows(),[{client_id:created.applied.client_id}]);
- assert.equal((await tx`select legal_subtype from erp_private.clients where client_id=${created.applied.client_id}`)[0].legal_subtype,newClient.legal_subtype);
+ assert.equal((await tx`select legal_subtype from erp_private.clients where client_id=${created.applied.client_id}`)[0].legal_subtype,null,'approval preserves the blank optional subcategory');
  assert.equal((await tx`select firm_id from erp_private.client_firm_links where client_id=${created.applied.client_id}`)[0].firm_id,F);
 });
