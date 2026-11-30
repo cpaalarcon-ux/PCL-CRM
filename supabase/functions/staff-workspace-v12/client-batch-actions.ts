@@ -37,13 +37,13 @@ const pinOf=(v:any)=>String(v??'').trim().toUpperCase();
 const CORE=['primary_sector','branch_location','client_category'];
 // Branch comes only from the Branches sheet (the row marked primary, or the only row). Incorporation and document dates are keyed in the client's understanding, not imported here.
 const isYes=(v:any)=>/^(yes|y|true)$/i.test(String(v??'').trim());
-// The workbook says which accounting family a client is in (Limited company, Partnership, Sole proprietor). The subcategory is optional. The legal_structure and legal_subtype columns
+// The workbook says which accounting family a client is in (Limited company, Partnership, Sole proprietor). The ERP also needs the subcategory. A column named legal_structure and legal_subtype
 // on Client Details is used as written. Otherwise a sole proprietor is certain; a company or partnership is taken as the most common subcategory and the proposal says so, so the checker confirms it
 // against the certificate. Any other family is not guessed.
-const FAMILY:any={'limited company':['Limited Company','Private Limited Company',true],'partnership':['Partnership','General Partnership',true],'sole proprietor':['Individual','Sole Proprietor',false],'co-operative society':['Co-operative Society',null,false]};
+const FAMILY:any={'limited company':['Limited Company','Private Limited Company',true],'partnership':['Partnership','General Partnership',true],'sole proprietor':['Individual','Sole Proprietor',false]};
 function structureFor(d:any){
  const s=String(d.legal_structure||'').trim(),t=String(d.legal_subtype||'').trim();
- if(s)return {legal_structure:s,legal_subtype:t||null,assumed:false};
+ if(s&&t)return {legal_structure:s,legal_subtype:t,assumed:false};
  const m=FAMILY[String(d.legal_entity_type||'').trim().toLowerCase()];
  return m?{legal_structure:m[0],legal_subtype:m[1],assumed:m[2]}:null;
 }
@@ -107,7 +107,7 @@ export async function clientBatchStage(tx:any,a:any,f:FormData){
   }
   const planned=x.activity_code?{activity_code:String(x.activity_code).trim().toLowerCase(),effective_from:normaliseDate(x.effective_from)||'',evidence:String(x.evidence||'Client workbook').slice(0,500)}:null;
   const ls=structureFor(d);
-  if(!ls){missing.push({row,column:'Legal entity type',issue:Object.keys(d).length?`${name}: the Client Details sheet does not say what kind of entity this is (for example, Limited company, Partnership, Sole proprietor or Co-operative society).`:`${name}: this PIN has no row on the Client Details sheet, so the kind of entity is not known.`,suggestion:String(v.client_category||'').trim()==='Individual'?'Sole proprietor':null});continue;}
+  if(!ls){missing.push({row,column:'Legal entity type',issue:Object.keys(d).length?`${name}: the Client Details sheet does not say what kind of entity this is (Limited company, Partnership or Sole proprietor).`:`${name}: this PIN has no row on the Client Details sheet, so the kind of entity is not known.`,suggestion:String(v.client_category||'').trim()==='Individual'?'Sole proprietor':null});continue;}
   if(ls.assumed)notices.push({row,column:'Legal subcategory',issue:`${ls.legal_subtype} is assumed from “${d.legal_entity_type}”. The checker confirms it against the certificate.`,suggestion:null});
   jobs.push({row,name,pin,input:{action:'client_save',company_name:name,kra_pin:pin,primary_sector:v.primary_sector||null,branch_location:v.branch_location||null,client_category:v.client_category||null,...(ls?{legal_structure:ls.legal_structure,legal_subtype:ls.legal_subtype}:{}),firm_ids:[firm],
    proposal_reason:`Batch ${ref} · workbook row ${row}${ls?.assumed?` · ${ls.legal_subtype} assumed from the workbook: confirm on the certificate`:''}`.slice(0,300),batch_ref:ref,batch_row:row,import_facts:facts,planned_activity:planned&&planned.effective_from?planned:null}});

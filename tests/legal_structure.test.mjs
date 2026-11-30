@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';import {createRequire} from 'node:module';
-import {applyLegalStructure,validateNewClientStructure,requireClassified,requireRightChart,classifyClientsAction} from '../supabase/functions/staff-workspace-v12/legal-structure-actions.ts';
+import {applyLegalStructure,requireClassified,requireRightChart,classifyClientsAction} from '../supabase/functions/staff-workspace-v12/legal-structure-actions.ts';
 import {familyFor,STRUCTURES} from '../supabase/functions/staff-workspace-v12/legal-structure.mjs';
 import {familyOf,familyHint,legalStructureFields,unclassified,classifyTable,classifyItems} from '../staff-legal-structure.mjs';
 const require=createRequire(import.meta.url),{PGlite}=require(require.resolve('@electric-sql/pglite',{paths:[process.env.PCL_TEST_MODULES||process.cwd()]}));
@@ -25,7 +25,7 @@ test('Legal structure: mandatory classification, accounting family, audit trail 
  assert.equal(familyFor(rows,'Individual','Sole Proprietor'),'Sole proprietor');assert.equal(familyFor(rows,'Individual','Individual Taxpayer'),'Other legal entity');
  for(const s of ['Deposit-taking SACCO','Non-withdrawable-deposit-taking SACCO','Co-operative Society','Co-operative Union'])assert.equal(familyFor(rows,'Co-operative Society',s),'Co-operative society','classified, not enabled for accounting yet: '+s);
  assert.equal(familyFor(rows,'Co-operative Society','SACCO'),'Other legal entity','the old single SACCO row is retired, not changed');
- assert.equal(familyFor(rows,'Individual',null),'Sole proprietor','Individual alone uses the sole proprietor family');assert.equal(familyFor(rows,'Limited Company',null),'Limited company','a Limited Company with no subcategory uses the company family');assert.equal(familyFor(rows,'Co-operative Society',null),'Co-operative society');assert.equal(familyFor(rows,'Other',null),'Other legal entity','every Other subcategory agrees');assert.equal(familyFor(rows,'Partnership',null),'Partnership');
+ assert.equal(familyFor(rows,'Individual',null),null,'Individual alone is not enough to know the family');assert.equal(familyFor(rows,'Partnership',null),'Partnership');
  for(const r of rows)assert.equal(familyOf(rows,r.structure,r.subtype),r.engine_family,'screen and server agree');
 
  // Older records: an unambiguous category fills the structure; "Corporate" stays unclassified until staff confirm.
@@ -36,8 +36,7 @@ test('Legal structure: mandatory classification, accounting family, audit trail 
  await tx`insert into erp_private.projects(project_id,client_id,handling_firm_id,project_name,service_code,owner_staff_id) values(${P},${C},${F},'Mlima Traders accounts','TAX-COMP',${actors.MANAGER.staff_id})`;
 
  // A new client must be classified; a half choice or a mismatched pair is refused.
- await assert.rejects(()=>save('MANAGER',{},true),/Choose the client’s Legal structure/);
- await assert.doesNotReject(()=>as('MANAGER',()=>validateNewClientStructure(tx,{legal_structure:'Co-operative Society'})));
+ await assert.rejects(()=>save('MANAGER',{},true),/Choose the client’s Legal structure and Subcategory/);
  await assert.rejects(()=>save('MANAGER',{legal_structure:'Partnership'}),/Choose the Subcategory/);
  await assert.rejects(()=>save('MANAGER',{legal_structure:'Partnership',legal_subtype:'SACCO'}),/does not belong/);
  await assert.rejects(()=>save('MANAGER',{legal_structure:'Charity',legal_subtype:'NGO'}),/Choose a Legal structure/);
@@ -67,10 +66,10 @@ test('Legal structure: mandatory classification, accounting family, audit trail 
 
  // The gates: classification first, then the approved chart for the family, before project, client year and opening TB.
  const gate=(cid,fn=requireRightChart)=>as('MANAGER',()=>fn(tx,cid,'creating the client year'));
- await assert.rejects(()=>gate(C3),/Legal structure/);
- await assert.rejects(()=>gate(C3,requireClassified),/Set the client’s Legal structure/);
+ await assert.rejects(()=>gate(C3),/Legal structure and Subcategory/);
+ await assert.rejects(()=>gate(C3,requireClassified),/Legal structure and Subcategory/);
  await tx`update erp_private.clients set legal_structure='Non-Profit Organisation' where client_id=${C3}`;
- assert.equal((await gate(C3,requireClassified)).legal_structure,'Non-Profit Organisation','the gate accepts a structure alone; the subcategory is optional');
+ await assert.rejects(()=>gate(C3,requireClassified),/Legal structure and Subcategory/,'the subcategory is required too');
  await tx`update erp_private.clients set legal_subtype='NGO' where client_id=${C3}`;
  assert.equal((await gate(C3,requireClassified)).legal_subtype,'NGO','proposing a chart needs only the classification');
  await assert.rejects(()=>gate(C3),/Confirm the client’s legal entity type/);

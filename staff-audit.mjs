@@ -12,7 +12,7 @@ import {createPackUI} from './staff-audit-pack.mjs?v=20261110-taxrole-v3';
 import {createAssemblyUI} from './staff-audit-assembly.mjs?v=20261110-taxrole-v3';
 import {createHomeUI,homeModel,paperStrip} from './staff-audit-home.mjs?v=20261110-taxrole-v3';
 export function createAuditUI(ctx){
- const {esc,field,select,form,modal,request,notice,shortDate,empty,data}=ctx;
+ const {esc,field,select,form,modal,request,notice,shortDate,empty,data,render:paintWorkspace}=ctx;
  const areas=['Permanent file','Acceptance and ethics','Planning','Risk assessment','Cash and bank','Trade receivables','Inventories','Property, plant and equipment','Trade payables','Borrowings','Taxation','Revenue','Payroll and expenses','Equity','Commitments and contingencies','Completion','Reporting and quality'];
  const lines=['Assets','Liabilities','Equity','Revenue','Cost of sales','Operating expenses','Finance costs','Tax expense','Cash flows','Disclosure only','Not applicable'];
  let snapshot=null,selected='',activeTab='Overview',selectedImport='',lineData={rows:[],total:0,unmapped:0,offset:0,page_size:100},loading=null;
@@ -36,11 +36,19 @@ export function createAuditUI(ctx){
  const adjustments=createAdjustmentsUI({...ctx,snapshot:()=>snapshot,refresh:()=>refresh(selected)});
  const planning=createPlanningUI({...ctx,snapshot:()=>snapshot,refresh:()=>refresh(selected)});
  async function loadTbLines(importId,offset=0){
-  if(!importId){lineData={rows:[],total:0,unmapped:0,offset:0,page_size:100};render();return;}
-  const result=await request({action:'audit_tb_lines',audit_tb_import_id:importId,offset});if(selectedImport!==importId)return;lineData=result;render();
+  if(!importId){lineData={rows:[],total:0,unmapped:0,offset:0,page_size:100};paintWorkspace();return;}
+  const result=await request({action:'audit_tb_lines',audit_tb_import_id:importId,offset});if(selectedImport!==importId)return;lineData=result;paintWorkspace();
  }
  async function refresh(projectId=selected){
-  loading=request({action:'audit_workspace',...(projectId?{project_id:projectId}:{})}).then(async x=>{snapshot=x;selected=projectId||'';if(!selectedImport||!x.imports?.some(i=>i.audit_tb_import_id===selectedImport&&i.status!=='Superseded'))selectedImport=x.imports?.find(i=>i.status!=='Superseded')?.audit_tb_import_id||'';render();if(selectedImport)await loadTbLines(selectedImport,0);else{lineData={rows:[],total:0,unmapped:0,offset:0,page_size:100};render();}}).catch(e=>notice(e.message,true)).finally(()=>loading=null);
+  loading=request({action:'audit_workspace',...(projectId?{project_id:projectId}:{})}).then(async x=>{
+   snapshot=x;
+   selected=projectId||'';
+   const imports=x.imports?.filter(i=>i.status!=='Superseded')||[];
+   if(!imports.some(i=>i.audit_tb_import_id===selectedImport))selectedImport=imports[0]?.audit_tb_import_id||'';
+   if(!selectedImport)lineData={rows:[],total:0,unmapped:0,offset:0,page_size:100};
+   paintWorkspace();
+   if(selectedImport)await loadTbLines(selectedImport,0);
+  }).catch(e=>notice(e.message,true)).finally(()=>loading=null);
   return loading;
  }
  function enter(){if(loading)return;if(!snapshot||(!selected&&snapshot.project)||selected&&snapshot.project?.project_id!==selected)void refresh(selected);}
@@ -123,7 +131,7 @@ export function createAuditUI(ctx){
   if(b.hasAttribute('data-audit-create-project')){ctx.createAuditProject?.();return true;}
   if(b.dataset.auditOpen){selected=b.dataset.auditOpen;selectedImport='';activeTab='Overview';await refresh(selected);return true;}
   if(b.hasAttribute('data-audit-back')){selected='';selectedImport='';await refresh('');return true;}
-  if(b.dataset.auditTab){activeTab=b.dataset.auditTab;render();return true;}
+  if(b.dataset.auditTab){activeTab=b.dataset.auditTab;paintWorkspace();return true;}
   if(await planning.handle(b,selectedFile(),areas))return true;
   if(await adjustments.handle(b,selectedFile()))return true;
   if(await leads.handle(b,selectedFile()))return true;
@@ -139,7 +147,7 @@ export function createAuditUI(ctx){
   if(b.dataset.auditFileCreate){const p=snapshot?.projects?.find(x=>x.project_id===b.dataset.auditFileCreate);if(p)newFile(p);return true;}
   if(b.dataset.auditFramework){const fid=b.dataset.auditFramework,revn=b.dataset.revision;modal('Partner confirmation · reporting framework',`<p>Confirm that <b>${esc(selectedFile()?.reporting_framework)}</b> is appropriate for this client and audit period, based on your technical review.</p><p class="info">The system will not infer or approve the framework automatically. Confirming enables TB import and mapping only; it does not approve the audit opinion.</p><button class="primary" id="auditConfirmFramework">Confirm framework</button>`);document.querySelector('#auditConfirmFramework').onclick=async()=>{try{await request({action:'audit_framework_approve',audit_file_id:fid,revision:revn});document.querySelector('#editor').close();await refresh(selected);}catch(e){document.querySelector('#editorNotice').textContent=e.message;}};return true;}
   if(b.dataset.auditTbNew){openSource(selectedFile());return true;}
-  if(b.dataset.auditImportId){selectedImport=b.dataset.auditImportId;lineData={rows:[],total:0,unmapped:0,offset:0,page_size:100};render();await loadTbLines(selectedImport,0);return true;}
+  if(b.dataset.auditImportId){selectedImport=b.dataset.auditImportId;lineData={rows:[],total:0,unmapped:0,offset:0,page_size:100};paintWorkspace();await loadTbLines(selectedImport,0);return true;}
   if(b.dataset.auditLinePage!==undefined){await loadTbLines(selectedImport,Number(b.dataset.auditLinePage)||0);return true;}
   if(b.dataset.auditMap){const line=lineData?.rows?.find(x=>x.audit_tb_line_id===b.dataset.auditMap);if(line)mapLine(line);return true;}
   if(b.dataset.auditTbConfirm){const id=b.dataset.auditTbConfirm,revn=b.dataset.revision;modal('Confirm mapped trial balance',`<p>The server will verify the exact debit/credit totals, framework approval and account mapping before confirmation.</p><p>After confirmation, source rows are locked. Use controlled supersession with a reason to correct a mistaken upload.</p><button class="primary" id="auditConfirmTB">Confirm trial balance</button>`);document.querySelector('#auditConfirmTB').onclick=async()=>{try{await request({action:'audit_tb_confirm',audit_tb_import_id:id,revision:revn});document.querySelector('#editor').close();await refresh(selected);}catch(e){document.querySelector('#editorNotice').textContent=e.message;}};return true;}
