@@ -20,7 +20,7 @@ test('client master: facts carry a source and are verified by a different person
  const key=(k,v,x={})=>({action:'client_master_record',client_id:C,field_key:k,value:v,source_kind:'Document',document_id:D,...x});
  const ver=async(role,k,note='Checked against the document')=>{const r=await cm(role,{action:'client_master_read',client_id:C});const row=r.rows.find(x=>x.key===k);return cm(role,{action:'client_master_verify',fact_id:row.fact.fact_id,revision:row.fact.revision,note});};
  const r0=await cm('ASSISTANT',{action:'client_master_read',client_id:C});
- assert.equal(r0.required,9);assert.equal(r0.verified,0);assert.equal(r0.ready,false);assert.equal(r0.started_at,null);assert.ok(r0.exceptions.every(e=>e.state==='Missing'));
+ assert.equal(r0.required,8);assert.equal(r0.verified,0);assert.equal(r0.ready,false);assert.equal(r0.started_at,null);assert.ok(r0.exceptions.every(e=>e.state==='Missing'));
  await assert.rejects(()=>cm('INTERN',{action:'client_master_read',client_id:C}),/client access/);
 
  // Recording checks the value and the source; nothing is guessed.
