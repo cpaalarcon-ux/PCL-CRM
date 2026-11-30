@@ -47,12 +47,12 @@ export async function applyLegalStructure(tx:any,a:any,cid:string,p:any,isNew:bo
  return {changed:true,family};
 }
 
-// Gates. A client must be classified (legal structure; the subcategory is optional) before accounting work starts, and the accounting work that
+// Gates. A client must be classified (structure AND subcategory) before accounting work starts, and the accounting work that
 // builds on the structure (draft project, client year, opening TB) waits for an approved chart of accounts for that family.
 export async function requireClassified(tx:any,cid:string,what:string){
  const c=(await tx`select legal_structure,legal_subtype,legal_entity_type from erp_private.clients where client_id=${cid} and deleted_at is null`)[0];
  if(!c)fail(403,'This record is not available to your account.');
- if(!c.legal_structure)fail(400,`Set the client’s Legal structure in Edit client before ${what}. It decides the accounting family, checklists and chart of accounts. The Subcategory is optional.`);
+ if(!c.legal_structure||!c.legal_subtype)fail(400,`Set the client’s Legal structure and Subcategory in Edit client before ${what}. They decide the accounting family, checklists and chart of accounts.`);
  return c;
 }
 export async function requireRightChart(tx:any,cid:string,what:string){
