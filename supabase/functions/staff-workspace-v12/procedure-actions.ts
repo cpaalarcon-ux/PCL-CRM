@@ -1,4 +1,3 @@
-import {requireOpeningTb} from './opening-tb-gate.ts';
 import {fail,uuid,text,choice,date,revision} from './validation.mjs';
 import {nextProcedureStage,profiles} from './procedure-rules.mjs';
 const one=(r:any[])=>{if(!r.length)fail(403,'This task or procedure is unavailable.');return r[0];};
@@ -57,7 +56,6 @@ export async function procedureAction(tx:any,a:any,p:any,taxAction:any){
    if(c?.result?.testing_only&&p.testing_simulation_confirmed!==true)fail(400,'Testing rates require an explicitly confirmed simulated filing. Do not file these figures with KRA.');
    if(project.status!=='Active')fail(400,'Activate the engagement with verified onboarding and signed EL before recording a filing.');
    if(!c||c.status!=='Locked'||!w.approval_document_id)fail(400,'Independent review and written client approval are required.');
-   await requireOpeningTb(tx,c.project_id,day(c.starts_on),day(c.ends_on),'Tax return');
    const filed=date(p.filing_date);if(!filed||filed>today()||filed<day(c.ends_on)||filed<details.approval?.approved_on)fail(400,'Check the actual filing date against the period and client approval.');
    // The filing record is the evidence: the iTax acknowledgment number with the locked KRA acknowledgment PDF, or an exception approved by a Manager or Partner who did not prepare or review the return.
    const exception=p.acknowledgement_exception===true,reason=text(p.exception_reason||'',2000,false),itax=text(p.itax_reference||'',100,false),prn=text(p.prn||'',100,false),noPrn=text(p.no_prn_reason||'',1000,false);
