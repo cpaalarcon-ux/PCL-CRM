@@ -21,6 +21,7 @@ const groups=[
  ['fee','billing_wip','Recurring fees',leaders,{view:[],create:['fee_schedule_add'],edit:['fee_schedule_state'],generate:['fee_schedule_generate_due']},{create:partner}],
  ['wip','billing_wip','Budgets and WIP',leaders,{view:['wip_report','client_card_wip','metrics_wip','metrics_realization','metrics_summary'],create:['budget_add'],edit:['staff_rate_add']},{create:partner,edit:partner}],
  ['statement','billing_wip','Statements',leaders,{view:['statement']}],
+ ['pettycash','billing_wip','Petty cash and firm costs',leaders,{view:['petty_cash_overview'],create:['petty_cash_float_open','firm_expense_add','petty_cash_topup_request','petty_cash_count_add'],approve:['firm_expense_decide','petty_cash_topup_decide'],reverse:['firm_expense_reverse'],close:['petty_cash_float_close']},{approve:partner,close:partner}],
  ['priorbilling','billing_wip','Billing from the previous system',leaders,{view:['prior_billing_batches','prior_billing_client'],create:['prior_billing_stage','prior_receipt_add'],approve:['prior_billing_decide'],reverse:['prior_receipt_reverse']},{approve:['PARTNER']}],
  ['journal','projects','Journals and opening balances',staff,{
   view:['ledger_journal_read','ledger_account_read'],
