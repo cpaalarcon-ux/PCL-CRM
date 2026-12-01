@@ -7,7 +7,7 @@ import {statementBank,bankRegister} from './bank-accounts.ts';
 import {applyBankRules} from './bank-lines.ts';
 import {reconcileStatement} from './bank-statement.mjs';
 import {detectImportProfile,profilePurchase} from './import-profiles.mjs';
-import {purchaseUploadProfile,purchaseUploadRows,purchaseUploadMap,purchaseUploadHeaders,purchaseUploadRates,purchaseUploadValues,purchaseDisplayValues,purchasePendingMatch,purchaseUploadId,normalizePurchaseUpload,purchaseUploadSummary,importRowRange} from './purchase-upload.mjs';
+import {purchaseUploadProfile,purchaseUploadRows,purchaseUploadMap,purchaseUploadHeaders,purchaseUploadRates,purchaseDisplayValues,purchasePendingMatch,purchaseUploadId,normalizePurchaseUpload,purchaseUploadSummary,importRowRange} from './purchase-upload.mjs';
 import {pendingPurchases} from './purchase-pending.ts';
 import {readSourceSheet} from './source-reader.mjs';
 import categories from './purchase-categories.json' with {type:'json'};
@@ -105,10 +105,13 @@ export async function workbookAction(tx:any,a:any,p:any,storage:any):Promise<any
  await tx`select pg_advisory_xact_lock(hashtextextended(${project.client_id+':'+(isCost?'Cost':dataset)},0))`;
  let source=0,added=0,duplicates=0;const rejected:any[]=[],parsed:any[]=[];
  const canonical=(r:any)=>JSON.stringify(Object.fromEntries(Object.entries(r).filter(([k])=>!template&&!standard||['date','invoice','party','party_pin','line_id','description','customs_entry','amount','vat','purchase_type','original_invoice','original_invoice_date'].includes(k)||standard&&k==='vat_category').sort(([a],[b])=>a.localeCompare(b))));
- let ignored=0;
- for(let i=first;i<=last;i++){
-  const v=standard?purchaseUploadValues(sheet,i,standard.layout):template?templateRow(sheet,i,template,block):values(i);if(!v||standard&&!v.some(v=>String(v??'').trim())){ignored++;continue;}
-  const n=standard?normalizePurchaseUpload(v,selectedRate,start,end,purchaseAccounts,purchaseClientMappings,!!standard.derive_vat):template?normalizeTemplate(v,template,block,start,end,purchaseAccounts):profile?.recognised?profilePurchase(v,profile,start,end):normalizeImport(v,map,dataset,start,end);if(!n){ignored++;continue;}source++;
+ let ignored=standard?standardData.ignored:0;
+ const sourceRows=standard?standardData.rows:Array.from({length:last-first+1},(_,offset)=>{
+  const i=first+offset;return {source_row:i,values:template?templateRow(sheet,i,template,block):values(i)};
+ });
+ for(const {source_row:i,values:v} of sourceRows){
+  if(!v){ignored++;continue;}
+  const n=standard?normalizePurchaseUpload(v,selectedRate,start,end,purchaseAccounts,purchaseClientMappings,!!standard.derive_vat):template?normalizeTemplate(v,template,block,start,end,purchaseAccounts):profile?.recognised&&dataset==='Purchases'?profilePurchase(v,profile,start,end):normalizeImport(v,map,dataset,start,end);if(!n){ignored++;continue;}source++;
   if(n.issues.length){rejected.push({row:i,raw:n.raw,reason:n.issues.join(' ')});continue;}
   if(standard&&n.pending.length){rejected.push({row:i,raw:{...n.raw,_pending_purchase:{key:await hash(n.key),match:purchasePendingMatch(n.row),row:n.row}},reason:'Pending information: '+n.pending.join(' '),pending:true});continue;}
   parsed.push({...n,source_row:i,row_key:await hash(n.key)});
@@ -123,6 +126,20 @@ export async function workbookAction(tx:any,a:any,p:any,storage:any):Promise<any
   const rows=await tx`select r.row_key,r.normalized from erp_private.workbook_rows r join erp_private.workbook_batches b using(batch_id) where r.client_id=${project.client_id} and b.archived_at is null and r.parent_row_id is null and r.dataset=${dataset} and r.row_key=any(${tx.array(keys)}::text[])`;
   for(const row of rows)known.set(row.row_key,canonical(row.normalized));
  }
+ // Legacy column-mapped purchases used a different key. Hold a matching
+ // reference for review when the same source is opened with the new parser.
+ const legacyPurchases=new Map<string,any[]>();
+ if(standard)for(let i=0;i<parsed.length;i+=500){
+  const refs=[...new Set(parsed.slice(i,i+500).map(n=>String(n.row.invoice).toUpperCase()))];
+  const prior=await tx`select r.normalized,r.source_row,b.document_id,b.sheet_name from erp_private.workbook_rows r join erp_private.workbook_batches b using(batch_id)
+   where r.client_id=${project.client_id} and r.dataset='Purchases' and b.archived_at is null and r.parent_row_id is null
+   and coalesce(r.normalized->>'source_profile','')<>${purchaseUploadId} and upper(r.normalized->>'invoice')=any(${tx.array(refs)}::text[])`;
+  for(const row of prior){
+   const key=String(row.normalized.invoice).toUpperCase();
+   if(!legacyPurchases.has(key))legacyPurchases.set(key,[]);
+   legacyPurchases.get(key)!.push(row);
+  }
+ }
  const cross=new Set<string>();
  const refParty=(n:any)=>String(n.invoice||'').trim().toUpperCase()+'|'+String(n.party||'').trim().toUpperCase();
  if(isCost)for(let i=0;i<parsed.length;i+=500){
@@ -135,6 +152,13 @@ export async function workbookAction(tx:any,a:any,p:any,storage:any):Promise<any
   if(cross.has(refParty(n.row))){rejected.push({row:n.source_row,raw:n.raw,reason:'This supplier reference already exists in another cost dataset. Review the existing entry to avoid counting expenditure twice.'});continue;}
   const existing=known.get(n.row_key),fingerprint=canonical(n.row);
   if(existing!==undefined){if(existing===fingerprint)duplicates++;else rejected.push({row:n.source_row,raw:n.raw,reason:'An existing reference has different values. Review the original entry; imports never overwrite it.'});continue;}
+  const legacy=(legacyPurchases.get(String(n.row.invoice||'').toUpperCase())||[]).find(r=>
+   r.normalized.date===n.row.date&&(!r.normalized.party_pin||r.normalized.party_pin===n.row.party_pin));
+  if(legacy){
+   if(legacy.document_id===d.document_id&&legacy.sheet_name===sheet.name&&legacy.source_row===n.source_row)duplicates++;
+   else rejected.push({row:n.source_row,raw:n.raw,reason:'This purchase reference is already staged from an earlier import. Review the existing row before replacing its source.'});
+   continue;
+  }
   known.set(n.row_key,fingerprint);accepted.push({source_row:n.source_row,row_key:n.row_key,raw_values:n.raw,normalized:n.row,route:n.route||null,category_code:n.category_code||null,narration:n.narration||null});
  }
  // A bank statement must prove itself: opening + money in - money out = closing. A Manager or Partner can import a statement that
@@ -165,6 +189,6 @@ export async function workbookAction(tx:any,a:any,p:any,storage:any):Promise<any
  for(let i=0;i<rejected.length;i+=500)await tx`insert into erp_private.workbook_rejections(batch_id,source_row,reason,raw_values) select ${batch}::uuid,r.row,r.reason,r.raw from jsonb_to_recordset(${tx.json(rejected.slice(i,i+500))}::jsonb) as r(row integer,reason text,raw jsonb)`;
  await tx`insert into erp_private.document_access_events(document_id,actor_auth_id,action) values(${d.document_id},${a.auth_user_id},'DOWNLOAD')`;
  const outstanding=pendingCount?(await pendingPurchases(tx,project.project_id,null,null,batch)).total:0;
- const auto:any=standard?await autoMapRows(tx,a,project,{batchId:batch}):{mapped:0,left_for_staff:0,reasons:{}};
- return {ok:true,batch_id:batch,auto_mapped_count:auto.mapped,auto_via_alias:auto.via_alias||0,auto_left_for_staff:auto.left_for_staff,auto_reasons:auto.reasons||{},ignored_count:ignored,dataset,source_count:source,new_count:added,duplicate_count:duplicates+pendingCount-outstanding,pending_count:outstanding,rejected_count:rejected.length-pendingCount,rejections:rejected.filter(r=>!r.pending).slice(0,100).map(r=>({row:r.row,reason:r.reason}))};
+ const auto:any=dataset==='Purchases'||template?.kind==='B03'?await autoMapRows(tx,a,project,{batchId:batch}):{mapped:0,left_for_staff:0,reasons:{}};
+ return {ok:true,batch_id:batch,auto_mapped_count:auto.mapped,auto_via_alias:auto.via_alias||0,auto_left_for_staff:auto.left_for_staff,auto_reasons:auto.reasons||{},ignored_count:ignored,dataset,source_count:source,new_count:added,missing_vat_count:dataset==='Purchases'?accepted.filter(n=>n.normalized.vat==null).length:0,duplicate_count:duplicates+pendingCount-outstanding,pending_count:outstanding,rejected_count:rejected.length-pendingCount,rejections:rejected.filter(r=>!r.pending).slice(0,100).map(r=>({row:r.row,reason:r.reason}))};
 }

@@ -1,6 +1,6 @@
 import {excelValue,excelDate,money} from './workspace-rules.mjs';
 import {fail} from './validation.mjs';
-import {resolveRouting} from './routing-map-rules.mjs';
+import {classifyPurchasePair} from './routing-map-rules.mjs';
 
 export const purchaseUploadId='PCL-PURCHASES-1';
 export const purchaseUploadHeaders=['Type of purchases','Supplier PIN','Supplier name','Invoice date','Invoice number','Description','Customs entry number','Net amount','VAT amount','Gross amount','Original invoice number','Original invoice date','ERP routing code','ERP TB item code'];
@@ -15,10 +15,9 @@ export const purchasePendingMatch=row=>Object.fromEntries(['purchase_type','part
 // The firm's source purchase layout (one layout for every VAT category): TYPE OF PURCHASE, PIN, NAME, INVOICE DATE, INVOICE NO.,
 // DESCRIPTION, CUSTOM ENTRY NUMBER, TAXABLE VALUE, RELV INV NUMBER, RELV INV DATE, ROUTING CODE, T.B CODE. It has a title row above the
 // headings and no VAT or gross columns. Columns are found by their headings, so the zero-rated and exempt variants (which drop or rename a
-// column) read the same way. The values are rearranged into the 14 standard positions; VAT and gross are left blank and are calculated
-// from the VAT category chosen at upload.
+// column) read the same way. Missing taxable VAT stays open for review.
 export const purchaseSourceLayoutId='PCL-PURCHASES-SOURCE-1';
-const sourceAliases={purchase_type:['TYPE OF PURCHASE','TYPE'],party_pin:['PIN OF PURCHASER','PIN OF SUPPLIER','SUPPLIER PIN'],party:['NAME OF PURCHASER','NAME OF SUPPLIER','SUPPLIER NAME'],date:['INVOICE DATE'],invoice:['INVOICE NO.','INVOICE NO','INVOICE NUMBER'],description:['DESCRIPTION OF GDS/SRVS','DESCRIPTION OF GOODS/SERVICES','DESCRIPTION'],customs_entry:['CUSTOM ENTRY NUMBER','CUSTOM ENTRY NO.','CUSTOM ENTRY NO','CUSTOMS ENTRY NUMBER'],amount:['TAXABLE VALUE'],original_invoice:['RELV INV NUMBER'],original_invoice_date:['RELV INV DATE'],routing_code:['ROUTING CODE'],tb_code:['T.B CODE','TB CODE']};
+const sourceAliases={purchase_type:['TYPE OF PURCHASE','TYPE OF SUPPLIER','TYPE'],party_pin:['PIN OF PURCHASER','PIN OF SUPPLIER','PIN OF SUPPLIERR','SUPPLIER PIN'],party:['NAME OF PURCHASER','NAME OF SUPPLIER','NAME OF SUPPLIERR','SUPPLIER NAME'],date:['INVOICE DATE'],invoice:['INVOICE NO.','INVOICE NO','INVOICE NUMBER'],description:['DESCRIPTION OF GDS/SRVS','DESCRIPTION OF GOODS/SERVICES','DESCRIPTION'],customs_entry:['CUSTOM ENTRY NUMBER','CUSTOM ENTRY NO.','CUSTOM ENTRY NO','CUSTOMS ENTRY NUMBER'],amount:['TAXABLE VALUE'],vat:['VAT AMOUNT','VAT AMOUNT (16%)','VAT AMOUNT (8%)'],gross:['GROSS AMOUNT','TOTAL INCLUSIVE OF VAT'],original_invoice:['RELV INV NUMBER'],original_invoice_date:['RELV INV DATE'],routing_code:['ROUTING CODE'],tb_code:['T.B CODE','TB CODE']};
 export function purchaseSourceLayout(sheet){
  for(let r=1;r<=Math.min(3,sheet.rowCount);r++){
   const titles=Array.from({length:Math.min(sheet.columnCount,20)},(_,j)=>norm(excelValue(sheet.getRow(r).getCell(j+1).value))),cols={};
@@ -30,7 +29,7 @@ export function purchaseSourceLayout(sheet){
 export const purchaseUploadValues=(sheet,i,layout)=>{
  if(!layout)return Array.from({length:14},(_,j)=>excelValue(sheet.getRow(i).getCell(j+1).value));
  const at=k=>layout.cols[k]?excelValue(sheet.getRow(i).getCell(layout.cols[k]).value):'';
- return [at('purchase_type'),at('party_pin'),at('party'),at('date'),at('invoice'),at('description'),at('customs_entry'),at('amount'),'','',at('original_invoice'),at('original_invoice_date'),at('routing_code'),at('tb_code')];
+ return [at('purchase_type'),at('party_pin'),at('party'),at('date'),at('invoice'),at('description'),at('customs_entry'),at('amount'),at('vat'),at('gross'),at('original_invoice'),at('original_invoice_date'),at('routing_code'),at('tb_code')];
 };
 export function purchaseUploadProfile(sheet,required=false){
  const titles=purchaseUploadValues(sheet,1),matches=titles.filter((v,i)=>norm(v)===norm(purchaseUploadHeaders[i])).length;
@@ -45,20 +44,30 @@ export function purchaseUploadProfile(sheet,required=false){
 }
 export function purchaseUploadRows(sheet,profile){
  const rows=[],layout=profile?.layout||null;let ignored=0;
- for(let i=(profile?.header_row||1)+1;i<=sheet.rowCount;i++){const values=purchaseUploadValues(sheet,i,layout);if(!values.some(v=>clean(v))){ignored++;continue;}rows.push({source_row:i,values});}
+ for(let i=(profile?.header_row||1)+1;i<=sheet.rowCount;i++){
+  const values=purchaseUploadValues(sheet,i,layout);
+  if(!values.slice(0,12).some(v=>clean(v))){ignored++;continue;}
+  rows.push({source_row:i,values});
+ }
  if(rows.length>10000)fail(400,`This file contains ${rows.length.toLocaleString('en-US')} populated purchase rows. The limit is 10,000 per upload. Split the transactions into separate files, each keeping row 1 as the header.`);
  return {rows,ignored,derive_vat:!!layout};
 }
 export function normalizePurchaseUpload(values,rate,start,end,accounts=[],clientMappings,deriveVat=false){
  if(!purchaseUploadRates.includes(rate))fail(400,'Select the VAT category in the ERP: 16%, 8%, 0% or Exempt. Use one category per upload.');
+ const raw=Object.fromEntries(purchaseUploadHeaders.map((h,i)=>[`${i+1}: ${h}`,values[i]??'']));
+ const vatMissing=['16%','8%'].includes(rate)&&!clean(values[8]);
  if(deriveVat){
-  // Net-only source layout: VAT and gross are worked out from the category chosen at upload, never read from the file.
+  // A zero-rated or exempt source has no VAT. For a taxable source use its supplied VAT only.
   values=[...values];const net=money(values[7]);
-  if(net!==null){const pct=['16%','8%'].includes(rate)?parseInt(rate):0,vat=Math.sign(net)*Math.round(Math.abs(net)*pct)/100;values[8]=vat;values[9]=Math.round((Math.round(net*100)+Math.round(vat*100)))/100;}
+  if(!clean(values[8])&&!vatMissing)values[8]=0;
+  const vat=money(values[8]);
+  if(!clean(values[9])&&net!==null&&vat!==null)values[9]=(Math.round(net*100)+Math.round(vat*100))/100;
  }
- const raw=Object.fromEntries(purchaseUploadHeaders.map((h,i)=>[`${i+1}: ${h}`,values[i]??''])),row={},issues=[],pending=[],rounded=[];
+ const row={},issues=[],pending=[],rounded=[];
  for(const [key,col] of Object.entries(purchaseUploadMap)){const value=[7,11,12,13,14].includes(col)?optional(values[col-1]??''):values[col-1]??'';row[key]=['amount','vat','gross'].includes(key)?money(value):['date','original_invoice_date'].includes(key)?purchaseDate(value):clean(value);}
- row.party_pin=row.party_pin.toUpperCase();row.vat_category=rate;row.source_profile=purchaseUploadId;row.return_month=start;row.vat_basis=deriveVat?'Calculated from the selected category rate':'Supplied';
+ row.party_pin=row.party_pin.toUpperCase();row.vat_category=vatMissing?'Unconfirmed':rate;row.source_profile=purchaseUploadId;row.return_month=start;
+ row.vat_basis=vatMissing?'VAT amount missing from source':deriveVat&&!clean(raw['9: VAT amount'])?'Zero VAT from the selected category':'Supplied';
+ if(vatMissing)row.source_vat_category=rate;
  if(!['LOCAL','IMPORT','IMPORTS','IMPORTED'].includes(norm(row.purchase_type)))issues.push('Column A: choose Local or Import.');
  if(!/^[A-Z]\d{9}[A-Z]$/.test(row.party_pin))issues.push('Column B: enter a valid supplier PIN.');
  if(!row.party)issues.push('Column C: supplier name is required.');
@@ -82,7 +91,7 @@ export function normalizePurchaseUpload(values,rate,start,end,accounts=[],client
    else row.mapping_suggestion_issue='The uploaded routing code and TB item code do not match an active ERP account. Select a valid account in the mapping screen.';
   }
  }
- for(const [key,col] of [['amount','H'],['vat','I'],['gross','J']])if(row[key]===null)issues.push(`Column ${col}: enter a valid ${key==='amount'?'net amount':key+' amount'}. Use an explicit zero where applicable.`);
+ for(const [key,col,index] of [['amount','H',7],['vat','I',8],['gross','J',9]])if(row[key]===null&&!(vatMissing&&key!=='amount'&&!clean(values[index])))issues.push(`Column ${col}: enter a valid ${key==='amount'?'net amount':key+' amount'}. Use an explicit zero where applicable.`);
  if(row.amount===0)issues.push('Column H: net amount cannot be zero.');
  if(row.vat!==null&&['0%','Exempt'].includes(rate)&&row.vat!==0)issues.push('Column I: VAT must be zero for the selected zero-rated or exempt category.');
  if(row.amount!==null&&row.vat!==null&&row.amount*row.vat<0)issues.push('Columns H and I: net and VAT must have the same sign.');
@@ -105,18 +114,20 @@ export function normalizePurchaseUpload(values,rate,start,end,accounts=[],client
  return {raw,row,issues,pending,key,route:null,category_code:null,narration:row.description||null};
 }
 export function purchaseUploadSummary(records,rate,start,end,accounts=[],clientMappings,deriveVat=false,routingMap=[]){
- const out={source_count:records.length,valid_count:0,rejected_count:0,pending_count:0,credit_count:0,rounded_count:0,mapping_hint_count:0,mapping_issue_count:0,mapping_issues:[],auto_map_count:0,suggested_count:0,review_count:0,review_rows:[],net:0,vat:0,gross:0,source_totals:{net:0,vat:0,gross:0,complete:true},pending_totals:{net:0,vat:0,gross:0},issues:[],pending_issues:[]};
+ const out={source_count:records.length,valid_count:0,rejected_count:0,pending_count:0,missing_vat_count:0,credit_count:0,rounded_count:0,mapping_hint_count:0,mapping_issue_count:0,mapping_issues:[],auto_map_count:0,suggested_count:0,review_count:0,review_rows:[],net:0,vat:0,gross:0,source_totals:{net:0,vat:0,gross:0,complete:true},pending_totals:{net:0,vat:0,gross:0},issues:[],pending_issues:[]};
  for(const {source_row,values} of records){const n=normalizePurchaseUpload(values,rate,start,end,accounts,clientMappings,deriveVat);if(n.row.amount<0)out.credit_count++;if(n.row.rounded_fields.length)out.rounded_count++;if(n.row.mapping_suggestion)out.mapping_hint_count++;if(n.row.mapping_suggestion_issue){out.mapping_issue_count++;if(out.mapping_issues.length<100)out.mapping_issues.push({row:source_row,reason:n.row.mapping_suggestion_issue});}
   for(const k of ['net','vat','gross']){const amount=n.row[k==='net'?'amount':k];if(amount===null)out.source_totals.complete=false;else out.source_totals[k]+=Math.round(amount*100);}
   if(n.issues.length){out.rejected_count++;if(out.issues.length<100)out.issues.push({row:source_row,reason:n.issues.join(' ')});continue;}
   // The ERP routing code (M) and TB item code (N) are the only classifier. A pair that exactly matches a Partner-approved mapping for the invoice date maps by itself; a valid pair with no approved
   // mapping is a suggestion for a Partner to approve once; a row with a blank, half-filled or invalid pair is marked Review. Nothing is guessed from the supplier or description, and nothing is posted.
-  const r=n.row,found=r.mapping_suggestion?resolveRouting(routingMap,{module:'Purchases',routing_code:String(r.routing_code).toUpperCase(),item_code:r.tb_code,date:r.date}):null;
-  if(found&&found.status==='mapped')out.auto_map_count++;
-  else if(found)out.suggested_count++;
-  else{out.review_count++;if(out.review_rows.length<100)out.review_rows.push({row:source_row,reason:!r.routing_code&&!r.tb_code?'Review: no routing code (M) and no TB code (N).':r.mapping_suggestion_issue?'Review: '+r.mapping_suggestion_issue:!r.tb_code?`Review: routing code ${r.routing_code} has no TB code (N).`:'Review: the routing code and TB code do not make a valid pair.'});}
+  const found=classifyPurchasePair(n.row,accounts,routingMap);
+  if(found.status==='mapped')out.auto_map_count++;
+  else if(found.status==='suggested')out.suggested_count++;
+  else{out.review_count++;if(out.review_rows.length<100)out.review_rows.push({row:source_row,code:found.code,reason:found.reason});}
   if(n.pending.length){out.pending_count++;if(out.pending_issues.length<100)out.pending_issues.push({row:source_row,invoice:n.row.invoice,reason:n.pending.join(' ')});for(const k of ['net','vat','gross'])out.pending_totals[k]+=Math.round(n.row[k==='net'?'amount':k]*100);continue;}
-  out.valid_count++;for(const k of ['net','vat','gross'])out[k]+=Math.round(n.row[k==='net'?'amount':k]*100);
+  out.valid_count++;
+  if(n.row.vat===null)out.missing_vat_count++;
+  for(const k of ['net','vat','gross']){const amount=n.row[k==='net'?'amount':k];if(amount!==null)out[k]+=Math.round(amount*100);}
  }
  for(const k of ['net','vat','gross']){out[k]/=100;out.source_totals[k]/=100;out.pending_totals[k]/=100;}return out;
 }

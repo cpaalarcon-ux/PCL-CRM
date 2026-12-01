@@ -1,9 +1,19 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {detectImportProfile,profilePurchase,salesTotals,payrollRows} from '../supabase/functions/staff-workspace-v12/import-profiles.mjs';
+import {normalizeImport} from '../supabase/functions/staff-workspace-v12/workspace-rules.mjs';
+test('bank statement template uses its source columns without a separate evidence field',()=>{
+ const values=['2026-10-01','BANK-001','Customer payment','',250,1250];
+ const p=detectImportProfile(sheet('Bank statement',[['Date','Reference','Description','Debit','Credit','Balance'],values]));
+ assert.equal(p.dataset,'Bank');
+ const row=normalizeImport(values,p.column_map,p.dataset,'2026-10-01','2026-10-31');
+ assert.deepEqual(row.issues,[]);
+ assert.equal(row.row.credit,250);
+ assert.equal(row.row.balance,1250);
+});
 const sheet=(name,rows)=>({name,rowCount:rows.length,columnCount:Math.max(...rows.map(r=>r.length)),getRow:i=>({getCell:c=>({value:rows[i-1]?.[c-1]??null})})});
 test('KRA profiles retain first row, invoice rather than CU serial, signed credits and tax category',()=>{
  const s=sheet('SEC_F_WITH_VAT_PIN1.CSV',[['Local','A000000000A','Supplier','02/10/2026','INV-001','Goods','',1000,'','',''],['Local','A000000000A','Supplier','03/10/2026','CN-001','Credit','',-100,'','INV-001','02/10/2026']]);
- const p=detectImportProfile(s);assert.equal(p.header_row,0);assert.equal(p.dataset,'Purchases');assert.equal(p.vat_category,'16%');const r=profilePurchase(s.getRow(2)?Array.from({length:11},(_,i)=>s.getRow(2).getCell(i+1).value):[],p,'2026-10-01','2026-10-31');assert.equal(r.row.invoice,'CN-001');assert.equal(r.row.original_invoice,'INV-001');assert.equal(r.row.original_invoice_date,'2026-10-02');assert.equal(r.row.amount,-100);assert.equal(r.row.vat,-16);assert.match(r.row.vat_basis,/Calculated/);
+ const p=detectImportProfile(s);assert.equal(p.header_row,0);assert.equal(p.dataset,'Purchases');assert.equal(p.vat_category,'16%');const r=profilePurchase(s.getRow(2)?Array.from({length:11},(_,i)=>s.getRow(2).getCell(i+1).value):[],p,'2026-10-01','2026-10-31');assert.equal(r.row.invoice,'CN-001');assert.equal(r.row.original_invoice,'INV-001');assert.equal(r.row.original_invoice_date,'2026-10-02');assert.equal(r.row.amount,-100);assert.equal(r.row.vat,null);assert.equal(r.row.vat_category,'Unconfirmed');assert.equal(r.row.source_vat_category,'16%');assert.match(r.row.vat_basis,/missing from source/);
  const changed=sheet(s.name,[['Local','A000000000A','Supplier','02/10/2026','INV-001','Goods','',1000]]);assert.equal(detectImportProfile(changed).recognised,false);
  const e=sheet('SEC_E_WITH_VAT_PIN1.CSV',[['A000000000A','','CU-000','01/10/2026','INV1','Goods',100]]);assert.equal(detectImportProfile(e).dataset,'Sales');assert.equal(detectImportProfile(e).vat_category,'Exempt');
 });

@@ -33,7 +33,7 @@ export function proposalIssues(p,accounts=[]){
 }
 // Match one row. maps: the client's mappings (any status). Only Active ones valid on the date count.
 // Returns {status:'mapped',mapping} or {status, code, reason} with status none | multiple | item_required | item_unmapped | file_differs.
-export function resolveRouting(maps,{module,routing_code,item_code,date}){
+export function resolveRouting(maps,{module,routing_code,item_code,date,requireExactItem=false}){
  const code=cleanCode(routing_code),at=day(date),item=item_code?String(item_code).trim():'';
  if(!code)return {status:'none',code:'ROUTING_BLANK',reason:'The row has no routing code.'};
  const live=(maps||[]).filter(m=>m.status==='Active'&&m.module===module&&cleanCode(m.routing_code)===code&&day(m.effective_from)<=at&&(!m.effective_to||day(m.effective_to)>=at));
@@ -46,14 +46,32 @@ export function resolveRouting(maps,{module,routing_code,item_code,date}){
   if(exact.length===1)return {status:'mapped',mapping:exact[0]};
   if(exact.length>1)return {status:'multiple',code:'ROUTING_MULTIPLE',reason:`More than one approved mapping covers routing code ${code} with TB item code ${item} on ${at}. Withdraw the extra one.`};
  }
- const generic=live.filter(m=>!m.item_code);
+ const generic=requireExactItem?[]:live.filter(m=>!m.item_code);
  if(generic.length===1){
   if(item&&item!==String(generic[0].erp_account_code))return {status:'file_differs',code:'ROUTING_FILE_DIFFERS',reason:`The file gives TB item code ${item} for routing code ${code}, but the approved mapping is account ${generic[0].erp_account_code}. Add an approved mapping for ${code} with TB item code ${item}, or correct the file.`};
   return {status:'mapped',mapping:generic[0]};
  }
  if(generic.length>1)return {status:'multiple',code:'ROUTING_MULTIPLE',reason:`More than one approved mapping covers routing code ${code} on ${at}. Withdraw the extra one.`};
  if(!item)return {status:'item_required',code:'ROUTING_ITEM_REQUIRED',reason:`Routing code ${code} has several approved accounts (${[...new Set(live.map(m=>m.item_code))].join(', ')}). The row needs its TB item code (column N) to choose one.`};
- return {status:'item_unmapped',code:'ROUTING_ITEM_UNMAPPED',reason:`TB item code ${item} is not among the approved accounts for routing code ${code} (${[...new Set(live.map(m=>m.item_code))].join(', ')}). Add an approved mapping for it.`};
+ return {status:'item_unmapped',code:'ROUTING_ITEM_UNMAPPED',reason:requireExactItem?`TB item code ${item} has no approved pairing with routing code ${code} on ${at}. Add an approved mapping for the exact pair.`:`TB item code ${item} is not among the approved accounts for routing code ${code} (${[...new Set(live.map(m=>m.item_code))].join(', ')}). Add an approved mapping for it.`};
+}
+export function classifyPurchasePair(row,accounts,maps,{date,expenditure=false}={}){
+ const code=cleanCode(row.routing_code),item=String(row.tb_code??'').trim();
+ const exception=(code,reason)=>({status:'exception',code,reason});
+ if(!code&&!item)return exception('NO_CODES','No routing code (M) or TB code (N).');
+ if(!code)return exception('ROUTING_BLANK','Routing code (M) is missing.');
+ if(!item)return exception('TB_BLANK','TB code (N) is missing.');
+ const uploaded=accounts.find(x=>String(x.code)===item&&x.status==='Active'&&!x.is_legacy&&[1,2,3].includes(Number(x.route)));
+ if(!/^[A-Z][A-Z0-9_]{1,29}$/.test(code)||!/^\d{5}$/.test(item)||!uploaded||
+    expenditure&&Number(uploaded.route)!==2||
+    cleanCode(uploaded.category_code)!==code&&(expenditure||accounts.some(x=>cleanCode(x.category_code)===code)))
+  return exception('CODES_INVALID',row.mapping_suggestion_issue||`Routing code ${code} and TB code ${item} are not a valid pair.`);
+ const found=resolveRouting(maps,{module:'Purchases',routing_code:code,item_code:item,date:date||row.date,requireExactItem:true});
+ if(found.code==='ROUTING_UNMAPPED'){
+  const reason=found.reason.split(' A Manager')[0];
+  return {status:'suggested',code:'SUGGESTED_AWAITING_APPROVAL',reason:`${reason} A Manager proposes ${code} / ${item} and a different Partner approves it.`};
+ }
+ return found;
 }
 // Group the rows left unmapped by routing code, so one approved mapping clears a whole group.
 export function unmappedByCode(exceptions){

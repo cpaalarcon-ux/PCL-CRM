@@ -43,9 +43,9 @@ test('the approved routing map: one approval maps every row with the code for it
  assert.match((await get('A1')).review_details.auto_map_note.reason,/XRT1 has no approved mapping/);
  // Staff propose; a draft maps nothing.
  await assert.rejects(()=>rm('ASSISTANT',{action:'routing_map_propose',module:'Purchases',routing_code:'XRT1',erp_account_code:a1.code,effective_from:'2026-09-01'}),/Manager or Partner proposes/);
- const prop=await rm('MANAGER',{action:'routing_map_propose',module:'Purchases',routing_code:'xrt1',erp_account_code:a1.code,effective_from:'2026-09-01',effective_to:'2026-10-31'});assert.equal(prop.saved,1);
+ const prop=await rm('MANAGER',{action:'routing_map_propose',module:'Purchases',routing_code:'xrt1',item_code:a1.code,erp_account_code:a1.code,effective_from:'2026-09-01',effective_to:'2026-10-31'});assert.equal(prop.saved,1);
  assert.equal((await auto('ASSISTANT',{action:'workbook_auto_map'})).mapped,0,'a draft is not approved');
- const dup=await rm('MANAGER',{action:'routing_map_propose',rows:[{module:'Purchases',routing_code:'XRT1',erp_account_code:a2.code,effective_from:'2026-10-01'}]}).catch(e=>e);assert.match(String(dup.message),/already covers/);
+ const dup=await rm('MANAGER',{action:'routing_map_propose',rows:[{module:'Purchases',routing_code:'XRT1',item_code:a1.code,erp_account_code:a2.code,effective_from:'2026-10-01'}]}).catch(e=>e);assert.match(String(dup.message),/already covers/);
  const bad=await rm('MANAGER',{action:'routing_map_propose',module:'Purchases',routing_code:'XRT2',erp_account_code:'11010',effective_from:'2026-09-01'}).catch(e=>e);assert.match(String(bad.message),/not a purchase account|not active|chart of accounts/);
  const list=await rm('MANAGER',{action:'routing_map_read'}),m=list.maps[0];assert.equal(m.version,1);assert.equal(m.status,'Draft');assert.equal(m.routing_code,'XRT1');
  // The proposer cannot approve it, and neither can another Manager: only a Partner who did not propose it.
