@@ -3,7 +3,7 @@
 // Once approved, every purchase row with that routing code and an invoice date inside the mapping is mapped automatically as "Mapped, awaiting review". Nothing is posted.
 const e0=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const day=v=>v?String(v).slice(0,10):'';
-export const ROUTING_NOTE='A routing code says which of the client\'s accounts a purchase, sale or payroll line belongs to. Approve it once and every row with that code is mapped automatically for the dates it covers, ready for review. Rows with no approved mapping, or more than one, are listed with the reason. Nothing is posted by a mapping.';
+export const ROUTING_NOTE='A routing code says which of the client\'s accounts a purchase, sale or payroll line belongs to. For purchases, an approved routing and TB code pair applies to the invoice dates it covers. Both uploaded codes are required for automatic mapping. Rows with no approved mapping, or more than one, are listed with the reason. Nothing is posted by a mapping.';
 export function mapRows(maps,{me,esc=e0}){
  const mine=me?.staff_id,leader=['PARTNER','MANAGER'].includes(me?.category_code),partner=me?.category_code==='PARTNER';
  return (maps||[]).map(m=>{
@@ -50,7 +50,7 @@ export function createRoutingMapUI(ctx){
    try{
     if(act==='add')add();
     else if(act==='alias-add')addAlias();
-    else if(act==='alias-approve')modal('Approve alias',form('<p class="info full">You did not propose this. Approve only after checking that this supplier text always belongs to this routing code and TB item code. The alias does not approve the pair itself; the pair is already approved. Rows still unmapped will map automatically for review.</p>','Approve'),()=>request({action:'routing_map_alias_approve',client_id:cid,alias_id:id,revision:rev}),()=>open(cid),{refreshWorkspace:false,pendingLabel:'Approving…',pendingMessage:'Approving the alias.'});
+    else if(act==='alias-approve')modal('Approve alias',form('<p class="info full">You did not propose this. Approve only after checking that this supplier text always belongs to this routing code and TB item code. The pair is already approved. This alias entry records supplier text for reference.</p>','Approve'),()=>request({action:'routing_map_alias_approve',client_id:cid,alias_id:id,revision:rev}),()=>open(cid),{refreshWorkspace:false,pendingLabel:'Approving…',pendingMessage:'Approving the alias.'});
     else if(act==='alias-end')modal('End alias',form(field('effective_to','Last day it applies *','','date')+`<label class="full">Why? *<textarea name="reason" required minlength="10" maxlength="500"></textarea></label>`,'End'),f=>request({action:'routing_map_alias_end',client_id:cid,alias_id:id,revision:rev,effective_to:f.get('effective_to'),reason:f.get('reason')}),()=>open(cid),{refreshWorkspace:false,pendingLabel:'Ending…',pendingMessage:'Ending the alias.'});
     else if(act==='alias-withdraw')modal('Withdraw alias',form('<p class="info full">Rows already mapped keep their account, but no new row is mapped by this alias.</p><label class="full">Why? *<textarea name="reason" required minlength="10" maxlength="500"></textarea></label>','Withdraw'),f=>request({action:'routing_map_alias_withdraw',client_id:cid,alias_id:id,revision:rev,reason:f.get('reason')}),()=>open(cid),{refreshWorkspace:false,pendingLabel:'Withdrawing…',pendingMessage:'Withdrawing the alias.'});
     else if(act==='copy')copyFrom();
