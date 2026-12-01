@@ -1,7 +1,27 @@
 import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
 import test from 'node:test';
 import {listCsv,readListKeys} from '../staff-list-transfer.mjs';
+import {listPdfDefinition} from '../staff-list-pdf.mjs';
 import {filterTasks,fullTaskDetail,taskRow} from '../staff-setup-tasks.mjs';
+
+test('the browser PDF renderer writes a complete multipage report with repeating headers',async()=>{
+ const require=createRequire(import.meta.url);
+ const renderer=require('../vendor/pdfmake-0.2.20.min.js');
+ renderer.addVirtualFileSystem(require('../vendor/pdfmake-0.2.20-fonts.js'));
+ const options={title:'Set-up to-do list',headers:['Client','Details','Items','Client ID'],
+  rows:Array.from({length:189},(_,i)=>['Client '+(i+1),'Ownership, registration and year-end',1,'private-'+i]),importColumn:'Client ID'};
+ const definition=listPdfDefinition(options);
+ const table=definition.content[2].table;
+ assert.equal(table.headerRows,1);
+ assert.equal(table.body.length,190);
+ assert.deepEqual(table.body[0].map(c=>c.text),['Client','Details','Items']);
+ assert.deepEqual(table.body[189].map(c=>c.text),['Client 189','Ownership, registration and year-end','1']);
+ const pdf=await new Promise(resolve=>renderer.createPdf(definition).getBuffer(resolve));
+ assert.equal(pdf.subarray(0,5).toString(),'%PDF-');
+ assert.match(pdf.toString('latin1'),/\/Type \/Pages\s+\/Count [2-9]\d*/);
+ assert.match(pdf.toString('latin1'),/%%EOF\s*$/);
+});
 
 test('the queue can expand, find and export items omitted from the short description',()=>{
  const task={kind:'section_prepare',who:'Preparer',company_name:'A Client',title:'Set-up sections to finish',

@@ -12,7 +12,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const STAGING = JSON.parse(fs.readFileSync(path.join(root, 'environments/staging.json'), 'utf8'));
 const ENTRY = ['staff-pilot.html'];
 // Files that are loaded by name from code but are not found by following imports.
-const EXTRA = ['_headers'];
+const EXTRA = ['_headers', 'vendor/pdfmake-LICENSE.txt', 'vendor/Roboto-LICENSE.txt'];
 const TEXT = /\.(html|js|mjs|css|json|csv|txt)$/i;
 const FOLLOW = /\.(html|js|mjs|css)$/i;
 const REF = /['"`(=]\s*((?:\.{1,2}\/|\/)?[A-Za-z0-9_\-./]+\.(?:mjs|js|css|png|webp|svg|ico|json|csv|xlsx|html))(?:\?[^'"`)\s]*)?['"`)]/g;

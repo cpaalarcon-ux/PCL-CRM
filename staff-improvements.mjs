@@ -20,7 +20,7 @@ import {panelHtml,queueHtml,collectSubmit,collectDecisions,readyHtml,readyDoneHt
 import {bulkSubmitHtml,collectBulk,bulkResultHtml,showScreen,tickShown,untickAll,BULK_MAX} from './staff-setup-bulk.mjs?v=20261126-v1&min=20261127-v1&screen=20261127-v1';
 import {setupChecklistHtml} from './staff-setup-checklist.mjs?v=20261125-checklist-v1';
 import {queueHtml as tasksQueueHtml,queueBody as tasksQueueBody,configurationHtml,filterTasks,fullTaskDetail} from './staff-setup-tasks.mjs?v=20261116-choices-v1&details=1';
-import {bindListTransfer,listTransferHtml} from './staff-list-transfer.mjs?v=1';
+import {bindListTransfer,listTransferHtml} from './staff-list-transfer.mjs?v=2';
 import {createClientChoicesUI} from './staff-client-choices.mjs?v=20261116-choices-v1';
 import {createBulkSetupUI} from './staff-bulk-setup.mjs?v=20261116-dates-v1&rev=20261119-nav&charts=20261128-v1&ops=20261128-v1&run=20261128-v2&batch=20261128-v1&clientqueue=20261130-v1';
 import {createServiceCategoriesUI} from './staff-service-categories.mjs?v=20261116-dates-v1';
