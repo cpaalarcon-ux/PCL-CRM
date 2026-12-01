@@ -21,14 +21,22 @@ export async function clientGlanceAction(tx:any,a:any,p:any):Promise<any>{
 export async function clientMinimum(tx:any,cid:string,c:any){
  const facts=await tx`select field_key,value,source_kind,status from erp_private.client_field_facts where client_id=${cid} and status in('Recorded','Verified')`;
  const fact=(k:string)=>facts.find((x:any)=>x.field_key===k)||null;
- const kyc=(await tx`select risk_rating,pep_status,review_due,verified_by,verified_at from erp_private.client_compliance where client_id=${cid}`)[0]||null;
+ const kyc=(await tx`select k.risk_rating,k.pep_status,k.review_due,k.verified_by,k.verified_at,exists (
+   select 1 from erp_private.client_kyc_evidence e
+   where e.client_id=k.client_id and e.deleted_at is null and e.document_type='REGISTRATION_IDENTITY'
+     and e.evidence_form='physical' and nullif(btrim(e.document_reference),'') is not null
+     and nullif(btrim(e.physical_location),'') is not null and e.copy_type in ('Original','Certified copy')
+     and e.sighted_by is not null and e.sighted_by<>k.verified_by and e.sighted_at is not null
+     and e.updated_at<=k.verified_at
+     and (e.expires_on is null or e.expires_on>=(now() at time zone 'Africa/Nairobi')::date)
+ ) registration_reference_verified from erp_private.client_compliance k where k.client_id=${cid} and k.deleted_at is null`)[0]||null;
  const owners=Number((await tx`select count(*)::int n from erp_private.beneficial_owners where client_id=${cid} and deleted_at is null`)[0].n);
  const activities=await tx`select pack_code,activity_name,income_stream,effective_from from erp_private.client_activities where client_id=${cid} order by effective_from desc limit 10`;
  const obligations=await tx`select obligation_code,applicable,registered from erp_private.client_tax_obligations where client_id=${cid} and is_selected order by obligation_code`;
  const lead=(await tx`select lead_id,expected_year_end,entity_type,registration_number,directors,activity_code,engagement_scope,proposed_fee,fee_frequency,service_code from erp_private.leads where client_id=${cid} and deleted_at is null limit 1`)[0]||null;
  const ye=(await tx`select year_end_month,source,source_reference,confirmed_by,confirmed_at from erp_private.client_year_end_confirmations where client_id=${cid} order by confirmed_at desc limit 1`)[0]||null;
  const reg=fact('registration_number');
- const states=minimumState({company_name:c.company_name,kra_pin:c.kra_pin,entity:c.legal_entity_type||lead?.entity_type,registration_number:reg?.value||lead?.registration_number,registration_source:reg?.source_kind||(lead?.registration_number?'Client statement':null),
+ const states=minimumState({company_name:c.company_name,kra_pin:c.kra_pin,entity:c.legal_entity_type||lead?.entity_type,registration_number:reg?.value||lead?.registration_number,registration_source:reg?.source_kind||(lead?.registration_number?'Client statement':null),registration_reference_verified:kyc?.registration_reference_verified,
   owners,kyc_verified:!!kyc?.verified_by,pep_status:kyc?.pep_status,activities:activities.length,lead_activity_code:lead?.activity_code,year_end_confirmed:!!ye,year_end_known:!!(c.year_end_month||lead?.expected_year_end)});
  return {states,facts,kyc,owners,activities,obligations,lead,ye};
 }
