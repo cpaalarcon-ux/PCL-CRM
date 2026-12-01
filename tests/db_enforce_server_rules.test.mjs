@@ -31,7 +31,8 @@ test('Step 1: server-only rules are also enforced by the database',async t=>{
  assert.equal((await tx`select verified_by from erp_private.client_compliance where client_id=${C}`)[0].verified_by,M2);
  await db.query(`update erp_private.client_compliance set verified_by=null,verified_at=null where client_id=$1`,[C]);
  await db.exec('alter table erp_private.clients disable trigger zz_structure_guard');await db.query(`update erp_private.clients set legal_subtype=null where client_id=$1`,[C]);await db.exec('alter table erp_private.clients enable trigger zz_structure_guard');
- await assert.rejects(()=>verify('MANAGER2',M2),/Complete the client fields/,'a client with no subcategory cannot be verified');
+ await verify('MANAGER2',M2);// the legal subcategory is optional: a structure alone can be verified
+ await db.query(`update erp_private.client_compliance set verified_by=null,verified_at=null where client_id=$1`,[C]);
  await db.exec('alter table erp_private.clients disable trigger zz_structure_guard');await db.query(`update erp_private.clients set legal_subtype='Private Limited Company' where client_id=$1`,[C]);await db.exec('alter table erp_private.clients enable trigger zz_structure_guard');
 
  // ---- 2. Tax profile: preparer cannot verify ------------------------------------------------------------------------------------------------
@@ -61,7 +62,8 @@ test('Step 1: server-only rules are also enforced by the database',async t=>{
  // ---- 4. Engagement activation needs the opening TB posted ----------------------------------------------------------------------------------
  const AP=id();
  await tx`insert into erp_private.projects(project_id,client_id,handling_firm_id,project_name,service_code,owner_staff_id) values(${AP},${C},${F},'Fictional bookkeeping project','ACC-BOOK',${M})`;
- await assert.rejects(()=>tx`update erp_private.projects set status='Active' where project_id=${AP}`,/opening TB/,'no posted opening journal');
+ // Activation no longer waits for the opening TB: posting transactions does (zz_ledger_year_opening_guard, covered by activation_letter_opening_guard).
+ await tx`update erp_private.projects set status='Active' where project_id=${AP}`;
  await db.query(`update erp_private.clients set opening_balance_status='No opening balances',opening_balance_note='Fictional new company, no opening balances',opening_balance_confirmed_by=$2,opening_balance_confirmed_at=now() where client_id=$1`,[C,M]);
  await tx`update erp_private.projects set status='Active' where project_id=${AP}`;
  assert.equal((await tx`select status from erp_private.projects where project_id=${AP}`)[0].status,'Active');
