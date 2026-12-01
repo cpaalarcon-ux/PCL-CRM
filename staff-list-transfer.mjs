@@ -1,9 +1,11 @@
 // Reuse the rows already visible to the signed-in user. Import selects work for
 // an existing form, which still requires its normal confirmation and checks.
+import {listPdf} from './staff-list-pdf.mjs?v=1';
+
 export function listTransferHtml({importLabel=''}={}){
  return `<div class="actions">
   <button type="button" data-list-csv>Export for Excel (CSV)</button>
-  <button type="button" data-list-pdf>Print / save PDF</button>
+  <button type="button" data-list-pdf>Download PDF</button>
   ${importLabel?`<label>${importLabel}<input type="file" accept=".csv,text/csv" data-list-import aria-describedby="listImportHelp"></label>`:''}
  </div>${importLabel?'<p class="muted" id="listImportHelp">In the exported CSV, keep the rows you want and leave their reference columns intact. Import selects those rows for you to check.</p>':''}`;
 }
@@ -44,33 +46,25 @@ export function readListKeys(csv,column){
 
 export function bindListTransfer(host,{title,headers,rows,importColumn,onImport,notice}){
  const buttons=[...host.querySelectorAll('[data-list-csv], [data-list-pdf]')];
- const refresh=()=>buttons.forEach(b=>{b.disabled=!rows().length;});
- host.querySelector('[data-list-csv]').onclick=()=>{
-  const file=new Blob([listCsv(headers,rows())],{type:'text/csv;charset=utf-8'});
+ const pdfButton=host.querySelector('[data-list-pdf]');
+ let makingPdf=false;
+ const refresh=()=>{const empty=!rows().length;buttons.forEach(b=>{b.disabled=empty||(b===pdfButton&&makingPdf);});};
+ const download=(file,extension)=>{
   const url=URL.createObjectURL(file),link=document.createElement('a');
-  link.href=url;link.download=title.toLowerCase().replace(/[^a-z0-9]+/g,'-')+'.csv';
+  link.href=url;link.download=title.toLowerCase().replace(/[^a-z0-9]+/g,'-')+'.'+extension;
   document.body.append(link);link.click();link.remove();
   setTimeout(()=>URL.revokeObjectURL(url),1000);
  };
- host.querySelector('[data-list-pdf]').onclick=()=>{
-  const report=window.open('','_blank');
-  if(!report){notice('Allow pop-ups to print this list.',true);return;}
-  report.opener=null;
-  const doc=report.document;
-  doc.title=title;
-  const add=(parent,tag,value)=>{const node=doc.createElement(tag);node.textContent=value;parent.append(node);return node;};
-  add(doc.head,'style','body{font:12pt system-ui;margin:1.5rem}table{width:100%;border-collapse:collapse}th,td{border-bottom:1px solid #999;padding:.5rem;text-align:left;vertical-align:top}tr{break-inside:avoid}');
-  add(doc.body,'h1',title);
-  const table=doc.createElement('table');doc.body.append(table);
-  const header=table.createTHead().insertRow();
-  const columns=headers.map((_,index)=>index).filter(index=>headers[index]!==importColumn);
-  for(const index of columns)add(header,'th',headers[index]);
-  const body=table.createTBody();
-  for(const row of rows()){
-   const tr=body.insertRow();
-   for(const index of columns)add(tr,'td',row[index]??'');
-  }
-  report.print();
+ host.querySelector('[data-list-csv]').onclick=()=>download(new Blob([listCsv(headers,rows())],{type:'text/csv;charset=utf-8'}),'csv');
+ pdfButton.onclick=async()=>{
+  const selected=rows();
+  if(makingPdf||!selected.length)return;
+  makingPdf=true;pdfButton.textContent='Preparing PDF…';refresh();
+  try{
+   const pdf=await listPdf({title,headers,rows:selected,importColumn});
+   if(pdfButton.isConnected)download(pdf,'pdf');
+  }catch(error){if(pdfButton.isConnected)notice(error.message,true);}
+  finally{makingPdf=false;pdfButton.textContent='Download PDF';if(pdfButton.isConnected)refresh();}
  };
  const input=host.querySelector('[data-list-import]');
  if(input)input.onchange=async()=>{
