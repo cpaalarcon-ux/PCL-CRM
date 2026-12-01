@@ -14,7 +14,7 @@ const data={me,firms:[{firm_id:fid,firm_code:'QA',legal_name:'Fictional QA firm'
 let mode={checks:[],fail:null,status:'Draft'};const calls=[];
 globalThis.fetch=async(url,opts)=>{const p=JSON.parse(opts.body);calls.push(p);
  if(p.action==='workspace'){data.projects[0].status=mode.status;await new Promise(r=>setTimeout(r,10));return {ok:true,json:async()=>data};}
- if(p.action==='engagement_read')return {ok:true,json:async()=>({controls:{revision:1},checks:mode.checks})};
+ if(p.action==='engagement_read')return {ok:true,json:async()=>({controls:{revision:1},checks:mode.checks,physical_letter_reference:mode.physicalReference})};
  if((p.action==='engagement_save_activate'||p.action==='engagement_save')&&mode.fail)return {ok:false,status:400,json:async()=>({error:mode.fail})};
  if(p.action==='engagement_save_activate')return {ok:true,json:async()=>({ok:true,project_status:'Active',generated:48,warnings:[]})};
  const result=p.action==='login'?{access_token:'qa',refresh_token:'refresh',expires_at:Date.now()/1000+3600,session_id:'qa',idle_timeout_seconds:1800}:p.action==='statement'?{opening:0,closing:0,rows:[],currency:'KES'}:{ok:true};return {ok:true,json:async()=>result};};
@@ -33,10 +33,11 @@ test('Review & activate is one clear step',async t=>{t.after(()=>dom.window.clos
  let main=body.querySelector('button[type=submit]');assert.equal(main.disabled,true);assert.match(main.textContent,/Activate project/);
  assert.equal(/Activate saved controls/.test(body.textContent),false,'the old second button is gone');
  assert.equal(body.querySelector('[name=save_mode]').type,'hidden');
- // 2. everything ready: one button, one press, clear success
+ // 2. an independently confirmed physical letter is enough for review without a PDF
+ mode.physicalReference='EL-2026-002';
  mode.checks=[{ok:true,label:'Current client KYC verified'},{ok:true,label:'Enhanced due diligence (if required)'},{ok:true,label:'Signed engagement letter uploaded and verified'}];
  await openReview();
- body=document.querySelector('#editorBody');assert.match(body.textContent,/Ready to activate/);assert.match(body.textContent,/Evidence folders are made when a service is set up for a period, not by activation/);assert.equal(/creates the tasks and evidence folders/.test(body.textContent),false,'activation does not claim to make evidence folders');
+ body=document.querySelector('#editorBody');assert.match(body.textContent,/Confirmed physical letter on file · EL-2026-002/);assert.match(body.textContent,/Ready to activate/);assert.match(body.textContent,/Evidence folders are made when a service is set up for a period, not by activation/);assert.equal(/creates the tasks and evidence folders/.test(body.textContent),false,'activation does not claim to make evidence folders');
  main=body.querySelector('button[type=submit]');assert.equal(main.disabled,false);assert.equal(main.textContent,'Activate project');
  calls.length=0;await click('#editorSave');await pause();
  assert.ok(calls.some(p=>p.action==='engagement_save_activate'),'one press saves and activates');
