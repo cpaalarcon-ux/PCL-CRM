@@ -22,7 +22,7 @@ test('decimal money rounds half away from zero without rejecting Excel floating 
 });
 test('net, VAT and gross are fixed numeric columns, source amounts retained and gross reconciled',()=>{
  const v=row();v[7]=44543.58;v[8]=7126.9728000000005;v[9]=51670.552800000005;let n=normalizePurchaseUpload(v,'16%','2026-10-01','2026-10-31');assert.deepEqual(n.issues,[]);assert.equal(n.row.amount,44543.58);assert.equal(n.row.vat,7126.97);assert.equal(n.row.gross,51670.55);assert.equal(n.raw['9: VAT amount'],7126.9728000000005);assert.ok(n.row.rounded_fields.includes('vat'));assert.equal(n.route,null);assert.equal(n.category_code,null);
- v[9]=60000;n=normalizePurchaseUpload(v,'16%','2026-10-01','2026-10-31');assert.match(n.issues.join(' '),/Column J/);v[8]='';n=normalizePurchaseUpload(v,'16%','2026-10-01','2026-10-31');assert.match(n.issues.join(' '),/Column I/);assert.equal(n.row.vat,null);
+ v[9]=60000;n=normalizePurchaseUpload(v,'16%','2026-10-01','2026-10-31');assert.match(n.issues.join(' '),/Column J/);v[8]='';n=normalizePurchaseUpload(v,'16%','2026-10-01','2026-10-31');assert.deepEqual(n.issues,[]);assert.equal(n.row.vat,null);assert.equal(n.row.vat_category,'Unconfirmed');assert.equal(n.row.gross,60000);
 });
 test('zero-rated and exempt remain distinct ERP choices without an extra spreadsheet column',()=>{
  for(const rate of ['0%','Exempt']){const v=row();v[8]=0;v[9]=100;const n=normalizePurchaseUpload(v,rate,'2026-10-01','2026-10-31');assert.deepEqual(n.issues,[]);assert.equal(n.row.vat_category,rate);assert.equal(n.row.vat,0);}
@@ -64,14 +64,27 @@ test('standard purchase dates display as calendar dates and preserve text refere
 });
 const srcHeaders=['TYPE OF PURCHASE','PIN OF PURCHASER','NAME OF PURCHASER','INVOICE DATE','INVOICE NO.','DESCRIPTION OF GDS/SRVS','CUSTOM ENTRY NUMBER','TAXABLE VALUE','RELV INV NUMBER','RELV INV DATE','ROUTING CODE','T.B CODE'];
 const srcSheet=(rows,name='Sheet2')=>({...sheet(rows),name});
-test('firm source purchase layout (title row, headings on row 2, net only) is recognised for every VAT category and VAT is calculated',()=>{
+test('firm source layout preserves missing taxable VAT for every taxable category',()=>{
  const s=srcSheet([['General rated purchase source layout | source workbook uses header row 2'],srcHeaders,['Local','P000000001A','Supplier','2026-10-03','INV-1','Goods','',1000,'','','','EXP02','61000'],[],['Local','P000000001A','Supplier','2026-10-04','INV-2','Goods','',250.5,'','','','','']]);
  const p=purchaseUploadProfile(s);assert.equal(p.recognised,true);assert.equal(p.source_layout,true);assert.equal(p.header_row,2);assert.equal(p.derive_vat,true);assert.deepEqual(p.column_map,purchaseUploadMap);
  const data=purchaseUploadRows(s,p);assert.equal(data.rows.length,2);assert.equal(data.rows[0].source_row,3);assert.equal(data.derive_vat,true);assert.equal(data.rows[0].values.length,14);assert.equal(data.rows[0].values[7],1000);
- let n=normalizePurchaseUpload(data.rows[0].values,'16%','2026-10-01','2026-10-31',[],undefined,true);assert.deepEqual(n.issues,[]);assert.equal(n.row.vat,160);assert.equal(n.row.gross,1160);assert.equal(n.row.vat_basis,'Calculated from the selected category rate');
- n=normalizePurchaseUpload(data.rows[1].values,'8%','2026-10-01','2026-10-31',[],undefined,true);assert.deepEqual(n.issues,[]);assert.equal(n.row.vat,20.04);assert.equal(n.row.gross,270.54);
+ let n=normalizePurchaseUpload(data.rows[0].values,'16%','2026-10-01','2026-10-31',[],undefined,true);assert.deepEqual(n.issues,[]);assert.equal(n.row.vat,null);assert.equal(n.row.gross,null);assert.equal(n.row.vat_basis,'VAT amount missing from source');
+ n=normalizePurchaseUpload(data.rows[1].values,'8%','2026-10-01','2026-10-31',[],undefined,true);assert.deepEqual(n.issues,[]);assert.equal(n.row.vat,null);assert.equal(n.row.source_vat_category,'8%');
  for(const rate of ['0%','Exempt']){n=normalizePurchaseUpload(data.rows[0].values,rate,'2026-10-01','2026-10-31',[],undefined,true);assert.deepEqual(n.issues,[]);assert.equal(n.row.vat,0);assert.equal(n.row.gross,1000);assert.equal(n.row.vat_category,rate);}
- const summary=purchaseUploadSummary(data.rows,'16%','2026-10-01','2026-10-31',[],undefined,true);assert.equal(summary.rejected_count,0);assert.equal(summary.net,1250.5);assert.equal(summary.vat,200.08);
+ const summary=purchaseUploadSummary(data.rows,'16%','2026-10-01','2026-10-31',[],undefined,true);assert.equal(summary.rejected_count,0);assert.equal(summary.net,1250.5);assert.equal(summary.missing_vat_count,2);assert.equal(summary.source_totals.complete,false);
+});
+test('firm source VAT and gross columns are recognised and routing-only template rows are skipped',()=>{
+ const s=srcSheet([['Purchase upload'],[...srcHeaders,'VAT AMOUNT (16%)'],
+  ['Local','P000000001A','Supplier','2026-10-03','INV-1','Goods','',1000,'','','STOCK','50000',160],
+  ['','','','','','','','','','','STOCK','50000']]);
+ const data=purchaseUploadRows(s,purchaseUploadProfile(s));
+ assert.equal(data.rows.length,1);
+ assert.equal(data.ignored,1);
+ const n=normalizePurchaseUpload(data.rows[0].values,'16%','2026-10-01','2026-10-31',[],undefined,true);
+ assert.deepEqual(n.issues,[]);
+ assert.equal(n.row.vat,160);
+ assert.equal(n.row.gross,1160);
+ assert.equal(n.raw['10: Gross amount'],'');
 });
 test('source layout: credit notes use RELV INV columns, the zero-rated variant has no customs column, and nothing is assumed when type is blank',()=>{
  const zero=['TYPE OF PURCHASE','PIN OF PURCHASER','NAME OF PURCHASER','INVOICE DATE','INVOICE NO.','DESCRIPTION OF GDS/SRVS','TAXABLE VALUE','RELV INV NUMBER','RELV INV DATE','ROUTING CODE','T.B CODE'];

@@ -10,9 +10,9 @@ const approved=[{module:'Purchases',routing_code:'EXP02',item_code:'61000',erp_a
 const summary=rows=>purchaseUploadSummary(rows.map((values,i)=>({source_row:i+2,values})),'16%','2026-10-01','2026-10-31',accounts,undefined,false,approved);
 test('a pair matching a Partner-approved mapping maps; a valid unapproved pair is a suggestion; blank or invalid pairs are Review; nothing uses supplier or description',()=>{
  const s=summary([row('EXP02','61000'),row('EXP02','61100'),row('',''),row('EXP02',''),row('','61000'),row('STOCK','61000'),row('EXP02','61000','2025-12-31')]);
- assert.equal(s.rejected_count,0);assert.equal(s.auto_map_count,1,'only the exact approved pair for the date');assert.equal(s.suggested_count,2,'the unapproved pair, and the approved pair before it started');
- assert.equal(s.review_count,4);assert.deepEqual(s.review_rows.map(x=>x.row),[4,5,6,7]);
- assert.match(s.review_rows[0].reason,/no routing code.*no TB code/i);assert.match(s.review_rows[1].reason,/has no TB code/);assert.match(s.review_rows[2].reason,/routing code \(M\)/i);assert.match(s.review_rows[3].reason,/does not match/);
+ assert.equal(s.rejected_count,0);assert.equal(s.auto_map_count,1,'only the exact approved pair for the date');assert.equal(s.suggested_count,1,'the exact pair before its effective date');
+ assert.equal(s.review_count,5);assert.deepEqual(s.review_rows.map(x=>x.row),[3,4,5,6,7]);
+ assert.deepEqual(s.review_rows.map(x=>x.code),['ROUTING_ITEM_UNMAPPED','NO_CODES','TB_BLANK','ROUTING_BLANK','CODES_INVALID']);
  assert.equal(s.auto_map_count+s.suggested_count+s.review_count,s.valid_count);
 });
 test('with no approved mapping at all nothing maps by itself',()=>{

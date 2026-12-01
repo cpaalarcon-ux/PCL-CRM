@@ -128,7 +128,13 @@ export function normalizeTemplate(values,template,block,start,end,accounts=[]){
  const route=template.kind==='B02'?null:2;
  const category=template.kind==='B02'?null:row.category_code||workbookCategories.find(c=>c.route===route&&norm(c.label)===norm(row.pl_group))?.code||null;
  const valid=workbookCategories.some(c=>c.route===route&&c.code===category);
- if(template.kind==='B03'){const x=expenditureCodes({category:valid?category:row.category_code,tb:row.tb_code},accounts);if(x.routing_code)row.routing_code=x.routing_code;if(x.issue)row.mapping_suggestion_issue=x.issue;if(x.suggestion)row.mapping_suggestion=x.suggestion;}
+ if(template.kind==='B03'){
+  const sourceCategory=valid?category:row.category_code;
+  const x=expenditureCodes({category:sourceCategory,tb:row.tb_code},accounts);
+  if(sourceCategory)row.routing_code=x.routing_code||String(sourceCategory).trim().toUpperCase();
+  if(x.issue)row.mapping_suggestion_issue=x.issue;
+  if(x.suggestion)row.mapping_suggestion=x.suggestion;
+ }
  return {raw,row,issues,key,route:[1,2,3].includes(route)?route:null,category_code:valid?category:null,narration:row.description||null};
 }
 // Imported classifications are suggestions. Neither an uploaded reviewer name nor a formula grants approval.

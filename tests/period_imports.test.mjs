@@ -148,4 +148,21 @@ test('Period imports: summary-only storage, overlap replacement, independent rev
   await tx`insert into erp_private.tax_cases(project_id,kind,starts_on,ends_on,prepared_by,status) values(${P},'VAT','2026-10-01','2026-10-31',${actors.ASSISTANT.staff_id},'Submitted')`;
   await assert.rejects(()=>run({action:'workbook_commit',document_id:corrected}),/submitted tax case|Locked periods/);
  });
+ await t.test('standard purchases stage missing taxable VAT alongside complete rows without creating journals',async()=>{
+  const body=[purchaseUploadHeaders.join(','),
+   'Local,P000000001A,Example supplier,2026-09-09,PUR-VAT-OPEN,Supplies,,100,,,,,,',
+   'Local,P000000001A,Example supplier,2026-09-09,PUR-VAT-SUPPLIED,Supplies,,100,16,116,,,,',
+   'Local,P000000001A,Example supplier,2026-09-09,PUR-VAT-INVALID,Supplies,,100,invalid,116,,,,'].join('\n');
+  const source=await doc('Purchase-with-VAT-exception.csv',body);
+  const run=action=>as('ASSISTANT',a=>workbookAction(tx,a,{action,document_id:source,project_id:P,upload_format:'PCL-PURCHASES-1',period_start:'2026-09-01',period_end:'2026-09-30',vat_category:'16%',confirmed_client_id:C},storage));
+  const before=(await tx`select count(*)::int n from erp_private.ledger_journals where project_id=${P}`)[0].n;
+  const preview=(await run('workbook_preview')).standard_purchase.summary;
+  assert.equal(preview.valid_count,2);assert.equal(preview.rejected_count,1);assert.equal(preview.missing_vat_count,1);
+  const result=await run('workbook_commit');
+  assert.equal(result.new_count,2);assert.equal(result.rejected_count,1);assert.equal(result.missing_vat_count,1);
+  const [row]=await tx`select normalized from erp_private.workbook_rows where batch_id=${result.batch_id} and normalized->>'invoice'='PUR-VAT-OPEN'`;
+  assert.equal(row.normalized.vat,null);assert.equal(row.normalized.vat_category,'Unconfirmed');
+  assert.equal((await run('workbook_commit')).duplicate_upload,true);
+  assert.equal((await tx`select count(*)::int n from erp_private.ledger_journals where project_id=${P}`)[0].n,before);
+ });
 });

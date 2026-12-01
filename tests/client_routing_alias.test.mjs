@@ -71,19 +71,17 @@ test('client supplier aliases: exact text only, never approve a pair, Partner ap
  const own=(await rm('PARTNER',{action:'routing_map_alias_read'})).aliases.find(x=>x.party_key==='own partner co');
  await assert.rejects(()=>rm('PARTNER',{action:'routing_map_alias_approve',alias_id:own.alias_id,revision:own.revision}),/did not propose it/);
  assert.deepEqual(await rm('PARTNER',{action:'routing_map_alias_approve',alias_id:al.alias_id,revision:al.revision}),{ok:true});
- // The approved alias maps exact text after the fixed clean-up and nothing else.
- const run=await auto('ASSISTANT',{action:'workbook_auto_map'});assert.equal(run.mapped,2);assert.equal(run.via_alias,2);assert.equal(run.via_routing_map,2);
- assert.equal((await tx`select count(*)::int n from erp_private.ledger_journals where project_id=${P}`)[0].n,0,'mapping never posts or creates a journal');
- const s1=await get('S1');assert.equal(s1.account_code,a1.code);assert.equal(s1.review_details.mapping_confirmation.via,'alias');assert.equal(s1.review_details.mapping_confirmation.alias_id,al.alias_id);assert.equal(s1.review_details.mapping_confirmation.method,ROUTING_METHOD);
- assert.equal((await get('S2')).account_code,a1.code,'spacing, case and punctuation are cleaned up');
- assert.equal((await get('S3')).account_code,null,'a similar name never maps');
- assert.equal((await get('S4')).account_code,null,'a file code that disagrees with the alias is not overridden');
- assert.equal((await get('S5')).account_code,null);assert.equal((await get('S6')).account_code,null,'before the alias start date');
- // An alias never approves a pair: when the pair is withdrawn, the alias maps nothing and says why.
+ // Approved aliases remain in the register, but cannot fill either uploaded code.
+ await mk('EXACT','Unrelated supplier','XRT1',a1.code);
+ const run=await auto('ASSISTANT',{action:'workbook_auto_map'});assert.equal(run.mapped,1);assert.equal(run.via_alias,0);assert.equal(run.via_routing_map,1);
+ assert.equal((await tx`select count(*)::int n from erp_private.ledger_journals where project_id=${P}`)[0].n,0);
+ const exact=await get('EXACT');assert.equal(exact.account_code,a1.code);assert.equal(exact.review_details.mapping_confirmation.method,ROUTING_METHOD);
+ for(const key of ['S1','S2','S3','S4','S5','S6'])assert.equal((await get(key)).account_code,null,key);
+ assert.equal((await get('S1')).review_details.auto_map_note.code,'NO_CODES');
  const live=(await rm('MANAGER',{action:'routing_map_read'})).maps.find(x=>x.routing_id===pairMap.routing_id);
  await rm('MANAGER',{action:'routing_map_withdraw',routing_id:live.routing_id,revision:live.revision,reason:'Pair withdrawn for the alias test'});
  await mk('S7','Mlima Supplies Ltd','','');
- const run2=await auto('ASSISTANT',{action:'workbook_auto_map'});assert.equal(run2.mapped,0);assert.equal((await get('S7')).account_code,null);assert.match((await get('S7')).review_details.auto_map_note.reason,/alias never approves a pair/);
+ const run2=await auto('ASSISTANT',{action:'workbook_auto_map'});assert.equal(run2.mapped,0);assert.equal((await get('S7')).account_code,null);assert.equal((await get('S7')).review_details.auto_map_note.code,'NO_CODES');
  // Approved aliases are never edited or deleted; they are ended with a reason.
  await assert.rejects(()=>as('PARTNER',()=>tx`update erp_private.client_routing_alias set party_key='someone else' where alias_id=${al.alias_id}`),/cannot be edited/);
  await assert.rejects(()=>as('PARTNER',()=>tx`delete from erp_private.client_routing_alias where alias_id=${al.alias_id}`),/./);
@@ -92,7 +90,7 @@ test('client supplier aliases: exact text only, never approve a pair, Partner ap
  assert.deepEqual(await rm('MANAGER',{action:'routing_map_alias_end',alias_id:al.alias_id,revision:cur.revision,effective_to:'2026-09-30',reason:'Supplier changed what it sells to us'}),{ok:true});
  const ended=(await rm('MANAGER',{action:'routing_map_alias_read'})).aliases.find(x=>x.alias_id===al.alias_id);assert.equal(new Date(ended.effective_to).toISOString().slice(0,10),'2026-09-30');
  await assert.rejects(()=>rm('MANAGER',{action:'routing_map_alias_end',alias_id:al.alias_id,revision:ended.revision,effective_to:'2026-10-31',reason:'Trying to move the end date'}),/already|cannot be moved|without an end date/);
- assert.equal((await get('S1')).account_code,a1.code,'rows already mapped keep their account');
+ assert.equal((await get('EXACT')).account_code,a1.code,'rows already mapped keep their account');
  // Interns and administrators cannot read or use the alias list.
  actors.INTERN={...actors.ASSISTANT,category_code:'INTERN'};
  await assert.rejects(()=>rm('INTERN',{action:'routing_map_alias_read'}),/maintained by staff/);

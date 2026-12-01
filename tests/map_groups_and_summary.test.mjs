@@ -35,16 +35,16 @@ test('one save maps several accounts, all or none; non-eTIMS needs a legal basis
  // The summary is visible to a preparer before anything is mapped: all five rows are drafts.
  const before=await sum('ASSISTANT');assert.equal(before.mapped_rows,0);assert.equal(before.draft_rows,5);
  // All or none: a bad group (an expense account sent as an asset) refuses the whole save and says which account.
- const bad=await acc('ASSISTANT',{action:'workbook_map_groups',confirm_uploaded_mapping:true,groups:[groups[0],{route:3,account_code:e2.code,rows:[r3]}]}).catch(e=>e);assert.match(String(bad.message),new RegExp('Account '+e2.code+'.*Nothing was mapped'));
+ const bad=await acc('ASSISTANT',{action:'workbook_map_groups',confirm_uploaded_mapping:false,groups:[groups[0],{route:3,account_code:e2.code,rows:[r3]}]}).catch(e=>e);assert.match(String(bad.message),new RegExp('Account '+e2.code+'.*Nothing was mapped'));
  assert.equal((await tx`select count(*)::int n from erp_private.workbook_rows where project_id=${P} and account_code is not null`)[0].n,0,'a refused group maps nothing, including the good group before it');
  // A row named twice is refused, and without the person confirming the uploaded codes the mapping does not use them as confirmation.
  await assert.rejects(()=>acc('ASSISTANT',{action:'workbook_map_groups',confirm_uploaded_mapping:true,groups:[groups[0],{route:2,account_code:e2.code,rows:[r1]}]}),/more than once/);
  // One save, three accounts.
- const ok=await acc('ASSISTANT',{action:'workbook_map_groups',confirm_uploaded_mapping:true,groups});assert.equal(ok.count,4);assert.equal(ok.groups.length,3);
+ const ok=await acc('ASSISTANT',{action:'workbook_map_groups',confirm_uploaded_mapping:false,groups});assert.equal(ok.count,4);assert.equal(ok.groups.length,3);
  assert.equal((await get('E1')).account_code,e1.code);assert.equal((await get('E2')).account_code,e1.code);assert.equal((await get('F1')).account_code,e2.code);
  const p=await get('P1');assert.equal(p.account_code,ppe.code);assert.equal(p.asset_details,'Fictional pickup');assert.equal(p.first_use_status,'In use');assert.equal(String(p.first_use_date.toISOString?p.first_use_date.toISOString().slice(0,10):p.first_use_date).slice(0,10),'2026-01-12');
- assert.equal((await get('E1')).review_details.mapping_confirmation.method,'Uploaded routing and TB codes','the attestation is recorded as the uploaded-codes confirmation, under the person');
- assert.equal((await get('E1')).review_details.mapping_confirmation.confirmed_by,actors.ASSISTANT.staff_id);
+ assert.equal((await get('E1')).review_details.mapping_confirmation,undefined,'manual mapping does not certify uploaded codes');
+
  assert.equal((await tx`select count(*)::int n from erp_private.audit_events where action='BULK_MAPPING'`)[0].n,3,'each group leaves its own audit event');
  const after=await sum('ASSISTANT');assert.equal(after.mapped_rows,4);assert.equal(after.draft_rows,1);assert.deepEqual(after.mapped.map(x=>[x.route_name,x.rows]),[['Expenditure',3],['PPE / capital asset',1]]);
  // The server now refuses a non-eTIMS mapping with no legal basis, however the form behaved; with a basis and evidence it maps.

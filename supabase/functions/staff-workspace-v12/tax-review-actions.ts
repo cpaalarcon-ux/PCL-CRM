@@ -225,6 +225,7 @@ export async function taxAction(tx:any,a:any,p:any):Promise<any>{
   if(r.uploaded_by===a.staff_id)fail(403,'Another reviewer must review rows you imported.');
   if(!one(await tx`select erp_private.tax_period_open(${r.project_id}::uuid,${r.period_start}::date,${r.period_end}::date) as open`).open)fail(400,'Return the submitted case before changing a row decision. Locked cases cannot change.');
   const cost=['Purchases','Expenditure','Non-eTIMS'].includes(r.dataset),decision=choice(p.decision,cost?['Eligible','Excluded','Unresolved']:['Confirmed','Unresolved']),percent=decision==='Eligible'?number(p.deductible_percentage,0,100):0;
+  if(decision==='Eligible'&&r.dataset==='Purchases'&&r.normalized?.vat==null)fail(400,'VAT amount missing from source. Review the row as unresolved until the amount is supplied.');
   if(decision==='Eligible'&&(!r.route||!r.category_code))fail(400,'Map the purchase before deciding eligibility.');
   if(decision==='Eligible'&&r.dataset==='Non-eTIMS'&&(!r.review_details?.legal_basis||!r.review_details?.evidence))fail(400,'Complete the non-eTIMS legal basis and evidence before an eligibility decision.');
   const noVat=r.dataset==='Bank'||r.dataset==='Non-eTIMS',vatKey=noVat?null:text(p.vat_rate_key||'',60,false),difference=noVat?'':text(p.vat_difference_reason||'',2000,false),income=cost?choice(p.income_treatment||'Review',['Allowable','Disallowable','Capital','Inventory','Review']):null;
