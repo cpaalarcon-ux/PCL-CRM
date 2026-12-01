@@ -48,7 +48,7 @@ test('server: checklist read, Partner-only reference actions, no tax rule',()=>{
  for(const act of ['engagement_checklist','reference_service_add','reference_service_confirm'])assert.match(s,new RegExp("p\\.action==='"+act+"'"));
  assert.match(s,/'licence_add','licence_end','engagement_checklist','reference_service_add','reference_service_confirm','engagement_read'/);
  assert.match(s,/erp_private\.project_allowed\(p\.project_id\)/,'the checklist is read only for projects the caller can see');
- assert.match(s,/billing_locked:!!letter&&!letter\.present/);
+ assert.match(s,/const billingLocked=!!letter&&!letter\.present/);assert.match(s,/billing_locked:billingLocked/);
  const body=s.slice(s.indexOf("p.action==='reference_service_add'"),s.indexOf("p.action==='compliance_evidence_save'"));
  assert.equal((body.match(/a\.category_code!=='PARTNER'/g)||[]).length,2,'both reference actions are Partner-only');
  assert.match(body,/Record where the Compliance Lead confirmed this in writing/);assert.doesNotMatch(body,/delete from/);

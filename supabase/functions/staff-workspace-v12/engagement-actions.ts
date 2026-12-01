@@ -1,6 +1,6 @@
 import {fail,text,uuid,choice,date,revision} from './validation.mjs';
 import {clientMinimum,MINIMUM} from './client-glance-actions.ts';
-import {confirmedLetterOnFile} from './letter-reference-actions.ts';
+import {confirmedLetterOnFile,confirmedLetterReferenceOnFile} from './letter-reference-actions.ts';
 import {currentSectors} from './activity-sectors.ts';
 import {syncClientDependencyTasks} from './dependency-tasks.ts';
 import {number,day} from './suite-rules.mjs';
@@ -175,13 +175,17 @@ export async function engagementAction(tx:any,a:any,p:any):Promise<any>{
  // Step 5: service profiles, the references for each service and the project file checklist. The checklist only shows what is present or
  // missing; it blocks nothing. The database repeats the Partner rules (see 20261109262000_service_profiles.sql).
  if(p.action==='engagement_checklist'){
-  const pid=uuid(p.project_id);const project=one(await tx`select p.project_id,p.service_code,p.status,s.service_name,s.service_group from erp_private.projects p join erp_private.services s using(service_code) where p.project_id=${pid} and p.deleted_at is null and erp_private.project_allowed(p.project_id)`);
+  const pid=uuid(p.project_id);const project=one(await tx`select p.project_id,p.client_id,p.service_code,p.status,s.service_name,s.service_group from erp_private.projects p join erp_private.services s using(service_code) where p.project_id=${pid} and p.deleted_at is null and erp_private.project_allowed(p.project_id)`);
   const profile=(await tx`select engine,engine_state,note from erp_private.service_profiles where service_code=${project.service_code}`)[0]||null;
   const references=await tx`select reference_id,kind,reference,rule_status,source_note,confirmed_at,revision from erp_private.service_references where service_code=${project.service_code} and rule_status<>'Retired' order by kind,reference`;
-  const items=await tx`select * from erp_private.project_file_checklist(${pid}::uuid)`;
+  const fileItems=await tx`select * from erp_private.project_file_checklist(${pid}::uuid)`;
+  const letter=fileItems.find((x:any)=>x.item_key==='letter');
+  const billingLocked=!!letter&&!letter.present;
+  const physicalReference=billingLocked?await confirmedLetterReferenceOnFile(tx,project.client_id,today()):null;
+  const items=physicalReference===null?fileItems:fileItems.map((item:any)=>item.item_key==='letter'
+   ?{...item,present:true,label:'Confirmed physical engagement letter on file',check_kind:'Record'}:item);
   const missing=items.filter((x:any)=>x.required&&!x.present).length;
-  const letter=items.find((x:any)=>x.item_key==='letter');
-  return {service:{service_code:project.service_code,service_name:project.service_name,service_group:project.service_group},profile,references,items,required_missing:missing,billing_locked:!!letter&&!letter.present};
+  return {service:{service_code:project.service_code,service_name:project.service_name,service_group:project.service_group},profile,references,items,required_missing:missing,billing_locked:billingLocked};
  }
  if(p.action==='reference_service_add'){
   if(a.category_code!=='PARTNER')fail(403,'Only a Partner can add a standard or law reference to a service.');
@@ -255,10 +259,11 @@ export async function engagementAction(tx:any,a:any,p:any):Promise<any>{
  if(p.action==='engagement_read'){
   const k=(await tx`select * from erp_private.client_compliance where client_id=${project.client_id}`)[0];
   const iso=(v:any)=>v instanceof Date?v.toISOString().slice(0,10):String(v).slice(0,10);
-  const checks=[{label:'Current client KYC verified',ok:!!k?.verified_by&&!!k.review_due&&iso(k.review_due)>=today()},{label:'Enhanced due diligence (if required)',ok:!k?.is_pep&&k?.risk_rating!=='High'||!!k?.edd_approved_by},{label:'Signed engagement letter uploaded and verified',ok:!!e?.signed_letter_id&&!!e.letter_verified_by&&(!e.letter_expires_on||iso(e.letter_expires_on)>=today())}];
+  const physicalReference=await confirmedLetterReferenceOnFile(tx,project.client_id,today());
+  const checks=[{label:'Current client KYC verified',ok:!!k?.verified_by&&!!k.review_due&&iso(k.review_due)>=today()},{label:'Enhanced due diligence (if required)',ok:!k?.is_pep&&k?.risk_rating!=='High'||!!k?.edd_approved_by},{label:'Signed engagement letter verified by PDF or physical reference',ok:physicalReference!==null||!!e?.signed_letter_id&&!!e.letter_verified_by&&(!e.letter_expires_on||iso(e.letter_expires_on)>=today())}];
   {const gate=(await tx`select erp_private.aml_gate_enforced() as on,erp_private.aml_cleared(${project.client_id}) as ok`)[0];checks.push({label:'POCAMLA: MLRO decision'+(gate.on?'':' (not yet required by the firm)'),ok:!gate.on||!!gate.ok});}
   if(project.service_code.startsWith('AUD-')&&project.sme_audit_exempt)checks.push({label:'Optional audit requested by client',ok:project.audit_requested});
-  return {checks,is_audit:project.service_code.startsWith('AUD-'),controls:e||null};
+  return {checks,physical_letter_reference:physicalReference,is_audit:project.service_code.startsWith('AUD-'),controls:e||null};
  }
  if(p.action==='engagement_save_activate'){
   await engagementAction(tx,a,{...p,action:'engagement_save'});

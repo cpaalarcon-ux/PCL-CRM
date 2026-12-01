@@ -3,9 +3,16 @@ import {readLetterLines,canConfirm} from './letter-reference-rules.mjs';
 // Engagement letters in the physical file: recorded by reference, confirmed by another Manager or Partner. The reference alone is never treated as sighted.
 const ACTIONS=['letter_ref_list','letter_ref_record','letter_ref_confirm'];
 const audit=(tx:any,a:any,action:string,key:string,after:any)=>tx`insert into erp_private.audit_events(actor_auth_id,database_role,table_name,action,record_key,after_values) values(${a.auth_user_id},current_user,'client_letter_records',${action},${key},${tx.json(after)})`;
-// Used by activation: a confirmed, current letter record for the client.
+// Project review and activation use the same confirmed, current physical letters.
+export async function confirmedLetterReferenceOnFile(tx:any,clientId:string,today:string):Promise<string|null>{
+ const [letter]=await tx`select reference from erp_private.client_letter_records
+  where client_id=${clientId} and confirmed_by is not null and superseded_at is null
+    and (expires_on is null or expires_on>=${today}::date)
+  order by signed_on desc nulls last,confirmed_at desc nulls last,record_id limit 1`;
+ return letter?.reference??null;
+}
 export async function confirmedLetterOnFile(tx:any,clientId:string,today:string){
- return (await tx`select record_id from erp_private.client_letter_records where client_id=${clientId} and confirmed_by is not null and superseded_at is null and (expires_on is null or expires_on>=${today}::date) limit 1`).length>0;
+ return (await confirmedLetterReferenceOnFile(tx,clientId,today))!==null;
 }
 export async function letterReferenceAction(tx:any,a:any,p:any):Promise<any>{
  if(!ACTIONS.includes(p.action))return undefined;
