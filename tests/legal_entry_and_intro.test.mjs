@@ -53,7 +53,7 @@ test('the purchases panel has a Non-eTIMS legal bases button for everyone who ca
 test('the purchases import intro says what the code does now',()=>{
  const s=rd('staff-standard-purchases.mjs');
  assert.match(s,/Keep all 14 columns in order: A–L are purchase details, M is the ERP routing code and N is the ERP TB item code\./);
- for(const fact of [/routing code and TB code together match a mapping a Partner approved/,/alias a Partner approved/,/Nothing is matched by similar wording/,/stays unmapped as a draft with the reason shown/,/Mapping never approves VAT or posts anything/,/cannot be sent for review until the person who prepared it has opened “Summary of this upload”/,/press the same button again: the same file is not imported twice/,/no VAT column, month names such as Nov or November 2026 are read, and VAT is nil/])assert.match(s,fact);
+ for(const fact of [/routing code and TB code together match a mapping a Partner approved/,/for this client and invoice date/,/Nothing is matched by similar wording/,/stays unmapped as a draft with the reason shown/,/Mapping never approves VAT or posts anything/,/cannot be sent for review until the person who prepared it has opened “Summary of this upload”/,/press the same button again: the same file is not imported twice/,/no VAT column, month names such as Nov or November 2026 are read, and VAT is nil/])assert.match(s,fact);
  assert.doesNotMatch(s,/suggested for staff confirmation|suggested for confirmation/,'the old wording that only suggested codes is gone');
 });
 

@@ -58,7 +58,7 @@ export function resolveRouting(maps,{module,routing_code,item_code,date,requireE
 export function classifyPurchasePair(row,accounts,maps,{date,expenditure=false}={}){
  const code=cleanCode(row.routing_code),item=String(row.tb_code??'').trim();
  const exception=(code,reason)=>({status:'exception',code,reason});
- if(!code&&!item)return exception('NO_CODES','No routing code (M) or TB code (N).');
+ if(!code&&!item)return exception('NO_CODES','Exception queue: no routing code (M) or TB code (N).');
  if(!code)return exception('ROUTING_BLANK','Routing code (M) is missing.');
  if(!item)return exception('TB_BLANK','TB code (N) is missing.');
  const uploaded=accounts.find(x=>String(x.code)===item&&x.status==='Active'&&!x.is_legacy&&[1,2,3].includes(Number(x.route)));
@@ -69,7 +69,7 @@ export function classifyPurchasePair(row,accounts,maps,{date,expenditure=false}=
  const found=resolveRouting(maps,{module:'Purchases',routing_code:code,item_code:item,date:date||row.date,requireExactItem:true});
  if(found.code==='ROUTING_UNMAPPED'){
   const reason=found.reason.split(' A Manager')[0];
-  return {status:'suggested',code:'SUGGESTED_AWAITING_APPROVAL',reason:`${reason} A Manager proposes ${code} / ${item} and a different Partner approves it.`};
+  return {status:'suggested',code:'SUGGESTED_AWAITING_APPROVAL',reason:`Suggested - Awaiting Approval. ${reason} A Manager proposes ${code} / ${item} and a different Partner approves it.`};
  }
  return found;
 }
