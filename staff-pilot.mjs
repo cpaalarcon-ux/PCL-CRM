@@ -8,7 +8,7 @@ import {applyItemViews,bindItemViews,loadViewMode,viewSwitch} from './staff-item
 import {bankRemovalHtml,isConnectionDrop,connectionDropMessage,alreadyImportedNote} from './staff-upload-retry.mjs?v=20261119-upload-v1';
 import {createOnboardingBatchUI} from './staff-onboarding-batch.mjs?v=20261214-ob-v1';
 import {createSetupPipelineUI} from './staff-setup-pipeline.mjs?v=20261125-pipe-v1';
-import {createMonthWorkUI} from './staff-month-work.mjs?v=20261125-month-v1';
+import {createMonthWorkUI} from './staff-month-work.mjs?v=20261125-month-v2';
 import {createImprovementUI} from './staff-improvements.mjs?v=20261119-drafts2-v1&onb=20261209-onb&screen=20261211-v1&team=20261212-v2&bulk=20261126-v1&names=20261127-v1&min=20261127-v1&screen=20261127-v1&ready=20261127-v1&charts=20261128-v1&letters=20261128-v1&ops=20261128-v1&run=20261128-v3&batch=20261128-v1&accept=20261128-v1&glance=20261130-v5&setup=20261130-v2&clientqueue=20261130-v1&subopt=20261130-v2&listtransfer=2';
 import {createProcedureUI} from './staff-procedures.mjs?v=20261121-folder-v1';
 import {workspaceRoute,taskWorkspace} from './staff-task-workspace.mjs?v=20261119-nav-v1&rev=20261119-2904&single=20261125-v1';
@@ -35,7 +35,7 @@ import {createBell} from './staff-bell.mjs?v=20261109-hol-v1';
 import {createStaffSession,watchStaffActivity} from './staff-session.mjs?v=20261103-idle-timeout-v1';
 import {staffReadRequestUrl} from './staff-read-routing.mjs?v=20261124-mumbai-v1';
 import {watchSetupLinks,setupExpiryText} from './staff-setup-links.mjs';
-import {createWorkspaceUI} from './staff-workspace-v6.mjs?v=20261119-drafts2-v1&rev=20261119-2906&workload=20261122-v1&bulk=20261122-v1&team=20261212-v2&fold=20261125-v1&single=20261125-v1&hours=20261126-v2&status=20261127-v1';
+import {createWorkspaceUI} from './staff-workspace-v6.mjs?v=20261119-drafts2-v1&rev=20261119-2906&workload=20261122-v1&bulk=20261122-v1&team=20261212-v2&fold=20261125-v1&single=20261125-v1&hours=20261126-v2&status=20261127-v1&monthwork=2';
 import {createMessenger} from './staff-messenger.mjs?v=20261126-agora&followups=1';
 import {postMessengerFile} from './staff-messenger-upload.mjs?v=20261119-workspace';
 import {createSuiteUI} from './staff-suite.mjs?v=20261119-fixes-v1&rev=20261119-legal&access=20261119-2906&wf=20261206-invoice-review&cn=20261207-credit-notes&rs=20261208-reset&bf=20261210-starter-proposals&review=20261122-v1&bulk=20261122-v1&imp=20261124-v1&fold=20261125-v1&single=20261125-v1&followups=1&status=20261127-v1&vault=20261130-v1&prior=20261127-v1';
@@ -940,7 +940,7 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button,a[d
  if(b.dataset.searchProject)navigateWorkspace('projects',b.dataset.searchProject);
  if(b.hasAttribute('data-classify-clients'))classifyClients();
  if(b.hasAttribute('data-onboarding-batches'))void onboardingBatches.open().catch(e=>notice(e.message||'The onboarding batches could not be loaded.',true));
- if(b.hasAttribute('data-month-work'))void monthWork.open().catch(e=>notice(e.message||'Monthly work could not be loaded.'));
+ if(b.hasAttribute('data-month-work'))void monthWork.open(b.dataset.monthWork||null).catch(e=>notice(e.message||'Monthly work could not be loaded.'));
  if(b.hasAttribute('data-setup-pipeline'))void setupPipeline.open().catch(e=>notice(e.message||'The set-up status could not be loaded.'));
  if(b.closest('#workspaceSearchResults'))$('#workspaceSearchResults').hidden=true;
  if(b.dataset.view&&!(await navigateWorkspace(b.dataset.view)))return;
@@ -994,7 +994,7 @@ const workQueue=createWorkQueueUI({$,esc,form,modal,request,notice,shortDate,dat
 const onboardingBatches=createOnboardingBatchUI({esc,modal,request,form,field,options,notice,data:()=>data});
 const teamQueue=createTeamQueueUI({esc,modal,request,shortDate,openTask:id=>navigateWorkspace('task',id)});
 const setupPipeline=createSetupPipelineUI({esc,modal,request});
-const monthWork=createMonthWorkUI({esc,modal,request,notice,assistants:()=>(data.staff||[]).filter(x=>x.category_code==='ASSISTANT'&&x.access_status==='Active')});
+const monthWork=createMonthWorkUI({esc,modal,request,notice,form,field,select,projectName,assistants:()=>(data.staff||[]).filter(x=>x.category_code==='ASSISTANT'&&x.access_status==='Active')});
 const improvements=createImprovementUI({$,esc,field,select,form,modal,request,notice,shortDate,today,projectName,data:()=>data,drafts:()=>drafts});
 const v6=createWorkspaceUI({drafts:()=>drafts,$,esc,field,select,form,modal,request,load,notice,shortDate,badge,taskRows,projectName,staffName,clientName,firmName,today,empty,data:()=>data,firm:()=>firm,filtered,render,openProject:id=>navigateWorkspace('projects',id),reviewImportRows:(rows,onReturn)=>suite.reviewImportRows(rows,onReturn),openClientSettings:improvements.client,openClientChart:improvements.chart,openClientAccounts:(id,options)=>clientAccountSetup(id,options)});
 // Resuming a saved draft reopens its own form. Every opener only refills what the person typed; the server checks the person's access again when the form is saved.
