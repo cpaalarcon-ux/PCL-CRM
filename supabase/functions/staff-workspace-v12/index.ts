@@ -128,6 +128,7 @@ import {clientBatchAction,clientBatchStage} from './client-batch-actions.ts';
 import {onboardingTemplateAction,onboardingTemplateStage} from './onboarding-template-actions.ts';
 import {ownerBatchAction,ownerBatchStage} from './owner-batch-actions.ts';
 import {priorBillingAction,priorBillingStage} from './prior-billing-actions.ts';
+import {pettyCashAction} from './petty-cash-actions.ts';
 import {kycEvidenceBatchStage} from './kyc-evidence-batch-actions.ts';
 import {kycProfileBatchStage} from './kyc-profile-batch-actions.ts';
 import {proposalSelectAction} from './proposal-select-actions.ts';
@@ -637,6 +638,7 @@ async function action(id:any,p:any){
   const glance=await clientGlanceAction(tx,a,p);if(glance!==undefined)return glance;
   const procedure=await procedureAction(tx,a,p,taxAction);if(procedure!==undefined)return procedure;
   const prior=await priorBillingAction(tx,a,p);if(prior!==undefined)return prior;
+  const petty=await pettyCashAction(tx,a,p);if(petty!==undefined)return petty;
   const suite=await suiteAction(tx,a,p);if(suite!==undefined)return suite;
   const dueDate=await dueDateAction(tx,a,p);if(dueDate!==undefined)return dueDate;
   const taxManager=await taxManagerAction(tx,a,p);if(taxManager!==undefined)return taxManager; // before taxAction, which owns the tax_ prefix
