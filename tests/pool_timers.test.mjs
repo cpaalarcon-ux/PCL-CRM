@@ -37,6 +37,9 @@ test('statuses, working-hours clock, stuck-task alerts, Manager Pool and the Par
  }
  await assert.rejects(()=>tx`update erp_private.tasks set status='Napping' where task_id=${T1}`,/tasks_status_check/);
  // 3. Stuck-task alerts: 4 working hours to the Supervisor, 8 to the Manager; once each; paused work is not counted; alert only.
+ // The alert-routing fixture runs with the holiday calendar confirmed for the current month.
+ await tx`update erp_private.public_holidays set confirmed=true,confirmed_by=${actors.PARTNER.staff_id},confirmed_at=now()
+  where not confirmed and date_trunc('month',holiday_date::timestamp)=date_trunc('month',now() at time zone 'Africa/Nairobi')`;
  await tx`update erp_private.staff_members set manager_id=${actors.MANAGER.staff_id} where staff_id=${actors.ASSISTANT.staff_id}`;
  const T2=await mk('Fictional VAT return',actors.ASSISTANT.staff_id,'In Progress');
  const notes=async T=>(await tx`select n.recipient_id,n.message from erp_private.notifications n where n.task_id=${T} and n.event_key like 'stuck:%'`);
