@@ -39,7 +39,7 @@ export async function kycEvidenceBatchStage(tx:any,a:any,f:FormData){
  if(errors.length)return failed('Nothing was recorded. Fix these rows in the workbook and upload it again.');
  // Every client must be on file, visible to this person and named once. A PIN on the sheet must agree with the client.
  const clients=await tx`select c.client_id,c.company_name,c.kra_pin,(select count(*) from erp_private.client_compliance k where k.client_id=c.client_id)::int has_kyc from erp_private.clients c where c.deleted_at is null`;
- const byName=new Map<string,any[]>();for(const c of clients){const k=String(c.company_name).trim().toLowerCase();byName.set(k,[...(byName.get(k)||[]),c]);}
+ const byName=new Map<string,any[]>();for(const c of clients){const k=String(c.company_name).trim().replace(/\s+/g,' ').toLowerCase();byName.set(k,[...(byName.get(k)||[]),c]);}
  const given=String(f.get('batch_ref')||''),ref=/^KE-\d{8}-[A-Z0-9]{4}$/.test(given)?given:'KE-'+new Date().toISOString().slice(0,10).replaceAll('-','')+'-'+crypto.randomUUID().replace(/[^a-z0-9]/gi,'').slice(0,4).toUpperCase();
  // One query for what is already on file, instead of two queries for every row.
  const onFile=await tx`select client_id,document_type,evidence_form,lower(btrim(coalesce(document_reference,online_reference,''))) k1,lower(btrim(coalesce(online_reference,''))) k2 from erp_private.client_kyc_evidence where deleted_at is null`;

@@ -5,12 +5,14 @@ export const MINIMUM=[['identity','Legal identity'],['owners_kyc','Owners and KY
 const SOLE=/sole|individual/i;
 const has=v=>String(v??'').trim().length>0;
 
-// f: {company_name,kra_pin,entity,registration_number,registration_source,owners,kyc_verified,pep_status,activities,lead_activity_code,year_end_confirmed,year_end_known}
+// A Permanent File reference can establish identity after the KYC reviewer verifies the evidence.
 export function minimumState(f){
  const out={};
  const needReg=!SOLE.test(String(f.entity||''));
- const regOk=!needReg||has(f.registration_number),regRecorded=has(f.registration_number)&&f.registration_source!=='Client statement';
- out.identity=has(f.company_name)&&has(f.kra_pin)&&regOk?(needReg&&!regRecorded?'Proposed':'Done'):'Missing';
+ const hasReg=has(f.registration_number);
+ const verifiedReference=f.kyc_verified&&f.registration_reference_verified===true;
+ const identityConfirmed=!needReg||verifiedReference||(hasReg&&f.registration_source!=='Client statement');
+ out.identity=has(f.company_name)&&has(f.kra_pin)?(identityConfirmed?'Done':hasReg?'Proposed':'Missing'):'Missing';
  const ownersOk=!needReg||Number(f.owners||0)>0;
  out.owners_kyc=f.kyc_verified&&has(f.pep_status)&&ownersOk?'Done':(has(f.pep_status)||Number(f.owners||0)>0?'Proposed':'Missing');
  out.activities=Number(f.activities||0)>0?'Done':has(f.lead_activity_code)?'Proposed':'Missing';
@@ -18,7 +20,7 @@ export function minimumState(f){
  return out;
 }
 const WHAT={
- identity:{Missing:'Record the legal name, KRA PIN and registration number.',Proposed:'Back the registration number with a document or an online register check so it can be verified.'},
+ identity:{Missing:'Record the legal name and KRA PIN, and either record the supported registration number or verify the registration evidence by Permanent File reference.',Proposed:'Verify registration against a supporting document, an online register check, or the Permanent File.'},
  owners_kyc:{Missing:'Record the PEP status, the owners and directors, and complete the KYC file.',Proposed:'Finish the KYC file and have a different Manager or Partner verify it.'},
  activities:{Missing:'Record what the client does (activity code and income streams).',Proposed:'Record the activity from the lead as a dated client activity.'},
  year_end:{Missing:'Ask the client for the year end and have a Manager confirm it against BRS, KRA or the client.',Proposed:'A Manager confirms the year end against BRS, KRA or the client, with a reference.'}

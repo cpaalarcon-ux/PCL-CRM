@@ -10,6 +10,13 @@ test('glance: the four activation items and their states',()=>{
  assert.equal(minimumState({...full,entity:'Sole proprietor',registration_number:'',owners:0}).identity,'Done','a sole proprietor needs no registration number');
  assert.equal(minimumState({...full,kyc_verified:true,pep_status:''}).owners_kyc,'Proposed','verified KYC with no PEP status is not done');
 });
+test('glance accepts a Permanent File registration reference only with verified KYC',()=>{
+ const physical={...full,registration_number:'',registration_source:null,registration_reference_verified:true};
+ assert.equal(readyForActivation(minimumState(physical)),true);
+ assert.equal(minimumState({...physical,kyc_verified:false}).identity,'Missing');
+ assert.equal(minimumState({...physical,registration_reference_verified:false}).identity,'Missing');
+ assert.equal(minimumState({...physical,kra_pin:''}).identity,'Missing');
+});
 test('glance: next actions come from states and open flags only',()=>{
  const s=minimumState({...full,year_end_confirmed:false,year_end_known:false});
  const n=nextActions(s,[{flag_id:'f1',flag_type:'PENDING_ITAX_CHECK',description:'No tax data: check iTax'}]);
