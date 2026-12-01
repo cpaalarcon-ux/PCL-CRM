@@ -19,7 +19,8 @@ import {lettersHtml,linkHtml,linkDoneHtml} from './staff-engagement-letters.mjs?
 import {panelHtml,queueHtml,collectSubmit,collectDecisions,readyHtml,readyDoneHtml} from './staff-setup-review.mjs?v=20261116-setupreview-v1&rev=20261119-nav&all=20261126-v1&names=20261127-v1&ready=20261127-v1';
 import {bulkSubmitHtml,collectBulk,bulkResultHtml,showScreen,tickShown,untickAll,BULK_MAX} from './staff-setup-bulk.mjs?v=20261126-v1&min=20261127-v1&screen=20261127-v1';
 import {setupChecklistHtml} from './staff-setup-checklist.mjs?v=20261125-checklist-v1';
-import {queueHtml as tasksQueueHtml,queueBody as tasksQueueBody,configurationHtml} from './staff-setup-tasks.mjs?v=20261116-choices-v1';
+import {queueHtml as tasksQueueHtml,queueBody as tasksQueueBody,configurationHtml,filterTasks,fullTaskDetail} from './staff-setup-tasks.mjs?v=20261116-choices-v1&details=1';
+import {bindListTransfer,listTransferHtml} from './staff-list-transfer.mjs?v=1';
 import {createClientChoicesUI} from './staff-client-choices.mjs?v=20261116-choices-v1';
 import {createBulkSetupUI} from './staff-bulk-setup.mjs?v=20261116-dates-v1&rev=20261119-nav&charts=20261128-v1&ops=20261128-v1&run=20261128-v2&batch=20261128-v1&clientqueue=20261130-v1';
 import {createServiceCategoriesUI} from './staff-service-categories.mjs?v=20261116-dates-v1';
@@ -67,8 +68,13 @@ export function createImprovementUI(ctx){
  }
  async function setupTasks(){
   const res=await request({action:'client_setup_tasks_read'});
-  show('Set-up to-do list',tasksQueueHtml(res,{esc}));
-  const host=$('#editorBody'),repaint=()=>{const list=host.querySelector('#setupTaskList');if(list)list.innerHTML=tasksQueueBody(res,{esc,search:host.querySelector('#setupTaskSearch')?.value||'',who:host.querySelector('#setupTaskWho')?.value||''});};
+  const title='Set-up to-do list',clientKey='Client ID';
+  show(title,listTransferHtml({importLabel:'Import client selection (CSV)'})+tasksQueueHtml(res,{esc}));
+  const host=$('#editorBody'),filters=()=>({search:host.querySelector('#setupTaskSearch').value,who:host.querySelector('#setupTaskWho').value});
+  const refresh=bindListTransfer(host,{title,headers:['Client','What is not finished','Details','Your part','Items',clientKey],
+   rows:()=>filterTasks(res.tasks,filters()).map(t=>[t.company_name,t.title,fullTaskDetail(t),t.who==='Reviewer'?'Review':'Prepare',t.count||1,t.client_id]),
+   importColumn:clientKey,onImport:ids=>setupBulk(ids),notice});
+  const repaint=()=>{host.querySelector('#setupTaskList').innerHTML=tasksQueueBody(res,{esc,...filters()});refresh();};
   host.querySelector('#setupTaskSearch')?.addEventListener('input',repaint);host.querySelector('#setupTaskWho')?.addEventListener('change',repaint);
  }
 
@@ -83,8 +89,13 @@ export function createImprovementUI(ctx){
 
  async function onboardingRun(){
   const r=await request({action:'client_setup_onboarding_run'});
-  show('Onboarding queue',runHtml(r,{esc}));
+  const title='Onboarding queue',clientKey='Client ID';
+  show(title,listTransferHtml({importLabel:'Import client selection (CSV)'})+runHtml(r,{esc}));
   const host=$('#editorBody');
+  const stages=new Map((r.stages||[]).map(s=>[s.key,s]));
+  bindListTransfer(host,{title,headers:['Client','Next step','Details',clientKey],
+   rows:()=> (r.rows||[]).filter(x=>x.stage!=='DONE').map(x=>[x.company_name,stages.get(x.stage)?.label||x.stage,stages.get(x.stage)?.help||'',x.client_id]),
+   importColumn:clientKey,onImport:ids=>setupBulk(ids),notice});
   host.querySelectorAll('[data-run-client]').forEach(b=>b.onclick=()=>openFile(b.dataset.runClient,'glance'));
   host.querySelectorAll('[data-run-go]').forEach(b=>b.onclick=async()=>{
    const go=b.dataset.runGo,op=b.dataset.runOp||'';
@@ -128,10 +139,21 @@ export function createImprovementUI(ctx){
   });
  }
 
- async function setupBulk(){
+ async function setupBulk(importedIds=null){
   const list=(d().clients||[]).filter(c=>c.record_status!=='Archived').slice().sort((x,y)=>String(x.company_name).localeCompare(String(y.company_name)));
-  show('Send set-up for approval',bulkSubmitHtml(list,esc));
+  const imported=new Set(importedIds||[]);
+  if(importedIds){
+   if(imported.size>BULK_MAX)throw new Error(`Keep at most ${BULK_MAX} distinct clients per import.`);
+   if(list.filter(c=>imported.has(c.client_id)).length!==imported.size)throw new Error('Some client references are unavailable. Export a fresh list and try again.');
+  }
+  const shown=importedIds?list.filter(c=>imported.has(c.client_id)):list;
+  show('Send set-up for approval',(importedIds?`<p class="info">${imported.size} clients selected from your CSV. Check the selection, then choose which sections to send for review.</p>`:'')+bulkSubmitHtml(shown,esc));
   const host=$('#editorBody'),f=host.querySelector('#setupBulkForm'),count=()=>{host.querySelector('#setupBulkCount').textContent=[...f.querySelectorAll('input[name="bulk_client"]')].filter(x=>x.checked).length+' ticked';};
+  if(importedIds){
+   for(const box of f.querySelectorAll('input[name="bulk_client"]'))box.checked=imported.has(box.value);
+   for(const box of f.querySelectorAll('input[name="bulk_section"]'))box.checked=false;
+   count();
+  }
   const view={page:0},draw=()=>{const r=showScreen(host,{term:host.querySelector('#setupBulkSearch')?.value||'',size:host.querySelector('#setupBulkSize')?.value,page:view.page});view.page=r.page;host.querySelector('#setupBulkRange').textContent=r.total?`Showing ${r.from}-${r.to} of ${r.total}`:'No clients match';host.querySelector('#setupBulkPrev').disabled=r.page<=0;host.querySelector('#setupBulkNext').disabled=r.page>=r.pages-1;host.querySelector('#setupBulkAll').checked=false;};
   host.querySelector('#setupBulkSearch')?.addEventListener('input',()=>{view.page=0;draw();});
   host.querySelector('#setupBulkSize')?.addEventListener('change',()=>{view.page=0;draw();});
@@ -146,8 +168,20 @@ export function createImprovementUI(ctx){
  }
  async function setupQueue(){
   const q=await request({action:'client_setup_review_queue'});
-  show('Review pending setup',queueHtml(q,{esc,shortDate}));
-  const host=$('#editorBody'),act=async outcome=>{const groups=collectDecisions(host,outcome);if(!groups.length){notice('Tick at least one section.',true);return;}
+  const title='Review pending setup',reviewKey='Review reference';
+  show(title,listTransferHtml({importLabel:'Import review selection (CSV)'})+queueHtml(q,{esc,shortDate}));
+  const host=$('#editorBody');
+  bindListTransfer(host,{title,headers:['Client','Section','Source','Submitted by','Submitted on','Review status',reviewKey],
+   rows:()=>q.clients.flatMap(c=>c.sections.map(s=>[c.company_name,s.label,s.source_kind,s.submitted_by_name,shortDate(s.submitted_at),s.edited_since_submission?'Changed since submission':s.mine&&!q.sole_partner?'Needs a different reviewer':'Pending review',c.client_id+'|'+s.code])),
+   importColumn:reviewKey,onImport:keys=>{
+    const boxes=[...host.querySelectorAll('input[data-pick]:not(:disabled)')],wanted=new Set(keys);
+    const available=boxes.filter(b=>wanted.has(b.dataset.pick));
+    if(available.length!==wanted.size)throw new Error('Some sections are no longer available for you to review. Export a fresh list and retain only your review rows.');
+    for(const box of boxes)box.checked=wanted.has(box.dataset.pick);
+    host.querySelector('#setupPickAll').checked=boxes.every(b=>b.checked);
+    notice(`${available.length} sections selected. Review them before recording a decision.`);
+   },notice});
+  const act=async outcome=>{const groups=collectDecisions(host,outcome);if(!groups.length){notice('Tick at least one section.',true);return;}
    try{for(const g of groups)await request({action:'client_setup_section_decide',client_id:g.client_id,decisions:g.decisions});notice(outcome==='Approved'?'Approved.':'Returned with your comments.');await setupQueue();}catch(err){notice(err.message,true);}};
   const all=$('#setupPickAll');if(all)all.onchange=()=>host.querySelectorAll('input[data-pick]:not(:disabled)').forEach(b=>{b.checked=all.checked;});
   const ok=$('#setupApprove'),back=$('#setupReturn');if(ok)ok.onclick=()=>act('Approved');if(back)back.onclick=()=>act('Returned');

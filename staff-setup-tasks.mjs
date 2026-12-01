@@ -17,15 +17,27 @@ export function linkHtml(t,{esc=e0,leader=false}={}){
 
 export const TASK_FILTERS=Object.freeze([['','Everything'],['mine','Needs my action'],['Preparer','To prepare'],['Reviewer','To review']]);
 
+const listsItems=t=>['section_prepare','section_review','engagement_waiting'].includes(t.kind)&&t.items?.length;
+export function fullTaskDetail(t){
+ return listsItems(t)?t.items.map(i=>i.label).join(', '):t.detail;
+}
+
 // Every word typed must appear in the client name, the heading or the detail. who is '', 'mine', 'Preparer' or 'Reviewer'.
 export function filterTasks(tasks,{search='',who=''}={}){
  const words=String(search).toLowerCase().split(/\s+/).filter(Boolean);
- return (tasks||[]).filter(t=>(!who||(who==='mine'?t.needs_me:t.who===who))&&words.every(w=>`${t.company_name} ${t.title} ${t.detail}`.toLowerCase().includes(w)));
+ return (tasks||[]).filter(t=>{
+  if(who&&!(who==='mine'?t.needs_me:t.who===who))return false;
+  const haystack=`${t.company_name} ${t.title} ${fullTaskDetail(t)}`.toLowerCase();
+  return words.every(w=>haystack.includes(w));
+ });
 }
 
 export function taskRow(t,opts={}){
  const esc=opts.esc||e0,note=t.blocked_mine?`<small>${esc(t.blocked_mine)} of these ${t.blocked_mine===1?'was':'were'} prepared by you, so another reviewer must decide ${t.blocked_mine===1?'it':'them'}.</small>`:'';
- return `<tr data-task-kind="${esc(t.kind)}" data-who="${esc(t.who)}"><td><b>${esc(t.company_name)}</b></td><td>${esc(t.title)}${t.count>1?` <span class="pill">${esc(t.count)}</span>`:''}<small>${esc(t.detail)}</small>${note}</td><td>${esc(t.who==='Reviewer'?'Review':'Prepare')}</td><td>${linkHtml(t,opts)}</td></tr>`;
+ const detail=listsItems(t)&&t.items.length>3
+  ?`<details><summary><small>${esc(t.detail)}</small></summary><ul>${t.items.map(i=>`<li>${esc(i.label)}</li>`).join('')}</ul></details>`
+  :`<small>${esc(t.detail)}</small>`;
+ return `<tr data-task-kind="${esc(t.kind)}" data-who="${esc(t.who)}"><td><b>${esc(t.company_name)}</b></td><td>${esc(t.title)}${t.count>1?` <span class="pill">${esc(t.count)}</span>`:''}${detail}${note}</td><td>${esc(t.who==='Reviewer'?'Review':'Prepare')}</td><td>${linkHtml(t,opts)}</td></tr>`;
 }
 
 export function queueBody(res,{esc=e0,search='',who=''}={}){
