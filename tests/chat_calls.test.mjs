@@ -6,6 +6,7 @@ const {offlineDraftAction}=await import('../supabase/functions/staff-workspace-v
 const {createHash}=await import('node:crypto');
 const {communicationFollowupAction}=await import('../supabase/functions/staff-workspace-v12/communication-followup-actions.ts');
 const {workspaceAction}=await import('../supabase/functions/staff-workspace-v12/workspace-actions.ts');
+const {procedureAction}=await import('../supabase/functions/staff-workspace-v12/procedure-actions.ts');
 const {defaultStaffAreas,areaForStaffAction,staffAreaCanUse}=await import('../supabase/functions/staff-workspace-v12/staff-access-control.mjs');
 const root=path.resolve(import.meta.dirname,'..'),db=new PGlite(),id=()=>crypto.randomUUID(),F=id(),C=id(),P=id(),actors={};
 const tx=async(parts,...v)=>{const sql=parts.reduce((s,p,i)=>s+p+(i<v.length?'$'+(i+1):''),'');return (await db.query(sql,v)).rows;};tx.json=x=>JSON.stringify(x);tx.array=x=>'{'+x.join(',')+'}';
@@ -150,7 +151,12 @@ test('one-to-one voice and video calls: set-up, answer, decline, missed, busy, p
   const input={...source,project_id:P,assigned_to:assignee,title:'Respond to KRA notice',
    summary:'Prepare the response and send it for review.',due_on:new Date(Date.now()+7*864e5).toISOString().slice(0,10)};// a date a week ahead, so the test does not depend on the day it runs
   const action=(role,name,fields={},denied=[])=>as(role,a=>communicationFollowupAction(tx,a,{action:'communication_followup_'+name,...fields},
-   payload=>workspaceAction(tx,a,payload),async key=>!denied.includes(key)));
+   async payload=>{
+    // The live dispatcher turns a Completed status on a supporting task into this capture step; the test calls that step directly.
+    if(payload.action!=='task_status')return workspaceAction(tx,a,payload);
+    const w=(await tx`select revision::text revision from erp_private.task_procedures where task_id=${payload.task_id}`)[0];
+    return procedureAction(tx,a,{action:'procedure_action',task_id:payload.task_id,revision:w.revision,operation:'capture',message:'Supporting capture completed from status update.'},async()=>undefined);
+   },async key=>!denied.includes(key)));
   const read=role=>action(role,'list');
   const setClientStatus=status=>as('PARTNER',()=>tx`select erp_private.client_status_set(${C},${status},'Verify held follow-ups in the test workspace',true)`);
   await assert.rejects(()=>action('PARTNER','create',input),/unavailable/,'draft work cannot bypass the task gate');
@@ -197,6 +203,56 @@ test('one-to-one voice and video calls: set-up, answer, decline, missed, busy, p
   await setClientStatus('Active');
   const resumed=(await read('ASSISTANT2')).items.find(x=>x.id===task_id);
   assert.deepEqual([resumed.due_on,resumed.overdue],[null,false],'resumed work stays out of due-date queues until it is re-dated');
+  await t.test('follow-up engine: priority, reminders, escalation, task card, completion from the card',async()=>{
+   const msg=await chat('ASSISTANT',{action:'discussion_send',channel_id:channel,request_id:crypto.randomUUID(),body:'Please chase the KRA reply'});
+   const src={channel_id:channel,message_id:msg.message_id},day=n=>new Date(Date.now()+n*864e5).toISOString().slice(0,10);
+   const fields={...input,...src,title:'Chase KRA reply',due_on:day(3),priority:'Critical',remind_before:'1_DAY'};
+   await assert.rejects(()=>action('PARTNER','create',{...fields,priority:'Urgent'}),/valid option/);
+   await assert.rejects(()=>action('PARTNER','create',{...fields,remind_before:'NEVER'}),/valid option/);
+   const opts=await action('PARTNER','options',src);
+   assert.equal(opts.locked,false,'a direct chat is not tied to an engagement, so the client stays open');
+   assert.deepEqual(opts.priorities,['Low','Medium','High','Critical']);assert.deepEqual(opts.reminders.map(r=>r.value),['SAME_DAY','1_DAY','2_DAYS']);
+   const made=await action('PARTNER','create',fields);assert.ok(made.task_id);
+   const row=(await tx`select priority,remind_before from erp_private.communication_followups where task_id=${made.task_id}`)[0];
+   assert.deepEqual(row,{priority:'Critical',remind_before:'1_DAY'});
+   // the card under the message
+   const cardOf=async role=>(await chat(role,{action:'discussion_messages',channel_id:channel})).messages.find(m=>m.message_id===msg.message_id).followups[0];
+   let card=await cardOf('PARTNER');
+   assert.deepEqual([card.title,card.priority,card.status,card.assignee,card.due_on,card.can_complete,card.overdue],['Chase KRA reply','Critical','Pending','Fictional ASSISTANT2',day(3),false,false]);
+   // nothing is sent before the reminder day
+   assert.equal((await tx`select erp_private.followup_scan() n`)[0].n,0);
+   const set=due=>tx`update erp_private.tasks set due_at=${due} where task_id=${made.task_id}`;
+   await tx`update erp_private.communication_followups set remind_before='2_DAYS' where task_id=${made.task_id}`;
+   await tx`update erp_private.tasks set due_at=((now() at time zone 'Africa/Nairobi')::date+1+time '17:00') at time zone 'Africa/Nairobi' where task_id=${made.task_id}`;
+   assert.equal((await tx`select erp_private.followup_scan() n`)[0].n,1);
+   assert.equal((await tx`select erp_private.followup_scan() n`)[0].n,0,'one reminder only');
+   const last=async()=>(await chat('PARTNER',{action:'discussion_messages',channel_id:channel})).messages.at(-1);
+   let sys=await last();
+   assert.deepEqual([sys.system_kind,sys.author_id],['FOLLOWUP_REMINDER',null]);
+   assert.match(sys.body,/Reminder: the follow-up task "Chase KRA reply" assigned to Fictional ASSISTANT2 is due tomorrow \(critical priority\)/);
+   assert.equal((await tx`select count(*)::int n from erp_private.notifications where event_key like ${'followup-remind:%'}`)[0].n,2,'the assignee and the requester');
+   // missed: flagged once, escalated to the Partners because it is Critical
+   await set(new Date(Date.now()-2*864e5));
+   assert.equal((await tx`select erp_private.followup_scan() n`)[0].n,1);assert.equal((await tx`select erp_private.followup_scan() n`)[0].n,0);
+   sys=await last();assert.equal(sys.system_kind,'FOLLOWUP_OVERDUE');assert.match(sys.body,/^Overdue: the follow-up task "Chase KRA reply" assigned to Fictional ASSISTANT2 was due on /);
+   assert.equal((await tx`select count(*)::int n from erp_private.notifications where event_key like ${'followup-overdue:%'}`)[0].n,2);
+   assert.equal((await tx`select count(*)::int n from erp_private.notifications where event_key like ${'followup-overdue-partner:%'}`)[0].n,1);
+   assert.equal((await cardOf('PARTNER')).overdue,true);
+   // people cannot write system messages
+   await assert.rejects(()=>as('ASSISTANT',()=>tx`insert into erp_private.discussion_messages(channel_id,request_id,author_id,body,system_kind) values(${channel},${id()},null,'Done: forged','FOLLOWUP_DONE')`));
+   // only the assignee closes it from the card
+   card=await cardOf('ASSISTANT');assert.deepEqual([card.title,card.priority,card.status,card.can_complete],['Chase KRA reply','Critical','Task created',false],'a colleague who cannot open the task still sees that one exists');
+   const fid=(await tx`select followup_id from erp_private.communication_followups where task_id=${made.task_id}`)[0].followup_id;
+   await assert.rejects(()=>action('ASSISTANT','complete',{followup_id:fid}),/Only the person/);
+   await assert.rejects(()=>action('ASSISTANT2','complete',{followup_id:fid},['communication_followup_complete']),/cannot close/);
+   assert.deepEqual(await action('ASSISTANT2','complete',{followup_id:fid}),{ok:true});
+   assert.equal((await tx`select status from erp_private.tasks where task_id=${made.task_id}`)[0].status,'Completed');
+   sys=await last();assert.equal(sys.system_kind,'FOLLOWUP_DONE');assert.match(sys.body,/^Done: the follow-up task "Chase KRA reply" was marked as completed by Fictional ASSISTANT2/);
+   assert.deepEqual(await action('ASSISTANT2','complete',{followup_id:fid}),{ok:true,already:true});
+   assert.equal((await tx`select count(*)::int n from erp_private.discussion_messages where system_kind='FOLLOWUP_DONE'`)[0].n,1,'recorded once');
+   assert.equal((await cardOf('PARTNER')).status,'Completed');
+   assert.equal((await tx`select erp_private.followup_scan() n`)[0].n,0,'a finished task is never chased');
+  });
   const newer=await chat('ASSISTANT',{action:'discussion_send',channel_id:channel,request_id:crypto.randomUUID(),body:'A later message'});
   assert.notEqual(newer.message_id,source.message_id);
   const earlier=await chat('PARTNER',{action:'discussion_messages',channel_id:channel,at_message_id:source.message_id});

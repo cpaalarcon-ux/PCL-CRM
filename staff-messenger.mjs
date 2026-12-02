@@ -5,7 +5,7 @@ import {createCalls,callsSupported} from './staff-chat-call.mjs?v=20261126-agora
 // and the existing project / task discussions in one list. Messages stay immutable and private; a System Administrator
 // manages groups and members but never reads a chat they are not in.
 import {observeMessengerThread} from './staff-messenger-thread.mjs?v=20261119-workspace';
-import {openFollowupForm} from './staff-communication-followups.mjs?v=1';
+import {openFollowupForm} from './staff-communication-followups.mjs?v=2';
 
 const filters=['All','Unread','Direct','Groups'];
 const fileTypes='.pdf,.csv,.xlsx,.docx,.png,.jpg,.jpeg';
@@ -162,7 +162,17 @@ export function createMessenger(ctx){
   if(!list.length)return '';
   return `<div class="messenger-reactions">${list.map(r=>`<button type="button" class="messenger-reaction${r.mine?' mine':''}" data-msgr="react" data-id="${esc(m.message_id)}" data-emoji="${esc(r.emoji)}" aria-pressed="${!!r.mine}" aria-label="${esc(r.emoji)} ${Number(r.count)}. ${esc((r.names||[]).join(', '))}${r.mine?'. Remove your reaction':'. Add your reaction'}" title="${esc((r.names||[]).join(', '))}">${esc(r.emoji)} ${Number(r.count)}</button>`).join('')}</div>`;
  }
+ const cardDue=iso=>iso?new Intl.DateTimeFormat('en-GB',{dateStyle:'medium',timeZone:'Africa/Nairobi'}).format(new Date(iso+'T00:00:00+03:00')):'No deadline';
+ function followupCards(m){
+  return (m.followups||[]).map(f=>{
+   const done=f.status==='Completed',tone=done?'done':f.overdue?'late':'';
+   const action=f.can_complete?`<button type="button" class="messenger-tool messenger-card-done" data-msgr="followup-done" data-id="${esc(f.followup_id)}">Mark as done</button>`:'';
+   return `<div class="messenger-taskcard ${tone}" role="group" aria-label="Follow-up task: ${esc(f.title)}"><div><b>${done?'✓ Done':f.status==='Requested'?'Follow-up requested':'Task created'}: ${esc(f.title)}</b>
+    <small>${f.assignee?'Assigned to '+esc(f.assignee)+' · ':''}Due ${esc(cardDue(f.due_on))}${f.overdue?' · Overdue':''} · ${esc(f.priority)} priority</small></div>${action}</div>`;
+  }).join('');
+ }
  function messageTools(m){
+  if(m.system_kind)return '';
   const followup=ctx.canFollowup?.()? `<button type="button" class="messenger-tool" data-msgr="followup" data-id="${esc(m.message_id)}">Create Follow-up</button>`:'';
   const reply=state.thread.read_only||sourceMessage?'':`<button type="button" class="messenger-tool" data-msgr="reply" data-id="${esc(m.message_id)}" aria-label="Reply to this message">Reply</button><span class="messenger-react-bar" role="group" aria-label="React to this message">${REACTIONS.map(e=>`<button type="button" class="messenger-tool" data-msgr="react" data-id="${esc(m.message_id)}" data-emoji="${esc(e)}" aria-label="React ${esc(e)}">${esc(e)}</button>`).join('')}</span>`;
   return reply||followup?`<div class="messenger-tools">${reply}${followup}</div>`:'';
@@ -177,7 +187,7 @@ export function createMessenger(ctx){
    const own=m.author_id===me,t=tickFor(m,me,positions);
    const shared=m.shared_kind?`<button type="button" class="messenger-file messenger-record" data-msgr="shared" data-id="${esc(m.message_id)}"><span><b>${esc(m.shared_title|| (m.shared_kind==='task'?'Shared task':'Shared ERP document'))}</b><small>${m.shared_kind==='task'?'Open ERP task':'Open ERP document'}</small></span></button>`:'';
    const existingDocument=m.document_id&&m.file_name?`<button type="button" class="messenger-file" data-msgr="erp-download" data-id="${esc(m.document_id)}" data-name="${esc(m.file_name)}">${esc(m.file_name)}</button>`:'';
-   html+=`<article class="messenger-bubble ${own?'own':''}" data-message-id="${esc(m.message_id)}"><div class="messenger-meta"><b class="messenger-author">${own?'You':esc(m.author_name||'Staff')}</b><small>${esc(clock(m.created_at))}${t?` <span class="messenger-tick ${t.state}" role="img" aria-label="${esc(t.label)}" title="${esc(t.label)}">${t.glyph}</span>`:''}</small></div>${quoteHtml(m)}${m.body?`<p>${bodyHtml(m)}</p>`:''}${shared}${existingDocument}${(m.attachments||[]).map(fileCard).join('')}${reactionChips(m)}${messageTools(m)}${m.message_id===lastOwn&&t?`<small class="messenger-tick-label">${esc(t.label)}</small>`:''}</article>`;
+   html+=`<article class="messenger-bubble ${own?'own':''}${m.system_kind?' system':''}" data-message-id="${esc(m.message_id)}"><div class="messenger-meta"><b class="messenger-author">${m.system_kind?'PCL System':own?'You':esc(m.author_name||'Staff')}</b><small>${esc(clock(m.created_at))}${t?` <span class="messenger-tick ${t.state}" role="img" aria-label="${esc(t.label)}" title="${esc(t.label)}">${t.glyph}</span>`:''}</small></div>${quoteHtml(m)}${m.body?`<p>${bodyHtml(m)}</p>`:''}${shared}${existingDocument}${(m.attachments||[]).map(fileCard).join('')}${reactionChips(m)}${followupCards(m)}${messageTools(m)}${m.message_id===lastOwn&&t?`<small class="messenger-tick-label">${esc(t.label)}</small>`:''}</article>`;
   }
   html=(state.thread.has_older?'<button type="button" class="messenger-older" data-msgr="older">Load earlier messages</button>':'')+(html||'<p class="messenger-empty">No messages yet.</p>');
   if(timeline.dataset.lastHtml===html){if(threadDisplay.isAtBottom())markRead(Number(state.thread.messages.at(-1)?.sequence||0));return;}
@@ -510,6 +520,10 @@ export function createMessenger(ctx){
   if(a==='bottom'){threadDisplay?.toBottom();document.querySelector('#messengerMessages')?.focus({preventScroll:true});return;}
   if(a==='latest')return openChannel(state.selected);
   if(a==='followup')return createFromMessage(state.selected,id);
+  if(a==='followup-done'){
+   b.disabled=true;
+   return request({action:'communication_followup_complete',followup_id:id}).then(()=>live(state.selected)).catch(error=>{b.disabled=false;report(error.message||'The follow-up could not be completed.');});
+  }
   if(a==='mention-pick'){pickMention(b);return;}
   if(a==='attach'){document.querySelector('#messengerFiles')?.click();return;}
   if(a==='record'){void toggleRecording(b);return;}
