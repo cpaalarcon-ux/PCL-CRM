@@ -38,9 +38,10 @@ test('income tax note: written against the statements, refused when it does not 
  assert.equal(row.draft.form_data.tied_to.pbt_kes,100000);assert.match(row.draft.body,/Income tax expense for the year: KES 36,000/);
  await yt('MANAGER',{action:'ledger_disclosure_review',disclosure_id:d.disclosure_id,decision:'Approved'});
  y=await yt('MANAGER',{action:'ledger_wording_read'});assert.match(y.sections.find(s=>s.key==='TAX_NOTE').text,/KES 36,000/);assert.ok(!y.problems.some(p=>/Income tax: charge/.test(p)));
+ assert.equal(y.checklist.items.find(i=>i.code==='TAX_NOTE').status,'Met','the checklist shows the approved tax note');assert.equal(y.checklist.items.find(i=>i.code==='POL_TAX').status,'Not met');
  // the statements move: the approved note is not read as approved any more
  y=await yt('MANAGER',{action:'ledger_wording_read'},{tax:40000,profit:60000});
- assert.ok(y.problems.some(p=>/approved against figures that have since changed/.test(p)));assert.equal(y.sections.find(s=>s.key==='TAX_NOTE').text,null);assert.equal(y.complete,false);
+ assert.ok(y.problems.some(p=>/approved against figures that have since changed/.test(p)));assert.equal(y.sections.find(s=>s.key==='TAX_NOTE').text,null);assert.equal(y.complete,false);assert.equal(y.checklist.items.find(i=>i.code==='TAX_NOTE').status,'Not met','a stale note is not counted as met');
  // and the same figures again are accepted
  y=await yt('MANAGER',{action:'ledger_wording_read'});assert.ok(!y.problems.some(p=>/since changed/.test(p)));
  // the database freezes the form, and the order accepts the new code
