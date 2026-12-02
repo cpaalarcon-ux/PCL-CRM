@@ -44,7 +44,7 @@ test('bulk engagement and KYC operations: activation, KYC, sending sections and 
 
  // Sections: only a client that meets the minimum is sent; the source rule is the single-client rule.
  await tx`insert into erp_private.beneficial_owners(client_id,full_name,identity_reference,ownership_percentage,control_basis,created_by) values(${A},'Fictional Owner','Not recorded: identity document not yet sighted',100,'Director',${actors.MANAGER.staff_id})`;
- await tx`insert into erp_private.client_contacts(client_id,full_name,role_in_decision) values(${A},'Fictional Contact','Decision Maker')`;
+ await tx`insert into erp_private.client_contacts(client_id,full_name,role_in_decision,email_address) values(${A},'Fictional Contact','Decision Maker','bulk-qa@example.test')`;
  await tx`insert into erp_private.client_field_facts(client_id,field_key,value,source_kind,recorded_by) values(${A},'registration_number','CPR/2015/123456','Client statement',${actors.MANAGER.staff_id})`;
  const send={operation:'SECTIONS_SEND',source_kind:'BRS',source_note:'',rows:rows([A,B])};
  await assert.rejects(()=>bs('MANAGER',{action:'bulk_setup_preview',...send,source_kind:'Hearsay'}),/BRS, KRA/);
