@@ -1,4 +1,4 @@
-import {createFollowupsUI} from './staff-communication-followups.mjs?v=1';
+import {createFollowupsUI} from './staff-communication-followups.mjs?v=2';
 import {workspaceRecordMatches} from './staff-workspace-navigation.mjs?v=20261125-v1';
 import {canUseAction} from './staff-action-rights.mjs?v=20261119-2906';
 import {serviceNarration,formatDay} from './invoice-narration.mjs?v=20261107-annualpack-v3';

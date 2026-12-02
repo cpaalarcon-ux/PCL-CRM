@@ -84,7 +84,7 @@ export function createFollowupsUI({esc,request,firm,today,openTask,openMessage,o
 
 export async function openFollowupForm({esc,request,channelId,messageId,followupId,openTask,onSaved,isCurrent=()=>true}){
  const source={channel_id:channelId,message_id:messageId,followup_id:followupId};
- const {body,create,projects,staff,types,pending}=await request({action:'communication_followup_options',...source});
+ const {body,create,projects,staff,types,pending,locked,priorities=['Low','Medium','High','Critical'],reminders=[{value:'1_DAY',label:'1 day before'}]}=await request({action:'communication_followup_options',...source});
  if(!isCurrent()||document.querySelector('.followup-dialog'))return;
  if(!projects.length)throw Error('There is no active engagement available for this message.');
  const dialog=document.createElement('dialog'),opener=document.activeElement;
@@ -94,11 +94,13 @@ export async function openFollowupForm({esc,request,channelId,messageId,followup
  const options=(rows,key,label)=>rows.map(row=>`<option value="${esc(row[key])}">${esc(label(row))}</option>`).join('');
  dialog.innerHTML=`<form><h2 id="followupFormTitle">${heading}</h2>
   <details><summary>View source message</summary><blockquote class="followup-source">${esc(body||'Attachment or shared record')}</blockquote></details>
-  <label>Client and engagement<select name="project_id" required><option value="">Choose engagement…</option>${options(projects,'project_id',p=>p.company_name+' · '+p.project_name)}</select></label>
+  <label>Client and engagement${locked?' <small>(linked to this conversation)</small>':''}<select name="project_id" required><option value="">Choose engagement…</option>${options(projects,'project_id',p=>p.company_name+' · '+p.project_name)}</select></label>
   <label>Task title<input name="title" required minlength="3" maxlength="200" placeholder="e.g. Respond to KRA notice" value="${esc(pending?.title||'')}"></label>
   <label>Action summary<textarea name="summary" required minlength="3" maxlength="2000" rows="3" aria-describedby="followupPrivacy">${esc(pending?.summary||'')}</textarea></label>
   <p id="followupPrivacy">Use wording suitable for the engagement team. The conversation stays private.</p>
   <label>Due date<input name="due_on" type="date" required value="${esc(pending?.due_on||'')}"></label>
+  <label>Priority<select name="priority">${priorities.map(x=>`<option value="${esc(x)}"${x===(pending?.priority||'Medium')?' selected':''}>${esc(x)}</option>`).join('')}</select></label>
+  <label>Remind me<select name="remind_before">${reminders.map(x=>`<option value="${esc(x.value)}"${x.value===(pending?.remind_before||'1_DAY')?' selected':''}>${esc(x.label)}</option>`).join('')}</select></label>
   ${create?`<label>Assign to<select name="assigned_to" required></select></label>
    ${types.length?`<label>Task type<select name="task_type_id" required><option value="">Choose task type…</option>${options(types,'standard_id',t=>t.label)}</select></label>`:''}`:''}
   <p role="status" data-result></p>
@@ -114,7 +116,7 @@ export async function openFollowupForm({esc,request,channelId,messageId,followup
   result.textContent=save.disabled?'No eligible Assistant is available for this handling firm.':'';
  };
  if(pending||projects.length===1)project.value=pending?.project_id||projects[0].project_id;
- if(pending)project.disabled=true;
+ if(pending||locked)project.disabled=true;
  project.addEventListener('change',staffChoices);staffChoices();
  close.addEventListener('click',()=>dialog.close());
  dialog.addEventListener('cancel',event=>{if(form.getAttribute('aria-busy')==='true')event.preventDefault();});

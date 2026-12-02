@@ -1,7 +1,9 @@
-import {date,fail,text,uuid} from './validation.mjs';
+import {choice,date,fail,text,uuid} from './validation.mjs';
 import {projectEditor} from './workspace-rules.mjs';
 
-const actions=new Set(['communication_followup_list','communication_followup_options','communication_followup_create']);
+const actions=new Set(['communication_followup_list','communication_followup_options','communication_followup_create','communication_followup_complete']);
+export const PRIORITIES=['Low','Medium','High','Critical'];
+export const REMINDERS=[['SAME_DAY','On the due date'],['1_DAY','1 day before'],['2_DAYS','2 days before']];
 const one=(rows:any[])=>{
  if(!rows.length)fail(403,'This follow-up source or engagement is unavailable.');
  return rows[0];
@@ -79,6 +81,19 @@ export async function communicationFollowupAction(tx:any,a:any,p:any,run:(p:any)
   ]);
   return {items:[...tasks,...requests,...correspondence,...tickets]};
  }
+ if(p.action==='communication_followup_complete'){
+  if(!await can('communication_followup_complete'))fail(403,'Your account cannot close follow-ups.');
+  // Only the person the task is assigned to can close it here, and only a task with no review workflow. The task's own rules do the closing.
+  const [row]=await tx`select f.followup_id,t.task_id,t.revision::text revision,t.assigned_to,t.status,coalesce(w.profile,'Supporting task') profile
+   from erp_private.communication_followups f join erp_private.tasks t using(task_id) left join erp_private.task_procedures w on w.task_id=t.task_id
+   where f.followup_id=${uuid(p.followup_id)} and t.deleted_at is null`;
+  if(!row||row.assigned_to!==a.staff_id)fail(403,'Only the person this task is assigned to can mark it done here.');
+  if(row.profile!=='Supporting task')fail(400,'This task has a review step. Open the task to submit it.');
+  if(row.status==='Completed')return {ok:true,already:true};
+  await run({action:'task_status',task_id:row.task_id,revision:row.revision,status:'Completed'});
+  await tx`select erp_private.followup_done_post(${row.followup_id}::uuid)`;
+  return {ok:true};
+ }
  if(!sourceAllowed)fail(403,'Your account cannot create or request a follow-up from Messenger.');
  const channel=uuid(p.channel_id),message=uuid(p.message_id);
  const source=one(await tx`
@@ -94,11 +109,11 @@ export async function communicationFollowupAction(tx:any,a:any,p:any,run:(p:any)
     order by c.company_name,j.project_name,j.project_id`,
    create?tx`select staff_id,full_name,firm_id from erp_private.assignment_candidates() where category_code='ASSISTANT' order by full_name`:[],
    create?tx`select standard_id,label from erp_private.task_type_names() order by label`:[],
-   p.followup_id?tx`select followup_id,project_id,title,summary,requested_due_on::text due_on from erp_private.communication_followups
+   p.followup_id?tx`select followup_id,project_id,title,summary,requested_due_on::text due_on,priority,remind_before from erp_private.communication_followups
     where followup_id=${uuid(p.followup_id)} and message_id=${message} and channel_id=${channel} and task_id is null
      and (requested_by=${a.staff_id} or ${create})`:[],
   ]);
-  return {create,body:source.body,projects,staff,types,pending:p.followup_id?one(pending):null};
+  return {create,body:source.body,projects,staff,types,pending:p.followup_id?one(pending):null,locked:!!source.project_id,priorities:PRIORITIES,reminders:REMINDERS.map(([value,label])=>({value,label}))};
  }
  const projectId=uuid(p.project_id);
  if(source.project_id&&source.project_id!==projectId)fail(400,'Choose the engagement linked to this conversation.');
@@ -111,11 +126,12 @@ export async function communicationFollowupAction(tx:any,a:any,p:any,run:(p:any)
   const [visible]=await tx`select task_id from erp_private.tasks where task_id=${entry.task_id} and deleted_at is null`;
   return {existing:true,task_id:visible?.task_id??null};
  }
+ const priority=choice(p.priority??'Medium',PRIORITIES),remind=choice(p.remind_before??'1_DAY',REMINDERS.map(r=>r[0]));
  const title=text(p.title,200).trim(),summary=text(p.summary,2000).trim(),due=date(p.due_on);
  if(title.length<3||summary.length<3||!due)fail(400,'Enter a title, an action summary and a due date.');
  if(!entry)entry=one(await tx`
-  insert into erp_private.communication_followups(channel_id,message_id,project_id,requested_by,title,summary,requested_due_on)
-  values(${channel},${message},${projectId},${a.staff_id},${title},${summary},${due}) returning followup_id,task_id
+  insert into erp_private.communication_followups(channel_id,message_id,project_id,requested_by,title,summary,requested_due_on,priority,remind_before)
+  values(${channel},${message},${projectId},${a.staff_id},${title},${summary},${due},${priority},${remind}) returning followup_id,task_id
  `);
  if(p.request_only===true)return {requested:true};
  if(!create)fail(403,'Ask an authorised reviewer to create this task.');
