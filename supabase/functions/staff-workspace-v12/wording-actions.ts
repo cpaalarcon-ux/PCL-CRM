@@ -2,6 +2,7 @@ import {fail,text,uuid,choice} from './validation.mjs';
 import {FRAMEWORKS} from './annual-pack-rules.mjs';
 import {buildChecklist} from './annual-pack-checklist.mjs';
 import {renderStructured,formShape,contextFor,contextStale} from './annual-pack-forms.mjs';
+import {rulesFor} from './annual-pack-tb-rules.mjs';
 import {WORDING_DEFAULTS,WORDING_VERSION,DISCLOSURES,DISCLOSURE_CODES,disclosureDef,defaultDef,variantKey,variantKeys,builtInVariant,applicableEntries,requiredDisclosures,assembleWording,validateDeclaration,validateWordingBody} from './annual-pack-wording.mjs';
 // Standard wording library and client-specific disclosures (build 2878). A Manager or Partner prepares library wording and a Partner approves it, a different Partner from the preparer unless the firm
 // has only one Partner. Disclosures are declared by staff for a ledger year and approved by a Manager or Partner who did not declare them (the sole Partner may approve their own, and it is recorded).
@@ -106,7 +107,7 @@ async function refuseIfLocked(tx:any,periodId:string){
 }
 // What the pack needs: the assembled wording for a built statements object (st = result of statementsFrom, or the parts it returns).
 export async function wordingFor(tx:any,l:any,st:any){
- const refs=(st.statements?.notes?.items||[]).map((n:any)=>n.ref),form=st.client?.legal_form,reporting=st.reporting||{};
+ const rules=rulesFor(st),refs=rules.refs,form=st.client?.legal_form,reporting=st.reporting||{};
  const library=await approvedLibrary(tx,reporting.framework,reporting.edition),declRows=await loadDeclarations(tx,l.period_id),declarations=pickDeclarations(declRows),order=await loadOrder(tx,l.period_id);
  const asm=assembleWording({form,noteRefs:refs,entity:st.client?.name,asOf:st.as_of,reporting,library,declarations,order});
  // A note that is written against the statements (the tax note, the provisions movement) is read as approved only while those figures are unchanged; otherwise it is declared again.
@@ -119,7 +120,7 @@ export async function wordingFor(tx:any,l:any,st:any){
    const sec=asm.sections.find((x:any)=>x.key===code);if(sec)sec.text=null;
   }
  }
- return {asm,refs,declRows,declarations,order,stale};
+ return {asm,refs,rules:rules.matrix,declRows,declarations,order,stale};
 }
 
 export async function wordingAction(tx:any,a:any,l:any,p:any,getStatements:(asOf:string)=>Promise<any>,asOf:string){
@@ -136,7 +137,7 @@ export async function wordingAction(tx:any,a:any,l:any,p:any,getStatements:(asOf
     can_review:isLeader(a)&&open&&!locked&&!!dr&&(dr.declared_by!==a.staff_id||a.category_code==='PARTNER'),declared_by_me:!!dr&&dr.declared_by===a.staff_id};
   });
   const order=w.asm.order,checklist=buildChecklist({reporting:st.reporting,form:st.client?.legal_form,noteRefs:w.refs,sections:w.asm.sections,declarations:w.declarations,stale:w.stale});
-  return {checklist,sections:w.asm.sections,problems:w.asm.problems,complete:w.asm.complete,disclosures:dis.sort((x:any,y:any)=>order.indexOf(x.code)-order.indexOf(y.code)),order,
+  return {checklist,rules:w.rules,sections:w.asm.sections,problems:w.asm.problems,complete:w.asm.complete,disclosures:dis.sort((x:any,y:any)=>order.indexOf(x.code)-order.indexOf(y.code)),order,
    framework:st.reporting?.framework||null,edition:st.reporting?.edition||null,legal_form:st.client?.legal_form||null,locked,
    can_declare:canDeclare(a)&&open&&!locked,can_order:isLeader(a)&&open&&!locked,
    note:'The wording sits before and after the numbered system notes. It is built from the library wording a Partner approved for this edition and the disclosures approved for this year; it never changes a figure.'};
@@ -154,7 +155,7 @@ export async function wordingAction(tx:any,a:any,l:any,p:any,getStatements:(asOf
    body=r.body;formData=ctx?{...r.fields,tied_to:ctx}:r.fields;
   }else if(state!=='Nothing to report')body=text(p.body,4000,true);
   const bad=validateDeclaration({code,state,body});if(bad)fail(400,bad);
-  const st=await getStatements(asOf),refs=(st.statements?.notes?.items||[]).map((n:any)=>n.ref);
+  const st=await getStatements(asOf),refs=rulesFor(st).refs;
   if(!requiredDisclosures({noteRefs:refs,form:st.client?.legal_form}).some((d:any)=>d.code===code))fail(400,`"${disclosureDef(code)?.title}" is not needed for this client year: the year has no ${disclosureDef(code)?.required} note.`);
   await tx`select pg_advisory_xact_lock(hashtextextended(${l.period_id+':disclosure:'+code},0))`;
   await refuseIfLocked(tx,l.period_id);
