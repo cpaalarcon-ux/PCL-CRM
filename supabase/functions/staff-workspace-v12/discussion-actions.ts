@@ -67,7 +67,7 @@ export async function discussionAction(tx:any,a:any,p:any,canArea:(area:string)=
    coalesce(t.task_name,sd.file_name) shared_title,
    coalesce(files.items,'[]'::jsonb) attachments,
    left(rm.body,140) reply_body,rs.full_name reply_author_name,coalesce(rm.has_attachments,false) reply_has_files,
-   coalesce(rx.items,'[]'::jsonb) reactions,coalesce(mn.items,'[]'::jsonb) mentions,m.system_kind,coalesce(fu.items,'[]'::jsonb) followups
+   coalesce(rx.items,'[]'::jsonb) reactions,coalesce(mn.items,'[]'::jsonb) mentions,m.system_kind,coalesce(fu.items,'[]'::jsonb) followups,gcall.item group_call
    from (select * from erp_private.discussion_messages where channel_id=${c.channel_id} and (${before}::bigint is null or sequence<${before}) order by sequence desc limit 60) m
    left join erp_private.chat_people(${c.channel_id}) s on s.staff_id=m.author_id
    left join erp_private.documents d on d.document_id=m.document_id
@@ -91,6 +91,9 @@ export async function discussionAction(tx:any,a:any,p:any,canArea:(area:string)=
     from erp_private.communication_followups f left join erp_private.tasks ft on ft.task_id=f.task_id and ft.deleted_at is null
     left join erp_private.task_procedures fw on fw.task_id=ft.task_id left join erp_private.staff_members fs on fs.staff_id=ft.assigned_to
     where f.message_id=m.message_id) fu on true
+   left join lateral(select jsonb_build_object('call_id',gc.call_id,'media',gc.media,'live',(gc.ended_at is null and erp_private.group_call_active(gc.call_id)>0),
+     'in_call',(select count(*)::int from erp_private.chat_group_call_members gm where gm.call_id=gc.call_id and gm.left_at is null and gm.last_seen_at>now()-interval '90 seconds')) item
+    from erp_private.chat_group_calls gc where gc.call_id=m.group_call_id) gcall on true
    left join erp_private.tasks t on ${showTasks}::boolean and t.task_id=m.shared_task_id and t.deleted_at is null
    left join erp_private.documents sd on ${showDocuments}::boolean and sd.document_id=m.shared_document_id and sd.deleted_at is null
    left join lateral(select jsonb_agg(jsonb_build_object('attachment_id',f.attachment_id,'file_name',f.file_name,'mime_type',f.mime_type,'size_bytes',f.size_bytes) order by f.created_at,f.attachment_id) items
