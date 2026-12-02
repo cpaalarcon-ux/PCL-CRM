@@ -84,6 +84,7 @@ test('standard wording and disclosures: preparation, Partner approval, declarati
  for(const code of ['RELATED_PARTIES','EVENTS_AFTER','COMMITMENTS','CONTINGENCIES']){const x=await yr('ASSISTANT',{action:'ledger_disclosure_declare',code,state:'Nothing to report'});assert.equal(x.version,1);
   if(code==='CONTINGENCIES'){y=await yr('MANAGER',{action:'ledger_wording_read'});assert.equal(y.complete,false,'one disclosure is still waiting');assert.ok(y.problems.some(p=>/"Contingent liabilities and assets" is declared and waits/.test(p)));}
   await yr('MANAGER',{action:'ledger_disclosure_review',disclosure_id:x.disclosure_id,decision:'Approved'});}
+ {const sc=await yr('ASSISTANT',{action:'ledger_disclosure_declare',code:'SHARE_CAPITAL',state:'Text',fields:{share_class:'Ordinary',authorised:'1000000',issued:'100000',par:'10',paid_up:'Fully paid'}});await yr('MANAGER',{action:'ledger_disclosure_review',disclosure_id:sc.disclosure_id,decision:'Approved'});}// share capital is required for a company
  y=await yr('MANAGER',{action:'ledger_wording_read'});
  assert.deepEqual(y.problems,[]);assert.equal(y.complete,true);
  const sec=k=>y.sections.find(s=>s.key===k);

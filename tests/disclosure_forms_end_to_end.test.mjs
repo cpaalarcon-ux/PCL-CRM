@@ -29,7 +29,7 @@ test('structured disclosure forms: declared from fields, text written by the ser
  // the forms are offered with their fields
  let y=await yr('ASSISTANT',{action:'ledger_wording_read'});
  assert.ok(dis(y,'DIVIDENDS').form.fields.some(f=>f.key==='paid'));assert.ok(dis(y,'COMMITMENTS').form.fields.some(f=>f.type==='rows'));assert.equal(dis(y,'PRINCIPAL_ACTIVITY').form,null);
- assert.equal(dis(y,'DIVIDENDS').optional,true);assert.ok(!y.problems.some(p=>/"(Dividends|Share capital)" has not been declared/.test(p)),'an optional disclosure that is not declared does not hold the pack back');
+ assert.equal(dis(y,'DIVIDENDS').optional,true);assert.ok(!y.problems.some(p=>/"Dividends" has not been declared/.test(p)),'an optional disclosure that is not declared does not hold the pack back');assert.equal(dis(y,'SHARE_CAPITAL').optional,false);assert.ok(y.problems.some(p=>/"Share capital" has not been declared/.test(p)),'share capital is required for a company, so the pack is held back until it is declared');
  // the server checks the fields
  await assert.rejects(()=>yr('ASSISTANT',{action:'ledger_disclosure_declare',code:'DIVIDENDS',state:'Text',fields:{}}),/Enter an amount paid or proposed/);
  await assert.rejects(()=>yr('ASSISTANT',{action:'ledger_disclosure_declare',code:'DIVIDENDS',state:'Text',fields:{paid:'-5'}}),/zero or more/);

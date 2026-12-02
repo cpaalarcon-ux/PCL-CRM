@@ -29,7 +29,7 @@ test('provisions movement and post-employment benefits: tied to the statements, 
  const yt=(role,p,o)=>as(role,a=>W.wordingAction(tx,a,per,p,stm(o),'2026-12-31'));
  const dis=(y,c)=>y.disclosures.find(d=>d.code===c);
  const fields={rows:[{description:'Warranty claims',kind:'Warranty',opening:'50000',additions:'30000',utilised:'20000',reversed:'5000'},{description:'Legal claim',kind:'Legal claim',opening:'0',additions:'10000'}],note:'Warranty claims are paid within twelve months.'};
- let y=await yt('ASSISTANT',{action:'ledger_wording_read'});assert.ok(dis(y,'PROVISIONS_MOVEMENT')&&dis(y,'POST_EMPLOYMENT'),'offered with their note families');assert.ok(!y.problems.some(p=>/Provisions: movement|Post-employment/.test(p)&&/not been declared/.test(p)),'optional');
+ let y=await yt('ASSISTANT',{action:'ledger_wording_read'});assert.ok(dis(y,'PROVISIONS_MOVEMENT')&&dis(y,'POST_EMPLOYMENT'),'offered with their note families');assert.ok(y.problems.some(p=>/Provisions: movement/.test(p)&&/not been declared/.test(p)),'the provisions movement is required when the client has provisions');assert.ok(!y.problems.some(p=>/Post-employment/.test(p)&&/not been declared/.test(p)),'post-employment benefits stay optional');
  await assert.rejects(()=>yt('ASSISTANT',{action:'ledger_disclosure_declare',code:'PROVISIONS_MOVEMENT',state:'Nothing to report'}),/needs a statement/);
  await assert.rejects(()=>yt('ASSISTANT',{action:'ledger_disclosure_declare',code:'PROVISIONS_MOVEMENT',state:'Text',fields:{...fields,rows:[{...fields.rows[0],additions:'0'},fields.rows[1]]}}),/do not agree with the provisions in the statement of financial position/);
  const d=await yt('ASSISTANT',{action:'ledger_disclosure_declare',code:'PROVISIONS_MOVEMENT',state:'Text',fields});
