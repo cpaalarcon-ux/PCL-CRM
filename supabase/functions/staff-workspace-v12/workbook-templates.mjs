@@ -12,7 +12,7 @@ const aliases={
  vat_treatment:['VAT TREATMENT'],evidence:['EVIDENCE','EVIDENCE FILE / REFERENCE'],reviewer:['REVIEWER'],tax_treatment:['FILING TREATMENT','TAX TREATMENT'],
  pin_country:['PIN / COUNTRY'],legal_category:['LEGAL NON-ETIMS CATEGORY'],legal_basis:['LEGAL BASIS / EVIDENCE'],line_id:['LINE ID','LINE NO.']
 };
-export const legalCategories=['Payroll/wages','Bank charge','Interest','Import','Passenger ticket','Financial-institution fee','Buyer-issued invoice','Final withholding tax expense','Other supported exception'];
+export const legalCategories=['Payroll/wages','Bank charge','Interest','Import','Passenger ticket','Financial-institution fee','Buyer-issued invoice','Final withholding tax expense','Non-resident service','Investment allowance','Other supported exception'];
 export const workbookCategories=[
  ['STOCK',1,'Resalable goods / inventory'],
  ...['Operating expenditure','Administrative expenditure','Employment expenditure','Finance cost','Other expenditure','Import / customs cost','Professional service / WHT','Bank charge','Exception / reviewer decision'].map((label,i)=>['EXP0'+(i+1),2,label]),
