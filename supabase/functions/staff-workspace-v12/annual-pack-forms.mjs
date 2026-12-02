@@ -80,6 +80,7 @@ function cleanValue(def,raw,path){
  if(blank){if(def.required)return {error:`Enter ${def.label.charAt(0).toLowerCase()+def.label.slice(1)}.`};return {skip:true};}
  switch(def.type){
   case 'amount':{const n=Number(v);if(!Number.isFinite(n)||n<0||n>MAXAMT)return {error:`${def.label}: enter an amount that is zero or more.`};return {value:Math.round(n*100)/100};}
+  case 'signed':{const n=Number(v);if(!Number.isFinite(n)||Math.abs(n)>MAXAMT)return {error:`${def.label}: enter an amount (a minus sign for a credit).`};return {value:Math.round(n*100)/100};}
   case 'integer':{const n=Number(v);if(!Number.isInteger(n)||n<0||n>1e12)return {error:`${def.label}: enter a whole number.`};return {value:n};}
   case 'date':if(!/^\d{4}-\d{2}-\d{2}$/.test(String(v))||Number.isNaN(Date.parse(v+'T00:00:00Z')))return {error:`${def.label}: enter a valid date.`};return {value:String(v)};
   case 'select':if(!(def.options||[]).includes(v))return {error:`${def.label}: choose one of the options shown.`};return {value:v};
@@ -89,7 +90,7 @@ function cleanValue(def,raw,path){
  }
 }
 // Check what the preparer entered and write the disclosure text. Returns {error} or {fields,body}.
-export function renderStructured(code,input){
+export function renderStructured(code,input,ctx=null){
  const f=formFor(code);if(!f)return {error:'That disclosure has no form.'};
  if(!input||typeof input!=='object'||Array.isArray(input))return {error:'The form is empty.'};
  const out={};
@@ -109,8 +110,68 @@ export function renderStructured(code,input){
   const c=cleanValue(def,input[def.key]);if(c.error)return {error:c.error};if(!c.skip)out[def.key]=c.value;
  }
  for(const k of Object.keys(input))if(!f.fields.some(d=>d.key===k))return {error:`"${k}" is not a field of this form.`};
- const bad=f.check(out);if(bad)return {error:bad};
- const body=f.render(out);
+ const bad=f.check(out,ctx);if(bad)return {error:bad};
+ const body=f.render(out,ctx);
  if(body.length<10||body.length>4000)return {error:body.length<10?'The form gives too little to state.':'The text is too long: keep each entry shorter.'};
  return {fields:out,body};
 }
+
+// ---------------------------------------------------------------- income tax note (build 3)
+// The note ties to the statements: the tax charge must equal the income tax expense on the face, the reconciliation must close, and the deferred tax must agree with the movement and the balance shown.
+// ctx comes from the statements the server has just built (taxContext), in whole Kenya shillings; it is stored with the declaration so a later change in the statements is noticed.
+const c100=v=>Math.round(Number(v||0)*100);
+const rowsOf=d=>d.rows||[];
+const taxMath=(d,ctx)=>{
+ const rate=Number(d.rate),cur=c100(d.current_tax),prior=c100(d.prior_adjustment),def=c100(d.deferred_charge),total=cur+prior+def;
+ const eff=rowsOf(d).map(r=>({description:r.description,effect:r.direct_effect!==undefined?c100(r.direct_effect):Math.round(c100(r.amount)*rate/100)}));
+ const temp=(d.temporary||[]),close=temp.reduce((a,r)=>a+c100(r.closing),0),open=temp.reduce((a,r)=>a+c100(r.opening),0);
+ const closeTax=Math.round(close*rate/100),openTax=Math.round(open*rate/100),equity=c100(d.through_equity);
+ const theoretical=ctx?Math.round(c100(ctx.pbt_kes)*rate/100):null;
+ return {rate,cur,prior,def,total,eff,temp,closeTax,openTax,equity,movementPl:closeTax-openTax-equity,theoretical,unexplained:ctx?total-theoretical-eff.reduce((a,e)=>a+e.effect,0):null};
+};
+DISCLOSURE_FORMS.TAX_NOTE={
+ fields:[field('rate','Tax rate applied (per cent)','amount',{required:true,help:'The rate for the year, for example 30.'}),
+  field('current_tax','Current tax charge for the year (KES)','signed',{required:true}),field('prior_adjustment','Adjustment for earlier years (KES, a minus sign for a credit)','signed'),
+  field('deferred_charge','Deferred tax charged or credited to profit or loss (KES, a minus sign for a credit)','signed',{required:true}),
+  {key:'rows',label:'Reconciling items between tax at the rate on the profit before tax and the tax charge',type:'rows',max:ROWS,columns:[field('description','Item','text',{max:160}),
+    field('amount','Difference in profit (KES, a minus sign for income not taxed)','signed'),field('direct_effect','Or the tax effect directly (KES)','signed')]},
+  {key:'temporary',label:'Temporary differences at the end of the year (carrying amount less tax base; a minus sign where the tax base is higher)',type:'rows',max:ROWS,columns:[field('description','Item','text',{max:160}),
+    field('closing','At the end of this year (KES)','signed'),field('opening','At the end of last year (KES)','signed')]},
+  field('through_equity','Deferred tax recognised in equity, not in profit or loss (KES)','signed'),field('note','Anything the reader needs to know','longtext',{max:600})],
+ needs_context:true,
+ check:(d,ctx)=>{
+  if(!ctx)return 'The tax note can only be written against the statements for the year.';
+  if(Number(d.rate)<=0||Number(d.rate)>100)return 'The tax rate must be more than 0 and not more than 100 per cent.';
+  for(const r of d.rows||[]){if(!r.description)return 'Each reconciling item needs a description.';if(r.amount===undefined&&r.direct_effect===undefined)return `Enter an amount for "${r.description}".`;}
+  for(const r of d.temporary||[]){if(!r.description)return 'Each temporary difference needs a description.';if(r.closing===undefined&&r.opening===undefined)return `Enter an amount for "${r.description}".`;}
+  const m=taxMath(d,ctx),tol=Math.max(1,Number(ctx.tolerance_kes||1))*100,k=v=>kes(Math.abs(v)/100);
+  if(Math.abs(m.total-c100(ctx.tax_kes))>tol)return `The tax charge in this note (${k(m.total)}) does not agree with the income tax expense in the statements (${k(c100(ctx.tax_kes))}).`;
+  if(Math.abs(m.unexplained)>tol)return `The reconciliation does not close: ${k(m.unexplained)} is not explained. Add a reconciling item for it.`;
+  if(Math.abs(m.movementPl-m.def)>tol)return `The deferred tax charge (${k(m.def)}) does not agree with the movement in the temporary differences (${k(m.movementPl)}).`;
+  if(Math.abs(m.closeTax-c100(ctx.deftax_kes))>tol)return `The deferred tax in this note (${k(m.closeTax)}) does not agree with the deferred tax in the statement of financial position (${k(c100(ctx.deftax_kes))}).`;
+  return null;
+ },
+ render:(d,ctx)=>{
+  const m=taxMath(d,ctx),k=v=>kes(Math.abs(v)/100),sg=v=>(v<0?'(':'')+k(v)+(v<0?')':''),o=[];
+  o.push(`Income tax expense for the year: ${k(m.total)}. It is made up of current tax of ${sg(m.cur)}, an adjustment for earlier years of ${sg(m.prior)} and deferred tax of ${sg(m.def)}.`);
+  o.push(`Reconciliation: the profit before tax of ${sg(c100(ctx.pbt_kes))} at the rate of ${m.rate}% gives tax of ${sg(m.theoretical)}.`);
+  for(const e of m.eff)o.push(`${e.description}: ${sg(e.effect)}.`);
+  o.push(`The income tax expense is ${k(m.total)}.`);
+  if(m.temp.length){o.push(`Deferred tax at the end of the year is a ${m.closeTax>=0?'liability':'asset'} of ${k(m.closeTax)}, measured at ${m.rate}% of temporary differences of ${sg(m.temp.reduce((a,r)=>a+c100(r.closing),0))}.`);
+   for(const r of m.temp)o.push(`${r.description}: ${sg(c100(r.closing))} at the end of the year (${sg(c100(r.opening))} at the end of last year).`);
+   o.push(`Movement in deferred tax: opening ${sg(m.openTax)}, charged to profit or loss ${sg(m.def)}${m.equity?`, recognised in equity ${sg(m.equity)}`:''}, closing ${sg(m.closeTax)}.`);}
+  else o.push('There are no temporary differences, so no deferred tax is recognised.');
+  if(d.note)o.push(sentence(d.note));return o.join('\n');
+ }
+};
+FORM_CODES.push('TAX_NOTE');
+// The figures the tax note ties to, from the statements the server has just built. Whole Kenya shillings.
+export function taxContext(statements){
+ const unit=statements?.presentation?.unit_label==='KES'?1:1000,rows=statements?.profit_or_loss?.rows||[],fp=statements?.financial_position?.rows||[];
+ const totals=rows.filter(r=>r.kind==='total'),profit=totals.length?totals[totals.length-1]:null,tax=rows.find(r=>r.code==='PL.TAX'),def=fp.find(r=>r.code==='SFP.DEFTAX');
+ if(!profit||profit.current===null||profit.current===undefined)return null;
+ const t=tax&&tax.current!==null&&tax.current!==undefined?Number(tax.current)*unit:0;
+ return {pbt_kes:Number(profit.current)*unit+t,tax_kes:t,deftax_kes:def&&def.current!==null&&def.current!==undefined?Number(def.current)*unit:0,tolerance_kes:unit};
+}
+// An approved tax note is stale when the statements it was written against have changed.
+export const taxNoteStale=(tiedTo,ctx)=>!tiedTo||!ctx||['pbt_kes','tax_kes','deftax_kes'].some(k=>Math.abs(Number(tiedTo[k]||0)-Number(ctx[k]||0))>Math.max(1,Number(ctx.tolerance_kes||1)));

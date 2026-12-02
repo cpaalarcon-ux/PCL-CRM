@@ -36,3 +36,40 @@ test('dividends and share capital are offered to companies only and do not hold 
  const a=assembleWording({form:'Company',noteRefs:[],entity:'Fictional Co Limited',asOf:'2026-12-31',reporting:{framework:'IFRS for SMEs Accounting Standard',edition:'Third Edition (2025)',rounding:'Whole shillings',early_application_note:'x'},library:lib,declarations:decl});
  assert.deepEqual(a.problems,[]);assert.ok(!a.sections.some(s=>s.key==='DIVIDENDS'));
 });
+
+// ---- the income tax note ties to the statements
+import {taxContext,taxNoteStale} from '../supabase/functions/staff-workspace-v12/annual-pack-forms.mjs';
+const st=(o={})=>({presentation:{unit_label:o.unit||'KES'},profit_or_loss:{rows:[{kind:'line',code:'PL.TAX',current:o.tax??36000},{kind:'total',label:'Profit for the year',current:o.profit??64000}]},financial_position:{rows:[{code:'SFP.DEFTAX',current:o.def??6000}]}});
+const tax=(o={})=>({rate:'30',current_tax:'30000',deferred_charge:'6000',rows:[{description:'Expenses not allowed for tax',amount:'20000'}],temporary:[{description:'Capital allowances ahead of depreciation',closing:'20000',opening:'0'}],...o});
+test('the tax context is the statements in whole shillings, and thousands are scaled',()=>{
+ assert.deepEqual(taxContext(st()),{pbt_kes:100000,tax_kes:36000,deftax_kes:6000,tolerance_kes:1});
+ const k=taxContext(st({unit:'KES thousands',tax:36,profit:64,def:6}));assert.equal(k.pbt_kes,100000);assert.equal(k.tolerance_kes,1000);
+ assert.equal(taxContext({profit_or_loss:{rows:[]}}),null);
+});
+test('a tax note that agrees with the statements is written, with the figures in it',()=>{
+ const r=renderStructured('TAX_NOTE',tax(),taxContext(st()));
+ assert.equal(r.error,undefined);
+ assert.match(r.body,/Income tax expense for the year: KES 36,000\. It is made up of current tax of KES 30,000, an adjustment for earlier years of KES 0 and deferred tax of KES 6,000\./);
+ assert.match(r.body,/profit before tax of KES 100,000 at the rate of 30% gives tax of KES 30,000/);
+ assert.match(r.body,/Expenses not allowed for tax: KES 6,000\./);assert.match(r.body,/Deferred tax at the end of the year is a liability of KES 6,000/);
+ assert.match(r.body,/Movement in deferred tax: opening KES 0, charged to profit or loss KES 6,000, closing KES 6,000\./);
+});
+test('a tax note that does not agree with the statements is refused with the reason',()=>{
+ const ctx=taxContext(st()),e=(o,c=ctx)=>renderStructured('TAX_NOTE',tax(o),c).error;
+ assert.match(e({current_tax:'29000'}),/does not agree with the income tax expense in the statements/);
+ assert.match(e({rows:[{description:'Expenses not allowed for tax',amount:'10000'}]}),/reconciliation does not close: KES 3,000 is not explained/);
+ assert.match(e({deferred_charge:'5000',current_tax:'31000'}),/deferred tax charge .* does not agree with the movement/);
+ assert.match(e({temporary:[{description:'Capital allowances',closing:'10000',opening:'0'}],deferred_charge:'3000',current_tax:'33000',rows:[{description:'Expenses not allowed for tax',amount:'20000'}]}),/deferred tax in this note .*does not agree with the deferred tax in the statement of financial position/);
+ assert.match(renderStructured('TAX_NOTE',tax(),null).error,/against the statements/);
+ assert.match(e({rate:'0'}),/more than 0/);assert.match(e({rows:[{description:'Item'}]}),/Enter an amount for "Item"/);
+});
+test('a direct tax effect, a credit and a no-deferred-tax year are handled',()=>{
+ const ctx=taxContext(st({tax:24000,profit:76000,def:0}));
+ const r=renderStructured('TAX_NOTE',{rate:'30',current_tax:'24000',deferred_charge:'0',rows:[{description:'Income not subject to tax',direct_effect:'-6000'}]},ctx);
+ assert.equal(r.error,undefined);assert.match(r.body,/Income not subject to tax: \(KES 6,000\)\./);assert.match(r.body,/no temporary differences, so no deferred tax is recognised/);
+ assert.match(renderStructured('TAX_NOTE',{rate:'30',current_tax:'24000',deferred_charge:'500',rows:[{description:'Income not subject to tax',direct_effect:'-6000'}]},ctx).error,/does not agree|does not close/);
+});
+test('an approved tax note goes stale when the statements move',()=>{
+ const ctx=taxContext(st());assert.equal(taxNoteStale(ctx,ctx),false);
+ assert.equal(taxNoteStale({...ctx,pbt_kes:ctx.pbt_kes+500},ctx),true);assert.equal(taxNoteStale(null,ctx),true);assert.equal(taxNoteStale({...ctx,deftax_kes:0},ctx),true);
+});
