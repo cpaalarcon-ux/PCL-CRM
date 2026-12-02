@@ -34,6 +34,8 @@ export const WORDING_DEFAULTS=[
   variants:ALL('These financial statements are presented in Kenya shillings (KES), which is the functional currency of the entity. Amounts are rounded to {rounding}. Transactions in other currencies are translated at the rate on the date of the transaction, and monetary balances are translated at the rate at the reporting date.')},
  {code:'ESTIMATES_JUDGEMENTS',group:'Basis of preparation',title:'Use of estimates and judgements',applies_when:null,
   variants:ALL('The preparation of financial statements requires estimates and judgements that affect the amounts reported. Estimates are reviewed at each reporting date and any change is recognised in the period in which it is made. Actual results may differ from the estimates.')},
+ {code:'SCOPE_STATEMENT',group:'Basis of preparation',title:'Matters these financial statements do not cover',applies_when:null,review_hint:'Confirm that none of the matters listed applies to this client. If one does, the statements need more than this standard wording.',
+  variants:ALL('These financial statements deal only with the entity on its own. They do not include consolidated financial statements, interests in joint ventures, business combinations, share-based payment, or the effects of hyperinflation. Where the entity has any of these, this is stated in the notes.')},
  {code:'POLICY_REVENUE',group:'Accounting policies',title:'Revenue',applies_when:'REVENUE',review_hint:'The revenue section of the standard changed between the Second and Third Editions. Compare this text with the edition before approving it.',
   variants:ALL('Revenue is measured at the fair value of the consideration received or receivable, net of value added tax, trade discounts and rebates, and is recognised when it is earned. {{POLICY_REVENUE}}')},
  {code:'POLICY_PPE',group:'Accounting policies',title:'Property, plant and equipment',applies_when:'PPE',
@@ -54,6 +56,20 @@ export const WORDING_DEFAULTS=[
   variants:ALL('A provision is recognised when the entity has a present obligation as a result of a past event, it is probable that an outflow of resources will be required to settle it, and the amount can be estimated reliably.')},
  {code:'POLICY_STAFF',group:'Accounting policies',title:'Employee benefits',applies_when:'STAFF',
   variants:ALL('Short-term employee benefits, including salaries and wages, are recognised as an expense in the period in which the service is rendered. Contributions to statutory schemes, including the National Social Security Fund, are charged to profit or loss as they fall due.')},
+ {code:'POLICY_INVPROP',group:'Accounting policies',title:'Investment property',applies_when:'INVPROP',review_hint:'Choose the measurement wording to match the client: cost less depreciation, or fair value through profit or loss. Compare with the edition before approving it.',
+  variants:ALL('Investment property is property held to earn rentals or for capital appreciation, or both. It is measured on the following basis: {{POLICY_INVPROP}}')},
+ {code:'POLICY_INTANG',group:'Accounting policies',title:'Intangible assets and goodwill',applies_when:'INTANG',review_hint:'The amortisation period for goodwill and other intangible assets depends on the edition of the standard. Compare with the edition before approving it.',
+  variants:ALL('Intangible assets are stated at cost less accumulated amortisation and accumulated impairment losses. Amortisation is charged on the following basis: {{POLICY_INTANG}}')},
+ {code:'POLICY_IMPAIRMENT',group:'Accounting policies',title:'Impairment of non-financial assets',applies_when:'PPE',
+  variants:ALL('At each reporting date the carrying amounts of property, plant and equipment, intangible assets and inventories are reviewed for any sign of impairment. If there is such a sign, the recoverable amount is estimated, and an impairment loss is recognised in profit or loss when the carrying amount is higher than the recoverable amount.')},
+ {code:'POLICY_INVEST',group:'Accounting policies',title:'Investments',applies_when:'INVEST',review_hint:'The treatment of investments in associates and of other investments depends on the client facts and the edition. Compare with both before approving it.',
+  variants:ALL('Investments are measured on the following basis: {{POLICY_INVEST}} Dividends from investments are recognised in profit or loss when the right to receive them is established.')},
+ {code:'POLICY_BORROWING_COSTS',group:'Accounting policies',title:'Borrowing costs',applies_when:'BORROW',review_hint:'The treatment of borrowing costs on qualifying assets differs between editions. Compare with the edition before approving it.',
+  variants:ALL('Borrowing costs are recognised in profit or loss in the period in which they are incurred, unless the standard applied requires them to be included in the cost of a qualifying asset.')},
+ {code:'POLICY_SHARE_CAPITAL',group:'Accounting policies',title:'Share capital and dividends',applies_when:null,forms:[FORMS.COMPANY],
+  variants:ALL('Ordinary shares are classified as equity. Dividends are recognised as a liability in the period in which they are approved by the shareholders, and are shown in the statement of changes in equity.')},
+ {code:'POLICY_DEFERRED_TAX',group:'Accounting policies',title:'Deferred tax',applies_when:'TAX',forms:[FORMS.COMPANY,FORMS.OTHER],review_hint:'Check the recognition rule for deferred tax assets against the edition before approving it.',
+  variants:ALL('Deferred tax is measured at the tax rates expected to apply when the timing differences reverse, using rates enacted at the reporting date. A deferred tax asset is recognised only to the extent that it is probable that it will be recovered against future taxable profit.')},
  {code:'POLICY_TAX',group:'Accounting policies',title:'Income tax',applies_when:'TAX',forms:[FORMS.COMPANY,FORMS.OTHER],
   variants:{All:'Income tax expense comprises current tax and deferred tax. Current tax is the amount expected to be paid on the taxable profit for the year, using the tax rates and laws enacted at the reporting date. Deferred tax is recognised on timing differences between the carrying amounts of assets and liabilities and their tax bases.'}}
 ];
@@ -69,7 +85,10 @@ export const DISCLOSURES=[
  {code:'CONTINGENCIES',title:'Contingent liabilities and assets',required:'always',allow_nothing:true,hint:'Describe possible obligations or assets that are not recognised, or declare nothing to report.'},
  {code:'POLICY_REVENUE',title:'Revenue: how it is recognised by this client',required:'REVENUE',allow_nothing:false,hint:'Describe the streams of revenue and when each is recognised for this client.'},
  {code:'POLICY_PPE',title:'Depreciation: method and rates by class',required:'PPE',allow_nothing:false,hint:'Give the method and the annual rate or useful life for each class of asset, as used in the year.'},
- {code:'POLICY_INVENTORY',title:'Inventories: how cost is determined',required:'INV',allow_nothing:false,hint:'State the cost formula used, for example first in first out or weighted average.'}
+ {code:'POLICY_INVENTORY',title:'Inventories: how cost is determined',required:'INV',allow_nothing:false,hint:'State the cost formula used, for example first in first out or weighted average.'},
+ {code:'POLICY_INVPROP',title:'Investment property: how it is measured',required:'INVPROP',allow_nothing:false,hint:'State whether investment property is kept at cost less depreciation or at fair value through profit or loss, and the depreciation rate or the basis of the fair value.'},
+ {code:'POLICY_INTANG',title:'Intangible assets: amortisation period and method',required:'INTANG',allow_nothing:false,hint:'Give the method and the useful life or annual rate for each class of intangible asset, and the period used for goodwill.'},
+ {code:'POLICY_INVEST',title:'Investments: how they are measured',required:'INVEST',allow_nothing:false,hint:'State how each kind of investment is measured, for example cost less impairment for shares and fair value for quoted shares, and how any associate is treated.'}
 ];
 export const DISCLOSURE_CODES=DISCLOSURES.map(d=>d.code);
 export const disclosureDef=code=>DISCLOSURES.find(d=>d.code===code)||null;
