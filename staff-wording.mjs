@@ -41,7 +41,7 @@ export function createWordingUI(ctx,{payload,show,onChange}){
    const inp=(f,val,name)=>{const v=val===undefined||val===null?'':val;
     if(f.type==='select')return `<select name="${name}"><option value=""></option>${f.options.map(o=>`<option value="${esc(o)}"${o===v?' selected':''}>${esc(o)}</option>`).join('')}</select>`;
     if(f.type==='longtext')return `<textarea name="${name}" maxlength="${f.max||1000}">${esc(v)}</textarea>`;
-    return `<input name="${name}" value="${esc(v)}" ${f.type==='amount'?'type="number" min="0" step="0.01"':f.type==='integer'?'type="number" min="0" step="1"':f.type==='date'?'type="date"':'type="text"'} maxlength="${f.max||200}">`;};
+    return `<input name="${name}" value="${esc(v)}" ${f.type==='amount'?'type="number" min="0" step="0.01"':f.type==='signed'?'type="number" step="0.01"':f.type==='integer'?'type="number" min="0" step="1"':f.type==='date'?'type="date"':'type="text"'} maxlength="${f.max||200}">`;};
    const formHtml=d.form?`<fieldset class="full"><legend>Form</legend>${d.form.fields.map(f=>f.type==='rows'
      ?`<table class="full"><caption>${esc(f.label)}</caption><thead><tr>${f.columns.map(c=>`<th>${esc(c.label)}</th>`).join('')}</tr></thead><tbody>${Array.from({length:f.max},(_,i)=>`<tr>${f.columns.map(c=>`<td>${inp(c,(fd[f.key]||[])[i]&&(fd[f.key]||[])[i][c.key],`${f.key}__${i}__${c.key}`)}</td>`).join('')}</tr>`).join('')}</tbody></table>`
      :`<label class="full">${esc(f.label)}${f.required?' *':''} ${inp(f,fd[f.key]!==undefined?fd[f.key]:f.default,f.key)}${f.help?`<small>${esc(f.help)}</small>`:''}</label>`).join('')}</fieldset>`:'';

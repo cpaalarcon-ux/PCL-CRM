@@ -1,6 +1,6 @@
 import {fail,text,uuid,choice} from './validation.mjs';
 import {FRAMEWORKS} from './annual-pack-rules.mjs';
-import {renderStructured,formShape} from './annual-pack-forms.mjs';
+import {renderStructured,formShape,taxContext,taxNoteStale} from './annual-pack-forms.mjs';
 import {WORDING_DEFAULTS,WORDING_VERSION,DISCLOSURES,DISCLOSURE_CODES,disclosureDef,defaultDef,variantKey,variantKeys,builtInVariant,applicableEntries,requiredDisclosures,assembleWording,validateDeclaration,validateWordingBody} from './annual-pack-wording.mjs';
 // Standard wording library and client-specific disclosures (build 2878). A Manager or Partner prepares library wording and a Partner approves it, a different Partner from the preparer unless the firm
 // has only one Partner. Disclosures are declared by staff for a ledger year and approved by a Manager or Partner who did not declare them (the sole Partner may approve their own, and it is recorded).
@@ -108,6 +108,15 @@ export async function wordingFor(tx:any,l:any,st:any){
  const refs=(st.statements?.notes?.items||[]).map((n:any)=>n.ref),form=st.client?.legal_form,reporting=st.reporting||{};
  const library=await approvedLibrary(tx,reporting.framework,reporting.edition),declRows=await loadDeclarations(tx,l.period_id),declarations=pickDeclarations(declRows),order=await loadOrder(tx,l.period_id);
  const asm=assembleWording({form,noteRefs:refs,entity:st.client?.name,asOf:st.as_of,reporting,library,declarations,order});
+ // A tax note is written against the statements as they were. If they have moved since, it is not read as approved for the pack: it is declared again.
+ const tn=declarations.TAX_NOTE;
+ if(tn&&tn.status==='Approved'&&tn.form_data){
+  const now=taxContext(st.statements);
+  if(taxNoteStale(tn.form_data.tied_to,now)){
+   asm.problems.push('"Income tax: charge, reconciliation and deferred tax" was approved against figures that have since changed. Declare it again.');asm.complete=false;
+   const sec=asm.sections.find((x:any)=>x.key==='TAX_NOTE');if(sec)sec.text=null;
+  }
+ }
  return {asm,refs,declRows,declarations,order};
 }
 
@@ -137,8 +146,10 @@ export async function wordingAction(tx:any,a:any,l:any,p:any,getStatements:(asOf
   // A disclosure with a form can be declared from its fields: the server writes the text from them. Text typed by hand is still accepted where the form is not used.
   let body=state==='Nothing to report'?null:null,formData:any=null;
   if(state==='Text'&&p.fields!==undefined&&p.fields!==null){
-   const r=renderStructured(code,p.fields);if(r.error)fail(400,r.error);
-   body=r.body;formData=r.fields;
+   const ctx=code==='TAX_NOTE'?taxContext((await getStatements(asOf)).statements):null;
+   if(code==='TAX_NOTE'&&!ctx)fail(409,'The statements have no profit for the year yet, so the tax note cannot be written against them.');
+   const r=renderStructured(code,p.fields,ctx);if(r.error)fail(400,r.error);
+   body=r.body;formData=ctx?{...r.fields,tied_to:ctx}:r.fields;
   }else if(state!=='Nothing to report')body=text(p.body,4000,true);
   const bad=validateDeclaration({code,state,body});if(bad)fail(400,bad);
   const st=await getStatements(asOf),refs=(st.statements?.notes?.items||[]).map((n:any)=>n.ref);
