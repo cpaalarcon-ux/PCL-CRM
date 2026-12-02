@@ -29,7 +29,7 @@ test('income tax note: written against the statements, refused when it does not 
  const yt=(role,p,o)=>as(role,a=>W.wordingAction(tx,a,per,p,stm(o),'2026-12-31'));
  const dis=(y,c)=>y.disclosures.find(d=>d.code===c);
  const fields={rate:'30',current_tax:'30000',deferred_charge:'6000',rows:[{description:'Expenses not allowed for tax',amount:'20000'}],temporary:[{description:'Capital allowances ahead of depreciation',closing:'20000',opening:'0'}]};
- let y=await yt('ASSISTANT',{action:'ledger_wording_read'});assert.ok(dis(y,'TAX_NOTE'),'offered when the year has a tax note');assert.equal(dis(y,'TAX_NOTE').optional,true);
+ let y=await yt('ASSISTANT',{action:'ledger_wording_read'});assert.ok(dis(y,'TAX_NOTE'),'offered when the year has a tax note');assert.equal(dis(y,'TAX_NOTE').optional,false,'required whenever the statements have a tax note');assert.ok(y.problems.some(p=>/Income tax: charge, reconciliation and deferred tax.* has not been declared/.test(p)),'an undeclared tax note holds the pack back');
  await assert.rejects(()=>yt('ASSISTANT',{action:'ledger_disclosure_declare',code:'TAX_NOTE',state:'Nothing to report'}),/needs a statement/);
  await assert.rejects(()=>yt('ASSISTANT',{action:'ledger_disclosure_declare',code:'TAX_NOTE',state:'Text',fields:{...fields,current_tax:'29000'}}),/does not agree with the income tax expense/);
  await assert.rejects(()=>yt('ASSISTANT',{action:'ledger_disclosure_declare',code:'TAX_NOTE',state:'Text',fields:{...fields,rows:[]}}),/reconciliation does not close/);

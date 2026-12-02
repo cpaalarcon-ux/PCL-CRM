@@ -238,3 +238,40 @@ export function contextStale(code,tiedTo,ctx){
  const tol=Math.max(1,Number(ctx.tolerance_kes||1));
  return keys.some(k=>{const a=tiedTo[k],b=ctx[k];if(a===null||a===undefined||b===null||b===undefined)return (a??null)!==(b??null);return Math.abs(Number(a)-Number(b))>tol;});
 }
+
+// ---------------------------------------------------------------- measurement-basis forms for three accounting policies (build 2910)
+// Each text continues the sentence in the policy wording ("It is measured on the following basis: ..."), so it reads as one sentence with the approved frame. Choices are drop-downs; nothing is free-typed that can be chosen.
+const METHODS=['Straight line','Reducing balance'];
+const years=v=>`${Number(v)} year${Number(v)===1?'':'s'}`;
+DISCLOSURE_FORMS.POLICY_INVPROP={
+ fields:[field('basis','Measurement basis','select',{required:true,options:['Cost less accumulated depreciation and impairment','Fair value through profit or loss']}),
+  field('method','Depreciation method','select',{options:METHODS}),field('life_years','Useful life (years)','integer',{help:'For land alone, which is not depreciated, leave this blank.'}),
+  field('valuer','Fair value determined by','select',{options:['An independent valuer','The directors']}),field('valuation_basis','Basis of the fair value','text',{max:200,help:'For example: open market value, or income capitalisation.'}),
+  field('note','Anything else the reader needs','longtext',{max:400})],
+ check:d=>d.basis==='Fair value through profit or loss'?(!d.valuer?'Say who determined the fair value.':!d.valuation_basis?'Give the basis of the fair value.':null)
+  :(!d.method&&!Number(d.life_years||0)?null:(!d.method?'Choose the depreciation method.':!Number(d.life_years||0)?'Enter the useful life in years.':null)),
+ render:d=>{const o=[];
+  if(d.basis==='Fair value through profit or loss')o.push(`at fair value through profit or loss, as determined by ${d.valuer.charAt(0).toLowerCase()+d.valuer.slice(1)} on ${String(d.valuation_basis).replace(/\.$/,'')}. Changes in fair value are recognised in profit or loss.`);
+  else o.push(`at cost less accumulated depreciation and impairment${d.method?`, depreciated on the ${d.method.toLowerCase()} basis over ${years(d.life_years)}`:'; land is not depreciated'}.`);
+  if(d.note)o.push(sentence(d.note));return o.join(' ');}
+};
+DISCLOSURE_FORMS.POLICY_INTANG={
+ fields:[field('method','Amortisation method','select',{required:true,options:METHODS}),field('life_years','Useful life of other intangible assets (years)','integer',{required:true}),
+  field('goodwill_years','Period over which goodwill is written off (years)','integer',{help:'Leave blank if the entity has no goodwill.'}),
+  field('note','Anything else the reader needs','longtext',{max:400})],
+ check:d=>Number(d.life_years)<=0?'Enter the useful life in years.':null,
+ render:d=>{const o=[`on the ${d.method.toLowerCase()} basis over ${years(d.life_years)}.`];
+  if(Number(d.goodwill_years||0)>0)o.push(`Goodwill is written off over ${years(d.goodwill_years)}.`);
+  if(d.note)o.push(sentence(d.note));return o.join(' ');}
+};
+DISCLOSURE_FORMS.POLICY_INVEST={
+ fields:[{key:'rows',label:'Kinds of investment held',type:'rows',max:ROWS,columns:[field('kind','Kind of investment','select',{options:['Shares in unquoted companies','Quoted shares','Associate','Debt instruments and deposits']}),
+   field('basis','Measured at','select',{options:['Cost less impairment','Fair value through profit or loss','Equity method','Amortised cost']})]},
+  field('note','Anything else the reader needs','longtext',{max:400})],
+ check:d=>{const r=d.rows||[];if(!r.length)return 'Enter at least one kind of investment.';
+  for(const x of r)if(!x.kind||!x.basis)return 'Each kind of investment needs how it is measured.';
+  const seen=new Set();for(const x of r){if(seen.has(x.kind))return `${x.kind} is listed twice.`;seen.add(x.kind);}return null;},
+ render:d=>{const o=[d.rows.map(x=>`${x.kind.charAt(0).toLowerCase()+x.kind.slice(1)} at ${x.basis.charAt(0).toLowerCase()+x.basis.slice(1)}`).join('; ')+'.'];
+  if(d.note)o.push(sentence(d.note));return o.join(' ');}
+};
+FORM_CODES.push('POLICY_INVPROP','POLICY_INTANG','POLICY_INVEST');
