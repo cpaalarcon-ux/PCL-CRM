@@ -13,7 +13,7 @@ export function addClientButton(data,part='all'){
  if(!leader&&(!canPropose(role)||!data.firms?.length||(role==='ASSISTANT'&&!assistantEntryOpen(data))))return '';
  const add=leader?'<button type="button" data-new="client">+ Add client</button>':'<button type="button" data-propose="new-client">+ Add client</button>';
  const tools=leader
-  ? (canUseAction(rights,{action:'compliance_evidence_save'},'clients')?'<button type="button" data-kyc-profile="start">Load KYC profiles from Excel</button><button type="button" data-kyc-evidence="start">Load KYC evidence from Excel</button>':'')
+  ? (canUseAction(rights,{action:'compliance_evidence_save'},'clients')?'<button type="button" data-kyc-profile="start">Load KYC profiles from Excel</button><button type="button" data-kyc-evidence="start">Load KYC evidence from Excel</button>':'')+(canUseAction(rights,{action:'tax_credit_add'},'projects')?'<button type="button" data-credit-batch="start">Load credits brought forward from Excel</button>':'')
   : '<button type="button" data-propose="client-batch">Propose clients from Excel</button><button type="button" data-propose="owner-batch">Propose owners and contacts from Excel</button><button type="button" data-propose="owner-amend">Propose owner share changes from Excel</button>';
  if(part==='add')return add;
  if(part==='tools')return tools;
@@ -63,6 +63,12 @@ export function batchIssuesHtml(out,esc=v=>String(v??'')){
 export function ownerBatchResultHtml(out,esc=v=>String(v??'')){
  const skipped=out.skipped_existing||[],notices=out.notices||[];
  return `<p class="info">${esc(out.message)}</p><p>Owners proposed: <b>${esc(out.owners)}</b> · Contacts proposed: <b>${esc(out.contacts)}</b> · Already on file or waiting (left unchanged): <b>${skipped.length}</b>${notices.length?` · Values not recorded: <b>${notices.length}</b>`:''}</p>${notices.length?`<p><b>Not recorded</b></p><ul>${notices.slice(0,50).map(x=>`<li>Row ${esc(x.row)} · ${esc(x.column)}: ${esc(x.issue)}</li>`).join('')}</ul>${notices.length>50?`<p class="muted">Showing the first 50 of ${notices.length}.</p>`:''}`:''}`;
+}
+export function creditBatchResultHtml(out,esc=v=>String(v??'')){
+ const LABEL={WHT_VAT:'Withholding VAT',VAT_CARRIED_FORWARD:'VAT carried forward',WHT_INCOME_TAX:'Withholding income tax',INSTALMENT_TAX:'Instalment tax',INCOME_TAX_CARRIED_FORWARD:'Income tax carried forward'},kes=n=>new Intl.NumberFormat('en-KE',{style:'currency',currency:'KES'}).format(Number(n));
+ const clients=out.clients||[],loaded=out.status==='LOADED';
+ const rows=clients.map(c=>`<tr><td><b>${esc(c.client)}</b><br><small>${esc(c.pin)}</small></td><td>${esc(LABEL[c.credit_type]||c.credit_type)}</td><td>${esc(c.period_start)} to ${esc(c.period_end)}</td><td>${esc(c.reference)}</td><td>${esc(kes(c.amount))}</td></tr>`).join('');
+ return `<p class="info">${esc(out.message)}</p>${rows?`<table><thead><tr><th>Client</th><th>Credit</th><th>Period</th><th>Reference</th><th>Amount</th></tr></thead><tbody>${rows}</tbody></table>`:''}${!loaded&&out.would_record?'<p class="actions"><button type="button" class="primary" data-credit-batch="load">Record these credits</button></p>':''}`;
 }
 export function kycProfileResultHtml(out,esc=v=>String(v??'')){
  const skipped=out.skipped_existing||[],clients=out.clients||[],loaded=out.status==='LOADED';
@@ -116,7 +122,7 @@ export async function loadInGroups(request,file,uploadKind,onProgress){
  }
  return {...out,batch_ref:ref||out.batch_ref,recorded,clients,message:out.recorded||recorded?`${recorded} recorded${ref?' under '+ref:''}.${out.remaining>0?` ${out.remaining} more could not be recorded in this run. Load the same workbook again to continue.`:' They still need verifying in the normal way by a different Manager or Partner.'}`:out.message};
 }
-let pendingKycWorkbook=null,pendingKycProfileWorkbook=null;
+let pendingCreditWorkbook=null,pendingKycWorkbook=null,pendingKycProfileWorkbook=null;
 export function bindProposals(ctx){
  const {esc,field,select,options,form,modal,request,data}=ctx;
  document.addEventListener('click',async e=>{
@@ -144,6 +150,30 @@ export function bindProposals(ctx){
     if(out.status==='VALIDATION_FAILED'){const done=out.recorded_before?`<p class="info">${esc(out.recorded_before)} were already recorded under ${esc(out.batch_ref)} before this problem. Nothing else was saved. Fix the row below and load the same workbook again; clients already recorded are skipped.</p>`:'';modal('Nothing more was recorded',done+batchIssuesHtml(out,esc));return;}
     modal('KYC profiles recorded',kycProfileResultHtml(out,esc));}
    catch(err){btn.disabled=false;btn.textContent=label;modal(err.recorded?'Stopped part-way':'Nothing was recorded',`<p class="missing">${esc(err.message||'The profiles could not be recorded.')}</p>${err.recorded?`<p class="info">${esc(err.recorded)} were recorded under ${esc(err.batch_ref)} before this. Load the same workbook again to continue; clients already recorded are skipped.</p>`:''}`);}
+   return;
+  }
+  if(e.target.closest('[data-credit-batch="start"]')){
+   if(!['MANAGER','PARTNER'].includes(data().me?.category_code))return;
+   modal('Load credits brought forward from an Excel workbook',form(
+    '<p class="info full">Use a sheet named “Credits” with KRA PIN, Client name, Credit type (VAT carried forward, Withholding VAT, Withholding income tax, Instalment tax or Income tax carried forward), Period start, Period end, Reference and Amount. Nothing is saved at this step. Each credit is entered as pending: a different person still checks it against iTax and a Manager or Partner still approves any difference.</p>',
+    field('file','Workbook (.xlsx) *','','file','required accept=".xlsx"'),'Check and preview'
+   ),async f=>{
+    const file=f.get('file');if(!file||!file.name)throw Error('Choose the workbook.');
+    pendingCreditWorkbook=file;
+    const up=new FormData();up.set('file',file);up.set('mode','preview');
+    const out=await request(up,{file:true,uploadKind:'credit_batch'});
+    if(out.status==='VALIDATION_FAILED'){setTimeout(()=>modal('Nothing was recorded',batchIssuesHtml(out,esc)),20);return;}
+    setTimeout(()=>modal('Preview: nothing saved yet',creditBatchResultHtml(out,esc)),20);
+   },undefined,{successMessage:'Workbook checked. See the preview.'});
+   return;
+  }
+  if(e.target.closest('[data-credit-batch="load"]')){
+   if(!pendingCreditWorkbook||!['MANAGER','PARTNER'].includes(data().me?.category_code))return;
+   const btn=e.target.closest('button');btn.disabled=true;const label=btn.textContent;
+   try{const up=new FormData();up.set('file',pendingCreditWorkbook);up.set('mode','load');const out=await request(up,{file:true,uploadKind:'credit_batch'});pendingCreditWorkbook=null;
+    if(out.status==='VALIDATION_FAILED'){modal('Nothing was recorded',batchIssuesHtml(out,esc));return;}
+    modal('Credits recorded',creditBatchResultHtml(out,esc));}
+   catch(err){btn.disabled=false;btn.textContent=label;modal('Nothing was recorded',`<p class="missing">${esc(err.message||'The credits could not be recorded.')}</p>`);}
    return;
   }
   if(e.target.closest('[data-kyc-evidence="start"]')){
