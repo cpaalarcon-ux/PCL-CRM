@@ -20,6 +20,7 @@ test('onboarding run: reads where each client is, for a Manager or Partner only,
   await tx`insert into erp_private.client_firm_links(client_id,firm_id) values(${c},${F})`;
  }
  const p=id();await db.exec('set session_replication_role=replica');await tx`insert into erp_private.projects(project_id,client_id,handling_firm_id,project_name,service_code,status,owner_staff_id) values(${p},${C},${F},'Gamma active','TAX-COMP','Active',${actors.MANAGER.staff_id})`;await db.exec('set session_replication_role=origin');
+ await tx`insert into erp_private.client_contacts(client_id,full_name,role_in_decision,email_address) values(${A},'Fictional Contact','Decision Maker','onboarding-qa@example.test')`;
  const before=(await db.query(`select (select count(*) from erp_private.audit_events)::int n`)).rows[0].n;
  await assert.rejects(()=>run('ASSISTANT',{action:'client_setup_onboarding_run'}),/Manager or Partner/);
  assert.equal(await run('MANAGER',{action:'other'}),undefined);
