@@ -34,7 +34,7 @@ test('income tax wording does not apply to a partnership or a sole proprietor',(
 });
 test('a policy applies only when its note exists, and its facts are required only then',()=>{
  const none=applicableEntries({form:FORMS.COMPANY,noteRefs:[]}).map(e=>e.code);
- assert.deepEqual(none,['REPORTING_ENTITY','BASIS_OF_PREPARATION','FUNCTIONAL_CURRENCY','ESTIMATES_JUDGEMENTS']);
+ assert.deepEqual(none,['REPORTING_ENTITY','BASIS_OF_PREPARATION','FUNCTIONAL_CURRENCY','ESTIMATES_JUDGEMENTS','SCOPE_STATEMENT','POLICY_SHARE_CAPITAL']);
  assert.ok(!requiredDisclosures({noteRefs:[]}).some(d=>d.code.startsWith('POLICY_')));
  assert.deepEqual(requiredDisclosures({noteRefs:['PPE']}).filter(d=>d.code.startsWith('POLICY_')).map(d=>d.code),['POLICY_PPE']);
 });
@@ -109,4 +109,17 @@ test('renderText lists every placeholder without a value and does not blank it',
 test('the canonical form changes when wording or its source version changes',()=>{
  const a=assembleWording({...base,library:lib(),declarations:decl()}),b=assembleWording({...base,library:lib({POLICY_CASH:{version:2}}),declarations:decl()});
  assert.notDeepEqual(canonicalWording(a),canonicalWording(b));
+});
+
+test('ICPAK alignment: the missing policies apply with their note family and the scope statement applies to every form',()=>{
+ const codes=(form,noteRefs)=>applicableEntries({form,noteRefs}).map(e=>e.code);
+ assert.ok(codes(FORMS.PROPRIETOR,[]).includes('SCOPE_STATEMENT'));
+ assert.ok(!codes(FORMS.PROPRIETOR,[]).includes('POLICY_SHARE_CAPITAL'),'share capital wording is for companies only');
+ for(const [ref,pol] of [['INVPROP','POLICY_INVPROP'],['INTANG','POLICY_INTANG'],['INVEST','POLICY_INVEST'],['BORROW','POLICY_BORROWING_COSTS'],['PPE','POLICY_IMPAIRMENT'],['TAX','POLICY_DEFERRED_TAX']]){
+  assert.ok(codes(FORMS.COMPANY,[ref]).includes(pol),pol);
+  assert.ok(!codes(FORMS.COMPANY,[]).includes(pol),pol+' only with its note');
+ }
+ assert.deepEqual(requiredDisclosures({noteRefs:['INVPROP','INTANG','INVEST']}).filter(d=>d.code.startsWith('POLICY_')).map(d=>d.code).sort(),['POLICY_INTANG','POLICY_INVEST','POLICY_INVPROP']);
+ assert.match(builtInText('SCOPE_STATEMENT',FORMS.COMPANY),/consolidated financial statements.*business combinations/);
+ assert.ok(!WORDING_DEFAULTS.some(d=>d.code!=='REPORTING_ENTITY'&&/paragraph|section \d/i.test(JSON.stringify(d.variants))),'no copied paragraph numbers');
 });
