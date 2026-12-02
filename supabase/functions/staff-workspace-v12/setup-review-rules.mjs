@@ -8,7 +8,7 @@ export const SECTIONS=[
  {code:'ownership',label:'Directors, partners and ownership',hint:'Beneficial owners, parties and office holders.'},
  {code:'activities',label:'Business activities and sector',hint:'Dated activities and income streams.'},
  {code:'year_end',label:'Financial year and reporting details',hint:'Year-end month and day.'},
- {code:'contacts',label:'Contact details and addresses',hint:'Contacts and the main contact facts.'},
+ {code:'contacts',label:'Contact details and addresses',hint:'A named contact with a valid email address or Kenyan telephone number.'},
  {code:'permanent_file',label:'Permanent file information',hint:'Evidence held on the client file.'},
  {code:'engagement',label:'Engagement and assigned personnel',hint:'Who is assigned. Engagement acceptance and authorisation are separate controls and are not waived by this review.'}
 ];
@@ -48,7 +48,8 @@ export function planApproveReady(rows,{staff_id,sole=false}){
  const ready=[],left=[];
  for(const r of rows||[]){
   const base={client_id:r.client_id,company_name:r.company_name,section_code:r.section_code,label:sectionLabel(r.section_code)};
-  if(r.content_digest!==r.now_digest)left.push({...base,reason:'Edited after it was sent. Ask the sender to send it again, or return it.'});
+  if(r.contact_blocker)left.push({...base,reason:r.contact_blocker});
+  else if(r.content_digest!==r.now_digest)left.push({...base,reason:'Edited after it was sent. Ask the sender to send it again, or return it.'});
   else if(r.submitted_by===staff_id&&!sole)left.push({...base,reason:'You sent this. A different Manager or Partner reviews it.'});
   else ready.push({...r,...base});
  }

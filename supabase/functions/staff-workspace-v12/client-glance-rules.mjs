@@ -1,7 +1,7 @@
 // Client at a glance (29 Nov 2026). Pure rules, no database. The activation minimum from the Partner's decision:
-// legal identity, owners and KYC, services and activities, and a Manager-confirmed year end.
+// legal identity, owners and KYC, services and activities, year end, and a reachable client contact.
 // A state is Done (recorded and, where a second person must check it, checked), Proposed (stated by the lead or the client, not yet confirmed) or Missing.
-export const MINIMUM=[['identity','Legal identity'],['owners_kyc','Owners and KYC'],['activities','Services and activities'],['year_end','Year end']];
+export const MINIMUM=[['identity','Legal identity'],['owners_kyc','Owners and KYC'],['activities','Services and activities'],['year_end','Year end'],['contacts','Client contact details']];
 const SOLE=/sole|individual/i;
 const has=v=>String(v??'').trim().length>0;
 
@@ -17,13 +17,15 @@ export function minimumState(f){
  out.owners_kyc=f.kyc_verified&&has(f.pep_status)&&ownersOk?'Done':(has(f.pep_status)||Number(f.owners||0)>0?'Proposed':'Missing');
  out.activities=Number(f.activities||0)>0?'Done':has(f.lead_activity_code)?'Proposed':'Missing';
  out.year_end=f.year_end_confirmed?'Done':f.year_end_known?'Proposed':'Missing';
+ out.contacts=f.usable_contact?'Done':'Missing';
  return out;
 }
 const WHAT={
  identity:{Missing:'Record the legal name and KRA PIN, and either record the supported registration number or verify the registration evidence by Permanent File reference.',Proposed:'Verify registration against a supporting document, an online register check, or the Permanent File.'},
  owners_kyc:{Missing:'Record the PEP status, the owners and directors, and complete the KYC file.',Proposed:'Finish the KYC file and have a different Manager or Partner verify it.'},
  activities:{Missing:'Record what the client does (activity code and income streams).',Proposed:'Record the activity from the lead as a dated client activity.'},
- year_end:{Missing:'Ask the client for the year end and have a Manager confirm it against BRS, KRA or the client.',Proposed:'A Manager confirms the year end against BRS, KRA or the client, with a reference.'}
+ year_end:{Missing:'Ask the client for the year end and have a Manager confirm it against BRS, KRA or the client.',Proposed:'A Manager confirms the year end against BRS, KRA or the client, with a reference.'},
+ contacts:{Missing:'Record a named client contact with a valid email address or Kenyan telephone number.'}
 };
 // The things staff do next, most blocking first: the activation minimum, then open flags. Nothing is invented: every line comes from a state or a flag.
 export function nextActions(states,flags=[]){

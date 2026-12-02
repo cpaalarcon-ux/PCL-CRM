@@ -5,6 +5,7 @@ import {requireAssistantEntryAuthorised} from './policy-actions.ts';
 import {handlingFirmIds,readClientEntry} from './client-entry.ts';
 import {validateNewClientStructure} from './legal-structure-actions.ts';
 import {SECTION_CODES,planApproveOnce} from './setup-review-rules.mjs';
+import {clientsWithUsableContact} from './client-contact-readiness.ts';
 const deny=():never=>fail(403,'You do not have access to this action.');
 const isLeader=(a:any)=>['PARTNER','MANAGER'].includes(a.category_code);
 const canCheck=(a:any)=>['SUPERVISOR','MANAGER','PARTNER'].includes(a.category_code);
@@ -118,7 +119,9 @@ export async function proposalAction(tx:any,a:any,p:any,replay:(p:any)=>Promise<
    const sections=await tx`select section_id,section_code,status,content_digest,submitted_by,source_kind from erp_private.client_setup_sections where client_id=${row.client_id} and status='Pending Review' for update`;
    const open=Number((await tx`select count(*)::int n from erp_private.change_proposals where client_id=${row.client_id} and status in ('Proposed','Checked') and proposal_id<>${row.proposal_id}`)[0].n)>0;
    const sole=!!(await tx`select erp_private.sole_active_partner() as ok`)[0]?.ok;
-   for(const x of planApproveOnce({before,after,sections,approver:a.staff_id,sole,otherOpenProposals:open})){
+   const eligible=sections.some((s:any)=>s.section_code==='contacts')&&!(await clientsWithUsableContact(tx,[row.client_id])).has(row.client_id)
+    ?sections.filter((s:any)=>s.section_code!=='contacts'):sections;
+   for(const x of planApproveOnce({before,after,sections:eligible,approver:a.staff_id,sole,otherOpenProposals:open})){
     await tx`update erp_private.client_setup_sections set status='Approved',content_digest=${x.digest},approved_digest=${x.digest},reviewed_by=${a.staff_id},reviewed_at=now(),review_note=${'Approved together with change proposal '+String(row.proposal_id).slice(0,8)},unchanged_approval=false where section_id=${x.section_id} and status='Pending Review'`;
     await tx`insert into erp_private.client_setup_section_events(section_id,client_id,section_code,action,status_after,actor_id,note,digest,source_kind) values(${x.section_id},${row.client_id},${x.section_code},'Approved','Approved',${a.staff_id},${'Approved together with change proposal '+String(row.proposal_id).slice(0,8)+': '+approvalNote},${x.digest},${x.source_kind})`;
     settled.push(x.section_code);
