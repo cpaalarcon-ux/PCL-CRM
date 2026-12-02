@@ -6,8 +6,8 @@ test('the follow-up form asks for priority and a reminder, and locks the engagem
 });
 test('the thread shows a task card under the message, with Mark as done for the assignee only, and labels system messages',()=>{
  const m=read('staff-messenger.mjs'),css=read('staff-pilot.css');
- assert.match(m,/function followupCards\(m\)/);assert.match(m,/f\.can_complete\?`<button[^`]+data-msgr="followup-done"/);
+ assert.match(m,/function followupCards\(m\)/);assert.match(m,/f\.can_complete\?`<button[^`]+data-msgr="followup-done"/);assert.match(m,/data-msgr="followup-push"/);assert.match(m,/Completion note \(required\)/);assert.match(m,/communication_followup_deadline/);
  assert.match(m,/communication_followup_complete/);assert.match(m,/m\.system_kind\?'PCL System'/);assert.match(m,/if\(m\.system_kind\)return ''/);
  assert.match(css,/\.messenger-taskcard\.late/);assert.match(css,/\.messenger-bubble\.system/);
- assert.match(read('staff-pilot.html'),/followups=2/);
+ assert.match(read('staff-pilot.html'),/followups=3/);
 });

@@ -5,7 +5,7 @@ import {createCalls,callsSupported} from './staff-chat-call.mjs?v=20261126-agora
 // and the existing project / task discussions in one list. Messages stay immutable and private; a System Administrator
 // manages groups and members but never reads a chat they are not in.
 import {observeMessengerThread} from './staff-messenger-thread.mjs?v=20261119-workspace';
-import {openFollowupForm} from './staff-communication-followups.mjs?v=2';
+import {openFollowupForm,openCardDialog} from './staff-communication-followups.mjs?v=3';
 
 const filters=['All','Unread','Direct','Groups'];
 const fileTypes='.pdf,.csv,.xlsx,.docx,.png,.jpg,.jpeg';
@@ -166,9 +166,11 @@ export function createMessenger(ctx){
  function followupCards(m){
   return (m.followups||[]).map(f=>{
    const done=f.status==='Completed',tone=done?'done':f.overdue?'late':'';
-   const action=f.can_complete?`<button type="button" class="messenger-tool messenger-card-done" data-msgr="followup-done" data-id="${esc(f.followup_id)}">Mark as done</button>`:'';
+   const action=(f.can_push?`<button type="button" class="messenger-tool" data-msgr="followup-push" data-id="${esc(f.followup_id)}" data-due="${esc(f.due_on||'')}">Push deadline</button>`:'')+(f.can_complete?`<button type="button" class="messenger-tool messenger-card-done" data-msgr="followup-done" data-id="${esc(f.followup_id)}">Complete task</button>`:'');
+   const move=f.last_move?`<small>Deadline moved ${f.moves>1?f.moves+' times; last: ':''}${esc(cardDue(f.last_move.old_due_on))} to ${esc(cardDue(f.last_move.new_due_on))} by ${esc(f.last_move.by||'staff')}. Reason: ${esc(f.last_move.reason)}</small>`:'';
+   const note=done&&f.completion_note?`<small>Note: ${esc(f.completion_note)}</small>`:'';
    return `<div class="messenger-taskcard ${tone}" role="group" aria-label="Follow-up task: ${esc(f.title)}"><div><b>${done?'✓ Done':f.status==='Requested'?'Follow-up requested':'Task created'}: ${esc(f.title)}</b>
-    <small>${f.assignee?'Assigned to '+esc(f.assignee)+' · ':''}Due ${esc(cardDue(f.due_on))}${f.overdue?' · Overdue':''} · ${esc(f.priority)} priority</small></div>${action}</div>`;
+    <small>${f.assignee?'Assigned to '+esc(f.assignee)+' · ':''}Due ${esc(cardDue(f.due_on))}${f.overdue?' · Overdue':''} · ${esc(f.priority)} priority</small>${move}${note}</div><div class="messenger-taskcard-actions">${action}</div></div>`;
   }).join('');
  }
  function messageTools(m){
@@ -520,10 +522,11 @@ export function createMessenger(ctx){
   if(a==='bottom'){threadDisplay?.toBottom();document.querySelector('#messengerMessages')?.focus({preventScroll:true});return;}
   if(a==='latest')return openChannel(state.selected);
   if(a==='followup')return createFromMessage(state.selected,id);
-  if(a==='followup-done'){
-   b.disabled=true;
-   return request({action:'communication_followup_complete',followup_id:id}).then(()=>live(state.selected)).catch(error=>{b.disabled=false;report(error.message||'The follow-up could not be completed.');});
-  }
+  if(a==='followup-done')return openCardDialog({esc,title:'Complete task',help:'Say how this was resolved. The note is kept in the chat and on the task record.',noteLabel:'Completion note (required)',submitLabel:'Confirm',
+   run:values=>request({action:'communication_followup_complete',followup_id:id,note:values.note}).then(()=>live(state.selected))});
+  if(a==='followup-push')return openCardDialog({esc,title:'Push deadline',help:'The old date, the new date and your reason are recorded and posted in the chat.',noteLabel:'Reason (required)',submitLabel:'Change deadline',withDate:true,
+   minDate:new Date().toLocaleDateString('en-CA',{timeZone:'Africa/Nairobi'}),
+   run:values=>request({action:'communication_followup_deadline',followup_id:id,new_due_on:values.new_due_on,reason:values.note}).then(()=>live(state.selected))});
   if(a==='mention-pick'){pickMention(b);return;}
   if(a==='attach'){document.querySelector('#messengerFiles')?.click();return;}
   if(a==='record'){void toggleRecording(b);return;}

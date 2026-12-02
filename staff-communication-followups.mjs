@@ -144,3 +144,28 @@ export async function openFollowupForm({esc,request,channelId,messageId,followup
  dialog.showModal();
  (project.disabled?fields.title:project).focus();
 }
+
+// A small form for the two card actions: a reason or note is always required, and a new date when moving a deadline.
+export function openCardDialog({esc,title,help,noteLabel,submitLabel,withDate=false,minDate='',run}){
+ if(document.querySelector('.followup-dialog'))return;
+ const dialog=document.createElement('dialog'),opener=document.activeElement;
+ dialog.className='followup-dialog';dialog.setAttribute('aria-labelledby','followupCardTitle');
+ dialog.innerHTML=`<form><h2 id="followupCardTitle">${esc(title)}</h2><p>${esc(help)}</p>
+  ${withDate?`<label>New deadline<input name="new_due_on" type="date" required min="${esc(minDate)}"></label>`:''}
+  <label>${esc(noteLabel)}<textarea name="note" required minlength="5" maxlength="1000" rows="4"></textarea></label>
+  <p role="status" data-result></p><div class="actions"><button type="button" data-close>Cancel</button><button type="submit" class="primary">${esc(submitLabel)}</button></div></form>`;
+ const form=dialog.querySelector('form'),result=form.querySelector('[data-result]'),save=form.querySelector('[type=submit]'),close=form.querySelector('[data-close]');
+ close.addEventListener('click',()=>dialog.close());
+ dialog.addEventListener('cancel',event=>{if(form.getAttribute('aria-busy')==='true')event.preventDefault();});
+ dialog.addEventListener('close',()=>{dialog.remove();if(opener?.isConnected)opener.focus();},{once:true});
+ form.addEventListener('submit',async event=>{
+  event.preventDefault();
+  const values=Object.fromEntries(new FormData(form));
+  if(String(values.note||'').trim().length<5){result.textContent='Write at least 5 characters.';return;}
+  save.disabled=true;close.disabled=true;form.setAttribute('aria-busy','true');result.textContent='Saving…';
+  try{await run(values);dialog.close();}
+  catch(error){result.textContent=error.message||'This could not be saved.';save.disabled=false;}
+  finally{form.setAttribute('aria-busy','false');close.disabled=false;}
+ });
+ document.body.append(dialog);dialog.showModal();form.elements[withDate?'new_due_on':'note'].focus();
+}
