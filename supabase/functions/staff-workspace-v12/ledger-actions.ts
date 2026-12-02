@@ -7,6 +7,7 @@ import {chartCatalogue,approvedChart,chartMessage,requireChartAccount} from './c
 import {suggestAccount,normaliseName} from './opening-tb-suggest.mjs';
 import {openingStructure,SECTIONS} from './opening-structure.mjs';
 import {fail,uuid,text,choice,date,revision} from './validation.mjs';
+import {proposeOpening,openingVariance} from './opening-from-prior-rules.mjs';
 import {digest} from './improvement-actions.ts';
 import {declarationAction} from './declaration-actions.ts';
 import {annualGate,annualBanner} from './annual-gate-rules.mjs';
@@ -507,6 +508,41 @@ export async function ledgerAction(tx:any,a:any,p:any,storage:any){
  }
  if(project.status==='Archived')fail(400,'Archived projects cannot change client working papers.');
  if(p.action==='ledger_stock_read')return await stockRollsRead(tx,l);
+
+ if(p.action==='ledger_opening_propose'){
+  // Proposes this year's opening balances from the posted closing position of the year before it. Preview shows the lines and any difference to an opening journal that already exists;
+  // save creates a Draft Opening journal (never posted here). A different Manager or Partner reviews and posts it through the usual opening journal steps.
+  leader(a);
+  const src=one(await tx`select * from erp_private.ledger_periods where period_id=${uuid(p.source_period_id)} and client_id=${l.client_id}`);
+  if(day(src.ends_on)>=day(l.starts_on)||new Date(Date.parse(day(src.ends_on))+86400000).toISOString().slice(0,10)!==day(l.starts_on))fail(400,'Choose the financial year that ends the day before this year starts.');
+  const posted=await tx`select ln.account_code,ln.debit,ln.credit from erp_private.ledger_lines ln join erp_private.ledger_journals j using(journal_id) where j.period_id=${src.period_id} and j.status='Posted' and ln.account_code is not null`;
+  if(!posted.length)fail(400,'The previous year has no posted entries to carry forward.');
+  const accounts=await catalogue(tx),prop=proposeOpening({accounts,lines:posted,entityType:l.entity_type});
+  if(prop.unknown_accounts.length)fail(400,`These accounts are not in the master catalogue, so the proposal stops: ${prop.unknown_accounts.slice(0,10).join(', ')}.`);
+  if(!prop.lines.length)fail(400,'The previous year has no balances to carry forward.');
+  if(!prop.balanced)fail(409,'The carried-forward balances do not balance. Review the previous year before proposing.');
+  const existingJ=await tx`select journal_id,status,reference from erp_private.ledger_journals where period_id=${l.period_id} and kind='Opening' and status<>'Reversed' order by created_at`;
+  const existingLines=existingJ.length?await tx`select ln.account_code,ln.debit,ln.credit from erp_private.ledger_lines ln where ln.journal_id=any(${tx.array(existingJ.map((x:any)=>x.journal_id))}::uuid[]) and ln.account_code is not null`:[];
+  const variance=existingJ.length?openingVariance(prop.lines,existingLines):[];
+  const base={ok:true,source_period_id:src.period_id,lines:prop.lines,total_debit:prop.total_debit,total_credit:prop.total_credit,profit_moved_to_retained:prop.profit_moved,retained_account:prop.retained_account,existing_opening:existingJ.map((x:any)=>({journal_id:x.journal_id,status:x.status,reference:x.reference})),variance};
+  if(p.mode!=='save')return {...base,saved:false};
+  if(existingJ.length)fail(409,'An opening journal already exists for this year. Compare it with the proposal (differences are listed) and correct it through the opening journal steps.');
+  if(p.confirm_proposal!==true)fail(400,'Confirm that these closing balances are the ones to carry forward.');
+  const items=normaliseLines(prop.lines,accounts,{allowUnmapped:true,opening:true,entityType:l.entity_type});
+  for(const code of [...new Set(items.filter((x:any)=>x.account_code).map((x:any)=>String(x.account_code)))]){
+   let ok:any=await openingAccountApproved(tx,a,project.client_id,code,day(l.starts_on));
+   if(!ok.ok&&ok.reason==='none'){
+    await requireChartAccount(tx,project.client_id,code,day(l.starts_on));
+    const acct=accounts.find((x:any)=>x.code===code);
+    if(acct){await tx`insert into erp_private.client_account_mappings(client_id,source_account_code,source_account_name,erp_account_code,effective_from,status,created_by) values(${project.client_id},null,${acct.name},${code},${day(l.starts_on)},'Draft',${a.staff_id})`;ok={ok:true};}
+   }
+   if(!ok.ok)fail(400,openingAccountMessage(code,day(l.starts_on),ok));
+  }
+  const year=day(l.starts_on).slice(0,4);
+  const made=await newJournal(tx,a,l,'Opening',{reference:'OPEN-'+year+'-CARRIED',journal_date:day(l.starts_on),description:`Opening balances carried forward from the year ended ${day(src.ends_on)}`,evidence:`Closing balances of ledger period ${src.period_id}, ${posted.length} posted lines`},items,{kind:'Prior year closing',source_period_id:src.period_id,source_period_end:day(src.ends_on),posted_lines:posted.length,profit_moved_to_retained:prop.profit_moved,retained_account:prop.retained_account.code});
+  await tx`insert into erp_private.audit_events(actor_auth_id,database_role,table_name,action,record_key,after_values) values(${a.auth_user_id},current_user,'ledger_journals','OPENING_PROPOSED_FROM_PRIOR_YEAR',${made.journal_id},${tx.json({source_period_id:src.period_id,lines:items.length,profit_moved_to_retained:prop.profit_moved})})`;
+  return {...base,saved:true,journal_id:made.journal_id};
+ }
  if(p.action==='ledger_stock_propose'){
   const plan=await stockJournalPlan(tx,l,p.control_id),items=normaliseLines(plan.lines,await catalogue(tx),{});
   return await newJournal(tx,a,l,'Stock',{reference:plan.reference,journal_date:plan.journal_date,description:plan.description,evidence:plan.evidence},items,plan.snapshot);

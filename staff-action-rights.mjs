@@ -25,7 +25,7 @@ const groups=[
  ['priorbilling','billing_wip','Billing from the previous system',leaders,{view:['prior_billing_batches','prior_billing_client'],create:['prior_billing_stage','prior_receipt_add'],approve:['prior_billing_decide'],reverse:['prior_receipt_reverse']},{approve:['PARTNER']}],
  ['journal','projects','Journals and opening balances',staff,{
   view:['ledger_journal_read','ledger_account_read'],
-  create:['ledger_journal_save','ledger_import_commit','ledger_generate_sources','ledger_period_import_create','ledger_payroll_create','ledger_payroll_journal_create','ledger_depreciation_create','ledger_stock_propose','ledger_withholding_create','ledger_supplier_build'],
+  create:['ledger_journal_save','ledger_opening_propose','ledger_import_commit','ledger_generate_sources','ledger_period_import_create','ledger_payroll_create','ledger_payroll_journal_create','ledger_depreciation_create','ledger_stock_propose','ledger_withholding_create','ledger_supplier_build'],
   edit:['ledger_journal_metadata','ledger_journal_line_fix','ledger_journal_refresh'], submit:['ledger_journal_submit'],
   review:['ledger_journal_check'],post:['ledger_journal_review'],reverse:['ledger_reverse','sales_amend_prepare','sales_legacy_prepare'],
  },{review:[...leaders,'SUPERVISOR'],post:leaders,reverse:leaders}],
