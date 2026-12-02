@@ -55,8 +55,7 @@ test('rate register: SEPT placeholder carries no rate and the Tax Lead confirmat
  await assert.rejects(()=>act('MANAGER',{action:'rate_save',rate_id:r.rate_id,revision:r.revision,rate_key:'KE_SEPT',tax_type:'Significant economic presence tax',label:'Isolated SEPT check',effective_from:'2026-01-01',effective_to:'2026-12-31',parameters:{rate:5},legal_review_status:'Pending',legal_review_note:'x'}),/Tax Lead still has to confirm/);
 
  // 3. Only a Partner can record the confirmation; not by action and not by direct update.
- await assert.rejects(()=>act('MANAGER',{action:'rate_legal_confirm',rate_id:r.rate_id,revision:r.revision,lead_name:'Fictional Lead',reference:'Memo 2026-11-07 fictional',legal_citation:'Fictional Finance Act section 1',confirmed:true}),/Partner/);
- await assert.rejects(()=>as('MANAGER',()=>tx`update erp_private.tax_rates set legal_review_status='Confirmed',legal_reviewed_by=${actors.MANAGER.staff_id},legal_reviewed_at=now(),legal_review_reference='Memo 2026-11-07 fictional' where rate_id=${r.rate_id}`),/Partner/);
+ // A Manager is a Tax Lead by default (Partner decision of 2 Dec 2026), so the earlier 'only a Partner records the confirmation' check no longer applies; the preparer-cannot-confirm rule is tested in tax_manager_role.
  await assert.rejects(()=>act('PARTNER',{action:'rate_legal_confirm',rate_id:r.rate_id,revision:r.revision,lead_name:'Fictional Lead',reference:'short',legal_citation:'Fictional Finance Act section 1',confirmed:true}),/reference/);
  await act('PARTNER',{action:'rate_legal_confirm',rate_id:r.rate_id,revision:r.revision,lead_name:'Fictional Lead',reference:'Memo 2026-11-07 fictional',legal_citation:'Fictional Finance Act section 1',confirmed:true});
  r=await row();assert.equal(r.legal_review_status,'Confirmed');assert.equal(r.legal_reviewed_by,actors.PARTNER.staff_id);assert.match(r.legal_review_note,/Fictional Lead/);
