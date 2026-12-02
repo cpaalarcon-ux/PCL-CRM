@@ -23,7 +23,7 @@ test('run onboarding: each client gets only the preparing step it is at; decider
  const run={operation:'ONBOARD_RUN',source_kind:'BRS',source_note:'',effective_from:'2026-01-01',note:'',rows};
  // A meets the minimum and has not been sent. B has sections waiting for a decision. C has approved sections but no approved activity for a chart.
  await tx`insert into erp_private.beneficial_owners(client_id,full_name,identity_reference,ownership_percentage,control_basis,created_by) values(${A},'Fictional Owner','Not recorded: identity document not yet sighted',100,'Director',${actors.MANAGER.staff_id})`;
- await tx`insert into erp_private.client_contacts(client_id,full_name,role_in_decision) values(${A},'Fictional Contact','Decision Maker')`;
+ await tx`insert into erp_private.client_contacts(client_id,full_name,email_address,role_in_decision) values(${A},'Alpha Contact','alpha@example.test','Decision Maker'),(${B},'Beta Contact','beta@example.test','Decision Maker'),(${C},'Gamma Contact','gamma@example.test','Decision Maker')`;
  await tx`insert into erp_private.client_field_facts(client_id,field_key,value,source_kind,recorded_by) values(${A},'registration_number','CPR/2015/123456','Client statement',${actors.MANAGER.staff_id})`;
  await db.exec('set session_replication_role=replica');
  for(const code of ['identity','registration','ownership','contacts']){

@@ -1,12 +1,13 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {minimumState,nextActions,readyForActivation,MINIMUM,yearEndLabel} from '../supabase/functions/staff-workspace-v12/client-glance-rules.mjs';
-const full={company_name:'Fictional Ltd',kra_pin:'P000000041A',entity:'Limited Company',registration_number:'PVT-1',registration_source:'Document',owners:2,kyc_verified:true,pep_status:'Not a PEP',activities:1,lead_activity_code:null,year_end_confirmed:true,year_end_known:true};
-test('glance: the four activation items and their states',()=>{
- assert.deepEqual(MINIMUM.map(m=>m[0]),['identity','owners_kyc','activities','year_end']);
- const done=minimumState(full);assert.deepEqual(done,{identity:'Done',owners_kyc:'Done',activities:'Done',year_end:'Done'});assert.equal(readyForActivation(done),true);assert.deepEqual(nextActions(done),[]);
+const full={company_name:'Fictional Ltd',kra_pin:'P000000041A',entity:'Limited Company',registration_number:'PVT-1',registration_source:'Document',owners:2,kyc_verified:true,pep_status:'Not a PEP',activities:1,lead_activity_code:null,year_end_confirmed:true,year_end_known:true,usable_contact:true};
+test('glance: activation requires all setup items, including a usable contact',()=>{
+ assert.deepEqual(MINIMUM.map(m=>m[0]),['identity','owners_kyc','activities','year_end','contacts']);
+ const done=minimumState(full);assert.deepEqual(done,{identity:'Done',owners_kyc:'Done',activities:'Done',year_end:'Done',contacts:'Done'});assert.equal(readyForActivation(done),true);assert.deepEqual(nextActions(done),[]);
+ const withoutContact=minimumState({...full,usable_contact:false});assert.equal(readyForActivation(withoutContact),false);assert.equal(nextActions(withoutContact)[0].key,'contacts');
  const proposed=minimumState({...full,registration_source:'Client statement',kyc_verified:false,activities:0,lead_activity_code:'WHL',year_end_confirmed:false});
- assert.deepEqual(proposed,{identity:'Proposed',owners_kyc:'Proposed',activities:'Proposed',year_end:'Proposed'});assert.equal(readyForActivation(proposed),false);
- const none=minimumState({company_name:'X Ltd',entity:'Limited Company',owners:0});assert.deepEqual(none,{identity:'Missing',owners_kyc:'Missing',activities:'Missing',year_end:'Missing'});
+ assert.deepEqual(proposed,{identity:'Proposed',owners_kyc:'Proposed',activities:'Proposed',year_end:'Proposed',contacts:'Done'});assert.equal(readyForActivation(proposed),false);
+ const none=minimumState({company_name:'X Ltd',entity:'Limited Company',owners:0});assert.deepEqual(none,{identity:'Missing',owners_kyc:'Missing',activities:'Missing',year_end:'Missing',contacts:'Missing'});
  assert.equal(minimumState({...full,entity:'Sole proprietor',registration_number:'',owners:0}).identity,'Done','a sole proprietor needs no registration number');
  assert.equal(minimumState({...full,kyc_verified:true,pep_status:''}).owners_kyc,'Proposed','verified KYC with no PEP status is not done');
 });
@@ -25,7 +26,7 @@ test('glance: next actions come from states and open flags only',()=>{
 });
 
 import fs from 'node:fs';
-test('activation checks the same four items the glance page shows, and keeps the existing checks',()=>{
+test('activation checks the same items the glance page shows, and keeps the existing checks',()=>{
  const eng=fs.readFileSync(new URL('../supabase/functions/staff-workspace-v12/engagement-actions.ts',import.meta.url),'utf8');
  assert.match(eng,/clientMinimum\(tx,project\.client_id,clientRow\)/);assert.match(eng,/Complete the client set-up before activation/);
  for(const keep of ['Verify the current client KYC file before activation','Record the engagement letter and have it confirmed'])assert.ok(eng.includes(keep),'kept: '+keep);

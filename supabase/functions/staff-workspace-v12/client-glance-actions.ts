@@ -1,6 +1,7 @@
 import {uuid} from './validation.mjs';
 import {one} from './suite-actions.ts';
 import {minimumState,nextActions,readyForActivation,MINIMUM} from './client-glance-rules.mjs';
+import {clientsWithUsableContact} from './client-contact-readiness.ts';
 export {MINIMUM};
 // Client at a glance (29 Nov 2026): one read that gathers what is already recorded about a client and says what is still needed.
 // It changes nothing. Every staff role that can see the client can read it; the flags and the year-end history are shown to Managers and Partners only.
@@ -36,7 +37,7 @@ export async function clientMinimum(tx:any,cid:string,c:any){
  const lead=(await tx`select lead_id,expected_year_end,entity_type,registration_number,directors,activity_code,engagement_scope,proposed_fee,fee_frequency,service_code from erp_private.leads where client_id=${cid} and deleted_at is null limit 1`)[0]||null;
  const ye=(await tx`select year_end_month,source,source_reference,confirmed_by,confirmed_at from erp_private.client_year_end_confirmations where client_id=${cid} order by confirmed_at desc limit 1`)[0]||null;
  const reg=fact('registration_number');
- const states=minimumState({company_name:c.company_name,kra_pin:c.kra_pin,entity:c.legal_entity_type||lead?.entity_type,registration_number:reg?.value||lead?.registration_number,registration_source:reg?.source_kind||(lead?.registration_number?'Client statement':null),registration_reference_verified:kyc?.registration_reference_verified,
+ const states=minimumState({company_name:c.company_name,kra_pin:c.kra_pin,usable_contact:(await clientsWithUsableContact(tx,[cid])).has(cid),entity:c.legal_entity_type||lead?.entity_type,registration_number:reg?.value||lead?.registration_number,registration_source:reg?.source_kind||(lead?.registration_number?'Client statement':null),registration_reference_verified:kyc?.registration_reference_verified,
   owners,kyc_verified:!!kyc?.verified_by,pep_status:kyc?.pep_status,activities:activities.length,lead_activity_code:lead?.activity_code,year_end_confirmed:!!ye,year_end_known:!!(c.year_end_month||lead?.expected_year_end)});
  return {states,facts,kyc,owners,activities,obligations,lead,ye};
 }

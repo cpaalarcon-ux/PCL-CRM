@@ -11,7 +11,7 @@ export function createGlanceUI(ctx){
  const SOURCES=[['BRS','BRS (company registry)'],['KRA','KRA (iTax profile)'],['CLIENT','The client']];
  const badge=s=>`<span class="badge ${s==='Done'?'good':s==='Proposed'?'warn':'bad'}">${esc(s==='Done'?'Done':s==='Proposed'?'Proposed':'Missing')}</span>`;
  const btn=(a,l,id='',extra='')=>`<button type="button" data-glance="${a}" data-id="${esc(id)}" ${extra}>${esc(l)}</button>`;
- const NAMES={identity:'Legal identity',owners_kyc:'Owners and KYC',activities:'Services and activities',year_end:'Year end'};
+ const NAMES={identity:'Legal identity',owners_kyc:'Owners and KYC',activities:'Services and activities',year_end:'Year end',contacts:'Client contact details'};
  function html(x){
   const c=x.client,id=c.client_id,m=x.minimum;
   const ye=x.year_end?`${esc(MONTHS[x.year_end.month-1])} · confirmed by ${esc(x.year_end.confirmed_by_name||'a Manager')} against ${esc(x.year_end.source)} (${esc(x.year_end.reference)}) on ${esc(shortDate(x.year_end.confirmed_at))}`:(c.year_end_month?`${esc(MONTHS[c.year_end_month-1])} on the record, <b>not yet confirmed</b>`:'Not recorded');
