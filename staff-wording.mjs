@@ -22,8 +22,10 @@ export function createWordingUI(ctx,{payload,show,onChange}){
  async function open(){
   data=await request(payload('ledger_wording_read'));
   const list=data.disclosures,state=data.complete?'<p><span class="badge good">All wording and disclosures approved</span></p>':'<p><span class="badge red">Not complete</span></p>';
-  show('Wording and disclosures',`<p class="info full">${esc(data.note)}</p>${data.locked?'<p class="error" role="alert">The pack is locked by an audit, so nothing here can change until a Partner ends the lock.</p>':''}${state}${data.problems.length?`<ul class="error" role="alert">${data.problems.map(p=>`<li>${esc(p)}</li>`).join('')}</ul>`:''}<div class="actions">${btn('library','Standard wording library for '+(data.edition||'this edition'))}</div><h3>Disclosures for this year</h3>${list.map((d,i)=>disclosureHtml(d,i,list.length)).join('')}<h3>How the wording reads now</h3>${data.sections.map(sectionHtml).join('')||'<p class="missing">Nothing to show yet.</p>'}${checklistHtml(data.checklist)}`);
+  show('Wording and disclosures',`<p class="info full">${esc(data.note)}</p>${data.locked?'<p class="error" role="alert">The pack is locked by an audit, so nothing here can change until a Partner ends the lock.</p>':''}${state}${data.problems.length?`<ul class="error" role="alert">${data.problems.map(p=>`<li>${esc(p)}</li>`).join('')}</ul>`:''}<div class="actions">${btn('library','Standard wording library for '+(data.edition||'this edition'))}</div><h3>Disclosures for this year</h3>${list.map((d,i)=>disclosureHtml(d,i,list.length)).join('')}<h3>How the wording reads now</h3>${data.sections.map(sectionHtml).join('')||'<p class="missing">Nothing to show yet.</p>'}${checklistHtml(data.checklist)}<h3>Applicability</h3>${rulesHtml(data.rules)}${signoffHtml(data.signoff)}`);
  }
+ const signoffHtml=so=>!so?'':`<section class="card section-space"><h4>Partner sign-off <span class="badge ${so.status==='Signed'?'good':so.status==='Re-review needed'?'red':'warn'}">${esc(so.status)}</span></h4><p class="muted"><small>${esc(so.label)}${so.signed_by?'. Signed by '+esc(so.signed_by)+(so.signed_at?' on '+esc(shortDate(so.signed_at)):''):''}.</small></p>${so.can_sign?btn('signoff',so.status==='Re-review needed'?'Sign off the changed wording':'Sign off this wording'):''}</section>`;
+ const rulesHtml=r=>!r||!r.length?'':`<section class="card section-space"><h4>What applies to this client <small class="muted">from the trial balance, through the approved account map</small></h4><ul>${r.map(x=>`<li><strong>${esc(x.label)}</strong>: ${x.applies?'applies':'does not apply'}. <small class="muted">${esc(x.reason)}${x.accounts&&x.accounts.length?' Accounts: '+x.accounts.slice(0,6).map(a=>esc(a.code)+' '+esc(a.name)).join(', ')+(x.accounts.length>6?' and '+(x.accounts.length-6)+' more':''):''}</small></li>`).join('')}</ul></section>`;
  const libRow=e=>{
   const sel=data&&lib.can_review&&e.draft?`<label><input type="checkbox" data-wsel value="${esc(e.draft.wording_id)}"> Select</label>`:'';
   const prep=lib.can_prepare?btn('lib-edit',e.draft||e.approved?'Edit and prepare':'Prepare',e.code+'|'+e.variant):'';
@@ -37,6 +39,7 @@ export function createWordingUI(ctx,{payload,show,onChange}){
  const selected=()=>[...document.querySelectorAll('[data-wsel]:checked')].map(x=>x.value);
  const handlers={
   library:()=>openLibrary(),back:()=>open(),
+  async signoff(){await request({...payload('ledger_wording_signoff')});await open();},
   declare(code){
    const d=data.disclosures.find(x=>x.code===code),prev=d.draft||d.approved||d.returned,fd=prev&&prev.form_data||{};
    // A disclosure with a form is declared from its fields; the server writes the text from them. The preparer can still write it by hand or declare nothing to report where that is allowed.

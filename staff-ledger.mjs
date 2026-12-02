@@ -9,7 +9,7 @@ import {createStatementVersionsUI} from './staff-statement-versions.mjs?v=202611
 import {createPartnerSharesUI} from './staff-partner-shares.mjs?v=20261122-pshare-v1';
 import {createNotesUI} from './staff-notes.mjs?v=20261122-notes-v1&rev=20261119-nav';
 import {createAuditLockUI} from './staff-audit-lock.mjs?v=20261124-audit-v1&rev=20261119-nav';
-import {createWordingUI} from './staff-wording.mjs?v=20261126-wording-v1';
+import {createWordingUI} from './staff-wording.mjs?v=20261202-wording-v2';
 import {createPagesUI} from './staff-pages.mjs?v=20261128-pages-v1';
 import {createSchedulesUI} from './staff-schedules.mjs?v=20261129-sched-v1&rev=20261119-nav';
 import {createTbMultiUI} from './staff-tb-multi.mjs?v=20261130-tbmulti-v1';
