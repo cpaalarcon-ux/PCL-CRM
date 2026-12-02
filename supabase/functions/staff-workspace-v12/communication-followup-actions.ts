@@ -1,7 +1,7 @@
 import {choice,date,fail,text,uuid} from './validation.mjs';
 import {projectEditor} from './workspace-rules.mjs';
 
-const actions=new Set(['communication_followup_list','communication_followup_options','communication_followup_create','communication_followup_complete']);
+const actions=new Set(['communication_followup_list','communication_followup_options','communication_followup_create','communication_followup_complete','communication_followup_deadline']);
 export const PRIORITIES=['Low','Medium','High','Critical'];
 export const REMINDERS=[['SAME_DAY','On the due date'],['1_DAY','1 day before'],['2_DAYS','2 days before']];
 const one=(rows:any[])=>{
@@ -81,17 +81,24 @@ export async function communicationFollowupAction(tx:any,a:any,p:any,run:(p:any)
   ]);
   return {items:[...tasks,...requests,...correspondence,...tickets]};
  }
+ if(p.action==='communication_followup_deadline'){
+  if(!await can('communication_followup_deadline'))fail(403,'Your account cannot change follow-up deadlines.');
+  const old=(await tx`select erp_private.followup_deadline_push(${uuid(p.followup_id)}::uuid,${date(p.new_due_on)}::date,${text(p.reason||'',1000,false)}) old`)[0].old;
+  return {ok:true,old_due_on:old};
+ }
  if(p.action==='communication_followup_complete'){
   if(!await can('communication_followup_complete'))fail(403,'Your account cannot close follow-ups.');
   // Only the person the task is assigned to can close it here, and only a task with no review workflow. The task's own rules do the closing.
+  const note=text(p.note||'',1000,false).trim();
+  if(note.length<5)fail(400,'Add a completion note (at least 5 characters) saying how this was resolved.');
   const [row]=await tx`select f.followup_id,t.task_id,t.revision::text revision,t.assigned_to,t.status,coalesce(w.profile,'Supporting task') profile
    from erp_private.communication_followups f join erp_private.tasks t using(task_id) left join erp_private.task_procedures w on w.task_id=t.task_id
    where f.followup_id=${uuid(p.followup_id)} and t.deleted_at is null`;
   if(!row||row.assigned_to!==a.staff_id)fail(403,'Only the person this task is assigned to can mark it done here.');
   if(row.profile!=='Supporting task')fail(400,'This task has a review step. Open the task to submit it.');
   if(row.status==='Completed')return {ok:true,already:true};
-  await run({action:'task_status',task_id:row.task_id,revision:row.revision,status:'Completed'});
-  await tx`select erp_private.followup_done_post(${row.followup_id}::uuid)`;
+  await run({action:'task_status',task_id:row.task_id,revision:row.revision,status:'Completed',blocked_reason:note});
+  await tx`select erp_private.followup_done_post(${row.followup_id}::uuid,${note})`;
   return {ok:true};
  }
  if(!sourceAllowed)fail(403,'Your account cannot create or request a follow-up from Messenger.');

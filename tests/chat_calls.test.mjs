@@ -155,7 +155,7 @@ test('one-to-one voice and video calls: set-up, answer, decline, missed, busy, p
     // The live dispatcher turns a Completed status on a supporting task into this capture step; the test calls that step directly.
     if(payload.action!=='task_status')return workspaceAction(tx,a,payload);
     const w=(await tx`select revision::text revision from erp_private.task_procedures where task_id=${payload.task_id}`)[0];
-    return procedureAction(tx,a,{action:'procedure_action',task_id:payload.task_id,revision:w.revision,operation:'capture',message:'Supporting capture completed from status update.'},async()=>undefined);
+    return procedureAction(tx,a,{action:'procedure_action',task_id:payload.task_id,revision:w.revision,operation:'capture',message:payload.blocked_reason||'Supporting capture completed from status update.'},async()=>undefined);
    },async key=>!denied.includes(key)));
   const read=role=>action(role,'list');
   const setClientStatus=status=>as('PARTNER',()=>tx`select erp_private.client_status_set(${C},${status},'Verify held follow-ups in the test workspace',true)`);
@@ -238,17 +238,39 @@ test('one-to-one voice and video calls: set-up, answer, decline, missed, busy, p
    assert.equal((await tx`select count(*)::int n from erp_private.notifications where event_key like ${'followup-overdue:%'}`)[0].n,2);
    assert.equal((await tx`select count(*)::int n from erp_private.notifications where event_key like ${'followup-overdue-partner:%'}`)[0].n,1);
    assert.equal((await cardOf('PARTNER')).overdue,true);
+   // re-dating: the date moves, the history keeps who and why, the chat says so, and the clock for reminders starts again
+   const fid0=(await tx`select followup_id from erp_private.communication_followups where task_id=${made.task_id}`)[0].followup_id;
+   const push=(role,f={},denied=[])=>action(role,'deadline',{followup_id:fid0,new_due_on:day(10),reason:'Waiting for the KRA response',...f},denied);
+   await assert.rejects(()=>push('ASSISTANT'),/Only the assignee/);
+   await assert.rejects(()=>push('ASSISTANT2',{new_due_on:day(-1)}),/today or later/);
+   await assert.rejects(()=>push('ASSISTANT2',{reason:'ok'}),/at least 5/);
+   await assert.rejects(()=>push('ASSISTANT2',{},['communication_followup_deadline']),/cannot change/);
+   const moved=await push('ASSISTANT2');assert.equal(moved.ok,true);assert.ok(moved.old_due_on);
+   await assert.rejects(()=>push('ASSISTANT2'),/already the deadline/);
+   const hist=(await tx`select old_due_on::text o,new_due_on::text n,reason,changed_by from erp_private.task_deadline_history where task_id=${made.task_id}`);
+   assert.deepEqual([hist.length,hist[0].n,hist[0].reason,hist[0].changed_by],[1,day(10),'Waiting for the KRA response',assignee]);
+   await assert.rejects(()=>tx`update erp_private.task_deadline_history set reason='edited later'`,/./,'history cannot be rewritten');
+   sys=await last();assert.equal(sys.system_kind,'FOLLOWUP_MOVED');assert.match(sys.body,/^Deadline changed: the follow-up task "Chase KRA reply" moved from \d\d\/\d\d\/\d{4} to \d\d\/\d\d\/\d{4} by Fictional ASSISTANT2\. Reason: Waiting for the KRA response/);
+   assert.equal((await tx`select count(*)::int n from erp_private.notifications where event_key like ${'followup-moved:%'}`)[0].n,1,'the requester is told; the person who moved it is not');
+   assert.deepEqual((await tx`select reminder_sent_at is null a,overdue_notified_at is null b from erp_private.communication_followups where followup_id=${fid0}`)[0],{a:true,b:true});
+   card=await cardOf('PARTNER');assert.deepEqual([card.due_on,card.overdue,card.moves,card.last_move.reason,card.can_push],[day(10),false,1,'Waiting for the KRA response',true]);
+   assert.equal((await cardOf('ASSISTANT')).can_push,false);
    // people cannot write system messages
    await assert.rejects(()=>as('ASSISTANT',()=>tx`insert into erp_private.discussion_messages(channel_id,request_id,author_id,body,system_kind) values(${channel},${id()},null,'Done: forged','FOLLOWUP_DONE')`));
    // only the assignee closes it from the card
    card=await cardOf('ASSISTANT');assert.deepEqual([card.title,card.priority,card.status,card.can_complete],['Chase KRA reply','Critical','Task created',false],'a colleague who cannot open the task still sees that one exists');
    const fid=(await tx`select followup_id from erp_private.communication_followups where task_id=${made.task_id}`)[0].followup_id;
-   await assert.rejects(()=>action('ASSISTANT','complete',{followup_id:fid}),/Only the person/);
-   await assert.rejects(()=>action('ASSISTANT2','complete',{followup_id:fid},['communication_followup_complete']),/cannot close/);
-   assert.deepEqual(await action('ASSISTANT2','complete',{followup_id:fid}),{ok:true});
+   await assert.rejects(()=>action('ASSISTANT','complete',{followup_id:fid,note:'Trying to close it'}),/Only the person/);
+   await assert.rejects(()=>action('ASSISTANT2','complete',{followup_id:fid,note:'Closing it now'},['communication_followup_complete']),/cannot close/);
+   await assert.rejects(()=>action('ASSISTANT2','complete',{followup_id:fid}),/completion note/);
+   await assert.rejects(()=>action('ASSISTANT2','complete',{followup_id:fid,note:'done'}),/completion note/);
+   assert.deepEqual(await action('ASSISTANT2','complete',{followup_id:fid,note:'CR12 retrieved from BRS and filed in the vault. Copy sent to the client.'}),{ok:true});
+   assert.deepEqual((await tx`select completion_note n,completed_by c from erp_private.communication_followups where followup_id=${fid}`)[0],{n:'CR12 retrieved from BRS and filed in the vault. Copy sent to the client.',c:assignee});
+   assert.equal((await tx`select count(*)::int n from erp_private.procedure_events where task_id=${made.task_id} and message like 'CR12 retrieved%'`)[0].n,1,'the note is on the task record too');
+   await assert.rejects(()=>push('PARTNER',{new_due_on:day(12)}),/already closed/);
    assert.equal((await tx`select status from erp_private.tasks where task_id=${made.task_id}`)[0].status,'Completed');
-   sys=await last();assert.equal(sys.system_kind,'FOLLOWUP_DONE');assert.match(sys.body,/^Done: the follow-up task "Chase KRA reply" was marked as completed by Fictional ASSISTANT2/);
-   assert.deepEqual(await action('ASSISTANT2','complete',{followup_id:fid}),{ok:true,already:true});
+   sys=await last();assert.equal(sys.system_kind,'FOLLOWUP_DONE');assert.match(sys.body,/^Done: the follow-up task "Chase KRA reply" was marked as completed by Fictional ASSISTANT2\. Note: CR12 retrieved/);
+   assert.deepEqual(await action('ASSISTANT2','complete',{followup_id:fid,note:'Repeat click on the same card'}),{ok:true,already:true});
    assert.equal((await tx`select count(*)::int n from erp_private.discussion_messages where system_kind='FOLLOWUP_DONE'`)[0].n,1,'recorded once');
    assert.equal((await cardOf('PARTNER')).status,'Completed');
    assert.equal((await tx`select erp_private.followup_scan() n`)[0].n,0,'a finished task is never chased');

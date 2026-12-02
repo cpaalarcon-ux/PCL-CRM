@@ -83,6 +83,10 @@ export async function discussionAction(tx:any,a:any,p:any,canArea:(area:string)=
      'status',case when f.task_id is null then 'Requested' when ft.task_id is null then 'Task created' else ft.status end,'assignee',fs.full_name,
      'due_on',case when f.task_id is null or ft.task_id is null then f.requested_due_on::text when not ft.redate_needed then (ft.due_at at time zone 'Africa/Nairobi')::date::text end,
      'overdue',case when f.task_id is null then f.requested_due_on<(now() at time zone 'Africa/Nairobi')::date when ft.task_id is null then false else (not ft.redate_needed and ft.due_at<now() and ft.status not in ('Completed','Cancelled')) end,
+     'can_push',coalesce(ft.status not in ('Completed','Cancelled') and coalesce(fw.stage,'')<>'Closed' and (ft.assigned_to=${a.staff_id} or f.requested_by=${a.staff_id} or (${['PARTNER','MANAGER'].includes(a.category_code)} and erp_private.project_allowed(f.project_id))),false),
+     'completion_note',f.completion_note,
+     'moves',(select count(*)::int from erp_private.task_deadline_history h where h.followup_id=f.followup_id),
+     'last_move',(select jsonb_build_object('old_due_on',h.old_due_on,'new_due_on',h.new_due_on,'reason',h.reason,'by',hs.full_name) from erp_private.task_deadline_history h left join erp_private.staff_members hs on hs.staff_id=h.changed_by where h.followup_id=f.followup_id order by h.changed_at desc limit 1),
      'can_complete',coalesce(ft.assigned_to=${a.staff_id} and ft.status not in ('Completed','Cancelled') and coalesce(fw.profile,'Supporting task')='Supporting task',false)) order by f.created_at) items
     from erp_private.communication_followups f left join erp_private.tasks ft on ft.task_id=f.task_id and ft.deleted_at is null
     left join erp_private.task_procedures fw on fw.task_id=ft.task_id left join erp_private.staff_members fs on fs.staff_id=ft.assigned_to
