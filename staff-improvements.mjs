@@ -66,10 +66,47 @@ export function createImprovementUI(ctx){
   const f=$('#setupSectionsForm');if(f)f.onsubmit=async e=>{e.preventDefault();const sections=collectSubmit(f);if(!sections.length){notice('Tick at least one section to submit.',true);return;}
    try{await request({action:'client_setup_section_submit',client_id:id,sections});notice('Submitted for review. You can carry on.');await setupReview(id);}catch(err){notice(err.message,true);}};
  }
+ async function setupAssignments(){
+  const r=await request({action:'client_setup_assignments_read'});
+  const formOpen=r.can_open?`<details><summary>Open setup assignments</summary><form id="setupAssignmentOpen" class="grid">
+   <label class="full">Client IDs (from the queue export)<textarea name="clients" required rows="4" placeholder="Paste one Client ID per line"></textarea></label>
+   <label>Preparer login ID<input name="preparer" required maxlength="40"></label>
+   <label>Reviewer login ID<input name="reviewer" required maxlength="40"></label>
+   <label class="full">Preparation instructions<textarea name="instructions" required rows="3" maxlength="1000"></textarea></label>
+   <button type="submit" class="primary">Open assignments</button></form></details>`:'';
+  const rows=r.rows.map(w=>{
+   const prep=w.state==='Prepare'&&w.preparer_id===r.staff_id,review=w.state==='Review'&&w.reviewer_id===r.staff_id;
+   const controls=prep||review?`<form data-setup-assignment="${esc(w.assignment_id)}" data-rev="${esc(w.revision)}">
+    <label>${prep?'Preparation note':'Review note'}<textarea name="note" rows="2" required maxlength="1000"></textarea></label>
+    ${prep?'<button type="submit" value="submit">Send to reviewer</button>':'<button type="submit" value="return">Return to preparer</button> <button type="submit" class="primary" value="complete">Complete review</button>'}</form>`:'';
+   return `<tr><td><button type="button" data-v3="setup-review" data-id="${esc(w.client_id)}">${esc(w.company_name)}</button><small>${esc(w.instructions)}</small></td>
+    <td>${esc(w.preparer_name)}<small>${esc(w.preparation_note||'')}</small></td>
+    <td>${esc(w.reviewer_name)}<small>${esc(w.review_note||'')}</small></td><td>${esc(w.state)}${controls}</td></tr>`;
+  }).join('');
+  show('Client setup assignments',`<p>Prepare and review client setup before an engagement or Opening Trial Balance is ready. Section, KYC and chart approvals are recorded in their own workflows.</p>
+   <button type="button" data-v3="setup-tasks">Set-up to-do list</button>${formOpen}
+   ${rows?`<div class="scroll"><table><thead><tr><th>Client</th><th>Preparer</th><th>Reviewer</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p>No client setup assignments.</p>'}`);
+  const host=$('#editorBody');
+  host.querySelectorAll('#setupAssignmentOpen, [data-setup-assignment]').forEach(f=>{f.onsubmit=async e=>{
+   e.preventDefault();
+   const submit=e.submitter, values=new FormData(f);
+   if(!submit)return;
+   const buttons=[...f.querySelectorAll('button[type="submit"]')];buttons.forEach(b=>b.disabled=true);
+   try{
+    if(f.id==='setupAssignmentOpen'){
+     const out=await request({action:'client_setup_assignments_open',client_ids:values.get('clients').trim().split(/[\s,]+/),preparer_login:values.get('preparer'),reviewer_login:values.get('reviewer'),instructions:values.get('instructions')});
+     await setupAssignments();notice(`Opened ${out.opened.length} assignments. ${out.already.length} already existed.`);
+    }else{
+     await request({action:'client_setup_assignment_progress',assignment_id:f.dataset.setupAssignment,revision:f.dataset.rev,step:submit.value,note:values.get('note')});
+     await setupAssignments();notice('Setup assignment updated.');
+    }
+   }catch(err){notice(err.message,true);buttons.forEach(b=>b.disabled=false);}
+  };});
+ }
  async function setupTasks(){
   const res=await request({action:'client_setup_tasks_read'});
   const title='Set-up to-do list',clientKey='Client ID';
-  show(title,listTransferHtml({importLabel:'Import client selection (CSV)'})+tasksQueueHtml(res,{esc}));
+  show(title,'<button type="button" data-v3="setup-assignments">Client setup assignments</button>'+listTransferHtml({importLabel:'Import client selection (CSV)'})+tasksQueueHtml(res,{esc}));
   const host=$('#editorBody'),filters=()=>({search:host.querySelector('#setupTaskSearch').value,who:host.querySelector('#setupTaskWho').value});
   const refresh=bindListTransfer(host,{title,headers:['Client','What is not finished','Details','Your part','Items',clientKey],
    rows:()=>filterTasks(res.tasks,filters()).map(t=>[t.company_name,t.title,fullTaskDetail(t),t.who==='Reviewer'?'Review':'Prepare',t.count||1,t.client_id]),
@@ -293,7 +330,7 @@ function period(){const id=clientData.client.client_id;show('Add verified report
  function readiness(pid){show('KRA return export readiness',form(select('kind','Return type',['VAT3','IT1','IT2P','IT2C','P10'])+field('starts_on','Period start *','','date','required')+field('ends_on','Period end *','','date','required'),'Check readiness'),send('v3_export_readiness',{project_id:pid}),r=>show('Return export readiness',`<p class="info">${esc(r.label)}</p><ul>${r.issues.map(x=>`<li>${esc(x)}</li>`).join('')}</ul><p>No portal submission or KRA import file has been generated.</p>`));}
  document.addEventListener('click',async e=>{const b=e.target.closest('[data-v3]');if(!b)return;b.disabled=true;try{const a=b.dataset.v3,id=b.dataset.id;
   if(['identity','vat-cats','activity','period','partners','stock-policy','stock-policy-step'].includes(a)&&clientData?.client?.client_id!==id)await loadClient(id);
-  if(a==='team'){await team.open(id,b.dataset.project||'');}if(a==='client')await client(id);if(a==='setup-review')await setupReview(id);if(a==='setup-queue')await setupQueue();if(a==='setup-approve-ready')await setupApproveReady();if(a==='setup-bulk')await setupBulk();if(a==='onboarding-run')await onboardingRun();if(a==='engagement-letters')await engagementLetters();if(a==='setup-tasks')await setupTasks();if(a==='bulk-setup')await bulk.open(b.dataset.op||'');if(a==='categories')await categories.open();if(a==='returns')await choices.returns(id);if(a==='exceptions')await choices.exceptions(id);if(a==='skip-step')await afterStep(id,b.dataset.key);if(a==='master')await grid.open(id);if(a==='master-list')await master.open(id);if(a==='aml')await aml.open(id);if(a==='aml-queue')await aml.openOverview();if(a==='setup')await setup.open(id);if(master.isAction(a))await master.handle(a,id,b.dataset.key);if(a==='identity')identity();if(a==='vat-cats')vatCats();if(a==='chart')await chart(id);if(a==='activity')activity();if(a==='activity-review')reviewActivity(id);if(a==='period')period();if(a==='partners')partners();if(a==='stock-policy')policy();if(a==='stock-policy-step')policy({step:true});if(a==='project')await project(id);if(a==='stock-vat')stockVat();if(a==='stock-new')stockNew();if(a==='stock-open')await stockOpen(b.dataset.project,id);if(a==='stock-edit')stockEdit();
+  if(a==='team'){await team.open(id,b.dataset.project||'');}if(a==='client')await client(id);if(a==='setup-review')await setupReview(id);if(a==='setup-queue')await setupQueue();if(a==='setup-approve-ready')await setupApproveReady();if(a==='setup-bulk')await setupBulk();if(a==='onboarding-run')await onboardingRun();if(a==='engagement-letters')await engagementLetters();if(a==='setup-tasks')await setupTasks();if(a==='setup-assignments')await setupAssignments();if(a==='bulk-setup')await bulk.open(b.dataset.op||'');if(a==='categories')await categories.open();if(a==='returns')await choices.returns(id);if(a==='exceptions')await choices.exceptions(id);if(a==='skip-step')await afterStep(id,b.dataset.key);if(a==='master')await grid.open(id);if(a==='master-list')await master.open(id);if(a==='aml')await aml.open(id);if(a==='aml-queue')await aml.openOverview();if(a==='setup')await setup.open(id);if(master.isAction(a))await master.handle(a,id,b.dataset.key);if(a==='identity')identity();if(a==='vat-cats')vatCats();if(a==='chart')await chart(id);if(a==='activity')activity();if(a==='activity-review')reviewActivity(id);if(a==='period')period();if(a==='partners')partners();if(a==='stock-policy')policy();if(a==='stock-policy-step')policy({step:true});if(a==='project')await project(id);if(a==='stock-vat')stockVat();if(a==='stock-new')stockNew();if(a==='stock-open')await stockOpen(b.dataset.project,id);if(a==='stock-edit')stockEdit();
   if(a==='stock-submit'){const {pid,record:c}=stockData;await request({action:'v3_stock_submit',project_id:pid,control_id:c.control_id,revision:c.revision});await stockOpen(pid,c.control_id);}
   if(a==='stock-review'){const {pid,record:c}=stockData;show('Independent stock review',form(select('status','Decision',['Approved','Returned'],'Returned')+area('review_note','Review conclusion and evidence')+select('variance_evidence_id','Independent variance evidence if applicable',docs(pid))+'<p class="info full">Approval retains the source snapshot. A margin estimate remains provisional after approval and cannot certify annual stock.</p>'),send('v3_stock_review',{project_id:pid,control_id:c.control_id,revision:c.revision}),()=>stockOpen(pid,c.control_id));}
   if(a==='category-decide')await categoryDecide(id);if(a==='bank')await bank(b.dataset.project,id);if(a==='bank-defer')bankDefer();if(a==='bank-add')bankAdd();

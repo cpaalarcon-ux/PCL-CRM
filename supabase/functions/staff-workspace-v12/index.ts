@@ -86,6 +86,7 @@ import {recordReopenAction} from './record-reopen-actions.ts';
 import {deleteRedoAction} from './delete-redo-actions.ts';
 import {clientMasterAction} from './client-master-actions.ts';
 import {amlAction} from './aml-actions.ts';
+import {clientSetupAssignmentAction} from './client-setup-assignment-actions.ts';
 import {clientSetupReviewAction} from './client-setup-review-actions.ts';
 import {clientChoicesAction} from './client-choices-actions.ts';
 import {bulkSetupAction} from './bulk-setup-actions.ts';
@@ -673,6 +674,7 @@ async function action(id:any,p:any){
   const clientMaster=await clientMasterAction(tx,a,p);if(clientMaster!==undefined)return clientMaster;
   const aml=await amlAction(tx,a,p);if(aml!==undefined)return aml;
   const clientScope=await clientScopeAction(tx,a,p);if(clientScope!==undefined)return clientScope;const onboardingAlloc=await clientOnboardingAllocationAction(tx,a,p);if(onboardingAlloc!==undefined)return onboardingAlloc;const clientTeam=await clientTeamAction(tx,a,p);if(clientTeam!==undefined)return clientTeam;const amlReport=await amlReportAction(tx,a,p);if(amlReport!==undefined)return amlReport;const understanding=await clientUnderstandingAction(tx,a,p,admin.storage.from(BUCKET),bucket);if(understanding!==undefined)return understanding;
+  const assignment=await clientSetupAssignmentAction(tx,a,p);if(assignment!==undefined)return assignment;
   const setupReview=await clientSetupReviewAction(tx,a,p);if(setupReview!==undefined)return setupReview;
   const clientChoices=await clientChoicesAction(tx,a,p);if(clientChoices!==undefined)return clientChoices;
   const bulkSetup=await bulkSetupAction(tx,a,p);if(bulkSetup!==undefined)return bulkSetup;
