@@ -73,3 +73,36 @@ test('an approved tax note goes stale when the statements move',()=>{
  const ctx=taxContext(st());assert.equal(taxNoteStale(ctx,ctx),false);
  assert.equal(taxNoteStale({...ctx,pbt_kes:ctx.pbt_kes+500},ctx),true);assert.equal(taxNoteStale(null,ctx),true);assert.equal(taxNoteStale({...ctx,deftax_kes:0},ctx),true);
 });
+
+// ---- provisions movement and post-employment benefits
+import {provisionsContext,contextFor,contextStale} from '../supabase/functions/staff-workspace-v12/annual-pack-forms.mjs';
+const sp=(cur,prior,unit='KES')=>({presentation:{unit_label:unit},financial_position:{rows:[{code:'SFP.PROVISIONS',current:cur,prior}]}});
+const prov=(o={})=>({rows:[{description:'Warranty claims',kind:'Warranty',opening:'50000',additions:'30000',utilised:'20000',reversed:'5000'},{description:'Legal claim',kind:'Legal claim',opening:'0',additions:'10000'}],note:'Warranty claims are paid within twelve months.',...o});
+test('the provisions movement ties to the statements at both ends',()=>{
+ const ctx=provisionsContext(sp(65000,50000));assert.deepEqual(ctx,{prov_kes:65000,prov_prior_kes:50000,tolerance_kes:1});
+ const r=renderStructured('PROVISIONS_MOVEMENT',prov(),ctx);assert.equal(r.error,undefined);
+ assert.match(r.body,/Warranty claims \(warranty\): at the start of the year KES 50,000; charged KES 30,000; used KES 20,000; reversed KES 5,000; at the end of the year KES 55,000\./);
+ assert.match(r.body,/Total: at the start of the year KES 50,000; charged KES 40,000; used KES 20,000; reversed KES 5,000; at the end of the year KES 65,000\./);
+ assert.match(renderStructured('PROVISIONS_MOVEMENT',prov(),provisionsContext(sp(60000,50000))).error,/at the end of the year in this note \(KES 65,000\) do not agree/);
+ assert.match(renderStructured('PROVISIONS_MOVEMENT',prov(),provisionsContext(sp(65000,40000))).error,/at the start of the year in this note \(KES 50,000\) do not agree with last year/);
+ assert.equal(renderStructured('PROVISIONS_MOVEMENT',prov(),provisionsContext(sp(65000,null))).error,undefined,'no prior year: only the closing balance is tied');
+ assert.match(renderStructured('PROVISIONS_MOVEMENT',prov({rows:[{description:'Warranty claims',kind:'Warranty',opening:'10',utilised:'20'}]}),ctx).error,/below zero/);
+ assert.match(renderStructured('PROVISIONS_MOVEMENT',prov({note:undefined}),ctx).error,/timing and uncertainty/i);
+ assert.match(renderStructured('PROVISIONS_MOVEMENT',prov(),null).error,/against the statements/);
+ assert.equal(provisionsContext(sp(65,50,'KES thousands')).prov_kes,65000);
+ assert.equal(provisionsContext({financial_position:{rows:[]}}).prov_kes,0);
+});
+test('post-employment: defined contribution states the charge, defined benefit must add up',()=>{
+ assert.match(renderStructured('POST_EMPLOYMENT',{plan:'Defined contribution only',contributions:'240000'}).body,/defined contribution plans only\. Contributions of KES 240,000/);
+ assert.match(renderStructured('POST_EMPLOYMENT',{plan:'Defined contribution only'}).error,/Enter the contributions/);
+ assert.match(renderStructured('POST_EMPLOYMENT',{plan:'Defined contribution only',contributions:'1',closing:'5'}).error,/no obligation to show/);
+ const ok={plan:'Defined benefit',opening:'100000',service_cost:'20000',interest:'8000',paid:'10000',remeasurement:'-3000',closing:'115000',held_in:'provisions'};
+ const r=renderStructured('POST_EMPLOYMENT',ok);assert.equal(r.error,undefined);assert.match(r.body,/remeasurement gain of KES 3,000; at the end of the year KES 115,000/);assert.match(r.body,/held in the statements under provisions/);
+ assert.match(renderStructured('POST_EMPLOYMENT',{...ok,closing:'120000'}).error,/does not add up.*KES 115,000/);
+ assert.match(renderStructured('POST_EMPLOYMENT',{...ok,held_in:undefined}).error,/where the obligation is held/);
+});
+test('stale checks cover the tax note and the provisions movement',()=>{
+ const a=provisionsContext(sp(65000,50000));assert.equal(contextStale('PROVISIONS_MOVEMENT',a,a),false);
+ assert.equal(contextStale('PROVISIONS_MOVEMENT',{...a,prov_kes:66000},a),true);assert.equal(contextStale('PROVISIONS_MOVEMENT',{...a,prov_prior_kes:null},a),true);
+ assert.equal(contextStale('POST_EMPLOYMENT',null,null),false,'a form with no context is never stale');assert.equal(contextFor('POST_EMPLOYMENT',{}),null);
+});

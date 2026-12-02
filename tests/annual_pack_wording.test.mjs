@@ -82,7 +82,7 @@ test('the order the user chose is kept, and anything not listed follows in the s
  const a=assembleWording({...base,library:lib(),declarations:decl(),order:['CONTINGENCIES','GOING_CONCERN','NOT_A_CODE']});
  const keys=a.sections.filter(s=>s.kind==='disclosure').map(s=>s.key);
  assert.deepEqual(keys.slice(0,2),['CONTINGENCIES','GOING_CONCERN']);
- assert.deepEqual(keys.slice(2),['PRINCIPAL_ACTIVITY','RELATED_PARTIES','EVENTS_AFTER','COMMITMENTS','DIVIDENDS','SHARE_CAPITAL','TAX_NOTE']);
+ assert.deepEqual(keys.slice(2),['PRINCIPAL_ACTIVITY','RELATED_PARTIES','EVENTS_AFTER','COMMITMENTS','DIVIDENDS','SHARE_CAPITAL','TAX_NOTE','POST_EMPLOYMENT']);
  assert.ok(!a.order.includes('NOT_A_CODE'));
 });
 test('declarations: nothing to report only where allowed, and no empty or placeholder text',()=>{
