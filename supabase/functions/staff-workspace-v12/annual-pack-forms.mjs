@@ -175,3 +175,66 @@ export function taxContext(statements){
 }
 // An approved tax note is stale when the statements it was written against have changed.
 export const taxNoteStale=(tiedTo,ctx)=>!tiedTo||!ctx||['pbt_kes','tax_kes','deftax_kes'].some(k=>Math.abs(Number(tiedTo[k]||0)-Number(ctx[k]||0))>Math.max(1,Number(ctx.tolerance_kes||1)));
+
+// ---------------------------------------------------------------- movement in provisions, and post-employment benefits (build 4)
+// The provisions movement ties to the provisions on the statement of financial position: the closing total must equal the balance shown, and the opening total must equal last year's balance when the pack has one.
+// Post-employment benefits are not a line of their own on the statements, so that form is held to its own arithmetic and the preparer states where the balance sits.
+const PROV_ROWS=['Warranty','Legal claim','Restructuring','Onerous contract','Other provision'];
+DISCLOSURE_FORMS.PROVISIONS_MOVEMENT={
+ fields:[{key:'rows',label:'Movement in each provision',type:'rows',max:ROWS,columns:[field('description','Provision','text',{max:120}),field('kind','Kind','select',{options:PROV_ROWS}),field('opening','At the start of the year (KES)','amount'),
+   field('additions','Charged in the year (KES)','amount'),field('utilised','Used in the year (KES)','amount'),field('reversed','Reversed because not needed (KES)','amount')]},
+  field('note','Timing and uncertainty of the payments, and anything else the reader needs','longtext',{max:800,required:true})],
+ needs_context:true,
+ check:(d,ctx)=>{
+  const r=d.rows||[];if(!r.length)return 'Enter at least one provision.';
+  if(!ctx)return 'The provisions movement can only be written against the statements for the year.';
+  let open=0,close=0;
+  for(const x of r){if(!x.description||!x.kind)return 'Each provision needs a description and its kind.';
+   const o=c100(x.opening),c=o+c100(x.additions)-c100(x.utilised)-c100(x.reversed);
+   if(c<0)return `"${x.description}" would end below zero: more was used or reversed than the provision held.`;open+=o;close+=c;}
+  const tol=Math.max(1,Number(ctx.tolerance_kes||1))*100,k=v=>kes(Math.abs(v)/100);
+  if(Math.abs(close-c100(ctx.prov_kes))>tol)return `The provisions at the end of the year in this note (${k(close)}) do not agree with the provisions in the statement of financial position (${k(c100(ctx.prov_kes))}).`;
+  if(ctx.prov_prior_kes!==null&&ctx.prov_prior_kes!==undefined&&Math.abs(open-c100(ctx.prov_prior_kes))>tol)return `The provisions at the start of the year in this note (${k(open)}) do not agree with last year's provisions in the statements (${k(c100(ctx.prov_prior_kes))}).`;
+  return null;
+ },
+ render:d=>{const o=[];let t={open:0,add:0,use:0,rev:0};
+  for(const x of d.rows){const op=c100(x.opening),ad=c100(x.additions),us=c100(x.utilised),rv=c100(x.reversed),cl=op+ad-us-rv;t={open:t.open+op,add:t.add+ad,use:t.use+us,rev:t.rev+rv};
+   o.push(`${x.description} (${x.kind.toLowerCase()}): at the start of the year ${kes(op/100)}; charged ${kes(ad/100)}; used ${kes(us/100)}; reversed ${kes(rv/100)}; at the end of the year ${kes(cl/100)}.`);}
+  o.push(`Total: at the start of the year ${kes(t.open/100)}; charged ${kes(t.add/100)}; used ${kes(t.use/100)}; reversed ${kes(t.rev/100)}; at the end of the year ${kes((t.open+t.add-t.use-t.rev)/100)}.`);
+  o.push(sentence(d.note));return o.join('\n');}
+};
+DISCLOSURE_FORMS.POST_EMPLOYMENT={
+ fields:[field('plan','Type of plan','select',{required:true,options:['Defined contribution only','Defined benefit']}),
+  field('contributions','Contributions charged to profit or loss in the year (KES)','amount',{help:'For example the employer’s NSSF and any pension scheme contributions.'}),
+  field('opening','Defined benefit obligation at the start of the year (KES)','amount'),field('service_cost','Cost of service in the year (KES)','amount'),field('interest','Interest on the obligation (KES)','amount'),
+  field('paid','Benefits paid in the year (KES)','amount'),field('remeasurement','Remeasurement gain (minus) or loss (KES)','signed'),field('closing','Obligation at the end of the year (KES)','amount'),
+  field('held_in','Where the obligation is held in the statements','text',{max:160,help:'For example: provisions, or accruals.'}),field('note','Basis of the calculation, and anything else the reader needs','longtext',{max:800})],
+ check:d=>{
+  if(d.plan==='Defined contribution only'){for(const k of ['opening','service_cost','interest','paid','remeasurement','closing'])if(d[k]!==undefined&&Number(d[k])!==0)return 'A defined contribution plan has no obligation to show. Choose Defined benefit, or clear the obligation figures.';
+   return Number(d.contributions||0)>0?null:'Enter the contributions charged in the year.';}
+  if(d.closing===undefined)return 'Enter the obligation at the end of the year.';
+  if(!d.held_in)return 'Say where the obligation is held in the statements.';
+  const calc=c100(d.opening)+c100(d.service_cost)+c100(d.interest)-c100(d.paid)+c100(d.remeasurement);
+  return Math.abs(calc-c100(d.closing))>100?`The obligation does not add up: the start of the year plus service cost and interest, less benefits paid, plus remeasurement is ${kes(calc/100)}, but the end of the year is ${kes(d.closing)}.`:null;},
+ render:d=>{const o=[];
+  if(d.plan==='Defined contribution only')o.push(`The entity operates defined contribution plans only. Contributions of ${kes(d.contributions)} were charged to profit or loss for the year. The entity has no further obligation once the contributions are paid.`);
+  else{if(Number(d.contributions||0)>0)o.push(`Contributions of ${kes(d.contributions)} to defined contribution plans were charged to profit or loss for the year.`);
+   o.push(`Defined benefit obligation: at the start of the year ${kes(d.opening||0)}; cost of service ${kes(d.service_cost||0)}; interest ${kes(d.interest||0)}; benefits paid ${kes(d.paid||0)}; remeasurement ${Number(d.remeasurement||0)<0?'gain of '+kes(Math.abs(d.remeasurement)):'loss of '+kes(d.remeasurement||0)}; at the end of the year ${kes(d.closing)}.`);
+   o.push(sentence(`The obligation is held in the statements under ${d.held_in}`));}
+  if(d.note)o.push(sentence(d.note));return o.join('\n');}
+};
+FORM_CODES.push('PROVISIONS_MOVEMENT','POST_EMPLOYMENT');
+// The figures a form ties to, from the statements the server has just built; null when a form has nothing to tie to.
+export function provisionsContext(statements){
+ const unit=statements?.presentation?.unit_label==='KES'?1:1000,fp=statements?.financial_position?.rows||[],r=fp.find(x=>x.code==='SFP.PROVISIONS');
+ if(!r)return {prov_kes:0,prov_prior_kes:null,tolerance_kes:unit};
+ return {prov_kes:Number(r.current||0)*unit,prov_prior_kes:r.prior===null||r.prior===undefined?null:Number(r.prior)*unit,tolerance_kes:unit};
+}
+export const CONTEXT_KEYS={TAX_NOTE:['pbt_kes','tax_kes','deftax_kes'],PROVISIONS_MOVEMENT:['prov_kes','prov_prior_kes']};
+export function contextFor(code,statements){return code==='TAX_NOTE'?taxContext(statements):code==='PROVISIONS_MOVEMENT'?provisionsContext(statements):null;}
+// A note written against figures is stale when those figures have changed.
+export function contextStale(code,tiedTo,ctx){
+ const keys=CONTEXT_KEYS[code];if(!keys)return false;if(!tiedTo||!ctx)return true;
+ const tol=Math.max(1,Number(ctx.tolerance_kes||1));
+ return keys.some(k=>{const a=tiedTo[k],b=ctx[k];if(a===null||a===undefined||b===null||b===undefined)return (a??null)!==(b??null);return Math.abs(Number(a)-Number(b))>tol;});
+}
