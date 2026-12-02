@@ -105,6 +105,46 @@ test('one-to-one voice and video calls: set-up, answer, decline, missed, busy, p
  globalThis.Deno={env:{get:key=>env[key]}};
  t.after(()=>{globalThis.Deno=originalDeno;});
  assert.equal((await call('INTERN',{action:'discussion_call_config'})).agora,true);
+ await t.test('group conference calls: one live call per group, everyone in the group can join, the chat and notifications say so',async()=>{
+  const G=crypto.randomUUID(),gc=(role,p)=>call(role,p);
+  await tx`insert into erp_private.discussion_channels(channel_id,kind,title,created_by) values(${G},'Group','Chev Energies Team',${actors.PARTNER.staff_id})`;
+  for(const r of ['PARTNER','ASSISTANT','ASSISTANT2'])await tx`insert into erp_private.discussion_group_members(channel_id,staff_id,added_by) values(${G},${actors[r].staff_id},${actors.PARTNER.staff_id})`;
+  await assert.rejects(()=>gc('ASSISTANT',{action:'discussion_call_group_start',channel_id:dm}),/only available inside a group/);
+  await assert.rejects(()=>gc('MANAGER',{action:'discussion_call_group_start',channel_id:G}),/only available inside a group|not available/);
+  const {call_id}=await gc('ASSISTANT',{action:'discussion_call_group_start',channel_id:G,media:'video'});
+  const last=async role=>(await chat(role,{action:'discussion_messages',channel_id:G})).messages.at(-1);
+  let m=await last('PARTNER');
+  assert.equal(m.system_kind,'GROUP_CALL');assert.equal(m.author_id,null);
+  assert.match(m.body,/^Fictional ASSISTANT started a video group call in "Chev Energies Team"\. Join Call\./);
+  assert.deepEqual([m.group_call.call_id,m.group_call.live,m.group_call.in_call,m.group_call.media],[call_id,true,1,'video']);
+  assert.equal((await tx`select count(*)::int n from erp_private.notifications where event_key like ${'groupcall:%'}`)[0].n,2,'the other two members are told');
+  // starting again from the same group joins the live call instead of making a second one
+  assert.equal((await gc('ASSISTANT2',{action:'discussion_call_group_start',channel_id:G,media:'audio'})).call_id,call_id);
+  assert.equal((await tx`select count(*)::int n from erp_private.chat_group_calls where channel_id=${G}`)[0].n,1);
+  const joined=await gc('PARTNER',{action:'discussion_call_group_join',call_id});assert.equal(joined.uid,3);
+  assert.equal((await gc('PARTNER',{action:'discussion_call_group_join',call_id})).uid,3,'joining twice keeps the same seat');
+  await assert.rejects(()=>gc('MANAGER',{action:'discussion_call_group_join',call_id}),/not available/);
+  await assert.rejects(()=>gc('MANAGER',{action:'discussion_call_group_beat',call_id}),/not available/);
+  // everyone in the call shares one Agora channel, each with their own number; callers cannot choose either
+  const grants=[];for(const r of ['ASSISTANT','ASSISTANT2','PARTNER'])grants.push(await gc(r,{action:'discussion_call_group_token',call_id,uid:99,channel:'mine'}));
+  assert.deepEqual(grants.map(g=>g.uid),[1,2,3]);assert.ok(grants.every(g=>g.channel==='pclg-'+call_id&&g.token&&g.app_id));
+  await assert.rejects(()=>gc('MANAGER',{action:'discussion_call_group_token',call_id}),/not available/);
+  const beat=await gc('PARTNER',{action:'discussion_call_group_beat',call_id});
+  assert.deepEqual([beat.live,beat.me_in,beat.participants.map(x=>x.name)],[true,true,['Fictional ASSISTANT','Fictional ASSISTANT2','Fictional PARTNER']]);
+  await gc('ASSISTANT2',{action:'discussion_call_group_leave',call_id});
+  await assert.rejects(()=>gc('ASSISTANT2',{action:'discussion_call_group_token',call_id}),/not available/,'someone who left holds no token');
+  assert.equal((await gc('PARTNER',{action:'discussion_call_group_beat',call_id})).participants.length,2);
+  // the last person out ends it, and the chat says so
+  await gc('ASSISTANT',{action:'discussion_call_group_leave',call_id});await gc('PARTNER',{action:'discussion_call_group_leave',call_id});
+  m=await last('PARTNER');assert.equal(m.system_kind,'GROUP_CALL_ENDED');assert.match(m.body,/^The group call ended after \d+ min\.$/);
+  await assert.rejects(()=>gc('ASSISTANT',{action:'discussion_call_group_join',call_id}),/has ended/);
+  const first=(await chat('PARTNER',{action:'discussion_messages',channel_id:G})).messages.find(x=>x.system_kind==='GROUP_CALL');assert.equal(first.group_call.live,false);
+  // a browser that closed without leaving drops out after 90 seconds, so the call cannot stay open for ever
+  const next=(await gc('ASSISTANT',{action:'discussion_call_group_start',channel_id:G,media:'audio'})).call_id;assert.notEqual(next,call_id);
+  await tx`update erp_private.chat_group_call_members set last_seen_at=now()-interval '5 minutes' where call_id=${next}`;
+  assert.equal((await chat('PARTNER',{action:'discussion_messages',channel_id:G})).messages.find(x=>x.group_call_id===undefined&&x.group_call?.call_id===next).group_call.live,false);
+  const again=(await gc('ASSISTANT2',{action:'discussion_call_group_start',channel_id:G,media:'audio'})).call_id;assert.notEqual(again,next,'a call nobody is in any more is replaced by a fresh one');
+ });
  for(const role of ['ADMIN','PARTNER','MANAGER','SUPERVISOR','ASSISTANT','INTERN']){
   assert.ok(staffAreaCanUse(role,[],areaForStaffAction('discussion_call_agora_token')),role+' can use the call token action');
  }
