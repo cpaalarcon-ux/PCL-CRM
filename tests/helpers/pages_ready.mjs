@@ -16,7 +16,7 @@ export async function approvePages({tx,as,Pg,per,getStatements,asOf,form='Compan
  const read=await as('MANAGER',a=>Pg.pagesAction(tx,a,per,{action:'ledger_pages_read'},getStatements,asOf));
  const signers=read.candidates.slice(0,2);
  const fields={ENTITY_INFO:{bankers:'Fictional Bank Limited, Fictional Branch',auditors:'Fictional Auditors LLP',secretary:'Fictional Secretaries Limited',advocates:'Fictional Advocates'},
-  REPORT:{review:'Fictional review: the business traded steadily and results were in line with expectations.',dividends:'No dividend was declared for the year.'},
+  REPORT:{review:'Fictional review: the business traded steadily and results were in line with expectations.',dividends:'No dividend was declared for the year.',interests:'None of the directors held an interest beyond their shareholding.',audit_info:'So far as each director knows, there is no information the auditor is unaware of.',auditor_status:'The auditor continues in office.'},
   RESPONSIBILITIES:{statement:read.declared.find(d=>d.code==='RESPONSIBILITIES').prefill.statement,approved_on:'2027-02-15',signatories:signers}};
  for(const d of read.declared){
   if(d.state==='Approved')continue;

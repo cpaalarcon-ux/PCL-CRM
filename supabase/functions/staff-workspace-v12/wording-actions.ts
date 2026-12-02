@@ -1,5 +1,6 @@
 import {fail,text,uuid,choice} from './validation.mjs';
 import {FRAMEWORKS} from './annual-pack-rules.mjs';
+import {buildChecklist} from './annual-pack-checklist.mjs';
 import {renderStructured,formShape,contextFor,contextStale} from './annual-pack-forms.mjs';
 import {WORDING_DEFAULTS,WORDING_VERSION,DISCLOSURES,DISCLOSURE_CODES,disclosureDef,defaultDef,variantKey,variantKeys,builtInVariant,applicableEntries,requiredDisclosures,assembleWording,validateDeclaration,validateWordingBody} from './annual-pack-wording.mjs';
 // Standard wording library and client-specific disclosures (build 2878). A Manager or Partner prepares library wording and a Partner approves it, a different Partner from the preparer unless the firm
@@ -109,15 +110,16 @@ export async function wordingFor(tx:any,l:any,st:any){
  const library=await approvedLibrary(tx,reporting.framework,reporting.edition),declRows=await loadDeclarations(tx,l.period_id),declarations=pickDeclarations(declRows),order=await loadOrder(tx,l.period_id);
  const asm=assembleWording({form,noteRefs:refs,entity:st.client?.name,asOf:st.as_of,reporting,library,declarations,order});
  // A note that is written against the statements (the tax note, the provisions movement) is read as approved only while those figures are unchanged; otherwise it is declared again.
+ const stale:string[]=[];
  for(const code of ['TAX_NOTE','PROVISIONS_MOVEMENT']){
   const row=declarations[code];
   if(row&&row.status==='Approved'&&row.form_data&&contextStale(code,row.form_data.tied_to,contextFor(code,st.statements))){
    const title=disclosureDef(code)?.title||code;
-   asm.problems.push(`"${title}" was approved against figures that have since changed. Declare it again.`);asm.complete=false;
+   stale.push(code);asm.problems.push(`"${title}" was approved against figures that have since changed. Declare it again.`);asm.complete=false;
    const sec=asm.sections.find((x:any)=>x.key===code);if(sec)sec.text=null;
   }
  }
- return {asm,refs,declRows,declarations,order};
+ return {asm,refs,declRows,declarations,order,stale};
 }
 
 export async function wordingAction(tx:any,a:any,l:any,p:any,getStatements:(asOf:string)=>Promise<any>,asOf:string){
@@ -133,8 +135,8 @@ export async function wordingAction(tx:any,a:any,l:any,p:any,getStatements:(asOf
    return {code:d.code,title:d.title,hint:d.hint,allow_nothing:d.allow_nothing,optional:!!d.optional,form:formShape(d.code),inline:d.code.startsWith('POLICY_'),state:dr?'Waiting for approval':ap?'Approved':ret?'Returned':'Not declared',approved:v(ap),draft:v(dr),returned:v(ret),
     can_review:isLeader(a)&&open&&!locked&&!!dr&&(dr.declared_by!==a.staff_id||a.category_code==='PARTNER'),declared_by_me:!!dr&&dr.declared_by===a.staff_id};
   });
-  const order=w.asm.order;
-  return {sections:w.asm.sections,problems:w.asm.problems,complete:w.asm.complete,disclosures:dis.sort((x:any,y:any)=>order.indexOf(x.code)-order.indexOf(y.code)),order,
+  const order=w.asm.order,checklist=buildChecklist({reporting:st.reporting,form:st.client?.legal_form,noteRefs:w.refs,sections:w.asm.sections,declarations:w.declarations,stale:w.stale});
+  return {checklist,sections:w.asm.sections,problems:w.asm.problems,complete:w.asm.complete,disclosures:dis.sort((x:any,y:any)=>order.indexOf(x.code)-order.indexOf(y.code)),order,
    framework:st.reporting?.framework||null,edition:st.reporting?.edition||null,legal_form:st.client?.legal_form||null,locked,
    can_declare:canDeclare(a)&&open&&!locked,can_order:isLeader(a)&&open&&!locked,
    note:'The wording sits before and after the numbered system notes. It is built from the library wording a Partner approved for this edition and the disclosures approved for this year; it never changes a figure.'};

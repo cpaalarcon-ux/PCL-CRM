@@ -82,3 +82,9 @@ test('wiring: the annual pack has the button, the cache token and the build labe
  assert.match(v6,/staff-ledger\.mjs\?v=20261119-drafts2-v1/);
  assert.equal(JSON.parse(rd('supabase/functions/staff-workspace-v12/release.json')).build,'2026-11-19.2906');assert.match(rd('staff-pilot.html'),/data-build="2026-11-19\.2906"/);
 });
+
+test('the disclosure checklist is shown as a guide with what is met and not',async()=>{
+ reply={ledger_wording_read:base({checklist:{note:'A guide for the reviewer. It never holds the pack back.',applicable:2,met:1,unmet:1,items:[{code:'A',text:'The policy for revenue',reference:'Section 23 Revenue',status:'Met'},{code:'B',text:'Dividends paid in the year',reference:'Section 22 Liabilities and equity',status:'Not met'},{code:'C',text:'Leases',reference:'Section 20 Leases',status:'Not applicable'}]}})};await ui.open();
+ const t=document.querySelector('#out').textContent;assert.match(t,/Disclosure checklist/);assert.match(t,/guide only · 1 of 2 met/);assert.match(t,/Met The policy for revenue/);assert.match(t,/Not met Dividends paid in the year/);assert.doesNotMatch(t,/Leases/);assert.match(t,/never holds the pack back/);
+ reply={ledger_wording_read:base()};await ui.open();assert.doesNotMatch(document.querySelector('#out').textContent,/Disclosure checklist/,'no checklist for another framework');
+});
