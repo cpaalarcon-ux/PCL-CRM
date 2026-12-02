@@ -1,5 +1,6 @@
 import {fail,text,uuid,choice} from './validation.mjs';
 import {FRAMEWORKS} from './annual-pack-rules.mjs';
+import {renderStructured,formShape} from './annual-pack-forms.mjs';
 import {WORDING_DEFAULTS,WORDING_VERSION,DISCLOSURES,DISCLOSURE_CODES,disclosureDef,defaultDef,variantKey,variantKeys,builtInVariant,applicableEntries,requiredDisclosures,assembleWording,validateDeclaration,validateWordingBody} from './annual-pack-wording.mjs';
 // Standard wording library and client-specific disclosures (build 2878). A Manager or Partner prepares library wording and a Partner approves it, a different Partner from the preparer unless the firm
 // has only one Partner. Disclosures are declared by staff for a ledger year and approved by a Manager or Partner who did not declare them (the sole Partner may approve their own, and it is recorded).
@@ -88,7 +89,7 @@ export async function wordingLibraryAction(tx:any,a:any,p:any):Promise<any>{
 
 // ---------- the year (disclosures and the assembled wording) ----------
 async function loadDeclarations(tx:any,periodId:string){
- return await tx`select disclosure_id,code,version,state,body,status,declared_by,declared_at,reviewed_by,reviewed_at,review_note,sole_partner_approval,erp_private.reviewer_label(declared_by) declared_name,erp_private.reviewer_label(reviewed_by) reviewed_name from erp_private.period_disclosures where period_id=${periodId} and status in ('Draft','Approved','Returned') order by code,version desc`;
+ return await tx`select disclosure_id,code,version,state,body,form_data,status,declared_by,declared_at,reviewed_by,reviewed_at,review_note,sole_partner_approval,erp_private.reviewer_label(declared_by) declared_name,erp_private.reviewer_label(reviewed_by) reviewed_name from erp_private.period_disclosures where period_id=${periodId} and status in ('Draft','Approved','Returned') order by code,version desc`;
 }
 // The row the pack reads for each code: the approved one while there is one, otherwise the newest draft or returned one.
 function pickDeclarations(rows:any[]){
@@ -115,12 +116,12 @@ export async function wordingAction(tx:any,a:any,l:any,p:any,getStatements:(asOf
  if(!A.includes(p.action))return undefined;
  if(['INTERN','ADMIN'].includes(a.category_code))fail(403,'Wording and disclosures are for staff who prepare or review statements.');
  if(p.action==='ledger_wording_read'){
-  const st=await getStatements(asOf),w=await wordingFor(tx,l,st),req=requiredDisclosures({noteRefs:w.refs}),open=l.status==='Open';
+  const st=await getStatements(asOf),w=await wordingFor(tx,l,st),req=requiredDisclosures({noteRefs:w.refs,form:st.client?.legal_form}),open=l.status==='Open';
   const locked=(await tx`select 1 from erp_private.period_audit_locks where period_id=${l.period_id} and ended_at is null`).length>0;
   const dis=req.map((d:any)=>{
    const rows=w.declRows.filter((r:any)=>r.code===d.code),ap=rows.find((r:any)=>r.status==='Approved')||null,dr=rows.find((r:any)=>r.status==='Draft')||null,ret=rows.find((r:any)=>r.status==='Returned'&&(!dr||r.version>dr.version)&&(!ap||r.version>ap.version))||null;
-   const v=(r:any)=>r&&{disclosure_id:r.disclosure_id,version:r.version,state:r.state,body:r.body,declared_name:r.declared_name,declared_at:r.declared_at,reviewed_name:r.reviewed_name,reviewed_at:r.reviewed_at,review_note:r.review_note,sole_partner_approval:r.sole_partner_approval};
-   return {code:d.code,title:d.title,hint:d.hint,allow_nothing:d.allow_nothing,inline:d.code.startsWith('POLICY_'),state:dr?'Waiting for approval':ap?'Approved':ret?'Returned':'Not declared',approved:v(ap),draft:v(dr),returned:v(ret),
+   const v=(r:any)=>r&&{disclosure_id:r.disclosure_id,version:r.version,state:r.state,body:r.body,form_data:r.form_data||null,declared_name:r.declared_name,declared_at:r.declared_at,reviewed_name:r.reviewed_name,reviewed_at:r.reviewed_at,review_note:r.review_note,sole_partner_approval:r.sole_partner_approval};
+   return {code:d.code,title:d.title,hint:d.hint,allow_nothing:d.allow_nothing,optional:!!d.optional,form:formShape(d.code),inline:d.code.startsWith('POLICY_'),state:dr?'Waiting for approval':ap?'Approved':ret?'Returned':'Not declared',approved:v(ap),draft:v(dr),returned:v(ret),
     can_review:isLeader(a)&&open&&!locked&&!!dr&&(dr.declared_by!==a.staff_id||a.category_code==='PARTNER'),declared_by_me:!!dr&&dr.declared_by===a.staff_id};
   });
   const order=w.asm.order;
@@ -132,10 +133,16 @@ export async function wordingAction(tx:any,a:any,l:any,p:any,getStatements:(asOf
  if(l.status!=='Open')fail(409,'This ledger year is closed. Its disclosures can no longer be changed.');
  if(p.action==='ledger_disclosure_declare'){
   if(!canDeclare(a))fail(403,'Staff who prepare the statements declare disclosures.');
-  const code=text(p.code,40,true),state=text(p.state,30,true),body=state==='Nothing to report'?null:text(p.body,4000,true);
+  const code=text(p.code,40,true),state=text(p.state,30,true);
+  // A disclosure with a form can be declared from its fields: the server writes the text from them. Text typed by hand is still accepted where the form is not used.
+  let body=state==='Nothing to report'?null:null,formData:any=null;
+  if(state==='Text'&&p.fields!==undefined&&p.fields!==null){
+   const r=renderStructured(code,p.fields);if(r.error)fail(400,r.error);
+   body=r.body;formData=r.fields;
+  }else if(state!=='Nothing to report')body=text(p.body,4000,true);
   const bad=validateDeclaration({code,state,body});if(bad)fail(400,bad);
   const st=await getStatements(asOf),refs=(st.statements?.notes?.items||[]).map((n:any)=>n.ref);
-  if(!requiredDisclosures({noteRefs:refs}).some((d:any)=>d.code===code))fail(400,`"${disclosureDef(code)?.title}" is not needed for this client year: the year has no ${disclosureDef(code)?.required} note.`);
+  if(!requiredDisclosures({noteRefs:refs,form:st.client?.legal_form}).some((d:any)=>d.code===code))fail(400,`"${disclosureDef(code)?.title}" is not needed for this client year: the year has no ${disclosureDef(code)?.required} note.`);
   await tx`select pg_advisory_xact_lock(hashtextextended(${l.period_id+':disclosure:'+code},0))`;
   await refuseIfLocked(tx,l.period_id);
   const cur=await tx`select status,state,body from erp_private.period_disclosures where period_id=${l.period_id} and code=${code} and status in ('Draft','Approved')`;
@@ -143,7 +150,7 @@ export async function wordingAction(tx:any,a:any,l:any,p:any,getStatements:(asOf
   if(ap&&ap.state===state&&(ap.body||null)===(body||null)&&!cur.some((r:any)=>r.status==='Draft'))fail(409,'This is already approved as declared.');
   await tx`update erp_private.period_disclosures set status='Superseded' where period_id=${l.period_id} and code=${code} and status='Draft'`;
   const ver=Number((await tx`select coalesce(max(version),0)+1 v from erp_private.period_disclosures where period_id=${l.period_id} and code=${code}`)[0].v);
-  return (await tx`insert into erp_private.period_disclosures(period_id,project_id,client_id,code,version,state,body,declared_by) values(${l.period_id},${l.project_id},${l.client_id},${code},${ver},${state},${body},${a.staff_id}) returning disclosure_id,code,version,status`)[0];
+  return (await tx`insert into erp_private.period_disclosures(period_id,project_id,client_id,code,version,state,body,form_data,declared_by) values(${l.period_id},${l.project_id},${l.client_id},${code},${ver},${state},${body},${formData?tx.json(formData):null},${a.staff_id}) returning disclosure_id,code,version,status`)[0];
  }
  if(p.action==='ledger_disclosure_review'){
   if(!isLeader(a))fail(403,'A Manager or Partner approves or returns a disclosure.');

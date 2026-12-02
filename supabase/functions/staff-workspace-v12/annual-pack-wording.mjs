@@ -83,6 +83,8 @@ export const DISCLOSURES=[
  {code:'EVENTS_AFTER',title:'Events after the reporting period',required:'always',allow_nothing:true,hint:'Describe events between the reporting date and the date the statements are authorised that need disclosure, or declare nothing to report.'},
  {code:'COMMITMENTS',title:'Capital and other commitments',required:'always',allow_nothing:true,hint:'Describe commitments not recognised in the statements, or declare nothing to report.'},
  {code:'CONTINGENCIES',title:'Contingent liabilities and assets',required:'always',allow_nothing:true,hint:'Describe possible obligations or assets that are not recognised, or declare nothing to report.'},
+ {code:'DIVIDENDS',title:'Dividends',required:'always',optional:true,forms:[FORMS.COMPANY],allow_nothing:true,hint:'Dividends paid in the year and any final dividend proposed after the year end. Declare nothing to report if there were none.'},
+ {code:'SHARE_CAPITAL',title:'Share capital',required:'always',optional:true,forms:[FORMS.COMPANY],allow_nothing:false,hint:'Authorised and issued shares, par value and shares issued in the year.'},
  {code:'POLICY_REVENUE',title:'Revenue: how it is recognised by this client',required:'REVENUE',allow_nothing:false,hint:'Describe the streams of revenue and when each is recognised for this client.'},
  {code:'POLICY_PPE',title:'Depreciation: method and rates by class',required:'PPE',allow_nothing:false,hint:'Give the method and the annual rate or useful life for each class of asset, as used in the year.'},
  {code:'POLICY_INVENTORY',title:'Inventories: how cost is determined',required:'INV',allow_nothing:false,hint:'State the cost formula used, for example first in first out or weighted average.'},
@@ -112,9 +114,10 @@ export function applicableEntries({form,noteRefs}){
  return WORDING_DEFAULTS.filter(d=>(!d.forms||d.forms.includes(form))&&(!d.applies_when||refs.has(d.applies_when)));
 }
 // Which client-specific disclosures this year needs.
-export function requiredDisclosures({noteRefs}){
+// form (optional): when given, disclosures meant for other legal forms are left out. optional: offered and shown when approved, but a missing one does not hold the pack back.
+export function requiredDisclosures({noteRefs,form}){
  const refs=new Set(noteRefs||[]);
- return DISCLOSURES.filter(d=>d.required==='always'||refs.has(d.required));
+ return DISCLOSURES.filter(d=>(d.required==='always'||refs.has(d.required))&&(!form||!d.forms||d.forms.includes(form)));
 }
 const unitPhrase=r=>r==='Whole shillings'?'the nearest Kenya shilling':r==='Thousands'?'the nearest thousand Kenya shillings':null;
 const asOfPhrase=d=>{const m=/^(\d{4})-(\d{2})-(\d{2})/.exec(String(d||''));if(!m)return null;const N=['January','February','March','April','May','June','July','August','September','October','November','December'];return `${Number(m[3])} ${N[Number(m[2])-1]} ${m[1]}`;};
@@ -140,7 +143,7 @@ export function assembleWording({form,noteRefs,entity,asOf,reporting,library,dec
  if(!facts.rounding)problems.push('The rounding in the reporting basis is not one the wording knows.');
  if(!facts.framework||!facts.edition)problems.push('The reporting framework and edition are not recorded.');
  if(reporting&&reporting.framework&&reporting.framework!=='IFRS for SMEs Accounting Standard')problems.push(`There is no standard wording for ${reporting.framework}. Write the policies as client-specific notes first.`);
- const req=requiredDisclosures({noteRefs}),slots={};
+ const req=requiredDisclosures({noteRefs,form}),slots={};
  for(const d of req){
   const row=declarations&&declarations[d.code];
   if(row&&row.status==='Approved'&&row.state==='Text')slots[d.code]=row.body;
@@ -162,6 +165,7 @@ export function assembleWording({form,noteRefs,entity,asOf,reporting,library,dec
   const d=disclosureDef(code),row=declarations&&declarations[code];
   // The policy facts are shown through the policy wording that uses them, so they are checked here but not repeated as a section of their own.
   const inline=code.startsWith('POLICY_');
+  if(!row&&d.optional)continue;
   if(!row||row.status!=='Approved'){
    problems.push(row&&row.status==='Draft'?`"${d.title}" is declared and waits for a Manager or Partner to approve it.`:row&&row.status==='Returned'?`"${d.title}" was returned and needs to be declared again.`:`"${d.title}" has not been declared. Describe it, or declare nothing to report where that is allowed.`);
    if(!inline)sections.push({key:code,kind:'disclosure',group:'Other disclosures',title:d.title,text:null,state:null,source:null});
