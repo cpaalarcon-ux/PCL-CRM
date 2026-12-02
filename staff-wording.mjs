@@ -36,9 +36,20 @@ export function createWordingUI(ctx,{payload,show,onChange}){
  const handlers={
   library:()=>openLibrary(),back:()=>open(),
   declare(code){
-   const d=data.disclosures.find(x=>x.code===code),prev=d.draft||d.approved||d.returned;
-   show('Declare: '+d.title,form(`<p class="info full">${esc(d.hint)}</p><label class="full">Declaration <select name="state"><option value="Text">I will write it</option>${d.allow_nothing?'<option value="Nothing to report">Nothing to report</option>':''}</select></label><label class="full">Text <textarea name="body" maxlength="4000">${esc(prev&&prev.body||'')}</textarea></label>`,'Declare'),
-    f=>request({...payload('ledger_disclosure_declare'),code,state:f.get('state'),body:f.get('state')==='Nothing to report'?undefined:f.get('body')||''}),async()=>{notice('Declared. A Manager or Partner approves it.');await open();onChange?.();});
+   const d=data.disclosures.find(x=>x.code===code),prev=d.draft||d.approved||d.returned,fd=prev&&prev.form_data||{};
+   // A disclosure with a form is declared from its fields; the server writes the text from them. The preparer can still write it by hand or declare nothing to report where that is allowed.
+   const inp=(f,val,name)=>{const v=val===undefined||val===null?'':val;
+    if(f.type==='select')return `<select name="${name}"><option value=""></option>${f.options.map(o=>`<option value="${esc(o)}"${o===v?' selected':''}>${esc(o)}</option>`).join('')}</select>`;
+    if(f.type==='longtext')return `<textarea name="${name}" maxlength="${f.max||1000}">${esc(v)}</textarea>`;
+    return `<input name="${name}" value="${esc(v)}" ${f.type==='amount'?'type="number" min="0" step="0.01"':f.type==='integer'?'type="number" min="0" step="1"':f.type==='date'?'type="date"':'type="text"'} maxlength="${f.max||200}">`;};
+   const formHtml=d.form?`<fieldset class="full"><legend>Form</legend>${d.form.fields.map(f=>f.type==='rows'
+     ?`<table class="full"><caption>${esc(f.label)}</caption><thead><tr>${f.columns.map(c=>`<th>${esc(c.label)}</th>`).join('')}</tr></thead><tbody>${Array.from({length:f.max},(_,i)=>`<tr>${f.columns.map(c=>`<td>${inp(c,(fd[f.key]||[])[i]&&(fd[f.key]||[])[i][c.key],`${f.key}__${i}__${c.key}`)}</td>`).join('')}</tr>`).join('')}</tbody></table>`
+     :`<label class="full">${esc(f.label)}${f.required?' *':''} ${inp(f,fd[f.key]!==undefined?fd[f.key]:f.default,f.key)}${f.help?`<small>${esc(f.help)}</small>`:''}</label>`).join('')}</fieldset>`:'';
+   const collect=f=>{const o={};for(const fl of d.form.fields){
+     if(fl.type==='rows'){o[fl.key]=[];for(let i=0;i<fl.max;i++){const r={};let any=false;for(const c of fl.columns){const v=f.get(`${fl.key}__${i}__${c.key}`);if(v!==null&&v!==''){r[c.key]=v;any=true;}}if(any)o[fl.key].push(r);}}
+     else{const v=f.get(fl.key);if(v!==null&&v!=='')o[fl.key]=v;}}return o;};
+   show('Declare: '+d.title,form(`<p class="info full">${esc(d.hint)}</p><label class="full">Declaration <select name="state">${d.form?'<option value="Form">I will fill in the form</option>':''}<option value="Text">I will write it</option>${d.allow_nothing?'<option value="Nothing to report">Nothing to report</option>':''}</select></label>${formHtml}<label class="full">Text (only if you chose to write it) <textarea name="body" maxlength="4000">${esc(!d.form&&prev&&prev.body||'')}</textarea></label>`,'Declare'),
+    f=>{const st=f.get('state');return request({...payload('ledger_disclosure_declare'),code,state:st==='Form'?'Text':st,...(st==='Form'?{fields:collect(f)}:{body:st==='Nothing to report'?undefined:f.get('body')||''})});},async()=>{notice('Declared. A Manager or Partner approves it.');await open();onChange?.();});
   },
   async approve(id){
    const d=data.disclosures.find(x=>x.draft&&x.draft.disclosure_id===id);
