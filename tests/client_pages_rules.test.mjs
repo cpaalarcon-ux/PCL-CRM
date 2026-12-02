@@ -22,7 +22,7 @@ test('fields: a company needs a secretary unless one is on record; a proprietor 
  assert.deepEqual(keys('ENTITY_INFO','Company',{secretaryOnRecord:true}),['bankers','auditors','advocates']);
  assert.deepEqual(keys('ENTITY_INFO','Partnership'),['bankers','auditors','advocates']);
  assert.deepEqual(keys('ENTITY_INFO','Sole proprietor'),['bankers','auditors']);
- assert.ok(keys('REPORT','Company').includes('audit_info'));assert.ok(!keys('REPORT','Partnership').includes('audit_info'));
+ assert.ok(keys('REPORT','Company').includes('audit_info'));assert.ok(!keys('REPORT','Partnership').includes('audit_info')); assert.ok(keys('REPORT','Company').includes('interests')&&keys('REPORT','Company').includes('auditor_status'));assert.ok(!keys('REPORT','Partnership').includes('interests'));
 });
 test('declaration checks: blanks are not read as none, dates, signatories from the record',()=>{
  const v=x=>M.validateDeclaration({code:'ENTITY_INFO',form:'Company',state:'Declared',period,fields:{bankers:'Fictional Bank',auditors:'Fictional Auditors',secretary:'Sec Co',advocates:'Adv Co'},...x});

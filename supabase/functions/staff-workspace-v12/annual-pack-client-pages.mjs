@@ -36,7 +36,11 @@ export function fieldsFor(code,form,{secretaryOnRecord=false}={}){
  if(code==='REPORT'){
   const f=[{key:'review',label:'Review of the business and results for the year',min:20,max:4000,required:true,multiline:true},
    {key:'dividends',label:form===FORMS.COMPANY?'Dividends':form===FORMS.PARTNERSHIP?'Profit sharing and drawings':'Drawings and distributions',min:3,max:500,required:true,multiline:true}];
-  if(form===FORMS.COMPANY)f.push({key:'audit_info',label:'Statement on information given to the auditor',min:20,max:1000,required:false,multiline:true});
+  // A company's report also states the directors' interests, the information given to the auditor and the auditor's position. An approved report from before these fields were asked for
+  // is not held back for lacking them; they are required when a report is declared again.
+  if(form===FORMS.COMPANY)f.push({key:'interests',label:'Directors’ interests in the company’s shares and contracts',min:3,max:1000,required:true,multiline:true},
+   {key:'audit_info',label:'Statement on information given to the auditor',min:20,max:1000,required:true,multiline:true},
+   {key:'auditor_status',label:'The auditor and their appointment',min:3,max:500,required:true,multiline:true});
   return f;
  }
  if(code==='RESPONSIBILITIES')return [{key:'statement',label:'Statement of responsibilities',min:50,max:3000,required:true,multiline:true}];
@@ -180,7 +184,9 @@ export function buildClientPages({form,entity,period,facts={},directors=[],partn
    if(people.length)blocks.push({type:'heading',text:`${cap(who(form))} in office during the year`},{type:'text',text:people.map(p=>p.name+p.note).join('; ')});
    const dv=fieldsFor('REPORT',form).find(x=>x.key==='dividends');
    blocks.push({type:'heading',text:dv.label},{type:'text',text:f.dividends||''});
+   if(f.interests)blocks.push({type:'heading',text:'Directors’ interests'},{type:'text',text:f.interests});
    if(f.audit_info)blocks.push({type:'heading',text:'Information given to the auditor'},{type:'text',text:f.audit_info});
+   if(f.auditor_status)blocks.push({type:'heading',text:'Auditor'},{type:'text',text:f.auditor_status});
    if(!f.review||!f.dividends)problems.push('The approved report is missing required text.');
   }
   pages.push({code:'REPORT',title:pageTitle('REPORT',form),kind:'declared',state:problems.length?'Not ready':rec&&rec.state==='Not applicable'?'Not applicable':'Ready',blocks:problems.length?[]:blocks,problems});
