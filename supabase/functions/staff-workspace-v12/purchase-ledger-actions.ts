@@ -20,6 +20,8 @@ export async function purchaseLedgerAction(tx:any,a:any,p:any){
  order by transaction_date,invoice,source_row,row_id limit ${limit} offset ${p.action==='purchase_ledger_export'?0:offset}`;
  // Non-eTIMS expenditure carries no VAT (Partner decision, 19 Nov 2026). Rows imported before the VAT column was removed have no VAT value; they are shown and totalled as nil, never as Missing. Display only: nothing stored is changed.
  const summary=await tx`select ledger_group,vat_category,account_code,account_name,count(*)::int rows,
+ coalesce(sum(net_amount) filter(where net_amount>0),0) purchases_before_credits,
+ coalesce(sum(net_amount) filter(where net_amount<0),0) credit_net,
  coalesce(sum(net_amount),0) net,coalesce(sum(coalesce(vat_amount,case when vat_category='Non-eTIMS' then 0 end)),0) vat,case when count(*) filter(where vat_amount is null and vat_category<>'Non-eTIMS')>0 then null else coalesce(sum(net_amount+coalesce(vat_amount,0)),0) end gross,
  count(*) filter(where vat_amount is null and vat_category<>'Non-eTIMS')::int missing_vat,
  count(*) filter(where review_status='Pending review')::int pending_review,

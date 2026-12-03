@@ -1,6 +1,7 @@
 import {excelValue,excelDate,money} from './workspace-rules.mjs';
 import {fail} from './validation.mjs';
 import {classifyPurchasePair} from './routing-map-rules.mjs';
+import {creditDateConflicts,priorPeriodCredit} from './purchase-credit-rules.mjs';
 
 export const purchaseUploadId='PCL-PURCHASES-1';
 export const purchaseUploadHeaders=['Type of purchases','Supplier PIN','Supplier name','Invoice date','Invoice number','Description','Customs entry number','Net amount','VAT amount','Gross amount','Original invoice number','Original invoice date','ERP routing code','ERP TB item code'];
@@ -115,9 +116,16 @@ export function normalizePurchaseUpload(values,rate,start,end,accounts=[],client
 }
 export function purchaseUploadSummary(records,rate,start,end,accounts=[],clientMappings,deriveVat=false,routingMap=[]){
  const out={source_count:records.length,valid_count:0,rejected_count:0,pending_count:0,missing_vat_count:0,credit_count:0,rounded_count:0,mapping_hint_count:0,mapping_issue_count:0,mapping_issues:[],auto_map_count:0,suggested_count:0,review_count:0,review_rows:[],net:0,vat:0,gross:0,source_totals:{net:0,vat:0,gross:0,complete:true},pending_totals:{net:0,vat:0,gross:0},issues:[],pending_issues:[]};
+ const figures={purchases:0,credits:0,adjusted:0};
+ const checked=[],prior=[];
  for(const {source_row,values} of records){const n=normalizePurchaseUpload(values,rate,start,end,accounts,clientMappings,deriveVat);if(n.row.amount<0)out.credit_count++;if(n.row.rounded_fields.length)out.rounded_count++;if(n.row.mapping_suggestion)out.mapping_hint_count++;if(n.row.mapping_suggestion_issue){out.mapping_issue_count++;if(out.mapping_issues.length<100)out.mapping_issues.push({row:source_row,reason:n.row.mapping_suggestion_issue});}
   for(const k of ['net','vat','gross']){const amount=n.row[k==='net'?'amount':k];if(amount===null)out.source_totals.complete=false;else out.source_totals[k]+=Math.round(amount*100);}
   if(n.issues.length){out.rejected_count++;if(out.issues.length<100)out.issues.push({row:source_row,reason:n.issues.join(' ')});continue;}
+  checked.push({source_row,row:n.row});
+  if(priorPeriodCredit('Purchases',n.row,start))prior.push({row:source_row,invoice:n.row.invoice,original_date:n.row.original_invoice_date});
+  const net=Math.round(n.row.amount*100);
+  figures[net<0?'credits':'purchases']+=net;
+  figures.adjusted+=net;
   // The ERP routing code (M) and TB item code (N) are the only classifier. A pair that exactly matches a Partner-approved mapping for the invoice date maps by itself; a valid pair with no approved
   // mapping is a suggestion for a Partner to approve once; a row with a blank, half-filled or invalid pair is marked Review. Nothing is guessed from the supplier or description, and nothing is posted.
   const found=classifyPurchasePair(n.row,accounts,routingMap);
@@ -129,7 +137,9 @@ export function purchaseUploadSummary(records,rate,start,end,accounts=[],clientM
   if(n.row.vat===null)out.missing_vat_count++;
   for(const k of ['net','vat','gross']){const amount=n.row[k==='net'?'amount':k];if(amount!==null)out[k]+=Math.round(amount*100);}
  }
- for(const k of ['net','vat','gross']){out[k]/=100;out.source_totals[k]/=100;out.pending_totals[k]/=100;}return out;
+ for(const k of ['net','vat','gross']){out[k]/=100;out.source_totals[k]/=100;out.pending_totals[k]/=100;}
+ const conflicts=creditDateConflicts(checked,checked.map(x=>x.row));
+ return {...out,adjusted_purchases:{purchases:figures.purchases/100,credits:figures.credits/100,adjusted:figures.adjusted/100},prior_credit_count:prior.length,prior_credits:prior.slice(0,100),credit_date_conflict_count:conflicts.length,credit_date_conflicts:conflicts.slice(0,100)};
 }
 export function importRowRange({header,first,last,rowCount,block}){
  if(!Number.isInteger(first)||!Number.isInteger(last))fail(400,'First and last data rows must be whole numbers.');

@@ -1,4 +1,5 @@
 import {pendingPurchases} from './purchase-pending.ts';
+import {assertCreditApproval,creditDateConflicts,currentCreditCheck,priorPeriodCredit} from './purchase-credit-rules.mjs';
 import {ageingReport} from './credit-ageing.mjs';
 import {summarySalesRows,effectiveImports,confirmPeriodImport,salesSourceCoverage} from './period-import-actions.ts';
 import {stagingRates,preferredRates} from './testing-rates.mjs';
@@ -31,7 +32,7 @@ export async function taxSummary(tx:any,c:any){
  for(const key of needed){const r=use(key);if(r){if(c.kind==='WHT'&&r.tax_type!=='Withholding tax')ruleIssues.push('Select a withholding-tax payment rule.');else rules[key]=r;}}
 
  const batches=await tx`select * from erp_private.workbook_batches where project_id=${c.project_id} and archived_at is null and period_start<=${c.ends_on} and period_end>=${c.starts_on}`;
- const rows=await tx`select r.*,v.decision,v.deductible_percentage,v.source_revision,v.reviewed_by,v.vat_rate_key,v.vat_difference_reason,v.income_treatment,b.period_start,b.period_end,b.uploaded_by
+ const rows=await tx`select r.*,v.decision,v.deductible_percentage,v.source_revision,v.reviewed_by,v.vat_rate_key,v.vat_difference_reason,v.income_treatment,v.credit_checked_by,v.credit_checked_revision,b.period_start,b.period_end,b.uploaded_by
   from erp_private.workbook_rows r join erp_private.workbook_batches b using(batch_id) left join erp_private.tax_row_reviews v on v.row_id=r.row_id
   where r.project_id=${c.project_id} and b.archived_at is null and not r.is_split_parent and r.dataset<>'POS' and b.period_start>=${c.starts_on} and b.period_end<=${c.ends_on} order by r.source_row limit 10001`;
  // VAT uses eTIMS evidence only. Z/POS imports remain in the bank comparison.
@@ -87,7 +88,12 @@ export async function taxSummary(tx:any,c:any){
  let output=0,input=0,unreviewed=0,unmapped=0;
  for(const r of rows){
   if(r.is_period_summary&&!Number(r.normalized.amount)&&!Number(r.normalized.vat))continue;
-  const approved=r.source_revision===r.revision&&['Eligible','Excluded','Confirmed'].includes(r.decision);
+  const priorCredit=priorPeriodCredit(r.dataset,r.normalized,r.period_start);
+  r.prior_period_credit=priorCredit;
+  r.credit_check_current=priorCredit&&currentCreditCheck(r,r.revision);
+  const creditCleared=!priorCredit||currentCreditCheck(r,r.revision)&&r.credit_checked_by!==r.reviewed_by;
+  const approved=r.source_revision===r.revision&&['Eligible','Excluded','Confirmed'].includes(r.decision)&&creditCleared;
+  if(priorCredit&&!approved&&['VAT','Company','Individual','Partnership'].includes(c.kind))issues.push(`Row ${r.source_row}: prior-period purchase credit needs a Supervisor check and Manager or Partner approval.`);
   if(!approved)unreviewed++;
   if(c.kind==='VAT'&&r.dataset!=='Bank'){
    // Build 2898: non-eTIMS expenditure has no VAT (Partner decision), so no VAT treatment is asked for or checked on those rows.
@@ -227,7 +233,29 @@ export async function taxAction(tx:any,a:any,p:any):Promise<any>{
   const r=one(await tx`select r.*,b.uploaded_by,b.period_start,b.period_end from erp_private.workbook_rows r join erp_private.workbook_batches b using(batch_id) where r.row_id=${uuid(p.row_id)} and b.archived_at is null for update of r`);fresh(r,p);if(r.is_split_parent||r.dataset==='POS')fail(400,'Review the active posting allocations, not the source control.');
   if(r.uploaded_by===a.staff_id)fail(403,'Another reviewer must review rows you imported.');
   if(!one(await tx`select erp_private.tax_period_open(${r.project_id}::uuid,${r.period_start}::date,${r.period_end}::date) as open`).open)fail(400,'Return the submitted case before changing a row decision. Locked cases cannot change.');
+  const priorCredit=priorPeriodCredit(r.dataset,r.normalized,r.period_start);
+  if(p.credit_check&&!priorCredit)fail(400,'Only prior-period purchase credits need this check.');
+  if((p.credit_check||p.decision!=='Unresolved')&&r.dataset==='Purchases'&&Number(r.normalized?.amount)<0&&r.normalized?.original_invoice){
+   const originals=await tx`select w.normalized from erp_private.workbook_rows w join erp_private.workbook_batches b using(batch_id)
+    where w.client_id=${r.client_id} and w.dataset='Purchases' and b.archived_at is null and not w.is_split_parent
+    and w.normalized->>'party_pin'=${r.normalized.party_pin}
+    and upper(ltrim(w.normalized->>'invoice','|'))=${String(r.normalized.original_invoice).replace(/^\|/,'').toUpperCase()}
+    and (w.normalized->>'amount')::numeric>0`;
+   if(creditDateConflicts([{source_row:r.source_row,row:r.normalized}],originals.map((x:any)=>x.normalized)).length)fail(400,'The credit note’s original invoice date disagrees with the matching purchase. Verify the source and correct the date before sign-off.');
+  }
+  if(p.credit_check){
+   if(a.category_code!=='SUPERVISOR')fail(403,'A Supervisor must record the prior-period credit check.');
+   const review=(await tx`select * from erp_private.tax_row_reviews where row_id=${r.row_id}`)[0];
+   if(currentCreditCheck(review,r.revision)&&String(review.source_revision)===String(r.revision)&&review.decision!=='Unresolved')fail(409,'This credit already has a current approval.');
+   const reason=text(p.reason,2000);
+   await tx`insert into erp_private.tax_row_reviews(row_id,project_id,source_revision,decision,reason,reviewed_by,credit_checked_by,credit_checked_revision,credit_checked_at,credit_check_note)
+    values(${r.row_id},${r.project_id},${r.revision},'Unresolved',${reason},${a.staff_id},${a.staff_id},${r.revision},now(),${reason})
+    on conflict(row_id) do update set source_revision=excluded.source_revision,decision='Unresolved',deductible_percentage=0,reason=excluded.reason,reviewed_by=excluded.reviewed_by,
+    credit_checked_by=excluded.credit_checked_by,credit_checked_revision=excluded.credit_checked_revision,credit_checked_at=excluded.credit_checked_at,credit_check_note=excluded.credit_check_note`;
+   return {ok:true,credit_checked:true};
+  }
   const cost=['Purchases','Expenditure','Non-eTIMS'].includes(r.dataset),decision=choice(p.decision,cost?['Eligible','Excluded','Unresolved']:['Confirmed','Unresolved']),percent=decision==='Eligible'?number(p.deductible_percentage,0,100):0;
+  if(priorCredit&&decision!=='Unresolved')assertCreditApproval(a,r,(await tx`select credit_checked_by,credit_checked_revision from erp_private.tax_row_reviews where row_id=${r.row_id}`)[0]);
   if(decision==='Eligible'&&r.dataset==='Purchases'&&r.normalized?.vat==null)fail(400,'VAT amount missing from source. Review the row as unresolved until the amount is supplied.');
   if(decision==='Eligible'&&(!r.route||!r.category_code))fail(400,'Map the purchase before deciding eligibility.');
   if(decision==='Eligible'&&r.dataset==='Non-eTIMS'&&(!r.review_details?.legal_basis||!r.review_details?.evidence))fail(400,'Complete the non-eTIMS legal basis and evidence before an eligibility decision.');
