@@ -454,12 +454,12 @@ export function createLedgerUI(ctx,{onPayrollImport}={}){
    const x=await preview(p);
    if(!p.sheet_name&&x.sheets?.length>1){
     const recommended=x.sheets.find(s=>/opening\s*tb|trial\s*balance|^b02a\b/i.test(s))||x.sheets[0];
-    show('Choose opening TB worksheet',form(select('sheet_name','Worksheet *',x.sheets.map(s=>[s,s]),recommended)+'<p class="info full">Choose the worksheet that contains the opening trial balance.</p>','Preview worksheet'),async f=>preview({...p,sheet_name:f.get('sheet_name')}),y=>mapImport(y));
+    show('Choose opening TB worksheet',form(select('sheet_name','Worksheet *',x.sheets.map(s=>[s,s]),recommended)+'<p class="info full">Choose the worksheet that contains the opening trial balance.</p>','Preview worksheet'),async f=>preview({...p,sheet_name:f.get('sheet_name')}),y=>mapImport(y),{refreshWorkspace:false});
     return;
    }
    mapImport(x);return;
   }
-  show('Choose '+kind.toLowerCase()+' workbook',form(select('document_id',kind==='Opening'?'Opening TB / project XLSX *':'Private project XLSX *',docs.map(x=>[x.document_id,(x.import_purpose==='Opening TB'?'Client-staged opening TB · ':'')+x.file_name]),settings.document_id)+field('header_row','Header row *',settings.header_row||1,'number','min="1" max="200" required')+field('sheet_name','Worksheet name (blank = first)',settings.sheet_name||''),'Preview columns'),async f=>preview({...Object.fromEntries(f),kind}),x=>mapImport(x));
+  show('Choose '+kind.toLowerCase()+' workbook',form(select('document_id',kind==='Opening'?'Opening TB / project XLSX *':'Private project XLSX *',docs.map(x=>[x.document_id,(x.import_purpose==='Opening TB'?'Client-staged opening TB · ':'')+x.file_name]),settings.document_id)+field('header_row','Header row *',settings.header_row||1,'number','min="1" max="200" required')+field('sheet_name','Worksheet name (blank = first)',settings.sheet_name||''),'Preview columns'),async f=>preview({...Object.fromEntries(f),kind}),x=>mapImport(x),{refreshWorkspace:false});
  }
  function mapImport(x){
   importState=x;
