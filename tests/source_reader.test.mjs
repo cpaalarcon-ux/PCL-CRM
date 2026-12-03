@@ -23,4 +23,16 @@ test('formatting through XFD does not become business columns or employee rows',
  const out=await readSourceSheet(new Uint8Array(await w.xlsx.writeBuffer()),'payroll.xlsx');assert.equal(out.sheet.rowCount,2);assert.equal(out.sheet.columnCount,3);
  s.getCell('XFD22').value='Unexpected real data';await assert.rejects(()=>w.xlsx.writeBuffer().then(b=>readSourceSheet(new Uint8Array(b),'payroll.xlsx')),/Business data/);
 });
+test('selects a purchase worksheet with an exact name containing leading whitespace',async()=>{
+ const workbook=new ExcelJS.Workbook();
+ workbook.addWorksheet('General Rated Purchase Upload').addRow(['General invoice']);
+ const otherName=' Other Rated Purchase Upload';
+ workbook.addWorksheet(otherName).addRow(['Other invoice']);
+ const data=new Uint8Array(await workbook.xlsx.writeBuffer());
+ const preview=await readSourceSheet(data,'purchases.xlsx');
+ const selectedName=preview.sheets.find(sheet=>sheet.name===otherName).name;
+ const selected=await readSourceSheet(data,'purchases.xlsx',selectedName);
+ assert.equal(selected.sheet.name,otherName);
+ assert.equal(selected.sheet.getRow(1).getCell(1).value,'Other invoice');
+});
 test('CSV and ZIP pass upload validation without changing evidence formats',async()=>{assert.equal(fileType('source.csv',bytes('date,amount\n2026-10-01,100')),'text/csv');assert.equal(fileType('evidence.pdf',bytes('%PDF-test')),'application/pdf');const zip=new JSZip();zip.file('data.csv','a,b\n1,2');assert.equal(fileType('source.zip',await zip.generateAsync({type:'uint8array'})),'application/zip');assert.throws(()=>fileType('source.csv',bytes('<html>,bad')));});

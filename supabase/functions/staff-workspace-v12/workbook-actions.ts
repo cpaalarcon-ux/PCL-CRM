@@ -62,7 +62,7 @@ export async function workbookAction(tx:any,a:any,p:any,storage:any):Promise<any
  if(project.status==='Archived')fail(400,'Archived projects cannot receive imports.');
  const result=await storage.download(d.object_key);if(result.error||!result.data)fail(404,'The original workbook is unavailable.');
  const bytes=new Uint8Array(await result.data.arrayBuffer());
- const sourceInfo:any=await readSourceSheet(bytes,d.file_name,p.sheet_name?text(p.sheet_name,500):null);const {sheet,sheets}=sourceInfo;
+ const sourceInfo:any=await readSourceSheet(bytes,d.file_name,p.sheet_name||null);const {sheet,sheets}=sourceInfo;
  if(sheet.columnCount>80||sheet.rowCount>20000)fail(400,'Split the worksheet into at most 80 columns and 20,000 rows.');
  const standard=purchaseUploadProfile(sheet,p.upload_format===purchaseUploadId),standardData=standard?purchaseUploadRows(sheet,standard):null;
  const purchaseAccounts=await tx`select code,name,route,category_code,status,is_legacy from erp_private.account_catalog order by code`,purchaseClientMappings=standard?await tx`select erp_account_code,effective_from,effective_to,status from erp_private.client_account_mappings where client_id=${project.client_id} and status in ('Active','Draft') order by erp_account_code,effective_from`:[],purchaseRoutingMap=standard?await tx`select module,routing_code,item_code,erp_account_code,effective_from,effective_to,status from erp_private.client_routing_map where client_id=${project.client_id} and module='Purchases' and status='Active'`:[];

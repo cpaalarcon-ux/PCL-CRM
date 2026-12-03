@@ -1,5 +1,5 @@
 import JSZip from 'jszip';
-import {fail} from './validation.mjs';
+import {fail,text} from './validation.mjs';
 import {readWorkbookSheet} from './workbook-reader.mjs';
 import {checkWorkbookZip} from './workspace-rules.mjs';
 export const sourceLimits={compressed:10*1024*1024,expanded:50*1024*1024,members:100,containers:3,rows:20000,columns:80};
@@ -52,6 +52,9 @@ export async function sourceEntries(bytes,fileName){
  await walk(bytes,fileName,0);if(!entries.some(e=>e.format!=='Unsupported'))fail(400,'No supported CSV or XLSX source was found.');return entries;
 }
 export async function readSourceSheet(bytes,fileName,selectedName){
+ // Worksheet and archive member names are exact identifiers. Validate without
+ // replacing them with the trimmed value returned by text().
+ if(selectedName)text(selectedName,500);
  if(/\.xlsx$/i.test(fileName)){checkWorkbookZip(bytes);return readWorkbookSheet(bytes,selectedName);}
  const entries=await sourceEntries(bytes,fileName),supported=entries.filter(e=>e.format!=='Unsupported');
  let entry=selectedName?entries.find(e=>selectedName===e.name||selectedName.startsWith(e.name+' :: ')):supported[0];
