@@ -16,16 +16,25 @@ export const CODE_METHODS=['Uploaded routing and TB codes',AUTO_METHOD,HISTORY_M
 const day=(v:any)=>String(v instanceof Date?v.toISOString():v).slice(0,10);
 const isLeader=(a:any)=>['PARTNER','MANAGER'].includes(a.category_code);
 
-export async function autoMapRows(tx:any,a:any,project:any,scope:{batchId?:string,rowIds?:string[]}={}){
- const rows=await tx`select r.*,b.period_start from erp_private.workbook_rows r join erp_private.workbook_batches b using(batch_id)
-  where r.project_id=${project.project_id} and b.archived_at is null and r.account_code is null and r.parent_row_id is null and not r.is_split_parent
+export async function autoMapRows(tx:any,a:any,project:any,scope:{batchId?:string,rowIds?:string[],purchasePage?:{after:string|null,limit:number}}={}){
+ const page=scope.purchasePage;
+ const fetched=await tx`with open_batches as materialized (
+   select b.batch_id,b.period_start from erp_private.workbook_batches b
+   where b.project_id=${project.project_id} and b.archived_at is null
+   and (${scope.batchId||null}::uuid is null or b.batch_id=${scope.batchId||null}::uuid)
+   and erp_private.tax_period_open(b.project_id,b.period_start,b.period_end)
+  )
+  select r.*,b.period_start from erp_private.workbook_rows r join open_batches b using(batch_id)
+  where r.project_id=${project.project_id} and r.account_code is null and r.parent_row_id is null and not r.is_split_parent
   and r.dataset in ('Purchases','Expenditure')
+  and (not ${!!page} or r.dataset='Purchases')
   and coalesce((r.review_details->>'auto_map_blocked')::boolean,false)=false
-  and (${scope.batchId||null}::uuid is null or r.batch_id=${scope.batchId||null}::uuid)
   and (${scope.rowIds?tx.array(scope.rowIds):null}::uuid[] is null or r.row_id=any(${scope.rowIds?tx.array(scope.rowIds):null}::uuid[]))
-  and erp_private.tax_period_open(r.project_id,b.period_start,b.period_end)
-  order by r.source_row limit 10000`;
- if(!rows.length)return {mapped:0,left_for_staff:0,reasons:{},exceptions:[]};
+  and (${page?.after||null}::uuid is null or r.row_id>${page?.after||null}::uuid)
+  order by case when not ${!!page} then r.source_row end,r.row_id limit ${page?page.limit+1:10000}`;
+ const rows=page?fetched.slice(0,page.limit):fetched;
+ const progress=page?{checked:rows.length,next_cursor:fetched.length>page.limit?rows.at(-1).row_id:null}:{};
+ if(!rows.length)return {mapped:0,left_for_staff:0,reasons:{},exceptions:[],...progress};
  const accounts=await tx`select * from erp_private.account_catalog order by code`,chartAt=await chartResolver(tx,project.client_id);
  const policy=(await tx`select * from erp_private.accounting_policies where client_id=${project.client_id}`)[0];
  const activities=await tx`select * from erp_private.client_activities where client_id=${project.client_id} order by effective_from`;
@@ -82,24 +91,30 @@ export async function autoMapRows(tx:any,a:any,project:any,scope:{batchId?:strin
  const mappedIds=new Set(updates.map((u:any)=>u.row_id)),noteUpdates:any[]=[];
  for(const r of rows){const n=notes.get(r.row_id);if(!n||mappedIds.has(r.row_id))continue;const old=r.review_details?.auto_map_note;if(old?.code===n.code&&old?.reason===n.reason)continue;noteUpdates.push({row_id:r.row_id,note:{...n,at:stamp}});}
  for(let i=0;i<noteUpdates.length;i+=500)await tx`update erp_private.workbook_rows r set review_details=coalesce(r.review_details,'{}'::jsonb)||jsonb_build_object('auto_map_note',v.note) from jsonb_to_recordset(${tx.json(noteUpdates.slice(i,i+500))}::jsonb) as v(row_id uuid,note jsonb) where r.row_id=v.row_id and r.account_code is null`;
- for(let i=0;i<updates.length;i+=500)await tx`update erp_private.workbook_rows r set route=v.route,category_code=v.category_code,account_code=v.account_code,narration=v.narration,asset_details=v.asset_details,first_use_status=v.first_use_status,first_use_date=v.first_use_date,review_details=v.review_details from jsonb_to_recordset(${tx.json(updates.slice(i,i+500))}::jsonb) as v(row_id uuid,route integer,category_code text,account_code text,narration text,asset_details text,first_use_status text,first_use_date date,review_details jsonb) where r.row_id=v.row_id`;
- if(updates.length)await tx`insert into erp_private.audit_events(actor_auth_id,database_role,table_name,action,record_key,after_values) values(${a.auth_user_id},current_user,'workbook_rows','AUTO_MAPPING',${project.project_id},${tx.json({count:updates.length,method:AUTO_METHOD,via_supplier_history:0,row_ids:updates.map((x:any)=>x.row_id).slice(0,500)})})`;
+ const applied:string[]=[];
+ for(let i=0;i<updates.length;i+=500){
+  const changed=await tx`update erp_private.workbook_rows r set route=v.route,category_code=v.category_code,account_code=v.account_code,narration=v.narration,asset_details=v.asset_details,first_use_status=v.first_use_status,first_use_date=v.first_use_date,review_details=v.review_details from jsonb_to_recordset(${tx.json(updates.slice(i,i+500))}::jsonb) as v(row_id uuid,route integer,category_code text,account_code text,narration text,asset_details text,first_use_status text,first_use_date date,review_details jsonb) where r.row_id=v.row_id and r.account_code is null and coalesce((r.review_details->>'auto_map_blocked')::boolean,false)=false returning r.row_id`;
+  for(const row of changed)applied.push(row.row_id);
+ }
+ if(applied.length)await tx`insert into erp_private.audit_events(actor_auth_id,database_role,table_name,action,record_key,after_values) values(${a.auth_user_id},current_user,'workbook_rows','AUTO_MAPPING',${project.project_id},${tx.json({count:applied.length,method:AUTO_METHOD,via_supplier_history:0,row_ids:applied.slice(0,500)})})`;
  const exceptions=rows.filter((r:any)=>!mappedIds.has(r.row_id)&&notes.has(r.row_id)).map((r:any)=>({row_id:r.row_id,source_row:r.source_row,...notes.get(r.row_id)!,routing_code:exceptionCodes.get(r.row_id)||null})),reasons:Record<string,number>={};
  for(const e of exceptions)reasons[e.code]=(reasons[e.code]||0)+1;
  const pairs=new Map<string,{routing_code:string,tb_code:string,rows:number}>();
  for(const x of suggested.values()){const k=x.routing_code+'|'+x.tb_code,cur=pairs.get(k);pairs.set(k,{...x,rows:(cur?.rows||0)+1});}
  const suggestedIds=new Set(suggested.keys());
- return {mapped:updates.length,left_for_staff:rows.length-updates.length,suggested_awaiting_approval:suggestedIds.size,exception_queue:exceptions.filter((e:any)=>!suggestedIds.has(e.row_id)).length,suggested_pairs:[...pairs.values()].sort((x,y)=>y.rows-x.rows),reasons,exceptions:exceptions.slice(0,200),unmapped_routing_codes:unmappedByCode(exceptions),via_alias:0,via_routing_map:updates.filter((u:any)=>u.review_details?.mapping_confirmation?.method===ROUTING_METHOD).length};
+ return {mapped:applied.length,left_for_staff:rows.length-applied.length,suggested_awaiting_approval:suggestedIds.size,exception_queue:exceptions.filter((e:any)=>!suggestedIds.has(e.row_id)).length,suggested_pairs:[...pairs.values()].sort((x,y)=>y.rows-x.rows),reasons,exceptions:exceptions.slice(0,200),unmapped_routing_codes:unmappedByCode(exceptions),via_alias:0,via_routing_map:applied.length,...progress};
 }
 
 export async function autoMapAction(tx:any,a:any,p:any){
- if(!['workbook_auto_map','workbook_mapping_remove','workbook_supplier_blocks','workbook_supplier_block_end'].includes(p.action))return undefined;
+ if(!['workbook_auto_map','workbook_auto_map_purchases','workbook_mapping_remove','workbook_supplier_blocks','workbook_supplier_block_end'].includes(p.action))return undefined;
  const pid=uuid(p.project_id),project=(await tx`select * from erp_private.projects where project_id=${pid} and deleted_at is null`)[0];
  if(!project)fail(403,'This project is not available to your account.');
  if(project.status==='Archived')fail(400,'Archived projects retain read-only accounting history.');
- if(p.action==='workbook_auto_map'){
+ if(['workbook_auto_map','workbook_auto_map_purchases'].includes(p.action)){
   if(a.category_code==='INTERN')fail(403,'Assigned accounting staff are required.');
-  return {ok:true,...await autoMapRows(tx,a,project)};
+  await tx`select pg_advisory_xact_lock(hashtextextended(${pid+':tax'},0))`;
+  const purchasePage=p.action==='workbook_auto_map_purchases'?{after:p.after_row_id?uuid(p.after_row_id):null,limit:200}:undefined;
+  return {ok:true,...await autoMapRows(tx,a,project,{purchasePage})};
  }
  if(p.action==='workbook_supplier_blocks'){
   const list=await tx`select b.block_id,b.party_pin,b.account_code,c.name account_name,b.effective_from,b.reason,b.created_at,b.ended_at,b.end_reason,s.full_name created_by_name
