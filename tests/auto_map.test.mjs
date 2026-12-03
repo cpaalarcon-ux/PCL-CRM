@@ -69,6 +69,22 @@ test('only exact routing + TB code pairs that a Partner approved are mapped auto
  assert.equal((await tx`select count(*)::int n from erp_private.audit_events where action='AUTO_MAPPING'`)[0].n,1);
  assert.equal((await auto('ASSISTANT',{action:'workbook_auto_map'})).mapped,0,'running it again changes nothing');
 
+ // The purchase screen runs a bounded page at a time. Retrying starts from
+ // the remaining rows and the cursor advances past review exceptions.
+ await tx`insert into erp_private.workbook_rows(batch_id,project_id,client_id,dataset,source_row,row_key,raw_values,normalized)
+   select ${B}::uuid,${P}::uuid,${C}::uuid,'Purchases',100+i,'PAGE-'||i,'{}',
+    jsonb_build_object('date','2026-09-10','amount',1000,'invoice','PAGE-'||i,'party','Fictional supplier',
+     'routing_code','EXP08','tb_code','62500') from generate_series(1,205) i`;
+ const page=await auto('PARTNER',{action:'workbook_auto_map_purchases'});
+ assert.equal(page.checked,200);
+ assert.ok(page.next_cursor);
+ const last=await auto('PARTNER',{action:'workbook_auto_map_purchases',after_row_id:page.next_cursor});
+ assert.equal(last.next_cursor,null);
+ assert.equal(page.mapped+last.mapped,205);
+ assert.equal(page.left_for_staff+last.left_for_staff,4);
+ assert.equal((await auto('PARTNER',{action:'workbook_auto_map_purchases'})).mapped,0);
+ assert.equal((await tx`select count(*)::int n from erp_private.ledger_journals where project_id=${P}`)[0].n,0);
+
  // Remove: Manager or Partner, with a reason; the row is never mapped automatically again.
  const ids=[exp.row_id];
  await assert.rejects(()=>auto('ASSISTANT',{action:'workbook_mapping_remove',row_ids:ids,reason:'Wrong account for this supplier'}),/Only a Manager or Partner/);

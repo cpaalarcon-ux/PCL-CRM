@@ -23,6 +23,33 @@ export function createAccountingUI(ctx){
  const isCost=r=>['Purchases','Expenditure','Non-eTIMS'].includes(r.dataset),routeName=n=>({1:'Inventory',2:'Expenditure',3:'PPE / capital asset'}[n]||'Unmapped');
  let allSelection=null;
  let last={project:'',offset:0,search:'',mapping:'Unmapped',dataset:'Costs',vat_category:'All'},rowsData=null,reconData=null;
+ function applyApprovedPurchaseMappings(pid){
+  modal('Apply approved purchase mappings',form(
+   `<p class="full"><b>${esc(projectName(pid))}</b></p><p class="full">Apply the dated, Partner-approved routing and TB code pairs to existing unmapped purchases in open periods. The chart, activity and supplier checks still apply. No journals are posted and VAT is unchanged.</p>`,
+   'Apply mappings'),async ()=>{
+    const totals={checked:0,mapped:0,left:0},reasons=new Map();
+    let cursor=null;
+    do{
+     let result;
+     try{result=await request({action:'workbook_auto_map_purchases',project_id:pid,after_row_id:cursor});}
+     catch(error){throw Error(`${error.message} ${totals.mapped} rows were mapped in completed batches. Retry to check rows that are still unmapped.`);}
+     totals.checked+=result.checked;
+     totals.mapped+=result.mapped;
+     totals.left+=result.left_for_staff;
+     for(const [code,count] of Object.entries(result.reasons||{})){
+      const prior=reasons.get(code),example=result.exceptions?.find(row=>row.code===code);
+      reasons.set(code,{count:(prior?.count||0)+count,label:prior?.label||example?.reason||code});
+     }
+     cursor=result.next_cursor;
+     const message=$('#editorNotice');if(message)message.textContent=`${totals.checked} rows checked. ${totals.mapped} mapped for review.`;
+    }while(cursor);
+    return {totals,reasons};
+   },({totals,reasons})=>modal('Purchase mapping result',
+    `<p>${totals.checked} rows checked. <b>${totals.mapped} mapped for review.</b> ${totals.left} still need attention.</p>`+
+    (reasons.size?`<ul>${[...reasons.values()].map(({count,label})=>`<li>${count} · ${esc(label)}</li>`).join('')}</ul>`:'')+
+    '<p>Nothing was posted.</p>'),
+   {refreshWorkspace:false,pendingLabel:'Mapping…',pendingMessage:'Checking existing purchase rows in batches.',successMessage:'Mapping run finished.'});
+ }
  const accountChoices=(r,route,category='',dates=[])=>r.accounts.filter(a=>a.status==='Active'&&!a.is_legacy&&a.in_client_chart!==false&&a.route===Number(route)&&(!category||a.category_code===category)&&dates.length>0&&dates.every(at=>(r.client_account_mappings||[]).some(m=>m.erp_account_code===a.code&&String(m.effective_from).slice(0,10)<=at&&(!m.effective_to||String(m.effective_to).slice(0,10)>=at)))&&(Number(route)!==1||(r.policy?.inventory_method==='Perpetual'?a.statement==='Statement of financial position':r.policy?.inventory_method==='Periodic'?a.statement==='Profit or loss':false))&&!(Number(route)===1&&['50100','50110','50120','50130','50140','50150'].includes(a.code)));
  async function imported(pid,settings={}){
   if(last.project!==pid)last={project:pid,offset:0,search:'',mapping:'Unmapped',dataset:'Costs',vat_category:'All'};last={...last,...settings};
@@ -269,6 +296,7 @@ async function catalog(code='',options={}){const {onBack}=options;catalogContext
  document.addEventListener('close',e=>{if(e.target.id==='editor'&&!e.target.open)e.target.classList.remove('accounting-drawer');},true);
  bindWithdraw(ctx,['sales_recon'],async(kind,id)=>{await reconOpen(reconData.pid,id);});
  document.addEventListener('click',async e=>{const b=e.target.closest('[data-accounting]');if(!b)return;b.disabled=true;try{const id=b.dataset.id,a=b.dataset.accounting,pid=last.project;
+  if(a==='apply-approved-purchases'){applyApprovedPurchaseMappings(id);return;}
   if(a==='select-matching'){allSelection=await request({action:'v3_mapping_select',project_id:id,search:last.search,mapping:last.mapping,dataset:last.dataset,vat_category:last.vat_category});$('#purchaseBar').hidden=false;$('#purchaseSelection').textContent=`All ${allSelection.count} matching rows · Net ${money(allSelection.net)} · VAT ${money(allSelection.vat)} · Gross ${money(allSelection.net+allSelection.vat)}`;}
   if(a==='non-etims-bases'){const back=id||pid;await nonEtims.adminBases(()=>imported(back));return;}
   if(a==='routing-map'){const clientId=d().projects.find(x=>x.project_id===pid)?.client_id;if(!clientId)throw Error('Open the client record first.');await routingMap.open(clientId);return;}
