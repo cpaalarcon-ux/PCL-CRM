@@ -123,6 +123,6 @@ test('the screens are wired: modal option, leave question, page-leave warning, s
  assert.match(ledger,/\{draft:journalDraft\(kind,j\)\}/);assert.match(ledger,/async function resumeDraft\(d\)/);assert.match(v6,/resumeJournalDraft:d=>ledger\.resumeDraft\(d\)/);
  assert.match(imp,/kind:'client_activity'/);assert.match(imp,/async function resumeActivityDraft/);assert.match(queue,/x\.kind==='draft'\?/);assert.match(queue,/data-draft-resume/);
  for(const f of [pilot.match(/staff-drafts\.mjs\?v=([\w-]+)/)[1],imp.match(/staff-drafts\.mjs\?v=([\w-]+)/)[1]])assert.equal(f,'20261119-drafts2-v1','one cache token for the new module');
- assert.match(pilot,/staff-work-queue\.mjs\?v=20261119-draft-v1/);assert.match(pilot,/staff-workspace-v6\.mjs\?v=20261119-drafts2-v1/);assert.match(pilot,/staff-improvements\.mjs\?v=20261119-drafts2-v1/);assert.match(v6,/staff-ledger\.mjs\?v=20261203-opening-tb-update-ref/);
+ assert.match(pilot,/staff-work-queue\.mjs\?v=20261119-draft-v1/);assert.match(pilot,/staff-workspace-v6\.mjs\?v=20261119-drafts2-v1/);assert.match(pilot,/staff-improvements\.mjs\?v=20261119-drafts2-v1/);assert.match(v6,/staff-ledger\.mjs\?v=20261119-drafts2-v1/);
  assert.match(css,/\.draft-bar\{/);assert.match(css,/\.leave-dialog\{/);
 });
