@@ -73,7 +73,9 @@ function rpc(who,p){
  await until(B,()=>document.querySelector('#callStatus')?.textContent==='Incoming voice call');
  assert.ok(await visible(B),'incoming call box is shown');assert.equal(await B.evaluate(()=>window.calls.ringing()),true);
  assert.deepEqual(await B.$$eval('#callButtons button',bs=>bs.map(b=>b.textContent.trim())),['✓ Answer','✕ Decline']);
- await B.waitForTimeout(300);assert.deepEqual(await B.evaluate(()=>[window.__ringVolumes[0],window.__ringStyles[0]]),[1,'ring'],'the called person hears the full, loud ring');assert.ok((await A.evaluate(()=>window.__ringStyles||[])).length>=1&&(await A.evaluate(()=>window.__ringStyles)).every(s=>s==='buzz')&&(await A.evaluate(()=>window.__ringVolumes)).every(v=>v<1),'the caller hears only a soft buzz');
+ await until(B,()=>window.__ringStyles?.length>0);
+ assert.deepEqual(await B.evaluate(()=>[window.__ringVolumes[0],window.__ringStyles[0]]),[0.4,'soft-chime'],'the called person hears the default office chime');
+ assert.ok((await A.evaluate(()=>window.__ringStyles||[])).length>=1&&(await A.evaluate(()=>window.__ringStyles)).every(s=>s==='buzz')&&(await A.evaluate(()=>window.__ringVolumes)).every(v=>v<1),'the caller hears only a soft buzz');
  await B.click('[data-call=accept]');
  await until(A,()=>document.querySelector('#callStatus')?.textContent==='In call');await until(B,()=>document.querySelector('#callStatus')?.textContent==='In call');
  {const a=await A.evaluate(()=>window.calls.timing()),b=await B.evaluate(()=>window.calls.timing());
