@@ -20,7 +20,7 @@ export async function projectTaskGate(tx:any,pid:string,cid:string,effectiveOn:s
  if(client.opening_balance_status==='No opening balances')return {ready:true,reason:''};
  const [posted]=await tx`select j.journal_id from erp_private.ledger_journals j join erp_private.ledger_periods lp using(period_id)
   where lp.client_id=${cid} and lp.starts_on<=${effectiveOn} and lp.ends_on>=${effectiveOn} and j.kind='Opening' and j.status='Posted' limit 1`;
- return posted?{ready:true,reason:''}:{ready:false,reason:'The opening TB source is not yet posted for the financial year covering this schedule. Import it, map and balance it, then have a different Manager or Partner post it.'};
+ return posted?{ready:true,reason:''}:{ready:false,openingRequired:true,reason:'The opening TB source is not yet posted for the financial year covering this schedule. Import it, map and balance it, then have a different Manager or Partner post it.'};
 }
 export async function assign(tx:any,pid:string,firm:string,sid:string){
  const s=one(await tx`select * from erp_private.assignment_candidates() where staff_id=${sid} and firm_id=${firm}`);
