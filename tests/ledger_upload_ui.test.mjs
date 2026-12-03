@@ -19,7 +19,7 @@ const request=async p=>{
  calls.push(p);
  if(p.action==='ledger_periods')return {periods:[period],accounts};
  if(p.action==='ledger_read')return {period,as_of:'2026-12-31',profit:{sales:0,gross_profit:0,profit_before_tax:0,statement:'Test'},journals:[],pending_sources:[],assets:[],ppe_sources:[],issues:[],disclosure:'Test'};
- if(p.action==='ledger_import_preview')return {sheet_name:'Opening TB',header_row:1,headers:['Source account code','Source account name','ERP routing code','ERP TB item code','Debit (KES)','Credit (KES)'],preview:[{source_row:2,values:['OLD-CASH','Cash','ASSET','10000',100,0]}],settings:{document_id:'doc-1',header_row:1,kind:'Opening'}};
+ if(p.action==='ledger_import_preview')return {opening_draft_supported:true,sheet_name:'Opening TB',header_row:1,headers:['Source account code','Source account name','ERP routing code','ERP TB item code','Debit (KES)','Credit (KES)'],preview:[{source_row:2,values:['OLD-CASH','Cash','ASSET','10000',100,0]}],settings:{document_id:'doc-1',header_row:1,kind:'Opening'}};
  if(p.action==='ledger_import_commit')return {journal_id:'journal-1',imported_count:1,totals:{debit_kes:100,credit_kes:100,difference_kes:0},source_controls:[]};
  if(p.action==='ledger_journal_read')return {journal:{journal_id:'journal-1',kind:'Opening',reference:'OPEN-TB-2026',journal_date:'2026-01-01',description:'',evidence:'Approved source workbook and sign-off',source_snapshot:{kind:'Excel'},status:'Draft',prepared_by:'staff-1',last_prepared_by:'staff-1',revision:1},lines:[],accounts,issues:[]};
  throw new Error('Unexpected action '+p.action);
