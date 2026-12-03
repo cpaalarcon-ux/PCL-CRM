@@ -2,9 +2,14 @@
 // Preferences live in this browser only (localStorage) because they are personal conveniences, not records.
 const KEY='pcl-messenger-prefs-v1';
 
+// Office-friendly call sounds. Made in the browser (no audio files). Default: a soft chime at 40% volume, repeating every 3.5 seconds.
+export const RINGTONES=[['soft-chime','Soft chime (recommended)'],['corporate-beep','Corporate beep'],['gentle-ring','Gentle ring']];
+export const RING_INTERVAL_MS=3500;
+const clampVolume=v=>{const n=Number(v);return Number.isFinite(n)?Math.min(1,Math.max(0,Math.round(n*10)/10)):0.4;};
+export const callRingPrefs=prefs=>({style:RINGTONES.some(r=>r[0]===prefs?.ringtone)?prefs.ringtone:'soft-chime',volume:clampVolume(prefs?.ringVolume??0.4),muted:!!prefs?.callsMuted});
 export function loadPrefs(storage=globalThis.localStorage){
- const base={sound:true,muted:{}};
- try{const raw=JSON.parse(storage?.getItem(KEY)||'null');if(raw&&typeof raw==='object')return {sound:raw.sound!==false,muted:raw.muted&&typeof raw.muted==='object'?{...raw.muted}:{}};}catch{ /* Private window or blocked storage: use the defaults. */ }
+ const base={sound:true,muted:{},ringtone:'soft-chime',ringVolume:0.4,callsMuted:false};
+ try{const raw=JSON.parse(storage?.getItem(KEY)||'null');if(raw&&typeof raw==='object'){const c=callRingPrefs(raw);return {sound:raw.sound!==false,muted:raw.muted&&typeof raw.muted==='object'?{...raw.muted}:{},ringtone:c.style,ringVolume:c.volume,callsMuted:c.muted};}}catch{ /* Private window or blocked storage: use the defaults. */ }
  return base;
 }
 export function savePrefs(prefs,storage=globalThis.localStorage){try{storage?.setItem(KEY,JSON.stringify(prefs));}catch{ /* Not saving is harmless; the choice lasts until the page closes. */ }}
@@ -46,6 +51,13 @@ export function createBeeper(win=globalThis,{minGapMs=2000}={}){
  const ring=(volume=1,style='ring')=>{
   try{
    if(!ctx||ctx.state!=='running')return false;
+   if(style==='soft-chime'||style==='corporate-beep'||style==='gentle-ring'){
+    const level=Math.min(1,Math.max(0,Number(volume)||0)),t=ctx.currentTime,out=ctx.createGain();out.gain.value=level*0.5;out.connect(ctx.destination);
+    // [frequency, start, length, peak]: one soft note, a polite double beep, or a muted two-burst ring. All sine waves with soft edges.
+    const notes=style==='soft-chime'?[[1046,0,1.2,0.5],[2092,0,0.6,0.08]]:style==='corporate-beep'?[[880,0,0.16,0.45],[1175,0.24,0.28,0.45]]:[[440,0,0.4,0.4],[480,0,0.4,0.4],[440,0.6,0.4,0.4],[480,0.6,0.4,0.4]];
+    for(const [freq,at,len,peak] of notes){const o=ctx.createOscillator(),g=ctx.createGain();o.type='sine';o.frequency.value=freq;g.gain.setValueAtTime(0.0001,t+at);g.gain.exponentialRampToValueAtTime(peak,t+at+0.02);g.gain.exponentialRampToValueAtTime(0.0001,t+at+len);o.connect(g);g.connect(out);o.start(t+at);o.stop(t+at+len+0.05);}
+    return true;
+   }
    const loud=style!=='buzz',level=Math.min(1,Math.max(0,Number(volume)||0)),t=ctx.currentTime,out=ctx.createGain(),comp=ctx.createDynamicsCompressor?.();
    out.gain.value=level*(loud?0.9:0.5);
    if(comp){if(comp.threshold)comp.threshold.value=-8;if(comp.ratio)comp.ratio.value=20;out.connect(comp);comp.connect(ctx.destination);}else out.connect(ctx.destination);

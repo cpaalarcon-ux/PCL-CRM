@@ -4,10 +4,10 @@ const mem=()=>{const m=new Map();return {getItem:k=>m.has(k)?m.get(k):null,setIt
 const ch=(id,o={})=>({channel_id:id,unread:0,last_sequence:0,last_author_id:'them',...o});
 
 test('preferences default to sound on, survive a round trip, and fall back safely when storage is broken',()=>{
- const s=mem();assert.deepEqual(loadPrefs(s),{sound:true,muted:{}});
- const p={sound:false,muted:{c1:true}};savePrefs(p,s);assert.deepEqual(loadPrefs(s),p);
- s.setItem('pcl-messenger-prefs-v1','{not json');assert.deepEqual(loadPrefs(s),{sound:true,muted:{}});
- assert.deepEqual(loadPrefs({getItem(){throw new Error('blocked');}}),{sound:true,muted:{}});savePrefs(p,{setItem(){throw new Error('blocked');}});
+ const D={ringtone:'soft-chime',ringVolume:0.4,callsMuted:false},s=mem();assert.deepEqual(loadPrefs(s),{sound:true,muted:{},...D});
+ const p={sound:false,muted:{c1:true},...D};savePrefs(p,s);assert.deepEqual(loadPrefs(s),p);
+ s.setItem('pcl-messenger-prefs-v1','{not json');assert.deepEqual(loadPrefs(s),{sound:true,muted:{},...D});
+ assert.deepEqual(loadPrefs({getItem(){throw new Error('blocked');}}),{sound:true,muted:{},...D});savePrefs(p,{setItem(){throw new Error('blocked');}});
 });
 
 test('only a new message from someone else, outside the chat being read, counts as incoming',()=>{
@@ -56,4 +56,18 @@ test('the messenger is wired to the alerts, the sound and mute buttons, the tab 
  assert.match(m,/shouldBeep\(fresh,prefs\)/);assert.match(m,/titleWithCount\(baseTitle,n\)/);assert.match(m,/tickFor\(m,me,positions\)/);assert.match(m,/read_positions:r\.read_positions/);
  assert.doesNotMatch(m,/if\(!d\(\)\|\|document\.visibilityState!=='visible'\)return;void refreshList/,'a hidden tab must still check for new messages');
  assert.match(css,/\.messenger-tick\.read/);
+});
+
+import {callRingPrefs,loadPrefs as loadP,RINGTONES,createBeeper as mkBeeper} from '../staff-messenger-alerts.mjs';
+test('office-friendly call sounds: soft defaults, saved choices, three sounds, gentle volume',()=>{
+ assert.deepEqual(callRingPrefs({}),{style:'soft-chime',volume:0.4,muted:false});
+ assert.deepEqual(callRingPrefs({ringtone:'bogus',ringVolume:9,callsMuted:1}),{style:'soft-chime',volume:1,muted:true});
+ assert.deepEqual(RINGTONES.map(r=>r[0]),['soft-chime','corporate-beep','gentle-ring']);
+ const store={v:null,getItem(){return this.v;},setItem(k,x){this.v=x;}};store.v=JSON.stringify({ringtone:'gentle-ring',ringVolume:0.2,callsMuted:true});
+ assert.deepEqual([loadP(store).ringtone,loadP(store).ringVolume,loadP(store).callsMuted],['gentle-ring',0.2,true]);
+ for(const [style,oscs] of [['soft-chime',2],['corporate-beep',2],['gentle-ring',4]]){
+  const made=[];const Ctx=class{constructor(){this.state='running';this.currentTime=0;this.destination={};}createGain(){return {gain:{value:1,setValueAtTime(){},exponentialRampToValueAtTime(){}},connect(){}};}createOscillator(){const o={type:'',frequency:{value:0},connect(){},start(){},stop(){}};made.push(o);return o;}resume(){}};
+  const b=mkBeeper({AudioContext:Ctx});b.unlock();assert.equal(b.ring(0.4,style),true);
+  assert.equal(made.length,oscs,style);assert.ok(made.every(o=>o.type==='sine'&&o.frequency.value>=400&&o.frequency.value<=2200),style+' mid-range sine');
+ }
 });
