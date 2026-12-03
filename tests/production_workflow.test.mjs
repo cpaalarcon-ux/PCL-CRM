@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import {execFileSync} from 'node:child_process';
+import {stripTypeScriptTypes} from 'node:module';
 
 const prod = fs.readFileSync(new URL('../.github/workflows/production-backend-deploy.yml', import.meta.url), 'utf8');
 const staging = fs.readFileSync(new URL('../.github/workflows/staging-backend-deploy.yml', import.meta.url), 'utf8');
@@ -56,4 +58,8 @@ test('production sets its own site address and allowed origins and refuses stagi
   assert.ok(preflight >= 0 && preflight < prod.indexOf('Link the production project'));
   assert.match(prod, /PROD_ALLOWED_ORIGINS must include PROD_SITE_ORIGIN/);
   assert.ok(prod.indexOf('secrets set PCL_SITE_ORIGIN') < prod.indexOf('functions deploy staff-workspace-v12'), 'settings are in place before the function goes live');
+});
+test('the production Edge Function entry point can be parsed', () => {
+  const source = fs.readFileSync(new URL('../supabase/functions/staff-workspace-v12/index.ts', import.meta.url), 'utf8');
+  execFileSync(process.execPath, ['--input-type=module', '--check'], {input: stripTypeScriptTypes(source), stdio: 'pipe'});
 });
