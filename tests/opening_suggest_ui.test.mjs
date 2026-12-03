@@ -51,7 +51,7 @@ test('suggested opening accounts are pre-selected but never confirmed until the 
  sel(0).value='10000';sel(0).dispatchEvent(new dom.window.Event('change',{bubbles:true}));await pause();
  assert.equal(chk(0).checked,false);
  chk(0).checked=true;chk(0).dispatchEvent(new dom.window.Event('change',{bubbles:true}));chk(2).checked=true;chk(2).dispatchEvent(new dom.window.Event('change',{bubbles:true}));await pause();
- $('#editForm').elements.evidence.value='Approved 2025 closing trial balance and sign-off';$('#editForm').elements.confirm_opening_source.checked=true;
+ $('#editForm').elements.evidence.value='Approved 2025 closing trial balance';
  $('#editForm').dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));await pause();
  const commit=calls.find(x=>x.action==='ledger_import_commit');assert.ok(commit);
  assert.deepEqual([commit.mapping_sources['2'],commit.mapping_sources['3'],commit.mapping_sources['4']],['manual','firm-learned','firm-learned']);
