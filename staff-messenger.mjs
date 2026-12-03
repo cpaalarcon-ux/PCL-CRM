@@ -1,5 +1,5 @@
 import {createClient} from './vendor/supabase-discussion.mjs';
-import {RINGTONES,callRingPrefs,loadPrefs,savePrefs,incomingChats,shouldBeep,titleWithCount,createBeeper,tickFor} from './staff-messenger-alerts.mjs?v=20261203-ring-v1';
+import {expiryNote,RINGTONES,callRingPrefs,loadPrefs,savePrefs,incomingChats,shouldBeep,titleWithCount,createBeeper,tickFor} from './staff-messenger-alerts.mjs?v=20261203-bulk-v1';
 import {createCalls,callsSupported} from './staff-chat-call.mjs?v=20261203-ring-v1';
 import {createGroupCalls} from './staff-group-call.mjs?v=1';
 // The staff workspace keeps private conversations and related work together: direct chats, administrator-managed groups,
@@ -9,7 +9,7 @@ import {observeMessengerThread} from './staff-messenger-thread.mjs?v=20261119-wo
 import {openFollowupForm,openCardDialog} from './staff-communication-followups.mjs?v=3';
 
 const filters=['All','Unread','Direct','Groups'];
-const fileTypes='.pdf,.csv,.xlsx,.docx,.png,.jpg,.jpeg';
+const fileTypes='',blockedTypes=/\.(exe|msi|bat|cmd|com|scr|pif|js|mjs|jse|vbs|vbe|wsf|wsh|ps1|sh|jar|dll|sys|apk|app|dmg|iso|lnk|reg|hta|cpl|docm|xlsm|pptm|dotm)$/i;
 const voiceTypes=['webm','ogg','m4a'];
 const audioType=mime=>['audio/webm','audio/ogg','audio/mp4'].includes(mime);
 const voiceLimitMs=5*60*1000;
@@ -132,10 +132,14 @@ export function createMessenger(ctx){
    <div class="messenger-compose-row"><button type="button" data-msgr="attach" class="messenger-attach" title="Attach files" aria-label="Attach files">📎</button><button type="button" data-msgr="record" class="messenger-attach" title="Record a voice note" aria-label="Record a voice note">🎙</button><input type="file" id="messengerFiles" aria-label="Choose attachments" multiple accept="${fileTypes}" hidden>
    <textarea name="body" rows="2" maxlength="4000" placeholder="Write a message" aria-label="Message or caption"></textarea><button type="submit" class="messenger-primary" aria-label="Send message">Send</button></div><p id="messengerState" class="messenger-error" role="alert"></p></form>`}`;
  }
- function fileCard(f){
+ function fileCard(f,own=false){
   if(audioType(f.mime_type))return `<div class="messenger-voice"><button type="button" data-msgr="play" data-id="${esc(f.attachment_id)}">▶ Voice note · ${esc(sizeLabel(f.size_bytes))}</button></div>`;
   const thumbnail=imageType(f.mime_type)?`<img class="messenger-thumbnail" alt="" data-msgr-image="${esc(f.attachment_id)}" width="160" height="100">`:fileTile(f.file_name);
-  return `<button type="button" class="messenger-file" data-msgr="download" data-id="${esc(f.attachment_id)}" data-name="${esc(f.file_name)}">${thumbnail}<span><b>${esc(f.file_name)}</b><small>${esc(sizeLabel(f.size_bytes))} · Download</small></span></button>`;
+  const note=expiryNote(f),gone=note?.state==='gone'&&f.removed;
+  const file=`<button type="button" class="messenger-file" data-msgr="download" data-id="${esc(f.attachment_id)}" data-name="${esc(f.file_name)}"${gone?' disabled':''}>${thumbnail}<span><b>${esc(f.file_name)}</b><small>${esc(sizeLabel(f.size_bytes))} · ${gone?'No longer available':'Download'}</small></span></button>`;
+  if(!note)return file;
+  const actions=own&&(note.state==='ok'||note.state==='soon')?`${!f.extended?`<button type="button" class="messenger-link" data-msgr="att-extend" data-id="${esc(f.attachment_id)}">Extend 30 days</button>`:''}<button type="button" class="messenger-link" data-msgr="att-keep" data-id="${esc(f.attachment_id)}">Keep in client documents</button>`:'';
+  return `<div class="messenger-file-wrap">${file}<small class="messenger-expiry ${esc(note.state)}">${esc(note.text)}</small>${actions}</div>`;
  }
  function loadThumbnails(timeline){
   imageObserver?.disconnect();
@@ -194,7 +198,7 @@ export function createMessenger(ctx){
    const own=m.author_id===me,t=tickFor(m,me,positions);
    const shared=m.shared_kind?`<button type="button" class="messenger-file messenger-record" data-msgr="shared" data-id="${esc(m.message_id)}"><span><b>${esc(m.shared_title|| (m.shared_kind==='task'?'Shared task':'Shared ERP document'))}</b><small>${m.shared_kind==='task'?'Open ERP task':'Open ERP document'}</small></span></button>`:'';
    const existingDocument=m.document_id&&m.file_name?`<button type="button" class="messenger-file" data-msgr="erp-download" data-id="${esc(m.document_id)}" data-name="${esc(m.file_name)}">${esc(m.file_name)}</button>`:'';
-   html+=`<article class="messenger-bubble ${own?'own':''}${m.system_kind?' system':''}" data-message-id="${esc(m.message_id)}"><div class="messenger-meta"><b class="messenger-author">${m.system_kind?'PCL System':own?'You':esc(m.author_name||'Staff')}</b><small>${esc(clock(m.created_at))}${t?` <span class="messenger-tick ${t.state}" role="img" aria-label="${esc(t.label)}" title="${esc(t.label)}">${t.glyph}</span>`:''}</small></div>${quoteHtml(m)}${m.body?`<p>${bodyHtml(m)}</p>`:''}${shared}${existingDocument}${(m.attachments||[]).map(fileCard).join('')}${reactionChips(m)}${followupCards(m)}${groupJoin(m)}${messageTools(m)}${m.message_id===lastOwn&&t?`<small class="messenger-tick-label">${esc(t.label)}</small>`:''}</article>`;
+   html+=`<article class="messenger-bubble ${own?'own':''}${m.system_kind?' system':''}" data-message-id="${esc(m.message_id)}"><div class="messenger-meta"><b class="messenger-author">${m.system_kind?'PCL System':own?'You':esc(m.author_name||'Staff')}</b><small>${esc(clock(m.created_at))}${t?` <span class="messenger-tick ${t.state}" role="img" aria-label="${esc(t.label)}" title="${esc(t.label)}">${t.glyph}</span>`:''}</small></div>${quoteHtml(m)}${m.body?`<p>${bodyHtml(m)}</p>`:''}${shared}${existingDocument}${(m.attachments||[]).map(f=>fileCard(f,own)).join('')}${reactionChips(m)}${followupCards(m)}${groupJoin(m)}${messageTools(m)}${m.message_id===lastOwn&&t?`<small class="messenger-tick-label">${esc(t.label)}</small>`:''}</article>`;
   }
   html=(state.thread.has_older?'<button type="button" class="messenger-older" data-msgr="older">Load earlier messages</button>':'')+(html||'<p class="messenger-empty">No messages yet.</p>');
   if(timeline.dataset.lastHtml===html){if(threadDisplay.isAtBottom())markRead(Number(state.thread.messages.at(-1)?.sequence||0));return;}
@@ -443,7 +447,7 @@ export function createMessenger(ctx){
   for(const file of files){
    if(draft.files.length>=8){draft.error='Attach up to eight files per message.';break;}
    const extension=file.name.toLowerCase().split('.').pop();
-   if(!(fileTypes.split(',').includes('.'+extension)||voiceTypes.includes(extension))||file.size<5||file.size>10*1024*1024){draft.error='Choose a supported document or photo up to 10 MB.';continue;}
+   if(blockedTypes.test(file.name)||file.size<5||file.size>25*1024*1024){draft.error=file.size>25*1024*1024?'Choose a file up to 25 MB.':'Choose a document, photo or ZIP up to 25 MB. Programs cannot be sent.';continue;}
    const f={id:crypto.randomUUID(),file,preview:imageType(file.type)?URL.createObjectURL(file):null,status:'uploading',progress:0,error:''};
    draft.files.push(f);void uploadFile(id,draft,f);
   }
@@ -570,6 +574,14 @@ export function createMessenger(ctx){
    const payload=a==='download'?{action:'discussion_attachment_download',attachment_id:id}:{action:'download',document_id:id};
    return saveBlob(await request(payload,{blob:true}),b.dataset.name);
   }
+  if(a==='att-extend'){try{const r=await request({action:'discussion_attachment_extend',attachment_id:id});notice(r.message);await loadThread(state.selected,{quiet:true});}catch(e){notice(e.message||'Could not extend.',true);}return;}
+  if(a==='att-keep'){
+   const clients=(d()?.clients||[]).filter(c=>!c.deleted_at);if(!clients.length){notice('No client is available to keep this file under.',true);return;}
+   const dlg=document.createElement('dialog');dlg.className='messenger-keep';
+   dlg.innerHTML=`<form method="dialog"><h3>Keep in client documents</h3><label>Client <select name="client">${clients.map(c=>`<option value="${esc(c.client_id)}">${esc(c.company_name)}</option>`).join('')}</select></label><label>Folder <select name="category"><option>Correspondence</option><option>Working Papers</option><option>Tax Returns</option><option>PBC Documents</option></select></label><p class="muted">The file is copied into the client's documents and is no longer deleted after 30 days.</p><div><button value="ok">Keep it</button> <button value="cancel" formnovalidate>Cancel</button></div></form>`;
+   document.body.append(dlg);dlg.addEventListener('close',async()=>{const ok=dlg.returnValue==='ok',client=dlg.querySelector('[name=client]').value,category=dlg.querySelector('[name=category]').value;dlg.remove();if(!ok)return;try{const r=await request({action:'discussion_attachment_keep',attachment_id:id,client_id:client,category});notice(r.message);await loadThread(state.selected,{quiet:true});}catch(e){notice(e.message||'Could not move the file.',true);}});
+   dlg.showModal();return;
+  }
   if(a==='calls-mute'){prefs.callsMuted=!prefs.callsMuted;savePrefs(prefs);paintCallSound();notice(prefs.callsMuted?'Calls will not ring. The call window flashes instead.':'Calls will ring softly.');return;}
   if(a==='call-sound'){state.callSoundOpen=!state.callSoundOpen;paintCallSound();return;}
   if(a==='ring-preview'){const c=callRingPrefs(prefs);beeper.unlock();beeper.ring(c.volume,c.style);return;}
@@ -680,6 +692,7 @@ export function createMessenger(ctx){
   mount();if(timer)return;void refreshList();void calls.check();void userLive();
   if(!unlockBound){unlockBound=true;for(const ev of ['pointerdown','keydown'])document.addEventListener(ev,()=>beeper.unlock(),{capture:true,passive:true});}
   // Keep checking while the tab is in the background so the title count and the beep work there; a hidden tab only refreshes the list, never the open conversation.
+  const sweep=()=>{try{const k='pcl-att-sweep',t=Number(localStorage.getItem(k)||0);if(Date.now()-t>3600000){localStorage.setItem(k,String(Date.now()));void request({action:'discussion_attachment_sweep'}).catch(()=>{});}}catch{}};sweep();
   timer=window.setInterval(()=>{if(!d())return;void refreshList();void calls.check();void userLive();if(document.visibilityState==='visible'&&state.open&&state.view==='thread'&&state.selected)void loadThread(state.selected,{quiet:true});},15000);
   callTimer=window.setInterval(()=>{if(d()&&!userOk)void calls.check();},3000);
  }

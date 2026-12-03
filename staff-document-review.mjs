@@ -33,6 +33,7 @@ export function retentionCardView({files,button}){
 }
 export function createDocumentReviewUI(ctx){
  const {$,field,select,form,modal,request,button,area}=ctx,d=()=>ctx.data();
+ let retentionFiles=[];
  let cur=null;
  const usesReview=()=>!['INTERN','ADMIN'].includes(d().me.category_code);
  const show=async id=>{const r=await request({action:'document_review_list',document_id:id});cur=r;modal('Document review',reviewView({r,me:d().me,button}));};
@@ -43,13 +44,13 @@ export function createDocumentReviewUI(ctx){
   if(spans.length){try{const r=await request({action:'document_review_states',document_ids:spans.map(s=>s.dataset.reviewState)});const by=new Map(r.states.map(s=>[s.document_id,s]));for(const s of spans){const x=by.get(s.dataset.reviewState);if(x)s.innerHTML=stateBadge(x.state,x.reviewer)+(x.scan_status?`<small class="muted">${esc(SCAN_TEXT[x.scan_status]||x.scan_status)}</small>`:'');}}catch{}}
   try{const k='pcl-doc-cleanup',t=Number(localStorage.getItem(k)||0);if(Date.now()-t>3600000){localStorage.setItem(k,String(Date.now()));request({action:'document_cleanup_run'}).catch(()=>{});}}catch{}
   const ret=$('#retentionCard');
-  if(ret&&d().me.category_code==='PARTNER'){try{const r=await request({action:'document_retention_due'});ret.innerHTML=retentionCardView({files:r.files,button});ctx.retentionFiles=r.files;}catch{ret.innerHTML='';}}
+  if(ret&&d().me.category_code==='PARTNER'){try{const r=await request({action:'document_retention_due'});ret.innerHTML=retentionCardView({files:r.files,button});retentionFiles=r.files;}catch{ret.innerHTML='';}}
   const host=$('#docGrantsCard');
   if(host){try{const r=await request({action:'document_grants_mine'});host.innerHTML=grantsCardView({grants:r.grants,button});}catch{host.innerHTML='';}}
  }
  async function handle(action,id){
   if(action==='docret-decide'){
-   const f0=(ctx.retentionFiles||[]).find(x=>x.document_id===id);if(!f0)return true;
+   const f0=retentionFiles.find(x=>x.document_id===id);if(!f0)return true;
    const next=new Date(Date.now()+2*365*86400000).toISOString().slice(0,10);
    modal('Retention decision',form(`<p class="full">${esc(f0.client_name)} · ${esc(f0.file_name)} · kept until ${esc(day(f0.keep_until))}</p>`+select('decision','Decision *',[['Keep','Keep for longer'],['Release approved','Approve release (the stored file is removed after 7 days)']],'Keep')+field('keep_until','Keep until (only for Keep) *',next,'date','required')+area('note','Why? * (at least 10 characters)','',true),'Record decision'),
     f=>request({action:'document_retention_decide',document_id:id,decision:f.get('decision'),keep_until:f.get('decision')==='Keep'?f.get('keep_until'):'',note:f.get('note')}),()=>paintStates());

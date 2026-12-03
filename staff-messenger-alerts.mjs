@@ -84,3 +84,13 @@ export function tickFor(message,meId,positions){
  if(read<others.length)return {state:'partial',glyph:'✓✓',label:`Read by ${read} of ${others.length}`};
  return {state:'read',glyph:'✓✓',label:others.length===1?'Read':'Read by everyone'};
 }
+
+// Words for a chat file's remaining time. Files sent before the 30-day rule have no expiry and show nothing.
+export function expiryNote(f,now=Date.now()){
+ if(f.kept)return {text:'Kept in the client documents',state:'kept'};
+ if(f.removed)return {text:'Deleted after 30 days. The message stays.',state:'gone'};
+ if(!f.expires_at)return null;
+ const left=Math.ceil((Date.parse(f.expires_at)-now)/86400000);
+ if(left<=0)return {text:'Deleting now',state:'gone'};
+ return {text:`Deleted in ${left} ${left===1?'day':'days'}`,state:left<=7?'soon':'ok',days:left};
+}

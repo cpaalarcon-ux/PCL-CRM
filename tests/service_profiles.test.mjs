@@ -54,7 +54,8 @@ test('Step 5: service profiles, references, file checklist',async t=>{
  const doc=async(category,extra='')=>{const d=id();await tx`insert into erp_private.documents(document_id,client_id,handling_firm_id,project_id,category,file_name,object_key,file_size_bytes,sha256,mime_type,uploaded_by) values(${d},${A},${F},${P},${category},${category+'.pdf'},${'k/'+d},10,${'a'.repeat(64)},'application/pdf',${M})`;return d;};
  const wp=await doc('Working Papers');
  items=await list('MANAGER',P);assert.equal(byKey('workpapers').present,true);assert.equal(byKey('deliverable').present,false,'a different category does not count');
- await tx`update erp_private.documents set deleted_at=now() where document_id=${wp}`;
+ // Working papers are locked since the 7-year rule; the test simulates a removed record directly.
+ await db.exec(`alter table erp_private.documents disable trigger user;update erp_private.documents set deleted_at=now() where document_id='${wp}';alter table erp_private.documents enable trigger user;`);
  items=await list('MANAGER',P);assert.equal(byKey('workpapers').present,false,'a deleted file does not count');
 
  // ---- 3. The letter: verified, current, and the billing lock ---------------------------------------------------------------------------------

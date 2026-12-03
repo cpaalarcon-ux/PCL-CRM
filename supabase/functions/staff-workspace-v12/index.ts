@@ -15,7 +15,8 @@ import {staffRightsAction} from './staff-rights-actions.ts';
 import {discussionAction} from './discussion-actions.ts';
 import {offlineDraftAction} from './offline-draft-actions.ts';
 import {communicationFollowupAction} from './communication-followup-actions.ts';
-import {discardAttachment,downloadAttachment,readAttachmentUpload,storeAttachment} from './messenger-attachments.ts';
+import {discardAttachment,downloadAttachment,readAttachmentUpload,storeAttachment,sweepAttachments,extendAttachment,keepAttachment} from './messenger-attachments.ts';
+import {BULK_MIME_TYPES} from './bulk-file-rules.mjs';
 import {taxPeriodAction} from './tax-period-actions.ts';
 import {improvementAction} from './improvement-actions.ts';
 import {reviewQueueAction} from './review-queue.ts';
@@ -386,8 +387,8 @@ async function managerPasswordResetTargets(id:any,p:any){
 }
 async function bucket(){
  const r=await admin.storage.getBucket(BUCKET);
- if(r.data){if(r.data.public)throw new Error('Private storage configuration required');const updated=await admin.storage.updateBucket(BUCKET,{public:false,fileSizeLimit:10*1024*1024,allowedMimeTypes:['application/pdf','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','text/csv','application/zip','application/vnd.openxmlformats-officedocument.wordprocessingml.document','image/png','image/jpeg','audio/webm','audio/ogg','audio/mp4']});if(updated.error)throw new Error('Private upload settings unavailable');return;}
- const made=await admin.storage.createBucket(BUCKET,{public:false,fileSizeLimit:10*1024*1024,allowedMimeTypes:['application/pdf','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','text/csv','application/zip','application/vnd.openxmlformats-officedocument.wordprocessingml.document','image/png','image/jpeg','audio/webm','audio/ogg','audio/mp4']});
+ if(r.data){if(r.data.public)throw new Error('Private storage configuration required');const updated=await admin.storage.updateBucket(BUCKET,{public:false,fileSizeLimit:25*1024*1024,allowedMimeTypes:['application/pdf','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','text/csv','application/zip','application/vnd.openxmlformats-officedocument.wordprocessingml.document','image/png','image/jpeg','audio/webm','audio/ogg','audio/mp4',...BULK_MIME_TYPES]});if(updated.error)throw new Error('Private upload settings unavailable');return;}
+ const made=await admin.storage.createBucket(BUCKET,{public:false,fileSizeLimit:25*1024*1024,allowedMimeTypes:['application/pdf','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','text/csv','application/zip','application/vnd.openxmlformats-officedocument.wordprocessingml.document','image/png','image/jpeg','audio/webm','audio/ogg','audio/mp4',...BULK_MIME_TYPES]});
  if(made.error){const retry=await admin.storage.getBucket(BUCKET);if(!retry.data||retry.data.public)throw new Error('Private storage unavailable');}
 }
 async function referenceUpload(req:Request,id:any){
@@ -940,6 +941,17 @@ Deno.serve(async(req:Request)=>{
   else if(p.action==='refresh_session')result=await refreshSession(req,p);
   else{
    const id=await identity(req);
+   if(p.action==='discussion_attachment_sweep'||p.action==='discussion_attachment_extend'||p.action==='discussion_attachment_keep'){
+    const out=await scoped(id,async(tx,a)=>{
+     await requireStaffArea(tx,a,'communications');
+     await requireActionRight(tx,a,p);
+     if(p.action==='discussion_attachment_sweep')return sweepAttachments(tx,admin.storage.from(BUCKET));
+     if(p.action==='discussion_attachment_extend')return extendAttachment(tx,p);
+     await bucket();
+     return keepAttachment(tx,a,p,admin.storage.from(BUCKET),sha);
+    });
+    return new Response(JSON.stringify(out),{headers});
+   }
    if(p.action==='discussion_attachment_download'){
     const file=await scoped(id,async(tx,a)=>{
      await requireStaffArea(tx,a,'communications');

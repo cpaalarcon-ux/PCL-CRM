@@ -96,7 +96,7 @@ export async function discussionAction(tx:any,a:any,p:any,canArea:(area:string)=
     from erp_private.chat_group_calls gc where gc.call_id=m.group_call_id) gcall on true
    left join erp_private.tasks t on ${showTasks}::boolean and t.task_id=m.shared_task_id and t.deleted_at is null
    left join erp_private.documents sd on ${showDocuments}::boolean and sd.document_id=m.shared_document_id and sd.deleted_at is null
-   left join lateral(select jsonb_agg(jsonb_build_object('attachment_id',f.attachment_id,'file_name',f.file_name,'mime_type',f.mime_type,'size_bytes',f.size_bytes) order by f.created_at,f.attachment_id) items
+   left join lateral(select jsonb_agg(jsonb_build_object('attachment_id',f.attachment_id,'file_name',f.file_name,'mime_type',f.mime_type,'size_bytes',f.size_bytes,'expires_at',f.expires_at,'extended',f.extended_at is not null,'removed',f.removed_at is not null,'kept',f.moved_document_id is not null) order by f.created_at,f.attachment_id) items
     from erp_private.discussion_attachments f where f.message_id=m.message_id) files on true order by m.sequence desc`;
   const taskEvents=c.task_id?await tx`select event_id,event_type,reason,created_at from erp_private.task_events where task_id=${c.task_id} order by created_at desc limit 30`:[];
   const workflow=c.task_id?await tx`select event_id,action,message,from_stage,to_stage,created_at from erp_private.procedure_events where task_id=${c.task_id} order by created_at desc limit 30`:[];

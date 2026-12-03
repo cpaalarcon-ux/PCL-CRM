@@ -71,3 +71,12 @@ test('office-friendly call sounds: soft defaults, saved choices, three sounds, g
   assert.equal(made.length,oscs,style);assert.ok(made.every(o=>o.type==='sine'&&o.frequency.value>=400&&o.frequency.value<=2200),style+' mid-range sine');
  }
 });
+
+import {expiryNote} from '../staff-messenger-alerts.mjs';
+test('chat files say how long they have left, and say nothing for old files',()=>{
+ const now=Date.parse('2026-12-03T10:00:00Z');
+ assert.equal(expiryNote({}),null);
+ assert.deepEqual(expiryNote({expires_at:'2026-12-04T09:00:00Z'},now),{text:'Deleted in 1 day',state:'soon',days:1});
+ assert.equal(expiryNote({expires_at:'2027-01-01T00:00:00Z'},now).state,'ok');
+ assert.equal(expiryNote({removed:true}).state,'gone');assert.equal(expiryNote({kept:true,expires_at:null}).state,'kept');
+});
