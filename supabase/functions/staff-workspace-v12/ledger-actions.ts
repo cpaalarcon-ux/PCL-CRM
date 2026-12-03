@@ -3,6 +3,7 @@ import {payrollTotals,buildPayrollJournal,payrollChanges,payrollExceptions} from
 import ExcelJS from 'exceljs';
 import {requireRightChart} from './legal-structure-actions.ts';
 import {pendingPurchases} from './purchase-pending.ts';
+import {creditDateConflicts,currentCreditCheck,priorPeriodCredit} from './purchase-credit-rules.mjs';
 import {chartCatalogue,approvedChart,chartMessage,requireChartAccount} from './client-chart.ts';
 import {suggestAccount,normaliseName} from './opening-tb-suggest.mjs';
 import {openingStructure,SECTIONS} from './opening-structure.mjs';
@@ -173,7 +174,7 @@ async function newJournal(tx:any,a:any,l:any,kind:string,p:any,items:any[],snaps
 }
 async function reviewedRows(tx:any,pid:string,ids:string[]){
  if(!Array.isArray(ids)||!ids.length||ids.length>2000||new Set(ids).size!==ids.length)fail(400,'Select 1–2,000 distinct source rows.');
- const parsed=ids.map(uuid);const r=await tx`select r.*,v.source_revision,v.decision,v.deductible_percentage,v.income_treatment,v.reviewed_by,v.vat_rate_key,b.period_start,b.period_end from erp_private.workbook_rows r join erp_private.workbook_batches b using(batch_id) left join erp_private.tax_row_reviews v using(row_id) where r.project_id=${pid} and b.archived_at is null and r.row_id=any(${tx.array(parsed)}::uuid[]) and not r.is_split_parent order by r.row_id`;
+ const parsed=ids.map(uuid);const r=await tx`select r.*,v.source_revision,v.decision,v.deductible_percentage,v.income_treatment,v.reviewed_by,v.vat_rate_key,v.credit_checked_by,v.credit_checked_revision,b.period_start,b.period_end from erp_private.workbook_rows r join erp_private.workbook_batches b using(batch_id) left join erp_private.tax_row_reviews v using(row_id) where r.project_id=${pid} and b.archived_at is null and r.row_id=any(${tx.array(parsed)}::uuid[]) and not r.is_split_parent order by r.row_id`;
  if(r.length!==parsed.length)fail(403,'All source rows must belong to this authorised project.');return r;
 }
 async function sourceCheck(tx:any,j:any){
@@ -186,6 +187,7 @@ async function sourceCheck(tx:any,j:any){
  const archived=await tx`select b.batch_id from erp_private.workbook_rows r join erp_private.workbook_batches b using(batch_id) where r.row_id=any(${tx.array(j.source_snapshot.rows.map((x:any)=>x.row_id))}::uuid[]) and b.archived_at is not null`;
  if(archived.length)fail(409,'A source in this draft was archived. Return the draft to its preparer and create a corrected posting from active sources.');
  const r=await reviewedRows(tx,j.project_id,j.source_snapshot.rows.map((x:any)=>x.row_id));
+ if(j.kind==='Purchases')await checkPurchaseCredits(tx,r.filter((x:any)=>priorPeriodCredit(x.dataset,x.normalized,x.period_start)));
  const clientId=(await tx`select client_id from erp_private.projects where project_id=${j.project_id}`)[0]?.client_id;
  const accounts=await tx`select code,route,category_code,status,is_legacy from erp_private.account_catalog`,routingMaps=await tx`select routing_id,erp_account_code,effective_from,effective_to,status from erp_private.client_routing_map where client_id=${clientId} and status='Active'`;
  for(const row of r.filter((x:any)=>['Purchases','Expenditure','Non-eTIMS'].includes(x.dataset)&&x.account_code)){
@@ -203,9 +205,11 @@ function salesLines(r:any,cross:any[]){
 }
 async function checkPurchaseCredits(tx:any,rows:any[]){
  for(const r of rows.filter((x:any)=>x.dataset!=='Sales'&&Number(x.normalized.amount)<0)){
+  if(priorPeriodCredit(r.dataset,r.normalized,r.period_start)&&(!currentCreditCheck(r,r.revision)||r.credit_checked_by===r.reviewed_by||String(r.source_revision)!==String(r.revision)))fail(400,'Prior-period credit needs a current Supervisor check and independent approval.');
   if(!r.normalized.original_invoice)fail(400,'Credit '+r.normalized.invoice+' needs its original invoice reference.');
   const party=r.normalized.party_pin||r.normalized.party||'',original=await tx`select w.normalized from erp_private.workbook_rows w join erp_private.workbook_batches b using(batch_id) where w.client_id=${r.client_id} and b.archived_at is null and w.dataset in ('Purchases','Expenditure','Non-eTIMS') and not w.is_split_parent and upper(w.normalized->>'invoice')=${String(r.normalized.original_invoice).toUpperCase()} and coalesce(nullif(w.normalized->>'party_pin',''),w.normalized->>'party','')=${party}`;
   if(!original.length)fail(400,'Credit '+r.normalized.invoice+' is unmatched. Import the supported original purchase before posting.');
+  if(r.dataset==='Purchases'&&creditDateConflicts([{source_row:r.source_row,row:r.normalized}],original.map((x:any)=>x.normalized)).length)fail(400,'The credit note’s original invoice date disagrees with the matching purchase. Correct the source before posting.');
   const credits=await tx`select w.normalized from erp_private.workbook_rows w join erp_private.workbook_batches b using(batch_id) where w.client_id=${r.client_id} and b.archived_at is null and w.dataset in ('Purchases','Expenditure','Non-eTIMS') and not w.is_split_parent and upper(w.normalized->>'original_invoice')=${String(r.normalized.original_invoice).toUpperCase()} and coalesce(nullif(w.normalized->>'party_pin',''),w.normalized->>'party','')=${party}`;
   for(const field of ['amount','vat'])if(-credits.reduce((n:number,x:any)=>n+Math.min(Number(x.normalized[field]||0),0),0)>original.reduce((n:number,x:any)=>n+Math.max(Number(x.normalized[field]||0),0),0)+.01)fail(400,'Cumulative credits exceed the original purchase '+r.normalized.original_invoice+'.');
  }
