@@ -566,7 +566,7 @@ export async function ledgerAction(tx:any,a:any,p:any,storage:any){
    if(!ok.ok)fail(400,openingAccountMessage(code,day(l.starts_on),ok));
   }
   if(p.journal_id){const j=one(await tx`select * from erp_private.ledger_journals where journal_id=${uuid(p.journal_id)} and period_id=${l.period_id} for update`);rev(j,p);edit(j,a);if(j.generated||j.kind!==kind)fail(400,'Generated source entries must be refreshed or reversed, not manually overwritten.');
-   await writeLines(tx,j,items);await tx`update erp_private.ledger_journals set journal_date=${date(p.journal_date)},reference=${text(p.reference,100)},description=${text(p.description||'',2000,false)},evidence=${text(p.evidence||'',5000,false)},last_prepared_by=${a.staff_id},status='Draft' where journal_id=${j.journal_id}`;return {journal_id:j.journal_id};
+   await writeLines(tx,j,items);await tx`update erp_private.ledger_journals set journal_date=${date(p.journal_date)},reference=${j.source_snapshot?.update_reference?j.reference:text(p.reference,100)},description=${text(p.description||'',2000,false)},evidence=${text(p.evidence||'',5000,false)},last_prepared_by=${a.staff_id},status='Draft' where journal_id=${j.journal_id}`;return {journal_id:j.journal_id};
   }return await newJournal(tx,a,l,kind,p,items);
  }
  if(p.action==='ledger_period_import_create'){
@@ -636,7 +636,7 @@ export async function ledgerAction(tx:any,a:any,p:any,storage:any){
  }
  if(p.action==='ledger_journal_metadata'){
   const j=one(await tx`select * from erp_private.ledger_journals where journal_id=${uuid(p.journal_id)} and period_id=${l.period_id} for update`);rev(j,p);edit(j,a);const at=date(p.journal_date);if(j.kind==='Depreciation'&&at!==day(j.journal_date))fail(400,'The depreciation date follows its reserved calculation period.');
-  await tx`update erp_private.ledger_journals set reference=${text(p.reference,100)},journal_date=${at},description=${text(p.description||'',2000,false)},evidence=${text(p.evidence,5000)},last_prepared_by=${a.staff_id},status='Draft' where journal_id=${j.journal_id}`;return {journal_id:j.journal_id};
+  await tx`update erp_private.ledger_journals set reference=${j.source_snapshot?.update_reference?j.reference:text(p.reference,100)},journal_date=${at},description=${text(p.description||'',2000,false)},evidence=${text(p.evidence,5000)},last_prepared_by=${a.staff_id},status='Draft' where journal_id=${j.journal_id}`;return {journal_id:j.journal_id};
  }
  // Fix one flagged line without touching the uploaded workbook. The original source rows stay exactly as uploaded; the change, the reason and the person
  // are recorded on the entry, the entry goes back to Draft, and the whole entry is checked again so nothing is sent for review with an open exception.
@@ -798,9 +798,10 @@ export async function ledgerAction(tx:any,a:any,p:any,storage:any){
    return {sheets,sheet_name:sheet.name,header_row:header,headers,preview_total:total,preview_offset:offset,opening_mappings,row_counts:{worksheet_rows:total,blank_rows:blank,total_or_control_rows:controls,candidate_account_rows:total-blank-controls},preview:Array.from({length:count},(_,i)=>{const row=start+i;return {source_row:row,values:headers.map((_:any,c:number)=>get(row,c+1))};})};
   }
   const kind=choice(p.kind,['Opening','Payroll']),map=p.column_map||{},col=(key:string)=>{const n=Number(map[key]);if(!Number.isInteger(n)||n<1||n>sheet.columnCount)return null;return n;},openingConfirmed=p.confirm_opening_source===true||p.confirm_opening_source==='true',sourceEvidence=String(p.evidence||'').trim();
+  const verifiedDraft=kind==='Opening'&&p.opening_draft===true;
   if(kind==='Opening')await tx`select pg_advisory_xact_lock(hashtextextended(${project.client_id+':opening-balance'},0))`;
-  if(kind==='Opening'&&!openingConfirmed)fail(400,'Confirm the approved prior-year trial balance before importing opening balances.');
-  if(kind==='Opening'&&sourceEvidence.length<3)fail(400,'Enter the source workbook and approval reference once for this opening-balance upload.');
+  if(kind==='Opening'&&!verifiedDraft&&!openingConfirmed)fail(400,'Confirm the approved prior-year trial balance before importing opening balances.');
+  if(kind==='Opening'&&!verifiedDraft&&sourceEvidence.length<3)fail(400,'Enter the source workbook and approval reference once for this opening-balance upload.');
   if(!col('source_name')||!col('debit')||!col('credit'))fail(400,'Map account name, debit and credit columns.');
   const skipped:any[]=[],converted:any[]=[],accounts=await catalogue(tx),items:any[]=[],sourceRows:any[]=[],sourceControls:any[]=[],chosenGroups=new Map<string,any>(),retargets=new Map<string,string>(),chartChecked=new Set<string>(),accountChoices=p.account_overrides&&typeof p.account_overrides==='object'?p.account_overrides:{},choiceConfirmed=p.mapping_confirmations&&typeof p.mapping_confirmations==='object'?p.mapping_confirmations:{},clientMappings=kind==='Opening'?await tx`select mapping_id,source_account_code,source_account_name,erp_account_code,effective_from,effective_to,status,created_by from erp_private.client_account_mappings where client_id=${project.client_id} and status in ('Active','Draft') and effective_from<=${day(l.starts_on)} and (effective_to is null or effective_to>=${day(l.starts_on)})`:[];
   for(let r=header+1;r<=sheet.rowCount;r++){
@@ -815,9 +816,13 @@ export async function ledgerAction(tx:any,a:any,p:any,storage:any){
    if(kind!=='Opening'&&explicitCode&&legacyCode&&explicitCode!==legacyCode)fail(400,`Source row ${r}: ERP TB item code and master account code do not match.`);
    const sourceMatches=kind==='Opening'?openingTbMappingMatches(clientMappings,sourceCode,name):[],sourceMapping=sourceMatches.length===1?sourceMatches[0]:null;
    if(sourceMatches.length>1)fail(400,`Source row ${r}: more than one approved client account mapping matches this source. Ask a Manager to resolve the duplicate client setup.`);
+   const suppliedRouting=String(read('routing_code')||'').trim().toUpperCase();
+   const workbookAccount=verifiedDraft&&accounts.find(x=>x.code===explicitCode);
+   const validWorkbookPair=workbookAccount&&suppliedRouting&&suppliedRouting===String(workbookAccount.category_code||'').toUpperCase();
    // The preparer's confirmed choice on the import screen (a source account → an ERP account) is applied here. It creates a client account
    // mapping that is Pending review (Draft) and is activated when a different Manager or Partner approves and posts the opening journal (an Assistant's work is checked by a Supervisor first).
-   const picked=kind==='Opening'&&String(accountChoices[String(r)]??'').trim()&&(choiceConfirmed[String(r)]===true||choiceConfirmed[String(r)]==='true')?String(accountChoices[String(r)]).trim():'';
+   const chosen=choiceConfirmed[String(r)]===true||choiceConfirmed[String(r)]==='true'?String(accountChoices[String(r)]??'').trim():'';
+   const picked=kind==='Opening'?(chosen||(!sourceMapping&&validWorkbookPair?explicitCode:'')):'';
    if(picked){
     const chosenAccount=accounts.find(x=>x.code===picked);
     if(!chosenAccount||chosenAccount.status!=='Active'||chosenAccount.is_legacy)fail(400,`Source row ${r}: ERP account ${picked} is not an active detailed account.`);
@@ -832,13 +837,15 @@ export async function ledgerAction(tx:any,a:any,p:any,storage:any){
      if(seen)seen.rows.push(r);else chosenGroups.set(group,{code:picked,rows:[r],sourceCode,name});
     }
    }
-   if(sourceMapping&&explicitCode&&!picked&&sourceMapping.erp_account_code!==explicitCode)fail(400,`Source row ${r}: ERP TB item code ${explicitCode} differs from the approved client mapping ${sourceMapping.erp_account_code}.`);
+   if(sourceMapping&&explicitCode&&(!picked||verifiedDraft)&&sourceMapping.erp_account_code!==explicitCode)fail(400,`Source row ${r}: ERP TB item code ${explicitCode} differs from the approved client mapping ${sourceMapping.erp_account_code}.`);
    const targetCode=kind==='Opening'?picked||sourceMapping?.erp_account_code||'':explicitCode||legacyCode;
    if(kind==='Opening'){const conflict=mappingConflict(name,targetCode);if(conflict)fail(400,`Excel row ${r}: ${conflict}`);}
-   const account=accounts.find(x=>x.code===targetCode),suppliedRouting=String(read('routing_code')||'').trim().toUpperCase();
-   if(suppliedRouting&&account&&!picked&&suppliedRouting!==String(account.category_code||'').toUpperCase())fail(400,`Source row ${r}: routing code does not match ERP TB item code ${targetCode}.`);
+   const account=accounts.find(x=>x.code===targetCode);
+   if(suppliedRouting&&account&&(!picked||verifiedDraft)&&suppliedRouting!==String(account.category_code||'').toUpperCase())fail(400,`Source row ${r}: routing code does not match ERP TB item code ${targetCode}.`);
+   if(verifiedDraft&&(!account||account.status!=='Active'||account.is_legacy))fail(400,`Source row ${r}: use a valid routing and TB item code pair or select an active account mapping.`);
+   if(verifiedDraft&&!chartChecked.has(targetCode)){await requireChartAccount(tx,project.client_id,targetCode,day(l.starts_on));chartChecked.add(targetCode);}
    const mappingIssue=kind==='Opening'&&!sourceMapping&&!picked?'No approved client account mapping matches this source code/name for the financial-year start. Choose the ERP account for this row and confirm it.':'';
-   items.push({account_code:targetCode||null,legacy_code:sourceCode||legacy,source_name:name,debit:Math.max(net,0),credit:Math.max(-net,0),source_status:kind==='Opening'?(!negative&&openingConfirmed?'Confirmed':'Unverified'):!negative&&read('source_status')==='Confirmed'?'Confirmed':'Unverified',source_reference:kind==='Opening'?`${doc.file_name} | ${sheet.name} | row ${r}`:String(read('source_reference')||doc.file_name),description:'Excel row '+r+(negative?' - sign presentation normalised; confirm original source':'' )});
+   items.push({account_code:targetCode||null,legacy_code:sourceCode||legacy,source_name:name,debit:Math.max(net,0),credit:Math.max(-net,0),source_status:kind==='Opening'?(!negative&&(openingConfirmed||verifiedDraft)?'Confirmed':'Unverified'):!negative&&read('source_status')==='Confirmed'?'Confirmed':'Unverified',source_reference:kind==='Opening'?`${doc.file_name} | ${sheet.name} | row ${r}`:String(read('source_reference')||doc.file_name),description:'Excel row '+r+(negative?' - sign presentation normalised; confirm original source':'' )});
    if(negative||gotDebit.converted||gotCredit.converted)converted.push({source_row:r,source_name:name,original_debit:read('debit')??'',original_credit:read('credit')??'',as_debit:Math.max(net,0),as_credit:Math.max(-net,0),sign_flipped:negative});
    sourceRows.push({source_row:r,...(String(read('source_category')||'').trim()?{source_category:String(read('source_category')).trim().slice(0,80)}:{}),original_debit:debit,original_credit:credit,original_debit_text:String(read('debit')??''),original_credit_text:String(read('credit')??''),source_name:name,legacy_code:sourceCode||legacy,source_tb_item_code:explicitCode,tb_item_code:targetCode||'',routing_code:suppliedRouting||String(account?.category_code||''),account_code:targetCode||'',client_mapping_id:sourceMapping?.mapping_id||null,mapping_issue:mappingIssue,group_key:picked&&!sourceMapping?sourceCode.toLowerCase()+'|'+name.toLowerCase():undefined});
   }
@@ -861,10 +868,14 @@ export async function ledgerAction(tx:any,a:any,p:any,storage:any){
   }
   if(!items.length)fail(400,'No nonzero account rows were found. Check that you selected the prior-year closing columns, not a comparison or total column.');const parsed=normaliseLines(items,accounts,{allowUnmapped:true,opening:kind==='Opening',payroll:kind==='Payroll',entityType:l.entity_type});
   const totals=parsed.reduce((t:any,line:any)=>({debit:t.debit+cashAmount(line.debit),credit:t.credit+cashAmount(line.credit)}),{debit:0,credit:0});
-  const snapshot={kind:'Excel',document_id:doc.document_id,document_sha256:doc.sha256,sheet_name:sheet.name,header_row:header,column_map:map,source_rows:sourceRows,source_controls:sourceControls,row_report:{worksheet_rows:Math.max(0,sheet.rowCount-header),imported:items.length,skipped,converted},import_totals:{debit_kes:totals.debit/100,credit_kes:totals.credit/100,difference_kes:(totals.debit-totals.credit)/100},...(kind==='Opening'?{source_confirmation:{confirmed:true,confirmed_by:a.staff_id,evidence_reference:sourceEvidence,source_closing_date:new Date(new Date(day(l.starts_on)+'T00:00:00Z').getTime()-86400000).toISOString().slice(0,10),currency:'KES'}}:{})};
+  if(verifiedDraft&&(!totals.debit||totals.debit!==totals.credit))fail(400,'The Opening TB must have equal, nonzero debits and credits to save a draft.');
+  const updateReference=kind==='Opening'?`OTB-${day(l.starts_on).slice(0,4)}-${String(one(await tx`select nextval('erp_private.opening_tb_update_seq') serial`).serial).padStart(6,'0')}`:null;
+  const evidence=verifiedDraft?[`Opening TB source ${doc.doc_ref||doc.document_id}: ${doc.file_name}`,sourceEvidence].filter(Boolean).join(' | '):p.evidence;
+  const snapshot={kind:'Excel',document_id:doc.document_id,document_sha256:doc.sha256,sheet_name:sheet.name,header_row:header,column_map:map,source_rows:sourceRows,source_controls:sourceControls,row_report:{worksheet_rows:Math.max(0,sheet.rowCount-header),imported:items.length,skipped,converted},import_totals:{debit_kes:totals.debit/100,credit_kes:totals.credit/100,difference_kes:(totals.debit-totals.credit)/100},...(kind==='Opening'?{update_reference:updateReference,source_confirmation:{confirmed:true,confirmed_by:a.staff_id,evidence_reference:verifiedDraft?evidence:sourceEvidence,source_closing_date:new Date(new Date(day(l.starts_on)+'T00:00:00Z').getTime()-86400000).toISOString().slice(0,10),currency:'KES',...(verifiedDraft?{basis:'Workbook validated for draft',approval_reference:sourceEvidence||null}:{})}}:{})};
   let j:any;
-  if(openingDraft){await writeLines(tx,openingDraft,parsed);await tx`update erp_private.ledger_journals set source_snapshot=${tx.json(snapshot)},evidence=${text(p.evidence||'',5000,false)},description=${text(p.description||'',2000,false)},last_prepared_by=${a.staff_id},status='Draft' where journal_id=${openingDraft.journal_id}`;j={journal_id:openingDraft.journal_id,replaced:true};}
-  else j=await newJournal(tx,a,l,kind,p,parsed,snapshot);
+  if(openingDraft){await writeLines(tx,openingDraft,parsed);await tx`update erp_private.ledger_journals set source_snapshot=${tx.json(snapshot)},evidence=${text(evidence||'',5000,false)},description=${text(p.description||'',2000,false)},last_prepared_by=${a.staff_id},status='Draft' where journal_id=${openingDraft.journal_id}`;j={journal_id:openingDraft.journal_id,replaced:true};}
+  else j=await newJournal(tx,a,l,kind,{...p,reference:updateReference||p.reference,evidence},parsed,snapshot);
+  if(updateReference)j.update_reference=updateReference;
   await tx`insert into erp_private.ledger_sources(source_kind,source_key,journal_id,project_id) values(${kind+' workbook'},${key},${j.journal_id},${pid})`;return {...j,source_count:items.length,imported_count:items.length,duplicate_count:0,totals:{debit_kes:totals.debit/100,credit_kes:totals.credit/100,difference_kes:(totals.debit-totals.credit)/100},source_controls:sourceControls,row_report:{worksheet_rows:Math.max(0,sheet.rowCount-header),imported:items.length,skipped,converted}};
  }
  fail(404,'Unknown client working-paper action.');
