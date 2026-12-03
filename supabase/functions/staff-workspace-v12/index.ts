@@ -521,6 +521,7 @@ async function download(id:any,p:any){
   await requireStaffArea(tx,a,'documents');
   await requireActionRight(tx,a,p);
   const d=one(await tx`select * from erp_private.documents where document_id=${uuid(p.document_id)} and deleted_at is null`);
+  if(d.file_removed_at)fail(410,'The stored copy of this import file was removed after mapping was finished and the return was locked. The mapped rows and the file record are kept.');
   const result=await admin.storage.from(BUCKET).download(d.object_key);if(result.error||!result.data)fail(404,'The file is unavailable.');
   await tx`insert into erp_private.document_access_events(document_id,actor_auth_id,action) values(${d.document_id},${id.claims.sub},'DOWNLOAD')`;
   return {blob:result.data,name:d.file_name};
@@ -528,6 +529,20 @@ async function download(id:any,p:any){
 }
 async function action(id:any,p:any){
  if(p.action==='session_activity')return {ok:true,idle_timeout_seconds:1800,logout_policy:'30-minute inactivity or manual sign-out'};
+ if(p.action==='document_cleanup_run')return scoped(id,async(tx,a)=>{
+  // Temporary import files: queue the files whose mapping is finished and whose return is Locked or Filed, then remove the stored copies that are due. Records, fingerprints and mapped rows stay.
+  await requireStaffArea(tx,a,'documents');
+  await requireActionRight(tx,a,p);
+  const queued=Number((await tx`select erp_private.document_transient_queue() n`)[0].n);
+  const due=await tx`select document_id,object_key from erp_private.document_removals_due(25)`;
+  let removed=0,failed=0;
+  for(const d of due){
+   const r=await admin.storage.from(BUCKET).remove([d.object_key]);
+   if(r.error){failed++;await tx`select erp_private.document_removal_done(${d.document_id}::uuid,false,${String(r.error.message||'Storage removal failed')})`;}
+   else{removed++;await tx`select erp_private.document_removal_done(${d.document_id}::uuid,true)`;}
+  }
+  return {queued,removed,failed};
+ });
  if(p.action==='document_archive')return scoped(id,async(tx,a)=>{
   await requireStaffArea(tx,a,'documents');
   await requireActionRight(tx,a,p);
