@@ -85,7 +85,7 @@ test('Period imports: summary-only storage, overlap replacement, independent rev
  const pj=await ledger('ASSISTANT',{action:'ledger_period_import_create',period_id:l.period_id,import_id:payroll.import_id});await post(pj.journal_id);
  const net=await ledger('ASSISTANT',{action:'ledger_read',period_id:l.period_id});assert.equal(net.profit.gross_profit,2150);assert.equal(net.profit.payroll,1000000+pp.payload.totals.employer_nssf+pp.payload.totals.employer_ahl+pp.payload.totals.nita);
  let pr=await read(payroll.import_id);const tax=await imp('ASSISTANT',{action:'period_import_payroll_tax',import_id:pr.import_id,revision:pr.revision});assert.ok(tax.case_id);assert.equal((await tx`select inputs from erp_private.tax_cases where case_id=${tax.case_id}`)[0].inputs.employees.length,10);
- await t.test('a prior-period credit requires a current Supervisor check and a different approver',async()=>{
+ await t.test('a prior-period credit requires a current Supervisor check and a different approver',async t=>{
   const {taxAction}=await import('../supabase/functions/staff-workspace-v12/tax-review-actions.ts');
   const csv=[purchaseUploadHeaders.join(','),
    'Local,P000000001A,Example supplier,2026-09-20,PRIOR-ORIG,Supplies,,100,0,100,,,,',
@@ -98,11 +98,23 @@ test('Period imports: summary-only storage, overlap replacement, independent rev
   assert.equal(preview.prior_credit_count,1);
   const imported=await run('workbook_commit');
   const row=(await tx`select row_id,revision from erp_private.workbook_rows where batch_id=${imported.batch_id} and normalized->>'invoice'='PRIOR-CN'`)[0];
+  const {case_id}=(await tx`insert into erp_private.tax_cases(project_id,kind,starts_on,ends_on,prepared_by) values(${P},'Individual','2026-01-01','2026-12-31',${actors.MANAGER.staff_id}) returning case_id`)[0];
+  const oldDeno=globalThis.Deno;
+  globalThis.Deno={env:{get:()=>''}};
+  t.after(()=>{globalThis.Deno=oldDeno;});
+  const readCredit=async()=>{
+   const pack=await as('SUPERVISOR',a=>taxAction(tx,a,{action:'tax_read',case_id}));
+   return pack.rows.find(item=>item.row_id===row.row_id);
+  };
+  const unchecked=await readCredit();
+  assert.equal(unchecked.prior_period_credit,true);
+  assert.equal(unchecked.credit_check_current,false);
   const review=(role,data)=>as(role,a=>taxAction(tx,a,{action:'tax_row_review',...row,decision:'Excluded',reason:'Fictional source and period checked',...data}));
   await assert.rejects(()=>review('MANAGER'),/Supervisor must check/);
   await assert.rejects(()=>review('SUPERVISOR'),/Manager or Partner/);
   await assert.rejects(()=>review('MANAGER',{credit_check:true}),/Supervisor must record/);
   assert.equal((await review('SUPERVISOR',{credit_check:true})).credit_checked,true);
+  assert.equal((await readCredit()).credit_check_current,true);
   await review('MANAGER');
   const saved=(await tx`select decision,credit_checked_by,reviewed_by from erp_private.tax_row_reviews where row_id=${row.row_id}`)[0];
   assert.equal(saved.decision,'Excluded');
