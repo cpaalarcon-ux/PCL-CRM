@@ -86,6 +86,7 @@ test('one-to-one voice and video calls: set-up, answer, decline, missed, busy, p
  await call('PARTNER',{action:'discussion_call_answer',call_id:iv,answer_sdp:sdp()});await call('INTERN',{action:'discussion_call_end',call_id:iv,outcome:'hangup'});
  const pc=(await call('PARTNER',{action:'discussion_call_start',channel_id:dmIntern,offer_sdp:sdp(),media:'audio'})).call_id;
  await call('INTERN',{action:'discussion_call_answer',call_id:pc,answer_sdp:sdp()});await call('PARTNER',{action:'discussion_call_end',call_id:pc,outcome:'hangup'});
+ await tx`insert into erp_private.project_assignments(project_id,staff_id,handling_firm_id,role_on_job) select ${P}::uuid,staff_id,${F}::uuid,category_code from erp_private.staff_members where staff_id=${actors.MANAGER.staff_id} on conflict(project_id,staff_id) do update set deleted_at=null`;// the project chat is for the assigned team
  const projectChat=(await chat('MANAGER',{action:'discussion_open',project_id:P})).channel.channel_id;
  await assert.rejects(()=>call('MANAGER',{action:'discussion_call_start',channel_id:projectChat,offer_sdp:sdp()}),/one-to-one/);
 

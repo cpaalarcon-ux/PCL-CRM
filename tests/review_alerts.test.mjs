@@ -24,7 +24,7 @@ test('submitting for review notifies the Managers and Partners who can decide it
  const submit=(extra)=>ledger('MANAGER',{...base,action:'ledger_report_submit',report_kind:'Month',as_of:'2026-01-31',prepared_note:'January figures agree to the fictional schedules.',...extra});
  const review=(role,rv,status='Approved')=>ledger(role,{...base,action:'ledger_report_review',review_id:rv.review_id,revision:rv.revision,status,review_note:'Checked to the fictional schedules.'});
  const read=async role=>(await ledger(role,{...base,action:'ledger_read',as_of:'2026-12-31'}));
- const notes=async(role)=>(await db.query(`select message from erp_private.notifications where recipient_id=$1 order by created_at,message`,[actors[role].staff_id])).rows.map(x=>x.message);
+ const notes=async(role)=>(await db.query(`select message from erp_private.notifications where recipient_id=$1 and event_key not like 'projteam:%' order by created_at,message`,[actors[role].staff_id])).rows.map(x=>x.message);
  const count=async()=>Object.fromEntries(await Promise.all(Object.keys(actors).map(async r=>[r,(await notes(r)).length])));
  assert.deepEqual(await count(),{PARTNER:0,MANAGER:0,MANAGER2:0,MANAGER3:0,ASSISTANT:0});
 

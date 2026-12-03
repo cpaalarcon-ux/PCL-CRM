@@ -46,7 +46,8 @@ test('System Administrators run logins and chat groups without seeing client wor
  assert.equal((await tx`select count(*)::int n from erp_private.notifications where message like 'You were added to the chat group%'`)[0].n,3);
 
  // Members see it; outsiders, interns and the administrator (not a member) do not, and the administrator cannot read it.
- assert.deepEqual((await chat('ASSISTANT',{action:'discussion_list'})).channels.map(c=>c.display_title),['Filing deadlines']);
+ // The assigned Assistant also has the project chat, which exists once the team forms.
+ assert.deepEqual((await chat('ASSISTANT',{action:'discussion_list'})).channels.map(c=>c.display_title).sort(),['Filing deadlines','Mlima monthly tax']);
  assert.equal((await chat('INTERN',{action:'discussion_list'})).channels.length,0);
  assert.equal((await chat('ADMIN',{action:'discussion_list'})).channels.length,0,'an administrator is not silently a member');
  await assert.rejects(()=>chat('ADMIN',{action:'discussion_messages',channel_id:g.channel_id}),/not available/);

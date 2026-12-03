@@ -1,3 +1,4 @@
+import {teamGapMessage} from './project-team-actions.ts';
 import {fail,text,uuid,choice,date,revision} from './validation.mjs';
 import {clientMinimum,MINIMUM} from './client-glance-actions.ts';
 import {confirmedLetterOnFile,confirmedLetterReferenceOnFile} from './letter-reference-actions.ts';
@@ -263,6 +264,7 @@ export async function engagementAction(tx:any,a:any,p:any):Promise<any>{
   const checks=[{label:'Current client KYC verified',ok:!!k?.verified_by&&!!k.review_due&&iso(k.review_due)>=today()},{label:'Enhanced due diligence (if required)',ok:!k?.is_pep&&k?.risk_rating!=='High'||!!k?.edd_approved_by},{label:'Signed engagement letter verified by PDF or physical reference',ok:physicalReference!==null||!!e?.signed_letter_id&&!!e.letter_verified_by&&(!e.letter_expires_on||iso(e.letter_expires_on)>=today())}];
   {const gate=(await tx`select erp_private.aml_gate_enforced() as on,erp_private.aml_cleared(${project.client_id}) as ok`)[0];checks.push({label:'POCAMLA: MLRO decision'+(gate.on?'':' (not yet required by the firm)'),ok:!gate.on||!!gate.ok});}
   if(project.service_code.startsWith('AUD-')&&project.sme_audit_exempt)checks.push({label:'Optional audit requested by client',ok:project.audit_requested});
+  {const gaps=(await tx`select erp_private.project_team_gaps(${project.project_id}::uuid) g`)[0].g as string[];checks.push({label:'Project team: at least one Assistant, Supervisor, Manager and Partner'+(gaps.length?` (missing ${gaps.map((g:string)=>g.toLowerCase()).join(', ')})`:''),ok:gaps.length===0});}
   return {checks,physical_letter_reference:physicalReference,is_audit:project.service_code.startsWith('AUD-'),controls:e||null};
  }
  if(p.action==='engagement_save_activate'){
@@ -301,6 +303,7 @@ export async function engagementAction(tx:any,a:any,p:any):Promise<any>{
   const pdfLetterOk=!!(e?.signed_letter_id&&e.letter_verified_by&&!(e.letter_expires_on&&iso(e.letter_expires_on)<today()));
   if(!pdfLetterOk&&!(await confirmedLetterOnFile(tx,project.client_id,today())))fail(400,'Record the engagement letter and have it confirmed by a Manager or Partner (by reference or signed PDF) before activation.');
   if(project.sme_audit_exempt&&project.service_code.startsWith('AUD-')&&!project.audit_requested)fail(400,'Confirm that the client has requested an optional audit before activating it.');
+  {const gaps=(await tx`select erp_private.project_team_gaps(${project.project_id}::uuid) g`)[0].g as string[];if(gaps.length)fail(400,teamGapMessage(gaps));}
   await tx`update erp_private.projects set status='Active' where project_id=${project.project_id}`;await syncClientDependencyTasks(tx,a,project.client_id);
   const [generated]=await tx`select erp_private.generate_project_tasks(${project.project_id}::uuid) generated`;
   return {ok:true,project_status:'Active',generated:generated.generated,warnings:pendingSetupChange?['A client activity change is still waiting for review. The engagement is active; the change joins the dependency map when a Manager or Partner approves it.']:[]};
