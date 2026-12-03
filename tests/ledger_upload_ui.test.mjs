@@ -24,7 +24,8 @@ const request=async p=>{
  if(p.action==='ledger_journal_read')return {journal:{journal_id:'journal-1',kind:'Opening',reference:'OPEN-TB-2026',journal_date:'2026-01-01',description:'',evidence:'Approved source workbook and sign-off',source_snapshot:{kind:'Excel'},status:'Draft',prepared_by:'staff-1',last_prepared_by:'staff-1',revision:1},lines:[],accounts,issues:[]};
  throw new Error('Unexpected action '+p.action);
 };
-function modal(title,body,save,after){$('#title').textContent=title;$('#editorBody').innerHTML=body;const f=$('#editForm');if(f)f.onsubmit=async e=>{e.preventDefault();const result=await save(new FormData(f));if(after)await after(result);};}
+let modalOptions;
+function modal(title,body,save,after,options){modalOptions=options;$('#title').textContent=title;$('#editorBody').innerHTML=body;const f=$('#editForm');if(f)f.onsubmit=async e=>{e.preventDefault();const result=await save(new FormData(f));if(after)await after(result);};}
 const payrollImports=[];
 const ui=createLedgerUI({$,esc,field,select,form,modal,request,notice:()=>{},shortDate:v=>String(v).slice(0,10),projectName:()=> 'Example project',data:()=>state},{onPayrollImport:projectId=>payrollImports.push(projectId)});
 const pause=()=>new Promise(resolve=>setTimeout(resolve,20));
@@ -34,6 +35,7 @@ test('standard opening template sends a draft with a system reference and option
  await ui.open('project-1');
  await click('[data-ledger-tab="Import & post"]');
  await click('[data-ledger="import-opening"]');
+ assert.equal(modalOptions?.refreshWorkspace,false,'a worksheet preview must stay in the ledger workflow');
  const selection=$('#editForm');selection.elements.document_id.value='doc-1';selection.elements.header_row.value='1';
  selection.dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));await pause();
  assert.match($('#editorBody').textContent,/Standard six-column template detected/);
