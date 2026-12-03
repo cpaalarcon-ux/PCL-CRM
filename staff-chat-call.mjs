@@ -5,7 +5,7 @@ import {createAgoraMedia,loadAgoraRtc} from './staff-agora-call.mjs?v=1';
 const LOUD_KEY='pcl-call-louder-v1';
 const STUN=[{urls:['stun:stun.cloudflare.com:3478']}];
 const END_STATES=['Declined','Missed','Ended','Failed'];
-const RING_MS=45000,CONNECT_MS=25000,WEAK_MS=8000,GATHER_MS=3000,GATHER_PLAIN_MS=1500,GRACE_MS=200,POLL_RING_MS=1000,POLL_ACTIVE_MS=3000,CONFIG_MS=600000,TONE_MS=2500,SHOW_END_MS=3500;
+const RING_MS_INTERVAL=3500,RING_MS=45000,CONNECT_MS=25000,WEAK_MS=8000,GATHER_MS=3000,GATHER_PLAIN_MS=1500,GRACE_MS=200,POLL_RING_MS=1000,POLL_ACTIVE_MS=3000,CONFIG_MS=600000,TONE_MS=2500,SHOW_END_MS=3500;
 
 export const callsSupported=(win=globalThis)=>!!(win.RTCPeerConnection&&win.navigator?.mediaDevices?.getUserMedia);
 
@@ -51,7 +51,7 @@ export function gatherComplete(pc,ms=GATHER_MS,win=globalThis,{want=null,grace=G
  });
 }
 
-export function createCalls({request,notice,beeper=null,onChange=()=>{},win=globalThis,doc=globalThis.document,host=()=>doc.body,loadAgora=loadAgoraRtc}){
+export function createCalls({request,notice,beeper=null,ringPrefs=()=>({style:'soft-chime',volume:0.4,muted:false}),onChange=()=>{},win=globalThis,doc=globalThis.document,host=()=>doc.body,loadAgora=loadAgoraRtc}){
  let cur=null,checking=false,endedTimer=null,overlay=null,gone=false,lastMarks=null;
  const $=sel=>overlay?.querySelector(sel);
  const initials=name=>String(name||'?').trim().split(/\s+/).slice(0,2).map(x=>x[0]?.toUpperCase()||'').join('')||'?';
@@ -229,8 +229,10 @@ export function createCalls({request,notice,beeper=null,onChange=()=>{},win=glob
  }
  const watch=(call,ms=POLL_RING_MS)=>{win.clearInterval(call.pollTimer);call.pollTimer=win.setInterval(()=>void poll(call),ms);};
  function tone(call){
-  if(!beeper)return;const ring=()=>{if(cur===call&&call.status==='incoming'){if(!beeper.ring?.(1,'ring'))beeper.play?.(Date.now(),true);}};
-  ring();call.toneTimer=win.setInterval(ring,TONE_MS);
+  // Office-friendly ring: the person's chosen soft sound at their chosen volume, every 3.5 seconds. With calls muted nothing sounds; the call window flashes instead.
+  const ring=()=>{if(cur!==call||call.status!=='incoming')return;const o=overlay;if(o){o.classList.add('call-flash');win.setTimeout(()=>o.classList.remove('call-flash'),1200);}
+   const pref=ringPrefs();if(pref.muted||!beeper)return;if(!beeper.ring?.(pref.volume,pref.style))beeper.play?.(Date.now(),true);};
+  ring();call.toneTimer=win.setInterval(ring,RING_MS_INTERVAL);
  }
  // The caller hears only a soft, low buzz while the other phone rings, so it is clear something is happening.
  function ringback(call){

@@ -33,7 +33,7 @@ import {createMyApprovalsUI} from './staff-my-approvals.mjs?v=20261118-approval-
 import {createResourcesUI} from './staff-resources.mjs?v=20261118-templates-v2';
 import {createDueBacklogUI} from './staff-due-backlog.mjs?v=20261112-resources-v1';
 import {createCreditUI,snapshotsView} from './staff-credits.mjs?v=20261116-whtvat-v1';
-import {createDocumentReviewUI} from './staff-document-review.mjs?v=20261110-taxrole-v3';
+import {createDocumentReviewUI} from './staff-document-review.mjs?v=20261110-taxrole-v3&retention=2';
 import {createClientSupportUI} from './staff-client-support.mjs?v=20261111-physfile-v1&followups=1';
 import {licencesSection,licenceFormFields} from './staff-licences.mjs?v=20261110-taxrole-v3';
 import {createTaxConfigUI} from './staff-tax-config.mjs?v=20261119-fixes-v1&rev=20261119-legal&review=20261122-v1&starter=20261211-historical-vat';

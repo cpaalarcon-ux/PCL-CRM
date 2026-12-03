@@ -15,7 +15,8 @@ import {staffRightsAction} from './staff-rights-actions.ts';
 import {discussionAction} from './discussion-actions.ts';
 import {offlineDraftAction} from './offline-draft-actions.ts';
 import {communicationFollowupAction} from './communication-followup-actions.ts';
-import {discardAttachment,downloadAttachment,readAttachmentUpload,storeAttachment} from './messenger-attachments.ts';
+import {discardAttachment,downloadAttachment,readAttachmentUpload,storeAttachment,sweepAttachments,extendAttachment,keepAttachment} from './messenger-attachments.ts';
+import {BULK_MIME_TYPES} from './bulk-file-rules.mjs';
 import {taxPeriodAction} from './tax-period-actions.ts';
 import {improvementAction} from './improvement-actions.ts';
 import {reviewQueueAction} from './review-queue.ts';
@@ -27,6 +28,7 @@ import {teamQueueAction} from './team-queue-actions.ts';
 import {clientVaultAction,clientVaultAccess} from './client-vault-actions.ts';
 import {clientLifecycleAction} from './client-lifecycle-actions.ts';
 import {kycProposalAction} from './kyc-upload-actions.ts';
+import {documentRetentionAction} from './document-retention-actions.ts';
 import {viewStaffAction} from './view-staff-actions.ts';
 import {documentRequestAction} from './document-request-actions.ts';
 import {clientRegisterAction} from './client-register-actions.ts';
@@ -385,8 +387,8 @@ async function managerPasswordResetTargets(id:any,p:any){
 }
 async function bucket(){
  const r=await admin.storage.getBucket(BUCKET);
- if(r.data){if(r.data.public)throw new Error('Private storage configuration required');const updated=await admin.storage.updateBucket(BUCKET,{public:false,fileSizeLimit:10*1024*1024,allowedMimeTypes:['application/pdf','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','text/csv','application/zip','application/vnd.openxmlformats-officedocument.wordprocessingml.document','image/png','image/jpeg','audio/webm','audio/ogg','audio/mp4']});if(updated.error)throw new Error('Private upload settings unavailable');return;}
- const made=await admin.storage.createBucket(BUCKET,{public:false,fileSizeLimit:10*1024*1024,allowedMimeTypes:['application/pdf','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','text/csv','application/zip','application/vnd.openxmlformats-officedocument.wordprocessingml.document','image/png','image/jpeg','audio/webm','audio/ogg','audio/mp4']});
+ if(r.data){if(r.data.public)throw new Error('Private storage configuration required');const updated=await admin.storage.updateBucket(BUCKET,{public:false,fileSizeLimit:25*1024*1024,allowedMimeTypes:['application/pdf','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','text/csv','application/zip','application/vnd.openxmlformats-officedocument.wordprocessingml.document','image/png','image/jpeg','audio/webm','audio/ogg','audio/mp4',...BULK_MIME_TYPES]});if(updated.error)throw new Error('Private upload settings unavailable');return;}
+ const made=await admin.storage.createBucket(BUCKET,{public:false,fileSizeLimit:25*1024*1024,allowedMimeTypes:['application/pdf','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','text/csv','application/zip','application/vnd.openxmlformats-officedocument.wordprocessingml.document','image/png','image/jpeg','audio/webm','audio/ogg','audio/mp4',...BULK_MIME_TYPES]});
  if(made.error){const retry=await admin.storage.getBucket(BUCKET);if(!retry.data||retry.data.public)throw new Error('Private storage unavailable');}
 }
 async function referenceUpload(req:Request,id:any){
@@ -520,6 +522,7 @@ async function download(id:any,p:any){
   await requireStaffArea(tx,a,'documents');
   await requireActionRight(tx,a,p);
   const d=one(await tx`select * from erp_private.documents where document_id=${uuid(p.document_id)} and deleted_at is null`);
+  if(d.file_removed_at)fail(410,'The stored copy of this import file was removed after mapping was finished and the return was locked. The mapped rows and the file record are kept.');
   const result=await admin.storage.from(BUCKET).download(d.object_key);if(result.error||!result.data)fail(404,'The file is unavailable.');
   await tx`insert into erp_private.document_access_events(document_id,actor_auth_id,action) values(${d.document_id},${id.claims.sub},'DOWNLOAD')`;
   return {blob:result.data,name:d.file_name};
@@ -527,6 +530,20 @@ async function download(id:any,p:any){
 }
 async function action(id:any,p:any){
  if(p.action==='session_activity')return {ok:true,idle_timeout_seconds:1800,logout_policy:'30-minute inactivity or manual sign-out'};
+ if(p.action==='document_cleanup_run')return scoped(id,async(tx,a)=>{
+  // Temporary import files: queue the files whose mapping is finished and whose return is Locked or Filed, then remove the stored copies that are due. Records, fingerprints and mapped rows stay.
+  await requireStaffArea(tx,a,'documents');
+  await requireActionRight(tx,a,p);
+  const queued=Number((await tx`select erp_private.document_transient_queue() n`)[0].n);
+  const due=await tx`select document_id,object_key from erp_private.document_removals_due(25)`;
+  let removed=0,failed=0;
+  for(const d of due){
+   const r=await admin.storage.from(BUCKET).remove([d.object_key]);
+   if(r.error){failed++;await tx`select erp_private.document_removal_done(${d.document_id}::uuid,false,${String(r.error.message||'Storage removal failed')})`;}
+   else{removed++;await tx`select erp_private.document_removal_done(${d.document_id}::uuid,true)`;}
+  }
+  return {queued,removed,failed};
+ });
  if(p.action==='document_archive')return scoped(id,async(tx,a)=>{
   await requireStaffArea(tx,a,'documents');
   await requireActionRight(tx,a,p);
@@ -644,6 +661,7 @@ async function action(id:any,p:any){
   const suite=await suiteAction(tx,a,p);if(suite!==undefined)return suite;
   const dueDate=await dueDateAction(tx,a,p);if(dueDate!==undefined)return dueDate;
   const taxManager=await taxManagerAction(tx,a,p);if(taxManager!==undefined)return taxManager; // before taxAction, which owns the tax_ prefix
+  const retention=await documentRetentionAction(tx,a,p);if(retention!==undefined)return retention;
   const credit=await creditAction(tx,a,p);if(credit!==undefined)return credit; // before taxAction, which owns the tax_ prefix and rejects unknown tax_ actions
   const tax=await taxAction(tx,a,p);if(tax!==undefined)return tax;
   const onboardingRun=await onboardingRunAction(tx,a,p);if(onboardingRun!==undefined)return onboardingRun;
@@ -923,6 +941,17 @@ Deno.serve(async(req:Request)=>{
   else if(p.action==='refresh_session')result=await refreshSession(req,p);
   else{
    const id=await identity(req);
+   if(p.action==='discussion_attachment_sweep'||p.action==='discussion_attachment_extend'||p.action==='discussion_attachment_keep'){
+    const out=await scoped(id,async(tx,a)=>{
+     await requireStaffArea(tx,a,'communications');
+     await requireActionRight(tx,a,p);
+     if(p.action==='discussion_attachment_sweep')return sweepAttachments(tx,admin.storage.from(BUCKET));
+     if(p.action==='discussion_attachment_extend')return extendAttachment(tx,p);
+     await bucket();
+     return keepAttachment(tx,a,p,admin.storage.from(BUCKET),sha);
+    });
+    return new Response(JSON.stringify(out),{headers});
+   }
    if(p.action==='discussion_attachment_download'){
     const file=await scoped(id,async(tx,a)=>{
      await requireStaffArea(tx,a,'communications');
