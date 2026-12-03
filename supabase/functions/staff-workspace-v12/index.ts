@@ -27,6 +27,7 @@ import {teamQueueAction} from './team-queue-actions.ts';
 import {clientVaultAction,clientVaultAccess} from './client-vault-actions.ts';
 import {clientLifecycleAction} from './client-lifecycle-actions.ts';
 import {kycProposalAction} from './kyc-upload-actions.ts';
+import {documentRetentionAction} from './document-retention-actions.ts';
 import {viewStaffAction} from './view-staff-actions.ts';
 import {documentRequestAction} from './document-request-actions.ts';
 import {clientRegisterAction} from './client-register-actions.ts';
@@ -644,6 +645,7 @@ async function action(id:any,p:any){
   const suite=await suiteAction(tx,a,p);if(suite!==undefined)return suite;
   const dueDate=await dueDateAction(tx,a,p);if(dueDate!==undefined)return dueDate;
   const taxManager=await taxManagerAction(tx,a,p);if(taxManager!==undefined)return taxManager; // before taxAction, which owns the tax_ prefix
+  const retention=await documentRetentionAction(tx,a,p);if(retention!==undefined)return retention;
   const credit=await creditAction(tx,a,p);if(credit!==undefined)return credit; // before taxAction, which owns the tax_ prefix and rejects unknown tax_ actions
   const tax=await taxAction(tx,a,p);if(tax!==undefined)return tax;
   const onboardingRun=await onboardingRunAction(tx,a,p);if(onboardingRun!==undefined)return onboardingRun;
