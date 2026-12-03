@@ -19,7 +19,7 @@ const request=async p=>{
  calls.push(p);
  if(p.action==='ledger_periods')return {periods:[period],accounts};
  if(p.action==='ledger_read')return {period,as_of:'2026-12-31',profit:{sales:0,gross_profit:0,profit_before_tax:0,statement:'Test'},journals:[],pending_sources:[],assets:[],ppe_sources:[],issues:[],disclosure:'Test'};
- if(p.action==='ledger_import_preview')return {sheet_name:'Opening TB',header_row:1,headers:['Source account code','Source account name','ERP routing code','ERP TB item code','Debit (KES)','Credit (KES)'],preview:[{source_row:2,values:['OLD-CASH','Cash','ASSET','10000',100,0]}],settings:{document_id:'doc-1',header_row:1,kind:'Opening'}};
+ if(p.action==='ledger_import_preview')return {opening_draft_supported:true,sheet_name:'Opening TB',header_row:1,headers:['Source account code','Source account name','ERP routing code','ERP TB item code','Debit (KES)','Credit (KES)'],preview:[{source_row:2,values:['OLD-CASH','Cash','ASSET','10000',100,0]}],settings:{document_id:'doc-1',header_row:1,kind:'Opening'}};
  if(p.action==='ledger_import_commit')return {journal_id:'journal-1',imported_count:1,totals:{debit_kes:100,credit_kes:100,difference_kes:0},source_controls:[]};
  if(p.action==='ledger_journal_read')return {journal:{journal_id:'journal-1',kind:'Opening',reference:'OPEN-TB-2026',journal_date:'2026-01-01',description:'',evidence:'Approved source workbook and sign-off',source_snapshot:{kind:'Excel'},status:'Draft',prepared_by:'staff-1',last_prepared_by:'staff-1',revision:1},lines:[],accounts,issues:[]};
  throw new Error('Unexpected action '+p.action);
@@ -30,7 +30,7 @@ const ui=createLedgerUI({$,esc,field,select,form,modal,request,notice:()=>{},sho
 const pause=()=>new Promise(resolve=>setTimeout(resolve,20));
 async function click(selector){const element=$(selector);assert.ok(element,selector);element.click();await pause();}
 
-test('standard opening template auto-maps six columns and asks for evidence once',async()=>{
+test('standard opening template sends a draft with a system reference and optional approval evidence',async()=>{
  await ui.open('project-1');
  await click('[data-ledger-tab="Import & post"]');
  await click('[data-ledger="import-opening"]');
@@ -41,13 +41,14 @@ test('standard opening template auto-maps six columns and asks for evidence once
  assert.equal(document.querySelector('[name="source_status"]'),null);
  assert.equal(document.querySelector('[name="source_reference"]'),null);
  assert.equal(document.querySelector('[name="journal_date"]'),null);
- assert.equal($('#editForm').elements.reference.value,'OPEN-TB-2026');
- const confirm=$('#editForm').elements.confirm_opening_source;assert.ok(confirm.required);
- $('#editForm').elements.evidence.value='Approved 2025 closing trial balance and sign-off';confirm.checked=true;
+ assert.equal($('#editForm').elements.reference,undefined);
+ assert.equal($('#editForm').elements.confirm_opening_source,undefined);
+ assert.match($('#editorBody').textContent,/Nexus assigns an update reference/);
+ $('#editForm').elements.evidence.value='Approved 2025 closing trial balance';
  $('#editForm').dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));await pause();
  const commit=calls.find(x=>x.action==='ledger_import_commit');assert.ok(commit);
  assert.deepEqual(commit.column_map,{legacy_code:'1',source_name:'2',routing_code:'3',tb_item_code:'4',debit:'5',credit:'6',source_category:null});
- assert.equal(commit.confirm_opening_source,true);assert.equal(commit.journal_date,'2026-01-01');
+ assert.equal(commit.opening_draft,true);assert.equal(commit.evidence,'Approved 2025 closing trial balance');assert.equal(commit.journal_date,'2026-01-01');
 });
 
 test('payroll import opens the recognised preview workflow for the selected project',async()=>{

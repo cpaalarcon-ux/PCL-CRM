@@ -63,6 +63,28 @@ test('opening TB import reads every row, accepts brackets, reports skipped rows 
   const ok=await ledger2('PREP',{...base,action:'ledger_import_commit',document_id:d,account_overrides:{2:'10020',3:'32000'},mapping_confirmations:{2:true,3:true}});
   assert.equal(ok.imported_count,2);
  });
+ await t.test('a balanced coded workbook gets a serial audit reference without a separate approval entry',async()=>{
+  const columns=['Source account code','Source account name','ERP routing code','ERP TB item code','Debit (KES)','Credit (KES)'];
+  const args={...base,action:'ledger_import_commit',opening_draft:true,evidence:'',confirm_opening_source:undefined,column_map:{legacy_code:1,source_name:2,routing_code:3,tb_item_code:4,debit:5,credit:6}};
+  const draft=(amount,credit,route='ASSET')=>doc(PT,'Opening_coded.xlsx',[columns,['B1','Bank',route,'10020',amount,0],['R1','Profit/Loss for the Year','EQUITY','32000',0,credit]]);
+  const badRoute=await draft(500,500,'LIAB');
+  await assert.rejects(()=>ledger2('PREP',{...args,document_id:badRoute}),/routing code does not match/);
+  const unbalanced=await draft(500,499);
+  await assert.rejects(()=>ledger2('PREP',{...args,document_id:unbalanced}),/equal, nonzero debits and credits/);
+  const firstDoc=await draft(510,510),secondDoc=await draft(520,520);
+  const first=await ledger2('PREP',{...args,document_id:firstDoc});
+  const second=await ledger2('PREP',{...args,document_id:secondDoc,evidence:'Fictional closing approval 01'});
+  assert.match(first.update_reference,/^OTB-2026-\d{6}$/);
+  assert.equal(Number(second.update_reference.split('-')[2]),Number(first.update_reference.split('-')[2])+1);
+  assert.equal(second.journal_id,first.journal_id);
+  assert.equal((await ledger2('PREP',{...args,document_id:secondDoc})).reused,true);
+  const state=await ledger2('PREP',{action:'ledger_journal_read',period_id:year.period_id,journal_id:second.journal_id});
+  assert.equal(state.journal.status,'Draft');
+  assert.equal(state.journal.source_snapshot.source_confirmation.approval_reference,'Fictional closing approval 01');
+  const audit=await tx`select after_values #>> '{source_snapshot,update_reference}' as ref from erp_private.audit_events where table_name='ledger_journals' and record_key=${second.journal_id}`;
+  assert.ok(audit.some(x=>x.ref===first.update_reference));
+  assert.ok(audit.some(x=>x.ref===second.update_reference));
+ });
  await t.test('the purchases ledger stops showing rows once their upload is removed from active mapping',async()=>{
   const d=await doc(PT,'Purchases_remove.xlsx',[['x']]),B=id(),R=id();
   await db.exec('set session_replication_role=replica');
