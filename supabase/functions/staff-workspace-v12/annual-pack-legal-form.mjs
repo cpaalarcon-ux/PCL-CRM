@@ -87,6 +87,7 @@ export function applyCaptions(statements,form){
  const fixRows=rows=>{for(const r of rows||[]){if(r.code&&labels[r.code])r.label=labels[r.code];}};
  fixRows(statements.financial_position?.rows);
  fixRows(statements.profit_or_loss?.rows);
+ fixRows(statements.line_references);
  const pl=statements.profit_or_loss?.rows||[],last=pl[pl.length-1];
  if(last&&last.kind==='total'&&last.label==='Profit for the year'&&labels['PL.PROFIT'])last.label=labels['PL.PROFIT'];
  const eq=statements.changes_in_equity;

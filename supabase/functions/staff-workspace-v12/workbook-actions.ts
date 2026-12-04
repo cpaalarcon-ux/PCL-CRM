@@ -7,7 +7,7 @@ import {statementBank,bankRegister} from './bank-accounts.ts';
 import {applyBankRules} from './bank-lines.ts';
 import {reconcileStatement} from './bank-statement.mjs';
 import {detectImportProfile,profilePurchase} from './import-profiles.mjs';
-import {purchaseUploadProfile,purchaseUploadRows,purchaseUploadMap,purchaseUploadHeaders,purchaseUploadRates,purchaseDisplayValues,purchasePendingMatch,purchaseUploadId,normalizePurchaseUpload,purchaseUploadSummary,importRowRange} from './purchase-upload.mjs';
+import {purchaseUploadProfile,purchaseUploadRows,purchaseUploadHeaders,purchaseUploadRates,purchaseDisplayValues,purchasePendingMatch,purchaseUploadId,purchaseReference,validatedPurchaseRows,purchaseUploadSummary,importRowRange} from './purchase-upload.mjs';
 import {pendingPurchases} from './purchase-pending.ts';
 import {readSourceSheet} from './source-reader.mjs';
 import categories from './purchase-categories.json' with {type:'json'};
@@ -17,6 +17,21 @@ import {detectTemplate,sheetValues,templateRow,normalizeTemplate,rowWarnings,wor
 const allCategories=[...workbookCategories,...categories.filter(c=>c.kind==='Purchase')];
 const one=(r:any[])=>{if(!r.length)fail(403,'Document or project unavailable.');return r[0];};
 const hash=async(s:string)=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)))).map(x=>x.toString(16).padStart(2,'0')).join('');
+const invoiceRef=(value:any)=>purchaseReference(value).toUpperCase();
+const invoiceIdentity=(row:any)=>JSON.stringify([String(row.party_pin||'').trim().toUpperCase(),invoiceRef(row.invoice)]);
+const purchaseFacts=(row:any)=>JSON.stringify([row.date,row.amount,row.vat,invoiceRef(row.original_invoice),row.original_invoice_date||null]);
+function samePurchase(left:any,right:any){
+ if(purchaseFacts(left)!==purchaseFacts(right))return false;
+ if(left.return_month&&right.return_month&&left.return_month!==right.return_month)return false;
+ return !purchaseUploadRates.includes(left.vat_category)||!purchaseUploadRates.includes(right.vat_category)||left.vat_category===right.vat_category;
+}
+async function matchingPurchases(tx:any,clientId:string,references:any[],includeCosts=false){
+ const refs=[...new Set(references.map(invoiceRef).filter(Boolean))],rows:any[]=[];
+ for(let i=0;i<refs.length;i+=500)rows.push(...await tx`select r.normalized from erp_private.workbook_rows r join erp_private.workbook_batches b using(batch_id)
+  where r.client_id=${clientId} and (r.dataset='Purchases' or (${includeCosts} and r.dataset in ('Expenditure','Non-eTIMS'))) and r.parent_row_id is null and b.archived_at is null
+  and upper(ltrim(r.normalized->>'invoice','|'))=any(${tx.array(refs.slice(i,i+500))}::text[])`);
+ return rows.map(r=>r.normalized);
+}
 export async function workbookAction(tx:any,a:any,p:any,storage:any):Promise<any>{
  if(!String(p.action).startsWith('workbook_'))return undefined;
  if(a.category_code==='INTERN')fail(403,'A staff preparer must import and map working papers.');
@@ -62,11 +77,13 @@ export async function workbookAction(tx:any,a:any,p:any,storage:any):Promise<any
  if(project.status==='Archived')fail(400,'Archived projects cannot receive imports.');
  const result=await storage.download(d.object_key);if(result.error||!result.data)fail(404,'The original workbook is unavailable.');
  const bytes=new Uint8Array(await result.data.arrayBuffer());
- const sourceInfo:any=await readSourceSheet(bytes,d.file_name,p.sheet_name||null);const {sheet,sheets}=sourceInfo;
+ const sourceInfo:any=await readSourceSheet(bytes,d.file_name,p.sheet_name||null,{preferPurchases:!p.selected_dataset||p.selected_dataset==='Purchases'});const {sheet,sheets}=sourceInfo;
  if(sheet.columnCount>80||sheet.rowCount>20000)fail(400,'Split the worksheet into at most 80 columns and 20,000 rows.');
  const standard=purchaseUploadProfile(sheet,p.upload_format===purchaseUploadId),standardData=standard?purchaseUploadRows(sheet,standard):null;
  const purchaseAccounts=await tx`select code,name,route,category_code,status,is_legacy from erp_private.account_catalog order by code`,purchaseClientMappings=standard?await tx`select erp_account_code,effective_from,effective_to,status from erp_private.client_account_mappings where client_id=${project.client_id} and status in ('Active','Draft') order by erp_account_code,effective_from`:[],purchaseRoutingMap=standard?await tx`select module,routing_code,item_code,erp_account_code,effective_from,effective_to,status from erp_private.client_routing_map where client_id=${project.client_id} and module='Purchases' and status='Active'`:[];
  const template=standard?null:detectTemplate(sheet),profile=standard||detectImportProfile(sheet);
+ const rates=standard?.rates||purchaseUploadRates;
+ const amounts=standard?.amounts||standardData?.derive_vat||false;
  if(standard&&!standard.source_layout&&p.header_row!=null&&Number(p.header_row)!==1)fail(400,'The standard purchase template reserves row 1 for headings. Transactions start on row 2.');
  const header=standard?standard.header_row:p.header_row===0||p.header_row==='0'?0:Math.trunc(Number(p.header_row)||template?.blocks[0].header_row||profile?.header_row||(sourceInfo.headerless?0:1));
  if(header<0||header>sheet.rowCount||(!template&&header>200))fail(400,'Choose a valid header row.');
@@ -76,7 +93,7 @@ export async function workbookAction(tx:any,a:any,p:any,storage:any):Promise<any
  const previewTotal=standard?standardData.rows.length:Math.max(0,(block?.last_row||sheet.rowCount)-header),previewOffset=Math.max(0,Math.min(previewTotal,Math.trunc(Number(p.preview_offset)||0))),previewPageSize=standard?10:200;
  await tx`insert into erp_private.document_access_events(document_id,actor_auth_id,action) values(${d.document_id},${a.auth_user_id},'DOWNLOAD')`;
  if(p.action==='workbook_preview')return {client_id:project.client_id,client_name:project.company_name,client_pin:project.kra_pin,bank_accounts:(await bankRegister(tx,project.client_id)).filter((b:any)=>b.status==='Active'),document_id:d.document_id,project_id:d.project_id,sheets,sheet_name:sheet.name,header_row:header,headers:standard?purchaseUploadHeaders:block?.headers||(header===0?Array.from({length:sheet.columnCount},(_,i)=>'Column '+(i+1)):values(header)),import_profile:profile,source_inventory:sourceInfo.inventory||null,source_adapter:sourceInfo.adapter||'XLSX',template:template?{...template,selected:block}:null,
-  standard_purchase:standard?{id:purchaseUploadId,template_version:profile.version,source_layout:!!standard.source_layout,header_row:standard.header_row,rates:purchaseUploadRates,ignored_count:standardData.ignored,approved_client_account_count:new Set(purchaseClientMappings.map((m:any)=>m.erp_account_code)).size,summary:p.vat_category&&p.period_start&&p.period_end?purchaseUploadSummary(standardData.rows,choice(p.vat_category,purchaseUploadRates),date(p.period_start),date(p.period_end),purchaseAccounts,purchaseClientMappings,standardData.derive_vat,purchaseRoutingMap):null}:null,
+  standard_purchase:standard?{id:purchaseUploadId,template_version:profile.version,source_layout:!!standard.source_layout,header_row:standard.header_row,rates,itax:amounts==='itax',net_template:amounts==='net-template',ignored_count:standardData.ignored,approved_client_account_count:new Set(purchaseClientMappings.map((m:any)=>m.erp_account_code)).size,summary:p.vat_category&&p.period_start&&p.period_end?purchaseUploadSummary(standardData.rows,choice(p.vat_category,rates),date(p.period_start),date(p.period_end),purchaseAccounts,purchaseClientMappings,amounts,purchaseRoutingMap,await matchingPurchases(tx,project.client_id,standardData.rows.map(n=>n.values[10]))):null}:null,
   preview_total:previewTotal,preview_offset:previewOffset,preview_page_size:previewPageSize,
   preview:standard?standardData.rows.slice(previewOffset,previewOffset+previewPageSize).map(r=>({row:r.source_row,values:r.values,display_values:purchaseDisplayValues(r.values)})):Array.from({length:Math.min(previewPageSize,previewTotal-previewOffset)},(_,i)=>({row:header+previewOffset+i+1,values:values(header+previewOffset+i+1).slice(0,block?.headers.length||sheet.columnCount)})),categories:allCategories};
  if((standard||['text/csv','application/zip'].includes(d.mime_type))&&p.confirmed_client_id!==project.client_id)fail(400,'Confirm the legal client before committing this source.');
@@ -93,7 +110,7 @@ export async function workbookAction(tx:any,a:any,p:any,storage:any):Promise<any
  const first=standard?header+1:Number(p.first_row||block?.first_row||header+1),last=standard?sheet.rowCount:Number(p.last_row||block?.last_row||sheet.rowCount);
  if(!standard)importRowRange({header,first,last,rowCount:sheet.rowCount,block});
  if(standard&&!standardData.rows.length)fail(400,'No purchase transactions found. Keep the headings in row 1 and paste transactions from row 2.');
- if(standard&&!purchaseUploadRates.includes(p.vat_category))fail(400,'Select the VAT category in the ERP: 16%, 8%, 0% or Exempt.');
+ if(standard&&!rates.includes(p.vat_category))fail(400,'Select the VAT category supported by this source.');
  const selectedRate=standard?p.vat_category:null;
  const signatureData={digest:d.sha256,sheet:sheet.name,header,dataset,start,end,first,last,map,profile:profile?.id||null,vat_category:selectedRate,allow_pending_credit_details:p.allow_pending_credit_details===true};
  const legacySignature=await hash(JSON.stringify({version:6,...signatureData}));
@@ -102,16 +119,19 @@ export async function workbookAction(tx:any,a:any,p:any,storage:any):Promise<any
  const previous=(await tx`select b.* from erp_private.workbook_import_requests r join erp_private.workbook_batches b using(batch_id) where r.project_id=${project.project_id} and r.signature in (${signature},${priorSignature},${legacySignature}) and b.archived_at is null order by (r.signature=${signature}) desc,(r.signature=${priorSignature}) desc limit 1`)[0];
  if(previous){const pending=await pendingPurchases(tx,project.project_id,null,null,previous.batch_id),history=Number((await tx`select count(*)::int n from erp_private.workbook_rejections where batch_id=${previous.batch_id} and raw_values ? '_pending_purchase'`)[0].n);return {ok:true,batch_id:previous.batch_id,duplicate_upload:true,dataset:previous.dataset,source_count:previous.source_count,new_count:0,duplicate_count:previous.new_count+previous.duplicate_count+history-pending.total,pending_count:pending.total,rejected_count:previous.rejected_count-history,rejections:[]};}
  const isCost=['Purchases','Expenditure','Non-eTIMS'].includes(dataset);
+ if(isCost)await tx`select pg_advisory_xact_lock(hashtextextended('purchase-reference-import',0))`;
  await tx`select pg_advisory_xact_lock(hashtextextended(${project.client_id+':'+(isCost?'Cost':dataset)},0))`;
  let source=0,added=0,duplicates=0;const rejected:any[]=[],parsed:any[]=[];
  const canonical=(r:any)=>JSON.stringify(Object.fromEntries(Object.entries(r).filter(([k])=>!template&&!standard||['date','invoice','party','party_pin','line_id','description','customs_entry','amount','vat','purchase_type','original_invoice','original_invoice_date'].includes(k)||standard&&k==='vat_category').sort(([a],[b])=>a.localeCompare(b))));
  let ignored=standard?standardData.ignored:0;
+ const validated=standard?validatedPurchaseRows(standardData.rows,selectedRate,start,end,purchaseAccounts,purchaseClientMappings,amounts,await matchingPurchases(tx,project.client_id,standardData.rows.map(n=>n.values[10]))):null;
+ const bySource=new Map(validated?.rows.map(n=>[n.source_row,n]));
  const sourceRows=standard?standardData.rows:Array.from({length:last-first+1},(_,offset)=>{
   const i=first+offset;return {source_row:i,values:template?templateRow(sheet,i,template,block):values(i)};
  });
  for(const {source_row:i,values:v} of sourceRows){
   if(!v){ignored++;continue;}
-  const n=standard?normalizePurchaseUpload(v,selectedRate,start,end,purchaseAccounts,purchaseClientMappings,!!standard.derive_vat):template?normalizeTemplate(v,template,block,start,end,purchaseAccounts):profile?.recognised&&dataset==='Purchases'?profilePurchase(v,profile,start,end):normalizeImport(v,map,dataset,start,end);if(!n){ignored++;continue;}source++;
+  const n=standard?bySource.get(i):template?normalizeTemplate(v,template,block,start,end,purchaseAccounts):profile?.recognised&&dataset==='Purchases'?profilePurchase(v,profile,start,end):normalizeImport(v,map,dataset,start,end);if(!n){ignored++;continue;}source++;
   if(n.issues.length){rejected.push({row:i,raw:n.raw,reason:n.issues.join(' ')});continue;}
   if(standard&&n.pending.length){rejected.push({row:i,raw:{...n.raw,_pending_purchase:{key:await hash(n.key),match:purchasePendingMatch(n.row),row:n.row}},reason:'Pending information: '+n.pending.join(' '),pending:true});continue;}
   parsed.push({...n,source_row:i,row_key:await hash(n.key)});
@@ -141,15 +161,34 @@ export async function workbookAction(tx:any,a:any,p:any,storage:any):Promise<any
   }
  }
  const cross=new Set<string>();
- const refParty=(n:any)=>String(n.invoice||'').trim().toUpperCase()+'|'+String(n.party||'').trim().toUpperCase();
+ const refParty=(n:any)=>JSON.stringify([invoiceRef(n.invoice),String(n.party||'').trim().replace(/\s+/g,' ').toUpperCase()]);
  if(isCost)for(let i=0;i<parsed.length;i+=500){
   const refs=[...new Set(parsed.slice(i,i+500).map(n=>String(n.row.invoice||'').toUpperCase()))];
-  const others=await tx`select w.normalized from erp_private.workbook_rows w join erp_private.workbook_batches b using(batch_id) where w.client_id=${project.client_id} and b.archived_at is null and w.parent_row_id is null and w.dataset in ('Purchases','Expenditure','Non-eTIMS') and w.dataset<>${dataset} and upper(w.normalized->>'invoice')=any(${tx.array(refs)}::text[])`;
-  for(const r of others)cross.add(refParty(r.normalized));
+  const others=await tx`select w.normalized from erp_private.workbook_rows w join erp_private.workbook_batches b using(batch_id) where w.client_id=${project.client_id} and b.archived_at is null and w.parent_row_id is null and w.dataset in ('Purchases','Expenditure','Non-eTIMS') and w.dataset<>${dataset} and upper(ltrim(btrim(w.normalized->>'invoice'),'|'))=any(${tx.array(refs)}::text[])`;
+  for(const r of others){cross.add(refParty(r.normalized));if(r.normalized.party_pin)cross.add(invoiceIdentity(r.normalized));}
  }
  const accepted:any[]=[];
+ const priorByInvoice=new Map<string,any[]>(),globalConflicts=new Set<number>();
+ if(isCost&&parsed.length){
+  const keys=parsed.filter(n=>n.row.party_pin&&n.row.invoice).map(n=>({source_row:n.source_row,supplier_pin:n.row.party_pin,invoice:n.row.invoice}));
+  if(keys.length)for(const hit of await tx`select source_row from erp_private.purchase_reference_conflicts(${project.project_id}::uuid,${tx.json(keys)}::jsonb)`)globalConflicts.add(Number(hit.source_row));
+ }
+ if(isCost)for(const row of await matchingPurchases(tx,project.client_id,parsed.map(n=>n.row.invoice),true)){
+  if(!row.party_pin)continue;
+  const id=invoiceIdentity(row);
+  if(!priorByInvoice.has(id))priorByInvoice.set(id,[]);
+  priorByInvoice.get(id)!.push(row);
+ }
  for(const n of parsed){
-  if(cross.has(refParty(n.row))){rejected.push({row:n.source_row,raw:n.raw,reason:'This supplier reference already exists in another cost dataset. Review the existing entry to avoid counting expenditure twice.'});continue;}
+  if(globalConflicts.has(n.source_row)){rejected.push({row:n.source_row,raw:n.raw,reason:'This supplier and invoice reference already exist elsewhere in Nexus or have an unreversed posting. Resolve the duplicate before importing.'});continue;}
+  if(cross.has(refParty(n.row))||n.row.party_pin&&cross.has(invoiceIdentity(n.row))){rejected.push({row:n.source_row,raw:n.raw,reason:'This supplier reference already exists in another cost dataset. Review the existing entry to avoid counting expenditure twice.'});continue;}
+  const id=invoiceIdentity(n.row),line=String(n.row.line_id||'').trim();
+  const priorInvoices=n.row.party_pin&&priorByInvoice.get(id)?.filter(r=>!line||!r.line_id||String(r.line_id)===line||r.date!==n.row.date);
+  if(priorInvoices?.length){
+   if(priorInvoices.length===1&&samePurchase(priorInvoices[0],n.row))duplicates++;
+   else rejected.push({row:n.source_row,raw:n.raw,reason:'This supplier and invoice already exist with a different date, amount or credit link, or more than one line. Reconcile the existing purchase before applying a correction.'});
+   continue;
+  }
   const existing=known.get(n.row_key),fingerprint=canonical(n.row);
   if(existing!==undefined){if(existing===fingerprint)duplicates++;else rejected.push({row:n.source_row,raw:n.raw,reason:'An existing reference has different values. Review the original entry; imports never overwrite it.'});continue;}
   const legacy=(legacyPurchases.get(String(n.row.invoice||'').toUpperCase())||[]).find(r=>
@@ -160,6 +199,10 @@ export async function workbookAction(tx:any,a:any,p:any,storage:any):Promise<any
    continue;
   }
   known.set(n.row_key,fingerprint);accepted.push({source_row:n.source_row,row_key:n.row_key,raw_values:n.raw,normalized:n.row,route:n.route||null,category_code:n.category_code||null,narration:n.narration||null});
+  if(isCost&&n.row.party_pin){
+   if(!priorByInvoice.has(id))priorByInvoice.set(id,[]);
+   priorByInvoice.get(id)!.push(n.row);
+  }
  }
  // A bank statement must prove itself: opening + money in - money out = closing. A Manager or Partner can import a statement that
  // does not, with a recorded reason; the override stays visible on the close checks.
