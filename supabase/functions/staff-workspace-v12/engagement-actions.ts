@@ -79,7 +79,7 @@ export async function addEvidence(tx:any,a:any,cid:string,p:any,rules:any[],extr
   values(${cid},${type},${form},${tx.array(covered)},${doc},${ref},${evidenceDate},${expires},${location},${copy},${form==='physical'?(extra.by||a.staff_id):null},${form==='physical'?(extra.on||evidenceDate):null},${onlineSource},${onlineRef},${form==='online'?(extra.by||a.staff_id):null},${form==='online'?(extra.on||evidenceDate):null},${a.staff_id}) returning evidence_id,covered_items`);
 }
 export async function engagementAction(tx:any,a:any,p:any):Promise<any>{
- if(!['compliance_save','compliance_evidence_save','compliance_evidence_remove','compliance_verify','edd_approve','owner_add','owner_share_amend','party_add','party_end','group_profile_save','licence_add','licence_end','engagement_checklist','reference_service_add','reference_service_confirm','engagement_read','engagement_save','engagement_save_activate','engagement_activate','engagement_finalize'].includes(p.action))return undefined;
+ if(!['compliance_save','compliance_evidence_save','compliance_evidence_remove','compliance_verify','edd_approve','owner_add','owner_share_amend','party_add','party_end','group_profile_save','licence_add','licence_end','engagement_checklist','reference_service_add','reference_service_confirm','engagement_read','engagement_save','engagement_save_activate','engagement_activate','engagement_finalize','owner_pin_amend'].includes(p.action))return undefined;
  leader(a);
  if(p.action==='owner_add'){
   const cid=uuid(p.client_id);one(await tx`select client_id from erp_private.clients where client_id=${cid}`);const before=await kycSnapshot(tx,cid);
@@ -89,6 +89,25 @@ export async function engagementAction(tx:any,a:any,p:any):Promise<any>{
   if(sighted&&(!sightedOn||sightedOn>today()||String(sightedBy||'').trim().length<2))fail(400,'Say when and by whom the identity document was sighted (the date cannot be in the future).');
   await tx`insert into erp_private.beneficial_owners(client_id,full_name,identity_reference,kra_pin,ownership_percentage,control_basis,identity_type,nationality,holding_type,pep_status,identity_sighted,identity_sighted_on,identity_sighted_by,created_by) values(${cid},${text(p.full_name,160)},${text(p.identity_reference,100)},${text(p.kra_pin||'',11,false)||null},${number(p.ownership_percentage,0,100)},${text(p.control_basis,1000)},${idType},${text(p.nationality||'',80,false)||null},${holding},${pepStatus},${sightKnown?sighted:null},${sightedOn},${sightedBy?.trim()||null},${a.staff_id})`;
   await kycChanged(tx,a,cid,before,['BENEFICIAL_OWNERSHIP'],text(p.change_reason||'',2000,false)||'Owner or controller added');return {ok:true};
+ }
+ if(p.action==='owner_pin_amend'){
+  const cid=uuid(p.client_id),ownerId=uuid(p.owner_id),expected=revision(p.revision);
+  const pin=text(p.kra_pin,11).toUpperCase(),source=text(p.evidence_reference,200);
+  if(!/^[A-Z][0-9]{9}[A-Z]$/.test(pin))fail(400,'Enter a KRA PIN with one letter, nine digits and one letter.');
+  const owner=one(await tx`select o.revision,o.kra_pin from erp_private.beneficial_owners o
+   join erp_private.clients c using(client_id)
+   where o.owner_id=${ownerId} and o.client_id=${cid} and o.deleted_at is null and c.deleted_at is null
+    and erp_private.client_allowed(o.client_id) for update of o`);
+  if(owner.kra_pin===pin)return {ok:true,unchanged:true};
+  if(String(owner.revision)!==expected)fail(409,'This owner record changed. Refresh it before correcting the PIN.');
+  const before=await kycSnapshot(tx,cid);
+  const updated=one(await tx`update erp_private.beneficial_owners set kra_pin=${pin},updated_by=${a.staff_id}
+   where owner_id=${ownerId} and client_id=${cid} returning revision`);
+  await tx`insert into erp_private.audit_events(actor_auth_id,database_role,table_name,action,record_key,after_values)
+   values(${a.auth_user_id},current_user,'beneficial_owners','PIN_AMENDED',${ownerId},
+   ${tx.json({client_id:cid,revision:String(updated.revision),evidence_reference:source})})`;
+  await kycChanged(tx,a,cid,before,['BENEFICIAL_OWNER_PIN'],`Owner KRA PIN corrected. Source: ${source}`);
+  return {ok:true};
  }
  // Change the share of an owner already on the record. The new share, the evidence it rests on and who sighted it are recorded with the change.
  // The owners of a client may not add up to more than 100%. A client that is verified goes back for re-verification (kycChanged).
