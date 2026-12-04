@@ -28,7 +28,7 @@ test('the wrong-file note is folded, not removed, and the table is not clipped',
 });
 
 test('the Incoming review card and the document handlers are untouched',()=>{
- assert.match(pilot,/incomingCardHtml\(data\.me,suite\.button\)\+'<div id="docGrantsCard"><\/div>'/);
+ assert.match(pilot,/incomingCardHtml\(data\.me,suite\.button\)\+'<div id="docGrantsCard"><\/div>(<div id="retentionCard"><\/div>)?'/);
  assert.match(pilot,/data-review-state="\$\{d\.document_id\}"/);
 });
 

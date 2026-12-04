@@ -1,5 +1,6 @@
 import {fail,text,choice,date,uuid} from './validation.mjs';
 import {number,amount,round,graduatedTax} from './suite-rules.mjs';
+import {purchaseToleranceCents} from './purchase-upload.mjs';
 
 export const taxKinds=['VAT','PAYE','Company','Partnership','Individual','TOT','MRI','WHT','CGT','Housing levy','SHIF','NSSF','NITA','Fringe benefit','Deemed interest'];
 // Client profile positions are broader than computable tax-case kinds. The extra
@@ -160,7 +161,9 @@ export function registryParameters(type,p){
 export function vatRuleCheck(row,rate){
  const n=row.normalized||{},vat=Number(n.vat||0),base=Number(n.amount||0),expected=round(base*Number(rate.parameters.rate||0)/100);
  if(['Exempt','Outside scope'].includes(rate.parameters.treatment)&&row.decision==='Eligible')return 'Exempt/outside-scope expenditure cannot be marked eligible for input VAT.';
- if(Math.abs(vat-expected)>.02&&!row.vat_difference_reason)return `Imported VAT ${vat} differs from ${rate.rate_key} calculation ${expected}; correct the source or record the reviewer-supported basis.`;
+ const difference=Math.abs(Math.round(vat*100)-Math.round(expected*100));
+ const tolerance=row.dataset==='Purchases'?purchaseToleranceCents:2;
+ if(difference>tolerance&&!row.vat_difference_reason)return `Imported VAT ${vat} differs from ${rate.rate_key} calculation ${expected}; correct the source or record the reviewer-supported basis.`;
  return null;
 }
 export function payrollFromRules(inputs,rules){
@@ -170,10 +173,15 @@ export function payrollFromRules(inputs,rules){
   const gross=amount(e.gross),benefits=amount(e.taxable_benefits||0),pensionable=amount(e.pensionable_pay===''||e.pensionable_pay==null?gross:e.pensionable_pay),housingBase=amount(e.housing_levy_base===''||e.housing_levy_base==null?gross:e.housing_levy_base),shifBase=amount(e.shif_base===''||e.shif_base==null?gross:e.shif_base);
   if((pensionable!==gross||housingBase!==gross||shifBase!==gross)&&!e.base_reason)fail(400,'Explain statutory bases which differ from cash gross pay.');
   const casual=e.employment_type==='Casual',pensionBase=Math.min(pensionable,nssf.upper_limit),employee_nssf=casual?0:round(pensionBase*nssf.employee_rate/100),employer_nssf=casual?0:round(pensionBase*nssf.employer_rate/100),shif=casual?0:round(Math.max(rules.KE_SHIF.parameters.minimum||0,shifBase*rules.KE_SHIF.parameters.rate/100)),employee_ahl=round(housingBase*rules.KE_AHL_EMPLOYEE.parameters.rate/100),employer_ahl=round(housingBase*rules.KE_AHL_EMPLOYER.parameters.rate/100);
-  const pension=Math.min(employee_nssf+amount(e.other_pension||0),limits.pension_monthly_cap),mortgage=Math.min(amount(e.mortgage_interest||0),limits.mortgage_monthly_cap),medical=Math.min(amount(e.postretirement_medical||0),limits.medical_monthly_cap),exemption=amount(e.approved_exemption||0);
+  const exemption=amount(e.approved_exemption||0);
+  // ITA section 22A(1): apply the three limits to the monthly PAYE computation.
+  const pensionableIncome=Math.max(0,round(gross+benefits-exemption));
+  const pension_income_cap=round(pensionableIncome*0.3);
+  const pension=Math.min(round(employee_nssf+amount(e.other_pension||0)),pension_income_cap,limits.pension_monthly_cap);
+  const mortgage=Math.min(amount(e.mortgage_interest||0),limits.mortgage_monthly_cap),medical=Math.min(amount(e.postretirement_medical||0),limits.medical_monthly_cap);
   if((exemption||e.mortgage_interest>0||e.other_pension>0||e.insurance_premium>0||e.postretirement_medical>0)&&!e.evidence_reference)fail(400,'Add evidence references for reliefs, optional deductions or exemptions.');
   const allowed_deductions=round(pension+mortgage+medical+shif+employee_ahl),taxable=Math.max(0,round(gross+benefits-allowed_deductions-exemption)),gross_tax=graduatedTax(taxable,paye),personal=e.resident===true?amount(paye.personal_relief):0,insurance=e.resident===true?Math.min(round(amount(e.insurance_premium||0)*limits.insurance_rate/100),limits.insurance_monthly_cap):0,tax=Math.max(0,round(gross_tax-personal-insurance));
-  return {name:text(e.name,160),gross,taxable_benefits:benefits,employee_nssf,employer_nssf,shif,employee_ahl,employer_ahl,nita:casual?0:amount(rules.KE_NITA.parameters.fixed_amount),employment_type:e.employment_type||'Permanent',allowed_deductions,exemption,taxable,gross_tax,personal_relief:personal,insurance_relief:insurance,paye:tax,source_paye:amount(e.source_paye||0),variance:round(tax-amount(e.source_paye||0)),net_before_other_deductions:round(gross-employee_nssf-amount(e.other_pension||0)-shif-employee_ahl-tax),evidence_reference:String(e.evidence_reference||'')};
+  return {name:text(e.name,160),gross,taxable_benefits:benefits,employee_nssf,employer_nssf,shif,employee_ahl,employer_ahl,nita:casual?0:amount(rules.KE_NITA.parameters.fixed_amount),employment_type:e.employment_type||'Permanent',pension_income_cap,allowed_deductions,exemption,taxable,gross_tax,personal_relief:personal,insurance_relief:insurance,paye:tax,source_paye:amount(e.source_paye||0),variance:round(tax-amount(e.source_paye||0)),net_before_other_deductions:round(gross-employee_nssf-amount(e.other_pension||0)-shif-employee_ahl-tax),evidence_reference:String(e.evidence_reference||'')};
  });
  const result={employees,exceptions:employees.filter(e=>Math.abs(e.variance)>.01).length};
  for(const key of ['paye','employee_nssf','employer_nssf','shif','employee_ahl','employer_ahl','nita','variance'])result[key]=round(employees.reduce((s,e)=>s+e[key],0));

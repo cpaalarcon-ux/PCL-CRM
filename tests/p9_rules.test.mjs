@@ -27,6 +27,16 @@ test('the pension deduction is the lower of the actual contribution and the cap,
  const m=R.monthRow({e,c:rich,limits:LIM.parameters});
  assert.equal(m.E2,4216000);assert.equal(m.E3,3000000);assert.equal(m.E,3000000);assert.equal(m.H,1500000);assert.equal(m.I,3000000);assert.deepEqual(m.issues,[]);
 });
+test('P9 uses the saved 30% limit, including zero, and matches the payroll deduction',()=>{
+ const e=emp(1,'A000000001Z',{other_pension:4000});
+ const calcFor=cap=>calc(1,{gross:9000,taxable_benefits:1000,pension_income_cap:cap,employee_nssf:540,employee_ahl:135,shif:300,allowed_deductions:cap+435,taxable:10000-cap-435,gross_tax:0,personal_relief:0,paye:0});
+ for(const cap of [3000,0]){
+  const row=R.monthRow({e,c:calcFor(cap),limits:LIM.parameters});
+  assert.equal(row.E1,cap*100);
+  assert.equal(row.E,cap*100);
+  assert.deepEqual(row.issues,[]);
+ }
+});
 test('a column that does not agree with the payroll run is named, never smoothed over',()=>{
  const c=calc(1,{allowed_deductions:6000});const m=R.monthRow({e:emp(1,'A000000001Z'),c,limits:LIM.parameters});
  assert.ok(m.issues.some(x=>/total deductions \(J\)/.test(x)));

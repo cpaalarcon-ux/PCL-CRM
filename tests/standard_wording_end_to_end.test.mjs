@@ -56,7 +56,7 @@ test('standard wording and disclosures: preparation, Partner approval, declarati
 
  // ----- the year: nothing declared yet, so the pack is blocked and names every disclosure
  let y=await yr('ASSISTANT',{action:'ledger_wording_read'});
- assert.equal(y.complete,false);assert.equal(y.disclosures.length,8,'six always, plus revenue and depreciation facts for the two notes');assert.ok(y.disclosures.every(d=>d.state==='Not declared'));assert.equal(y.can_declare,true);assert.equal(y.can_order,false);
+ assert.equal(y.complete,false);assert.equal(y.disclosures.length,10,'six always, dividends and share capital offered to a company, plus revenue and depreciation facts for the two notes');assert.ok(y.disclosures.every(d=>d.state==='Not declared'));assert.equal(y.can_declare,true);assert.equal(y.can_order,false);
  assert.ok(y.problems.some(p=>/"Going concern" has not been declared/.test(p)));
  // declarations: the rules
  await assert.rejects(()=>yr('INTERN',{action:'ledger_wording_read'}),/staff who prepare or review/).catch(()=>{});
@@ -84,6 +84,7 @@ test('standard wording and disclosures: preparation, Partner approval, declarati
  for(const code of ['RELATED_PARTIES','EVENTS_AFTER','COMMITMENTS','CONTINGENCIES']){const x=await yr('ASSISTANT',{action:'ledger_disclosure_declare',code,state:'Nothing to report'});assert.equal(x.version,1);
   if(code==='CONTINGENCIES'){y=await yr('MANAGER',{action:'ledger_wording_read'});assert.equal(y.complete,false,'one disclosure is still waiting');assert.ok(y.problems.some(p=>/"Contingent liabilities and assets" is declared and waits/.test(p)));}
   await yr('MANAGER',{action:'ledger_disclosure_review',disclosure_id:x.disclosure_id,decision:'Approved'});}
+ {const sc=await yr('ASSISTANT',{action:'ledger_disclosure_declare',code:'SHARE_CAPITAL',state:'Text',fields:{share_class:'Ordinary',authorised:'1000000',issued:'100000',par:'10',paid_up:'Fully paid'}});await yr('MANAGER',{action:'ledger_disclosure_review',disclosure_id:sc.disclosure_id,decision:'Approved'});}// share capital is required for a company
  y=await yr('MANAGER',{action:'ledger_wording_read'});
  assert.deepEqual(y.problems,[]);assert.equal(y.complete,true);
  const sec=k=>y.sections.find(s=>s.key===k);
@@ -96,7 +97,7 @@ test('standard wording and disclosures: preparation, Partner approval, declarati
  y=await yr('MANAGER',{action:'ledger_wording_read'});assert.match(y.sections.find(s=>s.key==='EVENTS_AFTER').text,/written off/);
  await assert.rejects(()=>yr('ASSISTANT',{action:'ledger_disclosure_declare',code:'EVENTS_AFTER',state:'Text',body:'A customer account of KES 50,000 was written off after the year end.'}),/already approved/);
  // a year with no stock and no revenue note needs neither fact
- const y2=await yr('MANAGER',{action:'ledger_wording_read'},['PPE']);assert.equal(y2.disclosures.length,7);assert.ok(!y2.disclosures.some(d=>d.code==='POLICY_REVENUE'));
+ const y2=await yr('MANAGER',{action:'ledger_wording_read'},['PPE']);assert.equal(y2.disclosures.length,9);assert.ok(!y2.disclosures.some(d=>d.code==='POLICY_REVENUE'));
  // order: a Manager or Partner only; each disclosure once
  await assert.rejects(()=>yr('ASSISTANT',{action:'ledger_disclosure_order',codes:['GOING_CONCERN']}),/Manager or Partner/);
  await assert.rejects(()=>yr('MANAGER',{action:'ledger_disclosure_order',codes:['GOING_CONCERN','GOING_CONCERN']}),/once/);

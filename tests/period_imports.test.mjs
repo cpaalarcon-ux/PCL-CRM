@@ -3,7 +3,7 @@ import {mapAllAccounts,readyForLedger,checkJournal} from './helpers/client-mappi
 const require=createRequire(import.meta.url),{PGlite}=require(require.resolve('@electric-sql/pglite',{paths:[process.env.PCL_TEST_MODULES||process.cwd()]}));
 const {purchaseLedgerAction}=await import('../supabase/functions/staff-workspace-v12/purchase-ledger-actions.ts');
 const {accountingAction}=await import('../supabase/functions/staff-workspace-v12/accounting-actions.ts');
-const {taxSummary}=await import('../supabase/functions/staff-workspace-v12/tax-review-actions.ts');
+const {taxAction,taxSummary}=await import('../supabase/functions/staff-workspace-v12/tax-review-actions.ts');
 const {workbookAction}=await import('../supabase/functions/staff-workspace-v12/workbook-actions.ts');
 const {salesAmendAction}=await import('../supabase/functions/staff-workspace-v12/sales-amend-actions.ts');
 const {periodImportAction,summarySalesRows}=await import('../supabase/functions/staff-workspace-v12/period-import-actions.ts');
@@ -17,7 +17,8 @@ test('Period imports: summary-only storage, overlap replacement, independent rev
  const db=new PGlite();t.after(()=>db.close());const id=()=>crypto.randomUUID(),F=id(),F2=id(),C=id(),P=id(),P2=id(),D=id(),B=id(),T=id(),actors={};
  const tx=async(parts,...v)=>(await db.query(parts.reduce((s,p,i)=>s+p+(i<v.length?'$'+(i+1):''),''),v)).rows;tx.json=x=>JSON.stringify(x);tx.array=x=>'{'+x.join(',')+'}';
  await db.exec(`create role anon;create role authenticated;create role service_role;create schema auth;create table auth.users(id uuid primary key);create table auth.sessions(id uuid primary key,user_id uuid references auth.users);create function auth.jwt() returns jsonb language sql stable as $$ select coalesce(nullif(current_setting('request.jwt.claims',true),'')::jsonb,'{}'::jsonb) $$;create function auth.uid() returns uuid language sql stable as $$ select (auth.jwt()->>'sub')::uuid $$;`);
- for(const f of fs.readdirSync(root+'/supabase/migrations').sort())await db.exec(fs.readFileSync(root+'/supabase/migrations/'+f,'utf8').replace('CREATE EXTENSION IF NOT EXISTS pg_cron;','').replace(/SELECT cron.schedule[^\n]+/g,''));
+ for(const f of fs.readdirSync(root+'/supabase/migrations').sort())await db.exec(fs.readFileSync(root+'/supabase/migrations/'+f,'utf8').replace(/\r\n/g,'\n').replace('CREATE EXTENSION IF NOT EXISTS pg_cron;','').replace(/SELECT cron.schedule[^\n]+/g,''));
+ await db.exec('update erp_private.services set needs_opening_tb=false'); // these tests post journals without an opening TB; the posting gate has its own tests
  assert.equal((await tx`select to_regclass('erp_private.purchase_ledger_items') as name`)[0].name,'erp_private.purchase_ledger_items');
  await tx`insert into erp_private.firms(firm_id,firm_code,legal_name) values(${F},'PLQA','Fictional ledger firm'),(${F2},'PLHIDDEN','Fictional hidden firm')`;
  for(const role of ['PARTNER','MANAGER','SUPERVISOR','ASSISTANT','INTERN']){const a=actors[role]={staff_id:id(),auth_user_id:id(),session:id(),category_code:role};await tx`insert into auth.users(id) values(${a.auth_user_id})`;await tx`insert into auth.sessions(id,user_id) values(${a.session},${a.auth_user_id})`;await tx`insert into erp_private.staff_members(staff_id,auth_user_id,staff_identifier,login_id,full_name,category_code,employment_type,contract_end_date,access_status,sessions_invalid_before) values(${a.staff_id},${a.auth_user_id},${role},${role.toLowerCase()},${'Fictional '+role},${role},'Permanent','2027-12-31','Active',now()-interval '1 day')`;await tx`insert into erp_private.pilot_sessions(session_id,staff_id,expires_at) values(${a.session},${a.staff_id},now()+interval '1 hour')`;await tx`insert into erp_private.staff_firm_access(staff_id,firm_id,scope) values(${a.staff_id},${F},'Assigned')`;}
@@ -84,6 +85,42 @@ test('Period imports: summary-only storage, overlap replacement, independent rev
  const pj=await ledger('ASSISTANT',{action:'ledger_period_import_create',period_id:l.period_id,import_id:payroll.import_id});await post(pj.journal_id);
  const net=await ledger('ASSISTANT',{action:'ledger_read',period_id:l.period_id});assert.equal(net.profit.gross_profit,2150);assert.equal(net.profit.payroll,1000000+pp.payload.totals.employer_nssf+pp.payload.totals.employer_ahl+pp.payload.totals.nita);
  let pr=await read(payroll.import_id);const tax=await imp('ASSISTANT',{action:'period_import_payroll_tax',import_id:pr.import_id,revision:pr.revision});assert.ok(tax.case_id);assert.equal((await tx`select inputs from erp_private.tax_cases where case_id=${tax.case_id}`)[0].inputs.employees.length,10);
+ await t.test('a prior-period credit requires a current Supervisor check and a different approver',async t=>{
+  const {taxAction}=await import('../supabase/functions/staff-workspace-v12/tax-review-actions.ts');
+  const csv=[purchaseUploadHeaders.join(','),
+   'Local,P000000001A,Example supplier,2026-09-20,PRIOR-ORIG,Supplies,,100,0,100,,,,',
+   'Local,P000000001A,Example supplier,2026-10-20,PRIOR-CN,Returned supplies,,-25,0,-25,PRIOR-ORIG,2026-09-20,,'].join('\n');
+  const document_id=await doc('Prior credit.csv',csv);
+  const input={document_id,upload_format:'PCL-PURCHASES-1',period_start:'2026-10-01',period_end:'2026-10-31',vat_category:'0%',confirmed_client_id:C};
+  const run=p=>as('ASSISTANT',a=>workbookAction(tx,a,{...input,action:p},storage));
+  const preview=(await run('workbook_preview')).standard_purchase.summary;
+  assert.deepEqual(preview.adjusted_purchases,{purchases:100,credits:-25,adjusted:75});
+  assert.equal(preview.prior_credit_count,1);
+  const imported=await run('workbook_commit');
+  const row=(await tx`select row_id,revision from erp_private.workbook_rows where batch_id=${imported.batch_id} and normalized->>'invoice'='PRIOR-CN'`)[0];
+  const {case_id}=(await tx`insert into erp_private.tax_cases(project_id,kind,starts_on,ends_on,prepared_by) values(${P},'Individual','2026-01-01','2026-12-31',${actors.MANAGER.staff_id}) returning case_id`)[0];
+  const oldDeno=globalThis.Deno;
+  globalThis.Deno={env:{get:()=>''}};
+  t.after(()=>{globalThis.Deno=oldDeno;});
+  const readCredit=async()=>{
+   const pack=await as('SUPERVISOR',a=>taxAction(tx,a,{action:'tax_read',case_id}));
+   return pack.rows.find(item=>item.row_id===row.row_id);
+  };
+  const unchecked=await readCredit();
+  assert.equal(unchecked.prior_period_credit,true);
+  assert.equal(unchecked.credit_check_current,false);
+  const review=(role,data)=>as(role,a=>taxAction(tx,a,{action:'tax_row_review',...row,decision:'Excluded',reason:'Fictional source and period checked',...data}));
+  await assert.rejects(()=>review('MANAGER'),/Supervisor must check/);
+  await assert.rejects(()=>review('SUPERVISOR'),/Manager or Partner/);
+  await assert.rejects(()=>review('MANAGER',{credit_check:true}),/Supervisor must record/);
+  assert.equal((await review('SUPERVISOR',{credit_check:true})).credit_checked,true);
+  assert.equal((await readCredit()).credit_check_current,true);
+  await review('MANAGER');
+  const saved=(await tx`select decision,credit_checked_by,reviewed_by from erp_private.tax_row_reviews where row_id=${row.row_id}`)[0];
+  assert.equal(saved.decision,'Excluded');
+  assert.equal(saved.credit_checked_by,actors.SUPERVISOR.staff_id);
+  assert.equal(saved.reviewed_by,actors.MANAGER.staff_id);
+ });
  await t.test('standard purchase upload stores rounded amounts, requires ERP category and prevents repeats',async()=>{
   const body=[purchaseUploadHeaders.join(','),'Local,P000000001A,Example supplier,2026-09-24,PUR-STD-1,Supplies,,44543.58,7126.9728000000005,51670.552800000005,,','', 'Local,P000000001A,Example supplier,2026-10-03,PUR-STD-CN-1,Returned supplies,,-100,-16,-116,PUR-STD-1,2026-09-24'].join('\n');
   const source=await doc('Purchase-standard.csv',body),input={document_id:source,project_id:P,upload_format:'PCL-PURCHASES-1',period_start:'2026-10-01',period_end:'2026-10-31',vat_category:'16%',confirmed_client_id:C};
@@ -113,6 +150,68 @@ test('Period imports: summary-only storage, overlap replacement, independent rev
   await assert.rejects(()=>run('ASSISTANT',{...map,account_code:'50070'}),/goods-for-resale/);
   const result=await run('ASSISTANT',map);assert.equal(result.count,1);const after=(await tx`select * from erp_private.workbook_rows where row_id=${row.row_id}`)[0];assert.equal(JSON.stringify(after.normalized),original);assert.equal(after.narration,row.narration);assert.equal(after.review_details.stock_class,'Groceries');assert.equal(after.account_code,'50000');
   await assert.rejects(()=>as('ASSISTANT',()=>tx`insert into erp_private.stock_categories(client_id,inventory_use,stock_class,created_by) values(${C},'Goods for resale','Direct denied',${actors.ASSISTANT.staff_id})`),/row-level security/);
+ });
+ await t.test('iTax replay keeps existing mapped purchases and holds changed VAT and credit links',async()=>{
+  const headers='seller_pin,seller_name,cu_serial_no,invoice_date,invoice_no,taxable_amt,vat_amt,rel_invoice_no,rel_invoice_dt';
+  const standard=await doc('purchase-before-itax.csv',[purchaseUploadHeaders.join(','),'Local,P000000001A,Supplier,2026-10-03,ITAX-EXISTING,Goods,,100,16,116,,,,','Local,P000000001A,Supplier,2026-10-03,ITAX-CONFLICT,Goods,,500,80,580,,,,'].join('\n'));
+  const source=await doc('PURCHASES1.CSV',[headers,'P000000001A,Supplier,CU1,03/10/2026,|ITAX-EXISTING,100,16,,','P000000001A,Supplier,CU1,03/10/2026,|ITAX-CONFLICT,500,0,,','P000000002B,Supplier B,CU2,04/10/2026,|ITAX-CREDIT,-10,-1.60,|ITAX-EXISTING,03/10/2026','P000000001A,Supplier,CU1,04/10/2026,|ITAX-ZERO,600,0,,'].join('\n'));
+  const input={period_start:'2026-10-01',period_end:'2026-10-31',confirmed_client_id:C};
+  const run=p=>as('ASSISTANT',a=>workbookAction(tx,a,{...input,...p},storage));
+  await run({action:'workbook_commit',document_id:standard,vat_category:'16%'});
+  const preview=await run({action:'workbook_preview',document_id:source,vat_category:'iTax source'});
+  assert.equal(preview.standard_purchase.summary.pending_count,1);
+  const result=await run({action:'workbook_commit',document_id:source,vat_category:'iTax source',allow_pending_credit_details:true});
+  assert.deepEqual([result.new_count,result.duplicate_count,result.rejected_count,result.pending_count],[1,1,1,1]);
+  const saved=(await tx`select normalized from erp_private.workbook_rows where batch_id=${result.batch_id}`)[0].normalized;
+  assert.equal(saved.invoice,'ITAX-ZERO');assert.equal(saved.vat,0);assert.equal(saved.vat_category,'Unconfirmed');
+  const preserved=await tx`select normalized from erp_private.workbook_rows where normalized->>'invoice'='ITAX-CONFLICT'`;
+  assert.equal(preserved.length,1);assert.equal(preserved[0].normalized.vat,80);
+  // Subsequent ledger fixture checks must see only their own source rows.
+  await tx`update erp_private.workbook_batches set archived_at=now(),archived_by=${actors.MANAGER.staff_id},archive_reason='Isolate iTax replay fixture' where document_id in (${standard},${source})`;
+ });
+ await t.test('an iTax VAT correction preserves the credit, mapping and links, and requires another reviewer',async()=>{
+  const old=await doc('credit-without-vat.csv',[purchaseUploadHeaders.join(','),'Local,P000000001A,Supplier,2026-10-08,VAT-FIX-CN,Return,,-100,,,VAT-FIX-INV,2026-10-03,,'].join('\n'));
+  const source=await doc('PURCHASES1.CSV',['seller_pin,seller_name,cu_serial_no,invoice_date,invoice_no,taxable_amt,vat_amt,rel_invoice_no,rel_invoice_dt','P000000001A,Supplier,CU1,08/10/2026,|VAT-FIX-CN,-100,-16,|VAT-FIX-INV,03/10/2026'].join('\n'));
+  const input={action:'workbook_commit',period_start:'2026-10-01',period_end:'2026-10-31',confirmed_client_id:C};
+  const run=(role,p)=>as(role,a=>workbookAction(tx,a,p,storage));
+  const first=await run('ASSISTANT',{...input,document_id:old,vat_category:'16%'});
+  const rejected=await run('ASSISTANT',{...input,document_id:source,vat_category:'iTax source'});
+  assert.equal(rejected.rejected_count,1);
+  const [row]=await tx`select * from erp_private.workbook_rows where batch_id=${first.batch_id}`;
+  const [d]=await tx`select doc_ref from erp_private.documents where document_id=${source}`;
+  const correction={action:'workbook_credit_vat_correct',row_id:row.row_id,revision:row.revision,source_reference:d.doc_ref,source_row:2};
+  await assert.rejects(()=>run('ASSISTANT',correction),/Manager or Partner/);
+  const corrected=await run('MANAGER',correction);
+  assert.match(corrected.audit_reference,/^VAT-\d+$/);
+  const [saved]=await tx`select * from erp_private.workbook_rows where row_id=${row.row_id}`;
+  assert.equal(saved.normalized.vat,-16);assert.equal(saved.normalized.gross,-116);
+  assert.equal(saved.normalized.original_invoice,row.normalized.original_invoice);
+  assert.equal(saved.normalized.original_invoice_date,row.normalized.original_invoice_date);
+  assert.equal(saved.account_code,row.account_code);assert.deepEqual(saved.raw_values,row.raw_values);
+  assert.equal(Number(saved.revision),Number(row.revision)+1);
+  await assert.rejects(()=>run('MANAGER',correction),/already has a VAT amount/);
+  await assert.rejects(()=>as('MANAGER',a=>taxAction(tx,a,{action:'tax_row_review',row_id:row.row_id,revision:saved.revision,decision:'Unresolved',reason:'Fictional independent review'})),/Another reviewer/);
+  await tx`update erp_private.workbook_batches set archived_at=now(),archived_by=${actors.MANAGER.staff_id},archive_reason='Isolate VAT correction fixture' where document_id in (${old},${source})`;
+ });
+ await t.test('purchase references cannot be imported twice under either client, but different suppliers can reuse a reference',async()=>{
+  const hiddenClient=id(),hiddenProject=id(),hiddenDoc=id(),hiddenBatch=id(),hiddenRow=id();
+  await tx`insert into erp_private.clients(client_id,company_name) values(${hiddenClient},'Unrelated client')`;
+  await tx`insert into erp_private.client_firm_links(client_id,firm_id) values(${hiddenClient},${F2})`;
+  await tx`insert into erp_private.projects(project_id,client_id,handling_firm_id,project_name,service_code) values(${hiddenProject},${hiddenClient},${F2},'Unrelated client purchases','TAX-COMP')`;
+  await tx`insert into erp_private.documents(document_id,client_id,handling_firm_id,project_id,category,file_name,object_key,file_size_bytes,sha256,mime_type,uploaded_by) values(${hiddenDoc},${hiddenClient},${F2},${hiddenProject},'Import Sources','Hidden test source.csv',${'qa/'+hiddenDoc},100,${'e'.repeat(64)},'text/csv',${actors.MANAGER.staff_id})`;
+  await tx`insert into erp_private.workbook_batches(batch_id,project_id,document_id,sheet_name,header_row,dataset,period_start,period_end,column_map,source_count,new_count,duplicate_count,rejected_count,uploaded_by) values(${hiddenBatch},${hiddenProject},${hiddenDoc},'Purchases',1,'Purchases','2026-10-01','2026-10-31','{}',1,1,0,0,${actors.MANAGER.staff_id})`;
+  await tx`insert into erp_private.workbook_rows(row_id,batch_id,project_id,client_id,dataset,source_row,row_key,raw_values,normalized) values(${hiddenRow},${hiddenBatch},${hiddenProject},${hiddenClient},'Purchases',2,'HIDDEN-INV','{}',${tx.json({invoice:'|GLOBAL-0001',party_pin:'P000000001A',date:'2026-10-03',amount:100,vat:16})})`;
+  assert.equal((await as('ASSISTANT',()=>tx`select row_id from erp_private.workbook_rows where row_id=${hiddenRow}`)).length,0);
+  const source=await doc('global-duplicate.csv',[purchaseUploadHeaders.join(','),
+   'Local,P000000001A,Supplier A,2026-10-03,GLOBAL-0001,Goods,,100,16,116,,,,',
+   'Local,P000000002B,Supplier B,2026-10-03,GLOBAL-0001,Goods,,100,16,116,,,,',
+   'Local,P000000002B,Supplier B renamed,2026-10-03,GLOBAL-0001,Renamed goods,,100,16,116,,,,',
+   'Local,P000000002B,Supplier B,2026-10-03,GLOBAL-0001,Different goods,,200,32,232,,,,'].join('\n'));
+  const result=await as('ASSISTANT',a=>workbookAction(tx,a,{action:'workbook_commit',document_id:source,period_start:'2026-10-01',period_end:'2026-10-31',vat_category:'16%',confirmed_client_id:C},storage));
+  assert.deepEqual([result.new_count,result.duplicate_count,result.rejected_count],[1,1,2]);
+  assert.match(result.rejections[0].reason,/elsewhere in Nexus/);
+  assert.ok(result.rejections.every(x=>!x.reason.includes('Unrelated client')));
+  await tx`update erp_private.workbook_batches set archived_at=now(),archived_by=${actors.MANAGER.staff_id},archive_reason='Isolate global purchase duplicate fixture' where document_id=${source}`;
  });
  await t.test('pending credits stay outside posting, block tax completion and resolve on corrected reupload',async()=>{
   const good='Local,P000000001A,Example supplier,2026-10-03,PEND-INV,Supplies,,200,32,232,,',credit='Local,P000000001A,Example supplier,2026-10-10,PEND-CN,Returned supplies,,-100,-16,-116,,',body=[purchaseUploadHeaders.join(','),good,credit].join('\n');
@@ -146,5 +245,22 @@ test('Period imports: summary-only storage, overlap replacement, independent rev
   const repeated=await run({action:'workbook_commit',allow_pending_credit_details:true});assert.equal(repeated.pending_count,0);assert.equal(repeated.duplicate_count,2);
   await tx`insert into erp_private.tax_cases(project_id,kind,starts_on,ends_on,prepared_by,status) values(${P},'VAT','2026-10-01','2026-10-31',${actors.ASSISTANT.staff_id},'Submitted')`;
   await assert.rejects(()=>run({action:'workbook_commit',document_id:corrected}),/submitted tax case|Locked periods/);
+ });
+ await t.test('standard purchases stage missing taxable VAT alongside complete rows without creating journals',async()=>{
+  const body=[purchaseUploadHeaders.join(','),
+   'Local,P000000001A,Example supplier,2026-09-09,PUR-VAT-OPEN,Supplies,,100,,,,,,',
+   'Local,P000000001A,Example supplier,2026-09-09,PUR-VAT-SUPPLIED,Supplies,,100,16,116,,,,',
+   'Local,P000000001A,Example supplier,2026-09-09,PUR-VAT-INVALID,Supplies,,100,invalid,116,,,,'].join('\n');
+  const source=await doc('Purchase-with-VAT-exception.csv',body);
+  const run=action=>as('ASSISTANT',a=>workbookAction(tx,a,{action,document_id:source,project_id:P,upload_format:'PCL-PURCHASES-1',period_start:'2026-09-01',period_end:'2026-09-30',vat_category:'16%',confirmed_client_id:C},storage));
+  const before=(await tx`select count(*)::int n from erp_private.ledger_journals where project_id=${P}`)[0].n;
+  const preview=(await run('workbook_preview')).standard_purchase.summary;
+  assert.equal(preview.valid_count,2);assert.equal(preview.rejected_count,1);assert.equal(preview.missing_vat_count,1);
+  const result=await run('workbook_commit');
+  assert.equal(result.new_count,2);assert.equal(result.rejected_count,1);assert.equal(result.missing_vat_count,1);
+  const [row]=await tx`select normalized from erp_private.workbook_rows where batch_id=${result.batch_id} and normalized->>'invoice'='PUR-VAT-OPEN'`;
+  assert.equal(row.normalized.vat,null);assert.equal(row.normalized.vat_category,'Unconfirmed');
+  assert.equal((await run('workbook_commit')).duplicate_upload,true);
+  assert.equal((await tx`select count(*)::int n from erp_private.ledger_journals where project_id=${P}`)[0].n,before);
  });
 });

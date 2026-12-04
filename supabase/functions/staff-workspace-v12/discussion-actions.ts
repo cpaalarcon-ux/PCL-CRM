@@ -13,7 +13,7 @@ export async function discussionAction(tx:any,a:any,p:any,canArea:(area:string)=
  if(p.action==='discussion_mentionable')return {people:await tx`select staff_id,full_name from erp_private.discussion_mentionable(${uuid(p.channel_id)}::uuid)`}
  if(p.action==='discussion_candidates')return {candidates:await tx`select * from erp_private.discussion_candidates() order by full_name`};
  if(p.action==='discussion_list')return {channels:await tx`select c.*,coalesce(m.sequence,0) last_sequence,m.created_at last_message_at,left(coalesce(nullif(m.body,''),case when m.shared_task_id is not null then 'Shared task' when m.shared_document_id is not null then 'Shared document' when m.sequence is not null then 'Attachment' end),120) last_body,m.author_id last_author_id,(select p.full_name from erp_private.chat_people(c.channel_id) p where p.staff_id=m.author_id) last_author_name,
- (select count(*)::int from erp_private.discussion_messages x where x.channel_id=c.channel_id and x.author_id<>${a.staff_id} and x.sequence>coalesce(r.last_sequence,0)) unread,
+ (select count(*)::int from erp_private.discussion_messages x where x.channel_id=c.channel_id and x.author_id is distinct from ${a.staff_id} and x.sequence>coalesce(r.last_sequence,0)) unread,
  (select count(*)::int from erp_private.discussion_mentions dm join erp_private.discussion_messages x on x.message_id=dm.message_id where dm.channel_id=c.channel_id and dm.staff_id=${a.staff_id} and x.sequence>coalesce(r.last_sequence,0)) unread_mentions,
  case when c.kind='Direct' then (select p.full_name from erp_private.chat_people(c.channel_id) p where p.staff_id=case when c.dm_low=${a.staff_id} then c.dm_high else c.dm_low end) else c.title end display_title
  from erp_private.discussion_channels c left join lateral(select sequence,created_at,body,author_id,shared_task_id,shared_document_id from erp_private.discussion_messages where channel_id=c.channel_id order by sequence desc limit 1)m on true
@@ -67,7 +67,7 @@ export async function discussionAction(tx:any,a:any,p:any,canArea:(area:string)=
    coalesce(t.task_name,sd.file_name) shared_title,
    coalesce(files.items,'[]'::jsonb) attachments,
    left(rm.body,140) reply_body,rs.full_name reply_author_name,coalesce(rm.has_attachments,false) reply_has_files,
-   coalesce(rx.items,'[]'::jsonb) reactions,coalesce(mn.items,'[]'::jsonb) mentions
+   coalesce(rx.items,'[]'::jsonb) reactions,coalesce(mn.items,'[]'::jsonb) mentions,m.system_kind,coalesce(fu.items,'[]'::jsonb) followups,gcall.item group_call
    from (select * from erp_private.discussion_messages where channel_id=${c.channel_id} and (${before}::bigint is null or sequence<${before}) order by sequence desc limit 60) m
    left join erp_private.chat_people(${c.channel_id}) s on s.staff_id=m.author_id
    left join erp_private.documents d on d.document_id=m.document_id
@@ -79,9 +79,24 @@ export async function discussionAction(tx:any,a:any,p:any,canArea:(area:string)=
      where r.message_id=m.message_id group by r.emoji) g) rx on true
    left join lateral(select jsonb_agg(jsonb_build_object('staff_id',dm.staff_id,'name',coalesce(pm.full_name,'Staff')) order by dm.created_at) items
     from erp_private.discussion_mentions dm left join erp_private.chat_people(${c.channel_id}) pm on pm.staff_id=dm.staff_id where dm.message_id=m.message_id) mn on true
+   left join lateral(select jsonb_agg(jsonb_build_object('followup_id',f.followup_id,'task_id',f.task_id,'title',f.title,'priority',f.priority,
+     'status',case when f.task_id is null then 'Requested' when ft.task_id is null then 'Task created' else ft.status end,'assignee',fs.full_name,
+     'due_on',case when f.task_id is null or ft.task_id is null then f.requested_due_on::text when not ft.redate_needed then (ft.due_at at time zone 'Africa/Nairobi')::date::text end,
+     'overdue',case when f.task_id is null then f.requested_due_on<(now() at time zone 'Africa/Nairobi')::date when ft.task_id is null then false else (not ft.redate_needed and ft.due_at<now() and ft.status not in ('Completed','Cancelled')) end,
+     'can_push',coalesce(ft.status not in ('Completed','Cancelled') and coalesce(fw.stage,'')<>'Closed' and (ft.assigned_to=${a.staff_id} or f.requested_by=${a.staff_id} or (${['PARTNER','MANAGER'].includes(a.category_code)} and erp_private.project_allowed(f.project_id))),false),
+     'completion_note',f.completion_note,
+     'moves',(select count(*)::int from erp_private.task_deadline_history h where h.followup_id=f.followup_id),
+     'last_move',(select jsonb_build_object('old_due_on',h.old_due_on,'new_due_on',h.new_due_on,'reason',h.reason,'by',hs.full_name) from erp_private.task_deadline_history h left join erp_private.staff_members hs on hs.staff_id=h.changed_by where h.followup_id=f.followup_id order by h.changed_at desc limit 1),
+     'can_complete',coalesce(ft.assigned_to=${a.staff_id} and ft.status not in ('Completed','Cancelled') and coalesce(fw.profile,'Supporting task')='Supporting task',false)) order by f.created_at) items
+    from erp_private.communication_followups f left join erp_private.tasks ft on ft.task_id=f.task_id and ft.deleted_at is null
+    left join erp_private.task_procedures fw on fw.task_id=ft.task_id left join erp_private.staff_members fs on fs.staff_id=ft.assigned_to
+    where f.message_id=m.message_id) fu on true
+   left join lateral(select jsonb_build_object('call_id',gc.call_id,'media',gc.media,'live',(gc.ended_at is null and erp_private.group_call_active(gc.call_id)>0),
+     'in_call',(select count(*)::int from erp_private.chat_group_call_members gm where gm.call_id=gc.call_id and gm.left_at is null and gm.last_seen_at>now()-interval '90 seconds')) item
+    from erp_private.chat_group_calls gc where gc.call_id=m.group_call_id) gcall on true
    left join erp_private.tasks t on ${showTasks}::boolean and t.task_id=m.shared_task_id and t.deleted_at is null
    left join erp_private.documents sd on ${showDocuments}::boolean and sd.document_id=m.shared_document_id and sd.deleted_at is null
-   left join lateral(select jsonb_agg(jsonb_build_object('attachment_id',f.attachment_id,'file_name',f.file_name,'mime_type',f.mime_type,'size_bytes',f.size_bytes) order by f.created_at,f.attachment_id) items
+   left join lateral(select jsonb_agg(jsonb_build_object('attachment_id',f.attachment_id,'file_name',f.file_name,'mime_type',f.mime_type,'size_bytes',f.size_bytes,'expires_at',f.expires_at,'extended',f.extended_at is not null,'removed',f.removed_at is not null,'kept',f.moved_document_id is not null) order by f.created_at,f.attachment_id) items
     from erp_private.discussion_attachments f where f.message_id=m.message_id) files on true order by m.sequence desc`;
   const taskEvents=c.task_id?await tx`select event_id,event_type,reason,created_at from erp_private.task_events where task_id=${c.task_id} order by created_at desc limit 30`:[];
   const workflow=c.task_id?await tx`select event_id,action,message,from_stage,to_stage,created_at from erp_private.procedure_events where task_id=${c.task_id} order by created_at desc limit 30`:[];

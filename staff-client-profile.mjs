@@ -4,7 +4,7 @@ import {docRequestShell} from './staff-doc-requests.mjs?v=20261109-dr-v1';
 import {lifecycleBar,routingCard,lifecycleBadge,commAccessCard,commExternalAllowed} from './staff-client-lifecycle.mjs?v=20261109-ptm-v1&rev=20261119-nav&status=20261127-v1';
 import {clientSpine,spineHtml} from './staff-setup-spine.mjs?v=20261118-ready-v1';
 import {gatesHtml} from './staff-work-ready.mjs?v=20261118-ready-v1';
-export const PROFILE_TABS=[['overview','Overview'],['contacts','Contacts'],['projects','Projects & Tasks'],['setup','Set-up'],['documents','Documents / KYC'],['activity','Communication & Activity'],['tax','Tax & returns'],['aml','AML scope'],['understanding','Understanding the client']];
+export const PROFILE_TABS=[['overview','Overview'],['glance','At a glance'],['contacts','Contacts'],['projects','Projects & Tasks'],['setup','Set-up'],['documents','Documents / KYC'],['activity','Communication & Activity'],['tax','Tax & returns'],['aml','AML scope'],['understanding','Understanding the client']];
 
 export function clientProfile(ctx){
  const {data:d,clientId,tab='overview',esc,shortDate,badge,staffName,structureLabel,progress,status,step,leader,wr,requireChart}=ctx;
@@ -31,8 +31,25 @@ export function clientProfile(ctx){
   contacts:()=>`${table(['Name','Position','Role','Email','Phone'],contacts.map(x=>`<tr><td>${esc(x.full_name)}</td><td>${esc(x.job_title||'')}</td><td>${esc(x.role_in_decision||'')}</td><td>${esc(x.email_address||'')}</td><td>${esc(x.phone_number||'')}</td></tr>`),'No contacts recorded yet.')}${leader?`<div class="actions section-space">${btn(`data-suite="compliance" data-id="${id}"`,'Add or edit contacts','primary')}</div>`:''}<div class="section-space">${seen?routingCard(c,suite.contacts||[],leader,esc):''}</div>`,
   projects:()=>`${projects.length?'<div class="client-project-list">'+projects.map(p=>{const mine=tasks.filter(t=>t.project_id===p.project_id),o=mine.filter(open);return `<div class="task"><div><b>${esc(p.project_name)}</b><small>${esc(p.status||'')} · ${o.length} open of ${mine.length} tasks</small></div>${btn(`data-open-project="${esc(p.project_id)}"`,'Open project')}</div>`;}).join('')+'</div>':'<p class="empty">No project is linked to this client yet.</p>'}${tasks.filter(open).length?`<h3>Open tasks</h3>${table(['Task','Status','Due','Assigned to'],tasks.filter(open).slice(0,25).map(t=>`<tr><td>${btn(`data-open-task="${esc(t.task_id)}"`,t.task_name,'link')}</td><td>${badge(t.status)}</td><td>${esc(t.due_at?shortDate(t.due_at):'—')}</td><td>${esc(staffName(t.assigned_to))}</td></tr>`),'')}`:''}`,
   documents:()=>{
-   const comp=(suite.compliance||[]).find(x=>x.client_id===c.client_id),ev=(suite.kyc_evidence||[]).filter(x=>x.client_id===c.client_id),files=d.documents.filter(x=>x.client_id===c.client_id&&!x.deleted_at);
-   return `<p>${comp?.verified_at?`<span class="badge good">KYC verified</span> ${esc(shortDate(comp.verified_at))}`:'<span class="badge warn">KYC not verified</span>'}</p><h3>KYC evidence</h3>${table(['Document','Form','Covers'],ev.map(x=>`<tr><td>${esc(x.document_type||'')}</td><td>${esc(x.evidence_form||'')}</td><td>${esc(Array.isArray(x.covered_items)?x.covered_items.join(', '):x.covered_items||'')}</td></tr>`),'No KYC evidence recorded yet.')}${leader?`<div class="actions section-space">${btn(`data-suite="compliance" data-id="${id}"`,'Open KYC &amp; evidence'.replace('&amp;','&'),'primary')}</div>`:''}<h3>Files</h3>${table(['File','Category','Added','Action'],files.slice(0,50).map(f=>`<tr><td>${esc(f.file_name)}</td><td>${esc(f.category||'')}</td><td>${esc(f.uploaded_at?shortDate(f.uploaded_at):'')}</td><td>${btn(`data-download="${esc(f.document_id)}"`,'Download')}</td></tr>`),'No files linked to this client yet.')}${docRequestShell(c.client_id,d.me.category_code,esc)}`;
+   const comp=(suite.compliance||[]).find(x=>x.client_id===c.client_id);
+   const evidence=(suite.kyc_evidence||[]).filter(x=>x.client_id===c.client_id);
+   const files=d.documents.filter(x=>x.client_id===c.client_id&&!x.project_id&&!x.deleted_at&&!x.archived_at);
+   const setupFiles=files.filter(x=>x.category==='Permanent File');
+   const byId=new Map(setupFiles.map(x=>[x.document_id,x]));
+   const rows=evidence.map(x=>{
+    const digital=x.evidence_form==='upload',doc=byId.get(x.document_id);
+    const how=digital?'Digital upload':x.evidence_form==='physical'?'Physical sighting':'Online check';
+    const detail=digital?[doc?.doc_ref,doc?.file_name].filter(Boolean).join(' · '):x.evidence_form==='physical'?x.physical_location:x.online_reference;
+    return `<tr><td>${esc(x.document_type||'')}</td><td>${esc(how)}</td><td>${esc(detail||'')}${doc?'<br>'+btn(`data-download="${esc(doc.document_id)}"`,'Download') :''}</td></tr>`;
+   });
+   const fileRows=docs=>docs.slice(0,50).map(f=>`<tr><td>${esc([f.doc_ref,f.file_name].filter(Boolean).join(' · '))}</td><td>${esc(f.category||'')}</td><td>${esc(f.uploaded_at?shortDate(f.uploaded_at):'')}</td><td>${btn(`data-download="${esc(f.document_id)}"`,'Download')}</td></tr>`);
+   const other=files.filter(x=>x.category!=='Permanent File');
+   return `<div class="section-head"><h3>Client setup documents</h3>${leader?btn(`data-suite="compliance" data-id="${id}"`,'Open KYC & evidence','primary'):''}</div>
+    <p>${comp?.verified_at?`<span class="badge good">KYC verified</span> ${esc(shortDate(comp.verified_at))}`:'<span class="badge warn">KYC not verified</span>'}</p>
+    ${table(['Requirement','Evidence','Reference or note'],rows,'No KYC evidence recorded yet.')}
+    <h3>Permanent File uploads</h3>${table(['File','Category','Added','Action'],fileRows(setupFiles),'No Permanent File documents uploaded yet.')}
+    ${other.length?`<details class="settings-fold section-space"><summary>Other client files</summary>${table(['File','Category','Added','Action'],fileRows(other),'')}</details>`:''}
+    ${docRequestShell(c.client_id,d.me.category_code,esc)}`;
   },
   activity:()=>{
    const role=d.me.category_code,locked=!commExternalAllowed(role,c.comm_access_level),comms=(suite.communications||[]).filter(x=>x.client_id===c.client_id&&(!locked||x.channel==='Internal note')).map(x=>({at:x.communication_date,kind:x.channel,text:x.subject,note:x.channel==='Internal note'?'Internal':'Client communication'}));
@@ -42,6 +59,7 @@ export function clientProfile(ctx){
   },
   credentials:()=>host('credentials'),
   aml:()=>host('aml'),
+  glance:()=>host('glance'),
   understanding:()=>host('understanding'),
   setup:()=>`${leader?host('setup'):''}`,
   tax:()=>{

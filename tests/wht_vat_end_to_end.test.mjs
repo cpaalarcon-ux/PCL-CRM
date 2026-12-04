@@ -19,7 +19,7 @@ test("withholding VAT: certificate lines, the claim gate and the agent schedule"
  await tx`insert into erp_private.accounting_policies(client_id,inventory_method,notes,configured_by) values(${C},'Periodic','Fictional periodic policy',${actors.MANAGER.staff_id})`;
  await tx`update erp_private.clients set legal_entity_type='Limited company',entity_evidence='Fictional verified incorporation',year_end_month=12,year_end_day=31 where client_id=${C}`;
  // The client KYC, letter and opening gates have their own tests; here only the eligibility trigger is under test.
- for(const g of ['projects_guard','entity_activation','b_client_lifecycle_project_guard','zz_opening_gate'])await db.exec(`alter table erp_private.projects disable trigger ${g}`);
+ for(const g of ['projects_guard','entity_activation','b_client_lifecycle_project_guard'])await db.exec(`alter table erp_private.projects disable trigger ${g}`);await db.exec('alter table erp_private.ledger_journals disable trigger zz_ledger_year_opening_guard');
  const iso=n=>new Date(Date.now()+n*86400000).toISOString().slice(0,10);
  const M=actors.MANAGER.staff_id,AS=actors.ASSISTANT.staff_id;
  await tx`update erp_private.clients set kra_pin='P051234567Z' where client_id=${C}`;

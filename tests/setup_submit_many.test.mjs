@@ -21,7 +21,7 @@ test('set-up sections are submitted without blocking and reviewed later in one a
  for(const p of [PT,PA])for(const r of ['PREP','REV','ASST'])await tx`insert into erp_private.project_assignments(project_id,staff_id,handling_firm_id,role_on_job) values(${p},${actors[r].staff_id},${F},'MANAGER')`;
  await readyForLedger(tx,C);
  await tx`insert into erp_private.beneficial_owners(client_id,full_name,identity_reference,ownership_percentage,control_basis,created_by) values(${C},'Fictional Owner','Not recorded: identity document not yet sighted',100,'Director',${actors.PREP.staff_id})`;
- await tx`insert into erp_private.client_contacts(client_id,full_name,role_in_decision) values(${C},'Fictional Contact','Decision Maker')`;
+ await tx`insert into erp_private.client_contacts(client_id,full_name,email_address,role_in_decision) values(${C},'Fictional Contact','contact@example.test','Decision Maker')`;
  await tx`insert into erp_private.client_field_facts(client_id,field_key,value,source_kind,recorded_by) values(${C},'registration_number','CPR/2015/123456','Client statement',${actors.PREP.staff_id})`;
  const C2=id();
  await tx`insert into erp_private.clients(client_id,company_name,kra_pin,primary_sector,branch_location,owner_staff_id) values(${C2},'UAT EMPTY CLIENT LIMITED','P000000999Z','Wholesale & Retail','Nairobi',${actors.PREP.staff_id})`;

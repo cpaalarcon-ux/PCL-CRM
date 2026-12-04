@@ -62,9 +62,9 @@ test('Non-eTIMS exceptions: approved bases, evidence, duplicate check, and the t
  const doc=(await tx`select document_id,file_name from erp_private.documents where document_id=${D}`)[0];
  const mapNe=(role,key,p)=>get(key).then(r=>map(role,{action:'workbook_map',project_id:P,row_id:r.row_id,revision:r.revision,route:2,category:'EXP08',account_code:'62500',...p}));
 
- await t.test('the nine workbook categories are seeded in testing, with no legal reference invented',async()=>{
+ await t.test('the eleven bases are seeded in testing; each carries only the proposed regulation reference and none is approved',async()=>{
   const r=await ne('ASSISTANT',{action:'non_etims_bases'});
-  assert.equal(r.bases.length,9);assert.ok(r.bases.every(b=>b.status==='Testing'&&b.legal_reference===''));assert.equal(r.can_approve,false);assert.equal(r.can_edit,false);
+  assert.equal(r.bases.length,11);assert.ok(r.bases.every(b=>b.status==='Testing'&&b.approved_by===null&&b.legal_reference.length>=10));assert.equal(r.can_approve,false);assert.equal(r.can_edit,false);
   assert.equal((await ne('PARTNER',{action:'non_etims_bases'})).can_approve,true);
  });
  await t.test('rights: only a Manager or Partner adds a basis; only a Partner approves or retires; the preparer cannot approve it',async()=>{

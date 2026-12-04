@@ -62,7 +62,7 @@ test('the actions are classified, wired, and the maker is never the checker',()=
  for(const a of ['routing_map_read','routing_map_propose','routing_map_approve','routing_map_end','routing_map_withdraw'])assert.equal(areaForStaffAction(a),'projects',a);
  const idx=rd('supabase/functions/staff-workspace-v12/index.ts');assert.match(idx,/routingMapAction\(tx,a,p\)/);
  const act=rd('supabase/functions/staff-workspace-v12/routing-map-actions.ts');assert.match(act,/a\.category_code!=='PARTNER'\)fail\(403,'A Partner approves/);assert.match(act,/m\.created_by===a\.staff_id\)fail\(403,'A Partner who did not propose it must approve/);assert.match(act,/Propose between 1 and 200/);
- const auto=rd('supabase/functions/staff-workspace-v12/auto-map.ts');assert.match(auto,/resolveRouting\(routingMap/);assert.match(auto,/awaiting_review:true/);assert.doesNotMatch(auto,/insert into erp_private\.(journal|ledger)/i,'mapping never posts');
+ const auto=rd('supabase/functions/staff-workspace-v12/auto-map.ts');assert.match(auto,/classifyPurchasePair\(r\.normalized,accounts,routingMap/);assert.match(auto,/awaiting_review:true/);assert.doesNotMatch(auto,/insert into erp_private\.(journal|ledger)/i,'mapping never posts');
  for(const f of ['ledger-actions.ts','accounting-actions.ts'])assert.match(rd('supabase/functions/staff-workspace-v12/'+f),/routingConfirmed\(/,f);
 });
 test('the migration: RLS forced, no delete, audited, approval by a different Manager or Partner, approved mappings never edited',()=>{

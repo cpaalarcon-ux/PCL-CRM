@@ -24,11 +24,11 @@ test('Credit-note ageing counts from the credit note date and splits by bucket a
  assert.match(clientRequestText('Fictional Client',r.rows,'2026-11-06','Fictional Firm'),/original purchase invoice number and its date/);
  assert.throws(()=>ageingReport([],'bad'));
 });
-test('Orphan purchase credit notes: ageing, client request, daily alert and the VAT disclosure',async t=>{
+test('Orphan purchase credit notes: ageing, client request, upload correction and the VAT disclosure',async t=>{
  const db=new PGlite();t.after(()=>db.close());const id=()=>crypto.randomUUID(),F=id(),F2=id(),C=id(),P=id(),P2=id(),D=id(),B=id(),T=id(),actors={};
  const tx=async(parts,...v)=>(await db.query(parts.reduce((s,p,i)=>s+p+(i<v.length?'$'+(i+1):''),''),v)).rows;tx.json=x=>JSON.stringify(x);tx.array=x=>'{'+x.join(',')+'}';
  await db.exec(`create role anon;create role authenticated;create role service_role;create schema auth;create table auth.users(id uuid primary key);create table auth.sessions(id uuid primary key,user_id uuid references auth.users);create function auth.jwt() returns jsonb language sql stable as $$ select coalesce(nullif(current_setting('request.jwt.claims',true),'')::jsonb,'{}'::jsonb) $$;create function auth.uid() returns uuid language sql stable as $$ select (auth.jwt()->>'sub')::uuid $$;`);
- for(const f of fs.readdirSync(root+'/supabase/migrations').sort())await db.exec(fs.readFileSync(root+'/supabase/migrations/'+f,'utf8').replace('CREATE EXTENSION IF NOT EXISTS pg_cron;','').replace(/SELECT cron.schedule[^\n]+/g,''));
+ for(const f of fs.readdirSync(root+'/supabase/migrations').sort())await db.exec(fs.readFileSync(root+'/supabase/migrations/'+f,'utf8').replace(/\r\n/g,'\n').replace('CREATE EXTENSION IF NOT EXISTS pg_cron;','').replace(/SELECT cron.schedule[^\n]+/g,''));
  await db.exec('alter table erp_private.tasks disable trigger task_assignee_guard;alter table erp_private.project_schedules disable trigger schedule_assignee_guard;'); // fixture: this suite is not about who holds tasks; the assignment rule is tested in assistant_only_assignment.test.mjs
  assert.equal((await tx`select to_regclass('erp_private.purchase_ledger_items') as name`)[0].name,'erp_private.purchase_ledger_items');
  await tx`insert into erp_private.firms(firm_id,firm_code,legal_name) values(${F},'PLQA','Fictional ledger firm'),(${F2},'PLHIDDEN','Fictional hidden firm')`;
@@ -63,7 +63,6 @@ test('Orphan purchase credit notes: ageing, client request, daily alert and the 
  const pend=async(key,date,gross,party='Fictional Supplier')=>{n++;const row={date,invoice:'CN-'+key,party,party_pin:'A000000041A',description:'Credit note',amount:gross,vat:0,gross,vat_category:'Exempt',purchase_type:'Credit note'},match={date,invoice:'CN-'+key,party,amount:gross,gross};
   await tx`insert into erp_private.workbook_rejections(batch_id,source_row,reason,raw_values) values(${B},${n},'Pending information: original invoice',${tx.json({_pending_purchase:{key:'K-'+key,match,row}})})`;return {key:'K-'+key,match,row};};
  const c1=await pend('A',ago(5),-1000),c2=await pend('B',ago(40),-2000,'Second Supplier'),c3=await pend('C',ago(100),-3000);
- const sqlRows=async()=>tx`select project_id,credit_date,gross from erp_private.outstanding_pending_credits() where project_id=${P} order by credit_date`;
 
  await t.test('ageing report: buckets, suppliers and the overdue count',async()=>{
   const r=await orphan('ASSISTANT',{action:'purchase_ledger_credit_ageing'});
@@ -84,23 +83,18 @@ test('Orphan purchase credit notes: ageing, client request, daily alert and the 
   const again=await orphan('MANAGER',{action:'purchase_ledger_credit_ageing'});assert.equal(again.last_request.credit_count,3);
   await assert.rejects(()=>orphan('INTERN',{action:'purchase_ledger_credit_request'}),/Interns/);
  });
- await t.test('the SQL scan agrees with the screen and the alert is raised once',async()=>{
-  assert.equal((await sqlRows()).length,3);
-  assert.equal(Number((await tx`select run_n from (select erp_private.run_orphan_credit_alerts() run_n) x`)[0].run_n),1);
-  const tasks=await tx`select task_id,assigned_to,status,recurring_key,description from erp_private.tasks where project_id=${P} and recurring_key like 'orphan-credit:%'`;
-  assert.equal(tasks.length,1);assert.equal(tasks[0].status,'Pending');assert.match(tasks[0].description,/2 purchase credit note/);assert.match(tasks[0].description,/more than 30 days/);
-  const notes=await tx`select recipient_id from erp_private.notifications where event_key like ${'orphan-credit:'+P+'%'}`;assert.ok(notes.length>=1);assert.ok(notes.some(x=>x.recipient_id===actors.MANAGER.staff_id));
-  assert.equal(Number((await tx`select run_n from (select erp_private.run_orphan_credit_alerts() run_n) x`)[0].run_n),0);
-  assert.equal((await tx`select 1 from erp_private.tasks where project_id=${P} and recurring_key like 'orphan-credit:%'`).length,1);
-  assert.equal((await tx`select 1 from erp_private.notifications where event_key like ${'orphan-credit:'+P+'%'}`).length,notes.length);
+ await t.test('scheduled credit follow-up is retired',async()=>{
+  const [state]=await tx`select to_regprocedure('erp_private.run_orphan_credit_alerts()') as runner,
+    to_regprocedure('erp_private.outstanding_pending_credits()') as scan`;
+  assert.equal(state.runner,null);
+  assert.equal(state.scan,null);
  });
  await t.test('a credit stops being pending once the original invoice and date are supplied',async()=>{
   n++;await tx`insert into erp_private.workbook_rows(batch_id,project_id,client_id,dataset,source_row,row_key,raw_values,normalized) values(${B},${P},${C},'Purchases',${n},${c2.key},'{}',${tx.json({...c2.row,original_invoice:'INV-ORIG-9',original_invoice_date:ago(60)})})`;
   const r=await orphan('ASSISTANT',{action:'purchase_ledger_credit_ageing'});assert.equal(r.total,2);assert.equal(r.report.overdue.count,1);
-  assert.equal((await sqlRows()).length,2);
   // An original invoice with no date is not enough.
   n++;await tx`insert into erp_private.workbook_rows(batch_id,project_id,client_id,dataset,source_row,row_key,raw_values,normalized) values(${B},${P},${C},'Purchases',${n},${c3.key},'{}',${tx.json({...c3.row,original_invoice:'INV-ORIG-10'})})`;
-  assert.equal((await orphan('ASSISTANT',{action:'purchase_ledger_credit_ageing'})).total,2);assert.equal((await sqlRows()).length,2);
+  assert.equal((await orphan('ASSISTANT',{action:'purchase_ledger_credit_ageing'})).total,2);
   const direct=await as('ASSISTANT',()=>pendingPurchases(tx,P));assert.equal(direct.total,2);
  });
  await t.test('the VAT working says what was left out',async()=>{

@@ -2,11 +2,12 @@ import {fail,uuid,text} from './validation.mjs';
 import {mandatoryState,buildClientTasks,clientConfigurationItems,TASK_ORDER} from './client-setup-tasks-rules.mjs';
 import {clientReadiness} from './work-ready-rules.mjs';
 import {today} from './suite-actions.ts';
-import {REQUIRED_MINIMUM,SECTIONS,SECTION_CODES,SOURCE_KINDS,sourceProblem,submitPlan,decidePlan,sectionState,sectionLabel,milestones} from './setup-review-rules.mjs';
+import {REQUIRED_MINIMUM,SECTIONS,SECTION_CODES,SOURCE_KINDS,sourceProblem,submitPlan,decidePlan,sectionState,sectionLabel,milestones,planApproveReady} from './setup-review-rules.mjs';
 import {attempt} from './owner-batch-actions.ts';
+import {clientsWithUsableContact,CONTACT_REQUIRED} from './client-contact-readiness.ts';
 // Build 2828: deferred review of client set-up sections. The preparer submits and carries on; a Manager or Partner reviews later, all at once.
 // The Chart of Accounts and Opening Trial Balance keep their own blocking approvals; here they are only reported so the whole picture is on one screen.
-const ACTIONS=['client_setup_tasks_read','client_setup_review_read','client_setup_section_submit','client_setup_section_submit_many','client_setup_review_queue','client_setup_section_decide','client_work_ready','client_status_policy_read','client_status_policy_set'];
+const ACTIONS=['client_setup_tasks_read','client_setup_review_read','client_setup_section_submit','client_setup_section_submit_many','client_setup_review_queue','client_setup_section_approve_ready','client_setup_section_decide','client_work_ready','client_status_policy_read','client_status_policy_set'];
 const LEADERS=['PARTNER','MANAGER'];
 
 async function mandatory(tx:any,cid:string){
@@ -27,7 +28,7 @@ async function sectionHasData(tx:any,cid:string,code:string):Promise<boolean>{
  if(code==='year_end')return !!(await tx`select 1 from erp_private.clients where client_id=${cid} and year_end_month is not null`).length;
  if(code==='tax')return await n(tx`select (select count(*) from erp_private.client_tax_profiles where client_id=${cid} and deleted_at is null)+(select count(*) from erp_private.client_tax_obligations where client_id=${cid}) n`);
  if(code==='ownership')return await n(tx`select (select count(*) from erp_private.beneficial_owners where client_id=${cid} and deleted_at is null)+(select count(*) from erp_private.client_parties where client_id=${cid})+(select count(*) from erp_private.client_office_holders where client_id=${cid}) n`);
- if(code==='contacts')return await n(tx`select (select count(*) from erp_private.client_contacts where client_id=${cid} and deleted_at is null)+(select count(*) from erp_private.client_field_facts where client_id=${cid} and status<>'Superseded' and field_key in('contact_person','contact_phone','contact_email')) n`);
+ if(code==='contacts')return (await clientsWithUsableContact(tx,[cid])).has(cid);
  // The other sections are lists: nothing recorded means an empty list.
  return (await digest(tx,cid,code))!==md5Empty;
 }
@@ -35,10 +36,12 @@ const md5Empty='d751713988987e9331980363e24189ce';
 
 async function readClient(tx:any,cid:string){
  const rows=await tx`select s.*,sb.full_name submitted_by_name,rb.full_name reviewed_by_name from erp_private.client_setup_sections s left join erp_private.staff_members sb on sb.staff_id=s.submitted_by left join erp_private.staff_members rb on rb.staff_id=s.reviewed_by where s.client_id=${cid}`;
+ const hasContact=(await clientsWithUsableContact(tx,[cid])).has(cid);
  const sections:any[]=[];
  for(const def of SECTIONS){
   const row=rows.find((r:any)=>r.section_code===def.code)||null,now=await digest(tx,cid,def.code),st=sectionState(row,now);
-  sections.push({code:def.code,label:def.label,hint:def.hint,status:st.status,changed:st.changed,source_kind:row?.source_kind||null,source_note:row?.source_note||null,submitted_by_name:row?.submitted_by_name||null,submitted_at:row?.submitted_at||null,reviewed_by_name:row?.reviewed_by_name||null,reviewed_at:row?.reviewed_at||null,review_note:row?.review_note||null,unchanged_approval:!!row?.unchanged_approval});
+  const missingContact=def.code==='contacts'&&!hasContact;
+  sections.push({code:def.code,label:def.label,hint:def.hint,status:missingContact&&row?'Correction Required':st.status,changed:st.changed,source_kind:row?.source_kind||null,source_note:row?.source_note||null,submitted_by_name:row?.submitted_by_name||null,submitted_at:row?.submitted_at||null,reviewed_by_name:row?.reviewed_by_name||null,reviewed_at:row?.reviewed_at||null,review_note:missingContact?CONTACT_REQUIRED:(row?.review_note||null),unchanged_approval:!!row?.unchanged_approval});
  }
  const m=await mandatory(tx,cid),ms=milestones(sections,m.chart,m.opening);
  const history=await tx`select e.section_code,e.action,e.status_after,e.note,e.occurred_at,e.source_kind,s.full_name actor_name from erp_private.client_setup_section_events e join erp_private.staff_members s on s.staff_id=e.actor_id where e.client_id=${cid} order by e.occurred_at desc limit 40`;
@@ -91,7 +94,9 @@ export async function clientSetupReviewAction(tx:any,a:any,p:any):Promise<any>{
   const group=(rows:any[])=>{const o:any={};for(const r of rows)(o[r.client_id]=o[r.client_id]||[]).push(r);return o;};
   const openingStatus:any={};for(const r of ob)openingStatus[r.client_id]=r.opening_balance_status;
   const me={staff_id:a.staff_id,leader:LEADERS.includes(a.category_code),canApproveExceptions:a.category_code==='PARTNER'||taxLead};
-  const tasks=buildClientTasks({clients,sections,versions:group(vrows),journals:group(jrows),openingStatus,routing,engagements,exceptions,me});
+  const contacts=await clientsWithUsableContact(tx,ids);
+  const setupSections=sections.map((r:any)=>r.section_code==='contacts'&&!contacts.has(r.client_id)?{...r,status:'Correction Required'}:r);
+  const tasks=buildClientTasks({clients,sections:setupSections,versions:group(vrows),journals:group(jrows),openingStatus,routing,engagements,exceptions,me});
   tasks.sort((x:any,y:any)=>x.company_name.localeCompare(y.company_name)||TASK_ORDER.indexOf(x.kind)-TASK_ORDER.indexOf(y.kind));
   return {tasks,configuration:clientConfigurationItems(tasks),clients_checked:clients.length,clients_with_tasks:new Set(tasks.map((t:any)=>t.client_id)).size,leader:me.leader};
  }
@@ -99,15 +104,39 @@ export async function clientSetupReviewAction(tx:any,a:any,p:any):Promise<any>{
  if(p.action==='client_setup_review_queue'){
   if(!LEADERS.includes(a.category_code))fail(403,'A Manager or Partner reviews set-up sections.');
   const pending=await tx`select s.client_id,c.company_name,s.section_code,s.source_kind,s.source_note,s.submitted_at,sb.full_name submitted_by_name,s.submitted_by from erp_private.client_setup_sections s join erp_private.clients c on c.client_id=s.client_id and c.deleted_at is null left join erp_private.staff_members sb on sb.staff_id=s.submitted_by where s.status='Pending Review' order by c.company_name,s.submitted_at limit 500`;
+  const contacts=await clientsWithUsableContact(tx,pending.filter((r:any)=>r.section_code==='contacts').map((r:any)=>r.client_id));
   const byClient=new Map<string,any>();
   for(const r of pending){
+   if(r.section_code==='contacts'&&!contacts.has(r.client_id))continue;
    const now=await digest(tx,r.client_id,r.section_code),saved=(await tx`select content_digest from erp_private.client_setup_sections where client_id=${r.client_id} and section_code=${r.section_code}`)[0];
    const x=byClient.get(r.client_id)||{client_id:r.client_id,company_name:r.company_name,sections:[]};
    x.sections.push({code:r.section_code,label:sectionLabel(r.section_code),source_kind:r.source_kind,source_note:r.source_note,submitted_at:r.submitted_at,submitted_by_name:r.submitted_by_name,mine:r.submitted_by===a.staff_id,edited_since_submission:saved?.content_digest!==now});
    byClient.set(r.client_id,x);
   }
   const clients=[...byClient.values()];
-  return {clients,total:clients.reduce((n:number,c:any)=>n+c.sections.length,0)};
+  const sole=!!(await tx`select erp_private.sole_active_partner() as ok`)[0]?.ok;
+  return {clients,total:clients.reduce((n:number,c:any)=>n+c.sections.length,0),sole_partner:sole};
+ }
+
+ // Approve all ready: every pending section that has not been edited since it was sent, and that the signed-in reviewer is allowed to decide, in one action.
+ // It uses the same rules as a single approval (a different Manager or Partner, except your firm's only Partner) and the same insert-only history.
+ // dry_run (the default) changes nothing and lists what would be approved and what is left for a person to look at.
+ if(p.action==='client_setup_section_approve_ready'){
+  if(!LEADERS.includes(a.category_code))fail(403,'A Manager or Partner reviews set-up sections.');
+  const apply=p.dry_run===false;
+  const note=text(p.note||'',1000,false).trim();
+  if(apply&&note.length<10)fail(400,'Record why you are approving these in at least 10 characters.');
+  const sole=!!(await tx`select erp_private.sole_active_partner() as ok`)[0]?.ok;
+  const rows=await tx`select s.section_id,s.client_id,c.company_name,s.section_code,s.content_digest,s.submitted_by,s.source_kind,erp_private.client_setup_section_digest(s.client_id,s.section_code) now_digest from erp_private.client_setup_sections s join erp_private.clients c on c.client_id=s.client_id and c.deleted_at is null where s.status='Pending Review' order by c.company_name,s.section_code limit 2000`;
+  const contacts=await clientsWithUsableContact(tx,rows.filter((r:any)=>r.section_code==='contacts').map((r:any)=>r.client_id));
+  const plan=planApproveReady(rows.map((r:any)=>r.section_code==='contacts'&&!contacts.has(r.client_id)?{...r,contact_blocker:CONTACT_REQUIRED}:r),{staff_id:a.staff_id,sole});
+  if(!apply)return {ok:true,dry_run:true,ready:plan.ready.length,clients:new Set(plan.ready.map((r:any)=>r.client_id)).size,left:plan.left,sole_partner:sole};
+  for(const r of plan.ready){
+   await tx`update erp_private.client_setup_sections set status='Approved',approved_digest=content_digest,reviewed_by=${a.staff_id},reviewed_at=now(),review_note=${note},unchanged_approval=false where section_id=${r.section_id} and status='Pending Review'`;
+   await tx`insert into erp_private.client_setup_section_events(section_id,client_id,section_code,action,status_after,actor_id,note,digest,source_kind) values(${r.section_id},${r.client_id},${r.section_code},'Approved','Approved',${a.staff_id},${'Approved in bulk (approve all ready): '+note},${r.content_digest},${r.source_kind})`;
+  }
+  await tx`insert into erp_private.audit_events(actor_auth_id,database_role,table_name,action,record_key,after_values) values(${a.auth_user_id},current_user,'client_setup_sections','SETUP_SECTIONS_APPROVED_READY',${crypto.randomUUID()},${tx.json({approved:plan.ready.length,left:plan.left.length})})`;
+  return {ok:true,dry_run:false,approved:plan.ready.length,clients:new Set(plan.ready.map((r:any)=>r.client_id)).size,left:plan.left};
  }
 
 
@@ -146,7 +175,8 @@ export async function clientSetupReviewAction(tx:any,a:any,p:any):Promise<any>{
   const vrows=live.length?await tx`select client_id,status from erp_private.client_chart_versions where client_id=any(${live}::uuid[]) order by created_at desc`:[];
   const jrows=live.length?await tx`select lp.client_id,j.status from erp_private.ledger_journals j join erp_private.ledger_periods lp on lp.period_id=j.period_id where j.kind='Opening' and lp.client_id=any(${live}::uuid[]) order by j.created_at desc`:[];
   const by=(rows:any[])=>{const o:any={};for(const r of rows)(o[r.client_id]=o[r.client_id]||[]).push(r);return o;};
-  const kb=Object.fromEntries(k.map((r:any)=>[r.client_id,r])),eb=Object.fromEntries(e.map((r:any)=>[r.client_id,r])),sb=by(sec),vb=by(vrows),jb=by(jrows);
+  const contacts=await clientsWithUsableContact(tx,live);
+  const kb=Object.fromEntries(k.map((r:any)=>[r.client_id,r])),eb=Object.fromEntries(e.map((r:any)=>[r.client_id,r])),sb=by(sec.filter((r:any)=>r.section_code!=='contacts'||contacts.has(r.client_id))),vb=by(vrows),jb=by(jrows);
   const rows=clients.map((c:any)=>{
    const m=mandatoryState(vb[c.client_id],jb[c.client_id],c.opening_balance_status),kk=kb[c.client_id]||{},ee=eb[c.client_id]||{};
    return clientReadiness({client_id:c.client_id,kra_pin:c.kra_pin,kyc_verified:!!kk.kyc_verified,kyc_current:!!kk.kyc_current,edd_needed:!!kk.edd_needed,edd_ok:!!kk.edd_ok,engagements:ee.engagements||0,engagements_with_lead:ee.engagements_with_lead||0,engagements_with_letter:ee.engagements_with_letter||0,chart:m.chart,opening:m.opening,approved_sections:(sb[c.client_id]||[]).map((r:any)=>r.section_code)},{requireChart});
@@ -167,6 +197,7 @@ export async function clientSetupReviewAction(tx:any,a:any,p:any):Promise<any>{
   for(const item of list){
    const code=String(item?.section_code||'');if(!SECTION_CODES.includes(code))fail(400,'Unknown set-up section.');
    if(seen.has(code))fail(400,'A section appears twice.');seen.add(code);
+   if(code==='contacts'&&!(await sectionHasData(tx,cid,code)))fail(400,CONTACT_REQUIRED);
    const kind=String(item?.source_kind||''),note=text(item?.source_note||'',500,false);
    const problem=sourceProblem(kind,note);if(problem)fail(400,`${sectionLabel(code)}: ${problem}`);
    const now=await digest(tx,cid,code),row=(await tx`select * from erp_private.client_setup_sections where client_id=${cid} and section_code=${code} for update`)[0]||null;
@@ -195,6 +226,7 @@ export async function clientSetupReviewAction(tx:any,a:any,p:any):Promise<any>{
    const code=String(item?.section_code||'');if(!SECTION_CODES.includes(code))fail(400,'Unknown set-up section.');
    if(seen.has(code))fail(400,'A section appears twice.');seen.add(code);
    const outcome=String(item?.outcome||''),note=text(item?.note||'',1000,false).trim();
+   if(code==='contacts'&&outcome==='Approved'&&!(await sectionHasData(tx,cid,code)))fail(400,CONTACT_REQUIRED);
    const row=(await tx`select * from erp_private.client_setup_sections where client_id=${cid} and section_code=${code} for update`)[0]||null;
    const now=await digest(tx,cid,code),plan=decidePlan(row,outcome,note,now);
    if(!plan.ok)fail(400,`${sectionLabel(code)}: ${plan.problem}`);
