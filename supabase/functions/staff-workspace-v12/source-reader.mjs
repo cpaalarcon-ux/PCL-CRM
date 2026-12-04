@@ -2,6 +2,7 @@ import JSZip from 'jszip';
 import {fail,text} from './validation.mjs';
 import {readWorkbookSheet} from './workbook-reader.mjs';
 import {checkWorkbookZip} from './workspace-rules.mjs';
+import {itaxPurchaseColumns} from './purchase-upload.mjs';
 export const sourceLimits={compressed:10*1024*1024,expanded:50*1024*1024,members:100,containers:3,rows:20000,columns:80};
 export function parseCSV(bytes){
  let source;try{source=new TextDecoder('utf-8',{fatal:true}).decode(bytes).replace(/^\uFEFF/,'');}catch{fail(400,'Save CSV as UTF-8 and upload it again.');}
@@ -45,19 +46,20 @@ export async function sourceEntries(bytes,fileName){
    if(level>=sourceLimits.containers)fail(400,'The archive exceeds three ZIP-container levels.');directory(data,state);
    let zip;try{zip=await JSZip.loadAsync(data);}catch{fail(400,'Invalid ZIP archive.');}
    for(const [path,e] of Object.entries(zip.files))if(!e.dir){const child=await e.async('uint8array');if(child.length>sourceLimits.expanded)fail(400,'Archive member is too large.');await walk(child,name+' / '+path,level+1);}
-  }else if(ext==='csv'){const rows=parseCSV(data);entries.push({name,format:'CSV',rows:rows.length,columns:rows.reduce((n,r)=>Math.max(n,r.length),0),data,headerless:/SEC_[A-Z0-9_]+\.CSV$/i.test(name),section:name.match(/SEC_[A-Z0-9_]+\.CSV$/i)?.[0]||null});}
+  }else if(ext==='csv'){const rows=parseCSV(data);entries.push({name,format:'CSV',rows:rows.length,columns:rows.reduce((n,r)=>Math.max(n,r.length),0),data,itaxPurchases:!!itaxPurchaseColumns(rows[0]||[]),headerless:/SEC_[A-Z0-9_]+\.CSV$/i.test(name),section:name.match(/SEC_[A-Z0-9_]+\.CSV$/i)?.[0]||null});}
   else if(ext==='xlsx'){checkWorkbookZip(data);entries.push({name,format:'XLSX',data});}
   else entries.push({name,format:'Unsupported',reason:'Retained in the original archive. Choose a CSV or XLSX source adapter; this member is not imported.'});
  }
  await walk(bytes,fileName,0);if(!entries.some(e=>e.format!=='Unsupported'))fail(400,'No supported CSV or XLSX source was found.');return entries;
 }
-export async function readSourceSheet(bytes,fileName,selectedName){
+export async function readSourceSheet(bytes,fileName,selectedName,{preferPurchases=false}={}){
  // Worksheet and archive member names are exact identifiers. Validate without
  // replacing them with the trimmed value returned by text().
  if(selectedName)text(selectedName,500);
  if(/\.xlsx$/i.test(fileName)){checkWorkbookZip(bytes);return readWorkbookSheet(bytes,selectedName);}
  const entries=await sourceEntries(bytes,fileName),supported=entries.filter(e=>e.format!=='Unsupported');
- let entry=selectedName?entries.find(e=>selectedName===e.name||selectedName.startsWith(e.name+' :: ')):supported[0];
+ const purchase=preferPurchases?supported.find(e=>e.itaxPurchases):null;
+ const entry=selectedName?entries.find(e=>selectedName===e.name||selectedName.startsWith(e.name+' :: ')):purchase||supported[0];
  if(!entry||entry.format==='Unsupported')fail(400,'Choose a supported source member.');
  const inventory=entries.map(({data,...e})=>e);
  if(entry.format==='XLSX'){
@@ -67,5 +69,5 @@ export async function readSourceSheet(bytes,fileName,selectedName){
  }
  const rows=parseCSV(entry.data),columns=entry.columns;
  const sheet={name:entry.name,rowCount:rows.length,columnCount:columns,getRow:i=>({getCell:c=>({value:rows[i-1]?.[c-1]??null})})};
- return {sheet,sheets:entries.map(e=>({name:e.name,rows:e.rows||null,columns:e.columns||null,unsupported:e.format==='Unsupported'})),inventory,headerless:entry.headerless,section:entry.section,adapter:entry.section?'KRA CSV section · confirm column contract':'CSV · select header or headerless mapping'};
+ return {sheet,sheets:entries.map(e=>({name:e.name,rows:e.rows||null,columns:e.columns||null,unsupported:e.format==='Unsupported'})),inventory,headerless:entry.headerless,section:entry.section,adapter:entry.itaxPurchases?'iTax Income Tax Transactions · Purchases':entry.section?'KRA CSV section · confirm column contract':'CSV · select header or headerless mapping'};
 }

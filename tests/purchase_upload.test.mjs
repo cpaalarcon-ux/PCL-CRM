@@ -73,6 +73,20 @@ test('firm source layout preserves missing taxable VAT for every taxable categor
  for(const rate of ['0%','Exempt']){n=normalizePurchaseUpload(data.rows[0].values,rate,'2026-10-01','2026-10-31',[],undefined,true);assert.deepEqual(n.issues,[]);assert.equal(n.row.vat,0);assert.equal(n.row.gross,1000);assert.equal(n.row.vat_category,rate);}
  const summary=purchaseUploadSummary(data.rows,'16%','2026-10-01','2026-10-31',[],undefined,true);assert.equal(summary.rejected_count,0);assert.equal(summary.net,1250.5);assert.equal(summary.missing_vat_count,2);assert.equal(summary.source_totals.complete,false);
 });
+
+test('the named four-sheet net template calculates VAT without altering an amount supplied in the source',()=>{
+ const s=srcSheet([['PERIOD'],srcHeaders,['Local','P000000001A','Supplier','2026-10-03','0000123','Goods','',1000,'','','','']]);
+ s.name='16%';const profile=purchaseUploadProfile(s),data=purchaseUploadRows(s,profile);
+ const n=normalizePurchaseUpload(data.rows[0].values,'16%','2026-10-01','2026-10-31',[],undefined,profile.amounts);
+ assert.deepEqual(profile.rates,['16%']);assert.deepEqual(n.issues,[]);assert.equal(n.row.vat,160);assert.equal(n.row.gross,1160);
+ assert.match(n.row.vat_basis,/Calculated/);assert.equal(n.raw['9: VAT amount'],'');
+ const supplied=row();supplied[8]='16.99';supplied[9]='117.98';
+ const rounded=normalizePurchaseUpload(supplied,'16%','2026-10-01','2026-10-31');
+ assert.deepEqual(rounded.issues,[]);assert.equal(rounded.row.vat,16.99);assert.equal(rounded.row.gross_difference,0.99);
+ assert.equal(rounded.row.vat_difference,0.99);assert.deepEqual(rounded.row.rounded_fields,['gross','vat']);
+ supplied[8]='17.00';supplied[9]='118.00';
+ assert.equal(normalizePurchaseUpload(supplied,'16%','2026-10-01','2026-10-31').issues.length,2);
+});
 test('firm source VAT and gross columns are recognised and routing-only template rows are skipped',()=>{
  const s=srcSheet([['Purchase upload'],[...srcHeaders,'VAT AMOUNT (16%)'],
   ['Local','P000000001A','Supplier','2026-10-03','INV-1','Goods','',1000,'','','STOCK','50000',160],
