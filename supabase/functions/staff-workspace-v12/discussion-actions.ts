@@ -3,7 +3,8 @@ import {callAction} from './call-actions.ts';
 import {attachmentLimit,lockAttachment} from './messenger-attachments.ts';
 export const REACTIONS=['👍','❤️','😂','😮','🙏','✅'];
 const one=(r:any[])=>{if(!r.length)fail(403,'This internal discussion is not available to your account.');return r[0];};
-const admin=(a:any)=>{if(a.category_code!=='ADMIN')fail(403,'Only a System Administrator can manage chat groups.');};
+// Partners and Managers (and System Administrators) can start a group and manage the groups they created; the database checks who created which group.
+const groupStaff=(a:any)=>{if(!['ADMIN','PARTNER','MANAGER'].includes(a.category_code))fail(403,'Only Partners and Managers can create or manage chat groups.');};
 const visible=async(tx:any,id:string)=>one(await tx`select * from erp_private.discussion_channels where channel_id=${id}::uuid`);
 export async function discussionAction(tx:any,a:any,p:any,canArea:(area:string)=>boolean|Promise<boolean>=()=>true){
  const taskLink=async(id:string)=>await canArea('projects')?(await tx`select task_id,task_name from erp_private.tasks where task_id=${id}::uuid and deleted_at is null`)[0]:null;
@@ -35,19 +36,21 @@ export async function discussionAction(tx:any,a:any,p:any,canArea:(area:string)=
   await tx`insert into erp_private.discussion_channels(kind,project_id,task_id,title,created_by) values(${kind},${project.project_id},${task?.task_id||null},${String(task?.task_name||project.project_name).slice(0,200)},${a.staff_id}) on conflict do nothing`;
   return {channel:one(await tx`select * from erp_private.discussion_channels where kind=${kind} and project_id=${project.project_id} and (${task?.task_id||null}::uuid is null or task_id=${task?.task_id||null})`)};
  }
- if(p.action==='discussion_staff_directory'){admin(a);return {staff:await tx`select * from erp_private.chat_staff_directory()`};}
+ if(p.action==='discussion_staff_directory'){groupStaff(a);return {staff:await tx`select * from erp_private.chat_staff_directory()`};}
  if(p.action==='discussion_group_overview'){
   const rows=await tx`select * from erp_private.chat_group_overview(${p.channel_id?uuid(p.channel_id):null}::uuid)`,groups:any[]=[];
   for(const r of rows){let g=groups.find(x=>x.channel_id===r.channel_id);if(!g){g={channel_id:r.channel_id,title:r.title,created_at:r.created_at,members:[]};groups.push(g);}g.members.push({staff_id:r.staff_id,full_name:r.full_name,category_code:r.category_code});}
+  const owners=groups.length?await tx`select channel_id,created_by from erp_private.discussion_channels where channel_id=any(${tx.array(groups.map(g=>g.channel_id))}::uuid[])`:[];
+  for(const g of groups)g.can_manage=a.category_code==='ADMIN'||owners.find((o:any)=>o.channel_id===g.channel_id)?.created_by===a.staff_id;
   return {groups};
  }
  if(p.action==='discussion_group_create'){
-  admin(a);const members=Array.isArray(p.member_ids)?[...new Set(p.member_ids.map((x:any)=>uuid(x)))]:[];if(members.length<2)fail(400,'Choose at least two members.');if(members.length>100)fail(400,'A group can have at most 100 members.');
+  groupStaff(a);const members=Array.isArray(p.member_ids)?[...new Set(p.member_ids.map((x:any)=>uuid(x)))]:[];if(members.length<2)fail(400,'Choose at least two members.');if(members.length>100)fail(400,'A group can have at most 100 members.');
   const title=text(p.title,100).trim();if(title.length<2)fail(400,'Name the group (at least 2 characters).');
   const [r]=await tx`select erp_private.chat_group_create(${title},${tx.array(members)}::uuid[]) id`;return {ok:true,channel_id:r.id};
  }
  if(p.action==='discussion_group_members_set'){
-  admin(a);const list=(v:any)=>Array.isArray(v)?[...new Set(v.map((x:any)=>uuid(x)))]:[];
+  groupStaff(a);const list=(v:any)=>Array.isArray(v)?[...new Set(v.map((x:any)=>uuid(x)))]:[];
   await tx`select erp_private.chat_group_members_set(${uuid(p.channel_id)}::uuid,${tx.array(list(p.add))}::uuid[],${tx.array(list(p.remove))}::uuid[])`;return {ok:true};
  }
  const c=await visible(tx,uuid(p.channel_id));

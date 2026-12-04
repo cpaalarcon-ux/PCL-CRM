@@ -34,7 +34,7 @@ export function createMessenger(ctx){
  let timer=null,callTimer=null,client=null,subscription=null,userSub=null,userToken=null,userOk=false,generation=0,mounted=false,baselined=false,baseTitle=null,unlockBound=false;
  let sourceMessage=null;
  const prefs=loadPrefs(),beeper=createBeeper(window),calls=createCalls({request,notice,beeper,ringPrefs:()=>callRingPrefs(prefs),onChange:()=>paintBadge(),host:()=>panel()?.open?panel():document.body}),groupCalls=createGroupCalls({request,notice,esc,host:()=>panel()?.open?panel():document.body}),viewingId=()=>state.open&&state.view==='thread'&&document.visibilityState==='visible'?state.selected:null;
- const isAdmin=()=>d()?.me?.category_code==='ADMIN',isIntern=()=>d()?.me?.category_code==='INTERN';
+ const isAdmin=()=>d()?.me?.category_code==='ADMIN',isIntern=()=>d()?.me?.category_code==='INTERN',canGroup=()=>['ADMIN','PARTNER','MANAGER'].includes(d()?.me?.category_code);
  const nairobi='Africa/Nairobi';
  const dayKey=new Intl.DateTimeFormat('en-CA',{timeZone:nairobi});
  const timeFormat=new Intl.DateTimeFormat('en-GB',{timeZone:nairobi,hour:'2-digit',minute:'2-digit'});
@@ -102,17 +102,17 @@ export function createMessenger(ctx){
  }
  function listView(){
   const cancel=pendingShare?'<button type="button" data-msgr="cancel-share">Cancel sharing</button>':'';
-  const manage=isAdmin()?`<button type="button" data-msgr="tab" data-id="${state.tab==='chats'?'groups':'chats'}">${state.tab==='chats'?'Manage groups':'Back to conversations'}</button>`:'';
-  if(isAdmin()&&state.tab==='groups')return header('Manage groups','Staff group membership')+`<div class="messenger-actions">${manage}<button type="button" class="messenger-primary" data-msgr="group-new">New group</button></div><div class="messenger-scroll" id="messengerBody"></div>`;
-  return `<div class="messenger-actions"><input type="search" id="messengerSearch" placeholder="Search conversations" aria-label="Search conversations" value="${esc(state.query)}">${isIntern()?'':'<button type="button" class="messenger-primary" data-msgr="new">New chat</button>'}</div>
+  const manage=canGroup()?`<button type="button" data-msgr="tab" data-id="${state.tab==='chats'?'groups':'chats'}">${state.tab==='chats'?(isAdmin()?'Manage groups':'My groups'):'Back to conversations'}</button>`:'';
+  if(canGroup()&&state.tab==='groups')return header(isAdmin()?'Manage groups':'My groups',isAdmin()?'Staff group membership':'Groups you belong to or created')+`<div class="messenger-actions">${manage}<button type="button" class="messenger-primary" data-msgr="group-new">New group</button></div><div class="messenger-scroll" id="messengerBody"></div>`;
+  return `<div class="messenger-actions"><input type="search" id="messengerSearch" placeholder="Search conversations" aria-label="Search conversations" value="${esc(state.query)}">${isIntern()?'':'<button type="button" class="messenger-primary" data-msgr="new">New chat</button>'}${canGroup()?'<button type="button" data-msgr="group-new">New group</button>':''}</div>
    <div class="messenger-tabs" role="group" aria-label="Filter conversations">${filters.map(name=>`<button type="button" data-msgr="filter" data-id="${name}" aria-pressed="${state.filter===name}">${name}</button>`).join('')}</div>
    ${manage||cancel?`<div class="messenger-manage">${manage}${cancel}</div>`:''}<div class="messenger-scroll" id="messengerBody"></div>`;
  }
  function paintBody(){
   const body=document.querySelector('#messengerBody');if(!body)return;
   const top=body.scrollTop,focused=document.activeElement?.dataset.msgr==='open'?document.activeElement.dataset.id:null;
-  if(state.tab==='groups'&&isAdmin()){
-   body.innerHTML=state.groups.map(g=>`<article class="messenger-group"><div class="messenger-row-top"><b>${esc(g.title)}</b><button type="button" data-msgr="group-members" data-id="${esc(g.channel_id)}">Members (${g.members.length})</button></div><small>${g.members.map(m=>esc(m.full_name)).join(', ')}</small></article>`).join('')||'<p class="messenger-empty">No groups yet.</p>';return;
+  if(state.tab==='groups'&&canGroup()){
+   body.innerHTML=state.groups.map(g=>`<article class="messenger-group"><div class="messenger-row-top"><b>${esc(g.title)}</b>${g.can_manage?`<button type="button" data-msgr="group-members" data-id="${esc(g.channel_id)}">Members (${g.members.length})</button>`:`<small>${g.members.length} members</small>`}</div><small>${g.members.map(m=>esc(m.full_name)).join(', ')}</small></article>`).join('')||'<p class="messenger-empty">No groups yet. Use New group to start one.</p>';return;
   }
   const html=visibleChannels().map(chatRow).join('')||`<p class="messenger-empty">${state.channels.length?'No conversations match this filter.':isIntern()?'No conversations yet. You can reply when a colleague writes to you.':'No conversations yet.'}</p>`;
   if(body.dataset.lastHtml===html)return;
@@ -509,7 +509,7 @@ export function createMessenger(ctx){
   threadRequest=null;sourceMessage=null;report('');state.view='list';if(tab)state.tab=tab;state.selected=null;state.thread=null;generation++;
   if(subscription){void client?.removeChannel(subscription);subscription=null;}
   paint();
-  if(isAdmin()&&state.tab==='groups'){try{state.groups=(await request({action:'discussion_group_overview'})).groups||[];}catch(e){notice(e.message,true);}paintBody();}
+  if(canGroup()&&state.tab==='groups'){try{state.groups=(await request({action:'discussion_group_overview'})).groups||[];}catch(e){notice(e.message,true);}paintBody();}
   else await refreshList();
  }
  async function click(b){
