@@ -53,7 +53,7 @@ test('Credit notes: prepared by a Manager, issued by a Partner, never beyond wha
  assert.deepEqual([num(r.net_amount),num(r.vat_amount),num(r.total_amount)],[4000,320,4320]);
  await assert.rejects(sav('MANAGER',invB,[{line_no:0,net:3000.01}]),/at most 3000\.00/,'what is left on the line after the draft above');
  // ---- 2. a Manager prepares and submits but cannot issue; a submitted note is frozen -------------------------------------------------------------------------
- await assert.rejects(run('MANAGER','credit_note_issue',c1),/Partner/);
+ await assert.rejects(run('MANAGER','credit_note_issue',c1),/Submit the credit note before it is issued/);
  await run('MANAGER','credit_note_submit',c1);assert.equal((await cn(c1)).status,'Submitted');
  await assert.rejects(act('MANAGER',{action:'credit_note_save',credit_note_id:c1,revision:await rev(c1),reason_code:'Billing error',reason:'Changed after submitting',lines:[{line_no:0,full:true}]}),/Only a draft credit note/);
  await assert.rejects(tx`update erp_private.invoice_credit_notes set reason='Edited behind the back' where credit_note_id=${c1}`,/./);
@@ -106,12 +106,12 @@ test('Credit notes: rights, Edge actions and screen',()=>{
  assert.equal(rd('staff-action-rights.mjs'),rd(fx+'staff-action-rights.mjs'));
  const rights=r=>defaultActionRights(r);
  for(const c of ['creditnote.view','creditnote.create','creditnote.submit','creditnote.etims'])for(const role of ['PARTNER','MANAGER'])assert.ok(rights(role).includes(c),role+' '+c);
- for(const c of ['creditnote.approve','creditnote.void'])assert.ok(rights('PARTNER').includes(c)&&!rights('MANAGER').includes(c),c+' is Partner only');
+ assert.ok(rights('PARTNER').includes('creditnote.void')&&!rights('MANAGER').includes('creditnote.void'),'creditnote.void is Partner only');assert.ok(rights('PARTNER').includes('creditnote.approve')&&rights('MANAGER').includes('creditnote.approve'),'a Manager holds the issue right, but the Edge function limits it to small agreed discounts');
  for(const role of ['SUPERVISOR','ASSISTANT','INTERN'])assert.ok(!rights(role).some(c=>c.startsWith('creditnote.')),role+' has no credit note right');
  assert.deepEqual(rightsForRequest({action:'credit_note_issue'},'billing_wip'),['creditnote.view','creditnote.approve']);
  assert.match(rd(fx+'staff-access-control.mjs'),/invoice_\|credit_note_\|payment_/);assert.match(rd(fx+'staff-access-control.mjs'),/'payments','credit_notes'\]/);
  const edge=rd(fx+'suite-actions.ts');
- assert.match(edge,/partner\(a\);if\(c\.status!=='Submitted'\)fail\(400,'Submit the credit note before it is issued\.'\)/);
+ assert.match(edge,/if\(c\.status!=='Submitted'\)fail\(400,'Submit the credit note before it is issued\.'\)/);assert.match(edge,/\}else\{partner\(a\);why=selfReview\(a,\[c\.prepared_by\],p,'issue'\);\}/,'anyone but a Manager within the discount limit needs a Partner');
  assert.match(edge,/selfReview\(a,\[c\.prepared_by\],p,'issue'\)/);
  assert.match(edge,/the client still owes \$\{owed\.toFixed\(2\)\}/);
  assert.match(edge,/erp_private\.invoice_credited\(x\.invoice_id\)/,'brought forward uses the credited amount');

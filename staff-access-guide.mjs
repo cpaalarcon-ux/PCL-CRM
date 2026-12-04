@@ -30,7 +30,7 @@ export const ACCESS_PROFILE={
  INTERN:{records:'Assigned tasks and the documents needed for those tasks. No client records.',actions:'Completes assigned steps, uploads supporting evidence where allowed, and records their own time.',check:'None.',approve:'None.'},
  ADMIN:{records:'Staff accounts and system settings only. No client, project, task, document, ledger or tax record.',actions:'Manages accounts and technical configuration.',check:'None.',approve:'None. Client, accounting and engagement approvals stay with the business roles.'},
 };
-const OP_ORDER=['View','Create / record','Edit','Submit','Check / return','Post / activate','Approve','Void','Record eTIMS reference','Reset to draft','Apply advance','Reverse','Refund / transfer','Generate invoice drafts','Grant / revoke','Manage groups','Issue setup link'];
+const OP_ORDER=['View','Create / record','Edit','Submit','Check / return','Post / activate','Approve','Void','Record eTIMS reference','Reset to draft','Write off a balance','Apply advance','Reverse','Refund / transfer','Generate invoice drafts','Grant / revoke','Manage groups','Issue setup link'];
 // The actions a category holds by default in one area, in a fixed order, taken from the rights catalogue.
 export function actionsForCategory(role,areaCode){
  if(!defaultStaffAreas(role).includes(areaCode))return null;

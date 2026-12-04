@@ -56,7 +56,7 @@ export async function suiteRead(tx:any){const [r]=await tx`select jsonb_build_ob
  'staff_rates',(select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.staff_rates order by effective_from desc limit 1000)x),
  'budgets',(select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.project_budgets order by effective_from desc limit 1000)x),
  'recurring_fees',(select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.recurring_fee_schedules order by starts_on desc limit 1000)x),
- 'invoices',(select coalesce(jsonb_agg(x),'[]') from (select i.*,coalesce((select sum(p.amount) from erp_private.payments p where p.invoice_id=i.invoice_id),0) as paid_amount,erp_private.invoice_credited(i.invoice_id) as credited_amount,(select to_jsonb(e)-'project_id'-'firm_id' from erp_private.invoice_etims e where e.invoice_id=i.invoice_id) as etims from erp_private.invoices i where deleted_at is null order by invoice_date desc limit 1000)x),
+ 'invoices',(select coalesce(jsonb_agg(x),'[]') from (select i.*,coalesce((select sum(p.amount) from erp_private.payments p where p.invoice_id=i.invoice_id),0) as paid_amount,erp_private.invoice_credited(i.invoice_id) as credited_amount,erp_private.invoice_written_off(i.invoice_id) as written_off_amount,(select to_jsonb(e)-'project_id'-'firm_id' from erp_private.invoice_etims e where e.invoice_id=i.invoice_id) as etims from erp_private.invoices i where deleted_at is null order by invoice_date desc limit 1000)x),
  'payments',(select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.payments order by payment_date desc limit 1000)x),
  'credit_notes',(select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.invoice_credit_notes where deleted_at is null order by credit_date desc,created_at desc limit 1000)x),
  'advance_movements',(select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.advance_movements order by movement_date desc,created_at desc limit 1000)x),
@@ -255,6 +255,21 @@ export async function suiteAction(tx:any,a:any,p:any):Promise<any>{
   if(old)return one(await tx`update erp_private.invoice_credit_notes set reason_code=${reason_code},reason=${reason},credit_date=${credit_date},lines=${tx.json(lines)},net_amount=${net},vat_amount=${vat},return_note=null where credit_note_id=${old.credit_note_id} returning credit_note_id,revision`);
   return one(await tx`insert into erp_private.invoice_credit_notes(request_id,invoice_id,project_id,client_id,firm_id,reason_code,reason,credit_date,lines,net_amount,vat_amount,prepared_by) values(${rid},${inv.invoice_id},${inv.project_id},${inv.client_id},${inv.firm_id},${reason_code},${reason},${credit_date},${tx.json(lines)},${net},${vat},${a.staff_id}) returning credit_note_id,revision`);
  }
+ if(p.action==='invoice_write_off'){
+  partner(a);const inv=one(await tx`select * from erp_private.invoices where invoice_id=${uuid(p.invoice_id)} and deleted_at is null for update`);await financial(tx,inv.project_id,true);
+  if(inv.status!=='Posted')fail(400,'Only a posted invoice can have a balance written off.');
+  const why=text(p.reason,1000).trim();if(why.length<10)fail(400,'Give the reason for the write-off (at least 10 characters).');
+  const paid=Number(one(await tx`select coalesce(sum(amount),0) paid from erp_private.payments where invoice_id=${inv.invoice_id}`).paid),credited=Number(one(await tx`select erp_private.invoice_credited(${inv.invoice_id}) as c`).c),owed=round(Number(inv.total_amount)-paid-credited);
+  const amount=round(Number(p.amount));if(!(amount>0))fail(400,'Enter the amount to write off.');if(amount>owed)fail(400,`The client owes ${owed.toFixed(2)} on this invoice. A write-off cannot be more than that.`);
+  const row=one(await tx`insert into erp_private.invoice_write_offs(request_id,invoice_id,project_id,client_id,firm_id,amount,reason,written_off_by) values(${p.request_id?uuid(p.request_id):crypto.randomUUID()},${inv.invoice_id},${inv.project_id},${inv.client_id},${inv.firm_id},${amount},${why},${a.staff_id}) returning write_off_id`);
+  return {ok:true,write_off_id:row.write_off_id,owed:round(owed-amount)};
+ }
+ if(p.action==='invoice_write_off_reverse'){
+  partner(a);const w=one(await tx`select * from erp_private.invoice_write_offs where write_off_id=${uuid(p.write_off_id)} for update`);await financial(tx,w.project_id,true);
+  if(w.status==='Reversed')fail(400,'This write-off is already reversed.');
+  const why=text(p.reason,1000).trim();if(why.length<10)fail(400,'Give the reason for reversing the write-off (at least 10 characters).');
+  await tx`update erp_private.invoice_write_offs set status='Reversed',reversed_by=${a.staff_id},reversed_at=now(),reverse_reason=${why} where write_off_id=${w.write_off_id}`;return {ok:true};
+ }
  if(['credit_note_submit','credit_note_return','credit_note_issue','credit_note_void','credit_note_etims_record'].includes(p.action)){
   const c=one(await tx`select * from erp_private.invoice_credit_notes where credit_note_id=${uuid(p.credit_note_id)} and deleted_at is null for update`);await financial(tx,c.project_id,true);current(c,p);
   if(p.action==='credit_note_submit'){
@@ -267,8 +282,17 @@ export async function suiteAction(tx:any,a:any,p:any):Promise<any>{
    await tx`update erp_private.invoice_credit_notes set status='Draft',return_note=${note} where credit_note_id=${c.credit_note_id}`;return {ok:true,status:'Draft'};
   }
   if(p.action==='credit_note_issue'){
-   partner(a);if(c.status!=='Submitted')fail(400,'Submit the credit note before it is issued.');
-   const why=selfReview(a,[c.prepared_by],p,'issue'),inv=one(await tx`select * from erp_private.invoices where invoice_id=${c.invoice_id} for update`);
+   if(c.status!=='Submitted')fail(400,'Submit the credit note before it is issued.');
+   const inv=one(await tx`select * from erp_private.invoices where invoice_id=${c.invoice_id} for update`);
+   let why='';
+   if(a.category_code==='MANAGER'){
+    // A Manager issues only a small discount: reason "Fee agreed down", within the firm's limit, and never one they prepared themselves.
+    const limit=Number(one(await tx`select manager_discount_limit_pct pct from erp_private.firms where firm_id=${c.firm_id}`).pct);
+    if(c.reason_code!=='Fee agreed down')fail(403,'A Manager issues only a "Fee agreed down" credit note. Ask a Partner to issue this one.');
+    if(String(c.reason||'').trim().length<10)fail(400,'A discount needs a reason of at least 10 characters.');
+    if(Number(c.net_amount)>round(Number(inv.net_amount)*limit/100))fail(403,`This discount is more than ${limit}% of the invoice (the Manager limit). Ask a Partner to issue it.`);
+    if(c.prepared_by===a.staff_id)fail(403,'The person who prepared a credit note cannot issue it. Ask another Manager or a Partner.');
+   }else{partner(a);why=selfReview(a,[c.prepared_by],p,'issue');}
    if(inv.status!=='Posted')fail(400,'Only a posted invoice can be credited.');
    const paid=Number(one(await tx`select coalesce(sum(amount),0) paid from erp_private.payments where invoice_id=${inv.invoice_id}`).paid),credited=Number(one(await tx`select erp_private.invoice_credited(${inv.invoice_id}) as c`).c),owed=round(Number(inv.total_amount)-paid-credited);
    if(Number(c.total_amount)>owed)fail(400,`This credit note is ${Number(c.total_amount).toFixed(2)} but the client still owes ${owed.toFixed(2)} on the invoice. Reverse or refund the payment first, or reduce the credit note.`);
@@ -443,6 +467,14 @@ export async function suiteAction(tx:any,a:any,p:any):Promise<any>{
  if(p.action==='firm_details'){
   partner(a);if(typeof p.vat_registered!=='boolean')fail(400,'Confirm whether this firm is VAT registered.');const pin=text(p.kra_pin||'',11,false);if(pin&&!/^[A-Z][0-9]{9}[A-Z]$/.test(pin))fail(400,'Check the firm KRA PIN.');const prefix=text(p.invoice_prefix||'',40,false);if(prefix&&!/^[A-Z0-9/-]+$/.test(prefix))fail(400,'Use a prefix such as INV/PCL.');
   one(await tx`update erp_private.firms set vat_registered=${p.vat_registered===true},payment_instructions=${text(p.payment_instructions||'',2000,false)},legal_name=${text(p.legal_name,200)},kra_pin=${pin||null},email=${text(p.email||'',200,false)},phone=${text(p.phone||'',40,false)},physical_address=${text(p.physical_address||'',500,false)},invoice_prefix=${prefix||null},invoice_numbering=${choice(p.invoice_numbering||'yearly',['yearly','continuous'])} where firm_id=${uuid(p.firm_id)} returning firm_id`);
+  if(p.manager_discount_limit_pct!==undefined&&p.manager_discount_limit_pct!==''){
+   const pct=round(Number(p.manager_discount_limit_pct));if(!Number.isFinite(pct)||pct<0||pct>100)fail(400,'The Manager discount limit must be between 0 and 100 per cent.');
+   const [was]=await tx`select manager_discount_limit_pct as pct from erp_private.firms where firm_id=${uuid(p.firm_id)}`;
+   if(was&&Number(was.pct)!==pct){
+    await tx`update erp_private.firms set manager_discount_limit_pct=${pct} where firm_id=${uuid(p.firm_id)}`;
+    await tx`insert into erp_private.audit_events(actor_auth_id,database_role,table_name,action,record_key,after_values) values(${a.auth_user_id},current_user,'firms','FIRM_DISCOUNT_LIMIT',${uuid(p.firm_id)},${tx.json({manager_discount_limit_pct:pct,was:Number(was.pct)})})`;
+   }
+  }
   if(typeof p.allow_invoice_reset_to_draft==='boolean'){
    const [was]=await tx`select allow_invoice_reset_to_draft as ok from erp_private.firms where firm_id=${uuid(p.firm_id)}`;
    if(was&&was.ok!==p.allow_invoice_reset_to_draft){
