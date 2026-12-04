@@ -33,9 +33,9 @@ test('System Administrators run logins and chat groups without seeing client wor
  await assert.rejects(()=>as('ADMIN',()=>tx`insert into erp_private.staff_members(staff_id,staff_identifier,login_id,full_name,category_code,employment_type,manager_id) values(${id()},'NEWMGR','newmgr','Fictional New Manager','MANAGER','Permanent',null)`),/row-level security|violates/);
  assert.ok((await as('ADMIN',()=>tx`select staff_id from erp_private.staff_members where staff_id=${actors.PARTNER.staff_id}`)).length===1,'the administrator can list staff');
 
- // Groups: created and staffed by an administrator only.
- await assert.rejects(()=>chat('ASSISTANT',{action:'discussion_staff_directory'}),/Only a System Administrator/);
- await assert.rejects(()=>chat('MANAGER',{action:'discussion_group_create',title:'Not allowed',member_ids:[actors.ASSISTANT.staff_id,actors.ASSISTANT2.staff_id]}),/Only a System Administrator/);
+ // Groups: an administrator manages any group; staff other than Interns create their own (tested at the end).
+ await assert.rejects(()=>chat('INTERN',{action:'discussion_staff_directory'}),/Interns cannot/);
+ await assert.rejects(()=>chat('INTERN',{action:'discussion_group_create',title:'Not allowed',member_ids:[actors.ASSISTANT.staff_id,actors.ASSISTANT2.staff_id]}),/Interns cannot/);
  const directory=(await chat('ADMIN',{action:'discussion_staff_directory'})).staff.map(x=>x.full_name);
  assert.ok(directory.includes('Fictional ASSISTANT')&&directory.includes('Fictional MANAGER'));
  await assert.rejects(()=>chat('ADMIN',{action:'discussion_group_create',title:'Too small',member_ids:[actors.ASSISTANT.staff_id]}),/at least two/);
@@ -141,4 +141,34 @@ test('System Administrators run logins and chat groups without seeing client wor
  });
  // An administrator cannot open client work chats.
  await assert.rejects(()=>chat('ADMIN',{action:'discussion_open',project_id:P}),/not available/);
+
+ // Staff create their own groups. The creator is a member and manages only that group.
+ const dirNames=(await chat('MANAGER',{action:'discussion_staff_directory'})).staff.map(x=>x.full_name);
+ assert.ok(dirNames.includes('Fictional ASSISTANT')&&!dirNames.includes('Fictional MANAGER'),'a staff member picks colleagues, not themselves');
+ await assert.rejects(()=>chat('MANAGER',{action:'discussion_group_create',title:'Solo',member_ids:[actors.ASSISTANT.staff_id]}),/at least two/);
+ await assert.rejects(()=>chat('MANAGER',{action:'discussion_group_create',title:'Self counted',member_ids:[actors.ASSISTANT.staff_id,actors.MANAGER.staff_id]}),/at least two/,'the creator does not count towards the two');
+ const mine=await chat('MANAGER',{action:'discussion_group_create',title:'Mlima team',member_ids:[actors.ASSISTANT.staff_id,actors.ASSISTANT2.staff_id]});
+ assert.ok(mine.channel_id);
+ const own=(await chat('MANAGER',{action:'discussion_group_overview'})).groups.find(x=>x.channel_id===mine.channel_id);
+ assert.equal(own.members.length,3,'the creator is a member');assert.equal(own.can_manage,true);
+ assert.equal((await chat('ASSISTANT',{action:'discussion_group_overview'})).groups.find(x=>x.channel_id===mine.channel_id).can_manage,false,'a member who did not create it cannot manage it');
+ assert.equal((await tx`select count(*)::int n from erp_private.notifications where message like 'You were added to the chat group “Mlima team”%'`)[0].n,2,'the creator is not notified of their own group');
+ assert.ok((await chat('MANAGER',{action:'discussion_list'})).channels.some(c=>c.display_title==='Mlima team'));
+ await assert.rejects(()=>chat('ADMIN',{action:'discussion_messages',channel_id:mine.channel_id}),/not available/);
+ await assert.rejects(()=>chat('ASSISTANT',{action:'discussion_group_members_set',channel_id:mine.channel_id,add:[actors.ASSISTANT2.staff_id],remove:[]}),/creator or a System Administrator/);
+ await assert.rejects(()=>chat('INTERN',{action:'discussion_group_members_set',channel_id:mine.channel_id,add:[],remove:[]}),/Interns cannot/);
+ await chat('MANAGER',{action:'discussion_group_members_set',channel_id:mine.channel_id,add:[actors.PARTNER.staff_id],remove:[actors.ASSISTANT2.staff_id]});
+ await assert.rejects(()=>chat('ASSISTANT2',{action:'discussion_messages',channel_id:mine.channel_id}),/not available/);
+ assert.equal((await chat('PARTNER',{action:'discussion_messages',channel_id:mine.channel_id})).messages.length,0);
+ await chat('MANAGER',{action:'discussion_group_members_set',channel_id:mine.channel_id,add:[],remove:[actors.MANAGER.staff_id]});
+ assert.ok((await chat('MANAGER',{action:'discussion_list'})).channels.some(c=>c.display_title==='Mlima team'),'the creator cannot remove themselves');
+ // Another person's group is not theirs to change; an administrator still can.
+ await assert.rejects(()=>chat('ASSISTANT2',{action:'discussion_group_members_set',channel_id:g.channel_id,add:[actors.PARTNER.staff_id],remove:[]}),/creator or a System Administrator/);
+ await chat('ADMIN',{action:'discussion_group_members_set',channel_id:mine.channel_id,add:[actors.ASSISTANT2.staff_id],remove:[]});
+ assert.equal((await chat('ASSISTANT2',{action:'discussion_messages',channel_id:mine.channel_id})).messages.length,0);
+ // An outsider from another firm cannot be added by a staff member.
+ const F2=id();await tx`insert into erp_private.firms(firm_id,firm_code,legal_name) values(${F2},'OTHR','Fictional other firm')`;
+ await newStaff('OUTSIDER','ASSISTANT');await tx`update erp_private.staff_firm_access set deleted_at=now() where staff_id=${actors.OUTSIDER.staff_id}`;await tx`insert into erp_private.staff_firm_access(staff_id,firm_id) values(${actors.OUTSIDER.staff_id},${F2})`;
+ assert.ok(!(await chat('MANAGER',{action:'discussion_staff_directory'})).staff.some(x=>x.staff_id===actors.OUTSIDER.staff_id),'the directory is the colleagues the person can already chat with');
+ await assert.rejects(()=>chat('MANAGER',{action:'discussion_group_create',title:'Cross firm',member_ids:[actors.OUTSIDER.staff_id,actors.ASSISTANT.staff_id]}),/at least two/);
 });
