@@ -98,6 +98,12 @@ export function applyCaptions(statements,form){
    for(const r of blk.rows||[])if(moves[r.move])r.label=moves[r.move];
   }
  }
+ // The Section references were built before the captions changed; show each line under the caption the statement itself now uses.
+ if(Array.isArray(statements.line_references)){
+  for(const ref of statements.line_references){
+   const row=(statements[ref.statement]?.rows||[]).find(r=>r.code===ref.code);if(row)ref.label=row.label;
+  }
+ }
  statements.legal_form=form;
  return statements;
 }
