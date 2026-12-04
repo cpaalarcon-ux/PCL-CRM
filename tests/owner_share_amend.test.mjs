@@ -91,7 +91,7 @@ test('owner share amendments go through proposal, check and approval, and change
 
 test('owner share amendments are wired into the screen, rights, catalogue and server',()=>{
  const R=f=>fs.readFileSync(path.join(root,f),'utf8'),V='supabase/functions/staff-workspace-v12/';
- for(const f of ['staff-action-rights.mjs',V+'staff-action-rights.mjs'])assert.match(R(f),/'owner_add','owner_share_amend','party_add'/);
+ for(const f of ['staff-action-rights.mjs',V+'staff-action-rights.mjs'])assert.match(R(f),/'owner_add','owner_share_amend',(?:'owner_pin_amend',)?'party_add'/);
  for(const f of ['staff-rights-catalog.mjs',V+'staff-rights-catalog.mjs']){assert.match(R(f),/PROPOSABLE_ACTIONS=Object\.freeze\(\[[^\]]*'owner_share_amend'/);assert.match(R(f),/actions:\['owner_add','owner_share_amend'/);}
  assert.match(R(V+'index.ts'),/form\.get\('mode'\)==='amend'\?ownerAmendStage/);
  assert.match(R(V+'owner-batch-actions.ts'),/const KINDS=\['owner_add','owner_share_amend','contact_save'\]/);
