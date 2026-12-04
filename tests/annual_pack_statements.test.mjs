@@ -105,3 +105,26 @@ test('the statements carry the period, currency and presentation unit for the he
  const s=buildStatements({...base,tb:tb(),rounding:'Thousands'});
  assert.equal(s.period.ends_on,'2026-12-31');assert.equal(s.presentation.unit_label,'KES thousands');assert.equal(s.presentation.currency,'KES');
 });
+test('other comprehensive income: shown only with a revaluation surplus and a prior position; the movement is exact and nothing is invented for the prior year',()=>{
+ const base={lineDefs,maps,startsOn:'2026-01-01',endsOn:'2026-12-31',priorPl,priorOpening};
+ assert.equal(buildStatements({...base,tb:tb()}).other_comprehensive_income,null,'no revaluation surplus, no statement');
+ const defs=[...lineDefs,L('SFP.REVAL','Financial position','Equity','Revaluation surplus',350,'Credit')];
+ const m=[...maps,map('33000','SFP.REVAL')];
+ // closing surplus 250,000; it was 100,000 a year ago: 150,000 of other comprehensive income. The land and buildings rose by the same amount.
+ const t=tb().map(r=>r.code==='15005'?{...r,net:850000,opening:850000}:r);t.push(bs('33000',-250000));
+ const po=[...priorOpening,{line_code:'SFP.REVAL',net:-100000}];
+ const r=buildStatements({...base,lineDefs:defs,maps:m,tb:t,priorOpening:po}),o=r.other_comprehensive_income;
+ assert.ok(o,'the statement exists');assert.equal(o.oci,150000);assert.equal(o.total_comprehensive_income,r.profit_or_loss.profit+150000);
+ assert.deepEqual(o.rows.filter(x=>x.kind==='line').map(x=>[x.label,x.current,x.prior]),[['Profit for the year',r.profit_or_loss.profit,null],['Revaluation surplus: movement for the year',150000,null]]);
+ assert.match(o.check,/transfer to retained earnings/);
+ // without the prior position the movement cannot be worked out, so nothing is shown
+ assert.equal(buildStatements({...base,lineDefs:defs,maps:m,tb:t,priorOpening:null}).other_comprehensive_income,null);
+ // a surplus that did not move still shows, with nil other comprehensive income
+ const same=buildStatements({...base,lineDefs:defs,maps:m,tb:t,priorOpening:[...priorOpening,{line_code:'SFP.REVAL',net:-250000}]}).other_comprehensive_income;assert.equal(same.oci,0);
+});
+test('the other comprehensive income statement reaches the pack, the workbook and the ledger screen only when it exists',async()=>{
+ const fs=await import('node:fs');const rd=f=>fs.readFileSync(new URL('../'+f,import.meta.url),'utf8');
+ assert.match(rd('supabase/functions/staff-workspace-v12/annual-pack-assembly.mjs'),/if\(S\.other_comprehensive_income\)sections\.push\(\{code:'OCI'/);
+ assert.match(rd('supabase/functions/staff-workspace-v12/ledger-actions.ts'),/if\(S\.other_comprehensive_income\)lines\(sheet\('Other comprehensive income'/);
+ assert.match(rd('staff-ledger.mjs'),/st\.other_comprehensive_income\?/);assert.match(rd('staff-workspace-v6.mjs'),/staff-ledger\.mjs\?v=[^']*&oci=1/);
+});
