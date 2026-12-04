@@ -3,7 +3,7 @@ import {mapAllAccounts,readyForLedger,checkJournal} from './helpers/client-mappi
 const require=createRequire(import.meta.url),{PGlite}=require(require.resolve('@electric-sql/pglite',{paths:[process.env.PCL_TEST_MODULES||process.cwd()]}));
 const {purchaseLedgerAction}=await import('../supabase/functions/staff-workspace-v12/purchase-ledger-actions.ts');
 const {accountingAction}=await import('../supabase/functions/staff-workspace-v12/accounting-actions.ts');
-const {taxSummary}=await import('../supabase/functions/staff-workspace-v12/tax-review-actions.ts');
+const {taxAction,taxSummary}=await import('../supabase/functions/staff-workspace-v12/tax-review-actions.ts');
 const {workbookAction}=await import('../supabase/functions/staff-workspace-v12/workbook-actions.ts');
 const {salesAmendAction}=await import('../supabase/functions/staff-workspace-v12/sales-amend-actions.ts');
 const {periodImportAction,summarySalesRows}=await import('../supabase/functions/staff-workspace-v12/period-import-actions.ts');
@@ -168,6 +168,30 @@ test('Period imports: summary-only storage, overlap replacement, independent rev
   assert.equal(preserved.length,1);assert.equal(preserved[0].normalized.vat,80);
   // Subsequent ledger fixture checks must see only their own source rows.
   await tx`update erp_private.workbook_batches set archived_at=now(),archived_by=${actors.MANAGER.staff_id},archive_reason='Isolate iTax replay fixture' where document_id in (${standard},${source})`;
+ });
+ await t.test('an iTax VAT correction preserves the credit, mapping and links, and requires another reviewer',async()=>{
+  const old=await doc('credit-without-vat.csv',[purchaseUploadHeaders.join(','),'Local,P000000001A,Supplier,2026-10-08,VAT-FIX-CN,Return,,-100,,,VAT-FIX-INV,2026-10-03,,'].join('\n'));
+  const source=await doc('PURCHASES1.CSV',['seller_pin,seller_name,cu_serial_no,invoice_date,invoice_no,taxable_amt,vat_amt,rel_invoice_no,rel_invoice_dt','P000000001A,Supplier,CU1,08/10/2026,|VAT-FIX-CN,-100,-16,|VAT-FIX-INV,03/10/2026'].join('\n'));
+  const input={action:'workbook_commit',period_start:'2026-10-01',period_end:'2026-10-31',confirmed_client_id:C};
+  const run=(role,p)=>as(role,a=>workbookAction(tx,a,p,storage));
+  const first=await run('ASSISTANT',{...input,document_id:old,vat_category:'16%'});
+  const rejected=await run('ASSISTANT',{...input,document_id:source,vat_category:'iTax source'});
+  assert.equal(rejected.rejected_count,1);
+  const [row]=await tx`select * from erp_private.workbook_rows where batch_id=${first.batch_id}`;
+  const [d]=await tx`select doc_ref from erp_private.documents where document_id=${source}`;
+  const correction={action:'workbook_credit_vat_correct',row_id:row.row_id,revision:row.revision,source_reference:d.doc_ref,source_row:2};
+  await assert.rejects(()=>run('ASSISTANT',correction),/Manager or Partner/);
+  const corrected=await run('MANAGER',correction);
+  assert.match(corrected.audit_reference,/^VAT-\d+$/);
+  const [saved]=await tx`select * from erp_private.workbook_rows where row_id=${row.row_id}`;
+  assert.equal(saved.normalized.vat,-16);assert.equal(saved.normalized.gross,-116);
+  assert.equal(saved.normalized.original_invoice,row.normalized.original_invoice);
+  assert.equal(saved.normalized.original_invoice_date,row.normalized.original_invoice_date);
+  assert.equal(saved.account_code,row.account_code);assert.deepEqual(saved.raw_values,row.raw_values);
+  assert.equal(Number(saved.revision),Number(row.revision)+1);
+  await assert.rejects(()=>run('MANAGER',correction),/already has a VAT amount/);
+  await assert.rejects(()=>as('MANAGER',a=>taxAction(tx,a,{action:'tax_row_review',row_id:row.row_id,revision:saved.revision,decision:'Unresolved',reason:'Fictional independent review'})),/Another reviewer/);
+  await tx`update erp_private.workbook_batches set archived_at=now(),archived_by=${actors.MANAGER.staff_id},archive_reason='Isolate VAT correction fixture' where document_id in (${old},${source})`;
  });
  await t.test('purchase references cannot be imported twice under either client, but different suppliers can reuse a reference',async()=>{
   const hiddenClient=id(),hiddenProject=id(),hiddenDoc=id(),hiddenBatch=id(),hiddenRow=id();

@@ -35,6 +35,11 @@ async function matchingPurchases(tx:any,clientId:string,references:any[],include
 export async function workbookAction(tx:any,a:any,p:any,storage:any):Promise<any>{
  if(!String(p.action).startsWith('workbook_'))return undefined;
  if(a.category_code==='INTERN')fail(403,'A staff preparer must import and map working papers.');
+ if(p.action==='workbook_credit_vat_correct'){
+  const sourceRow=Number(p.source_row);
+  if(!Number.isInteger(sourceRow)||sourceRow<2||sourceRow>10001)fail(400,'Enter the source worksheet row number.');
+  return (await tx`select erp_private.correct_purchase_credit_vat(${uuid(p.row_id)}::uuid,${revision(p.revision)}::bigint,${text(p.source_reference,40)}::text,${sourceRow}::integer) result`)[0].result;
+ }
  if(p.action==='workbook_rows'){
   const pid=uuid(p.project_id),offset=Math.max(0,Math.min(100000,Math.trunc(Number(p.offset)||0)));
   const project=one(await tx`select project_id,client_id from erp_private.projects where project_id=${pid}`);
