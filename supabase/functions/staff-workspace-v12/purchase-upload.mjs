@@ -30,6 +30,8 @@ export const purchasePendingMatch=row=>Object.fromEntries(['purchase_type','part
 // column) read the same way. Missing taxable VAT stays open for review.
 export const purchaseSourceLayoutId='PCL-PURCHASES-SOURCE-1';
 const sourceAliases={purchase_type:['TYPE OF PURCHASE','TYPE OF SUPPLIER','TYPE'],party_pin:['PIN OF PURCHASER','PIN OF SUPPLIER','PIN OF SUPPLIERR','SUPPLIER PIN'],party:['NAME OF PURCHASER','NAME OF SUPPLIER','NAME OF SUPPLIERR','SUPPLIER NAME'],date:['INVOICE DATE'],invoice:['INVOICE NO.','INVOICE NO','INVOICE NUMBER'],description:['DESCRIPTION OF GDS/SRVS','DESCRIPTION OF GOODS/SERVICES','DESCRIPTION'],customs_entry:['CUSTOM ENTRY NUMBER','CUSTOM ENTRY NO.','CUSTOM ENTRY NO','CUSTOMS ENTRY NUMBER'],amount:['TAXABLE VALUE'],vat:['VAT AMOUNT','VAT AMOUNT (16%)','VAT AMOUNT (8%)'],gross:['GROSS AMOUNT','TOTAL INCLUSIVE OF VAT'],original_invoice:['RELV INV NUMBER'],original_invoice_date:['RELV INV DATE'],routing_code:['ROUTING CODE'],tb_code:['T.B CODE','TB CODE']};
+// The VAT rate a line was filed under (its sheet). One supplier invoice can carry lines at 16% and 8% (fuel), and each is a separate line.
+export const purchaseLineRate=row=>String(row.source_vat_category||(row.vat_category==='Unconfirmed'?'':row.vat_category)||'').trim();
 export function purchaseSourceLayout(sheet){
  for(let r=1;r<=Math.min(3,sheet.rowCount);r++){
   const titles=Array.from({length:Math.min(sheet.columnCount,20)},(_,j)=>norm(excelValue(sheet.getRow(r).getCell(j+1).value))),cols={};
@@ -146,7 +148,7 @@ export function normalizePurchaseUpload(values,rate,start,end,accounts=[],client
  for(const [key,col] of [['amount',7],['vat',8],['gross',9]])if(row[key]!==null&&Math.abs(Number(String(values[col]).replace(/,/g,''))-row[key])>1e-9)rounded.push(key);
  row.rounded_fields=[...new Set(rounded)];
  const line=[row.description,row.customs_entry,row.purchase_type].map(norm).join('|');
- const key=JSON.stringify([norm(row.invoice),norm(row.party_pin)||norm(row.party),line]);
+ const key=JSON.stringify([norm(row.invoice),norm(row.party_pin)||norm(row.party),line,purchaseLineRate(row)]);
  return {raw,row,issues,pending,key,route:null,category_code:null,narration:row.description||null};
 }
 export function validatedPurchaseRows(records,rate,start,end,accounts=[],clientMappings,amounts=false,priorInvoices=[]){
