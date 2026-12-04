@@ -203,6 +203,21 @@ DISCLOSURE_FORMS.PROVISIONS_MOVEMENT={
   o.push(`Total: at the start of the year ${kes(t.open/100)}; charged ${kes(t.add/100)}; used ${kes(t.use/100)}; reversed ${kes(t.rev/100)}; at the end of the year ${kes((t.open+t.add-t.use-t.rev)/100)}.`);
   o.push(sentence(d.note));return o.join('\n');}
 };
+// Borrowings: terms, security and repayment (the figures themselves come from the borrowings note and its schedule; this restates only what the preparer enters about the terms).
+DISCLOSURE_FORMS.BORROWINGS_TERMS={
+ fields:[{key:'rows',label:'Terms of each borrowing',type:'rows',max:ROWS,columns:[field('lender','Lender','text',{max:120}),field('kind','Kind','select',{options:['Bank loan','Other loan','Bank overdraft','Lease liability']}),
+   field('currency','Currency','text',{max:10,default:'KES'}),field('rate','Interest rate and basis','text',{max:120,help:'For example: 14% a year, fixed; or the bank base rate plus 3%.'}),
+   field('security','Security given','text',{max:200,help:'For example: a charge over the land and buildings, or unsecured.'}),field('repayment','Repayment terms','text',{max:200,help:'For example: 36 monthly instalments to March 2028.'})]},
+  field('breaches','Defaults or breaches of terms during the year','select',{required:true,options:['There were no defaults or breaches of loan terms','There were defaults or breaches: see the note below']}),
+  field('note','Anything else the reader needs, including the detail of any default','longtext',{max:600})],
+ check:d=>{const r=d.rows||[];if(!r.length)return 'Enter the terms of at least one borrowing.';
+  for(const x of r){if(!x.lender||!x.kind)return 'Each borrowing needs its lender and kind.';if(x.kind!=='Bank overdraft'&&!x.repayment)return `Give the repayment terms for ${x.lender}.`;if(!x.security)return `Say what security was given for ${x.lender}, or enter unsecured.`;}
+  if(String(d.breaches||'').startsWith('There were defaults')&&!String(d.note||'').trim())return 'Describe the default or breach in the note.';
+  return null;},
+ render:d=>{const o=[];for(const x of d.rows){let s=`${x.lender} (${String(x.kind).toLowerCase()}${x.currency&&x.currency!=='KES'?`, in ${x.currency}`:''})`;
+   if(x.rate)s+=`: interest ${String(x.rate).replace(/[.]$/,'')}`;s+=`; security: ${String(x.security).replace(/[.]$/,'')}`;if(x.repayment)s+=`; repayment: ${String(x.repayment).replace(/[.]$/,'')}`;o.push(s+'.');}
+  o.push(sentence(d.breaches));if(d.note)o.push(sentence(d.note));return o.join('\n');}
+};
 DISCLOSURE_FORMS.POST_EMPLOYMENT={
  fields:[field('plan','Type of plan','select',{required:true,options:['Defined contribution only','Defined benefit']}),
   field('contributions','Contributions charged to profit or loss in the year (KES)','amount',{help:'For example the employer’s NSSF and any pension scheme contributions.'}),

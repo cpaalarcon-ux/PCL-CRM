@@ -106,3 +106,15 @@ test('stale checks cover the tax note and the provisions movement',()=>{
  assert.equal(contextStale('PROVISIONS_MOVEMENT',{...a,prov_kes:66000},a),true);assert.equal(contextStale('PROVISIONS_MOVEMENT',{...a,prov_prior_kes:null},a),true);
  assert.equal(contextStale('POST_EMPLOYMENT',null,null),false,'a form with no context is never stale');assert.equal(contextFor('POST_EMPLOYMENT',{}),null);
 });
+test('Borrowings terms form: needs lender, security and repayment, states defaults, and restates only what was entered',()=>{
+ const row={lender:'Fictional Bank Ltd',kind:'Bank loan',currency:'KES',rate:'14% a year, fixed',security:'A charge over the land and buildings',repayment:'36 monthly instalments to March 2028'};
+ const ok={rows:[row],breaches:'There were no defaults or breaches of loan terms'};
+ assert.match(renderStructured('BORROWINGS_TERMS',{rows:[],breaches:ok.breaches}).error,/at least one borrowing/);
+ assert.match(renderStructured('BORROWINGS_TERMS',{...ok,rows:[{...row,security:''}]}).error,/security/);
+ assert.match(renderStructured('BORROWINGS_TERMS',{...ok,rows:[{...row,repayment:''}]}).error,/repayment terms/);
+ assert.match(renderStructured('BORROWINGS_TERMS',{...ok,breaches:'There were defaults or breaches: see the note below'}).error,/Describe the default/);
+ const r=renderStructured('BORROWINGS_TERMS',ok);assert.equal(r.error,undefined);
+ assert.match(r.body,/Fictional Bank Ltd \(bank loan\): interest 14% a year, fixed; security: A charge over the land and buildings; repayment: 36 monthly instalments to March 2028\./);
+ assert.match(r.body,/There were no defaults or breaches of loan terms\./);
+ assert.ok(renderStructured('BORROWINGS_TERMS',{rows:[{...row,kind:'Bank overdraft',repayment:''}],breaches:ok.breaches}).error===undefined,'an overdraft needs no repayment schedule');
+});

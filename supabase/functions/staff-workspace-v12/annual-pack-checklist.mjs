@@ -28,6 +28,7 @@ const ITEMS=[
  {code:'SHARE_CAPITAL',ref:'Section 4 Statement of financial position and Section 22 Liabilities and equity',text:'The authorised and issued shares, par value and shares issued in the year',when:{forms:[COMPANY]},disclosure:'SHARE_CAPITAL'},
  {code:'DIVIDENDS',ref:'Section 22 Liabilities and equity',text:'Dividends paid in the year and proposed after the year end',when:{forms:[COMPANY]},disclosure:'DIVIDENDS'},
  {code:'TAX_NOTE',ref:'Section 29 Income tax',text:'The components of the tax charge, the reconciliation to the profit before tax and the deferred tax',when:{note:'TAX',forms:[COMPANY,OTHER]},disclosure:'TAX_NOTE'},
+ {code:'BORROWINGS',ref:'Section 11 Basic financial instruments and Section 22 Liabilities and equity',text:'The terms, security and repayment of each borrowing, and any default in the year',when:{note:'BORROW'},disclosure:'BORROWINGS_TERMS'},
  {code:'PROVISIONS',ref:'Section 21 Provisions and contingencies',text:'The movement in each provision, with the timing and uncertainty of the payments',when:{note:'PROV'},disclosure:'PROVISIONS_MOVEMENT'},
  {code:'EMPLOYEE_BENEFITS',ref:'Section 28 Employee benefits',text:'The post-employment plans and any defined benefit obligation',when:{note:'STAFF'},disclosure:'POST_EMPLOYMENT'},
  {code:'COMMITMENTS',ref:'Section 20 Leases and Section 21 Provisions and contingencies',text:'Lease and capital commitments, by period',disclosure:'COMMITMENTS'},
