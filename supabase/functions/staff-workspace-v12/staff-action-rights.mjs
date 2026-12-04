@@ -37,7 +37,7 @@ const groups=[
  ['setupassign','clients','Client setup assignments',staff,{view:['client_setup_assignments_read'],create:['client_setup_assignments_open'],edit:['client_setup_assignment_progress']},{create:leaders}],
  ['clientteam','clients','Client team',staff,{view:['client_team_read','client_team_defaults'],edit:['client_team_add','client_team_end','client_team_handover']},{edit:leaders}],
  ['contacts','clients','Client contacts',staff,{view:[],create:['contact_save']}],
- ['kycfile','clients','KYC and ownership',staff,{view:[],edit:['compliance_save','compliance_evidence_save','compliance_evidence_remove','owner_add','owner_share_amend','party_add','party_end','group_profile_save'],review:['compliance_verify'],approve:['edd_approve']},{review:leaders,approve:partner}],
+ ['kycfile','clients','KYC and ownership',staff,{view:[],edit:['compliance_save','compliance_evidence_save','compliance_evidence_remove','owner_add','owner_share_amend','owner_pin_amend','party_add','party_end','group_profile_save'],review:['compliance_verify'],approve:['edd_approve']},{review:leaders,approve:partner}],
  ['project','projects','Projects',team,{view:['project_team'],create:['project_save'],edit:['project_team_add','project_team_remove'],post:['engagement_save_activate','engagement_activate']},{create:[...leaders,'SUPERVISOR'],edit:[...leaders,'SUPERVISOR'],post:leaders}],
  ['monthwork','projects','Monthly work periods',staff,{view:['month_work_read'],create:['month_work_open','month_work_new_week','month_work_add_task'],edit:['month_work_submit'],review:['month_work_clear']},{create:[...leaders,'SUPERVISOR'],review:[...leaders,'SUPERVISOR']}],
  ['teamqueue','projects','Team queue',[...leaders,'SUPERVISOR'],{view:['team_queue_read'],edit:[]}],
