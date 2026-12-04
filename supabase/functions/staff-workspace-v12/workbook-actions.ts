@@ -7,7 +7,7 @@ import {statementBank,bankRegister} from './bank-accounts.ts';
 import {applyBankRules} from './bank-lines.ts';
 import {reconcileStatement} from './bank-statement.mjs';
 import {detectImportProfile,profilePurchase} from './import-profiles.mjs';
-import {purchaseUploadProfile,purchaseUploadRows,purchaseUploadHeaders,purchaseUploadRates,purchaseDisplayValues,purchasePendingMatch,purchaseUploadId,purchaseReference,validatedPurchaseRows,purchaseUploadSummary,importRowRange} from './purchase-upload.mjs';
+import {purchaseUploadProfile,purchaseUploadRows,purchaseUploadHeaders,purchaseUploadRates,purchaseDisplayValues,purchasePendingMatch,purchaseUploadId,purchaseReference,purchaseLineRate,validatedPurchaseRows,purchaseUploadSummary,importRowRange} from './purchase-upload.mjs';
 import {pendingPurchases} from './purchase-pending.ts';
 import {readSourceSheet} from './source-reader.mjs';
 import categories from './purchase-categories.json' with {type:'json'};
@@ -19,6 +19,7 @@ const one=(r:any[])=>{if(!r.length)fail(403,'Document or project unavailable.');
 const hash=async(s:string)=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)))).map(x=>x.toString(16).padStart(2,'0')).join('');
 const invoiceRef=(value:any)=>purchaseReference(value).toUpperCase();
 const invoiceIdentity=(row:any)=>JSON.stringify([String(row.party_pin||'').trim().toUpperCase(),invoiceRef(row.invoice)]);
+const differentRate=(a:any,b:any)=>{const x=purchaseLineRate(a),y=purchaseLineRate(b);return !!x&&!!y&&x!==y;};
 const purchaseFacts=(row:any)=>JSON.stringify([row.date,row.amount,row.vat,invoiceRef(row.original_invoice),row.original_invoice_date||null]);
 function samePurchase(left:any,right:any){
  if(purchaseFacts(left)!==purchaseFacts(right))return false;
@@ -188,7 +189,7 @@ export async function workbookAction(tx:any,a:any,p:any,storage:any):Promise<any
   if(globalConflicts.has(n.source_row)){rejected.push({row:n.source_row,raw:n.raw,reason:'This supplier and invoice reference already exist elsewhere in Nexus or have an unreversed posting. Resolve the duplicate before importing.'});continue;}
   if(cross.has(refParty(n.row))||n.row.party_pin&&cross.has(invoiceIdentity(n.row))){rejected.push({row:n.source_row,raw:n.raw,reason:'This supplier reference already exists in another cost dataset. Review the existing entry to avoid counting expenditure twice.'});continue;}
   const id=invoiceIdentity(n.row),line=String(n.row.line_id||'').trim();
-  const priorInvoices=n.row.party_pin&&priorByInvoice.get(id)?.filter(r=>!line||!r.line_id||String(r.line_id)===line||r.date!==n.row.date);
+  const priorInvoices=n.row.party_pin&&priorByInvoice.get(id)?.filter(r=>(!line||!r.line_id||String(r.line_id)===line||r.date!==n.row.date)&&!differentRate(r,n.row));
   if(priorInvoices?.length){
    if(priorInvoices.length===1&&samePurchase(priorInvoices[0],n.row))duplicates++;
    else rejected.push({row:n.source_row,raw:n.raw,reason:'This supplier and invoice already exist with a different date, amount or credit link, or more than one line. Reconcile the existing purchase before applying a correction.'});

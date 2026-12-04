@@ -111,3 +111,14 @@ test('files that are neither the 14-column template nor the source layout are st
  assert.equal(purchaseUploadProfile(srcSheet([['a','b'],['c','d']])),null);
  assert.throws(()=>purchaseUploadProfile(srcSheet([['a','b'],['c','d']]),true),/Column A/);
 });
+import {purchaseLineRate} from '../supabase/functions/staff-workspace-v12/purchase-upload.mjs';
+test('one supplier invoice filed on the 16%, 8%, 0% and Exempt sheets gives four separate lines that total the source',()=>{
+ const lines=[['16%',1000,160],['8%',-43255.52,-3460.44],['0%',500,0],['Exempt',250,0]];
+ const out=lines.map(([rate,net,vat])=>{const v=row();v[1]='P000591167T';v[3]='2026-04-10';v[4]='0110396110000557816';v[5]='ETIMS/TIMS purchases';v[7]=net;v[8]=vat;v[9]=Math.round((net+vat)*100)/100;return {rate,n:normalizePurchaseUpload(v,rate,'2026-04-01','2026-04-30')};});
+ for(const o of out){assert.deepEqual(o.n.issues,[],o.rate);assert.equal(purchaseLineRate(o.n.row),o.rate);}
+ assert.equal(new Set(out.map(o=>o.n.key)).size,4,'same PIN, invoice and description on different rate sheets must not share a row key');
+ const total=out.reduce((t,o)=>t+o.n.row.amount,0);assert.equal(Math.round(total*100)/100,Math.round(lines.reduce((t,l)=>t+l[1],0)*100)/100,'accepted net equals the source net');
+ const again=normalizePurchaseUpload(Object.assign(row(),{1:'P000591167T',3:'2026-04-10',4:'0110396110000557816',5:'ETIMS/TIMS purchases',7:1000,8:160,9:1160}),'16%','2026-04-01','2026-04-30');
+ assert.equal(again.key,out[0].n.key,'re-importing the same 16% line still matches its earlier key, so true duplicates are still caught');
+ assert.equal(purchaseLineRate({vat_category:'Unconfirmed',source_vat_category:'8%'}),'8%');assert.equal(purchaseLineRate({vat_category:'Unconfirmed'}),'');
+});
