@@ -1,6 +1,6 @@
--- Staff can create chat groups and manage the groups they created.
+-- Partners and Managers can create chat groups and manage the groups they created.
 -- Before: only a System Administrator could create a group or change its members. Everyone else saw an empty Groups tab.
--- Now: any active staff member except an Intern can create a group. The creator is a member and can add or remove members of that group.
+-- Now: an active Partner or Manager can create a group. The creator is a member and can add or remove members of that group.
 -- Rules that stay: a group needs at least two other members; people are chosen from the colleagues the creator can already chat with
 -- (the same list as a one-to-one chat); a System Administrator still creates and manages any group, and is not made a member of a group
 -- they did not join. Nobody can read a group they are not in.
@@ -11,7 +11,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$
  WHERE s.deleted_at IS NULL AND s.access_status='Active' AND (s.contract_end_date IS NULL OR s.contract_end_date>=(now() AT TIME ZONE 'Africa/Nairobi')::date)
   AND (
    erp_private.is_admin()
-   OR ((erp_private.actor()).category_code IN ('PARTNER','MANAGER','SUPERVISOR','ASSISTANT')
+   OR ((erp_private.actor()).category_code IN ('PARTNER','MANAGER')
        AND s.staff_id<>(erp_private.actor()).staff_id
        AND s.staff_id IN (SELECT c.staff_id FROM erp_private.discussion_candidates() c))
   )
@@ -23,8 +23,8 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
 DECLARE a erp_private.staff_members;cid uuid;n integer;admin boolean;
 BEGIN
  a:=erp_private.actor();admin:=(a.category_code='ADMIN');
- IF auth.uid() IS NULL OR a.staff_id IS NULL OR NOT (admin OR a.category_code IN ('PARTNER','MANAGER','SUPERVISOR','ASSISTANT')) THEN
-  RAISE EXCEPTION 'Only staff other than Interns can create a chat group' USING ERRCODE='42501';
+ IF auth.uid() IS NULL OR a.staff_id IS NULL OR NOT (admin OR a.category_code IN ('PARTNER','MANAGER')) THEN
+  RAISE EXCEPTION 'Only Partners and Managers can create a chat group' USING ERRCODE='42501';
  END IF;
  IF p_title IS NULL OR length(btrim(p_title))<2 OR length(p_title)>100 THEN RAISE EXCEPTION 'Name the group (2 to 100 characters)' USING ERRCODE='22023'; END IF;
  SELECT count(DISTINCT s.staff_id) INTO n FROM erp_private.staff_members s
@@ -52,7 +52,7 @@ BEGIN
  a:=erp_private.actor();admin:=(a.category_code='ADMIN');
  IF auth.uid() IS NULL OR a.staff_id IS NULL THEN RAISE EXCEPTION 'Only a group creator or a System Administrator can change a chat group' USING ERRCODE='42501'; END IF;
  SELECT * INTO c FROM erp_private.discussion_channels WHERE channel_id=p_channel AND kind='Group';
- IF c.channel_id IS NULL OR NOT (admin OR (c.created_by=a.staff_id AND a.category_code IN ('PARTNER','MANAGER','SUPERVISOR','ASSISTANT'))) THEN
+ IF c.channel_id IS NULL OR NOT (admin OR (c.created_by=a.staff_id AND a.category_code IN ('PARTNER','MANAGER'))) THEN
   RAISE EXCEPTION 'Only a group creator or a System Administrator can change a chat group' USING ERRCODE='42501';
  END IF;
  -- The creator stays in their own group; an administrator can still remove anyone.

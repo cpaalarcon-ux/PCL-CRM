@@ -3,8 +3,8 @@ import {callAction} from './call-actions.ts';
 import {attachmentLimit,lockAttachment} from './messenger-attachments.ts';
 export const REACTIONS=['👍','❤️','😂','😮','🙏','✅'];
 const one=(r:any[])=>{if(!r.length)fail(403,'This internal discussion is not available to your account.');return r[0];};
-// Any staff member except an Intern can start a group and manage the groups they created; the database checks who created which group.
-const groupStaff=(a:any)=>{if(!['ADMIN','PARTNER','MANAGER','SUPERVISOR','ASSISTANT'].includes(a.category_code))fail(403,'Interns cannot create or manage chat groups.');};
+// Partners and Managers (and System Administrators) can start a group and manage the groups they created; the database checks who created which group.
+const groupStaff=(a:any)=>{if(!['ADMIN','PARTNER','MANAGER'].includes(a.category_code))fail(403,'Only Partners and Managers can create or manage chat groups.');};
 const visible=async(tx:any,id:string)=>one(await tx`select * from erp_private.discussion_channels where channel_id=${id}::uuid`);
 export async function discussionAction(tx:any,a:any,p:any,canArea:(area:string)=>boolean|Promise<boolean>=()=>true){
  const taskLink=async(id:string)=>await canArea('projects')?(await tx`select task_id,task_name from erp_private.tasks where task_id=${id}::uuid and deleted_at is null`)[0]:null;

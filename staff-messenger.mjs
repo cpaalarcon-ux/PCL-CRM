@@ -34,7 +34,7 @@ export function createMessenger(ctx){
  let timer=null,callTimer=null,client=null,subscription=null,userSub=null,userToken=null,userOk=false,generation=0,mounted=false,baselined=false,baseTitle=null,unlockBound=false;
  let sourceMessage=null;
  const prefs=loadPrefs(),beeper=createBeeper(window),calls=createCalls({request,notice,beeper,ringPrefs:()=>callRingPrefs(prefs),onChange:()=>paintBadge(),host:()=>panel()?.open?panel():document.body}),groupCalls=createGroupCalls({request,notice,esc,host:()=>panel()?.open?panel():document.body}),viewingId=()=>state.open&&state.view==='thread'&&document.visibilityState==='visible'?state.selected:null;
- const isAdmin=()=>d()?.me?.category_code==='ADMIN',isIntern=()=>d()?.me?.category_code==='INTERN',canGroup=()=>!!d()?.me&&!isIntern();
+ const isAdmin=()=>d()?.me?.category_code==='ADMIN',isIntern=()=>d()?.me?.category_code==='INTERN',canGroup=()=>['ADMIN','PARTNER','MANAGER'].includes(d()?.me?.category_code);
  const nairobi='Africa/Nairobi';
  const dayKey=new Intl.DateTimeFormat('en-CA',{timeZone:nairobi});
  const timeFormat=new Intl.DateTimeFormat('en-GB',{timeZone:nairobi,hour:'2-digit',minute:'2-digit'});
@@ -104,7 +104,7 @@ export function createMessenger(ctx){
   const cancel=pendingShare?'<button type="button" data-msgr="cancel-share">Cancel sharing</button>':'';
   const manage=canGroup()?`<button type="button" data-msgr="tab" data-id="${state.tab==='chats'?'groups':'chats'}">${state.tab==='chats'?(isAdmin()?'Manage groups':'My groups'):'Back to conversations'}</button>`:'';
   if(canGroup()&&state.tab==='groups')return header(isAdmin()?'Manage groups':'My groups',isAdmin()?'Staff group membership':'Groups you belong to or created')+`<div class="messenger-actions">${manage}<button type="button" class="messenger-primary" data-msgr="group-new">New group</button></div><div class="messenger-scroll" id="messengerBody"></div>`;
-  return `<div class="messenger-actions"><input type="search" id="messengerSearch" placeholder="Search conversations" aria-label="Search conversations" value="${esc(state.query)}">${isIntern()?'':'<button type="button" class="messenger-primary" data-msgr="new">New chat</button><button type="button" data-msgr="group-new">New group</button>'}</div>
+  return `<div class="messenger-actions"><input type="search" id="messengerSearch" placeholder="Search conversations" aria-label="Search conversations" value="${esc(state.query)}">${isIntern()?'':'<button type="button" class="messenger-primary" data-msgr="new">New chat</button>'}${canGroup()?'<button type="button" data-msgr="group-new">New group</button>':''}</div>
    <div class="messenger-tabs" role="group" aria-label="Filter conversations">${filters.map(name=>`<button type="button" data-msgr="filter" data-id="${name}" aria-pressed="${state.filter===name}">${name}</button>`).join('')}</div>
    ${manage||cancel?`<div class="messenger-manage">${manage}${cancel}</div>`:''}<div class="messenger-scroll" id="messengerBody"></div>`;
  }
