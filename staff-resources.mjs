@@ -15,16 +15,23 @@ export const TEMPLATES=[
  {area:'Bank',file:'/templates/Bank_Monthly_Totals_Workbook.xlsx',label:'Five-bank monthly totals and adjustments',about:'Statement credits, bank charges and finance costs by bank and month, with non-trade credits, bounced cheques and receipt corrections.'},
  {area:'Clients',file:'/templates/Client_Import_Template.xlsx',label:'Client import',about:'Many clients at once: details, KYC, contacts, owners, branches, obligations and engagements.'}
 ];
-export function resourcesView(canChange=false,role=''){
- return `<div id="resourcesBody"><p class="muted">Reference material for everyone. Nothing here changes a client's records.</p>`+(role?roleGuidesCard(role):'')+
+export const remindersCard=(prefs={})=>`<section class="card settings-card" id="remindersCard"><div class="section-head"><div class="settings-card-text"><h2>My reminders by email or WhatsApp</h2><p class="muted">Your in-app notices can also be queued for email or WhatsApp. Sending is not connected yet, so nothing is sent for now; your choices are kept for when it is.</p></div></div><div class="grid"><label>Email address<input id="remEmail" type="email" maxlength="200" value="${esc(prefs.email||'')}" autocomplete="off"></label><label class="inline"><input id="remEmailOn" type="checkbox"${prefs.email_on?' checked':''}> Queue email reminders</label><label>WhatsApp number (with country code, for example +254700000000)<input id="remWa" type="tel" maxlength="30" value="${esc(prefs.whatsapp||'')}" autocomplete="off"></label><label class="inline"><input id="remWaOn" type="checkbox"${prefs.whatsapp_on?' checked':''}> Queue WhatsApp reminders</label></div><div class="actions"><button type="button" data-suite="reminders-save">Save my reminder choices</button></div></section>`;
+export function resourcesView(canChange=false,role='',prefs={}){
+ return `<div id="resourcesBody"><p class="muted">Reference material for everyone. Nothing here changes a client's records.</p>`+(role?roleGuidesCard(role):'')+(role?remindersCard(prefs):'')+
   `<section class="card settings-card"><div class="section-head"><div class="settings-card-text"><h2>Chart of accounts</h2><p class="muted">Search accounts by code or name.${canChange?' New accounts are added in Settings and stay Draft until a Partner activates them.':' Managers and Partners add new accounts.'}</p></div><div class="actions"><button type="button" data-accounting="catalog">Search chart of accounts</button></div></div></section>`+
   `<section class="card settings-card" id="templatesCard"><div class="section-head"><div class="settings-card-text"><h2>Upload templates</h2><p class="muted">Choose the template you need, fill it in, then upload it from the client\'s engagement. Templates carry headings and lists only, never client data. Leave unused cells blank; do not type N/A.</p></div></div><table class="table"><thead><tr><th>Area</th><th>Template</th><th>Used for</th><th></th></tr></thead><tbody>${TEMPLATES.map(t=>`<tr><td>${esc(t.area)}</td><td>${esc(t.label)}</td><td>${esc(t.about)}</td><td><a class="button" href="${esc(t.file)}" download>Download</a></td></tr>`).join('')}</tbody></table></section></div>`;
 }
 export function createResourcesUI(ctx){
  const {modal}=ctx;
  async function handle(action){
+  if(action==='reminders-save'){
+   const v=id=>document.querySelector(id);
+   await ctx.request({action:'reminder_prefs_save',email:v('#remEmail').value.trim(),whatsapp:v('#remWa').value.trim(),email_on:v('#remEmailOn').checked,whatsapp_on:v('#remWaOn').checked});
+   ctx.notice('Your reminder choices are saved. Nothing is sent until sending is connected.');return true;
+  }
   if(action!=='resources-open')return false;
-  modal('Resources',resourcesView(['PARTNER','MANAGER'].includes(ctx.data().me?.category_code),ctx.data().me?.category_code||''));
+  let prefs={};try{prefs=(await ctx.request({action:'reminder_prefs'})).prefs||{};}catch{}
+  modal('Resources',resourcesView(['PARTNER','MANAGER'].includes(ctx.data().me?.category_code),ctx.data().me?.category_code||'',prefs));
   return true;
  }
  return {handle};

@@ -21,3 +21,7 @@ test('text is escaped and the viewer\'s own guide comes first',()=>{
  assert.match(resourcesView(false,'ASSISTANT'),/Guide for your role/);
  assert.doesNotMatch(resourcesView(false),/Guide for your role/);
 });
+test('Resources shows the reminder choices form, with sending stated as not connected',()=>{
+ const html=resourcesView(false,'MANAGER',{email:'a@b.co',email_on:true});
+ assert.match(html,/id="remEmail"[^>]*value="a@b\.co"/);assert.match(html,/data-suite="reminders-save"/);assert.match(html,/Sending is not connected yet/);
+});
