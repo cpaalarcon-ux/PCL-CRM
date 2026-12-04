@@ -3,6 +3,7 @@
 // comes from the approved comparatives (profit or loss) and the approved opening balances (financial position). Nothing is estimated: an account
 // with no approved line, or a missing comparative, is reported and never shown as zero.
 import {mapInForce} from './annual-pack-rules.mjs';
+import {lineReferences} from './annual-pack-line-refs.mjs';
 
 const cents=v=>Math.round(Number(v||0)*100);
 export const UNITS={'Whole shillings':100,'Thousands':100000};
@@ -111,7 +112,7 @@ export function buildStatements({lineDefs,maps,tb,startsOn,endsOn,asOf,rounding=
  if(!pri)problems.push('There are no approved prior-year profit or loss comparatives, so that column is not shown.');
  if(!po)problems.push('There are no approved prior-year opening balances, so that column is not shown.');
  if(priorProblem)problems.push('Some prior-year opening balances are not on a statement line.');
- return {
+ const out={
   period:{starts_on:String(startsOn).slice(0,10),ends_on:String(endsOn).slice(0,10),as_of:at},
   presentation:{currency:'KES',rounding:UNITS[rounding]?rounding:'Whole shillings',unit_label:unit===100?'KES':'KES thousands'},
   profit_or_loss:{title:'Statement of profit or loss',rows:pl.rows,has_prior:!!pri,profit:pl.profit,prior_profit:pl.prior_profit},
@@ -121,4 +122,6 @@ export function buildStatements({lineDefs,maps,tb,startsOn,endsOn,asOf,rounding=
   problems,
   complete:problems.length===0
  };
+ out.line_references=lineReferences(out);
+ return out;
 }
