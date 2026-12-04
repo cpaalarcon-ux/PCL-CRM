@@ -23,7 +23,8 @@ function shares(raw){
 }
 // rows: [{row,values}] with the sheet's own column names (client_kra_pin, client_name, full_name, identity_reference, owner_kra_pin, ownership_percentage,
 // control_basis, identity_type, nationality, direct_or_indirect, is_pep). Returns {errors,notices,clients}. Nothing is ignored silently.
-export function checkOwnerRows(rows){
+// allowEmpty: the workbook carries contacts, so an owners sheet with headings and no rows is accepted.
+export function checkOwnerRows(rows,allowEmpty=false){
  const errors=[],notices=[],byClient=new Map();
  const err=(row,column,issue,suggestion=null)=>errors.push({row,column:'Beneficial Owners · '+column,issue,suggestion});
  const note=(row,column,issue)=>notices.push({row,column:'Beneficial Owners · '+column,issue,suggestion:null});
@@ -58,7 +59,7 @@ export function checkOwnerRows(rows){
   c.total=round2(total);
   if(complete&&Math.abs(total-100)>SHARE_TOLERANCE)err(c.row,'ownership_percentage',`${c.name||c.pin}: the owners’ shares add to ${round2(total)}%. They must total 100%.`,'Correct the shares, or add the owner who holds the rest.');
  }
- if(!clients.length&&!errors.length)errors.push({row:2,column:'Beneficial Owners',issue:'The Beneficial Owners sheet has no owners.',suggestion:'Enter at least one owner.'});
+ if(!clients.length&&!errors.length&&!allowEmpty)errors.push({row:2,column:'Beneficial Owners',issue:'The Beneficial Owners sheet has no owners.',suggestion:'Enter at least one owner.'});
  return {errors,notices,clients};
 }
 // Contacts sheet (client_kra_pin, full_name, job_title, email_address, phone_number, role_in_decision). A row with no name is not a contact and is left out with a notice.

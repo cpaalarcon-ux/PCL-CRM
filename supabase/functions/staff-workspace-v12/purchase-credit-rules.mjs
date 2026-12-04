@@ -20,17 +20,24 @@ export function assertCreditApproval(actor, source, review) {
 
 export function creditDateConflicts(credits, invoices) {
  const dates = new Map();
- const key = (pin, invoice) => JSON.stringify([String(pin).toUpperCase(), String(invoice).trim().replace(/^\|/, '').toUpperCase()]);
+ const invoiceKey = invoice => String(invoice).trim().replace(/^\|/, '').toUpperCase();
+ const supplierKey = pin => String(pin ?? '').trim().toUpperCase();
  for (const invoice of invoices) {
   if (!(invoice.amount > 0) || !invoice.invoice || !invoice.date) continue;
-  const id = key(invoice.party_pin, invoice.invoice);
-  if (!dates.has(id)) dates.set(id, new Set());
-  dates.get(id).add(invoice.date);
+  const id = invoiceKey(invoice.invoice), supplier = supplierKey(invoice.party_pin);
+  if (!dates.has(id)) dates.set(id, new Map());
+  const suppliers = dates.get(id);
+  if (!suppliers.has(supplier)) suppliers.set(supplier, new Set());
+  suppliers.get(supplier).add(invoice.date);
  }
  return credits.flatMap(({source_row, row}) => {
   if (!(row.amount < 0) || !row.original_invoice || !row.original_invoice_date) return [];
-  const matching = dates.get(key(row.party_pin, row.original_invoice));
-  if (!matching || (matching.size === 1 && matching.has(row.original_invoice_date))) return [];
-  return [{row: source_row, invoice: row.invoice, recorded_date: row.original_invoice_date, invoice_dates: [...matching].sort()}];
+  const suppliers = dates.get(invoiceKey(row.original_invoice));
+  if (!suppliers) return [];
+  const matching = suppliers.get(supplierKey(row.party_pin));
+  if (matching?.size === 1 && matching.has(row.original_invoice_date)) return [];
+  const conflict = {row: source_row, invoice: row.invoice, recorded_date: row.original_invoice_date, invoice_dates: [...(matching || [])].sort()};
+  if (!matching) conflict.reason = 'The original invoice reference matches a different supplier. Check the supplier and original reference.';
+  return [conflict];
  });
 }

@@ -1,5 +1,6 @@
 import {fail,text,choice,date,uuid} from './validation.mjs';
 import {number,amount,round,graduatedTax} from './suite-rules.mjs';
+import {purchaseToleranceCents} from './purchase-upload.mjs';
 
 export const taxKinds=['VAT','PAYE','Company','Partnership','Individual','TOT','MRI','WHT','CGT','Housing levy','SHIF','NSSF','NITA','Fringe benefit','Deemed interest'];
 // Client profile positions are broader than computable tax-case kinds. The extra
@@ -160,7 +161,9 @@ export function registryParameters(type,p){
 export function vatRuleCheck(row,rate){
  const n=row.normalized||{},vat=Number(n.vat||0),base=Number(n.amount||0),expected=round(base*Number(rate.parameters.rate||0)/100);
  if(['Exempt','Outside scope'].includes(rate.parameters.treatment)&&row.decision==='Eligible')return 'Exempt/outside-scope expenditure cannot be marked eligible for input VAT.';
- if(Math.abs(vat-expected)>.02&&!row.vat_difference_reason)return `Imported VAT ${vat} differs from ${rate.rate_key} calculation ${expected}; correct the source or record the reviewer-supported basis.`;
+ const difference=Math.abs(Math.round(vat*100)-Math.round(expected*100));
+ const tolerance=row.dataset==='Purchases'?purchaseToleranceCents:2;
+ if(difference>tolerance&&!row.vat_difference_reason)return `Imported VAT ${vat} differs from ${rate.rate_key} calculation ${expected}; correct the source or record the reviewer-supported basis.`;
  return null;
 }
 export function payrollFromRules(inputs,rules){

@@ -311,7 +311,7 @@ async function annualWorkbook({client,st,mark,banner,signedOff,asOf}:any){
   for(const r of blk.rows){const row=w.addRow([r.label,r.kind==='heading'?null:r.current??null,...(blk.has_prior?[r.kind==='heading'?null:r.prior??'Not available']:[])]);row.font={name:'Arial',size:9,bold:['heading','subtotal','total'].includes(r.kind)};row.eachCell((c:any)=>{if(typeof c.value==='number')c.numFmt=fmt;});}
   w.columns.forEach((c:any,i:number)=>{c.width=i?18:56;});};
  const S=st.statements;
- lines(sheet('Profit or loss',S.profit_or_loss.title),S.profit_or_loss);lines(sheet('Financial position',S.financial_position.title),S.financial_position);
+ lines(sheet('Profit or loss',S.profit_or_loss.title),S.profit_or_loss);if(S.other_comprehensive_income)lines(sheet('Other comprehensive income',S.other_comprehensive_income.title),S.other_comprehensive_income);lines(sheet('Financial position',S.financial_position.title),S.financial_position);
  if(S.changes_in_equity){const w=sheet('Changes in equity',S.changes_in_equity.title);for(const [label,blk] of [[`Year ended ${S.period.ends_on}`,S.changes_in_equity.current],['Prior year',S.changes_in_equity.prior]] as any[]){if(!blk)continue;w.addRow([label]).font={name:'Arial',size:9,bold:true};w.addRow(['',...blk.columns.map((c:any)=>c.label),'Total']).font={name:'Arial',size:9,bold:true};for(const r of blk.rows){const row=w.addRow([r.label,...blk.columns.map((c:any)=>r.cells[c.code]||0),r.total]);row.font={name:'Arial',size:9};row.eachCell((c:any)=>{if(typeof c.value==='number')c.numFmt=fmt;});}w.addRow([]);}w.columns.forEach((c:any,i:number)=>{c.width=i?18:46;});}
  if(S.cash_flow)lines(sheet('Cash flows',S.cash_flow.title),S.cash_flow);
  if(S.notes&&S.notes.items.length){const w=sheet('Notes',S.notes.title);

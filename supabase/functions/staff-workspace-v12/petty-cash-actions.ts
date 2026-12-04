@@ -2,7 +2,7 @@ import {fail,text,uuid,choice} from './validation.mjs';
 import {day,round} from './suite-rules.mjs';
 // Petty cash floats, firm and client costs, and top-ups. See migration 20261219220000_petty_cash.sql for the rules.
 // Register only: nothing here posts a journal. The database functions repeat every rule below.
-const ACTIONS=['petty_cash_overview','petty_cash_float_open','petty_cash_float_close','firm_expense_add','firm_expense_decide','firm_expense_reverse','petty_cash_topup_request','petty_cash_topup_decide','petty_cash_count_add'];
+const ACTIONS=['petty_cash_overview','petty_cash_float_open','petty_cash_float_close','firm_expense_add','firm_expense_decide','firm_expense_reverse','petty_cash_topup_request','petty_cash_topup_decide','petty_cash_count_add','invoice_unbilled_costs'];
 export const EXPENSE_CATEGORIES=['Transport','Government fees and searches','Stamp duty','Stationery and printing','Courier and postage','Communication','Meals and refreshments','Other'];
 export const PAYMENT_METHODS=['Petty cash','Bank transfer','Cheque','Client paid directly'];
 const nairobi=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi'}).format(new Date());
@@ -11,6 +11,10 @@ const optUuid=(v:any)=>v===undefined||v===null||v===''?null:uuid(v);
 
 export async function pettyCashAction(tx:any,a:any,p:any):Promise<any>{
  if(!ACTIONS.includes(p.action))return undefined;
+ if(p.action==='invoice_unbilled_costs'){
+  const cid=uuid(p.client_id);
+  return {costs:await tx`select e.expense_id,e.expense_date,e.category,e.description,e.amount from erp_private.firm_expenses e where e.client_id=${cid} and e.billable and e.status='Approved' and e.payment_method<>'Client paid directly' and e.billed_invoice_id is null order by e.expense_date,e.prepared_at`};
+ }
  if(p.action==='petty_cash_overview'){
   const floats=await tx`select f.float_id,f.firm_id,fm.firm_code,f.name,f.float_amount,f.status,f.custodian_id,s.full_name custodian_name,f.funding_reference,f.opened_at,
     erp_private.petty_cash_balance(f.float_id) balance,erp_private.petty_cash_unreplenished(f.float_id) unreplenished,

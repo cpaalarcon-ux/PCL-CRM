@@ -38,6 +38,8 @@ test('owner workbook rules: every owner has a share and each client totals 100%'
  const idn=checkOwnerRows(rowsOf([owner('P000000021A','Fictional One Ltd','Fictional Amina Otieno',100,{identity_reference:'29384756',identity_type:'Company registration'})]));
  assert.deepEqual(idn.errors,[]);assert.ok(!JSON.stringify(idn.clients).includes('29384756'));assert.match(JSON.stringify(idn.notices),/identity-document number\. It was ignored/);assert.match(JSON.stringify(idn.notices),/Company registration/);assert.equal(idn.clients[0].owners[0].identity_type,null);
  assert.match(JSON.stringify(checkOwnerRows([]).errors),/no owners/);
+ // Contacts-only load: an empty owners sheet is accepted when the caller says contacts are present.
+ assert.deepEqual(checkOwnerRows([],true),{errors:[],notices:[],clients:[]});
  assert.equal(NOT_SIGHTED,onboarding.NOT_SIGHTED,'the same wording as the onboarding form uses');
  // Contacts: a row with no name is left out with a notice; a named contact needs an email or phone.
  const c=checkContactRows([{row:2,values:{client_kra_pin:'P000000021A',full_name:'Fictional Ken',job_title:'Director',email_address:'KEN@Example.com',phone_number:'0710853151',role_in_decision:'Decision maker'}},
