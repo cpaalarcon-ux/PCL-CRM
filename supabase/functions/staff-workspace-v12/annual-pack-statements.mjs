@@ -74,6 +74,21 @@ function sfpStatement({lineDefs,cur,priorOpen,unit,profitCents}){
  return {rows,assets,equity_and_liabilities:el};
 }
 
+// Other comprehensive income. The only item the ERP can place there is the revaluation surplus, so the statement exists only when that line has a balance
+// at either year end. The movement is the difference between the two year-end positions (exact, in cents). Nothing is shown for the prior year: the ERP
+// does not hold last year's other comprehensive income, and a figure is never invented. The reader is told what to check.
+export const OCI_CHECK='Other comprehensive income here is the movement in the revaluation surplus between the two year-end positions. If part of that movement was a transfer to retained earnings, or a share of a revaluation of an associate, the figure must be corrected before the statements are approved.';
+function ociStatement({cur,priorOpen,profitCents,priorProfit,unit}){
+ const REVAL='SFP.REVAL',now=cur.get(REVAL)||0,was=priorOpen?(priorOpen.get(REVAL)||0):null;
+ if(was===null||(!now&&!was))return null;
+ const oci=now-was,profit=roundTo(profitCents,unit),o=roundTo(oci,unit);
+ return {title:'Statement of other comprehensive income',has_prior:false,check:OCI_CHECK,oci:o,total_comprehensive_income:profit+o,
+  rows:[{kind:'line',label:'Profit for the year',code:'OCI.PROFIT',current:profit,prior:null},{kind:'heading',label:'Other comprehensive income'},
+   {kind:'line',label:'Revaluation surplus: movement for the year',code:'OCI.REVAL',current:o,prior:null},
+   {kind:'subtotal',label:'Other comprehensive income for the year',current:o,prior:null},
+   {kind:'total',label:'Total comprehensive income for the year',current:profit+o,prior:null}]};
+}
+
 // Input: {lineDefs,maps,tb,startsOn,endsOn,asOf,rounding,priorPl:[{line_code,amount}]|null,priorOpening:[{line_code,net}]|null}
 // priorPl amounts carry their natural sign (income and costs both positive). priorOpening net is debit positive, grouped by statement line.
 export function buildStatements({lineDefs,maps,tb,startsOn,endsOn,asOf,rounding='Whole shillings',priorPl=null,priorOpening=null}){
@@ -101,6 +116,7 @@ export function buildStatements({lineDefs,maps,tb,startsOn,endsOn,asOf,rounding=
   period:{starts_on:String(startsOn).slice(0,10),ends_on:String(endsOn).slice(0,10),as_of:at},
   presentation:{currency:'KES',rounding:UNITS[rounding]?rounding:'Whole shillings',unit_label:unit===100?'KES':'KES thousands'},
   profit_or_loss:{title:'Statement of profit or loss',rows:pl.rows,has_prior:!!pri,profit:pl.profit,prior_profit:pl.prior_profit},
+  other_comprehensive_income:ociStatement({cur:by,priorOpen:po,profitCents,unit}),
   financial_position:{title:'Statement of financial position',rows:sfp.rows,has_prior:!!po,assets:sfp.assets,equity_and_liabilities:sfp.equity_and_liabilities},
   checks:{balanced:difference===0,difference:difference/100,unmapped,excluded,unresolved,has_prior_pl:!!pri,has_prior_position:!!po},
   problems,
