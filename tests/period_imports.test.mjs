@@ -193,6 +193,46 @@ test('Period imports: summary-only storage, overlap replacement, independent rev
   await assert.rejects(()=>as('MANAGER',a=>taxAction(tx,a,{action:'tax_row_review',row_id:row.row_id,revision:saved.revision,decision:'Unresolved',reason:'Fictional independent review'})),/Another reviewer/);
   await tx`update erp_private.workbook_batches set archived_at=now(),archived_by=${actors.MANAGER.staff_id},archive_reason='Isolate VAT correction fixture' where document_id in (${old},${source})`;
  });
+ await t.test('a credit for a period before the opening balances is recorded once as a prior-period adjustment and never mapped',async()=>{
+  const lineOf=(code,debit,credit)=>({account_code:code,debit,credit,source_status:'Confirmed',source_reference:'Fictional source'});
+  const doc2=(name,csv)=>doc(name,csv);
+  const old=await doc2('prior-credits.csv',[purchaseUploadHeaders.join(','),'Local,P000000002B,Prior supplier,2026-10-08,PPA-CN-1,Return,,-100,-16,-116,PPA-INV-1,2025-08-04,,','Local,P000000002B,Prior supplier,2026-10-09,PPA-CN-2,Return,,-200,-32,-232,PPA-INV-2,2025-09-04,,','Local,P000000002B,Prior supplier,2026-10-10,PPA-CN-3,Return,,-50,-8,-58,PPA-INV-3,2026-10-03,,'].join('\n'));
+  const input={action:'workbook_commit',period_start:'2026-10-01',period_end:'2026-10-31',confirmed_client_id:C};
+  const run=(role,p)=>as(role,a=>workbookAction(tx,a,p,storage));
+  const first=await run('ASSISTANT',{...input,document_id:old,vat_category:'16%'});
+  const rows=await tx`select * from erp_private.workbook_rows where batch_id=${first.batch_id} order by source_row`;
+  const [r1,r2,r3]=rows;
+  const base=r=>({action:'workbook_prior_period_propose',row_id:r.row_id,revision:r.revision,treatment:'ALREADY_IN_OPENING_TB',net_in_opening_tb:true,reason:'Fictional: the opening TB was prepared net of this credit'});
+  // The opening date is needed first.
+  await assert.rejects(()=>run('MANAGER',base(r1)),/opening trial balance first/);
+  const ppaPeriod=(await tx`select period_id from erp_private.ledger_periods where project_id=${P} and starts_on='2026-01-01'`)[0]||await ledger('MANAGER',{action:'ledger_period_create',starts_on:'2026-01-01',ends_on:'2026-12-31'});
+  const opening=await ledger('ASSISTANT',{action:'ledger_journal_save',period_id:ppaPeriod.period_id,kind:'Opening',reference:'OPEN-PPA',journal_date:'2026-01-01',evidence:'Fictional approved TB',lines:[lineOf('10000',1000,0),lineOf('30000',0,1000)]});
+  assert.ok(opening.journal_id);
+  await assert.rejects(()=>run('ASSISTANT',base(r1)),/Manager or Partner/);
+  await assert.rejects(()=>run('MANAGER',base(r3)),/normal current-year credit/);
+  await assert.rejects(()=>run('MANAGER',{...base(r1),net_in_opening_tb:false}),/already in the opening trial balance/);
+  await assert.rejects(()=>run('MANAGER',{...base(r1),treatment:'ADJUST_OPENING_VAT'}),/positive amount/);
+  const flagged=await run('MANAGER',base(r1));assert.equal(flagged.status,'PROPOSED');
+  await assert.rejects(()=>run('MANAGER',base(r1)),/duplicate|unique/);
+  // Mapping is blocked while the adjustment is live; the view shows it.
+  await assert.rejects(()=>tx`update erp_private.workbook_rows set account_code='50000',route=1,category_code='STOCK' where row_id=${r1.row_id}`,/before the opening balances/);
+  const [shown]=await as('MANAGER',()=>tx`select prior_period_treatment,prior_period_status,original_invoice_date::text d from erp_private.purchase_ledger_items where row_id=${r1.row_id}`);
+  assert.equal(shown.prior_period_treatment,'ALREADY_IN_OPENING_TB');assert.equal(shown.prior_period_status,'PROPOSED');assert.equal(shown.d,'2025-08-04');
+  await assert.rejects(()=>run('MANAGER',{action:'workbook_prior_period_decide',adjustment_id:flagged.adjustment_id,decision:'APPROVED',reason:'Fictional own approval attempt'}),/Another reviewer/);
+  const approved=await run('PARTNER',{action:'workbook_prior_period_decide',adjustment_id:flagged.adjustment_id,decision:'APPROVED',reason:'Fictional: agreed to the opening TB note'});
+  assert.equal(approved.status,'APPROVED');
+  await assert.rejects(()=>run('PARTNER',{action:'workbook_prior_period_decide',adjustment_id:flagged.adjustment_id,decision:'REJECTED',reason:'Fictional second decision'}),/already been decided/);
+  assert.equal((await run('PARTNER',{action:'workbook_prior_period_list',project_id:P})).opening_vat_bf_adjustment,0);
+  // A treatment that changes the opening VAT: counted once, the opening journal untouched.
+  const before=(await tx`select revision from erp_private.ledger_journals where journal_id=${opening.journal_id}`)[0].revision;
+  const adj=await run('MANAGER',{...base(r2),treatment:'ADJUST_OPENING_VAT',direction:'REDUCE_CREDIT_BF',vat_amount:32});
+  await run('PARTNER',{action:'workbook_prior_period_decide',adjustment_id:adj.adjustment_id,decision:'APPROVED',reason:'Fictional: VAT credit brought forward reduced'});
+  const list=await run('PARTNER',{action:'workbook_prior_period_list',project_id:P});
+  assert.equal(list.opening_vat_bf_adjustment,-32);assert.equal(list.items.length,2);
+  assert.equal(Number((await tx`select revision from erp_private.ledger_journals where journal_id=${opening.journal_id}`)[0].revision),Number(before));
+  await assert.rejects(()=>tx`update erp_private.prior_period_adjustments set vat_amount=1 where adjustment_id=${adj.adjustment_id}`,/final/);
+  await tx`update erp_private.workbook_batches set archived_at=now(),archived_by=${actors.MANAGER.staff_id},archive_reason='Isolate prior-period fixture' where document_id=${old}`;
+ });
  await t.test('purchase references cannot be imported twice under either client, but different suppliers can reuse a reference',async()=>{
   const hiddenClient=id(),hiddenProject=id(),hiddenDoc=id(),hiddenBatch=id(),hiddenRow=id();
   await tx`insert into erp_private.clients(client_id,company_name) values(${hiddenClient},'Unrelated client')`;

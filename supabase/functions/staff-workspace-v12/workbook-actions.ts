@@ -40,6 +40,25 @@ export async function workbookAction(tx:any,a:any,p:any,storage:any):Promise<any
   if(!Number.isInteger(sourceRow)||sourceRow<2||sourceRow>10001)fail(400,'Enter the source worksheet row number.');
   return (await tx`select erp_private.correct_purchase_credit_vat(${uuid(p.row_id)}::uuid,${revision(p.revision)}::bigint,${text(p.source_reference,40)}::text,${sourceRow}::integer) result`)[0].result;
  }
+ if(p.action==='workbook_prior_period_propose'){
+  const treatment=choice(p.treatment,['ALREADY_IN_OPENING_TB','ADJUST_OPENING_VAT']),adjust=treatment==='ADJUST_OPENING_VAT';
+  const vat=adjust?Number(p.vat_amount):null;
+  if(adjust&&(!Number.isFinite(vat)||vat<=0||Math.round(vat*100)!==vat*100))fail(400,'Enter the VAT on the voucher as a positive amount with at most two decimals.');
+  const direction=adjust?choice(p.direction,['REDUCE_CREDIT_BF','INCREASE_CREDIT_BF']):null;
+  if(p.net_in_opening_tb!==true)fail(400,'Confirm that the net amount is already in the opening trial balance. If it is not, the opening balances need a Partner correction first.');
+  const evidence=p.evidence_document_id?uuid(p.evidence_document_id):null;
+  return (await tx`select erp_private.propose_prior_period_adjustment(${uuid(p.row_id)}::uuid,${revision(p.revision)}::bigint,${treatment}::text,${direction}::text,${vat}::numeric,${true}::boolean,${text(p.reason,500)}::text,${evidence}::uuid) result`)[0].result;
+ }
+ if(p.action==='workbook_prior_period_decide'){
+  const decision=choice(p.decision,['APPROVED','REJECTED']);
+  return (await tx`select erp_private.decide_prior_period_adjustment(${uuid(p.adjustment_id)}::uuid,${decision}::text,${text(p.reason,500)}::text) result`)[0].result;
+ }
+ if(p.action==='workbook_prior_period_list'){
+  const pid=uuid(p.project_id);one(await tx`select project_id from erp_private.projects where project_id=${pid}`);
+  const items=await tx`select adjustment_id,row_id,voucher_ref,original_invoice,original_invoice_date,opening_date,treatment,direction,vat_amount,vat_effect,reason,status,proposed_by,proposed_at,decided_by,decided_at,decision_reason from erp_private.prior_period_adjustments where project_id=${pid} order by proposed_at desc limit 500`;
+  const bf=(await tx`select erp_private.opening_vat_bf_adjustment(${pid}::uuid) as amount`)[0].amount;
+  return {items,opening_vat_bf_adjustment:Number(bf)};
+ }
  if(p.action==='workbook_rows'){
   const pid=uuid(p.project_id),offset=Math.max(0,Math.min(100000,Math.trunc(Number(p.offset)||0)));
   const project=one(await tx`select project_id,client_id from erp_private.projects where project_id=${pid}`);
