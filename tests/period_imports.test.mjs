@@ -233,6 +233,30 @@ test('Period imports: summary-only storage, overlap replacement, independent rev
   await assert.rejects(()=>tx`update erp_private.prior_period_adjustments set vat_amount=1 where adjustment_id=${adj.adjustment_id}`,/final/);
   await tx`update erp_private.workbook_batches set archived_at=now(),archived_by=${actors.MANAGER.staff_id},archive_reason='Isolate prior-period fixture' where document_id=${old}`;
  });
+ await t.test('a current-year credit reduces its original invoice, is flagged when it exceeds it, and stays an exception with no invoice',async()=>{
+  const csv=await doc('credit-links.csv',[purchaseUploadHeaders.join(','),
+   'Local,P000000003C,Link supplier,2026-10-05,LNK-INV-1,Purchase,,1000,160,1160,,,,',
+   'Local,P000000003C,Link supplier,2026-10-12,LNK-CN-1,Return,,-400,-64,-464,LNK-INV-1,2026-10-05,,',
+   'Local,P000000003C,Link supplier,2026-10-13,LNK-CN-2,Return,,-700,-112,-812,LNK-INV-1,2026-10-05,,',
+   'Local,P000000003C,Link supplier,2026-10-14,LNK-CN-3,Return,,-50,-8,-58,LNK-MISSING,2026-10-01,,',
+   'Local,P000000004D,Other supplier,2026-10-06,LNK-INV-1,Purchase,,300,48,348,,,,'].join('\n'));
+  const done=await as('ASSISTANT',a=>workbookAction(tx,a,{action:'workbook_commit',period_start:'2026-10-01',period_end:'2026-10-31',confirmed_client_id:C,document_id:csv,vat_category:'16%'},storage));
+  const view=await as('MANAGER',()=>tx`select invoice,supplier_pin,credit_link_role,credit_link_status,credit_invoice_net::float inv,credit_credited_net::float cred,credit_remaining_net::float rem from erp_private.purchase_ledger_items where batch_id=${done.batch_id} order by source_row`);
+  const by=k=>view.find(r=>r.invoice===k&&(k!=='LNK-INV-1'||r.supplier_pin==='P000000003C'));
+  // Both credits together (1,100) are more than the invoice (1,000): the invoice is over-credited and each credit is flagged.
+  assert.deepEqual([by('LNK-INV-1').credit_link_role,by('LNK-INV-1').credit_link_status,by('LNK-INV-1').cred,by('LNK-INV-1').rem],['Invoice','Over-credited',1100,-100]);
+  assert.equal(by('LNK-CN-1').credit_link_status,'Exceeds invoice');assert.equal(by('LNK-CN-2').credit_link_status,'Exceeds invoice');
+  assert.equal(by('LNK-CN-3').credit_link_status,'No matching invoice');assert.equal(by('LNK-CN-3').inv,null);
+  // The same invoice number under another supplier is a different invoice and is not credited.
+  const other=view.find(r=>r.supplier_pin==='P000000004D');assert.equal(other.credit_link_status,null);
+  await tx`update erp_private.workbook_batches set archived_at=now(),archived_by=${actors.MANAGER.staff_id},archive_reason='Isolate credit link fixture' where document_id=${csv}`;
+  // A credit within the invoice is simply matched, and the invoice shows what remains.
+  const ok=await doc('credit-links-ok.csv',[purchaseUploadHeaders.join(','),'Local,P000000005E,Fine supplier,2026-10-05,OK-INV,Purchase,,1000,160,1160,,,,','Local,P000000005E,Fine supplier,2026-10-12,OK-CN,Return,,-400,-64,-464,OK-INV,2026-10-05,,'].join('\n'));
+  const okDone=await as('ASSISTANT',a=>workbookAction(tx,a,{action:'workbook_commit',period_start:'2026-10-01',period_end:'2026-10-31',confirmed_client_id:C,document_id:ok,vat_category:'16%'},storage));
+  const okRows=await as('MANAGER',()=>tx`select invoice,credit_link_status,credit_remaining_net::float rem from erp_private.purchase_ledger_items where batch_id=${okDone.batch_id} order by source_row`);
+  assert.deepEqual(okRows.map(r=>[r.invoice,r.credit_link_status,r.rem]),[['OK-INV','Part credited',600],['OK-CN','Matched',600]]);
+  await tx`update erp_private.workbook_batches set archived_at=now(),archived_by=${actors.MANAGER.staff_id},archive_reason='Isolate credit link fixture 2' where document_id=${ok}`;
+ });
  await t.test('purchase references cannot be imported twice under either client, but different suppliers can reuse a reference',async()=>{
   const hiddenClient=id(),hiddenProject=id(),hiddenDoc=id(),hiddenBatch=id(),hiddenRow=id();
   await tx`insert into erp_private.clients(client_id,company_name) values(${hiddenClient},'Unrelated client')`;
