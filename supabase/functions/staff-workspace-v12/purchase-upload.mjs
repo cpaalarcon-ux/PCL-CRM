@@ -32,6 +32,10 @@ export const purchaseSourceLayoutId='PCL-PURCHASES-SOURCE-1';
 const sourceAliases={purchase_type:['TYPE OF PURCHASE','TYPE OF SUPPLIER','TYPE'],party_pin:['PIN OF PURCHASER','PIN OF SUPPLIER','PIN OF SUPPLIERR','SUPPLIER PIN'],party:['NAME OF PURCHASER','NAME OF SUPPLIER','NAME OF SUPPLIERR','SUPPLIER NAME'],date:['INVOICE DATE'],invoice:['INVOICE NO.','INVOICE NO','INVOICE NUMBER'],description:['DESCRIPTION OF GDS/SRVS','DESCRIPTION OF GOODS/SERVICES','DESCRIPTION'],customs_entry:['CUSTOM ENTRY NUMBER','CUSTOM ENTRY NO.','CUSTOM ENTRY NO','CUSTOMS ENTRY NUMBER'],amount:['TAXABLE VALUE'],vat:['VAT AMOUNT','VAT AMOUNT (16%)','VAT AMOUNT (8%)'],gross:['GROSS AMOUNT','TOTAL INCLUSIVE OF VAT'],original_invoice:['RELV INV NUMBER'],original_invoice_date:['RELV INV DATE'],routing_code:['ROUTING CODE'],tb_code:['T.B CODE','TB CODE']};
 // The VAT rate a line was filed under (its sheet). One supplier invoice can carry lines at 16% and 8% (fuel), and each is a separate line.
 export const purchaseLineRate=row=>String(row.source_vat_category||(row.vat_category==='Unconfirmed'?'':row.vat_category)||'').trim();
+export const purchaseDifferentRate=(a,b)=>{const x=purchaseLineRate(a),y=purchaseLineRate(b);return !!x&&!!y&&x!==y;};
+// One supplier invoice may carry lines at several VAT rates, but only within one VAT period (the client VAT reporting month of the import).
+export const purchaseMonthOf=v=>String(v instanceof Date?v.toISOString():v||'').slice(0,7);
+export const purchaseSamePeriod=(prior,start)=>!prior._period_start||!start||purchaseMonthOf(prior._period_start)===purchaseMonthOf(start);
 export function purchaseSourceLayout(sheet){
  for(let r=1;r<=Math.min(3,sheet.rowCount);r++){
   const titles=Array.from({length:Math.min(sheet.columnCount,20)},(_,j)=>norm(excelValue(sheet.getRow(r).getCell(j+1).value))),cols={};

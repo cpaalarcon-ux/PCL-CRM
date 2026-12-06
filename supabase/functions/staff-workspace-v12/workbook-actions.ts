@@ -7,7 +7,7 @@ import {statementBank,bankRegister} from './bank-accounts.ts';
 import {applyBankRules} from './bank-lines.ts';
 import {reconcileStatement} from './bank-statement.mjs';
 import {detectImportProfile,profilePurchase} from './import-profiles.mjs';
-import {purchaseUploadProfile,purchaseUploadRows,purchaseUploadHeaders,purchaseUploadRates,purchaseDisplayValues,purchasePendingMatch,purchaseUploadId,purchaseReference,purchaseLineRate,validatedPurchaseRows,purchaseUploadSummary,importRowRange} from './purchase-upload.mjs';
+import {purchaseUploadProfile,purchaseUploadRows,purchaseUploadHeaders,purchaseUploadRates,purchaseDisplayValues,purchasePendingMatch,purchaseUploadId,purchaseReference,purchaseLineRate,purchaseDifferentRate,purchaseSamePeriod,purchaseMonthOf,validatedPurchaseRows,purchaseUploadSummary,importRowRange} from './purchase-upload.mjs';
 import {pendingPurchases} from './purchase-pending.ts';
 import {readSourceSheet} from './source-reader.mjs';
 import categories from './purchase-categories.json' with {type:'json'};
@@ -19,7 +19,6 @@ const one=(r:any[])=>{if(!r.length)fail(403,'Document or project unavailable.');
 const hash=async(s:string)=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)))).map(x=>x.toString(16).padStart(2,'0')).join('');
 const invoiceRef=(value:any)=>purchaseReference(value).toUpperCase();
 const invoiceIdentity=(row:any)=>JSON.stringify([String(row.party_pin||'').trim().toUpperCase(),invoiceRef(row.invoice)]);
-const differentRate=(a:any,b:any)=>{const x=purchaseLineRate(a),y=purchaseLineRate(b);return !!x&&!!y&&x!==y;};
 const purchaseFacts=(row:any)=>JSON.stringify([row.date,row.amount,row.vat,invoiceRef(row.original_invoice),row.original_invoice_date||null]);
 function samePurchase(left:any,right:any){
  if(purchaseFacts(left)!==purchaseFacts(right))return false;
@@ -28,10 +27,10 @@ function samePurchase(left:any,right:any){
 }
 async function matchingPurchases(tx:any,clientId:string,references:any[],includeCosts=false){
  const refs=[...new Set(references.map(invoiceRef).filter(Boolean))],rows:any[]=[];
- for(let i=0;i<refs.length;i+=500)rows.push(...await tx`select r.normalized from erp_private.workbook_rows r join erp_private.workbook_batches b using(batch_id)
+ for(let i=0;i<refs.length;i+=500)rows.push(...await tx`select r.normalized,b.period_start from erp_private.workbook_rows r join erp_private.workbook_batches b using(batch_id)
   where r.client_id=${clientId} and (r.dataset='Purchases' or (${includeCosts} and r.dataset in ('Expenditure','Non-eTIMS'))) and r.parent_row_id is null and b.archived_at is null
   and upper(ltrim(r.normalized->>'invoice','|'))=any(${tx.array(refs.slice(i,i+500))}::text[])`);
- return rows.map(r=>r.normalized);
+ return rows.map(r=>({...r.normalized,_period_start:r.period_start}));
 }
 export async function workbookAction(tx:any,a:any,p:any,storage:any):Promise<any>{
  if(!String(p.action).startsWith('workbook_'))return undefined;
@@ -189,10 +188,15 @@ export async function workbookAction(tx:any,a:any,p:any,storage:any):Promise<any
   if(globalConflicts.has(n.source_row)){rejected.push({row:n.source_row,raw:n.raw,reason:'This supplier and invoice reference already exist elsewhere in Nexus or have an unreversed posting. Resolve the duplicate before importing.'});continue;}
   if(cross.has(refParty(n.row))||n.row.party_pin&&cross.has(invoiceIdentity(n.row))){rejected.push({row:n.source_row,raw:n.raw,reason:'This supplier reference already exists in another cost dataset. Review the existing entry to avoid counting expenditure twice.'});continue;}
   const id=invoiceIdentity(n.row),line=String(n.row.line_id||'').trim();
-  const priorInvoices=n.row.party_pin&&priorByInvoice.get(id)?.filter(r=>(!line||!r.line_id||String(r.line_id)===line||r.date!==n.row.date)&&!differentRate(r,n.row));
+  const priorInvoices=n.row.party_pin&&priorByInvoice.get(id)?.filter(r=>(!line||!r.line_id||String(r.line_id)===line||r.date!==n.row.date)&&!(purchaseDifferentRate(r,n.row)&&purchaseSamePeriod(r,start)));
   if(priorInvoices?.length){
    if(priorInvoices.length===1&&samePurchase(priorInvoices[0],n.row))duplicates++;
-   else rejected.push({row:n.source_row,raw:n.raw,reason:'This supplier and invoice already exist with a different date, amount or credit link, or more than one line. Reconcile the existing purchase before applying a correction.'});
+   else{
+    const other=priorInvoices.find(r=>!purchaseSamePeriod(r,start));
+    rejected.push({row:n.source_row,raw:n.raw,reason:other
+     ?`DUPLICATE ACROSS PERIODS: this supplier invoice is already imported for ${purchaseMonthOf(other._period_start)}. An invoice cannot be claimed in two VAT months. Reverse the earlier line or ask a Partner before importing it again.`
+     :'This supplier invoice already has a line at this VAT rate with different values. Merge the amounts into one line, or file the other line under its own VAT rate. Reconcile the existing purchase before applying a correction.'});
+   }
    continue;
   }
   const existing=known.get(n.row_key),fingerprint=canonical(n.row);

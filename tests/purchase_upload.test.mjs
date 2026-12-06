@@ -122,3 +122,13 @@ test('one supplier invoice filed on the 16%, 8%, 0% and Exempt sheets gives four
  assert.equal(again.key,out[0].n.key,'re-importing the same 16% line still matches its earlier key, so true duplicates are still caught');
  assert.equal(purchaseLineRate({vat_category:'Unconfirmed',source_vat_category:'8%'}),'8%');assert.equal(purchaseLineRate({vat_category:'Unconfirmed'}),'');
 });
+import {purchaseDifferentRate,purchaseSamePeriod} from '../supabase/functions/staff-workspace-v12/purchase-upload.mjs';
+test('a supplier invoice may span VAT rates inside one VAT month and never across months',()=>{
+ const prior16={vat_category:'16%',_period_start:'2026-04-01'};
+ const row8={vat_category:'8%'};
+ assert.equal(purchaseDifferentRate(prior16,row8),true,'16% and 8% are different lines');
+ assert.equal(purchaseSamePeriod(prior16,'2026-04-01'),true,'same VAT month: the other rate is allowed');
+ assert.equal(purchaseSamePeriod(prior16,new Date('2026-05-01')),false,'a different VAT month is a cross-period duplicate and stays blocked');
+ assert.equal(purchaseDifferentRate({vat_category:'8%'},row8),false,'the same rate twice on one invoice is still the same line');
+ assert.equal(purchaseDifferentRate({vat_category:'Unconfirmed'},row8),false,'an unconfirmed rate never opens an exemption');
+});
