@@ -231,6 +231,9 @@ export async function taxAction(tx:any,a:any,p:any):Promise<any>{
  if(p.action==='tax_row_review'){
   editor(a);const target=one(await tx`select r.project_id from erp_private.workbook_rows r join erp_private.workbook_batches b using(batch_id) where r.row_id=${uuid(p.row_id)} and b.archived_at is null`);await tx`select pg_advisory_xact_lock(hashtextextended(${target.project_id+':tax'},0))`;
   const r=one(await tx`select r.*,b.uploaded_by,b.period_start,b.period_end from erp_private.workbook_rows r join erp_private.workbook_batches b using(batch_id) where r.row_id=${uuid(p.row_id)} and b.archived_at is null for update of r`);fresh(r,p);if(r.is_split_parent||r.dataset==='POS')fail(400,'Review the active posting allocations, not the source control.');
+  if((p.credit_check||p.decision==='Eligible')&&(await tx`select 1 from erp_private.prior_period_adjustments
+   where row_id=${r.row_id} and status='APPROVED' and treatment='RECONCILED_FILED_VAT'`).length)
+   fail(409,'This credit is reconciled to a filed VAT return. See the approved replacement in Prior-period adjustments.');
   if(r.uploaded_by===a.staff_id)fail(403,'Another reviewer must review rows you imported.');
   if(r.normalized?.vat_correction?.prepared_by===a.staff_id)fail(403,'Another reviewer must review the VAT correction you prepared.');
   if(!one(await tx`select erp_private.tax_period_open(${r.project_id}::uuid,${r.period_start}::date,${r.period_end}::date) as open`).open)fail(400,'Return the submitted case before changing a row decision. Locked cases cannot change.');

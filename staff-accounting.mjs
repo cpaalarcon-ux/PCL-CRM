@@ -23,6 +23,34 @@ export function createAccountingUI(ctx){
  const isCost=r=>['Purchases','Expenditure','Non-eTIMS'].includes(r.dataset),routeName=n=>({1:'Inventory',2:'Expenditure',3:'PPE / capital asset'}[n]||'Unmapped');
  let allSelection=null;
  let last={project:'',offset:0,search:'',mapping:'Unmapped',dataset:'Costs',vat_category:'All'},rowsData=null,reconData=null;
+ let priorItems=[];
+ function replacementDetails(item){
+  if(!item.replaces_adjustment_id)return '';
+  const entitlement=String(item.entitlement_date).slice(0,10),opening=String(item.opening_date).slice(0,10);
+  const net=item.net_in_opening_tb?'Net credit traced to Opening TB':entitlement<opening?'Prior-year net adjustment to review':'Current-year net credit to review';
+  return `<p>${esc(net)} · Entitlement ${esc(entitlement)}</p>
+   <p>Entitlement evidence ${esc(item.entitlement_reference)}<br>Closing ledger ${esc(item.closing_ledger_reference)}
+   <br>Filed VAT ${esc(item.filed_vat_reference)}</p>`;
+ }
+ async function priorPeriodList(pid){
+  const [r,c]=await Promise.all([request({action:'workbook_prior_period_list',project_id:pid}),request({action:'workbook_prior_period_candidates',project_id:pid})]);
+  priorItems=r.items;
+  if($('#editor').open)$('#editor').close();
+  const treatments={ADJUST_OPENING_VAT:'Adjust opening VAT',ALREADY_IN_OPENING_TB:'Already in Opening TB',RECONCILED_FILED_VAT:'Reconciled to filed VAT'};
+  modal('Prior-period adjustments',
+   `<p>Approved changes to opening VAT brought forward total ${money(r.opening_vat_bf_adjustment)}.</p>`+
+   (leader()&&c.count?`<p>${c.count} credits (net ${money(c.net)}) refer to invoices dated before the opening date and have no matching invoice. ${btn('pp-bulk','Record all as prior-period',pid)}</p>`:'')+
+   (leader()&&c.awaiting_my_decision?`<p>${c.awaiting_my_decision} original proposals await your decision. ${btn('pp-bulk-approve','Approve all',pid)}${btn('pp-bulk-reject','Reject all',pid)}</p>`:'')+
+   table(['Voucher','Original invoice','Treatment','VAT effect','Status',''],priorItems.map(i=>{
+    const label=esc(treatments[i.treatment]||i.treatment);
+    const status=esc(i.status)+(i.status==='APPROVED'&&i.replacement_pending?'<br>Replacement pending':'');
+    let action='';
+    if(leader()&&i.status==='PROPOSED'&&i.proposed_by!==me().staff_id)action=btn('pp-approve','Approve',i.adjustment_id)+btn('pp-reject','Reject',i.adjustment_id);
+    if(leader()&&i.status==='APPROVED'&&!i.replacement_pending&&i.treatment!=='ADJUST_OPENING_VAT')action=btn('pp-replace','Propose replacement',i.adjustment_id);
+    return [esc(i.voucher_ref),esc(i.original_invoice)+' · '+esc(String(i.original_invoice_date).slice(0,10)),
+     label+replacementDetails(i),i.vat_effect==null?(i.replaces_adjustment_id?'No change':''):money(i.vat_effect),status,action];
+   })));
+ }
  function applyApprovedPurchaseMappings(pid){
   modal('Apply approved purchase mappings',form(
    `<p class="full"><b>${esc(projectName(pid))}</b></p><p class="full">Apply the dated, Partner-approved routing and TB code pairs to existing unmapped purchases in open periods. The chart, activity and supplier checks still apply. No journals are posted and VAT is unchanged.</p>`,
@@ -325,8 +353,25 @@ async function catalog(code='',options={}){const {onBack}=options;catalogContext
    modal('Record as prior-period voucher',form(`<p class="full">Voucher ${esc(row.normalized.invoice)} · original invoice ${esc(row.normalized.original_invoice||'')} dated ${esc(row.normalized.original_invoice_date||'')}</p><p class="full">This voucher relates to a period before the opening balances. It will not be mapped or posted in the current year and will not change the current month's VAT return. A different Manager or Partner must approve it.</p>`+select('treatment','What does the opening trial balance already show? *',[['ALREADY_IN_OPENING_TB','Everything is already in the opening TB: post nothing'],['ADJUST_OPENING_VAT','The opening VAT brought forward must change']])+select('direction','If VAT changes: direction',[['REDUCE_CREDIT_BF','Reduces VAT credit brought forward (increases payable)'],['INCREASE_CREDIT_BF','Increases VAT credit brought forward (reduces payable)']])+field('vat_amount','If VAT changes: VAT on the voucher (positive KES)','','number','min="0.01" step="0.01"')+select('net_in_opening_tb','Net amount already in the opening TB? *',[['yes','Yes'],['no','No: the opening balances need a Partner correction first']])+area('reason','Reason and evidence reference *'),'Save for independent review'),f=>request({action:'workbook_prior_period_propose',row_id:row.row_id,revision:row.revision,treatment:f.get('treatment'),direction:f.get('treatment')==='ADJUST_OPENING_VAT'?f.get('direction'):null,vat_amount:f.get('treatment')==='ADJUST_OPENING_VAT'?Number(f.get('vat_amount')):null,net_in_opening_tb:f.get('net_in_opening_tb')==='yes',reason:f.get('reason')}),()=>{notice('Saved for independent review');return imported(pid);});
   }
   if(a==='prior-period-list'){
-   const r=await request({action:'workbook_prior_period_list',project_id:id}),c=await request({action:'workbook_prior_period_candidates',project_id:id});$('#editor').close();
-   modal('Prior-period adjustments',`<p>Opening VAT brought forward changes by ${money(r.opening_vat_bf_adjustment)} (approved items only; negative reduces the credit or increases the payable).</p>`+(leader()&&c.count?`<p>${c.count} credits (net ${money(c.net)}) refer to invoices dated before the opening date and have no matching invoice. ${btn('pp-bulk','Record all as prior-period',id)}</p>`:'')+(leader()&&c.awaiting_my_decision?`<p>${c.awaiting_my_decision} adjustments recorded by someone else await your decision. ${btn('pp-bulk-approve','Approve all',id)}${btn('pp-bulk-reject','Reject all',id)}</p>`:'')+table(['Voucher','Original invoice','Treatment','VAT effect','Status',''],r.items.map(i=>[esc(i.voucher_ref),esc(i.original_invoice)+' · '+esc(String(i.original_invoice_date).slice(0,10)),esc(i.treatment==='ADJUST_OPENING_VAT'?'Adjust opening VAT':'Already in opening TB'),i.vat_effect==null?'':money(i.vat_effect),esc(i.status),i.status==='PROPOSED'&&leader()?btn('pp-approve','Approve',i.adjustment_id)+btn('pp-reject','Reject',i.adjustment_id):''])));
+   await priorPeriodList(id);
+  }
+  if(a==='pp-replace'){
+   const item=priorItems.find(i=>i.adjustment_id===id);
+   if(!item)throw Error('Reopen the prior-period adjustments list.');
+   $('#editor').close();
+   modal('Propose a replacement',form(
+    `<p class="full">Voucher ${esc(item.voucher_ref)} · Original invoice ${esc(item.original_invoice)}</p>
+    <p class="full">Use this when the filed VAT return already reflects the credit. An independent Manager or Partner reviews the replacement before it takes effect.</p>`+
+    field('entitlement_date','Date the right to the credit arose *','','date','required')+
+    field('entitlement_reference','Dated evidence reference *','','text','required maxlength="500"')+
+    field('closing_ledger_reference','Closing ledger or Opening TB reconciliation reference *','','text','required maxlength="500"')+
+    field('filed_vat_reference','Filed VAT return reference and line *','','text','required maxlength="500"')+
+    select('net_in_opening_tb','Net credit included in the Opening TB? *',[['','Choose…'],['yes','Yes'],['no','No']])+
+    area('reason','Reason for replacing the decision *'),'Send for independent review'),f=>{
+     const net=f.get('net_in_opening_tb');
+     if(!net)throw Error('Confirm whether the net credit is in the Opening TB.');
+     return request({action:'workbook_prior_period_replace',adjustment_id:id,...Object.fromEntries(f),net_in_opening_tb:net==='yes'});
+    },()=>{notice('Replacement sent for independent review');return priorPeriodList(pid);});
   }
   if(a==='pp-bulk'){
    const c=await request({action:'workbook_prior_period_candidates',project_id:id});$('#editor').close();
@@ -337,8 +382,9 @@ async function catalog(code='',options={}){const {onBack}=options;catalogContext
    modal(approve?'Approve all prior-period adjustments':'Reject all prior-period adjustments',form(`<p class="full">${c.awaiting_my_decision} adjustments recorded by someone else will be ${approve?'approved':'rejected'} together.</p>`+area('reason','Reason (at least 10 characters) *'),approve?'Approve all':'Reject all'),f=>request({action:'workbook_prior_period_bulk_decide',project_id:id,decision:approve?'APPROVED':'REJECTED',expected_count:c.awaiting_my_decision,reason:f.get('reason')}),r=>{notice(`${r.decided} ${approve?'approved':'rejected'}`);return imported(pid);});
   }
   if(a==='pp-approve'||a==='pp-reject'){
-   const approve=a==='pp-approve';$('#editor').close();
-   modal(approve?'Approve prior-period adjustment':'Reject prior-period adjustment',form(area('reason','Reason (at least 10 characters) *'),approve?'Approve':'Reject'),f=>request({action:'workbook_prior_period_decide',adjustment_id:id,decision:approve?'APPROVED':'REJECTED',reason:f.get('reason')}),()=>{notice(approve?'Approved':'Rejected');return imported(pid);});
+   const approve=a==='pp-approve',item=priorItems.find(i=>i.adjustment_id===id);$('#editor').close();
+   const details=item?.replaces_adjustment_id?`<div class="full"><p>Voucher ${esc(item.voucher_ref)}</p>${replacementDetails(item)}<p>${esc(item.reason)}</p></div>`:'';
+   modal(approve?'Approve prior-period adjustment':'Reject prior-period adjustment',form(details+area('reason','Reason (at least 10 characters) *'),approve?'Approve':'Reject'),f=>request({action:'workbook_prior_period_decide',adjustment_id:id,decision:approve?'APPROVED':'REJECTED',reason:f.get('reason')}),()=>{notice(approve?'Approved':'Rejected');return priorPeriodList(pid);});
   }
   if(a==='credit-vat-correct'){
    const row=rowsData.rows.find(x=>x.row_id===id);$('#editor').close();

@@ -235,6 +235,43 @@ test('Period imports: summary-only storage, overlap replacement, independent rev
   assert.equal(list.opening_vat_bf_adjustment,-32);assert.equal(list.items.length,2);
   assert.equal(Number((await tx`select revision from erp_private.ledger_journals where journal_id=${opening.journal_id}`)[0].revision),Number(before));
   await assert.rejects(()=>tx`update erp_private.prior_period_adjustments set vat_amount=1 where adjustment_id=${adj.adjustment_id}`,/final/);
+
+  const replacementInput={action:'workbook_prior_period_replace',adjustment_id:flagged.adjustment_id,
+   entitlement_date:'2026-01-10',entitlement_reference:'QA supplier rebate notice',
+   closing_ledger_reference:'QA Opening TB reconciliation',filed_vat_reference:'QA filed return, credit line 1',
+   net_in_opening_tb:false,reason:'The rebate arose after the opening date and is already reflected in filed VAT'};
+  await assert.rejects(()=>run('ASSISTANT',replacementInput),/Manager or Partner/);
+  await assert.rejects(()=>run('MANAGER',{...replacementInput,closing_ledger_reference:''}),/required text fields/);
+  await assert.rejects(()=>run('MANAGER',{...replacementInput,adjustment_id:adj.adjustment_id}),/no opening VAT effect/);
+  const propose=()=>run('MANAGER',replacementInput);
+  const decide=(role,item,decision)=>run(role,{action:'workbook_prior_period_decide',adjustment_id:item.adjustment_id,decision,reason:'Independent review of the filed return and closing records'});
+  const rejected=await propose();
+  await assert.rejects(propose,/already awaiting independent review/);
+  await assert.rejects(()=>decide('MANAGER',rejected,'APPROVED'),/Another reviewer/);
+  assert.equal((await run('PARTNER',{action:'workbook_prior_period_candidates',project_id:P})).awaiting_my_decision,0);
+  assert.equal((await as('MANAGER',()=>tx`select prior_period_treatment from erp_private.purchase_ledger_items where row_id=${r1.row_id}`))[0].prior_period_treatment,'ALREADY_IN_OPENING_TB');
+  await decide('PARTNER',rejected,'REJECTED');
+  const replacement=await propose();
+  await decide('PARTNER',replacement,'APPROVED');
+  await assert.rejects(()=>decide('PARTNER',replacement,'APPROVED'),/already been decided/);
+  const after=await run('PARTNER',{action:'workbook_prior_period_list',project_id:P});
+  assert.equal(after.opening_vat_bf_adjustment,-32);
+  const original=after.items.find(i=>i.adjustment_id===flagged.adjustment_id);
+  assert.equal(original.status,'SUPERSEDED');
+  assert.equal(original.decided_by,actors.PARTNER.staff_id);
+  assert.equal(original.decision_reason,'Fictional: agreed to the opening TB note');
+  const active=after.items.find(i=>i.adjustment_id===replacement.adjustment_id);
+  assert.equal(active.replaces_adjustment_id,flagged.adjustment_id);
+  assert.equal(active.net_in_opening_tb,false);
+  assert.equal(active.vat_effect,null);
+  const ledgerRows=await as('MANAGER',()=>tx`select prior_period_treatment,prior_period_status from erp_private.purchase_ledger_items where row_id=${r1.row_id}`);
+  assert.deepEqual(ledgerRows,[{prior_period_treatment:'RECONCILED_FILED_VAT',prior_period_status:'APPROVED'}]);
+  const audited=await tx`select action from erp_private.audit_events where record_key in (${flagged.adjustment_id},${replacement.adjustment_id})`;
+  assert.ok(audited.some(x=>x.action==='PRIOR_PERIOD_ADJUSTMENT_SUPERSEDED'));
+  await assert.rejects(()=>as('SUPERVISOR',a=>taxAction(tx,a,{action:'tax_row_review',row_id:r1.row_id,
+   revision:r1.revision,decision:'Eligible',credit_check:true})),/reconciled to a filed VAT return/);
+  await assert.rejects(()=>tx`update erp_private.workbook_rows set account_code='50000',route=1,category_code='STOCK' where row_id=${r1.row_id}`,/before the opening balances/);
+  assert.equal((await tx`select revision from erp_private.ledger_journals where journal_id=${opening.journal_id}`)[0].revision,before);
   await tx`update erp_private.workbook_batches set archived_at=now(),archived_by=${actors.MANAGER.staff_id},archive_reason='Isolate prior-period fixture' where document_id=${old}`;
  });
  await t.test('every credit with no matching invoice and a pre-opening original invoice is recorded and decided in one step each',async()=>{
