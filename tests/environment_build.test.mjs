@@ -46,7 +46,7 @@ test('production output carries the production project and not one trace of stag
     assert.ok(!t.includes(staging.project_ref), `${path.relative(dist, f)} still names the staging project`);
     assert.ok(!t.includes(staging.publishable_key), `${path.relative(dist, f)} still holds the staging key`);
   }
-  const headers = fs.readFileSync(path.join(dist, '_headers'), 'utf8');
+  const headers = fs.readFileSync(path.join(dist, '_headers'), 'utf8').replace(/\r\n/g, '\n');
   assert.match(headers, new RegExp(`connect-src https://${FAKE.project_ref}\\.supabase\\.co wss://${FAKE.project_ref}\\.supabase\\.co`));
   assert.match(fs.readFileSync(path.join(dist, 'staff.html'), 'utf8'), new RegExp(`connect-src https://${FAKE.project_ref}\\.supabase\\.co`));
   assert.match(fs.readFileSync(path.join(dist, 'staff-pilot.mjs'), 'utf8'), new RegExp(`https://${FAKE.project_ref}\\.supabase\\.co/functions/v1/staff-workspace-v12`));
@@ -130,7 +130,7 @@ test('the server takes its setup-link address from settings and falls back to st
 });
 
 test('the Edge Function applies the configured origin list before serving a preflight', () => {
-  const source = fs.readFileSync(path.join(root, 'supabase/functions/staff-workspace-v12/index.ts'), 'utf8');
+  const source = fs.readFileSync(path.join(root, 'supabase/functions/staff-workspace-v12/index.ts'), 'utf8').replace(/\r\n/g, '\n');
   const requestGate = source.match(/Deno\.serve\(async\(req:Request\)=>\{\n([\s\S]*?)\n try\{/);
   assert.ok(requestGate, 'the request gate runs before the request body and database work');
   const handlerSource = `(req, allowedOrigin, ORIGIN_LIST) => {\n${requestGate[1]}\n}`;

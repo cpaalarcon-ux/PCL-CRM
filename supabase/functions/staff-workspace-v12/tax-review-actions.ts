@@ -1,5 +1,5 @@
 import {pendingPurchases} from './purchase-pending.ts';
-import {assertCreditApproval,creditDateConflicts,currentCreditCheck,priorPeriodCredit} from './purchase-credit-rules.mjs';
+import {assertCreditApproval,assertCreditClaimLimit,creditDateConflicts,currentCreditCheck,priorPeriodCredit,readCreditClaimEvidence} from './purchase-credit-rules.mjs';
 import {ageingReport} from './credit-ageing.mjs';
 import {summarySalesRows,effectiveImports,confirmPeriodImport,salesSourceCoverage} from './period-import-actions.ts';
 import {stagingRates,preferredRates} from './testing-rates.mjs';
@@ -32,7 +32,7 @@ export async function taxSummary(tx:any,c:any){
  for(const key of needed){const r=use(key);if(r){if(c.kind==='WHT'&&r.tax_type!=='Withholding tax')ruleIssues.push('Select a withholding-tax payment rule.');else rules[key]=r;}}
 
  const batches=await tx`select * from erp_private.workbook_batches where project_id=${c.project_id} and archived_at is null and period_start<=${c.ends_on} and period_end>=${c.starts_on}`;
- const rows=await tx`select r.*,v.decision,v.deductible_percentage,v.source_revision,v.reviewed_by,v.vat_rate_key,v.vat_difference_reason,v.income_treatment,v.credit_checked_by,v.credit_checked_revision,b.period_start,b.period_end,b.uploaded_by
+ const rows=await tx`select r.*,v.decision,v.deductible_percentage,v.source_revision,v.reviewed_by,v.vat_rate_key,v.vat_difference_reason,v.income_treatment,v.credit_checked_by,v.credit_checked_revision,v.credit_claim_evidence,b.period_start,b.period_end,b.uploaded_by
   from erp_private.workbook_rows r join erp_private.workbook_batches b using(batch_id) left join erp_private.tax_row_reviews v on v.row_id=r.row_id
   where r.project_id=${c.project_id} and b.archived_at is null and not r.is_split_parent and r.dataset<>'POS' and b.period_start>=${c.starts_on} and b.period_end<=${c.ends_on} order by r.source_row limit 10001`;
  // VAT uses eTIMS evidence only. Z/POS imports remain in the bank comparison.
@@ -236,6 +236,7 @@ export async function taxAction(tx:any,a:any,p:any):Promise<any>{
   if(!one(await tx`select erp_private.tax_period_open(${r.project_id}::uuid,${r.period_start}::date,${r.period_end}::date) as open`).open)fail(400,'Return the submitted case before changing a row decision. Locked cases cannot change.');
   const priorCredit=priorPeriodCredit(r.dataset,r.normalized,r.period_start);
   if(p.credit_check&&!priorCredit)fail(400,'Only prior-period purchase credits need this check.');
+  if((p.credit_check||p.decision!=='Unresolved')&&r.dataset==='Purchases'&&Number(r.normalized?.amount)<0&&(!r.normalized.original_invoice||!r.normalized.original_invoice_date))fail(400,'Confirm the original invoice number and date before checking or approving this purchase credit.');
   if((p.credit_check||p.decision!=='Unresolved')&&r.dataset==='Purchases'&&Number(r.normalized?.amount)<0&&r.normalized?.original_invoice){
    const originals=await tx`select w.normalized from erp_private.workbook_rows w join erp_private.workbook_batches b using(batch_id)
     where w.client_id=${r.client_id} and w.dataset='Purchases' and b.archived_at is null and not w.is_split_parent
@@ -249,14 +250,29 @@ export async function taxAction(tx:any,a:any,p:any):Promise<any>{
    const review=(await tx`select * from erp_private.tax_row_reviews where row_id=${r.row_id}`)[0];
    if(currentCreditCheck(review,r.revision)&&String(review.source_revision)===String(r.revision)&&review.decision!=='Unresolved')fail(409,'This credit already has a current approval.');
    const reason=text(p.reason,2000);
-   await tx`insert into erp_private.tax_row_reviews(row_id,project_id,source_revision,decision,reason,reviewed_by,credit_checked_by,credit_checked_revision,credit_checked_at,credit_check_note)
-    values(${r.row_id},${r.project_id},${r.revision},'Unresolved',${reason},${a.staff_id},${a.staff_id},${r.revision},now(),${reason})
+   const evidence=readCreditClaimEvidence(p,r.period_start);
+   await tx`insert into erp_private.tax_row_reviews(row_id,project_id,source_revision,decision,reason,reviewed_by,credit_checked_by,credit_checked_revision,credit_checked_at,credit_check_note,credit_claim_evidence)
+    values(${r.row_id},${r.project_id},${r.revision},'Unresolved',${reason},${a.staff_id},${a.staff_id},${r.revision},now(),${reason},${tx.json(evidence)})
     on conflict(row_id) do update set source_revision=excluded.source_revision,decision='Unresolved',deductible_percentage=0,reason=excluded.reason,reviewed_by=excluded.reviewed_by,
-    credit_checked_by=excluded.credit_checked_by,credit_checked_revision=excluded.credit_checked_revision,credit_checked_at=excluded.credit_checked_at,credit_check_note=excluded.credit_check_note`;
+    credit_checked_by=excluded.credit_checked_by,credit_checked_revision=excluded.credit_checked_revision,credit_checked_at=excluded.credit_checked_at,credit_check_note=excluded.credit_check_note,
+    credit_claim_evidence=excluded.credit_claim_evidence`;
    return {ok:true,credit_checked:true};
   }
   const cost=['Purchases','Expenditure','Non-eTIMS'].includes(r.dataset),decision=choice(p.decision,cost?['Eligible','Excluded','Unresolved']:['Confirmed','Unresolved']),percent=decision==='Eligible'?number(p.deductible_percentage,0,100):0;
-  if(priorCredit&&decision!=='Unresolved')assertCreditApproval(a,r,(await tx`select credit_checked_by,credit_checked_revision from erp_private.tax_row_reviews where row_id=${r.row_id}`)[0]);
+  if(priorCredit&&decision!=='Unresolved'){
+   const checked=(await tx`select credit_checked_by,credit_checked_revision,credit_claim_evidence from erp_private.tax_row_reviews where row_id=${r.row_id}`)[0];
+   assertCreditApproval(a,r,checked);
+   const supplier=String(r.normalized.party_pin||'').trim().toUpperCase(),original=String(r.normalized.original_invoice).trim().replace(/^\|/,'').toUpperCase();
+   await tx`select pg_advisory_xact_lock(hashtextextended(${[r.client_id,supplier,original,'credit-claim'].join(':')},0))`;
+   const approvedCredits=await tx`select w.normalized->>'vat' vat,v.decision,v.deductible_percentage,v.credit_claim_evidence
+    from erp_private.workbook_rows w join erp_private.workbook_batches b using(batch_id)
+    join erp_private.tax_row_reviews v on v.row_id=w.row_id and v.source_revision=w.revision
+    where w.client_id=${r.client_id} and w.row_id<>${r.row_id} and b.archived_at is null and not w.is_split_parent
+    and w.dataset='Purchases' and (w.normalized->>'amount')::numeric<0 and v.decision in ('Eligible','Excluded')
+    and upper(btrim(w.normalized->>'party_pin'))=${supplier}
+    and upper(ltrim(btrim(w.normalized->>'original_invoice'),'|'))=${original}`;
+   assertCreditClaimLimit({evidence:checked.credit_claim_evidence,vat:r.normalized.vat,percentage:percent,approvedCredits});
+  }
   if(decision==='Eligible'&&r.dataset==='Purchases'&&r.normalized?.vat==null)fail(400,'VAT amount missing from source. Review the row as unresolved until the amount is supplied.');
   if(decision==='Eligible'&&(!r.route||!r.category_code))fail(400,'Map the purchase before deciding eligibility.');
   if(decision==='Eligible'&&r.dataset==='Non-eTIMS'&&(!r.review_details?.legal_basis||!r.review_details?.evidence))fail(400,'Complete the non-eTIMS legal basis and evidence before an eligibility decision.');
@@ -296,7 +312,7 @@ export async function taxAction(tx:any,a:any,p:any):Promise<any>{
  const c=one(await tx`select * from erp_private.tax_cases where case_id=${uuid(p.case_id)} for update`);await tx`select pg_advisory_xact_lock(hashtextextended(${c.project_id+':tax'},0))`;
  if(p.action==='tax_read'){
   const summary=await taxSummary(tx,c),frozen=['Locked','Filed'].includes(c.status)?c.review_snapshot:null;
-  return {case:c,credits_claimed:await tx`select * from erp_private.tax_credit_claimed(${c.case_id}::uuid)`,snapshots:await tx`select snapshot_id,snapshot_no,stage,taken_by,taken_at,rules_status,source_totals,source_row_count,source_hash,credits_claimed from erp_private.tax_computation_snapshots where case_id=${c.case_id} order by snapshot_no`,...summary,...(frozen?{result:frozen.result||c.result,source_application:frozen.source_application||summary.source_application,applied_rates:frozen.applied_rates||summary.applied_rates,profile:frozen.profile||summary.profile,reconciliation:frozen.reconciliation||summary.reconciliation}:{}),rows:summary.rows.map((r:any)=>({row_id:r.row_id,revision:r.revision,dataset:r.dataset,source_row:r.source_row,normalized:r.normalized,route:r.route,category_code:r.category_code,account_code:r.account_code,account_name:r.account_name,catalog_version:r.catalog_version,parent_row_id:r.parent_row_id,first_use_date:r.first_use_date,first_use_status:r.first_use_status,decision:r.decision,deductible_percentage:r.deductible_percentage,reviewed_by:r.reviewed_by,source_revision:r.source_revision,vat_rate_key:r.vat_rate_key,vat_difference_reason:r.vat_difference_reason,income_treatment:r.income_treatment,applied_rate:r.applied_rate,prior_period_credit:r.prior_period_credit,credit_check_current:r.credit_check_current}))};
+  return {case:c,credits_claimed:await tx`select * from erp_private.tax_credit_claimed(${c.case_id}::uuid)`,snapshots:await tx`select snapshot_id,snapshot_no,stage,taken_by,taken_at,rules_status,source_totals,source_row_count,source_hash,credits_claimed from erp_private.tax_computation_snapshots where case_id=${c.case_id} order by snapshot_no`,...summary,...(frozen?{result:frozen.result||c.result,source_application:frozen.source_application||summary.source_application,applied_rates:frozen.applied_rates||summary.applied_rates,profile:frozen.profile||summary.profile,reconciliation:frozen.reconciliation||summary.reconciliation}:{}),rows:summary.rows.map((r:any)=>({row_id:r.row_id,revision:r.revision,dataset:r.dataset,source_row:r.source_row,normalized:r.normalized,route:r.route,category_code:r.category_code,account_code:r.account_code,account_name:r.account_name,catalog_version:r.catalog_version,parent_row_id:r.parent_row_id,first_use_date:r.first_use_date,first_use_status:r.first_use_status,decision:r.decision,deductible_percentage:r.deductible_percentage,reviewed_by:r.reviewed_by,source_revision:r.source_revision,vat_rate_key:r.vat_rate_key,vat_difference_reason:r.vat_difference_reason,income_treatment:r.income_treatment,applied_rate:r.applied_rate,prior_period_credit:r.prior_period_credit,credit_check_current:r.credit_check_current,credit_claim_evidence:r.credit_claim_evidence}))};
  }
  fresh(c,p);
  if(p.action==='tax_save'||p.action==='tax_preview'){
@@ -339,7 +355,7 @@ export async function taxAction(tx:any,a:any,p:any):Promise<any>{
  if(p.action==='tax_review'){
   editor(a);if(c.prepared_by===a.staff_id)fail(403,'Another reviewer must approve your computation.');if(c.status!=='Submitted')fail(400,'Choose a submitted case.');const status=choice(p.status,['Locked','Returned']),note=text(p.review_note,2000);
   const s=await taxSummary(tx,c);if(status==='Locked'&&s.issues.length)fail(400,s.issues.join(' '));
-  const snapshot={result:s.result,rate:s.rate,applied_rates:s.applied_rates,profile:s.profile,reconciliation:s.reconciliation,source_application:s.source_application,rows:s.rows.map((r:any)=>({row_id:r.row_id,source_row:r.source_row,revision:r.revision,batch_id:r.batch_id,dataset:r.dataset,normalized:r.normalized,raw_values:r.raw_values,account_code:r.account_code,account_name:r.account_name,catalog_version:r.catalog_version,parent_row_id:r.parent_row_id,decision:r.decision,deductible_percentage:r.deductible_percentage,reviewed_by:r.reviewed_by,vat_rate_key:r.vat_rate_key,vat_difference_reason:r.vat_difference_reason,income_treatment:r.income_treatment,applied_rate:r.applied_rate})),batches:s.batches,findings:s.findings,inputs:c.inputs,reviewed_by:a.staff_id,reviewed_at:new Date().toISOString()};
+  const snapshot={result:s.result,rate:s.rate,applied_rates:s.applied_rates,profile:s.profile,reconciliation:s.reconciliation,source_application:s.source_application,rows:s.rows.map((r:any)=>({row_id:r.row_id,source_row:r.source_row,revision:r.revision,batch_id:r.batch_id,dataset:r.dataset,normalized:r.normalized,raw_values:r.raw_values,account_code:r.account_code,account_name:r.account_name,catalog_version:r.catalog_version,parent_row_id:r.parent_row_id,decision:r.decision,deductible_percentage:r.deductible_percentage,reviewed_by:r.reviewed_by,vat_rate_key:r.vat_rate_key,vat_difference_reason:r.vat_difference_reason,income_treatment:r.income_treatment,applied_rate:r.applied_rate,credit_claim_evidence:r.credit_claim_evidence})),batches:s.batches,findings:s.findings,inputs:c.inputs,reviewed_by:a.staff_id,reviewed_at:new Date().toISOString()};
   let confirmed=0;
   if(status==='Locked'){
    const ids=[...new Set([...s.rows.map((r:any)=>r.import_id).filter(Boolean),...(c.kind==='PAYE'&&c.inputs?.period_import_id?[uuid(c.inputs.period_import_id)]:[])])];
