@@ -57,10 +57,18 @@ export async function workbookAction(tx:any,a:any,p:any,storage:any):Promise<any
   const decision=choice(p.decision,['APPROVED','REJECTED']);
   return (await tx`select erp_private.decide_prior_period_adjustment(${uuid(p.adjustment_id)}::uuid,${decision}::text,${text(p.reason,500)}::text) result`)[0].result;
  }
+ if(p.action==='workbook_prior_period_replace'){
+  const entitlement=date(p.entitlement_date);
+  if(!entitlement||typeof p.net_in_opening_tb!=='boolean')fail(400,'Confirm the entitlement date and whether the net credit is in the opening trial balance.');
+  return (await tx`select erp_private.propose_prior_period_replacement(${uuid(p.adjustment_id)}::uuid,
+   ${entitlement}::date,${text(p.entitlement_reference,500)}::text,${text(p.closing_ledger_reference,500)}::text,
+   ${text(p.filed_vat_reference,500)}::text,${p.net_in_opening_tb}::boolean,${text(p.reason,500)}::text) result`)[0].result;
+ }
  if(p.action==='workbook_prior_period_candidates'){
   const pid=uuid(p.project_id);one(await tx`select project_id from erp_private.projects where project_id=${pid}`);
   const pin=p.supplier_pin?text(p.supplier_pin,20).toUpperCase():null,rows=await priorRule(tx,pid,pin);
-  const proposed=(await tx`select count(*)::int n from erp_private.prior_period_adjustments where project_id=${pid} and status='PROPOSED' and proposed_by<>${a.staff_id}`)[0].n;
+  const proposed=(await tx`select count(*)::int n from erp_private.prior_period_adjustments where project_id=${pid}
+   and status='PROPOSED' and replaces_adjustment_id is null and proposed_by<>${a.staff_id}`)[0].n;
   return {count:rows.length,net:rows.reduce((t:number,r:any)=>t+Number(r.net_amount||0),0),awaiting_my_decision:proposed};
  }
  if(p.action==='workbook_prior_period_bulk_propose'){
@@ -93,14 +101,21 @@ export async function workbookAction(tx:any,a:any,p:any,storage:any):Promise<any
   if(reason.length<10)fail(400,'Give the reason (at least 10 characters).');
   if(!Number.isInteger(expected)||expected<1||expected>500)fail(400,'Enter how many adjustments you expect (1 to 500).');
   one(await tx`select project_id from erp_private.projects where project_id=${pid}`);
-  const ids=await tx`select adjustment_id from erp_private.prior_period_adjustments where project_id=${pid} and status='PROPOSED' and proposed_by<>${a.staff_id} order by proposed_at limit 501`;
+  const ids=await tx`select adjustment_id from erp_private.prior_period_adjustments where project_id=${pid}
+   and status='PROPOSED' and replaces_adjustment_id is null and proposed_by<>${a.staff_id} order by proposed_at limit 501`;
   if(ids.length!==expected)fail(409,`${ids.length} adjustments await your decision, not ${expected}. Refresh and check.`);
   for(const x of ids)await tx`select erp_private.decide_prior_period_adjustment(${x.adjustment_id}::uuid,${decision}::text,${reason}::text)`;
   return {decided:ids.length,status:decision};
  }
  if(p.action==='workbook_prior_period_list'){
   const pid=uuid(p.project_id);one(await tx`select project_id from erp_private.projects where project_id=${pid}`);
-  const items=await tx`select adjustment_id,row_id,voucher_ref,original_invoice,original_invoice_date,opening_date,treatment,direction,vat_amount,vat_effect,reason,status,proposed_by,proposed_at,decided_by,decided_at,decision_reason from erp_private.prior_period_adjustments where project_id=${pid} order by proposed_at desc limit 500`;
+  const items=await tx`select adjustment_id,row_id,voucher_ref,original_invoice,original_invoice_date,opening_date,
+   treatment,direction,vat_amount,vat_effect,reason,status,proposed_by,proposed_at,decided_by,decided_at,decision_reason,
+   replaces_adjustment_id,entitlement_date,entitlement_reference,closing_ledger_reference,filed_vat_reference,net_in_opening_tb,
+   exists(select 1 from erp_private.prior_period_adjustments p where p.row_id=x.row_id
+    and p.replaces_adjustment_id is not null and p.status='PROPOSED') as replacement_pending
+   from erp_private.prior_period_adjustments x where project_id=${pid}
+   order by (status='PROPOSED') desc,proposed_at desc limit 500`;
   const bf=(await tx`select erp_private.opening_vat_bf_adjustment(${pid}::uuid) as amount`)[0].amount;
   return {items,opening_vat_bf_adjustment:Number(bf)};
  }
