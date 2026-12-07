@@ -233,6 +233,36 @@ test('Period imports: summary-only storage, overlap replacement, independent rev
   await assert.rejects(()=>tx`update erp_private.prior_period_adjustments set vat_amount=1 where adjustment_id=${adj.adjustment_id}`,/final/);
   await tx`update erp_private.workbook_batches set archived_at=now(),archived_by=${actors.MANAGER.staff_id},archive_reason='Isolate prior-period fixture' where document_id=${old}`;
  });
+ await t.test('every credit with no matching invoice and a pre-opening original invoice is recorded and decided in one step each',async()=>{
+  const lineOf=(code,debit,credit)=>({account_code:code,debit,credit,source_status:'Confirmed',source_reference:'Fictional source'});
+  const have=(await tx`select 1 from erp_private.ledger_journals where project_id=${P} and kind='Opening'`).length;
+  if(!have){const per=(await tx`select period_id from erp_private.ledger_periods where project_id=${P} and starts_on='2026-01-01'`)[0]||await ledger('MANAGER',{action:'ledger_period_create',starts_on:'2026-01-01',ends_on:'2026-12-31'});
+   await ledger('ASSISTANT',{action:'ledger_journal_save',period_id:per.period_id,kind:'Opening',reference:'OPEN-BULK',journal_date:'2026-01-01',evidence:'Fictional approved TB',lines:[lineOf('10000',1000,0),lineOf('30000',0,1000)]});}
+  const csv=await doc('bulk-prior.csv',[purchaseUploadHeaders.join(','),
+   'Local,P000000006F,Bulk supplier,2026-10-05,BK-CN-1,Return,,-100,-16,-116,BK-OLD-1,2025-08-04,,',
+   'Local,P000000006F,Bulk supplier,2026-10-06,BK-CN-2,Return,,-200,-32,-232,BK-OLD-2,2025-12-31,,',
+   'Local,P000000006F,Bulk supplier,2026-10-07,BK-CN-3,Return,,-300,-48,-348,BK-NEW-3,2026-09-30,,'].join('\n'));
+  const run=(role,p)=>as(role,a=>workbookAction(tx,a,{project_id:P,...p},storage));
+  const done=await as('ASSISTANT',a=>workbookAction(tx,a,{action:'workbook_commit',period_start:'2026-10-01',period_end:'2026-10-31',confirmed_client_id:C,document_id:csv,vat_category:'16%'},storage));
+  const cand=await run('MANAGER',{action:'workbook_prior_period_candidates',supplier_pin:'P000000006F'});
+  assert.equal(cand.count,2);assert.equal(cand.net,-300);   // the 2026-09-30 original invoice is current-year, so it is not in the rule
+  await assert.rejects(()=>run('ASSISTANT',{action:'workbook_prior_period_bulk_propose',supplier_pin:'P000000006F',expected_count:2,reason:'Fictional: already in the opening TB'}),/Manager or Partner/);
+  await assert.rejects(()=>run('MANAGER',{action:'workbook_prior_period_bulk_propose',supplier_pin:'P000000006F',expected_count:3,reason:'Fictional: already in the opening TB'}),/finds 2 vouchers, not 3/);
+  const [one]=await tx`select row_id from erp_private.workbook_rows where batch_id=${done.batch_id} and normalized->>'invoice'='BK-CN-1'`;
+  await tx`update erp_private.workbook_rows set account_code='50000',route=1,category_code='STOCK' where row_id=${one.row_id}`;
+  await assert.rejects(()=>run('MANAGER',{action:'workbook_prior_period_bulk_propose',supplier_pin:'P000000006F',expected_count:2,reason:'Fictional: already in the opening TB'}),/mapped by someone else/);
+  await tx`update erp_private.workbook_rows set account_code=null,route=null,category_code=null where row_id=${one.row_id}`;
+  const out=await run('MANAGER',{action:'workbook_prior_period_bulk_propose',supplier_pin:'P000000006F',expected_count:2,reason:'Fictional: already in the opening TB'});
+  assert.equal(out.proposed,2);
+  assert.equal((await run('MANAGER',{action:'workbook_prior_period_candidates',supplier_pin:'P000000006F'})).count,0);
+  assert.equal((await run('MANAGER',{action:'workbook_prior_period_candidates'})).awaiting_my_decision,0);
+  const mine=await run('PARTNER',{action:'workbook_prior_period_candidates'});
+  await assert.rejects(()=>run('MANAGER',{action:'workbook_prior_period_bulk_decide',decision:'APPROVED',expected_count:mine.awaiting_my_decision,reason:'Fictional own approval attempt'}),/(await|expected)|0 adjustments|not /);
+  const dec=await run('PARTNER',{action:'workbook_prior_period_bulk_decide',decision:'APPROVED',expected_count:mine.awaiting_my_decision,reason:'Fictional: agreed to the opening TB'});
+  assert.equal(dec.decided,mine.awaiting_my_decision);
+  assert.equal((await tx`select count(*)::int n from erp_private.prior_period_adjustments where project_id=${P} and status='PROPOSED'`)[0].n,0);
+  await tx`update erp_private.workbook_batches set archived_at=now(),archived_by=${actors.MANAGER.staff_id},archive_reason='Isolate bulk prior fixture' where document_id=${csv}`;
+ });
  await t.test('a current-year credit reduces its original invoice, is flagged when it exceeds it, and stays an exception with no invoice',async()=>{
   const csv=await doc('credit-links.csv',[purchaseUploadHeaders.join(','),
    'Local,P000000003C,Link supplier,2026-10-05,LNK-INV-1,Purchase,,1000,160,1160,,,,',
