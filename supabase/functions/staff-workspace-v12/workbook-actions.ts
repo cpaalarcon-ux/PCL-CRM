@@ -60,8 +60,13 @@ export async function workbookAction(tx:any,a:any,p:any,storage:any):Promise<any
  if(p.action==='workbook_prior_period_replace'){
   const entitlement=date(p.entitlement_date);
   if(!entitlement||typeof p.net_in_opening_tb!=='boolean')fail(400,'Confirm the entitlement date and whether the net credit is in the opening trial balance.');
+  const ledgerRef=text(p.closing_ledger_reference,500);
+  if(ledgerRef.length<3)fail(400,'Enter the confirmed ledger entry or reconciliation line.');
+  const references=p.opening_tb_reference
+   ? text(`Opening TB reviewed: ${text(p.opening_tb_reference,150)} | Ledger entry: ${ledgerRef}`,500)
+   : ledgerRef;
   return (await tx`select erp_private.propose_prior_period_replacement(${uuid(p.adjustment_id)}::uuid,
-   ${entitlement}::date,${text(p.entitlement_reference,500)}::text,${text(p.closing_ledger_reference,500)}::text,
+   ${entitlement}::date,${text(p.entitlement_reference,500)}::text,${references}::text,
    ${text(p.filed_vat_reference,500)}::text,${p.net_in_opening_tb}::boolean,${text(p.reason,500)}::text) result`)[0].result;
  }
  if(p.action==='workbook_prior_period_candidates'){
@@ -108,6 +113,7 @@ export async function workbookAction(tx:any,a:any,p:any,storage:any):Promise<any
   return {decided:ids.length,status:decision};
  }
  if(p.action==='workbook_prior_period_list'){
+  const adjustment=p.adjustment_id?uuid(p.adjustment_id):null;
   const pid=uuid(p.project_id);one(await tx`select project_id from erp_private.projects where project_id=${pid}`);
   const items=await tx`select adjustment_id,row_id,voucher_ref,original_invoice,original_invoice_date,opening_date,
    treatment,direction,vat_amount,vat_effect,reason,status,proposed_by,proposed_at,decided_by,decided_at,decision_reason,
@@ -115,6 +121,7 @@ export async function workbookAction(tx:any,a:any,p:any,storage:any):Promise<any
    exists(select 1 from erp_private.prior_period_adjustments p where p.row_id=x.row_id
     and p.replaces_adjustment_id is not null and p.status='PROPOSED') as replacement_pending
    from erp_private.prior_period_adjustments x where project_id=${pid}
+   and (${adjustment}::uuid is null or x.adjustment_id=${adjustment}::uuid)
    order by (status='PROPOSED') desc,proposed_at desc limit 500`;
   const bf=(await tx`select erp_private.opening_vat_bf_adjustment(${pid}::uuid) as amount`)[0].amount;
   return {items,opening_vat_bf_adjustment:Number(bf)};

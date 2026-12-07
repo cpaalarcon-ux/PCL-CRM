@@ -6,6 +6,7 @@ export const FORM_KINDS=Object.freeze({
  client_activity:'Client activities form',
  opening_balance:'Opening balances (T-structure)',
  purchase_mapping:'Purchase and expenditure mapping',
+ prior_period_replacement:'Prior-period credit replacement',
  time_entry:'Time entry',
 });
 export const MAX_DRAFTS_PER_PERSON=50;

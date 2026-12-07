@@ -51,6 +51,33 @@ export function createAccountingUI(ctx){
      label+replacementDetails(i),i.vat_effect==null?(i.replaces_adjustment_id?'No change':''):money(i.vat_effect),status,action];
    })));
  }
+ function openReplacement(pid,item,draft){
+  if(!leader()||!item||item.status!=='APPROVED'||item.replacement_pending||item.treatment==='ADJUST_OPENING_VAT')
+   throw Error('The original decision is no longer available for replacement.');
+  const id=item.adjustment_id,saved=draft?.payload?.fields||{};
+  if($('#editor').open)$('#editor').close();
+  modal('Propose a replacement',form(
+   `<p class="full">Voucher ${esc(item.voucher_ref)} · Original invoice ${esc(item.original_invoice)}</p>
+   <p class="full">Save the references as a draft while checking the entitlement date and ledger entry. Submit the completed form for independent review.</p>`+
+   field('filed_vat_reference','Filed VAT return reference and line *',saved.filed_vat_reference,'text','required maxlength="500"')+
+   field('opening_tb_reference','Opening TB reviewed *',saved.opening_tb_reference,'text','required maxlength="150"')+
+   field('entitlement_date','Date the right to the credit arose *',saved.entitlement_date,'date','required')+
+   field('entitlement_reference','Dated evidence reference *',saved.entitlement_reference,'text','required maxlength="500"')+
+   field('closing_ledger_reference','Confirmed ledger entry or reconciliation line *',saved.closing_ledger_reference,'text','required maxlength="300"')+
+   select('net_in_opening_tb','Net credit included in the Opening TB? *',[['yes','Yes'],['no','No']],saved.net_in_opening_tb)+
+   area('reason','Reason for replacing the decision *',saved.reason),'Send for independent review'),f=>{
+    const net=f.get('net_in_opening_tb');
+    if(!net)throw Error('Confirm whether the net credit is in the Opening TB.');
+    return request({action:'workbook_prior_period_replace',adjustment_id:id,...Object.fromEntries(f),net_in_opening_tb:net==='yes'});
+   },()=>priorPeriodList(pid),{
+    refreshWorkspace:false,successMessage:'Replacement sent for independent review.',onBack:()=>priorPeriodList(pid),
+    draft:{kind:'prior_period_replacement',key:id,title:`Credit ending ${String(item.voucher_ref).slice(-6)}`,project_id:pid,savedAt:draft?.saved_at}
+   });
+ }
+ async function resumePriorPeriodDraft(draft){
+  const {items}=await request({action:'workbook_prior_period_list',project_id:draft.project_id,adjustment_id:draft.subject_key});
+  openReplacement(draft.project_id,items[0],draft);
+ }
  function applyApprovedPurchaseMappings(pid){
   modal('Apply approved purchase mappings',form(
    `<p class="full"><b>${esc(projectName(pid))}</b></p><p class="full">Apply the dated, Partner-approved routing and TB code pairs to existing unmapped purchases in open periods. The chart, activity and supplier checks still apply. No journals are posted and VAT is unchanged.</p>`,
@@ -358,20 +385,8 @@ async function catalog(code='',options={}){const {onBack}=options;catalogContext
   if(a==='pp-replace'){
    const item=priorItems.find(i=>i.adjustment_id===id);
    if(!item)throw Error('Reopen the prior-period adjustments list.');
-   $('#editor').close();
-   modal('Propose a replacement',form(
-    `<p class="full">Voucher ${esc(item.voucher_ref)} · Original invoice ${esc(item.original_invoice)}</p>
-    <p class="full">Use this when the filed VAT return already reflects the credit. An independent Manager or Partner reviews the replacement before it takes effect.</p>`+
-    field('entitlement_date','Date the right to the credit arose *','','date','required')+
-    field('entitlement_reference','Dated evidence reference *','','text','required maxlength="500"')+
-    field('closing_ledger_reference','Closing ledger or Opening TB reconciliation reference *','','text','required maxlength="500"')+
-    field('filed_vat_reference','Filed VAT return reference and line *','','text','required maxlength="500"')+
-    select('net_in_opening_tb','Net credit included in the Opening TB? *',[['','Choose…'],['yes','Yes'],['no','No']])+
-    area('reason','Reason for replacing the decision *'),'Send for independent review'),f=>{
-     const net=f.get('net_in_opening_tb');
-     if(!net)throw Error('Confirm whether the net credit is in the Opening TB.');
-     return request({action:'workbook_prior_period_replace',adjustment_id:id,...Object.fromEntries(f),net_in_opening_tb:net==='yes'});
-    },()=>{notice('Replacement sent for independent review');return priorPeriodList(pid);});
+   const {draft}=await request({action:'form_draft_read',form_kind:'prior_period_replacement',subject_key:id});
+   openReplacement(pid,item,draft);
   }
   if(a==='pp-bulk'){
    const c=await request({action:'workbook_prior_period_candidates',project_id:id});$('#editor').close();
@@ -399,5 +414,5 @@ async function catalog(code='',options={}){const {onBack}=options;catalogContext
   if(a==='recon-submit'){const c=reconData.record;await request({action:'sales_recon_submit',project_id:reconData.pid,reconciliation_id:id,revision:c.revision});await reconOpen(reconData.pid,id);}
   if(a==='recon-review'){const {pid,record:c}=reconData;$('#editor').close();modal('Review sales reconciliation',form(select('status','Decision',['Locked','Returned'],'Locked')+area('review_note','Review conclusion or return reason *')),f=>request({action:'sales_recon_review',project_id:pid,reconciliation_id:id,revision:c.revision,...Object.fromEntries(f)}),()=>reconOpen(pid,id));$('#editForm').elements.review_note.required=true;}
  }catch(err){if($('#editor').open)$('#editorNotice').textContent=err.message;else notice(err.message,true);}finally{b.disabled=false;}});
- return {imported,reconciliations,catalog,resumeMappingDraft};
+ return {imported,reconciliations,catalog,resumeMappingDraft,resumePriorPeriodDraft};
 }
