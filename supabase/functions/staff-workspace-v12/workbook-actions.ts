@@ -32,6 +32,10 @@ async function matchingPurchases(tx:any,clientId:string,references:any[],include
   and upper(ltrim(r.normalized->>'invoice','|'))=any(${tx.array(refs.slice(i,i+500))}::text[])`);
  return rows.map(r=>({...r.normalized,_period_start:r.period_start}));
 }
+const priorRule=async(tx:any,pid:string,pin:string|null)=>tx`select l.row_id,l.source_row,l.net_amount from erp_private.purchase_ledger_items l
+  where l.project_id=${pid} and l.credit_link_status='No matching invoice' and l.prior_period_status is null and l.original_invoice_date is not null
+   and l.original_invoice_date<(select j.journal_date from erp_private.ledger_journals j where j.project_id=${pid} and j.kind='Opening' and j.status in ('Draft','Submitted','Posted') order by j.created_at desc limit 1)
+   and (${pin}::text is null or upper(l.supplier_pin)=${pin}::text) order by l.source_row limit 501`;
 export async function workbookAction(tx:any,a:any,p:any,storage:any):Promise<any>{
  if(!String(p.action).startsWith('workbook_'))return undefined;
  if(a.category_code==='INTERN')fail(403,'A staff preparer must import and map working papers.');
@@ -52,6 +56,47 @@ export async function workbookAction(tx:any,a:any,p:any,storage:any):Promise<any
  if(p.action==='workbook_prior_period_decide'){
   const decision=choice(p.decision,['APPROVED','REJECTED']);
   return (await tx`select erp_private.decide_prior_period_adjustment(${uuid(p.adjustment_id)}::uuid,${decision}::text,${text(p.reason,500)}::text) result`)[0].result;
+ }
+ if(p.action==='workbook_prior_period_candidates'){
+  const pid=uuid(p.project_id);one(await tx`select project_id from erp_private.projects where project_id=${pid}`);
+  const pin=p.supplier_pin?text(p.supplier_pin,20).toUpperCase():null,rows=await priorRule(tx,pid,pin);
+  const proposed=(await tx`select count(*)::int n from erp_private.prior_period_adjustments where project_id=${pid} and status='PROPOSED' and proposed_by<>${a.staff_id}`)[0].n;
+  return {count:rows.length,net:rows.reduce((t:number,r:any)=>t+Number(r.net_amount||0),0),awaiting_my_decision:proposed};
+ }
+ if(p.action==='workbook_prior_period_bulk_propose'){
+  const pid=uuid(p.project_id),reason=text(p.reason,500),expected=Number(p.expected_count),pin=p.supplier_pin?text(p.supplier_pin,20).toUpperCase():null;
+  if(reason.length<10)fail(400,'Give the reason (at least 10 characters).');
+  if(!Number.isInteger(expected)||expected<1||expected>500)fail(400,'Enter how many vouchers you expect (1 to 500).');
+  if(!['MANAGER','PARTNER'].includes(a.category_code))fail(403,'A Manager or Partner must record a prior-period adjustment.');
+  one(await tx`select project_id from erp_private.projects where project_id=${pid}`);
+  await tx`select pg_advisory_xact_lock(hashtextextended(${pid+':tax'},0))`;
+  const rows=await priorRule(tx,pid,pin);
+  if(rows.length!==expected)fail(409,`The rule now finds ${rows.length} vouchers, not ${expected}. Refresh and check before continuing.`);
+  let unmapped=0;
+  for(const x of rows){
+   let r=one(await tx`select r.*,b.period_start,b.period_end from erp_private.workbook_rows r join erp_private.workbook_batches b using(batch_id) where r.row_id=${x.row_id} and r.project_id=${pid} for update of r`);
+   if(r.account_code){
+    const h=(await tx`select * from erp_private.mapping_history where row_id=${r.row_id} order by after_revision desc limit 1`)[0];
+    if(!h||h.changed_by!==a.staff_id||h.after_revision!==r.revision)fail(409,`Source row ${r.source_row} was mapped by someone else or changed since. Its mapping must be removed by that person first.`);
+    if(!(await tx`select erp_private.tax_period_open(${pid}::uuid,${r.period_start}::date,${r.period_end}::date) as open`)[0].open)fail(400,`The period of source row ${r.source_row} is submitted or locked.`);
+    if((await tx`select row_id from erp_private.tax_row_reviews where row_id=${r.row_id} and source_revision=${r.revision} and decision in ('Eligible','Excluded','Confirmed')`).length)fail(400,`Source row ${r.source_row} was independently reviewed. Use a controlled correction.`);
+    const v=h.before_mapping;await tx`select set_config('erp.mapping_operation','undo',true)`;
+    await tx`update erp_private.workbook_rows set route=${v.route},category_code=${v.category_code},account_code=${v.account_code},narration=${v.narration},asset_details=${v.asset_details},review_details=${tx.json(v.review_details)},first_use_status=${v.first_use_status},first_use_date=${v.first_use_date} where row_id=${r.row_id}`;
+    r=one(await tx`select revision from erp_private.workbook_rows where row_id=${r.row_id}`);unmapped++;
+   }
+   await tx`select erp_private.propose_prior_period_adjustment(${x.row_id}::uuid,${r.revision}::bigint,${'ALREADY_IN_OPENING_TB'}::text,${null}::text,${null}::numeric,${true}::boolean,${reason}::text,${null}::uuid)`;
+  }
+  return {proposed:rows.length,unmapped};
+ }
+ if(p.action==='workbook_prior_period_bulk_decide'){
+  const pid=uuid(p.project_id),decision=choice(p.decision,['APPROVED','REJECTED']),reason=text(p.reason,500),expected=Number(p.expected_count);
+  if(reason.length<10)fail(400,'Give the reason (at least 10 characters).');
+  if(!Number.isInteger(expected)||expected<1||expected>500)fail(400,'Enter how many adjustments you expect (1 to 500).');
+  one(await tx`select project_id from erp_private.projects where project_id=${pid}`);
+  const ids=await tx`select adjustment_id from erp_private.prior_period_adjustments where project_id=${pid} and status='PROPOSED' and proposed_by<>${a.staff_id} order by proposed_at limit 501`;
+  if(ids.length!==expected)fail(409,`${ids.length} adjustments await your decision, not ${expected}. Refresh and check.`);
+  for(const x of ids)await tx`select erp_private.decide_prior_period_adjustment(${x.adjustment_id}::uuid,${decision}::text,${reason}::text)`;
+  return {decided:ids.length,status:decision};
  }
  if(p.action==='workbook_prior_period_list'){
   const pid=uuid(p.project_id);one(await tx`select project_id from erp_private.projects where project_id=${pid}`);
