@@ -174,6 +174,43 @@ test('Period imports: summary-only storage, overlap replacement, independent rev
   // Subsequent ledger fixture checks must see only their own source rows.
   await tx`update erp_private.workbook_batches set archived_at=now(),archived_by=${actors.MANAGER.staff_id},archive_reason='Isolate iTax replay fixture' where document_id in (${standard},${source})`;
  });
+ await t.test('eTIMS comparison keeps nine missing-VAT credits out of posting and reuses references on replay',async()=>{
+  const header='seller_pin,seller_name,cu_serial_no,invoice_date,invoice_no,taxable_amt,vat_amt,rel_invoice_no,rel_invoice_dt';
+  const ids=Array.from({length:9},(_,i)=>'DIFF-CREDIT-'+(i+1));
+  const existing=await doc('existing-comparison.csv',[purchaseUploadHeaders.join(','),
+   'Local,P000000001A,Supplier,2026-10-03,DIFF-EXACT,Goods,,100,16,116,,,,',
+   ...ids.map((id,i)=>`Local,P000000001A,Supplier,2026-10-08,${id},Return,,${-100*(i+1)},,,DIFF-ORIGINAL-${i<7?1:2},2025-08-25,,`)
+  ].join('\n'));
+  const exact='P000000001A,Supplier,CU1,03/10/2026,|DIFF-EXACT,100,16,,';
+  const incoming=ids.map((id,i)=>`P000000001A,Supplier,CU1,08/10/2026,|${id},${-100*(i+1)},${-16*(i+1)},|DIFF-ORIGINAL-${i<7?1:2},25/08/2025`);
+  const doc1=await doc('PURCHASES1.CSV',[header,exact,...incoming,incoming[0]].join('\n'));
+  const doc2=await doc('PURCHASES2.CSV',[header,...incoming.slice().reverse(),exact].join('\n'));
+  const input={period_start:'2026-10-01',period_end:'2026-10-31',confirmed_client_id:C};
+  const run=(role,p)=>as(role,a=>workbookAction(tx,a,{...input,...p},storage));
+  const base=await run('ASSISTANT',{action:'workbook_commit',document_id:existing,vat_category:'16%'});
+  const ledgerBefore=(await tx`select count(*)::int n from erp_private.ledger_journals where project_id=${P}`)[0].n;
+  const compare=document_id=>run('MANAGER',{action:'workbook_etims_compare',document_id,vat_category:'iTax source'});
+  const first=await compare(doc1);
+  assert.deepEqual([first.duplicate_count,first.new_difference_count,first.invalid_count],[2,9,0]);
+  assert.equal(new Set(first.items.map(x=>x.reference)).size,9);
+  const replay=await compare(doc2);
+  assert.equal(replay.new_difference_count,0);
+  assert.deepEqual(replay.items.map(x=>x.reference),first.items.map(x=>x.reference));
+  const list=await run('PARTNER',{action:'workbook_etims_differences',project_id:P});
+  assert.equal(list.items.length,9);
+  assert.ok(list.items.every(x=>x.previous_rows.length===1&&x.previous_rows[0].vat_cents===null&&x.incoming.vat_cents<0));
+  const review={action:'workbook_etims_review',difference_id:list.items[0].difference_id,decision:'Already in filed return',note:'Matched to the filed return and original supplier credit'};
+  await assert.rejects(()=>run('MANAGER',{...review,filed_reference:'QA-RETURN, line 1'}),/different person/);
+  await assert.rejects(()=>run('PARTNER',review),/check constraint/);
+  await run('PARTNER',{...review,filed_reference:'QA-RETURN, line 1'});
+  await assert.rejects(()=>run('PARTNER',{...review,filed_reference:'QA-RETURN, line 1'}),/already been reviewed/);
+  assert.equal((await run('MANAGER',{action:'workbook_etims_differences',project_id:P})).items[0].decision,'Already in filed return');
+  const after=(await tx`select count(*)::int n from erp_private.workbook_rows where batch_id=${base.batch_id} and normalized->>'vat' is null`)[0].n;
+  assert.equal(after,9);
+  assert.equal((await tx`select count(*)::int n from erp_private.workbook_batches where document_id in (${doc1},${doc2})`)[0].n,0);
+  assert.equal((await tx`select count(*)::int n from erp_private.ledger_journals where project_id=${P}`)[0].n,ledgerBefore);
+  await tx`update erp_private.workbook_batches set archived_at=now(),archived_by=${actors.MANAGER.staff_id},archive_reason='Isolate eTIMS comparison fixture' where document_id=${existing}`;
+ });
  await t.test('an iTax VAT correction preserves the credit, mapping and links, and requires another reviewer',async()=>{
   const old=await doc('credit-without-vat.csv',[purchaseUploadHeaders.join(','),'Local,P000000001A,Supplier,2026-10-08,VAT-FIX-CN,Return,,-100,,,VAT-FIX-INV,2026-10-03,,'].join('\n'));
   const source=await doc('PURCHASES1.CSV',['seller_pin,seller_name,cu_serial_no,invoice_date,invoice_no,taxable_amt,vat_amt,rel_invoice_no,rel_invoice_dt','P000000001A,Supplier,CU1,08/10/2026,|VAT-FIX-CN,-100,-16,|VAT-FIX-INV,03/10/2026'].join('\n'));

@@ -9,6 +9,7 @@ import {reconcileStatement} from './bank-statement.mjs';
 import {detectImportProfile,profilePurchase} from './import-profiles.mjs';
 import {purchaseUploadProfile,purchaseUploadRows,purchaseUploadHeaders,purchaseUploadRates,purchaseDisplayValues,purchasePendingMatch,purchaseUploadId,purchaseReference,purchaseLineRate,purchaseDifferentRate,purchaseSamePeriod,purchaseMonthOf,validatedPurchaseRows,purchaseUploadSummary,importRowRange} from './purchase-upload.mjs';
 import {pendingPurchases} from './purchase-pending.ts';
+import {compareEtimsPurchases,etimsReviewAction} from './etims-comparison.ts';
 import {readSourceSheet} from './source-reader.mjs';
 import categories from './purchase-categories.json' with {type:'json'};
 import {fail,text,uuid,choice,date,revision} from './validation.mjs';
@@ -27,10 +28,10 @@ function samePurchase(left:any,right:any){
 }
 async function matchingPurchases(tx:any,clientId:string,references:any[],includeCosts=false){
  const refs=[...new Set(references.map(invoiceRef).filter(Boolean))],rows:any[]=[];
- for(let i=0;i<refs.length;i+=500)rows.push(...await tx`select r.normalized,b.period_start from erp_private.workbook_rows r join erp_private.workbook_batches b using(batch_id)
+ for(let i=0;i<refs.length;i+=500)rows.push(...await tx`select r.row_id,r.normalized,b.period_start from erp_private.workbook_rows r join erp_private.workbook_batches b using(batch_id)
   where r.client_id=${clientId} and (r.dataset='Purchases' or (${includeCosts} and r.dataset in ('Expenditure','Non-eTIMS'))) and r.parent_row_id is null and b.archived_at is null
   and upper(ltrim(r.normalized->>'invoice','|'))=any(${tx.array(refs.slice(i,i+500))}::text[])`);
- return rows.map(r=>({...r.normalized,_period_start:r.period_start}));
+ return rows.map(r=>({...r.normalized,_period_start:r.period_start,_row_id:r.row_id}));
 }
 const priorRule=async(tx:any,pid:string,pin:string|null)=>tx`select l.row_id,l.source_row,l.net_amount from erp_private.purchase_ledger_items l
   where l.project_id=${pid} and l.credit_link_status='No matching invoice' and l.prior_period_status is null and l.original_invoice_date is not null
@@ -39,6 +40,7 @@ const priorRule=async(tx:any,pid:string,pin:string|null)=>tx`select l.row_id,l.s
 export async function workbookAction(tx:any,a:any,p:any,storage:any):Promise<any>{
  if(!String(p.action).startsWith('workbook_'))return undefined;
  if(a.category_code==='INTERN')fail(403,'A staff preparer must import and map working papers.');
+ if(p.action==='workbook_etims_differences'||p.action==='workbook_etims_review')return etimsReviewAction(tx,p);
  if(p.action==='workbook_credit_vat_correct'){
   const sourceRow=Number(p.source_row);
   if(!Number.isInteger(sourceRow)||sourceRow<2||sourceRow>10001)fail(400,'Enter the source worksheet row number.');
@@ -161,7 +163,7 @@ export async function workbookAction(tx:any,a:any,p:any,storage:any):Promise<any
    where row_id=${uuid(p.row_id)} and dataset in ('Purchases','Expenditure','Non-eTIMS') and revision=${revision(p.revision)} and exists(select 1 from erp_private.workbook_batches b where b.batch_id=workbook_rows.batch_id and b.archived_at is null) returning row_id`;
   if(!r.length)fail(409,'This purchase changed or is unavailable. Refresh first.');return {ok:true};
  }
- if(!['workbook_preview','workbook_commit'].includes(p.action))fail(404,'Unknown workbook action.');
+ if(!['workbook_preview','workbook_commit','workbook_etims_compare'].includes(p.action))fail(404,'Unknown workbook action.');
  const d=one(await tx`select * from erp_private.documents where document_id=${uuid(p.document_id)} and deleted_at is null and archived_at is null for share`);
  if(!d.project_id||!['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','text/csv','application/zip'].includes(d.mime_type))fail(400,'Choose a CSV, XLSX or ZIP document linked to a project.');
  const project=one(await tx`select p.project_id,p.client_id,p.status,c.company_name,c.kra_pin from erp_private.projects p join erp_private.clients c using(client_id) where p.project_id=${d.project_id} and p.deleted_at is null`);
@@ -188,6 +190,15 @@ export async function workbookAction(tx:any,a:any,p:any,storage:any):Promise<any
   preview_total:previewTotal,preview_offset:previewOffset,preview_page_size:previewPageSize,
   preview:standard?standardData.rows.slice(previewOffset,previewOffset+previewPageSize).map(r=>({row:r.source_row,values:r.values,display_values:purchaseDisplayValues(r.values)})):Array.from({length:Math.min(previewPageSize,previewTotal-previewOffset)},(_,i)=>({row:header+previewOffset+i+1,values:values(header+previewOffset+i+1).slice(0,block?.headers.length||sheet.columnCount)})),categories:allCategories};
  if((standard||['text/csv','application/zip'].includes(d.mime_type))&&p.confirmed_client_id!==project.client_id)fail(400,'Confirm the legal client before committing this source.');
+ if(p.action==='workbook_etims_compare'){
+  if(amounts!=='itax'||!standardData?.rows.length)fail(400,'Choose an iTax eTIMS purchase export.');
+  const start=date(p.period_start),end=date(p.period_end);
+  if(!start||!end||end<start||purchaseMonthOf(start)!==purchaseMonthOf(end))fail(400,'Choose one reporting month.');
+  await assertSupportedPeriod(tx,project.client_id,start);
+  await tx`select pg_advisory_xact_lock(hashtextextended(${project.project_id+':tax'},0))`;
+  const records=standardData.rows,prior=await matchingPurchases(tx,project.client_id,records.map(n=>n.values[4]));
+  return compareEtimsPurchases(tx,a,{project,document:d,sheet:sheet.name,start,end,rate:choice(p.vat_category,rates),records,prior});
+ }
  await tx`select pg_advisory_xact_lock(hashtextextended(${project.project_id+':tax'},0))`;
  const dataset=template?template.dataset:profile?.recognised?profile.dataset:choice(p.dataset,['Sales','POS','Purchases','Bank','General']);
  if(['Sales','POS','Payroll'].includes(dataset))fail(400,'Use the controlled eTIMS / Z-report sales update or Payroll import. Sales sources must not bypass period coverage and independent review.');
