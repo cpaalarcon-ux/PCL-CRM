@@ -24,6 +24,21 @@ export function createAccountingUI(ctx){
  let allSelection=null;
  let last={project:'',offset:0,search:'',mapping:'Unmapped',dataset:'Costs',vat_category:'All'},rowsData=null,reconData=null;
  let priorItems=[];
+ let etimsQueue={project:'',before:null,next:null,items:[]};
+ const etimsAmounts=f=>`<p>${esc(f.period)} · ${esc(f.date)} · Net ${money(f.net_cents/100)} · VAT ${f.vat_cents==null?'Missing':money(f.vat_cents/100)}
+  ${f.original_invoice?`<br>Original invoice ${esc(f.original_invoice)} · ${esc(f.original_invoice_date||'')}`:''}</p>`;
+ async function etimsDifferences(pid,before=null){
+  const r=await request({action:'workbook_etims_differences',project_id:pid,before});
+  etimsQueue={project:pid,before,next:r.next_before,items:r.items};
+  modal('eTIMS purchase differences',`<p>${esc(projectName(pid))}. Review the differences against the source export and any filed return.</p>`+
+   table(['Review ref','Source','Existing purchase','Incoming purchase','Decision',''],r.items.map(i=>[
+    esc(i.reference),`${esc(i.supplier_pin)} · ${esc(i.invoice_ref)}<br>${esc(i.doc_ref||'Source document')} · ${esc(i.sheet_name)} · row ${Number(i.source_row)}`,
+    i.previous_rows.map(etimsAmounts).join('')||'No matching purchase',etimsAmounts(i.incoming),
+    esc(i.decision||'Pending')+(i.filed_reference?`<br>${esc(i.filed_reference)}`:'')+(i.review_note?`<br>${esc(i.review_note)}`:''),
+    !i.decision&&leader()&&i.prepared_by!==me().staff_id?btn('etims-review','Review',i.difference_id):''
+   ]))+(before?btn('etims-differences','First page',pid):'')+(r.next_before?btn('etims-next','Next page',pid):''));
+ }
+
  function replacementDetails(item){
   if(!item.replaces_adjustment_id)return '';
   const entitlement=String(item.entitlement_date).slice(0,10),opening=String(item.opening_date).slice(0,10);
@@ -378,6 +393,18 @@ async function catalog(code='',options={}){const {onBack}=options;catalogContext
   if(a==='prior-period'){
    const row=rowsData.rows.find(x=>x.row_id===id);$('#editor').close();
    modal('Record as prior-period voucher',form(`<p class="full">Voucher ${esc(row.normalized.invoice)} · original invoice ${esc(row.normalized.original_invoice||'')} dated ${esc(row.normalized.original_invoice_date||'')}</p><p class="full">This voucher relates to a period before the opening balances. It will not be mapped or posted in the current year and will not change the current month's VAT return. A different Manager or Partner must approve it.</p>`+select('treatment','What does the opening trial balance already show? *',[['ALREADY_IN_OPENING_TB','Everything is already in the opening TB: post nothing'],['ADJUST_OPENING_VAT','The opening VAT brought forward must change']])+select('direction','If VAT changes: direction',[['REDUCE_CREDIT_BF','Reduces VAT credit brought forward (increases payable)'],['INCREASE_CREDIT_BF','Increases VAT credit brought forward (reduces payable)']])+field('vat_amount','If VAT changes: VAT on the voucher (positive KES)','','number','min="0.01" step="0.01"')+select('net_in_opening_tb','Net amount already in the opening TB? *',[['yes','Yes'],['no','No: the opening balances need a Partner correction first']])+area('reason','Reason and evidence reference *'),'Save for independent review'),f=>request({action:'workbook_prior_period_propose',row_id:row.row_id,revision:row.revision,treatment:f.get('treatment'),direction:f.get('treatment')==='ADJUST_OPENING_VAT'?f.get('direction'):null,vat_amount:f.get('treatment')==='ADJUST_OPENING_VAT'?Number(f.get('vat_amount')):null,net_in_opening_tb:f.get('net_in_opening_tb')==='yes',reason:f.get('reason')}),()=>{notice('Saved for independent review');return imported(pid);});
+  }
+  if(a==='etims-differences')await etimsDifferences(id);
+  if(a==='etims-next'&&etimsQueue.next)await etimsDifferences(id,etimsQueue.next);
+  if(a==='etims-review'){
+   const item=etimsQueue.items.find(x=>String(x.difference_id)===id),{project,before}=etimsQueue;
+   if(!item)throw Error('Reopen the eTIMS comparison list.');
+   modal('Review eTIMS difference',form(`<p class="full">${esc(item.reference)} · ${esc(item.invoice_ref)}</p>`+
+    select('decision','Decision *',['Confirmed difference','Already in filed return','Dismissed'])+
+    field('filed_reference','Filed return and line (required if already filed)','','text','maxlength="500"')+
+    area('note','Review basis *'),'Save review'),
+    f=>request({action:'workbook_etims_review',difference_id:id,...Object.fromEntries(f)}),
+    ()=>etimsDifferences(project,before),{refreshWorkspace:false});
   }
   if(a==='prior-period-list'){
    await priorPeriodList(id);
