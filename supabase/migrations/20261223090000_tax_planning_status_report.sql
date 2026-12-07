@@ -82,6 +82,13 @@ END $$;
 REVOKE ALL ON FUNCTION erp_private.tax_planning_status(uuid,date) FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION erp_private.tax_planning_status(uuid,date) TO erp_api;
 
+-- A staff member's sign-in ID, shown to signed-in staff only (same guard as erp_private.staff_name).
+CREATE OR REPLACE FUNCTION erp_private.staff_login_id(p_staff_id uuid) RETURNS text LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $$
+ SELECT s.login_id FROM erp_private.staff_members s WHERE s.staff_id=p_staff_id AND s.deleted_at IS NULL AND (erp_private.actor()).staff_id IS NOT NULL AND (erp_private.actor()).category_code NOT IN('INTERN','ADMIN')
+$$;
+REVOKE ALL ON FUNCTION erp_private.staff_login_id(uuid) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION erp_private.staff_login_id(uuid) TO erp_api;
+
 -- Lookup by the printed reference, for signed-in staff only. Returns who generated the report, who confirmed the Tax Lead position, sign-off and filing events and the fingerprint.
 CREATE OR REPLACE FUNCTION erp_private.tax_status_lookup(p_reference text) RETURNS jsonb LANGUAGE plpgsql STABLE SET search_path TO '' AS $$
 DECLARE k erp_private.ledger_report_packs; r jsonb;
@@ -90,8 +97,8 @@ BEGIN
  SELECT * INTO k FROM erp_private.ledger_report_packs WHERE report_reference=upper(btrim(p_reference));
  IF NOT FOUND OR NOT erp_private.project_allowed(k.project_id) THEN RAISE EXCEPTION 'Report reference not found.' USING ERRCODE='P0002'; END IF;
  SELECT jsonb_build_object('reference',k.report_reference,'as_of',k.as_of,'fingerprint',k.fingerprint,'generated_at',k.generated_at,
-  'generated_by_name',erp_private.staff_name(k.generated_by),'generated_by_staff_id',(SELECT login_id FROM erp_private.staff_members WHERE staff_id=k.generated_by),
-  'events',coalesce((SELECT jsonb_agg(jsonb_build_object('event',e.event,'by',erp_private.staff_name(e.actor_id),'staff_id',(SELECT s.login_id FROM erp_private.staff_members s WHERE s.staff_id=e.actor_id),'at',e.occurred_at,'filed_on',e.filed_on,'reference',e.reference) ORDER BY e.occurred_at) FROM erp_private.ledger_report_pack_events e WHERE e.pack_id=k.pack_id),'[]'::jsonb),
+  'generated_by_name',erp_private.staff_name(k.generated_by),'generated_by_staff_id',erp_private.staff_login_id(k.generated_by),
+  'events',coalesce((SELECT jsonb_agg(jsonb_build_object('event',e.event,'by',erp_private.staff_name(e.actor_id),'staff_id',erp_private.staff_login_id(e.actor_id),'at',e.occurred_at,'filed_on',e.filed_on,'reference',e.reference) ORDER BY e.occurred_at) FROM erp_private.ledger_report_pack_events e WHERE e.pack_id=k.pack_id),'[]'::jsonb),
   'tax_lead_confirmed',EXISTS(SELECT 1 FROM erp_private.ledger_report_pack_events e WHERE e.pack_id=k.pack_id AND e.event='TaxLeadConfirmed')) INTO r;
  RETURN r;
 END $$;
