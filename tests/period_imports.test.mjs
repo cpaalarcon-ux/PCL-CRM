@@ -5,6 +5,7 @@ const {purchaseLedgerAction}=await import('../supabase/functions/staff-workspace
 const {accountingAction}=await import('../supabase/functions/staff-workspace-v12/accounting-actions.ts');
 const {taxAction,taxSummary}=await import('../supabase/functions/staff-workspace-v12/tax-review-actions.ts');
 const {workbookAction}=await import('../supabase/functions/staff-workspace-v12/workbook-actions.ts');
+const {formDraftAction}=await import('../supabase/functions/staff-workspace-v12/form-draft-actions.ts');
 const {salesAmendAction}=await import('../supabase/functions/staff-workspace-v12/sales-amend-actions.ts');
 const {periodImportAction,summarySalesRows}=await import('../supabase/functions/staff-workspace-v12/period-import-actions.ts');
 const {workspaceAction}=await import('../supabase/functions/staff-workspace-v12/workspace-actions.ts');
@@ -243,7 +244,20 @@ test('Period imports: summary-only storage, overlap replacement, independent rev
   await assert.rejects(()=>run('ASSISTANT',replacementInput),/Manager or Partner/);
   await assert.rejects(()=>run('MANAGER',{...replacementInput,closing_ledger_reference:''}),/required text fields/);
   await assert.rejects(()=>run('MANAGER',{...replacementInput,adjustment_id:adj.adjustment_id}),/no opening VAT effect/);
-  const propose=()=>run('MANAGER',replacementInput);
+  const draftFields={filed_vat_reference:'QA filed return, credit line 1',opening_tb_reference:'QA OTB reference'};
+  const draftInput={action:'form_draft_save',form_kind:'prior_period_replacement',subject_key:flagged.adjustment_id,
+   title:'QA replacement draft',project_id:P,payload:{fields:draftFields},explicit:true};
+  const draftCall=(role,p)=>as(role,a=>formDraftAction(tx,a,p));
+  await assert.rejects(()=>draftCall('ASSISTANT',draftInput),/Manager or Partner/);
+  const draft=await draftCall('MANAGER',draftInput);
+  const readDraft={action:'form_draft_read',draft_id:draft.draft_id};
+  assert.deepEqual((await draftCall('MANAGER',readDraft)).draft.payload.fields,draftFields);
+  assert.equal((await draftCall('PARTNER',readDraft)).draft,null);
+  assert.equal((await run('PARTNER',{action:'workbook_prior_period_candidates',project_id:P})).awaiting_my_decision,0);
+  await assert.rejects(()=>run('MANAGER',{...replacementInput,...draftFields,entitlement_date:'',closing_ledger_reference:''}),/Confirm the entitlement date/);
+  await assert.rejects(()=>run('MANAGER',{...replacementInput,...draftFields,closing_ledger_reference:''}),/required text fields/);
+  assert.equal((await run('MANAGER',{action:'workbook_prior_period_list',project_id:P,adjustment_id:flagged.adjustment_id})).items.length,1);
+  const propose=()=>run('MANAGER',{...replacementInput,...draftFields});
   const decide=(role,item,decision)=>run(role,{action:'workbook_prior_period_decide',adjustment_id:item.adjustment_id,decision,reason:'Independent review of the filed return and closing records'});
   const rejected=await propose();
   await assert.rejects(propose,/already awaiting independent review/);
@@ -264,6 +278,8 @@ test('Period imports: summary-only storage, overlap replacement, independent rev
   assert.equal(active.replaces_adjustment_id,flagged.adjustment_id);
   assert.equal(active.net_in_opening_tb,false);
   assert.equal(active.vat_effect,null);
+  assert.equal(active.closing_ledger_reference,'Opening TB reviewed: QA OTB reference | Ledger entry: QA Opening TB reconciliation');
+  await assert.rejects(()=>draftCall('MANAGER',draftInput),/no longer available/);
   const ledgerRows=await as('MANAGER',()=>tx`select prior_period_treatment,prior_period_status from erp_private.purchase_ledger_items where row_id=${r1.row_id}`);
   assert.deepEqual(ledgerRows,[{prior_period_treatment:'RECONCILED_FILED_VAT',prior_period_status:'APPROVED'}]);
   const audited=await tx`select action from erp_private.audit_events where record_key in (${flagged.adjustment_id},${replacement.adjustment_id})`;
