@@ -113,8 +113,12 @@ test('Period imports: summary-only storage, overlap replacement, independent rev
   await assert.rejects(()=>review('MANAGER'),/Supervisor must check/);
   await assert.rejects(()=>review('SUPERVISOR'),/Manager or Partner/);
   await assert.rejects(()=>review('MANAGER',{credit_check:true}),/Supervisor must record/);
-  assert.equal((await review('SUPERVISOR',{credit_check:true})).credit_checked,true);
-  assert.equal((await readCredit()).credit_check_current,true);
+  await assert.rejects(()=>review('SUPERVISOR',{credit_check:true}),/original VAT actually claimed/);
+  const claim={credit_check:true,original_vat_claimed:0,credit_deductible_share:0,credit_receipt_month:'2026-10',credit_claim_reference:'Fictional filed VAT return, September 2026'};
+  assert.equal((await review('SUPERVISOR',claim)).credit_checked,true);
+  const checked=await readCredit();
+  assert.equal(checked.credit_check_current,true);
+  assert.deepEqual(checked.credit_claim_evidence,{original_vat_claimed:0,deductible_share:0,receipt_month:'2026-10',evidence_reference:claim.credit_claim_reference});
   await review('MANAGER');
   const saved=(await tx`select decision,credit_checked_by,reviewed_by from erp_private.tax_row_reviews where row_id=${row.row_id}`)[0];
   assert.equal(saved.decision,'Excluded');
