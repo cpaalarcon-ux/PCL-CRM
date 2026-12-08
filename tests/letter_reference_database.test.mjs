@@ -42,4 +42,19 @@ test('Engagement letters by reference: record, confirm by a different Manager, a
  assert.equal(checklist.billing_locked,true);
  assert.equal((await tx`select erp_private.project_letter_ok(${project}::uuid) as ok`)[0].ok,false);
  const list=await act('MANAGER2',{action:'letter_ref_list'});assert.equal(list.confirmed,2);assert.equal(list.pending,0);
+ // Engagement screen: one letter for one client, a correction of an unconfirmed reference, and who may confirm.
+ await assert.rejects(()=>act('MANAGER',{action:'letter_ref_add',client_id:C1,reference:'x'}),/at least 3/);
+ await assert.rejects(()=>act('MANAGER',{action:'letter_ref_add',client_id:C1,reference:'EL-2026-001'}),/already recorded/);
+ await assert.rejects(()=>act('MANAGER',{action:'letter_ref_add',client_id:C1,reference:'EL-9',signed_on:'2026-05-01',expires_on:'2026-04-01'}),/before the signed date/);
+ const one=await act('MANAGER',{action:'letter_ref_add',client_id:C1,reference:'EL-TYPO',physical_location:'Cabinet 3'});assert.equal(one.status,'RECORDED');
+ const mine=(await act('MANAGER',{action:'letter_ref_list',client_id:C1})).rows.find(r=>r.record_id===one.record_id);
+ assert.equal(mine.mine,true);assert.equal(mine.can_confirm,false);
+ const theirs=(await act('MANAGER2',{action:'letter_ref_list',client_id:C1})).rows.find(r=>r.record_id===one.record_id);
+ assert.equal(theirs.can_confirm,true);
+ const fixed=await act('MANAGER',{action:'letter_ref_add',client_id:C1,reference:'EL-2026-003',replace_record_id:one.record_id});
+ const after=(await act('MANAGER2',{action:'letter_ref_list',client_id:C1})).rows;
+ assert.equal(after.some(r=>r.record_id===one.record_id),false,'the typo is replaced');assert.equal(after.some(r=>r.record_id===fixed.record_id),true);
+ await act('MANAGER2',{action:'letter_ref_confirm',record_ids:[fixed.record_id]});
+ await assert.rejects(()=>act('MANAGER',{action:'letter_ref_add',client_id:C1,reference:'EL-2026-004',replace_record_id:fixed.record_id}),/already been confirmed/);
+ await assert.rejects(()=>act('SUPERVISOR',{action:'letter_ref_add',client_id:C1,reference:'EL-5555'}),/Manager or Partner/);
 });

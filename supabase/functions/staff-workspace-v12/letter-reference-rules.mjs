@@ -26,3 +26,14 @@ export function canConfirm({confirmerId,recorderId,category,sole}){
  if(confirmerId!==recorderId||sole)return {ok:true};
  return {ok:false,error:'A different Manager or Partner confirms a letter you recorded.'};
 }
+
+// One letter entered on the engagement screen. Returns {record} or {error}.
+export function readLetterFields(p){
+ const reference=String(p?.reference??'').trim(),signed=String(p?.signed_on??'').trim()||null,expires=String(p?.expires_on??'').trim()||null,where=String(p?.physical_location??'').trim()||null;
+ if(reference.length<3||reference.length>200)return {error:'Give the letter reference (at least 3 characters).'};
+ if(signed&&!ISO.test(signed))return {error:'Write the signed date as YYYY-MM-DD.'};
+ if(expires&&!ISO.test(expires))return {error:'Write the expiry date as YYYY-MM-DD.'};
+ if(signed&&expires&&expires<signed)return {error:'The expiry date is before the signed date.'};
+ if(where&&where.length>200)return {error:'Where it is kept can be at most 200 characters.'};
+ return {record:{reference,signed_on:signed,expires_on:expires,physical_location:where}};
+}
