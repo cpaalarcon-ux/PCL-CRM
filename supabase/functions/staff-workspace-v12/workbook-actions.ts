@@ -10,6 +10,7 @@ import {detectImportProfile,profilePurchase} from './import-profiles.mjs';
 import {purchaseUploadProfile,purchaseUploadRows,purchaseUploadHeaders,purchaseUploadRates,purchaseDisplayValues,purchasePendingMatch,purchaseUploadId,purchaseReference,purchaseLineRate,purchaseDifferentRate,purchaseSamePeriod,purchaseMonthOf,validatedPurchaseRows,purchaseUploadSummary,importRowRange} from './purchase-upload.mjs';
 import {pendingPurchases} from './purchase-pending.ts';
 import {compareEtimsPurchases,etimsReviewAction} from './etims-comparison.ts';
+import {creditNoteReviewAction} from './credit-note-review.ts';
 import {readSourceSheet} from './source-reader.mjs';
 import categories from './purchase-categories.json' with {type:'json'};
 import {fail,text,uuid,choice,date,revision} from './validation.mjs';
@@ -40,6 +41,7 @@ const priorRule=async(tx:any,pid:string,pin:string|null)=>tx`select l.row_id,l.s
 export async function workbookAction(tx:any,a:any,p:any,storage:any):Promise<any>{
  if(!String(p.action).startsWith('workbook_'))return undefined;
  if(a.category_code==='INTERN')fail(403,'A staff preparer must import and map working papers.');
+ if(['workbook_credit_note_list','workbook_credit_note_record'].includes(p.action))return creditNoteReviewAction(tx,p);
  if(p.action==='workbook_etims_differences'||p.action==='workbook_etims_review')return etimsReviewAction(tx,p);
  if(p.action==='workbook_credit_vat_correct'){
   const sourceRow=Number(p.source_row);

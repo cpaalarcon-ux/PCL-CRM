@@ -205,6 +205,42 @@ test('Period imports: summary-only storage, overlap replacement, independent rev
   await run('PARTNER',{...review,filed_reference:'QA-RETURN, line 1'});
   await assert.rejects(()=>run('PARTNER',{...review,filed_reference:'QA-RETURN, line 1'}),/already been reviewed/);
   assert.equal((await run('MANAGER',{action:'workbook_etims_differences',project_id:P})).items[0].decision,'Already in filed return');
+  const queue=role=>run(role,{action:'workbook_credit_note_list',project_id:P});
+  const change=(role,item,stage,fields={})=>run(role,{action:'workbook_credit_note_record',row_id:item.row_id,
+   source_revision:item.revision,event_id:item.event_id,stage,...fields});
+  const credits=(await queue('MANAGER')).items.filter(i=>ids.includes(i.normalized.invoice));
+  assert.equal(credits.length,9);
+  assert.equal(new Set(credits.map(i=>i.reference)).size,9);
+  assert.ok(credits.every(i=>i.stage==='Draft'));
+  const firstCredit=credits.find(i=>i.filed_reference);
+  assert.equal(firstCredit.filed_reference,'QA-RETURN, line 1');
+  assert.match(firstCredit.etims_reference,/^ETIMS-/);
+  const matches=await run('MANAGER',{action:'workbook_credit_note_list',project_id:P,search:firstCredit.reference});
+  assert.deepEqual(matches.items.map(i=>i.reference),[firstCredit.reference]);
+  const lookup=async()=> (await queue('MANAGER')).items.find(i=>i.row_id===firstCredit.row_id);
+  const evidence={entitlement_date:'2026-10-07',entitlement_reference:'QA-SUPPLIER-01',
+   ledger_reference:'QA-CLOSING-01',net_treatment:'Current-year credit',
+   vat_basis:'Already in filed return. No additional VAT adjustment.'};
+  await assert.rejects(()=>change('MANAGER',firstCredit,'Submitted',{}),/entitlement evidence/);
+  await change('MANAGER',firstCredit,'Draft',evidence);
+  const draft=await lookup();
+  await assert.rejects(()=>change('MANAGER',firstCredit,'Submitted',evidence),/Refresh/);
+  await change('MANAGER',draft,'Submitted',evidence);
+  const sent=await lookup();
+  await assert.rejects(()=>change('PARTNER',sent,'Approved',{note:'Trying to skip the Supervisor'}),/Supervisor/);
+  await change('SUPERVISOR',sent,'Checked',{note:'Checked credit and verified ledger trace'});
+  const checked=await lookup();
+  await assert.rejects(()=>change('MANAGER',checked,'Approved',{note:'Trying to approve my own submission'}),/different staff/);
+  await change('PARTNER',checked,'Approved',{note:'Approved treatment for draft accounting'});
+  const approved=await lookup();
+  assert.equal(approved.stage,'Approved');
+  assert.equal(approved.reference,firstCredit.reference);
+  assert.equal(approved.evidence.filed_vat_reference,'QA-RETURN, line 1');
+  const hidden=await run('PARTNER',{action:'workbook_credit_note_list',project_id:P2});
+  assert.equal(hidden.items.length,0);
+  assert.equal((await queue('MANAGER')).items.filter(i=>ids.includes(i.normalized.invoice)&&i.stage==='Draft').length,8);
+  assert.equal((await tx`select stage from erp_private.credit_note_review_events where row_id=${firstCredit.row_id} order by event_id`).map(i=>i.stage).join(','),'Draft,Submitted,Checked,Approved');
+
   const after=(await tx`select count(*)::int n from erp_private.workbook_rows where batch_id=${base.batch_id} and normalized->>'vat' is null`)[0].n;
   assert.equal(after,9);
   assert.equal((await tx`select count(*)::int n from erp_private.workbook_batches where document_id in (${doc1},${doc2})`)[0].n,0);
