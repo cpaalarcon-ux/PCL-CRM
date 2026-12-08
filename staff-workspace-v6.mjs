@@ -13,6 +13,7 @@ import {applyFields} from './staff-drafts.mjs?v=20261119-drafts2-v1';
 import {scheduleChecks,verifiedClientTaxProfile} from './staff-client-obligations.mjs?v=20261103-obligation-facts';
 import {mountObligationCheck} from './staff-obligation-check.mjs?v=20261115-obligation-check-v1&rev=20261119-nav';
 import {currentReportingMonth,nextReportingMonthStart} from './staff-reporting-calendar.mjs?v=20261102-reporting-calendar-v1';
+import {panelHtml as wnPanelHtml,notesFormHtml,STATUSES as WN_STATUSES,HELD_BY as WN_HELD} from './staff-working-notes.mjs?v=20261224-wn-v1';
 export function createWorkspaceUI(ctx){
  const purchaseLedgers=createPurchaseLedgerUI(ctx);const periodImports=createPeriodImportUI(ctx);const withholding=createWithholdingUI(ctx);const creditAgeing=createCreditAgeingUI(ctx);const standardPurchaseImport=createStandardPurchaseImportUI(ctx);
  const accounting=createAccountingUI(ctx);const packs=createPeriodPackUI(ctx);
@@ -20,6 +21,22 @@ export function createWorkspaceUI(ctx){
  const {$,esc,field,select,form,modal,request,load,notice,shortDate,badge,taskRows,projectName,staffName,clientName,firmName,today,empty}=ctx;
  const d=()=>ctx.data(),editor=()=>['PARTNER','MANAGER','SUPERVISOR'].includes(d().me.category_code),leader=()=>['PARTNER','MANAGER'].includes(d().me.category_code);
  let itemsView=loadMode(globalThis.localStorage),selected='',selectedPeriod='',showSchedules=false,taskFilter='All',projectTab='Tasks',tabProject='',workSearch='',workFirm='',workShow='open',workYear='',workHub={key:'',items:[],snapshot_at:'',cursor:null,has_more:false,loaded:false,busy:false,error:'',serial:0},projectDetailsLoaded=new Set(),projectDetailsPending=new Map(),projectDetailsErrors=new Map(),projectNeedsDetail=new Set(),detailEpoch=0,cachedData=null,timeFilter='My time',week='',importPage=0;
+ // Client notes & access tab: optional working notes and KRA portal status. One request per project; the result is kept so a redraw does not blank the tab.
+ const wn={pid:'',data:null};
+ async function loadWn(){
+  const pid=selected;if(!pid)return;
+  try{const r=await request({action:'working_notes_read',project_id:pid});wn.pid=pid;wn.data=r;if(selected===pid&&projectTab==='Client notes & access')ctx.render();}
+  catch(err){notice(err.message||'The client notes could not be loaded.',true);}
+ }
+ const wnDone=out=>{wn.pid=selected;wn.data=out;ctx.render();};
+ function wnEdit(){
+  const pid=selected;
+  modal('Client working notes',form(notesFormHtml(wn.data?.current,{esc}),'Save notes'),f=>request({action:'working_notes_save',project_id:pid,sections:Object.fromEntries(['business','people','records','risks','other'].map(k=>[k,f.get(k)])),change_note:f.get('change_note')}),out=>wnDone(out),{refreshWorkspace:false,successMessage:'Saved.'});
+ }
+ function wnAccess(portal){
+  const pid=selected,cur=(wn.data?.access||[]).find(r=>r.portal===portal)||{};
+  modal('KRA portal access · '+portal,form(`<input type="hidden" name="portal" value="${esc(portal)}">`+select('status','Status *',WN_STATUSES,cur.status||'Not checked')+select('held_by','Login held by *',WN_HELD,cur.held_by||'Not known')+field('checked_on','Last checked',(cur.checked_on||wn.data?.today||'').slice(0,10),'date')+field('next_check_on','Next check',(cur.next_check_on||'').slice(0,10),'date')+`<label class="full">Note (for example where the login is held)<input name="note" maxlength="300" value="${esc(cur.note||'')}"></label><p class="muted full"><b>Never type a password or code here.</b> Only the status is kept.</p>`,'Save status'),f=>request({action:'access_status_save',project_id:pid,portal:f.get('portal'),status:f.get('status'),held_by:f.get('held_by'),checked_on:f.get('checked_on'),next_check_on:f.get('next_check_on'),note:f.get('note')}),out=>wnDone(out),{refreshWorkspace:false,successMessage:'Saved.'});
+ }
  const stripTask=name=>String(name).replace(/ · \d{4}-W\d{2}.*$| · \d{4}-\d{2}-\d{2}$/,'');
  const schedule=id=>d().schedules.find(s=>s.project_id===id);
  const candidates=firm=>d().candidates.filter(s=>s.firm_id===firm);
@@ -157,9 +174,9 @@ export function createWorkspaceUI(ctx){
   };
   const secSchedule=p?`<section><h4>Engagement & schedule</h4>${editor()?`<button data-v6="project" data-id="${p.project_id}">Edit project & schedule</button>`:''}${["SUPERVISOR","ASSISTANT"].includes(d().me.category_code)?`<button data-v6="ask-manager" data-project="${p.project_id}">Ask a Manager to decide</button>`:''}${s?`<button data-v6="preview" data-id="${p.project_id}">Upcoming schedule</button>`:''}${editor()&&s&&s.enabled?`<button data-v6="schedule-pause" data-id="${p.project_id}">Pause recurring tasks</button>`:editor()&&s&&!scheduleEnded(s)?`<button data-v6="schedule-resume" data-id="${p.project_id}">Resume recurring tasks</button>`:''}${editor()&&leader()?`<button data-v6="archive-ready" data-id="${p.project_id}">Archive closed periods</button>`:''}${editor()&&leader()&&p.status!=='Draft'?`<button data-suite="engagement" data-id="${p.project_id}">Review engagement</button>`:''}${editor()&&leader()&&s&&!scheduleEnded(s)?`<button class="danger" data-v6="schedule-cancel" data-id="${p.project_id}">End recurrence</button>`:''}</section>`:'',secImports=p?`${d().me.category_code!=='INTERN'?`<section><h4>Source imports</h4><button type="button" data-transaction-import="${p.project_id}">Import transactions</button><button data-v6="rows" data-id="${p.project_id}">Classify purchase imports</button><button type="button" data-accounting="etims-differences" data-id="${p.project_id}">eTIMS purchase differences</button><button type="button" data-accounting="credit-note-list" data-id="${p.project_id}">Credit Note Review</button><button type="button" data-accounting="apply-approved-purchases" data-id="${p.project_id}">Apply approved purchase mappings</button><button type="button" data-period-import="${p.project_id}">Sales totals & payroll imports</button><button data-purchase-ledger="${p.project_id}">Purchase ledgers</button></section>`:''}`:'',secAccounting=p?`${d().me.category_code!=='INTERN'?`<section><h4>Accounting & tax</h4><button data-ledger="open" data-id="${p.project_id}">Client accounting & profit</button><button data-accounting="reconciliations" data-id="${p.project_id}">Sales & VAT reconciliation</button><button data-v3="project" data-id="${p.project_id}">Stock / requests / exports</button></section>`:''}`:'',secReports=p?`<section><h4>Reports & team</h4><button data-v6="report" data-id="${p.project_id}">Project report</button><button data-chat-project="${p.project_id}">Project discussion</button></section>`:'',scheduleHelp=p?`<details class="project-help"><summary>How recurring work is scheduled</summary><p class="muted">Archive a completed reporting period to close its work and keep the master project open for the next period. Pausing stops new task creation; ending recurrence stops future periods. Tax monthly projects contain calendar-week compilation tasks. Payroll starts on the 22nd of the current month; PAYE is due internally by the 6th of the next month. Other monthly work targets the 15th of the next month, subject to an earlier statutory deadline. Filed items move to Payment follow-up; closed work leaves this list.</p></details>`:'';
   if(selected!==tabProject){tabProject=selected;projectTab='Tasks';}
-  const projectTabs=['Tasks','Schedule',...(d().me.category_code!=='INTERN'?['Imports','Accounting & tax']:[]),'Reports & team'];if(!projectTabs.includes(projectTab))projectTab='Tasks';
+  const projectTabs=['Tasks','Schedule',...(d().me.category_code!=='INTERN'?['Imports','Accounting & tax']:[]),'Reports & team',...(d().me.category_code!=='INTERN'?['Client notes & access']:[])];if(!projectTabs.includes(projectTab))projectTab='Tasks';
   const tabBar=p?`<div class="project-tabs" role="tablist">${projectTabs.map(t=>`<button type="button" role="tab" class="ptab${projectTab===t?' on':''}" aria-selected="${projectTab===t}" data-v6="project-tab" data-tab="${esc(t)}">${esc(t)}</button>`).join('')}</div>`:'';
-  const tabPanel=({'Schedule':`<div class="project-panel">${secSchedule}${scheduleHelp}</div>`,'Imports':`<div class="project-panel">${secImports}</div>`,'Accounting & tax':`<div class="project-panel">${secAccounting}</div>`,'Reports & team':`<div class="project-panel">${secReports}</div>`})[projectTab]||'';
+  const tabPanel=({'Schedule':`<div class="project-panel">${secSchedule}${scheduleHelp}</div>`,'Imports':`<div class="project-panel">${secImports}</div>`,'Accounting & tax':`<div class="project-panel">${secAccounting}</div>`,'Reports & team':`<div class="project-panel">${secReports}</div>`,'Client notes & access':`<div class="project-panel" id="wnPanel">${wn.pid===p?.project_id&&wn.data?wnPanelHtml(wn.data,{esc,canEdit:true}):'<p class="muted">Loading…</p>'}</div>`})[projectTab]||'';
   
 const workCards=`<div class="work-board">
     <div class="work-board-tools"><label>Client<input name="workSearch" type="search" placeholder="Search client name" value="${esc(workSearch)}"></label>${select('workFirm','Firm',firmChoices,workFirm,'All firms')}${select('workShow','Show',[['open','With open work'],['overdue','Overdue only'],['all','All engagements']],workShow)}${select('workYear','Year',years.map(y=>[y,y]),year)}</div>
@@ -489,7 +506,9 @@ const workCards=`<div class="work-board">
    if(b.dataset.v6==='project-detail-retry'){projectDetailsErrors.delete(selected);await ensureProjectDetail(selected);}
   if(b.dataset.v6==='schedule-view'){showSchedules=!showSchedules;selected='';selectedPeriod='';ctx.render();}
   if(b.dataset.v6==='task')newTask();
-  if(b.dataset.v6==='project-tab'){projectTab=b.dataset.tab||'Tasks';ctx.render();}
+  if(b.dataset.v6==='project-tab'){projectTab=b.dataset.tab||'Tasks';ctx.render();if(projectTab==='Client notes & access')loadWn();}
+  if(b.dataset.v6==='wn-edit')wnEdit();
+  if(b.dataset.v6==='wn-access')wnAccess(b.dataset.portal);
   if(b.dataset.v6==='task-filter'){taskFilter=b.dataset.filter||'All';ctx.render();}
   if(b.dataset.v6==='correction'){const t=d().tasks.find(t=>t.task_id===b.dataset.task);if(t)newTask({project_id:t.project_id,task_name:'Correction · '+stripTask(t.task_name),description:'Correction to a closed task: '+stripTask(t.task_name)+(t.period_start?' ('+String(t.period_start).slice(0,10)+')':'')+'. Closed work is audit-locked, so record what is being corrected and why. Original task reference: '+t.task_id});}
   if(b.dataset.v6==='escalate')await escalate(id);
