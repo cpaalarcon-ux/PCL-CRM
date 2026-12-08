@@ -39,6 +39,59 @@ export function createAccountingUI(ctx){
    ]))+(before?btn('etims-differences','First page',pid):'')+(r.next_before?btn('etims-next','Next page',pid):''));
  }
 
+ let creditNotes={project:'',before:null,next:null,search:'',items:[]};
+ async function creditNoteList(pid,before=null,search=''){
+  const result=await request({action:'workbook_credit_note_list',project_id:pid,before,search});
+  creditNotes={project:pid,before,search,next:result.next_before,items:result.items};
+  if($('#editor').open)$('#editor').close();
+  modal('Credit Note Review',`<p>${esc(projectName(pid))}. Confirm evidence before submitting a net credit for review. Approval records the decision for draft accounting.</p>`+
+   field('credit_note_search','Credit note, original invoice or review reference',search,'search','id="creditNoteSearch" maxlength="200"')+
+   btn('credit-note-search','Search',pid)+
+   (result.items.length?table(['Review ref','Credit note','Net and VAT','Filed VAT','Status',''],result.items.map(i=>[
+    esc(i.reference),
+    `${esc(i.dataset)} · ${esc(i.normalized.invoice||'Reference missing')}<br>${esc(i.doc_ref||'Source')} · row ${Number(i.source_row)}`,
+    `${money(i.normalized.amount)}<br>VAT ${i.normalized.vat==null?'Missing':money(i.normalized.vat)}`,
+    i.filed_reference?`Already in filed return<br>${esc(i.filed_reference)}<br>${esc(i.etims_reference)}`:'Review VAT evidence',
+    esc(i.stage),btn('credit-note-open','Open review',i.row_id)
+   ])):'<p>No staged sales or purchase credits found.</p>')+
+   (before?btn('credit-note-first','First page',pid):'')+(result.next_before?btn('credit-note-next','Next page',pid):''));
+ }
+ function openCreditNote(i){
+  const {project,before,search}=creditNotes,ev=i.evidence||{},back=()=>creditNoteList(project,before,search),role=me().category_code;
+  const accountFacts=`<p class="full">${esc(i.reference)}<br>Original invoice ${esc(i.normalized.original_invoice||ev.original_invoice||'Missing')} · ${esc(i.normalized.original_invoice_date||'Date unconfirmed')}<br>
+   Credit note ${esc(i.normalized.invoice||'Missing')} · ${esc(i.normalized.date||'Date unconfirmed')}<br>
+   Opening TB ${esc(i.opening_reference||'Unavailable')}${i.filed_reference?`<br>Already in filed return ${esc(i.filed_reference)} (${esc(i.etims_reference)})`:''}</p>`;
+  const editable=['Draft','Returned'].includes(i.stage);
+  const save=(f,stage)=>request({action:'workbook_credit_note_record',row_id:i.row_id,
+   source_revision:i.revision,event_id:i.event_id,...Object.fromEntries(f),stage});
+  const reviewFields=field('entitlement_date','Entitlement date',ev.entitlement_date,'date')+
+   field('entitlement_reference','Dated entitlement evidence',ev.entitlement_reference,'text','maxlength="500"')+
+   field('ledger_reference','Ledger entry or reconciliation showing the net treatment',ev.ledger_reference,'text','maxlength="500"')+
+   select('net_treatment','Net treatment',[['Already in Opening TB','Already in Opening TB'],['Current-year credit','Current-year credit'],['Prior-year adjustment for review','Prior-year adjustment for review']],ev.net_treatment)+
+   (i.filed_reference?'':field('filed_vat_reference','Filed VAT return and line, if applicable',ev.filed_vat_reference,'text','maxlength="500"'))+
+   area('vat_basis','VAT basis, including claim and reporting period',ev.vat_basis||(i.filed_reference?'Already in filed return. No additional VAT adjustment.':''));
+  const canCheck=i.stage==='Submitted'&&role==='SUPERVISOR'&&me().staff_id!==i.actor_id&&me().staff_id!==i.uploaded_by;
+  const canDecide=i.stage==='Checked'&&leader()&&me().staff_id!==i.actor_id&&me().staff_id!==i.uploaded_by;
+  if($('#editor').open)$('#editor').close();
+  if(editable){
+   modal('Prepare credit note review',form(accountFacts+
+    (!i.normalized.original_invoice?field('original_invoice','Original invoice reference',ev.original_invoice,'text','maxlength="200"'):'')+
+    reviewFields+select('next_stage','Action',[['Draft','Save draft'],['Submitted','Send to Supervisor']],'Draft')+
+    (i.stage==='Returned'?`<p class="full">Returned with this note. ${esc(i.note)}</p>`:''),'Save'),
+    f=>save(f,f.get('next_stage')),back,{refreshWorkspace:false,onBack:back});
+   return;
+  }
+  const summary=`<p class="full">Status ${esc(i.stage)}<br>Entitlement ${esc(ev.entitlement_date||'')} · ${esc(ev.entitlement_reference||'')}<br>
+   Ledger ${esc(ev.ledger_reference||'')}<br>Net treatment ${esc(ev.net_treatment||'')}<br>
+   VAT basis ${esc(ev.vat_basis||'')}<br>Review note ${esc(i.note||'')}</p>`;
+  if(canCheck||canDecide){
+   const stage=canCheck?'Checked':'Approved';
+   modal('Review credit note',form(accountFacts+summary+
+    select('next_stage','Decision',[[stage,canCheck?'Check':'Approve'],['Returned','Return to preparer']],'')+
+    area('note','Review basis'),'Save review'),f=>save(f,f.get('next_stage')),back,{refreshWorkspace:false,onBack:back});
+  }else modal('Credit note review',accountFacts+summary+btn('credit-note-list','Return to Credit Note Review',project));
+ }
+
  function replacementDetails(item){
   if(!item.replaces_adjustment_id)return '';
   const entitlement=String(item.entitlement_date).slice(0,10),opening=String(item.opening_date).slice(0,10);
@@ -394,6 +447,11 @@ async function catalog(code='',options={}){const {onBack}=options;catalogContext
    const row=rowsData.rows.find(x=>x.row_id===id);$('#editor').close();
    modal('Record as prior-period voucher',form(`<p class="full">Voucher ${esc(row.normalized.invoice)} · original invoice ${esc(row.normalized.original_invoice||'')} dated ${esc(row.normalized.original_invoice_date||'')}</p><p class="full">This voucher relates to a period before the opening balances. It will not be mapped or posted in the current year and will not change the current month's VAT return. A different Manager or Partner must approve it.</p>`+select('treatment','What does the opening trial balance already show? *',[['ALREADY_IN_OPENING_TB','Everything is already in the opening TB: post nothing'],['ADJUST_OPENING_VAT','The opening VAT brought forward must change']])+select('direction','If VAT changes: direction',[['REDUCE_CREDIT_BF','Reduces VAT credit brought forward (increases payable)'],['INCREASE_CREDIT_BF','Increases VAT credit brought forward (reduces payable)']])+field('vat_amount','If VAT changes: VAT on the voucher (positive KES)','','number','min="0.01" step="0.01"')+select('net_in_opening_tb','Net amount already in the opening TB? *',[['yes','Yes'],['no','No: the opening balances need a Partner correction first']])+area('reason','Reason and evidence reference *'),'Save for independent review'),f=>request({action:'workbook_prior_period_propose',row_id:row.row_id,revision:row.revision,treatment:f.get('treatment'),direction:f.get('treatment')==='ADJUST_OPENING_VAT'?f.get('direction'):null,vat_amount:f.get('treatment')==='ADJUST_OPENING_VAT'?Number(f.get('vat_amount')):null,net_in_opening_tb:f.get('net_in_opening_tb')==='yes',reason:f.get('reason')}),()=>{notice('Saved for independent review');return imported(pid);});
   }
+  if(a==='credit-note-list')await creditNoteList(id);
+  if(a==='credit-note-search')await creditNoteList(id,null,$('#creditNoteSearch').value.trim());
+  if(a==='credit-note-first')await creditNoteList(id,null,creditNotes.search);
+  if(a==='credit-note-next')await creditNoteList(id,creditNotes.next,creditNotes.search);
+  if(a==='credit-note-open'){const item=creditNotes.items.find(i=>i.row_id===id);if(item)openCreditNote(item);}
   if(a==='etims-differences')await etimsDifferences(id);
   if(a==='etims-next'&&etimsQueue.next)await etimsDifferences(id,etimsQueue.next);
   if(a==='etims-review'){
