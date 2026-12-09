@@ -2,10 +2,12 @@ import test from 'node:test';import assert from 'node:assert/strict';import fs f
 import {mapAllAccounts,readyForLedger,checkJournal} from './helpers/client-mappings.mjs';
 const require=createRequire(import.meta.url),{PGlite}=require(require.resolve('@electric-sql/pglite',{paths:[process.env.PCL_TEST_MODULES||process.cwd()]}));
 const {ledgerAction}=await import('../supabase/functions/staff-workspace-v12/ledger-actions.ts');
+const {discussionAction}=await import('../supabase/functions/staff-workspace-v12/discussion-actions.ts');
 const {closingEntry,proposeOpening,openingVariance,closeBlockers}=await import('../supabase/functions/staff-workspace-v12/year-close-rules.mjs');
 const root=path.resolve(import.meta.dirname,'..'),db=new PGlite(),id=()=>crypto.randomUUID(),F=id(),C=id(),P=id(),actors={};
 const tx=async(parts,...v)=>{const sql=parts.reduce((s,p,i)=>s+p+(i<v.length?'$'+(i+1):''),'');return (await db.query(sql,v)).rows;};tx.json=x=>JSON.stringify(x);tx.array=x=>'{'+x.join(',')+'}';
 async function as(role,fn){const a=actors[role];await db.exec('begin');try{await db.query(`select set_config('request.jwt.claims',$1,true)`,[JSON.stringify({sub:a.auth_user_id,session_id:a.session})]);await db.exec('set local role erp_api');const r=await fn(a);await db.exec('commit');return r;}catch(e){await db.exec('rollback');throw e;}}
+const chat=(role,p)=>as(role,a=>discussionAction(tx,a,p));
 const ledger=(role,p)=>as(role,a=>ledgerAction(tx,a,p,{download:async()=>({data:null})}));
 
 test('year close rules: company closes to retained earnings, partnership is not guessed, variance names differences',()=>{
@@ -66,4 +68,21 @@ test('the year close is prepared as a draft, reviewed by another person, and the
  r=await ledger('ASSISTANT',{...base,action:'ledger_year_close_read'});assert.equal(r.variance.state,'Not loaded');
  const o2=await save(nb,'Opening','OPEN-2027','2027-01-01',[line('10000',1650,0),line('30000',0,1000),line('31000',0,650)]);
  r=await ledger('ASSISTANT',{...base,action:'ledger_year_close_read'});assert.equal(r.variance.state,'Differs');assert.equal(r.variance.differences,2);assert.equal(r.variance.status,'Draft');
+
+ // Journal cards in the project conversation: the preparer asks for review, a different leader approves from the card.
+ await post(o2.journal_id,nb);
+ const rj=await save(nb,'Adjustment','CARD-2027','2027-03-31',[line('10000',50,0),line('40000',0,50)]);
+ await assert.rejects(()=>chat('ASSISTANT',{action:'discussion_request_review',journal_id:rj.journal_id}),/submitted/i,'a draft cannot be put up for review');
+ let x=await ledger('ASSISTANT',{...nb,action:'ledger_journal_read',journal_id:rj.journal_id});
+ await ledger('ASSISTANT',{...nb,action:'ledger_journal_submit',journal_id:rj.journal_id,revision:x.journal.revision});await checkJournal(tx,rj.journal_id);
+ x=await ledger('ASSISTANT',{...nb,action:'ledger_journal_read',journal_id:rj.journal_id});
+ const rq=await chat('ASSISTANT',{action:'discussion_request_review',journal_id:rj.journal_id});assert.ok(rq.message_id);
+ assert.equal((await chat('ASSISTANT',{action:'discussion_request_review',journal_id:rj.journal_id})).duplicate,true,'asking twice posts once');
+ const view=async role=>(await chat(role,{action:'discussion_messages',channel_id:rq.channel_id})).messages.find(m=>m.message_id===rq.message_id);
+ let card=(await view('MANAGER')).journal_card;assert.equal(card.status,'Submitted');assert.equal(card.can_review,true);
+ assert.equal((await view('ASSISTANT')).journal_card.can_review,false,'the preparer cannot review their own journal');
+ assert.equal((await view('MANAGER')).is_review_request,true);
+ await ledger('PARTNER',{...nb,action:'ledger_journal_review',journal_id:rj.journal_id,revision:x.journal.revision,status:'Posted',review_note:'Approved from the card.'});
+ card=(await view('MANAGER')).journal_card;assert.equal(card.status,'Posted');assert.equal(card.can_review,false,'the card follows the journal, so a posted journal offers no buttons');
+ const link=await chat('MANAGER',{action:'discussion_shared_link',channel_id:rq.channel_id,message_id:rq.message_id});assert.equal(link.project_id,P);
 });

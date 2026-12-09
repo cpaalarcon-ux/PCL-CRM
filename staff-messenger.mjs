@@ -196,7 +196,7 @@ export function createMessenger(ctx){
   for(const m of state.thread.messages){
    const dl=dayLabel(m.created_at);if(dl!==day){day=dl;html+=`<div class="messenger-day"><span>${esc(dl)}</span></div>`;}
    const own=m.author_id===me,t=tickFor(m,me,positions);
-   const shared=m.shared_kind?`<button type="button" class="messenger-file messenger-record" data-msgr="shared" data-id="${esc(m.message_id)}"><span><b>${esc(m.shared_title|| (m.shared_kind==='task'?'Shared task':'Shared ERP document'))}</b><small>${m.shared_kind==='task'?'Open ERP task':'Open ERP document'}</small></span></button>`:'';
+   const shared=m.shared_kind==='journal'?journalCard(m):m.shared_kind?`<button type="button" class="messenger-file messenger-record" data-msgr="shared" data-id="${esc(m.message_id)}"><span><b>${esc(m.shared_title|| (m.shared_kind==='task'?'Shared task':'Shared ERP document'))}</b><small>${m.shared_kind==='task'?'Open ERP task':'Open ERP document'}</small></span></button>`:'';
    const existingDocument=m.document_id&&m.file_name?`<button type="button" class="messenger-file" data-msgr="erp-download" data-id="${esc(m.document_id)}" data-name="${esc(m.file_name)}">${esc(m.file_name)}</button>`:'';
    html+=`<article class="messenger-bubble ${own?'own':''}${m.system_kind?' system':''}" data-message-id="${esc(m.message_id)}"><div class="messenger-meta"><b class="messenger-author">${m.system_kind?'PCL System':own?'You':esc(m.author_name||'Staff')}</b><small>${esc(clock(m.created_at))}${t?` <span class="messenger-tick ${t.state}" role="img" aria-label="${esc(t.label)}" title="${esc(t.label)}">${t.glyph}</span>`:''}</small></div>${quoteHtml(m)}${m.body?`<p>${bodyHtml(m)}</p>`:''}${shared}${existingDocument}${(m.attachments||[]).map(f=>fileCard(f,own)).join('')}${reactionChips(m)}${followupCards(m)}${groupJoin(m)}${messageTools(m)}${m.message_id===lastOwn&&t?`<small class="messenger-tick-label">${esc(t.label)}</small>`:''}</article>`;
   }
@@ -488,6 +488,18 @@ export function createMessenger(ctx){
   }catch(e){draft.error=e.message;}
   finally{draft.sending=false;if(state.selected===id)paintComposer();}
  }
+ const journalCard=m=>{
+  const j=m.journal_card;
+  if(!j)return `<div class="messenger-file messenger-record"><span><b>Journal</b><small>You do not have access to this journal.</small></span></div>`;
+  const tone=j.status==='Posted'?'ok':j.status==='Returned'?'warn':'';
+  return `<div class="messenger-file messenger-record messenger-journal-card" data-id="${esc(m.message_id)}"><span><b>${esc(j.kind)} journal · ${esc(j.reference)}</b><small><span class="pill ${tone}">${esc(j.status)}</span>${m.is_review_request?' · Review requested':''}</small></span>
+   <span class="actions"><button type="button" data-msgr="shared" data-id="${esc(m.message_id)}">Open</button>${j.can_review?`<button type="button" class="primary" data-msgr="journal-approve" data-id="${esc(m.message_id)}">Approve and post</button><button type="button" data-msgr="journal-return" data-id="${esc(m.message_id)}">Return</button>`:(j.status==='Submitted'&&j.mine?'<small>A different Manager or Partner reviews this.</small>':'')}</span></div>`;
+ };
+ async function reviewFromCard(messageId,status){
+  const m=state.thread?.messages.find(x=>x.message_id===messageId),j=m?.journal_card;if(!j)return;
+  return openCardDialog({esc,title:status==='Posted'?'Approve and post journal':'Return journal',help:status==='Posted'?'Your approval posts this journal to the ledger. Say what you checked.':'Say what must be fixed. The preparer sees this note.',noteLabel:status==='Posted'?'Review note (required)':'Reason for returning (required)',submitLabel:status==='Posted'?'Approve and post':'Return',
+   run:values=>request({action:'ledger_journal_review',project_id:j.project_id,period_id:j.period_id,journal_id:j.journal_id,revision:j.revision,status,review_note:values.note}).then(()=>live(state.selected))});
+ }
  const saveBlob=(blob,name)=>{
   const url=URL.createObjectURL(blob),link=document.createElement('a');
   link.href=url;link.download=name;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
@@ -498,6 +510,7 @@ export function createMessenger(ctx){
    const record=await request({action:'discussion_shared_link',channel_id:channel,message_id:messageId});
    if(!state.open||state.selected!==channel)return;
    if(record.task_id){toggle(false);openTask(record.task_id);}
+   else if(record.journal_id){toggle(false);ctx.openProject?.(record.project_id);}
    else saveBlob(await request({action:'download',document_id:record.document_id},{blob:true}),record.file_name);
   }catch(e){
    if(!state.open||state.selected!==channel)return;
@@ -570,6 +583,8 @@ export function createMessenger(ctx){
   }
   if(a==='cancel-share'){pendingShare=null;report('');paint();document.querySelector('#messengerSearch')?.focus();return;}
   if(a==='shared')return openShared(id);
+  if(a==='journal-approve')return reviewFromCard(id,'Posted');
+  if(a==='journal-return')return reviewFromCard(id,'Returned');
   if(a==='download'||a==='erp-download'){
    const payload=a==='download'?{action:'discussion_attachment_download',attachment_id:id}:{action:'download',document_id:id};
    return saveBlob(await request(payload,{blob:true}),b.dataset.name);
