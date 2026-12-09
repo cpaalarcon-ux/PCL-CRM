@@ -25,3 +25,16 @@ export function calendarEvents({tasks=[],dues=[],periods=[],today,range}){
  return out.sort((a,b)=>a.date.localeCompare(b.date)||a.kind.localeCompare(b.kind)||a.title.localeCompare(b.title));
 }
 export function byDay(events){const m=new Map();for(const e of events){if(!m.has(e.date))m.set(e.date,[]);m.get(e.date).push(e);}return [...m.entries()].map(([date,items])=>({date,items}));}
+
+// Text of a client's working notes, section by section, so a search can show where the words were found.
+export function noteText(sections){
+ return Object.entries(sections&&typeof sections==='object'?sections:{}).map(([k,v])=>[k,typeof v==='string'?v:JSON.stringify(v)]).filter(([,v])=>v&&v!=='null');
+}
+export function noteHit(sections,q){
+ const needle=cleanQuery(q).toLowerCase();if(!needle)return null;
+ for(const [section,text] of noteText(sections)){
+  const i=text.toLowerCase().indexOf(needle);
+  if(i>=0){const from=Math.max(0,i-50),to=Math.min(text.length,i+needle.length+70);return {section,snippet:(from>0?'…':'')+text.slice(from,to).replace(/\s+/g,' ').trim()+(to<text.length?'…':'')};}
+ }
+ return null;
+}

@@ -22,7 +22,7 @@ import {createRoutingMapUI} from './staff-routing-map.mjs?v=20261119-alias-v1';
 import {createTemplateLibraryUI} from './staff-template-library.mjs?v=20261116-library-v1';
 import {createExportProfilesUI} from './staff-export-profiles.mjs?v=20261116-profiles-v1';
 import {createEligibilityUI} from './staff-eligibility.mjs?v=20261116-elig-v1';
-import {createToolsUI} from './staff-tools.mjs?v=20261116-tools-v1';
+import {createToolsUI} from './staff-tools.mjs?v=20261116-tools-v1&srch=2';
 import {createRolloverUI} from './staff-rollover.mjs?v=20261116-roll-v1';
 import {createTaxRolesUI} from './staff-tax-roles.mjs?v=20261112-resources-v1';
 import {settingsCard} from './staff-settings-cards.mjs?v=20261112-resources-v1';
