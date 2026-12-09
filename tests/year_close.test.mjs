@@ -1,0 +1,69 @@
+import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';import {createRequire} from 'node:module';
+import {mapAllAccounts,readyForLedger,checkJournal} from './helpers/client-mappings.mjs';
+const require=createRequire(import.meta.url),{PGlite}=require(require.resolve('@electric-sql/pglite',{paths:[process.env.PCL_TEST_MODULES||process.cwd()]}));
+const {ledgerAction}=await import('../supabase/functions/staff-workspace-v12/ledger-actions.ts');
+const {closingEntry,proposeOpening,openingVariance,closeBlockers}=await import('../supabase/functions/staff-workspace-v12/year-close-rules.mjs');
+const root=path.resolve(import.meta.dirname,'..'),db=new PGlite(),id=()=>crypto.randomUUID(),F=id(),C=id(),P=id(),actors={};
+const tx=async(parts,...v)=>{const sql=parts.reduce((s,p,i)=>s+p+(i<v.length?'$'+(i+1):''),'');return (await db.query(sql,v)).rows;};tx.json=x=>JSON.stringify(x);tx.array=x=>'{'+x.join(',')+'}';
+async function as(role,fn){const a=actors[role];await db.exec('begin');try{await db.query(`select set_config('request.jwt.claims',$1,true)`,[JSON.stringify({sub:a.auth_user_id,session_id:a.session})]);await db.exec('set local role erp_api');const r=await fn(a);await db.exec('commit');return r;}catch(e){await db.exec('rollback');throw e;}}
+const ledger=(role,p)=>as(role,a=>ledgerAction(tx,a,p,{download:async()=>({data:null})}));
+
+test('year close rules: company closes to retained earnings, partnership is not guessed, variance names differences',()=>{
+ const rows=[{code:'10000',name:'Cash',net:1700},{code:'30000',name:'Share capital',net:-1000},{code:'40000',name:'Sales',net:-900},{code:'50000',name:'Cost of sales',net:200}];
+ const c=closingEntry(rows,'Limited company');assert.equal(c.ok,true);assert.equal(c.profit,700);
+ assert.deepEqual(c.lines.map(l=>[l.account_code,l.debit,l.credit]),[['40000',900,0],['50000',0,200],['31000',0,700]]);
+ assert.equal(c.lines.reduce((s,l)=>s+l.debit-l.credit,0),0);
+ const loss=closingEntry([{code:'40000',net:-100},{code:'60000',net:300}],'Limited company');assert.equal(loss.profit,-200);assert.deepEqual(loss.lines.at(-1),{account_code:'31000',source_name:'',debit:200,credit:0,description:'Net loss for the year to retained earnings'});
+ assert.equal(closingEntry(rows,'Sole proprietor').lines.at(-1).account_code,'35000');
+ const pt=closingEntry(rows,'Partnership');assert.equal(pt.ok,false);assert.match(pt.reason,/signed deed/);
+ assert.equal(closingEntry([{code:'10000',net:5}],'Limited company').ok,false);
+ const o=proposeOpening(rows,'Limited company');assert.equal(o.ok,true);assert.equal(o.balanced,true);
+ assert.deepEqual(o.lines.map(l=>[l.account_code,l.debit,l.credit]),[['10000',1700,0],['30000',0,1000],['31000',0,700]]);
+ // After the close is posted the P&L is zero and retained earnings already holds the profit: the same proposal, nothing counted twice.
+ const after=proposeOpening([{code:'10000',net:1700},{code:'30000',net:-1000},{code:'31000',net:-700}],'Limited company');assert.deepEqual(after.lines,o.lines.map(l=>({...l,source_name:l.source_name==='Cash'?'':l.source_name})).map((l,i)=>({...l,source_name:''})));
+ assert.equal(openingVariance(o.lines,null).state,'Not loaded');
+ assert.equal(openingVariance(o.lines,[{account_code:'10000',debit:1700,credit:0},{account_code:'30000',debit:0,credit:1000},{account_code:'31000',debit:0,credit:700}],'Posted').state,'Agrees');
+ const v=openingVariance(o.lines,[{account_code:'10000',debit:1650,credit:0},{account_code:'30000',debit:0,credit:1000},{account_code:'31000',debit:0,credit:650}],'Draft');
+ assert.equal(v.state,'Differs');assert.equal(v.differences,2);assert.equal(v.rows[0].difference,-50);
+ assert.deepEqual(closeBlockers({journals:[{kind:'Adjustment',status:'Draft'}],hasPosted:true,ledgerClosed:false}).length,2);
+});
+
+test('the year close is prepared as a draft, reviewed by another person, and the next year opening is compared',async t=>{
+ t.after(()=>db.close());
+ await db.exec(`create role anon;create role authenticated;create role service_role;create schema auth;create table auth.users(id uuid primary key);create table auth.sessions(id uuid primary key,user_id uuid references auth.users);create function auth.jwt() returns jsonb language sql stable as $$ select coalesce(nullif(current_setting('request.jwt.claims',true),'')::jsonb,'{}'::jsonb) $$;create function auth.uid() returns uuid language sql stable as $$ select (auth.jwt()->>'sub')::uuid $$;`);
+ for(const f of fs.readdirSync(root+'/supabase/migrations').sort()){const q=fs.readFileSync(root+'/supabase/migrations/'+f,'utf8').replace('CREATE EXTENSION IF NOT EXISTS pg_cron;','').replace(/SELECT cron.schedule[^\n]+/g,'');await db.exec(q);}
+ await tx`insert into erp_private.firms(firm_id,firm_code,legal_name) values(${F},'ACTQA','Fictional activity firm')`;
+ for(const role of ['PARTNER','MANAGER','ASSISTANT']){const a=actors[role]={staff_id:id(),auth_user_id:id(),session:id(),category_code:role};await tx`insert into auth.users(id) values(${a.auth_user_id})`;await tx`insert into auth.sessions(id,user_id) values(${a.session},${a.auth_user_id})`;await tx`insert into erp_private.staff_members(staff_id,auth_user_id,staff_identifier,login_id,full_name,category_code,employment_type,contract_end_date,access_status,sessions_invalid_before) values(${a.staff_id},${a.auth_user_id},${role},${role.toLowerCase()},${'Fictional '+role},${role},'Permanent','2027-12-31','Active',now()-interval '1 day')`;await tx`insert into erp_private.pilot_sessions(session_id,staff_id,expires_at) values(${a.session},${a.staff_id},now()+interval '1 hour')`;await tx`insert into erp_private.staff_firm_access(staff_id,firm_id,scope) values(${a.staff_id},${F},'Assigned')`;}
+ await tx`insert into erp_private.clients(client_id,company_name,owner_staff_id) values(${C},'Fictional activity client',${actors.MANAGER.staff_id})`;await tx`insert into erp_private.client_firm_links(client_id,firm_id) values(${C},${F})`;
+ await tx`insert into erp_private.projects(project_id,client_id,handling_firm_id,project_name,service_code,owner_staff_id) values(${P},${C},${F},'Fictional activity project','TAX-COMP',${actors.MANAGER.staff_id})`;
+ for(const role of Object.keys(actors))await tx`insert into erp_private.project_assignments(project_id,staff_id,handling_firm_id,role_on_job) values(${P},${actors[role].staff_id},${F},${role})`;
+ await mapAllAccounts(tx,as,C);
+ await tx`update erp_private.clients set legal_entity_type='Limited company',entity_evidence='Fictional verified incorporation',year_end_month=12,year_end_day=31 where client_id=${C}`;
+ await readyForLedger(tx,C);
+ const period=await ledger('MANAGER',{action:'ledger_period_create',project_id:P,starts_on:'2026-01-01',ends_on:'2026-12-31'}),base={project_id:P,period_id:period.period_id};
+ const jr=async jid=>ledger('ASSISTANT',{...base,action:'ledger_journal_read',journal_id:jid});
+ const post=async(jid,pb=base,reviewer='MANAGER')=>{let x=await ledger('ASSISTANT',{...pb,action:'ledger_journal_read',journal_id:jid});await ledger(reviewer==='MANAGER'?'ASSISTANT':'MANAGER',{...pb,action:'ledger_journal_submit',journal_id:jid,revision:x.journal.revision});await checkJournal(tx,jid);x=await ledger('ASSISTANT',{...pb,action:'ledger_journal_read',journal_id:jid});await ledger(reviewer,{...pb,action:'ledger_journal_review',journal_id:jid,revision:x.journal.revision,status:'Posted',review_note:'Fictional independent review.'});};
+ const line=(code,debit,credit)=>({account_code:code,debit,credit,source_status:'Confirmed',source_reference:'Fictional source'});
+ const save=(pb,kind,ref,date,lines)=>ledger('ASSISTANT',{...pb,action:'ledger_journal_save',kind,reference:ref,journal_date:date,evidence:'Fictional approved source',lines});
+ const op=await save(base,'Opening','OPEN-2026','2026-01-01',[line('10000',1000,0),line('30000',0,1000)]);await post(op.journal_id);
+ const sales=await save(base,'Adjustment','SALES-2026','2026-06-30',[line('10000',900,0),line('40000',0,900)]);await post(sales.journal_id);
+ const cost=await save(base,'Adjustment','COST-2026','2026-07-31',[line('50000',200,0),line('10000',0,200)]);
+ let r=await ledger('ASSISTANT',{...base,action:'ledger_year_close_read'});
+ assert.match(r.close.blockers[0],/await preparation or review/,'an unposted journal blocks the close');
+ await post(cost.journal_id);
+ r=await ledger('ASSISTANT',{...base,action:'ledger_year_close_read'});
+ assert.equal(r.close.blockers.length,0);assert.equal(r.close.profit,700);assert.equal(r.variance.state,'No next year');
+ assert.deepEqual(r.opening_proposal.lines.map(l=>[l.account_code,l.debit,l.credit]),[['10000',1700,0],['30000',0,1000],['31000',0,700]]);
+ await assert.rejects(()=>ledger('ASSISTANT',{...base,action:'ledger_year_close_prepare'}),/Manager or Partner/);
+ const yc=await ledger('MANAGER',{...base,action:'ledger_year_close_prepare'});assert.equal(yc.prepared,true);
+ assert.equal((await ledger('MANAGER',{...base,action:'ledger_year_close_prepare'})).reused,true,'preparing twice returns the same draft');
+ assert.equal((await tx`select count(*)::int n from erp_private.ledger_journals where period_id=${period.period_id} and kind='Year close'`)[0].n,1);
+ assert.equal((await tx`select status from erp_private.ledger_journals where journal_id=${yc.journal_id}`)[0].status,'Draft');
+ await post(yc.journal_id,base,'PARTNER');
+ r=await ledger('ASSISTANT',{...base,action:'ledger_year_close_read'});
+ assert.equal(r.close.posted,true);assert.deepEqual(r.opening_proposal.lines.map(l=>[l.account_code,l.debit,l.credit]),[['10000',1700,0],['30000',0,1000],['31000',0,700]],'same proposal once the close is posted');
+ const next=await ledger('MANAGER',{action:'ledger_period_create',project_id:P,starts_on:'2027-01-01',ends_on:'2027-12-31'}),nb={project_id:P,period_id:next.period_id};
+ r=await ledger('ASSISTANT',{...base,action:'ledger_year_close_read'});assert.equal(r.variance.state,'Not loaded');
+ const o2=await save(nb,'Opening','OPEN-2027','2027-01-01',[line('10000',1650,0),line('30000',0,1000),line('31000',0,650)]);
+ r=await ledger('ASSISTANT',{...base,action:'ledger_year_close_read'});assert.equal(r.variance.state,'Differs');assert.equal(r.variance.differences,2);assert.equal(r.variance.status,'Draft');
+});
