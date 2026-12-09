@@ -20,6 +20,7 @@ import {panelHtml,queueHtml,collectSubmit,collectDecisions,readyHtml,readyDoneHt
 import {bulkSubmitHtml,collectBulk,bulkResultHtml,showScreen,tickShown,untickAll,BULK_MAX} from './staff-setup-bulk.mjs?v=20261126-v1&min=20261127-v1&screen=20261127-v1';
 import {setupChecklistHtml} from './staff-setup-checklist.mjs?v=20261125-checklist-v1&intake=1';
 import {queueHtml as tasksQueueHtml,queueBody as tasksQueueBody,configurationHtml,filterTasks,fullTaskDetail} from './staff-setup-tasks.mjs?v=20261116-choices-v1&details=1';
+import {createReadinessQueue} from './staff-readiness-queue.mjs?v=1';
 import {bindListTransfer,listTransferHtml} from './staff-list-transfer.mjs?v=2';
 import {createClientChoicesUI} from './staff-client-choices.mjs?v=20261116-choices-v1';
 import {createBulkSetupUI} from './staff-bulk-setup.mjs?v=20261116-dates-v1&rev=20261119-nav&charts=20261128-v1&ops=20261128-v1&run=20261128-v2&batch=20261128-v1&clientqueue=20261130-v1';
@@ -30,6 +31,7 @@ export function createImprovementUI(ctx){
  const {$,esc,field,select,form,modal,request,notice,shortDate,today,projectName}=ctx,d=()=>ctx.data(),me=()=>d().me,leader=()=>['PARTNER','MANAGER'].includes(me().category_code),reviewer=()=>['PARTNER','MANAGER','SUPERVISOR'].includes(me().category_code);
  const money=v=>v==null?'Not supplied':new Intl.NumberFormat('en-KE',{style:'currency',currency:'KES'}).format(Number(v)),button=(a,l,id='',extra='')=>`<button type="button" data-v3="${a}" data-id="${esc(id)}" ${extra}>${esc(l)}</button>`,area=(n,l,v='')=>`<label class="full">${esc(l)}<textarea name="${n}" maxlength="4000" required>${esc(v)}</textarea></label>`,table=(h,rows)=>`<div class="scroll"><table><thead><tr>${h.map(x=>`<th>${esc(x)}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map(v=>`<td>${v??''}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
  const day=v=>String(v||'').slice(0,10),close=()=>{if($('#editor').open)$('#editor').close();},show=(...a)=>{close();modal(...a);},send=(action,extra={})=>f=>request({action,...extra,...Object.fromEntries(f)}),docs=pid=>d().documents.filter(x=>x.project_id===pid).map(x=>[x.document_id,x.file_name]);
+ const readinessQueue=createReadinessQueue({$,esc,request,show,notice});
  let clientData=null,projectData=null,stockData=null,bankData=null;
  const setup=createServiceSetupUI(ctx);
  const choices=createClientChoicesUI({...ctx,show:(...a)=>show(...a)});
@@ -106,7 +108,7 @@ export function createImprovementUI(ctx){
  async function setupTasks(){
   const res=await request({action:'client_setup_tasks_read'});
   const title='Set-up to-do list',clientKey='Client ID';
-  show(title,'<button type="button" data-v3="setup-assignments">Client setup assignments</button>'+listTransferHtml({importLabel:'Import client selection (CSV)'})+tasksQueueHtml(res,{esc}));
+  show(title,'<div class="actions"><button type="button" data-v3="setup-assignments">Client setup assignments</button><button type="button" data-v3="readiness-queue">Client readiness queue</button></div>'+listTransferHtml({importLabel:'Import client selection (CSV)'})+tasksQueueHtml(res,{esc}));
   const host=$('#editorBody'),filters=()=>({search:host.querySelector('#setupTaskSearch').value,who:host.querySelector('#setupTaskWho').value});
   const refresh=bindListTransfer(host,{title,headers:['Client','What is not finished','Details','Your part','Items',clientKey],
    rows:()=>filterTasks(res.tasks,filters()).map(t=>[t.company_name,t.title,fullTaskDetail(t),t.who==='Reviewer'?'Review':'Prepare',t.count||1,t.client_id]),
@@ -339,6 +341,7 @@ function period(){const id=clientData.client.client_id;show('Add verified report
   if(a==='category-decide')await categoryDecide(id);if(a==='bank')await bank(b.dataset.project,id);if(a==='bank-defer')bankDefer();if(a==='bank-add')bankAdd();
   if(a==='bank-review'){const {pid,id:rid,supplements}=bankData,s=supplements.find(x=>x.supplement_id===id);show('Review bank supplement',form(select('status','Decision',['Approved','Returned'],'Returned')+area('review_note','Independent review conclusion')),send('v3_bank_review',{project_id:pid,reconciliation_id:rid,supplement_id:id,revision:s.revision}),()=>bank(pid,rid));}
   if(a==='readiness')readiness(id);
+  if(a==='readiness-queue')await readinessQueue.open();
  }catch(err){if($('#editor').open)$('#editorNotice').textContent=err.message;else notice(err.message,true);}finally{b.disabled=false;}});
  return {client,project,bank,chart,paintClientTab,resumeActivityDraft,mountAllocations:host=>onboardingAlloc.mount(host),openTeam:(id,projectId)=>team.open(id,projectId)};
 }
