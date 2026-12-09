@@ -1,5 +1,6 @@
 import {createClient} from './vendor/supabase-discussion.mjs';
-import {expiryNote,RINGTONES,callRingPrefs,loadPrefs,savePrefs,incomingChats,shouldBeep,titleWithCount,createBeeper,tickFor} from './staff-messenger-alerts.mjs?v=20261203-bulk-v1';
+import {expiryNote,RINGTONES,callRingPrefs,loadPrefs,savePrefs,incomingChats,shouldBeep,titleWithCount,createBeeper,tickFor,toastItems,shouldToast,shouldDesktop} from './staff-messenger-alerts.mjs?v=20261210-toast-v1';
+import {createToasts} from './staff-toasts.mjs?v=20261210-toast-v1';
 import {createCalls,callsSupported} from './staff-chat-call.mjs?v=20261203-ring-v1';
 import {createGroupCalls} from './staff-group-call.mjs?v=1';
 // The staff workspace keeps private conversations and related work together: direct chats, administrator-managed groups,
@@ -34,6 +35,7 @@ export function createMessenger(ctx){
  let timer=null,callTimer=null,client=null,subscription=null,userSub=null,userToken=null,userOk=false,generation=0,mounted=false,baselined=false,baseTitle=null,unlockBound=false;
  let sourceMessage=null;
  const prefs=loadPrefs(),beeper=createBeeper(window),calls=createCalls({request,notice,beeper,ringPrefs:()=>callRingPrefs(prefs),onChange:()=>paintBadge(),host:()=>panel()?.open?panel():document.body}),groupCalls=createGroupCalls({request,notice,esc,host:()=>panel()?.open?panel():document.body}),viewingId=()=>state.open&&state.view==='thread'&&document.visibilityState==='visible'?state.selected:null;
+ const toaster=createToasts({doc:document,win:window,onOpen:id=>{toggle(true);return openChannel(id);}});
  const isAdmin=()=>d()?.me?.category_code==='ADMIN',isIntern=()=>d()?.me?.category_code==='INTERN',canGroup=()=>['ADMIN','PARTNER','MANAGER'].includes(d()?.me?.category_code);
  const nairobi='Africa/Nairobi';
  const dayKey=new Intl.DateTimeFormat('en-CA',{timeZone:nairobi});
@@ -62,7 +64,7 @@ export function createMessenger(ctx){
    host.innerHTML=`<button type="button" id="messengerButton" class="messenger-button" aria-haspopup="dialog" aria-expanded="false" aria-controls="messengerPanel"><span aria-hidden="true">💬</span> PCL Messenger<span id="messengerBadge" class="messenger-badge" hidden></span></button>`;
    const dialog=document.createElement('dialog');
    dialog.id='messengerPanel';dialog.className='messenger-panel';dialog.setAttribute('aria-labelledby','messengerTitle');
-   dialog.innerHTML=`<header class="messenger-top"><h2 id="messengerTitle">PCL Messenger</h2><div><span id="messengerSound"></span><span id="messengerCallSound"></span><button type="button" class="messenger-exit" data-msgr="close">Return to ERP</button></div></header><div id="messengerGlobalStatus" class="messenger-global-status" role="alert"></div><div class="messenger-layout" id="messengerLayout"></div>`;
+   dialog.innerHTML=`<header class="messenger-top"><h2 id="messengerTitle">PCL Messenger</h2><div><span id="messengerSound"></span><span id="messengerAlertPrefs"></span><span id="messengerCallSound"></span><button type="button" class="messenger-exit" data-msgr="close">Return to ERP</button></div></header><div id="messengerGlobalStatus" class="messenger-global-status" role="alert"></div><div class="messenger-layout" id="messengerLayout"></div>`;
    dialog.addEventListener('cancel',event=>{event.preventDefault();toggle(false);});
    document.body.append(dialog);
   }
@@ -81,6 +83,7 @@ export function createMessenger(ctx){
    const next=(await request({action:'discussion_list'})).channels||[];if(d()?.me.staff_id!==me)return;
    const fresh=incomingChats(baselined?state.channels:null,next,me,{viewing:viewingId()});
    state.channels=next;baselined=true;if(shouldBeep(fresh,prefs))beeper.play();
+   if(fresh.length){const items=toastItems(fresh,prefs);if(items.length){if(shouldToast(prefs,{panelOpen:state.open}))toaster.show(items);if(shouldDesktop(prefs,{permission:window.Notification?.permission,hidden:document.hidden}))toaster.desktop(items);}}
   }catch{ /* The next poll recovers. */ }
   paintBadge();if(state.open&&state.tab==='chats')paintBody();
  }
@@ -93,6 +96,8 @@ export function createMessenger(ctx){
  const callSoundView=()=>{const c=callRingPrefs(prefs);return `<button type="button" class="messenger-icon" data-msgr="calls-mute" aria-pressed="${c.muted}" aria-label="${c.muted?'Call ringing is muted. Turn it on':'Mute call ringing. The call window will flash instead'}" title="${c.muted?'Calls muted (flash only)':'Mute calls'}">${c.muted?'📵':'📞'}</button><button type="button" class="messenger-icon" data-msgr="call-sound" aria-expanded="${!!state.callSoundOpen}" aria-label="Call sound settings" title="Call sound">🎵</button>${state.callSoundOpen?`<div class="messenger-call-sound" role="group" aria-label="Call sound settings"><label>Ringtone <select data-msgr-ring="tone">${RINGTONES.map(([k,t])=>`<option value="${k}"${k===c.style?' selected':''}>${t}</option>`).join('')}</select></label><label>Volume ${Math.round(c.volume*100)}% <input type="range" min="0" max="1" step="0.1" value="${c.volume}" data-msgr-ring="volume"></label><button type="button" data-msgr="ring-preview">Preview</button></div>`:''}`;},
  paintCallSound=()=>{const h=document.querySelector('#messengerCallSound');if(!h)return;h.innerHTML=callSoundView();h.querySelector('[data-msgr-ring="tone"]')?.addEventListener('change',e=>{prefs.ringtone=e.target.value;savePrefs(prefs);});h.querySelector('[data-msgr-ring="volume"]')?.addEventListener('change',e=>{prefs.ringVolume=Number(e.target.value);savePrefs(prefs);paintCallSound();});},
  soundButton=()=>`<button type="button" class="messenger-icon" data-msgr="sound" aria-pressed="${prefs.sound}" aria-label="${prefs.sound?'Message sound is on. Turn it off':'Message sound is off. Turn it on'}" title="${prefs.sound?'Sound on':'Sound off'}">${prefs.sound?'🔔':'🔕'}</button>`,
+  alertPrefsView=()=>{const supported=typeof window.Notification==='function',denied=supported&&window.Notification.permission==='denied',desk=prefs.desktop&&supported&&!denied;return `<button type="button" class="messenger-icon" data-msgr="toasts" aria-pressed="${prefs.toasts}" aria-label="${prefs.toasts?'Pop-up alerts are on. Turn them off':'Pop-up alerts are off. Turn them on'}" title="${prefs.toasts?'Pop-ups on':'Pop-ups off'}">${prefs.toasts?'💬':'🚫'}</button>${supported?`<button type="button" class="messenger-icon" data-msgr="desktop" aria-pressed="${desk}" aria-label="${denied?'Desktop notifications are blocked in this browser':desk?'Desktop notifications are on. Turn them off':'Desktop notifications are off. Turn them on'}" title="${denied?'Blocked in browser settings':desk?'Desktop alerts on':'Desktop alerts off'}"${denied?' disabled':''}>🖥</button>`:''}`;},
+  paintAlertPrefs=()=>{const h=document.querySelector('#messengerAlertPrefs');if(h)h.innerHTML=alertPrefsView();},
   callButtons=c=>{if(c.kind==='Group'&&!state.thread?.read_only&&callsSupported(window)){const n=esc(label(state.thread.listing||c));return `<button type="button" class="messenger-icon" data-msgr="group-call-audio" aria-label="Start a voice conference call with ${n}" title="Group voice call">📞</button><button type="button" class="messenger-icon" data-msgr="group-call-video" aria-label="Start a video conference call with ${n}" title="Group video call">📹</button>`;}
    if(c.kind!=='Direct'||state.thread?.read_only||!callsSupported(window))return '';const n=esc(label(state.thread.listing||c));return `<button type="button" class="messenger-icon" data-msgr="call-audio" aria-label="Start a voice call with ${n}" title="Voice call">📞</button><button type="button" class="messenger-icon" data-msgr="call-video" aria-label="Start a video call with ${n}" title="Video call">📹</button>`;},
   muteButton=id=>`<button type="button" class="messenger-icon" data-msgr="mute-chat" data-id="${esc(id)}" aria-pressed="${!!prefs.muted[id]}" aria-label="${prefs.muted[id]?'This chat is muted. Unmute it':'Mute sound for this chat'}" title="${prefs.muted[id]?'Muted':'Mute this chat'}">${prefs.muted[id]?'🔕':'🔔'}</button>`;
@@ -223,7 +228,7 @@ export function createMessenger(ctx){
   else html=`<div class="messenger-placeholder"><h3>${pendingShare?'Choose a conversation to share this ERP record':'Select a conversation'}</h3></div>`;
   const previousListTop=layout.querySelector('#messengerBody')?.scrollTop||0;
   layout.innerHTML=`<aside class="messenger-list" aria-label="Conversations">${listView()}</aside><section class="messenger-detail" aria-label="Conversation workspace">${html}</section>`;
-  document.querySelector('#messengerSound').innerHTML=soundButton();paintCallSound();
+  document.querySelector('#messengerSound').innerHTML=soundButton();paintAlertPrefs();paintCallSound();
   paintBody();const list=layout.querySelector('#messengerBody');if(list)list.scrollTop=previousListTop;
   if(isThread&&state.thread){
    const box=layout.querySelector('#messengerMessages'),timeline=layout.querySelector('#messengerTimeline');
@@ -601,6 +606,8 @@ export function createMessenger(ctx){
   if(a==='call-sound'){state.callSoundOpen=!state.callSoundOpen;paintCallSound();return;}
   if(a==='ring-preview'){const c=callRingPrefs(prefs);beeper.unlock();beeper.ring(c.volume,c.style);return;}
   if(a==='sound'){prefs.sound=!prefs.sound;savePrefs(prefs);if(prefs.sound){beeper.unlock();beeper.play(Date.now(),true);}document.querySelector('#messengerSound').innerHTML=soundButton();document.querySelector('[data-msgr="sound"]')?.focus();return;}
+  if(a==='toasts'){prefs.toasts=!prefs.toasts;savePrefs(prefs);if(!prefs.toasts)toaster.clear();paintAlertPrefs();document.querySelector('[data-msgr="toasts"]')?.focus();return;}
+  if(a==='desktop'){if(prefs.desktop){prefs.desktop=false;savePrefs(prefs);paintAlertPrefs();document.querySelector('[data-msgr="desktop"]')?.focus();return;}const answer=await toaster.requestDesktop();prefs.desktop=answer==='granted';savePrefs(prefs);if(answer!=='granted')notice(answer==='denied'?'Desktop notifications are blocked. Allow them in your browser site settings.':'Desktop notifications were not turned on.');paintAlertPrefs();document.querySelector('[data-msgr="desktop"]')?.focus();return;}
   if(a==='mute-chat'){if(prefs.muted[id])delete prefs.muted[id];else prefs.muted[id]=true;savePrefs(prefs);paintBody();const head=document.querySelector('#messengerThreadHead');
    if(head){head.innerHTML=header(label(state.thread.listing),kindLabel(state.thread.channel),true,callButtons(state.thread.channel)+muteButton(id));head.querySelector('[data-msgr="mute-chat"]')?.focus();}return;}
   if(a==='call-audio'||a==='call-video'){const c=state.thread?.channel;if(c)return calls.start(c.channel_id,a==='call-video'?'video':'audio',label(state.thread.listing||c));return;}
@@ -712,7 +719,7 @@ export function createMessenger(ctx){
   callTimer=window.setInterval(()=>{if(d()&&!userOk)void calls.check();},3000);
  }
  function stop(){
-  if(timer)window.clearInterval(timer);timer=null;if(callTimer)window.clearInterval(callTimer);callTimer=null;calls.stop();if(userSub)void client?.removeChannel(userSub);userSub=null;userToken=null;userOk=false;generation++;baselined=false;if(baseTitle!==null){document.title=baseTitle;baseTitle=null;}if(subscription)void client?.removeChannel(subscription);subscription=null;
+  toaster.clear();if(timer)window.clearInterval(timer);timer=null;if(callTimer)window.clearInterval(callTimer);callTimer=null;calls.stop();if(userSub)void client?.removeChannel(userSub);userSub=null;userToken=null;userOk=false;generation++;baselined=false;if(baseTitle!==null){document.title=baseTitle;baseTitle=null;}if(subscription)void client?.removeChannel(subscription);subscription=null;
   threadDisplay?.close();threadDisplay=null;threadRequest=null;markedRead=null;sourceMessage=null;
   document.querySelector('.followup-dialog')?.close();
   imageObserver?.disconnect();imageObserver=null;
