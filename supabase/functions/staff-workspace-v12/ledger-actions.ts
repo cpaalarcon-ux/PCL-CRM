@@ -24,6 +24,7 @@ import {payablesReport,supplierAction} from './payables.ts';
 import {bankRegister,bankAccountAction} from './bank-accounts.ts';
 import {bankLineAction} from './bank-lines.ts';
 import {yearTbAction} from './year-tb-actions.ts';
+import {yearCloseAction} from './year-close-actions.ts';
 import {statementVersionAction,isFsverAction} from './statement-version-actions.ts';
 import {statementMapAction,reportingRead,reportingSave,packReadinessFrom,statementsFrom,comparativesRead,comparativesSave,comparativesReview} from './annual-pack.ts';
 import {partnerSharesAction} from './partner-shares-actions.ts';
@@ -414,6 +415,7 @@ export async function ledgerAction(tx:any,a:any,p:any,storage:any){
  if(p.action==='ledger_reporting_read')return await reportingRead(tx,l);
  if(p.action==='ledger_reporting_save')return await reportingSave(tx,a,l,p);
  {const yt=await yearTbAction(tx,a,l,p);if(yt!==undefined)return yt;}
+ {const yc=await yearCloseAction(tx,a,l,p,newJournal);if(yc!==undefined)return yc;}
  {const ps=await partnerSharesAction(tx,a,l,p);if(ps!==undefined)return ps;}
  {const na=await notesAction(tx,a,l,p,async(asOf:string)=>await statementsFrom(tx,l,(await reportSnapshot(tx,l,'Year end',asOf)).full),p.as_of?date(p.as_of):day(l.ends_on));if(na!==undefined)return na;}
  {const al=await auditLockAction(tx,a,l,p,async(asOf:string)=>await statementsFrom(tx,l,(await reportSnapshot(tx,l,'Year end',asOf)).full),p.as_of?date(p.as_of):day(l.ends_on));if(al!==undefined)return al;}
