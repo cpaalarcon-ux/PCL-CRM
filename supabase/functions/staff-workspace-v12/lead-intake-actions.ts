@@ -1,6 +1,6 @@
 import {fail,text,uuid,revision} from './validation.mjs';
 import {one,leader} from './suite-actions.ts';
-import {intakeChecklist,confirmedIntake} from './lead-intake-rules.mjs';
+import {intakeChecklist,confirmedIntake,leadQualificationChecks} from './lead-intake-rules.mjs';
 
 const actions=['lead_intake_read','lead_promotion_preview','lead_promotion_confirm','lead_archive'];
 export async function leadIntakeAction(tx:any,a:any,p:any,run?:(input:any)=>Promise<any>):Promise<any>{
@@ -36,7 +36,7 @@ export async function leadIntakeAction(tx:any,a:any,p:any,run?:(input:any)=>Prom
  const rows=intakeChecklist(lead);
  if(!lead.client_id){
   if(confirm)fail(400,'Prepare or link the client profile first.');
-  return {rows,projects:[],checks:[{label:'Client profile linked',ok:false}]};
+  return {rows,projects:[],checks:[{label:'Client profile linked',ok:false},...leadQualificationChecks(lead)]};
  }
  const cid=lead.client_id;
  one(confirm

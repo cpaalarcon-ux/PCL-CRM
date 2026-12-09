@@ -97,9 +97,38 @@ test('Lead scoping: saved, checked, and conversion carries only an unverified re
  assert.equal((await tx`select count(*)::int n from erp_private.tasks where project_id=${pid}`)[0].n,tasksBefore);
 
  const publicLead={...base,request_id:id(),company_name:'Fictional Public Opportunity',email:'tender@example.invalid',lead_source:'Tender',public_source_url:'https://public.example.org/awards?utm_source=test',public_source_reference:'Award 42',public_source_seen_on:'2026-01-01'};
- const inbox=await as('PARTNER',a=>leadAction(tx,a,publicLead));
+ const inbox=await as('MANAGER',a=>leadAction(tx,a,publicLead));
  await assert.rejects(()=>as('PARTNER',a=>leadAction(tx,a,{action:'lead_archive',lead_id:inbox.lead_id})),/Link the lead/);
  assert.equal((await tx`select public_source_url from erp_private.leads where lead_id=${inbox.lead_id}`)[0].public_source_url,'https://public.example.org/awards');
  await assert.rejects(()=>as('PARTNER',a=>leadAction(tx,a,{...publicLead,request_id:id(),email:'other@example.invalid',public_source_url:'https://public.example.org/awards#copy'})),/already matches/);
  await assert.rejects(()=>as('PARTNER',a=>leadAction(tx,a,{...publicLead,request_id:id(),public_source_reference:'Award 43'})),/already matches/);
+ const editPublic=async(role,fields)=>{
+  const [current]=await tx`select revision from erp_private.leads where lead_id=${inbox.lead_id}`;
+  return as(role,a=>leadAction(tx,a,{...publicLead,lead_id:inbox.lead_id,revision:current.revision,...fields}));
+ };
+ const convertPublic=fields=>editPublic('PARTNER',{action:'lead_convert',...fields});
+ const brs={entity_type:'Private company',registration_number:'PVT-FICTIONAL',confirm_brs:'yes',brs_reference:'BRS-FICTIONAL-2026-01'};
+ await assert.rejects(()=>editPublic('MANAGER',{stage:'Accepted'}),/official BRS search reference/);
+ await assert.rejects(()=>convertPublic(),/official BRS search reference/);
+ const held=await convertPublic({action:'lead_promotion_preview'});
+ assert.equal(held.checks.find(c=>c.label.startsWith('BRS')).ok,false);
+ await assert.rejects(()=>as('SUPERVISOR',a=>leadAction(tx,a,{...publicLead,...brs})),/Partner or Manager/);
+ await assert.rejects(()=>editPublic('MANAGER',{...brs,brs_reference:''}),/required text/);
+ await assert.rejects(()=>editPublic('MANAGER',{public_source_url:''}),/Keep the original public source/);
+ const court={...brs,court_reference:'Fictional case 123'};
+ await editPublic('PARTNER',court);
+ await assert.rejects(()=>convertPublic(),/different Partner/);
+ await assert.rejects(()=>editPublic('MANAGER',{...court,clear_court:'yes',court_review_reference:'Decision 1'}),/Only a Partner/);
+ await assert.rejects(()=>editPublic('PARTNER',{...court,clear_court:'yes',court_review_reference:'Decision 1'}),/different Partner/);
+ await editPublic('PARTNER2',{...court,confirm_brs:undefined,clear_court:'yes',court_review_reference:'Decision 1'});
+ assert.ok((await convertPublic({action:'lead_promotion_preview'})).checks.filter(c=>c.pending).every(c=>c.ok));
+ await editPublic('MANAGER',{...court,company_name:'Fictional Public Company Ltd',confirm_brs:undefined});
+ await assert.rejects(()=>convertPublic(),/official BRS search reference/);
+ const [changed]=await tx`select intake from erp_private.leads where lead_id=${inbox.lead_id}`;
+ assert.equal(changed.intake.court_review.reviewed_by,undefined);
+ assert.ok((await tx`select count(*)::int n from erp_private.audit_events where table_name='leads' and record_key=${inbox.lead_id} and action='UPDATE'`)[0].n>0);
+ await editPublic('MANAGER',{...court,company_name:'Fictional Public Company Ltd'});
+ await editPublic('PARTNER',{...court,company_name:'Fictional Public Company Ltd',confirm_brs:undefined,
+  clear_court:'yes',court_review_reference:'Decision 2',stage:'Accepted'});
+ assert.ok((await convertPublic()).client_id);
 });

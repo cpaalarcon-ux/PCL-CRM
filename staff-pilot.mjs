@@ -27,7 +27,7 @@ import {validateForm,watchForm,applyServerError,summary as fieldSummary} from '.
 import {setMyWork,loadMyWorkMode} from './staff-my-work.mjs?v=20261121-coa-v1';
 import {renderDashboard,drillHome} from './staff-dashboard.mjs?v=20261119-queue-v1&fold=20261125-v1';
 import {createLoadQueue} from './staff-load-queue.mjs?v=20261205-load-queue';
-import {createLeadsUI} from './staff-leads.mjs?v=20261205-leads-staff&intake=1&lead-archive=1';
+import {createLeadsUI} from './staff-leads.mjs?v=20261205-leads-staff&intake=1&lead-archive=1&lead-qualification=1';
 import {createTeamUI} from './staff-team.mjs?v=20261122-workload-v1';
 import {DEFAULT as VS_DEFAULT,hasPicker,pickerOptions,targetOf,attendanceTitle,teamTitle,narrowTasks,attendanceCards} from './staff-view-staff.mjs?v=20261109-vs-v1';
 import {createHolidaysUI} from './staff-holidays.mjs?v=20261109-rev-v1';

@@ -1,7 +1,7 @@
 import {fail,text,uuid,choice,date,revision,branches} from './validation.mjs';
 import {one,leader} from './suite-actions.ts';
 import {cleanScoping,leadFacts} from './lead-scoping-rules.mjs';
-import {publicSourceUrl} from './lead-intake-rules.mjs';
+import {leadQualificationChecks,publicSourceUrl} from './lead-intake-rules.mjs';
 import {leadIntakeAction} from './lead-intake-actions.ts';
 export async function leadAction(tx:any,a:any,p:any,run?:(input:any)=>Promise<any>):Promise<any>{
  if(!['lead_save','lead_convert'].includes(p.action))return leadIntakeAction(tx,a,p,run);
@@ -29,6 +29,7 @@ export async function leadAction(tx:any,a:any,p:any,run?:(input:any)=>Promise<an
    if(!old.client_id)fail(400,'The client link is missing.');
    one(await tx`select client_id from erp_private.clients where client_id=${old.client_id} and deleted_at is null and erp_private.client_allowed(client_id)`);
    if((await tx`select 1 from erp_private.lead_intake_handoffs where lead_id=${old.lead_id}`).length)fail(409,'This handoff is confirmed. Record later changes through Client Set-up.');
+   if(intake.brs_verification&&(q.registration_number!==old.registration_number||q.entity_type!==old.entity_type))fail(409,'Record changes to the verified identity through Client Set-up.');
    await saveScoping(old.lead_id);
    return {lead_id:old.lead_id};
   }
@@ -44,10 +45,35 @@ export async function leadAction(tx:any,a:any,p:any,run?:(input:any)=>Promise<an
   const stage=choice(p.stage||'New Lead',['New Lead','Contacted','Scoping & KYC','Proposal Sent','Negotiation','Accepted','Lost']),temperature=choice(p.temperature||'Cold',['Cold','Warm','Hot']),source=choice(p.lead_source,['Referral','Website','Networking','Existing Client (Cross-sell)','Tender','Other']),contact=text(p.contact_name||'',160,false),phone=text(p.phone||'',40,false),notes=text(p.notes||'',8000,false),followup=date(p.followup_date);
   const sourceUrl=Object.hasOwn(p,'public_source_url')?publicSourceUrl(p.public_source_url):old?.public_source_url;
   if(p.public_source_url&&!sourceUrl)fail(400,'Enter an HTTPS public source URL.');
+  if(old?.public_source_url&&!sourceUrl)fail(400,'Keep the original public source on the lead.');
   const sourceRef=text(p.public_source_reference??old?.public_source_reference??'',200,false);
   const seenOn=date(p.public_source_seen_on??old?.public_source_seen_on);
   if(sourceUrl&&!old&&stage!=='New Lead')fail(400,'Add public source leads to the inbox before qualifying them.');
   if(sourceUrl&&(!sourceRef||!seenOn))fail(400,'Record the public item reference and date found.');
+  const changedIdentity=old&&(old.company_name!==name||old.registration_number!==q.registration_number||old.entity_type!==q.entity_type||old.kra_pin!==pin);
+  if(changedIdentity)delete intake.brs_verification;
+  if(p.confirm_brs==='yes'){
+   leader(a);
+   if(!sourceUrl||!q.registration_number||!q.entity_type)fail(400,'Record the public source, registered entity type and BRS registration number first.');
+   intake.brs_verification={reference:text(p.brs_reference,250),company_name:name,registration_number:q.registration_number,
+    entity_type:q.entity_type,verified_by:a.staff_id,verified_at:new Date().toISOString()};
+  }
+  const courtReference=Object.hasOwn(p,'court_reference')?text(p.court_reference,250,false):intake.court_review?.reference;
+  if(intake.court_review&&!courtReference)fail(400,'Keep the court matter reference so the review stays on record.');
+  if(courtReference&&(courtReference!==intake.court_review?.reference||changedIdentity)){
+   intake.court_review={reference:courtReference,reported_by:a.staff_id,reported_at:new Date().toISOString()};
+  }
+  if(p.clear_court==='yes'){
+   if(a.category_code!=='PARTNER')fail(403,'Only a Partner can clear a court matter.');
+   const court=intake.court_review;
+   if(!court||court.reported_by===a.staff_id)fail(400,'A different Partner must review the recorded court matter.');
+   intake.court_review={...court,review_reference:text(p.court_review_reference,250),
+    reviewed_by:a.staff_id,reviewed_at:new Date().toISOString()};
+  }
+  if(stage==='Accepted'&&old?.stage!=='Accepted'){
+   const hold=leadQualificationChecks({public_source_url:sourceUrl,company_name:name,registration_number:q.registration_number,entity_type:q.entity_type,intake}).find(c=>!c.ok);
+   if(hold)fail(400,hold.pending);
+  }
   if(Object.hasOwn(p,'public_source_url')||old?.public_source_url){
    await tx`select pg_advisory_xact_lock(hashtextextended(${'lead-inbox:'+firm},0))`;
    if(sourceUrl&&(await tx`select lead_id from erp_private.leads where firm_id=${firm} and deleted_at is null
@@ -71,6 +97,8 @@ export async function leadAction(tx:any,a:any,p:any,run?:(input:any)=>Promise<an
  }
  if(!old)fail(400,'Choose a lead to convert.');
  if(old.stage==='Lost')fail(400,'Reopen this lead before preparing a client record.');
+ const hold=leadQualificationChecks(old).find(c=>!c.ok);
+ if(hold)fail(400,hold.pending);
  let cid=p.client_id?uuid(p.client_id):null;
  if(cid){const client=one(await tx`select client_id,kra_pin from erp_private.clients where client_id=${cid}`);if(old.kra_pin&&client.kra_pin&&old.kra_pin!==client.kra_pin)fail(400,'The selected client has a different KRA PIN.');}
  else {
