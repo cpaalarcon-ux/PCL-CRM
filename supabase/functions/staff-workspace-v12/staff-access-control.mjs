@@ -54,6 +54,7 @@ const PREFIX_AREAS=[
 
 export function areaForStaffAction(action){
   if(typeof action!=='string'||!action||action==='workspace'||action==='logout'||action==='session_activity')return null;
+  if(/^client_readiness_(queue|export|preview|submit)$/.test(action))return 'clients';
   for(const [pattern,area] of PREFIX_AREAS)if(pattern.test(action))return area;
   return null;
 }
