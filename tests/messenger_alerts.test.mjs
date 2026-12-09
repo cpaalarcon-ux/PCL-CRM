@@ -4,7 +4,7 @@ const mem=()=>{const m=new Map();return {getItem:k=>m.has(k)?m.get(k):null,setIt
 const ch=(id,o={})=>({channel_id:id,unread:0,last_sequence:0,last_author_id:'them',...o});
 
 test('preferences default to sound on, survive a round trip, and fall back safely when storage is broken',()=>{
- const D={ringtone:'soft-chime',ringVolume:0.4,callsMuted:false},s=mem();assert.deepEqual(loadPrefs(s),{sound:true,muted:{},...D});
+ const D={ringtone:'soft-chime',ringVolume:0.4,callsMuted:false,toasts:true,desktop:false},s=mem();assert.deepEqual(loadPrefs(s),{sound:true,muted:{},...D});
  const p={sound:false,muted:{c1:true},...D};savePrefs(p,s);assert.deepEqual(loadPrefs(s),p);
  s.setItem('pcl-messenger-prefs-v1','{not json');assert.deepEqual(loadPrefs(s),{sound:true,muted:{},...D});
  assert.deepEqual(loadPrefs({getItem(){throw new Error('blocked');}}),{sound:true,muted:{},...D});savePrefs(p,{setItem(){throw new Error('blocked');}});

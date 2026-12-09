@@ -8,8 +8,8 @@ export const RING_INTERVAL_MS=3500;
 const clampVolume=v=>{const n=Number(v);return Number.isFinite(n)?Math.min(1,Math.max(0,Math.round(n*10)/10)):0.4;};
 export const callRingPrefs=prefs=>({style:RINGTONES.some(r=>r[0]===prefs?.ringtone)?prefs.ringtone:'soft-chime',volume:clampVolume(prefs?.ringVolume??0.4),muted:!!prefs?.callsMuted});
 export function loadPrefs(storage=globalThis.localStorage){
- const base={sound:true,muted:{},ringtone:'soft-chime',ringVolume:0.4,callsMuted:false};
- try{const raw=JSON.parse(storage?.getItem(KEY)||'null');if(raw&&typeof raw==='object'){const c=callRingPrefs(raw);return {sound:raw.sound!==false,muted:raw.muted&&typeof raw.muted==='object'?{...raw.muted}:{},ringtone:c.style,ringVolume:c.volume,callsMuted:c.muted};}}catch{ /* Private window or blocked storage: use the defaults. */ }
+ const base={sound:true,muted:{},ringtone:'soft-chime',ringVolume:0.4,callsMuted:false,toasts:true,desktop:false};
+ try{const raw=JSON.parse(storage?.getItem(KEY)||'null');if(raw&&typeof raw==='object'){const c=callRingPrefs(raw);return {sound:raw.sound!==false,muted:raw.muted&&typeof raw.muted==='object'?{...raw.muted}:{},ringtone:c.style,ringVolume:c.volume,callsMuted:c.muted,toasts:raw.toasts!==false,desktop:raw.desktop===true};}}catch{ /* Private window or blocked storage: use the defaults. */ }
  return base;
 }
 export function savePrefs(prefs,storage=globalThis.localStorage){try{storage?.setItem(KEY,JSON.stringify(prefs));}catch{ /* Not saving is harmless; the choice lasts until the page closes. */ }}
@@ -28,6 +28,22 @@ export function incomingChats(prev,next,meId,{viewing=null}={}){
 }
 // A mention sounds even in a muted chat: someone asked for this person by name.
 export const shouldBeep=(chats,prefs)=>!!prefs.sound&&chats.some(c=>!prefs.muted[c.channel_id]||Number(c.unread_mentions)>0);
+
+// Pop-up cards for new messages. A muted chat stays quiet unless someone mentioned me. The newest `max` are kept, newest first.
+export const SNIPPET_LENGTH=90;
+export function snippetOf(body,hasFile=false){
+ const text=String(body||'').replace(/\s+/g,' ').trim();
+ if(!text)return hasFile?'Sent a file':'New message';
+ return text.length>SNIPPET_LENGTH?text.slice(0,SNIPPET_LENGTH-1).trimEnd()+'…':text;
+}
+export function toastItems(chats,prefs,{max=3}={}){
+ return chats.filter(c=>!prefs.muted[c.channel_id]||Number(c.unread_mentions)>0)
+  .map(c=>({channelId:c.channel_id,title:c.display_title||c.title||'Conversation',sender:c.last_author_name||'Staff',snippet:snippetOf(c.last_body,!c.last_body&&c.last_has_file),mention:Number(c.unread_mentions)>0}))
+  .reverse().slice(0,Math.max(1,max));
+}
+// In-app pop-ups appear when the Messenger is closed; a desktop notification only when this tab is in the background and the browser has allowed it.
+export const shouldToast=(prefs,{panelOpen=false}={})=>prefs.toasts!==false&&!panelOpen;
+export const shouldDesktop=(prefs,{permission='default',hidden=false}={})=>prefs.desktop===true&&permission==='granted'&&!!hidden;
 
 export function titleWithCount(base,n){const count=Number(n)||0;return count>0?`(${count>99?'99+':count}) ${base}`:base;}
 
