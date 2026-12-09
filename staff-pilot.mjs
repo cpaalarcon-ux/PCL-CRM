@@ -32,7 +32,7 @@ import {createTeamUI} from './staff-team.mjs?v=20261122-workload-v1';
 import {DEFAULT as VS_DEFAULT,hasPicker,pickerOptions,targetOf,attendanceTitle,teamTitle,narrowTasks,attendanceCards} from './staff-view-staff.mjs?v=20261109-vs-v1';
 import {createHolidaysUI} from './staff-holidays.mjs?v=20261109-rev-v1';
 import {createMetricsUI} from './staff-metrics.mjs?v=20261109-hol-v1';
-import {createBell} from './staff-bell.mjs?v=20261109-hol-v1';
+import {createBell} from './staff-bell.mjs?v=20261109-hol-v1&dg=1';
 import {createStaffSession,watchStaffActivity} from './staff-session.mjs?v=20261103-idle-timeout-v1';
 import {staffReadRequestUrl} from './staff-read-routing.mjs?v=20261124-mumbai-v1';
 import {watchSetupLinks,setupExpiryText} from './staff-setup-links.mjs';

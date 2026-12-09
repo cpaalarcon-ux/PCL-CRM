@@ -2,6 +2,7 @@ import test from 'node:test';import assert from 'node:assert/strict';import fs f
 import {mapAllAccounts,readyForLedger,checkJournal} from './helpers/client-mappings.mjs';
 const require=createRequire(import.meta.url),{PGlite}=require(require.resolve('@electric-sql/pglite',{paths:[process.env.PCL_TEST_MODULES||process.cwd()]}));
 const {ledgerAction}=await import('../supabase/functions/staff-workspace-v12/ledger-actions.ts');
+const {presenceAction}=await import('../supabase/functions/staff-workspace-v12/presence-actions.ts');
 const {discussionAction}=await import('../supabase/functions/staff-workspace-v12/discussion-actions.ts');
 const {closingEntry,proposeOpening,openingVariance,closeBlockers}=await import('../supabase/functions/staff-workspace-v12/year-close-rules.mjs');
 const root=path.resolve(import.meta.dirname,'..'),db=new PGlite(),id=()=>crypto.randomUUID(),F=id(),C=id(),P=id(),actors={};
@@ -82,6 +83,17 @@ test('the year close is prepared as a draft, reviewed by another person, and the
  let card=(await view('MANAGER')).journal_card;assert.equal(card.status,'Submitted');assert.equal(card.can_review,true);
  assert.equal((await view('ASSISTANT')).journal_card.can_review,false,'the preparer cannot review their own journal');
  assert.equal((await view('MANAGER')).is_review_request,true);
+ // Morning digest: what is waiting on each person, one notification a day, switchable by the person.
+ const wed='2026-12-09',sat='2026-12-12',mgr=actors.MANAGER.staff_id;
+ assert.equal((await tx`select erp_private.waiting_digest_text(${mgr}::uuid,${wed}::date) t`)[0].t,'Waiting on you: 1 journal to review.');
+ assert.equal((await tx`select erp_private.waiting_digest_text(${actors.ASSISTANT.staff_id}::uuid,${wed}::date) t`)[0].t,null,'the preparer has nothing to review');
+ const n1=(await tx`select erp_private.waiting_digest_scan(${wed}::date) n`)[0].n;assert.ok(n1>=2,'the Manager and the Partner are told');
+ assert.equal((await tx`select erp_private.waiting_digest_scan(${wed}::date) n`)[0].n,0,'one digest per person per day');
+ assert.equal((await tx`select erp_private.waiting_digest_scan(${sat}::date) n`)[0].n,0,'no digest at weekends');
+ assert.match((await tx`select message from erp_private.notifications where recipient_id=${mgr}::uuid and event_key like 'digest:%'`)[0].message,/1 journal to review/);
+ await as('MANAGER',a=>presenceAction(tx,a,{action:'notification_digest_save',digest_enabled:false},{}));
+ assert.equal((await as('MANAGER',a=>presenceAction(tx,a,{action:'notification_digest_read'},{}))).digest_enabled,false);
+ assert.equal((await tx`select erp_private.waiting_digest_scan('2026-12-10'::date) n`)[0].n,1,'only the Partner is told once the Manager switches it off');
  await ledger('PARTNER',{...nb,action:'ledger_journal_review',journal_id:rj.journal_id,revision:x.journal.revision,status:'Posted',review_note:'Approved from the card.'});
  card=(await view('MANAGER')).journal_card;assert.equal(card.status,'Posted');assert.equal(card.can_review,false,'the card follows the journal, so a posted journal offers no buttons');
  const link=await chat('MANAGER',{action:'discussion_shared_link',channel_id:rq.channel_id,message_id:rq.message_id});assert.equal(link.project_id,P);
