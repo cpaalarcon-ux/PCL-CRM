@@ -3,11 +3,13 @@ import {mapAllAccounts,readyForLedger,checkJournal} from './helpers/client-mappi
 const require=createRequire(import.meta.url),{PGlite}=require(require.resolve('@electric-sql/pglite',{paths:[process.env.PCL_TEST_MODULES||process.cwd()]}));
 const {ledgerAction}=await import('../supabase/functions/staff-workspace-v12/ledger-actions.ts');
 const {presenceAction}=await import('../supabase/functions/staff-workspace-v12/presence-actions.ts');
+const {recordCommentAction}=await import('../supabase/functions/staff-workspace-v12/record-comment-actions.ts');
 const {discussionAction}=await import('../supabase/functions/staff-workspace-v12/discussion-actions.ts');
 const {closingEntry,proposeOpening,openingVariance,closeBlockers}=await import('../supabase/functions/staff-workspace-v12/year-close-rules.mjs');
 const root=path.resolve(import.meta.dirname,'..'),db=new PGlite(),id=()=>crypto.randomUUID(),F=id(),C=id(),P=id(),actors={};
 const tx=async(parts,...v)=>{const sql=parts.reduce((s,p,i)=>s+p+(i<v.length?'$'+(i+1):''),'');return (await db.query(sql,v)).rows;};tx.json=x=>JSON.stringify(x);tx.array=x=>'{'+x.join(',')+'}';
 async function as(role,fn){const a=actors[role];await db.exec('begin');try{await db.query(`select set_config('request.jwt.claims',$1,true)`,[JSON.stringify({sub:a.auth_user_id,session_id:a.session})]);await db.exec('set local role erp_api');const r=await fn(a);await db.exec('commit');return r;}catch(e){await db.exec('rollback');throw e;}}
+const rc=(role,p)=>as(role,a=>recordCommentAction(tx,a,p));
 const chat=(role,p)=>as(role,a=>discussionAction(tx,a,p));
 const ledger=(role,p)=>as(role,a=>ledgerAction(tx,a,p,{download:async()=>({data:null})}));
 
@@ -97,4 +99,16 @@ test('the year close is prepared as a draft, reviewed by another person, and the
  await ledger('PARTNER',{...nb,action:'ledger_journal_review',journal_id:rj.journal_id,revision:x.journal.revision,status:'Posted',review_note:'Approved from the card.'});
  card=(await view('MANAGER')).journal_card;assert.equal(card.status,'Posted');assert.equal(card.can_review,false,'the card follows the journal, so a posted journal offers no buttons');
  const link=await chat('MANAGER',{action:'discussion_shared_link',channel_id:rq.channel_id,message_id:rq.message_id});assert.equal(link.project_id,P);
+ // Project conversation exists as soon as an engagement is active, and a journal has its own comment thread.
+ const ch1=(await as('MANAGER',()=>tx`select erp_private.ensure_project_channel(${P}::uuid) c`))[0].c,ch2=(await as('ASSISTANT',()=>tx`select erp_private.ensure_project_channel(${P}::uuid) c`))[0].c;
+ assert.equal(ch1,ch2);assert.equal(ch1,rq.channel_id,'one project conversation, never a second');
+ const rid=id(),c1=await rc('MANAGER',{action:'record_comment_add',record_kind:'journal',record_id:rj.journal_id,body:'Please attach the supplier invoice.',request_id:rid});assert.ok(c1.comment_id);
+ assert.equal((await rc('MANAGER',{action:'record_comment_add',record_kind:'journal',record_id:rj.journal_id,body:'Please attach the supplier invoice.',request_id:rid})).duplicate,true,'sending twice stores one comment');
+ let th=await rc('ASSISTANT',{action:'record_comment_list',record_kind:'journal',record_id:rj.journal_id});assert.equal(th.comments.length,1);assert.equal(th.comments[0].mine,false);assert.match(th.comments[0].body,/supplier invoice/);
+ assert.equal((await rc('MANAGER',{action:'record_comment_list',record_kind:'journal',record_id:rj.journal_id})).comments[0].mine,true);
+ assert.equal((await tx`select count(*)::int n from erp_private.notifications where recipient_id=${actors.ASSISTANT.staff_id}::uuid and event_key like 'comment:%'`)[0].n,1,'the preparer is told');
+ assert.equal((await tx`select count(*)::int n from erp_private.notifications where recipient_id=${actors.MANAGER.staff_id}::uuid and event_key like 'comment:%'`)[0].n,0,'the author is not told about their own comment');
+ await assert.rejects(()=>rc('MANAGER',{action:'record_comment_add',record_kind:'journal',record_id:id(),body:'x',request_id:id()}),/access/);
+ await assert.rejects(()=>rc('MANAGER',{action:'record_comment_add',record_kind:'invoice',record_id:rj.journal_id,body:'x',request_id:id()}),/not available/);
+ await assert.rejects(()=>as('MANAGER',()=>tx`update erp_private.record_comments set body='changed'`),/permission denied/i,'comments cannot be edited');
 });
