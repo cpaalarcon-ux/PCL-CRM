@@ -655,7 +655,7 @@ async function action(id:any,p:any){
   const presence=await presenceAction(tx,a,p,{session_id:id.claims.session_id,activity_age_ms:id.activity_age_ms});if(presence!==undefined)return presence;
   const exported=await suiteExport(tx,a,p,admin.storage.from(BUCKET));if(exported!==undefined)return exported;
   const config=await taxConfigAction(tx,a,p);if(config!==undefined)return config;
-  const lead=await leadAction(tx,a,p);if(lead!==undefined)return lead;
+  const lead=await leadAction(tx,a,p,run);if(lead!==undefined)return lead;
   const flags=await setupFlagsAction(tx,a,p);if(flags!==undefined)return flags;
   const setupImport=await setupImportAction(tx,a,p);if(setupImport!==undefined)return setupImport;
   const letterRef=await letterReferenceAction(tx,a,p);if(letterRef!==undefined)return letterRef;

@@ -15,10 +15,11 @@ test('Lead scoping: saved, checked, and conversion carries only an unverified re
  for(const role of ['PARTNER','PARTNER2','MANAGER','MANAGER2','SUPERVISOR','ASSISTANT','INTERN']){const a=actors[role]={staff_id:id(),auth_user_id:id(),session:id(),category_code:role.replace(/\d/,'')};await tx`insert into auth.users(id) values(${a.auth_user_id})`;await tx`insert into auth.sessions(id,user_id) values(${a.session},${a.auth_user_id})`;await tx`insert into erp_private.staff_members(staff_id,auth_user_id,staff_identifier,login_id,full_name,category_code,employment_type,contract_end_date,access_status,sessions_invalid_before) values(${a.staff_id},${a.auth_user_id},${role},${role.toLowerCase()},${'Fictional '+role},${a.category_code},'Permanent','2027-12-31','Active',now()-interval '1 day')`;await tx`insert into erp_private.pilot_sessions(session_id,staff_id,expires_at) values(${a.session},${a.staff_id},now()+interval '1 hour')`;await tx`insert into erp_private.staff_firm_access(staff_id,firm_id,scope) values(${a.staff_id},${F},'Assigned')`;}
 
  const {leadAction}=await import('../supabase/functions/staff-workspace-v12/lead-actions.ts');
+ const {suiteAction}=await import('../supabase/functions/staff-workspace-v12/suite-actions.ts');
  tx.array=x=>'{'+x.map(v=>'"'+String(v).replace(/"/g,'\\"')+'"').join(',')+'}';tx.json=x=>JSON.stringify(x);
  const [svc]=await tx`select service_code from erp_private.services limit 1`;
  await tx`insert into erp_private.sectors(name) values('Retail') on conflict do nothing`;
- const base={action:'lead_save',request_id:id(),firm_id:F,company_name:'Fictional Scoping Ltd',primary_sector:'Retail',branch_location:'Nairobi',service_code:svc.service_code,lead_source:'Referral'};
+ const base={action:'lead_save',request_id:id(),firm_id:F,company_name:'Fictional Scoping Ltd',primary_sector:'Retail',branch_location:'Nairobi',service_code:svc.service_code,lead_source:'Referral',contact_name:'Fictional Contact',email:'contact@example.invalid'};
  const saved=(await as('PARTNER',a=>leadAction(tx,a,{...base,expected_year_end:'6',entity_type:'Private company',registration_number:'pvt-ab12cd',directors:'Jane Doe\nJohn Roe',activity_code:'WHL',engagement_scope:'Monthly VAT and PAYE',proposed_fee:'45000',fee_frequency:'MONTHLY'})));
  const row=(await tx`select * from erp_private.leads where lead_id=${saved.lead_id}`)[0];
  assert.equal(row.expected_year_end,6);assert.equal(row.registration_number,'PVT-AB12CD');assert.deepEqual(row.directors,['Jane Doe','John Roe']);assert.equal(row.activity_code,'WHL');assert.equal(row.fee_frequency,'MONTHLY');assert.equal(String(row.proposed_fee),'45000.00');
@@ -35,4 +36,53 @@ test('Lead scoping: saved, checked, and conversion carries only an unverified re
  assert.deepEqual(facts.map(f=>[f.field_key,f.value,f.source_kind,f.status]),[['registration_number','PVT-AB12CD','Client statement','Recorded']]);
  assert.match(facts[0].source_reference,/^Lead /);
  assert.equal((await tx`select count(*)::int n from erp_private.client_field_facts where field_key='year_end'`)[0].n,0,'the year end is never carried as a fact');
+
+ const partner=actors.PARTNER.staff_id,manager=actors.MANAGER.staff_id,assistant=actors.ASSISTANT.staff_id,pid=id(),cid=done.client_id,letterId=id();
+ await tx`update erp_private.client_contacts set deleted_at=now() where client_id=${cid}`;
+ const [{revision:convertedRevision}]=await tx`select revision from erp_private.leads where lead_id=${saved.lead_id}`;
+ await as('PARTNER',a=>leadAction(tx,a,{...base,lead_id:saved.lead_id,revision:convertedRevision,
+  engagement_scope:'2026 statutory audit',expected_year_end:'12',year_end_day:'31',kyc_references:'PF-FICTIONAL-01'}));
+ const [{revision:linkedRevision}]=await tx`select revision from erp_private.leads where lead_id=${saved.lead_id}`;
+ const promotion={lead_id:saved.lead_id,revision:linkedRevision};
+ const preview=options=>as('PARTNER',a=>leadAction(tx,a,{action:'lead_promotion_preview',...promotion,...options}));
+ let result=await preview();
+ assert.equal(result.checks.find(c=>c.label.includes('acceptance')).ok,false);
+ assert.equal(result.rows.find(c=>c.key==='year_end').value,'31/12');
+ await tx`insert into erp_private.projects(project_id,client_id,handling_firm_id,project_name,service_code,owner_staff_id)
+  values(${pid},${cid},${F},'Fictional draft',${svc.service_code},${partner})`;
+ await tx`insert into erp_private.project_assignments(project_id,staff_id,handling_firm_id,role_on_job)
+  values(${pid},${assistant},${F},'ASSISTANT'),(${pid},${manager},${F},'MANAGER')`;
+ await tx`insert into erp_private.project_schedules(project_id,frequency,pack,starts_on,ends_on,effective_from,assigned_to,reviewer_id)
+  values(${pid},'Once-off','General','2026-01-01','2026-12-31','2026-01-01',${assistant},${manager})`;
+ await tx`insert into erp_private.client_acceptance_packs(client_id,version,status,snapshot,content_digest,prepared_by)
+  values(${cid},1,'Accepted',erp_private.acceptance_snapshot(${cid}),erp_private.acceptance_digest(${cid}),${manager})`;
+ result=await preview({project_id:pid});
+ assert.equal(result.checks.find(c=>c.label.includes('signed letter')).ok,false);
+ await tx`insert into erp_private.client_letter_records(record_id,client_id,reference,signed_on,recorded_by,confirmed_by,confirmed_at)
+  values(${letterId},${cid},'PF-FICTIONAL-EL-01',current_date,${manager},${partner},now())`;
+ const fields={...promotion,action:'lead_promotion_confirm',project_id:pid,letter_id:letterId,letter_covers_scope:true,
+  references:{scope:'PF-FICTIONAL-EL-01',kyc:'PF-FICTIONAL-01',contacts:'PF-CLIENT-CONFIRMATION'}};
+ const confirm=options=>as('PARTNER',a=>leadAction(tx,a,{...fields,...options},input=>suiteAction(tx,a,input)));
+ await assert.rejects(()=>as('ASSISTANT',a=>leadAction(tx,a,fields)),/Partner or Manager/);
+ await assert.rejects(()=>confirm({preview_token:result.preview_token}),/changed/);
+ result=await preview({project_id:pid});
+ assert.ok(result.checks.every(c=>c.ok));
+ await assert.rejects(()=>confirm({preview_token:result.preview_token,references:{scope:'PF-FICTIONAL-EL-01',unknown:'X'}}),/supporting reference/);
+ const first=await confirm({preview_token:result.preview_token});
+ assert.deepEqual(await confirm({preview_token:result.preview_token}),first);
+ for(const key of [{client_id:cid},{project_id:pid}]){
+  const shared=await as('PARTNER',a=>leadAction(tx,a,{action:'lead_intake_read',...key}));
+  assert.equal(shared.handoffs[0].handoff_id,first.handoff.handoff_id);
+  assert.deepEqual(shared.handoffs[0].confirmed_details.rows.map(row=>row.key),['contacts','kyc','scope']);
+ }
+ assert.equal((await tx`select status from erp_private.projects where project_id=${pid}`)[0].status,'Draft');
+ assert.equal((await tx`select count(*)::int n from erp_private.audit_events where table_name='lead_intake_handoffs' and record_key=${first.handoff.handoff_id}`)[0].n,1);
+ assert.deepEqual(await tx`select full_name,email_address from erp_private.client_contacts where client_id=${cid} and deleted_at is null`,
+  [{full_name:'Fictional Contact',email_address:'contact@example.invalid'}]);
+
+ const publicLead={...base,request_id:id(),company_name:'Fictional Public Opportunity',email:'tender@example.invalid',lead_source:'Tender',public_source_url:'https://public.example.org/awards?utm_source=test',public_source_reference:'Award 42',public_source_seen_on:'2026-01-01'};
+ const inbox=await as('PARTNER',a=>leadAction(tx,a,publicLead));
+ assert.equal((await tx`select public_source_url from erp_private.leads where lead_id=${inbox.lead_id}`)[0].public_source_url,'https://public.example.org/awards');
+ await assert.rejects(()=>as('PARTNER',a=>leadAction(tx,a,{...publicLead,request_id:id(),email:'other@example.invalid',public_source_url:'https://public.example.org/awards#copy'})),/already matches/);
+ await assert.rejects(()=>as('PARTNER',a=>leadAction(tx,a,{...publicLead,request_id:id(),public_source_reference:'Award 43'})),/already matches/);
 });
