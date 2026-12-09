@@ -8,7 +8,8 @@ export const prefsKey=staffId=>staffId?`${KEY}:${staffId}`:KEY;
 // Office-friendly call sounds. Made in the browser (no audio files). Default: a soft chime at 40% volume, repeating every 3.5 seconds.
 export const RINGTONES=[['soft-chime','Soft marimba chime (recommended)'],['corporate-beep','Corporate beep'],['gentle-ring','Gentle ring']];
 export const RING_INTERVAL_MS=4500;
-export const DEFAULT_CALL_VOLUME=0.3,DEFAULT_MESSAGE_VOLUME=0.5;
+export const DEFAULT_CALL_VOLUME=0.3;
+export const DEFAULT_MESSAGE_VOLUME=0.5;
 const clampVolume=(v,fallback=DEFAULT_CALL_VOLUME)=>{const n=Number(v);return Number.isFinite(n)?Math.min(1,Math.max(0,Math.round(n*10)/10)):fallback;};
 // Do Not Disturb: until a moment in time. Silences message sound, pop-ups and desktop alerts; calls flash instead of ringing.
 export const dndActive=(prefs,now=Date.now())=>Number(prefs?.dndUntil)>now;
