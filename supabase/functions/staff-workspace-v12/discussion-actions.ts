@@ -8,6 +8,7 @@ const groupStaff=(a:any)=>{if(!['ADMIN','PARTNER','MANAGER'].includes(a.category
 const visible=async(tx:any,id:string)=>one(await tx`select * from erp_private.discussion_channels where channel_id=${id}::uuid`);
 export async function discussionAction(tx:any,a:any,p:any,canArea:(area:string)=>boolean|Promise<boolean>=()=>true){
  const taskLink=async(id:string)=>await canArea('projects')?(await tx`select task_id,task_name from erp_private.tasks where task_id=${id}::uuid and deleted_at is null`)[0]:null;
+ const journalLink=async(id:string)=>await canArea('projects')?(await tx`select j.journal_id,j.kind,j.reference,j.status,j.revision,j.period_id,pr.project_id from erp_private.ledger_journals j join erp_private.ledger_periods pr on pr.period_id=j.period_id where j.journal_id=${id}::uuid`)[0]:null;
  const documentLink=async(id:string)=>await canArea('documents')?(await tx`select document_id,file_name from erp_private.documents where document_id=${id}::uuid and deleted_at is null`)[0]:null;
  if(!String(p.action).startsWith('discussion_'))return undefined;
  if(String(p.action).startsWith('discussion_call_')){const call=await callAction(tx,a,p);if(call!==undefined)return call;fail(400,'Unknown call action.');}
@@ -53,10 +54,26 @@ export async function discussionAction(tx:any,a:any,p:any,canArea:(area:string)=
   groupStaff(a);const list=(v:any)=>Array.isArray(v)?[...new Set(v.map((x:any)=>uuid(x)))]:[];
   await tx`select erp_private.chat_group_members_set(${uuid(p.channel_id)}::uuid,${tx.array(list(p.add))}::uuid[],${tx.array(list(p.remove))}::uuid[])`;return {ok:true};
  }
+ if(p.action==='discussion_request_review'){
+  // The preparer (or any Manager or Partner) asks for review in the project conversation. Posting changes nothing on the journal.
+  const j=await journalLink(uuid(p.journal_id));if(!j)fail(403,'You do not have access to this journal.');
+  const full=one(await tx`select status,prepared_by,last_prepared_by,revision from erp_private.ledger_journals where journal_id=${j.journal_id}`);
+  if(full.status!=='Submitted')fail(409,'Only a submitted journal can be put up for review.');
+  if(![full.prepared_by,full.last_prepared_by].includes(a.staff_id)&&!['PARTNER','MANAGER'].includes(a.category_code))fail(403,'Only the preparer or a Manager or Partner can ask for this review.');
+  const project=one(await tx`select project_id,project_name from erp_private.projects where project_id=${j.project_id} and deleted_at is null`);
+  await tx`insert into erp_private.discussion_channels(kind,project_id,title,created_by) values('Project',${project.project_id},${String(project.project_name).slice(0,200)},${a.staff_id}) on conflict do nothing`;
+  const ch=one(await tx`select channel_id from erp_private.discussion_channels where kind='Project' and project_id=${project.project_id}`);
+  const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode('review:'+j.journal_id+':'+full.revision)));digest[6]=(digest[6]&0x0f)|0x40;digest[8]=(digest[8]&0x3f)|0x80;
+  const hex=[...digest.slice(0,16)].map(b=>b.toString(16).padStart(2,'0')).join(''),rid=`${hex.slice(0,8)}-${hex.slice(8,12)}-${hex.slice(12,16)}-${hex.slice(16,20)}-${hex.slice(20,32)}`;
+  const old=(await tx`select message_id from erp_private.discussion_messages where author_id=${a.staff_id} and request_id=${rid}::uuid`)[0];if(old)return {message_id:old.message_id,duplicate:true,channel_id:ch.channel_id};
+  const m=one(await tx`insert into erp_private.discussion_messages(channel_id,request_id,author_id,body,shared_journal_id,is_review_request) values(${ch.channel_id},${rid}::uuid,${a.staff_id},${'Please review this '+j.kind.toLowerCase()+' journal '+j.reference+'. A different Manager or Partner approves or returns it.'},${j.journal_id},true) returning message_id`);
+  await tx`select erp_private.discussion_notify(${m.message_id}::uuid)`;
+  return {message_id:m.message_id,channel_id:ch.channel_id};
+ }
  const c=await visible(tx,uuid(p.channel_id));
  if(p.action==='discussion_shared_link'){
-  const m=one(await tx`select shared_task_id,shared_document_id from erp_private.discussion_messages where channel_id=${c.channel_id} and message_id=${uuid(p.message_id)}::uuid`);
-  const record=m.shared_task_id?await taskLink(m.shared_task_id):m.shared_document_id?await documentLink(m.shared_document_id):null;
+  const m=one(await tx`select shared_task_id,shared_document_id,shared_journal_id from erp_private.discussion_messages where channel_id=${c.channel_id} and message_id=${uuid(p.message_id)}::uuid`);
+  const record=m.shared_task_id?await taskLink(m.shared_task_id):m.shared_document_id?await documentLink(m.shared_document_id):m.shared_journal_id?await journalLink(m.shared_journal_id):null;
   if(!record)fail(403,'You do not have access to this ERP record.');
   return record;
  }
@@ -66,8 +83,9 @@ export async function discussionAction(tx:any,a:any,p:any,canArea:(area:string)=
   const before=target?(BigInt(target.sequence)+1n).toString():p.before_sequence?Math.max(1,Math.trunc(Number(p.before_sequence))):null;
   const [showTasks,showDocuments]=await Promise.all([canArea('projects'),canArea('documents')]);
   const messages=await tx`select m.message_id,m.channel_id,m.sequence,m.author_id,m.body,m.reply_to,m.document_id,m.created_at,s.full_name author_name,d.file_name,
-   (case when m.shared_task_id is not null then 'task' when m.shared_document_id is not null then 'document' end) shared_kind,
-   coalesce(t.task_name,sd.file_name) shared_title,
+   (case when m.shared_task_id is not null then 'task' when m.shared_document_id is not null then 'document' when m.shared_journal_id is not null then 'journal' end) shared_kind,
+   coalesce(t.task_name,sd.file_name,case when sj.journal_id is not null then sj.kind||' journal · '||sj.reference end) shared_title,m.is_review_request,
+   case when sj.journal_id is not null then jsonb_build_object('journal_id',sj.journal_id,'kind',sj.kind,'reference',sj.reference,'status',sj.status,'revision',sj.revision,'period_id',sj.period_id,'project_id',sjp.project_id,'prepared_by',sj.prepared_by,'last_prepared_by',sj.last_prepared_by) end journal_card,
    coalesce(files.items,'[]'::jsonb) attachments,
    left(rm.body,140) reply_body,rs.full_name reply_author_name,coalesce(rm.has_attachments,false) reply_has_files,
    coalesce(rx.items,'[]'::jsonb) reactions,coalesce(mn.items,'[]'::jsonb) mentions,m.system_kind,coalesce(fu.items,'[]'::jsonb) followups,gcall.item group_call
@@ -98,6 +116,8 @@ export async function discussionAction(tx:any,a:any,p:any,canArea:(area:string)=
      'in_call',(select count(*)::int from erp_private.chat_group_call_members gm where gm.call_id=gc.call_id and gm.left_at is null and gm.last_seen_at>now()-interval '90 seconds')) item
     from erp_private.chat_group_calls gc where gc.call_id=m.group_call_id) gcall on true
    left join erp_private.tasks t on ${showTasks}::boolean and t.task_id=m.shared_task_id and t.deleted_at is null
+   left join erp_private.ledger_journals sj on ${showTasks}::boolean and sj.journal_id=m.shared_journal_id
+   left join erp_private.ledger_periods sjp on sjp.period_id=sj.period_id
    left join erp_private.documents sd on ${showDocuments}::boolean and sd.document_id=m.shared_document_id and sd.deleted_at is null
    left join lateral(select jsonb_agg(jsonb_build_object('attachment_id',f.attachment_id,'file_name',f.file_name,'mime_type',f.mime_type,'size_bytes',f.size_bytes,'expires_at',f.expires_at,'extended',f.extended_at is not null,'removed',f.removed_at is not null,'kept',f.moved_document_id is not null) order by f.created_at,f.attachment_id) items
     from erp_private.discussion_attachments f where f.message_id=m.message_id) files on true order by m.sequence desc`;
@@ -106,31 +126,33 @@ export async function discussionAction(tx:any,a:any,p:any,canArea:(area:string)=
   const closed=c.task_id?(await tx`select (w.stage='Closed' or t.status in('Completed','Cancelled')) closed from erp_private.task_procedures w join erp_private.tasks t using(task_id) where w.task_id=${c.task_id}`)[0]?.closed:c.project_id?(await tx`select status='Archived' closed from erp_private.projects where project_id=${c.project_id}`)[0]?.closed:false;
   // Read ticks: where each person in a one-to-one chat or group has read up to. Task and project discussions have no fixed members, so no ticks.
   const reads=['Direct','Group'].includes(c.kind)?await tx`select staff_id,last_sequence::text last_sequence from erp_private.chat_read_positions(${c.channel_id})`:[];
+  const lead=['PARTNER','MANAGER'].includes(a.category_code);
+  for(const m of messages){const j=m.journal_card;if(j){const mine=[j.prepared_by,j.last_prepared_by].includes(a.staff_id);m.journal_card={journal_id:j.journal_id,kind:j.kind,reference:j.reference,status:j.status,revision:j.revision,period_id:j.period_id,project_id:j.project_id,can_review:lead&&j.status==='Submitted'&&!mine,mine};}}
   return {channel:c,messages:messages.reverse(),task_events:taskEvents,procedure_events:workflow,read_only:!!closed,has_older:messages.length===60,read_positions:reads};
  }
  if(p.action==='discussion_send'){
   const rid=uuid(p.request_id),body=text(p.body??'',4000,false),reply=p.reply_to?uuid(p.reply_to):null,doc=p.document_id?uuid(p.document_id):null;
-  const task=p.shared_task_id?uuid(p.shared_task_id):null,sharedDoc=p.shared_document_id?uuid(p.shared_document_id):null;
+  const task=p.shared_task_id?uuid(p.shared_task_id):null,sharedDoc=p.shared_document_id?uuid(p.shared_document_id):null,sharedJournal=p.shared_journal_id?uuid(p.shared_journal_id):null;
   if(p.attachment_ids!=null&&(!Array.isArray(p.attachment_ids)||p.attachment_ids.length>attachmentLimit))fail(400,'Send up to eight attachments at a time.');
   const ids=[...new Set<string>((p.attachment_ids||[]).map(uuid))].sort();
-  if(!body&&!task&&!sharedDoc&&!ids.length)fail(400,'Write a message or attach a file or ERP record.');
-  if(task&&sharedDoc)fail(400,'Share one ERP record at a time.');
+  if(!body&&!task&&!sharedDoc&&!sharedJournal&&!ids.length)fail(400,'Write a message or attach a file or ERP record.');
+  if(task&&sharedDoc||sharedJournal&&(task||sharedDoc))fail(400,'Share one ERP record at a time.');
   await tx`select pg_advisory_xact_lock(hashtextextended(${'discussion-send:'+a.staff_id+':'+rid},0))`;
   const old=(await tx`select * from erp_private.discussion_messages where author_id=${a.staff_id} and request_id=${rid}`)[0];
   if(old){
    const saved=(await tx`select attachment_id from erp_private.discussion_attachments where message_id=${old.message_id} order by attachment_id`).map((r:any)=>r.attachment_id);
-   if(old.channel_id!==c.channel_id||old.body!==body||old.reply_to!==reply||old.document_id!==doc||old.shared_task_id!==task||old.shared_document_id!==sharedDoc||JSON.stringify(saved)!==JSON.stringify(ids))fail(409,'This send request was already used for different content.');
+   if(old.channel_id!==c.channel_id||old.body!==body||old.reply_to!==reply||old.document_id!==doc||old.shared_task_id!==task||old.shared_document_id!==sharedDoc||(old.shared_journal_id||null)!==sharedJournal||JSON.stringify(saved)!==JSON.stringify(ids))fail(409,'This send request was already used for different content.');
    return {message_id:old.message_id,duplicate:true};
   }
-  if(task&&!await taskLink(task)||sharedDoc&&!await documentLink(sharedDoc))fail(403,'You do not have access to share this ERP record.');
+  if(task&&!await taskLink(task)||sharedDoc&&!await documentLink(sharedDoc)||sharedJournal&&!await journalLink(sharedJournal))fail(403,'You do not have access to share this ERP record.');
   if(doc)one(await tx`select document_id from erp_private.documents where document_id=${doc} and project_id=${c.project_id} and deleted_at is null`);
   for(const id of ids){
    await lockAttachment(tx,id);
    const pending=(await tx`select attachment_id from erp_private.discussion_attachments where attachment_id=${id} and channel_id=${c.channel_id} and author_id=${a.staff_id} and message_id is null`)[0];
    if(!pending)fail(409,'An attachment is unavailable. Remove it or upload it again.');
   }
-  const m=one(await tx`insert into erp_private.discussion_messages(channel_id,request_id,author_id,body,reply_to,document_id,shared_task_id,shared_document_id,has_attachments)
-   values(${c.channel_id},${rid},${a.staff_id},${body},${reply},${doc},${task},${sharedDoc},${ids.length>0}) returning message_id,sequence`);
+  const m=one(await tx`insert into erp_private.discussion_messages(channel_id,request_id,author_id,body,reply_to,document_id,shared_task_id,shared_document_id,shared_journal_id,has_attachments)
+   values(${c.channel_id},${rid},${a.staff_id},${body},${reply},${doc},${task},${sharedDoc},${sharedJournal},${ids.length>0}) returning message_id,sequence`);
   for(const id of ids)await tx`update erp_private.discussion_attachments set message_id=${m.message_id} where attachment_id=${id}`;
   await tx`select erp_private.discussion_notify(${m.message_id}::uuid)`;
   const mentionIds=[...new Set<string>((Array.isArray(p.mention_ids)?p.mention_ids:[]).slice(0,11).map(uuid))];
