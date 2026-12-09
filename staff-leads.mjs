@@ -24,9 +24,24 @@ export function createLeadsUI(ctx){
      <td><b>${esc(x.company_name)}</b><small>${esc(x.contact_name||'Contact missing')} · ${esc(x.email||x.phone||'Contact details missing')}</small>${x.potential_pie?'<span class="missing">Potential PIE — assess during KYC</span>':''}</td>
      <td>${esc(firmName(x.firm_id))}<small>${esc(d().services.find(s=>s.service_code===x.service_code)?.service_name||x.service_code)}</small></td>
      <td>${esc(x.lead_source)}${sourceLabel(x)}</td>
-     <td>${badge(x.archived_at?'Archived':stageLabel(x.stage))} ${badge(x.temperature)}</td><td>${shortDate(x.followup_date)}${x.followup_date&&x.followup_date.slice(0,10)<=ctx.today()&&!['Lost','Converted'].includes(x.stage)?'<span class="missing">Follow-up due</span>':''}</td>
+     <td>${badge(x.archived_at?'Archived':stageLabel(x.stage))} ${badge(x.temperature)}
+      ${!x.client_id&&x.public_source_url?badge(x.intake?.brs_verification?'BRS verified':'BRS pending'):''}
+      ${!x.client_id&&x.intake?.court_review?badge(x.intake.court_review.reviewed_by?'Court matter cleared':'Partner review pending'):''}</td><td>${shortDate(x.followup_date)}${x.followup_date&&x.followup_date.slice(0,10)<=ctx.today()&&!['Lost','Converted'].includes(x.stage)?'<span class="missing">Follow-up due</span>':''}</td>
      <td>${x.client_id?`<small>Linked to ${esc(clientName(x.client_id))}</small>`+(ctx.canConvert?.()?btn('convert','Promotion preview',x.lead_id)+(!x.archived_at&&x.stage==='Converted'?btn('archive','Archive lead',x.lead_id):''):''):(ctx.canEdit?.()?btn('edit','Open / edit',x.lead_id):'')+(ctx.canConvert?.()?btn('convert','Promote to Client',x.lead_id):'')}</td>
     </tr>`).join('')}</tbody></table></div>${!rows.length?'<p class="info">No leads in this view.</p>':''}</section>`;
+ }
+ function qualificationFields(x){
+  if(!x.lead_id||x.client_id)return '';
+  const intake=x.intake||{},brs=intake.brs_verification,court=intake.court_review;
+  const registry=x.public_source_url?(brs?`<p class="info full">BRS verified · ${esc(brs.reference)} · ${shortDate(brs.verified_at)}</p>`:
+   '<p class="info full">BRS pending. Use the official search to check the registered name, entity type and registration number.</p>')+
+   (ctx.canConvert?.()?field('brs_reference','Official BRS search reference',brs?.reference,'text','maxlength="250"')+
+    '<label class="full"><input type="checkbox" name="confirm_brs" value="yes"> Confirm the lead identity matches the official BRS search</label>':''):'';
+  const canClear=court&&d().me?.category_code==='PARTNER'&&d().me.staff_id!==court.reported_by;
+  return registry+field('court_reference','Court matter reference, if applicable',court?.reference,'text','maxlength="250"')+
+   (court?`<p class="info full">${court.reviewed_by?`Court matter cleared · ${esc(court.review_reference)} · ${shortDate(court.reviewed_at)}`:'Partner review pending'}</p>`:'')+
+   (canClear?field('court_review_reference','Partner clearance reference',court.review_reference,'text','maxlength="250"')+
+    '<label class="full"><input type="checkbox" name="clear_court" value="yes"> Clear the recorded court matter for onboarding</label>':'');
  }
  function edit(x={},publicEntry=false){const request_id=crypto.randomUUID(),intake=x.intake||{},linked=!!x.client_id;modal(linked?'Edit intake checklist':x.lead_id?'Update lead':publicEntry?'New lead from a public source':'New lead',form(
   (linked?`<p class="full"><b>${esc(x.company_name)}</b></p>`:field('company_name','Company name *',x.company_name,'text','required maxlength="200"')+select('firm_id','Handling firm *',d().firms.map(f=>[f.firm_id,f.legal_name]),x.firm_id)+
@@ -34,7 +49,8 @@ export function createLeadsUI(ctx){
   select('primary_sector','Primary sector *',d().sectors.map(s=>s.name),x.primary_sector)+select('branch_location','Branch *',['Nairobi','Bungoma','Kisii','Other'],x.branch_location)+select('service_code','Initial service *',d().services.map(s=>[s.service_code,s.service_name]),x.service_code)+select('lead_source','Lead source *',['Referral','Website','Networking','Existing Client (Cross-sell)','Tender','Other'],x.lead_source||(publicEntry?'Website':'Referral'))+
   (publicEntry||x.public_source_url?field('public_source_url','Public source URL',x.public_source_url,'url','required maxlength="1000"')+field('public_source_reference','Public item reference',x.public_source_reference,'text','required maxlength="200"')+field('public_source_seen_on','Date found',x.public_source_seen_on||ctx.today(),'date','required'):'')+
   select('temperature','Qualification',['Cold','Warm','Hot'],x.temperature||'Cold')+(!x.lead_id&&publicEntry?'':select('stage','Pipeline stage',stages.filter(s=>s!=='Converted'),x.stage||'New Lead'))+field('followup_date','Follow-up date',x.followup_date?.slice(0,10),'date'))+
-  select('expected_year_end','Expected year end (month)',MONTHS,x.expected_year_end?String(x.expected_year_end):'','Not known yet')+field('year_end_day','Expected year-end day',intake.year_end_day,'number','min="1" max="31" step="1"')+field('entity_type','Entity type',x.entity_type)+field('registration_number','Registration number',x.registration_number)+select('activity_code','Activity code',CODES,x.activity_code||'','Not known yet')+
+  select('expected_year_end','Expected year end (month)',MONTHS,x.expected_year_end?String(x.expected_year_end):'','Not known yet')+field('year_end_day','Expected year-end day',intake.year_end_day,'number','min="1" max="31" step="1"')+field('entity_type','Entity type',x.entity_type,'text',linked&&intake.brs_verification?'readonly':'')+field('registration_number','Registration number',x.registration_number,'text',linked&&intake.brs_verification?'readonly':'')+select('activity_code','Activity code',CODES,x.activity_code||'','Not known yet')+
+  qualificationFields(x)+
   field('secondary_activity','Secondary activity',intake.secondary_activity)+field('ownership_reference','Ownership file reference',intake.ownership_reference)+field('tax_obligations','Reported tax obligations',intake.tax_obligations)+
   field('kyc_references','Restricted KYC file references',intake.kyc_references)+field('aml_reference','POCAMLA review reference',intake.aml_reference)+
   `<label class="full">Directors (one per line)<textarea name="directors" maxlength="3200">${esc((x.directors||[]).join('\n'))}</textarea></label><label class="full">Engagement scope<textarea name="engagement_scope" maxlength="8000">${esc(x.engagement_scope||'')}</textarea></label>`+
@@ -55,6 +71,11 @@ export function createLeadsUI(ctx){
    return;
   }
   if(!x.client_id){
+   const holds=r.checks.filter(c=>c.pending&&!c.ok);
+   if(holds.length){
+    modal('Promotion preview',heading+checkTable(r.rows)+`<ul class="full">${holds.map(c=>`<li>${esc(c.pending)}</li>`).join('')}</ul>`+btn('edit','Open / edit',x.lead_id));
+    return;
+   }
    modal('Promotion preview',form(heading+checkTable(r.rows)+select('client_id','Link an existing client',d().clients.map(c=>[c.client_id,c.company_name]),'','Create new client profile')+
     '<p class="info full">Prepare the client profile and create the service draft. Then complete client acceptance and record the signed letter.</p>','Prepare or link profile'),
    f=>request({action:'lead_convert',...input,client_id:f.get('client_id')}),()=>{stage='Converted';ctx.render();});
@@ -67,7 +88,8 @@ export function createLeadsUI(ctx){
   const draft=options.length?'':`<button type="button" data-v6="project" data-intake-client="${esc(x.client_id)}" data-intake-firm="${esc(x.firm_id)}" data-intake-service="${esc(x.service_code)}">Prepare draft project</button>`;
   const subject=heading+setupLink(x.client_id)+btn('edit','Edit intake checklist',x.lead_id)+draft+chooser+status+
    (r.schedule?`<p class="full">Service dates ${esc(r.schedule.starts_on)} to ${esc(r.schedule.ends_on||'Pending')}</p>`:'');
-  const refs=r.rows.filter(row=>row.value).map(row=>field('ref_'+row.key,'Evidence ref for '+row.label,'','text',`maxlength="250"${row.key==='scope'?' required':''}`)).join('');
+  const refs=r.rows.filter(row=>row.value).map(row=>field('ref_'+row.key,'Evidence ref for '+row.label,row.reference||'','text',
+   `maxlength="250"${row.key==='scope'?' required':''}${row.reference?' readonly':''}`)).join('');
   modal('Promotion preview',canConfirm?form(subject+checkTable(r.rows)+
    '<p class="info full">Enter a reference for each detail you are confirming. These details will be visible on the client and project and can support their existing setup reviews.</p>'+
    select('letter_id','Confirmed signed letter',r.letters.map(l=>[l.id,l.kind+' · '+l.label]),'','Choose a signed letter')+refs+
