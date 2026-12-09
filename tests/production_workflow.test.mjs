@@ -1,8 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {pathToFileURL} from 'node:url';
 import {execFileSync} from 'node:child_process';
 import {stripTypeScriptTypes} from 'node:module';
+import {verifyChangeDeskMigrations} from '../scripts/verify-change-desk-migrations.mjs';
 
 const prod = fs.readFileSync(new URL('../.github/workflows/production-backend-deploy.yml', import.meta.url), 'utf8');
 const staging = fs.readFileSync(new URL('../.github/workflows/staging-backend-deploy.yml', import.meta.url), 'utf8');
@@ -62,4 +66,58 @@ test('production sets its own site address and allowed origins and refuses stagi
 test('the production Edge Function entry point can be parsed', () => {
   const source = fs.readFileSync(new URL('../supabase/functions/staff-workspace-v12/index.ts', import.meta.url), 'utf8');
   execFileSync(process.execPath, ['--input-type=module', '--check'], {input: stripTypeScriptTypes(source), stdio: 'pipe'});
+});
+
+test('production only acknowledges Change Desk migrations with exact recorded fingerprints', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pcl-change-desk-'));
+  t.after(() => fs.rmSync(dir, {recursive:true, force:true}));
+  const migrationDir = pathToFileURL(dir + path.sep);
+  const verifyStep = 'node scripts/verify-change-desk-migrations.mjs';
+  assert.ok(prod.includes(verifyStep));
+  assert.ok(prod.indexOf(verifyStep) < prod.indexOf('db push --linked --dry-run'));
+  assert.ok(!staging.includes(verifyStep));
+  const recorded =
+  [
+  {
+    "version": "20261209122241",
+    "name": "f9e5b75f-7843-451d-8222-edc28e7534e2",
+    "statement_count": 1,
+    "sha256": "3019ecad80c377f11eb2936716e537540b9bea5148dccea308590a00af8676a9"
+  },
+  {
+    "version": "20261209122340",
+    "name": "03ebda82-0d68-4d19-a47b-272991a1d330",
+    "statement_count": 1,
+    "sha256": "44e5a9ca2f20a2d90aa76762eec89ec2e9251444f20618e733748ad859a2a0b7"
+  },
+  {
+    "version": "20261209122418",
+    "name": "cf9dbb9a-fe6c-4eb4-811d-1a90ffd599c3",
+    "statement_count": 1,
+    "sha256": "c49e457e273e124718e0a8e0e56d587d89950d8297d5b553ebb485c0976ff30b"
+  },
+  {
+    "version": "20261209131929",
+    "name": "d5826ecf-9e49-4b6f-892e-3be40c4bd562",
+    "statement_count": 1,
+    "sha256": "50a6b9a3d95d9cb9312b74563e79427420f5d221867524fb81d09909cd3da96e"
+  }
+  ];
+  const projectRef = 'tafrrmcxrsorffkonrxq';
+  const verify = (rows, ref=projectRef) => verifyChangeDeskMigrations({
+    projectRef:ref, token:'test', migrationDir,
+    request:async (url, options) => {
+      assert.equal(url, `https://api.supabase.com/v1/projects/${projectRef}/database/query`);
+      assert.equal(JSON.parse(options.body).read_only, true);
+      return {ok:true, json:async()=>rows};
+    },
+  });
+  await assert.rejects(verify(recorded, REF), /belong to the PCL production/);
+  await assert.rejects(verify(recorded.slice(1)), /not all recorded/);
+  await assert.rejects(verify(recorded.map((row, i) => i===2?{...row,sha256:'changed'}:row)), /20261209122418 does not match/);
+  assert.deepEqual(fs.readdirSync(dir), []);
+  assert.deepEqual(await verify(recorded), recorded.map(row=>row.version));
+  for (const file of fs.readdirSync(dir)) {
+    assert.match(fs.readFileSync(path.join(dir,file),'utf8'), /RAISE EXCEPTION .* must already be applied/);
+  }
 });
