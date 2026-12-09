@@ -111,4 +111,19 @@ test('the year close is prepared as a draft, reviewed by another person, and the
  await assert.rejects(()=>rc('MANAGER',{action:'record_comment_add',record_kind:'journal',record_id:id(),body:'x',request_id:id()}),/access/);
  await assert.rejects(()=>rc('MANAGER',{action:'record_comment_add',record_kind:'invoice',record_id:rj.journal_id,body:'x',request_id:id()}),/not available/);
  await assert.rejects(()=>as('MANAGER',()=>tx`update erp_private.record_comments set body='changed'`),/permission denied/i,'comments cannot be edited');
+ // Item 8: Monday filing deadlines in the digest, and the Tax Lead reminder.
+ await tx`insert into erp_private.period_due_dates(client_id,starts_on,ends_on,filing_class,suggested_due_date,status,confirmed_by,fallback_reason) values(${C}::uuid,'2026-11-01','2026-11-30','VAT','2026-12-20','TASK_DATE_FALLBACK',${actors.MANAGER.staff_id}::uuid,'Fictional fallback for the test')`;
+ assert.equal((await tx`select erp_private.waiting_digest_text(${mgr}::uuid,'2026-12-14'::date) t`)[0].t.includes('1 filing deadline this week'),true,'Monday digest names the week\'s deadlines');
+ assert.equal(((await tx`select erp_private.waiting_digest_text(${mgr}::uuid,'2026-12-15'::date) t`)[0].t||'').includes('filing deadline'),false,'only on Mondays');
+ assert.equal(((await tx`select erp_private.waiting_digest_text(${actors.ASSISTANT.staff_id}::uuid,'2026-12-14'::date) t`)[0].t||'').includes('filing deadline'),false,'Assistants do not get the deadline line');
+ const pack=id();
+ await tx`insert into erp_private.ledger_report_packs(pack_id,period_id,project_id,client_id,pack_kind,report_kind,as_of,file_format,file_name,status_word,fingerprint,is_final,report_reference,generated_by,generated_at) values(${pack}::uuid,${period.period_id}::uuid,${P}::uuid,${C}::uuid,'Tax planning status','Year to date','2026-10-31','pdf','tax-planning-status.pdf','Final',${'a'.repeat(64)},true,'TPS-FICTIONAL1-20261031-01',${actors.ASSISTANT.staff_id}::uuid,'2026-12-04T07:00:00Z')`;
+ assert.equal((await tx`select erp_private.taxlead_reminder_scan('2026-12-09'::date) n`)[0].n>=2,true,'the Manager and the Partner are reminded after two days');
+ assert.equal((await tx`select count(*)::int n from erp_private.notifications where recipient_id=${actors.ASSISTANT.staff_id}::uuid and event_key like 'taxlead:%'`)[0].n,0,'the person who generated it is not reminded');
+ assert.equal((await tx`select erp_private.taxlead_reminder_scan('2026-12-10'::date) n`)[0].n,0,'once a week');
+ assert.equal((await tx`select erp_private.taxlead_reminder_scan('2026-12-12'::date) n`)[0].n,0,'no reminders at weekends');
+ assert.equal((await tx`select erp_private.taxlead_reminder_scan('2026-12-16'::date) n`)[0].n>=2,true,'again the next week');
+ assert.match((await tx`select message from erp_private.notifications where event_key like 'taxlead:%' limit 1`)[0].message,/Tax planning status report for .* has waited \d+ days for Tax Lead confirmation/);
+ await tx`insert into erp_private.ledger_report_pack_events(pack_id,project_id,event,actor_id) values(${pack}::uuid,${P}::uuid,'TaxLeadConfirmed',${actors.MANAGER.staff_id}::uuid)`;
+ assert.equal((await tx`select erp_private.taxlead_reminder_scan('2026-12-23'::date) n`)[0].n,0,'nothing once it is confirmed');
 });
