@@ -5,7 +5,7 @@ import {createAgoraMedia,loadAgoraRtc} from './staff-agora-call.mjs?v=1';
 const LOUD_KEY='pcl-call-louder-v1';
 const STUN=[{urls:['stun:stun.cloudflare.com:3478']}];
 const END_STATES=['Declined','Missed','Ended','Failed'];
-const RING_MS_INTERVAL=3500,RING_MS=45000,CONNECT_MS=25000,WEAK_MS=8000,GATHER_MS=3000,GATHER_PLAIN_MS=1500,GRACE_MS=200,POLL_RING_MS=1000,POLL_ACTIVE_MS=3000,CONFIG_MS=600000,TONE_MS=2500,SHOW_END_MS=3500;
+const RING_MS_INTERVAL=4500,RING_MS=45000,CONNECT_MS=25000,WEAK_MS=8000,GATHER_MS=3000,GATHER_PLAIN_MS=1500,GRACE_MS=200,POLL_RING_MS=1000,POLL_ACTIVE_MS=3000,CONFIG_MS=600000,TONE_MS=2500,SHOW_END_MS=3500;
 
 export const callsSupported=(win=globalThis)=>!!(win.RTCPeerConnection&&win.navigator?.mediaDevices?.getUserMedia);
 
