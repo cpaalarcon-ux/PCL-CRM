@@ -80,8 +80,25 @@ test('Lead scoping: saved, checked, and conversion carries only an unverified re
  assert.deepEqual(await tx`select full_name,email_address from erp_private.client_contacts where client_id=${cid} and deleted_at is null`,
   [{full_name:'Fictional Contact',email_address:'contact@example.invalid'}]);
 
+ const archive={action:'lead_archive',lead_id:saved.lead_id};
+ await assert.rejects(()=>as('ASSISTANT',a=>leadAction(tx,a,archive)),/Partner or Manager/);
+ const tasksBefore=(await tx`select count(*)::int n from erp_private.tasks where project_id=${pid}`)[0].n;
+ await assert.rejects(()=>as('MANAGER',a=>leadAction(tx,a,archive)),/not available to your account/);
+ const archived=await as('PARTNER',a=>leadAction(tx,a,archive));
+ assert.ok(archived.archived_at);
+ assert.deepEqual(await as('PARTNER',a=>leadAction(tx,a,archive)),archived);
+ const [stored]=await tx`select stage,client_id,deleted_at from erp_private.leads where lead_id=${saved.lead_id}`;
+ assert.deepEqual(stored,{stage:'Converted',client_id:cid,deleted_at:null});
+ assert.deepEqual(await preview({project_id:pid}),{handoff:first.handoff});
+ const [{n:archiveEvents}]=await tx`select count(*)::int n from erp_private.audit_events where table_name='lead_archives' and record_key=${saved.lead_id} and action='INSERT'`;
+ assert.equal(archiveEvents,1);
+ assert.deepEqual(await tx`select handoff_id,letter_record_id from erp_private.lead_intake_handoffs where lead_id=${saved.lead_id}`,[{handoff_id:first.handoff.handoff_id,letter_record_id:letterId}]);
+ assert.equal((await tx`select status from erp_private.projects where project_id=${pid}`)[0].status,'Draft');
+ assert.equal((await tx`select count(*)::int n from erp_private.tasks where project_id=${pid}`)[0].n,tasksBefore);
+
  const publicLead={...base,request_id:id(),company_name:'Fictional Public Opportunity',email:'tender@example.invalid',lead_source:'Tender',public_source_url:'https://public.example.org/awards?utm_source=test',public_source_reference:'Award 42',public_source_seen_on:'2026-01-01'};
  const inbox=await as('PARTNER',a=>leadAction(tx,a,publicLead));
+ await assert.rejects(()=>as('PARTNER',a=>leadAction(tx,a,{action:'lead_archive',lead_id:inbox.lead_id})),/Link the lead/);
  assert.equal((await tx`select public_source_url from erp_private.leads where lead_id=${inbox.lead_id}`)[0].public_source_url,'https://public.example.org/awards');
  await assert.rejects(()=>as('PARTNER',a=>leadAction(tx,a,{...publicLead,request_id:id(),email:'other@example.invalid',public_source_url:'https://public.example.org/awards#copy'})),/already matches/);
  await assert.rejects(()=>as('PARTNER',a=>leadAction(tx,a,{...publicLead,request_id:id(),public_source_reference:'Award 43'})),/already matches/);

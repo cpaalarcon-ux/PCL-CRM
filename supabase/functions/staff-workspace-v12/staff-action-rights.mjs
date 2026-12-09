@@ -54,7 +54,7 @@ const groups=[
  ['letterref','clients','Engagement letters held in the physical file',leaders,{view:['letter_ref_list'],create:['letter_ref_record','letter_ref_add'],review:['letter_ref_confirm']}],
  ['workingnotes','projects','Client working notes and portal access status',staff,{view:['working_notes_read'],create:['working_notes_save','access_status_save']}],
  ['dataflag','clients','Data issues and year-end confirmation',leaders,{view:['flag_list','year_end_list'],create:['flag_add','flag_add_many'],edit:['flag_resolve'],review:['year_end_confirm']}],
- ['lead','leads','Leads and pipeline',staff,{view:['lead_intake_read'],create:['lead_save'],edit:[],approve:['lead_convert','lead_promotion_preview','lead_promotion_confirm']},{edit:[...leaders,'SUPERVISOR'],approve:leaders}],
+ ['lead','leads','Leads and pipeline',staff,{view:['lead_intake_read'],create:['lead_save'],edit:[],approve:['lead_convert','lead_promotion_preview','lead_promotion_confirm','lead_archive']},{edit:[...leaders,'SUPERVISOR'],approve:leaders}],
  ['staff','staff_access','Staff accounts', [...leaders,'ADMIN'],{view:[],create:['staff_save','master_staff_import'],edit:['staff_disable'],setup:['account_link','manager_password_reset_targets']}],
  ['access','staff_access','Access settings',[...leaders,'ADMIN'],{view:['staff_access_read'],edit:['staff_access_save'],grant:['staff_right_grant','staff_right_revoke']},{grant:partner}],
  ['settings','settings','Settings and approvals',[...leaders,'ADMIN'],{view:['settings_hub_read','settings_approvals_read','settings_approval_items_read','settings_starter_proposals_read'],edit:['sector_save','firm_save','rate_save','settings_starter_propose'],approve:['settings_approval_batch_approve','rate_approve']},{approve:leaders}],

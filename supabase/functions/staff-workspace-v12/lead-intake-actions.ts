@@ -2,7 +2,7 @@ import {fail,text,uuid,revision} from './validation.mjs';
 import {one,leader} from './suite-actions.ts';
 import {intakeChecklist,confirmedIntake} from './lead-intake-rules.mjs';
 
-const actions=['lead_intake_read','lead_promotion_preview','lead_promotion_confirm'];
+const actions=['lead_intake_read','lead_promotion_preview','lead_promotion_confirm','lead_archive'];
 export async function leadIntakeAction(tx:any,a:any,p:any,run?:(input:any)=>Promise<any>):Promise<any>{
  if(!actions.includes(p.action))return undefined;
  if(p.action==='lead_intake_read'){
@@ -20,6 +20,14 @@ export async function leadIntakeAction(tx:any,a:any,p:any,run?:(input:any)=>Prom
    leads:leads.map((lead:any)=>({lead_id:lead.lead_id,company_name:lead.company_name,revision:lead.revision,rows:visibleRows(intakeChecklist(lead))}))};
  }
  leader(a);
+ if(p.action==='lead_archive'){
+  const id=uuid(p.lead_id);
+  const lead=one(await tx`select client_id,stage from erp_private.leads where lead_id=${id} and deleted_at is null for update`);
+  if(lead.stage!=='Converted'||!lead.client_id)fail(400,'Link the lead to a client before archiving it.');
+  one(await tx`select client_id from erp_private.clients where client_id=${lead.client_id} and deleted_at is null and erp_private.client_allowed(client_id)`);
+  await tx`insert into erp_private.lead_archives(lead_id,archived_by) values(${id},${a.staff_id}) on conflict(lead_id) do nothing`;
+  return one(await tx`select lead_id,archived_at from erp_private.lead_archives where lead_id=${id}`);
+ }
  const confirm=p.action==='lead_promotion_confirm',id=uuid(p.lead_id);
  const lead=one(confirm
   ?await tx`select * from erp_private.leads where lead_id=${id} and deleted_at is null for update`
