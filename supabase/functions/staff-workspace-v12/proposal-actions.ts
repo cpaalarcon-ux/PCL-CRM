@@ -6,6 +6,8 @@ import {handlingFirmIds,readClientEntry} from './client-entry.ts';
 import {validateNewClientStructure} from './legal-structure-actions.ts';
 import {SECTION_CODES,planApproveOnce} from './setup-review-rules.mjs';
 import {clientsWithUsableContact} from './client-contact-readiness.ts';
+import {ACTION as READINESS_ACTION} from './readiness-queue-rules.mjs';
+import {recordReadinessApproval,requireCurrentReadiness} from './readiness-queue-actions.ts';
 const deny=():never=>fail(403,'You do not have access to this action.');
 const isLeader=(a:any)=>['PARTNER','MANAGER'].includes(a.category_code);
 const canCheck=(a:any)=>['SUPERVISOR','MANAGER','PARTNER'].includes(a.category_code);
@@ -71,7 +73,10 @@ export async function proposalAction(tx:any,a:any,p:any,replay:(p:any)=>Promise<
   if(row.status!=='Proposed')fail(409,'Only a proposal that has not been checked can be checked.');
   if(row.proposed_by===a.staff_id)fail(403,'You cannot check your own proposal.');
   const note=text(p.note||'',1000,false);if(note.length<10)fail(400,'Record your check conclusion in at least 10 characters.');
-  await tx`update erp_private.change_proposals set status='Checked',check_note=${note} where proposal_id=${row.proposal_id}`;
+  if(row.action===READINESS_ACTION){
+   const item=await requireCurrentReadiness(tx,a,row);
+   await tx`update erp_private.change_proposals set status='Checked',check_note=${note},result=${tx.json({checked_baseline:item.baseline})} where proposal_id=${row.proposal_id}`;
+  }else await tx`update erp_private.change_proposals set status='Checked',check_note=${note} where proposal_id=${row.proposal_id}`;
   return {ok:true,status:'Checked'};
  }
  if(action==='client_proposal_return'){
@@ -90,12 +95,13 @@ export async function proposalAction(tx:any,a:any,p:any,replay:(p:any)=>Promise<
  }
  if(action==='client_proposal_approve'){
   if(!isLeader(a))fail(403,'Only a Manager or Partner can approve a proposal.');const row=await load(tx,p);
-  if(!isProposableAction(row.action))fail(409,'This kind of proposal can no longer be applied.');
+  if(row.action!==READINESS_ACTION&&!isProposableAction(row.action))fail(409,'This kind of proposal can no longer be applied.');
   if(!['Proposed','Checked'].includes(row.status))fail(409,'This proposal is already closed.');
   if(row.proposed_by===a.staff_id)fail(403,'You cannot approve your own proposal.');
   if(row.checked_by&&row.checked_by===a.staff_id)fail(403,'You checked this proposal, so another Manager or Partner must approve it.');
   if(row.status!=='Checked')fail(409,'A Supervisor, Manager or Partner other than the proposer must check this proposal first.');
   const approvalNote=text(p.note||'',1000,false);if(approvalNote.length<10)fail(400,'Record your approval note in at least 10 characters.');
+  if(row.action===READINESS_ACTION)return recordReadinessApproval(tx,a,row,approvalNote);
   // Replayed under the approver's own name: every existing validation, scope and review rule runs exactly as if the approver had typed it.
   // A change proposed on an existing client is applied on top of the live record: it carries only what the proposer typed,
   // so the live version number and any field the proposer left out are taken from the client as it is now. Without this an
