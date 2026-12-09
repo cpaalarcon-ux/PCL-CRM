@@ -107,7 +107,12 @@ jobs:
         run: supabase link --project-ref "$PROJECT_REF" --password "$SUPABASE_DB_PASSWORD"
 
       - name: Verify Change Desk migration history
-        run: node scripts/verify-change-desk-migrations.mjs
+        run: |
+          if ! command -v psql >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install --yes postgresql-client
+          fi
+          node scripts/verify-change-desk-migrations.mjs
 
       - name: Check pending migrations (dry run)
         shell: bash

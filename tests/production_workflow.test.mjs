@@ -6,7 +6,7 @@ import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {execFileSync} from 'node:child_process';
 import {stripTypeScriptTypes} from 'node:module';
-import {verifyChangeDeskMigrations} from '../scripts/verify-change-desk-migrations.mjs';
+import {readLinkedMigrationHistory,verifyChangeDeskMigrations} from '../scripts/verify-change-desk-migrations.mjs';
 
 const prod = fs.readFileSync(new URL('../.github/workflows/production-backend-deploy.yml', import.meta.url), 'utf8');
 const staging = fs.readFileSync(new URL('../.github/workflows/staging-backend-deploy.yml', import.meta.url), 'utf8');
@@ -105,11 +105,10 @@ test('production only acknowledges Change Desk migrations with exact recorded fi
   ];
   const projectRef = 'tafrrmcxrsorffkonrxq';
   const verify = (rows, ref=projectRef) => verifyChangeDeskMigrations({
-    projectRef:ref, token:'test', migrationDir,
-    request:async (url, options) => {
-      assert.equal(url, `https://api.supabase.com/v1/projects/${projectRef}/database/query`);
-      assert.equal(JSON.parse(options.body).read_only, true);
-      return {ok:true, json:async()=>rows};
+    projectRef:ref, migrationDir,
+    readHistory:async query => {
+      assert.match(query, /supabase_migrations\.schema_migrations/);
+      return rows;
     },
   });
   await assert.rejects(verify(recorded, REF), /belong to the PCL production/);
@@ -120,4 +119,21 @@ test('production only acknowledges Change Desk migrations with exact recorded fi
   for (const file of fs.readdirSync(dir)) {
     assert.match(fs.readFileSync(path.join(dir,file),'utf8'), /RAISE EXCEPTION .* must already be applied/);
   }
+});
+
+test('the migration verifier uses the linked Postgres connection read-only', () => {
+  const projectRef = 'tafrrmcxrsorffkonrxq';
+  const poolerUrl = `postgresql://postgres.${projectRef}@aws-0-eu-west-1.pooler.supabase.com:5432/postgres`;
+  const query = 'select 1';
+  const run = (exe, args, opts) => {
+    assert.equal(exe, 'psql');
+    assert.equal(args.at(-1), "BEGIN READ ONLY; SET LOCAL statement_timeout='30s'; select 1; COMMIT;");
+    assert.equal(opts.env.PGUSER, `postgres.${projectRef}`);
+    assert.equal(opts.env.PGSSLMODE, 'require');
+    assert.ok(!args.includes('test-password'));
+    return '[]';
+  };
+  const input = {projectRef,poolerUrl,query,run,password:'test-password'};
+  assert.deepEqual(readLinkedMigrationHistory(input), []);
+  assert.throws(()=>readLinkedMigrationHistory({...input,poolerUrl:poolerUrl.replace(projectRef,REF)}), /does not match/);
 });
