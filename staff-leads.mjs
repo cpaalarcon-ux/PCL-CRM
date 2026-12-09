@@ -15,17 +15,17 @@ export function createLeadsUI(ctx){
   return `<small>${link} · ${shortDate(x.public_source_seen_on)}</small>`;
  }
  const MONTHS=['January','February','March','April','May','June','July','August','September','October','November','December'].map((m,i)=>[String(i+1),m]),CODES=[['AGR','AGR · Agriculture'],['CON','CON · Construction'],['EDU','EDU · Education'],['HLT','HLT · Healthcare'],['HSP','HSP · Hospitality'],['MFG','MFG · Manufacturing'],['PET','PET · Petroleum & LPG'],['PRF','PRF · Professional'],['RNT','RNT · Rental'],['RTL','RTL · Retail'],['SRV','SRV · Services'],['WHL','WHL · Wholesale']],FREQ=[['MONTHLY','Monthly'],['QUARTERLY','Quarterly'],['ANNUAL','Annual']];
- function render(){const scoped=list().filter(x=>!ctx.firm()||x.firm_id===ctx.firm()),match=(x,s)=>s==='All'||x.stage===(s==='Inbox'?'New Lead':s),rows=scoped.filter(x=>match(x,stage));
+ function render(){const scoped=list().filter(x=>!ctx.firm()||x.firm_id===ctx.firm()),match=(x,s)=>s==='Archived'?!!x.archived_at:!x.archived_at&&(s==='All'||x.stage===(s==='Inbox'?'New Lead':s)),rows=scoped.filter(x=>match(x,stage));
   return `<section class="card"><div class="section-head"><h2>Leads & Pipeline</h2><div class="actions">${btn('new','+ New lead')}${btn('public','+ Public source')}</div></div>
-   <div class="actions subnav">${['Inbox','All',...stages.slice(1)].map(s=>`<button data-lead="filter" data-id="${esc(s)}" aria-pressed="${s===stage}" class="${s===stage?'primary':''}">${esc(stageLabel(s))} (${scoped.filter(x=>match(x,s)).length})</button>`).join('')}</div>
+   <div class="actions subnav">${['Inbox','All',...stages.slice(1),'Archived'].map(s=>`<button data-lead="filter" data-id="${esc(s)}" aria-pressed="${s===stage}" class="${s===stage?'primary':''}">${esc(stageLabel(s))} (${scoped.filter(x=>match(x,s)).length})</button>`).join('')}</div>
    <input id="search" class="search" aria-label="Search leads" placeholder="Search company, contact, source or PIN">
    <div class="scroll"><table data-views="Stage / qualification"><thead><tr><th>Company / contact</th><th>Firm / service</th><th>Source</th><th>Stage / qualification</th><th>Follow-up</th><th>Action</th></tr></thead><tbody>
    ${rows.map(x=>`<tr data-search="${esc([x.company_name,x.contact_name,x.kra_pin,x.public_source_reference,x.public_source_url].join(' ').toLowerCase())}">
      <td><b>${esc(x.company_name)}</b><small>${esc(x.contact_name||'Contact missing')} · ${esc(x.email||x.phone||'Contact details missing')}</small>${x.potential_pie?'<span class="missing">Potential PIE — assess during KYC</span>':''}</td>
      <td>${esc(firmName(x.firm_id))}<small>${esc(d().services.find(s=>s.service_code===x.service_code)?.service_name||x.service_code)}</small></td>
      <td>${esc(x.lead_source)}${sourceLabel(x)}</td>
-     <td>${badge(stageLabel(x.stage))} ${badge(x.temperature)}</td><td>${shortDate(x.followup_date)}${x.followup_date&&x.followup_date.slice(0,10)<=ctx.today()&&!['Lost','Converted'].includes(x.stage)?'<span class="missing">Follow-up due</span>':''}</td>
-     <td>${x.client_id?`<small>Linked to ${esc(clientName(x.client_id))}</small>`+(ctx.canConvert?.()?btn('convert','Promotion preview',x.lead_id):''):(ctx.canEdit?.()?btn('edit','Open / edit',x.lead_id):'')+(ctx.canConvert?.()?btn('convert','Promote to Client',x.lead_id):'')}</td>
+     <td>${badge(x.archived_at?'Archived':stageLabel(x.stage))} ${badge(x.temperature)}</td><td>${shortDate(x.followup_date)}${x.followup_date&&x.followup_date.slice(0,10)<=ctx.today()&&!['Lost','Converted'].includes(x.stage)?'<span class="missing">Follow-up due</span>':''}</td>
+     <td>${x.client_id?`<small>Linked to ${esc(clientName(x.client_id))}</small>`+(ctx.canConvert?.()?btn('convert','Promotion preview',x.lead_id)+(!x.archived_at&&x.stage==='Converted'?btn('archive','Archive lead',x.lead_id):''):''):(ctx.canEdit?.()?btn('edit','Open / edit',x.lead_id):'')+(ctx.canConvert?.()?btn('convert','Promote to Client',x.lead_id):'')}</td>
     </tr>`).join('')}</tbody></table></div>${!rows.length?'<p class="info">No leads in this view.</p>':''}</section>`;
  }
  function edit(x={},publicEntry=false){const request_id=crypto.randomUUID(),intake=x.intake||{},linked=!!x.client_id;modal(linked?'Edit intake checklist':x.lead_id?'Update lead':publicEntry?'New lead from a public source':'New lead',form(
@@ -100,6 +100,14 @@ export function createLeadsUI(ctx){
    const x=list().find(x=>x.lead_id===b.dataset.id);if(!x)throw Error('Refresh the lead list before continuing.');
    if(b.dataset.lead==='edit')edit(x);
    if(b.dataset.lead==='convert')await preview(x);
+   if(b.dataset.lead==='archive'){
+    modal('Archive linked lead',form(
+     `<p class="full"><b>${esc(x.company_name)}</b></p><p class="full">Move this lead to Archived. The linked client, project and handoff keep their current records.</p>`,
+     'Archive lead'),async()=>{
+      await request({action:'lead_archive',lead_id:x.lead_id});
+      stage='Archived';
+     });
+   }
   }catch(err){notice(err.message,true);}
  });
  return {render};

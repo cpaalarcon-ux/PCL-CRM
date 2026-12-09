@@ -15,6 +15,11 @@ let failLetterSave=false;const calls=[];globalThis.fetch=async(url,opts)=>{const
  if(p.action==='lead_promotion_preview')return {ok:true,json:async()=>({
   rows:[{key:'scope',label:'Service and scope',value:'Monthly VAT support'}],projects:[],checks:[{label:'Client profile linked',ok:false}],
  })};
+ if(p.action==='lead_archive'){
+  const lead=suite.leads.find(x=>x.lead_id===p.lead_id);
+  lead.archived_at='2026-12-09T15:27:00Z';
+  return {ok:true,json:async()=>({lead_id:p.lead_id,archived_at:lead.archived_at})};
+ }
  if(p.action==='communication_save'){
   if(p.communication_id){const existing=suite.communications.find(c=>c.communication_id===p.communication_id);Object.assign(existing,p,{revision:existing.revision+1});return {ok:true,json:async()=>({ok:true})};}
   if(failLetterSave)return {ok:false,status:400,json:async()=>({error:'Test validation failed'})};
@@ -36,6 +41,19 @@ test('connected navigation, activation controls, tax bands and invoice form are 
  await click('[data-view="leads"]');await click('[data-lead="new"]');assert.ok(document.querySelector('[name=temperature]'));assert.equal(document.querySelector('[name=firm_id]').required,true);document.querySelector('#editor').close();
  await click('[data-lead="public"]');assert.equal(document.querySelector('[name=public_source_url]').required,true);assert.ok(document.querySelector('[name=public_source_seen_on]'));document.querySelector('#editor').close();
  await click('[data-lead="convert"]');assert.match(document.querySelector('#editorTitle').textContent,/Promotion preview/);assert.match(document.querySelector('#editorBody').textContent,/Monthly VAT support/);assert.equal(calls.some(p=>p.action==='lead_convert'),false);document.querySelector('#editor').close();
+ const linkedLead={...suite.leads[0],lead_id:crypto.randomUUID(),company_name:'Fictional linked lead',stage:'Converted',client_id:cid};
+ suite.leads.push(linkedLead);
+ await click('[data-lead="filter"][data-id="Converted"]');
+ await click('[data-lead="archive"]');
+ assert.match(document.querySelector('#editorTitle').textContent,/Archive linked lead/);
+ assert.equal(calls.some(x=>x.action==='lead_archive'),false);
+ await click('#editorSave');
+ assert.ok(calls.some(x=>x.action==='lead_archive'&&x.lead_id===linkedLead.lead_id));
+ assert.match(document.querySelector('#content [data-lead="filter"][aria-pressed="true"]').textContent,/Archived \(1\)/);
+ assert.ok(document.querySelector(`[data-lead="convert"][data-id="${linkedLead.lead_id}"]`));
+ assert.equal(document.querySelector('[data-lead="archive"]'),null);
+ await click('[data-lead="filter"][data-id="All"]');
+ assert.equal(document.querySelector(`[data-lead="convert"][data-id="${linkedLead.lead_id}"]`),null);
  await click('[data-view="firms"]');
  await click('[data-suite="rate-new"]');const f=document.querySelector('#editForm');f.elements.tax_type.value='PAYE';f.elements.tax_type.dispatchEvent(new dom.window.Event('change'));await click('[data-suite="add-band"]');assert.equal(document.querySelectorAll('[data-band-row]').length,2);await click('[data-suite="remove-band"]');assert.equal(document.querySelectorAll('[data-band-row]').length,1);document.querySelector('#editor').close();
  await click('[data-view="finance"]');await click('[data-suite="invoice-new"]');const inv=document.querySelector('#editForm');inv.elements.project_id.value=pid;inv.elements.description.value='QA invoice';inv.querySelector('[data-line=description]').value='QA fee';inv.querySelector('[data-line=unit_price]').value='100';inv.dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));await pause();assert.ok(calls.some(p=>p.action==='invoice_save'&&p.project_id===pid&&p.lines[0].unit_price==='100'&&p.lines[0].line_type==='Fee'&&p.lines[0].vat_rate===undefined&&p.lines[0].includes_vat===undefined&&p.confirm_not_duplicate===false));
