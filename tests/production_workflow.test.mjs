@@ -127,10 +127,9 @@ test('the migration verifier uses the linked Postgres connection read-only', () 
   const query = 'select 1';
   const run = (exe, args, opts) => {
     assert.equal(exe, 'psql');
-    assert.equal(args.at(-1), query);
+    assert.equal(args.at(-1), "BEGIN READ ONLY; SET LOCAL statement_timeout='30s'; select 1; COMMIT;");
     assert.equal(opts.env.PGUSER, `postgres.${projectRef}`);
     assert.equal(opts.env.PGSSLMODE, 'require');
-    assert.match(opts.env.PGOPTIONS, /default_transaction_read_only=on/);
     assert.ok(!args.includes('test-password'));
     return '[]';
   };

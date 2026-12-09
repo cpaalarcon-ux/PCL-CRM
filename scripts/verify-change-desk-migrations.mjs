@@ -46,10 +46,11 @@ export function readLinkedMigrationHistory({projectRef,password,poolerUrl,query,
   throw Error('The linked database connection does not match the production project.');
  let raw;
  try{
-  raw=run('psql',['--no-psqlrc','--no-password','--quiet','--tuples-only','--no-align','--set','ON_ERROR_STOP=1','--command',query],{
+  const readOnlyQuery=`BEGIN READ ONLY; SET LOCAL statement_timeout='30s'; ${query}; COMMIT;`;
+  raw=run('psql',['--no-psqlrc','--no-password','--quiet','--tuples-only','--no-align','--set','ON_ERROR_STOP=1','--command',readOnlyQuery],{
    encoding:'utf8',timeout:45000,stdio:['ignore','pipe','pipe'],
    env:{...process.env,PGHOST:uri.hostname,PGPORT:uri.port||'5432',PGDATABASE:'postgres',PGUSER:uri.username,
-    PGPASSWORD:password,PGSSLMODE:'require',PGOPTIONS:'-c default_transaction_read_only=on -c statement_timeout=30000',PGCONNECT_TIMEOUT:'15'},
+    PGPASSWORD:password,PGSSLMODE:'require',PGCONNECT_TIMEOUT:'15'},
   });
  }catch{
   throw Error('Could not read the production migration history over the linked database connection.');
