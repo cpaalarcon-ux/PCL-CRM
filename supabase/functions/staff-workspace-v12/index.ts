@@ -40,6 +40,7 @@ import {autoMapAction} from './auto-map.ts';
 import {withdrawAction} from './withdraw-actions.ts';
 import {procedureAction} from './procedure-actions.ts';
 import {presenceAction} from './presence-actions.ts';
+import {recordCommentAction} from './record-comment-actions.ts';
 import {accountingAction} from './accounting-actions.ts';
 import {ledgerAction} from './ledger-actions.ts';
 import {purchaseLedgerAction} from './purchase-ledger-actions.ts';
@@ -650,6 +651,7 @@ async function action(id:any,p:any){
    return area==='projects'?!off.includes('task.view'):area==='documents'?!off.includes('files.view'):true;
   });if(discussion!==undefined)return discussion;
   const periods=await taxPeriodAction(tx,a,p);if(periods!==undefined)return periods;
+  const recordComment=await recordCommentAction(tx,a,p);if(recordComment!==undefined)return recordComment;
   const presence=await presenceAction(tx,a,p,{session_id:id.claims.session_id,activity_age_ms:id.activity_age_ms});if(presence!==undefined)return presence;
   const exported=await suiteExport(tx,a,p,admin.storage.from(BUCKET));if(exported!==undefined)return exported;
   const config=await taxConfigAction(tx,a,p);if(config!==undefined)return config;

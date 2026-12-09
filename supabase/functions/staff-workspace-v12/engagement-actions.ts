@@ -324,6 +324,7 @@ export async function engagementAction(tx:any,a:any,p:any):Promise<any>{
   if(project.sme_audit_exempt&&project.service_code.startsWith('AUD-')&&!project.audit_requested)fail(400,'Confirm that the client has requested an optional audit before activating it.');
   {const gaps=(await tx`select erp_private.project_team_gaps(${project.project_id}::uuid) g`)[0].g as string[];if(gaps.length)fail(400,teamGapMessage(gaps));}
   await tx`update erp_private.projects set status='Active' where project_id=${project.project_id}`;await syncClientDependencyTasks(tx,a,project.client_id);
+  await tx`select erp_private.ensure_project_channel(${project.project_id}::uuid)`;
   const [generated]=await tx`select erp_private.generate_project_tasks(${project.project_id}::uuid) generated`;
   return {ok:true,project_status:'Active',generated:generated.generated,warnings:pendingSetupChange?['A client activity change is still waiting for review. The engagement is active; the change joins the dependency map when a Manager or Partner approves it.']:[]};
  }
