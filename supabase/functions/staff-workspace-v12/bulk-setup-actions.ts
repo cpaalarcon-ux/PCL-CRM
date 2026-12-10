@@ -11,6 +11,10 @@ import {clientSetupReviewAction} from './client-setup-review-actions.ts';
 import {SECTION_CODES} from './setup-review-rules.mjs';
 import {assign} from './workspace-actions.ts';
 import {loadStages} from './onboarding-run-actions.ts';
+import {improvementAction} from './improvement-actions.ts';
+import {activityFromSetupFacts} from './onboarding-activity-rules.mjs';
+import {protectedSetupClients} from './setup-protection.ts';
+import {today} from './suite-actions.ts';
 // Build 2842: bulk client set-up. One choice is applied to many clients. Every row goes through the existing single-client action inside its own savepoint, so a row that passes
 // is applied exactly as if a Manager had done it by hand, a row that fails changes nothing and is listed with its reason, and independent review is unchanged (a bulk run approves
 // nothing and posts nothing). The preview runs the same checks and writes nothing. The audit record is in bulk_setup_runs and bulk_setup_rows (20261118100000_bulk_setup.sql).
@@ -29,6 +33,55 @@ async function firmFor(tx:any,row:any){
  const f=await tx`select l.firm_id from erp_private.client_firm_links l join erp_private.firms x on x.firm_id=l.firm_id where l.client_id=${row.input.client_id} and l.deleted_at is null and x.deleted_at is null`;
  if(f.length===1)return {firm:f[0].firm_id};
  return {problem:f.length?'This client is linked to more than one firm. Choose the handling firm on this row.':'This client is not linked to a handling firm.'};
+}
+function prepareNextStep(tx:any,a:any,common:any,row:any,stage:string|undefined,keep:boolean){
+ if(stage==='SEND')return runRow(tx,a,{...common,operation:'SECTIONS_SEND'},row,keep);
+ if(stage==='CHART_PREPARE')return runRow(tx,a,{...common,operation:'CHART_PROPOSE'},row,keep);
+ const waiting:Record<string,string>={APPROVE_SETUP:'The set-up is waiting for a Manager or Partner to approve it.',CHART_APPROVE:'The chart is waiting for a different Manager or Partner to approve it.',KYC:'The KYC file needs to be verified.',NO_ENGAGEMENT:'Choose a service for this client with Set up a service.',LETTER:'A signed engagement letter must be uploaded and verified.',ACTIVATE:'Open Review and activate engagement to check eligibility.',DONE:'An engagement is already active.'};
+ return {ok:false,reason:waiting[stage||'']||'Nothing to prepare.'};
+}
+async function prepareFromRecords(tx:any,a:any,common:any,row:any,stage:string|undefined,keep:boolean){
+ const cid=row.input.client_id;
+ if(common.excluded.has(cid.toLowerCase()))return {ok:false,reason:'This client is on the workspace protection list.'};
+ if(['DONE','ACTIVATE','LETTER'].includes(stage||''))return {ok:false,reason:'This client is past the setup preparation stage.'};
+ if(keep)await tx`select pg_advisory_xact_lock(hashtextextended(${cid+'-readiness'},0))`;
+ const c=(await tx`select erp_private.client_readiness_stamps(c.client_id) stamps
+  from erp_private.clients c where c.client_id=${cid} and c.record_status='Existing' and c.service_status='Active' and c.deleted_at is null and not c.is_uat_fixture
+  and not exists (select 1 from erp_private.projects p where p.client_id=c.client_id and p.status='Active' and p.deleted_at is null)`)[0];
+ if(c?.stamps?.held!==false)return {ok:false,reason:'This client is held or is outside the active setup records.'};
+ const checkDate=today(),k=(await tx`select verified_at is not null and review_due>=${checkDate}::date as current,
+  is_pep,risk_rating from erp_private.client_compliance where client_id=${cid} and deleted_at is null`)[0];
+ const aml=(await tx`select stage,decision,risk_rating,screening_status,edd_required,next_review>=${checkDate}::date as current
+  from erp_private.client_aml_profiles where client_id=${cid}`)[0];
+ const kycNote=k?.current?'KYC verified and current':k?.is_pep||k?.risk_rating==='High'?'KYC needs enhanced due diligence':'KYC needs independent verification or renewal';
+ const accepted=aml?.stage==='Decided'&&['Accept','Accept with conditions'].includes(aml.decision)&&aml.current;
+ const amlNote=accepted?`Current POCAMLA decision: ${aml.decision} (${aml.risk_rating})`:
+  aml?.edd_required||['Potential match','Confirmed match'].includes(aml?.screening_status)?'POCAMLA needs MLRO review of a screening or EDD flag':'POCAMLA needs a current MLRO decision';
+ const notes=`${kycNote}. ${amlNote}.`;
+ const result=(r:any)=>r.ok?{ok:true,out:{...r.out,note:[r.out?.note,notes].filter(Boolean).join(' ')}}:{ok:false,reason:`${r.reason} ${notes}`};
+ const at=common.effective_from,activities=await tx`select activity_code from erp_private.client_activities
+  where client_id=${cid} and effective_from<=${at}::date and (effective_to is null or effective_to>=${at}::date)`;
+ const facts=await tx`select field_key,value,source_reference from erp_private.client_field_facts where client_id=${cid}
+  and status='Verified' and field_key in ('business_details','business_description','activity_code') order by field_key`;
+ const proposed=activityFromSetupFacts(facts);
+ if(activities.length){
+  if(facts.length&&(proposed.problem||!activities.some((item:any)=>item.activity_code===proposed.activity_code)))return result({ok:false,reason:proposed.problem||'The verified business facts and approved activity disagree.'});
+  if(stage==='KYC'&&!k?.current){
+   const check=await runRow(tx,a,{...common,operation:'KYC_VERIFY'},row,false);
+   return result({ok:false,reason:check.ok?'KYC checks pass in preview. Review the evidence and use the independent KYC verification step.':check.reason});
+  }
+  return result(await prepareNextStep(tx,a,common,row,stage,keep));
+ }
+ if(proposed.problem)return result({ok:false,reason:proposed.problem});
+ if((await tx`select 1 from erp_private.client_setup_change_sets where client_id=${cid} and status='Pending review' limit 1`).length)
+  return result({ok:false,reason:'An activity change is already waiting for independent review.'});
+ const r=await attempt(tx,keep,async t=>{
+  const p=await improvementAction(t,a,{action:'v3_activities_preview',client_id:cid,
+   activities:[{...proposed,effective_from:at}]});
+  await improvementAction(t,a,{action:'v3_activities_submit',client_id:cid,change_id:p.change_id,revision:p.revision,confirm_preview:true});
+  return {record_ref:keep?String(p.change_id):'',note:keep?`Activity ${proposed.activity_code} sent for independent review`:`Would propose activity ${proposed.activity_code} from ${at}. Source: ${proposed.evidence}`};
+ });
+ return result(r);
 }
 async function runRow(tx:any,a:any,common:any,row:any,keep:boolean){
  if(row.problem)return {ok:false,reason:row.problem};
@@ -55,10 +108,7 @@ async function runRow(tx:any,a:any,common:any,row:any,keep:boolean){
   // Does only the preparing step the client is at. Approvals, KYC, letters and activation stay with the people who decide them.
   const k=(await tx`select client_id from erp_private.clients where client_id=${c.client_id}`)[0];
   const stage=(await loadStages(tx,[k])).get(c.client_id);
-  const waiting:any={APPROVE_SETUP:'Nothing to prepare: the set-up is waiting for a Manager or Partner to approve it.',CHART_APPROVE:'Nothing to prepare: the chart is waiting for a different Manager or Partner to approve it.',KYC:'Nothing to prepare: the KYC file needs to be verified.',NO_ENGAGEMENT:'Choose a service for this client with Set up a service.',LETTER:'Nothing to prepare: a signed engagement letter must be uploaded and verified.',ACTIVATE:'Nothing to prepare: open Review and activate engagement to check eligibility.',DONE:'Nothing to do: an engagement is already active.'};
-  if(stage==='SEND')return runRow(tx,a,{...common,operation:'SECTIONS_SEND'},row,keep);
-  if(stage==='CHART_PREPARE')return runRow(tx,a,{...common,operation:'CHART_PROPOSE'},row,keep);
-  return {ok:false,reason:waiting[stage]||'Nothing to prepare.'};
+  return common.rule_based?prepareFromRecords(tx,a,common,row,stage,keep):prepareNextStep(tx,a,common,row,stage,keep);
  }
  if(common.operation==='ENGAGEMENT_ACTIVATE'){
   const ps=await tx`select project_id,project_name from erp_private.projects where client_id=${c.client_id} and status='Draft' and deleted_at is null order by created_at`;
@@ -134,10 +184,11 @@ export async function bulkSetupAction(tx:any,a:any,p:any):Promise<any>{
  }
 
  const exp=expandRun(p);if(exp.problem)fail(400,exp.problem);
- const common=exp.common,rows=exp.rows;
+ const common={...exp.common},rows=exp.rows;
+ const prepared=common.rule_based?{...common,excluded:protectedSetupClients()}:common;
  if(p.action==='bulk_setup_preview'){
   const results=[];
-  for(const row of rows){const r=await runRow(tx,a,common,row,false);results.push(previewVerdict(row,r.ok,r.ok?r.out:{reason:r.reason}));}
+  for(const row of rows){const r=await runRow(tx,a,prepared,row,false);results.push(previewVerdict(row,r.ok,r.ok?r.out:{reason:r.reason}));}
   return {preview:true,operation:common.operation,results,summary:summarise(results)};
  }
  // bulk_setup_apply: every row is checked again as it is applied; the preview is never trusted.
@@ -145,7 +196,7 @@ export async function bulkSetupAction(tx:any,a:any,p:any):Promise<any>{
  if(common.operation==='CHART_APPROVE'&&!common.books_pack_reviewed)fail(400,'Confirm that you reviewed the Books set-up pack (stock settings, stock categories and VAT categories) for these charts before approving.');
  await tx`select pg_advisory_xact_lock(hashtextextended(${a.staff_id+':bulk-setup'},0))`;
  const results=[];
- for(const row of rows){const r=await runRow(tx,a,common,row,true);results.push(verdict(row,r.ok,r.ok?r.out:{reason:r.reason}));}
+ for(const row of rows){const r=await runRow(tx,a,prepared,row,true);results.push(verdict(row,r.ok,r.ok?r.out:{reason:r.reason}));}
  const sum=summarise(results);
  const run=(await tx`insert into erp_private.bulk_setup_runs(operation,parameters,row_count,applied_count,skipped_count,created_by) values(${common.operation},${tx.json({...common,rows:rows.length})},${results.length},${sum.applied},${sum.skipped},${a.staff_id}) returning run_id`)[0];
  for(const r of results){

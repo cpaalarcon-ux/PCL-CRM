@@ -2,6 +2,7 @@ import test from 'node:test';import assert from 'node:assert/strict';import fs f
 const require=createRequire(import.meta.url),{PGlite}=require(require.resolve('@electric-sql/pglite',{paths:[process.env.PCL_TEST_MODULES||process.cwd()]}));
 globalThis.Deno=globalThis.Deno||{env:{get:()=>''}};
 const {bulkSetupAction}=await import('../supabase/functions/staff-workspace-v12/bulk-setup-actions.ts');
+const {improvementAction}=await import('../supabase/functions/staff-workspace-v12/improvement-actions.ts');
 const root=path.resolve(import.meta.dirname,'..'),db=new PGlite(),id=()=>crypto.randomUUID(),F=id(),actors={};
 const tx=async(parts,...v)=>{const sql=parts.reduce((s,p,i)=>s+p+(i<v.length?'$'+(i+1):''),'');return (await db.query(sql,v)).rows;};tx.json=x=>JSON.stringify(x);tx.array=x=>'{'+x.join(',')+'}';
 let sp=0;tx.savepoint=async fn=>{const n='sp'+(++sp);await db.exec('savepoint '+n);try{const r=await fn(tx);await db.exec('release savepoint '+n);return r;}catch(e){await db.exec('rollback to savepoint '+n);await db.exec('release savepoint '+n);throw e;}};
@@ -50,4 +51,34 @@ test('run onboarding: each client gets only the preparing step it is at; decider
  // A second run: A is now waiting for approval, so nothing more is done for it.
  const again=await bs('MANAGER',{action:'bulk_setup_preview',...run});assert.equal(again.summary.ready,0);
  assert.equal((await db.query(`select count(*)::int n from erp_private.bulk_setup_runs where operation='ONBOARD_RUN'`)).rows[0].n,1);
+ await t.test('rules prepare a sourced activity and draft chart without claiming a compliance decision',async()=>{
+  globalThis.Deno={env:{get:key=>key==='PCL_READINESS_EXCLUDED_CLIENT_IDS'?A:undefined}};
+  await tx`update erp_private.clients set is_uat_fixture=false,record_status='Existing' where client_id in (${B},${C})`;
+  await db.exec('set session_replication_role=replica');
+  for(const client of [B,C])await tx`insert into erp_private.client_field_facts(client_id,field_key,value,source_kind,source_reference,status,recorded_by,verified_by,verified_at,verification_note)
+   values(${client},'business_details','Retail trade','Prior record','Fictional verified activity ref','Verified',${actors.MANAGER.staff_id},${actors.PARTNER.staff_id},now(),'Fictional evidence checked')`;
+  await db.exec('set session_replication_role=origin');
+  await tx`insert into erp_private.client_activities(client_id,activity_code,pack_code,activity_name,income_stream,effective_from,evidence,created_by)
+   values(${B},'hsp','Hospitality','Hospitality','Business','2026-01-01','Fictional earlier import',${actors.MANAGER.staff_id})`;
+  const request={...run,rule_based:true};
+  const pv=await bs('MANAGER',{action:'bulk_setup_preview',...request});
+  assert.equal(pv.summary.ready,1,JSON.stringify(pv.results));
+  assert.match(pv.results.find(r=>r.client_id===A).reason,/protection list/);
+  assert.match(pv.results.find(r=>r.client_id===B).reason,/approved activity disagree/);
+  assert.match(pv.results.find(r=>r.client_id===C).note,/Fictional verified activity ref/);
+  assert.equal((await tx`select change_id from erp_private.client_setup_change_sets where client_id=${C}`).length,0);
+  const applied=await bs('MANAGER',{action:'bulk_setup_apply',confirm:true,...request});
+  assert.equal(applied.summary.applied,1);
+  const changes=await tx`select change_id,status,revision from erp_private.client_setup_change_sets where client_id=${C}`;
+  assert.equal(changes.length,1);assert.equal(changes[0].status,'Pending review');
+  assert.equal((await tx`select activity_id from erp_private.client_activities where client_id=${C}`).length,0);
+  const duplicate=await bs('MANAGER',{action:'bulk_setup_preview',...request});
+  assert.match(duplicate.results.find(r=>r.client_id===C).reason,/already waiting for independent review/);
+  await as('PARTNER',a=>improvementAction(tx,a,{action:'v3_activities_review',client_id:C,change_id:changes[0].change_id,revision:String(changes[0].revision),status:'Approved',review_note:'Fictional source checked',confirm_apply:true}));
+  const chart=await bs('MANAGER',{action:'bulk_setup_apply',confirm:true,...request});
+  assert.equal(chart.summary.applied,1,JSON.stringify(chart.results));
+  assert.deepEqual((await tx`select status from erp_private.client_chart_versions where client_id=${C}`).map(r=>r.status),['Draft']);
+  assert.equal((await tx`select verified_by from erp_private.client_compliance where client_id=${C} and verified_by is not null`).length,0);
+  assert.equal((await tx`select decided_at from erp_private.client_aml_profiles where client_id=${C} and decided_at is not null`).length,0);
+ });
 });
