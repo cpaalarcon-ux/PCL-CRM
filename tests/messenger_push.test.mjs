@@ -253,3 +253,14 @@ test('wiring: rights, routing, secrets and cache headers',()=>{
  assert.match(read('_headers'),/\/staff-sw\.js\n  Cache-Control: no-cache/);
  assert.match(read('staff-messenger.mjs'),/!push\.active\(\)&&shouldDesktop/,'no second, in-page desktop alert when the service worker handles it');
 });
+
+test('iPhone and iPad in a Safari tab get no notification switch until the Home Screen app is set up',()=>{
+ const ui=read('staff-messenger.mjs');
+ assert.match(ui,/supported=typeof window\.Notification==='function'&&!iosNeedsHomeScreen\(window\)/);
+ const tabIos={navigator:{userAgent:'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)'},matchMedia:()=>({matches:false})};
+ const iPadDesktopMode={navigator:{userAgent:'Mozilla/5.0 (Macintosh)',platform:'MacIntel',maxTouchPoints:5},matchMedia:()=>({matches:false})};
+ const installed={navigator:{userAgent:'Mozilla/5.0 (iPhone)'},matchMedia:q=>({matches:q==='(display-mode: standalone)'})};
+ const mac={navigator:{userAgent:'Mozilla/5.0 (Macintosh)',platform:'MacIntel',maxTouchPoints:0},matchMedia:()=>({matches:false})};
+ assert.equal(iosNeedsHomeScreen(tabIos),true);assert.equal(iosNeedsHomeScreen(iPadDesktopMode),true);
+ assert.equal(iosNeedsHomeScreen(installed),false);assert.equal(iosNeedsHomeScreen(mac),false);
+});

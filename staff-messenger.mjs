@@ -1,7 +1,7 @@
 import {createClient} from './vendor/supabase-discussion.mjs';
 import {expiryNote,RINGTONES,callRingPrefs,loadPrefs,savePrefs,incomingChats,shouldBeep,titleWithCount,createBeeper,tickFor,toastItems,shouldToast,shouldDesktop,dndActive,dndUntil,dndLabel,DEFAULT_MESSAGE_VOLUME} from './staff-messenger-alerts.mjs?v=20261210-sounds-v1';
 import {createToasts} from './staff-toasts.mjs?v=20261210-toast-v1';
-import {createPush} from './staff-messenger-push.mjs?v=1';
+import {createPush,iosNeedsHomeScreen} from './staff-messenger-push.mjs?v=2';
 import {createCalls,callsSupported} from './staff-chat-call.mjs?v=20261210-ring-v2';
 import {createGroupCalls} from './staff-group-call.mjs?v=1';
 // The staff workspace keeps private conversations and related work together: direct chats, administrator-managed groups,
@@ -102,7 +102,7 @@ export function createMessenger(ctx){
  }
  function header(title,sub,back,extra=''){return `<header class="messenger-head">${back?'<button type="button" class="messenger-icon" data-msgr="back" aria-label="Back to chats">←</button>':''}<div class="messenger-title"><b>${esc(title)}</b>${sub?`<small>${esc(sub)}</small>`:''}</div>${extra}</header>`;}
  const callSoundView=()=>{
-  const c=callRingPrefs(prefs),dnd=dndActive(prefs),supported=typeof window.Notification==='function',denied=supported&&window.Notification.permission==='denied',desk=prefs.desktop&&supported&&!denied;
+  const c=callRingPrefs(prefs),dnd=dndActive(prefs),supported=typeof window.Notification==='function'&&!iosNeedsHomeScreen(window),denied=supported&&window.Notification.permission==='denied',desk=prefs.desktop&&supported&&!denied;
   const pct=v=>Math.round(v*100),on=(flag,name,labelOn,labelOff,text,extra='')=>`<button type="button" class="messenger-switch" data-msgr="${name}" aria-pressed="${flag}" aria-label="${flag?labelOn:labelOff}"${extra}><span>${text}</span><b>${flag?'On':'Off'}</b></button>`;
   const quick=`<button type="button" class="messenger-icon" data-msgr="calls-mute" aria-pressed="${prefs.callsMuted}" aria-label="${prefs.callsMuted?'Call ringing is muted. Turn it on':'Mute call ringing. The call window will flash instead'}" title="${prefs.callsMuted?'Calls muted (flash only)':'Mute calls'}">${prefs.callsMuted?'📵':'📞'}</button>`;
   const open=`<button type="button" class="messenger-icon${dnd?' messenger-dnd-on':''}" data-msgr="call-sound" aria-expanded="${!!state.callSoundOpen}" aria-label="${dnd?dndLabel(prefs)+'. ':''}Sounds and alerts" title="${dnd?dndLabel(prefs):'Sounds and alerts'}">${dnd?'🌙':'🔊'}</button>`;
