@@ -3,6 +3,7 @@ import {readWorkbookSheet} from './workbook-reader.mjs';
 import {workbook} from './workbook-file.ts';
 import {checkWorkbookZip} from './workspace-rules.mjs';
 import {requireAssistantEntryAuthorised} from './policy-actions.ts';
+import {protectedSetupClients} from './setup-protection.ts';
 import {ACTION,AREAS,HEADERS,SHEET,currentBaseline,fingerprint,makeSnapshot,previewRows,worksheetRows} from './readiness-queue-rules.mjs';
 
 const preparers=['ASSISTANT','SUPERVISOR'];
@@ -13,14 +14,8 @@ const GROUP=40;
 const today=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi'}).format(new Date());
 const lockClient=(tx:any,id:string)=>tx`select pg_advisory_xact_lock(hashtextextended(${id+'-readiness'},0))`;
 
-function protectedClients(){
- const ids=(Deno.env.get('PCL_READINESS_EXCLUDED_CLIENT_IDS')||'').split(',').map(id=>id.trim().toLowerCase());
- if(!ids.every(id=>uuidPattern.test(id)))fail(503,'Client readiness requires the workspace protection list to be configured.');
- return new Set(ids);
-}
-
 async function loadSnapshots(tx:any,a:any,ids:string[]|null=null,names:string[]=[]){
- const excluded=protectedClients();
+ const excluded=protectedSetupClients();
  if(ids && !ids.length && !names.length)return [];
  const day=today();
  const data=await tx`select c.client_id id,c.company_name name,c.service_status state,c.revision,c.vat_categories_sold vat,c.opening_balance_status "openingStatus",

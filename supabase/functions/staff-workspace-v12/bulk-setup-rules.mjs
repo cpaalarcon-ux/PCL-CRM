@@ -67,7 +67,7 @@ export function expandRun(p){
   const problem=sourceProblem(kind,snote);if(problem)return {problem};
   if(!validDate(from))return {problem:'Choose the date the charts apply from.'};
   if(cnote.length>500)return {problem:'The chart note is too long (500 characters at most).'};
-  common={operation:op,source_kind:kind,source_note:snote,effective_from:from,note:cnote||null};
+  common={operation:op,source_kind:kind,source_note:snote,effective_from:from,note:cnote||null,...(p.rule_based===true?{rule_based:true}:{})};
   items=[ITEMS[op]];
  }else if(op==='ENGAGEMENT_TEAM'){
   if(!isId(p.team_staff))return {problem:'Choose the person to add to the engagement teams.'};
