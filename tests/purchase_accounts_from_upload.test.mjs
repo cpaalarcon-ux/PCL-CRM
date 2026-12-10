@@ -33,12 +33,13 @@ test('one step sets up the accounts an upload uses and proposes its routing pair
  await tx`insert into erp_private.clients(client_id,company_name,owner_staff_id) values(${C},'Fictional Mlima Setup',${actors.MANAGER.staff_id})`;await tx`insert into erp_private.client_firm_links(client_id,firm_id) values(${C},${F})`;
  await tx`insert into erp_private.projects(project_id,client_id,handling_firm_id,project_name,service_code,owner_staff_id) values(${P},${C},${F},'Fictional setup project','TAX-COMP',${actors.MANAGER.staff_id})`;
  for(const role of Object.keys(actors))await tx`insert into erp_private.project_assignments(project_id,staff_id,handling_firm_id,role_on_job) values(${P},${actors[role].staff_id},${F},${role})`;
- const accts=await tx`select code from erp_private.account_catalog where route=2 and status='Active' and not is_legacy order by code limit 4`,[a1,a2,a3,a4]=accts.map(x=>x.code);
+ const accts=await tx`select code,category_code from erp_private.account_catalog where route=2 and status='Active' and not is_legacy order by code limit 4`,[a1,a2,a3,a4]=accts.map(x=>x.code);
+ const category=Object.fromEntries(accts.map(x=>[x.code,x.category_code]));
  await approveChart(tx,{C,prepared:actors.MANAGER.staff_id,reviewed:actors.PARTNER.staff_id,exclude:[a4]});
  await tx`insert into erp_private.documents(document_id,client_id,handling_firm_id,project_id,category,file_name,object_key,file_size_bytes,sha256,mime_type,uploaded_by) values(${D},${C},${F},${P},'Import Sources','Fictional.xlsx',${'qa/'+D},100,${'a'.repeat(64)},'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',${actors.ASSISTANT.staff_id})`;
  await tx`insert into erp_private.workbook_batches(batch_id,project_id,document_id,sheet_name,header_row,dataset,period_start,period_end,column_map,source_count,new_count,duplicate_count,rejected_count,uploaded_by) values(${B},${P},${D},'Purchases',1,'Purchases','2026-01-01','2026-01-31','{}',6,6,0,0,${actors.ASSISTANT.staff_id})`;
  let n=0;const mk=(key,routing,tb,date='2026-01-10')=>tx`insert into erp_private.workbook_rows(batch_id,project_id,client_id,dataset,source_row,row_key,raw_values,normalized) values(${B},${P},${C},'Purchases',${++n},${'PA-'+key},'{}',${tx.json({date,amount:1000,vat:160,invoice:'PA-'+key,party:'Fictional supplier',party_pin:'P000000001A',description:'Fictional goods',vat_category:'16%',routing_code:routing,tb_code:tb})})`;
- await mk('A1','EXP01',a1);await mk('A2','EXP01',a1,'2026-01-25');await mk('B1','EXP02',a2);await mk('C1','EXP01',a3);await mk('D1','EXP01',a4);await mk('Z1','EXP01','99999');
+ await mk('A1',category[a1],a1);await mk('A2',category[a1],a1,'2026-01-25');await mk('B1',category[a2],a2);await mk('C1',category[a3],a3);await mk('D1',category[a4],a4);await mk('Z1','EXP01','99999');
  await auto('ASSISTANT',{action:'workbook_auto_map'});
  // Rights: only a Manager or Partner, as when adding a client account by hand.
  await assert.rejects(()=>pa('ASSISTANT',{action:'purchase_accounts_preview'}),/Manager or Partner/);

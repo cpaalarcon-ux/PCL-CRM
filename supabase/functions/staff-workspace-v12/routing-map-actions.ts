@@ -33,7 +33,7 @@ export async function routingMapAction(tx:any,a:any,p:any):Promise<any>{
    const names=new Map((await tx`select code,name from erp_private.account_catalog where code=any(${tx.array(pairs.map((x:any)=>x.tb_code))}::text[])`).map((x:any)=>[x.code,x.name]));
    const drafts=await tx`select m.routing_id,m.routing_code,m.item_code,m.created_by,erp_private.reviewer_label(m.created_by) as created_by_name from erp_private.client_routing_map m where m.client_id=${cid} and m.module='Purchases' and m.status='Draft'`;
    const exc=await tx`select count(*)::int as n from erp_private.workbook_rows r join erp_private.workbook_batches b using(batch_id) where r.client_id=${cid} and b.archived_at is null and r.account_code is null and r.parent_row_id is null and r.dataset in ('Purchases','Expenditure','Non-eTIMS') and r.review_details->'auto_map_note'->>'code' in ('NO_CODES','ROUTING_BLANK','TB_BLANK','CODES_INVALID')`;
-   return {pairs:pairs.map((x:any)=>{const d=drafts.find((y:any)=>cleanCode(y.routing_code)===cleanCode(x.routing_code)&&(!y.item_code||y.item_code===x.tb_code));
+   return {pairs:pairs.map((x:any)=>{const d=drafts.find((y:any)=>cleanCode(y.routing_code)===cleanCode(x.routing_code)&&y.item_code===x.tb_code);
     return {...x,account_name:names.get(x.tb_code)||'',state:d?'Draft: waiting for a Partner':'Suggested - Awaiting Approval',draft_id:d?.routing_id||null,drafted_by_name:d?.created_by_name||null};}),exception_rows:exc[0].n,can_propose:isLeader(a),can_approve:a.category_code==='PARTNER'};
   }
   const wanted=Array.isArray(p.pairs)?p.pairs:[];if(!wanted.length||wanted.length>100)fail(400,'Choose between 1 and 100 suggested pairs.');

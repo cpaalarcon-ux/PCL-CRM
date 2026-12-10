@@ -25,7 +25,7 @@ test('Legal structure: mandatory classification, accounting family, audit trail 
  assert.equal(familyFor(rows,'Individual','Sole Proprietor'),'Sole proprietor');assert.equal(familyFor(rows,'Individual','Individual Taxpayer'),'Other legal entity');
  for(const s of ['Deposit-taking SACCO','Non-withdrawable-deposit-taking SACCO','Co-operative Society','Co-operative Union'])assert.equal(familyFor(rows,'Co-operative Society',s),'Co-operative society','classified, not enabled for accounting yet: '+s);
  assert.equal(familyFor(rows,'Co-operative Society','SACCO'),'Other legal entity','the old single SACCO row is retired, not changed');
- assert.equal(familyFor(rows,'Individual',null),null,'Individual alone is not enough to know the family');assert.equal(familyFor(rows,'Partnership',null),'Partnership');
+ assert.equal(familyFor(rows,'Individual',null),'Sole proprietor','Individual alone uses the sole proprietor family');assert.equal(familyFor(rows,'Limited Company',null),'Limited company','a Limited Company with no subcategory uses the company family');assert.equal(familyFor(rows,'Co-operative Society',null),'Co-operative society');assert.equal(familyFor(rows,'Other',null),'Other legal entity','every Other subcategory agrees');assert.equal(familyFor(rows,'Partnership',null),'Partnership');
  for(const r of rows)assert.equal(familyOf(rows,r.structure,r.subtype),r.engine_family,'screen and server agree');
 
  // Older records: an unambiguous category fills the structure; "Corporate" stays unclassified until staff confirm.
@@ -35,9 +35,8 @@ test('Legal structure: mandatory classification, accounting family, audit trail 
  await tx`insert into erp_private.client_firm_links(client_id,firm_id) values(${C},${F})`;
  await tx`insert into erp_private.projects(project_id,client_id,handling_firm_id,project_name,service_code,owner_staff_id) values(${P},${C},${F},'Mlima Traders accounts','TAX-COMP',${actors.MANAGER.staff_id})`;
 
- // A new client must be classified; a half choice or a mismatched pair is refused.
- await assert.rejects(()=>save('MANAGER',{},true),/Choose the client’s Legal structure and Subcategory/);
- await assert.rejects(()=>save('MANAGER',{legal_structure:'Partnership'}),/Choose the Subcategory/);
+ // A new client must be classified; the subcategory is optional and a mismatched pair is refused.
+ await assert.rejects(()=>save('MANAGER',{},true),/Choose the client’s Legal structure/);
  await assert.rejects(()=>save('MANAGER',{legal_structure:'Partnership',legal_subtype:'SACCO'}),/does not belong/);
  await assert.rejects(()=>save('MANAGER',{legal_structure:'Charity',legal_subtype:'NGO'}),/Choose a Legal structure/);
 
@@ -66,10 +65,11 @@ test('Legal structure: mandatory classification, accounting family, audit trail 
 
  // The gates: classification first, then the approved chart for the family, before project, client year and opening TB.
  const gate=(cid,fn=requireRightChart)=>as('MANAGER',()=>fn(tx,cid,'creating the client year'));
- await assert.rejects(()=>gate(C3),/Legal structure and Subcategory/);
- await assert.rejects(()=>gate(C3,requireClassified),/Legal structure and Subcategory/);
- await tx`update erp_private.clients set legal_structure='Non-Profit Organisation' where client_id=${C3}`;
- await assert.rejects(()=>gate(C3,requireClassified),/Legal structure and Subcategory/,'the subcategory is required too');
+ await assert.rejects(()=>gate(C3),/Legal structure/);
+ await assert.rejects(()=>gate(C3,requireClassified),/Set the client’s Legal structure/);
+ assert.equal((await save('MANAGER',{legal_structure:'Non-Profit Organisation'},true,C3)).changed,true);
+ assert.equal((await client(C3)).legal_subtype,null);
+ assert.equal((await gate(C3,requireClassified)).legal_structure,'Non-Profit Organisation','the gate accepts a structure alone; the subcategory is optional');
  await tx`update erp_private.clients set legal_subtype='NGO' where client_id=${C3}`;
  assert.equal((await gate(C3,requireClassified)).legal_subtype,'NGO','proposing a chart needs only the classification');
  await assert.rejects(()=>gate(C3),/Confirm the client’s legal entity type/);
@@ -102,6 +102,12 @@ test('Legal structure: mandatory classification, accounting family, audit trail 
  assert.equal(saved.classified,2);
  assert.equal((await client(C5)).client_category,'Non-Profit');assert.equal((await client(C6)).legal_structure,null,'a blank row is left for later');
  for(const cid of [C4,C5]){const rows2=await audit(cid);assert.equal(rows2.length,1);assert.match(rows2[0].after_values.reason,/registration certificates/);}
+ // Subcategory is optional on Set client type: a structure alone is saved and the client is no longer unclassified.
+ const C7=id();
+ await tx`insert into erp_private.clients(client_id,company_name,owner_staff_id,client_category) values(${C7},'Mto Traders',${actors.MANAGER.staff_id},null)`;
+ const only=await bulk('MANAGER',{note:'Fictional: structure only',items:[{client_id:C7,legal_structure:'Limited Company'}]});
+ assert.equal(only.classified,1);assert.equal((await client(C7)).legal_structure,'Limited Company');assert.equal((await client(C7)).legal_subtype,null);
+ assert.ok(!unclassified(await tx`select client_id,company_name,legal_structure,legal_subtype,client_category,kra_pin from erp_private.clients`).some(x=>x.client_id===C7));
  const list=unclassified(await tx`select client_id,company_name,legal_structure,legal_subtype,client_category,kra_pin from erp_private.clients`);assert.ok(list.some(x=>x.client_id===C6)&&!list.some(x=>x.client_id===C4));
  assert.match(classifyTable({clients:list,rows,esc:s=>String(s??''),options:(i,v,b)=>`<option>${b}</option>`}),/Safari Tyres/);
  const fd=new FormData();fd.set('structure_a','Partnership');fd.set('subtype_a','General Partnership');fd.set('structure_b','');fd.set('subtype_b','');fd.set('structure_c','Individual');fd.set('subtype_c','');

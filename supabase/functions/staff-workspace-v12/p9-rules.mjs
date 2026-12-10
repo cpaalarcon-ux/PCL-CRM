@@ -2,11 +2,11 @@
 // The card copies the KRA Appendix 2A (2025 template) columns, their order and their letters exactly. It is built only from confirmed payroll months (the same confirmed summaries the
 // statutory files use) and every column is checked against the payroll run's own figures. A column that cannot be filled or does not agree stops the card and names the person, month and column.
 //   A Basic salary   B Benefits (non-cash)   C Value of quarters   D Total gross pay (A+B+C)
-//   E Defined contribution scheme: E1 30 per cent of A, E2 actual contribution, E3 fixed monthly amount; E is the lowest of the three
+//   E Defined contribution scheme: E1 income limit, E2 actual contribution, E3 fixed monthly amount; E is the lowest of the three
 //   F Affordable Housing Levy   G SHIF   H Post-retirement medical fund   I Owner-occupied interest   J Total deductions
 //   K Chargeable pay (D minus J)   L Tax charged   M Personal relief   N Insurance relief   O PAYE tax (L minus M minus N)
 // Limits (the monthly pension, medical and mortgage amounts) are read from the tax rule that was in force for the payroll month and is stored with that month's summary.
-// The payroll run does not apply the 30 per cent test (E1): the card says so and leaves E1 empty rather than computing a rate the run did not use.
+// Use the stored payroll income limit. Older confirmed months have no E1, so keep their original calculations.
 import {joinPayroll,toCsv} from './statutory-file-rules.mjs';
 import {payrollTotals} from './payroll-journal-rules.mjs';
 
@@ -15,10 +15,10 @@ const money=c=>c/100;
 const clean=v=>String(v??'').replace(/\s+/g,' ').trim();
 export const MONTHS=['January','February','March','April','May','June','July','August','September','October','November','December'];
 // [letter, label]. E1 to E3 are the three parts of column E on the KRA card.
-export const P9_COLUMNS=[['A','Basic salary'],['B','Benefits (non-cash)'],['C','Value of quarters'],['D','Total gross pay'],['E1','Defined contribution: 30% of A'],['E2','Defined contribution: actual contribution'],['E3','Defined contribution: fixed monthly amount'],['E','Defined contribution scheme (lowest of E1, E2, E3)'],
+export const P9_COLUMNS=[['A','Basic salary'],['B','Benefits (non-cash)'],['C','Value of quarters'],['D','Total gross pay'],['E1','Defined contribution: 30% of pensionable income'],['E2','Defined contribution: actual contribution'],['E3','Defined contribution: fixed monthly amount'],['E','Defined contribution scheme (lowest of E1, E2, E3)'],
  ['F','Affordable Housing Levy'],['G','Social Health Insurance Fund'],['H','Post-retirement medical fund'],['I','Owner-occupied interest'],['J','Total deductions'],['K','Chargeable pay'],['L','Tax charged'],['M','Personal relief'],['N','Insurance relief'],['O','PAYE tax']];
 export const P9_NOTE_QUARTERS='Value of quarters (C) is not held separately in the payroll register. All taxable benefits are in Benefits (B) and C is nil. Correct the payroll if the client houses staff.';
-export const P9_NOTE_E1='The payroll run limits the pension deduction by the monthly cap in the tax rule but does not apply the 30% of basic pay test, so E1 is left empty and E is the lower of the actual contribution (E2) and the cap (E3). Check anyone whose contribution is above 30% of basic pay before filing.';
+export const P9_NOTE_E1='E1 shows the 30% limit stored by payroll. Older confirmed months leave E1 blank and retain the original deduction based on E2 and E3. Review those months if contributions exceed 30% of pensionable income.';
 export const P9_NOTE_BASIC='Basic salary (A) is the cash pay in the payroll run (basic pay plus cash allowances).';
 
 const limitsOf=rules=>{const r=(rules||[]).find(x=>x&&x.rate_key==='KE_PAYROLL_LIMITS');return r?.parameters||null;};
@@ -28,14 +28,15 @@ export function monthRow({e,c,limits}){
  const issues=[];
  if(!limits)return {issues:['the tax rule that limits pension, medical and mortgage relief was not stored with this month']};
  const A=cents(c.gross),B=cents(c.taxable_benefits),C=0,D=A+B+C;
- const E2=cents(c.employee_nssf)+cents(e.other_pension),E3=cents(limits.pension_monthly_cap),E=Math.min(E2,E3);
+ const E1=c.pension_income_cap==null?null:cents(c.pension_income_cap);
+ const E2=cents(c.employee_nssf)+cents(e.other_pension),E3=cents(limits.pension_monthly_cap),E=Math.min(E1??E3,E2,E3);
  const F=cents(c.employee_ahl),G=cents(c.shif),H=Math.min(cents(e.postretirement_medical),cents(limits.medical_monthly_cap)),I=Math.min(cents(e.mortgage_interest),cents(limits.mortgage_monthly_cap));
  const J=E+F+G+H+I,K=Math.max(0,D-J),L=cents(c.gross_tax),M=cents(c.personal_relief),N=cents(c.insurance_relief),O=Math.max(0,L-M-N);
  if(J!==cents(c.allowed_deductions))issues.push(`total deductions (J) are ${money(J).toFixed(2)} but the payroll run allowed ${money(cents(c.allowed_deductions)).toFixed(2)}`);
  if(cents(c.exemption))issues.push('the payroll run deducted an approved exemption, which the card has no column for');
  if(K!==cents(c.taxable))issues.push(`chargeable pay (K) is ${money(K).toFixed(2)} but the payroll run taxed ${money(cents(c.taxable)).toFixed(2)}`);
  if(O!==cents(c.paye))issues.push(`PAYE (O) is ${money(O).toFixed(2)} but the payroll run charged ${money(cents(c.paye)).toFixed(2)}`);
- return {A,B,C,D,E1:null,E2,E3,E,F,G,H,I,J,K,L,M,N,O,issues};
+ return {A,B,C,D,E1,E2,E3,E,F,G,H,I,J,K,L,M,N,O,issues};
 }
 const SUM_KEYS=['A','B','C','D','E2','E','F','G','H','I','J','K','L','M','N','O'];
 // months: [{month:'2026-03', import_id, employees:[...], calculated:[...], rules:[...]}]. people: the payroll register. year: number.

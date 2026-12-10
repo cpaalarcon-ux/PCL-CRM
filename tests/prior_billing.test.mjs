@@ -9,6 +9,8 @@ const {areaForStaffAction}=await import('../supabase/functions/staff-workspace-v
 const H=PRIOR_COLUMNS,line=(o)=>H.map(h=>o[h]??''),rowsOf=list=>list.map((o,i)=>({row:i+2,values:o}));
 const L=(kind,reference,client_name,total,extra={})=>({kind,reference,client_name,firm_code:kind==='Payment'?'':'PBQA',document_date:'2026-10-01',due_date:kind==='Invoice'?'2026-10-15':'',amount_before_vat:kind==='Payment'?'':Math.round(total/1.16*100)/100,vat:kind==='Payment'?'':Math.round((total-Math.round(total/1.16*100)/100)*100)/100,total,amount_still_due:'',previous_status:kind==='Payment'?'Reconciled':'Posted',reverses_invoice:'',method:kind==='Payment'?'Bank':'',...extra});
 
+// The server counts a day in Nairobi time; the test must use the same day or it fails between 21:00 and 24:00 UTC.
+const nairobiToday=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 test('load file rules: every line is checked and one error stops the file',()=>{
  const clients=new Map([[clientKey('UAT Fictional Alpha Ltd'),'c1'],[clientKey('UAT Fictional Beta'),'c2'],[clientKey('UAT Fictional Twin'),null]]),firms=new Map([['PBQA','f1']]),ctx={clients,firms,today:'2026-11-27'};
  assert.equal(clientKey('  uat   fictional  alpha ltd '),'UAT FICTIONAL ALPHA LTD');
@@ -87,7 +89,7 @@ test('billing from the previous system: checked, staged by Finance, approved by 
  const inv1=view.documents.find(d=>d.reference==='INV/T/001'),inv2=view.documents.find(d=>d.reference==='INV/T/002'),cn=view.documents.find(d=>d.kind==='Credit note');
 
  // 6. Receipts against an old invoice: Finance only, never more than is owed, numbered from the firm's receipt sequence, reversible with a reason.
- const receipt=(role,doc,amount,extra={})=>act(role,{action:'prior_receipt_add',doc_id:doc,amount,payment_date:new Date().toISOString().slice(0,10),method:'M-Pesa',reference:'FICT123',request_id:id(),...extra});
+ const receipt=(role,doc,amount,extra={})=>act(role,{action:'prior_receipt_add',doc_id:doc,amount,payment_date:nairobiToday(),method:'M-Pesa',reference:'FICT123',request_id:id(),...extra});
  await assert.rejects(()=>receipt('MANAGER2',inv1.doc_id,500),/Finance right/);await assert.rejects(()=>receipt('MANAGER',inv1.doc_id,1600.01),/Only 1600.00 is still owed/);
  await assert.rejects(()=>receipt('MANAGER',inv2.doc_id,10),/Only 0.00 is still owed/);await assert.rejects(()=>receipt('MANAGER',cn.doc_id,10),/against an invoice/);
  await assert.rejects(()=>receipt('MANAGER',inv1.doc_id,100,{payment_date:'2026-09-01'}),/on or after the invoice date/);
@@ -102,11 +104,11 @@ test('billing from the previous system: checked, staged by Finance, approved by 
  await assert.rejects(()=>tx`delete from erp_private.prior_billing_receipts`,/kept as loaded/);
 
  // 7. The client statement carries the previous-system documents and the receipts in one running balance.
- const stmt=await as('PARTNER',a=>suiteAction(tx,a,{action:'statement',client_id:C,starts_on:'2026-01-01',ends_on:new Date().toISOString().slice(0,10)}));
+ const stmt=await as('PARTNER',a=>suiteAction(tx,a,{action:'statement',client_id:C,starts_on:'2026-01-01',ends_on:nairobiToday()}));
  assert.equal(stmt.closing,600);assert.ok(stmt.rows.some(r=>r.reference==='Odoo INV/T/001'&&Number(r.debit)===11600));assert.ok(stmt.rows.some(r=>/Previous-system credit note for INV\/T\/002/.test(r.description)&&Number(r.credit)===5800));
  assert.ok(stmt.rows.some(r=>r.reference===r1.receipt_number&&Number(r.credit)===1000));assert.equal(stmt.rows.length,7);
  // A payment with no firm is left out when one firm is chosen, so the firm view shows what that firm billed and received here.
- const byFirm=await as('PARTNER',a=>suiteAction(tx,a,{action:'statement',client_id:C,firm_id:F,starts_on:'2026-01-01',ends_on:new Date().toISOString().slice(0,10)}));assert.equal(byFirm.rows.length,6);assert.equal(byFirm.closing,10600);
+ const byFirm=await as('PARTNER',a=>suiteAction(tx,a,{action:'statement',client_id:C,firm_id:F,starts_on:'2026-01-01',ends_on:nairobiToday()}));assert.equal(byFirm.rows.length,6);assert.equal(byFirm.closing,10600);
 
  // A Partner who staged a file cannot decide it either.
  const own=await stage('PARTNER',[L('Invoice','INV/T/070','UAT Fictional Beta',1160)],'partner.xlsx');

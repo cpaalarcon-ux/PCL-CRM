@@ -120,8 +120,16 @@ test('templates: client type decides the file, never the service; services are c
  await assert.rejects(()=>st('MANAGER',{...base,template_id:T2,action:'engagement_setup_apply',confirm:true}),/already set up/);
  // A period that overlaps an existing set-up of the same service is refused, so no task is made twice.
  assert.match((await plan('MANAGER',{period_start:'2026-03-01',period_end:'2026-04-30'})).plan.problems.join(' '),/part of that period \(2026-01-01 to 2026-03-31\)/);
- // Activate the project and the ledger gate: the waiting set-up is released once, with the conditions checked again.
- await tx`update erp_private.clients set opening_balance_status='No opening balances',opening_balance_note='Fictional client starts fresh',opening_balance_confirmed_by=${actors.PARTNER.staff_id},opening_balance_confirmed_at=now() where client_id=${C}`;await tx`update erp_private.clients set entity_evidence='Certificate of incorporation CR-12345',year_end_month=12,year_end_day=31 where client_id=${C}`;await db.exec('set session_replication_role=replica');await tx`update erp_private.projects set status='Active' where project_id=${P}`;await db.exec('set session_replication_role=origin');
+ // Active projects can release purchase preparation while the opening TB and other work wait.
+ await tx`update erp_private.clients set entity_evidence='Certificate of incorporation CR-12345',year_end_month=12,year_end_day=31 where client_id=${C}`;await db.exec('set session_replication_role=replica');await tx`update erp_private.projects set status='Active' where project_id=${P}`;await db.exec('set session_replication_role=origin');
+ const early=await st('MANAGER',{action:'engagement_setup_release',setup_id:ap1.setup_id});
+ assert.equal(early.released,false);assert.equal(early.tasks_created,3);assert.match(early.waiting_reason,/3 purchase preparation task/);
+ const purchaseTasks=await tx`select t.template_key,t.assigned_to,w.reviewer_id from erp_private.tasks t join erp_private.task_procedures w using(task_id) where t.project_id=${P}`;
+ assert.equal(purchaseTasks.length,3);
+ assert.ok(purchaseTasks.every(t=>t.template_key==='tpl:purchases'&&t.assigned_to===actors.ASSISTANT.staff_id&&t.reviewer_id===actors.SUPERVISOR.staff_id));
+ assert.deepEqual(await st('MANAGER',{action:'engagement_setup_release',setup_id:ap1.setup_id}),early);
+ // Complete release later keeps the purchase tasks and creates only the remaining work.
+ await tx`update erp_private.clients set opening_balance_status='No opening balances',opening_balance_note='Fictional client starts fresh',opening_balance_confirmed_by=${actors.PARTNER.staff_id},opening_balance_confirmed_at=now() where client_id=${C}`;
  const rel=await st('MANAGER',{action:'engagement_setup_release',setup_id:ap1.setup_id});
  assert.equal(rel.released,true);assert.equal(rel.tasks_created,12);
  const made=await tx`select task_name,assigned_to,due_at,recurring_key,period_start,requires_document from erp_private.tasks where project_id=${P} and template_key like 'tpl:%' order by recurring_key`;

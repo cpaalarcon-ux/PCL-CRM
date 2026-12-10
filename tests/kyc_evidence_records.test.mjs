@@ -7,7 +7,7 @@ async function as(role,fn){const a=actors[role];await db.exec('begin');try{await
 const kyc=(role,p)=>as(role,a=>engagementAction(tx,a,{client_id:C,...p}));
 const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi'}).format(new Date());
 const compliance=async()=>(await tx`select * from erp_private.client_compliance where client_id=${C}`)[0];
-const profile={action:'compliance_save',entity_type:'Sole proprietor',risk_rating:'Low',is_pep:false,conflict_checked:true,sanctions_date:today,sanctions_result:'Fictional QA screening only',review_due:'2027-12-31',notes:'Fictional QA client'};
+const profile={action:'compliance_save',entity_type:'Sole proprietor',risk_rating:'Low',pep_status:'Not a PEP',conflict_checked:true,sanctions_date:today,sanctions_result:'Fictional QA screening only',review_due:'2027-12-31',notes:'Fictional QA client'};
 
 test('KYC gaps follow the dated evidence rules, accepted forms and expiry',()=>{
  const rules=[{rule_code:'KRA_PIN',label:'KRA PIN',accepted_forms:['online'],renewal_days:null,required_for_entities:['Company','Sole proprietor']},{rule_code:'DIRECTORS_CR12',label:'Directors / CR12',accepted_forms:['upload','physical','online'],renewal_days:30,required_for_entities:['Company']}];
@@ -26,7 +26,15 @@ test('KYC uses evidence records, needs an independent verifier and reopens revie
  await tx`insert into erp_private.clients(client_id,company_name,kra_pin,primary_sector,branch_location,client_category,legal_structure,legal_subtype,owner_staff_id) values(${C},'Fictional KYC client','A099000001Z','SME/Startup','Nairobi','Individual','Individual','Sole Proprietor',${actors.MANAGER.staff_id})`;await tx`insert into erp_private.client_firm_links(client_id,firm_id) values(${C},${F})`;
 
  await assert.rejects(()=>kyc('MANAGER',{action:'compliance_evidence_save',document_type:'KRA_PIN',evidence_form:'online',online_source:'iTax',online_reference:'QA-1',evidence_date:today}),/Save the client KYC profile first/);
+ // Every client is screened for PEP status. An empty status is not read as "No": the profile is not saved, so it never reaches the verifier.
+ {const {pep_status:_x,...noPep}=profile;
+  await assert.rejects(()=>kyc('MANAGER',noPep),/Record the PEP status/);
+  await assert.rejects(()=>kyc('MANAGER',{...profile,pep_status:'Maybe'}),/Record the PEP status/);
+  await assert.rejects(()=>kyc('MANAGER',{...profile,pep_status:'PEP'}),/who the PEP is and the relationship/);
+  await assert.rejects(()=>kyc('MANAGER',{...profile,pep_status:'Family member or close associate of a PEP',pep_note:'short'}),/who the PEP is and the relationship/);}
+ assert.equal((await tx`select count(*)::int n from erp_private.client_compliance where client_id=${C}`)[0].n,0,'nothing was saved by the refused attempts');
  await kyc('MANAGER',profile);
+ {const k=await compliance();assert.equal(k.pep_status,'Not a PEP');assert.equal(k.is_pep,false);assert.equal(k.pep_screened_by,actors.MANAGER.staff_id);assert.ok(k.pep_screened_on);}
  let c=await compliance();await assert.rejects(()=>kyc('PARTNER',{action:'compliance_verify',revision:c.revision}),/missing or expired for: KRA PIN, Registration \/ identity|missing or expired for: Registration \/ identity, KRA PIN/);
  await assert.rejects(()=>kyc('MANAGER',{action:'compliance_evidence_save',document_type:'REGISTRATION_IDENTITY',evidence_form:'physical',evidence_date:today}),/required|Enter/i,'physical evidence needs a reference, location and copy type');
  const physical=await kyc('MANAGER',{action:'compliance_evidence_save',document_type:'REGISTRATION_IDENTITY',covered_items:['KRA_PIN'],evidence_form:'physical',document_reference:'ID 12345678',physical_location:'Permanent file cabinet A',copy_type:'Certified copy',evidence_date:today});
@@ -34,6 +42,14 @@ test('KYC uses evidence records, needs an independent verifier and reopens revie
  assert.deepEqual(row.covered_items,['REGISTRATION_IDENTITY','KRA_PIN'],'one record covers several requirements');assert.equal(row.sighted_by,actors.MANAGER.staff_id);
  c=await compliance();
  await assert.rejects(()=>kyc('MANAGER',{action:'compliance_verify',revision:c.revision}),/A different Manager or Partner must verify/);
+ // A legacy profile with no recorded status is not verifiable: Unknown is not No. The database refuses it as well, whichever route is used.
+ await db.exec("set session_replication_role=replica");await db.query('update erp_private.client_compliance set pep_status=null where client_id=$1',[C]);await db.exec("set session_replication_role=origin");
+ c=await compliance();await assert.rejects(()=>kyc('PARTNER',{action:'compliance_verify',revision:c.revision}),/Record the PEP status before verifying/);
+ await db.exec('alter table erp_private.client_compliance disable trigger kyc_verify_guard');
+ await assert.rejects(()=>db.query('update erp_private.client_compliance set verified_by=$1,verified_at=now() where client_id=$2',[actors.PARTNER.staff_id,C]),/Record the PEP status before verifying/);
+ await db.exec('alter table erp_private.client_compliance enable trigger kyc_verify_guard');
+ await db.exec("set session_replication_role=replica");await db.query("update erp_private.client_compliance set pep_status='Not a PEP' where client_id=$1",[C]);await db.exec("set session_replication_role=origin");
+ c=await compliance();
  await kyc('PARTNER',{action:'compliance_verify',revision:c.revision});
  assert.equal((await compliance()).verified_by,actors.PARTNER.staff_id);
 
@@ -65,5 +81,14 @@ test('KYC uses evidence records, needs an independent verifier and reopens revie
  await kyc('PARTNER',{action:'owner_add',full_name:'Fictional Owner One',identity_reference:'Not recorded: identity document not yet sighted',ownership_percentage:60,control_basis:'Director',change_reason:'Fictional owner added'});
  c=await compliance();await assert.rejects(()=>kyc('MANAGER',{action:'compliance_verify',revision:c.revision}),/shares add to 60%\. They must total 100%/);
  await kyc('PARTNER',{action:'owner_add',full_name:'Fictional Owner Two',identity_reference:'Not recorded: identity document not yet sighted',ownership_percentage:40,control_basis:'Director',change_reason:'Fictional owner added'});
+ c=await compliance();await kyc('MANAGER',{action:'compliance_verify',revision:c.revision});
+ const returned={action:'compliance_evidence_save',document_type:'REGISTRATION_IDENTITY',evidence_form:'physical_returned',evidence_date:today,change_reason:'Fictional original returned to the client'};
+ await assert.rejects(()=>kyc('PARTNER',returned),/date the original was returned/);
+ const saved=await kyc('PARTNER',{...returned,returned_on:today});
+ const sighting=(await tx`select * from erp_private.client_kyc_evidence where evidence_id=${saved.evidence_id}`)[0];
+ assert.equal(sighting.evidence_form,'physical');
+ assert.equal(sighting.document_id,null);
+ assert.equal(sighting.copy_type,'Original');
+ assert.equal(sighting.physical_location,'Original seen and returned to client on '+today+'.');
  c=await compliance();await kyc('MANAGER',{action:'compliance_verify',revision:c.revision});
 });

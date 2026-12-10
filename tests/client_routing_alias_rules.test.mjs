@@ -50,7 +50,7 @@ test('the screen lists aliases with the right buttons for each person and shows 
  assert.doesNotMatch(rows({staff_id:'m2',category_code:'MANAGER'},[draft]),/alias-approve/,'only a Partner approves');
  assert.match(rows({staff_id:'m2',category_code:'MANAGER'},[al({revision:1})]),/alias-end/);
  assert.equal(rows({staff_id:'a1',category_code:'ASSISTANT'},[al({revision:1})]).includes('data-rm='),false,'staff see the list only');
- assert.match(ALIAS_NOTE,/never approve a pair|cannot approve a pair/);assert.match(ALIAS_NOTE,/similar names never do/);
- const src=rd('staff-routing-map.mjs');assert.match(src,/routing_map_alias_propose/);assert.match(src,/routing_map_alias_approve/);assert.match(src,/Only an exact match/);
- assert.match(rd('staff-standard-purchases.mjs'),/Mapped by approved alias/);assert.match(rd('supabase/functions/staff-workspace-v12/workbook-actions.ts'),/auto_via_alias/);
+ assert.match(ALIAS_NOTE,/aliases are retained in the register/);assert.match(ALIAS_NOTE,/both codes supplied by the file.*dated Partner-approved pair/);
+ const src=rd('staff-routing-map.mjs');assert.match(src,/routing_map_alias_propose/);assert.match(src,/routing_map_alias_approve/);assert.match(src,/Both uploaded codes are required/);
+ assert.doesNotMatch(rd('staff-standard-purchases.mjs'),/Mapped by approved alias/);
 });

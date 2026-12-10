@@ -75,7 +75,7 @@ test('the buttons send the right server action with the proposal reference',asyn
  assert.equal(modalFns.at(-1).title,'Propose a new client');
  assert.match(modalFns.at(-1).html,/<option value="f2" selected>ACL · Alarcon Consultants<\/option>/);
  assert.match(modalFns.at(-1).html,/name="legal_structure" required/);
- assert.match(modalFns.at(-1).html,/name="legal_subtype" required/);
+ assert.match(modalFns.at(-1).html,/Subcategory \(optional\)<select name="legal_subtype">/);
  const {firm_ids,...newFields}=newClient;
  await modalFns.at(-1).submit(new Map(Object.entries({...newFields,firm_id:firm_ids[0],proposal_reason:'Reviewed the registration certificate'})));
  assert.deepEqual(sent.at(-1),{action:'client_save',...newClient,proposal_reason:'Reviewed the registration certificate'});

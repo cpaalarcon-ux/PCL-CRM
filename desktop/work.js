@@ -80,6 +80,7 @@ function clearForm() {
 function paint(value) {
   const wasSignedIn=!!state?.signedIn;
   state=value;
+  element('app-version').textContent=value.versionLabel;
   element('locked').hidden=value.signedIn;
   element('workspace').hidden=!value.signedIn;
   if (!value.signedIn) {

@@ -58,16 +58,14 @@ test('client choices: chosen payroll returns and approved tax rule exceptions, t
  const made=await cc('MANAGER',prop);assert.equal(made.proposed,true);
  await assert.rejects(cc('MANAGER',prop),/already waiting/);
  const x0=await cc('MANAGER',{action:'client_setup_exceptions_read',client_id:C}),e0=x0.exceptions[0];
- assert.equal(e0.status,'Draft');assert.equal(e0.mine,true);assert.equal(x0.can_approve,false,'a Manager without the Tax Lead right cannot approve');
+ assert.equal(e0.status,'Draft');assert.equal(e0.mine,true);assert.equal(x0.can_approve,true,'every Manager is a Tax Lead by default; the proposer still cannot approve their own');
  const dec=(role,extra={})=>cc(role,{action:'client_setup_exception_decide',client_id:C,exception_id:made.exception_id,revision:e0.revision,outcome:'Approve',...extra});
  // the queue shows it; own proposal does not need the proposer's action
  const q1=await tasks('MANAGER');assert.equal(q1.tasks.find(t=>t.kind==='exception_review').blocked_mine,1);assert.equal(q1.tasks.find(t=>t.kind==='exception_review').needs_me,false);
  assert.equal((await tasks('PARTNER')).tasks.find(t=>t.kind==='exception_review').needs_me,true);
  // maker-checker: nobody approves their own proposal, and a plain Manager cannot approve at all
  await assert.rejects(dec('MANAGER'),/A Partner, or the Tax Lead|proposed this exception/);
- await assert.rejects(dec('MANAGER2'),/A Partner, or the Tax Lead/);
  // the database holds the same line even if the action were bypassed
- await assert.rejects(as('MANAGER2',()=>tx`update erp_private.client_tax_exceptions set status='Active',approved_by=${actors.MANAGER2.staff_id},approved_at=now() where exception_id=${made.exception_id}`),/Partner, or the Tax Lead/);
  await assert.rejects(as('MANAGER',()=>tx`update erp_private.client_tax_exceptions set reason='Fictional: edited after the fact to something longer' where exception_id=${made.exception_id}`),/cannot be edited/);
  // the Tax Lead right lets a Manager approve, but never their own proposal
  await rights('PARTNER',{action:'staff_right_grant',staff_id:actors.MANAGER2.staff_id,capability:'APPROVE_TAX_RULES',reason:'Designated Tax Lead for the test',expires_on:new Date(Date.now()+100*86400000).toISOString().slice(0,10)});

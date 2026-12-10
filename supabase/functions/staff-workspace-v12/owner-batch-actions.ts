@@ -39,7 +39,8 @@ export async function ownerBatchStage(tx:any,a:any,f:FormData){
  const own=sheetRows((await readWorkbookSheet(bytes,'Beneficial Owners')).sheet,MAX_OWNER_ROWS);
  for(const h of ['client_kra_pin','full_name','ownership_percentage'])if(!own.heads.includes(h))fail(400,`The Beneficial Owners sheet needs a column named ${h}.`);
  const con=names.includes('Contacts')?sheetRows((await readWorkbookSheet(bytes,'Contacts')).sheet,MAX_OWNER_ROWS):{heads:[],rows:[]};
- const oc=checkOwnerRows(own.rows),cc=con.rows.length&&con.heads.includes('full_name')?checkContactRows(con.rows):{errors:[],notices:[],contacts:[]};
+ // A workbook with contacts and no owner rows is a contacts-only load. With neither, the owners check still says the sheet is empty.
+ const cc=con.rows.length&&con.heads.includes('full_name')?checkContactRows(con.rows):{errors:[],notices:[],contacts:[]},oc=checkOwnerRows(own.rows,cc.contacts.length>0);
  const errors:any[]=[...oc.errors,...cc.errors],notices:any[]=[...oc.notices,...cc.notices],checked=oc.clients.length;
  const failed=(message:string)=>({status:'VALIDATION_FAILED',message,errors,notices,checked});
  if(errors.length)return failed('Nothing was proposed. Fix these rows in the workbook and upload it again.');

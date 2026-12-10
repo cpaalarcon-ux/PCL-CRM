@@ -72,6 +72,7 @@ export function assemblePack({client,reporting,statements,wording,pages,gate,aud
  }else if(audit&&audit.required)sections.push({code:'AUDITOR',title:'Report of the independent auditor',ready:false,blocks:[{type:'text',text:'Not available. The audit is not complete and the pack is not locked: '+(audit.label||'')+'.'}]});
  // statements
  if(S.profit_or_loss)sections.push({code:'PL',title:S.profit_or_loss.title,ready:true,blocks:[statementBlock(S.profit_or_loss,{offset:seq.offset,yearLabel})]});
+ if(S.other_comprehensive_income)sections.push({code:'OCI',title:S.other_comprehensive_income.title,ready:true,blocks:[statementBlock(S.other_comprehensive_income,{offset:seq.offset,yearLabel})]});
  if(S.financial_position)sections.push({code:'SFP',title:S.financial_position.title,ready:true,blocks:[statementBlock(S.financial_position,{offset:seq.offset,yearLabel})]});
  if(S.changes_in_equity){
   const blocks=[];

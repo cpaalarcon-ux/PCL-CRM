@@ -5,10 +5,10 @@ test('draft project, client year, opening TB and chart proposal are gated on the
  assert.match(read(fn+'ledger-actions.ts'),/requireRightChart\(tx,project\.client_id,'creating the client year'\)/);
  assert.match(read(fn+'index.ts'),/requireRightChart\(tx,cid,'staging the opening TB'\)/);
  assert.match(read(fn+'client-chart.ts'),/requireClassified\(tx,cid,'proposing the chart of accounts'\)/);
- assert.match(read(fn+'engagement-actions.ts'),/!c\.legal_structure\|\|!c\.legal_subtype/,'KYC verification needs the subcategory too');
+ assert.match(read(fn+'engagement-actions.ts'),/!c\.legal_structure\|\|!c\.conflict_checked/,'KYC verification needs the legal structure');assert.doesNotMatch(read(fn+'engagement-actions.ts'),/!c\.legal_structure\|\|!c\.legal_subtype/,'the subcategory is optional');
 });
 test('the checklist tells staff what unlocks project, client year and opening TB',()=>{
- assert.match(read('staff-setup-guide.mjs'),/stay locked until the Legal structure and Subcategory are set and the matching client chart of accounts is approved/);
+ assert.match(read('staff-setup-guide.mjs'),/stay locked until the Legal structure is set and the matching client chart of accounts is approved/);
 });
 test('the Classify clients screen is routed and offered to Managers and Partners with unclassified clients',()=>{
  assert.match(read(fn+'index.ts'),/client_classify_save'\)return await classifyClientsAction/);

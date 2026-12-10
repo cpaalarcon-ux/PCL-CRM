@@ -87,12 +87,12 @@ test('restricted actions: a Supervisor checks and returns but never approves, vo
 });
 
 test('restricted actions: Partner-only decisions are not held by a Manager',()=>{
- for(const [area,op] of [['clients','Approve'],['billing_wip','Approve'],['billing_wip','Reset to draft'],['staff_access','Grant / revoke']]){
+ for(const [area,op] of [['clients','Approve'],['billing_wip','Write off a balance'],['billing_wip','Reset to draft'],['staff_access','Grant / revoke']]){
   assert.equal(heldOps('PARTNER',area).includes(op),true,`PARTNER ${op} in ${area}`);
   assert.equal(heldOps('MANAGER',area).includes(op),false,`MANAGER must not hold ${op} in ${area}`);
  }
- // A Manager does hold the delegated checks and posting.
- for(const [area,op] of [['clients','Check / return'],['billing_wip','Void'],['billing_wip','Refund / transfer'],['projects','Post / activate'],['staff_access','Issue setup link']])
+ // A Manager does hold the delegated checks and posting, and the right to issue a small agreed discount (the Edge function holds the limit).
+ for(const [area,op] of [['clients','Check / return'],['billing_wip','Void'],['billing_wip','Approve'],['billing_wip','Refund / transfer'],['projects','Post / activate'],['staff_access','Issue setup link']])
   assert.equal(heldOps('MANAGER',area).includes(op),true,`MANAGER ${op} in ${area}`);
 });
 

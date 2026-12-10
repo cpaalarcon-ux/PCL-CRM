@@ -36,6 +36,8 @@ const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURICom
  if(a==='discussion_call_pending')r={call:null};
  if(a==='communication_followup_list')r={items:[{kind:'correspondence',id:'test-follow-up',title:'Chase the requested information',company_name:'Example Trading Limited',status:'Waiting',owner:'Fictional Partner',due_on:'2026-10-25',waiting:true,overdue:true,opaque_reference:id(91)}]};
  if(a==='v3_client_mapping_readiness'){await new Promise(resolve=>setTimeout(resolve,300));r=[];}
+ if(a==='client_glance')r={client:data.clients[0],minimum:{identity:'Missing',owners_kyc:'Missing',activities:'Missing',year_end:'Missing'},ready_for_activation:false,next_actions:[],obligations:[],activities:[],owners:0};
+ if(a==='client_setup_onboarding_run')r={total:2,counts:{KYC:1,DONE:1},stages:[{key:'KYC',label:'Verify KYC',action:'bulk-setup',op:'KYC_VERIFY',help:'Complete the KYC file.'},{key:'DONE',label:'Active'},{key:'LETTER',label:'Confirm letters'}],rows:[{client_id:cid,company_name:'Example Trading Limited',stage:'KYC'},{client_id:overflowClient.client_id,company_name:overflowClient.company_name,stage:'DONE'}]};
  if(a==='client_card_flags'||a==='client_card_wip'||a==='client_work_ready')r={rows:[]};
  if(a==='workspace')r=data;if(a==='client_register_page'){
   if(body.client_id)r={client:body.client_id===savedLinkClient.client_id?savedLinkClient:overflowClient};
@@ -70,14 +72,40 @@ const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURICom
  const register=page.locator('#clientRegister');
  const clientRow=register.locator('.client-card').first();
  await clientRow.waitFor({state:'attached'});
- assert.equal(await clientRow.isVisible(),false,'the client register starts closed');
+ assert.equal(await clientRow.isVisible(),true,'the client register starts open');
+ const tools=page.locator('#clientSetupTools');
+ assert.equal(await tools.evaluate(el=>el.open),false,'the setup tools start collapsed');
+ await tools.locator('summary').click();
+ assert.equal(await tools.getByRole('heading',{name:'Import and confirm'}).isVisible(),true);
+ await tools.locator('summary').click();
+ assert.equal(await register.locator('#search').isVisible(),true,'search remains visible with filters collapsed');
+ assert.equal(await register.locator('#clientRegisterFilters').evaluate(el=>el.open),false);
+ await page.screenshot({path:path.join(out,'clients-workspace.png')});
+ await page.setViewportSize({width:390,height:850});
+ assert.equal(await register.locator('#search').isVisible(),true);
+ const card=page.locator('.client-workspace');
+ assert.equal(await card.evaluate(el=>el.scrollWidth<=el.clientWidth+1),true,'the client workspace fits on a phone');
+ await page.setViewportSize({width:1440,height:1050});
+ const queueButton=page.getByRole('button',{name:'Onboarding queue',exact:true});
+ await queueButton.click();
+ const queue=page.locator('#editorBody');
+ await queue.getByText('1 waiting · 1 active').waitFor();
+ assert.equal(await queue.getByText('Confirm letters').count(),0,'empty stages stay out of the queue');
+ await queue.locator('summary').click();
+ await queue.getByRole('button',{name:'Example Trading Limited',exact:true}).click();
+ await page.waitForURL(/#client=/);
+ assert.equal(await page.getByRole('tab',{name:'At a glance'}).getAttribute('aria-selected'),'true');
+ await page.getByRole('heading',{name:'Activation minimum'}).waitFor();
+ await page.locator('[data-return-back]').click();
+ await clientRow.waitFor();
+ const registerRequests=calls.filter(c=>c.action==='client_register_page').length;
  const proposals=page.locator('#proposalsCard');
  assert.match(await proposals.locator('summary').innerText(),/0 waiting/);
  assert.equal(await proposals.getByText('Approved test client change').isVisible(),false);
  await proposals.locator('summary').click();
  assert.equal(await proposals.getByText('Approved test client change').isVisible(),true);
  await proposals.locator('summary').click();
- await register.locator('summary').first().click();
+
  await page.locator('.client-card').first().waitFor();
  await register.getByRole('button',{name:'Register-only volume client',exact:true}).waitFor();
  assert.equal(await register.locator('.client-register-list').count(),1,'the compact list is the default');
@@ -85,7 +113,7 @@ const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURICom
  assert.equal(await clientRow.isVisible(),true,'switching display modes keeps the register open');
  await register.getByRole('button',{name:'List',exact:true}).click();
  await page.waitForTimeout(800);
- assert.equal(calls.filter(c=>c.action==='client_register_page').length,1,'background card facts do not reload the client register');
+ assert.equal(calls.filter(c=>c.action==='client_register_page').length,registerRequests,'background card facts do not reload the client register');
  await page.locator('.client-card').getByRole('button',{name:'Example Trading Limited'}).click();await page.locator('[data-cprofile-tab="setup"]').click();await page.click('[data-v3=identity]');await page.waitForTimeout(120);assert.match(await page.locator('#editorBody').innerText(),/Legal entity type/);assert.equal(await page.locator('[name=legal_entity_type]').count(),1);await page.selectOption('[name=legal_entity_type]','Limited company');await page.fill('[name=entity_evidence]','Fictional incorporation reference');await page.selectOption('[name=year_end_month]','6');await page.fill('[name=year_end_day]','30');await page.click('#editorSave');
  await identitySaving;
  await page.evaluate(()=>{location.hash='view=staff';});
@@ -94,7 +122,23 @@ const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURICom
  finishIdentity();
  await page.locator('dialog.leave-dialog').getByRole('button',{name:'Stay here'}).click();
  await page.waitForFunction(()=>location.hash.startsWith('#client='));
- await page.waitForFunction(()=>!document.querySelector('#editor [aria-busy="true"]'),null,{timeout:20000});if(await page.locator('#closeEditor').isVisible())await page.click('#closeEditor');await page.click('#areasHome');await page.waitForSelector('#areasLauncher:not([hidden])');await page.click('[data-view=clients]');await register.locator('summary').first().click();await page.locator('.client-card').getByRole('button',{name:'Example Trading Limited'}).click();await page.locator('[data-cprofile-tab="setup"]').click();await page.waitForSelector('[data-v3=activity]');await page.click('[data-v3=activity]');await page.waitForSelector('[data-new-activity]');await page.selectOption('[name=activity_code]',{index:1});await page.fill('[data-new-activity] [name=evidence]','Fictional activity evidence');await page.check('[name=end_activity_ids]');await page.fill('[name=end_on]',await page.locator('[name=end_on]').getAttribute('min')||'2026-12-31');await page.fill('[name=end_reason]','Fictional activity replaced');await page.click('#editorSave');await page.waitForFunction(()=>!document.querySelector('#editor [aria-busy="true"]'),null,{timeout:20000});await page.waitForFunction(()=>window.__pclActivityPreview||document.querySelector('#editorBody'));await page.waitForTimeout(150);const preview=calls.find(x=>x.action==='v3_activities_preview');assert.ok(preview,'activity preview request is sent');assert.deepEqual(preview.end_activity_ids,[activity.activity_id]);assert.equal(preview.activities.length,1);assert.deepEqual(errors,[],'activity preview raises no page error');if(await page.locator('#closeEditor').isVisible())await page.click('#closeEditor');await page.click('#areasHome');await page.waitForSelector('#areasLauncher:not([hidden])');await page.click('[data-view=clients]');await register.locator('summary').first().click();await page.locator('.client-card').getByRole('button',{name:'Example Trading Limited'}).click();await page.locator('[data-cprofile-tab="setup"]').click();await page.click('[data-v3=chart]');await page.waitForSelector('[name=exception_reason_0]');assert.match(await page.locator('#editorBody').innerText(),/Proposed chart: 2 accounts/);await page.fill('[name=exception_reason_0]','Client runs a canteen subject to the levy');await page.fill('#editForm [name=note]','Fictional chart proposal');await page.click('#editorSave');await page.waitForFunction(()=>!document.querySelector('#editor [aria-busy="true"]'),null,{timeout:20000});await page.waitForFunction(()=>true);await page.waitForTimeout(150);const proposal=calls.find(x=>x.action==='v3_client_chart_propose');assert.ok(proposal,'chart proposal is sent');assert.deepEqual(proposal.extra_accounts,[{code:'21608',reason:'Client runs a canteen subject to the levy'}]);assert.equal(proposal.effective_from,'2026-01-01');assert.deepEqual(errors,[],'client chart screen raises no page error');await page.waitForFunction(()=>/VAT categories this client sells/.test(document.querySelector('#editorTitle')?.textContent||''));assert.equal(await page.locator('#editor').evaluate(e=>e.open),true,'the chart proposal advances to the next setup step');await page.click('#closeEditor');await page.waitForSelector('[data-cprofile-tab="setup"]');assert.equal(await page.locator('#editor').evaluate(e=>e.open),false);assert.equal(await page.evaluate(()=>document.querySelector('[inert]')?.outerHTML.slice(0,80)||null),null,'nothing is left inert');await page.click('#areasHome');await page.waitForSelector('#areasLauncher:not([hidden])');await page.click('[data-view=projects]');assert.match(await page.locator('#content').innerText(),/Project/i,'the page stays usable after the chart decision');
+ await page.waitForFunction(()=>!document.querySelector('#editor [aria-busy="true"]'),null,{timeout:20000});if(await page.locator('#closeEditor').isVisible())await page.click('#closeEditor');await page.click('#areasHome');await page.waitForSelector('#areasLauncher:not([hidden])');await page.click('[data-view=clients]');await page.locator('.client-card').getByRole('button',{name:'Example Trading Limited'}).click();await page.locator('[data-cprofile-tab="setup"]').click();await page.waitForSelector('[data-v3=activity]');await page.click('[data-v3=activity]');await page.waitForSelector('[data-new-activity]');await page.selectOption('[name=activity_code]',{index:1});await page.fill('[data-new-activity] [name=evidence]','Fictional activity evidence');await page.check('[name=end_activity_ids]');await page.fill('[name=end_on]',await page.locator('[name=end_on]').getAttribute('min')||'2026-12-31');await page.fill('[name=end_reason]','Fictional activity replaced');await page.click('#editorSave');await page.waitForFunction(()=>!document.querySelector('#editor [aria-busy="true"]'),null,{timeout:20000});await page.getByRole('heading',{name:'Review activity impact',exact:true}).waitFor({timeout:5000});
+ const preview=calls.find(x=>x.action==='v3_activities_preview');
+ assert.ok(preview,'activity preview request is sent');
+ assert.deepEqual(preview.end_activity_ids,[activity.activity_id]);
+ assert.equal(preview.activities.length,1);
+ await page.getByText('Training activity',{exact:true}).waitFor();
+ assert.equal(calls.some(x=>x.action==='v3_activities_submit'),false,'preview does not submit for review');
+ await page.getByRole('checkbox',{name:'I reviewed the dated changes and dependency impact'}).check();
+ const submitted=page.waitForRequest(req=>req.method()==='POST'&&req.postDataJSON()?.action==='v3_activities_submit');
+ await page.click('#editorSave');
+ assert.deepEqual((await submitted).postDataJSON(),{
+  action:'v3_activities_submit',client_id:cid,change_id:id(83),revision:1,confirm_preview:true
+ });
+ await page.locator('#editor').waitFor({state:'hidden'});
+ assert.deepEqual(errors,[],'activity preview and submission raise no page error');
+ if(await page.locator('#closeEditor').isVisible())await page.click('#closeEditor');
+ await page.click('#areasHome');await page.waitForSelector('#areasLauncher:not([hidden])');await page.click('[data-view=clients]');await page.locator('.client-card').getByRole('button',{name:'Example Trading Limited'}).click();await page.locator('[data-cprofile-tab="setup"]').click();await page.click('[data-v3=chart]');await page.waitForSelector('[name=exception_reason_0]');assert.match(await page.locator('#editorBody').innerText(),/Proposed chart: 2 accounts/);await page.fill('[name=exception_reason_0]','Client runs a canteen subject to the levy');await page.fill('#editForm [name=note]','Fictional chart proposal');await page.click('#editorSave');await page.waitForFunction(()=>!document.querySelector('#editor [aria-busy="true"]'),null,{timeout:20000});await page.waitForFunction(()=>true);await page.waitForTimeout(150);const proposal=calls.find(x=>x.action==='v3_client_chart_propose');assert.ok(proposal,'chart proposal is sent');assert.deepEqual(proposal.extra_accounts,[{code:'21608',reason:'Client runs a canteen subject to the levy'}]);assert.equal(proposal.effective_from,'2026-01-01');assert.deepEqual(errors,[],'client chart screen raises no page error');await page.waitForFunction(()=>/VAT categories this client sells/.test(document.querySelector('#editorTitle')?.textContent||''));assert.equal(await page.locator('#editor').evaluate(e=>e.open),true,'the chart proposal advances to the next setup step');await page.click('#closeEditor');await page.waitForSelector('[data-cprofile-tab="setup"]');assert.equal(await page.locator('#editor').evaluate(e=>e.open),false);assert.equal(await page.evaluate(()=>document.querySelector('[inert]')?.outerHTML.slice(0,80)||null),null,'nothing is left inert');await page.click('#areasHome');await page.waitForSelector('#areasLauncher:not([hidden])');await page.click('[data-view=projects]');assert.match(await page.locator('#content').innerText(),/Project/i,'the page stays usable after the chart decision');
  await page.click('#areasHome');await page.waitForSelector('#areasLauncher:not([hidden])');await page.click('[data-view=projects]');await page.click('#projectRegister > summary');await page.click('[data-open-project]');await page.click('[data-v6=project-tab][data-tab="Imports"]');await page.click('[data-v6=rows]');await page.check('#purchaseAll');await page.click('[data-accounting=bulk-2]');await page.waitForTimeout(150);assert.equal(await page.locator('#editor.accounting-drawer [name=category]').count(),1,'native queued close must retain the new drawer');await page.selectOption('[name=category]','EXP01');await page.selectOption('[name=account_code]','61010');await page.click('#editorSave');await page.waitForFunction(()=>!document.querySelector('#editor [aria-busy="true"]'),null,{timeout:20000});await page.waitForSelector('[data-accounting=select-matching]');assert.equal(calls.find(x=>x.action==='workbook_map_bulk').rows.length,3);
  await page.click('[data-accounting=select-matching]');await page.waitForFunction(()=>document.querySelector('#purchaseSelection')?.textContent.includes('All 205'));await page.click('[data-accounting=bulk-1]');await page.waitForTimeout(100);assert.match(await page.locator('#editorTitle').innerText(),/205 purchase/);assert.equal(await page.locator('#editor [name=activity_id]').inputValue(),activity.activity_id,'single-activity client is pre-tagged');await page.selectOption('[name=stock_class]','Merchandise held for resale');await page.selectOption('[name=account_code]','50000');await page.click('#editorSave');await page.waitForFunction(()=>!document.querySelector('#editor [aria-busy="true"]'),null,{timeout:20000});await page.waitForSelector('[data-v3=project]');const bulk=calls.filter(x=>x.action==='workbook_map_bulk').at(-1);assert.equal(bulk.selection_id,id(82));assert.equal(bulk.rows,undefined);assert.equal(bulk.stock_class,'Merchandise held for resale');
  await page.click('#editor [data-v3=project]');await page.click('[data-v3=readiness]');await page.selectOption('[name=kind]','VAT3');await page.fill('[name=starts_on]','2026-09-01');await page.fill('[name=ends_on]','2026-09-30');await page.click('#editorSave');await page.waitForFunction(()=>!document.querySelector('#editor [aria-busy="true"]'),null,{timeout:20000});await page.waitForFunction(()=>document.querySelector('#editorBody')?.textContent.includes('official return-template'));assert.match(await page.locator('#editorBody').innerText(),/No portal submission/);await page.screenshot({path:path.join(out,'readiness.png')});await page.locator('#closeEditor').click();

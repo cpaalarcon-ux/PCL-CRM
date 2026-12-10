@@ -53,6 +53,14 @@ export async function formDraftAction(tx:any,a:any,p:any):Promise<any>{
   const c=(await tx`select client_id from erp_private.clients where client_id=${clientId} and deleted_at is null`)[0];
   if(!c)fail(404,'That client is not available to you.');
  }
+ if(kind==='prior_period_replacement'){
+  if(!['MANAGER','PARTNER'].includes(a.category_code))fail(403,'A Manager or Partner must prepare a replacement.');
+  const [decision]=await tx`select x.project_id,x.client_id from erp_private.prior_period_adjustments x
+   where x.adjustment_id=${uuid(subject)} and x.project_id=${projectId} and x.status='APPROVED' and x.treatment<>'ADJUST_OPENING_VAT'
+   and not exists(select 1 from erp_private.prior_period_adjustments p where p.row_id=x.row_id
+    and p.status='PROPOSED' and p.replaces_adjustment_id is not null)`;
+  if(!decision)fail(409,'The original decision is no longer available for a replacement draft.');
+ }
  const existing=(await tx`select draft_id,revision from erp_private.staff_form_drafts where staff_id=${me} and form_kind=${kind} and subject_key=${subject}`)[0];
  let id:string;
  if(existing){

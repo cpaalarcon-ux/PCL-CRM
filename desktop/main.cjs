@@ -3,13 +3,15 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { openStore } = require('./store.cjs');
 const { syncPending } = require('./sync.cjs');
-const config = require('./pilot-config.cjs');
+const { workspaceConfig } = require('./workspace-config.cjs');
+const config = workspaceConfig(require('./workspace.json'));
 
 const UI = 'pcl-desktop://work/';
 const ASSETS = { '/':'offline.html', '/work.js':'work.js', '/offline.css':'offline.css', '/icon.png':'icon.png' };
 const SNAPSHOT_AGE = 24 * 60 * 60 * 1000;
 const IDLE_LIMIT = 30 * 60 * 1000;
-const ROOT = 'offline-drafts-v1';
+const ROOT = config.staging ? 'offline-drafts-v1' : 'offline-drafts-production-v1';
+const VERSION_LABEL = config.staging ? 'Staging pilot' : 'Version ' + app.getVersion();
 const PREFS = { sandbox:true,contextIsolation:true,nodeIntegration:false,webSecurity:true };
 
 protocol.registerSchemesAsPrivileged([{scheme:'pcl-desktop',privileges:{standard:true,secure:true}}]);
@@ -56,8 +58,8 @@ function server(state,payload) {
 }
 function view() {
   const state = session();
-  return state?{signedIn:true,connection:state.connection,...state.store.view(Date.now(),SNAPSHOT_AGE)}
-    : {signedIn:false,reason:lockReason};
+  return state?{signedIn:true,versionLabel:VERSION_LABEL,connection:state.connection,...state.store.view(Date.now(),SNAPSHOT_AGE)}
+    : {signedIn:false,versionLabel:VERSION_LABEL,reason:lockReason};
 }
 
 function validateDraft(input,task) {
@@ -160,7 +162,7 @@ const handlers={
     if (!activeSession().store.discard(String(id))) throw Error('This draft is awaiting confirmation from the ERP.');
     return view();
   },
-  openERP() { return shell.openExternal(config.site+'/staff-pilot'); },
+  openERP() { return shell.openExternal(config.workspaceUrl); },
 };
 
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -171,7 +173,7 @@ else {
   app.whenReady().then(()=>{
     if (process.platform!=='win32') {
       const { dialog }=require('electron');
-      dialog.showErrorBox('PCL Nexus Offline','Use the Windows pilot on a managed staff device.');
+      dialog.showErrorBox('PCL Nexus Offline','Use this app on a managed Windows device.');
       app.quit();
       return;
     }
@@ -181,7 +183,7 @@ else {
       if (address.host!=='work'||!asset) return new Response(null,{status:404});
       return net.fetch(pathToFileURL(path.join(__dirname,asset)).href);
     });
-    win=new BrowserWindow({title:'PCL Nexus Offline · Staging',width:1080,height:790,minWidth:660,minHeight:590,
+    win=new BrowserWindow({title:'PCL Nexus Offline · '+VERSION_LABEL,width:1080,height:790,minWidth:660,minHeight:590,
       icon:path.join(__dirname,'icon.png'),autoHideMenuBar:true,
       webPreferences:{...PREFS,preload:path.join(__dirname,'preload.cjs')}});
     win.setMenu(null);

@@ -54,7 +54,7 @@ test('auto-mapping boundaries: approved chart required, every exception has a re
  await put('BLANK',{route:2,category_code:'EXP08',account_code:''});
  await put('NOTCHART',{route:2,category_code:'EXP08',account_code:NOT_IN});
  await put('NOCHART',good,{date:'2025-12-15'});
- await put('VALIDNOAPPROVAL',{route:2,category_code:'EXP02',account_code:OTHER.code});
+ await put('VALIDNOAPPROVAL',{route:2,category_code:'XRT7',account_code:OTHER.code});
  await put('NOCODES',null);
  if(legacy)await put('LEGACY',{route:2,category_code:'EXP08',account_code:legacy.code},{valid:false});
  if(draftAcct)await put('INACTIVE',{route:2,category_code:'EXP08',account_code:draftAcct.code},{valid:false});
@@ -63,7 +63,7 @@ test('auto-mapping boundaries: approved chart required, every exception has a re
  assert.equal((await get('ROUTE')).account_code,OKC.code);
  const why=async k=>(await get(k)).review_details?.auto_map_note?.code;
  assert.equal((await get('GOOD')).account_code,OKC.code);assert.equal(await why('GOOD'),undefined);
- const expected={CATEGORY:'SUGGESTED_AWAITING_APPROVAL',UNKNOWN:'ROUTING_ITEM_UNMAPPED',BLANK:'TB_BLANK',NOTCHART:'NOT_IN_CHART',NOCHART:'NO_APPROVED_CHART',VALIDNOAPPROVAL:'SUGGESTED_AWAITING_APPROVAL',NOCODES:'NO_CODES',...(legacy?{LEGACY:'ROUTING_ITEM_UNMAPPED'}:{}),...(draftAcct?{INACTIVE:'ROUTING_ITEM_UNMAPPED'}:{})};
+ const expected={CATEGORY:'CODES_INVALID',UNKNOWN:'CODES_INVALID',BLANK:'TB_BLANK',NOTCHART:'NOT_IN_CHART',NOCHART:'NO_APPROVED_CHART',VALIDNOAPPROVAL:'SUGGESTED_AWAITING_APPROVAL',NOCODES:'NO_CODES',...(legacy?{LEGACY:'CODES_INVALID'}:{}),...(draftAcct?{INACTIVE:'CODES_INVALID'}:{})};
  for(const [k,code] of Object.entries(expected)){assert.equal(await why(k),code,k);assert.equal((await get(k)).account_code,null,k+' stays with staff');assert.ok((await get(k)).review_details.auto_map_note.reason.length>15,k+' has a readable reason');}
  assert.equal(out.exceptions.length,Object.keys(expected).length);assert.equal(out.reasons.NO_CODES,1);assert.equal(out.reasons.NOT_IN_CHART,1);
  assert.equal(out.exceptions.find(e=>e.code==='NOT_IN_CHART').source_row,(await get('NOTCHART')).source_row);

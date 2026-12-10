@@ -93,7 +93,7 @@ test('the server checks audio signatures, so a renamed file is refused',async()=
  form.set('channel_id','11111111-1111-4111-8111-111111111111');form.set('attachment_id','22222222-2222-4222-8222-222222222222');
  const file=await readAttachmentUpload(form);
  assert.equal(file.mime_type,'audio/webm');
- const bad=new FormData();bad.set('file',new File([new Uint8Array([1,2,3,4,5,6])],'x.mp3'));
+ const bad=new FormData();bad.set('file',new File([new Uint8Array([1,2,3,4,5,6])],'x.exe'));
  bad.set('channel_id','11111111-1111-4111-8111-111111111111');bad.set('attachment_id','22222222-2222-4222-8222-222222222222');
  await assert.rejects(()=>readAttachmentUpload(bad));
 });

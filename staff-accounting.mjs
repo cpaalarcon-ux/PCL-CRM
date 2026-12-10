@@ -2,7 +2,7 @@ import {withdrawButton,canWithdraw,bindWithdraw} from './staff-withdraw.mjs?v=20
 import {applyFields,shortHash,compareRows,changedNote} from './staff-drafts.mjs?v=20261119-drafts2-v1';
 import {guideBanner,GUIDE} from './staff-guide-text.mjs?v=20261107-annualpack-v3&rev=20261119-usability';
 import {createNonEtimsUI} from './staff-non-etims.mjs?v=20261119-fixes-v1&rev=20261119-legal';
-import {createRoutingMapUI} from './staff-routing-map.mjs?v=20261119-alias-v1';
+import {createRoutingMapUI} from './staff-routing-map.mjs?v=20261119-alias-v1&exact-pair=1';
 import {mappingDates,inventoryMethod,inventoryAccountAllowed,stockChoices,mappingPeriod,mappingPeriods} from './staff-inventory-options.mjs?v=20261027-aligned';
 function stockCategorySuggestions(activity,use){
  const name=String(activity||'').toLowerCase();
@@ -16,13 +16,163 @@ function stockCategorySuggestions(activity,use){
 }
 export function createAccountingUI(ctx){
  const nonEtims=createNonEtimsUI(ctx),routingMap=createRoutingMapUI(ctx);
- const {$,esc,field,select,form,modal,request,notice,shortDate,today,projectName,openClientSettings,openClientAccounts}=ctx,d=()=>ctx.data(),me=()=>d().me,leader=()=>['PARTNER','MANAGER'].includes(me().category_code),reviewer=()=>['PARTNER','MANAGER','SUPERVISOR'].includes(me().category_code);
+ const {$,esc,field,select,form,modal,request,notice,shortDate,today,projectName,openClientSettings,openClientAccounts}=ctx,d=()=>ctx.data(),me=()=>d().me,leader=()=>['PARTNER','MANAGER'].includes(me().category_code),reviewer=()=>['PARTNER','MANAGER','SUPERVISOR'].includes(me().category_code),priorEligible=row=>leader()&&row.dataset==='Purchases'&&!row.parent_row_id&&!row.is_split_parent&&!row.account_code&&!!row.normalized?.original_invoice&&!!row.normalized?.original_invoice_date&&!row.prior_period_status;
  const money=n=>new Intl.NumberFormat('en-KE',{style:'currency',currency:'KES'}).format(Number(n||0)),btn=(action,label,id='',extra='')=>`<button type="button" data-accounting="${action}" data-id="${esc(id)}" ${extra}>${esc(label)}</button>`,area=(n,label,v='')=>`<label class="full">${esc(label)}<textarea name="${n}" maxlength="10000">${esc(v)}</textarea></label>`,table=(heads,rows)=>`<div class="scroll"><table><thead><tr>${heads.map(h=>`<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map(v=>`<td>${v??''}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
  const opts=(items,value='',blank='Choose…')=>`<option value="">${esc(blank)}</option>`+items.map(([k,v])=>`<option value="${esc(k)}" ${String(k)===String(value)?'selected':''}>${esc(v)}</option>`).join('');
  const confirmUploaded=(name,required=false)=>`<label class="full"><input type="checkbox" name="${name}" value="yes" ${required?'required':''}> I confirm the uploaded routing and TB codes for the selected rows.</label>`;
  const isCost=r=>['Purchases','Expenditure','Non-eTIMS'].includes(r.dataset),routeName=n=>({1:'Inventory',2:'Expenditure',3:'PPE / capital asset'}[n]||'Unmapped');
  let allSelection=null;
  let last={project:'',offset:0,search:'',mapping:'Unmapped',dataset:'Costs',vat_category:'All'},rowsData=null,reconData=null;
+ let priorItems=[];
+ let etimsQueue={project:'',before:null,next:null,items:[]};
+ const etimsAmounts=f=>`<p>${esc(f.period)} · ${esc(f.date)} · Net ${money(f.net_cents/100)} · VAT ${f.vat_cents==null?'Missing':money(f.vat_cents/100)}
+  ${f.original_invoice?`<br>Original invoice ${esc(f.original_invoice)} · ${esc(f.original_invoice_date||'')}`:''}</p>`;
+ async function etimsDifferences(pid,before=null){
+  const r=await request({action:'workbook_etims_differences',project_id:pid,before});
+  etimsQueue={project:pid,before,next:r.next_before,items:r.items};
+  modal('eTIMS purchase differences',`<p>${esc(projectName(pid))}. Review the differences against the source export and any filed return.</p>`+
+   table(['Review ref','Source','Existing purchase','Incoming purchase','Decision',''],r.items.map(i=>[
+    esc(i.reference),`${esc(i.supplier_pin)} · ${esc(i.invoice_ref)}<br>${esc(i.doc_ref||'Source document')} · ${esc(i.sheet_name)} · row ${Number(i.source_row)}`,
+    i.previous_rows.map(etimsAmounts).join('')||'No matching purchase',etimsAmounts(i.incoming),
+    esc(i.decision||'Pending')+(i.filed_reference?`<br>${esc(i.filed_reference)}`:'')+(i.review_note?`<br>${esc(i.review_note)}`:''),
+    !i.decision&&leader()&&i.prepared_by!==me().staff_id?btn('etims-review','Review',i.difference_id):''
+   ]))+(before?btn('etims-differences','First page',pid):'')+(r.next_before?btn('etims-next','Next page',pid):''));
+ }
+
+ let creditNotes={project:'',before:null,next:null,search:'',items:[]};
+ async function creditNoteList(pid,before=null,search=''){
+  const result=await request({action:'workbook_credit_note_list',project_id:pid,before,search});
+  creditNotes={project:pid,before,search,next:result.next_before,items:result.items};
+  if($('#editor').open)$('#editor').close();
+  modal('Credit Note Review',`<p>${esc(projectName(pid))}. Confirm evidence before submitting a net credit for review. Approval records the decision for draft accounting.</p>`+
+   field('credit_note_search','Credit note, original invoice or review reference',search,'search','id="creditNoteSearch" maxlength="200"')+
+   btn('credit-note-search','Search',pid)+
+   (result.items.length?table(['Review ref','Credit note','Net and VAT','Filed VAT','Status',''],result.items.map(i=>[
+    esc(i.reference),
+    `${esc(i.dataset)} · ${esc(i.normalized.invoice||'Reference missing')}<br>${esc(i.doc_ref||'Source')} · row ${Number(i.source_row)}`,
+    `${money(i.normalized.amount)}<br>VAT ${i.normalized.vat==null?'Missing':money(i.normalized.vat)}`,
+    i.filed_reference?`Already in filed return<br>${esc(i.filed_reference)}<br>${esc(i.etims_reference)}`:'Review VAT evidence',
+    esc(i.stage),btn('credit-note-open','Open review',i.row_id)
+   ])):'<p>No staged sales or purchase credits found.</p>')+
+   (before?btn('credit-note-first','First page',pid):'')+(result.next_before?btn('credit-note-next','Next page',pid):''));
+ }
+ function openCreditNote(i){
+  const {project,before,search}=creditNotes,ev=i.evidence||{},back=()=>creditNoteList(project,before,search),role=me().category_code;
+  const accountFacts=`<p class="full">${esc(i.reference)}<br>Original invoice ${esc(i.normalized.original_invoice||ev.original_invoice||'Missing')} · ${esc(i.normalized.original_invoice_date||'Date unconfirmed')}<br>
+   Credit note ${esc(i.normalized.invoice||'Missing')} · ${esc(i.normalized.date||'Date unconfirmed')}<br>
+   Opening TB ${esc(i.opening_reference||'Unavailable')}${i.filed_reference?`<br>Already in filed return ${esc(i.filed_reference)} (${esc(i.etims_reference)})`:''}</p>`;
+  const editable=['Draft','Returned'].includes(i.stage);
+  const save=(f,stage)=>request({action:'workbook_credit_note_record',row_id:i.row_id,
+   source_revision:i.revision,event_id:i.event_id,...Object.fromEntries(f),stage});
+  const reviewFields=field('entitlement_date','Entitlement date',ev.entitlement_date,'date')+
+   field('entitlement_reference','Dated entitlement evidence',ev.entitlement_reference,'text','maxlength="500"')+
+   field('ledger_reference','Ledger entry or reconciliation showing the net treatment',ev.ledger_reference,'text','maxlength="500"')+
+   select('net_treatment','Net treatment',[['Already in Opening TB','Already in Opening TB'],['Current-year credit','Current-year credit'],['Prior-year adjustment for review','Prior-year adjustment for review']],ev.net_treatment)+
+   (i.filed_reference?'':field('filed_vat_reference','Filed VAT return and line, if applicable',ev.filed_vat_reference,'text','maxlength="500"'))+
+   area('vat_basis','VAT basis, including claim and reporting period',ev.vat_basis||(i.filed_reference?'Already in filed return. No additional VAT adjustment.':''));
+  const canCheck=i.stage==='Submitted'&&role==='SUPERVISOR'&&me().staff_id!==i.actor_id&&me().staff_id!==i.uploaded_by;
+  const canDecide=i.stage==='Checked'&&leader()&&me().staff_id!==i.actor_id&&me().staff_id!==i.uploaded_by;
+  if($('#editor').open)$('#editor').close();
+  if(editable){
+   modal('Prepare credit note review',form(accountFacts+
+    (!i.normalized.original_invoice?field('original_invoice','Original invoice reference',ev.original_invoice,'text','maxlength="200"'):'')+
+    reviewFields+select('next_stage','Action',[['Draft','Save draft'],['Submitted','Send to Supervisor']],'Draft')+
+    (i.stage==='Returned'?`<p class="full">Returned with this note. ${esc(i.note)}</p>`:''),'Save'),
+    f=>save(f,f.get('next_stage')),back,{refreshWorkspace:false,onBack:back});
+   return;
+  }
+  const summary=`<p class="full">Status ${esc(i.stage)}<br>Entitlement ${esc(ev.entitlement_date||'')} · ${esc(ev.entitlement_reference||'')}<br>
+   Ledger ${esc(ev.ledger_reference||'')}<br>Net treatment ${esc(ev.net_treatment||'')}<br>
+   VAT basis ${esc(ev.vat_basis||'')}<br>Review note ${esc(i.note||'')}</p>`;
+  if(canCheck||canDecide){
+   const stage=canCheck?'Checked':'Approved';
+   modal('Review credit note',form(accountFacts+summary+
+    select('next_stage','Decision',[[stage,canCheck?'Check':'Approve'],['Returned','Return to preparer']],'')+
+    area('note','Review basis'),'Save review'),f=>save(f,f.get('next_stage')),back,{refreshWorkspace:false,onBack:back});
+  }else modal('Credit note review',accountFacts+summary+btn('credit-note-list','Return to Credit Note Review',project));
+ }
+
+ function replacementDetails(item){
+  if(!item.replaces_adjustment_id)return '';
+  const entitlement=String(item.entitlement_date).slice(0,10),opening=String(item.opening_date).slice(0,10);
+  const net=item.net_in_opening_tb?'Net credit traced to Opening TB':entitlement<opening?'Prior-year net adjustment to review':'Current-year net credit to review';
+  return `<p>${esc(net)} · Entitlement ${esc(entitlement)}</p>
+   <p>Entitlement evidence ${esc(item.entitlement_reference)}<br>Closing ledger ${esc(item.closing_ledger_reference)}
+   <br>Filed VAT ${esc(item.filed_vat_reference)}</p>`;
+ }
+ async function priorPeriodList(pid){
+  const [r,c]=await Promise.all([request({action:'workbook_prior_period_list',project_id:pid}),request({action:'workbook_prior_period_candidates',project_id:pid})]);
+  priorItems=r.items;
+  if($('#editor').open)$('#editor').close();
+  const treatments={ADJUST_OPENING_VAT:'Adjust opening VAT',ALREADY_IN_OPENING_TB:'Already in Opening TB',RECONCILED_FILED_VAT:'Reconciled to filed VAT'};
+  modal('Prior-period adjustments',
+   `<p>Approved changes to opening VAT brought forward total ${money(r.opening_vat_bf_adjustment)}.</p>`+
+   (leader()&&c.count?`<p>${c.count} credits (net ${money(c.net)}) refer to invoices dated before the opening date and have no matching invoice. ${btn('pp-bulk','Record all as prior-period',pid)}</p>`:'')+
+   (leader()&&c.awaiting_my_decision?`<p>${c.awaiting_my_decision} original proposals await your decision. ${btn('pp-bulk-approve','Approve all',pid)}${btn('pp-bulk-reject','Reject all',pid)}</p>`:'')+
+   table(['Voucher','Original invoice','Treatment','VAT effect','Status',''],priorItems.map(i=>{
+    const label=esc(treatments[i.treatment]||i.treatment);
+    const status=esc(i.status)+(i.status==='APPROVED'&&i.replacement_pending?'<br>Replacement pending':'');
+    let action='';
+    if(leader()&&i.status==='PROPOSED'&&i.proposed_by!==me().staff_id)action=btn('pp-approve','Approve',i.adjustment_id)+btn('pp-reject','Reject',i.adjustment_id);
+    if(leader()&&i.status==='APPROVED'&&!i.replacement_pending&&i.treatment!=='ADJUST_OPENING_VAT')action=btn('pp-replace','Propose replacement',i.adjustment_id);
+    return [esc(i.voucher_ref),esc(i.original_invoice)+' · '+esc(String(i.original_invoice_date).slice(0,10)),
+     label+replacementDetails(i),i.vat_effect==null?(i.replaces_adjustment_id?'No change':''):money(i.vat_effect),status,action];
+   })));
+ }
+ function openReplacement(pid,item,draft){
+  if(!leader()||!item||item.status!=='APPROVED'||item.replacement_pending||item.treatment==='ADJUST_OPENING_VAT')
+   throw Error('The original decision is no longer available for replacement.');
+  const id=item.adjustment_id,saved=draft?.payload?.fields||{};
+  if($('#editor').open)$('#editor').close();
+  modal('Propose a replacement',form(
+   `<p class="full">Voucher ${esc(item.voucher_ref)} · Original invoice ${esc(item.original_invoice)}</p>
+   <p class="full">Save the references as a draft while checking the entitlement date and ledger entry. Submit the completed form for independent review.</p>`+
+   field('filed_vat_reference','Filed VAT return reference and line *',saved.filed_vat_reference,'text','required maxlength="500"')+
+   field('opening_tb_reference','Opening TB reviewed *',saved.opening_tb_reference,'text','required maxlength="150"')+
+   field('entitlement_date','Date the right to the credit arose *',saved.entitlement_date,'date','required')+
+   field('entitlement_reference','Dated evidence reference *',saved.entitlement_reference,'text','required maxlength="500"')+
+   field('closing_ledger_reference','Confirmed ledger entry or reconciliation line *',saved.closing_ledger_reference,'text','required maxlength="300"')+
+   select('net_in_opening_tb','Net credit included in the Opening TB? *',[['yes','Yes'],['no','No']],saved.net_in_opening_tb)+
+   area('reason','Reason for replacing the decision *',saved.reason),'Send for independent review'),f=>{
+    const net=f.get('net_in_opening_tb');
+    if(!net)throw Error('Confirm whether the net credit is in the Opening TB.');
+    return request({action:'workbook_prior_period_replace',adjustment_id:id,...Object.fromEntries(f),net_in_opening_tb:net==='yes'});
+   },()=>priorPeriodList(pid),{
+    refreshWorkspace:false,successMessage:'Replacement sent for independent review.',onBack:()=>priorPeriodList(pid),
+    draft:{kind:'prior_period_replacement',key:id,title:`Credit ending ${String(item.voucher_ref).slice(-6)}`,project_id:pid,savedAt:draft?.saved_at}
+   });
+ }
+ async function resumePriorPeriodDraft(draft){
+  const {items}=await request({action:'workbook_prior_period_list',project_id:draft.project_id,adjustment_id:draft.subject_key});
+  openReplacement(draft.project_id,items[0],draft);
+ }
+ function applyApprovedPurchaseMappings(pid){
+  modal('Apply approved purchase mappings',form(
+   `<p class="full"><b>${esc(projectName(pid))}</b></p><p class="full">Apply the dated, Partner-approved routing and TB code pairs to existing unmapped purchases in open periods. The chart, activity and supplier checks still apply. No journals are posted and VAT is unchanged.</p>`,
+   'Apply mappings'),async ()=>{
+    const totals={checked:0,mapped:0,left:0},reasons=new Map();
+    let cursor=null;
+    do{
+     let result;
+     try{result=await request({action:'workbook_auto_map_purchases',project_id:pid,after_row_id:cursor});}
+     catch(error){throw Error(`${error.message} ${totals.mapped} rows were mapped in completed batches. Retry to check rows that are still unmapped.`);}
+     totals.checked+=result.checked;
+     totals.mapped+=result.mapped;
+     totals.left+=result.left_for_staff;
+     for(const [code,count] of Object.entries(result.reasons||{})){
+      const prior=reasons.get(code),example=result.exceptions?.find(row=>row.code===code);
+      reasons.set(code,{count:(prior?.count||0)+count,label:prior?.label||example?.reason||code});
+     }
+     cursor=result.next_cursor;
+     const message=$('#editorNotice');if(message)message.textContent=`${totals.checked} rows checked. ${totals.mapped} mapped for review.`;
+    }while(cursor);
+    return {totals,reasons};
+   },({totals,reasons})=>modal('Purchase mapping result',
+    `<p>${totals.checked} rows checked. <b>${totals.mapped} mapped for review.</b> ${totals.left} still need attention.</p>`+
+    (reasons.size?`<ul>${[...reasons.values()].map(({count,label})=>`<li>${count} · ${esc(label)}</li>`).join('')}</ul>`:'')+
+    '<p>Nothing was posted.</p>'),
+   {refreshWorkspace:false,pendingLabel:'Mapping…',pendingMessage:'Checking existing purchase rows in batches.',successMessage:'Mapping run finished.'});
+ }
  const accountChoices=(r,route,category='',dates=[])=>r.accounts.filter(a=>a.status==='Active'&&!a.is_legacy&&a.in_client_chart!==false&&a.route===Number(route)&&(!category||a.category_code===category)&&dates.length>0&&dates.every(at=>(r.client_account_mappings||[]).some(m=>m.erp_account_code===a.code&&String(m.effective_from).slice(0,10)<=at&&(!m.effective_to||String(m.effective_to).slice(0,10)>=at)))&&(Number(route)!==1||(r.policy?.inventory_method==='Perpetual'?a.statement==='Statement of financial position':r.policy?.inventory_method==='Periodic'?a.statement==='Profit or loss':false))&&!(Number(route)===1&&['50100','50110','50120','50130','50140','50150'].includes(a.code)));
  async function imported(pid,settings={}){
   if(last.project!==pid)last={project:pid,offset:0,search:'',mapping:'Unmapped',dataset:'Costs',vat_category:'All'};last={...last,...settings};
@@ -41,6 +191,12 @@ export function createAccountingUI(ctx){
   const staleHints=[];
   const hintButton=(g,i)=>`<button type="button" data-map-hint="${i}">Review matching code · ${esc(g.hint.category_code)} / ${esc(g.hint.account_code)}</button>`;
   const mappingHintPanel=hintGroups.length||codePairIssues.length||accountApprovalIssues.length?`<section class="info section-space"><h3>Uploaded account codes</h3><p>Valid routing and TB code pairs are checked against the active ERP account list. Choose a group to review the dates and totals, then confirm once to map every matching row. This records who confirmed the mapping; it does not post a journal or approve VAT.</p>${hintGroups.length?`<div class="actions">${hintGroups.slice(0,6).map(hintButton).join('')}</div>${hintGroups.length>6?`<details><summary>More valid code groups · ${hintGroups.length-6}</summary><div class="actions">${hintGroups.slice(6).map((g,i)=>hintButton(g,i+6)).join('')}</div></details>`:''}`:''}${codePairIssues.length?`<p class="missing">${codePairIssues.length} row${codePairIssues.length===1?' has':'s have'} a missing, inactive or mismatched routing/TB code. Correct columns M and N in the source or map the row manually. An approved supplier alias can map an exact match without overriding a conflicting code.</p>`:''}${accountApprovalIssues.length?`<p class="info">Some older uploads were checked under the previous client-approval rule. Re-upload the source to re-check its codes, or map those rows manually. Re-uploading does not replace or duplicate unchanged rows.</p>`:''}</section>`:'';
+  const stockSettingsLabel=row=>{
+   if(row.account_code||Number(row.normalized?.mapping_suggestion?.route)!==1)return '';
+   const activityId=row.review_details?.activity_id||((r.activities||[]).length===1?r.activities[0].activity_id:'');
+   const method=inventoryMethod(r,activityId,mappingDates([row]));
+   return method.error||!(r.stock_categories||[]).length?'<small class="missing">Stock settings pending</small>':'';
+  };
   const rowHintLabel=x=>{const hint=x.normalized?.mapping_suggestion;if(!hint)return '';const account=accountForHint(hint);return `<small>Uploaded codes: ${esc(hint.category_code)} / ${esc(hint.account_code)}${account?` · ${esc(account.name)}`:''}</small>`;};
   const rowWithholdingLabel=x=>{const w=r.withholding?.[x.row_id];return w?`<small class="auto-map">Withholding ${esc(w.label)} · ${w.rate}% · ${money(w.tax_withheld)}${w.in_journal?' · in journal':''}</small>`:'';};
   const historyGroups=r.history_groups||[];
@@ -50,7 +206,7 @@ export function createAccountingUI(ctx){
   const pendingPanel=pending?.total?`<section class="info section-space"><h3>Pending information · ${pending.total} credit notes</h3><p>These credits are excluded from mapping, posting and the purchase totals below. Net ${money(pending.net)} · VAT ${money(pending.vat)} · gross ${money(pending.gross)}. Final totals remain incomplete.</p><p><button type="button" data-credit-age="open" data-id="${esc(pid)}">Ageing & client request</button></p><p>Download the source, complete K (Original invoice number) and L (Original invoice date), then upload the revised file. Previously imported complete rows are skipped. Leave other optional cells blank.</p><div class="scroll"><table><thead><tr><th>Source / row</th><th>Date / credit note</th><th>Supplier</th><th>Net / VAT / gross KES</th><th>Missing information</th></tr></thead><tbody>${pending.rows.map(x=>`<tr><td>${esc(x.file_name)} · row ${x.source_row}<button type="button" data-download="${x.document_id}">Download source</button></td><td>${shortDate(x.normalized.date)}<small>${esc(x.normalized.invoice)}</small></td><td>${esc(x.normalized.party)}</td><td>${money(x.normalized.amount)}<small>${money(x.normalized.vat)} / ${money(x.normalized.gross)}</small></td><td>${esc(x.reason)}</td></tr>`).join('')}</tbody></table></div>${pending.total>pending.rows.length?`<p>Showing the first ${pending.rows.length} of ${pending.total} pending credits.</p>`:''}</section>`:'';
   const uploads=(d().documents||[]).filter(x=>x.project_id===pid&&!x.archived_at&&(x.is_import_source||x.category==='Import Sources')),
    uploadsPanel=uploads.length&&d().me.category_code!=='INTERN'?`<details class="info section-space"><summary>Uploaded files · remove a wrong upload</summary><p class="muted">Wrong file? Remove it before you map. It leaves active mapping and stays in Archived sources. Rows the system mapped automatically do not block this. If a person has already mapped or confirmed rows from it, a Partner or Manager must remove it.</p><ul>${uploads.map(u=>`<li>${esc(u.file_name)}${u.uploaded_at?' · '+esc(shortDate(u.uploaded_at)):''} <button type="button" data-archive-source="${esc(u.document_id)}">Remove</button></li>`).join('')}</ul></details>`:'';
-  modal('Purchases & expenditure',guideBanner('How purchases are uploaded and mapped',GUIDE.purchases,esc,{open:false})+`<p><b>${esc(projectName(pid))}</b> · ${matchLabel}</p><p>${btn('upload-summary','Summary of this upload',pid)}${leader()?' '+btn('setup-upload','Set up the accounts this upload uses',pid):''} ${btn('non-etims-bases','Non-eTIMS legal bases',pid)}</p><p class="muted" id="neBasesNote">${r.rows.some(x=>x.dataset==='Non-eTIMS')?'Some of the rows below are non-eTIMS purchases. Each needs an approved legal basis and evidence before it can stay in the working, and VAT is nil. ':''}${leader()?'Open the list of legal bases to add one for approval; a Partner approves it.':'You can read the approved legal bases here. A Manager or Partner adds one and a Partner approves it.'}</p><p class="muted">Mapper request: ${loadSeconds}s · ${baselineNote} · 100 rows per page. Classify the purchase, then obtain independent tax review. Tick individual rows or select all matching cost rows. Confirm the count and KES totals before mapping. Source amounts stay unchanged.</p>${pendingPanel}${historyPanel}${uploadsPanel}<div class="actions">${leader()?btn('client-policy','Client stock settings',pid)+' '+btn('stock-category-new','Add stock category',pid):''}<button type="button" data-purchase-ledger="${pid}">Open purchase ledgers</button><button type="button" data-wht="open" data-id="${pid}">Withholding schedule</button>${btn('routing-map','Routing map',pid)}${btn('preview','Accounting preview',pid)}${btn('reconciliations','Sales & bank reviews',pid)}<button type="button" data-v3="project" data-id="${pid}">Stock / requests / exports</button></div><p class="muted">Set the client’s business activity and stock settings once. Mapping uses the setting that covers each invoice date. The method guides account selection; it does not calculate item costs or post journals.</p>${mappingHintPanel}<div class="filters section-space">${field('purchaseSearch','Supplier, PIN, invoice or description',last.search)}${select('purchaseMapping','Mapping',['All','Unmapped','Inventory','Expenditure','PPE'],last.mapping)}${select('purchaseRate','VAT category',['All','16%','8%','0%','Exempt','Non-eTIMS','Unconfirmed'],last.vat_category)}${select('purchaseDataset','Source',['Costs','All','Purchases','Expenditure','Non-eTIMS','Sales','POS','Bank'],last.dataset)}<button type="button" id="purchaseFilter">Apply filters</button></div><div class="scroll purchase-grid"><table><thead><tr><th><input id="purchaseAll" type="checkbox" aria-label="Select all selectable rows on this page"></th><th>Invoice date / VAT month</th><th>Reference / party</th><th>Net / VAT / gross KES</th><th>Mapping / tax review</th><th>Action</th></tr></thead><tbody>${r.rows.map(x=>`<tr><td>${isCost(x)&&!x.is_split_parent?`<input type="checkbox" data-purchase-row="${x.row_id}" aria-label="Select ${esc(x.normalized.invoice||x.source_row)}">`:''}</td><td>${shortDate(x.normalized.date)}${x.normalized.return_month?`<small>Client VAT month · ${shortDate(x.normalized.return_month)}</small>`:''}<small>${esc(x.dataset)} · Excel ${x.source_row}</small>${x.parent_row_id?'<small>Allocation line</small>':''}</td><td>${esc(x.normalized.invoice||x.normalized.reference||'')}<small>${esc(x.normalized.party||'')}</small><small>${esc(x.normalized.party_pin||'PIN not supplied')}</small></td><td>${x.dataset==='Bank'?`Receipt ${money(x.normalized.credit)}<small>Payment ${money(x.normalized.debit)}</small><small>Bank control — no VAT posting</small>`:x.dataset==='Non-eTIMS'?`${money(x.normalized.amount)}<small>No VAT · non-eTIMS</small><small>Gross ${money(x.normalized.amount)}</small>`:`${money(x.normalized.amount)}<small>VAT ${x.normalized.vat==null?'Missing':money(x.normalized.vat)} · ${esc(x.normalized.vat_category||'Unconfirmed')}</small><small>Gross ${x.normalized.vat==null?'Missing':money(Number(x.normalized.amount||0)+Number(x.normalized.vat))}</small>`}</td><td><span class="mapping-badge ${x.account_code?routeClass(x.route):'unmapped'}">${x.is_split_parent?'Split source control':x.account_code?esc(routeName(x.route)):'Unmapped'}</span><small>${esc(x.account_code||'')} ${esc(x.account_name||'')}</small>${rowHintLabel(x)}${rowReasonLabel(x)}${rowHistoryLabel(x)}${rowWithholdingLabel(x)}${x.review_details?.mapping_confirmation?.via==='alias'?'<small class="auto-map">Mapped by approved supplier alias · for review</small>':x.review_details?.mapping_confirmation?.method==='Auto-mapped — chart verified'?'<small class="auto-map">✓ Auto-mapped — chart verified</small>':x.review_details?.mapping_confirmation?.method==='Auto-mapped — supplier history'?'<small class="auto-map">✓ Auto-mapped — supplier history (3 or more earlier invoices, same account)</small>':x.review_details?.mapping_confirmation?'<small>Mapping: confirmed from uploaded codes</small>':''}${x.review_details?.auto_map_blocked&&!x.account_code?'<small>Automatic mapping removed by a Manager</small>':''}<small>Tax: ${x.decision&&x.source_revision===x.revision?esc(x.decision):'Unreviewed'}</small>${(x.warnings||[]).map(w=>`<small class="missing">${esc(w)}</small>`).join('')}</td><td>${btn('source','Workbook values',x.row_id)}${isCost(x)&&!x.is_split_parent?btn('map','Map / edit',x.row_id):''}${isCost(x)&&x.account_code&&!x.parent_row_id?btn('undo','Undo my last mapping',x.row_id):''}${isCost(x)&&!x.parent_row_id&&!x.is_split_parent?btn('split','Split invoice line',x.row_id):''}</td></tr>`).join('')}</tbody></table></div><div class="actions section-space">${btn('rows-prev','Previous',pid,last.offset===0?'disabled':'')}<span>${rangeLabel}</span>${btn('rows-next','Next',pid,!hasMore?'disabled':'')}</div>${['Costs','Purchases','Expenditure','Non-eTIMS'].includes(last.dataset)?btn('select-matching','Select all matching cost rows',pid):''}<div id="purchaseBar" class="bulk-bar import-bulk-actions" hidden><b id="purchaseSelection"></b><div class="actions">${btn('bulk-1','Map as Inventory',pid)}${btn('bulk-2','Map as Expenditure',pid)}${btn('bulk-3','Map as PPE',pid)}${btn('bulk-codes','Confirm uploaded codes',pid)}${btn('bulk-wht','Withhold tax',pid)}${reviewer()?btn('bulk-decision','Confirm decision',pid):''}${leader()?btn('bulk-unmap','Remove automatic mapping',pid):''}</div></div>${leader()?`<p>${btn('supplier-rules','Supplier mapping rules',pid)}</p>`:''}<details class="section-space"><summary>Recent rejected import rows</summary>${r.rejections.map(x=>`<p class="missing">${esc(x.sheet_name)} row ${x.source_row}: ${esc(x.reason)}</p>`).join('')||'<p>No rejected rows.</p>'}</details>`);
+  modal('Purchases & expenditure',guideBanner('How purchases are uploaded and mapped',GUIDE.purchases,esc,{open:false})+`<p><b>${esc(projectName(pid))}</b> · ${matchLabel}</p><p>${btn('upload-summary','Summary of this upload',pid)}${leader()?' '+btn('setup-upload','Set up the accounts this upload uses',pid):''} ${btn('non-etims-bases','Non-eTIMS legal bases',pid)}</p><p class="muted" id="neBasesNote">${r.rows.some(x=>x.dataset==='Non-eTIMS')?'Some of the rows below are non-eTIMS purchases. Each needs an approved legal basis and evidence before it can stay in the working, and VAT is nil. ':''}${leader()?'Open the list of legal bases to add one for approval; a Partner approves it.':'You can read the approved legal bases here. A Manager or Partner adds one and a Partner approves it.'}</p><p class="muted">Mapper request: ${loadSeconds}s · ${baselineNote} · 100 rows per page. Classify the purchase, then obtain independent tax review. Tick individual rows or select all matching cost rows. Confirm the count and KES totals before mapping. Source amounts stay unchanged.</p>${pendingPanel}${historyPanel}${uploadsPanel}<div class="actions">${leader()?btn('client-policy','Client stock settings',pid)+' '+btn('stock-category-new','Add stock category',pid):''}<button type="button" data-purchase-ledger="${pid}">Open purchase ledgers</button><button type="button" data-wht="open" data-id="${pid}">Withholding schedule</button>${btn('routing-map','Routing map',pid)}${btn('preview','Accounting preview',pid)}${btn('reconciliations','Sales & bank reviews',pid)}<button type="button" data-v3="project" data-id="${pid}">Stock / requests / exports</button></div><p class="muted">Set the client’s business activity and stock settings once. Mapping uses the setting that covers each invoice date. The method guides account selection; it does not calculate item costs or post journals.</p>${mappingHintPanel}<div class="filters section-space">${field('purchaseSearch','Supplier, PIN, invoice or description',last.search)}${select('purchaseMapping','Mapping',['All','Unmapped','Inventory','Expenditure','PPE'],last.mapping)}${select('purchaseRate','VAT category',['All','16%','8%','0%','Exempt','Non-eTIMS','Unconfirmed'],last.vat_category)}${select('purchaseDataset','Source',['Costs','All','Purchases','Expenditure','Non-eTIMS','Sales','POS','Bank'],last.dataset)}<button type="button" id="purchaseFilter">Apply filters</button></div><div class="scroll purchase-grid"><table><thead><tr><th><input id="purchaseAll" type="checkbox" aria-label="Select all selectable rows on this page"></th><th>Invoice date / VAT month</th><th>Reference / party</th><th>Net / VAT / gross KES</th><th>Mapping / tax review</th><th>Action</th></tr></thead><tbody>${r.rows.map(x=>`<tr><td>${isCost(x)&&!x.is_split_parent?`<input type="checkbox" data-purchase-row="${x.row_id}" aria-label="Select ${esc(x.normalized.invoice||x.source_row)}">`:''}</td><td>${shortDate(x.normalized.date)}${x.normalized.return_month?`<small>Client VAT month · ${shortDate(x.normalized.return_month)}</small>`:''}<small>${esc(x.dataset)} · Excel ${x.source_row}</small>${x.parent_row_id?'<small>Allocation line</small>':''}</td><td>${esc(x.normalized.invoice||x.normalized.reference||'')}<small>${esc(x.normalized.party||'')}</small><small>${esc(x.normalized.party_pin||'PIN not supplied')}</small></td><td>${x.dataset==='Bank'?`Receipt ${money(x.normalized.credit)}<small>Payment ${money(x.normalized.debit)}</small><small>Bank control — no VAT posting</small>`:x.dataset==='Non-eTIMS'?`${money(x.normalized.amount)}<small>No VAT · non-eTIMS</small><small>Gross ${money(x.normalized.amount)}</small>`:`${money(x.normalized.amount)}<small>VAT ${x.normalized.vat==null?'amount missing from source':money(x.normalized.vat)} · ${esc(x.normalized.vat_category||'Unconfirmed')}</small><small>Gross ${x.normalized.vat==null?'Missing':money(Number(x.normalized.amount||0)+Number(x.normalized.vat))}</small>`}</td><td><span class="mapping-badge ${x.account_code?routeClass(x.route):'unmapped'}">${x.is_split_parent?'Split source control':x.account_code?esc(routeName(x.route)):'Unmapped'}</span><small>${esc(x.account_code||'')} ${esc(x.account_name||'')}</small>${rowHintLabel(x)}${stockSettingsLabel(x)}${rowReasonLabel(x)}${rowHistoryLabel(x)}${rowWithholdingLabel(x)}${x.review_details?.mapping_confirmation?.via==='alias'?'<small class="auto-map">Mapped by approved supplier alias · for review</small>':x.review_details?.mapping_confirmation?.method==='Auto-mapped — chart verified'?'<small class="auto-map">✓ Auto-mapped — chart verified</small>':x.review_details?.mapping_confirmation?.method==='Auto-mapped — supplier history'?'<small class="auto-map">✓ Auto-mapped — supplier history (3 or more earlier invoices, same account)</small>':x.review_details?.mapping_confirmation?'<small>Mapping: confirmed from uploaded codes</small>':''}${x.review_details?.auto_map_blocked&&!x.account_code?'<small>Automatic mapping removed by a Manager</small>':''}<small>Tax: ${x.decision&&x.source_revision===x.revision?esc(x.decision):'Unreviewed'}</small>${(x.warnings||[]).map(w=>`<small class="missing">${esc(w)}</small>`).join('')}</td><td>${btn('source','Workbook values',x.row_id)}${isCost(x)&&!x.is_split_parent?btn('map','Map / edit',x.row_id):''}${isCost(x)&&x.account_code&&!x.parent_row_id?btn('undo','Undo my last mapping',x.row_id):''}${isCost(x)&&!x.parent_row_id&&!x.is_split_parent?btn('split','Split invoice line',x.row_id):''}</td></tr>`).join('')}</tbody></table></div><div class="actions section-space">${btn('rows-prev','Previous',pid,last.offset===0?'disabled':'')}<span>${rangeLabel}</span>${btn('rows-next','Next',pid,!hasMore?'disabled':'')}</div>${['Costs','Purchases','Expenditure','Non-eTIMS'].includes(last.dataset)?btn('select-matching','Select all matching cost rows',pid):''}<div id="purchaseBar" class="bulk-bar import-bulk-actions" hidden><b id="purchaseSelection"></b><div class="actions">${btn('bulk-1','Map as Inventory',pid)}${btn('bulk-2','Map as Expenditure',pid)}${btn('bulk-3','Map as PPE',pid)}${btn('bulk-codes','Confirm uploaded codes',pid)}${btn('bulk-wht','Withhold tax',pid)}${reviewer()?btn('bulk-decision','Confirm decision',pid):''}${leader()?btn('bulk-unmap','Remove automatic mapping',pid):''}</div></div>${leader()?`<p>${btn('supplier-rules','Supplier mapping rules',pid)}</p>`:''}<details class="section-space"><summary>Recent rejected import rows</summary>${r.rejections.map(x=>`<p class="missing">${esc(x.sheet_name)} row ${x.source_row}: ${esc(x.reason)}</p>`).join('')||'<p>No rejected rows.</p>'}</details>`);
   $('#editor').classList.add('mapping-workspace');
   document.querySelectorAll('[data-map-hint]').forEach(button=>button.onclick=async()=>{const group=hintGroups[Number(button.dataset.mapHint)];if(!group)return;button.disabled=true;try{const snapshot=await request({action:'v3_mapping_select',project_id:pid,...last,mapping:'Unmapped',dataset:'Costs',mapping_hint:group.hint});drawer([],pid,group.hint.route,{...snapshot,mapping_hint:group.hint},{account_code:group.hint.account_code,category_code:group.hint.category_code,uploaded_hint:group.hint});}catch(error){notice(error.message,true);}finally{button.disabled=false;}});
   document.querySelectorAll('[data-history-map]').forEach(button=>button.onclick=async()=>{const group=historyGroups[Number(button.dataset.historyMap)];if(!group)return;button.disabled=true;try{const hint={route:group.route,category_code:group.category_code,account_code:group.account_code};const snapshot=await request({action:'v3_mapping_select',project_id:pid,search:'',mapping:'Unmapped',dataset:'Costs',vat_category:'All',history_hint:hint});drawer([],pid,group.route,snapshot,{account_code:group.account_code,category_code:group.category_code});}catch(error){notice(error.message,true);}finally{button.disabled=false;}});
@@ -263,6 +419,7 @@ async function catalog(code='',options={}){const {onBack}=options;catalogContext
  document.addEventListener('close',e=>{if(e.target.id==='editor'&&!e.target.open)e.target.classList.remove('accounting-drawer');},true);
  bindWithdraw(ctx,['sales_recon'],async(kind,id)=>{await reconOpen(reconData.pid,id);});
  document.addEventListener('click',async e=>{const b=e.target.closest('[data-accounting]');if(!b)return;b.disabled=true;try{const id=b.dataset.id,a=b.dataset.accounting,pid=last.project;
+  if(a==='apply-approved-purchases'){applyApprovedPurchaseMappings(id);return;}
   if(a==='select-matching'){allSelection=await request({action:'v3_mapping_select',project_id:id,search:last.search,mapping:last.mapping,dataset:last.dataset,vat_category:last.vat_category});$('#purchaseBar').hidden=false;$('#purchaseSelection').textContent=`All ${allSelection.count} matching rows · Net ${money(allSelection.net)} · VAT ${money(allSelection.vat)} · Gross ${money(allSelection.net+allSelection.vat)}`;}
   if(a==='non-etims-bases'){const back=id||pid;await nonEtims.adminBases(()=>imported(back));return;}
   if(a==='routing-map'){const clientId=d().projects.find(x=>x.project_id===pid)?.client_id;if(!clientId)throw Error('Open the client record first.');await routingMap.open(clientId);return;}
@@ -281,7 +438,58 @@ async function catalog(code='',options={}){const {onBack}=options;catalogContext
    return;
   }
   if(a==='rows-prev'||a==='rows-next'){await imported(id,{offset:Math.max(0,last.offset+(a==='rows-next'?100:-100))});}
-  if(a==='source'){const row=rowsData.rows.find(x=>x.row_id===id);$('#editor').close();modal('Original workbook values',`<p>${esc(row.sheet_name)} · Excel row ${row.source_row}${row.parent_row_id?' · Allocation of original source':''}</p>${table(['Workbook field','Original value'],Object.entries(row.raw_values).map(([k,v])=>[esc(k),esc(typeof v==='object'?JSON.stringify(v):v)]))}${btn('rows-back','Back to purchases',pid)}`);}
+  if(a==='source'){
+   const row=rowsData.rows.find(x=>x.row_id===id),n=row.normalized,c=n.vat_correction;
+   const eligible=leader()&&row.dataset==='Purchases'&&!row.parent_row_id&&!row.is_split_parent&&Number(n.amount)<0&&n.vat==null;
+   $('#editor').close();modal('Original workbook values',`<p>${esc(row.sheet_name)} · Excel row ${row.source_row}${row.parent_row_id?' · Allocation of original source':''}</p>${c?`<p>VAT correction ${money(n.vat)} · ${esc(c.reference)} · source row ${esc(c.source_row)}</p>`:''}${table(['Workbook field','Original value'],Object.entries(row.raw_values).map(([k,v])=>[esc(k),esc(typeof v==='object'?JSON.stringify(v):v)]))}${eligible?btn('credit-vat-correct','Fill missing credit VAT',row.row_id):''}${priorEligible(row)?btn('prior-period','Record as prior-period voucher',row.row_id):''}${leader()?btn('prior-period-list','Prior-period adjustments',pid):''}${btn('rows-back','Back to purchases',pid)}`);
+  }
+  if(a==='prior-period'){
+   const row=rowsData.rows.find(x=>x.row_id===id);$('#editor').close();
+   modal('Record as prior-period voucher',form(`<p class="full">Voucher ${esc(row.normalized.invoice)} · original invoice ${esc(row.normalized.original_invoice||'')} dated ${esc(row.normalized.original_invoice_date||'')}</p><p class="full">This voucher relates to a period before the opening balances. It will not be mapped or posted in the current year and will not change the current month's VAT return. A different Manager or Partner must approve it.</p>`+select('treatment','What does the opening trial balance already show? *',[['ALREADY_IN_OPENING_TB','Everything is already in the opening TB: post nothing'],['ADJUST_OPENING_VAT','The opening VAT brought forward must change']])+select('direction','If VAT changes: direction',[['REDUCE_CREDIT_BF','Reduces VAT credit brought forward (increases payable)'],['INCREASE_CREDIT_BF','Increases VAT credit brought forward (reduces payable)']])+field('vat_amount','If VAT changes: VAT on the voucher (positive KES)','','number','min="0.01" step="0.01"')+select('net_in_opening_tb','Net amount already in the opening TB? *',[['yes','Yes'],['no','No: the opening balances need a Partner correction first']])+area('reason','Reason and evidence reference *'),'Save for independent review'),f=>request({action:'workbook_prior_period_propose',row_id:row.row_id,revision:row.revision,treatment:f.get('treatment'),direction:f.get('treatment')==='ADJUST_OPENING_VAT'?f.get('direction'):null,vat_amount:f.get('treatment')==='ADJUST_OPENING_VAT'?Number(f.get('vat_amount')):null,net_in_opening_tb:f.get('net_in_opening_tb')==='yes',reason:f.get('reason')}),()=>{notice('Saved for independent review');return imported(pid);});
+  }
+  if(a==='credit-note-list')await creditNoteList(id);
+  if(a==='credit-note-search')await creditNoteList(id,null,$('#creditNoteSearch').value.trim());
+  if(a==='credit-note-first')await creditNoteList(id,null,creditNotes.search);
+  if(a==='credit-note-next')await creditNoteList(id,creditNotes.next,creditNotes.search);
+  if(a==='credit-note-open'){const item=creditNotes.items.find(i=>i.row_id===id);if(item)openCreditNote(item);}
+  if(a==='etims-differences')await etimsDifferences(id);
+  if(a==='etims-next'&&etimsQueue.next)await etimsDifferences(id,etimsQueue.next);
+  if(a==='etims-review'){
+   const item=etimsQueue.items.find(x=>String(x.difference_id)===id),{project,before}=etimsQueue;
+   if(!item)throw Error('Reopen the eTIMS comparison list.');
+   modal('Review eTIMS difference',form(`<p class="full">${esc(item.reference)} · ${esc(item.invoice_ref)}</p>`+
+    select('decision','Decision *',['Confirmed difference','Already in filed return','Dismissed'])+
+    field('filed_reference','Filed return and line (required if already filed)','','text','maxlength="500"')+
+    area('note','Review basis *'),'Save review'),
+    f=>request({action:'workbook_etims_review',difference_id:id,...Object.fromEntries(f)}),
+    ()=>etimsDifferences(project,before),{refreshWorkspace:false});
+  }
+  if(a==='prior-period-list'){
+   await priorPeriodList(id);
+  }
+  if(a==='pp-replace'){
+   const item=priorItems.find(i=>i.adjustment_id===id);
+   if(!item)throw Error('Reopen the prior-period adjustments list.');
+   const {draft}=await request({action:'form_draft_read',form_kind:'prior_period_replacement',subject_key:id});
+   openReplacement(pid,item,draft);
+  }
+  if(a==='pp-bulk'){
+   const c=await request({action:'workbook_prior_period_candidates',project_id:id});$('#editor').close();
+   modal('Record all as prior-period',form(`<p class="full">${c.count} credits (net ${money(c.net)}) will be recorded as already in the opening trial balance. Any current mapping is removed first, and they stay out of this year's purchases. A different Manager or Partner must approve them. All are saved together or none are.</p>`+area('reason','Reason and evidence reference *'),`Record ${c.count} credits`),f=>request({action:'workbook_prior_period_bulk_propose',project_id:id,expected_count:c.count,reason:f.get('reason')}),r=>{notice(`${r.proposed} recorded for independent review`);return imported(pid);});
+  }
+  if(a==='pp-bulk-approve'||a==='pp-bulk-reject'){
+   const approve=a==='pp-bulk-approve',c=await request({action:'workbook_prior_period_candidates',project_id:id});$('#editor').close();
+   modal(approve?'Approve all prior-period adjustments':'Reject all prior-period adjustments',form(`<p class="full">${c.awaiting_my_decision} adjustments recorded by someone else will be ${approve?'approved':'rejected'} together.</p>`+area('reason','Reason (at least 10 characters) *'),approve?'Approve all':'Reject all'),f=>request({action:'workbook_prior_period_bulk_decide',project_id:id,decision:approve?'APPROVED':'REJECTED',expected_count:c.awaiting_my_decision,reason:f.get('reason')}),r=>{notice(`${r.decided} ${approve?'approved':'rejected'}`);return imported(pid);});
+  }
+  if(a==='pp-approve'||a==='pp-reject'){
+   const approve=a==='pp-approve',item=priorItems.find(i=>i.adjustment_id===id);$('#editor').close();
+   const details=item?.replaces_adjustment_id?`<div class="full"><p>Voucher ${esc(item.voucher_ref)}</p>${replacementDetails(item)}<p>${esc(item.reason)}</p></div>`:'';
+   modal(approve?'Approve prior-period adjustment':'Reject prior-period adjustment',form(details+area('reason','Reason (at least 10 characters) *'),approve?'Approve':'Reject'),f=>request({action:'workbook_prior_period_decide',adjustment_id:id,decision:approve?'APPROVED':'REJECTED',reason:f.get('reason')}),()=>{notice(approve?'Approved':'Rejected');return priorPeriodList(pid);});
+  }
+  if(a==='credit-vat-correct'){
+   const row=rowsData.rows.find(x=>x.row_id===id);$('#editor').close();
+   modal('Fill missing credit VAT',form(`<p class="full">Credit ${esc(row.normalized.invoice)} · original invoice ${esc(row.normalized.original_invoice||'')}</p><p class="full">Enter the retained iTax document reference and its worksheet row. Nexus checks the credit and original invoice details before saving the VAT for independent review.</p>`+field('source_reference','iTax document reference *','','text','required')+field('source_row','iTax worksheet row *','','number','required min="2" max="10001" step="1"'),'Save VAT for review'),f=>request({action:'workbook_credit_vat_correct',row_id:row.row_id,revision:row.revision,source_reference:f.get('source_reference'),source_row:Number(f.get('source_row'))}),result=>notice(`VAT saved for independent review · ${result.audit_reference}`));
+  }
   if(a==='undo'){const row=rowsData.rows.find(x=>x.row_id===id);await request({action:'workbook_mapping_undo',project_id:pid,row_id:id,revision:row.revision});await imported(pid);}
   if(a==='rows-back')await imported(id);if(a==='map'){const row=rowsData.rows.find(x=>x.row_id===id);drawer([row],pid,row.route||row.normalized?.mapping_suggestion?.route||2);}if(a==='setup-upload')await setupUpload(id);else if(a==='upload-summary')await uploadSummary(id);else if(a==='bulk-codes')await mapByCodes(id);else if(a==='map-suggested')await mapSuggested(id);else if(a==='supplier-rules')await supplierRules(id);else if(a==='bulk-unmap')removeAutoMapping(id);else if(a==='bulk-wht')await withholdForm(id);else if(a.startsWith('bulk-')){const list=$('#editorBody')._selected||[];if(!list.length&&!allSelection)throw Error('Select rows first.');drawer(list,id,Number(a.slice(-1)),allSelection);}if(a==='split')split(rowsData.rows.find(x=>x.row_id===id),pid);
   if(a==='account-new'){ $('#editor').close();modal('Draft a new account',form(field('code','Five-digit account code *','','text','required pattern="[0-9]{5}"')+field('name','Account name *','','text','required maxlength="160"')+select('route','Route *',[[1,'Inventory'],[2,'Expenditure'],[3,'Capital asset']])+field('category_code','Category code STOCK EXP01 to EXP09 or PPE selector *','','text','required')+select('statement','Statement *',['Statement of financial position','Profit or loss'])+area('notes','Reason and reporting mapping *')),f=>request({action:'accounting_account_add',...Object.fromEntries(f)}),catalog);}
@@ -291,5 +499,5 @@ async function catalog(code='',options={}){const {onBack}=options;catalogContext
   if(a==='recon-submit'){const c=reconData.record;await request({action:'sales_recon_submit',project_id:reconData.pid,reconciliation_id:id,revision:c.revision});await reconOpen(reconData.pid,id);}
   if(a==='recon-review'){const {pid,record:c}=reconData;$('#editor').close();modal('Review sales reconciliation',form(select('status','Decision',['Locked','Returned'],'Locked')+area('review_note','Review conclusion or return reason *')),f=>request({action:'sales_recon_review',project_id:pid,reconciliation_id:id,revision:c.revision,...Object.fromEntries(f)}),()=>reconOpen(pid,id));$('#editForm').elements.review_note.required=true;}
  }catch(err){if($('#editor').open)$('#editorNotice').textContent=err.message;else notice(err.message,true);}finally{b.disabled=false;}});
- return {imported,reconciliations,catalog,resumeMappingDraft};
+ return {imported,reconciliations,catalog,resumeMappingDraft,resumePriorPeriodDraft};
 }

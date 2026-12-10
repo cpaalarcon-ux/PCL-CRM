@@ -49,6 +49,34 @@ export async function callAction(tx:any,a:any,p:any,fetcher:any=fetch){
   const [r]=await tx`select erp_private.chat_call_start(${uuid(p.channel_id)}::uuid,${offer},${media}) call_id`;
   return {call_id:r.call_id};
  }
+ // Group conference calls: one live call per group chat, everyone in the group can join, one Agora channel for the call.
+ if(p.action==='discussion_call_group_start'){
+  if(!agoraSettings())fail(503,'Group calls need Agora, which is not available in this workspace.');
+  const [r]=await tx`select erp_private.group_call_start(${uuid(p.channel_id)}::uuid,${choice(p.media||'audio',['audio','video'])}) call_id`;
+  return {call_id:r.call_id};
+ }
+ if(p.action==='discussion_call_group_join'){
+  if(!agoraSettings())fail(503,'Group calls need Agora, which is not available in this workspace.');
+  const [r]=await tx`select erp_private.group_call_join(${uuid(p.call_id)}::uuid) uid`;
+  return {call_id:p.call_id,uid:r.uid};
+ }
+ if(p.action==='discussion_call_group_beat'){
+  return (await tx`select erp_private.group_call_beat(${uuid(p.call_id)}::uuid) state`)[0].state;
+ }
+ if(p.action==='discussion_call_group_leave'){
+  await tx`select erp_private.group_call_leave(${uuid(p.call_id)}::uuid)`;
+  return {ok:true};
+ }
+ if(p.action==='discussion_call_group_token'){
+  const settings=agoraSettings();
+  if(!settings)fail(503,'Group calls need Agora, which is not available in this workspace.');
+  const id=uuid(p.call_id),uid=(await tx`select erp_private.group_call_seat(${id}::uuid) uid`)[0].uid;
+  if(!uid)fail(403,'This call is not available to your account.');
+  const channel='pclg-'+id;
+  const token=AgoraToken.RtcTokenBuilder.buildTokenWithUid(settings.appId,settings.certificate,channel,uid,AgoraToken.RtcRole.PUBLISHER,AGORA_TOKEN_SECONDS,AGORA_TOKEN_SECONDS);
+  if(!token)fail(503,'Group calls need Agora, which is not available in this workspace.');
+  return {app_id:settings.appId,channel,uid,token};
+ }
  if(p.action==='discussion_call_get'){const c=await view(uuid(p.call_id));if(!c)fail(403,'This call is not available to your account.');return {call:c};}
  if(p.action==='discussion_call_pending'){
   const c=await view(null);

@@ -12,6 +12,18 @@ const me={staff_id:sid,full_name:'Fictional Partner',category_code:'PARTNER',log
 const data={me,firms:[{firm_id:fid,firm_code:'QA',legal_name:'Fictional QA firm'}],staff:[me],staff_firms:[{staff_id:sid,firm_id:fid}],clients:[{client_id:cid,company_name:'Fictional Client',kra_pin:null,missing_fields:['KRA PIN']}],client_firms:[{client_id:cid,firm_id:fid}],projects:[{project_id:pid,client_id:cid,handling_firm_id:fid,project_name:'Fictional Tax Project',service_code:'TAX-COMP',status:'Draft',revision:1}],assignments:[],candidates:[{...me,firm_id:fid}],tasks:[],documents:[],services:[{service_code:'TAX-COMP',service_name:'Tax compilation'}],sectors:[],schedules:[],timesheets:[],notifications:[],task_events:[],workbook_batches:[],suite};
 suite.communications.push({communication_id:'00000000-0000-4000-8000-000000000010',opaque_reference:'00000000-0000-4000-8000-000000000011',reference:'COM/QA/2026/1',firm_id:fid,client_id:cid,subject:'Fictional letter',purpose:'QA',channel:'Letter',details:'No client data',communication_date:'2026-10-24',status:'Open',signatory_id:sid});
 let failLetterSave=false;const calls=[];globalThis.fetch=async(url,opts)=>{const p=JSON.parse(opts.body);calls.push(p);
+ if(p.action==='lead_promotion_preview'){
+  const checks=[{label:'Client profile linked',ok:false}];
+  if(suite.leads.find(lead=>lead.lead_id===p.lead_id)?.public_source_url)checks.push({
+   label:'BRS identity verified against an official search',ok:false,pending:'Record an official BRS search reference.',
+  });
+  return {ok:true,json:async()=>({rows:[{key:'scope',label:'Service and scope',value:'Monthly VAT support'}],projects:[],checks})};
+ }
+ if(p.action==='lead_archive'){
+  const lead=suite.leads.find(x=>x.lead_id===p.lead_id);
+  lead.archived_at='2026-12-09T15:27:00Z';
+  return {ok:true,json:async()=>({lead_id:p.lead_id,archived_at:lead.archived_at})};
+ }
  if(p.action==='communication_save'){
   if(p.communication_id){const existing=suite.communications.find(c=>c.communication_id===p.communication_id);Object.assign(existing,p,{revision:existing.revision+1});return {ok:true,json:async()=>({ok:true})};}
   if(failLetterSave)return {ok:false,status:400,json:async()=>({error:'Test validation failed'})};
@@ -29,7 +41,38 @@ test('connected navigation, activation controls, tax bands and invoice form are 
  document.querySelector('#loginForm [name=login_id]').value='qa.partner';document.querySelector('#loginForm [name=password]').value='testing';document.querySelector('#loginForm').dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));await pause();
  assert.equal(document.querySelector('#workspace').hidden,false);
  for(const page of ['leads','clients','projects','time','documents','communications','finance','staff','firms']){await click(`[data-view="${page}"]`);assert.ok(document.querySelector('#content').textContent.trim(),page);}
- await click('[data-view="leads"]');await click('[data-lead="new"]');assert.ok(document.querySelector('[name=temperature]'));assert.equal(document.querySelector('[name=firm_id]').required,true);document.querySelector('#editor').close();await click('[data-view="firms"]');
+ suite.leads.push({lead_id:crypto.randomUUID(),company_name:'Fictional opportunity',firm_id:fid,service_code:'TAX-COMP',stage:'New Lead',temperature:'Cold',lead_source:'Tender',revision:1});
+ await click('[data-view="leads"]');await click('[data-lead="new"]');assert.ok(document.querySelector('[name=temperature]'));assert.equal(document.querySelector('[name=firm_id]').required,true);document.querySelector('#editor').close();
+ await click('[data-lead="public"]');assert.equal(document.querySelector('[name=public_source_url]').required,true);assert.ok(document.querySelector('[name=public_source_seen_on]'));document.querySelector('#editor').close();
+ await click('[data-lead="convert"]');assert.match(document.querySelector('#editorTitle').textContent,/Promotion preview/);assert.match(document.querySelector('#editorBody').textContent,/Monthly VAT support/);assert.equal(calls.some(p=>p.action==='lead_convert'),false);document.querySelector('#editor').close();
+ const publicLead={...suite.leads[0],lead_id:crypto.randomUUID(),public_source_url:'https://example.org/source',
+  public_source_reference:'Public source 42',intake:{court_review:{reference:'Case 42',reported_by:crypto.randomUUID()}}};
+ suite.leads.push(publicLead);
+ await click('[data-lead="filter"][data-id="Inbox"]');
+ const publicButton=action=>`[data-lead="${action}"][data-id="${publicLead.lead_id}"]`;
+ await click(publicButton('convert'));
+ assert.match(document.querySelector('#editorBody').textContent,/Record an official BRS search reference/);
+ assert.equal(document.querySelector('#editorBody form'),null);
+ document.querySelector('#editor').close();
+ await click(publicButton('edit'));
+ for(const name of ['brs_reference','confirm_brs','court_reference','court_review_reference','clear_court']){
+  assert.ok(document.querySelector(`#editorBody [name="${name}"]`),name);
+ }
+ document.querySelector('#editor').close();
+ const linkedLead={...suite.leads[0],lead_id:crypto.randomUUID(),company_name:'Fictional linked lead',stage:'Converted',client_id:cid};
+ suite.leads.push(linkedLead);
+ await click('[data-lead="filter"][data-id="Converted"]');
+ await click('[data-lead="archive"]');
+ assert.match(document.querySelector('#editorTitle').textContent,/Archive linked lead/);
+ assert.equal(calls.some(x=>x.action==='lead_archive'),false);
+ await click('#editorSave');
+ assert.ok(calls.some(x=>x.action==='lead_archive'&&x.lead_id===linkedLead.lead_id));
+ assert.match(document.querySelector('#content [data-lead="filter"][aria-pressed="true"]').textContent,/Archived \(1\)/);
+ assert.ok(document.querySelector(`[data-lead="convert"][data-id="${linkedLead.lead_id}"]`));
+ assert.equal(document.querySelector('[data-lead="archive"]'),null);
+ await click('[data-lead="filter"][data-id="All"]');
+ assert.equal(document.querySelector(`[data-lead="convert"][data-id="${linkedLead.lead_id}"]`),null);
+ await click('[data-view="firms"]');
  await click('[data-suite="rate-new"]');const f=document.querySelector('#editForm');f.elements.tax_type.value='PAYE';f.elements.tax_type.dispatchEvent(new dom.window.Event('change'));await click('[data-suite="add-band"]');assert.equal(document.querySelectorAll('[data-band-row]').length,2);await click('[data-suite="remove-band"]');assert.equal(document.querySelectorAll('[data-band-row]').length,1);document.querySelector('#editor').close();
  await click('[data-view="finance"]');await click('[data-suite="invoice-new"]');const inv=document.querySelector('#editForm');inv.elements.project_id.value=pid;inv.elements.description.value='QA invoice';inv.querySelector('[data-line=description]').value='QA fee';inv.querySelector('[data-line=unit_price]').value='100';inv.dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));await pause();assert.ok(calls.some(p=>p.action==='invoice_save'&&p.project_id===pid&&p.lines[0].unit_price==='100'&&p.lines[0].line_type==='Fee'&&p.lines[0].vat_rate===undefined&&p.lines[0].includes_vat===undefined&&p.confirm_not_duplicate===false));
  {const invId=crypto.randomUUID();suite.invoices.push({invoice_id:invId,firm_id:fid,client_id:cid,project_id:pid,invoice_number:'INV/QA/00001',status:'Posted',invoice_date:'2026-11-01',due_date:'2026-11-15',service_from:'2026-11-01',service_to:'2026-11-30',service_months:1,brought_forward:500,paid_amount:0,total_amount:4000,net_amount:3448.28,vat_amount:551.72,lines:[{description:'Fee',quantity:1,unit_price:4000,vat_rate:16,includes_vat:true,net:3448.28,vat:551.72,total:4000}]});await click('[data-view="finance"]');await click(`[data-suite="invoice-view"][data-id="${invId}"]`);assert.match(document.querySelector('#editorBody').textContent,/Service period: 1 Nov 2026 to 30 Nov 2026 · 1 month/);assert.match(document.querySelector('#editorBody').textContent,/Brought forward when posted/);globalThis.URL.createObjectURL=()=>'blob:x';globalThis.URL.revokeObjectURL=()=>{};await click(`[data-suite="invoice-pdf"][data-id="${invId}"]`);assert.ok(calls.some(c=>c.action==='invoice_pdf'&&c.invoice_id===invId));document.querySelector('#editor').close();}

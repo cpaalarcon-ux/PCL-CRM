@@ -35,6 +35,8 @@ test('set-up sections are submitted without blocking and reviewed later in one a
   assert.equal(r.sections.filter(x=>x.status==='Pending Review').length,3);
   assert.equal(r.sections.find(x=>x.code==='identity').submitted_by_name!==null,true);
   assert.equal(r.milestones.pending_review,3);assert.equal(r.milestones.fully_approved,false);
+  await assert.rejects(()=>rv('ASST',{action:'client_setup_section_submit',sections:[sub('contacts','Client document')]}),/named client contact with a valid email/);
+  await tx`insert into erp_private.client_contacts(client_id,full_name,email_address) values(${C},'Fictional Contact','contact@example.test')`;
   r=await rv('ASST',{action:'client_setup_section_submit',sections:['registration','ownership','year_end','contacts','permanent_file','engagement'].map(c=>sub(c,'Client document'))});
   assert.equal(r.milestones.data_entry_completed,true,'all nine submitted means data entry is complete');
   assert.equal(r.milestones.fully_approved,false,'but nothing is approved, and the chart and opening TB are still outstanding');

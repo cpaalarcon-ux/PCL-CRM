@@ -15,7 +15,7 @@ test('the source must be something a reviewer can open or look up',()=>{
 });
 test('required facts depend on the entity type; a sole proprietor needs an ID, not a registration number',()=>{
  const co=requiredFor('Limited company').map(f=>f.key),sp=requiredFor('Sole proprietor').map(f=>f.key);
- assert.ok(co.includes('registration_number')&&co.includes('incorporation_date')&&!co.includes('national_id'));
+ assert.ok(co.includes('registration_number')&&!co.includes('incorporation_date')&&!co.includes('national_id'));
  assert.ok(sp.includes('national_id')&&!sp.includes('registration_number')&&!sp.includes('incorporation_date'));
 });
 test('readiness lists exceptions only: missing, waiting, statement-only and differing facts',()=>{

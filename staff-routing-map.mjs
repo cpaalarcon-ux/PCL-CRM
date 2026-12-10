@@ -3,7 +3,7 @@
 // Once approved, every purchase row with that routing code and an invoice date inside the mapping is mapped automatically as "Mapped, awaiting review". Nothing is posted.
 const e0=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const day=v=>v?String(v).slice(0,10):'';
-export const ROUTING_NOTE='A routing code says which of the client\'s accounts a purchase, sale or payroll line belongs to. Approve it once and every row with that code is mapped automatically for the dates it covers, ready for review. Rows with no approved mapping, or more than one, are listed with the reason. Nothing is posted by a mapping.';
+export const ROUTING_NOTE='A routing code says which of the client\'s accounts a purchase, sale or payroll line belongs to. For purchases, an approved routing and TB code pair applies to the invoice dates it covers. Both uploaded codes are required for automatic mapping. Rows with no approved mapping, or more than one, are listed with the reason. Nothing is posted by a mapping.';
 export function mapRows(maps,{me,esc=e0}){
  const mine=me?.staff_id,leader=['PARTNER','MANAGER'].includes(me?.category_code),partner=me?.category_code==='PARTNER';
  return (maps||[]).map(m=>{
@@ -20,7 +20,7 @@ export function queueRows(queue,{esc=e0}={}){
  return pairs.map(x=>`<tr data-state="${esc(x.state)}"><td><b>${esc(x.routing_code)}</b></td><td>${esc(x.tb_code)}${x.account_name?` · ${esc(x.account_name)}`:''}</td><td>${esc(x.rows)}</td><td>${esc(x.first_date)}${x.last_date!==x.first_date?' to '+esc(x.last_date):''}</td><td>${esc(x.state)}${x.drafted_by_name?`<small>Proposed by ${esc(x.drafted_by_name)}</small>`:''}</td><td>${queue.can_propose&&!x.draft_id?`<button type="button" data-rm="suggest" data-rc="${esc(x.routing_code)}" data-tb="${esc(x.tb_code)}">Propose this mapping</button>`:''}</td></tr>`).join('');
 }
 // Supplier aliases (build 2899, amendment F): which approved routing code and TB item code a supplier's exact text uses. An alias never approves a pair; it is dated and never edited.
-export const ALIAS_NOTE='An alias tells the system that a supplier name, written exactly like this on the invoices, uses a routing code and TB item code you have already approved. Only an exact match after trimming and ignoring capitals, spaces and punctuation maps a row; similar names never do. An alias cannot approve a pair, and a Partner who did not propose it must approve it.';
+export const ALIAS_NOTE='Supplier aliases are retained in the register. Automatic purchase mapping uses both codes supplied by the file and the dated Partner-approved pair.';
 export function aliasRows(list,{me,esc=e0}={}){
  const mine=me?.staff_id,leader=['PARTNER','MANAGER'].includes(me?.category_code),partner=me?.category_code==='PARTNER';
  return (list||[]).map(x=>{
@@ -50,7 +50,7 @@ export function createRoutingMapUI(ctx){
    try{
     if(act==='add')add();
     else if(act==='alias-add')addAlias();
-    else if(act==='alias-approve')modal('Approve alias',form('<p class="info full">You did not propose this. Approve only after checking that this supplier text always belongs to this routing code and TB item code. The alias does not approve the pair itself; the pair is already approved. Rows still unmapped will map automatically for review.</p>','Approve'),()=>request({action:'routing_map_alias_approve',client_id:cid,alias_id:id,revision:rev}),()=>open(cid),{refreshWorkspace:false,pendingLabel:'Approving…',pendingMessage:'Approving the alias.'});
+    else if(act==='alias-approve')modal('Approve alias',form('<p class="info full">You did not propose this. Approve only after checking that this supplier text always belongs to this routing code and TB item code. The pair is already approved. This alias entry records supplier text for reference.</p>','Approve'),()=>request({action:'routing_map_alias_approve',client_id:cid,alias_id:id,revision:rev}),()=>open(cid),{refreshWorkspace:false,pendingLabel:'Approving…',pendingMessage:'Approving the alias.'});
     else if(act==='alias-end')modal('End alias',form(field('effective_to','Last day it applies *','','date')+`<label class="full">Why? *<textarea name="reason" required minlength="10" maxlength="500"></textarea></label>`,'End'),f=>request({action:'routing_map_alias_end',client_id:cid,alias_id:id,revision:rev,effective_to:f.get('effective_to'),reason:f.get('reason')}),()=>open(cid),{refreshWorkspace:false,pendingLabel:'Ending…',pendingMessage:'Ending the alias.'});
     else if(act==='alias-withdraw')modal('Withdraw alias',form('<p class="info full">Rows already mapped keep their account, but no new row is mapped by this alias.</p><label class="full">Why? *<textarea name="reason" required minlength="10" maxlength="500"></textarea></label>','Withdraw'),f=>request({action:'routing_map_alias_withdraw',client_id:cid,alias_id:id,revision:rev,reason:f.get('reason')}),()=>open(cid),{refreshWorkspace:false,pendingLabel:'Withdrawing…',pendingMessage:'Withdrawing the alias.'});
     else if(act==='copy')copyFrom();
@@ -76,8 +76,12 @@ export function createRoutingMapUI(ctx){
  }
  function add(){
   const codes=(cur.payroll_codes||[]).map(x=>[x.code,`${x.code} · ${x.label}`]);
-  modal('Propose a mapping',form(select('module','For *',['Purchases','Sales','Payroll'],'Purchases','Choose')+field('routing_code','Routing code * (for payroll, one of: '+(codes.map(c=>c[0]).join(', '))+')','','text')+field('item_code','TB item code (optional: only to choose between several accounts for one purchase code)','','text')+select('erp_account_code','Client account *',accountList(),'','Choose an account')+field('effective_from','Applies from *','','date')+field('effective_to','Applies to (leave blank if open)','','date')+field('label','Note (optional)','','text'),'Propose'),
-   f=>request({action:'routing_map_propose',client_id:cid,module:f.get('module'),routing_code:f.get('routing_code'),item_code:f.get('item_code')||null,erp_account_code:f.get('erp_account_code'),effective_from:f.get('effective_from'),effective_to:f.get('effective_to')||null,label:f.get('label')||null}),()=>open(cid),{refreshWorkspace:false});
+  modal('Propose a mapping',form(select('module','For *',['Purchases','Sales','Payroll'],'Purchases','Choose')+field('routing_code','Routing code * (for payroll, one of: '+(codes.map(c=>c[0]).join(', '))+')','','text')+field('item_code','TB item code (required for Purchases)','','text')+select('erp_account_code','Client account *',accountList(),'','Choose an account')+field('effective_from','Applies from *','','date')+field('effective_to','Applies to (leave blank if open)','','date')+field('label','Note (optional)','','text'),'Propose'),
+   f=>{
+    const module=f.get('module'),itemCode=String(f.get('item_code')||'').trim();
+    if(module==='Purchases'&&!itemCode)throw Error('Enter the TB item code to propose the exact purchase pair.');
+    return request({action:'routing_map_propose',client_id:cid,module,routing_code:f.get('routing_code'),item_code:itemCode||null,erp_account_code:f.get('erp_account_code'),effective_from:f.get('effective_from'),effective_to:f.get('effective_to')||null,label:f.get('label')||null});
+   },()=>open(cid),{refreshWorkspace:false});
  }
  // From a client's own Client Setup screen the id is given and that client's map opens; from the Settings register no client is named, so one is chosen first.
  async function handle(action,id){

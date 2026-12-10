@@ -1,5 +1,5 @@
 // Connected V3 controls. Every command is authorised again on the server.
-import {familyOf} from './staff-legal-structure.mjs?v=20261110-taxrole-v3';
+import {familyOf} from './staff-legal-structure.mjs?v=20261110-taxrole-v3&subopt=20261130-v2';
 import {applyFields} from './staff-drafts.mjs?v=20261119-drafts2-v1';
 import {stockMethodChoices,stockCountChoices,stockPolicyStartDate} from './staff-stock-policy.mjs?v=20261028-stock-settings-date';
 import {businessActivityChoices,businessActivityName,suggestedIndustryPack} from './staff-business-activities.mjs?v=20261121-coa-v1';
@@ -8,16 +8,22 @@ import {createScopeUI} from './staff-engagement-scope.mjs?v=20261121-scope-v1';
 import {createOnboardingAllocUI} from './staff-onboarding-alloc.mjs?v=20261209-onb-v1&screen=20261211-v1&names=20261127-v1';
 import {createClientTeamUI} from './staff-client-team.mjs?v=20261212-team-v2';
 import {createUnderstandingUI} from './staff-understanding.mjs?v=20261121-und-v1';
+import {createGlanceUI} from './staff-client-glance.mjs?v=20261130-glance-v5';
 import {createKycGridUI} from './staff-kyc-grid.mjs?v=20261122-loc-v1';
 import {createComplianceUI} from './staff-compliance.mjs?v=20261121-comply-v1';
 import {createAmlUI} from './staff-aml.mjs?v=20261121-fill-v1';
 import {createServiceSetupUI} from './staff-service-setup.mjs?v=20261121-wiz-v1';
-import {panelHtml,queueHtml,collectSubmit,collectDecisions} from './staff-setup-review.mjs?v=20261116-setupreview-v1&rev=20261119-nav&all=20261126-v1&names=20261127-v1';
-import {bulkSubmitHtml,collectBulk,bulkResultHtml,filterRows,tickShown} from './staff-setup-bulk.mjs?v=20261126-v1&min=20261127-v1';
-import {setupChecklistHtml} from './staff-setup-checklist.mjs?v=20261125-checklist-v1';
-import {queueHtml as tasksQueueHtml,queueBody as tasksQueueBody,configurationHtml} from './staff-setup-tasks.mjs?v=20261116-choices-v1';
+import {runHtml} from './staff-onboarding-run.mjs?v=20261128-v3&clientqueue=20261130-v1';
+import {queueHtml as acceptQueueHtml,packHtml as acceptPackHtml} from './staff-acceptance.mjs?v=20261128-v1';
+import {lettersHtml,linkHtml,linkDoneHtml} from './staff-engagement-letters.mjs?v=20261128-v1';
+import {panelHtml,queueHtml,collectSubmit,collectDecisions,readyHtml,readyDoneHtml} from './staff-setup-review.mjs?v=20261116-setupreview-v1&rev=20261119-nav&all=20261126-v1&names=20261127-v1&ready=20261127-v1';
+import {bulkSubmitHtml,collectBulk,bulkResultHtml,showScreen,tickShown,untickAll,BULK_MAX} from './staff-setup-bulk.mjs?v=20261126-v1&min=20261127-v1&screen=20261127-v1';
+import {setupChecklistHtml} from './staff-setup-checklist.mjs?v=20261125-checklist-v1&intake=1';
+import {queueHtml as tasksQueueHtml,queueBody as tasksQueueBody,configurationHtml,filterTasks,fullTaskDetail} from './staff-setup-tasks.mjs?v=20261116-choices-v1&details=1';
+import {createReadinessQueue} from './staff-readiness-queue.mjs?v=1';
+import {bindListTransfer,listTransferHtml} from './staff-list-transfer.mjs?v=2';
 import {createClientChoicesUI} from './staff-client-choices.mjs?v=20261116-choices-v1';
-import {createBulkSetupUI} from './staff-bulk-setup.mjs?v=20261116-dates-v1&rev=20261119-nav';
+import {createBulkSetupUI} from './staff-bulk-setup.mjs?v=20261116-dates-v1&rev=20261119-nav&charts=20261128-v1&ops=20261128-v1&run=20261128-v2&batch=20261128-v1&clientqueue=20261130-v1';
 import {createServiceCategoriesUI} from './staff-service-categories.mjs?v=20261116-dates-v1';
 import {nextSetupStep} from './staff-setup-order.mjs?v=20261119-stock-v1';
 import {booksPackHtml,booksGapBanner,approvalModalHtml,bindReasonGate,missingItems,BOOKS_PACK_CONFIRM} from './staff-books-pack.mjs?v=20261119-stock-v1';
@@ -25,7 +31,8 @@ export function createImprovementUI(ctx){
  const {$,esc,field,select,form,modal,request,notice,shortDate,today,projectName}=ctx,d=()=>ctx.data(),me=()=>d().me,leader=()=>['PARTNER','MANAGER'].includes(me().category_code),reviewer=()=>['PARTNER','MANAGER','SUPERVISOR'].includes(me().category_code);
  const money=v=>v==null?'Not supplied':new Intl.NumberFormat('en-KE',{style:'currency',currency:'KES'}).format(Number(v)),button=(a,l,id='',extra='')=>`<button type="button" data-v3="${a}" data-id="${esc(id)}" ${extra}>${esc(l)}</button>`,area=(n,l,v='')=>`<label class="full">${esc(l)}<textarea name="${n}" maxlength="4000" required>${esc(v)}</textarea></label>`,table=(h,rows)=>`<div class="scroll"><table><thead><tr>${h.map(x=>`<th>${esc(x)}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map(v=>`<td>${v??''}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
  const day=v=>String(v||'').slice(0,10),close=()=>{if($('#editor').open)$('#editor').close();},show=(...a)=>{close();modal(...a);},send=(action,extra={})=>f=>request({action,...extra,...Object.fromEntries(f)}),docs=pid=>d().documents.filter(x=>x.project_id===pid).map(x=>[x.document_id,x.file_name]);
- let clientData=null,projectData=null,stockData=null,bankData=null,activityPreview=null;
+ const readinessQueue=createReadinessQueue({$,esc,request,show,notice});
+ let clientData=null,projectData=null,stockData=null,bankData=null;
  const setup=createServiceSetupUI(ctx);
  const choices=createClientChoicesUI({...ctx,show:(...a)=>show(...a)});
  const bulk=createBulkSetupUI({...ctx,show:(...a)=>show(...a)});
@@ -34,6 +41,7 @@ export function createImprovementUI(ctx){
  const onboardingAlloc=createOnboardingAllocUI(ctx);
  const team=createClientTeamUI(ctx);
  const understanding=createUnderstandingUI(ctx);
+ const glance=createGlanceUI(ctx);
  const master=createClientMasterUI(ctx,{show:(...a)=>show(...a),button,templateBlock:t=>setup.clientTypeBlock(t),scopeButton:id=>scope.button(id)});
  const grid=createKycGridUI(ctx,{show:(...a)=>show(...a),openList:id=>master.open(id)});
  const aml=createAmlUI(ctx,{show:(...a)=>show(...a)});
@@ -60,27 +68,159 @@ export function createImprovementUI(ctx){
   const f=$('#setupSectionsForm');if(f)f.onsubmit=async e=>{e.preventDefault();const sections=collectSubmit(f);if(!sections.length){notice('Tick at least one section to submit.',true);return;}
    try{await request({action:'client_setup_section_submit',client_id:id,sections});notice('Submitted for review. You can carry on.');await setupReview(id);}catch(err){notice(err.message,true);}};
  }
+ async function setupAssignments(){
+  const r=await request({action:'client_setup_assignments_read'});
+  const formOpen=r.can_open?`<details><summary>Open setup assignments</summary><form id="setupAssignmentOpen" class="grid">
+   <label class="full">Client IDs (from the queue export)<textarea name="clients" required rows="4" placeholder="Paste one Client ID per line"></textarea></label>
+   <label>Preparer login ID<input name="preparer" required maxlength="40"></label>
+   <label>Reviewer login ID<input name="reviewer" required maxlength="40"></label>
+   <label class="full">Preparation instructions<textarea name="instructions" required rows="3" maxlength="1000"></textarea></label>
+   <button type="submit" class="primary">Open assignments</button></form></details>`:'';
+  const rows=r.rows.map(w=>{
+   const prep=w.state==='Prepare'&&w.preparer_id===r.staff_id,review=w.state==='Review'&&w.reviewer_id===r.staff_id;
+   const controls=prep||review?`<form data-setup-assignment="${esc(w.assignment_id)}" data-rev="${esc(w.revision)}">
+    <label>${prep?'Preparation note':'Review note'}<textarea name="note" rows="2" required maxlength="1000"></textarea></label>
+    ${prep?'<button type="submit" value="submit">Send to reviewer</button>':'<button type="submit" value="return">Return to preparer</button> <button type="submit" class="primary" value="complete">Complete review</button>'}</form>`:'';
+   return `<tr><td><button type="button" data-v3="setup-review" data-id="${esc(w.client_id)}">${esc(w.company_name)}</button><small>${esc(w.instructions)}</small></td>
+    <td>${esc(w.preparer_name)}<small>${esc(w.preparation_note||'')}</small></td>
+    <td>${esc(w.reviewer_name)}<small>${esc(w.review_note||'')}</small></td><td>${esc(w.state)}${controls}</td></tr>`;
+  }).join('');
+  show('Client setup assignments',`<p>Prepare and review client setup before an engagement or Opening Trial Balance is ready. Section, KYC and chart approvals are recorded in their own workflows.</p>
+   <button type="button" data-v3="setup-tasks">Set-up to-do list</button>${formOpen}
+   ${rows?`<div class="scroll"><table><thead><tr><th>Client</th><th>Preparer</th><th>Reviewer</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p>No client setup assignments.</p>'}`);
+  const host=$('#editorBody');
+  host.querySelectorAll('#setupAssignmentOpen, [data-setup-assignment]').forEach(f=>{f.onsubmit=async e=>{
+   e.preventDefault();
+   const submit=e.submitter, values=new FormData(f);
+   if(!submit)return;
+   const buttons=[...f.querySelectorAll('button[type="submit"]')];buttons.forEach(b=>b.disabled=true);
+   try{
+    if(f.id==='setupAssignmentOpen'){
+     const out=await request({action:'client_setup_assignments_open',client_ids:values.get('clients').trim().split(/[\s,]+/),preparer_login:values.get('preparer'),reviewer_login:values.get('reviewer'),instructions:values.get('instructions')});
+     await setupAssignments();notice(`Opened ${out.opened.length} assignments. ${out.already.length} already existed.`);
+    }else{
+     await request({action:'client_setup_assignment_progress',assignment_id:f.dataset.setupAssignment,revision:f.dataset.rev,step:submit.value,note:values.get('note')});
+     await setupAssignments();notice('Setup assignment updated.');
+    }
+   }catch(err){notice(err.message,true);buttons.forEach(b=>b.disabled=false);}
+  };});
+ }
  async function setupTasks(){
   const res=await request({action:'client_setup_tasks_read'});
-  show('Set-up to-do list',tasksQueueHtml(res,{esc}));
-  const host=$('#editorBody'),repaint=()=>{const list=host.querySelector('#setupTaskList');if(list)list.innerHTML=tasksQueueBody(res,{esc,search:host.querySelector('#setupTaskSearch')?.value||'',who:host.querySelector('#setupTaskWho')?.value||''});};
+  const title='Set-up to-do list',clientKey='Client ID';
+  show(title,'<div class="actions"><button type="button" data-v3="setup-assignments">Client setup assignments</button><button type="button" data-v3="readiness-queue">Client readiness queue</button></div>'+listTransferHtml({importLabel:'Import client selection (CSV)'})+tasksQueueHtml(res,{esc}));
+  const host=$('#editorBody'),filters=()=>({search:host.querySelector('#setupTaskSearch').value,who:host.querySelector('#setupTaskWho').value});
+  const refresh=bindListTransfer(host,{title,headers:['Client','What is not finished','Details','Your part','Items',clientKey],
+   rows:()=>filterTasks(res.tasks,filters()).map(t=>[t.company_name,t.title,fullTaskDetail(t),t.who==='Reviewer'?'Review':'Prepare',t.count||1,t.client_id]),
+   importColumn:clientKey,onImport:ids=>setupBulk(ids),notice});
+  const repaint=()=>{host.querySelector('#setupTaskList').innerHTML=tasksQueueBody(res,{esc,...filters()});refresh();};
   host.querySelector('#setupTaskSearch')?.addEventListener('input',repaint);host.querySelector('#setupTaskWho')?.addEventListener('change',repaint);
  }
 
- async function setupBulk(){
+ async function setupApproveReady(){
+  const r=await request({action:'client_setup_section_approve_ready',dry_run:true});
+  show('Approve all ready',readyHtml(r,{esc}));
+  const host=$('#editorBody'),ok=host.querySelector('#readyConfirm'),go=host.querySelector('#readyApply'),note=host.querySelector('#readyNote');
+  const sync=()=>{if(go)go.disabled=!(ok?.checked&&String(note?.value||'').trim().length>=10);};
+  ok?.addEventListener('change',sync);note?.addEventListener('input',sync);
+  if(go)go.onclick=async()=>{go.disabled=true;try{const out=await request({action:'client_setup_section_approve_ready',dry_run:false,note:note.value});show('Approve all ready',readyDoneHtml(out,{esc}));notice('Approved.');}catch(err){notice(err.message,true);go.disabled=false;}};
+ }
+
+ async function onboardingRun(){
+  const r=await request({action:'client_setup_onboarding_run'});
+  const title='Onboarding queue',clientKey='Client ID';
+  show(title,listTransferHtml({importLabel:'Import client selection (CSV)'})+runHtml(r,{esc}));
+  const host=$('#editorBody');
+  const stages=new Map((r.stages||[]).map(s=>[s.key,s]));
+  bindListTransfer(host,{title,headers:['Client','Next step','Details',clientKey],
+   rows:()=> (r.rows||[]).filter(x=>x.stage!=='DONE').map(x=>[x.company_name,stages.get(x.stage)?.label||x.stage,stages.get(x.stage)?.help||'',x.client_id]),
+   importColumn:clientKey,onImport:ids=>setupBulk(ids),notice});
+  host.querySelectorAll('[data-run-client]').forEach(b=>b.onclick=()=>openFile(b.dataset.runClient,'glance'));
+  host.querySelectorAll('[data-run-go]').forEach(b=>b.onclick=async()=>{
+   const go=b.dataset.runGo,op=b.dataset.runOp||'';
+   if(go==='setup-bulk')await setupBulk();else if(go==='setup-approve-ready')await setupApproveReady();else if(go==='engagement-letters')await engagementLetters();else if(go==='bulk-setup'){
+    const stage=b.dataset.runStage,rows=(r.rows||[]).filter(row=>stage?row.stage===stage:['SEND','CHART_PREPARE'].includes(row.stage));
+    await bulk.open(op,rows.map(row=>row.client_id));
+   }else if(go==='acceptance')await acceptanceQueue();
+  });
+ }
+
+ async function acceptanceQueue(){
+  const r=await request({action:'client_setup_acceptance_queue'});
+  show('Client acceptance',acceptQueueHtml(r,{esc,shortDate}));
+  const host=$('#editorBody');
+  host.querySelectorAll('[data-accept-open]').forEach(b=>b.onclick=()=>acceptancePack(b.dataset.acceptOpen));
+  host.querySelector('#acceptPickGo')?.addEventListener('click',()=>{const v=host.querySelector('#acceptPick')?.value;if(v)acceptancePack(v);else notice('Choose a client.',true);});
+ }
+ async function acceptancePack(clientId){
+  const s=await request({action:'client_setup_acceptance_read',client_id:clientId});
+  show('Client acceptance',acceptPackHtml(s,{esc,shortDate})+'<div class="actions"><button type="button" id="acceptBack">Back to the list</button></div>');
+  const host=$('#editorBody');
+  host.querySelector('#acceptBack')?.addEventListener('click',acceptanceQueue);
+  host.querySelector('#acceptSubmit')?.addEventListener('click',async e=>{e.target.disabled=true;try{await request({action:'client_setup_acceptance_submit',client_id:clientId,note:host.querySelector('#acceptSubmitNote')?.value||''});notice('Submitted for the Manager.');await acceptancePack(clientId);}catch(err){notice(err.message,true);e.target.disabled=false;}});
+  host.querySelector('#acceptDecide')?.addEventListener('click',async e=>{e.target.disabled=true;try{await request({action:'client_setup_acceptance_decide',pack_id:e.target.dataset.pack,decision:host.querySelector('#acceptDecision').value,note:host.querySelector('#acceptNote').value});notice('Recorded.');await acceptancePack(clientId);}catch(err){notice(err.message,true);e.target.disabled=false;}});
+ }
+
+ async function engagementLetters(state=''){
+  const r=await request({action:'engagement_letters_list',state});
+  show('Engagement letters',lettersHtml(r,{esc,state}));
+  const host=$('#editorBody');
+  host.querySelectorAll('[data-letter-state]').forEach(b=>b.onclick=()=>engagementLetters(b.dataset.letterState));
+  host.querySelector('#letterShowAll')?.addEventListener('click',()=>engagementLetters(''));
+  host.querySelector('#letterLinkReady')?.addEventListener('click',async()=>{
+   const d=await request({action:'engagement_letters_link_ready',dry_run:true});
+   show('Link uploaded letters',linkHtml(d,{esc})+'<div class="actions"><button type="button" id="letterBack">Back to the list</button></div>');
+   const ok=host.querySelector('#letterConfirm'),go=host.querySelector('#letterApply'),note=host.querySelector('#letterNote');
+   const sync=()=>{if(go)go.disabled=!(ok?.checked&&String(note?.value||'').trim().length>=10);};
+   ok?.addEventListener('change',sync);note?.addEventListener('input',sync);
+   host.querySelector('#letterBack')?.addEventListener('click',()=>engagementLetters(''));
+   if(go)go.onclick=async()=>{go.disabled=true;try{const out=await request({action:'engagement_letters_link_ready',dry_run:false,note:note.value});show('Link uploaded letters',linkDoneHtml(out,{esc}));notice('Linked.');}catch(err){notice(err.message,true);go.disabled=false;}};
+  });
+ }
+
+ async function setupBulk(importedIds=null){
   const list=(d().clients||[]).filter(c=>c.record_status!=='Archived').slice().sort((x,y)=>String(x.company_name).localeCompare(String(y.company_name)));
-  show('Send set-up for approval',bulkSubmitHtml(list,esc));
+  const imported=new Set(importedIds||[]);
+  if(importedIds){
+   if(imported.size>BULK_MAX)throw new Error(`Keep at most ${BULK_MAX} distinct clients per import.`);
+   if(list.filter(c=>imported.has(c.client_id)).length!==imported.size)throw new Error('Some client references are unavailable. Export a fresh list and try again.');
+  }
+  const shown=importedIds?list.filter(c=>imported.has(c.client_id)):list;
+  show('Send set-up for approval',(importedIds?`<p class="info">${imported.size} clients selected from your CSV. Check the selection, then choose which sections to send for review.</p>`:'')+bulkSubmitHtml(shown,esc));
   const host=$('#editorBody'),f=host.querySelector('#setupBulkForm'),count=()=>{host.querySelector('#setupBulkCount').textContent=[...f.querySelectorAll('input[name="bulk_client"]')].filter(x=>x.checked).length+' ticked';};
-  host.querySelector('#setupBulkSearch')?.addEventListener('input',e=>filterRows(host,e.target.value));
-  host.querySelector('#setupBulkAll')?.addEventListener('change',e=>{tickShown(host,e.target.checked);count();});
+  if(importedIds){
+   for(const box of f.querySelectorAll('input[name="bulk_client"]'))box.checked=imported.has(box.value);
+   for(const box of f.querySelectorAll('input[name="bulk_section"]'))box.checked=false;
+   count();
+  }
+  const view={page:0},draw=()=>{const r=showScreen(host,{term:host.querySelector('#setupBulkSearch')?.value||'',size:host.querySelector('#setupBulkSize')?.value,page:view.page});view.page=r.page;host.querySelector('#setupBulkRange').textContent=r.total?`Showing ${r.from}-${r.to} of ${r.total}`:'No clients match';host.querySelector('#setupBulkPrev').disabled=r.page<=0;host.querySelector('#setupBulkNext').disabled=r.page>=r.pages-1;host.querySelector('#setupBulkAll').checked=false;};
+  host.querySelector('#setupBulkSearch')?.addEventListener('input',()=>{view.page=0;draw();});
+  host.querySelector('#setupBulkSize')?.addEventListener('change',()=>{view.page=0;draw();});
+  host.querySelector('#setupBulkPrev')?.addEventListener('click',()=>{view.page--;draw();});
+  host.querySelector('#setupBulkNext')?.addEventListener('click',()=>{view.page++;draw();});
+  host.querySelector('#setupBulkAll')?.addEventListener('change',e=>{const skipped=tickShown(host,e.target.checked);count();if(skipped)notice(`Only ${BULK_MAX} clients can be sent at a time, so ${skipped} on this screen were left unticked.`,true);});
+  host.querySelector('#setupBulkNone')?.addEventListener('click',()=>{untickAll(host);host.querySelector('#setupBulkAll').checked=false;count();});
   f?.addEventListener('change',e=>{if(e.target.name==='bulk_client')count();});
-  if(f)f.onsubmit=async e=>{e.preventDefault();const body=collectBulk(f);if(!body.client_ids.length){notice('Tick at least one client.',true);return;}if(!body.sections.length){notice('Tick at least one section.',true);return;}
+  draw();
+  if(f)f.onsubmit=async e=>{e.preventDefault();const body=collectBulk(f);if(!body.client_ids.length){notice('Tick at least one client.',true);return;}if(body.client_ids.length>BULK_MAX){notice(`Choose at most ${BULK_MAX} clients at a time. ${body.client_ids.length} are ticked.`,true);return;}if(!body.sections.length){notice('Tick at least one section.',true);return;}
    try{const out=await request({action:'client_setup_section_submit_many',...body});show('Submitted for review',bulkResultHtml(out,esc));}catch(err){notice(err.message,true);}};
  }
  async function setupQueue(){
   const q=await request({action:'client_setup_review_queue'});
-  show('Review pending setup',queueHtml(q,{esc,shortDate}));
-  const host=$('#editorBody'),act=async outcome=>{const groups=collectDecisions(host,outcome);if(!groups.length){notice('Tick at least one section.',true);return;}
+  const title='Review pending setup',reviewKey='Review reference';
+  show(title,listTransferHtml({importLabel:'Import review selection (CSV)'})+queueHtml(q,{esc,shortDate}));
+  const host=$('#editorBody');
+  bindListTransfer(host,{title,headers:['Client','Section','Source','Submitted by','Submitted on','Review status',reviewKey],
+   rows:()=>q.clients.flatMap(c=>c.sections.map(s=>[c.company_name,s.label,s.source_kind,s.submitted_by_name,shortDate(s.submitted_at),s.edited_since_submission?'Changed since submission':s.mine&&!q.sole_partner?'Needs a different reviewer':'Pending review',c.client_id+'|'+s.code])),
+   importColumn:reviewKey,onImport:keys=>{
+    const boxes=[...host.querySelectorAll('input[data-pick]:not(:disabled)')],wanted=new Set(keys);
+    const available=boxes.filter(b=>wanted.has(b.dataset.pick));
+    if(available.length!==wanted.size)throw new Error('Some sections are no longer available for you to review. Export a fresh list and retain only your review rows.');
+    for(const box of boxes)box.checked=wanted.has(box.dataset.pick);
+    host.querySelector('#setupPickAll').checked=boxes.every(b=>b.checked);
+    notice(`${available.length} sections selected. Review them before recording a decision.`);
+   },notice});
+  const act=async outcome=>{const groups=collectDecisions(host,outcome);if(!groups.length){notice('Tick at least one section.',true);return;}
    try{for(const g of groups)await request({action:'client_setup_section_decide',client_id:g.client_id,decisions:g.decisions});notice(outcome==='Approved'?'Approved.':'Returned with your comments.');await setupQueue();}catch(err){notice(err.message,true);}};
   const all=$('#setupPickAll');if(all)all.onchange=()=>host.querySelectorAll('input[data-pick]:not(:disabled)').forEach(b=>{b.checked=all.checked;});
   const ok=$('#setupApprove'),back=$('#setupReturn');if(ok)ok.onclick=()=>act('Approved');if(back)back.onclick=()=>act('Returned');
@@ -94,7 +234,7 @@ export function createImprovementUI(ctx){
   const hasPolicy=r.policies.length>0,dependencyList=r.dependencies?.length?table(['Configured workflow','Enabled by','Sources'],r.dependencies.map(x=>[esc(x.label),esc((x.caused_by||[]).join(', ')),esc(x.source_count)])):'<p class="muted">No current dependency is configured by the dated activity/obligation map.</p>',pending=(r.setup_changes||[]).filter(x=>x.status==='Pending review'),obligationRows=(r.obligations||[]).filter(x=>x.profile_status==='Verified');
   return {setup:`${setupChecklistHtml({r,id,pending,isLeader:leader(),isReviewer:reviewer(),esc,button})}${configurationHtml(cfg,{esc})}${r.activities.length?'':'<p class="info">Add one or more dated business activities before configuring stock or contract work.</p>'}<details class="setup-advanced"><summary>Details and history</summary><h3>Activities</h3>${table(['Activity','Pack / income stream','Effective','Turnover share','Evidence'],r.activities.map(x=>[esc(x.activity_name),esc(x.pack_code+' / '+x.income_stream),shortDate(x.effective_from)+' – '+(x.effective_to?shortDate(x.effective_to):'Ongoing'),x.turnover_share==null?'Not allocated':esc(x.turnover_share)+'%',esc(x.evidence)]))}<h3>Current dependency map</h3><p class="muted">Map ${esc(r.dependency_map?.[0]?.version_label||'not released')} · ${esc(r.dependency_map?.[0]?.status||'unavailable')} · one workflow appears once even when multiple selections enable it.</p><p class="muted">Dependency links describe configured work. Filing tasks still require confirmed registration, applicability, client status, evidence and the linked firm.</p>${dependencyList}<h3>Setup changes waiting for review</h3>${pending.length?table(['Submitted','Requested impact','Action'],pending.map(x=>[shortDate(x.submitted_at),esc((x.preview?.activities_to_add||[]).map(y=>y.activity_name).join(', ')||'End activity')+(x.preview?.activities_to_end?.length?' · end '+x.preview.activities_to_end.map(y=>y.activity_name).join(', '):''),leader()&&x.submitted_by!==me().staff_id?button('activity-review','Review & apply',x.change_id):'Waiting for an independent Manager / Partner'])):'<p class="muted">No activity changes are waiting for review.</p>'}<h3>Verified reporting periods</h3>${table(['Period','Internal / return / payment deadline','Rule evidence'],r.periods.map(x=>[shortDate(x.starts_on)+' – '+shortDate(x.ends_on),[x.internal_due_date,x.return_due_date,x.payment_due_date].map(v=>v?shortDate(v):'Not set').join(' / '),esc(x.deadline_rule_reference)]))}<h3>Stock settings history</h3><p class="muted">Stock methods and count schedules are per activity. Purchase mapping uses the method in force on each invoice date.</p>${table(['Activity','Stock method','Count frequency','Effective from'],r.policies.map(x=>[esc(r.activities.find(a=>a.activity_id===x.activity_id)?.activity_name),esc(x.inventory_method),esc(x.count_frequency),shortDate(x.effective_from)]))}${r.partners.length?'<h3>Partner agreement windows</h3>'+table(['Partner / recipient','Share','Period','Agreement'],r.partners.map(x=>[esc(x.partner_name+' / '+x.recipient_type),esc(x.profit_percentage)+'%',shortDate(x.effective_from)+' – '+shortDate(x.effective_to),esc(x.agreement_reference)])):''}</details>`,tax:`<h3>Active tax obligations</h3>${obligationRows.length?table(['Obligation','Registered / applies / client status','Effective','Firm handles'],obligationRows.map(x=>[esc(x.obligation_code),esc(x.registered+' / '+x.applicable+' / '+x.client_status),shortDate(x.effective_from)+' – '+shortDate(x.effective_to),esc((x.handling_firm_ids||[]).map(fid=>d().firms.find(f=>f.firm_id===fid)?.firm_code||'Firm').join(', ')||'No linked firm selected')])):'<p class="muted">No verified dated obligations are active. Draft positions stay in the tax profile until an independent Manager or Partner verifies them.</p>'}`};
  }
- async function paintClientTab(tab,id){const host=$('#clientTabHost');if(host&&tab==='aml'&&host.dataset.id===id){await compliance.paintScope(host,id);return;}if(host&&tab==='understanding'&&host.dataset.id===id){await understanding.paint(host,id);return;}if(!host||!['setup','tax'].includes(tab))return;const r=await loadClient(id),cfg=tab==='setup'?await request({action:'client_setup_tasks_read',client_id:id}).catch(()=>null):null;
+ async function paintClientTab(tab,id){const host=$('#clientTabHost');if(host&&tab==='aml'&&host.dataset.id===id){await compliance.paintScope(host,id);return;}if(host&&tab==='understanding'&&host.dataset.id===id){await understanding.paint(host,id);return;}if(host&&tab==='glance'&&host.dataset.id===id){await glance.paint(host,id);return;}if(!host||!['setup','tax'].includes(tab))return;const r=await loadClient(id),cfg=tab==='setup'?await request({action:'client_setup_tasks_read',client_id:id}).catch(()=>null):null;
   const now=$('#clientTabHost');if(!now||now.dataset.tab!==tab||now.dataset.id!==id)return;now.innerHTML=clientParts(r,cfg,id)[tab];}
 const reviewerPick=list=>`<label class="full">Send to reviewer<select name="requested_reviewer_id"><option value="">Any Manager or Partner</option>${(list||[]).map(x=>`<option value="${esc(x.staff_id)}">${esc(x.full_name)} · ${esc(x.category_code==='PARTNER'?'Partner':'Manager')}</option>`).join('')}</select></label><p class="info full">Choose the Manager or Partner who knows this client or has time to review it. Leave it as "Any" and the first available one takes it. A Partner can always step in.</p>`;
 // Missing stock settings never block approval. Pressing Approve opens a modal that lists them and asks for a reason; Confirm Approval stays disabled until it is long enough.
@@ -130,13 +270,16 @@ async function chart(id){const r=await request({action:'v3_client_chart_read',cl
   show('Client chart of accounts',head+form(field('effective_from','Chart applies from *',day(r.effective_from),'date','required')+exceptions+extra+waiting+'<label class="full">Preparer note (optional)<textarea name="note" maxlength="2000"></textarea></label>'+reviewerPick(r.reviewers),cat==='ASSISTANT'?'Submit chart for check and approval':'Submit chart for independent review')+history,f=>{const extras=[...document.querySelectorAll('#editForm [data-code]')].map(el=>({code:el.dataset.code,reason:el.value}));if(f.get('extra_code'))extras.push({code:f.get('extra_code'),reason:f.get('extra_reason')||''});return request({action:'v3_client_chart_propose',client_id:id,effective_from:f.get('effective_from'),extra_accounts:extras,note:f.get('note'),requested_reviewer_id:f.get('requested_reviewer_id')||null});},()=>afterStep(id,'chart'));
  }
 function vatCats(){const c=clientData.client,have=new Set(c.vat_categories_sold||[]);show('VAT categories this client sells',form(`<p class="info full">Tick every VAT category the client sells. The ERP keeps one stock roll for each ticked category, flags sales or resale purchases in a category that is not ticked, and blocks the VAT month from locking until every ticked stock roll is approved.</p>`+['16%','8%','0%','Exempt'].map(x=>`<label class="check"><input type="checkbox" name="vat" value="${x}" ${have.has(x)?'checked':''}> ${x==='Exempt'?'Exempt supplies':x==='0%'?'Zero-rated (0%)':x+' VAT'}</label>`).join('')+stepNav('vat-cats',c.client_id),'Save VAT categories'),f=>request({action:'v3_vat_categories_save',client_id:c.client_id,revision:c.revision,vat_categories_sold:f.getAll('vat')}),()=>afterStep(c.client_id,'vat-cats'));}
- function identity(){const c=clientData.client;show('Confirm legal identity',form(((fam)=>c.legal_structure&&fam?`<input type="hidden" name="legal_entity_type" value="${esc(fam)}"><p class="info full"><b>${esc(c.legal_structure)}${c.legal_subtype?' · '+esc(c.legal_subtype):''}</b> → accounting family <b>${esc(fam)}</b>. The family follows the Legal structure; change it in Edit client (Managers and Partners, with a reason).</p>`:select('legal_entity_type','Legal entity type',['Limited company','Partnership','Sole proprietor','Non-profit organisation','Foreign branch','Co-operative society','Other legal entity'],c.legal_entity_type,'Missing — complete later')+(c.legal_structure?'':'<p class="info full">Tip: set the Legal structure and Subcategory in Edit client; the entity type then follows it automatically.</p>'))(familyOf(d().legal_structure_types||[],c.legal_structure,c.legal_subtype))+area('entity_evidence','Identity verification / registration reference',c.entity_evidence)+select('year_end_month','Financial year-end month',Array.from({length:12},(_,i)=>[String(i+1),new Intl.DateTimeFormat('en',{month:'long'}).format(new Date(2000,i,1))]),String(c.year_end_month||''))+field('year_end_day','Financial year-end day',c.year_end_day||'','number','min="1" max="31"')+select('predecessor_client_id','Predecessor entity if this is a new legal entity',d().clients.filter(x=>x.client_id!==c.client_id).map(x=>[x.client_id,x.company_name]),c.predecessor_client_id)+`<p class="info full">Missing profiles can be saved. Verified identity and year-end are required for a new activation. A different legal entity needs a new client, without transferring old invoices, tax losses or unfinished filings.</p>${stepNav('identity',c.client_id)}`),send('v3_identity_save',{client_id:c.client_id,revision:c.revision}),()=>afterStep(c.client_id,'identity'));}
+ function identity(){const c=clientData.client;const linked=(d().suite.leads||[]).filter(x=>x.client_id===c.client_id);
+  const lead=linked.length===1?linked[0]:null,month=c.year_end_month||lead?.expected_year_end;
+  const day=c.year_end_day||(month===lead?.expected_year_end?lead?.intake?.year_end_day:null);
+  show('Confirm legal identity',form(((fam)=>c.legal_structure&&fam?`<input type="hidden" name="legal_entity_type" value="${esc(fam)}"><p class="info full"><b>${esc(c.legal_structure)}${c.legal_subtype?' · '+esc(c.legal_subtype):''}</b> → accounting family <b>${esc(fam)}</b>. The family follows the Legal structure; change it in Edit client (Managers and Partners, with a reason).</p>`:select('legal_entity_type','Legal entity type',['Limited company','Partnership','Sole proprietor','Non-profit organisation','Foreign branch','Co-operative society','Other legal entity'],c.legal_entity_type,'Missing — complete later')+(c.legal_structure?'':'<p class="info full">Tip: set the Legal structure in Edit client; the entity type then follows it automatically.</p>'))(familyOf(d().legal_structure_types||[],c.legal_structure,c.legal_subtype))+area('entity_evidence','Identity verification / registration reference',c.entity_evidence)+select('year_end_month','Financial year-end month',Array.from({length:12},(_,i)=>[String(i+1),new Intl.DateTimeFormat('en',{month:'long'}).format(new Date(2000,i,1))]),String(month||''))+field('year_end_day','Financial year-end day',day||'','number','min="1" max="31"')+select('predecessor_client_id','Predecessor entity if this is a new legal entity',d().clients.filter(x=>x.client_id!==c.client_id).map(x=>[x.client_id,x.company_name]),c.predecessor_client_id)+(lead&&((!c.year_end_month&&month)||(!c.year_end_day&&day))?'<p class="info full">The year-end fields include details from the linked intake. Check them against the client record and enter the supporting reference before submitting.</p>':'')+`<p class="info full">Missing profiles can be saved. Verified identity and year-end are required for a new activation. A different legal entity needs a new client, without transferring old invoices, tax losses or unfinished filings.</p>${stepNav('identity',c.client_id)}`),send('v3_identity_save',{client_id:c.client_id,revision:c.revision}),()=>afterStep(c.client_id,'identity'));}
 function activity(){const id=clientData.client.client_id,existing=(clientData.activities||[]).filter(x=>!x.effective_to||day(x.effective_to)>=today());
   const optionHtml=businessActivityChoices().map(([value,label])=>`<option value="${esc(value)}">${esc(label)}</option>`).join(''),packOptions=['Wholesale','Retail','Hospitality','Consultancy','Construction','Agriculture','Transport','Technology','Manufacturing','MSME','Fuel and gas','Other'].map(x=>`<option>${esc(x)}</option>`).join(''),streamOptions=['Business','Farming','Rental','Interest','Other'].map(x=>`<option>${esc(x)}</option>`).join('');
   const row=()=>`<fieldset data-new-activity class="full"><legend>New activity</legend><label>Activity *<select name="activity_code" required><option value="">Choose activity…</option>${optionHtml}</select></label><label class="activity-other" hidden>Describe other activity *<input name="activity_other" maxlength="160"></label><label>Industry pack *<select name="pack_code">${packOptions}</select></label><label>Income stream *<select name="income_stream">${streamOptions}</select></label><label>Effective from *<input name="effective_from" type="date" value="${esc(today())}" required></label><label>Effective to<input name="effective_to" type="date"></label><label>Turnover share % (optional)<input name="turnover_share" type="number" min="0" max="100" step="0.0001"></label><label>Evidence reference *<input name="evidence" maxlength="2000" required></label><button type="button" data-remove-activity>Remove this activity</button></fieldset>`;
   const ends=existing.length?`<fieldset class="full"><legend>End existing activities (optional)</legend>${existing.map(x=>`<label class="obligation-choice"><input name="end_activity_ids" type="checkbox" value="${esc(x.activity_id)}"><span>${esc(x.activity_name)} · ${shortDate(x.effective_from)}</span></label>`).join('')}<label>Effective through<input name="end_on" type="date" min="${esc(today())}"></label><label>Reason for ending<input name="end_reason" maxlength="2000"></label></fieldset>`:'<p class="muted full">No existing activity rows are available to end.</p>';
   const help='<p class="info full">Select several new activities in one change. Each row keeps its own dates, income stream and optional turnover share. All activities are equal: a client can run wholesale, retail, construction, hotel and others at the same time, each with its own dates. If any shares are entered, active shares must total 100%. Review impact before submitting; a different Manager or Partner applies it.</p>';
-  show('Select dated business activities',form(`<div id="v3ActivityRows" class="full">${row()}</div><button type="button" id="v3AddActivity">+ Add another activity</button>${ends}${help}${stepNav('activity',id)}`,'Preview changes'),async f=>{const rows=[...document.querySelectorAll('[data-new-activity]')].map(el=>{const get=n=>el.querySelector(`[name="${n}"]`)?.value||'';return {activity_code:get('activity_code'),activity_name:get('activity_code')==='other'?get('activity_other'):'',pack_code:get('pack_code'),income_stream:get('income_stream'),effective_from:get('effective_from'),effective_to:get('effective_to'),turnover_share:get('turnover_share'),evidence:get('evidence')}});const end_activity_ids=f.getAll('end_activity_ids').map(String);activityPreview=await request({action:'v3_activities_preview',client_id:id,activities:rows,end_activity_ids,end_on:f.get('end_on'),end_reason:f.get('end_reason')});},()=>confirmActivity(id),{draft:{kind:'client_activity',key:'client:'+id,title:()=>`Client activities · ${clientData.client.company_name}`,client_id:id,meta:{client_id:id}}});
+  show('Select dated business activities',form(`<div id="v3ActivityRows" class="full">${row()}</div><button type="button" id="v3AddActivity">+ Add another activity</button>${ends}${help}${stepNav('activity',id)}`,'Preview changes'),async f=>{const rows=[...document.querySelectorAll('[data-new-activity]')].map(el=>{const get=n=>el.querySelector(`[name="${n}"]`)?.value||'';return {activity_code:get('activity_code'),activity_name:get('activity_code')==='other'?get('activity_other'):'',pack_code:get('pack_code'),income_stream:get('income_stream'),effective_from:get('effective_from'),effective_to:get('effective_to'),turnover_share:get('turnover_share'),evidence:get('evidence')}});const end_activity_ids=f.getAll('end_activity_ids').map(String);return request({action:'v3_activities_preview',client_id:id,activities:rows,end_activity_ids,end_on:f.get('end_on'),end_reason:f.get('end_reason')});},preview=>confirmActivity(id,preview),{refreshWorkspace:false,draft:{kind:'client_activity',key:'client:'+id,title:()=>`Client activities · ${clientData.client.company_name}`,client_id:id,meta:{client_id:id}}});
   const rows=$('#v3ActivityRows');$('#v3AddActivity').onclick=()=>{rows.insertAdjacentHTML('beforeend',row());bindRows();};const bindRows=()=>{for(const el of rows.querySelectorAll('[data-new-activity]')){const code=el.querySelector('[name="activity_code"]'),other=el.querySelector('.activity-other'),remove=el.querySelector('[data-remove-activity]');code.onchange=()=>{other.hidden=code.value!=='other';other.querySelector('input').required=code.value==='other';el.querySelector('[name="pack_code"]').value=suggestedIndustryPack(code.value)||'Other';};remove.onclick=()=>{if(rows.querySelectorAll('[data-new-activity]').length>1)el.remove();};}};bindRows();
  }
 // Build 2903: reopen the activities form with what the person had typed. Extra activity rows are added first; the pack choice is re-applied after each activity's own default is set.
@@ -151,7 +294,7 @@ function activity(){const id=clientData.client.client_id,existing=(clientData.ac
   applyFields(f,saved);
   ctx.drafts?.()?.current()?.markSaved(d.saved_at);
  }
-function confirmActivity(id){const x=activityPreview;if(!x)return;const p=x.preview,items=(arr)=>arr?.length?`<ul>${arr.map(y=>`<li>${esc(y.activity_name||y.label||y.dependency_code)}${y.effective_to?' · ends '+shortDate(y.effective_to):''}</li>`).join('')}</ul>`:'<p class="muted">None</p>';show('Review activity impact',`<p><b>Dependency map:</b> ${esc(p.version_label||p.version_id)} · ${esc(p.version_status||'Testing')}</p><h3>Add activities</h3>${items(p.activities_to_add)}<h3>End activities</h3>${items(p.activities_to_end)}<h3>Newly enabled workflows</h3>${items(p.dependencies_to_add)}<h3>Workflows that remain enabled</h3>${items(p.dependencies_already_enabled)}<h3>Workflows no longer needed</h3>${items(p.dependencies_to_end)}<p class="info">This preview is saved for review. Nothing changes until a different Manager or Partner applies it.</p>`+form('<label><input type="checkbox" name="confirm_preview" required> I reviewed the dated changes and dependency impact</label>','Submit for independent review'),f=>request({action:'v3_activities_submit',client_id:id,change_id:x.change_id,revision:x.revision,confirm_preview:f.has('confirm_preview')}),()=>client(id));}
+function confirmActivity(id,x){const p=x.preview,items=(arr)=>arr?.length?`<ul>${arr.map(y=>`<li>${esc(y.activity_name||y.label||y.dependency_code)}${y.effective_to?' · ends '+shortDate(y.effective_to):''}</li>`).join('')}</ul>`:'<p class="muted">None</p>';show('Review activity impact',`<p><b>Dependency map:</b> ${esc(p.version_label||p.version_id)} · ${esc(p.version_status||'Testing')}</p><h3>Add activities</h3>${items(p.activities_to_add)}<h3>End activities</h3>${items(p.activities_to_end)}<h3>Newly enabled workflows</h3>${items(p.dependencies_to_add)}<h3>Workflows that remain enabled</h3>${items(p.dependencies_already_enabled)}<h3>Workflows no longer needed</h3>${items(p.dependencies_to_end)}<p class="info">This preview is saved for review. Nothing changes until a different Manager or Partner applies it.</p>`+form('<label><input type="checkbox" name="confirm_preview" required> I reviewed the dated changes and dependency impact</label>','Submit for independent review'),f=>request({action:'v3_activities_submit',client_id:id,change_id:x.change_id,revision:x.revision,confirm_preview:f.has('confirm_preview')}),()=>client(id));}
 function reviewActivity(id){const x=(clientData.setup_changes||[]).find(y=>y.change_id===id);if(!x)return;const p=x.preview||{};show('Review client activity change',`<p><b>${esc(clientData.client.company_name)}</b> · Submitted ${shortDate(x.submitted_at)}</p><h3>Requested additions</h3>${(p.activities_to_add||[]).map(y=>`<p>${esc(y.activity_name)} · ${shortDate(y.effective_from)}</p>`).join('')||'<p>None</p>'}<h3>Requested endings</h3>${(p.activities_to_end||[]).map(y=>`<p>${esc(y.activity_name)} through ${shortDate(y.effective_to)}</p>`).join('')||'<p>None</p>'}<h3>Dependency impact</h3><p>Enable: ${esc((p.dependencies_to_add||[]).map(y=>y.label).join(', ')||'none')}</p><p>Remain: ${esc((p.dependencies_already_enabled||[]).map(y=>y.label).join(', ')||'none')}</p><p>End: ${esc((p.dependencies_to_end||[]).map(y=>y.label).join(', ')||'none')}</p>`+form(select('status','Decision',['Approved','Returned'],'Returned')+area('review_note','Independent review conclusion or return reason')+'<label><input type="checkbox" name="confirm_apply"> I checked this preview and approve applying the dated change</label>','Confirm decision'),f=>request({action:'v3_activities_review',client_id:clientData.client.client_id,change_id:id,revision:x.revision,status:f.get('status'),review_note:f.get('review_note'),confirm_apply:f.has('confirm_apply')}),()=>client(clientData.client.client_id));}
 function period(){const id=clientData.client.client_id;show('Add verified reporting period',form(field('starts_on','Period start *','','date','required')+field('ends_on','Period end *','','date','required')+field('internal_due_date','Internal preparation deadline','','date')+field('return_due_date','Verified return deadline','','date')+field('payment_due_date','Verified balance-tax payment deadline','','date')+area('deadline_rule_reference','Dated rule / evidence reference')+'<p class="muted full">Support the taxpayer type and actual year-end. Internal targets, return filing and tax payment are separate dates. This register does not change existing recurring schedules.</p>'),send('v3_period_add',{client_id:id}),()=>client(id));}
  function policy(options={}){
@@ -192,12 +335,13 @@ function period(){const id=clientData.client.client_id;show('Add verified report
  function readiness(pid){show('KRA return export readiness',form(select('kind','Return type',['VAT3','IT1','IT2P','IT2C','P10'])+field('starts_on','Period start *','','date','required')+field('ends_on','Period end *','','date','required'),'Check readiness'),send('v3_export_readiness',{project_id:pid}),r=>show('Return export readiness',`<p class="info">${esc(r.label)}</p><ul>${r.issues.map(x=>`<li>${esc(x)}</li>`).join('')}</ul><p>No portal submission or KRA import file has been generated.</p>`));}
  document.addEventListener('click',async e=>{const b=e.target.closest('[data-v3]');if(!b)return;b.disabled=true;try{const a=b.dataset.v3,id=b.dataset.id;
   if(['identity','vat-cats','activity','period','partners','stock-policy','stock-policy-step'].includes(a)&&clientData?.client?.client_id!==id)await loadClient(id);
-  if(a==='team'){await team.open(id,b.dataset.project||'');}if(a==='client')await client(id);if(a==='setup-review')await setupReview(id);if(a==='setup-queue')await setupQueue();if(a==='setup-bulk')await setupBulk();if(a==='setup-tasks')await setupTasks();if(a==='bulk-setup')await bulk.open();if(a==='categories')await categories.open();if(a==='returns')await choices.returns(id);if(a==='exceptions')await choices.exceptions(id);if(a==='skip-step')await afterStep(id,b.dataset.key);if(a==='master')await grid.open(id);if(a==='master-list')await master.open(id);if(a==='aml')await aml.open(id);if(a==='aml-queue')await aml.openOverview();if(a==='setup')await setup.open(id);if(master.isAction(a))await master.handle(a,id,b.dataset.key);if(a==='identity')identity();if(a==='vat-cats')vatCats();if(a==='chart')await chart(id);if(a==='activity')activity();if(a==='activity-review')reviewActivity(id);if(a==='period')period();if(a==='partners')partners();if(a==='stock-policy')policy();if(a==='stock-policy-step')policy({step:true});if(a==='project')await project(id);if(a==='stock-vat')stockVat();if(a==='stock-new')stockNew();if(a==='stock-open')await stockOpen(b.dataset.project,id);if(a==='stock-edit')stockEdit();
+  if(a==='team'){await team.open(id,b.dataset.project||'');}if(a==='client')await client(id);if(a==='setup-review')await setupReview(id);if(a==='setup-queue')await setupQueue();if(a==='setup-approve-ready')await setupApproveReady();if(a==='setup-bulk')await setupBulk();if(a==='onboarding-run')await onboardingRun();if(a==='engagement-letters')await engagementLetters();if(a==='setup-tasks')await setupTasks();if(a==='setup-assignments')await setupAssignments();if(a==='bulk-setup')await bulk.open(b.dataset.op||'');if(a==='categories')await categories.open();if(a==='returns')await choices.returns(id);if(a==='exceptions')await choices.exceptions(id);if(a==='skip-step')await afterStep(id,b.dataset.key);if(a==='master')await grid.open(id);if(a==='master-list')await master.open(id);if(a==='aml')await aml.open(id);if(a==='aml-queue')await aml.openOverview();if(a==='setup')await setup.open(id);if(master.isAction(a))await master.handle(a,id,b.dataset.key);if(a==='identity')identity();if(a==='vat-cats')vatCats();if(a==='chart')await chart(id);if(a==='activity')activity();if(a==='activity-review')reviewActivity(id);if(a==='period')period();if(a==='partners')partners();if(a==='stock-policy')policy();if(a==='stock-policy-step')policy({step:true});if(a==='project')await project(id);if(a==='stock-vat')stockVat();if(a==='stock-new')stockNew();if(a==='stock-open')await stockOpen(b.dataset.project,id);if(a==='stock-edit')stockEdit();
   if(a==='stock-submit'){const {pid,record:c}=stockData;await request({action:'v3_stock_submit',project_id:pid,control_id:c.control_id,revision:c.revision});await stockOpen(pid,c.control_id);}
   if(a==='stock-review'){const {pid,record:c}=stockData;show('Independent stock review',form(select('status','Decision',['Approved','Returned'],'Returned')+area('review_note','Review conclusion and evidence')+select('variance_evidence_id','Independent variance evidence if applicable',docs(pid))+'<p class="info full">Approval retains the source snapshot. A margin estimate remains provisional after approval and cannot certify annual stock.</p>'),send('v3_stock_review',{project_id:pid,control_id:c.control_id,revision:c.revision}),()=>stockOpen(pid,c.control_id));}
   if(a==='category-decide')await categoryDecide(id);if(a==='bank')await bank(b.dataset.project,id);if(a==='bank-defer')bankDefer();if(a==='bank-add')bankAdd();
   if(a==='bank-review'){const {pid,id:rid,supplements}=bankData,s=supplements.find(x=>x.supplement_id===id);show('Review bank supplement',form(select('status','Decision',['Approved','Returned'],'Returned')+area('review_note','Independent review conclusion')),send('v3_bank_review',{project_id:pid,reconciliation_id:rid,supplement_id:id,revision:s.revision}),()=>bank(pid,rid));}
   if(a==='readiness')readiness(id);
+  if(a==='readiness-queue')await readinessQueue.open();
  }catch(err){if($('#editor').open)$('#editorNotice').textContent=err.message;else notice(err.message,true);}finally{b.disabled=false;}});
  return {client,project,bank,chart,paintClientTab,resumeActivityDraft,mountAllocations:host=>onboardingAlloc.mount(host),openTeam:(id,projectId)=>team.open(id,projectId)};
 }

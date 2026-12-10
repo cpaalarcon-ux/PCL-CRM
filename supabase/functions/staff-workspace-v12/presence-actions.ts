@@ -10,6 +10,8 @@ export function presenceLabel(p:any,attendance:any,now=Date.now()){
 }
 export async function presenceAction(tx:any,a:any,p:any,context:any){
  if(p.action==='notification_read'){one(await tx`select notification_id from erp_private.notifications where notification_id=${uuid(p.notification_id)} and recipient_id=${a.staff_id}`);await tx`insert into erp_private.notification_reads(notification_id,staff_id) values(${p.notification_id},${a.staff_id}) on conflict do nothing`;return {ok:true};}
+ if(p.action==='notification_digest_read'){const r=(await tx`select digest_enabled from erp_private.staff_digest_settings where staff_id=${a.staff_id}`)[0];return {digest_enabled:r?r.digest_enabled:true};}
+ if(p.action==='notification_digest_save'){if(typeof p.digest_enabled!=='boolean')fail(400,'Choose on or off.');await tx`insert into erp_private.staff_digest_settings(staff_id,digest_enabled) values(${a.staff_id},${p.digest_enabled}) on conflict(staff_id) do update set digest_enabled=excluded.digest_enabled,updated_at=now()`;return {digest_enabled:p.digest_enabled};}
  if(!String(p.action).startsWith('presence_')&&!String(p.action).startsWith('timer_'))return undefined;
  const sid=a.staff_id,when=today();
  if(p.action==='presence_heartbeat'){

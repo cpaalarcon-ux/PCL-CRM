@@ -62,3 +62,11 @@ export function vat3Schedules({rows,result,inputs}){
  if(inputDiff!==0)issues.push(`Input VAT on the schedules differs from the tax case by KES ${inputDiff}.`);
  return {sheets,issues,tie_out:{output_difference:outputDiff,input_difference:inputDiff,unclassified},counts:{sales:sales.length,purchases:purchases.length,skipped}};
 }
+
+// A Submitted return's carry-forward, shown as pending only while no Locked or Filed return exists to supply the opening credit. It never enters the calculation.
+export function pendingVatCredit(previousLockedOrFiled,submitted,dateText){
+ if(previousLockedOrFiled||!submitted)return null;
+ const amt=Math.round(Number(submitted.result?.carry_forward||0)*100)/100;
+ if(!(amt>0))return null;
+ return {amount:amt,from_ends_on:dateText(submitted.ends_on),status:'Submitted',counted:false,note:"Shown for information. It becomes this period's opening credit when the earlier return is locked or filed."};
+}

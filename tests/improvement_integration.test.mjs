@@ -6,6 +6,7 @@ const {accountingAction}=await import('../supabase/functions/staff-workspace-v12
 const {improvementAction:improvementActionV12}=await import('../supabase/functions/staff-workspace-v12/improvement-actions.ts');
 const {accountingAction:accountingActionV12}=await import('../supabase/functions/staff-workspace-v12/accounting-actions.ts');
 const {taxAction:taxActionV12}=await import('../supabase/functions/staff-workspace-v12/tax-review-actions.ts');
+const {routingMapAction}=await import('../supabase/functions/staff-workspace-v12/routing-map-actions.ts');
 const {workbookAction:workbookActionV12}=await import('../supabase/functions/staff-workspace-v12/workbook-actions.ts');
 const root=path.resolve(import.meta.dirname,'..'),db=new PGlite(),id=()=>crypto.randomUUID(),F=id(),F2=id(),C=id(),P=id(),P2=id(),D=id(),B=id(),T=id(),actors={};
 const tx=async(parts,...v)=>{const sql=parts.reduce((s,p,i)=>s+p+(i<v.length?'$'+(i+1):''),'');return (await db.query(sql,v)).rows;};tx.json=x=>JSON.stringify(x);tx.array=x=>'{'+x.join(',')+'}';
@@ -97,10 +98,14 @@ test('V3 migrations, scoped commands, multi-page selection, stock review and can
  await as('ASSISTANT',async a=>tx`insert into erp_private.tax_cases(project_id,kind,starts_on,ends_on,prepared_by) values(${P},'VAT','2026-09-01','2026-09-30',${a.staff_id})`);
  await assert.rejects(()=>db.query(`insert into erp_private.tax_cases(project_id,kind,starts_on,ends_on,prepared_by) values($1,'VAT','2026-09-01','2026-09-30',$2)`,[P2,actors.MANAGER.staff_id]),/overlaps/);
  // The v12 purchase workflow must accept an exact, active uploaded route/TB
- // pair after staff confirmation, without requiring per-account client setup.
+ // pair after independent approval and staff confirmation.
  const hinted=(await tx`select code,route,category_code from erp_private.account_catalog where code='61010' and status='Active' and not is_legacy`)[0];
+ const routeProposal=await as('MANAGER',a=>routingMapAction(tx,a,{action:'routing_map_propose',client_id:C,module:'Purchases',routing_code:hinted.category_code,item_code:hinted.code,erp_account_code:hinted.code,effective_from:'2026-10-01'}));
+ assert.equal(routeProposal.saved,1);
+ const [routeDraft]=await tx`select routing_id,revision from erp_private.client_routing_map where client_id=${C} and routing_code=${hinted.category_code} and item_code=${hinted.code}`;
+ await as('PARTNER',a=>routingMapAction(tx,a,{action:'routing_map_approve',client_id:C,routing_id:routeDraft.routing_id,revision:routeDraft.revision}));
  const B2=id();await tx`insert into erp_private.workbook_batches(batch_id,project_id,document_id,sheet_name,header_row,dataset,period_start,period_end,column_map,source_count,new_count,duplicate_count,rejected_count,uploaded_by) values(${B2},${P},${D},'Purchases',1,'Purchases','2026-10-01','2026-10-31','{}',1,1,0,0,${actors.ASSISTANT.staff_id})`;
- const hintedRow=(await tx`insert into erp_private.workbook_rows(batch_id,project_id,client_id,dataset,source_row,row_key,raw_values,normalized) values(${B2},${P},${C},'Purchases',2,'V12-HINT','{}',${tx.json({date:'2026-10-10',invoice:'V12-HINT-1',party:'Fictional supplier',party_pin:'P000000001A',description:'Fictional utilities',amount:100,vat:16,gross:116,mapping_suggestion:{route:hinted.route,category_code:hinted.category_code,account_code:hinted.code}})}) returning row_id,revision`)[0];
+ const hintedRow=(await tx`insert into erp_private.workbook_rows(batch_id,project_id,client_id,dataset,source_row,row_key,raw_values,normalized) values(${B2},${P},${C},'Purchases',2,'V12-HINT','{}',${tx.json({date:'2026-10-10',invoice:'V12-HINT-1',party:'Fictional supplier',party_pin:'P000000001A',description:'Fictional utilities',amount:100,vat:16,gross:116,routing_code:hinted.category_code,tb_code:hinted.code,mapping_suggestion:{route:hinted.route,category_code:hinted.category_code,account_code:hinted.code}})}) returning row_id,revision`)[0];
  const v12Select=await as('ASSISTANT',a=>improvementActionV12(tx,a,{action:'v3_mapping_select',project_id:P,mapping:'Unmapped',dataset:'Costs',mapping_hint:{route:hinted.route,category_code:hinted.category_code,account_code:hinted.code}}));
  assert.equal(v12Select.count,1);assert.equal(v12Select.net,100);
  const v12Mapped=await as('ASSISTANT',a=>accountingActionV12(tx,a,{action:'workbook_map',project_id:P,selection_id:v12Select.selection_id,selection_hash:v12Select.selection_hash,route:hinted.route,account_code:hinted.code,activity_id:activity.activity_id,confirm_uploaded_mapping:true,narration:'Fictional utilities'}));

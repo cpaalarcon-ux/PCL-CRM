@@ -1,0 +1,2 @@
+# Migration replays compare PostgreSQL function bodies literally.
+/supabase/migrations/*.sql text eol=lf

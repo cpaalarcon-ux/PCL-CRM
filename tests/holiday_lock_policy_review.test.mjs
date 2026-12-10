@@ -24,8 +24,10 @@ test('holiday compliance lock, go-live date and dated policy reviews',async t=>{
  const day=k=>new Date(Date.now()+3*3600000+k*86400000).toISOString().slice(0,10);
  // 1. Holiday compliance lock.
  const monthStart=new Date(Date.now()+3*3600000).toISOString().slice(0,8)+'15';
- await tx`delete from erp_private.public_holidays where false`;
  assert.equal((await tx`select erp_private.holiday_lock_active() l`)[0].l,(await tx`select count(*)::int n from erp_private.public_holidays where not confirmed and to_char(holiday_date,'YYYY-MM')=to_char(now() at time zone 'Africa/Nairobi','YYYY-MM')`)[0].n>0,'lock follows unconfirmed holidays of this month');
+ // Isolate the holiday under test from other holidays seeded for the current month.
+ await tx`update erp_private.public_holidays set confirmed=true,confirmed_by=${actors.PARTNER.staff_id},confirmed_at=now()
+  where not confirmed and date_trunc('month',holiday_date::timestamp)=date_trunc('month',now() at time zone 'Africa/Nairobi')`;
  await tx`insert into erp_private.public_holidays(holiday_date,name,confirmed,source_note) values(${monthStart},'Fictional unconfirmed holiday',false,'Seeded for the lock test')`;
  assert.equal((await tx`select erp_private.holiday_lock_active() l`)[0].l,true,'an unconfirmed holiday this month turns the lock on');
  await tx`update erp_private.staff_members set manager_id=${actors.MANAGER.staff_id} where staff_id=${actors.ASSISTANT.staff_id}`;

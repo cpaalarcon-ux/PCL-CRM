@@ -3,11 +3,10 @@ import {STRUCTURES,pairOk,pairRetired,familyFor} from './legal-structure.mjs';
 const deny=():never=>fail(403,'You do not have access to this action.');
 async function readLegalStructurePair(tx:any,p:any,isNew:boolean){
  const structure=p.legal_structure?String(p.legal_structure):null,subtype=p.legal_subtype?String(p.legal_subtype):null;
- if(!structure&&!subtype){if(isNew)fail(400,'Choose the client’s Legal structure and Subcategory.');return null;}
+ if(!structure&&!subtype){if(isNew)fail(400,'Choose the client’s Legal structure.');return null;}
  if(!structure||!STRUCTURES.includes(structure))fail(400,'Choose a Legal structure.');
- if(!subtype)fail(400,'Choose the Subcategory for this legal structure.');
  const types=await tx`select structure,subtype,engine_family,retired from erp_private.legal_structure_types`;
- if(!pairOk(types,structure,subtype))fail(400,'That subcategory does not belong to the chosen legal structure.');
+ if(subtype&&!pairOk(types,structure,subtype))fail(400,'That subcategory does not belong to the chosen legal structure.');
  return {structure,subtype,types};
 }
 export async function validateNewClientStructure(tx:any,p:any){
@@ -23,8 +22,8 @@ export async function applyLegalStructure(tx:any,a:any,cid:string,p:any,isNew:bo
  const c=(await tx`select legal_structure,legal_subtype,legal_entity_type from erp_private.clients where client_id=${cid} for update`)[0];
  if(!c)deny();
  if(c.legal_structure===structure&&c.legal_subtype===subtype)return {changed:false};
- if(pairRetired(types,structure,subtype))retiredStructure();
- const family=familyFor(types,structure,subtype),revising=!!c.legal_structure&&!!c.legal_subtype;
+ if(subtype&&pairRetired(types,structure,subtype))retiredStructure();
+ const family=familyFor(types,structure,subtype),revising=!!c.legal_structure;
  const note=text(p.legal_structure_reason||'',1000,false);
  if(revising){
   if(!['PARTNER','MANAGER'].includes(a.category_code))deny();
@@ -40,18 +39,18 @@ export async function applyLegalStructure(tx:any,a:any,cid:string,p:any,isNew:bo
  await tx`update erp_private.clients set legal_structure=${structure},legal_subtype=${subtype},legal_structure_note=${note},legal_structure_changed_by=${a.staff_id},legal_structure_changed_at=now(),
   legal_entity_type=${c.legal_entity_type&&family?family:c.legal_entity_type} where client_id=${cid}`;
  // The KYC checklist depends on the structure, so a verified file goes back for re-verification.
- await tx`update erp_private.client_compliance set verified_by=null,verified_at=null,notes=notes||${'\nLegal structure changed to '+structure+' · '+subtype+'; KYC needs re-verification.'} where client_id=${cid} and verified_by is not null`;
+ await tx`update erp_private.client_compliance set verified_by=null,verified_at=null,notes=notes||${'\nLegal structure changed to '+structure+(subtype?' · '+subtype:'')+'; KYC needs re-verification.'} where client_id=${cid} and verified_by is not null`;
  await tx`insert into erp_private.audit_events(actor_auth_id,database_role,table_name,action,record_key,before_values,after_values)
   values(${a.auth_user_id},current_user,'clients','LEGAL_STRUCTURE_CHANGE',${cid},${tx.json({legal_structure:c.legal_structure,legal_subtype:c.legal_subtype,legal_entity_type:c.legal_entity_type})},${tx.json({legal_structure:structure,legal_subtype:subtype,accounting_family:family,reason:note,changed_by:a.staff_id})})`;
  return {changed:true,family};
 }
 
-// Gates. A client must be classified (structure AND subcategory) before accounting work starts, and the accounting work that
+// Gates. A client must be classified (legal structure; the subcategory is optional) before accounting work starts, and the accounting work that
 // builds on the structure (draft project, client year, opening TB) waits for an approved chart of accounts for that family.
 export async function requireClassified(tx:any,cid:string,what:string){
  const c=(await tx`select legal_structure,legal_subtype,legal_entity_type from erp_private.clients where client_id=${cid} and deleted_at is null`)[0];
  if(!c)fail(403,'This record is not available to your account.');
- if(!c.legal_structure||!c.legal_subtype)fail(400,`Set the client’s Legal structure and Subcategory in Edit client before ${what}. They decide the accounting family, checklists and chart of accounts.`);
+ if(!c.legal_structure)fail(400,`Set the client’s Legal structure in Edit client before ${what}. It decides the accounting family, checklists and chart of accounts. The Subcategory is optional.`);
  return c;
 }
 export async function requireRightChart(tx:any,cid:string,what:string){
@@ -78,10 +77,10 @@ export async function classifyClientsAction(tx:any,a:any,p:any){
   const name=(await tx`select company_name from erp_private.clients where client_id=${cid} and deleted_at is null`)[0]?.company_name;
   if(!name)fail(403,'A client in the list is not available to your account.');
   const c=(await tx`select legal_structure,legal_subtype from erp_private.clients where client_id=${cid}`)[0];
-  if(c?.legal_structure&&c?.legal_subtype)fail(409,`${name} is already classified. Change it from Edit client, with a reason.`);
+  if(c?.legal_structure)fail(409,`${name} is already classified. Change it from Edit client, with a reason.`);
   try{const r=await applyLegalStructure(tx,a,cid,{legal_structure:it.legal_structure,legal_subtype:it.legal_subtype,legal_structure_reason:note},false);if(r.changed)done++;}
   catch(e:any){if(e instanceof HttpError)throw new HttpError(e.status,`${name}: ${e.message}`);throw e;}
  }
- if(!done)fail(400,'Choose a Legal structure and Subcategory for at least one client.');
+ if(!done)fail(400,'Choose a Legal structure for at least one client.');
  return {ok:true,classified:done};
 }
