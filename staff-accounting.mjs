@@ -410,7 +410,8 @@ export function createAccountingUI(ctx){
   const currentActivity=()=>activities.find(a=>a.activity_id===activityFieldElement?.value);
   function setupAllocation(el,resetUse=false){
    const route=el.querySelector('[data-part=route]').value,account=el.querySelector('[data-part=account_code]'),use=el.querySelector('[data-part=inventory_use]'),activity=currentActivity(),inventory=route==='1';
-   if(resetUse)use.value=purchaseInventoryDefault(r,activity?.activity_id);
+   const suggestedUse=resetUse?purchaseInventoryDefault(r,activity?.activity_id):'';
+   if(suggestedUse)use.value=suggestedUse;
    const config=inventory?{...r,policy:{inventory_method:inventoryMethod(r,activity?.activity_id,dates).method}}:r;
    const accounts=accountChoices(config,route,'',dates).filter(a=>!inventory||inventoryAccountAllowed(a.code,use.value));
    account.innerHTML=opts(accounts.map(a=>[a.code,a.code+' · '+a.name]),account.value);
