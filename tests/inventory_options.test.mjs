@@ -1,5 +1,16 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {mappingDates,mappingPeriods,inventoryMethod,inventoryAccountAllowed,stockChoices} from '../staff-inventory-options.mjs';
+import {mappingDates,mappingPeriods,inventoryMethod,inventoryAccountAllowed,stockChoices,solePurchaseActivity,purchaseActivityDefault,purchaseInventoryDefault,purchaseJobRequired} from '../staff-inventory-options.mjs';
+test('purchase defaults require a single activity covering the invoice dates and preserve explicit TB choices',()=>{
+ const retail={activity_id:'retail',activity_code:'retail',effective_from:'2026-01-01'};
+ const consulting={activity_id:'consulting',activity_code:'professional',effective_from:'2026-07-01'};
+ assert.equal(purchaseActivityDefault(solePurchaseActivity([retail,consulting],['2026-03-01'])).route,1);
+ assert.equal(solePurchaseActivity([retail,consulting],['2026-03-01','2026-07-01']),null);
+ assert.equal(purchaseActivityDefault(consulting).route,2);
+ const construction={activity_id:'construction',activity_code:'construction',effective_from:'2026-01-01'};
+ assert.equal(purchaseInventoryDefault({activities:[construction]},'construction'),'Construction raw materials');
+ assert.equal(purchaseInventoryDefault({activities:[construction]},'construction','10210'),'Other inventory');
+ assert.equal(purchaseJobRequired('Other inventory','10210',construction),true);
+});
 const activity={activity_id:'a',effective_from:'2026-01-01',effective_to:'2026-12-31'},data={policy:{inventory_method:'Periodic'},activities:[activity],policies:[{activity_id:'a',effective_from:'2026-07-01',inventory_method:'Perpetual'},{activity_id:'a',effective_from:'2026-01-01',inventory_method:'Periodic'}]};
 test('inventory policy uses invoice dates while mapping periods use the client VAT month',()=>{
  const rows=[{normalized:{return_month:'2026-06-01',date:'2026-05-01'}},{normalized:{return_month:'2026-07-01'}}];assert.deepEqual(mappingDates(rows),['2026-05-01','2026-07-01']);assert.deepEqual(mappingPeriods(rows),['2026-06-01','2026-07-01']);
