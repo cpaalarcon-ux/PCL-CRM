@@ -15,6 +15,7 @@ import {staffRightsAction} from './staff-rights-actions.ts';
 import {discussionAction} from './discussion-actions.ts';
 import {pushAction,pushConfig} from './push-actions.ts';
 import {dispatchPushes} from './push-dispatch.mjs';
+import {requestBucket,REQUEST_LIMIT_MESSAGE} from './request-limit-rules.mjs';
 import {offlineDraftAction} from './offline-draft-actions.ts';
 import {communicationFollowupAction} from './communication-followup-actions.ts';
 import {discardAttachment,downloadAttachment,readAttachmentUpload,storeAttachment,sweepAttachments,extendAttachment,keepAttachment} from './messenger-attachments.ts';
@@ -183,12 +184,12 @@ const leader=(a:any)=>{if(!['PARTNER','MANAGER'].includes(a.category_code))deny(
 const ORDINARY=['SUPERVISOR','ASSISTANT','INTERN'];
 const staffAdmin=(a:any)=>{if(!['PARTNER','MANAGER','ADMIN'].includes(a.category_code))deny();};
 const one=(rows:any[])=>{if(!rows.length)deny();return rows[0];};
-async function limit(key:string,max=20,db:any=sql){
+async function limit(key:string,max=20,db:any=sql,message='Too many attempts. Wait 15 minutes before trying again.'){
  const hash=await sha(key);
  const [r]=await db`insert into erp_private.auth_limits(bucket_hash,window_start,attempts) values(${hash},now(),1)
  on conflict(bucket_hash) do update set attempts=case when auth_limits.window_start<now()-interval '15 minutes' then 1 else auth_limits.attempts+1 end,
  window_start=case when auth_limits.window_start<now()-interval '15 minutes' then now() else auth_limits.window_start end returning attempts`;
- if(r.attempts>max)fail(429,'Too many attempts. Wait 15 minutes before trying again.');
+ if(r.attempts>max)fail(429,message);
 }
 function activityAge(req:Request){
  const raw=req.headers.get('x-erp-activity-age-ms');if(raw===null)return null;
@@ -924,7 +925,8 @@ Deno.serve(async(req:Request)=>{
  if(req.method!=='POST')return new Response(JSON.stringify({error:'Use POST.'}),{status:405,headers});
  try{
   if(Number(req.headers.get('content-length')||0)>11*1024*1024)fail(413,'The request is too large.');
-  await limit('request-global',2000);
+  // One bucket per signed-in person (or per network address without a sign-in), not one bucket shared by the whole firm.
+  const rate=requestBucket(req.headers);await limit(rate.key,rate.max,sql,REQUEST_LIMIT_MESSAGE);
   if(req.headers.get('content-type')?.startsWith('multipart/form-data')){
    const id=await identity(req);
    if(req.headers.get('x-erp-upload-kind')==='forensic'){const result=await forensicUpload(req,id);return new Response(JSON.stringify(result),{headers});}
