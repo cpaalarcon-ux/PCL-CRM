@@ -82,8 +82,8 @@ export async function autoMapRows(tx:any,a:any,project:any,scope:{batchId?:strin
     const vat=r.normalized.vat_category;if(soldVat&&['16%','8%','0%','Exempt'].includes(vat)&&!soldVat.includes(vat)){note('VAT_CATEGORY_NOT_SOLD',`VAT category ${vat} is not one of the categories this client sells.`);continue;}
    }
    const own=policies.filter((v:any)=>v.activity_id===chosen?.activity_id),dated=own.find((v:any)=>day(v.effective_from)<=at);
-   const v=mapValue(r,{route,account_code:account.code},accounts,own.length?dated:policy);
-   const details=inventoryDetails(r,{route,account_code:account.code});if(chosen)details.activity_id=chosen.activity_id;delete details.auto_map_note;
+   const v=mapValue(r,{route,account_code:account.code},accounts,own.length?dated:policy,chosen);
+   const details=inventoryDetails(r,{route,account_code:account.code},chosen);if(chosen)details.activity_id=chosen.activity_id;delete details.auto_map_note;
    details.mapping_confirmation={method:ROUTING_METHOD,routing_code:viaMap?viaMap.routing_code:account.category_code,tb_item_code:account.code,chart_version:account.catalog_version??null,mapped_at:stamp,imported_by:a.staff_id,...(viaMap?{routing_map_id:viaMap.routing_id,routing_map_version:viaMap.version,awaiting_review:true}:{})};
    updates.push({row_id:r.row_id,route:v.route,category_code:v.category_code,account_code:v.account_code,narration:v.narration,asset_details:v.asset_details,first_use_status:v.first_use_status,first_use_date:v.first_use_date,review_details:details});
   }catch(e:any){ /* Anything the manual mapping would refuse stays unmapped for staff to resolve, with the reason. */ note('MAPPING_REFUSED',String(e?.message||'The mapping rules refused this row.').slice(0,300)); }
