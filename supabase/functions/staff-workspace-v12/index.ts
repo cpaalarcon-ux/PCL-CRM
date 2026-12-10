@@ -13,6 +13,8 @@ import {salesAmendAction} from './sales-amend-actions.ts';
 import {referenceAction} from './reference-actions.ts';
 import {staffRightsAction} from './staff-rights-actions.ts';
 import {discussionAction} from './discussion-actions.ts';
+import {pushAction,pushConfig} from './push-actions.ts';
+import {dispatchPushes} from './push-dispatch.mjs';
 import {offlineDraftAction} from './offline-draft-actions.ts';
 import {communicationFollowupAction} from './communication-followup-actions.ts';
 import {discardAttachment,downloadAttachment,readAttachmentUpload,storeAttachment,sweepAttachments,extendAttachment,keepAttachment} from './messenger-attachments.ts';
@@ -153,6 +155,18 @@ const publicKey=Deno.env.get('SUPABASE_ANON_KEY')||JSON.parse(Deno.env.get('SUPA
 const admin=createClient(url,secret,{auth:{persistSession:false,autoRefreshToken:false}});
 const sql=postgres(Deno.env.get('SUPABASE_DB_URL')!,{prepare:false,max:2,idle_timeout:10,connect_timeout:10});
 const BUCKET='staff-pilot-private';
+// PCL Messenger push notifications. Off until the VAPID secrets are set; see docs in supabase/MESSENGER_PUSH.md.
+const PUSH=pushConfig(name=>Deno.env.get(name));
+// Send queued pushes after the message is committed, without holding up the sender's reply. The owner connection reads the queue
+// through push_take/push_result only.
+function sendQueuedPushes(){
+ if(!PUSH)return;
+ const work=dispatchPushes({vapid:PUSH,
+  take:async(n:number)=>await sql`select * from erp_private.push_take(${n}::integer)`,
+  record:async(id:string,ok:boolean,gone:boolean)=>{await sql`select erp_private.push_result(${id}::uuid,${ok},${gone})`;},
+  log:(m:string,d:any)=>console.error(m,d)}).catch(()=>{console.error('push dispatch failed');});
+ const rt=(globalThis as any).EdgeRuntime;if(rt?.waitUntil)rt.waitUntil(work);
+}
 // Where this environment's web app lives. Staging keeps its address as the default; any other project must set PCL_SITE_ORIGIN
 // (and PCL_ALLOWED_ORIGINS), otherwise setup links are refused and no browser origin is allowed.
 const IS_STAGING_PROJECT=url==='https://yfjiculexbzpkvtapudk.supabase.co';
@@ -645,6 +659,7 @@ async function action(id:any,p:any){
   const rights=await staffRightsAction(tx,a,p);if(rights!==undefined)return rights;
   const reference=await referenceAction(tx,a,p);if(reference!==undefined)return reference;
   if(p.action==='discussion_attachment_discard')return discardAttachment(tx,a,p,admin.storage.from(BUCKET));
+  const push=await pushAction(tx,a,p,PUSH);if(push!==undefined)return push;
   let discussionAreas:Promise<string[]>|undefined;
   const discussion=await discussionAction(tx,a,p,async area=>{
    if(!staffAreaCanUse(a.category_code,await (discussionAreas??=restrictedAreas(tx,a.staff_id)),area))return false;
@@ -984,6 +999,7 @@ Deno.serve(async(req:Request)=>{
     return new Response(file.blob,{headers:h});
    }
    result=await action(id,p);
+   if(['discussion_send','discussion_request_review'].includes(p.action)&&!result?.duplicate)sendQueuedPushes();
   }
   return new Response(JSON.stringify(result),{headers});
  }catch(e:any){

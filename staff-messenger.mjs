@@ -1,6 +1,7 @@
 import {createClient} from './vendor/supabase-discussion.mjs';
 import {expiryNote,RINGTONES,callRingPrefs,loadPrefs,savePrefs,incomingChats,shouldBeep,titleWithCount,createBeeper,tickFor,toastItems,shouldToast,shouldDesktop,dndActive,dndUntil,dndLabel,DEFAULT_MESSAGE_VOLUME} from './staff-messenger-alerts.mjs?v=20261210-sounds-v1';
 import {createToasts} from './staff-toasts.mjs?v=20261210-toast-v1';
+import {createPush} from './staff-messenger-push.mjs?v=1';
 import {createCalls,callsSupported} from './staff-chat-call.mjs?v=20261210-ring-v2';
 import {createGroupCalls} from './staff-group-call.mjs?v=1';
 // The staff workspace keeps private conversations and related work together: direct chats, administrator-managed groups,
@@ -32,13 +33,16 @@ export function createMessenger(ctx){
  let imageObserver=null;
 
  const state={open:false,view:'list',tab:'chats',channels:[],selected:null,thread:null,groups:[],directory:[],contacts:[],query:'',filter:'All'};
- let timer=null,callTimer=null,client=null,subscription=null,userSub=null,userToken=null,userOk=false,generation=0,mounted=false,baselined=false,baseTitle=null,unlockBound=false;
+ let visibilityBound=false,timer=null,callTimer=null,client=null,subscription=null,userSub=null,userToken=null,userOk=false,generation=0,mounted=false,baselined=false,baseTitle=null,unlockBound=false;
  let sourceMessage=null;
  let prefsFor=null;
  const prefs=loadPrefs(),beeper=createBeeper(window),calls=createCalls({request,notice,beeper,ringPrefs:()=>callRingPrefs(prefs),onChange:()=>paintBadge(),host:()=>panel()?.open?panel():document.body}),groupCalls=createGroupCalls({request,notice,esc,host:()=>panel()?.open?panel():document.body}),viewingId=()=>state.open&&state.view==='thread'&&document.visibilityState==='visible'?state.selected:null;
  // Choices are kept per person on this browser; they are picked up as soon as we know who is signed in.
  function adoptPrefs(){const id=d()?.me?.staff_id;if(!id||id===prefsFor)return;for(const k of Object.keys(prefs))delete prefs[k];Object.assign(prefs,loadPrefs(undefined,id));prefsFor=id;}
  const toaster=createToasts({doc:document,win:window,onOpen:id=>{toggle(true);return openChannel(id);}});
+ // Background push (works with the ERP closed). In a browser without service workers the old in-page desktop alert is used.
+ const push=createPush({request,win:window,onOpenChat:id=>{if(!d())return;toggle(true);return openChannel(id);}});
+ const inMessenger=()=>state.open&&document.visibilityState==='visible';
  const isAdmin=()=>d()?.me?.category_code==='ADMIN',isIntern=()=>d()?.me?.category_code==='INTERN',canGroup=()=>['ADMIN','PARTNER','MANAGER'].includes(d()?.me?.category_code);
  const nairobi='Africa/Nairobi';
  const dayKey=new Intl.DateTimeFormat('en-CA',{timeZone:nairobi});
@@ -86,7 +90,7 @@ export function createMessenger(ctx){
    const next=(await request({action:'discussion_list'})).channels||[];if(d()?.me.staff_id!==me)return;
    const fresh=incomingChats(baselined?state.channels:null,next,me,{viewing:viewingId()});
    state.channels=next;baselined=true;if(shouldBeep(fresh,prefs))beeper.play(Date.now(),false,prefs.msgVolume);
-   if(fresh.length){const items=toastItems(fresh,prefs);if(items.length){if(shouldToast(prefs,{panelOpen:state.open}))toaster.show(items);if(shouldDesktop(prefs,{permission:window.Notification?.permission,hidden:document.hidden}))toaster.desktop(items);}}
+   if(fresh.length){const items=toastItems(fresh,prefs);if(items.length){if(shouldToast(prefs,{panelOpen:state.open}))toaster.show(items);if(!push.active()&&shouldDesktop(prefs,{permission:window.Notification?.permission,hidden:document.hidden}))toaster.desktop(items);}}
   }catch{ /* The next poll recovers. */ }
   if(prefs.dndUntil&&!dndActive(prefs)){prefs.dndUntil=0;savePrefs(prefs,undefined,prefsFor);paintCallSound();}
   paintBadge();if(state.open&&state.tab==='chats')paintBody();
@@ -108,7 +112,7 @@ export function createMessenger(ctx){
    <section aria-label="Do Not Disturb"><h3>Do Not Disturb</h3><p class="messenger-sounds-note">${dnd?esc(dndLabel(prefs)):'Silences message sounds, pop-ups and desktop alerts. Calls flash instead of ringing.'}</p><div class="messenger-sounds-row">${dndBtn('30m','30 minutes')}${dndBtn('1h','1 hour')}${dndBtn('8am','Until 8am')}${dnd?dndBtn('off','Turn off'):''}</div></section>
    <section aria-label="Messages"><h3>Messages</h3>${on(prefs.sound,'sound','Message sound is on. Turn it off','Message sound is off. Turn it on','Message sound')}<label>Volume ${pct(prefs.msgVolume)}% <input type="range" min="0" max="1" step="0.1" value="${prefs.msgVolume}" data-msgr-ring="msgvolume" aria-label="Message sound volume"></label><button type="button" data-msgr="msg-preview">Preview</button></section>
    <section aria-label="Calls"><h3>Calls</h3><label>Ringtone <select data-msgr-ring="tone">${RINGTONES.map(([k,t])=>`<option value="${k}"${k===c.style?' selected':''}>${t}</option>`).join('')}</select></label><label>Volume ${pct(c.volume)}% <input type="range" min="0" max="1" step="0.1" value="${c.volume}" data-msgr-ring="volume" aria-label="Call ringtone volume"></label><button type="button" data-msgr="ring-preview">Preview</button></section>
-   <section aria-label="Pop-ups"><h3>Pop-ups</h3>${on(prefs.toasts,'toasts','Pop-up alerts are on. Turn them off','Pop-up alerts are off. Turn them on','Pop-up for new messages')}${supported?on(desk,'desktop',denied?'Desktop notifications are blocked in this browser':desk?'Desktop notifications are on. Turn them off':'Desktop notifications are off. Turn them on','Desktop notification when this tab is in the background',denied?' disabled':''):''}${denied?'<p class="messenger-sounds-note">Desktop notifications are blocked. Allow them in your browser site settings.</p>':''}</section>
+   <section aria-label="Pop-ups"><h3>Pop-ups</h3>${on(prefs.toasts,'toasts','Pop-up alerts are on. Turn them off','Pop-up alerts are off. Turn them on','Pop-up for new messages')}${supported?on(desk,'desktop',denied?'Desktop notifications are blocked in this browser':desk?'Desktop notifications are on. Turn them off':'Desktop notifications are off. Turn them on',push.supported?'Desktop notifications, also when the ERP is closed':'Desktop notification when this tab is in the background',denied?' disabled':''):''}${denied?'<p class="messenger-sounds-note">Desktop notifications are blocked. Allow them in your browser site settings.</p>':''}</section>
   </div>`;
  },
  paintCallSound=()=>{const h=document.querySelector('#messengerCallSound');if(!h)return;h.innerHTML=callSoundView();h.querySelector('[data-msgr-ring="tone"]')?.addEventListener('change',e=>{prefs.ringtone=e.target.value;savePrefs(prefs,undefined,prefsFor);});h.querySelector('[data-msgr-ring="volume"]')?.addEventListener('change',e=>{prefs.ringVolume=Number(e.target.value);savePrefs(prefs,undefined,prefsFor);paintCallSound();});h.querySelector('[data-msgr-ring="msgvolume"]')?.addEventListener('change',e=>{prefs.msgVolume=Number(e.target.value);savePrefs(prefs,undefined,prefsFor);paintCallSound();});},
@@ -621,12 +625,12 @@ export function createMessenger(ctx){
   if(a==='calls-mute'){prefs.callsMuted=!prefs.callsMuted;savePrefs(prefs,undefined,prefsFor);paintCallSound();notice(prefs.callsMuted?'Calls will not ring. The call window flashes instead.':'Calls will ring softly.');return;}
   if(a==='call-sound'){state.callSoundOpen=!state.callSoundOpen;paintCallSound();return;}
   if(a==='msg-preview'){beeper.unlock();beeper.play(Date.now(),true,prefs.msgVolume);return;}
-  if(a==='dnd'){prefs.dndUntil=dndUntil(id);savePrefs(prefs,undefined,prefsFor);if(dndActive(prefs))toaster.clear();paintCallSound();notice(dndActive(prefs)?dndLabel(prefs)+'.':'Do Not Disturb is off.');return;}
+  if(a==='dnd'){prefs.dndUntil=dndUntil(id);savePrefs(prefs,undefined,prefsFor);void push.prefsChanged(prefs);if(dndActive(prefs))toaster.clear();paintCallSound();notice(dndActive(prefs)?dndLabel(prefs)+'.':'Do Not Disturb is off.');return;}
   if(a==='ring-preview'){const c=callRingPrefs(prefs);beeper.unlock();beeper.ring(c.volume,c.style);return;}
   if(a==='sound'){prefs.sound=!prefs.sound;savePrefs(prefs,undefined,prefsFor);if(prefs.sound){beeper.unlock();beeper.play(Date.now(),true,prefs.msgVolume);}document.querySelector('#messengerSound').innerHTML=soundButton();paintCallSound();document.querySelector('[data-msgr="sound"]')?.focus();return;}
   if(a==='toasts'){prefs.toasts=!prefs.toasts;savePrefs(prefs,undefined,prefsFor);if(!prefs.toasts)toaster.clear();paintAlertPrefs();document.querySelector('[data-msgr="toasts"]')?.focus();return;}
-  if(a==='desktop'){if(prefs.desktop){prefs.desktop=false;savePrefs(prefs,undefined,prefsFor);paintAlertPrefs();document.querySelector('[data-msgr="desktop"]')?.focus();return;}const answer=await toaster.requestDesktop();prefs.desktop=answer==='granted';savePrefs(prefs,undefined,prefsFor);if(answer!=='granted')notice(answer==='denied'?'Desktop notifications are blocked. Allow them in your browser site settings.':'Desktop notifications were not turned on.');paintAlertPrefs();document.querySelector('[data-msgr="desktop"]')?.focus();return;}
-  if(a==='mute-chat'){if(prefs.muted[id])delete prefs.muted[id];else prefs.muted[id]=true;savePrefs(prefs,undefined,prefsFor);paintBody();const head=document.querySelector('#messengerThreadHead');
+  if(a==='desktop'){if(prefs.desktop){prefs.desktop=false;savePrefs(prefs,undefined,prefsFor);void push.disable();paintAlertPrefs();document.querySelector('[data-msgr="desktop"]')?.focus();return;}const answer=await toaster.requestDesktop();prefs.desktop=answer==='granted';savePrefs(prefs,undefined,prefsFor);if(answer!=='granted')notice(answer==='denied'?'Desktop notifications are blocked. Allow them in your browser site settings.':'Desktop notifications were not turned on.');else if(push.supported){try{const r=await push.sync(prefs);notice(r==='on'?'Desktop notifications are on, also when the ERP is closed.':'Desktop notifications are on while the ERP is open. Background notifications are not set up on the server yet.');}catch{notice('Desktop notifications are on while the ERP is open. Background notifications could not be turned on in this browser.');}}paintAlertPrefs();document.querySelector('[data-msgr="desktop"]')?.focus();return;}
+  if(a==='mute-chat'){if(prefs.muted[id])delete prefs.muted[id];else prefs.muted[id]=true;savePrefs(prefs,undefined,prefsFor);void push.prefsChanged(prefs);paintBody();const head=document.querySelector('#messengerThreadHead');
    if(head){head.innerHTML=header(label(state.thread.listing),kindLabel(state.thread.channel),true,callButtons(state.thread.channel)+muteButton(id));head.querySelector('[data-msgr="mute-chat"]')?.focus();}return;}
   if(a==='call-audio'||a==='call-video'){const c=state.thread?.channel;if(c)return calls.start(c.channel_id,a==='call-video'?'video':'audio',label(state.thread.listing||c));return;}
   if(a==='tab')return showList(id);
@@ -675,7 +679,7 @@ export function createMessenger(ctx){
    if(opener?.isConnected)opener.focus({preventScroll:true});
    opener=null;
   }
-  paintBadge();
+  push.focus(inMessenger());paintBadge();
  }
  function shareRecord(kind,id){
   const record=kind==='task'?d().tasks.find(t=>t.task_id===id):d().documents.find(f=>f.document_id===id);
@@ -733,11 +737,21 @@ export function createMessenger(ctx){
   if(!unlockBound){unlockBound=true;for(const ev of ['pointerdown','keydown'])document.addEventListener(ev,()=>beeper.unlock(),{capture:true,passive:true});}
   // Keep checking while the tab is in the background so the title count and the beep work there; a hidden tab only refreshes the list, never the open conversation.
   const sweep=()=>{try{const k='pcl-att-sweep',t=Number(localStorage.getItem(k)||0);if(Date.now()-t>3600000){localStorage.setItem(k,String(Date.now()));void request({action:'discussion_attachment_sweep'}).catch(()=>{});}}catch{}};sweep();
-  timer=window.setInterval(()=>{if(!d())return;void refreshList();void calls.check();void userLive();if(document.visibilityState==='visible'&&state.open&&state.view==='thread'&&state.selected)void loadThread(state.selected,{quiet:true});},15000);
+  void startPush();
+  timer=window.setInterval(()=>{if(!d())return;void refreshList();push.focus(inMessenger());void calls.check();void userLive();if(document.visibilityState==='visible'&&state.open&&state.view==='thread'&&state.selected)void loadThread(state.selected,{quiet:true});},15000);
   callTimer=window.setInterval(()=>{if(d()&&!userOk)void calls.check();},3000);
  }
+ // Background push for this person on this browser: renew the subscription (no prompt; only if they turned it on before), then open
+ // the chat named in the address when the ERP was opened from a notification (?chat=...).
+ async function startPush(){
+  if(!d())return;adoptPrefs();
+  if(!visibilityBound){visibilityBound=true;document.addEventListener('visibilitychange',()=>{if(d())push.focus(inMessenger());});}
+  if(prefs.desktop&&push.supported)await push.sync(prefs,{quiet:true});
+  const url=new URL(window.location.href),chat=url.searchParams.get('chat');
+  if(chat&&/^[0-9a-f-]{36}$/i.test(chat)){url.searchParams.delete('chat');window.history.replaceState(window.history.state,'',url.pathname+url.search+url.hash);toggle(true);void openChannel(chat);}
+ }
  function stop(){
-  toaster.clear();if(timer)window.clearInterval(timer);timer=null;if(callTimer)window.clearInterval(callTimer);callTimer=null;calls.stop();if(userSub)void client?.removeChannel(userSub);userSub=null;userToken=null;userOk=false;generation++;baselined=false;if(baseTitle!==null){document.title=baseTitle;baseTitle=null;}if(subscription)void client?.removeChannel(subscription);subscription=null;
+  toaster.clear();push.reset();if(timer)window.clearInterval(timer);timer=null;if(callTimer)window.clearInterval(callTimer);callTimer=null;calls.stop();if(userSub)void client?.removeChannel(userSub);userSub=null;userToken=null;userOk=false;generation++;baselined=false;if(baseTitle!==null){document.title=baseTitle;baseTitle=null;}if(subscription)void client?.removeChannel(subscription);subscription=null;
   threadDisplay?.close();threadDisplay=null;threadRequest=null;markedRead=null;sourceMessage=null;
   document.querySelector('.followup-dialog')?.close();
   imageObserver?.disconnect();imageObserver=null;
@@ -749,6 +763,6 @@ export function createMessenger(ctx){
   Object.assign(state,{open:false,view:'list',tab:'chats',channels:[],selected:null,thread:null,groups:[],directory:[],contacts:[],query:'',filter:'All'});picked=new Set();editing=null;
   const host=document.querySelector('#messenger');if(host){host.replaceChildren();delete host.dataset.ready;}
  }
- return {start,stop,open:()=>toggle(true),unread:unreadTotal,isMounted:()=>mounted,createFromMessage,
+ return {start,stop,signOutPush:()=>push.disable(),open:()=>toggle(true),unread:unreadTotal,isMounted:()=>mounted,createFromMessage,
   openMessage:(channel,message)=>{toggle(true);return openChannel(channel,message);}};
 }
