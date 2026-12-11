@@ -1,4 +1,5 @@
 import {createFollowupsUI} from './staff-communication-followups.mjs?v=3';
+import {AREA_NAMES as NAV_NAMES} from './staff-nav.mjs?v=20261211-names-v1';
 import {workspaceRecordMatches} from './staff-workspace-navigation.mjs?v=20261125-v1';
 import {canUseAction} from './staff-action-rights.mjs?v=20261119-2906&ownerpin=1&ownerpin=1';
 import {serviceNarration,formatDay} from './invoice-narration.mjs?v=20261107-annualpack-v3';
@@ -77,7 +78,7 @@ export function createSuiteUI(ctx){
  const ownerMatrix=createOwnerMatrixUI({...ctx,hubRefresh:()=>{settingsHub.refresh();}});
  const myApprovals=createMyApprovalsUI({...ctx,openSection,canEditTax:()=>canUseAction(d().me.restricted_rights,{action:'rate_save'},'settings'),openTaxRule:taxConfig.openReviewRule,openStatementReview:stmtReview.open});
  // Where an Open button goes (build 2839): a Settings tab, the grouped statement-line review, or the area that holds the setting.
- const AREA_NAMES={projects:'Projects & tasks',clients:'Clients',documents:'Documents',audit:'Audit & assurance'};
+ const AREA_NAMES={projects:NAV_NAMES.projects,clients:NAV_NAMES.clients,documents:NAV_NAMES.documents,audit:NAV_NAMES.audit};
  function openSection(o,s){
   if(o.review==='statement'){return stmtReview.open();}
   if(s?.key==='kra_checks'||o.review==='kra-settings'){return kra.openSettings(()=>{$('#editor').close();},{backLabel:'Return to Settings'});}

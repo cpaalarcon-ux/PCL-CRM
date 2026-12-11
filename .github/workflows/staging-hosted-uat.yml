@@ -10,6 +10,8 @@ on:
     branches:
       - backend/staging-foundation
       - uat/hosted
+      # Also on every merge into main, so the production deploy finds this check already green on its commit.
+      - main
   workflow_dispatch:
 
 permissions:
