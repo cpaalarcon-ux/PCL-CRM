@@ -57,17 +57,19 @@ export async function priorBillingAction(tx:any,a:any,p:any):Promise<any>{
   await reader(tx);
   const lib=pdfLib();if(!lib)fail(500,'Invoice PDF generation is not available.');
   const d=one(await tx`select d.*,c.company_name,c.kra_pin as current_pin,f.legal_name,f.kra_pin as firm_pin,
-   f.payment_instructions,l.mime_type,l.data_base64,
+   f.payment_instructions,f.physical_address,f.phone,f.email,l.mime_type,l.data_base64,
+   s.service_name,
    case when d.kind='Invoice' then erp_private.prior_billing_outstanding(d.doc_id) end as outstanding_balance
    from erp_private.prior_billing_documents d join erp_private.clients c using(client_id)
    join erp_private.firms f using(firm_id)
    left join erp_private.firm_logos l using(firm_id)
+   left join erp_private.services s on s.service_code=d.source_detail->>'service_code'
    where d.doc_id=${uuid(p.doc_id)} and d.kind in ('Invoice','Credit note') and erp_private.firm_allowed(d.firm_id)`);
   const source=d.source_detail||{};
   const lines=(source.lines||[]).map((l:any)=>({description:l.description,quantity:l.quantity??null,unit_price:l.unit_price??null,total:l.net??null}));
   if(!lines.length)lines.push({description:'Invoice details unavailable',quantity:1,total:null});
   const bytes=await invoicePdf({
-   historical:true,firm:{legal_name:d.legal_name,kra_pin:d.firm_pin,payment_instructions:d.payment_instructions},
+   historical:true,service_name:d.service_name,firm:{legal_name:d.legal_name,kra_pin:d.firm_pin,payment_instructions:d.payment_instructions,physical_address:d.physical_address,phone:d.phone,email:d.email},
    logo:d.data_base64?{mime_type:d.mime_type,bytes:Uint8Array.from(atob(d.data_base64),ch=>ch.charCodeAt(0))}:null,
    client:{name:source.customer_name||d.company_name,pin:source.customer_pin||d.current_pin},
    credit:d.kind==='Credit note'?{against:d.reverses_reference}:null,

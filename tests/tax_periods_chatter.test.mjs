@@ -26,8 +26,6 @@ test('Monthly tax work, archive integrity and private chatter',async(t)=>{
  await tx`update erp_private.projects set status='Active' where project_id=${P}`;
  for(const role of Object.keys(actors))await tx`insert into erp_private.project_assignments(project_id,staff_id,handling_firm_id,role_on_job) values(${P},${actors[role].staff_id},${F},${role})`;
  await tx`insert into erp_private.project_schedules(project_id,frequency,pack,starts_on,ends_on,effective_from,obligations,assigned_to,reviewer_id) values(${P},'Weekly + Monthly','Tax Compilation','2026-09-01','2026-12-31','2026-09-01',ARRAY['VAT','PAYE','Payroll'],${actors.ASSISTANT.staff_id},${actors.SUPERVISOR.staff_id})`;
- assert.equal((await as('MANAGER',()=>tx`select erp_private.generate_project_tasks(${P}::uuid) n`))[0].n,0,'Pending opening balances keep scheduled task release blocked');
- await tx`update erp_private.clients set opening_balance_status='No opening balances',opening_balance_note='Fictional test client starts without balances',opening_balance_confirmed_by=${actors.MANAGER.staff_id},opening_balance_confirmed_at=now() where client_id=${C}`;
  const occ=(await tx`select * from erp_private.schedule_occurrences('Weekly + Monthly','Tax Compilation','2026-10-01','2026-12-31','2026-10-01',ARRAY['VAT','PAYE','Payroll'],'2027-01-01T00:00Z')`);
  const oct=occ.find(o=>o.template_key==='monthly-paye'&&new Date(o.period_start).toISOString().slice(0,10)==='2026-10-01');assert.equal(new Date(oct.due_at).toISOString(),'2026-11-06T20:59:00.000Z');
  assert.equal(new Date(occ.find(o=>o.template_key==='monthly-payroll'&&new Date(o.period_start).toISOString().slice(0,10)==='2026-10-01').release_at).toISOString(),'2026-10-22T00:00:00.000Z');
@@ -35,7 +33,10 @@ test('Monthly tax work, archive integrity and private chatter',async(t)=>{
  assert.equal(new Date(occ.find(o=>o.template_key==='monthly-vat'&&new Date(o.period_start).toISOString().slice(0,10)==='2026-10-01').due_at).toISOString(),'2026-11-15T20:59:00.000Z');
  const w44=occ.filter(o=>o.template_key==='weekly-sales'&&o.task_name.includes('2026-W44'));assert.equal(w44.length,2);assert.equal(new Date(w44[0].period_end).toISOString().slice(0,10),'2026-10-31');assert.equal(new Date(w44[1].period_start).toISOString().slice(0,10),'2026-11-01');
  assert(occ.some(o=>o.template_key==='weekly-sales'&&o.task_name.includes('2026-W53')));assert(!occ.some(o=>o.task_name.includes('W54')));
- const generated=await as('MANAGER',()=>tx`select erp_private.generate_project_tasks(${P}::uuid) n`);assert(generated[0].n>20,'released weekly and monthly work should be generated');assert.equal((await as('MANAGER',()=>tx`select erp_private.generate_project_tasks(${P}::uuid) n`))[0].n,0);
+ const generated=await as('MANAGER',()=>tx`select erp_private.generate_project_tasks(${P}::uuid) n`);assert(generated[0].n>20,'scheduled work releases before Opening TB posting');assert.equal((await as('MANAGER',()=>tx`select erp_private.generate_project_tasks(${P}::uuid) n`))[0].n,0);
+ const generatedTasks=await tx`select t.assigned_to,t.template_key,tp.reviewer_id from erp_private.tasks t join erp_private.task_procedures tp using(task_id) where t.project_id=${P}`;
+ assert.ok(generatedTasks.some(t=>t.template_key.includes('review')));
+ assert.ok(generatedTasks.every(t=>t.assigned_to===actors.ASSISTANT.staff_id&&t.reviewer_id===actors.SUPERVISOR.staff_id));
  await tx`update erp_private.projects set status='Draft' where project_id=${P}`;
  assert.equal((await as('MANAGER',()=>tx`select erp_private.generate_project_tasks(${P}::uuid) n`))[0].n,0,'Draft projects never release more tasks');
  await tx`update erp_private.projects set status='Active' where project_id=${P}`;

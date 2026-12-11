@@ -9,7 +9,7 @@ export const OPERATIONS=Object.freeze({
  PAYROLL_RETURNS:'Choose the payroll returns several clients file (NSSF, SHIF, PAYE P10)',
  CHART_PROPOSE:'Prepare the client chart of accounts for several clients',
  CHART_APPROVE:'Approve the waiting client charts of accounts (a different Manager or Partner from the preparer)',
- ENGAGEMENT_ACTIVATE:'Activate the draft engagements of several clients (KYC, letter and opening TB must be ready)',
+ ENGAGEMENT_ACTIVATE:'Activate the draft engagements of several clients (KYC, letter and engagement checks must pass)',
  KYC_VERIFY:'Verify the KYC files of several clients (a different Manager or Partner from the last editor)',
  SECTIONS_SEND:'Send the set-up sections of several clients for approval (the minimum must be met)',
  ENGAGEMENT_TEAM:'Add one person to the engagement team of several clients',

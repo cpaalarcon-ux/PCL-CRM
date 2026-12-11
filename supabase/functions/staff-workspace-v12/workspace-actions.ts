@@ -13,14 +13,12 @@ async function requireScheduleObligations(tx:any,s:any,cid:string){
  // Build 2814: each selected obligation is Confirmed, or covered by an approved exception, before any tax work is scheduled.
  await requireObligationsAllowed(tx,cid,s);
 }
-export async function projectTaskGate(tx:any,pid:string,cid:string,effectiveOn:string){
- const project=one(await tx`select status from erp_private.projects where project_id=${pid} and deleted_at is null`);
+export async function projectTaskGate(tx:any,pid:string){
+ const project=one(await tx`select status,client_hold is not null as client_held,erp_private.onboarding_project_hold(project_id) as hold_on from erp_private.projects where project_id=${pid} and deleted_at is null`);
  if(project.status!=='Active')return {ready:false,reason:'Project is Draft. Complete the engagement checks and activate it.'};
- const client=one(await tx`select opening_balance_status from erp_private.clients where client_id=${cid} and deleted_at is null`);
- if(client.opening_balance_status==='No opening balances')return {ready:true,reason:''};
- const [posted]=await tx`select j.journal_id from erp_private.ledger_journals j join erp_private.ledger_periods lp using(period_id)
-  where lp.client_id=${cid} and lp.starts_on<=${effectiveOn} and lp.ends_on>=${effectiveOn} and j.kind='Opening' and j.status='Posted' limit 1`;
- return posted?{ready:true,reason:''}:{ready:false,openingRequired:true,reason:'The opening TB source is not yet posted for the financial year covering this schedule. Import it, map and balance it, then have a different Manager or Partner post it.'};
+ if(project.client_held)return {ready:false,reason:'This project is on a client hold.'};
+ if(project.hold_on)return {ready:false,reason:'Projects are on hold because client onboarding is incomplete.'};
+ return {ready:true,reason:''};
 }
 export async function assign(tx:any,pid:string,firm:string,sid:string){
  const s=one(await tx`select * from erp_private.assignment_candidates() where staff_id=${sid} and firm_id=${firm}`);
@@ -252,11 +250,11 @@ export async function workspaceAction(tx:any,a:any,p:any,{draftOnly=false}={}):P
     enabled=excluded.enabled,obligations=excluded.obligations,assigned_to=excluded.assigned_to,reviewer_id=excluded.reviewer_id,
     catchup_starts_on=excluded.catchup_starts_on,catchup_ends_on=excluded.catchup_ends_on,version=project_schedules.version+1,updated_at=now()`;
   }
-  const projectStatus=old?.status||'Draft',gate=projectStatus==='Active'?await projectTaskGate(tx,pid,cid,s.starts_on):{ready:false,reason:'Project is Draft. Its schedule is saved, but no tasks or reports are activated yet.'};
+  const projectStatus=old?.status||'Draft',gate=projectStatus==='Active'?await projectTaskGate(tx,pid):{ready:false,reason:'Project is Draft. Its schedule is saved, but no tasks or reports are activated yet.'};
   const [r]=gate.ready&&projectStatus==='Active'?await tx`select erp_private.generate_project_tasks(${pid}::uuid) generated`:[{generated:0}];
   return {ok:true,project_id:pid,project_status:projectStatus,generated:r.generated,schedule_changed:changed,task_generation_blocked_reason:gate.ready?'':gate.reason};
  }
- if(p.action==='generate_tasks'){editor(a);const pid=uuid(p.project_id),project=one(await tx`select p.client_id,p.handling_firm_id,s.starts_on from erp_private.projects p left join erp_private.project_schedules s using(project_id) where p.project_id=${pid} and p.deleted_at is null`),gate=await projectTaskGate(tx,pid,project.client_id,project.starts_on||nairobiDate());if(!gate.ready)fail(400,gate.reason);return one(await tx`select erp_private.generate_project_tasks(${pid}::uuid) generated`);}
+ if(p.action==='generate_tasks'){editor(a);const pid=uuid(p.project_id),gate=await projectTaskGate(tx,pid);if(!gate.ready)fail(400,gate.reason);return one(await tx`select erp_private.generate_project_tasks(${pid}::uuid) generated`);}
  if(p.action==='schedule_preview'){
   const s=one(await tx`select * from erp_private.project_schedules where project_id=${uuid(p.project_id)}`);
   const client=one(await tx`select c.year_end_month,c.year_end_day from erp_private.projects p join erp_private.clients c using(client_id) where p.project_id=${s.project_id}`);
@@ -276,7 +274,7 @@ export async function workspaceAction(tx:any,a:any,p:any,{draftOnly=false}={}):P
   // Until the first task type is added there is nothing to choose, so work is not stopped: the task is created and listed for the selected Managers and Partners as having no expected hours.
   if(!typeId&&direct===null&&(await tx`select 1 from erp_private.task_type_names() limit 1`).length)fail(400,'Choose the task type. Every task needs one so that its expected time is set.');
   if(typeId&&!(await tx`select 1 from erp_private.task_type_names() where standard_id=${typeId}`).length)fail(400,'Choose a task type from the list.');
-  const gate=await projectTaskGate(tx,pid,project.client_id,due);if(!gate.ready)fail(400,gate.reason);await assign(tx,pid,project.handling_firm_id,sid);
+  const gate=await projectTaskGate(tx,pid);if(!gate.ready)fail(400,gate.reason);await assign(tx,pid,project.handling_firm_id,sid);
   const made=one(await tx`insert into erp_private.tasks(project_id,assigned_to,task_name,description,due_at,requires_document,task_type_id) values(${pid},${sid},${text(p.task_name,200)},${text(p.description||'',2000,false)},${due+'T17:00:00+03:00'},${p.requires_document===true},${typeId}) returning task_id`);
   if(direct!==null)await setTaskHours(tx,a,made.task_id,direct,'Expected hours entered when the task was created.');
   return made;
