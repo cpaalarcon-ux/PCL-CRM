@@ -143,6 +143,37 @@ jobs:
         run: |
           supabase secrets set PCL_SITE_ORIGIN="$PROD_SITE_ORIGIN" PCL_ALLOWED_ORIGINS="$PROD_ALLOWED_ORIGINS" --project-ref "$PROJECT_REF"
 
+      - name: Set the Messenger push keys once
+        # Makes a production-only VAPID key pair the first time and stores it as Edge Function secrets.
+        # The private key is created and stored inside this job: it is never printed or committed.
+        # Later runs leave existing keys alone, because new keys make every browser subscribe again.
+        # VAPID_SUBJECT is the production variable PROD_VAPID_SUBJECT (mailto: or https:), or PROD_SITE_ORIGIN.
+        shell: bash
+        env:
+          VAPID_SUBJECT_IN: ${{ vars.PROD_VAPID_SUBJECT || vars.PROD_SITE_ORIGIN }}
+        run: |
+          set -euo pipefail
+          [[ "$VAPID_SUBJECT_IN" =~ ^(mailto:|https://) ]] || { echo "::error::PROD_VAPID_SUBJECT or PROD_SITE_ORIGIN must be a mailto: or https: address."; exit 1; }
+          supabase secrets list --project-ref "$PROJECT_REF" > secret-names.txt
+          if grep -q 'VAPID_PRIVATE_KEY' secret-names.txt; then
+            echo "VAPID keys already set; leaving them unchanged."
+          else
+            umask 077
+            node -e '
+              const b=x=>Buffer.from(x).toString("base64url");
+              (async()=>{
+                const p=await crypto.subtle.generateKey({name:"ECDSA",namedCurve:"P-256"},true,["sign","verify"]);
+                const pub=b(new Uint8Array(await crypto.subtle.exportKey("raw",p.publicKey)));
+                const priv=(await crypto.subtle.exportKey("jwk",p.privateKey)).d;
+                console.log("::add-mask::"+priv);
+                require("fs").writeFileSync("vapid.env",`VAPID_PUBLIC_KEY=${pub}\nVAPID_PRIVATE_KEY=${priv}\nVAPID_SUBJECT=${process.env.VAPID_SUBJECT_IN}\n`);
+              })();'
+            supabase secrets set --env-file vapid.env --project-ref "$PROJECT_REF"
+            rm -f vapid.env
+            echo "New production VAPID keys stored."
+          fi
+          rm -f secret-names.txt
+
       - name: Deploy staff-workspace-v12
         # Gateway JWT verification stays off: login and setup routes are called before a session exists,
         # and the function authenticates every protected action itself.
