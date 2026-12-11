@@ -50,6 +50,11 @@ test('Data flags and year-end confirmation: who may act, what is refused, what i
  assert.equal(g.can_manage,true);assert.equal(g.client.company_name,'Fictional Flag One Ltd');assert.equal(g.year_end.month,6);assert.equal(g.year_end.source,'CLIENT');assert.equal(g.year_end.confirmed_by_name,'Fictional PARTNER');
  assert.equal(g.minimum.year_end,'Done');assert.equal(g.minimum.identity,'Missing','no registration number or entity recorded');assert.equal(g.ready_for_activation,false);
  assert.deepEqual(g.flags.map(f=>f.flag_type),['PENDING_ITAX_CHECK']);assert.ok(g.next_actions.some(x=>x.kind==='flag'));assert.ok(g.next_actions.some(x=>x.key==='identity'));
+ // Section A address of the iTax profile (11 Dec 2026): the glance read returns the recorded address facts for the Overview, and nothing else from the facts.
+ for(const [k,v] of [['street_road','Moi Avenue'],['city_town','Bungoma'],['county','Bungoma'],['po_box','123'],['postal_code','50200'],['registration_number','CPR/2015/1']])await tx`insert into erp_private.client_field_facts(client_id,field_key,value,source_kind,source_reference,recorded_by) values(${C1},${k},${v},'Prior record','Fictional iTax profile',${actors.MANAGER.staff_id})`;
+ const ga=await as('MANAGER',a=>clientGlanceAction(tx,a,{action:'client_glance',client_id:C1}));
+ assert.deepEqual(Object.fromEntries(ga.address.map(f=>[f.field_key,f.value])),{street_road:'Moi Avenue',city_town:'Bungoma',county:'Bungoma',po_box:'123',postal_code:'50200'});
+ assert.ok(ga.address.every(f=>f.status==='Recorded'));
  const g2=await as('MANAGER',a=>clientGlanceAction(tx,a,{action:'client_glance',client_id:C2}));assert.equal(g2.year_end,null);assert.equal(g2.minimum.year_end,'Missing');
  const gs=await as('SUPERVISOR',a=>clientGlanceAction(tx,a,{action:'client_glance',client_id:C1})).catch(e=>e);
  assert.ok(gs instanceof Error||gs.flags.length===0,'a Supervisor never sees the flags');
