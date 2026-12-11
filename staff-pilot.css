@@ -935,3 +935,6 @@ html{scroll-padding-top:calc(var(--detail-bar-h,0px) + .5rem)}
 /* Navigation step 6: Calendar on Home, Continue setup on Clients, and the Related strip label. */
 .home-tools,.clients-tools{justify-content:flex-end;margin-bottom:8px}
 .related-strip>.muted{align-self:center}
+
+/* Client file step 5b: the iTax check cards sit in the Overview grid as two cards of their own. */
+.itax-host{display:contents}.itax-stale{border-left:4px solid #d08a00}.itax-head{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;border:1px solid var(--line,#ddd);border-radius:8px;padding:8px}
