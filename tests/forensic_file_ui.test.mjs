@@ -122,9 +122,9 @@ test('server module, upload and download routes, areas',()=>{
 });
 
 test('menu link, wiring and cache busters',()=>{
- const f=MODULE_LINKS.find(m=>m.key==='forensic');assert.equal(f.built,true);assert.equal(f.action,'forensic-open');assert.equal(f.parent,'engagements');
- for(const r of ['PARTNER','MANAGER','SUPERVISOR','ASSISTANT'])assert.ok(moduleLinks(me(r),'engagements',()=>true,{forensic:true}).some(x=>x.key==='forensic'&&x.suite==='forensic-open'),r);
- for(const r of ['INTERN','ADMIN'])assert.ok(!moduleLinks(me(r),'engagements',()=>true,{forensic:true}).some(x=>x.key==='forensic'),r);
+ const f=MODULE_LINKS.find(m=>m.key==='forensic');assert.equal(f.built,true);assert.equal(f.action,'forensic-open');assert.equal(f.parent,'audit');
+ for(const r of ['PARTNER','MANAGER','SUPERVISOR','ASSISTANT'])assert.ok(moduleLinks(me(r),'audit',()=>true,{forensic:true}).some(x=>x.key==='forensic'&&x.suite==='forensic-open'),r);
+ for(const r of ['INTERN','ADMIN'])assert.ok(!moduleLinks(me(r),'audit',()=>true,{forensic:true}).some(x=>x.key==='forensic'),r);
  const su=rd('staff-suite.mjs');
  assert.match(su,/import \{createForensicUI\} from '\.\/staff-forensic\.mjs\?v=20261110-taxrole-v3'/);assert.match(su,/const forensic=createForensicUI\(\{\.\.\.ctx,button,area,check\}\)/);assert.match(su,/if\(await forensic\.handle\(action,id\)\)return;/);assert.match(su,/incoming,forensic,deadlines\}/);
  assert.match(rd('staff-forensic.mjs'),/request\(f,\{file:true,uploadKind:'forensic'\}\)/);
@@ -144,7 +144,7 @@ test('migration rules',()=>{
 test('visibility decision (10 Nov 2026): no forensic hint on ordinary screens, the menu entry is gated by the database, the log is separate',()=>{
  const pilot=rd('staff-pilot.mjs'),nav=rd('staff-nav.mjs'),ts=rd(fx+'forensic-actions.ts');
  assert.equal(MODULE_LINKS.find(m=>m.key==='forensic').gate,'forensic');
- assert.deepEqual(moduleLinks(me('PARTNER'),'engagements').map(x=>x.key),[],'hidden until the database answers yes');
+ assert.deepEqual(moduleLinks(me('PARTNER'),'audit').map(x=>x.key),[],'hidden until the database answers yes');
  assert.match(pilot,/modLinks=v=>moduleLinks\(data\.me,v,canArea,navFlags\)/);
  assert.match(pilot,/request\(\{action:'forensic_menu'\}\),show=r\.show===true/);
  assert.match(pilot,/navFlags=\{forensic:false,mlro:false\};forensicMenuAt=0;/,'signing out clears it');

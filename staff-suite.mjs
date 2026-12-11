@@ -1,5 +1,5 @@
 import {createFollowupsUI} from './staff-communication-followups.mjs?v=3';
-import {AREA_NAMES as NAV_NAMES} from './staff-nav.mjs?v=20261211-tax-v1';
+import {AREA_NAMES as NAV_NAMES} from './staff-nav.mjs?v=20261211-people-v1';
 import {workspaceRecordMatches} from './staff-workspace-navigation.mjs?v=20261125-v1';
 import {canUseAction} from './staff-action-rights.mjs?v=20261119-2906&ownerpin=1&ownerpin=1';
 import {serviceNarration,formatDay} from './invoice-narration.mjs?v=20261107-annualpack-v3';
@@ -127,7 +127,7 @@ export function createSuiteUI(ctx){
   if(financeTab==='Statements')body=`<p>Generate one client statement across authorised firms. Each invoice and payment retains its issuing firm; balances are calculated from posted invoices and allocated payments. Billing brought over from the previous system is included.</p>${button('statement','Generate statement')}${button('prior-billing','Billing from the previous system')}`;
   if(financeTab==='Petty cash')body=`<p class="muted">Petty cash floats, costs paid for clients and the firm, and top-ups. A float is a fixed amount; its balance is that amount less approved costs plus approved top-ups. A Partner approves each cost and each top-up. This is a register: nothing is posted to a ledger.</p><div class="actions">${button('petty-cash','Open petty cash')}</div>`;
   if(financeTab==='Budgets & WIP')body=`<p>Approved time is costed using the staff rate applicable on the work date. Missing rates are shown as incomplete. Remaining agreed fees are shown separately from costs.</p><div class="actions">${!scope&&partner()?button('budget','+ Add fee / budget version'):''}${!scope?button('wip','Open profitability report'):''}</div>`+table(['Project','Effective date','Agreed fee','Budget hours','Budget cost','Billing'],s().budgets.filter(b=>inScope(b)&&ctx.filtered().projects.some(p=>p.project_id===b.project_id)).map(b=>[esc(projectName(b.project_id)),shortDate(b.effective_from),money(b.agreed_fee),esc(b.budgeted_hours),money(b.budgeted_cost),button('task-billing','Billed by task',b.project_id)]));
-  return `<section class="card"><h2>Finance & Reports</h2>${tabs('finance-tab',tabsAllowed,financeTab)}${body}</section>`;
+  return `<section class="card"><h2>${esc(NAV_NAMES.finance)}</h2>${tabs('finance-tab',tabsAllowed,financeTab)}${body}</section>`;
  }
  const followups=createFollowupsUI({esc,request,firm:ctx.firm,today,openTask:ctx.openTask,openMessage:ctx.openMessage,
   openCorrespondence:openReference,openTicket:clientSupport.openTicket,createFromMessage:ctx.createFromMessage});
@@ -139,7 +139,7 @@ export function createSuiteUI(ctx){
   if(!sections.includes(commsTab))commsTab=sections[0];
   const letters=commsTab==='Letters';
   const action=letters?button('letter-new','Create letter','','class="primary"'):commsTab==='Client Correspondence'?button('communication-new','Log communication','','class="primary"'):'';
-  const header=`<div class="section-head"><h2>Communications Hub</h2><div class="actions">${action}<button type="button" data-messenger-open>Open PCL Messenger</button></div></div>${tabs('comms-tab',sections,commsTab)}`;
+  const header=`<div class="section-head"><h2>${esc(NAV_NAMES.communications)}</h2><div class="actions">${action}<button type="button" data-messenger-open>Open PCL Messenger</button></div></div>${tabs('comms-tab',sections,commsTab)}`;
   if(commsTab==='My Follow-ups')return `<section class="card">${header}${followups.view()}</section>`;
   if(commsTab==='Client Requests')return `<section class="card">${header}${clientSupport.view()}</section>`;
   if(commsTab==='Staff Support')return `<section class="card">${header}${support()}</section>`;

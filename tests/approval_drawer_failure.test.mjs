@@ -71,6 +71,9 @@ test('batch errors remain visible and Return to list works during and after appr
  assert.equal(document.querySelector('[data-suite="ap-preview-selected"]').disabled,false);
  await click('#closeEditor');assert.equal(editor().open,false);
 
+ // Navigation step 3: the Timing log moved from the top bar to the head of People & Time.
+ assert.equal(document.querySelector('header #openTimingLog'),null);
+ await click('[data-view="time"]');document.querySelector('dialog.leave-dialog[open] [data-leave="switch"]')?.click();await pause(200);
  await click('#openTimingLog');
  const route=document.querySelector('#staffReadRoute');
  assert.match(route.selectedOptions[0].textContent,/Rollout default \(Mumbai\)/);
@@ -78,6 +81,7 @@ test('batch errors remain visible and Return to list works during and after appr
  route.value='automatic';
  route.dispatchEvent(new dom.window.Event('change',{bubbles:true}));
  await click('#closeEditor');
+ await click('[data-view="firms"]');document.querySelector('dialog.leave-dialog[open] [data-leave="switch"]')?.click();await pause(200);
 
  // A late failure after the user returns to the list remains visible outside the drawer.
  await openDrawer();
