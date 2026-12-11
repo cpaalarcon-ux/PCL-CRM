@@ -51,6 +51,7 @@ const groups=[
  ['audit','audit','Audit files',staff,{view:['audit_workspace','audit_tb_lines'],create:['audit_file_save','audit_lead_create','audit_report_draft'],edit:['audit_workpaper_save','audit_tb_import','audit_tb_map','audit_materiality_save','audit_risk_save','audit_adjustment_save','audit_population_save','audit_completion_save'],submit:['audit_report_submit','audit_workpaper_submit','audit_adjustment_submit','audit_population_submit'],review:['audit_materiality_approve','audit_report_review','audit_workpaper_review','audit_adjustment_review','audit_population_review','audit_completion_review','audit_tb_confirm']}],
  ['glance','clients','Client at a glance',staff,{view:['client_glance']}],
  ['itaxcheck','clients','iTax checks (KRA balances and TCC)',staff,{view:['itax_checks_read'],create:['itax_check_save']}],
+ ['returnsstrip','clients','Client returns strip (obligations and filings)',staff,{view:['client_returns_read']}],
  ['setupimport','clients','Bulk import of set-up data',leaders,{view:['setup_import_list'],create:['setup_import_stage'],review:['setup_import_confirm']}],
  ['readiness','clients','Client readiness confirmations',staff,{view:['client_readiness_queue','client_readiness_export','client_readiness_preview'],submit:['client_readiness_submit']},{submit:['ASSISTANT','SUPERVISOR']}],
  ['letterref','clients','Engagement letters held in the physical file',leaders,{view:['letter_ref_list'],create:['letter_ref_record','letter_ref_add'],review:['letter_ref_confirm']}],
