@@ -27,7 +27,7 @@ export function createLeadsUI(ctx){
      <td>${badge(x.archived_at?'Archived':stageLabel(x.stage))} ${badge(x.temperature)}
       ${!x.client_id&&x.public_source_url?badge(x.intake?.brs_verification?'BRS verified':'BRS pending'):''}
       ${!x.client_id&&x.intake?.court_review?badge(x.intake.court_review.reviewed_by?'Court matter cleared':'Partner review pending'):''}</td><td>${shortDate(x.followup_date)}${x.followup_date&&x.followup_date.slice(0,10)<=ctx.today()&&!['Lost','Converted'].includes(x.stage)?'<span class="missing">Follow-up due</span>':''}</td>
-     <td>${x.client_id?`<small>Linked to ${esc(clientName(x.client_id))}</small>`+(ctx.canConvert?.()?btn('convert','Promotion preview',x.lead_id)+(!x.archived_at&&x.stage==='Converted'?btn('archive','Archive lead',x.lead_id):''):''):(ctx.canEdit?.()?btn('edit','Open / edit',x.lead_id):'')+(ctx.canConvert?.()?btn('convert','Promote to Client',x.lead_id):'')}</td>
+     <td>${btn('docs','Documents',x.lead_id)}${x.client_id?`<small>Linked to ${esc(clientName(x.client_id))}</small>`+(ctx.canConvert?.()?btn('convert','Promotion preview',x.lead_id)+(!x.archived_at&&x.stage==='Converted'?btn('archive','Archive lead',x.lead_id):''):''):(ctx.canEdit?.()?btn('edit','Open / edit',x.lead_id):'')+(ctx.canConvert?.()?btn('convert','Promote to Client',x.lead_id):'')}</td>
     </tr>`).join('')}</tbody></table></div>${!rows.length?'<p class="info">No leads in this view.</p>':''}</section>`;
  }
  function qualificationFields(x){
@@ -77,8 +77,8 @@ export function createLeadsUI(ctx){
     return;
    }
    modal('Promotion preview',form(heading+checkTable(r.rows)+select('client_id','Link an existing client',d().clients.map(c=>[c.client_id,c.company_name]),'','Create new client profile')+
-    '<p class="info full">Prepare the client profile and create the service draft. Then complete client acceptance and record the signed letter.</p>','Prepare or link profile'),
-   f=>request({action:'lead_convert',...input,client_id:f.get('client_id')}),()=>{stage='Converted';ctx.render();});
+    '<p class="info full">Prepare the client profile and create the service draft. Then complete client acceptance and record the signed letter. Any documents on the lead are copied to the client’s Permanent File; the lead keeps its originals.</p>','Prepare or link profile'),
+   f=>request({action:'lead_convert',...input,client_id:f.get('client_id')}),saved=>{stage='Converted';if(saved?.message)setTimeout(()=>notice(saved.message),0);ctx.render();});
    return;
   }
   const options=r.projects.map(p=>[p.project_id,p.project_name]);
@@ -111,16 +111,55 @@ export function createLeadsUI(ctx){
   }).join('');
   modal('Intake checklist',confirmed+pending.map(x=>`<h3>${esc(x.company_name)} · Awaiting handoff</h3>${checkTable(x.rows)}${ctx.canConvert?.()?btn('edit','Edit intake checklist',x.lead_id)+btn('convert','Promotion preview',x.lead_id):''}`).join('')+(!r.leads.length&&!r.handoffs.length?'<p>No intake handoff is linked to this record.</p>':''));
  }
+ const fileSize=n=>n>=1048576?(n/1048576).toFixed(1)+' MB':Math.max(1,Math.round(n/1024))+' KB';
+ // Lead documents: attach-only copies of identity documents. They are copied, never moved, into the client's Permanent File on conversion.
+ async function documents(x){
+  const r=await request({action:'lead_documents_read',lead_id:x.lead_id});
+  const linked=!!x.client_id,canChange=!linked&&ctx.canEdit?.();
+  const current=r.documents.filter(doc=>!doc.removed_at),removed=r.documents.filter(doc=>doc.removed_at);
+  const row=doc=>`<tr><td><b>${esc(doc.document_type)}</b>${doc.description?`<small>${esc(doc.description)}</small>`:''}</td><td>${esc(doc.file_name)}<small>${fileSize(Number(doc.file_size_bytes))}</small></td>
+   <td>${esc(doc.uploaded_by_name||'')}<small>${shortDate(doc.uploaded_at)}</small></td>
+   <td>${doc.removed_at?`Removed ${shortDate(doc.removed_at)}<small>${esc(doc.remove_reason)}</small>`:doc.copies?'Copied to the client file':linked?'Not copied':'On the lead'}</td>
+   <td><button type="button" data-lead-doc-download="${esc(doc.lead_document_id)}" data-name="${esc(doc.file_name)}">Download</button>${canChange&&!doc.removed_at?`<button type="button" data-lead-doc-remove="${esc(doc.lead_document_id)}" data-lead-id="${esc(x.lead_id)}">Remove</button>`:''}</td></tr>`;
+  const table=rows=>`<div class="scroll full"><table><thead><tr><th>Document</th><th>File</th><th>Added by</th><th>Status</th><th>Action</th></tr></thead><tbody>${rows.map(row).join('')}</tbody></table></div>`;
+  const heading=`<p class="full"><b>${esc(x.company_name)}</b> · ${esc(firmName(x.firm_id))}</p>`+
+   `<p class="info full">Attach PDF, PNG or JPEG copies only. Nothing is read from the file: type the details on the lead yourself. ${linked?'This lead is linked to a client, so its documents were copied to the client’s Permanent File and stay here unchanged.':'When the lead is linked to a client, each document is copied to the client’s Permanent File and the lead keeps its original.'}</p>`+
+   (current.length?table(current):'<p class="full">No documents on this lead yet.</p>')+(removed.length?'<h4 class="full">Removed</h4>'+table(removed):'');
+  if(!canChange){modal('Lead documents',heading);return;}
+  modal('Lead documents',form(heading+select('document_type','Document *',r.types,'','Choose the document')+field('description','Description (required for Other)','','text','maxlength="200"')+
+   field('file','File (PDF, PNG or JPEG, up to 10 MB) *','','file','required accept=".pdf,.png,.jpg,.jpeg"'),'Attach document'),f=>{
+    if(!f.get('file')?.name)throw Error('Choose the document to attach.');
+    if(!f.get('document_type'))throw Error('Choose which document this is.');
+    f.set('lead_id',x.lead_id);
+    return request(f,{file:true,uploadKind:'lead_document'});
+   },saved=>{notice(saved.already_uploaded?'This file is already on the lead.':'Document attached to the lead.');return documents(x);},{refreshWorkspace:false,successMessage:'Document attached.'});
+ }
  document.addEventListener('click',async e=>{
-  const b=e.target.closest('[data-lead],[data-lead-intake-client],[data-lead-intake-project]');
+  const b=e.target.closest('[data-lead],[data-lead-intake-client],[data-lead-intake-project],[data-lead-doc-download],[data-lead-doc-remove]');
   if(!b)return;
   try{
+   if(b.dataset.leadDocDownload){
+    b.disabled=true;
+    try{const blob=await request({action:'lead_document_download',lead_document_id:b.dataset.leadDocDownload},{blob:true}),u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=b.dataset.name||'lead-document';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);}
+    finally{b.disabled=false;}
+    return;
+   }
+   if(b.dataset.leadDocRemove){
+    const reason=prompt('Why is this document being removed? (at least 5 characters)');
+    if(reason===null)return;
+    await request({action:'lead_document_remove',lead_document_id:b.dataset.leadDocRemove,reason});
+    const lead=list().find(x=>x.lead_id===b.dataset.leadId);
+    notice('Document removed from the lead.');
+    if(lead)await documents(lead);
+    return;
+   }
    if(b.dataset.leadIntakeClient)return await openIntake({client_id:b.dataset.leadIntakeClient});
    if(b.dataset.leadIntakeProject)return await openIntake({project_id:b.dataset.leadIntakeProject});
    if(b.dataset.lead==='filter'){stage=b.dataset.id;ctx.render();return;}
    if(b.dataset.lead==='new'||b.dataset.lead==='public')return edit({},b.dataset.lead==='public');
    const x=list().find(x=>x.lead_id===b.dataset.id);if(!x)throw Error('Refresh the lead list before continuing.');
    if(b.dataset.lead==='edit')edit(x);
+   if(b.dataset.lead==='docs')await documents(x);
    if(b.dataset.lead==='convert')await preview(x);
    if(b.dataset.lead==='archive'){
     modal('Archive linked lead',form(
