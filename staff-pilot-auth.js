@@ -105,7 +105,7 @@
     if (retryButton) retryButton.hidden = true;
     notice('Opening your secure workspace…');
     try {
-      const {mountStaffLanding}=await import('./staff-pilot-landing.mjs?v=20261125-v2&fold=20261125-v1&register=20261125-v2&followups=1');
+      const {mountStaffLanding}=await import('./staff-pilot-landing.mjs?v=20261125-v2&fold=20261125-v1&register=20261125-v2&followups=1&home=1');
       try{
         landing=await mountStaffLanding({send,notice,openFullWorkspace,sessionEnded,started,mode});
       }catch(error){
