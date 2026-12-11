@@ -47,8 +47,8 @@ test('the Home launcher lists integrated areas and filters by server-provided ac
 test('areas route through the existing ERP views and the topbar button returns Home', () => {
   assert.match(html, /id="areasHome"[^>]*data-view="home"/);
   assert.match(app, /if\(b\.dataset\.view&&\!\(await navigateWorkspace\(b\.dataset\.view\)\)\)return;/);
-  assert.match(app, /Leave workspace and return to Home/);
-  assert.match(app, /\$\('#areasLauncher'\)\.hidden=view!=='home'/);
+  // Navigation step 6: in the full workspace the All areas button and grid are hidden; the sidebar does the same job.
+  assert.match(app, /\$\('#areasLauncher'\)\.hidden=true;/);assert.match(app, /\$\('#areasHome'\)\.hidden=true;/);
   assert.doesNotMatch(app, /workspace-nav-open|navScrim/);
   assert.match(html, /id="navToggle"[^>]*aria-controls="workspaceSidebar"[^>]*aria-expanded="false"/, 'the hamburger opens the menu drawer on a phone');
 });
