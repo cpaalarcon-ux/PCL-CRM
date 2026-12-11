@@ -58,6 +58,7 @@ import {setupImportAction,setupImportStage} from './setup-import-actions.ts';
 import {letterReferenceAction} from './letter-reference-actions.ts';
 import {workingNotesAction} from './working-notes-actions.ts';
 import {clientGlanceAction} from './client-glance-actions.ts';
+import {itaxCheckAction} from './itax-check-actions.ts';
 import {workspaceAction} from './workspace-actions.ts';
 import {workbookAction} from './workbook-actions.ts';
 import {suiteRead,suiteAction,setPdfLib} from './suite-actions.ts';
@@ -689,6 +690,7 @@ async function action(id:any,p:any){
   const letterRef=await letterReferenceAction(tx,a,p);if(letterRef!==undefined)return letterRef;
   const workingNotes=await workingNotesAction(tx,a,p);if(workingNotes!==undefined)return workingNotes;
   const glance=await clientGlanceAction(tx,a,p);if(glance!==undefined)return glance;
+  const itaxCheck=await itaxCheckAction(tx,a,p);if(itaxCheck!==undefined)return itaxCheck;
   const procedure=await procedureAction(tx,a,p,taxAction);if(procedure!==undefined)return procedure;
   const prior=await priorBillingAction(tx,a,p);if(prior!==undefined)return prior;
   const petty=await pettyCashAction(tx,a,p);if(petty!==undefined)return petty;
