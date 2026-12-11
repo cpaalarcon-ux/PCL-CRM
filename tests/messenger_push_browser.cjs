@@ -60,7 +60,8 @@ async function main(){
  const origin='http://127.0.0.1:'+server.address().port;
  let browser;
  try{
-  browser=await chromium.launch({headless:true,...(process.env.PCL_BROWSER_EXECUTABLE?{executablePath:process.env.PCL_BROWSER_EXECUTABLE}:{})});
+  // The full Chromium build in headless mode: the slimmer headless shell always reports notifications as blocked.
+  browser=await chromium.launch({headless:true,...(process.env.PCL_BROWSER_EXECUTABLE?{executablePath:process.env.PCL_BROWSER_EXECUTABLE}:{channel:'chromium'})});
   const context=await browser.newContext({viewport:{width:1280,height:820}});
   await context.grantPermissions(['notifications'],{origin});
   const page=await context.newPage();
