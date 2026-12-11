@@ -1,7 +1,7 @@
 // Navigation and presentation use only the authenticated workspace's scoped records.
 import {safeReturnHash} from './staff-return-state.mjs?v=20261119-nav-v1';
 import {workspaceHeader} from './staff-workspace-header.mjs?v=20261119-nav-v1';
-import {readWorkspaceScope} from './staff-workspace-navigation.mjs?v=20261125-v1';
+import {readWorkspaceScope} from './staff-workspace-navigation.mjs?v=20261125-v1&tax=1';
 export function workspaceRoute(hash){
  const p=new URLSearchParams(String(hash||'').replace(/^#/,''));
  const returnTo=safeReturnHash(p.get('returnTo')?'#'+p.get('returnTo'):''),back=returnTo?{returnTo}:{};
