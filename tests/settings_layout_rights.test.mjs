@@ -20,7 +20,7 @@ test('the page shows one tab and keeps the others in the page, hidden',()=>{
  for(const t of L.SETTINGS_TABS)assert.match(html,new RegExp(`id="settingsPanel-${t.code}"`));
  assert.equal((html.match(/ hidden>/g)||[]).length,L.SETTINGS_TABS.length-1);
  assert.match(html,/id="settingsPanel-accounting" role="tabpanel">/);
- assert.match(html,/aria-selected="true"/);assert.deepEqual(L.SETTINGS_TABS.map(t=>t.label),['Overview','Firm & Users','Access & Approvals','Service Catalogue','Accounting & Tax Rules','Upload & Export Templates','Payroll Configuration','Integrations','Records & Audit History']);assert.match(html,/Settings \u2192 Tax|Settings → Accounting/);
+ assert.match(html,/aria-selected="true"/);assert.deepEqual(L.SETTINGS_TABS.map(t=>t.label),['Overview','Firm & Users','Access & Policies','Service Catalogue','Accounting & Tax Rules','Upload & Export Templates','Payroll Configuration','Integrations','Records & Audit History']);assert.match(html,/Settings \u2192 Tax|Settings → Accounting/);
  assert.match(L.layoutView({active:'nonsense',panels,button}),/id="settingsPanel-overview" role="tabpanel">/,'an unknown tab falls back to the overview');
 });
 test('Who can do what: ranked, a Partner never below a Manager, the viewer is marked',()=>{
