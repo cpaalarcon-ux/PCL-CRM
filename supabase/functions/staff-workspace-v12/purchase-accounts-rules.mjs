@@ -44,6 +44,7 @@ export const DRAFT_REASONS={
  ACTIVITY_REQUIRED:{label:'Business activity needed',next:'Choose the activity when mapping.'},
  SUPPLIER_BLOCKED:{label:'A Manager stopped automatic mapping for this supplier',next:'Map the rows by hand.'},
  MAPPING_REFUSED:{label:'The mapping rules refused the row',next:'Open the row to see why, then map it by hand.'},
+ NO_STOCK_CLIENT:{label:'Stock account used for a service client',next:'Map the rows to an expense (EXP codes), a fixed asset (PPE codes) or 50150 Cost of services supplied.'},
  NOT_ATTEMPTED:{label:'Not yet through automatic mapping',next:'Confirm the upload codes, or map the rows by hand.'}
 };
 export function summariseRows(rows){

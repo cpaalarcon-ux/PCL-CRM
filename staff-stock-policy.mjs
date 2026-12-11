@@ -51,3 +51,7 @@ export function stockPolicyEvidenceText(type, reference, other = '') {
   }
   return `${source === 'Other' ? `Other — ${detail}` : source}${ref ? `: ${ref}` : ''}`;
 }
+// Service clients (11 Dec 2026): a Consultancy activity holds no stock, so it has no stock settings. Same list as
+// supabase/functions/staff-workspace-v12/no-stock-rules.mjs (a test keeps them equal); the database refuses a stock policy for one.
+export const SERVICE_PACKS = ['Consultancy'];
+export const stockActivities = (activities = []) => activities.filter(a => !SERVICE_PACKS.includes(a.pack_code));
