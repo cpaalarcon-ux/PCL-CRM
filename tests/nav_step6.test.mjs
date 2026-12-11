@@ -10,7 +10,7 @@ test('the open tab is written into the address without adding a Back step, and r
  assert.match(app,/activeWorkspaceHash='#'\+p;writeWorkspaceAddress\(activeWorkspaceHash,true,activeWorkspaceEntry\);/,'replaced, not pushed');
  assert.match(app,/v6\.bind\(\);syncTabAddress\(\);/,'after every render');
  assert.match(app,/if\(addressTab&&view==='staff'\)staffTab=addressTab;else if\(addressTab&&view!=='clientfile'\)suite\?\.setTab\?\.\(view,addressTab\);/);
- const su=rd('staff-suite.mjs');assert.match(su,/tabOf:v=>v==='firms'\?\[settingsTab,'overview'\]/);assert.match(su,/setTab:\(v,t\)=>\{if\(v==='firms'\)settingsTab=t;/);
+ const su=rd('staff-suite.mjs');assert.match(su,/const tabOf=v=>v==='firms'\?\[settingsTab,'overview'\]/);assert.match(su,/function setTab\(v,t\)\{if\(v==='firms'\)settingsTab=t;/);
 });
 test('the Related strip reaches documents, invoices, tax periods and communications for the same client',()=>{
  const app=rd('staff-pilot.mjs');
