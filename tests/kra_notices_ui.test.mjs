@@ -113,11 +113,12 @@ test('server: every action is routed, mapped to an access area, and checks the s
  assert.doesNotMatch(ts,/kra_flag_dismiss|update erp_private\.kra_compliance_flags|insert into erp_private\.kra_compliance_flags/,'flags are written only by the database checks');
  const cfg=rd(fx+'tax-config-actions.ts');assert.match(cfg,/erp_private\.kra_counts\(\)/);assert.match(cfg,/\{aup,kra,incoming,\.\.\.rest\}/);
 });
-test('wiring: screen is imported, routed, reachable from Projects and from the Partner Home page',()=>{
+test('wiring: screen is imported, routed, reachable from the sidebar and from the Partner Home page',()=>{
  const su=rd('staff-suite.mjs'),pi=rd('staff-pilot.mjs'),dash=rd('staff-dashboard.mjs'),css=rd('staff-pilot.css');
  assert.match(su,/import \{createKraUI\} from '\.\/staff-kra\.mjs\?v=20261111-kraprog-v1&review=20261122-v1'/);
  assert.match(su,/const kra=createKraUI\(\{\.\.\.ctx,button,area,check\}\)/);assert.match(su,/if\(await kra\.handle\(action,id\)\)return;/);assert.match(su,/return \{[^}]*openReference,kra,incoming(,forensic)?(,deadlines)?\}/);
- assert.match(pi,/id="kraNoticesCard"[^]*suite\.button\('kra-open','Open the KRA notice log'\)/);
+ // Navigation step 1: KRA notices open from their one sidebar link (Engagements & Delivery), not from a second card on Projects.
+ assert.doesNotMatch(pi,/id="kraNoticesCard"/);assert.match(rd('staff-nav.mjs'),/key:'kra',parent:'tax'[^}]*action:'kra-open'/);
  assert.match(pi,/data\.me\.category_code==='PARTNER'\)\{void v6\.paintPartnerEscalations\(\);void suite\.kra\.paintBanner\(\);\}/);
  assert.match(dash,/role==='PARTNER'\?'<section class="home-kra" id="homeKraFlags"/);
  assert.match(css,/\.kra-banner\{[^}]*background:#b3261e/);
