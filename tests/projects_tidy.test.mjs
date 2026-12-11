@@ -28,11 +28,10 @@ test('the summary says what the filter hides and offers one way to see everythin
  assert.match(v6,/workShow==='all'\?'':/,'nothing is said when All engagements is already chosen');
 });
 
-test('tax compilation, approvals and KRA notices share one fold and keep their buttons and visibility rule',()=>{
- assert.match(pilot,/<details class="settings-fold section-space" id="taxWorkFold" name="projects-more">/);
- assert.match(pilot,/suite\.button\('tax-list','Open tax periods'\)/);
- assert.match(pilot,/id="kraNoticesCard"[^]*suite\.button\('kra-open','Open the KRA notice log'\)[^]*<\/details>`,audit:/);
- assert.match(pilot,/\['PARTNER','MANAGER','SUPERVISOR','ASSISTANT'\]\.includes\(data\.me\.category_code\)\?`<section class="card section-space" id="kraNoticesCard"/);
+test('tax periods left the Projects fold for their own Tax & Returns page; KRA notices have one home in the sidebar (navigation steps 1 and 2)',()=>{
+ assert.doesNotMatch(pilot,/taxWorkFold|Tax compilation and approvals/,'the fold on Projects & Tasks is gone');
+ assert.match(pilot,/projects:\(\)=>missingProject\?[^]*?:v6\.projects\(\),tax:suite\.taxReturns,/);
+ assert.doesNotMatch(pilot,/id="kraNoticesCard"/,'the second KRA notices entry on Projects is gone');
 });
 
 test('the menu uses the shared close-on-click and Escape behaviour and has its styles',()=>{

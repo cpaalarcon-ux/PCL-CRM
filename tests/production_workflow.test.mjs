@@ -137,3 +137,11 @@ test('the migration verifier uses the linked Postgres connection read-only', () 
   assert.deepEqual(readLinkedMigrationHistory(input), []);
   assert.throws(()=>readLinkedMigrationHistory({...input,poolerUrl:poolerUrl.replace(projectRef,REF)}), /does not match/);
 });
+
+test('both required staging checks run on every push to main', () => {
+  for (const workflow of [hosted, browser]) {
+    const push = workflow.split(/^  [a-z_]+:\s*$/m)[1] || '';
+    assert.match(workflow, /^  push:\s*$/m);
+    assert.match(push, /^      - main\s*$/m);
+  }
+});
