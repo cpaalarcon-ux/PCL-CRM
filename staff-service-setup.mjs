@@ -24,7 +24,7 @@ export function createServiceSetupUI(ctx){
  const scopeButton=sc=>`<button type="button" data-scope="override-request" data-client="${esc(sc.client_id)}" data-firm="${esc(sc.firm_id)}" data-from="${esc(String(sc.from_date).slice(0,10))}" data-to="${esc(String(sc.to_date).slice(0,10))}" data-reason="${esc(sc.reason)}">Request scope override</button>`;
  // Plan preview.
  function planView(plan){
-  const created=plan.create.length?`<ul>${plan.create.map(c=>`<li><b>${esc(c.task_name)}</b>${c.recurrence==='Once'?'':' · '+esc(c.period_start)} · due ${esc(c.due_on)} · ${c.owner_role==='REVIEWER'?'reviewer':'responsible'}${c.mandatory?'':' <small>(optional)</small>'}</li>`).join('')}</ul>`:'<p class="muted">No tasks would be created.</p>';
+  const created=plan.create.length?`<ul>${plan.create.map(c=>`<li><b>${esc(c.task_name)}</b>${c.recurrence==='Once'?'':' · '+esc(c.period_start)} · due ${esc(c.due_on)} · ${c.owner_role==='REVIEWER'?'independent review':'preparation'}${c.mandatory?'':' <small>(optional)</small>'}</li>`).join('')}</ul>`:'<p class="muted">No tasks would be created.</p>';
   const skipped=plan.skipped.length?`<ul>${plan.skipped.map(s=>`<li>${badge(s.kind)} <b>${esc(s.task_name)}</b>: ${esc(s.reason)}</li>`).join('')}</ul>`:'';
   const probs=plan.problems.length?`<div class="notice bad"><b>Fix before continuing</b><ul>${plan.problems.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>${plan.scope&&plan.scope.needs_override?`<p>${scopeButton(plan.scope)}</p>`:''}</div>`:'';
   // Build 2856: the MLRO's rule for this service is always stated. A flagged, not-yet-approved case is already in the warnings below.
@@ -43,17 +43,19 @@ export function createServiceSetupUI(ctx){
   const svcOptions=o.templates.flatMap(t=>t.services.map(s=>[t.template_id+'|'+s.service_code,`${s.service_name} — ${t.name}${dtag(t)}`]));
   const firms=o.firms.map(f=>[f.firm_id,f.legal_name]);
   const firmName=new Map(o.firms.map(f=>[f.firm_id,f.legal_name]));
-  const staff=o.staff.filter(s=>firmName.has(s.firm_id)).map(s=>[s.staff_id+'|'+s.firm_id,`${s.full_name} (${s.category_code.toLowerCase()}) · ${firmName.get(s.firm_id)}`]);
+  const staff=o.staff.filter(s=>firmName.has(s.firm_id));
+  const option=s=>[s.staff_id+'|'+s.firm_id,`${s.full_name} (${s.category_code.toLowerCase()}) · ${firmName.get(s.firm_id)}`];
+  const assistants=staff.filter(s=>s.category_code==='ASSISTANT').map(option),reviewers=staff.filter(s=>['PARTNER','MANAGER','SUPERVISOR'].includes(s.category_code)).map(option);
   const projects=[['','A new draft project']].concat(o.projects.map(p=>[p.project_id,`${p.project_name} (${p.status})`]));
   // Build 2869: the set-up is a short wizard. Defaults are suggestions the person can change; nothing is filled from a guess about scope or reviewer.
   const today=new Date(Date.now()+3*3600000).toISOString().slice(0,10),sp=suggestPeriod(o.client.year_end_month,o.client.year_end_day,today);
-  const meOption=(d().me&&staff.find(x=>String(x[0]).startsWith(d().me.staff_id+'|')))?.[0]||'';
+  const meOption=(d().me&&assistants.find(x=>String(x[0]).startsWith(d().me.staff_id+'|')))?.[0]||'';
   const step=(title,body)=>`<fieldset class="wz-step full" data-title="${esc(title)}">${body}</fieldset>`;
   modal('Set up a service · '+o.client.company_name,form(`<p class="info full">${esc(o.note)}${o.client_template?' This client uses the "'+esc(o.client_template.name)+'" file template.':' This client\'s legal structure has no client-type template.'}</p>`+
    step('Service',select('svc','Service and template *',svcOptions)+select('firm_id','Handling firm *',firms)+select('project_id','Project',projects,'')+prior)+
    step('Period and scope',(sp?`<p class="info full" data-period-hint>Suggested from the client's year-end: the last financial year that has ended. Change it if this engagement covers another period.</p>`:'<p class="muted full">The client\'s year-end is not recorded, so no period is suggested.</p>')+field('period_start','Period starts *',sp?sp.start:'','date','required')+field('period_end','Period ends *',sp?sp.end:'','date','required')+
     `<label class="full">Scope *<textarea name="scope" required minlength="10" maxlength="2000" placeholder="What is included, and what is not"></textarea></label>`)+
-   step('People',select('responsible','Responsible person *',staff,meOption,'Choose the responsible person…')+select('reviewer','Reviewer *',staff,'','Choose the reviewer…')+`<p class="info full">The reviewer must be a different Supervisor, Manager or Partner. People are listed with their handling firm; choose people from the firm chosen in step 1.</p>`),'Preview tasks'),
+   step('People',select('responsible','Assistant (task owner) *',assistants,meOption,'Choose the Assistant…')+select('reviewer','Reviewer *',reviewers,'','Choose the reviewer…')+`<p class="info full">The reviewer must be a different Supervisor, Manager or Partner. People are listed with their handling firm; choose people from the firm chosen in step 1.</p>`),'Preview tasks'),
    async f=>{const [template_id,service_code]=f.get('svc').split('|');return request({action:'engagement_setup_plan',...base(cid,f,template_id,service_code)});},
    async r=>{await review(cid,r.plan,lastInput);},{refreshWorkspace:false,pendingLabel:'Planning…',pendingMessage:'Working out the tasks. Nothing is created yet.',successMessage:null});
   wireSetupWizard();
