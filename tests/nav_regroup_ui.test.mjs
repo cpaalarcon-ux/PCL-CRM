@@ -7,10 +7,13 @@ import {MODULE_LINKS,NO_LINK_MODULES,GROUP_ENGAGEMENTS,moduleLinks,readOpen,writ
 const rd=f=>readFileSync(new URL('../'+f,import.meta.url),'utf8');
 const me=c=>({category_code:c});
 test('built modules get one link under their parent, for the right roles',()=>{
-  assert.deepEqual(moduleLinks(me('PARTNER'),'engagements').map(x=>x.key),['kra'],'Forensic files stay hidden until the database says this person may see the entry');
-  assert.deepEqual(moduleLinks(me('PARTNER'),'engagements',()=>true,{forensic:true}).map(x=>x.key),['kra','forensic']);
-  assert.deepEqual(moduleLinks(me('ASSISTANT'),'engagements',()=>true,{forensic:true}).map(x=>x.key),['kra','forensic']);
-  assert.deepEqual(moduleLinks(me('ASSISTANT'),'engagements',()=>true,{forensic:false}).map(x=>x.key),['kra']);
+  assert.deepEqual(moduleLinks(me('PARTNER'),'engagements').map(x=>x.key),[],'Forensic files stay hidden until the database says this person may see the entry');
+  assert.deepEqual(moduleLinks(me('PARTNER'),'engagements',()=>true,{forensic:true}).map(x=>x.key),['forensic']);
+  assert.deepEqual(moduleLinks(me('ASSISTANT'),'engagements',()=>true,{forensic:true}).map(x=>x.key),['forensic']);
+  assert.deepEqual(moduleLinks(me('ASSISTANT'),'engagements',()=>true,{forensic:false}).map(x=>x.key),[]);
+  // Navigation step 2: KRA notices moved under Tax & Returns.
+  for(const r of ['PARTNER','MANAGER','SUPERVISOR','ASSISTANT'])assert.deepEqual(moduleLinks(me(r),'tax').map(x=>x.key),['kra'],r+' tax');
+  for(const r of ['INTERN','ADMIN'])assert.deepEqual(moduleLinks(me(r),'tax'),[],r+' tax');
   assert.deepEqual(moduleLinks(me('INTERN'),'engagements'),[]);
   assert.deepEqual(moduleLinks(me('ADMIN'),'engagements'),[]);
   for(const r of ['PARTNER','MANAGER','SUPERVISOR','ASSISTANT'])assert.deepEqual(moduleLinks(me(r),'projects'),[],'Projects & Tasks holds no module links: it is the project and task manager');
@@ -21,16 +24,17 @@ test('built modules get one link under their parent, for the right roles',()=>{
   assert.deepEqual(moduleLinks(me('ADMIN'),'documents'),[],'ADMIN documents');
   assert.equal(moduleLinks(me('PARTNER'),'documents')[0].suite,'incoming-open');
   assert.equal(moduleLinks(me('PARTNER'),'communications')[0].suite,'incoming-timeline-pick');
-  assert.equal(moduleLinks(me('PARTNER'),'engagements')[0].suite,'kra-open');assert.equal(moduleLinks(me('PARTNER'),'engagements',()=>true,{forensic:true})[1].suite,'forensic-open');
+  assert.equal(moduleLinks(me('PARTNER'),'tax')[0].suite,'kra-open');assert.equal(moduleLinks(me('PARTNER'),'engagements',()=>true,{forensic:true})[0].suite,'forensic-open');
 });
 test('a link needs the area to be allowed',()=>{
   assert.deepEqual(moduleLinks(me('PARTNER'),'documents',a=>a!=='documents'),[]);
-  assert.deepEqual(moduleLinks(me('PARTNER'),'engagements',a=>a!=='audit',{forensic:true}).map(x=>x.key),['kra'],'without the audit area a person keeps KRA notices but not Forensic files');
+  assert.deepEqual(moduleLinks(me('PARTNER'),'engagements',a=>a!=='audit',{forensic:true}).map(x=>x.key),[],'without the audit area a person does not see Forensic files');
+  assert.deepEqual(moduleLinks(me('PARTNER'),'tax',a=>a!=='projects'),[],'KRA notices need the Projects area');
   assert.deepEqual(moduleLinks(me('PARTNER'),'engagements',a=>a!=='projects',{forensic:true}).map(x=>x.key),['forensic']);
 });
 test('Engagements & Delivery is a group with no page of its own',()=>{
   assert.deepEqual([GROUP_ENGAGEMENTS.key,GROUP_ENGAGEMENTS.title],['engagements','Engagements & Delivery']);
-  assert.ok(MODULE_LINKS.filter(m=>m.parent==='engagements').length>=2);
+  assert.ok(MODULE_LINKS.filter(m=>m.parent==='engagements').length>=1);
   assert.ok(!MODULE_LINKS.some(m=>m.parent==='projects'),'nothing is filed under Projects & Tasks');
 });
 test('AUP has no list screen so no link; a module that is not built lists no roles',()=>{
@@ -49,11 +53,12 @@ test('every link points at an action its screen really handles',()=>{
 });
 test('the sidebar draws the links as sub-items that open the module, never as a page or a current page',()=>{
   const app=rd('staff-pilot.mjs');
-  assert.match(app,/from '\.\/staff-nav\.mjs\?v=20261211-names-v1(?:&[^']+)?'/);
+  assert.match(app,/from '\.\/staff-nav\.mjs\?v=20261211-tax-v1(?:&[^']+)?'/);
   assert.match(app,/parent\('projects',AREA_NAMES\.projects,'▣',modLinks\('projects'\)\)/);
   assert.match(app,/parent\('documents',AREA_NAMES\.documents,'▤',modLinks\('documents'\)\)/);
   assert.match(app,/parent\('communications',AREA_NAMES\.communications,'◉',modLinks\('communications'\)\)/);
-  assert.match(app,/subs=\[audit,\.\.\.modLinks\('engagements'\)\]\.filter\(Boolean\)/,'Audit & Assurance, KRA notices and Forensic files are the links under Engagements & Delivery');
+  assert.match(app,/subs=\[audit,\.\.\.modLinks\('engagements'\)\]\.filter\(Boolean\)/,'Audit & Assurance and Forensic files are the links under Engagements & Delivery');
+  assert.match(app,/parent\('tax',AREA_NAMES\.tax,'%',modLinks\('tax'\)\)/,'KRA notices are the link under Tax & Returns');
   assert.match(app,/item\.suite\?`<button class="side-item side-sub side-module" type="button" data-suite="\$\{item\.suite\}"/);
   assert.match(rd('staff-pilot.html'),/data-build="2026-11-19\.2906"/);
 });
@@ -157,7 +162,7 @@ test('Compliance & Risk shows to every role even without the Communications area
 test('a person who may open Leads but not Clients still gets Leads in the Client work section',()=>{
   const app=rd('staff-pilot.mjs');
   assert.match(app,/parent\('clients',AREA_NAMES\.clients,'▦',\[lead\]\)\|\|\(lead&&\{\.\.\.lead,subs:\[\]\}\)/);
-  assert.match(app,/\['Client work',\['clients','leads','projects','engagements','documents'\]\]/);
+  assert.match(app,/\['Client work',\['clients','leads','projects','tax','engagements','documents'\]\]/);
 });
 test('page headings and breadcrumbs read the same name list as the sidebar',()=>{
   const app=rd('staff-pilot.mjs');

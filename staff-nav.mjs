@@ -10,7 +10,7 @@ export const WORKSPACE_ROLES={PARTNER:'Engagement Partner',MANAGER:'Manager',SUP
 // Build: navigation step 1 (11 Dec 2026). One list of names drives the sidebar, the home cards, page headings and breadcrumbs,
 // so a section can never be called one thing in the menu and another on its page.
 export const AREA_NAMES=Object.freeze({
- home:'Home',clients:'Clients',leads:'Leads & Pipeline',projects:'Projects & Tasks',time:'Time & Attendance',team:'Team & HR',
+ home:'Home',clients:'Clients',leads:'Leads & Pipeline',projects:'Projects & Tasks',tax:'Tax & Returns',time:'Time & Attendance',team:'Team & HR',
  documents:'Documents',communications:'Communications Hub',audit:'Audit & Assurance',finance:'Finance & Reports',
  staff:'Staff & access',firms:'Settings',engagements:'Engagements & Delivery',compliance:'Compliance & Risk',admin:'Administration'
 });
@@ -18,6 +18,8 @@ export const areaName=key=>AREA_NAMES[key]||'';
 export const WORKSPACE_AREAS=[
  {view:'clients',title:AREA_NAMES.clients,area:'clients',icon:'▦',tone:'green',desc:'Client onboarding and records'},
  {view:'projects',title:AREA_NAMES.projects,area:'projects',icon:'▣',tone:'blue',desc:'Engagements, workpapers and tasks'},
+ // Navigation step 2: Tax & Returns has its own page. It uses the Projects permission, because tax periods belong to projects.
+ {view:'tax',title:AREA_NAMES.tax,area:'projects',icon:'%',tone:'rose',desc:'Tax periods, KRA notices and due dates'},
  {view:'time',title:AREA_NAMES.time,area:'time_hr',icon:'◷',tone:'amber',desc:'Timesheets and attendance'},
  {view:'documents',title:AREA_NAMES.documents,area:'documents',icon:'▤',tone:'violet',desc:'Source files and evidence'},
  {view:'communications',title:AREA_NAMES.communications,area:'communications',icon:'◉',tone:'teal',desc:'Client and team messages'},
@@ -31,7 +33,7 @@ export const GROUP_ENGAGEMENTS={key:'engagements',title:AREA_NAMES.engagements,i
 export const GROUP_COMPLIANCE={key:'compliance',title:AREA_NAMES.compliance,icon:'⚖'};
 const EVERYONE=[...LEADERS,'ASSISTANT','INTERN','ADMIN'];
 export const MODULE_LINKS=[
- {key:'kra',parent:'engagements',area:'projects',title:'KRA notices',action:'kra-open',built:true,roles:[...LEADERS,'ASSISTANT'],note:'KRA notice log, its verification task and flags (Step 7)'},
+ {key:'kra',parent:'tax',area:'projects',title:'KRA notices',action:'kra-open',built:true,roles:[...LEADERS,'ASSISTANT'],note:'KRA notice log, its verification task and flags (Step 7)'},
  {key:'incoming',parent:'documents',area:'documents',title:'Incoming review',action:'incoming-open',built:true,roles:LEADERS,badge:'incoming',note:'Received files waiting for a client and a filing (Step 8)'},
  // Open to every role that can open Documents (Partner, Manager, Supervisor, Assistant, Intern): it only searches the chart and downloads templates.
  {key:'resources',parent:'documents',area:'documents',title:'Resources',action:'resources-open',built:true,roles:[...LEADERS,'ASSISTANT','INTERN'],note:'Chart of accounts search and upload templates (build 2796)'},
