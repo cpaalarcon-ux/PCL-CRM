@@ -144,7 +144,7 @@ test('migration rules',()=>{
 test('visibility decision (10 Nov 2026): no forensic hint on ordinary screens, the menu entry is gated by the database, the log is separate',()=>{
  const pilot=rd('staff-pilot.mjs'),nav=rd('staff-nav.mjs'),ts=rd(fx+'forensic-actions.ts');
  assert.equal(MODULE_LINKS.find(m=>m.key==='forensic').gate,'forensic');
- assert.deepEqual(moduleLinks(me('PARTNER'),'engagements').map(x=>x.key),['kra'],'hidden until the database answers yes');
+ assert.deepEqual(moduleLinks(me('PARTNER'),'engagements').map(x=>x.key),[],'hidden until the database answers yes');
  assert.match(pilot,/modLinks=v=>moduleLinks\(data\.me,v,canArea,navFlags\)/);
  assert.match(pilot,/request\(\{action:'forensic_menu'\}\),show=r\.show===true/);
  assert.match(pilot,/navFlags=\{forensic:false,mlro:false\};forensicMenuAt=0;/,'signing out clears it');
