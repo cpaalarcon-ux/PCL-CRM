@@ -7,7 +7,7 @@ export function buildPayload(state){
  const rows=(state.selected||[]).map(c=>({client_id:c.client_id,client_label:c.client_label||null,...(c.firm_id?{firm_id:c.firm_id}:{})}));
  if(state.operation==='ENGAGEMENT')return {operation:'ENGAGEMENT',template_id:state.template_id,service_code:state.service_code,period_start:state.period_start,period_end:state.period_end,scope:state.scope,responsible_staff:state.responsible_staff,reviewer_staff:state.reviewer_staff,rows};
  if(state.operation==='ENGAGEMENT_ACTIVATE'||state.operation==='KYC_VERIFY')return {operation:state.operation,review_note:state.review_note||'',rows};
- if(state.operation==='ONBOARD_RUN')return {operation:'ONBOARD_RUN',source_kind:state.source_kind||'',source_note:state.source_note||'',effective_from:state.effective_from||'',note:state.note||'',rows};
+ if(state.operation==='ONBOARD_RUN')return {operation:'ONBOARD_RUN',source_kind:state.source_kind||'',source_note:state.source_note||'',effective_from:state.effective_from||'',note:state.note||'',rows,...(state.rule_based?{rule_based:true}:{})};
  if(state.operation==='SECTIONS_SEND')return {operation:'SECTIONS_SEND',source_kind:state.source_kind||'',source_note:state.source_note||'',rows};
  if(state.operation==='ENGAGEMENT_TEAM')return {operation:'ENGAGEMENT_TEAM',team_staff:state.team_staff||'',rows};
  if(state.operation==='CHART_PROPOSE')return {operation:'CHART_PROPOSE',effective_from:state.effective_from,note:state.note||'',rows};
@@ -46,11 +46,12 @@ export function optionsHtml(opts,{esc=e0}={}){
    <p class="muted full">The normal verification applies: you cannot verify a file you last edited, and missing or expired evidence stops that client. A client that needs enhanced due diligence is left for its own screen.</p>
   </fieldset>
   <fieldset class="full" data-op="ONBOARD_RUN" hidden><legend>Run onboarding</legend>
+   <label class="check full"><input type="checkbox" name="rule_based"> Use verified Nexus facts to propose missing activities and check KYC and POCAMLA readiness</label>
    <label>Where the set-up information came from<select name="source_kind" required><option value="">Choose</option>${['BRS','KRA','Permanent file','Client document','Other approved source'].map(k=>`<option value="${esc(k)}">${esc(k)}</option>`).join('')}</select></label>
    <label>Source note (optional)<input name="source_note" maxlength="500"></label>
-   <label>Charts apply from<input type="date" name="effective_from" required></label>
+   <label>Proposed activity or chart date<input type="date" name="effective_from" required></label>
    <label>Chart note (optional)<input name="note" maxlength="500"></label>
-   <p class="muted full">Each ticked client gets the next preparing step it is at: its set-up is sent for approval, or its chart of accounts is prepared. Approvals, KYC verification, signed letters and activation have their own steps. Clients that cannot move are listed below with what they are waiting for.</p>
+   <p class="muted full">Preview the next step for each selected client. Rule-based preparation uses exact activity matches from verified records and skips protected or held clients. Activity proposals and chart drafts go through independent review. KYC verification, MLRO decisions and activation use their existing approval steps.</p>
   </fieldset>
   <fieldset class="full" data-op="SECTIONS_SEND" hidden><legend>Send set-up for approval</legend>
    <label>Where the information came from<select name="source_kind" required><option value="">Choose</option>${['BRS','KRA','Permanent file','Client document','Other approved source'].map(k=>`<option value="${esc(k)}">${esc(k)}</option>`).join('')}</select></label>
@@ -111,7 +112,7 @@ export function createBulkSetupUI(ctx){
  const picked=()=>[...host().querySelectorAll('[data-bulk-pick]:checked')].map(x=>{const id=x.dataset.bulkPick,c=opts.clients.find(y=>y.client_id===id),firm=host().querySelector(`[data-bulk-firm="${id}"]`)?.value||'';return {client_id:id,client_label:c?.company_name||null,firm_id:firm||(c?.firms?.length===1?c.firms[0].firm_id:'')};});
  function state(){
   const f=new FormData(host().querySelector('#bulkForm')),o=f.get('operation')||'';
-  return {operation:o,template_id:f.get('template_id')||'',service_code:f.get('service_code')||'',period_start:f.get('period_start')||'',period_end:f.get('period_end')||'',scope:f.get('scope')||'',responsible_staff:f.get('responsible_staff')||'',reviewer_staff:f.get('reviewer_staff')||'',return_codes:f.getAll('return_codes'),effective_from:f.get('effective_from')||'',note:f.get('note')||'',review_note:f.get('review_note')||'',books_pack_reviewed:f.get('books_pack_reviewed')==='on',source_kind:f.get('source_kind')||'',source_note:f.get('source_note')||'',team_staff:f.get('team_staff')||'',selected:picked()};
+  return {operation:o,template_id:f.get('template_id')||'',service_code:f.get('service_code')||'',period_start:f.get('period_start')||'',period_end:f.get('period_end')||'',scope:f.get('scope')||'',responsible_staff:f.get('responsible_staff')||'',reviewer_staff:f.get('reviewer_staff')||'',return_codes:f.getAll('return_codes'),effective_from:f.get('effective_from')||'',note:f.get('note')||'',review_note:f.get('review_note')||'',books_pack_reviewed:f.get('books_pack_reviewed')==='on',rule_based:f.get('rule_based')==='on',source_kind:f.get('source_kind')||'',source_note:f.get('source_note')||'',team_staff:f.get('team_staff')||'',selected:picked()};
  }
  const sync=()=>{const h=host(),o=h.querySelector('[name=operation]').value;
   for(const fs of h.querySelectorAll('fieldset[data-op]')){const on=fs.dataset.op===o;fs.hidden=!on;for(const i of fs.querySelectorAll('input,select,textarea'))i.disabled=!on;}

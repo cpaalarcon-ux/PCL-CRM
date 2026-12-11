@@ -52,6 +52,7 @@ import {readWorkspace,readWorkspaceLanding} from './workspace-read.ts';
 import {setupLinkState,setupLinkMessages} from './setup-link-rules.mjs';
 import {managerResetTargets} from './manager-reset-targets.mjs';
 import {leadAction} from './lead-actions.ts';
+import {leadDocumentUpload,leadDocumentFile} from './lead-document-actions.ts';
 import {setupFlagsAction} from './setup-flags-actions.ts';
 import {setupImportAction,setupImportStage} from './setup-import-actions.ts';
 import {letterReferenceAction} from './letter-reference-actions.ts';
@@ -458,6 +459,16 @@ async function incomingDownload(id:any,p:any){
   return {blob:result.data,name:it.file_name};
  });
 }
+async function leadDocumentDownload(id:any,p:any){
+ return await scoped(id,async(tx,a)=>{
+  await requireStaffArea(tx,a,'leads');
+  await requireActionRight(tx,a,p);
+  const d=await leadDocumentFile(tx,p);
+  const result=await admin.storage.from(BUCKET).download(d.object_key);if(result.error||!result.data)fail(404,'The file is unavailable.');
+  await tx`insert into erp_private.audit_events(actor_auth_id,database_role,table_name,action,record_key,after_values) values(${a.auth_user_id},current_user,'lead_documents','DOWNLOAD',${uuid(p.lead_document_id)},'{}')`;
+  return {blob:result.data,name:d.file_name};
+ });
+}
 async function forensicUpload(req:Request,id:any){
  // Forensic file: a person on the file's list with Lead or Investigator access adds an item of evidence. The database checks the list, the lock and the duplicate hash.
  const f=await req.formData(),file=f.get('file');if(!(file instanceof File))fail(400,'Choose the evidence file.');
@@ -672,7 +683,7 @@ async function action(id:any,p:any){
   const presence=await presenceAction(tx,a,p,{session_id:id.claims.session_id,activity_age_ms:id.activity_age_ms});if(presence!==undefined)return presence;
   const exported=await suiteExport(tx,a,p,admin.storage.from(BUCKET));if(exported!==undefined)return exported;
   const config=await taxConfigAction(tx,a,p);if(config!==undefined)return config;
-  const lead=await leadAction(tx,a,p,run);if(lead!==undefined)return lead;
+  const lead=await leadAction(tx,a,p,run,admin.storage.from(BUCKET));if(lead!==undefined)return lead;
   const flags=await setupFlagsAction(tx,a,p);if(flags!==undefined)return flags;
   const setupImport=await setupImportAction(tx,a,p);if(setupImport!==undefined)return setupImport;
   const letterRef=await letterReferenceAction(tx,a,p);if(letterRef!==undefined)return letterRef;
@@ -929,6 +940,7 @@ Deno.serve(async(req:Request)=>{
   const rate=requestBucket(req.headers);await limit(rate.key,rate.max,sql,REQUEST_LIMIT_MESSAGE);
   if(req.headers.get('content-type')?.startsWith('multipart/form-data')){
    const id=await identity(req);
+   if(req.headers.get('x-erp-upload-kind')==='lead_document'){const form=await req.formData(),stored:string[]=[];await bucket();try{const result=await scoped(id,async(tx,a)=>{await requireStaffArea(tx,a,'leads');await requireActionRight(tx,a,{action:'lead_document_upload'});return leadDocumentUpload(tx,a,form,admin.storage.from(BUCKET),sha,stored);});return new Response(JSON.stringify(result),{headers});}catch(e){if(stored.length)await admin.storage.from(BUCKET).remove(stored);throw e;}}
    if(req.headers.get('x-erp-upload-kind')==='forensic'){const result=await forensicUpload(req,id);return new Response(JSON.stringify(result),{headers});}
    if(req.headers.get('x-erp-upload-kind')==='incoming'){const result=await incomingUpload(req,id);return new Response(JSON.stringify(result),{headers});}
    if(req.headers.get('x-erp-upload-kind')==='messenger'){
@@ -996,8 +1008,8 @@ Deno.serve(async(req:Request)=>{
     });
     return new Response(file.blob,{headers:{...headers,'Content-Type':file.mime,'Content-Disposition':`attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`}});
    }
-   if(p.action==='download'||p.action==='reference_download'||p.action==='incoming_download'||p.action==='forensic_evidence_download'){
-    const file=p.action==='reference_download'?await referenceDownload(id,p):p.action==='incoming_download'?await incomingDownload(id,p):p.action==='forensic_evidence_download'?await forensicDownload(id,p):await download(id,p);const h={...headers,'Content-Type':'application/octet-stream','Content-Disposition':`attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`};
+   if(p.action==='download'||p.action==='reference_download'||p.action==='incoming_download'||p.action==='forensic_evidence_download'||p.action==='lead_document_download'){
+    const file=p.action==='lead_document_download'?await leadDocumentDownload(id,p):p.action==='reference_download'?await referenceDownload(id,p):p.action==='incoming_download'?await incomingDownload(id,p):p.action==='forensic_evidence_download'?await forensicDownload(id,p):await download(id,p);const h={...headers,'Content-Type':'application/octet-stream','Content-Disposition':`attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`};
     return new Response(file.blob,{headers:h});
    }
    result=await action(id,p);
