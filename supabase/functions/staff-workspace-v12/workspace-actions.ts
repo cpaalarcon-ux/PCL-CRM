@@ -172,7 +172,7 @@ export async function workspaceAction(tx:any,a:any,p:any,{draftOnly=false}={}):P
  }
  if(p.action==='project_detail_read'){
   const pid=uuid(p.project_id),fullAccess=['PARTNER','MANAGER'].includes(a.category_code),intern=a.category_code==='INTERN',today=nairobiDate();
-  const project=one(await tx`select p.project_id,p.client_id,p.handling_firm_id,p.project_name,p.service_code,p.status,p.tax_master,p.revision,p.created_at,c.company_name,c.year_end_month,c.year_end_day,c.opening_balance_status,f.firm_code,f.legal_name
+  const project=one(await tx`select p.project_id,p.client_id,p.handling_firm_id,p.project_name,p.service_code,p.status,erp_private.onboarding_project_hold(p.project_id)::text onboarding_hold_on,p.tax_master,p.revision,p.created_at,c.company_name,c.year_end_month,c.year_end_day,c.opening_balance_status,f.firm_code,f.legal_name
    from erp_private.projects p join erp_private.clients c using(client_id) join erp_private.firms f on f.firm_id=p.handling_firm_id
    where p.project_id=${pid} and p.deleted_at is null and c.deleted_at is null and (
     ${fullAccess}::boolean
