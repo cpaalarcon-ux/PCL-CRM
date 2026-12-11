@@ -932,3 +932,6 @@ html{scroll-padding-top:calc(var(--detail-bar-h,0px) + .5rem)}
 .client-overview-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px;align-items:start}
 .client-profile .subtabs{margin-top:8px;flex-wrap:wrap}
 .client-profile .subtabs button.on{font-weight:600}
+/* Navigation step 6: Calendar on Home, Continue setup on Clients, and the Related strip label. */
+.home-tools,.clients-tools{justify-content:flex-end;margin-bottom:8px}
+.related-strip>.muted{align-self:center}

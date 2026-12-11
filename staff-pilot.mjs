@@ -12,8 +12,8 @@ import {createSetupPipelineUI} from './staff-setup-pipeline.mjs?v=20261125-pipe-
 import {createMonthWorkUI} from './staff-month-work.mjs?v=20261125-month-v2';
 import {createImprovementUI} from './staff-improvements.mjs?v=20261119-drafts2-v1&onb=20261209-onb&screen=20261211-v1&team=20261212-v2&bulk=20261126-v1&names=20261127-v1&min=20261127-v1&screen=20261127-v1&ready=20261127-v1&charts=20261128-v1&letters=20261128-v1&ops=20261128-v1&run=20261128-v3&batch=20261128-v1&accept=20261128-v1&glance=20261130-v5&setup=20261130-v2&clientqueue=20261130-v1&subopt=20261130-v2&listtransfer=2&setupassignments=1&intake=1&activity-review=1&readiness=1';
 import {createProcedureUI} from './staff-procedures.mjs?v=20261121-folder-v1';
-import {workspaceRoute,taskWorkspace} from './staff-task-workspace.mjs?v=20261119-nav-v1&rev=20261119-2904&single=20261125-v1';
-import {needsWorkspaceConfirmation,workspaceContext,workspaceRecordMatches,workspaceScopeHash} from './staff-workspace-navigation.mjs?v=20261125-v1';
+import {workspaceRoute,taskWorkspace} from './staff-task-workspace.mjs?v=20261119-nav-v1&rev=20261119-2904&single=20261125-v1&tax=1';
+import {needsWorkspaceConfirmation,workspaceContext,workspaceRecordMatches,workspaceScopeHash} from './staff-workspace-navigation.mjs?v=20261125-v1&tax=1';
 import {returnLabel,chooseReturn,createReturnStore} from './staff-return-state.mjs?v=20261119-nav-v1';
 import {clientProfile} from './staff-client-profile.mjs?v=20261121-und-v1&rev=20261119-nav&vault=20261122-v1&fold=20261125-v1&status=20261127-v1&glance=20261130-v5&vault=20261130-v1&tabs5=1';
 import {createTeamQueueUI} from './staff-team-queue.mjs?v=20261214-tq-v1';
@@ -39,7 +39,7 @@ import {watchSetupLinks,setupExpiryText} from './staff-setup-links.mjs';
 import {createWorkspaceUI} from './staff-workspace-v6.mjs?v=20261119-drafts2-v1&rev=20261119-2906&workload=20261122-v1&bulk=20261122-v1&team=20261212-v2&fold=20261125-v1&single=20261125-v1&hours=20261126-v2&status=20261127-v1&monthwork=2&transaction-import=1&itax-purchases=1&prior-period=5&credit-note-review=1&wn=1&intake=1&activity-defaults=1&people=1';
 import {createMessenger} from './staff-messenger.mjs?v=20261203-bulk-v1&followups=3&gcall=1&groups=1&jc=1&toast=1&sounds=1&push=2';
 import {postMessengerFile} from './staff-messenger-upload.mjs?v=20261119-workspace';
-import {createSuiteUI} from './staff-suite.mjs?v=20261119-fixes-v1&rev=20261119-legal&access=20261119-2906&wf=20261206-invoice-review&cn=20261207-credit-notes&rs=20261208-reset&bf=20261210-starter-proposals&review=20261122-v1&bulk=20261122-v1&imp=20261124-v1&fold=20261125-v1&single=20261125-v1&followups=1&status=20261127-v1&vault=20261130-v1&prior=20261127-v1&retention=2&team=1&guides=2&ownerpin=1&disc=1&costs=1&credit-claim=1&letter=1&nav=20261211-approvals';
+import {createSuiteUI} from './staff-suite.mjs?v=20261119-fixes-v1&rev=20261119-legal&access=20261119-2906&wf=20261206-invoice-review&cn=20261207-credit-notes&rs=20261208-reset&bf=20261210-starter-proposals&review=20261122-v1&bulk=20261122-v1&imp=20261124-v1&fold=20261125-v1&single=20261125-v1&followups=1&status=20261127-v1&vault=20261130-v1&prior=20261127-v1&retention=2&team=1&guides=2&ownerpin=1&disc=1&costs=1&credit-claim=1&letter=1&nav=20261211-related';
 import {createWorkQueueUI} from './staff-work-queue.mjs?v=20261119-draft-v1&rev=20261119-2903';
 import {ask,createDraftUI,applyFields,TAX_ASIDE_PREFIX} from './staff-drafts.mjs?v=20261119-drafts2-v1&rev=20261119-2905&single=20261125-v1';
 import {watchStickyBar} from './staff-sticky-bar.mjs?v=20261119-sticky-v1';
@@ -255,14 +255,14 @@ const sections=SIDEBAR_SECTIONS;
 $('#sideNav').innerHTML=groupHtml(sideItems[0])+sections.map(([title,keys])=>{
  const links=sideItems.filter(item=>keys.includes(itemKey(item)));
  return links.length?`<section aria-label="${title}"><h3 class="sidebar-section-title">${title}</h3>${links.map(groupHtml).join('')}</section>`:'';
-}).join('');$('#areasLauncher').hidden=view!=='home';$('#nav').innerHTML=cards||'<p class="empty">No workspace areas are assigned to this account. Ask your Manager to check access.</p>';const home=$('#areasHome');const onHome=view==='home';
- home.innerHTML=onHome?'<span aria-hidden="true">▦</span> All areas':'<span aria-hidden="true">⌂</span> Leave workspace';
- home.setAttribute('aria-label',onHome?'Open all workspace areas':'Leave workspace and return to Home');
- if(onHome)home.setAttribute('aria-current','page');else home.removeAttribute('aria-current');refreshNavBadges();}
+}).join('');
+ // Navigation step 6: the "All areas" card grid and its top-bar button are gone from the full workspace; the sidebar does the same job
+ // (on phones the menu button opens it). The light landing page keeps its own list.
+ $('#areasLauncher').hidden=true;$('#nav').innerHTML=cards?'':'<p class="empty">No workspace areas are assigned to this account. Ask your Manager to check access.</p>';$('#areasHome').hidden=true;if(!cards)$('#areasLauncher').hidden=view!=='home';refreshNavBadges();}
 
 const empty=t=>`<div class="empty">${esc(t)}</div>`;
 function taskRows(tasks,opts={}){return tasks.length?tasks.map(t=>{let due=t.due_at&&new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi'}).format(new Date(t.due_at));let overdue=due&&due<today()&&!['Completed','Cancelled'].includes(t.status);const workflow=data.task_procedures?.find(w=>w.task_id===t.task_id),taskStage=workflow&&workflow.profile!=='Supporting task'?workflow.stage:t.status;return `<div class="task task-selectable ${overdue?'overdue':''}" data-task-row="${t.task_id}"><div><a class="task-title" href="#task=${t.task_id}" data-open-task="${t.task_id}">${opts.inProject?'':overdue?'⚠ ':''}${esc(opts.inProject?String(t.task_name).replace(/ · \d{4}-W\d{2}.*$| · \d{4}-\d{2}-\d{2}$/,''):t.task_name)}</a>${(()=>{const preparer=workflow?.prepared_by||t.assigned_to,reviewer=workflow?.reviewer_id&&workflow.reviewer_id!==preparer?workflow.reviewer_id:null,people=`<span class="task-person"><i>Preparer</i> ${esc(staffName(preparer)||'Unassigned')}</span>${reviewer?`<span class="task-person"><i>Reviewer</i> ${esc(staffName(reviewer))}</span>`:''}${t.assigned_to&&t.assigned_to!==preparer&&t.assigned_to!==reviewer?`<span class="task-person"><i>With</i> ${esc(staffName(t.assigned_to))}</span>`:''}`;return opts.inProject?`<small class="task-meta">${people}<span>Due ${esc(shortDate(t.due_at))}</span>${overdue?'<span class="pill-late">Overdue</span>':''}</small>`:`<small class="task-meta"><a class="project-title" href="#project=${t.project_id}" data-open-project="${t.project_id}">${esc(projectName(t.project_id))}</a>${people}<span>Due ${esc(shortDate(t.due_at))}</span></small>`;})()}${t.blocked_reason?`<small>${esc(t.blocked_reason)}</small>`:''}</div><div class="actions task-row-actions">${badge(taskStage)} <button class="${opts.inProject?'primary':''}" data-task="${t.task_id}">${opts.inProject?'Open':'Open task workspace'}</button><button data-task-edit="${t.task_id}">${opts.inProject?'Status':'Update status'}</button> ${!['Completed','Cancelled'].includes(t.status)?`<button data-v6="escalate" data-id="${t.task_id}">${opts.inProject?'Forward':'Forward / Escalate'}</button>`:''}</div></div>`;}).join(''):empty('No tasks in this section.');}
-function home(){if(data.me.category_code==='ADMIN')return `<section class="card"><h2>System Administrator</h2><p>You run the system, not the clients. Use <b>Staff &amp; access</b> to create, edit and disable Supervisor, Assistant and Intern logins, and the <b>Chat</b> button at the top to create chat groups and choose who is in them. Use <b>Settings</b> to add sectors, upload private reference documents and see go-live readiness.</p><p class="muted">You cannot open client records, ledgers, tax or documents, you cannot approve anything, and you cannot read anyone’s chats.</p></section>`+renderAccessGuide(data.me.category_code,esc);return policyWarnings(data,esc)+renderDashboard({data,firm,today:today(),esc,shortDate,taskRows,empty,clientName,projectName,workQueue:()=>workQueue.card(),myApprovals:()=>suite.myApprovalsCard()})+renderAccessGuide(data.me.category_code,esc);}
+function home(){if(data.me.category_code==='ADMIN')return `<section class="card"><h2>System Administrator</h2><p>You run the system, not the clients. Use <b>Staff &amp; access</b> to create, edit and disable Supervisor, Assistant and Intern logins, and the <b>Chat</b> button at the top to create chat groups and choose who is in them. Use <b>Settings</b> to add sectors, upload private reference documents and see go-live readiness.</p><p class="muted">You cannot open client records, ledgers, tax or documents, you cannot approve anything, and you cannot read anyone’s chats.</p></section>`+renderAccessGuide(data.me.category_code,esc);return '<div class="actions home-tools"><button type="button" data-suite="tools-calendar">Calendar</button></div>'+policyWarnings(data,esc)+renderDashboard({data,firm,today:today(),esc,shortDate,taskRows,empty,clientName,projectName,workQueue:()=>workQueue.card(),myApprovals:()=>suite.myApprovalsCard()})+renderAccessGuide(data.me.category_code,esc);}
 
 
 function bindWorkspaceSearch(){const input=$('#workspaceSearch');if(!input)return;input.oninput=()=>{const q=input.value.trim().toLowerCase(),out=$('#workspaceSearchResults');if(q.length<2){out.replaceChildren();out.hidden=true;return;}const matches=[];
@@ -441,7 +441,7 @@ function clients(){
  const body=cards.map(x=>x.card).join('');
  const layout=loadViewMode(globalThis.localStorage,'clients')==='cards'?'cards':'list';
  const total=leaderView?clientPage?.total:rows.length;
- return assistantLockBanner(data,esc)+`<div class="card client-workspace">
+ return assistantLockBanner(data,esc)+`<div class="actions clients-tools"><button type="button" data-suite="roll-continue">Continue setup</button></div><div class="card client-workspace">
   <div class="section-head"><h2>Clients</h2><div class="actions">${nextAction}${addClientButton(data,'add')}</div></div>
   ${setupTools}
   ${proposalsCard(data,esc,staffName)}
@@ -561,11 +561,13 @@ function workspaceContextBar(route,context){
  const links=[
   client&&!isIntern&&canOpenWorkspace('clientfile')&&view!=='clientfile'?'<button type="button" data-client-open="'+esc(client.client_id)+'">Client profile</button>':'',
   project&&(view!=='projects'||!route.id)&&route.returnTo!=='#project='+project.project_id?'<button type="button" data-open-project="'+esc(project.project_id)+'">Back to project</button>':'',
-  ...[['documents',AREA_NAMES.documents],['finance',AREA_NAMES.finance]].map(([area,label])=>canOpenWorkspace(area)&&view!==area?`<button type="button" data-context-view="${area}">${esc(label)}</button>`:'')
+  ...[['documents',AREA_NAMES.documents],['finance','Invoices'],['tax','Tax periods']].map(([area,label])=>canOpenWorkspace(area)&&view!==area?`<button type="button" data-context-view="${area}">${esc(label)}</button>`:''),
+  // Navigation step 6: the Related strip also reaches this client's communications (the client file's Activity tab).
+  client&&!isIntern&&canOpenWorkspace('clientfile')&&!(view==='clientfile'&&clientTab==='activity')?'<button type="button" data-client-open="'+esc(client.client_id)+'" data-client-tab="activity">'+esc(AREA_NAMES.communications)+'</button>':''
  ].join('');
  if(!links)return '';
  const contextTitle=route.scoped?'':[!isIntern?client?.company_name:null,project?.project_name].filter(Boolean).map(esc).join(' <span aria-hidden="true">/</span> ');
- return `<section class="card workspace-context" aria-label="Current client or project"><div class="section-head">${contextTitle?`<strong>${contextTitle}</strong>`:''}<nav class="actions" aria-label="Related workspace screens">${links}</nav></div></section>`;
+ return `<section class="card workspace-context" aria-label="Current client or project"><div class="section-head">${contextTitle?`<strong>${contextTitle}</strong>`:''}<nav class="actions related-strip" aria-label="Related workspace screens"><span class="muted">Related:</span>${links}</nav></div></section>`;
 }
 function documentUploadScope(){
  const route=currentRoute();
@@ -600,7 +602,7 @@ function render(){
  if(!canOpenWorkspace(view))view='home';
  const route=currentRoute(),context=workspaceContext(route,data);
  const scopedUnavailable=route.scoped&&(!route.scope||!context);
- nav();paintCrumbs();$('#greeting').textContent=view==='task'?'Task workspace':view==='audit'?AREA_NAMES.audit:'My workspace';swapContent(workspaceContextBar(route,context)+detailReturn()+(scopedUnavailable?workspaceUnavailable():({home,task:()=>taskWorkspace({data,taskId:selectedTask,esc,shortDate,badge,staffName,clientName,firmName}),leads:leads.render,clients,clientfile:renderClientProfile,projects:()=>missingProject?'<section class="card"><h2>Project workspace unavailable</h2><p>This project is not available in your current workspace.</p><button data-view="projects">Back to projects & tasks</button></section>':v6.projects(),tax:suite.taxReturns,audit:audit.render,team:teamUI.render,time:()=>peopleHead()+staffAttendancePanel()+v6.time()+suite.hr(),staff,documents:()=>documents(route.scope),firms:()=>suite.settings({access:policyCard(data,esc,shortDate)+otherPoliciesCard(data,esc,shortDate)+statusPolicyCard(statusPolicy,{esc,fmt:shortDate})+goLiveCard(data,esc),firm:holidaysUI.render()}),communications:suite.communications,finance:()=>suite.finance(route.scope)}[view])()),view,loadViewMode(globalThis.localStorage,view),route.id||(route.scope?route.scope.kind+'.'+route.scope.id:''));v6.bind();presence.paint();bell.paint();if(view==='time')void paintStaffAttendance();if(view==='tax')void suite.paintTaxDue();if(view==='audit')audit.enter();if(view==='home'&&!['INTERN','ADMIN'].includes(data.me.category_code))void workQueue.mount();if(view==='home'&&(isLeader()||data.me.category_code==='SUPERVISOR'))void paintMyReviews();if(view==='home'&&['PARTNER','MANAGER','SUPERVISOR'].includes(data.me.category_code))void v6.paintHandovers();if(view==='clientfile'&&clientTab==='credentials'&&$('#clientTabHost')?.dataset.tab==='credentials')mountClientVault($('#clientTabHost'),{clientId:selectedClient,request,esc,shortDate});if(view==='clientfile'&&clientTab==='documents')void paintDocRequests({request,esc,shortDate,data:()=>data});if(view==='clientfile'&&((isLeader()&&['setup','tax'].includes(clientTab))||['overview','glance','aml','understanding'].includes(clientTab)))void improvements.paintClientTab(['overview','glance'].includes(clientTab)?'glance':clientTab,selectedClient).catch(e=>{const h=$('#clientTabHost');if(h)h.innerHTML='<p class="error" role="alert">'+esc(e.message)+'</p>';});if(view==='home'&&data.me.category_code==='PARTNER'){void v6.paintPartnerEscalations();void suite.kra.paintBanner();}if(view==='documents'&&!route.scoped)void suite.incoming.paintCard();if(view==='documents')void suite.docReview.paintStates();if(view==='home'&&['PARTNER','MANAGER'].includes(data.me.category_code)){void teamUI.paintPool();void metricsUI.paint();}if(view==='task')void v6.paintTaskHandovers(selectedTask);if(view==='clients'&&isLeader())void loadClientMappingReadiness();if(view==='staff')afterStaffRender();if(view==='firms')void paintStatusPolicy();if(view==='task'&&procedures)void procedures.paint(selectedTask);if(view==='communications')void suite.chat?.paint();const search=$('#search');if(search){
+ nav();paintCrumbs();$('#greeting').textContent=view==='task'?'Task workspace':view==='audit'?AREA_NAMES.audit:'My workspace';swapContent(workspaceContextBar(route,context)+detailReturn()+(scopedUnavailable?workspaceUnavailable():({home,task:()=>taskWorkspace({data,taskId:selectedTask,esc,shortDate,badge,staffName,clientName,firmName}),leads:leads.render,clients,clientfile:renderClientProfile,projects:()=>missingProject?'<section class="card"><h2>Project workspace unavailable</h2><p>This project is not available in your current workspace.</p><button data-view="projects">Back to projects & tasks</button></section>':v6.projects(),tax:()=>suite.taxReturns(route.scope),audit:audit.render,team:teamUI.render,time:()=>peopleHead()+staffAttendancePanel()+v6.time()+suite.hr(),staff,documents:()=>documents(route.scope),firms:()=>suite.settings({access:policyCard(data,esc,shortDate)+otherPoliciesCard(data,esc,shortDate)+statusPolicyCard(statusPolicy,{esc,fmt:shortDate})+goLiveCard(data,esc),firm:holidaysUI.render()}),communications:suite.communications,finance:()=>suite.finance(route.scope)}[view])()),view,loadViewMode(globalThis.localStorage,view),route.id||(route.scope?route.scope.kind+'.'+route.scope.id:''));v6.bind();syncTabAddress();presence.paint();bell.paint();if(view==='time')void paintStaffAttendance();if(view==='tax')void suite.paintTaxDue();if(view==='audit')audit.enter();if(view==='home'&&!['INTERN','ADMIN'].includes(data.me.category_code))void workQueue.mount();if(view==='home'&&(isLeader()||data.me.category_code==='SUPERVISOR'))void paintMyReviews();if(view==='home'&&['PARTNER','MANAGER','SUPERVISOR'].includes(data.me.category_code))void v6.paintHandovers();if(view==='clientfile'&&clientTab==='credentials'&&$('#clientTabHost')?.dataset.tab==='credentials')mountClientVault($('#clientTabHost'),{clientId:selectedClient,request,esc,shortDate});if(view==='clientfile'&&clientTab==='documents')void paintDocRequests({request,esc,shortDate,data:()=>data});if(view==='clientfile'&&((isLeader()&&['setup','tax'].includes(clientTab))||['overview','glance','aml','understanding'].includes(clientTab)))void improvements.paintClientTab(['overview','glance'].includes(clientTab)?'glance':clientTab,selectedClient).catch(e=>{const h=$('#clientTabHost');if(h)h.innerHTML='<p class="error" role="alert">'+esc(e.message)+'</p>';});if(view==='home'&&data.me.category_code==='PARTNER'){void v6.paintPartnerEscalations();void suite.kra.paintBanner();}if(view==='documents'&&!route.scoped)void suite.incoming.paintCard();if(view==='documents')void suite.docReview.paintStates();if(view==='home'&&['PARTNER','MANAGER'].includes(data.me.category_code)){void teamUI.paintPool();void metricsUI.paint();}if(view==='task')void v6.paintTaskHandovers(selectedTask);if(view==='clients'&&isLeader())void loadClientMappingReadiness();if(view==='staff')afterStaffRender();if(view==='firms')void paintStatusPolicy();if(view==='task'&&procedures)void procedures.paint(selectedTask);if(view==='communications')void suite.chat?.paint();const search=$('#search');if(search){
  bindClientChips();
  applyClientFilters();
  search.oninput=isLeader()?()=>{
@@ -1222,6 +1224,16 @@ async function moveWorkspace(hash,{fromHistory=false,tab,period,back=false,opene
   return true;
  }finally{workspaceSwitchPending=false;}
 }
+// Navigation step 6: the open tab is part of the page address (…&tab=…), so Back, refresh and a shared link open the same tab.
+// The address is replaced, not added to, so a tab change does not add a Back step. Default tabs are left out of the address.
+function tabOf(v){if(v==='clientfile')return [clientTab,'overview'];if(v==='staff')return [staffTab,'people'];return suite?.tabOf?.(v)||['',''];}
+function syncTabAddress(){
+ if(!data||activeWorkspaceHash===null)return;
+ const [tab,dflt]=tabOf(view),p=new URLSearchParams(String(activeWorkspaceHash).replace(/^#/,'')),want=tab&&tab!==dflt?tab:'';
+ if((p.get('tab')||'')===want)return;
+ if(want)p.set('tab',want);else p.delete('tab');
+ activeWorkspaceHash='#'+p;writeWorkspaceAddress(activeWorkspaceHash,true,activeWorkspaceEntry);
+}
 function navigateWorkspace(next,id='',{tab,period,scope}={}){
  if(scope)return moveWorkspace(workspaceScopeHash(next,scope));
  const key=id?(next==='task'?'task':next==='clientfile'?'client':'project'):'view';
@@ -1253,11 +1265,13 @@ function applyWorkspaceRoute({hash=activeWorkspaceHash??location.hash,tab,period
  }
  activeWorkspaceHash=hash;lastRoute=route;
  view=route.view;missingProject=false;
+ const addressTab=new URLSearchParams(String(hash).replace(/^#/,'')).get('tab')||'';
+ if(addressTab&&view==='staff')staffTab=addressTab;else if(addressTab&&view!=='clientfile')suite?.setTab?.(view,addressTab);
  selectedTask=view==='task'?route.id:'';
  if(view==='clientfile'){
   if(clientProfileRequest?.id!==route.id)clientProfileRequest=null;
   selectedClient=route.id;
-  if(changed||tab)clientTab=tab||'overview';
+  if(changed||tab)clientTab=tab||addressTab||'overview';
  }else{selectedClient='';clientProfileRequest=null;}
  const context=workspaceContext(route,data);
  const firmPicker=$('#firmFilter');
