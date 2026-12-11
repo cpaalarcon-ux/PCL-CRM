@@ -28,9 +28,9 @@ test('the summary says what the filter hides and offers one way to see everythin
  assert.match(v6,/workShow==='all'\?'':/,'nothing is said when All engagements is already chosen');
 });
 
-test('tax compilation and approvals stay in one fold; KRA notices have one home in the sidebar (navigation step 1)',()=>{
- assert.match(pilot,/<details class="settings-fold section-space" id="taxWorkFold" name="projects-more"><summary>Tax compilation and approvals<\/summary>/);
- assert.match(pilot,/suite\.button\('tax-list','Open tax periods'\)/);
+test('tax periods left the Projects fold for their own Tax & Returns page; KRA notices have one home in the sidebar (navigation steps 1 and 2)',()=>{
+ assert.doesNotMatch(pilot,/taxWorkFold|Tax compilation and approvals/,'the fold on Projects & Tasks is gone');
+ assert.match(pilot,/projects:\(\)=>missingProject\?[^]*?:v6\.projects\(\),tax:suite\.taxReturns,/);
  assert.doesNotMatch(pilot,/id="kraNoticesCard"/,'the second KRA notices entry on Projects is gone');
 });
 
