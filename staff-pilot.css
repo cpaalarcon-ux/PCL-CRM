@@ -928,3 +928,10 @@ html{scroll-padding-top:calc(var(--detail-bar-h,0px) + .5rem)}
 .messenger-switch{display:flex;width:100%;justify-content:space-between;align-items:center;gap:8px;margin:4px 0;padding:8px 10px;border:1px solid #d8e2de;border-radius:8px;background:#fff;cursor:pointer;font:inherit;text-align:left}
 .messenger-switch[aria-pressed=true]{background:#e3f1ea;border-color:#0b5d3b}.messenger-switch[disabled]{opacity:.55;cursor:not-allowed}
 .messenger-dnd-on{background:#fef3c7}
+/* Navigation step 5a: client file Overview cards and the section row under the five tabs. */
+.client-overview-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px;align-items:start}
+.client-profile .subtabs{margin-top:8px;flex-wrap:wrap}
+.client-profile .subtabs button.on{font-weight:600}
+/* Navigation step 6: Calendar on Home, Continue setup on Clients, and the Related strip label. */
+.home-tools,.clients-tools{justify-content:flex-end;margin-bottom:8px}
+.related-strip>.muted{align-self:center}

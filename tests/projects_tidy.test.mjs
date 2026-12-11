@@ -30,7 +30,7 @@ test('the summary says what the filter hides and offers one way to see everythin
 
 test('tax periods left the Projects fold for their own Tax & Returns page; KRA notices have one home in the sidebar (navigation steps 1 and 2)',()=>{
  assert.doesNotMatch(pilot,/taxWorkFold|Tax compilation and approvals/,'the fold on Projects & Tasks is gone');
- assert.match(pilot,/projects:\(\)=>missingProject\?[^]*?:v6\.projects\(\),tax:suite\.taxReturns,/);
+ assert.match(pilot,/projects:\(\)=>missingProject\?[^]*?:v6\.projects\(\),tax:\(\)=>suite\.taxReturns\(route\.scope\),/);
  assert.doesNotMatch(pilot,/id="kraNoticesCard"/,'the second KRA notices entry on Projects is gone');
 });
 
