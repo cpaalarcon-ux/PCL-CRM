@@ -39,7 +39,9 @@ test('The invoice PDF carries the Alarcon-style layout, and drafts are watermark
  assert.ok(!t.includes('Attn: Wanjiru'),'the Bill To block only carries the client name and PIN');
  const originalLines=[{description:'Balance B/F\n1 Month 05/01/2026 to 05/31/2026',quantity:1,unit_price:2000,total:1700},{description:'System generated: Tax Compilation And Compliance | Historical copy',quantity:1,unit_price:2000,total:1748.28}];
  const old=text(await invoicePdf({...base,historical:true,invoice:{...base.invoice,status:'Historical',description:'',original_total:4000,outstanding_balance:1500,lines:originalLines}},PDFLib));
- for(const label of ['INV/MLI/00322','Original Invoice Amount\n4,000.00','Net amount','Total Due\n1,500.00','Current Invoice Amount\n2,000.00','Balance Brought Forward\n2,000.00','Amounts Applied\n2,500.00','Arrears from Prior Billing Period','1 May 2026 to 31 May 2026','Tax Compilation & Compliance Services','Payment terms: Due 15 Nov 2026','Pay to Fictional Bank, account 0000'])assert.ok(old.includes(label),label);
+ const balanceSummary=['Current Invoice Amount\n2,000.00 KSh','Balance Brought Forward\n2,000.00 KSh','Original Invoice Amount\n4,000.00 KSh','Less Amounts Applied\n2,500.00 KSh','Total Due\n1,500.00 KSh','Original invoice tax breakdown: Net 3,448.28 KSh + VAT 551.72 KSh'];
+ assert.ok(old.includes(balanceSummary.join('\n')),'balance calculation comes before the separate tax breakdown');
+ for(const label of ['INV/MLI/00322','Net amount','Arrears from Prior Billing Period','1 May 2026 to 31 May 2026','Tax Compilation & Compliance Services','Payment terms: Due 15 Nov 2026','Pay to Fictional Bank, account 0000'])assert.ok(old.includes(label),label);
  assert.doesNotMatch(old,/DRAFT|Historical copy|Balance at import|Previous.system record|System generated|https:\/\//i);
  assert.match(originalLines[0].description,/Balance B\/F/,'rendering preserves the source line');
  const incomplete=text(await invoicePdf({...base,historical:true,invoice:{...base.invoice,status:'Historical',description:'',original_total:4000,outstanding_balance:1500,lines:[{...originalLines[0],unit_price:null},originalLines[1]]}},PDFLib));

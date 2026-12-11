@@ -10,9 +10,9 @@ export const THANKS='Thank you for your continued trust and partnership. We trul
 const priorBalanceLabel=/^\s*(?:balance\s+b\s*\/\s*f|balance brought forward|arrears from prior (?:billing )?period)\b/i;
 
 function priorInvoiceRows(invoice, totals, credit) {
- const rows=[['Net Amount',totals.net,false],['VAT',totals.vat,false]];
- if(credit)return [...rows,['Total Credit',invoice.original_total,true]];
+ if(credit)return [['Net Amount',totals.net,false],['VAT',totals.vat,false],['Total Credit',invoice.original_total,true]];
 
+ const rows=[];
  const originalCents=Math.round(Number(invoice.original_total)*100);
  const dueCents=Math.round(Number(invoice.outstanding_balance)*100);
  const lines=Array.isArray(invoice.lines)?invoice.lines:[];
@@ -25,7 +25,7 @@ function priorInvoiceRows(invoice, totals, credit) {
   }
  }
  rows.push(['Original Invoice Amount',invoice.original_total,true]);
- if(dueCents<originalCents)rows.push(['Amounts Applied',(originalCents-dueCents)/100,false]);
+ rows.push(['Less Amounts Applied',Math.max(0,originalCents-dueCents)/100,false]);
  rows.push(['Total Due',invoice.outstanding_balance,true]);
  return rows;
 }
@@ -115,6 +115,10 @@ export async function invoicePdf(d,{PDFDocument,StandardFonts,rgb}){
  rows.forEach(([label,v,strong],n)=>{const last=n===rows.length-1;if(last)page.drawRectangle({x:tx-4,y:y-17,width:CW-(tx-M)+4,height:18,color:pale});page.drawLine({start:{x:tx-4,y:y+1},end:{x:W-M,y:y+1},thickness:.4,color:light});page.drawText(label,{x:tx,y:y-12,size:10.5,font:bold});right(money(v)+' KSh',10.5,strong?bold:font,W-M-4,y-12);page.drawLine({start:{x:tx-4,y:y+1},end:{x:tx-4,y:y-17},thickness:.5,color:light});y-=18;});
  page.drawLine({start:{x:tx-4,y:y+1},end:{x:W-M,y:y+1},thickness:.4,color:light});
  y-=14;
+ if(historical&&!cn){
+  right(`Original invoice tax breakdown: Net ${money(t.net)} KSh + VAT ${money(t.vat)} KSh`,8.5,font,W-M,y,grey);
+  y-=16;
+ }
  // Payment instructions and eTIMS
  if(historical&&!cn&&i.due_date){page.drawText(safe('Payment terms: Due '+formatDay(i.due_date)),{x:M,y,size:9,font:bold});y-=16;}
  const configuredPay=String(d.firm.payment_instructions||'').trim();
