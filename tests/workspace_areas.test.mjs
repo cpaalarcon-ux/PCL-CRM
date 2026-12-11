@@ -32,7 +32,7 @@ test('the signed-in workspace has a fixed sidebar beside the shared workspace sh
 test('the Home launcher lists integrated areas and filters by server-provided access areas', () => {
   assert.doesNotMatch(css, /workspace-nav-open|navScrim|navToggle|nav-more|erp-area-grid|erp-module|home-areas/);
   // Navigation step 1: the launcher titles come from the one AREA_NAMES list.
-  for (const [key, label] of [['clients','Clients'], ['projects','Projects & Tasks'], ['time','Time & Attendance'], ['documents','Documents'], ['communications','Communications Hub'], ['audit','Audit & Assurance'], ['finance','Finance & Reports'], ['staff','Staff & access'], ['firms','Settings'], ['leads','Leads & Pipeline']]) {
+  for (const [key, label] of [['clients','Clients'], ['projects','Projects & Tasks'], ['time','People & Time'], ['documents','Documents'], ['communications','Communications'], ['audit','Audit & Assurance'], ['finance','Finance & Billing'], ['staff','Staff & Access'], ['firms','Settings'], ['leads','Leads & Pipeline']]) {
     assert.ok(navigation.includes(key + ":'" + label + "'"), 'name list includes ' + label);
     assert.ok(navigation.includes("title:AREA_NAMES." + key), 'launcher catalog uses the name list for ' + label);
   }
@@ -92,7 +92,8 @@ test('the sidebar is built from the same permission-filtered catalog as the laun
   assert.match(app, /sideItems=\[\{view:'home',title:AREA_NAMES\.home,icon:'⌂',subs:\[\]\}/);
   assert.match(app, /\$\('#sideNav'\)\.innerHTML=groupHtml\(sideItems\[0\]\)\+sections\.map/);
   assert.match(app, /const links=sideItems\.filter\(item=>keys\.includes\(itemKey\(item\)\)\)/);
-  for(const section of ['Client work','Firm operations','Governance'])assert.ok(app.includes(section));
+  assert.match(app, /const sections=SIDEBAR_SECTIONS;/);
+  for(const section of ['Clients','Work','Firm','Administration'])assert.ok(navigation.includes("['"+section+"',"),section);
   assert.match(html, /<aside id="workspaceSidebar"[^>]*aria-label="Main navigation">/);
   assert.match(css, /@media\(max-width:768px\)\{[^@]*\.workspace-sidebar\{position:fixed/, 'under 768px the sidebar is a drawer');
 });

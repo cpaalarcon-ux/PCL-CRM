@@ -1,5 +1,5 @@
 import {createStaffSession,watchStaffActivity} from './staff-session.mjs?v=20261103-idle-timeout-v1';
-import {WORKSPACE_AREAS,WORKSPACE_ROLES} from './staff-nav.mjs?v=20261211-tax-v1';
+import {WORKSPACE_AREAS,WORKSPACE_ROLES} from './staff-nav.mjs?v=20261211-people-v1';
 import {clearWorkspaceTiming,recordAreaOpening,recordWorkspaceTiming} from './staff-workspace-timing.mjs?v=20261125-v2';
 
 const $=selector=>document.querySelector(selector);
@@ -26,7 +26,7 @@ function paintWork(work){
 
 export async function mountStaffLanding({send,notice,openFullWorkspace,sessionEnded,started,mode}){
  const events=new AbortController();
- const hiddenUntilOpen=[$('.workspace-search'),$('#openTimingLog')];
+ const hiddenUntilOpen=[$('.workspace-search')];
  let data,stopWatching,heartbeatTimer,attendance=null,changingFirm=0,opening=false;
  const session=createStaffSession({storage:localStorage,send,onEnd:message=>{
   clearWorkspaceTiming();
