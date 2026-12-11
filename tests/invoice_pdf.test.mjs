@@ -33,9 +33,13 @@ test('The invoice PDF carries the Alarcon-style layout, and drafts are watermark
  const a=await invoicePdf(base,PDFLib),b=await invoicePdf(base,PDFLib);assert.deepEqual(Buffer.from(a),Buffer.from(b),'the same record gives the same bytes');
  const doc=await PDFLib.PDFDocument.load(a);assert.equal(doc.getPageCount(),1);
  const t=text(a);
- for(const want of ['FICTIONAL MLIMA CONSULTANTS LTD','PIN: P000000001A','I N V O I C E','Invoice Number:','INV/MLI/00322','1 Nov 2026','Bill To:','Tax ID: A000000002B','To our professional fees:','1 Month 1 Nov 2026 to 30 Nov 2026','Net Amount','3,448.28','551.72','Current Invoice Amount','4,000.00','Amount Paid','Balance Brought Forward','50,000.00','Total Amount Due','54,000.00','Thank you for your continued trust'])assert.ok(t.includes(want),'PDF text includes '+want);
+ for(const want of ['FICTIONAL MLIMA CONSULTANTS LTD','PIN: P000000001A','I N V O I C E','Invoice Number:','INV/MLI/00322','1 Nov 2026','Bill To:','KRA PIN: A000000002B','To our professional fees:','1 Month 1 Nov 2026 to 30 Nov 2026','Net Amount','3,448.28','551.72','Current Invoice Amount','4,000.00','Amount Paid','Balance Brought Forward','50,000.00','Total Amount Due','54,000.00','Thank you for your continued trust'])assert.ok(t.includes(want),'PDF text includes '+want);
  assert.ok(!/NOT ISSUED/.test(t),'an issued invoice has no draft watermark (it carries the eTIMS mark until the number is recorded)');
  assert.ok(t.includes('Café'),'accents and curly apostrophes survive');
+ assert.ok(!t.includes('Attn: Wanjiru'),'the Bill To block only carries the client name and PIN');
+ const old=text(await invoicePdf({...base,historical:true,invoice:{...base.invoice,status:'Historical',original_total:4000,original_balance_due:1500}},PDFLib));
+ for(const label of ['Historical copy','INV/MLI/00322','Original Invoice Total','Balance at import','1,500.00'])assert.ok(old.includes(label),label);
+ assert.doesNotMatch(old,/DRAFT|Payment instructions|https:\/\//i);
  const draft=text(await invoicePdf({...base,invoice:{...base.invoice,status:'Draft',invoice_number:null,brought_forward:0}},PDFLib));assert.match(draft,/DRAFT/);
  const noLogo=await invoicePdf({...base,logo:null,etims:{etims_invoice_no:'ETIMS-1',etims_issued_on:'2026-11-01',qr_url:'https://etims.example.test/v/1'}},PDFLib);assert.ok(text(noLogo).includes('eTIMS invoice no: ETIMS-1'));
  const many=await invoicePdf({...base,invoice:{...base.invoice,lines:rules.invoiceLines(Array.from({length:50},(_,n)=>({description:'Line '+(n+1)+' '+'long wording '.repeat(8),quantity:1,unit_price:100,vat_rate:0,line_type:'Disbursement'}))),net_amount:5000,vat_amount:0}},PDFLib);
