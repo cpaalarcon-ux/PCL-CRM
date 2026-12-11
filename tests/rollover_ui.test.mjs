@@ -14,7 +14,7 @@ test('Continue Setup and the rollover draw what the server returns',async()=>{
 });
 test('the screens are wired to the suite, the page and the server',()=>{
  const u=rd('staff-rollover.mjs'),s=rd('staff-suite.mjs'),h=rd('staff-pilot.html'),i=rd('supabase/functions/staff-workspace-v12/index.ts');
- assert.match(s,/staff-rollover\.mjs\?v=20261116-roll-v1/);assert.match(s,/await rollover\.handle\(action,id\)/);assert.match(h,/data-suite="roll-continue"/);
+ assert.match(s,/staff-rollover\.mjs\?v=20261116-roll-v1/);assert.match(s,/await rollover\.handle\(action,id\)/);assert.match(rd('staff-pilot.mjs'),/data-suite="roll-continue"/,'Continue setup is on the Clients page (navigation step 6)');
  for(const a of ['client_setup_continue_read','client_year_rollover_read','client_year_rollover_create','client_year_rollover_review','client_year_rollover_withdraw'])assert.match(u,new RegExp(a));
  assert.match(i,/clientYearRolloverAction\(tx,a,p\)/);assert.match(rd('supabase/functions/staff-workspace-v12/staff-access-control.mjs'),/client_year_rollover_/);
  assert.doesNotMatch(u,/<form/);assert.doesNotMatch(u,/Math\.(round|ceil)/);

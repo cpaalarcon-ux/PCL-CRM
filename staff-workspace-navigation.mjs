@@ -1,5 +1,5 @@
 const idPattern=/^[A-Za-z0-9_-]{1,64}$/;
-const scopedViews=new Set(['documents','finance']);
+const scopedViews=new Set(['documents','finance','tax']);
 const relatedArea={clientfile:'clients',task:'projects'};
 
 export function readWorkspaceScope(view,value){

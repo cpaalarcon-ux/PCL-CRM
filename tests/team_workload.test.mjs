@@ -34,12 +34,11 @@ test('team workload flags more than 15 active tasks and is limited to reviewers'
 test('the sidebar follows the agreed layout and rights are unchanged',()=>{
  const app=fs.readFileSync(path.join(root,'staff-pilot.mjs'),'utf8'),leads=fs.readFileSync(path.join(root,'staff-leads.mjs'),'utf8'),msg=fs.readFileSync(path.join(root,'staff-messenger.mjs'),'utf8');
  const names=fs.readFileSync(path.join(root,'staff-nav.mjs'),'utf8');
- for(const [k,label] of [['clients','Clients'],['projects','Projects & Tasks'],['time','Time & Attendance'],['team','Team & HR'],['documents','Documents'],['communications','Communications Hub'],['finance','Finance & Reports'],['admin','Administration']]){assert.ok(names.includes(`${k}:'${label}'`),label);assert.ok(app.includes('AREA_NAMES.'+k),k);}
+ for(const [k,label] of [['clients','Clients'],['projects','Projects & Tasks'],['time','People & Time'],['team','Workload'],['documents','Documents'],['communications','Communications'],['finance','Finance & Billing'],['staff','Staff & Access']]){assert.ok(names.includes(`${k}:'${label}'`),label);assert.ok(app.includes('AREA_NAMES.'+k),k);}
  assert.match(app,/leaf\('leads',AREA_NAMES\.leads/,'Leads sit under Clients');
- assert.match(app,/parent\('clients',AREA_NAMES\.clients,'▦',\[lead\]\)/);
+ assert.match(app,/subs:\[\]\},lead,leaf\('clients',AREA_NAMES\.clients,'▦'\)/,'Leads & Pipeline is its own item under the Clients heading (navigation step 3)');
  assert.match(app,/parent\('projects',AREA_NAMES\.projects,'▣',modLinks\('projects'\)\)/,'Projects & Tasks is the project and task manager');
- assert.match(app,/subs=\[audit,\.\.\.modLinks\('engagements'\)\]/,'Audit & Assurance sits under Engagements & Delivery');
- assert.ok(!/sideItems=\[[^\]]*leaf\('audit'/.test(app),'Audit is not a top-level sidebar item');
+ assert.match(app,/parent\('audit',AREA_NAMES\.audit,'✓',modLinks\('audit'\)\)/,'Audit & Assurance is an item under Work, holding Forensic files (navigation step 3)');
  // areas (rights) are untouched
  const nav=fs.readFileSync(path.join(root,'staff-nav.mjs'),'utf8');
  for(const area of ['clients','projects','time_hr','documents','communications','audit','billing_wip','staff_access','settings','leads'])assert.ok(nav.includes(`area:'${area}'`),area);

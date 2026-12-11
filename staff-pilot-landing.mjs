@@ -1,5 +1,5 @@
 import {createStaffSession,watchStaffActivity} from './staff-session.mjs?v=20261103-idle-timeout-v1';
-import {WORKSPACE_AREAS,WORKSPACE_ROLES} from './staff-nav.mjs?v=20261211-tax-v1';
+import {WORKSPACE_AREAS,WORKSPACE_ROLES} from './staff-nav.mjs?v=20261211-people-v1';
 import {clearWorkspaceTiming,recordAreaOpening,recordWorkspaceTiming} from './staff-workspace-timing.mjs?v=20261125-v2';
 
 const $=selector=>document.querySelector(selector);
@@ -26,7 +26,7 @@ function paintWork(work){
 
 export async function mountStaffLanding({send,notice,openFullWorkspace,sessionEnded,started,mode}){
  const events=new AbortController();
- const hiddenUntilOpen=[$('.workspace-search'),$('#openTimingLog')];
+ const hiddenUntilOpen=[$('.workspace-search')];
  let data,stopWatching,heartbeatTimer,attendance=null,changingFirm=0,opening=false;
  const session=createStaffSession({storage:localStorage,send,onEnd:message=>{
   clearWorkspaceTiming();
@@ -85,10 +85,11 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,sessionEn
   $('#firmFilter').value=firm_id||'';
   $('.firm-picker').hidden=me.category_code==='INTERN';
   $('#uatScopeNotice').hidden=!uat_client_scope;
-  $('#areasLauncher').hidden=false;
-  $('#areasHome').setAttribute('aria-current','page');
+  // Navigation step 6: Home has no "All areas" card grid; the sidebar is the way into each area.
+  $('#areasLauncher').hidden=areas.length>0;
+  $('#areasHome').hidden=true;
   $('#sideNav').innerHTML=`<a class="side-item" href="#view=home" aria-current="page"><span class="side-icon" aria-hidden="true">⌂</span><span class="side-label">Home</span></a>`+areas.map(a=>link(url('view',a.view),`<span class="side-icon" aria-hidden="true">${a.icon}</span><span class="side-label">${esc(a.title)}</span>`,'side-item')).join('');
-  $('#nav').innerHTML=areas.map(a=>link(url('view',a.view),`<span class="workspace-area-icon" aria-hidden="true">${a.icon}</span><b>${esc(a.title)}</b><small>${esc(a.desc)}</small>`,`workspace-area-card tone-${a.tone}`)).join('')||'<p class="empty">No workspace areas are assigned to this account.</p>';
+  $('#nav').innerHTML=areas.length?'':'<p class="empty">No workspace areas are assigned to this account.</p>';
   $('#content').innerHTML=paintWork(my_work);
  }
  async function openSection(hash,signOut=false,openMessenger=false){

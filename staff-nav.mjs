@@ -10,17 +10,24 @@ export const WORKSPACE_ROLES={PARTNER:'Engagement Partner',MANAGER:'Manager',SUP
 // Build: navigation step 1 (11 Dec 2026). One list of names drives the sidebar, the home cards, page headings and breadcrumbs,
 // so a section can never be called one thing in the menu and another on its page.
 export const AREA_NAMES=Object.freeze({
- home:'Home',clients:'Clients',leads:'Leads & Pipeline',projects:'Projects & Tasks',tax:'Tax & Returns',time:'Time & Attendance',team:'Team & HR',
- documents:'Documents',communications:'Communications Hub',audit:'Audit & Assurance',finance:'Finance & Reports',
- staff:'Staff & access',firms:'Settings',engagements:'Engagements & Delivery',compliance:'Compliance & Risk',admin:'Administration'
+ home:'Home',clients:'Clients',leads:'Leads & Pipeline',projects:'Projects & Tasks',tax:'Tax & Returns',time:'People & Time',team:'Workload',
+ documents:'Documents',communications:'Communications',audit:'Audit & Assurance',finance:'Finance & Billing',
+ staff:'Staff & Access',firms:'Settings',engagements:'Engagements & Delivery',compliance:'Compliance & Risk',admin:'Administration'
 });
 export const areaName=key=>AREA_NAMES[key]||'';
+// Navigation step 3 (11 Dec 2026): the five sidebar headings approved on 11 Dec. Home sits above them.
+export const SIDEBAR_SECTIONS=Object.freeze([
+ ['Clients',['leads','clients','documents','communications']],
+ ['Work',['projects','tax','audit']],
+ ['Firm',['finance','time','compliance']],
+ ['Administration',['staff','firms']]
+]);
 export const WORKSPACE_AREAS=[
  {view:'clients',title:AREA_NAMES.clients,area:'clients',icon:'▦',tone:'green',desc:'Client onboarding and records'},
  {view:'projects',title:AREA_NAMES.projects,area:'projects',icon:'▣',tone:'blue',desc:'Engagements, workpapers and tasks'},
  // Navigation step 2: Tax & Returns has its own page. It uses the Projects permission, because tax periods belong to projects.
  {view:'tax',title:AREA_NAMES.tax,area:'projects',icon:'%',tone:'rose',desc:'Tax periods, KRA notices and due dates'},
- {view:'time',title:AREA_NAMES.time,area:'time_hr',icon:'◷',tone:'amber',desc:'Timesheets and attendance'},
+ {view:'time',title:AREA_NAMES.time,area:'time_hr',icon:'◷',tone:'amber',desc:'Time, attendance, leave and workload'},
  {view:'documents',title:AREA_NAMES.documents,area:'documents',icon:'▤',tone:'violet',desc:'Source files and evidence'},
  {view:'communications',title:AREA_NAMES.communications,area:'communications',icon:'◉',tone:'teal',desc:'Client and team messages'},
  {view:'audit',title:AREA_NAMES.audit,area:'audit',icon:'✓',tone:'rose',desc:'Audit work and review'},
@@ -39,7 +46,7 @@ export const MODULE_LINKS=[
  {key:'resources',parent:'documents',area:'documents',title:'Resources',action:'resources-open',built:true,roles:[...LEADERS,'ASSISTANT','INTERN'],note:'Chart of accounts search and upload templates (build 2796)'},
  {key:'timeline',parent:'communications',area:'communications',title:'Client timeline',action:'incoming-timeline-pick',built:true,roles:LEADERS,note:'Messages and documents for one client (Step 8)'},
  // The link shows for every role that can be put on a file's list; it only opens the person's own list, which is empty unless they were added.
- {key:'forensic',parent:'engagements',area:'audit',title:'Forensic files',action:'forensic-open',built:true,gate:'forensic',roles:[...LEADERS,'ASSISTANT'],note:'Forensic restricted file: visible only to its access list (built)'}
+ {key:'forensic',parent:'audit',area:'audit',title:'Forensic files',action:'forensic-open',built:true,gate:'forensic',roles:[...LEADERS,'ASSISTANT'],note:'Forensic restricted file: visible only to its access list (built)'}
 ,
  // Build 2865: Compliance & Risk. Everyone can read the overview and raise a concern to the MLRO. Restricted reports show only to the MLRO (the server asks the database).
  // Navigation step 1: open:true means no workspace area is needed, so a person without Communications still sees Compliance & Risk.

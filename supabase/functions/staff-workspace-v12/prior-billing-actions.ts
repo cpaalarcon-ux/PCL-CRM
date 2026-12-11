@@ -3,12 +3,13 @@ import {readWorkbookSheet} from './workbook-reader.mjs';
 import {checkWorkbookZip} from './workspace-rules.mjs';
 import {day,round} from './suite-rules.mjs';
 import {sheetRows} from './owner-batch-actions.ts';
-import {nextNumber} from './suite-actions.ts';
+import {nextNumber,pdfLib} from './suite-actions.ts';
+import {invoicePdf} from './invoice-pdf.mjs';
 import {checkPriorBilling,clientKey,PRIOR_SHEET,PRIOR_COLUMNS,MAX_PRIOR_ROWS} from './prior-billing-rules.mjs';
 // Billing brought over from the previous system. See migration 20261219160000_prior_billing.sql for what these records are and are not.
 // Stage: a person with the Finance right uploads the load file; every line is checked; one error and nothing is kept.
 // Approve: a different Partner. Only then do the documents appear under each client.
-const ACTIONS=['prior_billing_batches','prior_billing_decide','prior_billing_client','prior_receipt_add','prior_receipt_reverse'];
+const ACTIONS=['prior_billing_batches','prior_billing_decide','prior_billing_client','prior_billing_pdf','prior_receipt_add','prior_receipt_reverse'];
 const one=(rows:any[])=>rows.length?rows[0]:fail(404,'This record is not available.');
 const nairobi=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi'}).format(new Date());
 async function finance(tx:any){if(!(await tx`select erp_private.has_capability('FINANCE') ok`)[0].ok)fail(403,'This needs the Finance right.');}
@@ -28,10 +29,16 @@ export async function priorBillingStage(tx:any,a:any,f:FormData){
  const [same]=await tx`select batch_ref,status from erp_private.prior_billing_batches where file_sha256=${sha} and status<>'Discarded'`;
  if(same)fail(400,`This file is already ${same.status==='Loaded'?'loaded':'staged and waiting for approval'} (${same.batch_ref}).`);
  // Clients are matched on the exact name in the ERP, ignoring letter case and extra spaces. A name held by two clients matches neither.
- const clients=new Map<string,string|null>();for(const c of await tx`select client_id,company_name from erp_private.clients where deleted_at is null`){const k=clientKey(c.company_name);clients.set(k,clients.has(k)?null:c.client_id);}
+ const clients=new Map<string,string|null>(),clientPins=new Map<string,string>();
+ for(const c of await tx`select client_id,company_name,kra_pin from erp_private.clients where deleted_at is null`){
+  const k=clientKey(c.company_name);clients.set(k,clients.has(k)?null:c.client_id);clientPins.set(c.client_id,c.kra_pin||'');
+ }
+ const services=new Set<string>((await tx`select service_code from erp_private.services`).map((s:any)=>s.service_code));
  const firms=new Map<string,string>((await tx`select firm_id,firm_code from erp_private.firms`).map((x:any)=>[String(x.firm_code).toUpperCase(),x.firm_id]));
- const existing=new Set<string>((await tx`select kind,reference from erp_private.prior_billing_documents`).map((d:any)=>`${d.kind}|${String(d.reference).toUpperCase()}`));
- const out=checkPriorBilling(sheet.rows,{clients,firms,today:nairobi(),existing});
+ const history=await tx`select kind,reference,client_id from erp_private.prior_billing_documents`;
+ const existing=new Set<string>(history.map((d:any)=>`${d.kind}|${String(d.reference).toUpperCase()}`));
+ const existingInvoices=new Map(history.filter((d:any)=>d.kind==='Invoice').map((d:any)=>[String(d.reference).toUpperCase(),d]));
+ const out=checkPriorBilling(sheet.rows,{clients,firms,today:nairobi(),existing,clientPins,services,existingInvoices});
  if(out.errors.length)return {status:'VALIDATION_FAILED',message:`${out.errors.length} line${out.errors.length===1?'':'s'} need correcting. Nothing was kept.`,errors:out.errors.slice(0,300),checked:sheet.rows.length};
  const ref='PB-'+nairobi().replaceAll('-','')+'-'+hex(crypto.getRandomValues(new Uint8Array(3)).buffer).toUpperCase();
  await tx`insert into erp_private.prior_billing_batches(batch_ref,file_name,file_sha256,rows,summary,staged_by) values(${ref},${text(file.name,200)},${sha},${tx.json(out.clean.map(({row,client_name,firm_code,...d}:any)=>d))},${tx.json(out.summary)},${a.staff_id})`;
@@ -46,9 +53,31 @@ export async function priorBillingAction(tx:any,a:any,p:any):Promise<any>{
    batches:await tx`select b.batch_ref,b.source,b.file_name,b.status,b.summary,b.staged_by,s.full_name staged_by_name,b.staged_at,d.full_name decided_by_name,b.decided_at,b.decision_note from erp_private.prior_billing_batches b left join erp_private.staff_members s on s.staff_id=b.staged_by left join erp_private.staff_members d on d.staff_id=b.decided_by order by b.staged_at desc limit 50`};
  }
  if(p.action==='prior_billing_decide')return (await tx`select erp_private.prior_billing_decide(${text(p.batch_ref,30)},${choice(p.decision,['Approve','Discard'])},${text(p.note||'',1000,false)}) r`)[0].r;
+ if(p.action==='prior_billing_pdf'){
+  await reader(tx);
+  const lib=pdfLib();if(!lib)fail(500,'Invoice PDF generation is not available.');
+  const d=one(await tx`select d.*,c.company_name,c.kra_pin as current_pin,f.legal_name,f.kra_pin as firm_pin
+   from erp_private.prior_billing_documents d join erp_private.clients c using(client_id)
+   join erp_private.firms f using(firm_id)
+   where d.doc_id=${uuid(p.doc_id)} and d.kind in ('Invoice','Credit note') and erp_private.firm_allowed(d.firm_id)`);
+  const source=d.source_detail||{};
+  const lines=(source.lines||[]).map((l:any)=>({description:l.description,quantity:l.quantity??1,unit_price:l.unit_price??null,total:l.net??null}));
+  if(!lines.length)lines.push({description:'Original line details are unavailable in the imported record.',quantity:1,total:null});
+  const bytes=await invoicePdf({
+   historical:true,firm:{legal_name:d.legal_name,kra_pin:d.firm_pin},
+   client:{name:source.customer_name||d.company_name,pin:source.customer_pin||d.current_pin},
+   credit:d.kind==='Credit note'?{against:d.reverses_reference}:null,
+   invoice:{invoice_number:d.reference,invoice_date:d.doc_date,due_date:d.due_date,status:'Historical',
+    net_amount:d.net_amount,vat_amount:d.vat_amount,original_total:d.total_amount,original_balance_due:d.amount_due,lines}
+  },lib);
+  let b='';for(let k=0;k<bytes.length;k+=16384)b+=String.fromCharCode(...bytes.subarray(k,k+16384));
+  await tx`insert into erp_private.audit_events(actor_auth_id,database_role,table_name,action,record_key,after_values)
+   values(${a.auth_user_id},current_user,'prior_billing_documents','PRIOR_BILLING_PDF',${d.doc_id},${tx.json({reference:d.reference})})`;
+  return {file_name:String(d.reference).replace(/[^A-Za-z0-9]+/g,'_')+'_historical.pdf',mime_type:'application/pdf',base64:btoa(b)};
+ }
  if(p.action==='prior_billing_client'){
   await reader(tx);const cid=uuid(p.client_id);one(await tx`select client_id from erp_private.clients where client_id=${cid}`);
-  const documents=await tx`select d.doc_id,d.source,d.kind,d.reference,d.firm_id,f.firm_code,d.doc_date,d.due_date,d.net_amount,d.vat_amount,d.total_amount,d.amount_due,d.prior_status,d.reverses_reference,d.method,
+  const documents=await tx`select d.doc_id,d.source,d.kind,d.reference,d.firm_id,f.firm_code,d.doc_date,d.due_date,d.net_amount,d.vat_amount,d.total_amount,d.amount_due,d.prior_status,d.reverses_reference,d.method,d.source_detail,
    (case when d.kind='Invoice' then erp_private.prior_billing_outstanding(d.doc_id) end) outstanding from erp_private.prior_billing_documents d left join erp_private.firms f using(firm_id) where d.client_id=${cid} order by d.doc_date desc,d.reference desc limit 3000`;
   const receipts=await tx`select r.receipt_id,r.doc_id,d.reference invoice_reference,r.receipt_number,r.payment_date,r.method,r.reference,r.amount,r.reverses_id,r.reason,s.full_name created_by_name,r.created_at,
    exists(select 1 from erp_private.prior_billing_receipts x where x.reverses_id=r.receipt_id) reversed from erp_private.prior_billing_receipts r join erp_private.prior_billing_documents d using(doc_id) left join erp_private.staff_members s on s.staff_id=r.created_by where r.client_id=${cid} order by r.created_at desc limit 1000`;
