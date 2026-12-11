@@ -1,5 +1,5 @@
 import {createStaffSession,watchStaffActivity} from './staff-session.mjs?v=20261103-idle-timeout-v1';
-import {WORKSPACE_AREAS,WORKSPACE_ROLES} from './staff-nav.mjs?v=20261121-comply-v1&landing=20261125-v1';
+import {WORKSPACE_AREAS,WORKSPACE_ROLES} from './staff-nav.mjs?v=20261211-names-v1';
 import {clearWorkspaceTiming,recordAreaOpening,recordWorkspaceTiming} from './staff-workspace-timing.mjs?v=20261125-v2';
 
 const $=selector=>document.querySelector(selector);

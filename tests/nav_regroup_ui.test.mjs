@@ -49,22 +49,24 @@ test('every link points at an action its screen really handles',()=>{
 });
 test('the sidebar draws the links as sub-items that open the module, never as a page or a current page',()=>{
   const app=rd('staff-pilot.mjs');
-  assert.match(app,/from '\.\/staff-nav\.mjs\?v=20261121-comply-v1(?:&[^']+)?'/);
-  assert.match(app,/parent\('projects','Projects & Tasks','▣',modLinks\('projects'\)\)/);
-  assert.match(app,/parent\('documents','Documents','▤',modLinks\('documents'\)\)/);
-  assert.match(app,/parent\('communications','Communications Hub','◉',modLinks\('communications'\)\)/);
-  assert.match(app,/subs=\[audit,\.\.\.modLinks\('engagements'\)\]\.filter\(Boolean\)/,'Audit files, KRA notices and Forensic files are the links under Engagements & Delivery');
+  assert.match(app,/from '\.\/staff-nav\.mjs\?v=20261211-names-v1(?:&[^']+)?'/);
+  assert.match(app,/parent\('projects',AREA_NAMES\.projects,'▣',modLinks\('projects'\)\)/);
+  assert.match(app,/parent\('documents',AREA_NAMES\.documents,'▤',modLinks\('documents'\)\)/);
+  assert.match(app,/parent\('communications',AREA_NAMES\.communications,'◉',modLinks\('communications'\)\)/);
+  assert.match(app,/subs=\[audit,\.\.\.modLinks\('engagements'\)\]\.filter\(Boolean\)/,'Audit & Assurance, KRA notices and Forensic files are the links under Engagements & Delivery');
   assert.match(app,/item\.suite\?`<button class="side-item side-sub side-module" type="button" data-suite="\$\{item\.suite\}"/);
   assert.match(rd('staff-pilot.html'),/data-build="2026-11-19\.2906"/);
 });
 test('the order matches the agreed list: Engagements & Delivery follows Communications, then Compliance & Risk, and precedes Finance & Reports',()=>{
   const app=rd('staff-pilot.mjs');
-  assert.match(app,/parent\('communications','Communications Hub','◉',modLinks\('communications'\)\),engagements,compliance,leaf\('finance','Finance & Reports','£'\),admin\]/);
+  assert.match(app,/parent\('communications',AREA_NAMES\.communications,'◉',modLinks\('communications'\)\),engagements,compliance,leaf\('finance',AREA_NAMES\.finance,'£'\),admin\]/);
 });
 test('the menu keeps the same top-level items',()=>{
   const app=rd('staff-pilot.mjs');
-  assert.match(app,/sideItems=\[\{view:'home',title:'Home',icon:'⌂',subs:\[\]\}/);
-  for(const t of ["'Clients'","'Projects & Tasks'","'Time & Attendance'","'Documents'","'Communications Hub'","'Finance & Reports'","'Administration'"])assert.ok(app.includes(t),t);
+  assert.match(app,/sideItems=\[\{view:'home',title:AREA_NAMES\.home,icon:'⌂',subs:\[\]\}/);
+  // Navigation step 1: the names live in one list in staff-nav.mjs, and the sidebar reads them from there.
+  const nav=rd('staff-nav.mjs');
+  for(const [k,t] of [['clients','Clients'],['projects','Projects & Tasks'],['time','Time & Attendance'],['documents','Documents'],['communications','Communications Hub'],['finance','Finance & Reports'],['admin','Administration']]){assert.ok(nav.includes(`${k}:'${t}'`),t);assert.ok(app.includes('AREA_NAMES.'+k),k);}
   assert.ok(app.includes('GROUP_ENGAGEMENTS.title')||app.includes("'Engagements & Delivery'"));
 });
 
@@ -141,4 +143,25 @@ test('under 768px the menu is a drawer opened by a hamburger, closed by the back
   assert.match(app,/e\.key==='Escape'&&document\.body\.classList\.contains\('nav-open'\)/);
   assert.match(app,/if\(b&&b\.closest\('#sideNav'\)\)setNavDrawer\(false\)/);
   assert.match(app,/matchMedia\?\.\('\(min-width:769px\)'\)/,'widening the window closes the drawer');
+});
+
+// ---- Navigation step 1 (11 Dec 2026) ----
+test('Compliance & Risk shows to every role even without the Communications area; Restricted reports still need the MLRO flag',()=>{
+  for(const role of ['PARTNER','MANAGER','SUPERVISOR','ASSISTANT','INTERN']){
+    const links=moduleLinks(me(role),'compliance',()=>false).map(l=>l.suite);
+    assert.deepEqual(links,['compliance-open','concern-new'],role);
+  }
+  assert.deepEqual(moduleLinks(me('ASSISTANT'),'compliance',()=>false,{mlro:true}).map(l=>l.suite),['compliance-open','concern-new','sar-list']);
+  assert.equal(moduleLinks(me('ASSISTANT'),'engagements',()=>false).length,0,'other groups still follow the area rights');
+});
+test('a person who may open Leads but not Clients still gets Leads in the Client work section',()=>{
+  const app=rd('staff-pilot.mjs');
+  assert.match(app,/parent\('clients',AREA_NAMES\.clients,'▦',\[lead\]\)\|\|\(lead&&\{\.\.\.lead,subs:\[\]\}\)/);
+  assert.match(app,/\['Client work',\['clients','leads','projects','engagements','documents'\]\]/);
+});
+test('page headings and breadcrumbs read the same name list as the sidebar',()=>{
+  const app=rd('staff-pilot.mjs');
+  assert.match(app,/const crumbLabels=\{\.\.\.Object\.fromEntries\(\[[^\]]+\]\.map\(k=>\[k,AREA_NAMES\[k\]\]\)\)/);
+  assert.match(app,/view==='audit'\?AREA_NAMES\.audit:'My workspace'/);
+  assert.doesNotMatch(app,/'Audit files'|'Audit & assurance'/);
 });
