@@ -56,7 +56,8 @@ test('the Mumbai rollout applies only to the four measured read actions',()=>{
 });
 test('batch errors remain visible and Return to list works during and after approval',async t=>{t.after(()=>dom.window.close());
  document.querySelector('#loginForm [name=login_id]').value='qa.partner';document.querySelector('#loginForm [name=password]').value='testing';document.querySelector('#loginForm').dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));await pause(120);
- await click('[data-view="firms"]');await pause(80);
+ // Navigation step 4: My approvals lives on Home (it used to be on the Settings overview).
+ assert.ok(document.querySelector('#homeMyApprovalsList #myApprovalsCard'),'My approvals is on Home');await pause(80);
  await openDrawer();
  assert.equal(approvalRequests.find(x=>x.action==='settings_approvals_read')?.region,'ap-south-1');
  assert.equal(approvalRequests.find(x=>x.action==='settings_approval_items_read')?.region,'ap-south-1');
@@ -81,7 +82,7 @@ test('batch errors remain visible and Return to list works during and after appr
  route.value='automatic';
  route.dispatchEvent(new dom.window.Event('change',{bubbles:true}));
  await click('#closeEditor');
- await click('[data-view="firms"]');document.querySelector('dialog.leave-dialog[open] [data-leave="switch"]')?.click();await pause(200);
+ await click('[data-view="home"]');document.querySelector('dialog.leave-dialog[open] [data-leave="switch"]')?.click();await pause(200);
 
  // A late failure after the user returns to the list remains visible outside the drawer.
  await openDrawer();

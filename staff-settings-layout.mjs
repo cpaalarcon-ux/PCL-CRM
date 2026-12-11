@@ -5,7 +5,7 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 export const SETTINGS_TABS=Object.freeze([
  {code:'overview',label:'Overview',about:'Search, what is waiting for approval, and where every setting lives.'},
  {code:'firm',label:'Firm & Users',about:'Handling firms, staff cost and billing rates, and public holidays. Logins and staff records are under Staff.'},
- {code:'access',label:'Access & Approvals',about:'Who may approve what, the Tax Manager role, Partner policies and the go-live date.'},
+ {code:'access',label:'Access & Policies',about:'The Tax Manager role, Partner policies and the go-live date. Who may approve what is under Staff & Access, Approvals; your own approvals are on Home.'},
  {code:'services',label:'Service Catalogue',about:'Service templates, their scope, and eligibility for restricted services.'},
  {code:'accounting',label:'Accounting & Tax Rules',about:'Chart of accounts, routing codes, starter rules, tax rules and KRA due dates.'},
  {code:'templates',label:'Upload & Export Templates',about:'Statutory file layouts (NSSF, SHIF, P10) and the upload templates in Resources.'},
@@ -16,7 +16,7 @@ export const SETTINGS_TABS=Object.freeze([
 
 // Which tab each Settings card sits on. A card that is not listed falls into "Records & Audit History", so a new card can never disappear.
 export const CARD_TAB=Object.freeze({
- overviewFeedsCard:'overview',myApprovalsCard:'overview',settingsHub:'overview',ownerMatrixCard:'access',
+ overviewFeedsCard:'overview',settingsHub:'overview',
  staffRatesCard:'firm',handlingFirmsCard:'firm',
  taxRoleCard:'access',
  templateLibraryCard:'services',eligibilityCard:'services',

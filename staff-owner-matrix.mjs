@@ -1,4 +1,4 @@
-// Owner Matrix (build 2839), under Settings > Access & Approvals. One table of every settings section, who the build suggests should own it, and who a Partner has confirmed.
+// Owner Matrix (build 2839), under Staff & Access > Approvals (navigation step 4). One table of every settings section, who the build suggests should own it, and who a Partner has confirmed.
 // A Partner confirms the owners of many sections in one pass. A confirmation is never edited: confirming a different owner ends the earlier one and keeps it in the history.
 // An owner is information for staff (who prepares, reviews and approves a section). It changes nobody's rights, and the person who prepared a record still never approves it.
 const e0=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
