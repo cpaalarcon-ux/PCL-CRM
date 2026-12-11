@@ -7,20 +7,28 @@
 // its own. "Projects & Tasks" keeps the project and task manager. A link that gets a count carries badge:'<key>'.
 const LEADERS=['PARTNER','MANAGER','SUPERVISOR'];
 export const WORKSPACE_ROLES={PARTNER:'Engagement Partner',MANAGER:'Manager',SUPERVISOR:'Audit Supervisor',ASSISTANT:'Audit Assistant',INTERN:'Intern',ADMIN:'System Administrator'};
+// Build: navigation step 1 (11 Dec 2026). One list of names drives the sidebar, the home cards, page headings and breadcrumbs,
+// so a section can never be called one thing in the menu and another on its page.
+export const AREA_NAMES=Object.freeze({
+ home:'Home',clients:'Clients',leads:'Leads & Pipeline',projects:'Projects & Tasks',time:'Time & Attendance',team:'Team & HR',
+ documents:'Documents',communications:'Communications Hub',audit:'Audit & Assurance',finance:'Finance & Reports',
+ staff:'Staff & access',firms:'Settings',engagements:'Engagements & Delivery',compliance:'Compliance & Risk',admin:'Administration'
+});
+export const areaName=key=>AREA_NAMES[key]||'';
 export const WORKSPACE_AREAS=[
- {view:'clients',title:'Clients',area:'clients',icon:'▦',tone:'green',desc:'Client onboarding and records'},
- {view:'projects',title:'Projects & Tasks',area:'projects',icon:'▣',tone:'blue',desc:'Engagements, workpapers and tasks'},
- {view:'time',title:'Time & Attendance',area:'time_hr',icon:'◷',tone:'amber',desc:'Timesheets and attendance'},
- {view:'documents',title:'Documents',area:'documents',icon:'▤',tone:'violet',desc:'Source files and evidence'},
- {view:'communications',title:'Communications Hub',area:'communications',icon:'◉',tone:'teal',desc:'Client and team messages'},
- {view:'audit',title:'Audit & assurance',area:'audit',icon:'✓',tone:'rose',desc:'Audit work and review'},
- {view:'finance',title:'Finance & Reports',area:'billing_wip',icon:'£',tone:'orange',desc:'Billing and work in progress'},
- {view:'staff',title:'Staff & access',area:'staff_access',icon:'♙',tone:'cyan',desc:'Staff, teams and permissions'},
- {view:'firms',title:'Settings',area:'settings',icon:'⚙',tone:'slate',desc:'Firm and workspace setup'},
- {view:'leads',title:'Leads & Pipeline',area:'leads',icon:'＋',tone:'purple',desc:'Prospect handover'}
+ {view:'clients',title:AREA_NAMES.clients,area:'clients',icon:'▦',tone:'green',desc:'Client onboarding and records'},
+ {view:'projects',title:AREA_NAMES.projects,area:'projects',icon:'▣',tone:'blue',desc:'Engagements, workpapers and tasks'},
+ {view:'time',title:AREA_NAMES.time,area:'time_hr',icon:'◷',tone:'amber',desc:'Timesheets and attendance'},
+ {view:'documents',title:AREA_NAMES.documents,area:'documents',icon:'▤',tone:'violet',desc:'Source files and evidence'},
+ {view:'communications',title:AREA_NAMES.communications,area:'communications',icon:'◉',tone:'teal',desc:'Client and team messages'},
+ {view:'audit',title:AREA_NAMES.audit,area:'audit',icon:'✓',tone:'rose',desc:'Audit work and review'},
+ {view:'finance',title:AREA_NAMES.finance,area:'billing_wip',icon:'£',tone:'orange',desc:'Billing and work in progress'},
+ {view:'staff',title:AREA_NAMES.staff,area:'staff_access',icon:'♙',tone:'cyan',desc:'Staff, teams and permissions'},
+ {view:'firms',title:AREA_NAMES.firms,area:'settings',icon:'⚙',tone:'slate',desc:'Firm and workspace setup'},
+ {view:'leads',title:AREA_NAMES.leads,area:'leads',icon:'＋',tone:'purple',desc:'Prospect handover'}
 ];
-export const GROUP_ENGAGEMENTS={key:'engagements',title:'Engagements & Delivery',icon:'◈'};
-export const GROUP_COMPLIANCE={key:'compliance',title:'Compliance & Risk',icon:'⚖'};
+export const GROUP_ENGAGEMENTS={key:'engagements',title:AREA_NAMES.engagements,icon:'◈'};
+export const GROUP_COMPLIANCE={key:'compliance',title:AREA_NAMES.compliance,icon:'⚖'};
 const EVERYONE=[...LEADERS,'ASSISTANT','INTERN','ADMIN'];
 export const MODULE_LINKS=[
  {key:'kra',parent:'engagements',area:'projects',title:'KRA notices',action:'kra-open',built:true,roles:[...LEADERS,'ASSISTANT'],note:'KRA notice log, its verification task and flags (Step 7)'},
@@ -32,15 +40,16 @@ export const MODULE_LINKS=[
  {key:'forensic',parent:'engagements',area:'audit',title:'Forensic files',action:'forensic-open',built:true,gate:'forensic',roles:[...LEADERS,'ASSISTANT'],note:'Forensic restricted file: visible only to its access list (built)'}
 ,
  // Build 2865: Compliance & Risk. Everyone can read the overview and raise a concern to the MLRO. Restricted reports show only to the MLRO (the server asks the database).
- {key:'compliance',parent:'compliance',area:'communications',title:'Compliance overview',action:'compliance-open',built:true,roles:EVERYONE,note:'Annual compliance report and the way to raise a concern (build 2865)'},
- {key:'concern',parent:'compliance',area:'communications',title:'Raise a concern',action:'concern-new',built:true,roles:EVERYONE,note:'Tell the MLRO in confidence; you get a reference only (build 2865)'},
- {key:'sar',parent:'compliance',area:'communications',title:'Restricted reports',action:'sar-list',built:true,gate:'mlro',roles:EVERYONE,note:'MLRO only: every look is recorded (build 2865)'}
+ // Navigation step 1: open:true means no workspace area is needed, so a person without Communications still sees Compliance & Risk.
+ {key:'compliance',parent:'compliance',open:true,title:'Compliance overview',action:'compliance-open',built:true,roles:EVERYONE,note:'Annual compliance report and the way to raise a concern (build 2865)'},
+ {key:'concern',parent:'compliance',open:true,title:'Raise a concern',action:'concern-new',built:true,roles:EVERYONE,note:'Tell the MLRO in confidence; you get a reference only (build 2865)'},
+ {key:'sar',parent:'compliance',open:true,title:'Restricted reports',action:'sar-list',built:true,gate:'mlro',roles:EVERYONE,note:'MLRO only: every look is recorded (build 2865)'}
 ];
 // The agreed-upon-procedures engine has no list screen of its own: it is reached from a project (Review & activate), so it has no sidebar link.
 export const NO_LINK_MODULES=['aup'];
 export function moduleLinks(me,parent,canArea=()=>true,flags={}){
  const role=me?.category_code;
- return MODULE_LINKS.filter(m=>m.built&&m.parent===parent&&m.roles.includes(role)&&canArea(m.area||m.parent)&&(!m.gate||flags[m.gate]===true)).map(m=>({title:m.title,suite:m.action,key:m.key,badge:m.badge||''}));
+ return MODULE_LINKS.filter(m=>m.built&&m.parent===parent&&m.roles.includes(role)&&(m.open===true||canArea(m.area||m.parent))&&(!m.gate||flags[m.gate]===true)).map(m=>({title:m.title,suite:m.action,key:m.key,badge:m.badge||''}));
 }
 
 // ---- Collapsible menu: which parents are open is remembered in this browser, per signed-in person (a display preference, not data).

@@ -31,8 +31,10 @@ test('the signed-in workspace has a fixed sidebar beside the shared workspace sh
 
 test('the Home launcher lists integrated areas and filters by server-provided access areas', () => {
   assert.doesNotMatch(css, /workspace-nav-open|navScrim|navToggle|nav-more|erp-area-grid|erp-module|home-areas/);
-  for (const label of ['Clients', 'Projects & Tasks', 'Time & Attendance', 'Documents', 'Communications Hub', 'Audit & assurance', 'Finance & Reports', 'Staff & access', 'Settings', 'Leads & Pipeline']) {
-    assert.ok(navigation.includes("title:'" + label + "'"), 'launcher catalog includes ' + label);
+  // Navigation step 1: the launcher titles come from the one AREA_NAMES list.
+  for (const [key, label] of [['clients','Clients'], ['projects','Projects & Tasks'], ['time','Time & Attendance'], ['documents','Documents'], ['communications','Communications Hub'], ['audit','Audit & Assurance'], ['finance','Finance & Reports'], ['staff','Staff & access'], ['firms','Settings'], ['leads','Leads & Pipeline']]) {
+    assert.ok(navigation.includes(key + ":'" + label + "'"), 'name list includes ' + label);
+    assert.ok(navigation.includes("title:AREA_NAMES." + key), 'launcher catalog uses the name list for ' + label);
   }
   assert.match(app, /catalog\.filter\(item=>canArea\(item\.area\)\)/);
   assert.match(app, /const canArea=area=>!!data&&/);
@@ -87,7 +89,7 @@ test('the sidebar keeps the original dark-green identity through named colour to
 
 test('the sidebar is built from the same permission-filtered catalog as the launcher', () => {
   assert.match(app, /by=v=>catalog\.find\(item=>item\.view===v&&canArea\(item\.area\)\)/);
-  assert.match(app, /sideItems=\[\{view:'home',title:'Home',icon:'⌂',subs:\[\]\}/);
+  assert.match(app, /sideItems=\[\{view:'home',title:AREA_NAMES\.home,icon:'⌂',subs:\[\]\}/);
   assert.match(app, /\$\('#sideNav'\)\.innerHTML=groupHtml\(sideItems\[0\]\)\+sections\.map/);
   assert.match(app, /const links=sideItems\.filter\(item=>keys\.includes\(itemKey\(item\)\)\)/);
   for(const section of ['Client work','Firm operations','Governance'])assert.ok(app.includes(section));
