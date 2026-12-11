@@ -64,7 +64,24 @@ export function createImprovementUI(ctx){
  }
  async function setupReview(id){
   const r=await request({action:'client_setup_review_read',client_id:id});
-  show('Setup review',panelHtml(r,{esc,shortDate})+`<div class="actions"><button type="button" data-v3="client" data-id="${esc(id)}">Back to setup checklist</button></div>`);
+  const clock=r.onboarding;
+  const labels=new Map((r.sections||[]).map(s=>[s.code,s.label]));
+  labels.set('chart','Chart of Accounts');labels.set('opening','Opening Trial Balance');
+  const clockCard=clock?`<section><h3>${esc(clock.status)}</h3><p>Onboarding due ${esc(shortDate(clock.due_on))} · ${clock.days_left} calendar days left</p>
+   ${clock.hold_on?`<p class="warning">Project work paused from ${esc(shortDate(clock.hold_on))}. Payments and eligible invoices for earlier services remain available.</p>`:''}
+   ${clock.extended_at?`<p>Original due date ${esc(shortDate(clock.original_due_on))}. A Partner granted the 30-day extension.</p>`:''}
+   ${clock.missing?.length?`<p>Outstanding: ${clock.missing.map(key=>esc(labels.get(key)||key)).join(', ')}.</p>`:''}
+   ${clock.can_extend?'<form id="setupOnboardingExtend"><label>Reason for extension <input name="reason" required minlength="10" maxlength="1000"></label><button type="submit">Extend once by 30 days</button></form>':''}</section>`:'';
+  show('Setup review',clockCard+panelHtml(r,{esc,shortDate})+`<div class="actions"><button type="button" data-v3="client" data-id="${esc(id)}">Back to setup checklist</button></div>`);
+  const extension=$('#setupOnboardingExtend');
+  if(extension)extension.onsubmit=async e=>{
+   e.preventDefault();
+   const submit=extension.querySelector('button[type="submit"]');submit.disabled=true;
+   try{
+    await request({action:'client_setup_onboarding_extend',client_id:id,reason:new FormData(extension).get('reason')});
+    notice('Onboarding extended by 30 calendar days.');await setupReview(id);
+   }catch(err){notice(err.message,true);submit.disabled=false;}
+  };
   const f=$('#setupSectionsForm');if(f)f.onsubmit=async e=>{e.preventDefault();const sections=collectSubmit(f);if(!sections.length){notice('Tick at least one section to submit.',true);return;}
    try{await request({action:'client_setup_section_submit',client_id:id,sections});notice('Submitted for review. You can carry on.');await setupReview(id);}catch(err){notice(err.message,true);}};
  }
