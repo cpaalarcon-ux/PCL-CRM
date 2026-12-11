@@ -21,6 +21,7 @@ export function occurrences(recurrence,start,end){
 }
 export const dueOn=(basis,days,occ)=>addDays(basis==='Start'?occ.start:occ.end,Number(days)||0);
 export const taskKey=(code,version,key,occStart)=>`tpl:${code}:v${version}:${key}:${occStart}`;
+export const fullAnnualPeriod=(start,end)=>addDays(addMonths(start,12),-1)===end;
 
 export function periodProblem(start,end){
  const a=parse(start),b=parse(end);

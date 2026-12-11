@@ -38,7 +38,8 @@ export function createServiceSetupUI(ctx){
   const o=await request({action:'engagement_setup_options',client_id:cid});
   const setups=await request({action:'engagement_setup_list',client_id:cid});
   const prior=setups.setups.length?`<h4>Already set up</h4><ul>${setups.setups.map(s=>`<li>${badge(s.status)} <b>${esc(s.template_name)}</b> v${esc(s.version)}${s.template_effective_from?' (from '+esc(s.template_effective_from)+')':''} · ${esc(s.service_code)} · ${esc(day(s.period_start))} to ${esc(day(s.period_end))} · ${esc(String(s.tasks_created))} task${s.tasks_created===1?'':'s'}${s.status==='Released'&&editor()&&!setups.setups.some(o=>o.service_code===s.service_code&&day(o.period_end)>day(s.period_end))?` <button type="button" data-svc="roll" data-id="${esc(s.setup_id)}" data-client="${esc(cid)}">Roll forward</button>`:''}${s.status==='Waiting'?` ${editor()?`<button type="button" data-svc="release" data-id="${esc(s.setup_id)}" data-client="${esc(cid)}">Release if ready</button>`:''}`:''}</li>`).join('')}</ul>`:'';
-  if(!o.templates.length){modal('Set up a service · '+o.client.company_name,`<p class="info full">${esc(o.note)}</p><p>No service template has been approved yet. A Partner or authorised Manager approves the firm's service templates first${leader()?' (Projects, Service templates)':''}.</p>${prior}`);return;}
+  const taxRelease=leader()?setups.setups.filter(s=>s.status==='Released'&&s.has_tax_tasks).map(s=>`<button type="button" data-svc="release-tax" data-id="${esc(s.setup_id)}" data-client="${esc(cid)}" data-from="${esc(day(s.period_start))}" data-to="${esc(day(s.period_end))}">Release verified tax tasks · ${esc(day(s.period_start))} to ${esc(day(s.period_end))}</button>`).join(''):'';
+  if(!o.templates.length){modal('Set up a service · '+o.client.company_name,`<p class="info full">${esc(o.note)}</p><p>No service template has been approved yet. A Partner or authorised Manager approves the firm's service templates first${leader()?' (Projects, Service templates)':''}.</p>${prior}${taxRelease}`);return;}
   const dtag=t=>t.effective_from||t.last_reviewed?` (version ${t.version}${t.effective_from?', from '+t.effective_from:''}${t.last_reviewed?', reviewed '+t.last_reviewed:''})`:` (version ${t.version}, no dates recorded)`;
   const svcOptions=o.templates.flatMap(t=>t.services.map(s=>[t.template_id+'|'+s.service_code,`${s.service_name} — ${t.name}${dtag(t)}`]));
   const firms=o.firms.map(f=>[f.firm_id,f.legal_name]);
@@ -52,7 +53,7 @@ export function createServiceSetupUI(ctx){
   const meOption=(d().me&&assistants.find(x=>String(x[0]).startsWith(d().me.staff_id+'|')))?.[0]||'';
   const step=(title,body)=>`<fieldset class="wz-step full" data-title="${esc(title)}">${body}</fieldset>`;
   modal('Set up a service · '+o.client.company_name,form(`<p class="info full">${esc(o.note)}${o.client_template?' This client uses the "'+esc(o.client_template.name)+'" file template.':' This client\'s legal structure has no client-type template.'}</p>`+
-   step('Service',select('svc','Service and template *',svcOptions)+select('firm_id','Handling firm *',firms)+select('project_id','Project',projects,'')+prior)+
+   step('Service',select('svc','Service and template *',svcOptions)+select('firm_id','Handling firm *',firms)+select('project_id','Project',projects,'')+prior+taxRelease)+
    step('Period and scope',(sp?`<p class="info full" data-period-hint>Suggested from the client's year-end: the last financial year that has ended. Change it if this engagement covers another period.</p>`:'<p class="muted full">The client\'s year-end is not recorded, so no period is suggested.</p>')+field('period_start','Period starts *',sp?sp.start:'','date','required')+field('period_end','Period ends *',sp?sp.end:'','date','required')+
     `<label class="full">Scope *<textarea name="scope" required minlength="10" maxlength="2000" placeholder="What is included, and what is not"></textarea></label>`)+
    step('People',select('responsible','Assistant (task owner) *',assistants,meOption,'Choose the Assistant…')+select('reviewer','Reviewer *',reviewers,'','Choose the reviewer…')+`<p class="info full">The reviewer must be a different Supervisor, Manager or Partner. People are listed with their handling firm; choose people from the firm chosen in step 1.</p>`),'Preview tasks'),
@@ -123,6 +124,13 @@ export function createServiceSetupUI(ctx){
   if(a==='setup')return open(id);
   if(a==='templates')return templates();
   if(a==='release'){const r=await request({action:'engagement_setup_release',setup_id:id});notice(r.released?`Released: ${r.tasks_created} task${r.tasks_created===1?'':'s'} made.`:'Still waiting: '+r.waiting_reason);return open(ds.client);}
+  if(a==='release-tax')return modal('Release verified tax tasks',form(
+   '<p class="info full">Choose a period covered by one independently verified tax profile. Eligible tasks use the engagement’s saved Assistant and reviewer.</p>'+
+   field('start','Verified period starts *','','date',`required min="${esc(ds.from)}" max="${esc(ds.to)}"`)+
+   field('end','Verified period ends *','','date',`required min="${esc(ds.from)}" max="${esc(ds.to)}"`),'Release tax tasks'),
+   f=>request({action:'engagement_setup_release',setup_id:id,tax_period:{start:f.get('start'),end:f.get('end')},confirm:true}),
+   async r=>{notice(r.released?`${r.tasks_created} tax tasks added, ${r.already_exists} already present.`:r.waiting_reason,!r.released);await open(ds.client);},
+   {refreshWorkspace:true,pendingLabel:'Releasing…',pendingMessage:'Checking the verified period and existing tasks.',successMessage:null});
   if(a==='approve'){await request({action:'service_template_approve',template_id:id,revision:ds.rev});notice('Template approved.');return templates();}
   if(a==='retire'){return modal('Retire this template',form(`<label class="full">Why? *<textarea name="reason" required minlength="5" maxlength="500"></textarea></label>`,'Retire'),f=>request({action:'service_template_retire',template_id:id,revision:ds.rev,reason:f.get('reason')}),()=>templates(),{refreshWorkspace:false,successMessage:'Template retired.'});}
   if(a==='propose'){
@@ -131,6 +139,6 @@ export function createServiceSetupUI(ctx){
     f=>request({action:'service_template_propose',from_template_id:id,drop_task_keys:t.tasks.filter(k=>f.get('drop_'+k.task_key)).map(k=>k.task_key)}),()=>templates(),{refreshWorkspace:false,successMessage:'Draft version proposed. A different Partner approves it.'});
   }
  }
- if(typeof document!=='undefined')document.addEventListener('click',async e=>{const b=e.target.closest?.('[data-svc]');if(!b)return;e.preventDefault();b.disabled=true;try{await handle(b.dataset.svc,b.dataset.id,{rev:b.dataset.rev,client:b.dataset.client});}catch(err){ctx.notice(err.message,true);}finally{b.disabled=false;}});
- return {open,templates,handle,clientTypeBlock,editor,button:()=>editor()?'<button type="button" data-svc="templates">Service templates</button><button type="button" data-svc="due">Roll forward</button>':'',isAction:a=>['setup','templates','roll','due','release','approve','retire','propose'].includes(a)};
+ if(typeof document!=='undefined')document.addEventListener('click',async e=>{const b=e.target.closest?.('[data-svc]');if(!b)return;e.preventDefault();b.disabled=true;try{await handle(b.dataset.svc,b.dataset.id,b.dataset);}catch(err){ctx.notice(err.message,true);}finally{b.disabled=false;}});
+ return {open,templates,handle,clientTypeBlock,editor,button:()=>editor()?'<button type="button" data-svc="templates">Service templates</button><button type="button" data-svc="due">Roll forward</button>':'',isAction:a=>['setup','templates','roll','due','release','release-tax','approve','retire','propose'].includes(a)};
 }
