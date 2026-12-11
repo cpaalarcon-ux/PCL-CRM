@@ -25,7 +25,7 @@ import {DEFAULT_QUERY,queryToRequest,toolbar as registerBar,pager as registerPag
 import {createPresenceUI} from './staff-presence.mjs?v=20261109-hol-v1';
 import {validateForm,watchForm,applyServerError,summary as fieldSummary} from './staff-field-errors.mjs?v=20261105-check-v1';
 import {setMyWork,loadMyWorkMode} from './staff-my-work.mjs?v=20261121-coa-v1';
-import {renderDashboard,drillHome} from './staff-dashboard.mjs?v=20261119-queue-v1&fold=20261125-v1&approvals=1';
+import {renderDashboard,drillHome} from './staff-dashboard.mjs?v=20261119-queue-v1&fold=20261125-v1&approvals=1&calm=1';
 import {createLoadQueue} from './staff-load-queue.mjs?v=20261205-load-queue';
 import {createLeadsUI} from './staff-leads.mjs?v=20261205-leads-staff&intake=1&lead-archive=1&lead-qualification=1&lead-documents=1';
 import {createTeamUI} from './staff-team.mjs?v=20261122-workload-v1&people=1';
@@ -39,7 +39,7 @@ import {watchSetupLinks,setupExpiryText} from './staff-setup-links.mjs';
 import {createWorkspaceUI} from './staff-workspace-v6.mjs?v=20261119-drafts2-v1&rev=20261119-2906&workload=20261122-v1&bulk=20261122-v1&team=20261212-v2&fold=20261125-v1&single=20261125-v1&hours=20261126-v2&status=20261127-v1&monthwork=2&transaction-import=1&itax-purchases=1&prior-period=5&credit-note-review=1&wn=1&intake=1&activity-defaults=1&people=1';
 import {createMessenger} from './staff-messenger.mjs?v=20261203-bulk-v1&followups=3&gcall=1&groups=1&jc=1&toast=1&sounds=1&push=2';
 import {postMessengerFile} from './staff-messenger-upload.mjs?v=20261119-workspace';
-import {createSuiteUI} from './staff-suite.mjs?v=20261119-fixes-v1&rev=20261119-legal&access=20261119-2906&wf=20261206-invoice-review&cn=20261207-credit-notes&rs=20261208-reset&bf=20261210-starter-proposals&review=20261122-v1&bulk=20261122-v1&imp=20261124-v1&fold=20261125-v1&single=20261125-v1&followups=1&status=20261127-v1&vault=20261130-v1&prior=20261127-v1&retention=2&team=1&guides=2&ownerpin=1&disc=1&costs=1&credit-claim=1&letter=1&nav=20261211-related';
+import {createSuiteUI} from './staff-suite.mjs?v=20261119-fixes-v1&rev=20261119-legal&access=20261119-2906&wf=20261206-invoice-review&cn=20261207-credit-notes&rs=20261208-reset&bf=20261210-starter-proposals&review=20261122-v1&bulk=20261122-v1&imp=20261124-v1&fold=20261125-v1&single=20261125-v1&followups=1&status=20261127-v1&vault=20261130-v1&prior=20261127-v1&retention=2&team=1&guides=2&ownerpin=1&disc=1&costs=1&credit-claim=1&letter=1&nav=20261211-related&calm=1';
 import {createWorkQueueUI} from './staff-work-queue.mjs?v=20261119-draft-v1&rev=20261119-2903';
 import {ask,createDraftUI,applyFields,TAX_ASIDE_PREFIX} from './staff-drafts.mjs?v=20261119-drafts2-v1&rev=20261119-2905&single=20261125-v1';
 import {watchStickyBar} from './staff-sticky-bar.mjs?v=20261119-sticky-v1';
@@ -621,7 +621,11 @@ function detailReturn(){
  if(route.returnTo&&(view==='clientfile'||view==='task'||view==='projects'&&route.id))return `<div class="detail-return"><button type="button" data-return-back="1">${esc(returnLabel(route.returnTo))}</button></div>`;
  if(view==='clientfile')return '<div class="detail-return"><button type="button" data-view="clients">Return to clients</button></div>';
  if(view==='task'||view==='projects'&&route.id)return '<div class="detail-return"><button type="button" data-view="projects">Return to project list</button></div>';
- return '';
+ // Every other area has a Back button too (11 Dec 2026): to its parent area (Workload goes back to People & Time), otherwise to Home.
+ // A view opened for one client or project already has "Back to …" in its Related bar, so it gets no second button.
+ if(view==='home'||route.scoped)return '';
+ const up=crumbParents[view]&&canOpenWorkspace(crumbParents[view])?crumbParents[view]:'home';
+ return `<div class="detail-return"><button type="button" data-view="${up}" data-area-back="1">Back to ${esc(up==='home'?AREA_NAMES.home:crumbLabels[up]||AREA_NAMES[up]||up)}</button></div>`;
 }
 function field(name,label,value='',type='text',extra=''){return `<label>${label}<input name="${name}" type="${type}" value="${esc(value)}" ${extra}></label>`;}
 function select(name,label,items,value='',blank='Choose…'){return `<label>${label}<select name="${name}">${options(items,value,blank)}</select></label>`;}

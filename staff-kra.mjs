@@ -199,6 +199,11 @@ export function createKraUI(ctx){
   const n=Number(r.counts?.cases_flagged||0),crit=Number(r.counts?.critical_cases||0);
   box.innerHTML=n?`<button type="button" class="kra-banner bad" data-suite="kra-flags" data-id="${crit?'CRITICAL':'ALL'}" aria-label="${esc(bannerText(r.counts))}"><b>${esc(bannerText(r.counts))}</b><span>${crit?`${crit} critical · `:''}Click to see the list and resolve each flag</span></button>`
    :`<p class="muted compact-empty">${esc(bannerText(r.counts))}.</p>`;
+  // Home (11 Dec 2026): the banner sits in the closed "Compliance alerts" folder; the folder shows the count and the
+  // "Needs urgent attention" line names the flagged cases, so nothing urgent is hidden.
+  const badge=$('#homeComplianceCount');if(badge){badge.hidden=!n;badge.textContent=String(n);}
+  const urgent=$('#homeUrgentKra');if(urgent){urgent.innerHTML=n?`${urgent.previousElementSibling?' · ':''}<button type="button" class="link" data-drill="compliance">${esc(bannerText(r.counts))}</button>`:'';
+   const none=urgent.parentElement?.querySelector('.home-urgent-none');if(none&&n)none.hidden=true;}
  }
  return {handle,openSettings,paintBanner,openLog:()=>handle('kra-open','')};
 }

@@ -115,7 +115,7 @@ test('server: every action is routed, mapped to an access area, and checks the s
 });
 test('wiring: screen is imported, routed, reachable from the sidebar and from the Partner Home page',()=>{
  const su=rd('staff-suite.mjs'),pi=rd('staff-pilot.mjs'),dash=rd('staff-dashboard.mjs'),css=rd('staff-pilot.css');
- assert.match(su,/import \{createKraUI\} from '\.\/staff-kra\.mjs\?v=20261111-kraprog-v1&review=20261122-v1'/);
+ assert.match(su,/import \{createKraUI\} from '\.\/staff-kra\.mjs\?v=20261111-kraprog-v1&review=20261122-v1&calm=1'/);
  assert.match(su,/const kra=createKraUI\(\{\.\.\.ctx,button,area,check\}\)/);assert.match(su,/if\(await kra\.handle\(action,id\)\)return;/);assert.match(su,/return \{[^}]*openReference,kra,incoming(,forensic)?(,deadlines)?\}/);
  // Navigation step 1: KRA notices open from their one sidebar link (Engagements & Delivery), not from a second card on Projects.
  assert.doesNotMatch(pi,/id="kraNoticesCard"/);assert.match(rd('staff-nav.mjs'),/key:'kra',parent:'tax'[^}]*action:'kra-open'/);
