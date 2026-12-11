@@ -56,19 +56,23 @@ export async function priorBillingAction(tx:any,a:any,p:any):Promise<any>{
  if(p.action==='prior_billing_pdf'){
   await reader(tx);
   const lib=pdfLib();if(!lib)fail(500,'Invoice PDF generation is not available.');
-  const d=one(await tx`select d.*,c.company_name,c.kra_pin as current_pin,f.legal_name,f.kra_pin as firm_pin
+  const d=one(await tx`select d.*,c.company_name,c.kra_pin as current_pin,f.legal_name,f.kra_pin as firm_pin,
+   f.payment_instructions,l.mime_type,l.data_base64,
+   case when d.kind='Invoice' then erp_private.prior_billing_outstanding(d.doc_id) end as outstanding_balance
    from erp_private.prior_billing_documents d join erp_private.clients c using(client_id)
    join erp_private.firms f using(firm_id)
+   left join erp_private.firm_logos l using(firm_id)
    where d.doc_id=${uuid(p.doc_id)} and d.kind in ('Invoice','Credit note') and erp_private.firm_allowed(d.firm_id)`);
   const source=d.source_detail||{};
-  const lines=(source.lines||[]).map((l:any)=>({description:l.description,quantity:l.quantity??1,unit_price:l.unit_price??null,total:l.net??null}));
-  if(!lines.length)lines.push({description:'Original line details are unavailable in the imported record.',quantity:1,total:null});
+  const lines=(source.lines||[]).map((l:any)=>({description:l.description,quantity:l.quantity??null,unit_price:l.unit_price??null,total:l.net??null}));
+  if(!lines.length)lines.push({description:'Invoice details unavailable',quantity:1,total:null});
   const bytes=await invoicePdf({
-   historical:true,firm:{legal_name:d.legal_name,kra_pin:d.firm_pin},
+   historical:true,firm:{legal_name:d.legal_name,kra_pin:d.firm_pin,payment_instructions:d.payment_instructions},
+   logo:d.data_base64?{mime_type:d.mime_type,bytes:Uint8Array.from(atob(d.data_base64),ch=>ch.charCodeAt(0))}:null,
    client:{name:source.customer_name||d.company_name,pin:source.customer_pin||d.current_pin},
    credit:d.kind==='Credit note'?{against:d.reverses_reference}:null,
    invoice:{invoice_number:d.reference,invoice_date:d.doc_date,due_date:d.due_date,status:'Historical',
-    net_amount:d.net_amount,vat_amount:d.vat_amount,original_total:d.total_amount,original_balance_due:d.amount_due,lines}
+    net_amount:d.net_amount,vat_amount:d.vat_amount,original_total:d.total_amount,outstanding_balance:d.outstanding_balance,lines}
   },lib);
   let b='';for(let k=0;k<bytes.length;k+=16384)b+=String.fromCharCode(...bytes.subarray(k,k+16384));
   await tx`insert into erp_private.audit_events(actor_auth_id,database_role,table_name,action,record_key,after_values)
