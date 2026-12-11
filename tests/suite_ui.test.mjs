@@ -19,6 +19,8 @@ let failLetterSave=false;const calls=[];globalThis.fetch=async(url,opts)=>{const
   });
   return {ok:true,json:async()=>({rows:[{key:'scope',label:'Service and scope',value:'Monthly VAT support'}],projects:[],checks})};
  }
+ if(p.action==='lead_documents_read')return {ok:true,json:async()=>({lead_id:p.lead_id,types:['CR12','KRA PIN certificate','Other'],documents:[
+  {lead_document_id:'00000000-0000-4000-8000-000000000020',document_type:'CR12',description:'',file_name:'cr12.pdf',file_size_bytes:2048,mime_type:'application/pdf',uploaded_at:'2026-12-10T08:00:00Z',uploaded_by_name:'Fictional Partner',copies:0}]})};
  if(p.action==='lead_archive'){
   const lead=suite.leads.find(x=>x.lead_id===p.lead_id);
   lead.archived_at='2026-12-09T15:27:00Z';
@@ -65,6 +67,14 @@ test('connected navigation, activation controls, tax bands and invoice form are 
  for(const name of ['brs_reference','confirm_brs','court_reference','court_review_reference','clear_court']){
   assert.ok(document.querySelector(`#editorBody [name="${name}"]`),name);
  }
+ document.querySelector('#editor').close();
+ await click(publicButton('docs'));
+ assert.match(document.querySelector('#editorTitle').textContent,/Lead documents/);
+ assert.match(document.querySelector('#editorBody').textContent,/cr12\.pdf/);
+ assert.match(document.querySelector('#editorBody').textContent,/copied to the client’s Permanent File/);
+ assert.ok(document.querySelector('#editorBody [name="document_type"]'));
+ assert.equal(document.querySelector('#editorBody [name="file"]').getAttribute('accept'),'.pdf,.png,.jpg,.jpeg');
+ assert.ok(document.querySelector('#editorBody [data-lead-doc-remove]'));
  document.querySelector('#editor').close();
  const linkedLead={...suite.leads[0],lead_id:crypto.randomUUID(),company_name:'Fictional linked lead',stage:'Converted',client_id:cid};
  suite.leads.push(linkedLead);
