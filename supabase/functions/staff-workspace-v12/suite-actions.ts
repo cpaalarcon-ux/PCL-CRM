@@ -328,12 +328,12 @@ export async function suiteAction(tx:any,a:any,p:any):Promise<any>{
   if(i.status==='Void')fail(400,'A void invoice has no PDF.');
   if(!PDFLib)fail(500,'Invoice PDF generation is not available.');
   const firm=one(await tx`select legal_name,kra_pin,phone,email,physical_address,payment_instructions from erp_private.firms where firm_id=${i.firm_id}`),client=one(await tx`select company_name,kra_pin from erp_private.clients where client_id=${i.client_id}`);
-  const contact=(await tx`select full_name from erp_private.client_contacts where client_id=${i.client_id} and role_in_decision='Billing Contact' order by created_at limit 1`)[0],logoRow=(await tx`select mime_type,data_base64 from erp_private.firm_logos where firm_id=${i.firm_id}`)[0];
+  const logoRow=(await tx`select mime_type,data_base64 from erp_private.firm_logos where firm_id=${i.firm_id}`)[0];
   const etims=(await tx`select etims_invoice_no,qr_url,etims_issued_on from erp_private.invoice_etims where invoice_id=${i.invoice_id}`)[0]||null;
   const paid=Number((await tx`select coalesce(sum(amount),0) paid from erp_private.payments where invoice_id=${i.invoice_id}`)[0].paid),credited=Number((await tx`select erp_private.invoice_credited(${i.invoice_id}) as c`)[0].c);
   // An issued invoice shows the balance fixed when it was posted; a draft shows today's balance as a preview.
   const bf=i.status==='Posted'&&i.brought_forward!=null?Number(i.brought_forward):await broughtForward(tx,i);
-  const bytes=await invoicePdf({firm,client:{name:client.company_name,pin:client.kra_pin,attention:contact?.full_name?'Attn: '+contact.full_name:''},etims,logo:logoRow?{mime_type:logoRow.mime_type,bytes:Uint8Array.from(atob(logoRow.data_base64),c=>c.charCodeAt(0))}:null,invoice:{...i,paid_amount:paid,credited_amount:credited,brought_forward:bf}},PDFLib);
+  const bytes=await invoicePdf({firm,client:{name:client.company_name,pin:client.kra_pin},etims,logo:logoRow?{mime_type:logoRow.mime_type,bytes:Uint8Array.from(atob(logoRow.data_base64),c=>c.charCodeAt(0))}:null,invoice:{...i,paid_amount:paid,credited_amount:credited,brought_forward:bf}},PDFLib);
   let b='';for(let k=0;k<bytes.length;k+=16384)b+=String.fromCharCode(...bytes.subarray(k,k+16384));
   await tx`insert into erp_private.audit_events(actor_auth_id,database_role,table_name,action,record_key,after_values) values(${a.auth_user_id},current_user,'invoices','INVOICE_PDF',${i.invoice_id},${tx.json({status:i.status,invoice_number:i.invoice_number})})`;
   return {file_name:(i.invoice_number?String(i.invoice_number).replace(/[^A-Za-z0-9]+/g,'_'):'Draft_invoice_'+String(i.invoice_id).slice(0,8))+'.pdf',mime_type:'application/pdf',base64:btoa(b),totals:invoiceTotals({...i,paid_amount:paid,credited_amount:credited,brought_forward:bf})};
