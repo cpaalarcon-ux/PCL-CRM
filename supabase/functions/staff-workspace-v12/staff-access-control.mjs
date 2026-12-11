@@ -37,6 +37,7 @@ export function effectiveStaffAreas(role,restricted=[]){
 const PREFIX_AREAS=[
   [/^lead_/, 'leads'],
   [/^client_glance$/, 'clients'],
+  [/^itax_check(?:s_read|_save)$/, 'clients'],
   [/^flag_/, 'clients'],
   [/^year_end_/, 'clients'],
   [/^setup_import_/, 'clients'],
