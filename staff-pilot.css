@@ -938,3 +938,5 @@ html{scroll-padding-top:calc(var(--detail-bar-h,0px) + .5rem)}
 
 /* Client file step 5b: the iTax check cards sit in the Overview grid as two cards of their own. */
 .itax-host{display:contents}.itax-stale{border-left:4px solid #d08a00}.itax-head{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;border:1px solid var(--line,#ddd);border-radius:8px;padding:8px}
+/* Client file step 5c: the 12-month returns strip. */
+.returns-strip td.strip-cell{text-align:center;font-weight:600;min-width:2.2em}.strip-on_time{background:#e6f4ea;color:#1e6b34}.strip-late{background:#fff4d6;color:#8a5a00}.strip-not_filed{background:#fde8e8;color:#a32020}.strip-not_due{color:#777}.strip-amended{outline:2px dashed #8a5a00;outline-offset:-3px}#clientReturnsCard{grid-column:1/-1}
