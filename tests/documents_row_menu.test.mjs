@@ -35,7 +35,7 @@ test('the Incoming review card and the document handlers are untouched',()=>{
 // Build 2853: Home. Practice figures (Managers and Partners) folded; every action list stays open and visible.
 test('Home: Practice metrics sit in a closed fold for Managers and Partners only, with the same id for the painter',()=>{
  const dash=rd('staff-dashboard.mjs');
- assert.match(dash,/\['PARTNER','MANAGER'\]\.includes\(role\)\?'<details class="settings-fold home-fold" id="homeMetricsFold"><summary>Practice figures<\/summary><section id="homeMetrics" aria-live="polite">/);
+ assert.match(dash,/\['PARTNER','MANAGER'\]\.includes\(role\)&&can\('billing_wip'\)\?'<details class="settings-fold home-fold" id="homeMetricsFold"><summary>Practice figures<\/summary><section id="homeMetrics" aria-live="polite">/);
  assert.doesNotMatch(dash.match(/id="homeMetricsFold"[^]*?<\/details>/)[0],/ open/,'closed by default');
  for(const id of ['homePool','homeHandovers','homeMyReviews','homeQueue','homePartnerEscalations'])assert.ok(dash.includes(`id="${id}"`),id+' is still drawn open');
  assert.match(rd('staff-pilot.mjs'),/staff-dashboard\.mjs\?v=20261119-queue-v1/);

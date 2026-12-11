@@ -12,7 +12,7 @@ import {partiesSection,partyFormFields,groupFormFields} from './staff-parties.mj
 import {serviceFileSection,referenceAddFields} from './staff-service-file.mjs?v=20261110-taxrole-v3';
 import {createAupUI,AUP_SERVICES} from './staff-aup.mjs?v=20261110-taxrole-v3';
 import {letterStatus,defaultMode,letterPanelHtml} from './staff-letter-panel.mjs?v=20261224-letter-v1';
-import {createKraUI} from './staff-kra.mjs?v=20261111-kraprog-v1&review=20261122-v1';
+import {createKraUI} from './staff-kra.mjs?v=20261111-kraprog-v1&review=20261122-v1&calm=1';
 import {createIncomingUI} from './staff-incoming.mjs?v=20261110-taxrole-v3';
 import {createComplianceUI} from './staff-compliance.mjs?v=20261121-comply-v1';
 import {createForensicUI} from './staff-forensic.mjs?v=20261110-taxrole-v3';

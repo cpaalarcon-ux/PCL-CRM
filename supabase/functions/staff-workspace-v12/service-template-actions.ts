@@ -56,7 +56,7 @@ async function buildPlan(tx:any,a:any,i:any){
  if(!link)problems.push('This client is not linked to that handling firm.');
  const staff=await tx`select staff_id,full_name,category_code from erp_private.assignment_candidates() where firm_id=${i.firm_id}`;
  const resp=staff.find((s:any)=>s.staff_id===i.responsible),rev=staff.find((s:any)=>s.staff_id===i.reviewer);
- if(!resp)problems.push('The responsible person is not available to this firm.');
+ if(!resp||resp.category_code!=='ASSISTANT')problems.push('Choose an active Assistant of the handling firm to prepare the tasks.');
  if(!rev)problems.push('The reviewer is not available to this firm.');
  else if(!OWNER_ROLES.includes(rev.category_code))problems.push('The reviewer must be a Supervisor, Manager or Partner.');
  const dup=(await tx`select setup_id,status from erp_private.engagement_setups where client_id=${i.client_id} and service_code=${i.service_code} and period_start=${i.period_start} and period_end=${i.period_end}`)[0];
@@ -278,9 +278,11 @@ async function release(tx:any,a:any,setupId:string){
  const e=(await tx`select * from erp_private.engagement_setups where setup_id=${setupId} for update`)[0];
  if(e.status==='Released')return {released:true,already:true,tasks_created:e.tasks_created};
  const project=(await tx`select project_id,handling_firm_id from erp_private.projects where project_id=${e.project_id}`)[0];
- const gate=await projectTaskGate(tx,e.project_id,e.client_id,e.period_start);
- const purchasePreparationOnly=!gate.ready&&gate.openingRequired&&e.service_code==='TAX-COMP';
- if(!gate.ready&&!purchasePreparationOnly)return {released:false,waiting_reason:gate.reason,tasks_created:e.tasks_created};
+ const gate=await projectTaskGate(tx,e.project_id);
+ if(!gate.ready)return {released:false,waiting_reason:gate.reason,tasks_created:e.tasks_created};
+ const staff=await tx`select staff_id,category_code from erp_private.assignment_candidates() where firm_id=${project.handling_firm_id} and staff_id in (${e.responsible_staff},${e.reviewer_staff})`;
+ if(!staff.some((s:any)=>s.staff_id===e.responsible_staff&&s.category_code==='ASSISTANT'))return {released:false,waiting_reason:'The saved preparer is unavailable or is not an active Assistant. Choose an eligible preparer before releasing the tasks.',tasks_created:e.tasks_created};
+ if(!staff.some((s:any)=>s.staff_id===e.reviewer_staff&&OWNER_ROLES.includes(s.category_code)))return {released:false,waiting_reason:'The saved reviewer is no longer eligible for the handling firm.',tasks_created:e.tasks_created};
  // Build 2864: the scope is checked again now, so a scope recorded after the set-up was saved still holds it back until a Partner approves the period.
  {const why=(await tx`select erp_private.scope_block(${e.client_id},${project.handling_firm_id},${day(e.period_start)},${day(e.period_end)}) as b`)[0]?.b;if(why)return {released:false,waiting_reason:why,tasks_created:0};}
  const tpl=await templateWithItems(tx,e.template_id);
@@ -288,16 +290,13 @@ async function release(tx:any,a:any,setupId:string){
  const facts=await profileFacts(tx,a,e.client_id,day(e.period_start),day(e.period_end),ct?.template?.template_code||null);
  const plan=planTasks({tasks:tpl.tasks,period:{start:day(e.period_start),end:day(e.period_end)},facts,exclusions:e.exclusions,actorCategory:'MANAGER'});
  const clientName=(await tx`select company_name from erp_private.clients where client_id=${e.client_id}`)[0]?.company_name||'';
- // Collecting and uploading purchase records can start before the ledger is ready.
- const tasks=purchasePreparationOnly?plan.create.filter(t=>t.task_key==='purchases'&&t.owner_role==='RESPONSIBLE'):plan.create;
  let made=0;
- for(const t of tasks){
-  const assignee=t.owner_role==='REVIEWER'?e.reviewer_staff:e.responsible_staff;
+ for(const t of plan.create){
   const rows=await tx`insert into erp_private.tasks(project_id,assigned_to,task_name,description,due_at,recurring_key,requires_document,period_start,period_end,template_key)
-   values(${e.project_id},${assignee},${t.task_name+(t.recurrence==='Once'?'':' · '+t.period_start)},${(t.description?t.description+' ':'')+'Created from the approved template '+tpl.name+' (version '+tpl.version+'). Internal work target; confirm statutory dates before filing.'},${t.due_on+'T17:00:00+03:00'},${taskKey(tpl.template_code,tpl.version,t.task_key,t.period_start)},${t.requires_document},${t.period_start},${t.period_end},${'tpl:'+t.task_key})
+   values(${e.project_id},${e.responsible_staff},${t.task_name+(t.recurrence==='Once'?'':' · '+t.period_start)},${(t.description?t.description+' ':'')+'Created from the approved template '+tpl.name+' (version '+tpl.version+'). Internal work target; confirm statutory dates before filing.'},${t.due_on+'T17:00:00+03:00'},${taskKey(tpl.template_code,tpl.version,t.task_key,t.period_start)},${t.requires_document},${t.period_start},${t.period_end},${'tpl:'+t.task_key})
    on conflict(project_id,recurring_key) do nothing returning task_id`;
   made+=rows.length;
-  if(rows.length&&e.service_code==='TAX-COMP'&&t.task_key==='purchases'&&t.owner_role==='RESPONSIBLE'){
+  if(rows.length){
    await tx`update erp_private.task_procedures set reviewer_id=${e.reviewer_staff} where task_id=${rows[0].task_id} and prepared_by<>${e.reviewer_staff}`;
   }
   // Build 2857: the task's evidence folder is made in the same step. Doing the set-up again makes no second folder.
@@ -305,13 +304,6 @@ async function release(tx:any,a:any,setupId:string){
    values(${rows[0].task_id},${e.client_id},${e.project_id},${setupId},${e.service_code},${t.period_start},${t.period_end},${evidencePath({clientName,clientId:e.client_id,serviceCode:e.service_code,periodStart:t.period_start,taskKey:t.task_key})},${a.staff_id}) on conflict(task_id) do nothing`;
  }
  const tasksCreated=(await tx`select count(*)::int n from erp_private.evidence_folders where setup_id=${setupId}`)[0].n;
- if(purchasePreparationOnly){
-  if(made){
-   await tx`insert into erp_private.audit_events(actor_auth_id,database_role,table_name,action,record_key,after_values) values(${a.auth_user_id},current_user,'engagement_setups','ENGAGEMENT_PURCHASE_PREPARATION_RELEASED',${setupId},${tx.json({project_id:e.project_id,tasks_created:made})})`;
-  }
-  const waitingReason=tasksCreated?`${tasksCreated} purchase preparation task(s) are open. Other tasks remain on hold until the opening TB is posted for the financial year covering this schedule.`:gate.reason;
-  return {released:false,waiting_reason:waitingReason,tasks_created:tasksCreated};
- }
  // Items still open from the period before come across as new Pending tasks with a fresh date; nothing about their old status, evidence or approval is copied.
  let carriedMade=0;
  for(const c of (Array.isArray(e.carried)?e.carried:[])){
@@ -319,6 +311,7 @@ async function release(tx:any,a:any,setupId:string){
   const note='Carried forward from the previous period (it was '+String(c.was).toLowerCase()+(c.blocked_reason?': '+String(c.blocked_reason).slice(0,200):'')+'). Check it again; nothing from the old task counts as done.';
   const rows=await tx`insert into erp_private.tasks(project_id,assigned_to,task_name,description,due_at,recurring_key,requires_document,period_start,period_end,template_key)
    values(${e.project_id},${e.responsible_staff},${'Carried forward: '+String(c.task_name).slice(0,150)},${note},${due+'T17:00:00+03:00'},${'carry:'+setupId+':'+c.task_id},false,${e.period_start},${e.period_end},'carry') on conflict(project_id,recurring_key) do nothing returning task_id`;
+  if(rows.length)await tx`update erp_private.task_procedures set reviewer_id=${e.reviewer_staff} where task_id=${rows[0].task_id} and prepared_by<>${e.reviewer_staff}`;
   carriedMade+=rows.length;
  }
  await tx`update erp_private.engagement_setups set status='Released',released_by=${a.staff_id},released_at=now(),tasks_created=${tasksCreated+carriedMade},skipped=${tx.json(plan.skipped)} where setup_id=${setupId}`;

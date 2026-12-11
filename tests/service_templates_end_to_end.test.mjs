@@ -120,21 +120,15 @@ test('templates: client type decides the file, never the service; services are c
  await assert.rejects(()=>st('MANAGER',{...base,template_id:T2,action:'engagement_setup_apply',confirm:true}),/already set up/);
  // A period that overlaps an existing set-up of the same service is refused, so no task is made twice.
  assert.match((await plan('MANAGER',{period_start:'2026-03-01',period_end:'2026-04-30'})).plan.problems.join(' '),/part of that period \(2026-01-01 to 2026-03-31\)/);
- // Active projects can release purchase preparation while the opening TB and other work wait.
+ // Active projects release preparation and review procedures before an Opening TB is posted.
  await tx`update erp_private.clients set entity_evidence='Certificate of incorporation CR-12345',year_end_month=12,year_end_day=31 where client_id=${C}`;await db.exec('set session_replication_role=replica');await tx`update erp_private.projects set status='Active' where project_id=${P}`;await db.exec('set session_replication_role=origin');
- const early=await st('MANAGER',{action:'engagement_setup_release',setup_id:ap1.setup_id});
- assert.equal(early.released,false);assert.equal(early.tasks_created,3);assert.match(early.waiting_reason,/3 purchase preparation task/);
- const purchaseTasks=await tx`select t.template_key,t.assigned_to,w.reviewer_id from erp_private.tasks t join erp_private.task_procedures w using(task_id) where t.project_id=${P}`;
- assert.equal(purchaseTasks.length,3);
- assert.ok(purchaseTasks.every(t=>t.template_key==='tpl:purchases'&&t.assigned_to===actors.ASSISTANT.staff_id&&t.reviewer_id===actors.SUPERVISOR.staff_id));
- assert.deepEqual(await st('MANAGER',{action:'engagement_setup_release',setup_id:ap1.setup_id}),early);
- // Complete release later keeps the purchase tasks and creates only the remaining work.
- await tx`update erp_private.clients set opening_balance_status='No opening balances',opening_balance_note='Fictional client starts fresh',opening_balance_confirmed_by=${actors.PARTNER.staff_id},opening_balance_confirmed_at=now() where client_id=${C}`;
  const rel=await st('MANAGER',{action:'engagement_setup_release',setup_id:ap1.setup_id});
  assert.equal(rel.released,true);assert.equal(rel.tasks_created,12);
- const made=await tx`select task_name,assigned_to,due_at,recurring_key,period_start,requires_document from erp_private.tasks where project_id=${P} and template_key like 'tpl:%' order by recurring_key`;
+ const made=await tx`select t.task_name,t.assigned_to,t.recurring_key,t.requires_document,w.reviewer_id from erp_private.tasks t join erp_private.task_procedures w using(task_id) where t.project_id=${P} and t.template_key like 'tpl:%' order by t.recurring_key`;
  assert.equal(made.length,12);assert.equal(new Set(made.map(m=>m.recurring_key)).size,12);
- assert.ok(made.filter(m=>/Review VAT/.test(m.task_name)).every(m=>m.assigned_to===actors.SUPERVISOR.staff_id));assert.ok(made.filter(m=>/Collect and upload sales/.test(m.task_name)).every(m=>m.assigned_to===actors.ASSISTANT.staff_id&&m.requires_document));
+ assert.ok(made.every(m=>m.assigned_to===actors.ASSISTANT.staff_id&&m.reviewer_id===actors.SUPERVISOR.staff_id));
+ assert.ok(made.some(m=>/Review VAT/.test(m.task_name)));
+ assert.ok(made.filter(m=>/Collect and upload sales/.test(m.task_name)).every(m=>m.requires_document));
  const rel2=await st('MANAGER',{action:'engagement_setup_release',setup_id:ap1.setup_id});assert.equal(rel2.already,true);assert.equal((await tx`select count(*)::int n from erp_private.tasks where project_id=${P} and template_key like 'tpl:%'`)[0].n,12);
  const done=await st('MANAGER',{action:'engagement_setup_list',client_id:C});assert.equal(done.setups[0].status,'Released');assert.equal(done.setups[0].tasks_created,12);assert.ok(done.setups[0].skipped.some(s=>s.task_key==='paye_working'));
  // Build 2857: the preview counts periods, tasks and folders from the plan, and each task made has one folder in the same step, none twice.
