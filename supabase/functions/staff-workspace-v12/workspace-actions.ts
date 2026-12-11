@@ -14,11 +14,8 @@ async function requireScheduleObligations(tx:any,s:any,cid:string){
  await requireObligationsAllowed(tx,cid,s);
 }
 export async function projectTaskGate(tx:any,pid:string){
- const project=one(await tx`select status,client_hold is not null as client_held,erp_private.onboarding_project_hold(project_id) as hold_on from erp_private.projects where project_id=${pid} and deleted_at is null`);
- if(project.status!=='Active')return {ready:false,reason:'Project is Draft. Complete the engagement checks and activate it.'};
- if(project.client_held)return {ready:false,reason:'This project is on a client hold.'};
- if(project.hold_on)return {ready:false,reason:'Projects are on hold because client onboarding is incomplete.'};
- return {ready:true,reason:''};
+ const {reason}=one(await tx`select erp_private.project_task_release_block(${pid}::uuid) as reason`);
+ return {ready:!reason,reason:reason??''};
 }
 export async function assign(tx:any,pid:string,firm:string,sid:string){
  const s=one(await tx`select * from erp_private.assignment_candidates() where staff_id=${sid} and firm_id=${firm}`);

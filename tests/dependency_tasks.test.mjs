@@ -11,12 +11,14 @@ test('the dependency map creates each applicable task once, skips unconfirmed ob
  t.after(()=>db.close());
  await db.exec(`create role anon;create role authenticated;create role service_role;create schema auth;create table auth.users(id uuid primary key);create table auth.sessions(id uuid primary key,user_id uuid references auth.users);create function auth.jwt() returns jsonb language sql stable as $$ select coalesce(nullif(current_setting('request.jwt.claims',true),'')::jsonb,'{}'::jsonb) $$;create function auth.uid() returns uuid language sql stable as $$ select (auth.jwt()->>'sub')::uuid $$;`);
  for(const f of fs.readdirSync(root+'/supabase/migrations').sort()){const q=fs.readFileSync(root+'/supabase/migrations/'+f,'utf8').replace('CREATE EXTENSION IF NOT EXISTS pg_cron;','').replace(/SELECT cron.schedule[^\n]+/g,'');await db.exec(q);}
- await db.exec('alter table erp_private.tasks disable trigger task_assignee_guard;alter table erp_private.project_schedules disable trigger schedule_assignee_guard;'); // fixture: this suite is not about who holds tasks; the assignment rule is tested in assistant_only_assignment.test.mjs
  await tx`insert into erp_private.firms(firm_id,firm_code,legal_name) values(${F},'DEPQA','Fictional dependency firm')`;
  for(const role of ['PARTNER','MANAGER','ASSISTANT']){const a=actors[role]={staff_id:id(),auth_user_id:id(),session:id(),category_code:role};await tx`insert into auth.users(id) values(${a.auth_user_id})`;await tx`insert into auth.sessions(id,user_id) values(${a.session},${a.auth_user_id})`;await tx`insert into erp_private.staff_members(staff_id,auth_user_id,staff_identifier,login_id,full_name,category_code,employment_type,contract_end_date,access_status,sessions_invalid_before) values(${a.staff_id},${a.auth_user_id},${role},${role.toLowerCase()},${'Fictional '+role},${role},'Permanent','2027-12-31','Active',now()-interval '1 day')`;await tx`insert into erp_private.pilot_sessions(session_id,staff_id,expires_at) values(${a.session},${a.staff_id},now()+interval '1 hour')`;await tx`insert into erp_private.staff_firm_access(staff_id,firm_id,scope) values(${a.staff_id},${F},'Assigned')`;}
  await tx`insert into erp_private.clients(client_id,company_name,owner_staff_id) values(${C},'Fictional wholesale and retail client',${actors.MANAGER.staff_id})`;await tx`insert into erp_private.client_firm_links(client_id,firm_id) values(${C},${F})`;
  await tx`insert into erp_private.projects(project_id,client_id,handling_firm_id,project_name,service_code,owner_staff_id) values(${P},${C},${F},'Fictional tax compilation','TAX-COMP',${actors.MANAGER.staff_id})`;
  for(const role of Object.keys(actors))await tx`insert into erp_private.project_assignments(project_id,staff_id,handling_firm_id,role_on_job) values(${P},${actors[role].staff_id},${F},${role})`;
+ await tx`update erp_private.service_templates set status='Approved',approved_by=${actors.PARTNER.staff_id},approved_at=now() where template_code='TAX-MONTHLY'`;
+ await tx`insert into erp_private.engagement_setups(client_id,project_id,template_id,service_code,period_start,period_end,scope,responsible_staff,reviewer_staff,applied_by)
+  select ${C}::uuid,${P}::uuid,template_id,'TAX-COMP','2026-01-01','2026-12-31','Fictional signed scope',${actors.ASSISTANT.staff_id}::uuid,${actors.PARTNER.staff_id}::uuid,${actors.MANAGER.staff_id}::uuid from erp_private.service_templates where template_code='TAX-MONTHLY'`;
  const version=(await tx`select version_id from erp_private.dependency_map_versions where version_label='ERP-DEPENDENCIES-UAT-1'`)[0].version_id;
  const profile=(await tx`insert into erp_private.client_tax_profiles(client_id,entity_type,residency,regime,obligations,effective_from,effective_to,notes,status,created_by,verified_by,verified_at) values(${C},'Company','Resident','Standard',${tx.array(['VAT','PAYE'])}::text[],'2026-01-01','2026-12-31','Fictional profile','Verified',${actors.MANAGER.staff_id},${actors.PARTNER.staff_id},now()) returning profile_id`)[0].profile_id;
  const obligation=async(code,applicable)=>(await tx`insert into erp_private.client_tax_obligations(client_id,profile_id,obligation_code,effective_from,effective_to,registered,applicable,client_status,evidence_reference,handling_firm_ids) values(${C},${profile},${code},'2026-01-01','2026-12-31','YES',${applicable},'ACTIVE','Fictional iTax obligation evidence',${tx.array([F])}::uuid[]) returning obligation_id`)[0].obligation_id;
@@ -35,11 +37,22 @@ test('the dependency map creates each applicable task once, skips unconfirmed ob
  assert.ok(!create.PAYROLL_PAYABLES,'payroll checks wait for a confirmed PAYE position');
 
  const draft=await call('MANAGER',{action:'v3_activities_dependency_tasks_apply',project_id:P,as_of:asOf});
- assert.equal(draft.created,0);assert.match(draft.skipped,/active engagement/,'a draft engagement gets no tasks yet');
+ assert.equal(draft.created,0);assert.match(draft.skipped,/activate it/,'a draft engagement gets no tasks yet');
  // Engagement activation (KYC, letter, entity checks) is covered elsewhere; mark this fixture active directly.
  await db.exec(`set session_replication_role=replica`);await tx`update erp_private.projects set status='Active' where project_id=${P}`;await db.exec(`set session_replication_role=origin`);
+ await db.exec(`set session_replication_role=replica`);await tx`update erp_private.projects set client_hold='Dormant' where project_id=${P}`;await db.exec(`set session_replication_role=origin`);
+ const held=await call('MANAGER',{action:'v3_activities_dependency_tasks_apply',project_id:P,as_of:asOf});
+ assert.equal(held.created,0);assert.match(held.skipped,/client hold/);
+ await db.exec(`set session_replication_role=replica`);await tx`update erp_private.projects set client_hold=null where project_id=${P}`;await db.exec(`set session_replication_role=origin`);
+ await tx`update erp_private.project_assignments set end_date='2026-11-03' where project_id=${P} and staff_id=${actors.ASSISTANT.staff_id}`;
+ const unstaffed=await call('MANAGER',{action:'v3_activities_dependency_tasks_apply',project_id:P,as_of:asOf});
+ assert.equal(unstaffed.created,0);assert.match(unstaffed.skipped,/active Assistant/);
+ await tx`update erp_private.project_assignments set end_date=null where project_id=${P} and staff_id=${actors.ASSISTANT.staff_id}`;
  const applied=await call('MANAGER',{action:'v3_activities_dependency_tasks_apply',project_id:P,as_of:asOf});
- assert.equal(applied.created,plan.create.length);
+ assert.equal(applied.created,plan.create.length,applied.skipped);
+ const routing=await tx`select t.assigned_to,p.reviewer_id from erp_private.tasks t join erp_private.task_procedures p using(task_id) where t.project_id=${P} and t.recurring_key like 'dep:%'`;
+ assert.equal(routing.length,applied.created);
+ assert.ok(routing.every(x=>x.assigned_to===actors.ASSISTANT.staff_id&&x.reviewer_id===actors.PARTNER.staff_id),'use the engagement preparer and reviewer when there is no schedule');
  const keys=(await tx`select recurring_key from erp_private.tasks where project_id=${P} and recurring_key like 'dep:%' order by 1`).map(x=>x.recurring_key);
  assert.equal(keys.filter(k=>k==='dep:STOCK_METHOD').length,1);
  assert.equal((await call('MANAGER',{action:'v3_activities_dependency_tasks_apply',project_id:P,as_of:asOf})).created,0,'a rebuild never duplicates tasks');
