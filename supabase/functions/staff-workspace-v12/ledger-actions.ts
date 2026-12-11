@@ -12,6 +12,7 @@ import {proposeOpening,openingVariance} from './opening-from-prior-rules.mjs';
 import {digest} from './improvement-actions.ts';
 import {declarationAction} from './declaration-actions.ts';
 import {annualGate,annualBanner} from './annual-gate-rules.mjs';
+import {holdsNoStock} from './no-stock-rules.mjs';
 import {sourceChecks,monthsBetween,totalsTie,signOffCheck,reportGate,draftBanner,STOCK_WARNING} from './report-gate-rules.mjs';
 import {chosenReviewer,mustBeAskedReviewer,reviewCandidates,notifyReviewers,notifyOutcome} from './review-queue.ts';
 import {readWorkbookSheet} from './workbook-reader.mjs';
@@ -371,8 +372,8 @@ async function report(tx:any,l:any,to:string){
  if(pending.length)issues.push((pending.length>2000?'More than 2,000':pending.length)+' imported row(s) are not posted.');
  if(assets.some((x:any)=>x.status!=='Approved'))issues.push('Asset classifications or rate evidence still await approval.');
  if(ppe_sources.length)issues.push(ppe_sources.length+' PPE source(s) still need an asset and shared-rate record.');
- // Stock and cost of sales are confirmed separately. This is a warning, never a blocker: it does not stop a report being prepared or finalised, including for a client with no stock.
- const warnings:string[]=[];if(!journals.some((j:any)=>j.kind==='Stock'&&j.status==='Posted'))warnings.push(STOCK_WARNING);
+ // Stock and cost of sales are confirmed separately. A service client that holds no stock on the report date gets no stock warning (11 Dec 2026). This is a warning, never a blocker: it does not stop a report being prepared or finalised, including for a client with no stock.
+ const warnings:string[]=[];if(!holdsNoStock(activities,to)&&!journals.some((j:any)=>j.kind==='Stock'&&j.status==='Posted'))warnings.push(STOCK_WARNING);
  const balance=money(tb.reduce((sum:any,r:any)=>sum+r.net,0));if(balance!==0)issues.push('The trial balance is not balanced.');
  return {period:l,pending_information,unmapped,as_of:to,accounts,tb,profit,profit_by_activity,activities,current_week,prior_year,report_reviews,reviewers:await reviewCandidates(tx,(await tx`select client_id from erp_private.projects where project_id=${l.project_id}`)[0].client_id),data_cutoff:DATA_CUTOFF,journals,warnings,pending_sources:pending.slice(0,2000),pending_truncated:pending.length>2000,ppe_sources,assets,charges,issues,close_checks:[...bankClose.checks,...payables.checks],payables_summary:{register_in_use:payables.register_in_use,totals:payables.totals,unassigned:payables.unassigned},close_explanations:closeExplanations,bank_register,bank_status:bankClose.banks,ready_to_close:false,disclosure:'Client working papers. Only independently posted entries feed profit. Stock completeness, tax adjustments and annual return readiness require separate review; year closure and KRA filing export are not enabled here.'};
 }

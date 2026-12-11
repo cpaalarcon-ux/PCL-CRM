@@ -1,6 +1,7 @@
 // Client Set-up tab: an ordered checklist instead of one long block of buttons.
 // Only statuses the client record can actually prove are shown (activities, VAT categories, reporting periods, stock settings,
 // a change waiting for review). A step with no provable status shows no badge, so nothing looks done that is not.
+import {stockActivities} from './staff-stock-policy.mjs?v=20261211-no-stock';
 const e0=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
 // Four phases. Each phase groups the parts that belong together; a part shows a status only when the record proves it.
@@ -16,7 +17,8 @@ export function setupPhases({r,pending=[],isLeader=false,isReviewer=false}){
   {key:'operations',title:'Operations and tax profile',hint:'What the client does, which VAT categories it sells, and stock.',parts:[
    part('activities','Services and activities',pending.length?'waiting':acts.length?'done':'todo',pending.length?'Change waiting for review':acts.length?`${acts.length} activit${acts.length===1?'y':'ies'}`:'None yet',[['activity','Activities / end dates'],...(isReviewer?[['setup','Set up a service']]:[]),['setup-review','Setup review'],...(isLeader?[['setup-queue','Review pending setup']]:[])]),
    part('vat','VAT categories sold',vat?'done':'todo',vat?c.vat_categories_sold.join(', '):'Not set',[['vat-cats',vat?'Change VAT categories':'Set VAT categories']]),
-   ...(acts.length?[part('stock','Stock settings',policies.length?'done':'todo',policies.length?`${policies.length} setting${policies.length===1?'':'s'}`:'Not set',[['stock-policy',policies.length?'Change stock settings':'Set up stock'],...(isLeader?[['stock-category','Add stock category']]:[])])]:[])]},
+   ...(acts.length&&!stockActivities(acts).length?[part('stock','Stock settings','done','No stock: service client',[])]:[]),
+   ...(stockActivities(acts).length?[part('stock','Stock settings',policies.length?'done':'todo',policies.length?`${policies.length} setting${policies.length===1?'':'s'}`:'Not set',[['stock-policy',policies.length?'Change stock settings':'Set up stock'],...(isLeader?[['stock-category','Add stock category']]:[])])]:[])]},
   {key:'financials',title:'Financial configuration',hint:'The chart of accounts and the verified reporting periods.',parts:[
    part('chart','Chart of accounts',null,'',[['chart','Client chart of accounts']]),
    part('periods','Reporting periods',periods.length?'done':'todo',periods.length?`${periods.length} period${periods.length===1?'':'s'}`:'None yet',[['period','Verified reporting period']])]}
