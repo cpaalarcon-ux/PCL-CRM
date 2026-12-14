@@ -128,7 +128,7 @@ async function main(){
   assert.equal(shown[0].body,'Please review the KRA notice');
   assert.equal(shown[0].tag,'pcl-chat-'+CH);
   assert.equal(shown[0].icon,origin+'/assets/pcl-nexus-icon-128.png');
-  assert.deepEqual(shown[0].data,{url:'/staff?chat='+CH,channel_id:CH});
+  assert.deepEqual(shown[0].data,{url:'/staff?chat='+CH,channel_id:CH,social_id:null});
   await push();await wait(500);
   assert.equal((await watcher.evaluate(async()=>(await (await navigator.serviceWorker.getRegistration()).getNotifications()).length)),1,'a newer message in the same chat replaces the notification');
 

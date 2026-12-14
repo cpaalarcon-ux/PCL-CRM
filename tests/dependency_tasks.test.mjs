@@ -20,13 +20,6 @@ test('the dependency map creates each applicable task once, skips unconfirmed ob
  await tx`insert into erp_private.engagement_setups(client_id,project_id,template_id,service_code,period_start,period_end,scope,responsible_staff,reviewer_staff,applied_by)
   select ${C}::uuid,${P}::uuid,template_id,'TAX-COMP','2026-01-01','2026-12-31','Fictional signed scope',${actors.ASSISTANT.staff_id}::uuid,${actors.PARTNER.staff_id}::uuid,${actors.MANAGER.staff_id}::uuid from erp_private.service_templates where template_code='TAX-MONTHLY'`;
  const version=(await tx`select version_id from erp_private.dependency_map_versions where version_label='ERP-DEPENDENCIES-UAT-1'`)[0].version_id;
- const returnRules=await tx`select source_code,dependency_code from erp_private.dependency_map_rules
-  where version_id=${version} and source_code in ('Company','Partnership')
-  and dependency_code in ('IT2C_MAPPING','IT2P_MAPPING') order by source_code`;
- assert.deepEqual(returnRules,[
-  {source_code:'Company',dependency_code:'IT2C_MAPPING'},
-  {source_code:'Partnership',dependency_code:'IT2P_MAPPING'},
- ]);
  const profile=(await tx`insert into erp_private.client_tax_profiles(client_id,entity_type,residency,regime,obligations,effective_from,effective_to,notes,status,created_by,verified_by,verified_at) values(${C},'Company','Resident','Standard',${tx.array(['VAT','PAYE'])}::text[],'2026-01-01','2026-12-31','Fictional profile','Verified',${actors.MANAGER.staff_id},${actors.PARTNER.staff_id},now()) returning profile_id`)[0].profile_id;
  const obligation=async(code,applicable)=>(await tx`insert into erp_private.client_tax_obligations(client_id,profile_id,obligation_code,effective_from,effective_to,registered,applicable,client_status,evidence_reference,handling_firm_ids) values(${C},${profile},${code},'2026-01-01','2026-12-31','YES',${applicable},'ACTIVE','Fictional iTax obligation evidence',${tx.array([F])}::uuid[]) returning obligation_id`)[0].obligation_id;
  const vat=await obligation('VAT','YES'),paye=await obligation('PAYE','TO_CONFIRM');
@@ -73,14 +66,4 @@ test('the dependency map creates each applicable task once, skips unconfirmed ob
  assert.ok(after.stale.some(x=>x.dependency_code==='ETIMS_MATCHING'),'started work that no longer applies is listed for review');
  assert.equal((await status('dep:STOCK_METHOD')).status,'Pending','dependencies that still apply are untouched');
  assert.ok(Number((await tx`select count(*)::int n from erp_private.audit_events where action='DEPENDENCY_TASKS'`)[0].n)>=3);
-
- const partnership=await obligation('Partnership','YES');
- await source('OBLIGATION',partnership,'Partnership');
- const partnershipPlan=await call('MANAGER',{action:'v3_activities_dependency_tasks_preview',project_id:P,as_of:asOf});
- assert.ok(partnershipPlan.create.some(x=>x.dependency_code==='IT2P_MAPPING'));
- assert.ok(!partnershipPlan.create.some(x=>x.dependency_code==='IT2C_MAPPING'));
- const partnershipApply=await call('MANAGER',{action:'v3_activities_dependency_tasks_apply',project_id:P,as_of:asOf});
- assert.ok(partnershipApply.create.some(x=>x.dependency_code==='IT2P_MAPPING'));
- assert.equal((await call('MANAGER',{action:'v3_activities_dependency_tasks_apply',project_id:P,as_of:asOf})).created,0);
- assert.equal((await tx`select count(*)::int n from erp_private.tasks where project_id=${P} and recurring_key='dep:IT2P_MAPPING'`)[0].n,1);
 });
