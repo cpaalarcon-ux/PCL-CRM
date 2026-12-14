@@ -27,19 +27,19 @@ self.addEventListener('push', event => {
       // One notification per chat: a newer message replaces the older one and alerts again.
       tag: data.tag || 'pcl-messenger',
       renotify: true,
-      data: {url: data.url || './', channel_id: data.channel_id || null}
+      data: {url: data.url || './', channel_id: data.channel_id || null, social_id: data.social_id || null}
     });
   })());
 });
 
 // Reuse an open ERP tab: bring it forward and ask it to open the chat. Otherwise open the ERP at that chat.
-async function openChat({url, channel_id: channelId} = {}) {
+async function openChat({url, channel_id: channelId, social_id: socialId = null} = {}) {
   const target = new URL(url || './', self.registration.scope);
   const open = await windows();
   const tab = open.find(w => new URL(w.url).pathname === target.pathname) || open[0];
   if (tab) {
     try { await tab.focus(); } catch { /* Some browsers refuse focus; the chat still opens. */ }
-    tab.postMessage({type: 'pcl-open-chat', channel_id: channelId});
+    tab.postMessage({type: 'pcl-open-chat', channel_id: channelId, social_id: socialId});
     return 'tab';
   }
   if (target.origin === self.location.origin) { await clients.openWindow(target.href); return 'window'; }

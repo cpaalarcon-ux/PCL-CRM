@@ -15,6 +15,8 @@ import {staffRightsAction} from './staff-rights-actions.ts';
 import {discussionAction} from './discussion-actions.ts';
 import {pushAction,pushConfig} from './push-actions.ts';
 import {dispatchPushes} from './push-dispatch.mjs';
+import {socialAction} from './social-actions.ts';
+import {META_WEBHOOK_PATH,handleMetaWebhook,socialStore,socialNotify} from './social-webhook.mjs';
 import {requestBucket,REQUEST_LIMIT_MESSAGE} from './request-limit-rules.mjs';
 import {offlineDraftAction} from './offline-draft-actions.ts';
 import {communicationFollowupAction} from './communication-followup-actions.ts';
@@ -674,6 +676,7 @@ async function action(id:any,p:any){
   const reference=await referenceAction(tx,a,p);if(reference!==undefined)return reference;
   if(p.action==='discussion_attachment_discard')return discardAttachment(tx,a,p,admin.storage.from(BUCKET));
   const push=await pushAction(tx,a,p,PUSH);if(push!==undefined)return push;
+  const social=await socialAction(tx,a,p);if(social!==undefined)return social;
   let discussionAreas:Promise<string[]>|undefined;
   const discussion=await discussionAction(tx,a,p,async area=>{
    if(!staffAreaCanUse(a.category_code,await (discussionAreas??=restrictedAreas(tx,a.staff_id)),area))return false;
@@ -927,6 +930,11 @@ async function action(id:any,p:any){
  });
 }
 Deno.serve(async(req:Request)=>{
+ // Meta (WhatsApp, Facebook, Instagram) calls this path directly; it is signed with the app secret instead of a staff sign-in.
+ if(META_WEBHOOK_PATH.test(new URL(req.url).pathname)){
+  try{return await handleMetaWebhook(req,{appSecret:Deno.env.get('META_APP_SECRET'),verifyToken:Deno.env.get('META_WEBHOOK_VERIFY_TOKEN'),store:socialStore(sql),notify:socialNotify(sql,PUSH),log:(m:string)=>console.error(m)});}
+  catch(e:any){console.error('meta webhook failed',{code:e?.code||'INTERNAL',type:e?.name||'Error'});return new Response('Retry later.',{status:500,headers:{'Content-Type':'text/plain'}});}
+ }
  const origin=req.headers.get('origin')||'';
  const headers:Record<string,string>={'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Vary':'Origin'};
  if(origin){

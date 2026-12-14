@@ -1,7 +1,7 @@
 import {createClient} from './vendor/supabase-discussion.mjs';
 import {expiryNote,RINGTONES,callRingPrefs,loadPrefs,savePrefs,incomingChats,shouldBeep,titleWithCount,createBeeper,tickFor,toastItems,shouldToast,shouldDesktop,dndActive,dndUntil,dndLabel,DEFAULT_MESSAGE_VOLUME} from './staff-messenger-alerts.mjs?v=20261210-sounds-v1';
 import {createToasts} from './staff-toasts.mjs?v=20261210-toast-v1';
-import {createPush,iosNeedsHomeScreen} from './staff-messenger-push.mjs?v=2';
+import {createPush,iosNeedsHomeScreen} from './staff-messenger-push.mjs?v=3';
 import {createCalls,callsSupported} from './staff-chat-call.mjs?v=20261210-ring-v2';
 import {createGroupCalls} from './staff-group-call.mjs?v=1';
 // The staff workspace keeps private conversations and related work together: direct chats, administrator-managed groups,
@@ -9,6 +9,7 @@ import {createGroupCalls} from './staff-group-call.mjs?v=1';
 // manages groups and members but never reads a chat they are not in.
 import {observeMessengerThread} from './staff-messenger-thread.mjs?v=20261119-workspace';
 import {openFollowupForm,openCardDialog} from './staff-communication-followups.mjs?v=3';
+import {createSocial} from './staff-messenger-social.mjs?v=1';
 
 const filters=['All','Unread','Direct','Groups'];
 const fileTypes='',blockedTypes=/\.(exe|msi|bat|cmd|com|scr|pif|js|mjs|jse|vbs|vbe|wsf|wsh|ps1|sh|jar|dll|sys|apk|app|dmg|iso|lnk|reg|hta|cpl|docm|xlsm|pptm|dotm)$/i;
@@ -41,7 +42,9 @@ export function createMessenger(ctx){
  function adoptPrefs(){const id=d()?.me?.staff_id;if(!id||id===prefsFor)return;for(const k of Object.keys(prefs))delete prefs[k];Object.assign(prefs,loadPrefs(undefined,id));prefsFor=id;}
  const toaster=createToasts({doc:document,win:window,onOpen:id=>{toggle(true);return openChannel(id);}});
  // Background push (works with the ERP closed). In a browser without service workers the old in-page desktop alert is used.
- const push=createPush({request,win:window,onOpenChat:id=>{if(!d())return;toggle(true);return openChannel(id);}});
+ const push=createPush({request,win:window,onOpenChat:id=>{if(!d())return;toggle(true);return openChannel(id);},onOpenSocial:async id=>{if(!d()||!social.allowed())return;toggle(true);await showList('social');return social.open(id);}});
+ // Social tab: the firm's WhatsApp, Facebook and Instagram messages (Meta webhook on the server). It paints the whole layout while open.
+ const social=createSocial({esc,request,notice,data:d,onBack:()=>showList('chats')});social.bind();
  const inMessenger=()=>state.open&&document.visibilityState==='visible';
  const isAdmin=()=>d()?.me?.category_code==='ADMIN',isIntern=()=>d()?.me?.category_code==='INTERN',canGroup=()=>['ADMIN','PARTNER','MANAGER'].includes(d()?.me?.category_code);
  const nairobi='Africa/Nairobi';
@@ -131,7 +134,7 @@ export function createMessenger(ctx){
   if(canGroup()&&state.tab==='groups')return header(isAdmin()?'Manage groups':'My groups',isAdmin()?'Staff group membership':'Groups you belong to or created')+`<div class="messenger-actions">${manage}<button type="button" class="messenger-primary" data-msgr="group-new">New group</button></div><div class="messenger-scroll" id="messengerBody"></div>`;
   return `<div class="messenger-actions"><input type="search" id="messengerSearch" placeholder="Search conversations" aria-label="Search conversations" value="${esc(state.query)}">${isIntern()?'':'<button type="button" class="messenger-primary" data-msgr="new">New chat</button>'}${canGroup()?'<button type="button" data-msgr="group-new">New group</button>':''}</div>
    <div class="messenger-tabs" role="group" aria-label="Filter conversations">${filters.map(name=>`<button type="button" data-msgr="filter" data-id="${name}" aria-pressed="${state.filter===name}">${name}</button>`).join('')}</div>
-   ${manage||cancel?`<div class="messenger-manage">${manage}${cancel}</div>`:''}<div class="messenger-scroll" id="messengerBody"></div>`;
+   ${manage||cancel||social.allowed()?`<div class="messenger-manage">${manage}${social.allowed()?`<button type="button" data-msgr="tab" data-id="social">Social${social.unread()?` (${social.unread()})`:''}</button>`:''}${cancel}</div>`:''}<div class="messenger-scroll" id="messengerBody"></div>`;
  }
  function paintBody(){
   const body=document.querySelector('#messengerBody');if(!body)return;
@@ -237,6 +240,7 @@ export function createMessenger(ctx){
   const layout=document.querySelector('#messengerLayout');
   if(!layout||!state.open)return;
   threadDisplay?.close();threadDisplay=null;
+  if(state.tab==='social'){imageObserver?.disconnect();social.paint(layout);document.querySelector('#messengerSound').innerHTML=soundButton();paintCallSound();return;}
   imageObserver?.disconnect();
   const isThread=state.view==='thread';
   layout.classList.toggle('messenger-show-detail',state.view!=='list');
@@ -547,6 +551,7 @@ export function createMessenger(ctx){
   threadRequest=null;sourceMessage=null;report('');state.view='list';if(tab)state.tab=tab;state.selected=null;state.thread=null;generation++;
   if(subscription){void client?.removeChannel(subscription);subscription=null;}
   paint();
+  if(state.tab==='social'){if(social.allowed())await social.refresh();return;}
   if(canGroup()&&state.tab==='groups'){try{state.groups=(await request({action:'discussion_group_overview'})).groups||[];}catch(e){notice(e.message,true);}paintBody();}
   else await refreshList();
  }
@@ -738,7 +743,7 @@ export function createMessenger(ctx){
   // Keep checking while the tab is in the background so the title count and the beep work there; a hidden tab only refreshes the list, never the open conversation.
   const sweep=()=>{try{const k='pcl-att-sweep',t=Number(localStorage.getItem(k)||0);if(Date.now()-t>3600000){localStorage.setItem(k,String(Date.now()));void request({action:'discussion_attachment_sweep'}).catch(()=>{});}}catch{}};sweep();
   void startPush();
-  timer=window.setInterval(()=>{if(!d())return;void refreshList();push.focus(inMessenger());void calls.check();void userLive();if(document.visibilityState==='visible'&&state.open&&state.view==='thread'&&state.selected)void loadThread(state.selected,{quiet:true});},15000);
+  timer=window.setInterval(()=>{if(!d())return;void refreshList();push.focus(inMessenger());void calls.check();void userLive();if(document.visibilityState==='visible'&&state.open&&state.tab==='social')void social.refresh();else if(document.visibilityState==='visible'&&state.open&&state.view==='thread'&&state.selected)void loadThread(state.selected,{quiet:true});},15000);
   callTimer=window.setInterval(()=>{if(d()&&!userOk)void calls.check();},3000);
  }
  // Background push for this person on this browser: renew the subscription (no prompt; only if they turned it on before), then open
@@ -749,6 +754,8 @@ export function createMessenger(ctx){
   if(prefs.desktop&&push.supported)await push.sync(prefs,{quiet:true});
   const url=new URL(window.location.href),chat=url.searchParams.get('chat');
   if(chat&&/^[0-9a-f-]{36}$/i.test(chat)){url.searchParams.delete('chat');window.history.replaceState(window.history.state,'',url.pathname+url.search+url.hash);toggle(true);void openChannel(chat);}
+  const socialChat=url.searchParams.get('social');
+  if(socialChat&&/^[0-9a-f-]{36}$/i.test(socialChat)&&social.allowed()){url.searchParams.delete('social');window.history.replaceState(window.history.state,'',url.pathname+url.search+url.hash);toggle(true);await showList('social');void social.open(socialChat);}
  }
  function stop(){
   toaster.clear();push.reset();if(timer)window.clearInterval(timer);timer=null;if(callTimer)window.clearInterval(callTimer);callTimer=null;calls.stop();if(userSub)void client?.removeChannel(userSub);userSub=null;userToken=null;userOk=false;generation++;baselined=false;if(baseTitle!==null){document.title=baseTitle;baseTitle=null;}if(subscription)void client?.removeChannel(subscription);subscription=null;
@@ -759,7 +766,7 @@ export function createMessenger(ctx){
   images.clear();
   if(recording){recording.cancelled=true;recording.recorder.state!=='inactive'&&recording.recorder.stop();}
   for(const draft of drafts.values())for(const f of draft.files){f.controller?.abort();if(f.preview)URL.revokeObjectURL(f.preview);}
-  drafts.clear();pendingShare=null;opener=null;panel()?.remove();mounted=false;
+  drafts.clear();pendingShare=null;opener=null;panel()?.remove();mounted=false;social.reset();
   Object.assign(state,{open:false,view:'list',tab:'chats',channels:[],selected:null,thread:null,groups:[],directory:[],contacts:[],query:'',filter:'All'});picked=new Set();editing=null;
   const host=document.querySelector('#messenger');if(host){host.replaceChildren();delete host.dataset.ready;}
  }
