@@ -98,7 +98,7 @@ export function createSuiteUI(ctx){
  const taxRoles=createTaxRolesUI({...ctx,button,area,check});
  const dueBacklog=createDueBacklogUI({...ctx,button,area,check});
  const resources=createResourcesUI(ctx);
- const internalCodes=createInternalCodesUI({request,esc});
+ const internalCodes=createInternalCodesUI({request,esc,modal});
  const docReview=createDocumentReviewUI({...ctx,button,area,check});
  const clientSupport=createClientSupportUI({...ctx,button,area,check});
  const credits=createCreditUI({...ctx,button,area,check,openTax:id=>taxOpen(id)});
@@ -446,8 +446,7 @@ export function createSuiteUI(ctx){
   if(await taxRoles.handle(action,id))return;
   if(await dueBacklog.handle(action,id))return;
   if(await resources.handle(action))return;
-  if(action==='internal-codes-open'){modal('Internal codes (iTax)','<div id="internalCodesHost"></div>');internalCodes.mountRegister($('#internalCodesHost'));return;}
-  if(action==='internal-code'){await internalCodes.openForClient(id);return;}
+  if(await internalCodes.handle(action,id))return;
   if(await credits.handle(action,id))return;
   if(await frame.handle(action,id))return;if(await settingsHub.handle(action,id))return;if(await myApprovals.handle(action,id)){if(action==='ap-approve-selected'&&myApprovals.approved()){frame.refresh();ctx.render();}return;}if(await ownerMatrix.handle(action,id))return;if(await stmtReview.handle(action,id))return;if(action==='settings-tab'){settingsTab=id;if(id==='overview'){frame.refresh();myApprovals.refresh();}ctx.render();return;}if(action==='finance-tab'){financeTab=id;ctx.render();return;}if(action==='comms-tab'){commsTab=id;ctx.render();return;}if(action==='hr-tab'){timeTab=id;ctx.render();return;}
   if(action==='remove-invoice-line'){if($('#invoiceLines').children.length>1)b.closest('[data-invoice-line]').remove();invoiceTotals();return;}

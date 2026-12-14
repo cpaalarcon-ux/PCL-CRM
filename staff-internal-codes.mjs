@@ -37,7 +37,7 @@ export const registerShell=`<div class="internal-codes" data-internal-codes>
  <div class="scroll"><table><thead><tr><th>Client name</th><th>KRA PIN</th><th>Internal code</th><th>Last changed</th><th>Action</th></tr></thead><tbody data-code-rows></tbody></table></div>
 </div>`;
 
-export function createInternalCodesUI({request,esc=defaultEsc,doc=globalThis.document}={}){
+export function createInternalCodesUI({request,esc=defaultEsc,doc=globalThis.document,modal}={}){
  const win=doc?.defaultView;
  let closeOpen=()=>{};
 
@@ -168,5 +168,12 @@ export function createInternalCodesUI({request,esc=defaultEsc,doc=globalThis.doc
   return dialog;
  }
 
- return {mountRegister,openChange,openForClient};
+ // Suite actions: the register window (sidebar, Tax & Returns page, Resources) and one client's code (task and tax review shortcut).
+ async function handle(action,id){
+  if(action==='internal-codes-open'){modal('Internal codes (iTax)','<div id="internalCodesHost"></div>');mountRegister(doc.getElementById('internalCodesHost'));return true;}
+  if(action==='internal-code'){await openForClient(id);return true;}
+  return false;
+ }
+
+ return {mountRegister,openChange,openForClient,handle};
 }

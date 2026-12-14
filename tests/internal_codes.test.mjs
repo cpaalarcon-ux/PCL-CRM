@@ -107,6 +107,7 @@ test('register is reachable from Tax & Returns, Resources and every compliance t
  assert.doesNotMatch(resourcesView(false, 'INTERN'), /internal-codes-open/);
  const suite = rd('staff-suite.mjs');
  assert.match(suite, /button\('internal-codes-open','Internal codes \(iTax\)'\)/);
+ assert.match(suite, /await internalCodes\.handle\(action,id\)/);
  assert.match(suite, /button\('internal-code','Internal Code',cid\)/);
  assert.match(rd('staff-task-workspace.mjs'), /isComplianceTask\(t,p\)\?`<button type="button" data-suite="internal-code"/);
  for (const f of ['staff-action-rights.mjs', 'supabase/functions/staff-workspace-v12/staff-action-rights.mjs'])
