@@ -15,12 +15,15 @@ test('the obligation panel shows the four states and offers an exception only wh
  assert.doesNotMatch(obligationPanelHtml({rows,me:'other',can_decide:false},esc),/data-ob-decide/);
  assert.match(obligationPanelHtml({rows:[]},esc),/Choose a recurring tax service/);
  assert.match(obligationPanelHtml({rows:[rows[0]],me:'a'},esc),/Every selected obligation can be scheduled/);
+ const pending=obligationPanelHtml({rows:[],months:[{code:'VAT',period_start:'2026-12-01',reason:null},{code:'PAYE',period_start:'2027-01-01',reason:'Verify the 2027 profile.'}]},esc);
+ assert.match(pending,/PAYE · 2027-01 · Verify the 2027 profile/);
+ assert.doesNotMatch(pending,/data-ob-request|VAT · 2026-12/);
  // Reasons are escaped.
  assert.doesNotMatch(obligationPanelHtml({rows:[{...rows[1],reason:'<img src=x onerror=1>'}],me:'a'},esc),/<img/);
 });
 test('the project form mounts the panel and the server dispatches its actions',()=>{
  const v6=read('staff-workspace-v6.mjs'),pilot=read('staff-pilot.mjs'),idx=read('supabase/functions/staff-workspace-v12/index.ts'),acc=read('supabase/functions/staff-workspace-v12/staff-access-control.mjs');
- assert.match(v6,/import \{mountObligationCheck\} from '\.\/staff-obligation-check\.mjs\?v=20261115-obligation-check-v1(?:&rev=[\w-]+)?'/);
+ assert.match(v6,/import \{mountObligationCheck,pendingTaxMonthsHtml\} from '\.\/staff-obligation-check\.mjs\?v=[\w-]+'/);
  assert.match(v6,/id="obligationCheck"/);assert.match(v6,/mountObligationCheck\(\$\('#obligationCheck'\)/);
  assert.match(pilot,/staff-workspace-v6\.mjs\?v=20261119-drafts2-v1/);
  assert.match(idx,/obligationCheckAction\(tx,a,p\)/);assert.match(acc,/\|obligation_\|/);
