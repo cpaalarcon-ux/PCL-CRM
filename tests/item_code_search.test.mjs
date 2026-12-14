@@ -45,3 +45,14 @@ test('the checker is wired into the chart of accounts window and the Resources c
  const res=rd('staff-resources.mjs');assert.match(res,/TB code checker/);assert.match(res,/data-accounting="catalog">Search by item name or code</);
  assert.doesNotMatch(rd('staff-item-code-search.mjs'),/request\(|fetch\(/,'it reads the chart already loaded and calls nothing');
 });
+
+test('Kenyan everyday words reach the right codes, and a word must start a word ("rent" is not "current")',()=>{
+ const pick=q=>itemCodeSearch(accounts,q).filter(h=>h.usable)[0];
+ assert.equal(pick('matatu').routing_code,'EXP01');assert.match(pick('matatu').account.name,/Transport|travel/i);
+ assert.equal(pick('mpesa charges').tb_code,'62530');assert.equal(pick('mpesa charges').routing_code,'EXP08');
+ assert.equal(pick('nssf').tb_code,'60050');assert.equal(pick('shif').tb_code,'60090');assert.equal(pick('casuals').tb_code,'60010');
+ assert.equal(pick('safaricom').tb_code,'61140');assert.equal(pick('water').tb_code,'61020');assert.equal(pick('garage').tb_code,'61060');
+ assert.ok(itemCodeSearch(accounts,'hotel').some(h=>h.tb_code==='61190'));assert.ok(itemCodeSearch(accounts,'meals').some(h=>h.tb_code==='60100'));
+ assert.ok(!itemCodeSearch(accounts,'rent').some(h=>/inventory/i.test(h.account.name)),'"rent" does not match "current assets"');
+ assert.equal(pick('hire purchase').tb_code,'62040');
+});

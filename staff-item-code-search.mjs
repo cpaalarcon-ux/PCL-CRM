@@ -6,31 +6,52 @@
 // Everyday item words that do not appear in account names, pointed at words that do.
 // Kept short on purpose: the chart's own names, groups, notes and asset classes do most of the work.
 export const ITEM_WORDS={
- diesel:['fuel'],petrol:['fuel'],gas:['fuel'],lpg:['fuel'],paraffin:['fuel'],kerosene:['fuel'],oil:['fuel'],
- kplc:['electricity'],power:['electricity'],tokens:['electricity'],
- airtime:['telephone'],bundles:['internet'],data:['internet'],wifi:['internet'],phone:['telephone'],safaricom:['telephone'],
- laptop:['computers'],laptops:['computers'],computer:['computers'],desktop:['computers'],printer:['computers'],printers:['computers'],copier:['computers'],
- chair:['furniture'],chairs:['furniture'],desk:['furniture'],desks:['furniture'],table:['furniture'],tables:['furniture'],
- car:['motor vehicle'],vehicle:['motor vehicle'],lorry:['motor vehicle'],truck:['motor vehicle'],tyres:['motor vehicle'],tyre:['motor vehicle'],service:['maintenance'],
- paper:['stationery'],pens:['stationery'],toner:['stationery'],printing:['stationery'],
- hotel:['accommodation'],flight:['travel'],fare:['travel'],taxi:['travel'],
- guard:['security'],guards:['security'],detergent:['cleaning'],soap:['cleaning'],
- adverts:['advertising'],advert:['advertising'],branding:['marketing'],
- lawyer:['legal'],advocate:['legal'],
- mpesa:['mobile money'],'m-pesa':['mobile money'],
- salary:['salaries'],shif:['medical'],housing:['housing levy'],
- licence:['licences'],license:['licences'],permit:['permits'],stock:['goods for resale'],goods:['goods for resale']
+ // Fuel and power
+ diesel:['fuel'],petrol:['fuel'],gas:['fuel'],lpg:['fuel'],paraffin:['fuel'],kerosene:['fuel'],oil:['fuel'],lubricants:['fuel'],charcoal:['fuel'],firewood:['fuel'],
+ kplc:['electricity'],power:['electricity'],tokens:['electricity'],bill:['electricity','water','telephone'],generator:['fuel','machinery'],
+ nawasco:['water'],borehole:['water'],
+ // Phone and internet
+ airtime:['telephone'],bundles:['internet'],data:['internet'],wifi:['internet'],phone:['telephone'],safaricom:['telephone','internet'],airtel:['telephone','internet'],telkom:['telephone','internet'],zuku:['internet'],faiba:['internet'],
+ // Computers and furniture
+ laptop:['computers'],laptops:['computers'],computer:['computers'],desktop:['computers'],printer:['computers'],printers:['computers'],copier:['computers'],photocopier:['computers'],monitor:['computers'],ups:['computers'],
+ chair:['furniture'],chairs:['furniture'],desk:['furniture'],desks:['furniture'],table:['furniture'],tables:['furniture'],shelves:['furniture'],cabinet:['furniture'],
+ // Vehicles, transport and travel
+ car:['motor vehicle'],vehicle:['motor vehicle'],lorry:['motor vehicle'],truck:['motor vehicle'],motorbike:['motor vehicle'],tyres:['motor vehicle'],tyre:['motor vehicle'],garage:['motor vehicle repairs'],mechanic:['repairs'],spares:['repairs'],service:['maintenance'],servicing:['maintenance'],
+ matatu:['travel','transport'],fare:['travel','transport'],bodaboda:['transport','travel'],boda:['transport','travel'],taxi:['travel'],uber:['travel'],bolt:['travel'],flight:['travel'],ticket:['travel'],sgr:['travel'],parking:['transport'],delivery:['transport','courier'],
+ hotel:['accommodation'],lodging:['accommodation'],meals:['entertainment','welfare'],lunch:['welfare','entertainment'],tea:['welfare'],
+ // Office
+ paper:['stationery'],pens:['stationery'],toner:['stationery'],ink:['stationery'],printing:['stationery'],photocopy:['stationery'],files:['stationery'],envelopes:['stationery'],
+ // Premises
+ rent:['rent'],landlord:['rent'],premises:['rent'],plumbing:['repairs'],painting:['repairs'],renovation:['repairs'],
+ guard:['security'],guards:['security'],watchman:['security'],cctv:['security'],detergent:['cleaning'],soap:['cleaning'],sanitiser:['cleaning'],garbage:['waste'],
+ // Sales and marketing
+ adverts:['advertising'],advert:['advertising'],branding:['marketing'],posters:['advertising'],banners:['advertising'],facebook:['advertising'],
+ // Professional fees
+ lawyer:['legal'],advocate:['legal'],auditor:['audit'],accountant:['accounting'],consultant:['consulting'],
+ // Bank and M-Pesa
+ mpesa:['mobile money'],'m-pesa':['mobile money'],paybill:['mobile money'],till:['mobile money'],charges:['fees','charges'],
+ // Staff costs
+ salary:['salaries'],salaries:['salaries'],casuals:['casual wages'],casual:['casual wages'],
+ nssf:['nssf'],shif:['medical insurance'],nhif:['medical insurance'],housing:['housing levy'],levy:['housing levy','nita'],nita:['nita'],
+ uniforms:['staff welfare'],welfare:['welfare'],
+ // Licences and permits
+ licence:['licences'],license:['licences'],permit:['permits'],county:['licences','permits'],
+ // Stock
+ stock:['goods for resale'],goods:['goods for resale'],merchandise:['goods for resale','merchandise'],
+ // Other
+ insurance:['insurance'],cover:['insurance'],donation:['donations'],gift:['gifts'],penalty:['penalties'],interest:['interest'],loan:['loan']
 };
 const norm=s=>String(s??'').toLowerCase().replace(/[^a-z0-9%\- ]+/g,' ').replace(/\s+/g,' ').trim();
 export const routingCodeOf=a=>[1,2,3].includes(Number(a?.route))?String(a.category_code||'').toUpperCase():'';
 function haystack(a){
- return norm([a.code,a.name,a.category_code,a.account_group,a.notes,a.tax_note,a.asset_class?.label,...(a.entity_types||[]),...(a.industry_packs||[])].filter(Boolean).join(' '));
+ return norm(String([a.code,a.name,a.category_code,a.account_group,a.notes,a.tax_note,a.asset_class?.label,...(a.entity_types||[]),...(a.industry_packs||[])].filter(Boolean).join(' ')).replace(/-/g,' '));
 }
 // Words a query searches for: each typed word, plus the chart words it stands for.
 export function searchTerms(query){
  const words=norm(query).split(' ').filter(w=>w&&w!=='-');
  return words.map(w=>[w,...(ITEM_WORDS[w]||[])]);
 }
+// Each search word must match the start of a word in the account (so "rent" does not match "current").
 // Returns the matching accounts, best first, each with its TB code, routing code and whether uploads accept it.
 export function itemCodeSearch(accounts,query,{limit=0}={}){
  const terms=searchTerms(query);
@@ -39,8 +60,8 @@ export function itemCodeSearch(accounts,query,{limit=0}={}){
  const out=[];
  for(const a of accounts||[]){
   if(exactCode&&String(a.code)!==exactCode)continue;
-  const hay=haystack(a),name=norm(a.name);
-  if(!terms.every(alts=>alts.some(t=>hay.includes(t))))continue;
+  const hay=' '+haystack(a),name=norm(a.name),has=t=>hay.includes(' '+t);
+  if(!terms.every(alts=>alts.some(has)))continue;
   let score=0;
   for(const alts of terms){if(alts.some(t=>name.split(' ').some(w=>w.startsWith(t))))score+=4;else if(alts.some(t=>name.includes(t)))score+=2;else score+=1;}
   const routing=routingCodeOf(a),usable=!!routing&&a.status==='Active'&&!a.is_legacy;
