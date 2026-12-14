@@ -46,10 +46,18 @@ export function planTasks({tasks,period,facts,exclusions,actorCategory}){
    }
    skipped.push({task_key:t.task_key,task_name:t.task_name,kind:'Dropped',reason:reason||'Dropped by the engagement team.',mandatory:!!t.mandatory});continue;
   }
-  if(t.requires_obligation&&!facts?.obligations?.has(t.requires_obligation)){skipped.push({task_key:t.task_key,task_name:t.task_name,kind:'Condition',reason:'The client\'s verified tax profile does not show '+t.requires_obligation+' for this period.'});continue;}
+  const monthlyTax=facts?.monthlyTax&&['VAT','PAYE'].includes(t.requires_obligation)&&t.recurrence==='Monthly';
+  if(t.requires_obligation&&!monthlyTax&&!facts?.obligations?.has(t.requires_obligation)){skipped.push({task_key:t.task_key,task_name:t.task_name,kind:'Condition',reason:'The client\'s verified tax profile does not show '+t.requires_obligation+' for this period.'});continue;}
   if(t.requires_licence&&!facts?.licences?.has(t.requires_licence)){skipped.push({task_key:t.task_key,task_name:t.task_name,kind:'Condition',reason:'No current '+t.requires_licence+' licence is on record.'});continue;}
   if(t.requires_client_template?.length&&!t.requires_client_template.includes(facts?.clientTemplate)){skipped.push({task_key:t.task_key,task_name:t.task_name,kind:'Condition',reason:'This task is for a different type of client.'});continue;}
-  for(const occ of occurrences(t.recurrence,period.start,period.end))create.push({task_key:t.task_key,task_name:t.task_name,description:t.description||'',stage:t.stage,owner_role:t.owner_role,requires_document:!!t.requires_document,period_start:occ.start,period_end:occ.end,due_on:dueOn(t.due_basis,t.due_days,occ),mandatory:!!t.mandatory,recurrence:t.recurrence});
+  for(const occ of occurrences(t.recurrence,period.start,period.end)){
+   if(monthlyTax){
+    const key=t.requires_obligation+':'+occ.start+':'+occ.end;
+    const reason=facts.monthlyTax.has(key)?facts.monthlyTax.get(key):'The engagement must cover the complete reporting month.';
+    if(reason){skipped.push({task_key:t.task_key,task_name:t.task_name,kind:'Pending tax verification',reason,period_start:occ.start,period_end:occ.end});continue;}
+   }
+   create.push({task_key:t.task_key,task_name:t.task_name,description:t.description||'',stage:t.stage,owner_role:t.owner_role,requires_document:!!t.requires_document,period_start:occ.start,period_end:occ.end,due_on:dueOn(t.due_basis,t.due_days,occ),mandatory:!!t.mandatory,recurrence:t.recurrence});
+  }
  }
  if(create.length>MAX_TASKS)problems.push('This would create '+create.length+' tasks. Shorten the period or split it (limit '+MAX_TASKS+').');
  return {create,skipped,problems};

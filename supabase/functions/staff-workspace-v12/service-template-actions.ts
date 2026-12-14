@@ -3,7 +3,7 @@ import {defaultProjectName,nairobiDate,obligations as scheduleCodes} from './wor
 import {assign,projectTaskGate,requireProjectSetup} from './workspace-actions.ts';
 import {requireRightChart} from './legal-structure-actions.ts';
 import {loadClientTemplate} from './client-template-data.ts';
-import {scheduleObligationRows} from './obligation-check-actions.ts';
+import {monthlyTaxRows,scheduleObligationRows} from './obligation-check-actions.ts';
 import {planTasks,periodProblem,taskKey,fullAnnualPeriod,lateCount,OWNER_ROLES,evidencePath,folderSummary} from './engagement-setup-rules.mjs';
 import {nextPeriod,carriedItems,dueForRollover} from './engagement-rollover-rules.mjs';
 import {dateWarnings} from './practice-rules.mjs';
@@ -26,7 +26,8 @@ async function templateWithItems(tx:any,id:string){
  const dates=(await currentDates(tx,id)).get(id)||noDates;
  return {...t,tasks,services,...dates};
 }
-async function profileFacts(tx:any,a:any,cid:string,start:string,end:string,clientTemplate:string|null,verifiedFirm:string|null=null){
+async function profileFacts(tx:any,a:any,cid:string,start:string,end:string,clientTemplate:string|null,firm:string|null=null,verifiedOnly=false){
+ const verifiedFirm=verifiedOnly?firm:null;
  const rows=await scheduleObligationRows(tx,cid,[...scheduleCodes,'Company'],{start,end});
  const obligations=new Set<string>(rows.filter((r:any)=>verifiedFirm?r.state==='Confirmed':r.allowed).map((r:any)=>r.code));
  if(verifiedFirm){
@@ -45,7 +46,9 @@ async function profileFacts(tx:any,a:any,cid:string,start:string,end:string,clie
  let licences=new Set<string>();
  // Licences are kept by Managers and Partners; for anyone else they cannot be read here, so a task that needs one is not created.
  if(['PARTNER','MANAGER'].includes(a.category_code)){const rows=await tx`select licence_type from erp_private.client_licences where client_id=${cid} and ended_on is null and expires_on>=${start}`;licences=new Set(rows.map((r:any)=>r.licence_type));}
- return {obligations,licences,clientTemplate};
+ const months=firm?await monthlyTaxRows(tx,cid,firm,['VAT','PAYE'],start,end):[];
+ const monthlyTax=firm?new Map(months.map((m:any)=>[m.code+':'+m.period_start+':'+m.period_end,m.reason])):null;
+ return {obligations,licences,clientTemplate,monthlyTax};
 }
 function readInputs(p:any){
  const period_start=date(p.period_start),period_end=date(p.period_end);
@@ -88,7 +91,7 @@ async function buildPlan(tx:any,a:any,i:any){
  if(client.checklist?.classification_pending)problems.push('This client\'s legal form has not been classified. A Partner classifies it before an engagement can be set up.');
  if(!client.template)warnings.push('This client\'s legal structure has no client-type template. Tasks that depend on the type of client are not created.');
  else if(client.checklist&&!client.checklist.ready)warnings.push('The client file is not fully confirmed yet ('+client.checklist.exceptions.length+' item'+(client.checklist.exceptions.length===1?'':'s')+' open). Tasks that need a confirmed registration are not created until it is.');
- const facts=await profileFacts(tx,a,i.client_id,i.period_start,i.period_end,clientTemplate);
+ const facts=await profileFacts(tx,a,i.client_id,i.period_start,i.period_end,clientTemplate,i.firm_id);
  const tasks=planTasks({tasks:tpl.tasks,period:{start:i.period_start,end:i.period_end},facts,exclusions:i.exclusions,actorCategory:a.category_code});
  problems.push(...tasks.problems);
  // Build 2864: the engagement scope. A period before the scope start (or after its end) needs a Partner's approved override. No scope recorded means no gate.
@@ -201,8 +204,24 @@ export async function serviceTemplateAction(tx:any,a:any,p:any):Promise<any>{
   const rows=await tx`select e.setup_id,e.service_code,e.period_start,e.period_end,e.scope,e.status,
    e.tasks_created+(select count(*)::int from erp_private.evidence_folders ef where ef.setup_id=e.setup_id and (e.released_at is null or ef.created_at>e.released_at)) as tasks_created,
    exists(select 1 from erp_private.service_template_tasks st where st.template_id=e.template_id and st.requires_obligation is not null) as has_tax_tasks,
-   e.skipped,e.applied_at,e.released_at,e.project_id,t.name as template_name,t.version,(select d.effective_from::text from erp_private.service_template_dates d where d.template_id=e.template_id order by d.recorded_at desc,d.date_id desc limit 1) template_effective_from,(select d.last_reviewed::text from erp_private.service_template_dates d where d.template_id=e.template_id order by d.recorded_at desc,d.date_id desc limit 1) template_last_reviewed,s.full_name as responsible_name,r.full_name as reviewer_name
+   e.skipped,e.applied_at,e.released_at,e.project_id,monthly.pending_tax_months,t.name as template_name,t.version,(select d.effective_from::text from erp_private.service_template_dates d where d.template_id=e.template_id order by d.recorded_at desc,d.date_id desc limit 1) template_effective_from,(select d.last_reviewed::text from erp_private.service_template_dates d where d.template_id=e.template_id order by d.recorded_at desc,d.date_id desc limit 1) template_last_reviewed,s.full_name as responsible_name,r.full_name as reviewer_name
    from erp_private.engagement_setups e join erp_private.service_templates t on t.template_id=e.template_id left join erp_private.staff_members s on s.staff_id=e.responsible_staff left join erp_private.staff_members r on r.staff_id=e.reviewer_staff
+   join erp_private.projects project on project.project_id=e.project_id
+   cross join lateral (
+    select coalesce(jsonb_agg(jsonb_build_object('code',coverage.code,'period_start',coverage.period_start::text,'reason',coverage.reason)
+     order by coverage.period_start,coverage.code),'[]'::jsonb) pending_tax_months
+    from (
+     select codes.code,m::date period_start,
+      case when m::date<e.period_start or (m+interval '1 month -1 day')::date>e.period_end
+       then 'The engagement must cover the complete reporting month.'
+       else erp_private.monthly_tax_task_block(e.client_id,project.handling_firm_id,codes.code,m::date,(m+interval '1 month -1 day')::date)
+      end reason
+     from generate_series(date_trunc('month',e.period_start::timestamp),e.period_end::timestamp,interval '1 month') m
+     cross join lateral (select distinct st.requires_obligation code from erp_private.service_template_tasks st
+      where st.template_id=e.template_id and st.recurrence='Monthly' and st.requires_obligation in ('VAT','PAYE')
+       and not exists(select 1 from jsonb_array_elements(e.exclusions) exclusion where exclusion->>'task_key'=st.task_key)) codes
+    ) coverage where coverage.reason is not null
+   ) monthly
    where e.client_id=${cid} order by e.period_start desc,e.applied_at desc limit 100`;
   return {setups:rows};
  }
@@ -302,6 +321,7 @@ async function release(tx:any,a:any,setupId:string,taxPeriod:{start:string,end:s
  const project=(await tx`select project_id,handling_firm_id from erp_private.projects where project_id=${e.project_id}`)[0];
  const gate=await projectTaskGate(tx,e.project_id);
  if(!gate.ready)return {released:false,waiting_reason:gate.reason,tasks_created:e.tasks_created};
+ await tx`select pg_advisory_xact_lock(hashtextextended(${e.project_id+':periods'},0))`;
  if(taxPeriod){
   const schedule=await tx`select 1 from erp_private.project_schedules where project_id=${e.project_id} and enabled and deleted_at is null and starts_on<=${taxPeriod.end} and ends_on>=${taxPeriod.start}
    union all select 1 from erp_private.project_schedule_history where project_id=${e.project_id} and enabled and deleted_at is null and starts_on<=${taxPeriod.end} and ends_on>=${taxPeriod.start} limit 1`;
@@ -314,20 +334,32 @@ async function release(tx:any,a:any,setupId:string,taxPeriod:{start:string,end:s
  {const why=(await tx`select erp_private.scope_block(${e.client_id},${project.handling_firm_id},${checkedPeriod.start},${checkedPeriod.end}) as b`)[0]?.b;if(why)return {released:false,waiting_reason:why,tasks_created:0};}
  const tpl=await templateWithItems(tx,e.template_id);
  const ct=await loadClientTemplate(tx,a,e.client_id,await tx`select * from erp_private.client_field_facts where client_id=${e.client_id}`,null);
- const facts=await profileFacts(tx,a,e.client_id,checkedPeriod.start,checkedPeriod.end,ct?.template?.template_code||null,taxPeriod?project.handling_firm_id:null);
+ const facts=await profileFacts(tx,a,e.client_id,checkedPeriod.start,checkedPeriod.end,ct?.template?.template_code||null,project.handling_firm_id,!!taxPeriod);
  const plan=planTasks({tasks:tpl.tasks,period:fullPeriod,facts,exclusions:e.exclusions,actorCategory:'MANAGER'});
  const taxKeys=new Set(tpl.tasks.filter((t:any)=>t.requires_obligation).map((t:any)=>t.task_key));
  // Keep the original template periods and keys, even when releasing only part of an engagement.
  const selected=taxPeriod?plan.create.filter(t=>taxKeys.has(t.task_key)&&t.period_start>=taxPeriod.start&&t.period_end<=taxPeriod.end):plan.create;
  const partialAnnual=taxPeriod?selected.filter(t=>t.recurrence==='Annual'&&!fullAnnualPeriod(t.period_start,t.period_end)):[];
  const tasks=selected.filter(t=>!partialAnnual.includes(t));
+ const monthlyTemplates=new Map(tpl.tasks.filter((t:any)=>['VAT','PAYE'].includes(t.requires_obligation)&&t.recurrence==='Monthly').map((t:any)=>[t.task_key,t.requires_obligation]));
+ const recurring=monthlyTemplates.size?await tx`select starts_on,ends_on,obligations from erp_private.project_schedules where project_id=${e.project_id} and enabled and deleted_at is null and pack='Tax Compilation' and frequency in ('Monthly','Weekly + Monthly','Weekly + Monthly + Annually')
+  union all select starts_on,ends_on,obligations from erp_private.project_schedule_history where project_id=${e.project_id} and enabled and deleted_at is null and pack='Tax Compilation' and frequency in ('Monthly','Weekly + Monthly','Weekly + Monthly + Annually')`:[];
+ const pending=plan.skipped.filter(t=>t.kind==='Pending tax verification'&&(!taxPeriod||(t.period_start>=taxPeriod.start&&t.period_end<=taxPeriod.end)));
+ let alreadyExists=0;
  const clientName=(await tx`select company_name from erp_private.clients where client_id=${e.client_id}`)[0]?.company_name||'';
  let made=0;
  for(const t of tasks){
+  if(monthlyTemplates.has(t.task_key)){
+   if(recurring.some((s:any)=>s.obligations.includes(monthlyTemplates.get(t.task_key))&&day(s.starts_on)<=t.period_start&&day(s.ends_on)>=t.period_end)){
+    pending.push({...t,kind:'Pending tax verification',reason:'The project has a recurring schedule for this month. Review that schedule before releasing template tasks.'});continue;
+   }
+   if((await tx`select 1 from erp_private.tasks where project_id=${e.project_id} and template_key=${'tpl:'+t.task_key} and period_start=${t.period_start} limit 1`).length){alreadyExists++;continue;}
+  }
   const rows=await tx`insert into erp_private.tasks(project_id,assigned_to,task_name,description,due_at,recurring_key,requires_document,period_start,period_end,template_key)
    values(${e.project_id},${e.responsible_staff},${t.task_name+(t.recurrence==='Once'?'':' · '+t.period_start)},${(t.description?t.description+' ':'')+'Created from the approved template '+tpl.name+' (version '+tpl.version+'). Internal work target; confirm statutory dates before filing.'},${t.due_on+'T17:00:00+03:00'},${taskKey(tpl.template_code,tpl.version,t.task_key,t.period_start)},${t.requires_document},${t.period_start},${t.period_end},${'tpl:'+t.task_key})
    on conflict(project_id,recurring_key) do nothing returning task_id`;
   made+=rows.length;
+  if(!rows.length)alreadyExists++;
   if(rows.length){
    await tx`update erp_private.task_procedures set reviewer_id=${e.reviewer_staff} where task_id=${rows[0].task_id} and prepared_by<>${e.reviewer_staff}`;
   }
@@ -336,9 +368,9 @@ async function release(tx:any,a:any,setupId:string,taxPeriod:{start:string,end:s
    values(${rows[0].task_id},${e.client_id},${e.project_id},${setupId},${e.service_code},${t.period_start},${t.period_end},${evidencePath({clientName,clientId:e.client_id,serviceCode:e.service_code,periodStart:t.period_start,taskKey:t.task_key})},${a.staff_id}) on conflict(task_id) do nothing`;
  }
  if(taxPeriod){
-  const skipped=plan.skipped.filter(t=>taxKeys.has(t.task_key)).concat(partialAnnual.map(t=>({task_key:t.task_key,task_name:t.task_name,kind:'Condition',reason:'The verified engagement period does not cover a full annual task.'})));
+  const skipped=plan.skipped.filter(t=>taxKeys.has(t.task_key)&&t.kind!=='Pending tax verification').concat(pending,partialAnnual.map(t=>({task_key:t.task_key,task_name:t.task_name,kind:'Condition',reason:'The verified engagement period does not cover a full annual task.'})));
   if(made)await tx`insert into erp_private.audit_events(actor_auth_id,database_role,table_name,action,record_key,after_values) values(${a.auth_user_id},current_user,'engagement_setups','ENGAGEMENT_VERIFIED_TAX_TASKS_RELEASED',${setupId},${tx.json({project_id:e.project_id,period_start:taxPeriod.start,period_end:taxPeriod.end,tasks_created:made,skipped:skipped.length})})`;
-  return {released:true,tasks_created:made,already_exists:tasks.length-made,skipped};
+  return {released:true,tasks_created:made,already_exists:alreadyExists,skipped};
  }
  const tasksCreated=(await tx`select count(*)::int n from erp_private.evidence_folders where setup_id=${setupId}`)[0].n;
  // Items still open from the period before come across as new Pending tasks with a fresh date; nothing about their old status, evidence or approval is copied.
@@ -351,7 +383,7 @@ async function release(tx:any,a:any,setupId:string,taxPeriod:{start:string,end:s
   if(rows.length)await tx`update erp_private.task_procedures set reviewer_id=${e.reviewer_staff} where task_id=${rows[0].task_id} and prepared_by<>${e.reviewer_staff}`;
   carriedMade+=rows.length;
  }
- await tx`update erp_private.engagement_setups set status='Released',released_by=${a.staff_id},released_at=now(),tasks_created=${tasksCreated+carriedMade},skipped=${tx.json(plan.skipped)} where setup_id=${setupId}`;
+ await tx`update erp_private.engagement_setups set status='Released',released_by=${a.staff_id},released_at=now(),tasks_created=${tasksCreated+carriedMade},skipped=${tx.json(plan.skipped.filter(t=>t.kind!=='Pending tax verification').concat(pending))} where setup_id=${setupId}`;
  await tx`insert into erp_private.audit_events(actor_auth_id,database_role,table_name,action,record_key,after_values) values(${a.auth_user_id},current_user,'engagement_setups','ENGAGEMENT_SETUP_RELEASED',${setupId},${tx.json({project_id:e.project_id,tasks_created:made,carried:carriedMade,skipped:plan.skipped.length})})`;
- return {released:true,tasks_created:tasksCreated+carriedMade,carried_created:carriedMade,skipped:plan.skipped};
+ return {released:true,tasks_created:tasksCreated+carriedMade,carried_created:carriedMade,skipped:plan.skipped.filter(t=>t.kind!=='Pending tax verification').concat(pending)};
 }

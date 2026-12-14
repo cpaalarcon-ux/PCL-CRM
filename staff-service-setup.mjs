@@ -1,3 +1,4 @@
+import {pendingTaxMonthsHtml} from './staff-obligation-check.mjs?v=20261214-monthly-tax';
 // Client-type templates, service set-up (build 2810) and roll-forward (build 2811).
 // The type of client decides what the client file asks for. It never selects a service: a Supervisor, Manager or Partner chooses the service, period, scope,
 // responsible person and reviewer, previews the tasks, and only then confirms. Tasks that need a registration the client's verified profile does not show
@@ -25,7 +26,7 @@ export function createServiceSetupUI(ctx){
  // Plan preview.
  function planView(plan){
   const created=plan.create.length?`<ul>${plan.create.map(c=>`<li><b>${esc(c.task_name)}</b>${c.recurrence==='Once'?'':' · '+esc(c.period_start)} · due ${esc(c.due_on)} · ${c.owner_role==='REVIEWER'?'independent review':'preparation'}${c.mandatory?'':' <small>(optional)</small>'}</li>`).join('')}</ul>`:'<p class="muted">No tasks would be created.</p>';
-  const skipped=plan.skipped.length?`<ul>${plan.skipped.map(s=>`<li>${badge(s.kind)} <b>${esc(s.task_name)}</b>: ${esc(s.reason)}</li>`).join('')}</ul>`:'';
+  const skipped=plan.skipped.length?`<ul>${plan.skipped.map(s=>`<li>${badge(s.kind)} <b>${esc(s.task_name)}</b>${s.period_start?' · '+esc(day(s.period_start).slice(0,7)):''}: ${esc(s.reason)}</li>`).join('')}</ul>`:'';
   const probs=plan.problems.length?`<div class="notice bad"><b>Fix before continuing</b><ul>${plan.problems.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>${plan.scope&&plan.scope.needs_override?`<p>${scopeButton(plan.scope)}</p>`:''}</div>`:'';
   // Build 2856: the MLRO's rule for this service is always stated. A flagged, not-yet-approved case is already in the warnings below.
   const amlLine=plan.aml&&!(plan.aml.needs_flag&&!plan.aml.cleared)?`<p class="muted">POCAMLA: ${esc(plan.aml.line)}</p>`:'';
@@ -37,7 +38,7 @@ export function createServiceSetupUI(ctx){
  async function open(cid){
   const o=await request({action:'engagement_setup_options',client_id:cid});
   const setups=await request({action:'engagement_setup_list',client_id:cid});
-  const prior=setups.setups.length?`<h4>Already set up</h4><ul>${setups.setups.map(s=>`<li>${badge(s.status)} <b>${esc(s.template_name)}</b> v${esc(s.version)}${s.template_effective_from?' (from '+esc(s.template_effective_from)+')':''} · ${esc(s.service_code)} · ${esc(day(s.period_start))} to ${esc(day(s.period_end))} · ${esc(String(s.tasks_created))} task${s.tasks_created===1?'':'s'}${s.status==='Released'&&editor()&&!setups.setups.some(o=>o.service_code===s.service_code&&day(o.period_end)>day(s.period_end))?` <button type="button" data-svc="roll" data-id="${esc(s.setup_id)}" data-client="${esc(cid)}">Roll forward</button>`:''}${s.status==='Waiting'?` ${editor()?`<button type="button" data-svc="release" data-id="${esc(s.setup_id)}" data-client="${esc(cid)}">Release if ready</button>`:''}`:''}</li>`).join('')}</ul>`:'';
+  const prior=setups.setups.length?`<h4>Already set up</h4><ul>${setups.setups.map(s=>`<li>${badge(s.status)} <b>${esc(s.template_name)}</b> v${esc(s.version)}${s.template_effective_from?' (from '+esc(s.template_effective_from)+')':''} · ${esc(s.service_code)} · ${esc(day(s.period_start))} to ${esc(day(s.period_end))} · ${esc(String(s.tasks_created))} task${s.tasks_created===1?'':'s'}${s.status==='Released'&&editor()&&!setups.setups.some(o=>o.service_code===s.service_code&&day(o.period_end)>day(s.period_end))?` <button type="button" data-svc="roll" data-id="${esc(s.setup_id)}" data-client="${esc(cid)}">Roll forward</button>`:''}${s.status==='Waiting'?` ${editor()?`<button type="button" data-svc="release" data-id="${esc(s.setup_id)}" data-client="${esc(cid)}">Release if ready</button>`:''}`:''}${pendingTaxMonthsHtml(s.pending_tax_months,esc)}</li>`).join('')}</ul>`:'';
   const taxRelease=leader()?setups.setups.filter(s=>s.status==='Released'&&s.has_tax_tasks).map(s=>`<button type="button" data-svc="release-tax" data-id="${esc(s.setup_id)}" data-client="${esc(cid)}" data-from="${esc(day(s.period_start))}" data-to="${esc(day(s.period_end))}">Release verified tax tasks · ${esc(day(s.period_start))} to ${esc(day(s.period_end))}</button>`).join(''):'';
   if(!o.templates.length){modal('Set up a service · '+o.client.company_name,`<p class="info full">${esc(o.note)}</p><p>No service template has been approved yet. A Partner or authorised Manager approves the firm's service templates first${leader()?' (Projects, Service templates)':''}.</p>${prior}${taxRelease}`);return;}
   const dtag=t=>t.effective_from||t.last_reviewed?` (version ${t.version}${t.effective_from?', from '+t.effective_from:''}${t.last_reviewed?', reviewed '+t.last_reviewed:''})`:` (version ${t.version}, no dates recorded)`;
@@ -125,11 +126,11 @@ export function createServiceSetupUI(ctx){
   if(a==='templates')return templates();
   if(a==='release'){const r=await request({action:'engagement_setup_release',setup_id:id});notice(r.released?`Released: ${r.tasks_created} task${r.tasks_created===1?'':'s'} made.`:'Still waiting: '+r.waiting_reason);return open(ds.client);}
   if(a==='release-tax')return modal('Release verified tax tasks',form(
-   '<p class="info full">Choose a period covered by one independently verified tax profile. Eligible tasks use the engagement’s saved Assistant and reviewer.</p>'+
+   '<p class="info full">Choose a period within the engagement. Each VAT and PAYE month requires verified coverage. Eligible tasks use the engagement’s saved Assistant and reviewer.</p>'+
    field('start','Verified period starts *','','date',`required min="${esc(ds.from)}" max="${esc(ds.to)}"`)+
    field('end','Verified period ends *','','date',`required min="${esc(ds.from)}" max="${esc(ds.to)}"`),'Release tax tasks'),
    f=>request({action:'engagement_setup_release',setup_id:id,tax_period:{start:f.get('start'),end:f.get('end')},confirm:true}),
-   async r=>{notice(r.released?`${r.tasks_created} tax tasks added, ${r.already_exists} already present.`:r.waiting_reason,!r.released);await open(ds.client);},
+   async r=>{if(!r.released){notice(r.waiting_reason,true);return open(ds.client);}const pending=(r.skipped||[]).filter(x=>x.kind==='Pending tax verification');modal('Tax task release',`<p>${esc(r.tasks_created)} tax tasks added. ${esc(r.already_exists)} already present.</p>${pending.length?'<h3>Pending VAT and PAYE months</h3><ul>'+pending.map(x=>`<li>${esc(x.period_start.slice(0,7))} · ${esc(x.task_name)} · ${esc(x.reason)}</li>`).join('')+'</ul>':''}`);},
    {refreshWorkspace:true,pendingLabel:'Releasing…',pendingMessage:'Checking the verified period and existing tasks.',successMessage:null});
   if(a==='approve'){await request({action:'service_template_approve',template_id:id,revision:ds.rev});notice('Template approved.');return templates();}
   if(a==='retire'){return modal('Retire this template',form(`<label class="full">Why? *<textarea name="reason" required minlength="5" maxlength="500"></textarea></label>`,'Retire'),f=>request({action:'service_template_retire',template_id:id,revision:ds.rev,reason:f.get('reason')}),()=>templates(),{refreshWorkspace:false,successMessage:'Template retired.'});}
