@@ -38,6 +38,7 @@ const PREFIX_AREAS=[
   [/^lead_/, 'leads'],
   [/^client_glance$/, 'clients'],
   [/^itax_check(?:s_read|_save)$/, 'clients'],
+  [/^internal_code_(?:list|reveal|change)$/, 'projects'],
   [/^client_returns_read$/, 'clients'],
   [/^flag_/, 'clients'],
   [/^year_end_/, 'clients'],
