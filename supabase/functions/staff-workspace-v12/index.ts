@@ -59,6 +59,7 @@ import {letterReferenceAction} from './letter-reference-actions.ts';
 import {workingNotesAction} from './working-notes-actions.ts';
 import {clientGlanceAction} from './client-glance-actions.ts';
 import {itaxCheckAction} from './itax-check-actions.ts';
+import {internalCodeAction} from './internal-code-actions.ts';
 import {clientReturnsAction} from './client-returns-actions.ts';
 import {workspaceAction} from './workspace-actions.ts';
 import {workbookAction} from './workbook-actions.ts';
@@ -692,6 +693,7 @@ async function action(id:any,p:any){
   const workingNotes=await workingNotesAction(tx,a,p);if(workingNotes!==undefined)return workingNotes;
   const glance=await clientGlanceAction(tx,a,p);if(glance!==undefined)return glance;
   const itaxCheck=await itaxCheckAction(tx,a,p);if(itaxCheck!==undefined)return itaxCheck;
+  const internalCode=await internalCodeAction(tx,a,p);if(internalCode!==undefined)return internalCode;
   const returnsStrip=await clientReturnsAction(tx,a,p);if(returnsStrip!==undefined)return returnsStrip;
   const procedure=await procedureAction(tx,a,p,taxAction);if(procedure!==undefined)return procedure;
   const prior=await priorBillingAction(tx,a,p);if(prior!==undefined)return prior;
