@@ -133,7 +133,10 @@ test('the Edge Function applies the configured origin list before serving a pref
   const source = fs.readFileSync(path.join(root, 'supabase/functions/staff-workspace-v12/index.ts'), 'utf8').replace(/\r\n/g, '\n');
   const requestGate = source.match(/Deno\.serve\(async\(req:Request\)=>\{\n([\s\S]*?)\n try\{/);
   assert.ok(requestGate, 'the request gate runs before the request body and database work');
-  const handlerSource = `(req, allowedOrigin, ORIGIN_LIST) => {\n${requestGate[1]}\n}`;
+  // The Meta webhook path is routed away first (it has its own signature check); the staff gate below is what is exercised here.
+  const webhookLine = /^ if\(META_WEBHOOK_PATH\.test\(new URL\(req\.url\)\.pathname\)\)return metaWebhook\(req\);\n/;
+  assert.match(requestGate[1], webhookLine, 'only the signed Meta webhook path skips the origin gate');
+  const handlerSource = `(req, allowedOrigin, ORIGIN_LIST) => {\n${requestGate[1].replace(webhookLine, '')}\n}`;
   const handlePreflight = new Function(`return ${stripTypeScriptTypes(handlerSource)}`)();
   const preflight = origin => new Request('https://example.test', {method: 'OPTIONS', headers: {origin}});
   const productionOrigin = 'https://pclnexus.com';

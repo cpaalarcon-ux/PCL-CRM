@@ -929,12 +929,14 @@ async function action(id:any,p:any){
   return run(p);
  });
 }
+// Meta (WhatsApp, Facebook, Instagram) calls .../staff-workspace-v12/meta-webhook directly. It is signed with the Meta app secret
+// instead of a staff sign-in, carries no browser origin, and never reaches the staff request handling below.
+async function metaWebhook(req:Request){
+ try{return await handleMetaWebhook(req,{appSecret:Deno.env.get('META_APP_SECRET'),verifyToken:Deno.env.get('META_WEBHOOK_VERIFY_TOKEN'),store:socialStore(sql),notify:socialNotify(sql,PUSH),log:(m:string)=>console.error(m)});}
+ catch(e:any){console.error('meta webhook failed',{code:e?.code||'INTERNAL',type:e?.name||'Error'});return new Response('Retry later.',{status:500,headers:{'Content-Type':'text/plain'}});}
+}
 Deno.serve(async(req:Request)=>{
- // Meta (WhatsApp, Facebook, Instagram) calls this path directly; it is signed with the app secret instead of a staff sign-in.
- if(META_WEBHOOK_PATH.test(new URL(req.url).pathname)){
-  try{return await handleMetaWebhook(req,{appSecret:Deno.env.get('META_APP_SECRET'),verifyToken:Deno.env.get('META_WEBHOOK_VERIFY_TOKEN'),store:socialStore(sql),notify:socialNotify(sql,PUSH),log:(m:string)=>console.error(m)});}
-  catch(e:any){console.error('meta webhook failed',{code:e?.code||'INTERNAL',type:e?.name||'Error'});return new Response('Retry later.',{status:500,headers:{'Content-Type':'text/plain'}});}
- }
+ if(META_WEBHOOK_PATH.test(new URL(req.url).pathname))return metaWebhook(req);
  const origin=req.headers.get('origin')||'';
  const headers:Record<string,string>={'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Vary':'Origin'};
  if(origin){

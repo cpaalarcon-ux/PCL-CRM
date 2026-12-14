@@ -39,7 +39,7 @@ async function openChat({url, channel_id: channelId, social_id: socialId = null}
   const tab = open.find(w => new URL(w.url).pathname === target.pathname) || open[0];
   if (tab) {
     try { await tab.focus(); } catch { /* Some browsers refuse focus; the chat still opens. */ }
-    tab.postMessage({type: 'pcl-open-chat', channel_id: channelId, social_id: socialId});
+    tab.postMessage(socialId ? {type: 'pcl-open-chat', channel_id: channelId, social_id: socialId} : {type: 'pcl-open-chat', channel_id: channelId});
     return 'tab';
   }
   if (target.origin === self.location.origin) { await clients.openWindow(target.href); return 'window'; }
