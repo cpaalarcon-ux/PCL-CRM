@@ -35,6 +35,18 @@ test('System Administrator settings rights and Partner-granted additional rights
   const r=await rel('ADM',{action:'release_read'});assert.equal(r.read_only,true);assert.equal(r.automatic_checks,null);assert.ok(Array.isArray(r.checks));
   await assert.rejects(()=>rel('ADM',{action:'release_check_save',check_code:'X',revision:1,status:'Passed',evidence:'x'}),/Partner approval/);
  });
+ await t.test('Partner can open the release checks and save dated dependency map evidence',async()=>{
+  const release=await rel('PARTNER',{action:'release_read'});
+  assert.equal(Number(release.automatic_checks.testing_dependency_map_versions),1);
+  const check=release.checks.find(row=>row.check_code==='DEPENDENCYMAP');
+  assert.ok(check);
+  const evidence='14 December 2026. Fictional staging dependency controls passed. Evidence: staging run 227.';
+  await rel('PARTNER',{action:'release_check_save',check_code:check.check_code,revision:check.revision,status:'Passed',evidence});
+  const saved=(await rel('PARTNER',{action:'release_read'})).checks.find(row=>row.check_code===check.check_code);
+  assert.equal(saved.status,'Passed');
+  assert.equal(saved.evidence,evidence);
+  assert.equal(saved.reviewed_by,actors.PARTNER.staff_id);
+ });
  await t.test('Administrator still has no client data or tax rule rights',async()=>{
   await assert.rejects(()=>rel('ADM',{action:'rate_save',rate_key:'X',tax_type:'VAT',label:'x',effective_from:'2026-01-01',effective_to:'2026-12-31',parameters:{}}),/Partner or Manager/);
   const c=await as('ADM',()=>tx`select count(*)::int n from erp_private.clients`);assert.equal(c[0].n,0);
