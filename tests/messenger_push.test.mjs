@@ -264,3 +264,11 @@ test('iPhone and iPad in a Safari tab get no notification switch until the Home 
  assert.equal(iosNeedsHomeScreen(tabIos),true);assert.equal(iosNeedsHomeScreen(iPadDesktopMode),true);
  assert.equal(iosNeedsHomeScreen(installed),false);assert.equal(iosNeedsHomeScreen(mac),false);
 });
+
+test('service worker: a Social (WhatsApp, Facebook, Instagram) notification opens that social conversation',async()=>{
+ const page=tab('https://pclnexus.com/staff');const w=worker([page]);
+ await w.fire('notificationclick',{notification:{data:{url:'/staff?social=s1',channel_id:null,social_id:'s1'},close(){}}});
+ assert.equal(JSON.stringify(page.messages),JSON.stringify([{type:'pcl-open-chat',channel_id:null,social_id:'s1'}]));
+ const none=worker([]);await none.fire('notificationclick',{notification:{data:{url:'/staff?social=s1',social_id:'s1'},close(){}}});
+ assert.equal(JSON.stringify(none.opened),JSON.stringify(['https://pclnexus.com/staff?social=s1']));
+});

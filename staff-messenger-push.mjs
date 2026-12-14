@@ -28,7 +28,7 @@ export function quietSettings(prefs={},now=Date.now()){
  return {muted_channels:muted,dnd_until:dnd};
 }
 
-export function createPush({request,win=globalThis.window,onOpenChat=()=>{}}={}){
+export function createPush({request,win=globalThis.window,onOpenChat=()=>{},onOpenSocial=()=>{}}={}){
  const supported=pushSupported(win);
  let registration=null,config=null,endpoint=null,focusAt=0,focusOn=false,listening=false;
  const appPath=()=>win.location?.pathname||'/';
@@ -42,6 +42,7 @@ export function createPush({request,win=globalThis.window,onOpenChat=()=>{}}={})
   win.navigator.serviceWorker.addEventListener('message',event=>{
    const m=event.data||{};
    if(m.type==='pcl-open-chat'&&typeof m.channel_id==='string')onOpenChat(m.channel_id);
+   if(m.type==='pcl-open-chat'&&typeof m.social_id==='string')onOpenSocial?.(m.social_id);
    if(m.type==='pcl-push-resync'){endpoint=null;void sync(lastPrefs,{quiet:true});}
   });
  }
