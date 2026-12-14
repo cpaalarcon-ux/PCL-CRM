@@ -32,21 +32,25 @@ self.addEventListener('push', event => {
   })());
 });
 
+// Reuse an open ERP tab: bring it forward and ask it to open the chat. Otherwise open the ERP at that chat.
+async function openChat({url, channel_id: channelId} = {}) {
+  const target = new URL(url || './', self.registration.scope);
+  const open = await windows();
+  const tab = open.find(w => new URL(w.url).pathname === target.pathname) || open[0];
+  if (tab) {
+    try { await tab.focus(); } catch { /* Some browsers refuse focus; the chat still opens. */ }
+    tab.postMessage({type: 'pcl-open-chat', channel_id: channelId});
+    return 'tab';
+  }
+  if (target.origin === self.location.origin) { await clients.openWindow(target.href); return 'window'; }
+  return 'refused';
+}
+// Kept reachable so the automated browser check can run the click path (a test cannot click a system notification).
+self.pclOpenChat = openChat;
+
 self.addEventListener('notificationclick', event => {
   event.notification.close();
-  const {url, channel_id: channelId} = event.notification.data || {};
-  const target = new URL(url || './', self.registration.scope);
-  event.waitUntil((async () => {
-    // Reuse an open ERP tab: bring it forward and ask it to open the chat. Otherwise open the ERP at that chat.
-    const open = await windows();
-    const tab = open.find(w => new URL(w.url).pathname === target.pathname) || open[0];
-    if (tab) {
-      try { await tab.focus(); } catch { /* Some browsers refuse focus; the chat still opens. */ }
-      tab.postMessage({type: 'pcl-open-chat', channel_id: channelId});
-      return;
-    }
-    if (target.origin === self.location.origin) await clients.openWindow(target.href);
-  })());
+  event.waitUntil(openChat(event.notification.data || {}));
 });
 
 // The browser replaced or dropped the subscription (keys rotated, data cleared). The worker has no sign-in, so it subscribes again

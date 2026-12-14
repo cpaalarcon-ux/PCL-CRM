@@ -14,7 +14,7 @@ import {createReturnsStripUI} from './staff-returns-strip.mjs?v=20261211-v1';
 import {createKycGridUI} from './staff-kyc-grid.mjs?v=20261122-loc-v1';
 import {createComplianceUI} from './staff-compliance.mjs?v=20261121-comply-v1';
 import {createAmlUI} from './staff-aml.mjs?v=20261121-fill-v1';
-import {createServiceSetupUI} from './staff-service-setup.mjs?v=20261121-wiz-v1&assistant-routing=1';
+import {createServiceSetupUI} from './staff-service-setup.mjs?v=20261121-wiz-v1&assistant-routing=1&monthly-tax=1';
 import {runHtml} from './staff-onboarding-run.mjs?v=20261128-v3&clientqueue=20261130-v1';
 import {queueHtml as acceptQueueHtml,packHtml as acceptPackHtml} from './staff-acceptance.mjs?v=20261128-v1';
 import {lettersHtml,linkHtml,linkDoneHtml} from './staff-engagement-letters.mjs?v=20261128-v1';
