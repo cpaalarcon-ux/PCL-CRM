@@ -162,7 +162,9 @@ test('every record section opts in and the page applies the views after drawing 
   assert.match(pilot, /bindItemViews\(\{storage:globalThis\.localStorage,getView:\(\)=>view,render\}\)/);
   for (const [file, marker] of [['staff-pilot.mjs', 'data-views="ERP role"'], ['staff-pilot.mjs', 'data-views="Category"'], ['staff-leads.mjs', 'data-views="Stage / qualification"'], ['staff-workspace-v6.mjs', 'data-views="Status"'], ['staff-suite.mjs', 'data-views="${esc(group)}"']]) assert.ok(read(file).includes(marker), file + ' ' + marker);
   const suite = read('staff-suite.mjs');
-  assert.equal((suite.match(/\]\),'Status'\)/g) || []).length, 3, 'invoices, letters and attendance');
+  assert.equal((suite.match(/\]\),'Status'\)/g) || []).length, 2, 'letters and attendance');
+  assert.match(suite, /<table data-views="Status" data-finance-list/, 'invoices, credit notes and receipts share one list with views');
+  assert.match(suite, /\}\),'Status'\);\}/, 'recurring fees');
   const css = read('staff-pilot.css');
   assert.match(css, /\.rv tbody\{display:grid/);
   assert.match(css, /\.kanban\{display:grid;gap:14px/, 'Kanban lanes are stacked vertically');
