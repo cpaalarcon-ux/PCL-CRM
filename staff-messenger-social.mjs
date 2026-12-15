@@ -24,7 +24,7 @@ export function filterConversations(list, filter, query) {
 }
 
 export function createSocial({esc, request, notice, data, onBack}) {
- const state = {view: 'list', list: [], selected: null, thread: null, filter: 'All', query: '', accounts: null, editing: null, setup: null, canManage: false, sending: false, error: '', loaded: false};
+ const state = {view: 'list', list: [], selected: null, thread: null, filter: 'All', query: '', accounts: null, editing: null, access: null, accessFirm: null, accessStaff: null, setup: null, hasAccess: false, canManage: false, sending: false, error: '', loaded: false};
  let layoutRef = null;
  const me = () => data()?.me || {};
  const clients = () => (data()?.clients || []).filter(c => !c.deleted_at && c.details_visible !== false);
@@ -43,6 +43,7 @@ export function createSocial({esc, request, notice, data, onBack}) {
  function listPane() {
   const items = filterConversations(state.list, state.filter, state.query);
   const empty = !state.loaded ? 'Loading…' : state.list.length ? 'No conversations match this filter.'
+   : !state.hasAccess && !state.canManage ? 'A Partner has not granted Social inbox access for your firm yet.'
    : state.setup && !state.setup.webhook ? 'The Meta connection is not switched on for this ERP yet. A Partner can see the steps under Connected accounts.'
    : 'No WhatsApp, Facebook or Instagram messages yet.';
   return `<div class="messenger-manage"><button type="button" data-social="back-chats">Back to conversations</button> <button type="button" data-social="accounts">Connected accounts</button></div>
@@ -61,13 +62,13 @@ export function createSocial({esc, request, notice, data, onBack}) {
   const c = t.conversation, open = c.window?.open && c.account_active;
   const options = [`<option value="">Not linked to a client</option>`, ...clients().map(x => `<option value="${esc(x.client_id)}"${x.client_id === c.client_id ? ' selected' : ''}>${esc(x.company_name)}</option>`)].join('');
   return `${head(contactLabel(c), `${c.channel} · ${c.account_name}`, 'back')}
-   <form id="socialLink" class="social-link"><label>Name <input name="contact_name" maxlength="120" value="${esc(c.contact_name || '')}" placeholder="Who is this?"></label>
-    <label>Client <select name="client_id">${options}</select></label><button type="submit">Save</button></form>
+   ${c.can_reply ? `<form id="socialLink" class="social-link"><label>Name <input name="contact_name" maxlength="120" value="${esc(c.contact_name || '')}" placeholder="Who is this?"></label>
+    <label>Client <select name="client_id">${options}</select></label><button type="submit">Save</button></form>` : '<p class="messenger-note">Read-only access. A Partner must grant reply access before you can change the client link or respond.</p>'}
    <div class="messenger-thread-frame"><div class="messenger-messages" id="socialMessages" tabindex="0" aria-label="Social conversation messages">${t.messages.map(bubble).join('') || '<p class="messenger-empty">No messages yet.</p>'}</div></div>
-   ${open ? `<form id="socialSend" class="messenger-composer"><p class="messenger-note">${esc(windowNote(c.window))}</p><div class="messenger-compose-row">
+   ${open && c.can_reply ? `<form id="socialSend" class="messenger-composer"><p class="messenger-note">${esc(windowNote(c.window))}</p><div class="messenger-compose-row">
     <textarea name="body" rows="2" maxlength="4096" placeholder="Reply on ${esc(c.channel)}" aria-label="Reply"></textarea><button type="submit" class="messenger-primary"${state.sending ? ' disabled' : ''}>Send</button></div>
     <p class="messenger-error" role="alert">${esc(state.error)}</p></form>`
-   : `<p class="messenger-note">${esc(c.account_active ? windowNote(c.window) : 'This account is switched off. A Partner can switch it on under Connected accounts.')}</p>`}`;
+   : `<p class="messenger-note">${esc(!c.can_reply ? 'Reply access has not been granted to your account.' : c.account_active ? windowNote(c.window) : 'This account is switched off. A Partner can switch it on under Connected accounts.')}</p>`}`;
  }
  function accountsPane() {
   const list = state.accounts || [];
@@ -79,8 +80,27 @@ export function createSocial({esc, request, notice, data, onBack}) {
   return head('Connected accounts', 'WhatsApp, Facebook and Instagram', 'back') + `<div class="messenger-scroll">
    ${warn.map(w => `<p class="messenger-note" role="status">${esc(w)}</p>`).join('')}
    ${rows || '<p class="messenger-empty">No accounts connected yet.</p>'}
-   ${state.canManage ? '<div class="messenger-actions"><button type="button" class="messenger-primary" data-social="account-new">Connect an account</button></div>' : '<p class="messenger-note">Only a Partner can connect or change accounts.</p>'}
+   ${state.canManage ? `<div class="messenger-actions"><button type="button" class="messenger-primary" data-social="account-new">Connect an account</button>
+    <button type="button" data-social="access-manage">Manage staff access</button></div>` : '<p class="messenger-note">Only a Partner can connect accounts or manage who can view and reply.</p>'}
    ${state.editing ? accountForm(state.editing) : ''}</div>`;
+ }
+ function accessPane() {
+  const firms = data()?.firms || [], selectedFirm = state.accessFirm || firms[0]?.firm_id || '';
+  const staff = state.access?.staff || [], selected = staff.find(s => s.staff_id === state.accessStaff) || staff[0];
+  const choices = staff.map(s => `<option value="${esc(s.staff_id)}"${s.staff_id === selected?.staff_id ? ' selected' : ''}>${esc(s.full_name)} · ${esc(s.category_code)}${s.can_read ? s.expired ? ' · Expired' : s.can_reply ? ' · Reply access' : ' · Read only' : ' · No access'}</option>`).join('');
+  const grants = staff.filter(s => s.access_id).map(s => `<article class="messenger-group"><div class="messenger-row-top"><b>${esc(s.full_name)}</b><small>${s.expired ? 'Expired' : s.can_reply ? 'Can read and reply' : s.can_read ? 'Read only' : 'Access not active'} · ends ${esc(s.expires_on || '')}</small></div>
+   <small>${esc(s.reason || '')}</small><div class="messenger-actions"><button type="button" data-social="access-revoke" data-id="${esc(s.access_id)}">${s.expired ? 'Remove expired grant' : 'Revoke access'}</button></div></article>`).join('');
+  return head('Manage Social access', 'Partner-controlled access by firm and staff member', 'back') + `<div class="messenger-scroll">
+   <form id="socialAccess" class="social-account-form"><label>Firm <select name="firm_id" data-social-access-firm required>${firms.map(f => `<option value="${esc(f.firm_id)}"${f.firm_id === selectedFirm ? ' selected' : ''}>${esc(f.firm_code + ' · ' + f.legal_name)}</option>`).join('')}</select></label>
+    ${state.access ? `<label>Staff member <select name="staff_id" data-social-access-staff required>${choices || '<option value="">No eligible assigned staff</option>'}</select></label>
+    ${selected ? `<label><input type="checkbox" name="can_read"${selected.can_read && !selected.expired ? ' checked' : ''}> Can read messages</label>
+     <label><input type="checkbox" name="can_reply"${selected.can_reply && !selected.expired ? ' checked' : ''}> Can reply to clients</label>
+     <label>Access ends <input type="date" name="expires_on" required min="${esc(state.access.today || '')}" max="${esc(selected.contract_end_date || '')}" value="${esc(selected.expires_on && !selected.expired ? selected.expires_on : '')}"></label>
+     <label>Reason <input name="reason" maxlength="1000" minlength="10" required placeholder="Why this person needs client-message access" value="${esc(selected.reason || '')}"></label>` : ''}` : '<p class="messenger-note">Choose a firm to load its eligible staff list.</p>'}
+    <p class="messenger-note">Only active Managers, Supervisors and Assistants assigned to this firm can receive a grant. Access expires within 12 months or at the staff contract end date. Partners retain oversight.</p>
+    <div class="messenger-actions"><button type="submit" class="messenger-primary"${selected ? '' : ' disabled'}>Save staff access</button><button type="button" data-social="back">Back</button></div><p class="messenger-error" role="alert">${esc(state.error)}</p></form>
+   <h3>Current and expired grants</h3>${grants || '<p class="messenger-empty">No staff grants for this firm.</p>'}
+   ${staff.some(s => s.access_id) ? '<label>Reason for revoking <input id="socialRevokeReason" minlength="3" maxlength="1000" placeholder="Why access is being removed"></label>' : ''}</div>`;
  }
  function accountForm(a) {
   const firms = data()?.firms || [];
@@ -103,7 +123,7 @@ export function createSocial({esc, request, notice, data, onBack}) {
   const host = layoutRef;
   if (!host) return;
   host.classList.toggle('messenger-show-detail', state.view !== 'list');
-  const detail = state.view === 'thread' ? threadPane() : state.view === 'accounts' ? accountsPane()
+  const detail = state.view === 'thread' ? threadPane() : state.view === 'accounts' ? accountsPane() : state.view === 'access' ? accessPane()
    : '<div class="messenger-placeholder"><h3>Select a WhatsApp, Facebook or Instagram conversation</h3></div>';
   const draft = host.querySelector('#socialSend textarea')?.value || '';
   host.innerHTML = `<aside class="messenger-list" aria-label="Social conversations">${listPane()}</aside><section class="messenger-detail" aria-label="Social conversation">${detail}</section>`;
@@ -122,7 +142,7 @@ export function createSocial({esc, request, notice, data, onBack}) {
   if (!socialAllowed(me().category_code)) return;
   try {
    const r = await request({action: 'social_list'});
-   state.list = r.conversations || [];state.setup = r.setup || null;state.canManage = !!r.can_manage;state.loaded = true;
+   state.list = r.conversations || [];state.setup = r.setup || null;state.canManage = !!r.can_manage;state.hasAccess = !!r.has_access;state.loaded = true;
   } catch (e) { state.loaded = true;notice(e.message, true); }
   if (state.view === 'thread' && state.selected) await loadThread(state.selected, true);
   else paint();
@@ -150,6 +170,13 @@ export function createSocial({esc, request, notice, data, onBack}) {
   } catch (e) { notice(e.message, true); }
   paint();
  }
+ async function loadAccess(firm) {
+  state.accessFirm = firm;state.access = null;state.accessStaff = null;paint();
+  if (!firm) return;
+  try { state.access = await request({action: 'social_access_read', firm_id: firm});state.accessStaff = state.access.staff?.[0]?.staff_id || null; }
+  catch (e) { notice(e.message, true); }
+  paint();
+ }
  async function click(b) {
   const a = b.dataset.social, id = b.dataset.id;
   if (a === 'back-chats') return onBack();
@@ -157,6 +184,12 @@ export function createSocial({esc, request, notice, data, onBack}) {
   if (a === 'filter') {state.filter = id;for (const t of layoutRef.querySelectorAll('[data-social="filter"]')) t.setAttribute('aria-pressed', String(t.dataset.id === id));paintList();return;}
   if (a === 'open') return open(id);
   if (a === 'accounts') return showAccounts();
+  if (a === 'access-manage') {state.view = 'access';state.error = '';return loadAccess(state.accessFirm || data()?.firms?.[0]?.firm_id || '');}
+  if (a === 'access-revoke') {
+   const reason = layoutRef?.querySelector('#socialRevokeReason')?.value || '';
+   if (reason.trim().length < 3) {state.error = 'Record why access is being removed.';paint();return;}
+   await request({action: 'social_access_revoke', access_id: id, reason});notice('Social inbox access revoked.');return loadAccess(state.accessFirm);
+  }
   if (a === 'account-new') {state.editing = {channel: 'WhatsApp', firm_id: data()?.firms?.[0]?.firm_id, is_active: true};state.error = '';paint();layoutRef.querySelector('#socialAccount [name=display_name]')?.focus();return;}
   if (a === 'account-edit') {state.editing = {...(state.accounts || []).find(x => x.account_id === id)};state.error = '';paint();return;}
   if (a === 'account-cancel') {state.editing = null;state.error = '';paint();return;}
@@ -194,6 +227,15 @@ export function createSocial({esc, request, notice, data, onBack}) {
    await showAccounts();
   } catch (err) { state.error = err.message;form.elements.access_token.value = '';paint(); }
  }
+ async function saveAccess(form) {
+  const f = new FormData(form), canRead = f.get('can_read') === 'on', canReply = f.get('can_reply') === 'on';
+  if (!canRead) {state.error = 'Select read access. Use Revoke access to remove an existing grant.';paint();return;}
+  try {
+   await request({action: 'social_access_set', firm_id: f.get('firm_id'), staff_id: f.get('staff_id'), can_read: canRead, can_reply: canReply,
+    expires_on: f.get('expires_on'), reason: f.get('reason')});
+   notice('Social inbox access saved.');return loadAccess(state.accessFirm);
+  } catch (e) {state.error = e.message;paint();}
+ }
  const unread = () => state.list.reduce((n, c) => n + Number(c.unread || 0), 0);
  function bind(doc = document) {
   doc.addEventListener('click', e => {
@@ -205,9 +247,13 @@ export function createSocial({esc, request, notice, data, onBack}) {
    if (e.target.id === 'socialSend') {e.preventDefault();void send(e.target);}
    if (e.target.id === 'socialLink') {e.preventDefault();void saveLink(e.target);}
    if (e.target.id === 'socialAccount') {e.preventDefault();void saveAccount(e.target);}
+   if (e.target.id === 'socialAccess') {e.preventDefault();void saveAccess(e.target);}
   });
   doc.addEventListener('input', e => {if (e.target.id === 'socialSearch' && layoutRef?.contains(e.target)) {state.query = e.target.value;paintList();}});
   doc.addEventListener('change', e => {
+   if (e.target.matches?.('[data-social-access-firm]')) {void loadAccess(e.target.value);return;}
+   if (e.target.matches?.('[data-social-access-staff]')) {state.accessStaff = e.target.value;paint();return;}
+   if (e.target.matches?.('#socialAccess [name=can_reply]') && e.target.checked) {const read=layoutRef?.querySelector('#socialAccess [name=can_read]');if(read)read.checked=true;}
    if (e.target.matches?.('[data-social-channel]') && state.editing) {
     const f = new FormData(e.target.form);
     state.editing = {...state.editing, channel: e.target.value, firm_id: f.get('firm_id'), display_name: f.get('display_name'), external_id: f.get('external_id'), business_account_id: f.get('business_account_id')};
@@ -216,6 +262,6 @@ export function createSocial({esc, request, notice, data, onBack}) {
   });
   doc.addEventListener('keydown', e => {if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.target.matches?.('#socialSend textarea')) {e.preventDefault();e.target.form.requestSubmit();}});
  }
- function reset() {Object.assign(state, {view: 'list', list: [], selected: null, thread: null, filter: 'All', query: '', accounts: null, editing: null, setup: null, canManage: false, sending: false, error: '', loaded: false});layoutRef = null;}
+ function reset() {Object.assign(state, {view: 'list', list: [], selected: null, thread: null, filter: 'All', query: '', accounts: null, editing: null, access: null, accessFirm: null, accessStaff: null, setup: null, hasAccess: false, canManage: false, sending: false, error: '', loaded: false});layoutRef = null;}
  return {paint, refresh, open, bind, reset, unread, allowed: () => socialAllowed(me().category_code), state};
 }

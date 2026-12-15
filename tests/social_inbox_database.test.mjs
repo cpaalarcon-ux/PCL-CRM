@@ -40,7 +40,7 @@ test('Social inbox: webhook stores messages, firm staff reply inside 24 hours, t
  assert.equal(raw.token_key_version,'K1');assert.ok(!raw.token_ciphertext.includes('zzzz'),'the token is stored encrypted');
  await assert.rejects(()=>as('PARTNER',()=>tx`select token_ciphertext from erp_private.social_accounts`),/permission denied/,'the API role cannot read token columns');
  const listed=await act('ASSISTANT',{action:'social_accounts_read'});
- assert.equal(listed.accounts.length,1);assert.equal(listed.accounts[0].has_token,true);assert.equal('token_ciphertext' in listed.accounts[0],false);assert.equal(listed.can_manage,false);
+ assert.equal(listed.accounts.length,0,'firm membership alone does not expose account details');assert.equal(listed.can_manage,false);
  assert.equal((await act('OUTSIDER',{action:'social_accounts_read'})).accounts.length,0,'staff of another firm do not see the account');
  const fbSaved=await act('PARTNER',{action:'social_account_save',firm_id:F,channel:'Facebook',external_id:'5550001112',display_name:'PCL Page',access_token:'EAAP'+'p'.repeat(50)});
 
@@ -56,7 +56,23 @@ test('Social inbox: webhook stores messages, firm staff reply inside 24 hours, t
  const unknown={object:'instagram',entry:[{id:'9990001112',messaging:[{sender:{id:'1231231231'},recipient:{id:'9990001112'},timestamp:Date.now(),message:{mid:'m_IG1',text:'Not connected'}}]}]};
  for(const e of parseWebhook(unknown))assert.equal(await store(e),null,'messages for an account that is not connected are dropped');
 
- // Who sees the inbox: the firm's Partner, Manager and Assistant. Not an Intern, a System Administrator, or staff of another firm.
+ // New staff have no external-message access until a Partner creates an explicit firm-scoped grant.
+ assert.equal((await act('ASSISTANT',{action:'social_list'})).conversations.length,0,'firm membership alone does not grant social inbox access');
+ const [waStored]=await tx`select conversation_id from erp_private.social_conversations where contact_id='254712345678'`;
+ await assert.rejects(()=>act('ASSISTANT',{action:'social_send',conversation_id:waStored.conversation_id,body:'No grant'}),/not available|Reply access/);
+ await assert.rejects(()=>act('MANAGER',{action:'social_access_set',firm_id:F,staff_id:actors.ASSISTANT.staff_id,can_read:true,can_reply:true,expires_on:'2027-12-01',reason:'Coverage for firm messages'}),/Only a Partner/);
+ await assert.rejects(()=>act('PARTNER',{action:'social_access_set',firm_id:F,staff_id:actors.OUTSIDER.staff_id,can_read:true,can_reply:true,expires_on:'2027-12-01',reason:'Cross firm grant attempt'}),/active Manager, Supervisor or Assistant staff assigned to this firm/);
+ await act('PARTNER',{action:'social_access_set',firm_id:F,staff_id:actors.ASSISTANT.staff_id,can_read:true,can_reply:true,expires_on:'2027-12-01',reason:'Coverage for firm messages'});
+ await act('PARTNER',{action:'social_access_set',firm_id:F,staff_id:actors.MANAGER.staff_id,can_read:true,can_reply:false,expires_on:'2027-12-01',reason:'Read only review cover'});
+ const grantedAccounts=await act('ASSISTANT',{action:'social_accounts_read'});
+ assert.equal(grantedAccounts.accounts.length,2);assert.equal(grantedAccounts.accounts[0].has_token,true);assert.equal('token_ciphertext' in grantedAccounts.accounts[0],false);
+ const access=await act('PARTNER',{action:'social_access_read',firm_id:F});
+ assert.equal(access.staff.find(s=>s.staff_id===actors.ASSISTANT.staff_id).can_reply,true);
+ assert.equal(access.staff.find(s=>s.staff_id===actors.MANAGER.staff_id).can_reply,false);
+ await tx`update erp_private.social_staff_access set expires_on=(now() at time zone 'Africa/Nairobi')::date-1 where staff_id=${actors.ASSISTANT.staff_id}`;
+ assert.equal((await act('ASSISTANT',{action:'social_list'})).conversations.length,0,'an expired grant stops showing messages');
+ await tx`update erp_private.social_staff_access set expires_on=(now() at time zone 'Africa/Nairobi')::date+300 where staff_id=${actors.ASSISTANT.staff_id}`;
+ // Who sees the inbox: the firm's Partner and explicitly granted staff. Not an Intern, System Administrator, or staff of another firm.
  let list=await act('ASSISTANT',{action:'social_list'});
  assert.equal(list.conversations.length,2);
  const waConv=list.conversations.find(c=>c.channel==='WhatsApp');
@@ -67,6 +83,8 @@ test('Social inbox: webhook stores messages, firm staff reply inside 24 hours, t
  // Opening clears unread; the reply goes to the WhatsApp Cloud API with the decrypted token and is recorded as Sent.
  const thread=await act('MANAGER',{action:'social_messages',conversation_id:waConv.conversation_id});
  assert.equal(thread.messages.length,1);assert.equal(thread.messages[0].body,'Hello, is my VAT return filed?');
+ assert.equal(thread.conversation.can_reply,false,'read-only staff can inspect the thread but cannot reply');
+ await assert.rejects(()=>act('MANAGER',{action:'social_send',conversation_id:waConv.conversation_id,body:'Not allowed'}),/Reply access/);
  assert.equal((await act('ASSISTANT',{action:'social_list'})).conversations.find(c=>c.channel==='WhatsApp').unread,0);
  await assert.rejects(()=>act('ASSISTANT',{action:'social_send',conversation_id:waConv.conversation_id,body:'   '}),/Write a reply/);
  const sent=await act('ASSISTANT',{action:'social_send',conversation_id:waConv.conversation_id,body:'Yes, it was filed today.'});
@@ -90,7 +108,7 @@ test('Social inbox: webhook stores messages, firm staff reply inside 24 hours, t
  // Facebook replies use the Page token on /me/messages.
  reply={status:200,json:{recipient_id:'7788990011',message_id:'m_FBOUT'}};
  const fbConv=list.conversations.find(c=>c.channel==='Facebook');
- assert.equal((await act('MANAGER',{action:'social_send',conversation_id:fbConv.conversation_id,body:'Thanks for writing'})).ok,true);
+ assert.equal((await act('ASSISTANT',{action:'social_send',conversation_id:fbConv.conversation_id,body:'Thanks for writing'})).ok,true);
  assert.match(calls.at(-1).url,/\/me\/messages$/);
  assert.deepEqual(JSON.parse(calls.at(-1).init.body),{recipient:{id:'7788990011'},messaging_type:'RESPONSE',message:{text:'Thanks for writing'}});
 
@@ -104,7 +122,11 @@ test('Social inbox: webhook stores messages, firm staff reply inside 24 hours, t
  await act('PARTNER',{action:'social_conversation_update',conversation_id:waConv.conversation_id,client_id:C,contact_name:'Fictional Director'});
  const linked=(await act('PARTNER',{action:'social_list'})).conversations.find(c=>c.conversation_id===waConv.conversation_id);
  assert.equal(linked.client_name,'Fictional Social Client Ltd');assert.equal(linked.contact_name,'Fictional Director');
- await assert.rejects(()=>act('OUTSIDER',{action:'social_conversation_update',conversation_id:waConv.conversation_id,client_id:null}),/not available/);
+ await assert.rejects(()=>act('OUTSIDER',{action:'social_conversation_update',conversation_id:waConv.conversation_id,client_id:null}),/not available|Reply access/);
+ const grant=access.staff.find(s=>s.staff_id===actors.ASSISTANT.staff_id);
+ await act('PARTNER',{action:'social_access_revoke',access_id:grant.access_id,reason:'Temporary cover ended'});
+ assert.equal((await act('ASSISTANT',{action:'social_list'})).conversations.length,0,'revoking a grant removes inbox access immediately');
+ await assert.rejects(()=>act('ASSISTANT',{action:'social_send',conversation_id:waConv.conversation_id,body:'After revoke'}),/not available|Reply access/);
 
  // Changing the account ID without a new token is refused (the token is sealed to the account ID); a moved ID with chats is refused.
  const acc=(await act('PARTNER',{action:'social_accounts_read'})).accounts.find(a=>a.account_id===saved.account_id);
@@ -113,6 +135,6 @@ test('Social inbox: webhook stores messages, firm staff reply inside 24 hours, t
  // Switching the account off stops replies and drops new messages for it.
  await act('PARTNER',{action:'social_account_save',account_id:acc.account_id,revision:acc.revision,firm_id:F,channel:'WhatsApp',external_id:'1098765432',display_name:'PCL WhatsApp',is_active:false});
  await tx`update erp_private.social_conversations set last_inbound_at=now() where conversation_id=${waConv.conversation_id}`;
- await assert.rejects(()=>act('ASSISTANT',{action:'social_send',conversation_id:waConv.conversation_id,body:'Off'}),/switched off/);
+ await assert.rejects(()=>act('PARTNER',{action:'social_send',conversation_id:waConv.conversation_id,body:'Off'}),/switched off/);
  assert.ok(fbSaved.account_id);
 });
