@@ -95,6 +95,7 @@ test('Social tab helpers and wiring',()=>{
  assert.match(ui,/Manage staff access/,'Partners can open the staff allowlist');
  assert.match(ui,/Read-only access/,'read-only staff are shown that replying is disabled');
  assert.match(read('staff-messenger.mjs'),/data-id="social">Social/);
+ assert.match(read('staff-messenger.mjs'),/staff-messenger-social\.mjs\?v=2/,'the new staff access screen bypasses the cached module');
  const sql=read('supabase/migrations/20261230150000_social_inbox_meta.sql');
  assert.doesNotMatch(sql,/GRANT SELECT ON erp_private\.social_accounts TO erp_api/,'token columns are never granted to the API role');
  const acl=read('supabase/migrations/20261231120000_partner_managed_social_access.sql');
