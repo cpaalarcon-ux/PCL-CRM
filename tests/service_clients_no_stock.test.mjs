@@ -28,7 +28,7 @@ test('the browser and the server use the same service packs, and the set-up chec
  assert.equal(service.status,'done');assert.match(service.statusText,/No stock/);assert.deepEqual(service.btns,[]);
  const mixed=setupSteps({r:{client:{},activities:[consult,shop]}}).find(s=>s.key==='stock');
  assert.equal(mixed.status,'todo');assert.ok(mixed.btns.length);
- const migration=fs.readFileSync(new URL('../supabase/migrations/20261230100000_service_clients_no_stock.sql',import.meta.url),'utf8');
+ const migration=fs.readFileSync(new URL('../supabase/migrations/20270102100000_service_clients_no_stock.sql',import.meta.url),'utf8');
  assert.match(migration,/pack_code='Consultancy'/);assert.match(migration,/p_code<>'50150'/);
 });
 
