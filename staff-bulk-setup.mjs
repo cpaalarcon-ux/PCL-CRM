@@ -11,7 +11,7 @@ export function buildPayload(state){
  if(state.operation==='SECTIONS_SEND')return {operation:'SECTIONS_SEND',source_kind:state.source_kind||'',source_note:state.source_note||'',rows};
  if(state.operation==='ENGAGEMENT_TEAM')return {operation:'ENGAGEMENT_TEAM',team_staff:state.team_staff||'',rows};
  if(state.operation==='CHART_PROPOSE')return {operation:'CHART_PROPOSE',effective_from:state.effective_from,note:state.note||'',rows};
- if(state.operation==='CHART_APPROVE')return {operation:'CHART_APPROVE',review_note:state.review_note||'',books_pack_reviewed:state.books_pack_reviewed===true,rows};
+ if(state.operation==='CHART_APPROVE')return {operation:'CHART_APPROVE',review_note:state.review_note||'',books_pack_reviewed:state.books_pack_reviewed===true,...(String(state.self_approval_reason||'').trim()?{self_approval_reason:String(state.self_approval_reason).trim()}:{}),rows};
  return {operation:'PAYROLL_RETURNS',return_codes:state.return_codes||[],effective_from:state.effective_from,note:state.note||'',rows};
 }
 // A preview counts only for exactly what was previewed: change anything and the apply button switches off again.
@@ -70,11 +70,15 @@ export function optionsHtml(opts,{esc=e0}={}){
    <label class="full">Why you are approving (at least 10 characters)<input name="review_note" required minlength="10" maxlength="2000"></label>
    <label class="check full"><input type="checkbox" name="books_pack_reviewed"> I have reviewed the Books set-up pack (stock settings, stock categories and VAT categories) for these clients</label>
    <p class="muted full">Only a Manager or Partner who did not prepare the chart can approve it. A chart prepared by an Assistant needs a check first. A client whose stock settings are incomplete is listed below: approve that chart on its own, with a reason.</p>
+   <details class="full"><summary>Partner override: approve charts I prepared myself</summary>
+    <p class="info">Use this only when no other Manager or Partner can review. Charts you prepared are then approved as a <b>Partner self-approval</b>, not an independent review: each one is recorded with your name and this reason, flagged on the chart and listed under Partner self-approvals for quality review. Charts prepared by others are reviewed in the ordinary way. Partners only.</p>
+    <label class="full">Why no one else can review these charts (at least 20 characters)<textarea name="self_approval_reason" minlength="20" maxlength="2000"></textarea></label>
+   </details>
   </fieldset>
   <div class="full"><label>Find a client<input type="search" id="bulkSearch" placeholder="Type part of a name"></label>
    <div class="actions"><button type="button" data-bulk="all">Tick all shown</button><button type="button" data-bulk="none">Clear ticks</button><span id="bulkCount" class="muted"></span></div>
    <div class="scroll" id="bulkClients">${clientRows(opts.clients||[],{esc})}</div></div>
-  <div class="actions full"><button type="button" class="primary" data-bulk="preview">Preview</button><button type="button" data-bulk="runs">Past runs</button></div>
+  <div class="actions full"><button type="button" class="primary" data-bulk="preview">Preview</button><button type="button" data-bulk="runs">Past runs</button><button type="button" data-bulk="self-approvals">Partner self-approvals</button></div>
   <div id="bulkResults" class="full" aria-live="polite"></div>
  </form>`;
 }
@@ -100,6 +104,12 @@ export function runsHtml(res,{esc=e0}={}){
  if(!res.runs.length)return '<p class="muted">No bulk run has been made yet.</p>';
  return `<div class="scroll"><table id="bulkRuns"><thead><tr><th>When</th><th>What</th><th>By</th><th>Applied</th><th>Not applied</th><th></th></tr></thead><tbody>${res.runs.map(r=>`<tr><td>${esc(String(r.created_at).slice(0,16).replace('T',' '))}</td><td>${esc(r.operation_label)}</td><td>${esc(r.created_by_name||'')}</td><td>${esc(r.applied_count)}</td><td>${esc(r.skipped_count)}</td><td><button type="button" data-bulk="run" data-id="${esc(r.run_id)}">Open</button></td></tr>`).join('')}</tbody></table></div>`;
 }
+// Quality review list of Partner self-approval overrides (charts, tax profiles, opening TBs).
+export function selfApprovalsHtml(res,{esc=e0}={}){
+ const head=`<p class="info">${esc(res.note||'')}</p>`;
+ if(!res.overrides.length)return head+'<p class="muted">No Partner self-approval has been recorded.</p>';
+ return head+`<div class="scroll"><table id="bulkSelfApprovals"><thead><tr><th>When</th><th>Client</th><th>Item</th><th>Partner</th><th>Reason</th></tr></thead><tbody>${res.overrides.map(r=>`<tr><td>${esc(String(r.created_at).slice(0,16).replace('T',' '))}</td><td>${esc(r.company_name)}</td><td>${esc(r.kind_label)}<small>${esc(r.record_label)}</small></td><td>${esc(r.partner_name||'')}</td><td>${esc(r.reason)}</td></tr>`).join('')}</tbody></table></div>`;
+}
 export function runHtml(res,{esc=e0}={}){
  const results=res.rows.map(r=>({row_no:r.row_no,client_id:r.client_id,client_label:r.client_label,item:r.item,outcome:r.outcome,reason:r.reason,note:r.record_ref?'Record '+String(r.record_ref).slice(0,8):null}));
  return `<p><b>${esc(res.run.operation_label)}</b><br><span class="muted">${esc(String(res.run.created_at).slice(0,16).replace('T',' '))} by ${esc(res.run.created_by_name||'')}</span></p>`+resultsHtml({applied:true,results,summary:{total:res.summary.total,ready:res.summary.applied,skipped:res.summary.skipped}},{esc});
@@ -112,7 +122,7 @@ export function createBulkSetupUI(ctx){
  const picked=()=>[...host().querySelectorAll('[data-bulk-pick]:checked')].map(x=>{const id=x.dataset.bulkPick,c=opts.clients.find(y=>y.client_id===id),firm=host().querySelector(`[data-bulk-firm="${id}"]`)?.value||'';return {client_id:id,client_label:c?.company_name||null,firm_id:firm||(c?.firms?.length===1?c.firms[0].firm_id:'')};});
  function state(){
   const f=new FormData(host().querySelector('#bulkForm')),o=f.get('operation')||'';
-  return {operation:o,template_id:f.get('template_id')||'',service_code:f.get('service_code')||'',period_start:f.get('period_start')||'',period_end:f.get('period_end')||'',scope:f.get('scope')||'',responsible_staff:f.get('responsible_staff')||'',reviewer_staff:f.get('reviewer_staff')||'',return_codes:f.getAll('return_codes'),effective_from:f.get('effective_from')||'',note:f.get('note')||'',review_note:f.get('review_note')||'',books_pack_reviewed:f.get('books_pack_reviewed')==='on',rule_based:f.get('rule_based')==='on',source_kind:f.get('source_kind')||'',source_note:f.get('source_note')||'',team_staff:f.get('team_staff')||'',selected:picked()};
+  return {operation:o,template_id:f.get('template_id')||'',service_code:f.get('service_code')||'',period_start:f.get('period_start')||'',period_end:f.get('period_end')||'',scope:f.get('scope')||'',responsible_staff:f.get('responsible_staff')||'',reviewer_staff:f.get('reviewer_staff')||'',return_codes:f.getAll('return_codes'),effective_from:f.get('effective_from')||'',note:f.get('note')||'',review_note:f.get('review_note')||'',books_pack_reviewed:f.get('books_pack_reviewed')==='on',self_approval_reason:f.get('self_approval_reason')||'',rule_based:f.get('rule_based')==='on',source_kind:f.get('source_kind')||'',source_note:f.get('source_note')||'',team_staff:f.get('team_staff')||'',selected:picked()};
  }
  const sync=()=>{const h=host(),o=h.querySelector('[name=operation]').value;
   for(const fs of h.querySelectorAll('fieldset[data-op]')){const on=fs.dataset.op===o;fs.hidden=!on;for(const i of fs.querySelectorAll('input,select,textarea'))i.disabled=!on;}
@@ -137,6 +147,7 @@ export function createBulkSetupUI(ctx){
    else if(k==='preview')await preview();
    else if(k==='apply')await apply();
    else if(k==='runs'){try{const r=await request({action:'bulk_setup_runs_read'});h.querySelector('#bulkResults').innerHTML='<h3>Past runs</h3>'+runsHtml(r,{esc});}catch(err){notice(err.message,true);}}
+   else if(k==='self-approvals'){try{const r=await request({action:'bulk_setup_self_approvals_read'});h.querySelector('#bulkResults').innerHTML='<h3>Partner self-approvals</h3>'+selfApprovalsHtml(r,{esc});}catch(err){notice(err.message,true);}}
    else if(k==='run'){try{const r=await request({action:'bulk_setup_run_read',run_id:b.dataset.id});h.querySelector('#bulkResults').innerHTML='<h3>Run</h3>'+runHtml(r,{esc});}catch(err){notice(err.message,true);}}
   };
  }

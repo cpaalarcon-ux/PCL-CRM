@@ -3,6 +3,7 @@
 // inside a savepoint), so a row that passes here is applied exactly as if it had been done by hand, and a row that fails never blocks the others.
 import {RETURNS,RETURN_CODES} from './export-profile-rules.mjs';
 import {sourceProblem} from './setup-review-rules.mjs';
+import {selfApprovalReason} from './self-approval-rules.mjs';
 export const MAX_ROWS=200;
 export const OPERATIONS=Object.freeze({
  ENGAGEMENT:'Set up a service for several clients (from an approved service template)',
@@ -50,7 +51,11 @@ export function expandRun(p){
  }else if(op==='CHART_APPROVE'){
   const note=clean(p.review_note);
   if(note.length<10||note.length>2000)return {problem:'Write why you are approving these charts, in at least 10 characters.'};
-  common={operation:op,review_note:note,books_pack_reviewed:p.books_pack_reviewed===true};
+  // Partner self-approval override: optional. When given, charts the Partner prepared are approved as self-approvals with this reason;
+  // charts prepared by someone else are reviewed in the ordinary way.
+  const selfReason=clean(p.self_approval_reason);
+  if(selfReason){const problem=selfApprovalReason(selfReason);if(problem)return {problem};}
+  common={operation:op,review_note:note,books_pack_reviewed:p.books_pack_reviewed===true,...(selfReason?{self_approval_reason:selfReason}:{})};
   items=[CHART_ITEM];
  }else if(op==='ENGAGEMENT_ACTIVATE'||op==='KYC_VERIFY'){
   const note=clean(p.review_note);

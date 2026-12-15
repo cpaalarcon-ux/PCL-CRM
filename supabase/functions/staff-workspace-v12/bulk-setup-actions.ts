@@ -15,10 +15,11 @@ import {improvementAction} from './improvement-actions.ts';
 import {activityFromSetupFacts} from './onboarding-activity-rules.mjs';
 import {protectedSetupClients} from './setup-protection.ts';
 import {today} from './suite-actions.ts';
+import {selfApprovalList} from './self-approval.ts';
 // Build 2842: bulk client set-up. One choice is applied to many clients. Every row goes through the existing single-client action inside its own savepoint, so a row that passes
 // is applied exactly as if a Manager had done it by hand, a row that fails changes nothing and is listed with its reason, and independent review is unchanged (a bulk run approves
 // nothing and posts nothing). The preview runs the same checks and writes nothing. The audit record is in bulk_setup_runs and bulk_setup_rows (20261118100000_bulk_setup.sql).
-const ACTIONS=['bulk_setup_options','bulk_setup_preview','bulk_setup_apply','bulk_setup_runs_read','bulk_setup_run_read'];
+const ACTIONS=['bulk_setup_options','bulk_setup_preview','bulk_setup_apply','bulk_setup_runs_read','bulk_setup_run_read','bulk_setup_self_approvals_read'];
 const LEADERS=['PARTNER','MANAGER'];
 class Rollback extends Error{}
 const plain=(e:any,fallback:string)=>e?.status?String(e.message):e?.code==='23505'?'A record already exists for this client and item.':e?.code==='23514'||e?.code==='42501'?String(e.message||fallback):fallback;
@@ -150,11 +151,13 @@ async function runRow(tx:any,a:any,common:any,row:any,keep:boolean){
  }
  if(common.operation==='CHART_APPROVE'){
   // The same review a Manager or Partner makes by hand: a different person from the preparer, a check first for an Assistant's chart, and the stock-settings reason when they are incomplete.
-  const d=(await tx`select version_id,revision from erp_private.client_chart_versions where client_id=${c.client_id} and status='Draft' order by prepared_at desc limit 1`)[0];
+  const d=(await tx`select version_id,revision,prepared_by from erp_private.client_chart_versions where client_id=${c.client_id} and status='Draft' order by prepared_at desc limit 1`)[0];
   if(!d)return {ok:false,reason:'No chart is waiting for review for this client.'};
-  const r=await attempt(tx,keep,t=>clientChartAction(t,a,{action:'v3_client_chart_review',version_id:d.version_id,revision:String(d.revision),status:'Approved',review_note:common.review_note,books_pack_reviewed:keep?common.books_pack_reviewed:true}));
+  // A Partner override reason is passed only for the charts this Partner prepared; every other chart gets the ordinary review.
+  const self=d.prepared_by===a.staff_id&&!!common.self_approval_reason;
+  const r=await attempt(tx,keep,t=>clientChartAction(t,a,{action:'v3_client_chart_review',version_id:d.version_id,revision:String(d.revision),status:'Approved',review_note:common.review_note,books_pack_reviewed:keep?common.books_pack_reviewed:true,...(self?{self_approval_reason:common.self_approval_reason}:{})}));
   if(!r.ok)return r;
-  return {ok:true,out:{record_ref:String(d.version_id),note:keep?'Chart approved':'Would be approved'}};
+  return {ok:true,out:{record_ref:String(d.version_id),note:self?(keep?'Chart approved as a Partner self-approval':'Would be approved as a Partner self-approval'):(keep?'Chart approved':'Would be approved')}};
  }
  const r=await attempt(tx,keep,t=>clientChoicesAction(t,a,{action:'client_setup_returns_choose',client_id:c.client_id,return_code:row.input.return_code,effective_from:common.effective_from,note:common.note}));
  if(!r.ok)return r;
@@ -177,6 +180,8 @@ export async function bulkSetupAction(tx:any,a:any,p:any):Promise<any>{
   const runs=await tx`select r.run_id,r.operation,r.row_count,r.applied_count,r.skipped_count,r.created_at,erp_private.staff_name(r.created_by) created_by_name from erp_private.bulk_setup_runs r order by r.created_at desc limit 50`;
   return {runs:runs.map((r:any)=>({...r,operation_label:OPERATIONS[r.operation as keyof typeof OPERATIONS]}))};
  }
+ // Quality review: every Partner self-approval override (charts, tax profiles, opening TBs), newest first.
+ if(p.action==='bulk_setup_self_approvals_read')return await selfApprovalList(tx,p);
  if(p.action==='bulk_setup_run_read'){
   const id=uuid(p.run_id);const run=(await tx`select r.*,erp_private.staff_name(r.created_by) created_by_name from erp_private.bulk_setup_runs r where r.run_id=${id}`)[0];if(!run)fail(404,'That run was not found.');
   const rows=await tx`select row_no,client_id,client_label,item,outcome,reason,record_ref from erp_private.bulk_setup_rows where run_id=${id} order by row_no`;
