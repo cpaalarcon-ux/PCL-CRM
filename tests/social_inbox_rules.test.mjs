@@ -1,8 +1,8 @@
 // Social inbox rules: Meta webhook signature and handshake, payload parsing, reply window, Graph API request, and the wiring.
-import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';import {createHmac} from 'node:crypto';
+import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';import {createHmac} from 'node:crypto';import {JSDOM} from 'jsdom';
 import {validSignature,verifyHandshake,parseWebhook,replyWindow,checkReplyText,sendRequest,readSendResult,socialPushPayload,graphVersion,DEFAULT_GRAPH_VERSION} from '../supabase/functions/staff-workspace-v12/social-rules.mjs';
 import {handleMetaWebhook,META_WEBHOOK_PATH} from '../supabase/functions/staff-workspace-v12/social-webhook.mjs';
-import {contactLabel,windowNote,filterConversations,socialAllowed} from '../staff-messenger-social.mjs';
+import {contactLabel,windowNote,filterConversations,socialAllowed,createSocial} from '../staff-messenger-social.mjs';
 import {areaForStaffAction} from '../supabase/functions/staff-workspace-v12/staff-access-control.mjs';
 import {rightsForRequest,defaultActionRights} from '../supabase/functions/staff-workspace-v12/staff-action-rights.mjs';
 const root=path.resolve(import.meta.dirname,'..'),read=f=>fs.readFileSync(path.join(root,f),'utf8');
@@ -81,16 +81,67 @@ test('Social tab helpers and wiring',()=>{
  assert.deepEqual(filterConversations(list,'Unread','').map(c=>c.contact_name),['Ann']);
  assert.deepEqual(filterConversations(list,'All','fictional').map(c=>c.contact_name),['Bob']);
  assert.equal(socialAllowed('INTERN'),false);assert.equal(socialAllowed('ADMIN'),false);assert.equal(socialAllowed('ASSISTANT'),true);
- for(const a of ['social_list','social_send','social_account_save'])assert.equal(areaForStaffAction(a),'communications');
+ for(const a of ['social_list','social_send','social_account_save','social_access_read','social_access_set','social_access_revoke'])assert.equal(areaForStaffAction(a),'communications');
  assert.deepEqual(rightsForRequest({action:'social_send'},'communications'),['social.view','social.create']);
  assert.ok(defaultActionRights('PARTNER').includes('social.connect'));assert.ok(!defaultActionRights('MANAGER').includes('social.connect'));
+ assert.deepEqual(rightsForRequest({action:'social_access_set'},'communications'),['socialaccess.view','socialaccess.grant']);
+ assert.ok(defaultActionRights('PARTNER').includes('socialaccess.grant'));assert.ok(!defaultActionRights('ASSISTANT').includes('socialaccess.grant'));
  assert.equal(read('staff-action-rights.mjs'),read('supabase/functions/staff-workspace-v12/staff-action-rights.mjs'),'browser and Edge copies stay identical');
  const index=read('supabase/functions/staff-workspace-v12/index.ts');
  assert.match(index,/const social=await socialAction\(tx,a,p\);if\(social!==undefined\)return social;/);
  assert.ok(index.indexOf('META_WEBHOOK_PATH.test')<index.indexOf("const origin=req.headers.get('origin')"),'the webhook is routed before the staff sign-in and origin checks');
  const ui=read('staff-messenger-social.mjs');
  assert.doesNotMatch(ui,/token_ciphertext|META_APP_SECRET/,'no secret reaches browser code');
- assert.match(read('staff-messenger.mjs'),/data-id="social">Social/);
+ assert.match(ui,/Manage staff access/,'Partners can open the staff allowlist');
+ assert.match(ui,/Read-only access/,'read-only staff are shown that replying is disabled');
+ assert.doesNotMatch(read('staff-messenger.mjs'),/data-id="social">Social/,'client messages are separate from internal staff chat');
+ assert.match(read('staff-messenger.mjs'),/staff-messenger-social\.mjs\?v=20261215-account-form-stability/,'the account form fix bypasses the cached module');
+ assert.match(read('staff-suite.mjs'),/Client Inbox/,'staff can open a dedicated client inbox under Communications');
+ assert.match(read('staff-settings-layout.mjs'),/appsChannelsCard:'integrations'/,'Apps & Channels has its own Settings entry');
  const sql=read('supabase/migrations/20261230150000_social_inbox_meta.sql');
  assert.doesNotMatch(sql,/GRANT SELECT ON erp_private\.social_accounts TO erp_api/,'token columns are never granted to the API role');
+ const acl=read('supabase/migrations/20261231120000_partner_managed_social_access.sql');
+ assert.match(acl,/social_staff_allowed/,'message access is checked by the database allowlist');
+ assert.match(acl,/social_can_reply\(c\.firm_id\)/,'sending and conversation edits require reply access');
+ assert.match(acl,/Only a Partner can manage Social inbox access/,'only Partners can grant and revoke access');
+ assert.match(acl,/expires_on >= \(now\(\) AT TIME ZONE 'Africa\/Nairobi'\)::date/,'expired grants stop working in the database');
+ const accountAcl=read('supabase/migrations/20270101090000_account_scoped_social_access.sql');
+ assert.match(accountAcl,/social_account_allowed\(account_id,false\)/,'conversation access is enforced per connected account');
+ assert.match(accountAcl,/social_staff_allowed\(s\.staff_id,a\.account_id,false\)/,'push notifications are scoped to authorized accounts');
+ assert.match(accountAcl,/social_can_reply\(uuid\) FROM PUBLIC,anon,authenticated,service_role,erp_api/,'the unsafe firm-wide authorization helper is no longer callable by the API');
+ assert.match(accountAcl,/social_access_set\(p_firm uuid/,'the Partner access form keeps the existing database function signature');
+ assert.match(accountAcl,/WHERE account_id=p_firm/,'the Partner access form saves per-account grants');
 });
+
+test('an account form stays steady through refreshes and clears old credentials on channel change',async()=>{
+ const dom=new JSDOM('<div id="layout"></div>'),doc=dom.window.document,layout=doc.querySelector('#layout');
+ const request=async({action})=>action==='social_accounts_read'
+  ? {accounts:[],can_manage:true,setup:{webhook:true,vault:true}}
+  : action==='social_list' ? {conversations:[],can_manage:true,has_access:true,setup:{webhook:true,vault:true}}
+   : {};
+ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const ui=createSocial({esc,request,notice:()=>{},data:()=>({me:{category_code:'PARTNER'},firms:[{firm_id:'acpa-id',firm_code:'ACPA',legal_name:'Alarcon Certified Public Accountants'}]}),onBack:()=>{}});
+ ui.paint(layout);ui.bind(doc);await ui.openAccounts();
+ layout.querySelector('[data-social="account-new"]').click();
+ const form=layout.querySelector('#socialAccount');
+ form.elements.display_name.value='ACPA WhatsApp';form.elements.external_id.value='1431351410069902';
+ form.elements.business_account_id.value='1505224308117692';form.elements.access_token.value='test-system-user-token';
+ form.elements.display_name.focus();
+ await ui.refresh();await ui.refresh();
+ assert.equal(layout.querySelector('#socialAccount'),form,'background refreshes do not replace the active form');
+ assert.equal(doc.activeElement,form.elements.display_name,'typing focus remains in place');
+ assert.equal(form.elements.display_name.value,'ACPA WhatsApp');
+ assert.equal(form.elements.external_id.value,'1431351410069902');
+ assert.equal(form.elements.business_account_id.value,'1505224308117692');
+ assert.equal(form.elements.access_token.value,'test-system-user-token');
+ assert.equal(form.elements.access_token.getAttribute('value'),null,'the token stays out of rendered markup');
+
+ form.elements.channel.value='Facebook';form.elements.channel.dispatchEvent(new dom.window.Event('change',{bubbles:true}));
+ const switched=layout.querySelector('#socialAccount');
+ assert.equal(switched.elements.channel.value,'Facebook');
+ assert.equal(switched.elements.display_name.value,'','a channel change clears channel-specific account details');
+ assert.equal(switched.elements.external_id.value,'');
+ assert.equal(switched.elements.business_account_id.value,'');
+ assert.equal(switched.elements.access_token.value,'','a token for the old channel is discarded');
+});
+

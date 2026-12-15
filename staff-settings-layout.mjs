@@ -10,7 +10,7 @@ export const SETTINGS_TABS=Object.freeze([
  {code:'accounting',label:'Accounting & Tax Rules',about:'Chart of accounts, routing codes, starter rules, tax rules and KRA due dates.'},
  {code:'templates',label:'Upload & Export Templates',about:'Statutory file layouts (NSSF, SHIF, P10) and the upload templates in Resources.'},
  {code:'payroll',label:'Payroll Configuration',about:'Payroll set-up that applies to every client.'},
- {code:'integrations',label:'Integrations',about:'Connected services.'},
+ {code:'integrations',label:'Apps & Channels',about:'Partner-managed client communication accounts, staff access and connection status.'},
  {code:'records',label:'Records & Audit History',about:'Reference documents, the payroll access log and the measurement register.'}
 ]);
 
@@ -19,6 +19,7 @@ export const CARD_TAB=Object.freeze({
  overviewFeedsCard:'overview',settingsHub:'overview',
  staffRatesCard:'firm',handlingFirmsCard:'firm',
  taxRoleCard:'access',
+ appsChannelsCard:'integrations',
  templateLibraryCard:'services',eligibilityCard:'services',
  chartCard:'accounting',starterConfirmCard:'accounting',taxRatesCard:'accounting',deadlineCard:'accounting',dueBacklogCard:'accounting',
  exportProfilesCard:'templates',
