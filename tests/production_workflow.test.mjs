@@ -12,6 +12,7 @@ const prod = fs.readFileSync(new URL('../.github/workflows/production-backend-de
 const staging = fs.readFileSync(new URL('../.github/workflows/staging-backend-deploy.yml', import.meta.url), 'utf8');
 const hosted = fs.readFileSync(new URL('../.github/workflows/staging-hosted-uat.yml', import.meta.url), 'utf8');
 const browser = fs.readFileSync(new URL('../.github/workflows/staging-browser-uat.yml', import.meta.url), 'utf8');
+const migrationPlan = fs.readFileSync(new URL('../scripts/production-migration-plan.mjs', import.meta.url), 'utf8');
 const REF = 'yfjiculexbzpkvtapudk';
 
 test('production workflow needs the production environment, a typed confirmation and main only', () => {
@@ -42,7 +43,8 @@ test('production requires green staging checks, migration safety and the same fu
   assert.match(prod, /Staging browser UAT/);
   assert.match(prod, /Staging hosted check/);
   assert.match(prod, /db push --linked --dry-run/);
-  assert.match(prod, /older than the last applied production migration/);
+  assert.match(migrationPlan, /older than the last applied production migration/);
+  assert.match(prod, /steps\.migration_plan\.outputs\.include_all/);
   assert.match(prod, /functions deploy staff-workspace-v12 --project-ref "\$PROJECT_REF" --no-verify-jwt/);
 });
 
