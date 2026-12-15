@@ -55,7 +55,7 @@ import {createAuditUI} from './staff-audit.mjs?v=20261110-taxrole-v3&rev=2026111
 import {createSetupGuideUI} from './staff-setup-guide.mjs?v=20261118-ready-v1&subopt=20261130-v2';
 import {currentReportingMonth,previousReportingMonthStart,monthEndDate} from './staff-reporting-calendar.mjs?v=20261102-reporting-calendar-v1';
 import {tabsFor,normaliseTab,STAFF_TABS,tabBarHtml,bindTabKeys,reachLine,emptyPeople,roleSummaryHtml,filterBarHtml,bindStaffFilter,accessPaneHtml,approvalsPaneHtml} from './staff-access-screen.mjs?v=20261211-screen&approvals=1';
-import {renderAccessGuide,categoryProfileBlock} from './staff-access-guide.mjs?v=20261106-rights-v1&reset=20261122-v1&cat=20261209-profile';
+import {renderAccessGuide,categoryProfileBlock} from './staff-access-guide.mjs?v=20261106-rights-v1&reset=20261122-v1&cat=20261209-profile&self-approval=1';
 import {STAFF_ACCESS_AREAS,defaultStaffAreas,effectiveStaffAreas} from './staff-access-control.mjs?v=20261105-check-v1';
 import {ACTION_RIGHTS,canUseAction,hasVisibleActionGroup} from './staff-action-rights.mjs?v=20261122-workload-v1&rf=20261209-review-floor&setupassignments=1&ownerpin=1';
 import {STAFF_RIGHTS} from './staff-rights-catalog.mjs?v=20261118-approval-board-v1&ownerpin=1&prior-period=5&credit-note-review=1';

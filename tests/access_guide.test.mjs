@@ -34,7 +34,7 @@ test('described approval boundaries remain present in server handlers',()=>{
  assert.match(ledger,/activated=await activateJournalMappings\(tx,a,project\.client_id,j,l,/);
  assert.match(accounting,/if\(p\.action==='accounting_account_approve'\)\{if\(a\.category_code!=='PARTNER'\)/);
  assert.match(ledger,/import \{isPreparationParticipant,openingImportDecision\} from '\.\/workflow-gate-rules\.mjs';/);
- assert.match(ledger,/else\{leader\(a\);if\(j\.status!=='Submitted'\|\|isPreparationParticipant\(a\.staff_id,j\.prepared_by,j\.last_prepared_by\)\)/);
+ assert.match(ledger,/const selfReason=overrideRequested\(p\),own=isPreparationParticipant\(a\.staff_id,j\.prepared_by,j\.last_prepared_by\);\s*if\(j\.status!=='Submitted'\|\|\(own&&!\(selfReason&&j\.kind==='Opening'&&p\.status==='Posted'\)\)\)fail\(403/,'the preparer posts only an Opening TB, only under the Partner override');
  assert.match(ledger,/choice\(p\.status,\['Posted','Returned'\]\)/);
  assert.match(periods,/const reviewer=\(a:any\)=>\['PARTNER','MANAGER','SUPERVISOR'\]/);
  assert.match(audit,/if\(a\.category_code!=='PARTNER'\)fail\(403,'Only the Engagement Partner can approve the audit file\.'/);

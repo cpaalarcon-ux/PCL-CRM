@@ -17,6 +17,7 @@ export const APPROVAL_RULES=[
  ['Client account mappings','Manager or Partner','No separate approval. A new mapping is reviewed once, when a different Manager or Partner approves and posts the journal that uses it; the person who set it up cannot post that journal.'],
  ['Chart account activation','Partner','Custom chart accounts remain inactive until Partner approval.'],
  ['Opening TB and client-ledger journals','Manager or Partner','A different reviewer must review the submitted journal before it can be posted.'],
+ ['Partner self-approval override','Partner','Only when no other Manager or Partner can review: a Partner may approve a client chart, tax profile or opening TB they prepared themselves, with a written reason. It is recorded as a self-approval (not an independent review), flagged on the record and listed under Bulk client set-up, Partner self-approvals, for quality review.'],
  ['Designated period imports and reconciliations','Supervisor, Manager or Partner','The reviewer must be different from the preparer. The workflow decides which review action applies.'],
  ['Audit framework and final audit file','Partner','Final file approval is Partner-only; the file preparer cannot approve their own file.'],
 ];
