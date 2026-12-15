@@ -94,8 +94,10 @@ test('Social tab helpers and wiring',()=>{
  assert.doesNotMatch(ui,/token_ciphertext|META_APP_SECRET/,'no secret reaches browser code');
  assert.match(ui,/Manage staff access/,'Partners can open the staff allowlist');
  assert.match(ui,/Read-only access/,'read-only staff are shown that replying is disabled');
- assert.match(read('staff-messenger.mjs'),/data-id="social">Social/);
- assert.match(read('staff-messenger.mjs'),/staff-messenger-social\.mjs\?v=2/,'the new staff access screen bypasses the cached module');
+ assert.doesNotMatch(read('staff-messenger.mjs'),/data-id="social">Social/,'client messages are separate from internal staff chat');
+ assert.match(read('staff-messenger.mjs'),/staff-messenger-social\.mjs\?v=20270101-account-scope/,'the account-level access screen bypasses the cached module');
+ assert.match(read('staff-suite.mjs'),/Client Inbox/,'staff can open a dedicated client inbox under Communications');
+ assert.match(read('staff-settings-layout.mjs'),/appsChannelsCard:'integrations'/,'Apps & Channels has its own Settings entry');
  const sql=read('supabase/migrations/20261230150000_social_inbox_meta.sql');
  assert.doesNotMatch(sql,/GRANT SELECT ON erp_private\.social_accounts TO erp_api/,'token columns are never granted to the API role');
  const acl=read('supabase/migrations/20261231120000_partner_managed_social_access.sql');
@@ -103,4 +105,10 @@ test('Social tab helpers and wiring',()=>{
  assert.match(acl,/social_can_reply\(c\.firm_id\)/,'sending and conversation edits require reply access');
  assert.match(acl,/Only a Partner can manage Social inbox access/,'only Partners can grant and revoke access');
  assert.match(acl,/expires_on >= \(now\(\) AT TIME ZONE 'Africa\/Nairobi'\)::date/,'expired grants stop working in the database');
+ const accountAcl=read('supabase/migrations/20270101090000_account_scoped_social_access.sql');
+ assert.match(accountAcl,/social_account_allowed\(account_id,false\)/,'conversation access is enforced per connected account');
+ assert.match(accountAcl,/social_staff_allowed\(s\.staff_id,a\.account_id,false\)/,'push notifications are scoped to authorized accounts');
+ assert.match(accountAcl,/social_can_reply\(uuid\) FROM PUBLIC,anon,authenticated,service_role,erp_api/,'the unsafe firm-wide authorization helper is no longer callable by the API');
+ assert.match(accountAcl,/social_access_set\(p_firm uuid/,'the Partner access form keeps the existing database function signature');
+ assert.match(accountAcl,/WHERE account_id=p_firm/,'the Partner access form saves per-account grants');
 });

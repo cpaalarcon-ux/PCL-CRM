@@ -27,7 +27,7 @@ import {createToolsUI,calendarDays} from './staff-tools.mjs?v=20261116-tools-v1&
 import {createRolloverUI} from './staff-rollover.mjs?v=20261116-roll-v1';
 import {createTaxRolesUI} from './staff-tax-roles.mjs?v=20261112-resources-v1';
 import {settingsCard} from './staff-settings-cards.mjs?v=20261112-resources-v1';
-import {SETTINGS_TABS,tabForCard,layoutView,rightsView,FOLD_TABS,fold} from './staff-settings-layout.mjs?v=20261119-settings-v1&fold=20261125-v1&approvals=1';
+import {SETTINGS_TABS,tabForCard,layoutView,rightsView,FOLD_TABS,fold} from './staff-settings-layout.mjs?v=20270101-comms-v1&fold=20261125-v1&approvals=1';
 import {createSettingsFrameUI} from './staff-settings-frame.mjs?v=20261118-approval-board-v1';
 import {createStatementReviewUI} from './staff-statement-review.mjs?v=20261118-approval-board-v1&bulk=20261122-v1';
 import {createOwnerMatrixUI} from './staff-owner-matrix.mjs?v=20261117-actions-v1';
@@ -188,12 +188,13 @@ export function createSuiteUI(ctx){
   const role=d().me.category_code,intern=role==='INTERN';
   const allowed=canUseAction(d().me.restricted_rights,{action:'communication_followup_list'});
   if(role==='ADMIN')return `<section class="card"><div class="section-head"><div><h2>PCL Messenger</h2><p class="muted">Manage staff group membership.</p></div><button type="button" class="primary" data-messenger-open>Open PCL Messenger</button></div></section>`;
-  const sections=intern?['Staff Support']:['My Follow-ups','Client Correspondence','Letters','Client Requests','Staff Support'].filter(tab=>tab!=='My Follow-ups'||allowed);
+  const sections=intern?['Staff Support']:['My Follow-ups','Client Inbox','Client Correspondence','Letters','Client Requests','Staff Support'].filter(tab=>tab!=='My Follow-ups'||allowed);
   if(!sections.includes(commsTab))commsTab=sections[0];
   const letters=commsTab==='Letters';
   const action=letters?button('letter-new','Create letter','','class="primary"'):commsTab==='Client Correspondence'?button('communication-new','Log communication','','class="primary"'):'';
   const header=`<div class="section-head"><h2>${esc(NAV_NAMES.communications)}</h2><div class="actions">${action}<button type="button" data-messenger-open>Open PCL Messenger</button></div></div>${tabs('comms-tab',sections,commsTab)}`;
   if(commsTab==='My Follow-ups')return `<section class="card">${header}${followups.view()}</section>`;
+  if(commsTab==='Client Inbox')return `<section class="card">${header}<div class="info"><b>Client Inbox</b><p>WhatsApp, Facebook and Instagram client messages are handled separately from internal staff chats. Access is granted by account and staff member. Open the inbox to read or reply on accounts assigned to you.</p></div><div class="actions">${button('client-inbox-open','Open Client Inbox','','class="primary"')}</div><p class="muted">Google Workspace / Gmail will be connected later. X direct messages remain unavailable until the firm authorizes an X developer connection.</p></section>`;
   if(commsTab==='Client Requests')return `<section class="card">${header}${clientSupport.view()}</section>`;
   if(commsTab==='Staff Support')return `<section class="card">${header}${support()}</section>`;
   const list=s().communications.filter(c=>(!ctx.firm()||c.firm_id===ctx.firm())&&(!letters||c.channel==='Letter'));
@@ -205,7 +206,7 @@ export function createSuiteUI(ctx){
  function settings(extra={}){if(d().me.category_code==='ADMIN')return adminSettings()+Object.values(extra).join('');
   if(frame.open())return frame.bar()+frame.page();
   // Navigation step 4: My approvals moved to Home and the Owner Matrix to Staff & Access > Approvals, so approvals have one home.
-  const pieces={overviewFeedsCard:frame.card(),settingsHub:settingsHub.card(),referenceCard:settingsCard({id:'referenceCard',title:'Reference documents & change control',purpose:'Review the consolidated Word specifications and retain each approved version inside the ERP.',audience:'Managers and Partners',actions:button('references','Open')}),chartCard:settingsCard({id:'chartCard',title:'Chart of accounts',purpose:'Attached account master, controlled additions and separate tax rules. Every staff member can search the chart under Documents, Resources.',audience:'Managers and Partners',actions:'<button type="button" data-accounting="catalog">Browse chart of accounts</button>'+button('resources-open','Resources')}),deadlineCard:deadlines.card(),taxRoleCard:taxRoles.card(),dueBacklogCard:dueBacklog.card(),taxRatesCard:taxConfig.rates(),starterConfirmCard:starterConfirm.card(),templateLibraryCard:templateLibrary.card(),exportProfilesCard:exportProfiles.card(),eligibilityCard:eligibility.card(),toolsCard:tools.card(),
+  const pieces={overviewFeedsCard:frame.card(),settingsHub:settingsHub.card(),referenceCard:settingsCard({id:'referenceCard',title:'Reference documents & change control',purpose:'Review the consolidated Word specifications and retain each approved version inside the ERP.',audience:'Managers and Partners',actions:button('references','Open')}),chartCard:settingsCard({id:'chartCard',title:'Chart of accounts',purpose:'Attached account master, controlled additions and separate tax rules. Every staff member can search the chart under Documents, Resources.',audience:'Managers and Partners',actions:'<button type="button" data-accounting="catalog">Browse chart of accounts</button>'+button('resources-open','Resources')}),appsChannelsCard:partner()?settingsCard({id:'appsChannelsCard',title:'Apps & Channels',purpose:'Connect firm accounts and choose exactly which staff may read or reply on each client communication account.',audience:'Partner only',actions:button('social-apps','Manage Apps & Channels','','class="primary"')}):'',deadlineCard:deadlines.card(),taxRoleCard:taxRoles.card(),dueBacklogCard:dueBacklog.card(),taxRatesCard:taxConfig.rates(),starterConfirmCard:starterConfirm.card(),templateLibraryCard:templateLibrary.card(),exportProfilesCard:exportProfiles.card(),eligibilityCard:eligibility.card(),toolsCard:tools.card(),
    staffRatesCard:partner()?`<section class="card section-space"><div class="section-head"><h2>Staff cost & billing rates</h2>${button('staff-rate','+ Add rate period')}</div>${table(['Staff','Effective dates','Cost / hour','Billable / hour'],s().staff_rates.map(r=>[esc(staffName(r.staff_id)),`${shortDate(r.effective_from)} – ${shortDate(r.effective_to)}`,money(r.cost_rate),money(r.billable_rate)]))}</section>`:'',handlingFirmsCard:partner()?`<section class="card section-space"><div class="section-head"><h2>Handling firms</h2><button data-new="firm">+ Add firm</button></div>${table(['Firm','Registered name','Invoice prefix','Action'],d().firms.map(f=>[esc(f.firm_code),esc(f.legal_name),esc(f.invoice_prefix||'INV/'+f.firm_code),button('firm','Edit details',f.firm_id)]))}</section>`:''};
   const panels={};for(const t of SETTINGS_TABS)panels[t.code]='';
   for(const [id,html] of Object.entries(pieces)){const tab=tabForCard(id);panels[tab]+=FOLD_TABS.includes(tab)?fold(id,html,{tab}):html;}
@@ -589,6 +590,14 @@ export function createSuiteUI(ctx){
   if(await routingMap.handle(action,id))return;
   if(await templateLibrary.handle(action,id))return;
   if(await exportProfiles.handle(action,id))return;
+  if(action==='client-inbox-open'){
+   if(!['PARTNER','MANAGER','SUPERVISOR','ASSISTANT'].includes(d().me.category_code))throw Error('Client Inbox is not available to this account.');
+   ctx.openClientInbox?.();return true;
+  }
+  if(action==='social-apps'){
+   if(!partner())throw Error('Only a Partner can manage Apps & Channels.');
+   ctx.openAppsChannels?.();return true;
+  }
   if(!suiteAllowed(action))throw Error('This action is unavailable to your account.');
   if(await eligibility.handle(action,id))return;
   if(await tools.handle(action,id))return;
