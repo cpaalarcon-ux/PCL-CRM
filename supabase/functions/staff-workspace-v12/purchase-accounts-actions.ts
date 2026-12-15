@@ -3,6 +3,7 @@ import {chartResolver} from './client-chart.ts';
 import {routingMapAction} from './routing-map-actions.ts';
 import {groupUploadAccounts,summariseUpload,summariseRows} from './purchase-accounts-rules.mjs';
 import {summaryRows,recordSummaryView} from './upload-summary-gate.ts';
+import {stockAccountClosed,noStockReason} from './no-stock-rules.mjs';
 
 // Build 2893: one step to set up what an upload uses. Rights and records are exactly those of adding a client account by hand (a Manager or Partner; the account is usable at once as Draft and is reviewed when a different
 // Manager or Partner approves a journal that uses it). The step only saves time: it creates the same dated client account for each TB code in the unmapped rows of the project, in one confirmation,
@@ -19,7 +20,12 @@ async function upload(tx:any,project:any){
  const accounts=await tx`select code,name,status,is_legacy,route from erp_private.account_catalog`;
  const mappings=await tx`select mapping_id,source_account_code,erp_account_code,effective_from,effective_to,status from erp_private.client_account_mappings where client_id=${project.client_id} and status in ('Active','Draft')`;
  const chartAt=await chartResolver(tx,project.client_id);
- return groupUploadAccounts(rows,accounts,mappings,chartAt);
+ const activities=await tx`select pack_code,effective_from,effective_to from erp_private.client_activities where client_id=${project.client_id}`;
+ // Service clients (11 Dec 2026): a stock account is never set up for a client that holds no stock on the dates the upload uses.
+ return groupUploadAccounts(rows,accounts,mappings,chartAt).map((g:any)=>{
+  const account=accounts.find((x:any)=>x.code===g.tb_code),when=[g.first_date,g.last_date].find((d:string)=>stockAccountClosed(account,activities,d));
+  return when?{...g,state:'Blocked',reason:noStockReason(g.tb_code,when)}:g;
+ });
 }
 
 export async function purchaseAccountsAction(tx:any,a:any,p:any):Promise<any>{
