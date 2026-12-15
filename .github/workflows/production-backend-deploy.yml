@@ -96,7 +96,7 @@ jobs:
           node-version: '24'
 
       - name: Check the release files
-        run: node --test tests/migration_history.test.mjs tests/environment_build.test.mjs tests/production_workflow.test.mjs
+        run: node --test tests/migration_history.test.mjs tests/environment_build.test.mjs tests/production_workflow.test.mjs tests/production_migration_plan.test.mjs
 
       - name: Install Supabase CLI
         run: |
@@ -115,6 +115,7 @@ jobs:
           node scripts/verify-change-desk-migrations.mjs
 
       - name: Check pending migrations (dry run)
+        id: migration_plan
         shell: bash
         run: |
           set -euo pipefail
@@ -124,17 +125,18 @@ jobs:
           last=$(grep -oE '^[[:space:]]*[0-9]{14}[[:space:]]*\|[[:space:]]*[0-9]{14}' migration-list.txt | grep -oE '[0-9]{14}$' | sort | tail -1 || true)
           pending=$(grep -oE '[0-9]{14}_[A-Za-z0-9_]+\.sql' dry-run.txt | sort -u || true)
           echo "Last applied: ${last:-none (new project)}"; echo "Pending: ${pending:-none}"
-          if [ -n "${last:-}" ]; then
-            for f in $pending; do
-              v=${f%%_*}
-              if [ "$v" \< "$last" ] || [ "$v" = "$last" ]; then
-                echo "::error::$f is older than the last applied production migration. Stop and reconcile by hand."; exit 1
-              fi
-            done
-          fi
+          LAST_APPLIED_MIGRATION="${last:-}" PENDING_MIGRATIONS="$pending" node scripts/production-migration-plan.mjs | tee -a "$GITHUB_OUTPUT"
 
       - name: Apply pending migrations
-        run: supabase db push --linked --password "$SUPABASE_DB_PASSWORD"
+        env:
+          INCLUDE_ALL_MIGRATIONS: ${{ steps.migration_plan.outputs.include_all }}
+        run: |
+          if [ "$INCLUDE_ALL_MIGRATIONS" = "true" ]; then
+            echo "Applying the single staging-tested allowlisted migration with --include-all."
+            supabase db push --linked --include-all --password "$SUPABASE_DB_PASSWORD"
+          else
+            supabase db push --linked --password "$SUPABASE_DB_PASSWORD"
+          fi
 
       - name: Set the function's site address and allowed origins
         env:
