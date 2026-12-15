@@ -1,4 +1,4 @@
-// PCL Messenger "Social" inbox (14 Dec 2026): staff read and answer the firm's WhatsApp, Facebook Page and Instagram messages.
+// Client Inbox: staff read and answer the firm's WhatsApp, Facebook Page and Instagram messages.
 // Accounts are the firm's own (one Meta app for the firm); a conversation can be linked to a client so it sits on that client's record.
 // Tokens are sealed with the client credential vault key before they reach the database and are never sent back to a browser.
 import {fail, text, uuid, choice} from './validation.mjs';
@@ -30,7 +30,7 @@ export async function socialAction(tx: any, a: any, p: any, opts: {env?: Env, fe
  if (p.action === 'social_list') {
   const rows = await tx`select c.conversation_id,c.contact_id,c.contact_name,c.client_id,cl.company_name client_name,c.last_inbound_at,c.last_message_at,
     c.last_body,c.last_direction,c.unread,a.channel,a.display_name account_name,a.is_active account_active
-   ,erp_private.social_can_reply(c.firm_id) can_reply from erp_private.social_conversations c join erp_private.social_accounts a using(account_id)
+   ,erp_private.social_account_allowed(a.account_id,true) can_reply from erp_private.social_conversations c join erp_private.social_accounts a using(account_id)
    left join erp_private.clients cl on cl.client_id=c.client_id and erp_private.client_allowed(cl.client_id)
    order by c.last_message_at desc limit 300`;
   const accounts = await tx`select count(*)::int n,count(*) filter(where is_active)::int active from erp_private.social_accounts`;
@@ -41,7 +41,7 @@ export async function socialAction(tx: any, a: any, p: any, opts: {env?: Env, fe
  if (p.action === 'social_messages') {
   const id = uuid(p.conversation_id);
   const [c] = await tx`select c.conversation_id,c.contact_id,c.contact_name,c.client_id,cl.company_name client_name,c.last_inbound_at,a.channel,a.display_name account_name,a.is_active account_active,
-    erp_private.social_can_reply(c.firm_id) can_reply
+    erp_private.social_account_allowed(a.account_id,true) can_reply
    from erp_private.social_conversations c join erp_private.social_accounts a using(account_id)
    left join erp_private.clients cl on cl.client_id=c.client_id and erp_private.client_allowed(cl.client_id)
    where c.conversation_id=${id}`;
@@ -89,7 +89,7 @@ export async function socialAction(tx: any, a: any, p: any, opts: {env?: Env, fe
   await tx`select erp_private.social_outbound_result(${row.message_id}::uuid,${result.ok ? result.meta_id! : null},${result.ok},${result.ok ? null : result.error!})`;
   return result.ok ? {ok: true, message_id: row.message_id} : {ok: false, message_id: row.message_id, error: result.error};
  }
- // Connected accounts: everyone in the inbox may see which accounts exist; only a Partner connects or changes one.
+ // The database returns only accounts the current staff member is allowed to see; only a Partner connects or changes one.
  if (p.action === 'social_accounts_read') {
   const accounts = await tx`select a.account_id,a.firm_id,f.firm_code,a.channel,a.external_id,a.business_account_id,a.display_name,a.is_active,a.revision,
     a.token_set_at,s.full_name token_set_by_name,a.token_set_at is not null has_token
@@ -129,22 +129,21 @@ export async function socialAction(tx: any, a: any, p: any, opts: {env?: Env, fe
   return {ok: true, account_id: saved.account_id};
  }
  if (p.action === 'social_access_read') {
-  if (a.category_code !== 'PARTNER') fail(403, 'Only a Partner can manage Social inbox access.');
-  const firm = uuid(p.firm_id).toLowerCase();
-  const [r] = await tx`select erp_private.social_access_read(${firm}::uuid) as access`;
+  if (a.category_code !== 'PARTNER') fail(403, 'Only a Partner can manage Client Inbox access.');
+  const [r] = await tx`select erp_private.social_access_read(${uuid(p.account_id)}::uuid) as access`;
   return r.access;
  }
  if (p.action === 'social_access_set') {
-  if (a.category_code !== 'PARTNER') fail(403, 'Only a Partner can manage Social inbox access.');
-  const firm = uuid(p.firm_id).toLowerCase(), staff = uuid(p.staff_id).toLowerCase();
+  if (a.category_code !== 'PARTNER') fail(403, 'Only a Partner can manage Client Inbox access.');
+  const staff = uuid(p.staff_id).toLowerCase();
   const reason = text(p.reason, 1000, false);
   if (typeof p.can_read !== 'boolean' || typeof p.can_reply !== 'boolean') fail(400, 'Choose read and reply access explicitly.');
   const expires = /^\d{4}-\d{2}-\d{2}$/.test(String(p.expires_on || '')) ? String(p.expires_on) : fail(400, 'Choose an access end date.');
-  const [r] = await tx`select erp_private.social_access_set(${firm}::uuid,${staff}::uuid,${p.can_read},${p.can_reply},${reason},${expires}::date) as access_id`;
+  const [r] = await tx`select erp_private.social_access_set(${uuid(p.account_id)}::uuid,${staff}::uuid,${p.can_read},${p.can_reply},${reason},${expires}::date) as access_id`;
   return {ok: true, access_id: r.access_id};
  }
  if (p.action === 'social_access_revoke') {
-  if (a.category_code !== 'PARTNER') fail(403, 'Only a Partner can manage Social inbox access.');
+  if (a.category_code !== 'PARTNER') fail(403, 'Only a Partner can manage Client Inbox access.');
   const reason = text(p.reason, 1000, false);
   await tx`select erp_private.social_access_revoke(${uuid(p.access_id)}::uuid,${reason})`;
   return {ok: true};
