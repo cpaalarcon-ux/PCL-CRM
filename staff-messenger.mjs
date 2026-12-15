@@ -9,7 +9,7 @@ import {createGroupCalls} from './staff-group-call.mjs?v=1';
 // manages groups and members but never reads a chat they are not in.
 import {observeMessengerThread} from './staff-messenger-thread.mjs?v=20261119-workspace';
 import {openFollowupForm,openCardDialog} from './staff-communication-followups.mjs?v=3';
-import {createSocial} from './staff-messenger-social.mjs?v=20270101-account-scope';
+import {createSocial} from './staff-messenger-social.mjs?v=20261215-account-form-stability';
 
 const filters=['All','Unread','Direct','Groups'];
 const fileTypes='',blockedTypes=/\.(exe|msi|bat|cmd|com|scr|pif|js|mjs|jse|vbs|vbe|wsf|wsh|ps1|sh|jar|dll|sys|apk|app|dmg|iso|lnk|reg|hta|cpl|docm|xlsm|pptm|dotm)$/i;
@@ -795,3 +795,4 @@ export function createMessenger(ctx){
  return {start,stop,signOutPush:()=>push.disable(),open:()=>{if(state.tab==='social'){state.tab='chats';state.view='list';}toggle(true);},openClientInbox,openAppsChannels,unread:unreadTotal,isMounted:()=>mounted,createFromMessage,
   openMessage:(channel,message)=>{toggle(true);return openChannel(channel,message);}};
 }
+
