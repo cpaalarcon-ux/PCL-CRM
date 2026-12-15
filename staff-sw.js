@@ -27,7 +27,8 @@ self.addEventListener('push', event => {
       // One notification per chat: a newer message replaces the older one and alerts again.
       tag: data.tag || 'pcl-messenger',
       renotify: true,
-      data: {url: data.url || './', channel_id: data.channel_id || null, social_id: data.social_id || null}
+      // A Social (WhatsApp, Facebook, Instagram) notification also carries social_id; chat notifications keep their original shape.
+      data: data.social_id ? {url: data.url || './', channel_id: null, social_id: data.social_id} : {url: data.url || './', channel_id: data.channel_id || null}
     });
   })());
 });

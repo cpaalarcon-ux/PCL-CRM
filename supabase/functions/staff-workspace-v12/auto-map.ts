@@ -3,6 +3,7 @@ import {mapValue,inventoryDetails,isCost} from './accounting-rules.mjs';
 import {chartResolver} from './client-chart.ts';
 import {loadBlocks,isBlocked,HISTORY_METHOD} from './purchase-history.ts';
 import {classifyPurchasePair,cleanCode,unmappedByCode} from './routing-map-rules.mjs';
+import {stockAccountClosed,noStockReason,NO_STOCK_CODE} from './no-stock-rules.mjs';
 // Automatic account mapping (rule kept 17 Nov 2026). A purchase row is mapped when it is imported only if its routing code (column M) AND its TB item code (column N) exactly match a mapping
 // that a Partner approved for this client and the invoice date. Nothing else is mapped automatically: a valid pair with no approved mapping is "Suggested - Awaiting Approval" (nothing is posted;
 // a Manager proposes it and a Partner approves it), and a row missing either code goes to the exception queue. Supplier history and uploaded codes alone never map a row.
@@ -57,6 +58,7 @@ export async function autoMapRows(tx:any,a:any,project:any,scope:{batchId?:strin
     if(!acct){note('TB_CODE_UNKNOWN',`TB item code ${found.mapping.erp_account_code} is not an account in the master chart.`);continue;}
     hint={route:Number(acct.route),category_code:acct.category_code,account_code:acct.code};viaMap=found.mapping;
    }else if(found.status==='suggested'){
+    const sAcct=accounts.find((x:any)=>x.code===tb);if(stockAccountClosed(sAcct,activities,at0)){note(NO_STOCK_CODE,noStockReason(tb,at0));continue;}
     suggested.set(r.row_id,{routing_code:rcode,tb_code:tb});
     note(SUGGESTED_CODE,found.reason);
     continue;
@@ -69,6 +71,7 @@ export async function autoMapRows(tx:any,a:any,project:any,scope:{batchId?:strin
    if(account.status!=='Active'){note('TB_CODE_INACTIVE',`TB item code ${code} is not active in the master chart.`);continue;}
    if(Number(account.route)!==route){note('ROUTE_DIFFERS',`Routing ${hint.route} differs from the master chart: ${code} is routing ${account.route}.`);continue;}
    if(String(account.category_code).toUpperCase()!==String(hint.category_code).toUpperCase()){note('CATEGORY_DIFFERS',`Routing/category code ${hint.category_code} differs from the master chart: ${code} is ${account.category_code}.`);continue;}
+   if(stockAccountClosed(account,activities,at)){note(NO_STOCK_CODE,noStockReason(account.code,at));continue;}
    const block=isBlocked(blocks,r,account.code,at);
    if(block){note('SUPPLIER_BLOCKED',`A Manager or Partner stopped automatic mapping of this supplier to ${code} from ${day(block.effective_from)}: ${String(block.reason).slice(0,160)}`);continue;}
    // The mapping means "verified for this client", so it needs the client's approved chart in force on the invoice date.

@@ -60,8 +60,7 @@ async function main(){
  const origin='http://127.0.0.1:'+server.address().port;
  let browser;
  try{
-  // Desktop notification permissions are denied by Chromium's standalone headless shell.
-  // Use full Chromium in headless mode so the test can exercise browser and worker notifications.
+  // Use full Chromium in headless mode; the slimmer shell can block notifications in this test.
   browser=await chromium.launch({headless:true,...(process.env.PCL_BROWSER_EXECUTABLE?{executablePath:process.env.PCL_BROWSER_EXECUTABLE}:{channel:'chromium'})});
   const context=await browser.newContext({viewport:{width:1280,height:820}});
   await context.grantPermissions(['notifications'],{origin});
@@ -128,7 +127,7 @@ async function main(){
   assert.equal(shown[0].body,'Please review the KRA notice');
   assert.equal(shown[0].tag,'pcl-chat-'+CH);
   assert.equal(shown[0].icon,origin+'/assets/pcl-nexus-icon-128.png');
-  assert.deepEqual(shown[0].data,{url:'/staff?chat='+CH,channel_id:CH,social_id:null});
+  assert.deepEqual(shown[0].data,{url:'/staff?chat='+CH,channel_id:CH});
   await push();await wait(500);
   assert.equal((await watcher.evaluate(async()=>(await (await navigator.serviceWorker.getRegistration()).getNotifications()).length)),1,'a newer message in the same chat replaces the notification');
 

@@ -1,4 +1,5 @@
 import {fail,text,uuid,revision} from './validation.mjs';
+import {purchaseAccountsFor,holdsNoStock,stockAccountClosed,noStockReason} from './no-stock-rules.mjs';
 import {proposalIssues,PAYROLL_CODES,payrollSide,cleanCode,MODULES,aliasKey,aliasIssues,resolveRouting} from './routing-map-rules.mjs';
 
 // The approved routing map (build 2802, Partner approval and versions from 2803): read it, a Manager or Partner proposes mappings (one or many), a Partner who did not propose approves, and a Manager or Partner ends or withdraws them.
@@ -18,8 +19,11 @@ export async function routingMapAction(tx:any,a:any,p:any):Promise<any>{
   const maps=await tx`select m.routing_id,m.version,m.module,m.routing_code,m.item_code,m.erp_account_code,m.side,m.label,m.effective_from,m.effective_to,m.status,m.created_by,cb.full_name as created_by_name,m.created_at,m.approved_by,ab.full_name as approved_by_name,m.approved_at,m.closed_reason,m.revision,c.name as account_name
    from erp_private.client_routing_map m left join erp_private.staff_members cb on cb.staff_id=m.created_by left join erp_private.staff_members ab on ab.staff_id=m.approved_by left join erp_private.account_catalog c on c.code=m.erp_account_code
    where m.client_id=${cid} and (${p.module?text(p.module,20):null}::text is null or m.module=${p.module?text(p.module,20):null}) order by m.module,m.routing_code,m.effective_from desc limit 1000`;
-  const accounts=await tx`select code,name,route,category_code,account_group from erp_private.account_catalog where status='Active' and not is_legacy order by code`;
-  return {maps,accounts,payroll_codes:PAYROLL_CODES,modules:MODULES};
+  const all=await tx`select code,name,route,category_code,account_group from erp_private.account_catalog where status='Active' and not is_legacy order by code`;
+  // Service clients (11 Dec 2026): stock accounts are not offered to a client that holds no stock today; the database refuses them on the mapping's own date.
+  const activities=await tx`select pack_code,effective_from,effective_to from erp_private.client_activities where client_id=${cid}`,today=new Date().toISOString().slice(0,10);
+  const accounts=purchaseAccountsFor(all,activities,today);
+  return {maps,accounts,no_stock:holdsNoStock(activities,today),payroll_codes:PAYROLL_CODES,modules:MODULES};
  }
  // The Manager's queue (firm approval rule, 17 Nov 2026): purchase rows whose routing code and TB code are a valid pair but have no approved mapping. Nothing here is mapped or posted.
  // A Manager or Partner turns a pair into a draft mapping; a different Partner approves it; the next automatic mapping then maps the rows.
@@ -63,9 +67,12 @@ export async function routingMapAction(tx:any,a:any,p:any):Promise<any>{
   const list=Array.isArray(p.rows)?p.rows:[p];
   if(!list.length||list.length>200)fail(400,'Propose between 1 and 200 mappings at a time.');
   const accounts=await tx`select code,status,is_legacy,route from erp_private.account_catalog`,saved:any[]=[],problems:any[]=[];
+  const activities=await tx`select pack_code,effective_from,effective_to from erp_private.client_activities where client_id=${cid}`;
   for(const [i,x] of list.entries()){
    const module=text(x.module||'',20),code=cleanCode(x.routing_code),item=x.item_code?String(x.item_code).trim():null;
    const issues=proposalIssues({...x,module,routing_code:code,item_code:item},accounts);
+   const acct=accounts.find((y:any)=>String(y.code)===String(x.erp_account_code));
+   if(!issues.length&&module==='Purchases'&&stockAccountClosed(acct,activities,day(x.effective_from)))issues.push(noStockReason(acct.code,day(x.effective_from)));
    if(issues.length){problems.push({row:i+1,routing_code:code,issues});continue;}
    const side=module==='Payroll'?payrollSide(code):null,from=day(x.effective_from),to=x.effective_to?day(x.effective_to):null;
    const dup=await tx`select routing_id from erp_private.client_routing_map where client_id=${cid} and module=${module} and routing_code=${code} and coalesce(item_code,'')=${item||''} and coalesce(side,'')=${side||''} and status in ('Draft','Active') and effective_from<=${to||'9999-12-31'}::date and coalesce(effective_to,'9999-12-31'::date)>=${from}::date limit 1`;
