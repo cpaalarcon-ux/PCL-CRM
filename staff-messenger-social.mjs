@@ -24,7 +24,7 @@ export function filterConversations(list, filter, query) {
 }
 
 export function createSocial({esc, request, notice, data, onBack, onInbound = () => {}, onChange = () => {}}) {
- const state = {view: 'list', list: [], selected: null, thread: null, filter: 'All', query: '', accounts: null, editing: null, access: null, accessAccount: null, accessStaff: null, setup: null, hasAccess: false, canManage: false, sending: false, error: '', loaded: false};
+ const state = {view: 'list', list: [], selected: null, thread: null, filter: 'All', query: '', accounts: null, editing: null, access: null, accessAccount: null, accessStaff: null, setup: null, hasAccess: false, canManage: false, sending: false, savingAccount: false, error: '', loaded: false};
  let layoutRef = null;
  const me = () => data()?.me || {};
  const clients = () => (data()?.clients || []).filter(c => !c.deleted_at && c.details_visible !== false);
@@ -120,15 +120,37 @@ export function createSocial({esc, request, notice, data, onBack, onInbound = ()
    <div class="messenger-actions"><button type="submit" class="messenger-primary">Save</button><button type="button" data-social="account-cancel">Cancel</button></div>
    <p class="messenger-error" role="alert">${esc(state.error)}</p></form>`;
  }
- function paint(layout = layoutRef) {
+ function captureAccountDraft(form) {
+  if (!form || !state.editing) return;
+  const fields = form.elements;
+  state.editing = {...state.editing,
+   firm_id: fields.firm_id?.value ?? state.editing.firm_id ?? '',
+   channel: fields.channel?.value || state.editing.channel || 'WhatsApp',
+   display_name: fields.display_name?.value ?? '',
+   external_id: fields.external_id?.value ?? '',
+   business_account_id: fields.business_account_id?.value ?? '',
+   access_token: fields.access_token?.value ?? '',
+   is_active: !!fields.is_active?.checked};
+ }
+ function paint(layout = layoutRef, {force = false, captureDraft = true} = {}) {
   layoutRef = layout || layoutRef;
   const host = layoutRef;
   if (!host) return;
+  const accountFormElement = host.querySelector('#socialAccount');
+  // Timer refreshes must not replace an account form while someone is typing. Replacing the
+  // node also steals focus, which makes the fields appear to jump.
+  if (!force && state.view === 'accounts' && state.editing && accountFormElement) {onChange();return;}
+  if (captureDraft && accountFormElement && state.editing) captureAccountDraft(accountFormElement);
+  const accessTokenDraft = state.editing?.access_token || '';
   host.classList.toggle('messenger-show-detail', state.view !== 'list');
   const detail = state.view === 'thread' ? threadPane() : state.view === 'accounts' ? accountsPane() : state.view === 'access' ? accessPane()
    : '<div class="messenger-placeholder"><h3>Select a WhatsApp, Facebook or Instagram conversation</h3></div>';
   const draft = host.querySelector('#socialSend textarea')?.value || '';
   host.innerHTML = `<aside class="messenger-list" aria-label="Client conversations">${listPane()}</aside><section class="messenger-detail" aria-label="Client conversation">${detail}</section>`;
+  const accessTokenField = host.querySelector('#socialAccount [name=access_token]');
+  if (accessTokenField && accessTokenDraft) accessTokenField.value = accessTokenDraft;
+  // Keep a typed token in the password input only; do not retain it in module state after repaint.
+  if (state.editing && Object.hasOwn(state.editing, 'access_token')) delete state.editing.access_token;
   const ta = host.querySelector('#socialSend textarea');
   if (ta && draft) ta.value = draft;
   const box = host.querySelector('#socialMessages');
@@ -205,7 +227,7 @@ export function createSocial({esc, request, notice, data, onBack, onInbound = ()
   }
   if (a === 'account-new') {state.editing = {channel: 'WhatsApp', firm_id: data()?.firms?.[0]?.firm_id, is_active: true};state.error = '';paint();layoutRef.querySelector('#socialAccount [name=display_name]')?.focus();return;}
   if (a === 'account-edit') {state.editing = {...(state.accounts || []).find(x => x.account_id === id)};state.error = '';paint();return;}
-  if (a === 'account-cancel') {state.editing = null;state.error = '';paint();return;}
+  if (a === 'account-cancel') {state.editing = null;state.error = '';state.savingAccount = false;paint();return;}
  }
  async function send(form) {
   const body = form.elements.body.value, id = state.selected;
@@ -229,16 +251,28 @@ export function createSocial({esc, request, notice, data, onBack, onInbound = ()
   } catch (e) { notice(e.message, true); }
  }
  async function saveAccount(form) {
-  const f = new FormData(form), e = state.editing || {};
-  const payload = {action: 'social_account_save', account_id: e.account_id || null, revision: e.revision, firm_id: f.get('firm_id'), channel: f.get('channel'),
-   display_name: f.get('display_name'), external_id: f.get('external_id'), business_account_id: f.get('business_account_id'), access_token: f.get('access_token') || '',
-   is_active: f.get('is_active') === 'on'};
+  if (state.savingAccount) return;
+  state.savingAccount = true;
+  const saveButton = form.querySelector('button[type="submit"]');
+  const cancelButton = form.querySelector('[data-social="account-cancel"]');
+  if (saveButton) {saveButton.disabled = true;saveButton.textContent = 'Saving…';}
+  if (cancelButton) cancelButton.disabled = true;
   try {
+   const f = new FormData(form), e = state.editing || {};
+   const payload = {action: 'social_account_save', account_id: e.account_id || null, revision: e.revision, firm_id: f.get('firm_id'), channel: f.get('channel'),
+    display_name: f.get('display_name'), external_id: f.get('external_id'), business_account_id: f.get('business_account_id'), access_token: f.get('access_token') || '',
+    is_active: f.get('is_active') === 'on'};
    await request(payload);
+   state.savingAccount = false;
    form.elements.access_token.value = '';
    notice('Account saved. The token is stored encrypted.');
    await showAccounts();
-  } catch (err) { state.error = err.message;form.elements.access_token.value = '';paint(); }
+  } catch (err) {
+   state.savingAccount = false;state.error = err.message;form.elements.access_token.value = '';
+   const visibleToken = layoutRef?.querySelector('#socialAccount [name=access_token]');if (visibleToken) visibleToken.value = '';
+   if (state.editing) state.editing = {...state.editing, access_token: ''};
+   paint(layoutRef,{force:true});
+  }
  }
  async function saveAccess(form) {
   const f = new FormData(form), canRead = f.get('can_read') === 'on', canReply = f.get('can_reply') === 'on';
@@ -268,13 +302,15 @@ export function createSocial({esc, request, notice, data, onBack, onInbound = ()
    if (e.target.matches?.('[data-social-access-staff]')) {state.accessStaff = e.target.value;paint();return;}
    if (e.target.matches?.('#socialAccess [name=can_reply]') && e.target.checked) {const read=layoutRef?.querySelector('#socialAccess [name=can_read]');if(read)read.checked=true;}
    if (e.target.matches?.('[data-social-channel]') && state.editing) {
-    const f = new FormData(e.target.form);
-    state.editing = {...state.editing, channel: e.target.value, firm_id: f.get('firm_id'), display_name: f.get('display_name'), external_id: f.get('external_id'), business_account_id: f.get('business_account_id')};
-    paint();
+    const previousChannel = state.editing.channel;
+    captureAccountDraft(e.target.form);
+    if (previousChannel !== e.target.value) state.editing = {...state.editing, channel: e.target.value, display_name: '', external_id: '', business_account_id: '', access_token: ''};
+    paint(layoutRef,{force:true,captureDraft:false});
    }
   });
   doc.addEventListener('keydown', e => {if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.target.matches?.('#socialSend textarea')) {e.preventDefault();e.target.form.requestSubmit();}});
  }
- function reset() {Object.assign(state, {view: 'list', list: [], selected: null, thread: null, filter: 'All', query: '', accounts: null, editing: null, access: null, accessAccount: null, accessStaff: null, setup: null, hasAccess: false, canManage: false, sending: false, error: '', loaded: false});layoutRef = null;}
+ function reset() {Object.assign(state, {view: 'list', list: [], selected: null, thread: null, filter: 'All', query: '', accounts: null, editing: null, access: null, accessAccount: null, accessStaff: null, setup: null, hasAccess: false, canManage: false, sending: false, savingAccount: false, error: '', loaded: false});layoutRef = null;}
  return {paint, refresh, open, openInbox, openAccounts: showAccounts, bind, reset, unread, allowed: () => socialAllowed(me().category_code), state};
 }
+
