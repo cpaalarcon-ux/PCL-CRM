@@ -947,3 +947,10 @@ html{scroll-padding-top:calc(var(--detail-bar-h,0px) + .5rem)}
 .social-link{display:flex;flex-wrap:wrap;gap:8px;align-items:end;padding:8px 12px;border-bottom:1px solid var(--line);font-size:12px}.social-link label{display:flex;flex-direction:column;gap:2px;flex:1;min-width:140px}
 .social-account-form{display:flex;flex-direction:column;gap:8px;padding:12px 14px;border-top:1px solid var(--line)}.social-account-form label{display:flex;flex-direction:column;gap:3px;font-size:13px}.social-account-form label:has(input[type=checkbox]){flex-direction:row;align-items:center}
 .messenger-bubble.social-failed{border:1px solid var(--red)}
+/* Finance & Billing records: summary figures, searchable lists and one detail layout for invoices, credit notes and receipts. */
+.finance-area>.section-head p{margin:2px 0 0}.finance-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:14px 0 4px}.finance-kpis>div,.record-facts>div{border:1px solid var(--line);border-radius:var(--radius,10px);padding:10px 14px;background:var(--paper,#fff);display:flex;flex-direction:column;gap:2px}.finance-kpis small,.record-facts small{color:var(--muted,#5b6670);font-size:.8em;text-transform:uppercase;letter-spacing:.04em}.finance-kpis strong{font-size:1.25em}.finance-kpis small.muted{text-transform:none;letter-spacing:0}
+.finance-intro{max-width:110ch}.finance-search{display:block;margin:6px 0 12px;max-width:460px}.finance-search input{width:100%}
+.record-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:6px}.record-head p{margin:0}.record-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin:10px 0 14px}.record-facts strong{font-size:1.05em}
+.record-share{display:flex;flex-wrap:wrap;gap:8px;padding:10px 12px;border:1px solid var(--line);border-radius:var(--radius,10px);background:var(--panel,#f4f6f8)}.record-actions{flex-wrap:wrap}
+@media(max-width:800px){.finance-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media print{.finance-kpis,.record-share,.record-actions,.record-facts{display:none!important}}

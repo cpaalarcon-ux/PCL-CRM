@@ -1,6 +1,6 @@
 // Staff & access screen layout: one page, four tabs (People, Allocations, Access & rights, Approvals).
 // Pure renderers so the layout can be tested without the whole workspace. The server and database still decide every action.
-import {ACCESS_ROLES,APPROVAL_RULES,ACCESS_PROFILE,categoryActionMatrix} from './staff-access-guide.mjs?v=20261106-rights-v1&reset=20261122-v1&cat=20261209-profile';
+import {ACCESS_ROLES,APPROVAL_RULES,ACCESS_PROFILE,categoryActionMatrix} from './staff-access-guide.mjs?v=20261106-rights-v1&reset=20261122-v1&cat=20261209-profile&self-approval=1';
 
 export const STAFF_TABS=[
  {code:'people',label:'People',about:'Everyone you manage, with their role, account status and any restricted areas.'},
