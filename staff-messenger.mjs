@@ -1,12 +1,15 @@
 import {createClient} from './vendor/supabase-discussion.mjs';
-import {expiryNote,RINGTONES,callRingPrefs,loadPrefs,savePrefs,incomingChats,shouldBeep,titleWithCount,createBeeper,tickFor} from './staff-messenger-alerts.mjs?v=20261203-bulk-v1';
-import {createCalls,callsSupported} from './staff-chat-call.mjs?v=20261203-ring-v1';
+import {expiryNote,RINGTONES,callRingPrefs,loadPrefs,savePrefs,incomingChats,shouldBeep,titleWithCount,createBeeper,tickFor,toastItems,shouldToast,shouldDesktop,dndActive,dndUntil,dndLabel,DEFAULT_MESSAGE_VOLUME,snippetOf} from './staff-messenger-alerts.mjs?v=20261210-sounds-v1';
+import {createToasts} from './staff-toasts.mjs?v=20261210-toast-v1';
+import {createPush,iosNeedsHomeScreen} from './staff-messenger-push.mjs?v=3';
+import {createCalls,callsSupported} from './staff-chat-call.mjs?v=20261210-ring-v2';
 import {createGroupCalls} from './staff-group-call.mjs?v=1';
 // The staff workspace keeps private conversations and related work together: direct chats, administrator-managed groups,
 // and the existing project / task discussions in one list. Messages stay immutable and private; a System Administrator
 // manages groups and members but never reads a chat they are not in.
 import {observeMessengerThread} from './staff-messenger-thread.mjs?v=20261119-workspace';
 import {openFollowupForm,openCardDialog} from './staff-communication-followups.mjs?v=3';
+import {createSocial} from './staff-messenger-social.mjs?v=20261215-account-form-stability';
 
 const filters=['All','Unread','Direct','Groups'];
 const fileTypes='',blockedTypes=/\.(exe|msi|bat|cmd|com|scr|pif|js|mjs|jse|vbs|vbe|wsf|wsh|ps1|sh|jar|dll|sys|apk|app|dmg|iso|lnk|reg|hta|cpl|docm|xlsm|pptm|dotm)$/i;
@@ -31,10 +34,28 @@ export function createMessenger(ctx){
  let imageObserver=null;
 
  const state={open:false,view:'list',tab:'chats',channels:[],selected:null,thread:null,groups:[],directory:[],contacts:[],query:'',filter:'All'};
- let timer=null,callTimer=null,client=null,subscription=null,userSub=null,userToken=null,userOk=false,generation=0,mounted=false,baselined=false,baseTitle=null,unlockBound=false;
+ let visibilityBound=false,timer=null,callTimer=null,client=null,subscription=null,userSub=null,userToken=null,userOk=false,generation=0,mounted=false,baselined=false,baseTitle=null,unlockBound=false;
  let sourceMessage=null;
+ let prefsFor=null;
  const prefs=loadPrefs(),beeper=createBeeper(window),calls=createCalls({request,notice,beeper,ringPrefs:()=>callRingPrefs(prefs),onChange:()=>paintBadge(),host:()=>panel()?.open?panel():document.body}),groupCalls=createGroupCalls({request,notice,esc,host:()=>panel()?.open?panel():document.body}),viewingId=()=>state.open&&state.view==='thread'&&document.visibilityState==='visible'?state.selected:null;
- const isAdmin=()=>d()?.me?.category_code==='ADMIN',isIntern=()=>d()?.me?.category_code==='INTERN';
+ // Choices are kept per person on this browser; they are picked up as soon as we know who is signed in.
+ function adoptPrefs(){const id=d()?.me?.staff_id;if(!id||id===prefsFor)return;for(const k of Object.keys(prefs))delete prefs[k];Object.assign(prefs,loadPrefs(undefined,id));prefsFor=id;}
+ const openSocialInbox=id=>{if(!d()||!social.allowed())return;toggle(true);void showList('social').then(()=>id&&social.open(id));};
+ const toaster=createToasts({doc:document,win:window,onOpen:id=>{if(String(id).startsWith('social:'))return openSocialInbox(String(id).slice(7));toggle(true);return openChannel(id);}});
+ // Background push (works with the ERP closed). In a browser without service workers the old in-page desktop alert is used.
+ const push=createPush({request,win:window,onOpenChat:id=>{if(!d())return;toggle(true);return openChannel(id);},onOpenSocial:async id=>{if(!d()||!social.allowed())return;toggle(true);await showList('social');return social.open(id);}});
+ // Client Inbox: the firm's WhatsApp, Facebook and Instagram messages. It paints the whole layout while open.
+ const social=createSocial({esc,request,notice,data:d,onBack:()=>toggle(false),onChange:()=>{
+  paintBadge();const title=document.querySelector('#messengerTitle');
+  if(title&&state.tab==='social')title.textContent=['accounts','access'].includes(social.state.view)?'Apps & Channels':'Client Inbox';
+ },onInbound:items=>{
+  if(prefs.sound&&!dndActive(prefs))beeper.play(Date.now(),false,prefs.msgVolume);
+  const alerts=items.map(c=>({channelId:'social:'+c.conversation_id,title:`${c.channel} · ${c.account_name}`,sender:c.contact_name||`${c.channel} contact`,snippet:snippetOf(c.last_body)}));
+  if(shouldToast(prefs,{panelOpen:state.open&&state.tab==='social'})&&(!push.active()||!document.hidden))toaster.show(alerts);
+  else if(!push.active()&&shouldDesktop(prefs,{permission:window.Notification?.permission,hidden:document.hidden}))toaster.desktop(alerts);
+ }});social.bind();
+ const inMessenger=()=>state.open&&document.visibilityState==='visible';
+ const isAdmin=()=>d()?.me?.category_code==='ADMIN',isIntern=()=>d()?.me?.category_code==='INTERN',canGroup=()=>['ADMIN','PARTNER','MANAGER'].includes(d()?.me?.category_code);
  const nairobi='Africa/Nairobi';
  const dayKey=new Intl.DateTimeFormat('en-CA',{timeZone:nairobi});
  const timeFormat=new Intl.DateTimeFormat('en-GB',{timeZone:nairobi,hour:'2-digit',minute:'2-digit'});
@@ -54,7 +75,7 @@ export function createMessenger(ctx){
  const icon=c=>c.kind==='Group'?'👥':c.kind==='Direct'?initials(label(c)):c.kind==='Task'?'☑':'▤';
  const kindLabel=c=>({Direct:'One-to-one',Group:'Group',Task:'Task discussion',Project:'Project discussion'}[c.kind]||c.kind);
  const roleLabel=code=>({PARTNER:'Engagement Partner',MANAGER:'Manager',SUPERVISOR:'Audit Supervisor',ASSISTANT:'Audit Assistant',INTERN:'Intern',ADMIN:'System Administrator'}[code]||code);
- const unreadTotal=()=>state.channels.reduce((n,c)=>n+Number(c.unread||0),0);
+ const unreadTotal=()=>state.channels.reduce((n,c)=>n+Number(c.unread||0),0)+social.unread();
  function mount(){
   const host=document.querySelector('#messenger');if(!host)return;
   if(!host.dataset.ready){
@@ -75,13 +96,15 @@ export function createMessenger(ctx){
   baseTitle??=document.title.replace(/^\(\d+\+?\)\s+/,'');const counted=titleWithCount(baseTitle,n);document.title=calls.ringing()?'📞 Incoming call · '+counted:counted;
  }
  async function refreshList(){
-  if(!d())return;
+  if(!d())return;adoptPrefs();
   const me=d().me.staff_id;
   try{
    const next=(await request({action:'discussion_list'})).channels||[];if(d()?.me.staff_id!==me)return;
    const fresh=incomingChats(baselined?state.channels:null,next,me,{viewing:viewingId()});
-   state.channels=next;baselined=true;if(shouldBeep(fresh,prefs))beeper.play();
+   state.channels=next;baselined=true;if(shouldBeep(fresh,prefs))beeper.play(Date.now(),false,prefs.msgVolume);
+   if(fresh.length){const items=toastItems(fresh,prefs);if(items.length){if(shouldToast(prefs,{panelOpen:state.open}))toaster.show(items);if(!push.active()&&shouldDesktop(prefs,{permission:window.Notification?.permission,hidden:document.hidden}))toaster.desktop(items);}}
   }catch{ /* The next poll recovers. */ }
+  if(prefs.dndUntil&&!dndActive(prefs)){prefs.dndUntil=0;savePrefs(prefs,undefined,prefsFor);paintCallSound();}
   paintBadge();if(state.open&&state.tab==='chats')paintBody();
  }
  function visibleChannels(){
@@ -90,8 +113,22 @@ export function createMessenger(ctx){
    (!q||label(c).toLowerCase().includes(q)||String(c.last_body||'').toLowerCase().includes(q)));
  }
  function header(title,sub,back,extra=''){return `<header class="messenger-head">${back?'<button type="button" class="messenger-icon" data-msgr="back" aria-label="Back to chats">←</button>':''}<div class="messenger-title"><b>${esc(title)}</b>${sub?`<small>${esc(sub)}</small>`:''}</div>${extra}</header>`;}
- const callSoundView=()=>{const c=callRingPrefs(prefs);return `<button type="button" class="messenger-icon" data-msgr="calls-mute" aria-pressed="${c.muted}" aria-label="${c.muted?'Call ringing is muted. Turn it on':'Mute call ringing. The call window will flash instead'}" title="${c.muted?'Calls muted (flash only)':'Mute calls'}">${c.muted?'📵':'📞'}</button><button type="button" class="messenger-icon" data-msgr="call-sound" aria-expanded="${!!state.callSoundOpen}" aria-label="Call sound settings" title="Call sound">🎵</button>${state.callSoundOpen?`<div class="messenger-call-sound" role="group" aria-label="Call sound settings"><label>Ringtone <select data-msgr-ring="tone">${RINGTONES.map(([k,t])=>`<option value="${k}"${k===c.style?' selected':''}>${t}</option>`).join('')}</select></label><label>Volume ${Math.round(c.volume*100)}% <input type="range" min="0" max="1" step="0.1" value="${c.volume}" data-msgr-ring="volume"></label><button type="button" data-msgr="ring-preview">Preview</button></div>`:''}`;},
- paintCallSound=()=>{const h=document.querySelector('#messengerCallSound');if(!h)return;h.innerHTML=callSoundView();h.querySelector('[data-msgr-ring="tone"]')?.addEventListener('change',e=>{prefs.ringtone=e.target.value;savePrefs(prefs);});h.querySelector('[data-msgr-ring="volume"]')?.addEventListener('change',e=>{prefs.ringVolume=Number(e.target.value);savePrefs(prefs);paintCallSound();});},
+ const callSoundView=()=>{
+  const c=callRingPrefs(prefs),dnd=dndActive(prefs),supported=typeof window.Notification==='function'&&!iosNeedsHomeScreen(window),denied=supported&&window.Notification.permission==='denied',desk=prefs.desktop&&supported&&!denied;
+  const pct=v=>Math.round(v*100),on=(flag,name,labelOn,labelOff,text,extra='')=>`<button type="button" class="messenger-switch" data-msgr="${name}" aria-pressed="${flag}" aria-label="${flag?labelOn:labelOff}"${extra}><span>${text}</span><b>${flag?'On':'Off'}</b></button>`;
+  const quick=`<button type="button" class="messenger-icon" data-msgr="calls-mute" aria-pressed="${prefs.callsMuted}" aria-label="${prefs.callsMuted?'Call ringing is muted. Turn it on':'Mute call ringing. The call window will flash instead'}" title="${prefs.callsMuted?'Calls muted (flash only)':'Mute calls'}">${prefs.callsMuted?'📵':'📞'}</button>`;
+  const open=`<button type="button" class="messenger-icon${dnd?' messenger-dnd-on':''}" data-msgr="call-sound" aria-expanded="${!!state.callSoundOpen}" aria-label="${dnd?dndLabel(prefs)+'. ':''}Sounds and alerts" title="${dnd?dndLabel(prefs):'Sounds and alerts'}">${dnd?'🌙':'🔊'}</button>`;
+  if(!state.callSoundOpen)return quick+open;
+  const dndBtn=(key,text)=>`<button type="button" data-msgr="dnd" data-id="${key}">${text}</button>`;
+  return quick+open+`<div class="messenger-call-sound messenger-sounds" role="group" aria-label="Sounds and alerts">
+   <section aria-label="Do Not Disturb"><h3>Do Not Disturb</h3><p class="messenger-sounds-note">${dnd?esc(dndLabel(prefs)):'Silences message sounds, pop-ups and desktop alerts. Calls flash instead of ringing.'}</p><div class="messenger-sounds-row">${dndBtn('30m','30 minutes')}${dndBtn('1h','1 hour')}${dndBtn('8am','Until 8am')}${dnd?dndBtn('off','Turn off'):''}</div></section>
+   <section aria-label="Messages"><h3>Messages</h3>${on(prefs.sound,'sound','Message sound is on. Turn it off','Message sound is off. Turn it on','Message sound')}<label>Volume ${pct(prefs.msgVolume)}% <input type="range" min="0" max="1" step="0.1" value="${prefs.msgVolume}" data-msgr-ring="msgvolume" aria-label="Message sound volume"></label><button type="button" data-msgr="msg-preview">Preview</button></section>
+   <section aria-label="Calls"><h3>Calls</h3><label>Ringtone <select data-msgr-ring="tone">${RINGTONES.map(([k,t])=>`<option value="${k}"${k===c.style?' selected':''}>${t}</option>`).join('')}</select></label><label>Volume ${pct(c.volume)}% <input type="range" min="0" max="1" step="0.1" value="${c.volume}" data-msgr-ring="volume" aria-label="Call ringtone volume"></label><button type="button" data-msgr="ring-preview">Preview</button></section>
+   <section aria-label="Pop-ups"><h3>Pop-ups</h3>${on(prefs.toasts,'toasts','Pop-up alerts are on. Turn them off','Pop-up alerts are off. Turn them on','Pop-up for new messages')}${supported?on(desk,'desktop','Desktop notifications are on. Turn them off',denied?'Desktop notifications are blocked in this browser':'Desktop notifications are off. Turn them on',push.supported?'Desktop notifications, also when the ERP is closed':'Desktop notification when this tab is in the background',denied?' disabled':''):''}${denied?'<p class="messenger-sounds-note">Desktop notifications are blocked. Allow them in your browser site settings.</p>':''}</section>
+  </div>`;
+ },
+ paintCallSound=()=>{const h=document.querySelector('#messengerCallSound');if(!h)return;h.innerHTML=callSoundView();h.querySelector('[data-msgr-ring="tone"]')?.addEventListener('change',e=>{prefs.ringtone=e.target.value;savePrefs(prefs,undefined,prefsFor);});h.querySelector('[data-msgr-ring="volume"]')?.addEventListener('change',e=>{prefs.ringVolume=Number(e.target.value);savePrefs(prefs,undefined,prefsFor);paintCallSound();});h.querySelector('[data-msgr-ring="msgvolume"]')?.addEventListener('change',e=>{prefs.msgVolume=Number(e.target.value);savePrefs(prefs,undefined,prefsFor);paintCallSound();});},
+ paintAlertPrefs=()=>paintCallSound(),
  soundButton=()=>`<button type="button" class="messenger-icon" data-msgr="sound" aria-pressed="${prefs.sound}" aria-label="${prefs.sound?'Message sound is on. Turn it off':'Message sound is off. Turn it on'}" title="${prefs.sound?'Sound on':'Sound off'}">${prefs.sound?'🔔':'🔕'}</button>`,
   callButtons=c=>{if(c.kind==='Group'&&!state.thread?.read_only&&callsSupported(window)){const n=esc(label(state.thread.listing||c));return `<button type="button" class="messenger-icon" data-msgr="group-call-audio" aria-label="Start a voice conference call with ${n}" title="Group voice call">📞</button><button type="button" class="messenger-icon" data-msgr="group-call-video" aria-label="Start a video conference call with ${n}" title="Group video call">📹</button>`;}
    if(c.kind!=='Direct'||state.thread?.read_only||!callsSupported(window))return '';const n=esc(label(state.thread.listing||c));return `<button type="button" class="messenger-icon" data-msgr="call-audio" aria-label="Start a voice call with ${n}" title="Voice call">📞</button><button type="button" class="messenger-icon" data-msgr="call-video" aria-label="Start a video call with ${n}" title="Video call">📹</button>`;},
@@ -102,17 +139,17 @@ export function createMessenger(ctx){
  }
  function listView(){
   const cancel=pendingShare?'<button type="button" data-msgr="cancel-share">Cancel sharing</button>':'';
-  const manage=isAdmin()?`<button type="button" data-msgr="tab" data-id="${state.tab==='chats'?'groups':'chats'}">${state.tab==='chats'?'Manage groups':'Back to conversations'}</button>`:'';
-  if(isAdmin()&&state.tab==='groups')return header('Manage groups','Staff group membership')+`<div class="messenger-actions">${manage}<button type="button" class="messenger-primary" data-msgr="group-new">New group</button></div><div class="messenger-scroll" id="messengerBody"></div>`;
-  return `<div class="messenger-actions"><input type="search" id="messengerSearch" placeholder="Search conversations" aria-label="Search conversations" value="${esc(state.query)}">${isIntern()?'':'<button type="button" class="messenger-primary" data-msgr="new">New chat</button>'}</div>
+  const manage=canGroup()?`<button type="button" data-msgr="tab" data-id="${state.tab==='chats'?'groups':'chats'}">${state.tab==='chats'?(isAdmin()?'Manage groups':'My groups'):'Back to conversations'}</button>`:'';
+  if(canGroup()&&state.tab==='groups')return header(isAdmin()?'Manage groups':'My groups',isAdmin()?'Staff group membership':'Groups you belong to or created')+`<div class="messenger-actions">${manage}<button type="button" class="messenger-primary" data-msgr="group-new">New group</button></div><div class="messenger-scroll" id="messengerBody"></div>`;
+  return `<div class="messenger-actions"><input type="search" id="messengerSearch" placeholder="Search conversations" aria-label="Search conversations" value="${esc(state.query)}">${isIntern()?'':'<button type="button" class="messenger-primary" data-msgr="new">New chat</button>'}${canGroup()?'<button type="button" data-msgr="group-new">New group</button>':''}</div>
    <div class="messenger-tabs" role="group" aria-label="Filter conversations">${filters.map(name=>`<button type="button" data-msgr="filter" data-id="${name}" aria-pressed="${state.filter===name}">${name}</button>`).join('')}</div>
    ${manage||cancel?`<div class="messenger-manage">${manage}${cancel}</div>`:''}<div class="messenger-scroll" id="messengerBody"></div>`;
  }
  function paintBody(){
   const body=document.querySelector('#messengerBody');if(!body)return;
   const top=body.scrollTop,focused=document.activeElement?.dataset.msgr==='open'?document.activeElement.dataset.id:null;
-  if(state.tab==='groups'&&isAdmin()){
-   body.innerHTML=state.groups.map(g=>`<article class="messenger-group"><div class="messenger-row-top"><b>${esc(g.title)}</b><button type="button" data-msgr="group-members" data-id="${esc(g.channel_id)}">Members (${g.members.length})</button></div><small>${g.members.map(m=>esc(m.full_name)).join(', ')}</small></article>`).join('')||'<p class="messenger-empty">No groups yet.</p>';return;
+  if(state.tab==='groups'&&canGroup()){
+   body.innerHTML=state.groups.map(g=>`<article class="messenger-group"><div class="messenger-row-top"><b>${esc(g.title)}</b>${g.can_manage?`<button type="button" data-msgr="group-members" data-id="${esc(g.channel_id)}">Members (${g.members.length})</button>`:`<small>${g.members.length} members</small>`}</div><small>${g.members.map(m=>esc(m.full_name)).join(', ')}</small></article>`).join('')||'<p class="messenger-empty">No groups yet. Use New group to start one.</p>';return;
   }
   const html=visibleChannels().map(chatRow).join('')||`<p class="messenger-empty">${state.channels.length?'No conversations match this filter.':isIntern()?'No conversations yet. You can reply when a colleague writes to you.':'No conversations yet.'}</p>`;
   if(body.dataset.lastHtml===html)return;
@@ -196,7 +233,7 @@ export function createMessenger(ctx){
   for(const m of state.thread.messages){
    const dl=dayLabel(m.created_at);if(dl!==day){day=dl;html+=`<div class="messenger-day"><span>${esc(dl)}</span></div>`;}
    const own=m.author_id===me,t=tickFor(m,me,positions);
-   const shared=m.shared_kind?`<button type="button" class="messenger-file messenger-record" data-msgr="shared" data-id="${esc(m.message_id)}"><span><b>${esc(m.shared_title|| (m.shared_kind==='task'?'Shared task':'Shared ERP document'))}</b><small>${m.shared_kind==='task'?'Open ERP task':'Open ERP document'}</small></span></button>`:'';
+   const shared=m.shared_kind==='journal'?journalCard(m):m.shared_kind?`<button type="button" class="messenger-file messenger-record" data-msgr="shared" data-id="${esc(m.message_id)}"><span><b>${esc(m.shared_title|| (m.shared_kind==='task'?'Shared task':'Shared ERP document'))}</b><small>${m.shared_kind==='task'?'Open ERP task':'Open ERP document'}</small></span></button>`:'';
    const existingDocument=m.document_id&&m.file_name?`<button type="button" class="messenger-file" data-msgr="erp-download" data-id="${esc(m.document_id)}" data-name="${esc(m.file_name)}">${esc(m.file_name)}</button>`:'';
    html+=`<article class="messenger-bubble ${own?'own':''}${m.system_kind?' system':''}" data-message-id="${esc(m.message_id)}"><div class="messenger-meta"><b class="messenger-author">${m.system_kind?'PCL System':own?'You':esc(m.author_name||'Staff')}</b><small>${esc(clock(m.created_at))}${t?` <span class="messenger-tick ${t.state}" role="img" aria-label="${esc(t.label)}" title="${esc(t.label)}">${t.glyph}</span>`:''}</small></div>${quoteHtml(m)}${m.body?`<p>${bodyHtml(m)}</p>`:''}${shared}${existingDocument}${(m.attachments||[]).map(f=>fileCard(f,own)).join('')}${reactionChips(m)}${followupCards(m)}${groupJoin(m)}${messageTools(m)}${m.message_id===lastOwn&&t?`<small class="messenger-tick-label">${esc(t.label)}</small>`:''}</article>`;
   }
@@ -212,6 +249,8 @@ export function createMessenger(ctx){
   const layout=document.querySelector('#messengerLayout');
   if(!layout||!state.open)return;
   threadDisplay?.close();threadDisplay=null;
+  if(state.tab==='social'){imageObserver?.disconnect();document.querySelector('#messengerTitle').textContent=['accounts','access'].includes(social.state.view)?'Apps & Channels':'Client Inbox';social.paint(layout);document.querySelector('#messengerSound').innerHTML=soundButton();paintCallSound();return;}
+  document.querySelector('#messengerTitle').textContent='PCL Messenger';
   imageObserver?.disconnect();
   const isThread=state.view==='thread';
   layout.classList.toggle('messenger-show-detail',state.view!=='list');
@@ -488,6 +527,18 @@ export function createMessenger(ctx){
   }catch(e){draft.error=e.message;}
   finally{draft.sending=false;if(state.selected===id)paintComposer();}
  }
+ const journalCard=m=>{
+  const j=m.journal_card;
+  if(!j)return `<div class="messenger-file messenger-record"><span><b>Journal</b><small>You do not have access to this journal.</small></span></div>`;
+  const tone=j.status==='Posted'?'ok':j.status==='Returned'?'warn':'';
+  return `<div class="messenger-file messenger-record messenger-journal-card" data-id="${esc(m.message_id)}"><span><b>${esc(j.kind)} journal · ${esc(j.reference)}</b><small><span class="pill ${tone}">${esc(j.status)}</span>${m.is_review_request?' · Review requested':''}</small></span>
+   <span class="actions"><button type="button" data-msgr="shared" data-id="${esc(m.message_id)}">Open</button>${j.can_review?`<button type="button" class="primary" data-msgr="journal-approve" data-id="${esc(m.message_id)}">Approve and post</button><button type="button" data-msgr="journal-return" data-id="${esc(m.message_id)}">Return</button>`:(j.status==='Submitted'&&j.mine?'<small>A different Manager or Partner reviews this.</small>':'')}</span></div>`;
+ };
+ async function reviewFromCard(messageId,status){
+  const m=state.thread?.messages.find(x=>x.message_id===messageId),j=m?.journal_card;if(!j)return;
+  return openCardDialog({esc,title:status==='Posted'?'Approve and post journal':'Return journal',help:status==='Posted'?'Your approval posts this journal to the ledger. Say what you checked.':'Say what must be fixed. The preparer sees this note.',noteLabel:status==='Posted'?'Review note (required)':'Reason for returning (required)',submitLabel:status==='Posted'?'Approve and post':'Return',
+   run:values=>request({action:'ledger_journal_review',project_id:j.project_id,period_id:j.period_id,journal_id:j.journal_id,revision:j.revision,status,review_note:values.note}).then(()=>live(state.selected))});
+ }
  const saveBlob=(blob,name)=>{
   const url=URL.createObjectURL(blob),link=document.createElement('a');
   link.href=url;link.download=name;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
@@ -498,6 +549,7 @@ export function createMessenger(ctx){
    const record=await request({action:'discussion_shared_link',channel_id:channel,message_id:messageId});
    if(!state.open||state.selected!==channel)return;
    if(record.task_id){toggle(false);openTask(record.task_id);}
+   else if(record.journal_id){toggle(false);ctx.openProject?.(record.project_id);}
    else saveBlob(await request({action:'download',document_id:record.document_id},{blob:true}),record.file_name);
   }catch(e){
    if(!state.open||state.selected!==channel)return;
@@ -509,7 +561,8 @@ export function createMessenger(ctx){
   threadRequest=null;sourceMessage=null;report('');state.view='list';if(tab)state.tab=tab;state.selected=null;state.thread=null;generation++;
   if(subscription){void client?.removeChannel(subscription);subscription=null;}
   paint();
-  if(isAdmin()&&state.tab==='groups'){try{state.groups=(await request({action:'discussion_group_overview'})).groups||[];}catch(e){notice(e.message,true);}paintBody();}
+  if(state.tab==='social'){if(social.allowed())await social.openInbox();return;}
+  if(canGroup()&&state.tab==='groups'){try{state.groups=(await request({action:'discussion_group_overview'})).groups||[];}catch(e){notice(e.message,true);}paintBody();}
   else await refreshList();
  }
  async function click(b){
@@ -570,6 +623,8 @@ export function createMessenger(ctx){
   }
   if(a==='cancel-share'){pendingShare=null;report('');paint();document.querySelector('#messengerSearch')?.focus();return;}
   if(a==='shared')return openShared(id);
+  if(a==='journal-approve')return reviewFromCard(id,'Posted');
+  if(a==='journal-return')return reviewFromCard(id,'Returned');
   if(a==='download'||a==='erp-download'){
    const payload=a==='download'?{action:'discussion_attachment_download',attachment_id:id}:{action:'download',document_id:id};
    return saveBlob(await request(payload,{blob:true}),b.dataset.name);
@@ -582,11 +637,15 @@ export function createMessenger(ctx){
    document.body.append(dlg);dlg.addEventListener('close',async()=>{const ok=dlg.returnValue==='ok',client=dlg.querySelector('[name=client]').value,category=dlg.querySelector('[name=category]').value;dlg.remove();if(!ok)return;try{const r=await request({action:'discussion_attachment_keep',attachment_id:id,client_id:client,category});notice(r.message);await loadThread(state.selected,{quiet:true});}catch(e){notice(e.message||'Could not move the file.',true);}});
    dlg.showModal();return;
   }
-  if(a==='calls-mute'){prefs.callsMuted=!prefs.callsMuted;savePrefs(prefs);paintCallSound();notice(prefs.callsMuted?'Calls will not ring. The call window flashes instead.':'Calls will ring softly.');return;}
+  if(a==='calls-mute'){prefs.callsMuted=!prefs.callsMuted;savePrefs(prefs,undefined,prefsFor);paintCallSound();notice(prefs.callsMuted?'Calls will not ring. The call window flashes instead.':'Calls will ring softly.');return;}
   if(a==='call-sound'){state.callSoundOpen=!state.callSoundOpen;paintCallSound();return;}
+  if(a==='msg-preview'){beeper.unlock();beeper.play(Date.now(),true,prefs.msgVolume);return;}
+  if(a==='dnd'){prefs.dndUntil=dndUntil(id);savePrefs(prefs,undefined,prefsFor);void push.prefsChanged(prefs);if(dndActive(prefs))toaster.clear();paintCallSound();notice(dndActive(prefs)?dndLabel(prefs)+'.':'Do Not Disturb is off.');return;}
   if(a==='ring-preview'){const c=callRingPrefs(prefs);beeper.unlock();beeper.ring(c.volume,c.style);return;}
-  if(a==='sound'){prefs.sound=!prefs.sound;savePrefs(prefs);if(prefs.sound){beeper.unlock();beeper.play(Date.now(),true);}document.querySelector('#messengerSound').innerHTML=soundButton();document.querySelector('[data-msgr="sound"]')?.focus();return;}
-  if(a==='mute-chat'){if(prefs.muted[id])delete prefs.muted[id];else prefs.muted[id]=true;savePrefs(prefs);paintBody();const head=document.querySelector('#messengerThreadHead');
+  if(a==='sound'){prefs.sound=!prefs.sound;savePrefs(prefs,undefined,prefsFor);if(prefs.sound){beeper.unlock();beeper.play(Date.now(),true,prefs.msgVolume);}document.querySelector('#messengerSound').innerHTML=soundButton();paintCallSound();document.querySelector('[data-msgr="sound"]')?.focus();return;}
+  if(a==='toasts'){prefs.toasts=!prefs.toasts;savePrefs(prefs,undefined,prefsFor);if(!prefs.toasts)toaster.clear();paintAlertPrefs();document.querySelector('[data-msgr="toasts"]')?.focus();return;}
+  if(a==='desktop'){if(prefs.desktop){prefs.desktop=false;savePrefs(prefs,undefined,prefsFor);void push.disable();paintAlertPrefs();document.querySelector('[data-msgr="desktop"]')?.focus();return;}const answer=await toaster.requestDesktop();prefs.desktop=answer==='granted';savePrefs(prefs,undefined,prefsFor);if(answer!=='granted')notice(answer==='denied'?'Desktop notifications are blocked. Allow them in your browser site settings.':'Desktop notifications were not turned on.');else if(push.supported){try{const r=await push.sync(prefs);notice(r==='on'?'Desktop notifications are on, also when the ERP is closed.':'Desktop notifications are on while the ERP is open. Background notifications are not set up on the server yet.');}catch{notice('Desktop notifications are on while the ERP is open. Background notifications could not be turned on in this browser.');}}paintAlertPrefs();document.querySelector('[data-msgr="desktop"]')?.focus();return;}
+  if(a==='mute-chat'){if(prefs.muted[id])delete prefs.muted[id];else prefs.muted[id]=true;savePrefs(prefs,undefined,prefsFor);void push.prefsChanged(prefs);paintBody();const head=document.querySelector('#messengerThreadHead');
    if(head){head.innerHTML=header(label(state.thread.listing),kindLabel(state.thread.channel),true,callButtons(state.thread.channel)+muteButton(id));head.querySelector('[data-msgr="mute-chat"]')?.focus();}return;}
   if(a==='call-audio'||a==='call-video'){const c=state.thread?.channel;if(c)return calls.start(c.channel_id,a==='call-video'?'video':'audio',label(state.thread.listing||c));return;}
   if(a==='tab')return showList(id);
@@ -635,7 +694,18 @@ export function createMessenger(ctx){
    if(opener?.isConnected)opener.focus({preventScroll:true});
    opener=null;
   }
-  paintBadge();
+  push.focus(inMessenger());paintBadge();
+ }
+ function openClientInbox(id=null){
+  if(!social.allowed()){notice('Client Inbox is not available to this account.',true);return;}
+  state.tab='social';state.view='list';toggle(true);
+  void showList('social').then(()=>id&&social.open(id));
+ }
+ async function openAppsChannels(){
+  if(d()?.me?.category_code!=='PARTNER'){notice('Only a Partner can manage Apps & Channels.',true);return;}
+  state.tab='social';state.view='list';toggle(true);
+  await showList('social');
+  await social.openAccounts();
  }
  function shareRecord(kind,id){
   const record=kind==='task'?d().tasks.find(t=>t.task_id===id):d().documents.find(f=>f.document_id===id);
@@ -648,10 +718,10 @@ export function createMessenger(ctx){
  }
  document.addEventListener('click',async e=>{
   if(!d())return;
-  if(e.target.closest('#messengerButton')){toggle();return;}
+  if(e.target.closest('#messengerButton')){if(!state.open&&state.tab==='social'){state.tab='chats';state.view='list';}toggle();return;}
   const b=e.target.closest('[data-msgr]');
   if(b){try{await click(b);}catch(err){report(err.message);}return;}
-  if(e.target.closest('[data-messenger-open]')){toggle(true);return;}
+  if(e.target.closest('[data-messenger-open]')){if(state.tab==='social'){state.tab='chats';state.view='list';}toggle(true);return;}
   const task=e.target.closest('[data-messenger-share-task]'),doc=e.target.closest('[data-messenger-share-document]');
   if(task)shareRecord('task',task.dataset.messengerShareTask);
   if(doc)shareRecord('document',doc.dataset.messengerShareDocument);
@@ -693,11 +763,24 @@ export function createMessenger(ctx){
   if(!unlockBound){unlockBound=true;for(const ev of ['pointerdown','keydown'])document.addEventListener(ev,()=>beeper.unlock(),{capture:true,passive:true});}
   // Keep checking while the tab is in the background so the title count and the beep work there; a hidden tab only refreshes the list, never the open conversation.
   const sweep=()=>{try{const k='pcl-att-sweep',t=Number(localStorage.getItem(k)||0);if(Date.now()-t>3600000){localStorage.setItem(k,String(Date.now()));void request({action:'discussion_attachment_sweep'}).catch(()=>{});}}catch{}};sweep();
-  timer=window.setInterval(()=>{if(!d())return;void refreshList();void calls.check();void userLive();if(document.visibilityState==='visible'&&state.open&&state.view==='thread'&&state.selected)void loadThread(state.selected,{quiet:true});},15000);
+  void startPush();
+  if(social.allowed())void social.refresh();
+  timer=window.setInterval(()=>{if(!d())return;void refreshList();push.focus(inMessenger());void calls.check();void userLive();if(social.allowed())void social.refresh();if(document.visibilityState==='visible'&&state.open&&state.tab!=='social'&&state.view==='thread'&&state.selected)void loadThread(state.selected,{quiet:true});},15000);
   callTimer=window.setInterval(()=>{if(d()&&!userOk)void calls.check();},3000);
  }
+ // Background push for this person on this browser: renew the subscription (no prompt; only if they turned it on before), then open
+ // the chat named in the address when the ERP was opened from a notification (?chat=...).
+ async function startPush(){
+  if(!d())return;adoptPrefs();
+  if(!visibilityBound){visibilityBound=true;document.addEventListener('visibilitychange',()=>{if(d())push.focus(inMessenger());});}
+  if(prefs.desktop&&push.supported)await push.sync(prefs,{quiet:true});
+  const url=new URL(window.location.href),chat=url.searchParams.get('chat');
+  if(chat&&/^[0-9a-f-]{36}$/i.test(chat)){url.searchParams.delete('chat');window.history.replaceState(window.history.state,'',url.pathname+url.search+url.hash);toggle(true);void openChannel(chat);}
+  const socialChat=url.searchParams.get('social');
+  if(socialChat&&/^[0-9a-f-]{36}$/i.test(socialChat)&&social.allowed()){url.searchParams.delete('social');window.history.replaceState(window.history.state,'',url.pathname+url.search+url.hash);toggle(true);await showList('social');void social.open(socialChat);}
+ }
  function stop(){
-  if(timer)window.clearInterval(timer);timer=null;if(callTimer)window.clearInterval(callTimer);callTimer=null;calls.stop();if(userSub)void client?.removeChannel(userSub);userSub=null;userToken=null;userOk=false;generation++;baselined=false;if(baseTitle!==null){document.title=baseTitle;baseTitle=null;}if(subscription)void client?.removeChannel(subscription);subscription=null;
+  toaster.clear();push.reset();if(timer)window.clearInterval(timer);timer=null;if(callTimer)window.clearInterval(callTimer);callTimer=null;calls.stop();if(userSub)void client?.removeChannel(userSub);userSub=null;userToken=null;userOk=false;generation++;baselined=false;if(baseTitle!==null){document.title=baseTitle;baseTitle=null;}if(subscription)void client?.removeChannel(subscription);subscription=null;
   threadDisplay?.close();threadDisplay=null;threadRequest=null;markedRead=null;sourceMessage=null;
   document.querySelector('.followup-dialog')?.close();
   imageObserver?.disconnect();imageObserver=null;
@@ -705,10 +788,11 @@ export function createMessenger(ctx){
   images.clear();
   if(recording){recording.cancelled=true;recording.recorder.state!=='inactive'&&recording.recorder.stop();}
   for(const draft of drafts.values())for(const f of draft.files){f.controller?.abort();if(f.preview)URL.revokeObjectURL(f.preview);}
-  drafts.clear();pendingShare=null;opener=null;panel()?.remove();mounted=false;
+  drafts.clear();pendingShare=null;opener=null;panel()?.remove();mounted=false;social.reset();
   Object.assign(state,{open:false,view:'list',tab:'chats',channels:[],selected:null,thread:null,groups:[],directory:[],contacts:[],query:'',filter:'All'});picked=new Set();editing=null;
   const host=document.querySelector('#messenger');if(host){host.replaceChildren();delete host.dataset.ready;}
  }
- return {start,stop,open:()=>toggle(true),unread:unreadTotal,isMounted:()=>mounted,createFromMessage,
+ return {start,stop,signOutPush:()=>push.disable(),open:()=>{if(state.tab==='social'){state.tab='chats';state.view='list';}toggle(true);},openClientInbox,openAppsChannels,unread:unreadTotal,isMounted:()=>mounted,createFromMessage,
   openMessage:(channel,message)=>{toggle(true);return openChannel(channel,message);}};
 }
+

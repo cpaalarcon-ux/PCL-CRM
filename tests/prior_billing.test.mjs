@@ -4,11 +4,13 @@ const require=createRequire(import.meta.url),{PGlite}=require(require.resolve('@
 const {default:ExcelJS}=await import('exceljs');
 const {checkPriorBilling,clientKey,PRIOR_COLUMNS}=await import('../supabase/functions/staff-workspace-v12/prior-billing-rules.mjs');
 const {priorBillingAction,priorBillingStage}=await import('../supabase/functions/staff-workspace-v12/prior-billing-actions.ts');
-const {suiteAction}=await import('../supabase/functions/staff-workspace-v12/suite-actions.ts');
+const {suiteAction,setPdfLib}=await import('../supabase/functions/staff-workspace-v12/suite-actions.ts');
 const {areaForStaffAction}=await import('../supabase/functions/staff-workspace-v12/staff-access-control.mjs');
 const H=PRIOR_COLUMNS,line=(o)=>H.map(h=>o[h]??''),rowsOf=list=>list.map((o,i)=>({row:i+2,values:o}));
 const L=(kind,reference,client_name,total,extra={})=>({kind,reference,client_name,firm_code:kind==='Payment'?'':'PBQA',document_date:'2026-10-01',due_date:kind==='Invoice'?'2026-10-15':'',amount_before_vat:kind==='Payment'?'':Math.round(total/1.16*100)/100,vat:kind==='Payment'?'':Math.round((total-Math.round(total/1.16*100)/100)*100)/100,total,amount_still_due:'',previous_status:kind==='Payment'?'Reconciled':'Posted',reverses_invoice:'',method:kind==='Payment'?'Bank':'',...extra});
 
+// The server counts a day in Nairobi time; the test must use the same day or it fails between 21:00 and 24:00 UTC.
+const nairobiToday=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 test('load file rules: every line is checked and one error stops the file',()=>{
  const clients=new Map([[clientKey('UAT Fictional Alpha Ltd'),'c1'],[clientKey('UAT Fictional Beta'),'c2'],[clientKey('UAT Fictional Twin'),null]]),firms=new Map([['PBQA','f1']]),ctx={clients,firms,today:'2026-11-27'};
  assert.equal(clientKey('  uat   fictional  alpha ltd '),'UAT FICTIONAL ALPHA LTD');
@@ -30,7 +32,16 @@ test('load file rules: every line is checked and one error stops the file',()=>{
  r=checkPriorBilling(rowsOf([L('Invoice','X/001','UAT Fictional Alpha Ltd',100),L('Credit note','R/1','UAT Fictional Beta',100,{reverses_invoice:'X/001'})]),ctx);assert.ok(r.errors.some(e=>/different client/.test(e.message)));
  // One bad line among good ones keeps nothing.
  r=checkPriorBilling(rowsOf([...good,L('Invoice','X/009','UAT Fictional Gamma',100)]),ctx);assert.equal(r.clean.length,0);assert.equal(r.summary,null);
- for(const a of ['prior_billing_batches','prior_billing_decide','prior_billing_client','prior_receipt_add','prior_receipt_reverse','prior_billing_stage'])assert.equal(areaForStaffAction(a),'billing_wip');
+ const invoice=good[0],detail={service_code:'TAX-COMP',lines:[{description:'Bookkeeping, December'}],order_refs:['SO/01'],allocations:[{source_id:'A1',kind:'Payment',reference:'PAY/T/001',amount:10000}]};
+ const matched={...ctx,clientPins:new Map([['c1','P000000001A']]),services:new Set(['TAX-COMP'])};
+ const enriched=checkPriorBilling(rowsOf([{...invoice,client_pin:'P000000001A',source_detail:JSON.stringify(detail)}]),matched);
+ assert.deepEqual(enriched.clean[0].source_detail,{...detail,customer_pin:'P000000001A'});
+ assert.equal(enriched.summary.still_due,1600);
+ const wrongPin=checkPriorBilling(rowsOf([{...invoice,client_pin:'P000000002A'}]),matched);
+ assert.match(wrongPin.errors[0].message,/source PIN does not match/);
+ const duplicate=checkPriorBilling(rowsOf([{...invoice,source_detail:JSON.stringify({...detail,allocations:[...detail.allocations,...detail.allocations]})}]),matched);
+ assert.match(duplicate.errors[0].message,/source ID is repeated/);
+ for(const a of ['prior_billing_list','prior_billing_batches','prior_billing_decide','prior_billing_client','prior_receipt_add','prior_receipt_reverse','prior_billing_stage'])assert.equal(areaForStaffAction(a),'billing_wip');
 });
 
 const root=path.resolve(import.meta.dirname,'..'),db=new PGlite(),id=()=>crypto.randomUUID(),F=id(),C=id(),C2=id(),P=id(),P2=id(),actors={};
@@ -52,9 +63,11 @@ test('billing from the previous system: checked, staged by Finance, approved by 
  for(const [c,n] of [[C,'UAT Fictional Alpha Ltd'],[C2,'UAT Fictional Beta']]){await tx`insert into erp_private.clients(client_id,company_name,owner_staff_id) values(${c},${n},${M})`;await tx`insert into erp_private.client_firm_links(client_id,firm_id) values(${c},${F})`;}
  const end=new Date(Date.now()+200*86400000).toISOString().slice(0,10);
  await as('PARTNER',()=>tx`select erp_private.staff_right_grant(${M}::uuid,'FINANCE','Fictional reason: keeps the firm billing records',${end}::date)`);
- const book=async rows=>{const wb=new ExcelJS.Workbook(),ws=wb.addWorksheet('Prior billing');ws.addRow(H);for(const r of rows)ws.addRow(line(r));return Buffer.from(await wb.xlsx.writeBuffer());};
+ const book=async rows=>{const wb=new ExcelJS.Workbook(),ws=wb.addWorksheet('Prior billing');ws.addRow([...H,'source_detail']);for(const r of rows)ws.addRow([...line(r),r.source_detail||'']);return Buffer.from(await wb.xlsx.writeBuffer());};
  const stage=async(role,rows,name='fictional_prior_billing.xlsx')=>{const bytes=Buffer.isBuffer(rows)?rows:await book(rows),f=new FormData();f.set('file',new File([bytes],name,{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));return as(role,a=>priorBillingStage(tx,a,f));};
  const good=[L('Invoice','INV/T/001','uat fictional alpha ltd',11600,{amount_still_due:1600}),L('Invoice','INV/T/002','UAT Fictional Alpha Ltd',5800),L('Credit note','RINV/T/001','UAT Fictional Alpha Ltd',5800,{reverses_invoice:'INV/T/002'}),L('Payment','PAY/T/001','UAT Fictional Alpha Ltd',10000),L('Invoice','INV/T/003','UAT Fictional Beta',2320,{amount_still_due:2320})];
+ const source={service_code:'TAX-COMP',lines:[{description:'Tax compliance, October'}],order_refs:['SO/T/001'],allocations:[{source_id:'ALLOC-1',kind:'Payment',reference:'PAY/T/001',amount:10000}]};
+ good[0].source_detail=JSON.stringify(source);
  const docs=async()=>(await tx`select count(*)::int n from erp_private.prior_billing_documents`)[0].n;
 
  // 1. Only the Finance right stages a file. A file with one wrong line keeps nothing.
@@ -84,10 +97,18 @@ test('billing from the previous system: checked, staged by Finance, approved by 
  let view=await act('MANAGER2',{action:'prior_billing_client',client_id:C});
  assert.deepEqual(view.totals,{invoiced:17400,credited:5800,paid_before:10000,received_here:0,outstanding:1600});assert.equal(view.documents.length,4);assert.equal(view.can_receipt,false);
  assert.equal((await as('SUPERVISOR',()=>tx`select * from erp_private.prior_billing_documents`)).length,0);await assert.rejects(()=>act('ASSISTANT',{action:'prior_billing_client',client_id:C}),/do not have access/);
+ assert.deepEqual(view.documents.find(d=>d.reference==='INV/T/001').source_detail,source);
+ const pdfLib=require('../supabase/functions/staff-workspace-v6/node_modules/pdf-lib');setPdfLib(pdfLib);
+ const invoice=view.documents.find(d=>d.reference==='INV/T/001');
+ const copy=await act('MANAGER2',{action:'prior_billing_pdf',doc_id:invoice.doc_id});
+ assert.equal(copy.file_name,'INV_T_001_historical.pdf');
+ assert.equal((await pdfLib.PDFDocument.load(Buffer.from(copy.base64,'base64'))).getPageCount(),1);
+ await assert.rejects(()=>act('ASSISTANT',{action:'prior_billing_pdf',doc_id:invoice.doc_id}),/do not have access/);
+ assert.equal(await docs(),5);
  const inv1=view.documents.find(d=>d.reference==='INV/T/001'),inv2=view.documents.find(d=>d.reference==='INV/T/002'),cn=view.documents.find(d=>d.kind==='Credit note');
 
  // 6. Receipts against an old invoice: Finance only, never more than is owed, numbered from the firm's receipt sequence, reversible with a reason.
- const receipt=(role,doc,amount,extra={})=>act(role,{action:'prior_receipt_add',doc_id:doc,amount,payment_date:new Date().toISOString().slice(0,10),method:'M-Pesa',reference:'FICT123',request_id:id(),...extra});
+ const receipt=(role,doc,amount,extra={})=>act(role,{action:'prior_receipt_add',doc_id:doc,amount,payment_date:nairobiToday(),method:'M-Pesa',reference:'FICT123',request_id:id(),...extra});
  await assert.rejects(()=>receipt('MANAGER2',inv1.doc_id,500),/Finance right/);await assert.rejects(()=>receipt('MANAGER',inv1.doc_id,1600.01),/Only 1600.00 is still owed/);
  await assert.rejects(()=>receipt('MANAGER',inv2.doc_id,10),/Only 0.00 is still owed/);await assert.rejects(()=>receipt('MANAGER',cn.doc_id,10),/against an invoice/);
  await assert.rejects(()=>receipt('MANAGER',inv1.doc_id,100,{payment_date:'2026-09-01'}),/on or after the invoice date/);
@@ -99,14 +120,17 @@ test('billing from the previous system: checked, staged by Finance, approved by 
  await assert.rejects(()=>reverse('MANAGER',r2.receipt_id,'short'),/at least 10 characters/);const rv=await reverse('MANAGER',r2.receipt_id,'Bank returned the transfer');
  await assert.rejects(()=>reverse('MANAGER',r2.receipt_id,'Trying to reverse it twice'),/already reversed/);await assert.rejects(()=>reverse('MANAGER',rv.receipt_id,'Reversing the reversal itself'),/cannot itself be reversed/);
  view=await act('MANAGER',{action:'prior_billing_client',client_id:C});assert.equal(view.totals.outstanding,600);assert.equal(view.receipts.length,3);
+ // Finance & Billing lists read every previous-system document and receipt in one call, with the client's name.
+ {const list=await act('MANAGER',{action:'prior_billing_list'});assert.equal(list.documents.filter(d=>d.client_id===C).length,4);assert.equal(list.receipts.filter(r=>r.client_id===C).length,3);assert.ok(list.documents.every(d=>d.company_name&&d.client_id));assert.equal(Number(list.documents.find(d=>d.reference==='INV/T/001').outstanding)>=0,true);assert.ok(list.receipts.some(r=>r.reversed));
+  await assert.rejects(()=>act('ASSISTANT',{action:'prior_billing_list'}),/do not have access/);}
  await assert.rejects(()=>tx`delete from erp_private.prior_billing_receipts`,/kept as loaded/);
 
  // 7. The client statement carries the previous-system documents and the receipts in one running balance.
- const stmt=await as('PARTNER',a=>suiteAction(tx,a,{action:'statement',client_id:C,starts_on:'2026-01-01',ends_on:new Date().toISOString().slice(0,10)}));
+ const stmt=await as('PARTNER',a=>suiteAction(tx,a,{action:'statement',client_id:C,starts_on:'2026-01-01',ends_on:nairobiToday()}));
  assert.equal(stmt.closing,600);assert.ok(stmt.rows.some(r=>r.reference==='Odoo INV/T/001'&&Number(r.debit)===11600));assert.ok(stmt.rows.some(r=>/Previous-system credit note for INV\/T\/002/.test(r.description)&&Number(r.credit)===5800));
  assert.ok(stmt.rows.some(r=>r.reference===r1.receipt_number&&Number(r.credit)===1000));assert.equal(stmt.rows.length,7);
  // A payment with no firm is left out when one firm is chosen, so the firm view shows what that firm billed and received here.
- const byFirm=await as('PARTNER',a=>suiteAction(tx,a,{action:'statement',client_id:C,firm_id:F,starts_on:'2026-01-01',ends_on:new Date().toISOString().slice(0,10)}));assert.equal(byFirm.rows.length,6);assert.equal(byFirm.closing,10600);
+ const byFirm=await as('PARTNER',a=>suiteAction(tx,a,{action:'statement',client_id:C,firm_id:F,starts_on:'2026-01-01',ends_on:nairobiToday()}));assert.equal(byFirm.rows.length,6);assert.equal(byFirm.closing,10600);
 
  // A Partner who staged a file cannot decide it either.
  const own=await stage('PARTNER',[L('Invoice','INV/T/070','UAT Fictional Beta',1160)],'partner.xlsx');

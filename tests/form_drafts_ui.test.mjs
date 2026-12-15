@@ -116,7 +116,7 @@ test('the screens are wired: modal option, leave question, page-leave warning, s
  assert.match(pilot,/onBack=null,draft=null\}=\{\}\)/);assert.match(pilot,/if\(draft&&drafts\)drafts\.attach\(form,draft\)/);assert.match(pilot,/await drafts\?\.current\(\)\?\.submitted\(\)/);
  assert.match(pilot,/if\(editorEdited&&drafts&&!\(await drafts\.confirmLeave\(\)\)\)return;/,'Return to list asks first');
  assert.match(pilot,/addEventListener\?\.\('beforeunload'/);assert.match(pilot,/event\.preventDefault\(\);event\.returnValue=''/);
- assert.match(pilot,/logout:async\(\)=>\{if\(await drafts\.beforeSignOut\(\{editorEdited:editorEdited&&\$\('#editor'\)\.open\}\)\)signedOut\('Signed out\.'\);\}/);
+ assert.match(pilot,/logout:async\(\)=>\{if\(await drafts\.beforeSignOut\(\{editorEdited:editorEdited&&\$\('#editor'\)\.open\}\)\)\{await messenger\.signOutPush\(\);signedOut\('Signed out\.'\);\}\}/);
  assert.match(pilot,/function showSignedOut\(message=''\)\{drafts\?\.detach\(\);drafts\?\.clearAsides\(\);/);
  for(const k of ['ledger_journal','client_activity','client_edit'])assert.match(pilot,new RegExp("drafts\\.register\\('"+k+"'"));
  assert.match(pilot,/b\.dataset\.draftResume/);assert.match(pilot,/confirmDiscard/);assert.match(pilot,/kind:'client_edit',key:c\.client_id\?`client:\$\{c\.client_id\}`:'client:new'/);

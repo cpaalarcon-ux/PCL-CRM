@@ -9,8 +9,56 @@ export const clientKey=s=>String(s??'').normalize('NFKC').replace(/[’‘]/g,"'
 const isDay=s=>/^\d{4}-\d{2}-\d{2}$/.test(s)&&!Number.isNaN(Date.parse(s+'T00:00:00Z'))&&new Date(s+'T00:00:00Z').toISOString().slice(0,10)===s;
 const day=v=>{if(v instanceof Date)return v.toISOString().slice(0,10);const s=String(v??'').trim();return s.length>=10&&isDay(s.slice(0,10))?s.slice(0,10):s;};
 const num=v=>{const s=String(v??'').replace(/,/g,'').trim();if(s==='')return null;const n=Number(s);return Number.isFinite(n)?n:NaN;};
+// Optional source evidence is carried with the historical document and has no accounting effect.
+function sourceDetails(value, kind, total, services) {
+ const raw=String(value??'').trim();
+ if(!raw)return {};
+ if(raw.length>16000)throw Error('Source details must fit in 16,000 characters.');
+ let x;
+ try{x=JSON.parse(raw);}catch{throw Error('Source details must be a JSON object.');}
+ if(!x||typeof x!=='object'||Array.isArray(x))throw Error('Source details must be a JSON object.');
+ const detail={};
+ const readText=(v,limit,label)=>{
+  if(typeof v!=='string'||!v.trim()||v.length>limit)throw Error('Invalid '+label+' in source details.');
+  return v.trim();
+ };
+ for(const [key,limit] of [['source_id',80],['company',180],['journal',160],['issuer_evidence',240],['customer_name',180],['service_code',40]]){
+  if(key in x)detail[key]=readText(x[key],limit,key.replaceAll('_',' '));
+ }
+ if(detail.service_code&&(!services.has(detail.service_code)||kind!=='Invoice'))throw Error('Choose a recognised Nexus service code for an invoice.');
+ if(x.order_refs!==undefined){
+  if(!Array.isArray(x.order_refs)||x.order_refs.length>25)throw Error('Use up to 25 sales-order references.');
+  detail.order_refs=[...new Set(x.order_refs.map(v=>readText(v,80,'sales-order reference')))];
+ }
+ if(x.lines!==undefined){
+  if(kind==='Payment'||!Array.isArray(x.lines)||x.lines.length>50)throw Error('Use up to 50 source lines on invoices or credits.');
+  detail.lines=x.lines.map(l=>{
+   if(!l||typeof l!=='object'||Array.isArray(l))throw Error('Use a source description for each invoice line.');
+   const line={description:readText(l.description,1000,'line description')};
+   if(l.net!==undefined){if(typeof l.net!=='number'||!Number.isFinite(l.net)||Math.abs(l.net)>1e12)throw Error('Invalid source line net amount.');line.net=r2(l.net);}
+   for(const field of ['quantity','unit_price']){
+    if(l[field]!==undefined){if(typeof l[field]!=='number'||!Number.isFinite(l[field])||Math.abs(l[field])>1e12)throw Error('Invalid source line '+field.replace('_',' ')+'.');line[field]=l[field];}
+   }
+   return line;
+  });
+ }
+ if(x.allocations!==undefined){
+  if(kind!=='Invoice'||!Array.isArray(x.allocations)||x.allocations.length>50)throw Error('Use up to 50 historical allocations on an invoice.');
+  const ids=new Set();
+  detail.allocations=x.allocations.map(a=>{
+   if(!a||typeof a!=='object'||Array.isArray(a))throw Error('Invalid historical allocation.');
+   const id=readText(a.source_id,80,'allocation source ID');
+   if(ids.has(id))throw Error('The historical allocation source ID is repeated.');
+   ids.add(id);
+   if(!['Payment','Credit note','Other'].includes(a.kind)||typeof a.amount!=='number'||!Number.isFinite(a.amount)||r2(a.amount)<=0||a.amount>1e12)throw Error('Invalid historical allocation kind or amount.');
+   return {source_id:id,kind:a.kind,reference:readText(a.reference,80,'allocation reference'),amount:r2(a.amount)};
+  });
+  if(Number.isFinite(total)&&r2(detail.allocations.reduce((sum,a)=>sum+a.amount,0))>total+.01)throw Error('Historical allocations exceed the invoice total.');
+ }
+ return detail;
+}
 // rows: [{row,values}] as read from the sheet. clients: Map(clientKey -> client_id, or null when two clients share the name). firms: Map(firm_code -> firm_id).
-export function checkPriorBilling(rows,{clients,firms,today,existing=new Set()}){
+export function checkPriorBilling(rows,{clients,firms,today,existing=new Set(),clientPins=new Map(),services=new Set(),existingInvoices=new Map()}){
  const errors=[],clean=[],seen=new Set(),err=(row,field,message)=>errors.push({row,field,message});
  if(!rows.length)return {errors:[{row:0,field:'',message:'The sheet has no lines.'}],clean,summary:null};
  if(rows.length>MAX_PRIOR_ROWS)return {errors:[{row:0,field:'',message:`Load at most ${MAX_PRIOR_ROWS} lines in one file.`}],clean,summary:null};
@@ -24,6 +72,9 @@ export function checkPriorBilling(rows,{clients,firms,today,existing=new Set()})
   if(!key)err(row,'client_name','Give the client name as it is in the ERP.');
   else if(client===undefined)err(row,'client_name',`No client named “${String(v.client_name).trim()}” is in the ERP.`);
   else if(client===null)err(row,'client_name',`More than one client is named “${String(v.client_name).trim()}”. Rename one before loading.`);
+  const suppliedPin=String(v.client_pin??'').trim().toUpperCase();
+  const knownPin=String(clientPins.get(client)??'').trim().toUpperCase();
+  if(suppliedPin&&client&&suppliedPin!==knownPin)err(row,'client_pin','The source PIN does not match the Nexus client PIN.');
   const code=String(v.firm_code??'').trim().toUpperCase(),firm=code?firms.get(code):null;
   if(code&&!firm)err(row,'firm_code',`“${code}” is not one of the firms.`);
   if(!code&&kind&&kind!=='Payment')err(row,'firm_code','Give the firm that issued this document.');
@@ -40,13 +91,15 @@ export function checkPriorBilling(rows,{clients,firms,today,existing=new Set()})
    if(kind==='Invoice'&&(Number.isNaN(owed)||(owed??0)<0||(total>0&&(owed??0)>total+0.001)))err(row,'amount_still_due','The amount still due must be between zero and the total.');
   }
   const status=String(v.previous_status??'').trim();if(!status||status.length>40)err(row,'previous_status','Give the status the document had in the previous system.');
+  let source_detail={};
+  try{source_detail=sourceDetails(v.source_detail,kind,total,services);if(suppliedPin)source_detail.customer_pin=suppliedPin;}catch(e){err(row,'source_detail',e.message);}
   if(errors.length===before)clean.push({row,kind,reference,client_id:client,client_name:String(v.client_name).trim(),firm_id:firm||'',firm_code:code,doc_date:date,due_date:kind==='Invoice'&&due&&due>=date?due:'',
    net_amount:kind==='Payment'?'':r2(net),vat_amount:kind==='Payment'?'':r2(vat),total_amount:r2(total),amount_due:kind==='Invoice'?r2(owed??0):0,prior_status:status,
-   reverses_reference:kind==='Credit note'?String(v.reverses_invoice??'').trim():'',method:kind==='Payment'?String(v.method??'').trim().slice(0,40):''});
+   reverses_reference:kind==='Credit note'?String(v.reverses_invoice??'').trim():'',method:kind==='Payment'?String(v.method??'').trim().slice(0,40):'',source_detail});
  }
- if(!errors.length){const invoices=new Map(clean.filter(d=>d.kind==='Invoice').map(d=>[d.reference.toUpperCase(),d]));
+ if(!errors.length){const invoices=new Map([...existingInvoices,...clean.filter(d=>d.kind==='Invoice').map(d=>[d.reference.toUpperCase(),d])]);
   for(const d of clean)if(d.kind==='Credit note'&&d.reverses_reference){const i=invoices.get(d.reverses_reference.toUpperCase());
-   if(!i)err(d.row,'reverses_invoice','This invoice number is not in the file.');else if(i.client_id!==d.client_id)err(d.row,'reverses_invoice','That invoice belongs to a different client.');}}
+   if(!i)err(d.row,'reverses_invoice','This invoice number is not in the file or approved billing history.');else if(i.client_id!==d.client_id)err(d.row,'reverses_invoice','That invoice belongs to a different client.');}}
  if(errors.length)return {errors,clean:[],summary:null};
  return {errors,clean,summary:summarise(clean)};
 }

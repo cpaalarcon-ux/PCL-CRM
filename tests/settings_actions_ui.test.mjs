@@ -265,9 +265,12 @@ test('hub rows: Open button, owner shown as confirmed or suggested, areas named'
 test('wiring: suite handlers and cards, ledger screen, tokens, rights, access control, server wiring',()=>{
  const suite=rd('staff-suite.mjs');
  assert.match(suite,/staff-statement-review\.mjs\?v=20261118-approval-board-v1/);assert.match(suite,/staff-owner-matrix\.mjs\?v=20261117-actions-v1/);assert.match(suite,/staff-my-approvals\.mjs\?v=20261118-approval-board-v1/);
- assert.match(suite,/myApprovalsCard:myApprovals\.card\(\)/);assert.match(suite,/ownerMatrixCard:ownerMatrix\.card\(\)/);
+ // Navigation step 4: My approvals is on Home and the Owner Matrix on Staff & Access > Approvals; Settings no longer carries either.
+ assert.match(suite,/myApprovalsCard:\(\)=>myApprovals\.card\(\),ownerMatrixCard:\(\)=>ownerMatrix\.card\(\)/);assert.doesNotMatch(suite,/myApprovalsCard:myApprovals\.card\(\)|ownerMatrixCard:ownerMatrix\.card\(\)/);
+ assert.match(rd('staff-dashboard.mjs'),/isLeader&&ctx\.myApprovals\?queueFold\('homeMyApprovalsList','My approvals',ctx\.myApprovals\(\)\)/);
+ assert.match(rd('staff-pilot.mjs'),/myApprovals:\(\)=>suite\.myApprovalsCard\(\)/);assert.match(rd('staff-pilot.mjs'),/approvalsPaneHtml\(\{esc\}\)\+suite\.ownerMatrixCard\(\)/);
  assert.match(suite,/settingsHub\.handle\(action,id\)/);assert.match(suite,/myApprovals\.handle\(action,id\)/);assert.match(suite,/ownerMatrix\.handle\(action,id\)/);assert.match(suite,/stmtReview\.handle\(action,id\)/);
- const layout=rd('staff-settings-layout.mjs');assert.match(layout,/myApprovalsCard:'overview'/);assert.match(layout,/ownerMatrixCard:'access'/);
+ const layout=rd('staff-settings-layout.mjs');assert.doesNotMatch(layout,/myApprovalsCard:|ownerMatrixCard:/);
  const ledger=rd('staff-ledger.mjs');assert.match(ledger,/data-suite=\\"stmt-review-open\\"|data-suite="stmt-review-open"/);assert.doesNotMatch(ledger,/btn\('statement-map-approve'/);
  assert.match(rd('staff-pilot.mjs'),/staff-suite\.mjs\?v=20261119-fixes-v1/);assert.match(rd('staff-workspace-v6.mjs'),/staff-ledger\.mjs\?v=20261119-drafts2-v1/);
  for(const f of ['staff-rights-catalog.mjs',fx.slice(3)+'staff-rights-catalog.mjs'])assert.match(rd(f),/ledger_statement_map_review_read','ledger_statement_map_review_approve'/);

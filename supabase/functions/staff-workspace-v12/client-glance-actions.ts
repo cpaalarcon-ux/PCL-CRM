@@ -3,19 +3,22 @@ import {one} from './suite-actions.ts';
 import {minimumState,nextActions,readyForActivation,MINIMUM} from './client-glance-rules.mjs';
 import {clientsWithUsableContact} from './client-contact-readiness.ts';
 export {MINIMUM};
+// Section A address of the iTax profile (11 Dec 2026): shown on the client file Overview. Recorded on Set-up as client-master facts.
+export const ADDRESS_KEYS=['lr_number','building','street_road','city_town','county','district','locality','descriptive_address','po_box','postal_code','postal_town'];
 // Client at a glance (29 Nov 2026): one read that gathers what is already recorded about a client and says what is still needed.
 // It changes nothing. Every staff role that can see the client can read it; the flags and the year-end history are shown to Managers and Partners only.
 export async function clientGlanceAction(tx:any,a:any,p:any):Promise<any>{
  if(p.action!=='client_glance')return undefined;
  const cid=uuid(p.client_id),leader=['PARTNER','MANAGER'].includes(a.category_code);
  const c=one(await tx`select client_id,company_name,kra_pin,primary_sector,branch_location,record_status,legal_entity_type,year_end_month,year_end_day from erp_private.clients where client_id=${cid} and deleted_at is null and erp_private.client_allowed(client_id)`);
- const {states,kyc,owners,activities,obligations,lead,ye}=await clientMinimum(tx,cid,c);
+ const {states,facts,kyc,owners,activities,obligations,lead,ye}=await clientMinimum(tx,cid,c);
  const names=new Map((await tx`select staff_id,full_name from erp_private.active_staff_names()`).map((r:any)=>[r.staff_id,r.full_name]));
  const flags=leader?await tx`select flag_id,flag_type,description,created_at from erp_private.client_data_flags where client_id=${cid} and status='OPEN' order by created_at`:[];
  return {client:c,can_manage:leader,minimum:states,ready_for_activation:readyForActivation(states),next_actions:nextActions(states,flags),
   kyc:kyc?{risk_rating:kyc.risk_rating,pep_status:kyc.pep_status,review_due:kyc.review_due,verified:!!kyc.verified_by,verified_at:kyc.verified_at}:null,owners,activities,obligations,
   lead:lead?{...lead,proposed_fee:lead.proposed_fee===null?null:String(lead.proposed_fee)}:null,
-  year_end:ye?{month:ye.year_end_month,source:ye.source,reference:ye.source_reference,confirmed_by_name:names.get(ye.confirmed_by)||'',confirmed_at:ye.confirmed_at}:null,flags};
+  year_end:ye?{month:ye.year_end_month,source:ye.source,reference:ye.source_reference,confirmed_by_name:names.get(ye.confirmed_by)||'',confirmed_at:ye.confirmed_at}:null,flags,
+  address:facts.filter((f:any)=>ADDRESS_KEYS.includes(f.field_key)).map((f:any)=>({field_key:f.field_key,value:f.value,status:f.status}))};
 }
 
 // The facts the activation minimum is judged on. Shared by the glance page and the activation check so both say the same thing.

@@ -12,7 +12,10 @@ test('client status carries to projects, tasks, alerts and invoices, and comes b
  t.after(()=>db.close());
  const boot=fs.readFileSync(path.join(root,'tests/client_lifecycle.test.mjs'),'utf8').split('\n').find(l=>l.includes('create role anon'));
  await eval('(async()=>{'+boot+'})()');
- for(const f of fs.readdirSync(root+'/supabase/migrations').sort()){const q=fs.readFileSync(root+'/supabase/migrations/'+f,'utf8').replace('CREATE EXTENSION IF NOT EXISTS pg_cron;','').replace(/SELECT cron.schedule[^\n]+/g,'');await db.exec(q);}
+ const onboardingMigration='20261229110000_client_onboarding_deadline.sql';
+ const migrate=f=>db.exec(fs.readFileSync(root+'/supabase/migrations/'+f,'utf8')
+   .replace('CREATE EXTENSION IF NOT EXISTS pg_cron;','').replace(/SELECT cron.schedule[^\n]+/g,''));
+ for(const f of fs.readdirSync(root+'/supabase/migrations').sort())if(f!==onboardingMigration)await migrate(f);
  await tx`insert into erp_private.firms(firm_id,firm_code,legal_name) values(${F},'CSQA','Fictional status firm')`;
  for(const role of ['PARTNER','MANAGER','SUPERVISOR','ASSISTANT']){const a=actors[role]={staff_id:id(),auth_user_id:id(),session:id(),category_code:role,full_name:'Fictional '+role};
   await tx`insert into auth.users(id) values(${a.auth_user_id})`;await tx`insert into auth.sessions(id,user_id) values(${a.session},${a.auth_user_id})`;
@@ -20,6 +23,20 @@ test('client status carries to projects, tasks, alerts and invoices, and comes b
   await tx`insert into erp_private.pilot_sessions(session_id,staff_id,expires_at) values(${a.session},${a.staff_id},now()+interval '1 hour')`;
   await tx`insert into erp_private.staff_firm_access(staff_id,firm_id,scope) values(${a.staff_id},${F},${role==='ASSISTANT'?'Assigned':'Firm'})`;}
  const M=actors.MANAGER.staff_id,A=actors.ASSISTANT.staff_id;
+ const legacyOpen=id(),legacyReady=id();
+ await tx`insert into erp_private.clients(client_id,company_name,owner_staff_id,record_status) values
+   (${legacyOpen},'Fictional existing setup incomplete',${M},'Existing'),
+   (${legacyReady},'Fictional existing setup complete',${M},'Existing')`;
+ await tx`insert into erp_private.client_firm_links(client_id,firm_id) values (${legacyOpen},${F}),(${legacyReady},${F})`;
+ await tx`insert into erp_private.client_setup_sections(client_id,section_code,status,content_digest,submitted_by)
+   select ${legacyReady}::uuid,section,'Pending Review',erp_private.client_setup_section_digest(${legacyReady}::uuid,section),${A}::uuid
+   from unnest(array['identity','tax','activities','year_end','contacts','permanent_file','engagement']) section`;
+ await tx`update erp_private.client_setup_sections set status='Approved',approved_digest=content_digest,reviewed_by=${M}
+   where client_id=${legacyReady}`;
+ await migrate(onboardingMigration);
+ const rollout=cid=>as('MANAGER',async()=>(await tx`select erp_private.onboarding_state(${cid}::uuid) as value`)[0].value);
+ assert.equal((await rollout(legacyOpen)).days_left,60,'incomplete existing clients get a fresh 60 days');
+ assert.equal(await rollout(legacyReady),null,'completed existing clients keep their current workflow');
  for(const [c,n] of [[C,'UAT Fictional Status Ltd'],[C2,'UAT Fictional Steady Ltd']]){await tx`insert into erp_private.clients(client_id,company_name,owner_staff_id) values(${c},${n},${M})`;await tx`insert into erp_private.client_firm_links(client_id,firm_id) values(${c},${F})`;}
  for(const [p,c] of [[P,C],[P2,C2]]){await tx`insert into erp_private.projects(project_id,client_id,handling_firm_id,project_name,service_code,owner_staff_id) values(${p},${c},${F},${'UAT Fictional project '+p.slice(0,4)},'TAX-COMP',${M})`;
   for(const r of ['ASSISTANT','SUPERVISOR','MANAGER'])await tx`insert into erp_private.project_assignments(project_id,staff_id,handling_firm_id,role_on_job) values(${p},${actors[r].staff_id},${F},${r})`;}
@@ -137,6 +154,74 @@ test('client status carries to projects, tasks, alerts and invoices, and comes b
  await tx`select erp_private.run_recurring_fee_drafts()`;
  assert.deepEqual(await periods(),[d(4),d(1),d(0)],'the two months away are skipped; billing starts again from the month the client came back');
  await tx`select erp_private.run_recurring_fee_drafts()`;assert.equal((await periods()).length,3,'a later run does not go back for the gap');
+
+ await t.test('onboarding holds projects while keeping prior work billable',async()=>{
+  const client=id(), project=id(), task=id();
+  const state=async(role='MANAGER')=>as(role,async()=>(await tx`select erp_private.onboarding_state(${client}::uuid) as value`)[0].value);
+  const clock=async(days)=>tx`update erp_private.clients set onboarding_started_on=(now() at time zone 'Africa/Nairobi')::date-${days}::int where client_id=${client}`;
+  const createProject=async(pid)=>tx`insert into erp_private.projects(project_id,client_id,handling_firm_id,project_name,service_code,owner_staff_id)
+    values(${pid},${client},${F},'Fictional onboarding project','TAX-COMP',${M})`;
+  await tx`insert into erp_private.clients(client_id,company_name,owner_staff_id,record_status)
+    values(${client},'Fictional onboarding company',${M},'Existing')`;
+  await tx`insert into erp_private.client_firm_links(client_id,firm_id) values(${client},${F})`;
+  assert.equal((await state()).days_left,60);
+  assert.equal((await state()).status,'Onboarding Ongoing');
+  await createProject(project);
+  await tx`insert into erp_private.project_assignments(project_id,staff_id,handling_firm_id,role_on_job)
+    values(${project},${A},${F},'ASSISTANT')`;
+  await tx`insert into erp_private.tasks(task_id,project_id,assigned_to,task_name,due_at)
+    values(${task},${project},${A},'Fictional before the deadline',${soon})`;
+  await clock(60);
+  assert.equal((await state()).hold_on,null,'the due date remains available');
+  await clock(61);
+  const held=await state();
+  assert.equal(held.status,'Inactive for Projects');
+  await assert.rejects(()=>createProject(id()),/Projects are on hold/);
+  await assert.rejects(()=>tx`update erp_private.tasks set task_name='Fictional new work' where task_id=${task}`,/Projects are on hold/);
+  await tx`select erp_private.notify_overdue_onboarding()`;
+  await tx`select erp_private.notify_overdue_onboarding()`;
+  assert.equal((await tx`select count(*)::int as n from erp_private.notifications where event_key like ${'onboarding-hold:'+client+':%'}`)[0].n,1);
+  const bill=async(end)=>tx`insert into erp_private.invoices(
+     request_id,project_id,client_id,firm_id,description,invoice_date,due_date,lines,net_amount,vat_amount,service_from,service_to,created_by)
+    values(gen_random_uuid(),${project},${client},${F},'Earlier service',current_date,current_date+14,
+      '[{"description":"Earlier service","quantity":1,"unit_price":100,"line_type":"Fee","vat_rate":16,"net":100,"vat":16,"total":116}]',
+      100,16,${end}::date-1,${end}::date,${M}) returning invoice_id`;
+  await assert.rejects(()=>bill(held.hold_on),/service period must end before the onboarding hold/);
+  const preceding=(await tx`select (${held.hold_on}::date-1)::text as day`)[0].day;
+  const [eligible]=await bill(preceding);
+  assert.ok(eligible.invoice_id);
+  const postBy=actors.PARTNER.staff_id;
+  await tx`update erp_private.invoices set review_stage='Submitted',submitted_by=${M},submitted_at=now() where invoice_id=${eligible.invoice_id}`;
+  await tx`update erp_private.invoices set review_stage='Checked',checked_by=${postBy},checked_at=now() where invoice_id=${eligible.invoice_id}`;
+  await tx`update erp_private.invoices set status='Posted',invoice_number='INV-ONBOARDING-TEST',posted_by=${postBy},posted_at=now()
+    where invoice_id=${eligible.invoice_id}`;
+  await tx`insert into erp_private.payments(request_id,invoice_id,project_id,client_id,firm_id,
+    receipt_number,payment_date,method,reference,amount,created_by)
+    values(gen_random_uuid(),${eligible.invoice_id},${project},${client},${F},
+      'RCPT-ONBOARDING-TEST',current_date,'Bank','Fictional payment for earlier work',100,${M})`;
+  assert.equal(Number((await tx`select amount from erp_private.payments where invoice_id=${eligible.invoice_id}`)[0].amount),100);
+  const extend=role=>as(role,async()=>(await tx`
+    select erp_private.onboarding_extend(${client}::uuid,'Waiting on referenced client documents') as value`)[0].value);
+  await assert.rejects(()=>extend('MANAGER'),/Only a Partner/);
+  const extended=await extend('PARTNER');
+  assert.equal(extended.status,'Extended');
+  assert.equal(extended.original_due_on,held.original_due_on);
+  assert.equal((await tx`select ${extended.due_on}::date-${held.original_due_on}::date as days`)[0].days,30);
+  await assert.rejects(()=>extend('PARTNER'),/cannot receive a further onboarding extension/);
+  await createProject(id());
+  await clock(91);
+  assert.equal((await state()).status,'Inactive for Projects');
+  await assert.rejects(()=>createProject(id()),/Projects are on hold/);
+  assert.equal((await tx`select count(*)::int as n from erp_private.audit_events
+     where record_key=${client} and action='ONBOARDING_EXTENDED'`)[0].n,1);
+  await tx`insert into erp_private.client_setup_sections(client_id,section_code,status,content_digest,submitted_by)
+    select ${client}::uuid,section,'Pending Review',erp_private.client_setup_section_digest(${client}::uuid,section),${A}::uuid
+    from unnest(array['identity','tax','activities','year_end','contacts','permanent_file','engagement']) section`;
+  await tx`update erp_private.client_setup_sections set status='Approved',approved_digest=content_digest,reviewed_by=${M}
+   where client_id=${client}`;
+  assert.equal((await state()).status,'Complete');
+  await createProject(id());
+ });
 });
 test('recurring fees stop while a client is not Active and the gap is never billed',async()=>{
  const sql=fs.readFileSync(path.join(root,'supabase/migrations/20261215300000_client_status_cascade.sql'),'utf8');

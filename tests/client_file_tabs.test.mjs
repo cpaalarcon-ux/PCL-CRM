@@ -1,15 +1,18 @@
 // Build 2848: client set-up and returns live in the client file. The Set-up tab and the Tax & returns tab host the screens that used to sit
 // behind the card menu item "Entity and activities". Layout and names only: no approval, posting or tax rule changes.
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';
-import {clientProfile,PROFILE_TABS} from '../staff-client-profile.mjs';
+import {clientProfile,PROFILE_TABS,PROFILE_GROUPS,groupOf} from '../staff-client-profile.mjs';
 const rd=f=>fs.readFileSync(new URL('../'+f,import.meta.url),'utf8');
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const data={me:{category_code:'MANAGER'},clients:[{client_id:'c1',company_name:'Fictional Alpha Ltd',kra_pin:'A123456789Z',details_visible:true}],projects:[],tasks:[],documents:[],firms:[],suite:{contacts:[],compliance:[],tax_profiles:[]}};
 const ctx=(over={})=>({data,clientId:'c1',esc,shortDate:x=>String(x).slice(0,10),badge:s=>esc(s),staffName:id=>id,structureLabel:()=>'',leader:true,...over});
 
-test('seven tabs; Set-up sits after Projects & Tasks and Tax Obligations is now Tax & returns',()=>{
- assert.deepEqual(PROFILE_TABS.map(x=>x[0]),['overview','glance','contacts','projects','setup','documents','activity','tax','aml','understanding']);
- assert.equal(PROFILE_TABS.find(x=>x[0]==='setup')[1],'Set-up');assert.equal(PROFILE_TABS.find(x=>x[0]==='tax')[1],'Tax & returns');
+test('navigation step 5: five tabs hold the old sections, and old links still land in the right section',()=>{
+ assert.deepEqual(PROFILE_GROUPS.map(g=>g[1]),['Overview','Know your client','Set-up','Work','Activity']);
+ assert.deepEqual(PROFILE_GROUPS.map(g=>g[2]),[['overview'],['contacts','documents','aml','understanding'],['setup','tax','credentials'],['projects'],['activity']]);
+ assert.equal(groupOf('glance'),'overview','At a glance is part of Overview');assert.equal(groupOf('aml'),'kyc');assert.equal(groupOf('tax'),'setup');assert.equal(groupOf('projects'),'work');
+ const h=clientProfile(ctx({tab:'aml'}));assert.match(h,/aria-selected="true"[^>]*data-cprofile-group="kyc"/);assert.match(h,/class="subtabs actions"[^]*data-cprofile-tab="contacts"[^]*data-cprofile-tab="aml" class="on" aria-current="true"/);
+ assert.match(clientProfile(ctx({tab:'glance'})),/aria-selected="true"[^>]*data-cprofile-group="overview"/);
 });
 
 test('a Manager or Partner gets the Set-up tab, with a host the page fills from the existing client read',()=>{
@@ -21,9 +24,9 @@ test('a Manager or Partner gets the Set-up tab, with a host the page fills from 
 
 test('anyone else does not see the Set-up tab, and cannot land on it',()=>{
  const h=clientProfile(ctx({leader:false,tab:'setup',data:{...data,me:{category_code:'ASSISTANT'}}}));
- assert.doesNotMatch(h,/data-cprofile-tab="setup"/);assert.doesNotMatch(h,/clientTabHost/);assert.match(h,/aria-selected="true"[^>]*data-cprofile-tab="overview"/);
+ assert.doesNotMatch(h,/data-cprofile-tab="setup"/);assert.doesNotMatch(h,/data-tab="setup"/);assert.match(h,/aria-selected="true"[^>]*data-cprofile-tab="overview"/);
  const t=clientProfile(ctx({leader:false,tab:'tax',data:{...data,me:{category_code:'ASSISTANT'}}}));
- assert.doesNotMatch(t,/data-v3="returns"|data-v3="exceptions"|routing-map-open|clientTabHost/,'no set-up controls and no host for staff who cannot use them');
+ assert.doesNotMatch(t,/data-v3="returns"|data-v3="exceptions"|routing-map-open|data-tab="tax"/,'no set-up controls and no host for staff who cannot use them');
 });
 
 test('Tax & returns: tax profile, payroll returns, tax rule exceptions and the routing map, then the verified obligations',()=>{
@@ -48,7 +51,7 @@ test('the old long window is split in two and every entry point lands in the fil
 
 test('the page paints the host after every render of the tab, for Managers and Partners only, and shows a failure in place',()=>{
  const p=rd('staff-pilot.mjs');
- assert.match(p,/if\(view==='clientfile'&&\(\(isLeader\(\)&&\['setup','tax'\]\.includes\(clientTab\)\)\|\|\['glance','aml','understanding'\]\.includes\(clientTab\)\)\)void improvements\.paintClientTab\(clientTab,selectedClient\)\.catch\(/);
+ assert.match(p,/if\(view==='clientfile'&&\(\(isLeader\(\)&&\['setup','tax'\]\.includes\(clientTab\)\)\|\|\['overview','glance','aml','understanding'\]\.includes\(clientTab\)\)\)void improvements\.paintClientTab\(\['overview','glance'\]\.includes\(clientTab\)\?'glance':clientTab,selectedClient\)\.catch\(/);
  assert.match(p,/staff-improvements\.mjs\?v=20261119-drafts2-v1/);
 });
 

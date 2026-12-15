@@ -84,7 +84,7 @@ test('the compliance screens, menu and tab are wired in',async()=>{
  const rd=f=>fs.readFileSync(path.resolve(import.meta.dirname,'..',f),'utf8');
  assert.match(rd('supabase/functions/staff-workspace-v12/index.ts'),/amlReportAction\(tx,a,p\)/);
  const nav=rd('staff-nav.mjs');assert.match(nav,/GROUP_COMPLIANCE/);assert.match(nav,/action:'sar-list'[^}]*gate:'mlro'/);assert.match(nav,/action:'concern-new'/);
- const pilot=rd('staff-pilot.mjs');assert.match(pilot,/compliance=\(\(\)=>\{const subs=modLinks\('compliance'\)/);assert.match(pilot,/engagements,compliance,leaf\('finance'/);assert.match(pilot,/action:'sar_menu'/);
+ const pilot=rd('staff-pilot.mjs');assert.match(pilot,/compliance=\(\(\)=>\{const subs=modLinks\('compliance'\)/);assert.match(pilot,/leaf\('finance',AREA_NAMES\.finance,'£'\),people,compliance,/);assert.match(pilot,/action:'sar_menu'/);
  assert.match(rd('staff-suite.mjs'),/complianceUi\.handle\(action,id\)/);
  const ui=rd('staff-compliance.mjs');for(const a of ['concern_raise','sar_list','sar_read','sar_event','sar_log','sar_annual_move','aml_scope_read'])assert.match(ui,new RegExp(a));assert.match(ui,/denied/);
  assert.match(rd('staff-client-profile.mjs'),/\['aml','AML scope'\]/);assert.match(rd('staff-improvements.mjs'),/compliance\.paintScope\(host,id\)/);

@@ -13,6 +13,11 @@ import {salesAmendAction} from './sales-amend-actions.ts';
 import {referenceAction} from './reference-actions.ts';
 import {staffRightsAction} from './staff-rights-actions.ts';
 import {discussionAction} from './discussion-actions.ts';
+import {pushAction,pushConfig} from './push-actions.ts';
+import {dispatchPushes} from './push-dispatch.mjs';
+import {socialAction} from './social-actions.ts';
+import {META_WEBHOOK_PATH,handleMetaWebhook,socialStore,socialNotify} from './social-webhook.mjs';
+import {requestBucket,REQUEST_LIMIT_MESSAGE} from './request-limit-rules.mjs';
 import {offlineDraftAction} from './offline-draft-actions.ts';
 import {communicationFollowupAction} from './communication-followup-actions.ts';
 import {discardAttachment,downloadAttachment,readAttachmentUpload,storeAttachment,sweepAttachments,extendAttachment,keepAttachment} from './messenger-attachments.ts';
@@ -40,6 +45,7 @@ import {autoMapAction} from './auto-map.ts';
 import {withdrawAction} from './withdraw-actions.ts';
 import {procedureAction} from './procedure-actions.ts';
 import {presenceAction} from './presence-actions.ts';
+import {recordCommentAction} from './record-comment-actions.ts';
 import {accountingAction} from './accounting-actions.ts';
 import {ledgerAction} from './ledger-actions.ts';
 import {purchaseLedgerAction} from './purchase-ledger-actions.ts';
@@ -48,10 +54,15 @@ import {readWorkspace,readWorkspaceLanding} from './workspace-read.ts';
 import {setupLinkState,setupLinkMessages} from './setup-link-rules.mjs';
 import {managerResetTargets} from './manager-reset-targets.mjs';
 import {leadAction} from './lead-actions.ts';
+import {leadDocumentUpload,leadDocumentFile} from './lead-document-actions.ts';
 import {setupFlagsAction} from './setup-flags-actions.ts';
 import {setupImportAction,setupImportStage} from './setup-import-actions.ts';
 import {letterReferenceAction} from './letter-reference-actions.ts';
+import {workingNotesAction} from './working-notes-actions.ts';
 import {clientGlanceAction} from './client-glance-actions.ts';
+import {itaxCheckAction} from './itax-check-actions.ts';
+import {internalCodeAction} from './internal-code-actions.ts';
+import {clientReturnsAction} from './client-returns-actions.ts';
 import {workspaceAction} from './workspace-actions.ts';
 import {workbookAction} from './workbook-actions.ts';
 import {suiteRead,suiteAction,setPdfLib} from './suite-actions.ts';
@@ -92,6 +103,7 @@ import {clientMasterAction} from './client-master-actions.ts';
 import {amlAction} from './aml-actions.ts';
 import {clientSetupAssignmentAction} from './client-setup-assignment-actions.ts';
 import {clientSetupReviewAction} from './client-setup-review-actions.ts';
+import {readinessQueueAction,readinessWorkbook} from './readiness-queue-actions.ts';
 import {clientChoicesAction} from './client-choices-actions.ts';
 import {bulkSetupAction} from './bulk-setup-actions.ts';
 import {practiceTemplateAction} from './practice-template-actions.ts';
@@ -150,6 +162,18 @@ const publicKey=Deno.env.get('SUPABASE_ANON_KEY')||JSON.parse(Deno.env.get('SUPA
 const admin=createClient(url,secret,{auth:{persistSession:false,autoRefreshToken:false}});
 const sql=postgres(Deno.env.get('SUPABASE_DB_URL')!,{prepare:false,max:2,idle_timeout:10,connect_timeout:10});
 const BUCKET='staff-pilot-private';
+// PCL Messenger push notifications. Off until the VAPID secrets are set; see docs in supabase/MESSENGER_PUSH.md.
+const PUSH=pushConfig(name=>Deno.env.get(name));
+// Send queued pushes after the message is committed, without holding up the sender's reply. The owner connection reads the queue
+// through push_take/push_result only.
+function sendQueuedPushes(){
+ if(!PUSH)return;
+ const work=dispatchPushes({vapid:PUSH,
+  take:async(n:number)=>await sql`select * from erp_private.push_take(${n}::integer)`,
+  record:async(id:string,ok:boolean,gone:boolean)=>{await sql`select erp_private.push_result(${id}::uuid,${ok},${gone})`;},
+  log:(m:string,d:any)=>console.error(m,d)}).catch(()=>{console.error('push dispatch failed');});
+ const rt=(globalThis as any).EdgeRuntime;if(rt?.waitUntil)rt.waitUntil(work);
+}
 // Where this environment's web app lives. Staging keeps its address as the default; any other project must set PCL_SITE_ORIGIN
 // (and PCL_ALLOWED_ORIGINS), otherwise setup links are refused and no browser origin is allowed.
 const IS_STAGING_PROJECT=url==='https://yfjiculexbzpkvtapudk.supabase.co';
@@ -166,12 +190,12 @@ const leader=(a:any)=>{if(!['PARTNER','MANAGER'].includes(a.category_code))deny(
 const ORDINARY=['SUPERVISOR','ASSISTANT','INTERN'];
 const staffAdmin=(a:any)=>{if(!['PARTNER','MANAGER','ADMIN'].includes(a.category_code))deny();};
 const one=(rows:any[])=>{if(!rows.length)deny();return rows[0];};
-async function limit(key:string,max=20,db:any=sql){
+async function limit(key:string,max=20,db:any=sql,message='Too many attempts. Wait 15 minutes before trying again.'){
  const hash=await sha(key);
  const [r]=await db`insert into erp_private.auth_limits(bucket_hash,window_start,attempts) values(${hash},now(),1)
  on conflict(bucket_hash) do update set attempts=case when auth_limits.window_start<now()-interval '15 minutes' then 1 else auth_limits.attempts+1 end,
  window_start=case when auth_limits.window_start<now()-interval '15 minutes' then now() else auth_limits.window_start end returning attempts`;
- if(r.attempts>max)fail(429,'Too many attempts. Wait 15 minutes before trying again.');
+ if(r.attempts>max)fail(429,message);
 }
 function activityAge(req:Request){
  const raw=req.headers.get('x-erp-activity-age-ms');if(raw===null)return null;
@@ -440,6 +464,16 @@ async function incomingDownload(id:any,p:any){
   return {blob:result.data,name:it.file_name};
  });
 }
+async function leadDocumentDownload(id:any,p:any){
+ return await scoped(id,async(tx,a)=>{
+  await requireStaffArea(tx,a,'leads');
+  await requireActionRight(tx,a,p);
+  const d=await leadDocumentFile(tx,p);
+  const result=await admin.storage.from(BUCKET).download(d.object_key);if(result.error||!result.data)fail(404,'The file is unavailable.');
+  await tx`insert into erp_private.audit_events(actor_auth_id,database_role,table_name,action,record_key,after_values) values(${a.auth_user_id},current_user,'lead_documents','DOWNLOAD',${uuid(p.lead_document_id)},'{}')`;
+  return {blob:result.data,name:d.file_name};
+ });
+}
 async function forensicUpload(req:Request,id:any){
  // Forensic file: a person on the file's list with Lead or Investigator access adds an item of evidence. The database checks the list, the lock and the duplicate hash.
  const f=await req.formData(),file=f.get('file');if(!(file instanceof File))fail(400,'Choose the evidence file.');
@@ -642,6 +676,8 @@ async function action(id:any,p:any){
   const rights=await staffRightsAction(tx,a,p);if(rights!==undefined)return rights;
   const reference=await referenceAction(tx,a,p);if(reference!==undefined)return reference;
   if(p.action==='discussion_attachment_discard')return discardAttachment(tx,a,p,admin.storage.from(BUCKET));
+  const push=await pushAction(tx,a,p,PUSH);if(push!==undefined)return push;
+  const social=await socialAction(tx,a,p);if(social!==undefined)return social;
   let discussionAreas:Promise<string[]>|undefined;
   const discussion=await discussionAction(tx,a,p,async area=>{
    if(!staffAreaCanUse(a.category_code,await (discussionAreas??=restrictedAreas(tx,a.staff_id)),area))return false;
@@ -649,14 +685,19 @@ async function action(id:any,p:any){
    return area==='projects'?!off.includes('task.view'):area==='documents'?!off.includes('files.view'):true;
   });if(discussion!==undefined)return discussion;
   const periods=await taxPeriodAction(tx,a,p);if(periods!==undefined)return periods;
+  const recordComment=await recordCommentAction(tx,a,p);if(recordComment!==undefined)return recordComment;
   const presence=await presenceAction(tx,a,p,{session_id:id.claims.session_id,activity_age_ms:id.activity_age_ms});if(presence!==undefined)return presence;
   const exported=await suiteExport(tx,a,p,admin.storage.from(BUCKET));if(exported!==undefined)return exported;
   const config=await taxConfigAction(tx,a,p);if(config!==undefined)return config;
-  const lead=await leadAction(tx,a,p);if(lead!==undefined)return lead;
+  const lead=await leadAction(tx,a,p,run,admin.storage.from(BUCKET));if(lead!==undefined)return lead;
   const flags=await setupFlagsAction(tx,a,p);if(flags!==undefined)return flags;
   const setupImport=await setupImportAction(tx,a,p);if(setupImport!==undefined)return setupImport;
   const letterRef=await letterReferenceAction(tx,a,p);if(letterRef!==undefined)return letterRef;
+  const workingNotes=await workingNotesAction(tx,a,p);if(workingNotes!==undefined)return workingNotes;
   const glance=await clientGlanceAction(tx,a,p);if(glance!==undefined)return glance;
+  const itaxCheck=await itaxCheckAction(tx,a,p);if(itaxCheck!==undefined)return itaxCheck;
+  const internalCode=await internalCodeAction(tx,a,p);if(internalCode!==undefined)return internalCode;
+  const returnsStrip=await clientReturnsAction(tx,a,p);if(returnsStrip!==undefined)return returnsStrip;
   const procedure=await procedureAction(tx,a,p,taxAction);if(procedure!==undefined)return procedure;
   const prior=await priorBillingAction(tx,a,p);if(prior!==undefined)return prior;
   const petty=await pettyCashAction(tx,a,p);if(petty!==undefined)return petty;
@@ -699,6 +740,7 @@ async function action(id:any,p:any){
   const clientScope=await clientScopeAction(tx,a,p);if(clientScope!==undefined)return clientScope;const onboardingAlloc=await clientOnboardingAllocationAction(tx,a,p);if(onboardingAlloc!==undefined)return onboardingAlloc;const clientTeam=await clientTeamAction(tx,a,p);if(clientTeam!==undefined)return clientTeam;const amlReport=await amlReportAction(tx,a,p);if(amlReport!==undefined)return amlReport;const understanding=await clientUnderstandingAction(tx,a,p,admin.storage.from(BUCKET),bucket);if(understanding!==undefined)return understanding;
   const assignment=await clientSetupAssignmentAction(tx,a,p);if(assignment!==undefined)return assignment;
   const setupReview=await clientSetupReviewAction(tx,a,p);if(setupReview!==undefined)return setupReview;
+  const readinessQueue=await readinessQueueAction(tx,a,p);if(readinessQueue!==undefined)return readinessQueue;
   const clientChoices=await clientChoicesAction(tx,a,p);if(clientChoices!==undefined)return clientChoices;
   const bulkSetup=await bulkSetupAction(tx,a,p);if(bulkSetup!==undefined)return bulkSetup;
   const practiceTemplates=await practiceTemplateAction(tx,a,p);if(practiceTemplates!==undefined)return practiceTemplates;
@@ -889,7 +931,14 @@ async function action(id:any,p:any){
   return run(p);
  });
 }
+// Meta (WhatsApp, Facebook, Instagram) calls .../staff-workspace-v12/meta-webhook directly. It is signed with the Meta app secret
+// instead of a staff sign-in, carries no browser origin, and never reaches the staff request handling below.
+async function metaWebhook(req:Request){
+ try{return await handleMetaWebhook(req,{appSecret:Deno.env.get('META_APP_SECRET'),verifyToken:Deno.env.get('META_WEBHOOK_VERIFY_TOKEN'),store:socialStore(sql),notify:socialNotify(sql,PUSH),log:(m:string)=>console.error(m)});}
+ catch(e:any){console.error('meta webhook failed',{code:e?.code||'INTERNAL',type:e?.name||'Error'});return new Response('Retry later.',{status:500,headers:{'Content-Type':'text/plain'}});}
+}
 Deno.serve(async(req:Request)=>{
+ if(META_WEBHOOK_PATH.test(new URL(req.url).pathname))return metaWebhook(req);
  const origin=req.headers.get('origin')||'';
  const headers:Record<string,string>={'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Vary':'Origin'};
  if(origin){
@@ -903,9 +952,11 @@ Deno.serve(async(req:Request)=>{
  if(req.method!=='POST')return new Response(JSON.stringify({error:'Use POST.'}),{status:405,headers});
  try{
   if(Number(req.headers.get('content-length')||0)>11*1024*1024)fail(413,'The request is too large.');
-  await limit('request-global',2000);
+  // One bucket per signed-in person (or per network address without a sign-in), not one bucket shared by the whole firm.
+  const rate=requestBucket(req.headers);await limit(rate.key,rate.max,sql,REQUEST_LIMIT_MESSAGE);
   if(req.headers.get('content-type')?.startsWith('multipart/form-data')){
    const id=await identity(req);
+   if(req.headers.get('x-erp-upload-kind')==='lead_document'){const form=await req.formData(),stored:string[]=[];await bucket();try{const result=await scoped(id,async(tx,a)=>{await requireStaffArea(tx,a,'leads');await requireActionRight(tx,a,{action:'lead_document_upload'});return leadDocumentUpload(tx,a,form,admin.storage.from(BUCKET),sha,stored);});return new Response(JSON.stringify(result),{headers});}catch(e){if(stored.length)await admin.storage.from(BUCKET).remove(stored);throw e;}}
    if(req.headers.get('x-erp-upload-kind')==='forensic'){const result=await forensicUpload(req,id);return new Response(JSON.stringify(result),{headers});}
    if(req.headers.get('x-erp-upload-kind')==='incoming'){const result=await incomingUpload(req,id);return new Response(JSON.stringify(result),{headers});}
    if(req.headers.get('x-erp-upload-kind')==='messenger'){
@@ -927,6 +978,15 @@ Deno.serve(async(req:Request)=>{
    if(req.headers.get('x-erp-upload-kind')==='kyc_profile_batch'){const form=await req.formData();const result=await scoped(id,async(tx,a)=>{await requireStaffArea(tx,a,'clients');await requireActionRight(tx,a,{action:'compliance_save'});return kycProfileBatchStage(tx,a,form);});return new Response(JSON.stringify(result),{headers});}
    if(req.headers.get('x-erp-upload-kind')==='kyc_evidence_batch'){const form=await req.formData();const result=await scoped(id,async(tx,a)=>{await requireStaffArea(tx,a,'clients');await requireActionRight(tx,a,{action:'compliance_evidence_save'});return kycEvidenceBatchStage(tx,a,form);});return new Response(JSON.stringify(result),{headers});}
    if(req.headers.get('x-erp-upload-kind')==='setup_import'){const form=await req.formData();const result=await scoped(id,async(tx,a)=>{await requireStaffArea(tx,a,'clients');await requireActionRight(tx,a,{action:'setup_import_stage'});return setupImportStage(tx,a,form);});return new Response(JSON.stringify(result),{headers});}
+   if(req.headers.get('x-erp-upload-kind')==='client_readiness'){
+    const form=await req.formData();
+    const result=await scoped(id,async(tx,a)=>{
+     await requireStaffArea(tx,a,'clients');
+     await requireActionRight(tx,a,{action:form.get('mode')==='submit'?'client_readiness_submit':'client_readiness_preview'});
+     return readinessWorkbook(tx,a,form);
+    });
+    return new Response(JSON.stringify(result),{headers});
+   }
    if(req.headers.get('x-erp-upload-kind')==='owner_batch'){const form=await req.formData();const result=await scoped(id,async(tx,a)=>{await requireStaffArea(tx,a,'clients');await requireActionRight(tx,a,{action:'owner_batch_propose'});return form.get('mode')==='amend'?ownerAmendStage(tx,a,form):ownerBatchStage(tx,a,form);});return new Response(JSON.stringify(result),{headers});}
    if(req.headers.get('x-erp-upload-kind')==='master') {const form=await req.formData(),dataset=String(form.get('dataset')||''),area=dataset==='Staff'?'staff_access':'clients';const result=await scoped(id,async(tx,a)=>{await requireStaffArea(tx,a,area);await requireActionRight(tx,a,{action:dataset==='Staff'?'master_staff_import':'client_master_import'});return masterImport(tx,a,form);});return new Response(JSON.stringify(result),{headers});}
    const result=await upload(req,id);return new Response(JSON.stringify(result),{headers});
@@ -964,11 +1024,12 @@ Deno.serve(async(req:Request)=>{
     });
     return new Response(file.blob,{headers:{...headers,'Content-Type':file.mime,'Content-Disposition':`attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`}});
    }
-   if(p.action==='download'||p.action==='reference_download'||p.action==='incoming_download'||p.action==='forensic_evidence_download'){
-    const file=p.action==='reference_download'?await referenceDownload(id,p):p.action==='incoming_download'?await incomingDownload(id,p):p.action==='forensic_evidence_download'?await forensicDownload(id,p):await download(id,p);const h={...headers,'Content-Type':'application/octet-stream','Content-Disposition':`attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`};
+   if(p.action==='download'||p.action==='reference_download'||p.action==='incoming_download'||p.action==='forensic_evidence_download'||p.action==='lead_document_download'){
+    const file=p.action==='lead_document_download'?await leadDocumentDownload(id,p):p.action==='reference_download'?await referenceDownload(id,p):p.action==='incoming_download'?await incomingDownload(id,p):p.action==='forensic_evidence_download'?await forensicDownload(id,p):await download(id,p);const h={...headers,'Content-Type':'application/octet-stream','Content-Disposition':`attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`};
     return new Response(file.blob,{headers:h});
    }
    result=await action(id,p);
+   if(['discussion_send','discussion_request_review'].includes(p.action)&&!result?.duplicate)sendQueuedPushes();
   }
   return new Response(JSON.stringify(result),{headers});
  }catch(e:any){

@@ -1,6 +1,7 @@
 // Client at a glance (29 Nov 2026). One page that shows what is recorded about a client, what the activation minimum still needs, and what to do next.
 // It reads one server action and shows what that action returns; Managers and Partners can also confirm the year end and work the pending items here.
 // The server and the database enforce every rule again; this file only shows what they allow.
+import {addressHtml} from './staff-client-address.mjs?v=20261211-v1';
 import {missingPayeCompanions} from './staff-obligation-defaults.mjs?v=20261130-v1';
 export function createGlanceUI(ctx){
  const {esc,field,select,form,modal,request,notice,shortDate}=ctx;
@@ -28,9 +29,11 @@ export function createGlanceUI(ctx){
   <h3>Next actions</h3>${next}${manage}
   <h3>The client</h3><div class="scroll"><table><tbody><tr><th>KRA PIN</th><td>${esc(c.kra_pin||'Not recorded')}</td></tr><tr><th>Sector and branch</th><td>${esc([c.primary_sector,c.branch_location].filter(Boolean).join(' · '))}</td></tr><tr><th>Year end</th><td>${ye}</td></tr><tr><th>KYC</th><td>${kyc}</td></tr><tr><th>Owners recorded</th><td>${esc(String(x.owners))}</td></tr><tr><th>Activities</th><td>${act}</td></tr><tr><th>Obligations</th><td>${obl}</td></tr></tbody></table></div>${suggest}${lead}`;
  }
+ // The Overview's iTax identity card has a slot for the Section A address; it is filled from the same read.
+ function fillAddress(cid,x){const slot=typeof document!=='undefined'?document.getElementById('clientIdentityAddress'):null;if(slot&&slot.dataset.id===cid)slot.innerHTML=addressHtml(x.address,esc);}
  async function paint(host,cid){
   state.cid=cid;state.host=host;host.innerHTML='<p class="muted">Loading…</p>';
-  try{state.data=await request({action:'client_glance',client_id:cid});host.innerHTML=html(state.data);}
+  try{state.data=await request({action:'client_glance',client_id:cid});host.innerHTML=html(state.data);fillAddress(cid,state.data);}
   catch(e){host.innerHTML=`<p class="info">${esc(e.message||'The client summary could not be loaded.')}</p>`;}
  }
  const repaint=()=>state.host&&state.cid?paint(state.host,state.cid):null;
@@ -100,5 +103,5 @@ export function createGlanceUI(ctx){
   if(a==='resolve')return resolve(id);
  }
  if(typeof document!=='undefined')document.addEventListener('click',async e=>{if(e.target.closest?.('[data-letter-record]')){e.preventDefault();letterRecord();return;}if(e.target.closest?.('[data-letter-list]')){e.preventDefault();try{await letterConfirmList();}catch(err){notice(err.message,true);}return;}{const lb=e.target.closest?.('[data-letter-confirm-all]');if(lb){e.preventDefault();await letterConfirmAll(lb);return;}}if(e.target.closest?.('[data-setup-import]')){e.preventDefault();importSetup();return;}if(e.target.closest?.('[data-setup-confirm-list]')){e.preventDefault();try{await confirmList();}catch(err){notice(err.message,true);}return;}{const sb=e.target.closest?.('[data-setup-stage]');if(sb){e.preventDefault();await stageSetup(sb);return;}const cb=e.target.closest?.('[data-setup-confirm]');if(cb){e.preventDefault();await confirmBatch(cb);return;}}if(e.target.closest?.('[data-glance-bulk]')){e.preventDefault();try{bulk();}catch(err){notice(err.message,true);}return;}const b=e.target.closest?.('[data-glance]');if(!b)return;e.preventDefault();try{await handle(b.dataset.glance,b.dataset.id);}catch(err){notice(err.message,true);}});
- return {paint,handle,html};
+ return {paint,handle,html,fillAddress};
 }

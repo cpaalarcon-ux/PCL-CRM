@@ -7,8 +7,10 @@ import {statementBank,bankRegister} from './bank-accounts.ts';
 import {applyBankRules} from './bank-lines.ts';
 import {reconcileStatement} from './bank-statement.mjs';
 import {detectImportProfile,profilePurchase} from './import-profiles.mjs';
-import {purchaseUploadProfile,purchaseUploadRows,purchaseUploadHeaders,purchaseUploadRates,purchaseDisplayValues,purchasePendingMatch,purchaseUploadId,purchaseReference,validatedPurchaseRows,purchaseUploadSummary,importRowRange} from './purchase-upload.mjs';
+import {purchaseUploadProfile,purchaseUploadRows,purchaseUploadHeaders,purchaseUploadRates,purchaseDisplayValues,purchasePendingMatch,purchaseUploadId,purchaseReference,purchaseLineRate,purchaseDifferentRate,purchaseSamePeriod,purchaseMonthOf,validatedPurchaseRows,purchaseUploadSummary,importRowRange} from './purchase-upload.mjs';
 import {pendingPurchases} from './purchase-pending.ts';
+import {compareEtimsPurchases,etimsReviewAction} from './etims-comparison.ts';
+import {creditNoteReviewAction} from './credit-note-review.ts';
 import {readSourceSheet} from './source-reader.mjs';
 import categories from './purchase-categories.json' with {type:'json'};
 import {fail,text,uuid,choice,date,revision} from './validation.mjs';
@@ -27,18 +29,106 @@ function samePurchase(left:any,right:any){
 }
 async function matchingPurchases(tx:any,clientId:string,references:any[],includeCosts=false){
  const refs=[...new Set(references.map(invoiceRef).filter(Boolean))],rows:any[]=[];
- for(let i=0;i<refs.length;i+=500)rows.push(...await tx`select r.normalized from erp_private.workbook_rows r join erp_private.workbook_batches b using(batch_id)
+ for(let i=0;i<refs.length;i+=500)rows.push(...await tx`select r.row_id,r.normalized,b.period_start from erp_private.workbook_rows r join erp_private.workbook_batches b using(batch_id)
   where r.client_id=${clientId} and (r.dataset='Purchases' or (${includeCosts} and r.dataset in ('Expenditure','Non-eTIMS'))) and r.parent_row_id is null and b.archived_at is null
   and upper(ltrim(r.normalized->>'invoice','|'))=any(${tx.array(refs.slice(i,i+500))}::text[])`);
- return rows.map(r=>r.normalized);
+ return rows.map(r=>({...r.normalized,_period_start:r.period_start,_row_id:r.row_id}));
 }
+const priorRule=async(tx:any,pid:string,pin:string|null)=>tx`select l.row_id,l.source_row,l.net_amount from erp_private.purchase_ledger_items l
+  where l.project_id=${pid} and l.credit_link_status='No matching invoice' and l.prior_period_status is null and l.original_invoice_date is not null
+   and l.original_invoice_date<(select j.journal_date from erp_private.ledger_journals j where j.project_id=${pid} and j.kind='Opening' and j.status in ('Draft','Submitted','Posted') order by j.created_at desc limit 1)
+   and (${pin}::text is null or upper(l.supplier_pin)=${pin}::text) order by l.source_row limit 501`;
 export async function workbookAction(tx:any,a:any,p:any,storage:any):Promise<any>{
  if(!String(p.action).startsWith('workbook_'))return undefined;
  if(a.category_code==='INTERN')fail(403,'A staff preparer must import and map working papers.');
+ if(['workbook_credit_note_list','workbook_credit_note_record'].includes(p.action))return creditNoteReviewAction(tx,p);
+ if(p.action==='workbook_etims_differences'||p.action==='workbook_etims_review')return etimsReviewAction(tx,p);
  if(p.action==='workbook_credit_vat_correct'){
   const sourceRow=Number(p.source_row);
   if(!Number.isInteger(sourceRow)||sourceRow<2||sourceRow>10001)fail(400,'Enter the source worksheet row number.');
   return (await tx`select erp_private.correct_purchase_credit_vat(${uuid(p.row_id)}::uuid,${revision(p.revision)}::bigint,${text(p.source_reference,40)}::text,${sourceRow}::integer) result`)[0].result;
+ }
+ if(p.action==='workbook_prior_period_propose'){
+  const treatment=choice(p.treatment,['ALREADY_IN_OPENING_TB','ADJUST_OPENING_VAT']),adjust=treatment==='ADJUST_OPENING_VAT';
+  const vat=adjust?Number(p.vat_amount):null;
+  if(adjust&&(!Number.isFinite(vat)||vat<=0||Math.round(vat*100)!==vat*100))fail(400,'Enter the VAT on the voucher as a positive amount with at most two decimals.');
+  const direction=adjust?choice(p.direction,['REDUCE_CREDIT_BF','INCREASE_CREDIT_BF']):null;
+  if(p.net_in_opening_tb!==true)fail(400,'Confirm that the net amount is already in the opening trial balance. If it is not, the opening balances need a Partner correction first.');
+  const evidence=p.evidence_document_id?uuid(p.evidence_document_id):null;
+  return (await tx`select erp_private.propose_prior_period_adjustment(${uuid(p.row_id)}::uuid,${revision(p.revision)}::bigint,${treatment}::text,${direction}::text,${vat}::numeric,${true}::boolean,${text(p.reason,500)}::text,${evidence}::uuid) result`)[0].result;
+ }
+ if(p.action==='workbook_prior_period_decide'){
+  const decision=choice(p.decision,['APPROVED','REJECTED']);
+  return (await tx`select erp_private.decide_prior_period_adjustment(${uuid(p.adjustment_id)}::uuid,${decision}::text,${text(p.reason,500)}::text) result`)[0].result;
+ }
+ if(p.action==='workbook_prior_period_replace'){
+  const entitlement=date(p.entitlement_date);
+  if(!entitlement||typeof p.net_in_opening_tb!=='boolean')fail(400,'Confirm the entitlement date and whether the net credit is in the opening trial balance.');
+  const ledgerRef=text(p.closing_ledger_reference,500);
+  if(ledgerRef.length<3)fail(400,'Enter the confirmed ledger entry or reconciliation line.');
+  const references=p.opening_tb_reference
+   ? text(`Opening TB reviewed: ${text(p.opening_tb_reference,150)} | Ledger entry: ${ledgerRef}`,500)
+   : ledgerRef;
+  return (await tx`select erp_private.propose_prior_period_replacement(${uuid(p.adjustment_id)}::uuid,
+   ${entitlement}::date,${text(p.entitlement_reference,500)}::text,${references}::text,
+   ${text(p.filed_vat_reference,500)}::text,${p.net_in_opening_tb}::boolean,${text(p.reason,500)}::text) result`)[0].result;
+ }
+ if(p.action==='workbook_prior_period_candidates'){
+  const pid=uuid(p.project_id);one(await tx`select project_id from erp_private.projects where project_id=${pid}`);
+  const pin=p.supplier_pin?text(p.supplier_pin,20).toUpperCase():null,rows=await priorRule(tx,pid,pin);
+  const proposed=(await tx`select count(*)::int n from erp_private.prior_period_adjustments where project_id=${pid}
+   and status='PROPOSED' and replaces_adjustment_id is null and proposed_by<>${a.staff_id}`)[0].n;
+  return {count:rows.length,net:rows.reduce((t:number,r:any)=>t+Number(r.net_amount||0),0),awaiting_my_decision:proposed};
+ }
+ if(p.action==='workbook_prior_period_bulk_propose'){
+  const pid=uuid(p.project_id),reason=text(p.reason,500),expected=Number(p.expected_count),pin=p.supplier_pin?text(p.supplier_pin,20).toUpperCase():null;
+  if(reason.length<10)fail(400,'Give the reason (at least 10 characters).');
+  if(!Number.isInteger(expected)||expected<1||expected>500)fail(400,'Enter how many vouchers you expect (1 to 500).');
+  if(!['MANAGER','PARTNER'].includes(a.category_code))fail(403,'A Manager or Partner must record a prior-period adjustment.');
+  one(await tx`select project_id from erp_private.projects where project_id=${pid}`);
+  await tx`select pg_advisory_xact_lock(hashtextextended(${pid+':tax'},0))`;
+  const rows=await priorRule(tx,pid,pin);
+  if(rows.length!==expected)fail(409,`The rule now finds ${rows.length} vouchers, not ${expected}. Refresh and check before continuing.`);
+  let unmapped=0;
+  for(const x of rows){
+   let r=one(await tx`select r.*,b.period_start,b.period_end from erp_private.workbook_rows r join erp_private.workbook_batches b using(batch_id) where r.row_id=${x.row_id} and r.project_id=${pid} for update of r`);
+   if(r.account_code){
+    const h=(await tx`select * from erp_private.mapping_history where row_id=${r.row_id} order by after_revision desc limit 1`)[0];
+    if(!h||h.changed_by!==a.staff_id||h.after_revision!==r.revision)fail(409,`Source row ${r.source_row} was mapped by someone else or changed since. Its mapping must be removed by that person first.`);
+    if(!(await tx`select erp_private.tax_period_open(${pid}::uuid,${r.period_start}::date,${r.period_end}::date) as open`)[0].open)fail(400,`The period of source row ${r.source_row} is submitted or locked.`);
+    if((await tx`select row_id from erp_private.tax_row_reviews where row_id=${r.row_id} and source_revision=${r.revision} and decision in ('Eligible','Excluded','Confirmed')`).length)fail(400,`Source row ${r.source_row} was independently reviewed. Use a controlled correction.`);
+    const v=h.before_mapping;await tx`select set_config('erp.mapping_operation','undo',true)`;
+    await tx`update erp_private.workbook_rows set route=${v.route},category_code=${v.category_code},account_code=${v.account_code},narration=${v.narration},asset_details=${v.asset_details},review_details=${tx.json(v.review_details)},first_use_status=${v.first_use_status},first_use_date=${v.first_use_date} where row_id=${r.row_id}`;
+    r=one(await tx`select revision from erp_private.workbook_rows where row_id=${r.row_id}`);unmapped++;
+   }
+   await tx`select erp_private.propose_prior_period_adjustment(${x.row_id}::uuid,${r.revision}::bigint,${'ALREADY_IN_OPENING_TB'}::text,${null}::text,${null}::numeric,${true}::boolean,${reason}::text,${null}::uuid)`;
+  }
+  return {proposed:rows.length,unmapped};
+ }
+ if(p.action==='workbook_prior_period_bulk_decide'){
+  const pid=uuid(p.project_id),decision=choice(p.decision,['APPROVED','REJECTED']),reason=text(p.reason,500),expected=Number(p.expected_count);
+  if(reason.length<10)fail(400,'Give the reason (at least 10 characters).');
+  if(!Number.isInteger(expected)||expected<1||expected>500)fail(400,'Enter how many adjustments you expect (1 to 500).');
+  one(await tx`select project_id from erp_private.projects where project_id=${pid}`);
+  const ids=await tx`select adjustment_id from erp_private.prior_period_adjustments where project_id=${pid}
+   and status='PROPOSED' and replaces_adjustment_id is null and proposed_by<>${a.staff_id} order by proposed_at limit 501`;
+  if(ids.length!==expected)fail(409,`${ids.length} adjustments await your decision, not ${expected}. Refresh and check.`);
+  for(const x of ids)await tx`select erp_private.decide_prior_period_adjustment(${x.adjustment_id}::uuid,${decision}::text,${reason}::text)`;
+  return {decided:ids.length,status:decision};
+ }
+ if(p.action==='workbook_prior_period_list'){
+  const adjustment=p.adjustment_id?uuid(p.adjustment_id):null;
+  const pid=uuid(p.project_id);one(await tx`select project_id from erp_private.projects where project_id=${pid}`);
+  const items=await tx`select adjustment_id,row_id,voucher_ref,original_invoice,original_invoice_date,opening_date,
+   treatment,direction,vat_amount,vat_effect,reason,status,proposed_by,proposed_at,decided_by,decided_at,decision_reason,
+   replaces_adjustment_id,entitlement_date,entitlement_reference,closing_ledger_reference,filed_vat_reference,net_in_opening_tb,
+   exists(select 1 from erp_private.prior_period_adjustments p where p.row_id=x.row_id
+    and p.replaces_adjustment_id is not null and p.status='PROPOSED') as replacement_pending
+   from erp_private.prior_period_adjustments x where project_id=${pid}
+   and (${adjustment}::uuid is null or x.adjustment_id=${adjustment}::uuid)
+   order by (status='PROPOSED') desc,proposed_at desc limit 500`;
+  const bf=(await tx`select erp_private.opening_vat_bf_adjustment(${pid}::uuid) as amount`)[0].amount;
+  return {items,opening_vat_bf_adjustment:Number(bf)};
  }
  if(p.action==='workbook_rows'){
   const pid=uuid(p.project_id),offset=Math.max(0,Math.min(100000,Math.trunc(Number(p.offset)||0)));
@@ -75,7 +165,7 @@ export async function workbookAction(tx:any,a:any,p:any,storage:any):Promise<any
    where row_id=${uuid(p.row_id)} and dataset in ('Purchases','Expenditure','Non-eTIMS') and revision=${revision(p.revision)} and exists(select 1 from erp_private.workbook_batches b where b.batch_id=workbook_rows.batch_id and b.archived_at is null) returning row_id`;
   if(!r.length)fail(409,'This purchase changed or is unavailable. Refresh first.');return {ok:true};
  }
- if(!['workbook_preview','workbook_commit'].includes(p.action))fail(404,'Unknown workbook action.');
+ if(!['workbook_preview','workbook_commit','workbook_etims_compare'].includes(p.action))fail(404,'Unknown workbook action.');
  const d=one(await tx`select * from erp_private.documents where document_id=${uuid(p.document_id)} and deleted_at is null and archived_at is null for share`);
  if(!d.project_id||!['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','text/csv','application/zip'].includes(d.mime_type))fail(400,'Choose a CSV, XLSX or ZIP document linked to a project.');
  const project=one(await tx`select p.project_id,p.client_id,p.status,c.company_name,c.kra_pin from erp_private.projects p join erp_private.clients c using(client_id) where p.project_id=${d.project_id} and p.deleted_at is null`);
@@ -102,6 +192,15 @@ export async function workbookAction(tx:any,a:any,p:any,storage:any):Promise<any
   preview_total:previewTotal,preview_offset:previewOffset,preview_page_size:previewPageSize,
   preview:standard?standardData.rows.slice(previewOffset,previewOffset+previewPageSize).map(r=>({row:r.source_row,values:r.values,display_values:purchaseDisplayValues(r.values)})):Array.from({length:Math.min(previewPageSize,previewTotal-previewOffset)},(_,i)=>({row:header+previewOffset+i+1,values:values(header+previewOffset+i+1).slice(0,block?.headers.length||sheet.columnCount)})),categories:allCategories};
  if((standard||['text/csv','application/zip'].includes(d.mime_type))&&p.confirmed_client_id!==project.client_id)fail(400,'Confirm the legal client before committing this source.');
+ if(p.action==='workbook_etims_compare'){
+  if(amounts!=='itax'||!standardData?.rows.length)fail(400,'Choose an iTax eTIMS purchase export.');
+  const start=date(p.period_start),end=date(p.period_end);
+  if(!start||!end||end<start||purchaseMonthOf(start)!==purchaseMonthOf(end))fail(400,'Choose one reporting month.');
+  await assertSupportedPeriod(tx,project.client_id,start);
+  await tx`select pg_advisory_xact_lock(hashtextextended(${project.project_id+':tax'},0))`;
+  const records=standardData.rows,prior=await matchingPurchases(tx,project.client_id,records.map(n=>n.values[4]));
+  return compareEtimsPurchases(tx,a,{project,document:d,sheet:sheet.name,start,end,rate:choice(p.vat_category,rates),records,prior});
+ }
  await tx`select pg_advisory_xact_lock(hashtextextended(${project.project_id+':tax'},0))`;
  const dataset=template?template.dataset:profile?.recognised?profile.dataset:choice(p.dataset,['Sales','POS','Purchases','Bank','General']);
  if(['Sales','POS','Payroll'].includes(dataset))fail(400,'Use the controlled eTIMS / Z-report sales update or Payroll import. Sales sources must not bypass period coverage and independent review.');
@@ -188,10 +287,15 @@ export async function workbookAction(tx:any,a:any,p:any,storage:any):Promise<any
   if(globalConflicts.has(n.source_row)){rejected.push({row:n.source_row,raw:n.raw,reason:'This supplier and invoice reference already exist elsewhere in Nexus or have an unreversed posting. Resolve the duplicate before importing.'});continue;}
   if(cross.has(refParty(n.row))||n.row.party_pin&&cross.has(invoiceIdentity(n.row))){rejected.push({row:n.source_row,raw:n.raw,reason:'This supplier reference already exists in another cost dataset. Review the existing entry to avoid counting expenditure twice.'});continue;}
   const id=invoiceIdentity(n.row),line=String(n.row.line_id||'').trim();
-  const priorInvoices=n.row.party_pin&&priorByInvoice.get(id)?.filter(r=>!line||!r.line_id||String(r.line_id)===line||r.date!==n.row.date);
+  const priorInvoices=n.row.party_pin&&priorByInvoice.get(id)?.filter(r=>(!line||!r.line_id||String(r.line_id)===line||r.date!==n.row.date)&&!(purchaseDifferentRate(r,n.row)&&purchaseSamePeriod(r,start)));
   if(priorInvoices?.length){
    if(priorInvoices.length===1&&samePurchase(priorInvoices[0],n.row))duplicates++;
-   else rejected.push({row:n.source_row,raw:n.raw,reason:'This supplier and invoice already exist with a different date, amount or credit link, or more than one line. Reconcile the existing purchase before applying a correction.'});
+   else{
+    const other=priorInvoices.find(r=>!purchaseSamePeriod(r,start));
+    rejected.push({row:n.source_row,raw:n.raw,reason:other
+     ?`DUPLICATE ACROSS PERIODS: this supplier invoice is already imported for ${purchaseMonthOf(other._period_start)}. An invoice cannot be claimed in two VAT months. Reverse the earlier line or ask a Partner before importing it again.`
+     :'This supplier invoice already has a line at this VAT rate with different values. Merge the amounts into one line, or file the other line under its own VAT rate. Reconcile the existing purchase before applying a correction.'});
+   }
    continue;
   }
   const existing=known.get(n.row_key),fingerprint=canonical(n.row);

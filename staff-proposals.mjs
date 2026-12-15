@@ -34,6 +34,12 @@ export function proposalActions(p,me){
 }
 const OWNER_BATCH_ACTIONS=['owner_add','owner_share_amend','contact_save'];
 const LABEL={check:'Check',approve:'Approve and apply',return:'Return',withdraw:'Withdraw'};
+const readinessDetails=(p,esc)=>{
+ if(p?.action!=='readiness_confirmation')return '';
+ const v=p.payload||{};
+ const fields=[['Nexus value at import',v.old_value],['Proposed confirmation',v.proposed],['Evidence supplied',v.evidence],['Evidence on file',(v.on_file||[]).join(' · ')]];
+ return `<dl class="full">${fields.filter(([,value])=>value).map(([label,value])=>`<dt><b>${label}</b></dt><dd>${esc(value)}</dd>`).join('')}</dl>`;
+};
 // One batch is the set of proposals created from one workbook. The buttons run the same single-proposal check or approval for each, so no rule is skipped.
 export function batchGroups(list,me){
  const lead=['PARTNER','MANAGER'].includes(me.category_code),checker=['SUPERVISOR','MANAGER','PARTNER'].includes(me.category_code),map=new Map();
@@ -83,12 +89,12 @@ export function kycEvidenceResultHtml(out,esc=v=>String(v??'')){
 export function proposalsCard(data,esc=v=>String(v??''),nameOf=()=>''){
  const list=data.proposals||[];if(!list.length||!data.me)return '';
  const rows=list.map(p=>{
-  const acts=proposalActions(p,data.me).map(a=>`<button type="button" class="${a==='approve'?'primary':'secondary'}" data-proposal="${a}" data-id="${esc(p.proposal_id)}" data-rev="${esc(p.revision)}">${LABEL[a]}</button>`).join(' ');
+  const acts=proposalActions(p,data.me).map(a=>`<button type="button" class="${a==='approve'?'primary':'secondary'}" data-proposal="${a}" data-id="${esc(p.proposal_id)}" data-rev="${esc(p.revision)}">${a==='approve'&&p.action==='readiness_confirmation'?'Approve confirmation':LABEL[a]}</button>`).join(' ');
   const lead=['PARTNER','MANAGER'].includes(data.me.category_code),file=lead&&p.action==='compliance_evidence_save'&&p.payload?.document_id?` <button type="button" class="secondary" data-kyc-file="${esc(p.payload.document_id)}">View file</button>`:'';
   const trail=[`Proposed by ${esc(p.proposed_by_name||nameOf(p.proposed_by)||'a colleague')}`,p.checked_by?`checked by ${esc(p.checked_by_name||nameOf(p.checked_by)||'a colleague')}`:'',p.decided_by?`${p.status==='Returned'?'returned':'approved'} by ${esc(p.decided_by_name||nameOf(p.decided_by)||'a colleague')}`:''].filter(Boolean).join(' · ');
   const note=p.decision_note?`<small class="muted">Note: ${esc(p.decision_note)}</small>`:p.check_note?`<small class="muted">Check note: ${esc(p.check_note)}</small>`:p.reason?`<small class="muted">Reason: ${esc(p.reason)}</small>`:'';
   const pick=acts&&(proposalActions(p,data.me).includes('check')||proposalActions(p,data.me).includes('approve'))?`<input type="checkbox" data-pick="${esc(p.proposal_id)}" data-pick-for="${proposalActions(p,data.me).includes('approve')?'approve':'check'}" aria-label="Tick ${esc(p.summary)}">`:'';
-  return `<tr><td class="pick">${pick}</td><td><b>${esc(p.summary)}</b>${p.company_name?`<small class="muted">${esc(p.company_name)}</small>`:''}${note}</td><td><span class="badge ${p.status==='Approved'?'good':p.status==='Returned'||p.status==='Withdrawn'?'warn':'info'}">${esc(p.status)}</span></td><td><small>${trail}</small></td><td class="actions">${acts}${file}</td></tr>`;
+  return `<tr><td class="pick">${pick}</td><td><b>${esc(p.summary)}</b>${p.company_name?`<small class="muted">${esc(p.company_name)}</small>`:''}${note}${p.action==='readiness_confirmation'?`<details><summary>Values and evidence</summary>${readinessDetails(p,esc)}</details>`:''}</td><td><span class="badge ${p.status==='Approved'?'good':p.status==='Returned'||p.status==='Withdrawn'?'warn':'info'}">${esc(p.status)}</span></td><td><small>${trail}</small></td><td class="actions">${acts}${file}</td></tr>`;
  }).join('');
  const waiting=list.filter(p=>OPEN.includes(p.status)).length;
  return `<details class="settings-fold" id="proposalsCard" data-preserve-open>
@@ -322,7 +328,7 @@ export function bindProposals(ctx){
   }
   const b=e.target.closest('[data-proposal]');if(!b)return;
   const kind=b.dataset.proposal,base={proposal_id:b.dataset.id,revision:b.dataset.rev},p=(data().proposals||[]).find(x=>x.proposal_id===b.dataset.id);
-  let details='';
+  let details=readinessDetails(p,esc);
   if(p?.action==='client_save'&&!p.client_id&&p.payload){
    const {company_name,kra_pin,branch_location,legal_structure,legal_subtype,primary_sector,firm_ids}=p.payload;
    const firms=(Array.isArray(firm_ids)?firm_ids:[]).map(id=>(data().firms||[]).find(f=>f.firm_id===id)?.legal_name||'Firm unavailable').join(', ');
@@ -332,7 +338,10 @@ export function bindProposals(ctx){
   const ask=(title,label,required,action,success)=>modal(title,form(`<p class="info full">${esc(p?.summary||'')}</p>`+details+field('note',label,'','text',required?'required minlength="10" maxlength="500"':'maxlength="500"'),title),f=>request({action,...base,note:f.get('note')||''}),undefined,{successMessage:success});
   if(kind==='check')ask('Check this proposal','Check conclusion * (at least 10 characters)',true,'client_proposal_check','Checked. A Manager or Partner can now approve it.');
   if(kind==='return')ask('Return this proposal','What needs to change? * (at least 10 characters)',true,'client_proposal_return','Returned to the proposer.');
-  if(kind==='approve')ask('Approve and apply','Approval note * (at least 10 characters)',true,'client_proposal_approve','Approved and applied to the client record.');
+  if(kind==='approve'){
+   const confirmation=p?.action==='readiness_confirmation';
+   ask(confirmation?'Approve confirmation':'Approve and apply','Approval note * (at least 10 characters)',true,'client_proposal_approve',confirmation?'Confirmation approved and recorded with its evidence.':'Approved and applied to the client record.');
+  }
   if(kind==='withdraw'){try{await request({action:'client_proposal_withdraw',...base});await ctx.load();ctx.notice('Proposal withdrawn.');}catch(err){ctx.notice(err.message,true);}}
  });
 }

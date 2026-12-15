@@ -7,7 +7,7 @@ import {attempt} from './owner-batch-actions.ts';
 import {clientsWithUsableContact,CONTACT_REQUIRED} from './client-contact-readiness.ts';
 // Build 2828: deferred review of client set-up sections. The preparer submits and carries on; a Manager or Partner reviews later, all at once.
 // The Chart of Accounts and Opening Trial Balance keep their own blocking approvals; here they are only reported so the whole picture is on one screen.
-const ACTIONS=['client_setup_tasks_read','client_setup_review_read','client_setup_section_submit','client_setup_section_submit_many','client_setup_review_queue','client_setup_section_approve_ready','client_setup_section_decide','client_work_ready','client_status_policy_read','client_status_policy_set'];
+const ACTIONS=['client_setup_tasks_read','client_setup_review_read','client_setup_onboarding_extend','client_setup_section_submit','client_setup_section_submit_many','client_setup_review_queue','client_setup_section_approve_ready','client_setup_section_decide','client_work_ready','client_status_policy_read','client_status_policy_set'];
 const LEADERS=['PARTNER','MANAGER'];
 
 async function mandatory(tx:any,cid:string){
@@ -188,7 +188,16 @@ export async function clientSetupReviewAction(tx:any,a:any,p:any):Promise<any>{
  if(!client)fail(403,'This client is unavailable to your account.');
  await tx`select pg_advisory_xact_lock(hashtextextended(${cid+':client-setup-review'},0))`;
 
- if(p.action==='client_setup_review_read')return {client,...(await readClient(tx,cid)),source_kinds:SOURCE_KINDS};
+ if(p.action==='client_setup_onboarding_extend'){
+  if(a.category_code!=='PARTNER')fail(403,'Only a Partner can extend the onboarding deadline.');
+  const reason=text(p.reason||'',1000,false).trim();
+  if(reason.length<10)fail(400,'Give the extension reason in at least 10 characters.');
+  const result=await tx`select erp_private.onboarding_extend(${cid}::uuid,${reason}) as onboarding`; return result[0];
+ }
+ if(p.action==='client_setup_review_read'){
+  const result=await tx`select erp_private.onboarding_state(${cid}::uuid) as onboarding`;
+  return {client,...(await readClient(tx,cid)),onboarding:result[0]?.onboarding??null,source_kinds:SOURCE_KINDS};
+ }
 
  if(p.action==='client_setup_section_submit'){
   const list=Array.isArray(p.sections)?p.sections:[];

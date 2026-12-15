@@ -16,7 +16,8 @@ test('glance page: shows the minimum, next actions, the lead brief, and escapes 
  assert.match(done,/activation minimum is complete/);assert.match(done,/confirmed by Fictional Manager against BRS/);
 });
 test('glance tab is wired into the client file',()=>{
- assert.match(fs.readFileSync(new URL('../staff-client-profile.mjs',import.meta.url),'utf8'),/\['glance','At a glance'\]/);
+ // Navigation step 5: At a glance is painted on the Overview tab; the old "glance" link still lands there.
+ const prof=fs.readFileSync(new URL('../staff-client-profile.mjs',import.meta.url),'utf8');assert.match(prof,/PROFILE_ALIASES=\{glance:'overview'\}/);assert.match(prof,/\$\{host\('glance'\)\}`;/);
  assert.match(fs.readFileSync(new URL('../staff-improvements.mjs',import.meta.url),'utf8'),/tab==='glance'/);
 });
 test('pending items by PIN list: button for leaders on the Clients page, handler, and cache tokens bumped',()=>{

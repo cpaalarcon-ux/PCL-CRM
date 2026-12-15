@@ -1,6 +1,6 @@
 import {fail,text,uuid,date,choice,revision} from './validation.mjs';
 import {obligations as ALL_OBLIGATIONS,frequencies} from './workspace-rules.mjs';
-import {checkObligations,withExceptions,blockedMessage,reasonProblem,EXCEPTION_STATES} from './obligation-check-rules.mjs';
+import {checkObligations,withExceptions,blockedMessage,reasonProblem,EXCEPTION_STATES,MONTHLY_FREQUENCIES} from './obligation-check-rules.mjs';
 // Obligation check and exceptions (build 2814). The check compares each selected obligation with the client's verified tax profile; an obligation that is not
 // Confirmed can only produce tax work under an approved exception (reason, requested by one person, approved by a different Manager or Partner).
 // The table rules are repeated in 20261115170000_obligation_task_exceptions.sql.
@@ -8,6 +8,23 @@ const ACTIONS=['obligation_check','obligation_exception_request','obligation_exc
 const EDITORS=['PARTNER','MANAGER','SUPERVISOR'],LEADERS=['PARTNER','MANAGER'];
 const TAX_CODES=ALL_OBLIGATIONS.filter((c:string)=>c!=='Payroll');
 const day=(v:any)=>v?String(v instanceof Date?v.toISOString():v).slice(0,10):'';
+
+const MONTHLY_TAX_CODES=['VAT','PAYE'];
+export function monthlyTaxCodes(codes:string[]){
+ return codes.filter(code=>MONTHLY_TAX_CODES.includes(code));
+}
+export async function monthlyTaxRows(tx:any,cid:string,firm:string,codes:string[],start:string,end:string,pid:string|null=null){
+ if(!codes.length||!start||!end||start>end)return [];
+ if(Date.parse(end)-Date.parse(start)>5*366*86400000)fail(400,'Choose a valid schedule of up to five years.');
+ return await tx`select code, m::date::text as period_start, (m+interval '1 month -1 day')::date::text as period_end,
+  case
+   when m::date<${start}::date or (m+interval '1 month -1 day')::date>${end}::date
+    then 'The engagement must cover the complete reporting month.'
+   else erp_private.monthly_tax_task_block(${cid},${firm},code,m::date,(m+interval '1 month -1 day')::date,${pid}::uuid)
+  end as reason
+  from generate_series(date_trunc('month',${start}::date::timestamp),${end}::date::timestamp,interval '1 month') m
+  cross join unnest(${tx.array(codes)}::text[]) code order by m,code`;
+}
 
 // The shared check, used by the preview, the exception request and the project save, so all three give the same answer.
 export async function scheduleObligationRows(tx:any,cid:string,codes:string[],ctx:{start:string,end:string,frequency?:string|null}){
@@ -23,8 +40,9 @@ export async function scheduleObligationRows(tx:any,cid:string,codes:string[],ct
  return withExceptions(rows,exceptions,ctx);
 }
 // Used when a schedule is saved: nothing is made for an obligation that is neither Confirmed nor covered by an approved exception.
-export async function requireObligationsAllowed(tx:any,cid:string,s:{obligations:string[],starts_on:string,ends_on:string,frequency:string}){
- const rows=await scheduleObligationRows(tx,cid,s.obligations||[],{start:s.starts_on,end:s.ends_on,frequency:s.frequency});
+export async function requireObligationsAllowed(tx:any,cid:string,s:{obligations:string[],starts_on:string,ends_on:string,frequency:string},monthly=false){
+ const codes=(s.obligations||[]).filter(code=>!monthly||!MONTHLY_FREQUENCIES.includes(s.frequency)||!MONTHLY_TAX_CODES.includes(code));
+ const rows=await scheduleObligationRows(tx,cid,codes,{start:s.starts_on,end:s.ends_on,frequency:s.frequency});
  const message=blockedMessage(rows);if(message)fail(400,message);
  return rows;
 }
@@ -48,8 +66,14 @@ export async function obligationCheckAction(tx:any,a:any,p:any):Promise<any>{
   const cid=uuid(p.client_id),ctx=context(p);
   const codes=[...new Set((Array.isArray(p.obligations)?p.obligations:[]).map((c:any)=>choice(c,TAX_CODES)))] as string[];
   one(await tx`select client_id from erp_private.clients where client_id=${cid} and deleted_at is null`);
-  const rows=await scheduleObligationRows(tx,cid,codes,ctx);
-  return {rows,can_decide:LEADERS.includes(a.category_code),me:a.staff_id,blocked:blockedMessage(rows)};
+  const firm=p.firm_id?uuid(p.firm_id):null;
+  if(firm)one(await tx`select client_id from erp_private.client_firm_links where client_id=${cid} and firm_id=${firm} and deleted_at is null`);
+  const project=firm&&p.project_id?uuid(p.project_id):null;
+  if(project)one(await tx`select project_id from erp_private.projects where project_id=${project} and client_id=${cid} and handling_firm_id=${firm} and deleted_at is null`);
+  const monthly=firm&&ctx.frequency&&MONTHLY_FREQUENCIES.includes(ctx.frequency)?monthlyTaxCodes(codes):[];
+  const rows=await scheduleObligationRows(tx,cid,codes.filter(code=>!monthly.includes(code)),ctx);
+  const months=monthly.length?await monthlyTaxRows(tx,cid,firm!,monthly,ctx.start,ctx.end,project):[];
+  return {rows,months,can_decide:LEADERS.includes(a.category_code),me:a.staff_id,blocked:blockedMessage(rows)};
  }
  if(p.action==='obligation_exception_list'){
   const cid=p.client_id?uuid(p.client_id):null;

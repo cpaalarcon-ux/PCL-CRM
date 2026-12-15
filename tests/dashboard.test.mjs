@@ -6,7 +6,7 @@ test('review count and Home labels match the task, tax and sales review sources'
 test('the Audit & assurance area uses its existing route, and a shared breadcrumb is declared in the page and renderer',async()=>{
  const {readFileSync}=await import('node:fs');const root=new URL('..',import.meta.url).pathname;
  const dash=readFileSync(root+'staff-dashboard.mjs','utf8'),html=readFileSync(root+'staff-pilot.html','utf8'),app=readFileSync(root+'staff-pilot.mjs','utf8'),ledger=readFileSync(root+'staff-ledger.mjs','utf8');
- assert.match(readFileSync(root+'staff-nav.mjs','utf8'),/view:'audit',title:'Audit & assurance',area:'audit'/);
+ const navSrc=readFileSync(root+'staff-nav.mjs','utf8');assert.match(navSrc,/view:'audit',title:AREA_NAMES\.audit,area:'audit'/);assert.match(navSrc,/audit:'Audit & Assurance'/);
  assert.match(html,/<nav id="crumbs"[^>]+aria-label="Breadcrumb"/);
  assert.match(app,/function paintCrumbs\(\)/);assert.match(app,/paintCrumbs\(\);\$\('#greeting'\)/);
  assert.match(ledger,/workspace-breadcrumb[^`]+Client accounting/);
@@ -36,4 +36,20 @@ test('the shared dialog form validates field by field and places server errors b
  assert.match(app,/const issues=validateForm\(form\);\s*if\(issues\.length\)\{[^}]*issues\[0\]\.el\.focus\(\)/);
  assert.match(app,/applyServerError\(form,err\.message\)\.notice/);
  assert.match(css,/\.field-error\{/);assert.match(css,/\[aria-invalid=true\]/);
+});
+
+test('Home opens calm: one urgent line, compliance alerts in a closed folder, and only the areas the person may see (11 Dec 2026)',()=>{
+ const opts=d=>({data:d,firm:'',today:'2026-10-24',esc:s=>String(s??''),shortDate:s=>String(s),empty:s=>s,clientName:()=>'Client',projectName:()=>'Project'});
+ const p=fixture();p.me.category_code='PARTNER';const ph=renderDashboard(opts(p));
+ assert.match(ph,/<section class="home-urgent" id="homeUrgent" aria-label="Needs urgent attention"><h2>Needs urgent attention<\/h2>/);
+ assert.ok(ph.indexOf('id="homeUrgent"')<ph.indexOf('home-summary-metrics'),'the urgent line comes first');
+ assert.match(ph,/<details class="settings-fold home-fold" id="homeComplianceAlerts"><summary>Compliance alerts <span class="badge" id="homeComplianceCount" hidden><\/span><\/summary><div><section class="home-kra" id="homeKraFlags"/,'the KRA banner sits in a closed folder');
+ assert.match(ph,/<span id="homeUrgentKra"><\/span>/);
+ const m=fixture();m.me.category_code='MANAGER';assert.doesNotMatch(renderDashboard(opts(m)),/homeComplianceAlerts/,'only Partners see the KRA flags');
+ const r=fixture();r.me.category_code='MANAGER';r.me.allowed_areas=['clients','documents'];const rh=renderDashboard(opts(r));
+ for(const id of ['homeMetricsFold','homePoolList','homeDocumentAlerts','homeReconAlerts'])assert.ok(!rh.includes(`id="${id}"`),id+' is hidden without its area');
+ assert.doesNotMatch(rh,/Open Time &amp; HR/,'the time card needs People & Time');
+ const full=fixture();full.me.category_code='MANAGER';full.me.allowed_areas=['clients','projects','billing_wip','time_hr','documents'];const fh=renderDashboard(opts(full));
+ for(const id of ['homeMetricsFold','homePoolList','homeDocumentAlerts'])assert.ok(fh.includes(`id="${id}"`),id+' shows with its area');
+ assert.match(fh,/Open Time &amp; HR/);
 });

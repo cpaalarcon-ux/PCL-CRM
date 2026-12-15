@@ -60,7 +60,7 @@ test('the server-side payload carries who closed a task, and the build label mov
 
 test('tabs: Tasks opens first; each other tab shows only its own group of buttons; an Intern sees no import or accounting tab',()=>{
  mount('MANAGER');const tabs=()=>[...document.querySelectorAll('[data-v6="project-tab"]')].map(b=>b.dataset.tab);
- assert.deepEqual(tabs(),['Tasks','Schedule','Imports','Accounting & tax','Reports & team']);
+ assert.deepEqual(tabs(),['Tasks','Schedule','Imports','Accounting & tax','Reports & team','Client notes & access']);
  assert.equal(document.querySelector('.ptab.on').dataset.tab,'Tasks');assert.ok(document.querySelector('[data-filter="Completed"]'));assert.equal(document.querySelector('[data-v6="rows"]'),null);
  const open=name=>document.querySelector(`[data-v6="project-tab"][data-tab="${name}"]`).click();
  open('Imports');assert.ok(document.querySelector('[data-v6="rows"]'));assert.ok(document.querySelector('[data-period-import]'));assert.ok(document.querySelector('[data-purchase-ledger]'));assert.equal(document.querySelector('[data-ledger="open"]'),null);assert.equal(document.querySelector('[data-filter="Completed"]'),null);
@@ -70,9 +70,9 @@ test('tabs: Tasks opens first; each other tab shows only its own group of button
  open('Tasks');assert.ok(document.querySelector('[data-filter="Completed"]'));
  assert.match($('#content').innerHTML,/class="project-stats"/,'the cards stay above the tabs on every tab');
 });
-test('an Intern gets only Tasks, Schedule and Reports; Supervisors and Managers see all five',()=>{
+test('an Intern gets only Tasks, Schedule and Reports; Supervisors and Managers see all six',()=>{
  mount('INTERN');assert.deepEqual([...document.querySelectorAll('[data-v6="project-tab"]')].map(b=>b.dataset.tab),['Tasks','Schedule','Reports & team']);
- mount('SUPERVISOR');assert.equal(document.querySelectorAll('[data-v6="project-tab"]').length,5);
+ mount('SUPERVISOR');assert.equal(document.querySelectorAll('[data-v6="project-tab"]').length,6);
 });
 test('switching to another project goes back to the Tasks tab (state is kept in the page module, reset per project)',()=>{
  const src=fs.readFileSync(new URL('../staff-workspace-v6.mjs',import.meta.url),'utf8');

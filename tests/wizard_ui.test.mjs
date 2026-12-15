@@ -43,28 +43,30 @@ test('build 2869: a wizard form shows one step at a time, checks a step before m
  assert.equal(attachWizard(mount(form(`<fieldset class="wz-step">${field('z','Z')}</fieldset>`)),{doc:document}),null);
 });
 
-test('build 2869: the service set-up is three steps with the period suggested from the year-end and the signed-in person as responsible',async()=>{
+test('build 2869: the service set-up is three steps with a suggested period and separate Assistant and reviewer choices',async()=>{
  let shown=null,calls=[];
  const options={client:{client_id:'c1',company_name:'Fictional client',year_end_month:12,year_end_day:31},firms:[{firm_id:'f1',legal_name:'Firm one'},{firm_id:'f2',legal_name:'Firm two'}],
   templates:[{template_id:'t1',version:1,name:'Template',service_group:'Tax',services:[{service_code:'TAX-COMP',service_name:'Tax compliance'}],tasks:[]}],
-  staff:[{staff_id:'s1',full_name:'Fictional Manager',category_code:'MANAGER',firm_id:'f1'},{staff_id:'s2',full_name:'Fictional Partner',category_code:'PARTNER',firm_id:'f1'},{staff_id:'s3',full_name:'Other firm person',category_code:'MANAGER',firm_id:'f2'}],projects:[],client_template:null,note:'Choose the service yourself.'};
+  staff:[{staff_id:'s1',full_name:'Fictional Manager',category_code:'MANAGER',firm_id:'f1'},{staff_id:'s2',full_name:'Fictional Partner',category_code:'PARTNER',firm_id:'f1'},{staff_id:'s3',full_name:'Other firm person',category_code:'MANAGER',firm_id:'f2'},{staff_id:'s4',full_name:'Fictional Assistant',category_code:'ASSISTANT',firm_id:'f1'}],projects:[],client_template:null,note:'Choose the service yourself.'};
  const ui=createServiceSetupUI({esc,field,select,form,modal:(title,html,submit)=>{shown={title,html};document.getElementById('editorBody').innerHTML=html;},request:async p=>{calls.push(p.action);return p.action==='engagement_setup_options'?options:{setups:[]};},notice:()=>{},shortDate:x=>x,data:()=>({me:{category_code:'MANAGER',staff_id:'s1'}})});
  await ui.open('c1');
  const f=document.getElementById('editForm');assert.ok(f);
  const steps=[...f.querySelectorAll('.wz-step')];assert.deepEqual(steps.map(s=>s.dataset.title),['Service','Period and scope','People']);
  const y=new Date(Date.now()+3*3600000).getUTCFullYear();
  assert.equal(f.elements.period_start.value,`${y-1}-01-01`);assert.equal(f.elements.period_end.value,`${y-1}-12-31`);assert.match(shown.html,/data-period-hint/);assert.match(shown.html,/Suggested from the client's year-end/);
- assert.equal(f.elements.responsible.value,'s1|f1','the signed-in person is offered as responsible');assert.equal(f.elements.reviewer.value,'','the reviewer is not chosen for the person');
+ assert.equal(f.elements.responsible.value,'','a signed-in Manager is not a task owner');assert.equal(f.elements.reviewer.value,'','the reviewer is not chosen for the person');
  assert.equal(f.elements.scope.value,'','the scope is never filled in for the person');
  // Only people of the chosen firm are offered.
  f.elements.firm_id.value='f1';f.elements.firm_id.dispatchEvent(new dom.window.Event('change'));
  const offered=sel=>[...sel.options].filter(o=>!o.disabled&&o.value).map(o=>o.value);
+ assert.deepEqual(offered(f.elements.responsible),['s4|f1']);
  assert.deepEqual(offered(f.elements.reviewer),['s1|f1','s2|f1']);
+ f.elements.responsible.value='s4|f1';
  f.elements.firm_id.value='f2';f.elements.firm_id.dispatchEvent(new dom.window.Event('change'));assert.deepEqual(offered(f.elements.reviewer),['s3|f2']);assert.equal(f.elements.responsible.value,'','a person from another firm is cleared');
- // The reviewer must differ from the responsible person.
+ // The Assistant does not appear as an independent reviewer.
  f.elements.firm_id.value='f1';f.elements.firm_id.dispatchEvent(new dom.window.Event('change'));
- f.elements.responsible.value='s1|f1';f.elements.reviewer.value='s1|f1';f.elements.reviewer.dispatchEvent(new dom.window.Event('change'));
- assert.equal(f.elements.reviewer.checkValidity(),false);f.elements.reviewer.value='s2|f1';f.elements.reviewer.dispatchEvent(new dom.window.Event('change'));assert.equal(f.elements.reviewer.checkValidity(),true);
+ f.elements.responsible.value='s4|f1';f.elements.reviewer.value='s4|f1';f.elements.reviewer.dispatchEvent(new dom.window.Event('change'));
+ assert.equal(f.elements.reviewer.value,'');f.elements.reviewer.value='s2|f1';f.elements.reviewer.dispatchEvent(new dom.window.Event('change'));assert.equal(f.elements.reviewer.checkValidity(),true);
  // No year-end recorded: nothing is suggested and the screen says so.
  options.client.year_end_month=null;await ui.open('c1');
  assert.equal(document.getElementById('editForm').elements.period_start.value,'');assert.match(shown.html,/year-end is not recorded/);
@@ -76,3 +78,4 @@ test('build 2869: wiring, styles and cache tokens',()=>{
  assert.match(rd('staff-service-setup.mjs'),/staff-wizard\.mjs\?v=20261121-wiz-v1/);assert.match(rd('staff-improvements.mjs'),/staff-service-setup\.mjs\?v=20261121-wiz-v1/);assert.match(rd('staff-pilot.mjs'),/staff-improvements\.mjs\?v=20261119-drafts2-v1/);
  assert.match(rd('supabase/functions/staff-workspace-v12/service-template-actions.ts'),/select client_id,company_name,year_end_month,year_end_day from erp_private\.clients/);
 });
+

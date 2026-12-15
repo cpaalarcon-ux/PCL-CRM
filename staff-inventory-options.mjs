@@ -2,6 +2,29 @@ const day=v=>v instanceof Date?v.toISOString().slice(0,10):String(v||'').slice(0
 export const mappingPeriod=row=>day(row.normalized?.return_month||row.period_start||row.normalized?.date);
 export const mappingPeriods=(rows,snapshot)=>[...new Set((snapshot?.mapping_periods||rows.map(mappingPeriod)).map(x=>day(typeof x==='string'?x:x.period)).filter(Boolean))].sort();
 export const mappingDates=(rows,snapshot)=>[...new Set(snapshot?.mapping_dates||rows.map(r=>day(r.normalized?.date||r.period_start||r.normalized?.return_month)).filter(Boolean))].sort();
+const resaleActivities=new Set(['wholesale','retail','fuel_gas']);
+const expenseActivities=new Set(['professional','real_estate','education','financial','ict','transport','nonprofit','public','utilities']);
+const inventoryActivities=new Set(['hospitality','manufacturing','agriculture','healthcare']);
+export function solePurchaseActivity(activities,dates){
+ const covers=(a,d)=>day(a.effective_from)<=d&&(!a.effective_to||day(a.effective_to)>=d);
+ const matching=activities.filter(a=>dates.some(d=>covers(a,d)));
+ return matching.length===1&&dates.every(d=>covers(matching[0],d))?matching[0]:null;
+}
+export function purchaseActivityDefault(activity){
+ const code=activity?.activity_code;
+ if(resaleActivities.has(code))return {route:1,use:'Goods for resale',label:'Goods bought for resale go to inventory. Operating supplies and equipment can use a different route.'};
+ if(code==='construction')return {route:1,use:'Construction raw materials',label:'Unused materials go to raw materials. For eligible WIP, choose Other inventory and enter a job reference. Use the expense or PPE route where appropriate.'};
+ if(inventoryActivities.has(code))return {use:'Other inventory',label:'Use inventory for goods or materials held in stock. Classify operating supplies and equipment according to their use.'};
+ if(expenseActivities.has(code))return {route:2,label:'Routine operating purchases usually go to expenditure. Choose inventory or PPE when the purchase qualifies.'};
+ return null;
+}
+export function purchaseInventoryDefault(data,activityId,accountCode=''){
+ if(accountCode)return inventoryAccountAllowed(accountCode,'Goods for resale')?'Goods for resale':inventoryAccountAllowed(accountCode,'Construction raw materials')?'Construction raw materials':'Other inventory';
+ if(!activityId)return '';
+ const uses=[...new Set((data.stock_categories||[]).filter(x=>x.activity_id===activityId).map(x=>x.inventory_use).filter(Boolean))];
+ return uses.length===1?uses[0]:uses.length?'':purchaseActivityDefault((data.activities||[]).find(x=>x.activity_id===activityId))?.use||'';
+}
+export const purchaseJobRequired=(use,code,activity)=>use==='Construction raw materials'||String(code)==='10210'&&activity?.activity_code==='construction';
 export function inventoryMethod(data,activityId,dates){
  const versions=(data.policies||[]).filter(p=>p.activity_id===activityId).sort((a,b)=>day(b.effective_from).localeCompare(day(a.effective_from)));
  if(!dates.length)return {error:'Refresh the purchase selection to confirm its invoice dates.'};

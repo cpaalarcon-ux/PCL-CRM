@@ -4,6 +4,9 @@ import {settingsCard} from './staff-settings-cards.mjs?v=20261112-resources-v1';
 const e0=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export const TARGET_NOTE='A reduction is a measure of minutes against your own baseline. It is not a promise. It appears only after three periods, beside rework, first-pass review and missed deadlines.';
 export const LOG_NOTE='Each time someone opens payroll identity or salary data (the payroll register, a payroll run, the client confirmation or a payroll file) a line is added here. Lines cannot be edited or removed.';
+// Slash shortcuts typed into the search box: /due (next seven days), /status NAME (one client at a glance), /client NAME (clients only).
+export function parseSlash(q){const m=/^\/(due|status|client)(?:\s+(.*))?$/i.exec(String(q??'').trim());return m?{cmd:m[1].toLowerCase(),arg:String(m[2]||'').replace(/\s+/g,' ').trim()}:null;}
+export function dueWindow(days,today,span=7){const end=new Date(Date.parse(today+'T00:00:00Z')+(span-1)*86400000).toISOString().slice(0,10);return (days||[]).filter(d=>d.date>=today&&d.date<=end);}
 const KIND_TONE={task:'warn',kra:'bad',kra_suggested:'warn',return:'bad',internal:'muted',payment:'bad'};
 export function searchGroups(g,esc=e0){
  const row=(label,main,sub,btn='')=>`<tr><td><small>${esc(label)}</small></td><td>${main}<small> ${sub}</small></td><td>${btn}</td></tr>`;
@@ -12,9 +15,20 @@ export function searchGroups(g,esc=e0){
   ...g.engagements.map(x=>row('Engagement',`<b>${esc(x.project_name)}</b>`,esc(`${x.company_name} · ${x.service_code} · ${x.period_start} to ${x.period_end} · ${x.status}`),`<button type="button" data-search-project="${esc(x.project_id)}">Open</button>`)),
   ...g.projects.map(p=>row('Project',`<b>${esc(p.project_name)}</b>`,esc(`${p.company_name} · ${p.service_code} · ${p.status}`),`<button type="button" data-search-project="${esc(p.project_id)}">Open</button>`)),
   ...g.tasks.map(t=>row('Task',`<b>${esc(t.task_name)}</b>`,esc(`${t.company_name} · ${t.project_name} · ${t.status}${t.due_at?' · due '+t.due_at.slice(0,10):''}`),`<button type="button" data-task="${esc(t.task_id)}">Open</button>`)),
+  ...(g.journals||[]).map(j=>row('Journal',`<b>${esc(j.kind)} · ${esc(j.reference)}</b>`,esc(`${j.company_name} · ${j.project_name} · ${j.status}${j.description?' · '+j.description:''}`),`<button type="button" data-search-project="${esc(j.project_id)}">Open project</button>`)),
+  ...(g.notes||[]).map(n=>row('Client note',`<b>${esc(n.company_name)}</b>`,esc((n.section?n.section+': ':'')+n.snippet),`<button type="button" data-view="clients">Open clients</button>`)),
+  ...(g.messages||[]).map(m=>row('Message',`<b>${esc(m.title)}</b>`,esc(`${m.author_name||'Staff'} · ${m.snippet}`),`<button type="button" data-search-message="${esc(m.channel_id)}" data-message="${esc(m.message_id)}">Open chat</button>`)),
   ...g.accounts.map(a=>row('Account',`<b>${esc(a.code)}</b> ${esc(a.name)}`,esc(`${a.account_group} · ${a.statement} · in ${a.clients_using} approved client chart${a.clients_using===1?'':'s'}`))),
  ];
- return out.length?`<div class="scroll"><table><tbody>${out.join('')}</tbody></table></div>`:'<p class="muted">Nothing matched. Search looks at names, PINs, service codes, task names and account codes or names you are allowed to open.</p>';
+ return out.length?`<div class="scroll"><table><tbody>${out.join('')}</tbody></table></div>`:'<p class="muted">Nothing matched. Search looks at names, PINs, service codes, task names, account codes, journals, client notes and messages you are allowed to open.</p>';
+}
+export function statusCards(clients,esc=e0){
+ if(!clients?.length)return '<p class="muted">No client matched. Check the spelling or the KRA PIN.</p>';
+ return clients.map(c=>`<div class="card"><h3>${esc(c.company_name)}</h3><p><small>${esc([c.kra_pin,c.record_status].filter(Boolean).join(' · '))}</small></p><ul>
+  <li>${c.active_projects} active project${c.active_projects===1?'':'s'}</li>
+  <li>${c.open_tasks} open task${c.open_tasks===1?'':'s'}${c.overdue_tasks?`, <b class="warn">${c.overdue_tasks} overdue</b>`:''}</li>
+  <li>${c.journals_waiting} journal${c.journals_waiting===1?'':'s'} waiting for review${c.journals_returned?`, ${c.journals_returned} returned for fixes`:''}</li>
+  <li>${c.notes_updated?'Client notes last updated '+esc(String(c.notes_updated).slice(0,10)):'No client notes yet'}</li></ul></div>`).join('');
 }
 export function calendarDays(days,esc=e0){
  return days.length?days.map(d=>`<h3>${esc(d.date)}</h3><div class="scroll"><table><tbody>${d.items.map(i=>`<tr><td><span class="badge ${i.overdue?'bad':KIND_TONE[i.kind]||'muted'}">${esc(i.label)}</span>${i.overdue?' <small class="warn">overdue</small>':''}</td><td><b>${esc(i.title)}</b><small> ${esc(i.client)}${i.status?' · '+esc(i.status):''}</small></td><td>${i.project_id?`<button type="button" data-search-project="${esc(i.project_id)}">Open</button>`:''}</td></tr>`).join('')}</tbody></table></div>`).join(''):'<p class="muted">Nothing falls due this month.</p>';
@@ -26,8 +40,13 @@ export function createToolsUI(ctx){
  const card=()=>(leader()?settingsCard({id:'payrollLogCard',title:'Payroll access log',purpose:'Who opened payroll identity or salary data, when, and from where in the ERP.',audience:'Managers and Partners',actions:ctx.button('tools-paylog','Open')}):'')
   +(sup()?settingsCard({id:'targetCard',title:'95% measurement register',purpose:'Minutes per activity before the ERP and in each period after it, with rework, first-pass review and missed deadlines.',audience:'Supervisors, Managers and Partners',actions:ctx.button('tools-target','Open')}):'');
  async function search(q=''){
-  show('Search',`<div id="toolsSearch" class="filters"><label class="full">Clients, engagements, projects, tasks and accounts<input name="q" type="search" value="${esc(q)}" maxlength="80" autocomplete="off"></label><button type="button" data-tools-go="search">Search</button></div><div id="toolsSearchOut">${q?'':'<p class="muted">Type at least 2 characters.</p>'}</div>`,null,null);
-  const run=async text=>{const out=$('#toolsSearchOut');if(!out)return;try{const r=await request({action:'search_all',q:text});out.innerHTML=`<p class="muted">${r.total} result${r.total===1?'':'s'}, up to ${r.per_kind} of each kind.</p>`+searchGroups(r.groups,esc);}catch(err){out.innerHTML=`<p class="missing">${esc(err.message)}</p>`;}};
+  show('Search',`<div id="toolsSearch" class="filters"><label class="full">Search everything, or try /due, /status NAME, /client NAME<input name="q" type="search" value="${esc(q)}" maxlength="80" autocomplete="off"></label><button type="button" data-tools-go="search">Search</button></div><div id="toolsSearchOut">${q?'':'<p class="muted">Type at least 2 characters.</p>'}</div>`,null,null);
+  const run=async text=>{const out=$('#toolsSearchOut');if(!out)return;try{const sl=parseSlash(text);
+   if(sl?.cmd==='due'){const r=await request({action:'calendar_read'});const days=dueWindow(r.days,r.today);out.innerHTML=`<p class="muted">Due in the next 7 days (${days.reduce((n,d)=>n+d.items.length,0)} item${days.reduce((n,d)=>n+d.items.length,0)===1?'':'s'}).</p>`+(days.length?calendarDays(days,esc):'<p class="muted">Nothing is due in the next 7 days.</p>');return;}
+   if(sl?.cmd==='status'){if(sl.arg.length<2){out.innerHTML='<p class="muted">Type a client name after /status, for example /status Bestweb.</p>';return;}const r=await request({action:'search_status',q:sl.arg});out.innerHTML=statusCards(r.clients,esc);return;}
+   if(sl?.cmd==='client'){if(sl.arg.length<2){out.innerHTML='<p class="muted">Type a client name after /client.</p>';return;}const r=await request({action:'search_all',q:sl.arg});out.innerHTML=`<p class="muted">${r.groups.clients.length} client${r.groups.clients.length===1?'':'s'}.</p>`+searchGroups({clients:r.groups.clients,engagements:[],projects:[],tasks:[],accounts:[]},esc);return;}
+   const r=await request({action:'search_all',q:text});out.innerHTML=`<p class="muted">${r.total} result${r.total===1?'':'s'}, up to ${r.per_kind} of each kind.</p>`+searchGroups(r.groups,esc);}catch(err){out.innerHTML=`<p class="missing">${esc(err.message)}</p>`;}};
+  const outHost=$('#toolsSearchOut');if(outHost)outHost.addEventListener('click',ev=>{const b=ev.target.closest('[data-search-message]');if(b&&ctx.openMessage){ctx.openMessage(b.dataset.searchMessage,b.dataset.message);}});
   const f=$('#toolsSearch'),input=f&&f.querySelector('[name=q]'),go=()=>run(input.value);if(f){f.querySelector('button').onclick=go;input.onkeydown=ev=>{if(ev.key==='Enter'){ev.preventDefault();go();}};input.focus();}if(q)await run(q);
  }
  async function calendar(month=''){

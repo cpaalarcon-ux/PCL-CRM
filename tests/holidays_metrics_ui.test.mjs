@@ -29,7 +29,7 @@ test('the bell counts unread alerts, opens a task and marks read',async()=>{
  bell.paint();assert.equal(document.querySelector('#bellBadge').textContent,'2');
  document.querySelector('#bellButton').click();bell.paint();assert.match(document.querySelector('#bellPanel').innerHTML,/Task waiting 4 working hours/);
  document.querySelector('[data-bell="task"]').click();await tick();await tick();
- assert.deepEqual(sent.map(x=>x.action),['notification_read']);assert.equal(sent[0].notification_id,'n1');assert.equal(opened,'t1');
+ assert.deepEqual(sent.map(x=>x.action),['notification_digest_read','notification_read']);assert.equal(sent[1].notification_id,'n1');assert.equal(opened,'t1');
  bell.paint();assert.equal(document.querySelector('#bellBadge').hidden,true);
 });
 test('the timer only suggests: stopping opens the manual form and the keyed hours are what is saved',()=>{
@@ -38,4 +38,13 @@ test('the timer only suggests: stopping opens the manual form and the keyed hour
  assert.doesNotMatch(pres,/if\(r\.timesheet_id\)logTime/);
  assert.match(v6,/The hours you key in are what is recorded/);assert.match(v6,/name="timer_seconds"/);
  assert.match(task,/data-v6="time" data-task-id/,'each own open task has a manual time button');assert.match(task,/data-presence="timer-start" data-id/,'and a Start timer button');
+});
+test('the bell shows the morning digest switch and saves the person\'s choice',async()=>{
+ setup();const sent=[];let d={notifications:[{notification_id:'n1',message:'Waiting on you: 2 overdue tasks.',created_at:'2026-12-09T05:00:00Z'}]};
+ const bell=createBell({esc:String,request:async p=>{sent.push(p);return p.action==='notification_digest_save'?{digest_enabled:p.digest_enabled}:{digest_enabled:true};},notice(){},shortDate:x=>x.slice(0,10),load:async()=>{},openTask(){},data:()=>d});
+ bell.paint();document.querySelector('#bellButton').click();await tick();await tick();
+ assert.match(document.querySelector('#bellPanel').innerHTML,/Morning digest: On/);assert.match(document.querySelector('#bellPanel').innerHTML,/Mentions always reach you/);
+ document.querySelector('[data-bell="digest"]').click();await tick();await tick();
+ assert.equal(sent.at(-1).action,'notification_digest_save');assert.equal(sent.at(-1).digest_enabled,false);
+ assert.match(document.querySelector('#bellPanel').innerHTML,/Morning digest: Off/);
 });

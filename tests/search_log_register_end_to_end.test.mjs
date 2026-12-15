@@ -1,5 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';import {createRequire} from 'node:module';
 const require=createRequire(import.meta.url),{PGlite}=require(require.resolve('@electric-sql/pglite',{paths:[process.env.PCL_TEST_MODULES||process.cwd()]}));
+const {discussionAction}=await import('../supabase/functions/staff-workspace-v12/discussion-actions.ts');
 const {searchCalendarAction}=await import('../supabase/functions/staff-workspace-v12/search-calendar-actions.ts');const {targetMeasureAction}=await import('../supabase/functions/staff-workspace-v12/target-measure-actions.ts');const {payrollAccessLogAction}=await import('../supabase/functions/staff-workspace-v12/payroll-access-log.ts');const {payrollRegisterAction}=await import('../supabase/functions/staff-workspace-v12/payroll-register-actions.ts');
 const root=path.resolve(import.meta.dirname,'..'),db=new PGlite(),id=()=>crypto.randomUUID(),F=id(),F2=id(),C=id(),P=id(),P2=id(),D=id(),B=id(),T=id(),actors={};
 const tx=async(parts,...v)=>{const sql=parts.reduce((s,p,i)=>s+p+(i<v.length?'$'+(i+1):''),'');return (await db.query(sql,v)).rows;};tx.json=x=>JSON.stringify(x);tx.array=x=>'{'+x.join(',')+'}';
@@ -29,6 +30,17 @@ test("search, calendar, payroll access log and the 95% register",async t=>{
  const s2=await act('ASSISTANT',{action:'search_all',q:'document task'});assert.ok(s2.groups.tasks.some(x=>x.task_id===T));
  const s3=await act('ASSISTANT',{action:'search_all',q:'%%'});assert.equal(s3.total,0,'wildcards typed by a person are matched literally');
  const cat=(await tx`select code,name from erp_private.account_catalog where status='Active' order by code limit 1`)[0];
+ // Messages, client notes and the status summary, under each person's own access.
+ const ch=(await as('ASSISTANT',x=>discussionAction(tx,x,{action:'discussion_open',kind:'Project',project_id:P}))).channel;
+ await as('ASSISTANT',x=>discussionAction(tx,x,{action:'discussion_send',channel_id:ch.channel_id,request_id:id(),body:'Remember the zebra budget approval from the client'}));
+ await tx`insert into erp_private.client_working_note_versions(client_id,version_no,sections,recorded_by) values(${C},1,${JSON.stringify({scope:'Client prefers the quarterly pegasus review call',contacts:'Finance lead: Fictional Person'})}::jsonb,${actors.MANAGER.staff_id})`;
+ const m1=await act('ASSISTANT',{action:'search_all',q:'zebra budget'});assert.equal(m1.groups.messages.length,1);assert.match(m1.groups.messages[0].snippet,/zebra budget/);assert.equal(m1.groups.messages[0].channel_id,ch.channel_id);
+ assert.equal((await act('INTERN',{action:'search_all',q:'zebra budget'})).groups.messages.length,0,'a conversation the reader cannot open never appears');
+ const n1=await act('MANAGER',{action:'search_all',q:'pegasus'});assert.equal(n1.groups.notes.length,1);assert.equal(n1.groups.notes[0].section,'scope');assert.match(n1.groups.notes[0].snippet,/pegasus review/);
+ assert.equal((await act('MANAGER',{action:'search_all',q:'nonexistentterm'})).groups.messages.length,0);
+ assert.ok(Array.isArray(n1.groups.journals));
+ const st=await act('MANAGER',{action:'search_status',q:'Fictional V3'});assert.equal(st.clients.length,1);assert.equal(st.clients[0].client_id,C);assert.equal(typeof st.clients[0].open_tasks,'number');assert.ok(st.clients[0].notes_updated);
+ await assert.rejects(()=>act('MANAGER',{action:'search_status',q:'a'}),/at least 2/);
  if(cat){const s4=await act('ASSISTANT',{action:'search_all',q:cat.code});assert.ok(s4.groups.accounts.some(x=>x.code===cat.code));assert.equal(typeof s4.groups.accounts[0].clients_using,'number');}
  const hidden=await act('ASSISTANT',{action:'search_all',q:'hidden project'});assert.ok(!hidden.groups.projects.some(p=>p.project_id===P2),'a project the person cannot open is not listed');
  // ---- calendar

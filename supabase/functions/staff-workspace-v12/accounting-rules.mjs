@@ -3,7 +3,7 @@ const costTypes=['Purchases','Expenditure','Non-eTIMS'];
 export const isCost=r=>costTypes.includes(r.dataset);
 export const cents=v=>{const n=Number(v);if(v===''||v==null||!Number.isFinite(n)||Math.abs(n)>1e12||Math.abs(n*100-Math.round(n*100))>.0001)fail(400,'Use an amount with at most two decimals.');return Math.round(n*100);};
 export const money=v=>Math.round(Number(v||0)*100)/100;
-export function inventoryDetails(row,p){
+export function inventoryDetails(row,p,activity){
  const old=row.review_details||{},details={...old};
  if(Number(p.route)!==1){delete details.inventory_use;delete details.construction_job;delete details.stock_class;return details;}
  const inferred=['10200','50010'].includes(String(p.account_code))?'Construction raw materials':['10190','50000'].includes(String(p.account_code))?'Goods for resale':'Other inventory';
@@ -14,19 +14,23 @@ export function inventoryDetails(row,p){
  if(use==='Goods for resale'&&!['10190','10240','50000','50020','50030','50040','50050','50060','50090'].includes(String(p.account_code)))fail(400,'Choose a goods-for-resale purchase, merchandise, goods-in-transit or supported landed-cost account.');
  details.inventory_use=use;
  details.stock_class=text(p.stock_class??old.stock_class??'',100,false);
- if(use==='Construction raw materials'){
-  details.construction_job=text(p.construction_job??old.construction_job??'',200);
-  if(!details.stock_class)fail(400,'Enter the material category for construction raw materials.');
+ const wip=String(p.account_code)==='10210';
+ if(wip&&!activity)fail(400,'Choose the activity that the work in progress belongs to.');
+ if(use==='Construction raw materials'||wip&&activity?.activity_code==='construction'){
+  const ref=p.construction_job??old.construction_job??'';
+  if(wip&&typeof ref==='string'&&!ref.trim())fail(400,'Enter the job reference for construction work in progress.');
+  details.construction_job=text(ref,200);
+  if(use==='Construction raw materials'&&!details.stock_class)fail(400,'Enter the material category for construction raw materials.');
  }else delete details.construction_job;
  return details;
 }
-export function mapValue(row,p,accounts,policy){
+export function mapValue(row,p,accounts,policy,activity){
  if(!isCost(row)||row.is_split_parent)fail(400,'Choose active purchase or expenditure rows.');
  const account=accounts.find(a=>a.code===String(p.account_code)&&a.status==='Active'&&!a.is_legacy);
  if(!account||account.route!==Number(p.route))fail(400,'Choose an active detailed account for this route.');
  if(row.dataset==='Non-eTIMS'&&(Number(p.route)!==2||Number(account.code)<51000||Number(account.code)>=67000||Number(account.code)>=60000&&Number(account.code)<=60170))fail(400,'Use a specific operating, administrative or finance expense category for non-eTIMS expenditure. Stock, PPE and payroll belong in their own schedules.');
  if(Number(p.route)===1){if(!policy||!['Periodic','Perpetual'].includes(policy.inventory_method))fail(400,'A Manager must configure the client inventory method first.');const asset=account.statement==='Statement of financial position';if(policy.inventory_method==='Perpetual'&&!asset||policy.inventory_method==='Periodic'&&asset)fail(400,'The inventory account does not match the configured accounting method.');if(['50100','50110','50120','50130','50140','50150'].includes(account.code))fail(400,'Cost-of-sales and stock adjustments are not purchase-entry accounts.');}
- inventoryDetails(row,p);
+ inventoryDetails(row,p,activity);
  const asset=Number(p.route)===3?text(p.asset_details||'',1000):null;
  const use=Number(p.route)===3?choice(p.first_use_status,['In use','Not yet in use']):null;
  const first=use==='In use'?date(p.first_use_date):null;if(use==='In use'&&(!first||first>new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi'}).format(new Date())))fail(400,'Confirm an actual first-use date, not a future date.');
@@ -38,7 +42,7 @@ export function splitValues(row,parts){
  const parsed=parts.map(p=>({...p,amount:cents(p.amount),vat:cents(p.vat??0)}));
  if(parsed.some(p=>p.amount===0||Math.sign(p.amount)!==Math.sign(Number(row.normalized.amount))||p.vat!==0&&Math.sign(p.vat)!==Math.sign(Number(row.normalized.vat))))fail(400,'Allocation signs must match the original transaction.');
  if(parsed.reduce((s,p)=>s+p.amount,0)!==cents(row.normalized.amount)||parsed.reduce((s,p)=>s+p.vat,0)!==cents(row.normalized.vat||0))fail(400,'Allocation net and VAT totals must equal the original transaction exactly.');
- return parsed.map(p=>({...p,amount:p.amount/100,vat:p.vat/100,narration:text(p.narration,1000)}));
+ return parsed.map(p=>({...p,amount:p.amount/100,vat:row.normalized.vat==null?null:p.vat/100,narration:text(p.narration,1000)}));
 }
 export function reconciliation(rows,inputs={},controls={}){
  const total=kind=>rows.filter(r=>r.dataset===kind&&!r.is_split_parent).reduce((a,r)=>({net:money(a.net+Number(r.normalized.amount||0)),vat:money(a.vat+Number(r.normalized.vat||0)),gross:money(a.gross+Number(r.normalized.amount||0)+Number(r.normalized.vat||0))}),{net:0,vat:0,gross:0});

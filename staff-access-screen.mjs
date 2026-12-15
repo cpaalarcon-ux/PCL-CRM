@@ -80,5 +80,5 @@ export function approvalsPaneHtml({esc}){
  const order=['PARTNER','MANAGER','SUPERVISOR','ASSISTANT','INTERN'];
  return `<section class="pcl-section"><h3>Check and approve, by role</h3><div class="scroll"><table><thead><tr><th>Role</th><th>Independent check</th><th>Approval</th></tr></thead><tbody>${order.map(code=>{const r=ACCESS_ROLES.find(x=>x.code===code),p=ACCESS_PROFILE[code];return `<tr><th scope="row">${esc(r.label)}</th><td>${esc(p.check)}</td><td>${esc(p.approve)}</td></tr>`;}).join('')}</tbody></table></div></section>
  <section class="pcl-section"><h3>Rules by kind of work</h3><div class="scroll"><table><thead><tr><th>Work item</th><th>Authorised reviewer</th><th>Control</th></tr></thead><tbody>${APPROVAL_RULES.map(r=>`<tr><th scope="row">${esc(r[0])}</th><td>${esc(r[1])}</td><td>${esc(r[2])}</td></tr>`).join('')}</tbody></table></div></section>
- <p class="muted">Work waiting for your check or approval is on your Home page under My reviews.</p>`;
+ <p class="muted">Work waiting for your check or approval is on your Home page, under My approvals and Waiting for my review.</p>`;
 }

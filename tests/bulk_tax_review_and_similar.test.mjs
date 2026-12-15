@@ -22,7 +22,7 @@ test('similar descriptions are suggested with their match percentage, never from
 test('a bulk tax review records one decision on every selected row under the reviewer; the whole action is refused if the reviewer imported any',async t=>{
  t.after(()=>db.close());
  await db.exec(`create role anon;create role authenticated;create role service_role;create schema auth;create table auth.users(id uuid primary key);create table auth.sessions(id uuid primary key,user_id uuid references auth.users);create function auth.jwt() returns jsonb language sql stable as $$ select coalesce(nullif(current_setting('request.jwt.claims',true),'')::jsonb,'{}'::jsonb) $$;create function auth.uid() returns uuid language sql stable as $$ select (auth.jwt()->>'sub')::uuid $$;`);
- for(const f of fs.readdirSync(root+'/supabase/migrations').sort()){const q=fs.readFileSync(root+'/supabase/migrations/'+f,'utf8').replace('CREATE EXTENSION IF NOT EXISTS pg_cron;','').replace(/SELECT cron.schedule[^\n]+/g,'');await db.exec(q);}
+ for(const f of fs.readdirSync(root+'/supabase/migrations').sort()){const q=fs.readFileSync(root+'/supabase/migrations/'+f,'utf8').replace(/\r\n/g,'\n').replace('CREATE EXTENSION IF NOT EXISTS pg_cron;','').replace(/SELECT cron.schedule[^\n]+/g,'');await db.exec(q);}
  await tx`insert into erp_private.firms(firm_id,firm_code,legal_name) values(${F},'BTQA','Fictional bulk tax firm')`;
  for(const role of ['PARTNER','MANAGER','SUPERVISOR','ASSISTANT']){const a=actors[role]={staff_id:id(),auth_user_id:id(),session:id(),category_code:role};await tx`insert into auth.users(id) values(${a.auth_user_id})`;await tx`insert into auth.sessions(id,user_id) values(${a.session},${a.auth_user_id})`;await tx`insert into erp_private.staff_members(staff_id,auth_user_id,staff_identifier,login_id,full_name,category_code,employment_type,contract_end_date,access_status,sessions_invalid_before) values(${a.staff_id},${a.auth_user_id},${role},${role.toLowerCase()},${'Fictional '+role},${role},'Permanent','2027-12-31','Active',now()-interval '1 day')`;await tx`insert into erp_private.pilot_sessions(session_id,staff_id,expires_at) values(${a.session},${a.staff_id},now()+interval '1 hour')`;await tx`insert into erp_private.staff_firm_access(staff_id,firm_id,scope) values(${a.staff_id},${F},'Assigned')`;}
  await tx`insert into erp_private.clients(client_id,company_name,owner_staff_id) values(${C},'Fictional Mlima Bulk Tax',${actors.MANAGER.staff_id})`;await tx`insert into erp_private.client_firm_links(client_id,firm_id) values(${C},${F})`;
@@ -52,6 +52,27 @@ test('a bulk tax review records one decision on every selected row under the rev
  // Mixed kinds, duplicates and size are refused.
  await assert.rejects(()=>review('SUPERVISOR',[a1,a1]),/more than once/);await assert.rejects(()=>review('SUPERVISOR',[]),/Select between 1 and 200 rows/);
  assert.equal((await tx`select count(*)::int n from erp_private.audit_events where action='TAX_ROW_REVIEW_BATCH'`)[0].n,2);
+
+ // New credits need evidence for the original claim even if a legacy Supervisor check is current.
+ const credit=async key=>{
+  const normalized={date:'2026-01-15',amount:-100,vat:-16,invoice:key,party_pin:'P123456789A',original_invoice:'ORIGINAL-1',original_invoice_date:'2025-12-20'};
+  return (await tx`insert into erp_private.workbook_rows(batch_id,project_id,client_id,dataset,source_row,row_key,raw_values,normalized,route,category_code,account_code) values(${B1},${P},${C},'Purchases',${++n},${key},'{}',${tx.json(normalized)},2,${acct.category_code},${acct.code}) returning row_id,revision`)[0];
+ };
+ const first=await credit('CREDIT-1'),second=await credit('CREDIT-2');
+ const evidence={original_vat_claimed:'12.00',credit_deductible_share:'50',credit_receipt_month:'2026-01',credit_claim_reference:'Fictional filed December VAT return'};
+ const check=(row,values)=>tax('SUPERVISOR',{action:'tax_row_review',...row,credit_check:true,reason:'Matched the original VAT return and credit note',...values});
+ await assert.rejects(()=>check(first,{}),/original VAT actually claimed/);
+ await assert.rejects(()=>check(first,{...evidence,credit_receipt_month:'2026-02'}),/receipt month must match/);
+ await check(first,evidence);
+ await check(second,evidence);
+ await tx`update erp_private.tax_row_reviews set credit_claim_evidence=null where row_id=${first.row_id}`;
+ await assert.rejects(()=>review('MANAGER',[first],{deductible_percentage:50}),/record the original VAT claim/);
+ await check(first,evidence);
+ await assert.rejects(()=>review('MANAGER',[first]),/approval share must match/);
+ await assert.rejects(()=>review('MANAGER',[first,second],{deductible_percentage:50}),/combined VAT reduction.*Nothing was reviewed/);
+ assert.equal((await reviews()).find(r=>r.row_id===first.row_id).decision,'Unresolved');
+ await review('MANAGER',[first],{deductible_percentage:50});
+ await assert.rejects(()=>review('MANAGER',[second],{deductible_percentage:50}),/combined VAT reduction/);
 });
 
 test('the filing pack offers a bulk review that returns to the same pack',()=>{

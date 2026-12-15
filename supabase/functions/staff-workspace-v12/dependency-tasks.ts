@@ -11,13 +11,14 @@
 // - a task whose dependency no longer applies is never deleted; an unstarted one is blocked with a
 //   "no longer applies – review" reason and a started one is listed for review.
 import {fail,uuid,date} from './validation.mjs';
+import {projectTaskGate} from './workspace-actions.ts';
 
 const nairobiToday=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi'}).format(new Date());
 const scheduled=(c:any)=>!!(c&&(c.due_day||c.due_rule||c.cadence||c.due_working_days_after_payment));
 const BAD_STATUS=['DEREGISTERED','NOT_REGISTERED','UNKNOWN'];
 
 export async function dependencyPlan(tx:any,projectId:string,asOf:string){
- const project=(await tx`select project_id,client_id,handling_firm_id,status from erp_private.projects where project_id=${projectId} and deleted_at is null`)[0];
+ const project=(await tx`select project_id,client_id,handling_firm_id,service_code,status from erp_private.projects where project_id=${projectId} and deleted_at is null`)[0];
  if(!project)fail(403,'This project is unavailable.');
  const sources=await tx`select s.source_type,s.source_id,s.source_code,s.dependency_code,r.dependency_label,r.configuration,v.version_label
   from erp_private.client_dependency_sources s
@@ -64,20 +65,36 @@ export async function dependencyPlan(tx:any,projectId:string,asOf:string){
 export async function applyDependencyTasks(tx:any,a:any,projectId:string,asOf:string){
  await tx`select pg_advisory_xact_lock(hashtextextended(${projectId+':dependency-tasks'},0))`;
  const plan=await dependencyPlan(tx,projectId,asOf);
- if(plan.project.status!=='Active')return {...plan,created:0,flagged:0,skipped:'Tasks are created only for an active engagement.'};
- // Assign to the engagement preparer: the reporting-schedule preparer, else the project owner, else the person applying.
- const owner=(await tx`select coalesce(
-   (select s.assigned_to from erp_private.project_schedules s join erp_private.project_assignments x on x.project_id=s.project_id and x.staff_id=s.assigned_to where s.project_id=${projectId} and s.deleted_at is null and s.assigned_to is not null limit 1),
-   (select p.owner_staff_id from erp_private.projects p join erp_private.project_assignments x on x.project_id=p.project_id and x.staff_id=p.owner_staff_id where p.project_id=${projectId}),
-   (select x.staff_id from erp_private.project_assignments x where x.project_id=${projectId} and x.staff_id=${a.staff_id})) as staff_id`)[0]?.staff_id;
- if(!owner&&plan.create.length)return {...plan,created:0,flagged:0,skipped:'Assign a preparer to this engagement before tasks are created.'};
- for(const it of plan.create)await tx`insert into erp_private.tasks(project_id,assigned_to,task_name,description,status,recurring_key,template_key)
-  values(${projectId},${owner},${it.label},${`Set up and maintain this working-paper area. Required by ${it.from.join(', ')} (dependency map ${it.map_version}, as of ${asOf}).`},'Pending',${'dep:'+it.dependency_code},'dependency')
-  on conflict(project_id,recurring_key) do nothing`;
+ const gate=await projectTaskGate(tx,projectId);
+ if(!gate.ready)return {...plan,created:0,flagged:0,skipped:gate.reason};
+ const created:string[]=[];
+ let skipped:string|undefined;
+ if(plan.create.length){
+  const configured=(await tx`select assigned_to,reviewer_id from erp_private.project_schedules
+   where project_id=${projectId} and deleted_at is null and enabled and effective_from<=${asOf} and starts_on<=${asOf} and ends_on>=${asOf}`)[0]
+   ??(await tx`select responsible_staff as assigned_to,reviewer_staff as reviewer_id from erp_private.engagement_setups
+    where project_id=${projectId} and service_code=${plan.project.service_code} and period_start<=${asOf} and period_end>=${asOf}
+    order by period_start desc limit 1`)[0];
+  const team=await tx`select * from erp_private.project_task_team(${projectId}::uuid,${asOf}::date)`;
+  const assistants=team.filter((s:any)=>s.category_code==='ASSISTANT');
+  const preparer=configured?assistants.find((s:any)=>s.staff_id===configured.assigned_to):assistants.length===1?assistants[0]:undefined;
+  const reviewer=configured&&team.find((s:any)=>s.staff_id===configured.reviewer_id&&['SUPERVISOR','MANAGER','PARTNER'].includes(s.category_code));
+  if(!preparer)skipped='Assign an active Assistant to this engagement before tasks are created.';
+  else if(configured&&!reviewer)skipped='Assign an active Supervisor, Manager or Partner as the engagement reviewer before tasks are created.';
+  else for(const it of plan.create){
+   const [task]=await tx`insert into erp_private.tasks(project_id,assigned_to,task_name,description,status,recurring_key,template_key)
+    values(${projectId},${preparer.staff_id},${it.label},${`Set up and maintain this working-paper area. Required by ${it.from.join(', ')} (dependency map ${it.map_version}, as of ${asOf}).`},'Pending',${'dep:'+it.dependency_code},'dependency')
+    on conflict(project_id,recurring_key) do nothing returning task_id`;
+   if(!task)continue;
+   created.push(it.dependency_code);
+   if(reviewer)await tx`update erp_private.task_procedures set reviewer_id=${reviewer.staff_id}
+    where task_id=${task.task_id} and prepared_by is distinct from ${reviewer.staff_id} and reviewer_id is distinct from ${reviewer.staff_id}`;
+  }
+ }
  let flagged=0;
  for(const t of plan.stale)if(t.status==='Pending'){await tx`update erp_private.tasks set status='Blocked',blocked_reason=${`No longer applies from ${asOf}: the client's activities or obligations changed. Review, then cancel or complete it.`} where task_id=${t.task_id} and status='Pending'`;flagged++;}
- await tx`insert into erp_private.audit_events(actor_auth_id,database_role,table_name,action,record_key,after_values) values(${a.auth_user_id},current_user,'tasks','DEPENDENCY_TASKS',${projectId},${tx.json({as_of:asOf,created:plan.create.map((x:any)=>x.dependency_code),flagged:plan.stale.filter((x:any)=>x.status==='Pending').map((x:any)=>x.dependency_code),waiting:plan.waiting.map((x:any)=>x.dependency_code)})})`;
- return {...plan,created:plan.create.length,flagged};
+ await tx`insert into erp_private.audit_events(actor_auth_id,database_role,table_name,action,record_key,after_values) values(${a.auth_user_id},current_user,'tasks','DEPENDENCY_TASKS',${projectId},${tx.json({as_of:asOf,created,flagged:plan.stale.filter((x:any)=>x.status==='Pending').map((x:any)=>x.dependency_code),waiting:plan.waiting.map((x:any)=>x.dependency_code),skipped})})`;
+ return {...plan,created:created.length,flagged,...(skipped?{skipped}:{})};
 }
 
 // Called after Gate A approves an activity change, after a tax profile is verified and when an

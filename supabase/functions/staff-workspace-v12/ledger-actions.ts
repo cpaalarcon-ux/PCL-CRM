@@ -24,6 +24,7 @@ import {payablesReport,supplierAction} from './payables.ts';
 import {bankRegister,bankAccountAction} from './bank-accounts.ts';
 import {bankLineAction} from './bank-lines.ts';
 import {yearTbAction} from './year-tb-actions.ts';
+import {yearCloseAction} from './year-close-actions.ts';
 import {statementVersionAction,isFsverAction} from './statement-version-actions.ts';
 import {statementMapAction,reportingRead,reportingSave,packReadinessFrom,statementsFrom,comparativesRead,comparativesSave,comparativesReview} from './annual-pack.ts';
 import {partnerSharesAction} from './partner-shares-actions.ts';
@@ -37,6 +38,7 @@ import {packAssembleAction,packAssembleModel} from './annual-pack-export-actions
 import {reportNotesAction,snapshotNotesFor,registerPack} from './report-notes-actions.ts';
 import {printable,packKindForReport} from './report-notes-rules.mjs';
 import {pdfLib} from './suite-actions.ts';
+import {taxStatusAction,tpsFingerprint} from './tax-status-actions.ts';
 import {ppeAction} from './ppe-actions.ts';
 import {stockRollsRead,stockJournalPlan} from './stock-journal.ts';
 import {money} from './accounting-rules.mjs';
@@ -413,6 +415,7 @@ export async function ledgerAction(tx:any,a:any,p:any,storage:any){
  if(p.action==='ledger_reporting_read')return await reportingRead(tx,l);
  if(p.action==='ledger_reporting_save')return await reportingSave(tx,a,l,p);
  {const yt=await yearTbAction(tx,a,l,p);if(yt!==undefined)return yt;}
+ {const yc=await yearCloseAction(tx,a,l,p,newJournal);if(yc!==undefined)return yc;}
  {const ps=await partnerSharesAction(tx,a,l,p);if(ps!==undefined)return ps;}
  {const na=await notesAction(tx,a,l,p,async(asOf:string)=>await statementsFrom(tx,l,(await reportSnapshot(tx,l,'Year end',asOf)).full),p.as_of?date(p.as_of):day(l.ends_on));if(na!==undefined)return na;}
  {const al=await auditLockAction(tx,a,l,p,async(asOf:string)=>await statementsFrom(tx,l,(await reportSnapshot(tx,l,'Year end',asOf)).full),p.as_of?date(p.as_of):day(l.ends_on));if(al!==undefined)return al;}
@@ -434,7 +437,8 @@ export async function ledgerAction(tx:any,a:any,p:any,storage:any){
   return {...await annualWorkbook({client:ann.st.client,st:ann.st,mark:ann.gate.ready&&final?'FINAL':'DRAFT',banner:annualBanner(ann.gate)||(final?'':'DRAFT — every check has passed; request the final release to issue it.'),signedOff,asOf}),gate:ann.gate};
  }
  if(p.action==='ledger_pack_assemble_read'||p.action==='ledger_pack_assemble')return await packAssembleAction(tx,a,l,p,{annualGateFor,storage,pdfLib,ExcelJS});
- {const rn=await reportNotesAction(tx,a,l,p,{current:async(pack:any)=>pack.pack_kind==='Annual filing pack'?(await packAssembleModel(tx,l,await annualGateFor(tx,l,pack.as_of),storage,pack.as_of)).fingerprint:await digest((await reportSnapshot(tx,l,pack.report_kind,pack.as_of)).snapshot)});if(rn!==undefined)return rn;}
+ {const ts=await taxStatusAction(tx,a,l,p,{gateFor:reportGateFor,pdfLib});if(ts!==undefined)return ts;}
+ {const rn=await reportNotesAction(tx,a,l,p,{current:async(pack:any)=>pack.pack_kind==='Tax planning status'?await tpsFingerprint(tx,l,pack.as_of,reportGateFor):pack.pack_kind==='Annual filing pack'?(await packAssembleModel(tx,l,await annualGateFor(tx,l,pack.as_of),storage,pack.as_of)).fingerprint:await digest((await reportSnapshot(tx,l,pack.report_kind,pack.as_of)).snapshot)});if(rn!==undefined)return rn;}
  if(p.action==='ledger_pack_readiness'){
   const asOf=p.as_of?date(p.as_of):day(l.ends_on),ann=await annualGateFor(tx,l,asOf),base=ann.st.readiness,seen=new Set((base.checks||[]).map((c:any)=>c.code));
   // The pack checks keep their own rows; the report-gate checks (sources, journals, totals, sign-off, statements) are added beside them.

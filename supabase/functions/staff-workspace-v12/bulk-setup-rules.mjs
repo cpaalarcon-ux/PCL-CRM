@@ -9,7 +9,7 @@ export const OPERATIONS=Object.freeze({
  PAYROLL_RETURNS:'Choose the payroll returns several clients file (NSSF, SHIF, PAYE P10)',
  CHART_PROPOSE:'Prepare the client chart of accounts for several clients',
  CHART_APPROVE:'Approve the waiting client charts of accounts (a different Manager or Partner from the preparer)',
- ENGAGEMENT_ACTIVATE:'Activate the draft engagements of several clients (KYC, letter and opening TB must be ready)',
+ ENGAGEMENT_ACTIVATE:'Activate the draft engagements of several clients (KYC, letter and engagement checks must pass)',
  KYC_VERIFY:'Verify the KYC files of several clients (a different Manager or Partner from the last editor)',
  SECTIONS_SEND:'Send the set-up sections of several clients for approval (the minimum must be met)',
  ENGAGEMENT_TEAM:'Add one person to the engagement team of several clients',
@@ -67,7 +67,7 @@ export function expandRun(p){
   const problem=sourceProblem(kind,snote);if(problem)return {problem};
   if(!validDate(from))return {problem:'Choose the date the charts apply from.'};
   if(cnote.length>500)return {problem:'The chart note is too long (500 characters at most).'};
-  common={operation:op,source_kind:kind,source_note:snote,effective_from:from,note:cnote||null};
+  common={operation:op,source_kind:kind,source_note:snote,effective_from:from,note:cnote||null,...(p.rule_based===true?{rule_based:true}:{})};
   items=[ITEMS[op]];
  }else if(op==='ENGAGEMENT_TEAM'){
   if(!isId(p.team_staff))return {problem:'Choose the person to add to the engagement teams.'};

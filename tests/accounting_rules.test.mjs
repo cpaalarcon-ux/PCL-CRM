@@ -1,7 +1,22 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {readFile} from 'node:fs/promises';
-import {mapValue,splitValues,reconciliation} from '../supabase/functions/staff-workspace-v12/accounting-rules.mjs';
+import {inventoryDetails,mapValue,splitValues,reconciliation} from '../supabase/functions/staff-workspace-v12/accounting-rules.mjs';
 const catalog=JSON.parse(await readFile(new URL('../supabase/functions/staff-workspace-v6/account-catalog.json',import.meta.url))),accounts=catalog.accounts.map(a=>({...a,status:'Active',catalog_version:catalog.version}));
 const row={dataset:'Purchases',normalized:{amount:1000,vat:160,invoice:'TEST-1',party:'Fictional supplier'}};
+test('construction WIP requires an activity and a job reference before mapping',()=>{
+ const wip={route:1,account_code:'10210'},policy={inventory_method:'Perpetual'},construction={activity_code:'construction'};
+ assert.throws(()=>mapValue(row,wip,accounts,policy),/choose the activity/i);
+ assert.throws(()=>mapValue(row,wip,accounts,policy,construction),/job reference/i);
+ assert.throws(()=>mapValue(row,{...wip,construction_job:'  '},accounts,policy,construction),/job reference/i);
+ const withJob={...wip,construction_job:'JOB-14'};
+ assert.equal(mapValue(row,withJob,accounts,policy,construction).account_code,'10210');
+ assert.equal(inventoryDetails(row,withJob,construction).construction_job,'JOB-14');
+ assert.equal(inventoryDetails(row,wip,{activity_code:'manufacturing'}).construction_job,undefined);
+});
+test('splitting preserves missing VAT separately from a known zero amount',()=>{
+ const parts=[{amount:600,narration:'Resale'},{amount:400,narration:'Office'}];
+ assert.deepEqual(splitValues({...row,normalized:{amount:1000,vat:null}},parts).map(part=>part.vat),[null,null]);
+ assert.deepEqual(splitValues({...row,normalized:{amount:1000,vat:0}},parts).map(part=>part.vat),[0,0]);
+});
 test('attached account catalog has unique codes and exact control mappings',()=>{assert.equal(accounts.length,273);assert.equal(new Set(accounts.map(a=>a.code)).size,273);assert.equal(accounts.find(a=>a.code==='61000').name,'Rent - business premises');assert.equal(accounts.find(a=>a.code==='62500').category_code,'EXP08');assert.equal(accounts.find(a=>a.code==='21600').name,'PAYE payable');assert.equal(accounts.find(a=>a.code==='15008').category_code,'PPE25S');});
 test('inventory follows client method and never posts a cost-of-sales purchase twice',()=>{assert.throws(()=>mapValue(row,{route:1,account_code:'10190'},accounts,null),/configure/);assert.equal(mapValue(row,{route:1,account_code:'10190'},accounts,{inventory_method:'Perpetual'}).account_code,'10190');assert.throws(()=>mapValue(row,{route:1,account_code:'50000'},accounts,{inventory_method:'Perpetual'}),/method/);assert.throws(()=>mapValue(row,{route:1,account_code:'50100'},accounts,{inventory_method:'Periodic'}),/Cost-of-sales/);assert.throws(()=>mapValue(row,{route:1,account_code:'12000'},accounts,{inventory_method:'Perpetual'}),/active/);});
 test('capital mapping needs class, description and genuine first-use state',()=>{assert.throws(()=>mapValue(row,{route:3,account_code:'15006'},accounts),/required|text/);const v=mapValue(row,{route:3,account_code:'15006',asset_details:'Laptop finance department',first_use_status:'Not yet in use'},accounts);assert.equal(v.first_use_date,null);assert.equal(v.category_code,'PPE25C');assert.throws(()=>mapValue(row,{route:3,account_code:'15006',asset_details:'Laptop',first_use_status:'In use'},accounts),/first-use/);});
