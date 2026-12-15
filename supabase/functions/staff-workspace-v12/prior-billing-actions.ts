@@ -9,7 +9,7 @@ import {checkPriorBilling,clientKey,PRIOR_SHEET,PRIOR_COLUMNS,MAX_PRIOR_ROWS} fr
 // Billing brought over from the previous system. See migration 20261219160000_prior_billing.sql for what these records are and are not.
 // Stage: a person with the Finance right uploads the load file; every line is checked; one error and nothing is kept.
 // Approve: a different Partner. Only then do the documents appear under each client.
-const ACTIONS=['prior_billing_batches','prior_billing_decide','prior_billing_client','prior_billing_pdf','prior_receipt_add','prior_receipt_reverse'];
+const ACTIONS=['prior_billing_list','prior_billing_batches','prior_billing_decide','prior_billing_client','prior_billing_pdf','prior_receipt_add','prior_receipt_reverse'];
 const one=(rows:any[])=>rows.length?rows[0]:fail(404,'This record is not available.');
 const nairobi=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi'}).format(new Date());
 async function finance(tx:any){if(!(await tx`select erp_private.has_capability('FINANCE') ok`)[0].ok)fail(403,'This needs the Finance right.');}
@@ -80,6 +80,15 @@ export async function priorBillingAction(tx:any,a:any,p:any):Promise<any>{
   await tx`insert into erp_private.audit_events(actor_auth_id,database_role,table_name,action,record_key,after_values)
    values(${a.auth_user_id},current_user,'prior_billing_documents','PRIOR_BILLING_PDF',${d.doc_id},${tx.json({reference:d.reference})})`;
   return {file_name:String(d.reference).replace(/[^A-Za-z0-9]+/g,'_')+'_historical.pdf',mime_type:'application/pdf',base64:btoa(b)};
+ }
+ // Finance & Billing lists: every previous-system document and receipt, so the history reads on as one list.
+ if(p.action==='prior_billing_list'){
+  await reader(tx);
+  const documents=await tx`select d.doc_id,d.client_id,c.company_name,d.kind,d.reference,d.firm_id,f.firm_code,d.doc_date,d.due_date,d.net_amount,d.vat_amount,d.total_amount,d.prior_status,d.reverses_reference,d.method,
+   (case when d.kind='Invoice' then erp_private.prior_billing_outstanding(d.doc_id) end) outstanding from erp_private.prior_billing_documents d join erp_private.clients c using(client_id) left join erp_private.firms f using(firm_id) order by d.doc_date desc,d.reference desc limit 5000`;
+  const receipts=await tx`select r.receipt_id,r.doc_id,r.client_id,c.company_name,r.firm_id,d.reference invoice_reference,r.receipt_number,r.payment_date,r.method,r.reference,r.amount,r.reverses_id,r.reason,
+   exists(select 1 from erp_private.prior_billing_receipts x where x.reverses_id=r.receipt_id) reversed from erp_private.prior_billing_receipts r join erp_private.prior_billing_documents d using(doc_id) join erp_private.clients c on c.client_id=r.client_id order by r.payment_date desc,r.created_at desc limit 3000`;
+  return {documents,receipts,can_receipt:(await tx`select erp_private.has_capability('FINANCE') ok`)[0].ok===true};
  }
  if(p.action==='prior_billing_client'){
   await reader(tx);const cid=uuid(p.client_id);one(await tx`select client_id from erp_private.clients where client_id=${cid}`);
