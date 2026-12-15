@@ -27,8 +27,8 @@ export function optionsHtml(opts,{esc=e0}={}){
    ${sel('template_id','Approved service template',(opts.templates||[]).map(t=>[t.template_id,`${t.name} (version ${t.version}${t.effective_from?', from '+t.effective_from:''}${t.last_reviewed?', reviewed '+t.last_reviewed:''})`]),'Choose')}
    <label>Service<select name="service_code" required><option value="">Choose the template first</option></select></label>
    <label>Period starts<input type="date" name="period_start" required></label><label>Period ends<input type="date" name="period_end" required></label>
-   ${sel('responsible_staff','Responsible person',staff.map(s=>[s.staff_id,`${s.full_name} (${String(s.category_code).toLowerCase()})`]),'Choose')}
-   ${sel('reviewer_staff','Reviewer (a different person)',staff.map(s=>[s.staff_id,`${s.full_name} (${String(s.category_code).toLowerCase()})`]),'Choose')}
+   ${sel('responsible_staff','Assistant (task owner)',staff.filter(s=>s.category_code==='ASSISTANT').map(s=>[s.staff_id,`${s.full_name} (${String(s.category_code).toLowerCase()})`]),'Choose')}
+   ${sel('reviewer_staff','Reviewer (a different person)',staff.filter(s=>['PARTNER','MANAGER','SUPERVISOR'].includes(s.category_code)).map(s=>[s.staff_id,`${s.full_name} (${String(s.category_code).toLowerCase()})`]),'Choose')}
    <label class="full">Scope<textarea name="scope" required minlength="10" maxlength="2000"></textarea></label>
    <p class="muted full">The template and the client’s confirmed profile decide which tasks are made. A client without an approved chart of accounts, or already set up for an overlapping period, is listed below with the reason.</p>
   </fieldset>

@@ -86,7 +86,7 @@ test('templates: client type decides the file, never the service; services are c
  const a0=await plan('MANAGER');assert.equal(a0.ok,true,JSON.stringify(a0.plan.problems));
  // No verified tax profile: VAT and PAYE tasks are not made, with the reason; sales and purchases are made monthly.
  assert.equal(a0.plan.create.length,6);assert.deepEqual([...new Set(a0.plan.create.map(c=>c.task_key))].sort(),['purchases','sales']);
- assert.ok(a0.plan.skipped.some(s=>s.task_key==='vat_working'&&/does not show VAT/.test(s.reason)));assert.ok(a0.plan.skipped.some(s=>s.task_key==='income_tax'));
+ assert.ok(a0.plan.skipped.some(s=>s.task_key==='vat_working'&&/verified tax profile must cover/.test(s.reason)));assert.ok(a0.plan.skipped.some(s=>s.task_key==='income_tax'));
  assert.equal(a0.plan.skipped.some(s=>s.task_key==='tot_working'),false);
  assert.equal(a0.plan.client.template_code,'COMPANY');assert.ok(a0.plan.warnings.some(w=>/not fully confirmed/.test(w)));
  // Checks on who and what.
@@ -103,6 +103,8 @@ test('templates: client type decides the file, never the service; services are c
  assert.equal(dropped.ok,true);assert.equal(dropped.plan.create.length,0);assert.equal(dropped.plan.skipped.filter(s=>s.kind==='Dropped').length,2);
  // A verified tax profile with VAT confirmed (registered, applicable, evidence linked, reviewed, dated) turns on the VAT tasks only (build 2814: listing VAT alone is no longer enough).
  await tx`insert into erp_private.client_tax_profiles(client_id,entity_type,residency,regime,obligations,effective_from,effective_to,notes,status,created_by,verified_by,verified_at,obligation_statuses,obligations_reviewed_at) values(${C},'Company','Resident','Standard',${tx.array(['VAT'])},'2026-01-01','2026-12-31','Fictional profile',${'Verified'},${actors.MANAGER.staff_id},${actors.PARTNER.staff_id},now(),${JSON.stringify({VAT:{registered:'YES',applicable:'YES',client_status:'ACTIVE',evidence_reference:'iTax certificate',effective_from:'2026-01-01',effective_to:'2026-12-31'}})}::jsonb,now())`;
+ await tx`insert into erp_private.client_tax_obligations(client_id,profile_id,obligation_code,effective_from,effective_to,registered,applicable,client_status,evidence_reference,handling_firm_ids)
+  select client_id,profile_id,'VAT','2026-01-01','2026-12-31','YES','YES','ACTIVE','Fictional iTax evidence',${tx.array([F])}::uuid[] from erp_private.client_tax_profiles where client_id=${C}`;
  const a1=await plan('MANAGER');assert.equal(a1.plan.create.length,12);assert.deepEqual([...new Set(a1.plan.create.map(c=>c.task_key))].sort(),['purchases','sales','vat_review','vat_working']);
  assert.ok(a1.plan.skipped.some(s=>s.task_key==='paye_working'));assert.equal(a1.plan.create.find(c=>c.task_key==='vat_review').owner_role,'REVIEWER');
  const vat=a1.plan.create.filter(c=>c.task_key==='vat_working');assert.deepEqual(vat.map(c=>c.due_on),['2026-02-10','2026-03-10','2026-04-10']);
@@ -120,23 +122,56 @@ test('templates: client type decides the file, never the service; services are c
  await assert.rejects(()=>st('MANAGER',{...base,template_id:T2,action:'engagement_setup_apply',confirm:true}),/already set up/);
  // A period that overlaps an existing set-up of the same service is refused, so no task is made twice.
  assert.match((await plan('MANAGER',{period_start:'2026-03-01',period_end:'2026-04-30'})).plan.problems.join(' '),/part of that period \(2026-01-01 to 2026-03-31\)/);
- // Active projects can release purchase preparation while the opening TB and other work wait.
+ // Active projects release preparation and review procedures before an Opening TB is posted.
  await tx`update erp_private.clients set entity_evidence='Certificate of incorporation CR-12345',year_end_month=12,year_end_day=31 where client_id=${C}`;await db.exec('set session_replication_role=replica');await tx`update erp_private.projects set status='Active' where project_id=${P}`;await db.exec('set session_replication_role=origin');
- const early=await st('MANAGER',{action:'engagement_setup_release',setup_id:ap1.setup_id});
- assert.equal(early.released,false);assert.equal(early.tasks_created,3);assert.match(early.waiting_reason,/3 purchase preparation task/);
- const purchaseTasks=await tx`select t.template_key,t.assigned_to,w.reviewer_id from erp_private.tasks t join erp_private.task_procedures w using(task_id) where t.project_id=${P}`;
- assert.equal(purchaseTasks.length,3);
- assert.ok(purchaseTasks.every(t=>t.template_key==='tpl:purchases'&&t.assigned_to===actors.ASSISTANT.staff_id&&t.reviewer_id===actors.SUPERVISOR.staff_id));
- assert.deepEqual(await st('MANAGER',{action:'engagement_setup_release',setup_id:ap1.setup_id}),early);
- // Complete release later keeps the purchase tasks and creates only the remaining work.
- await tx`update erp_private.clients set opening_balance_status='No opening balances',opening_balance_note='Fictional client starts fresh',opening_balance_confirmed_by=${actors.PARTNER.staff_id},opening_balance_confirmed_at=now() where client_id=${C}`;
  const rel=await st('MANAGER',{action:'engagement_setup_release',setup_id:ap1.setup_id});
  assert.equal(rel.released,true);assert.equal(rel.tasks_created,12);
- const made=await tx`select task_name,assigned_to,due_at,recurring_key,period_start,requires_document from erp_private.tasks where project_id=${P} and template_key like 'tpl:%' order by recurring_key`;
+ const made=await tx`select t.task_name,t.assigned_to,t.recurring_key,t.requires_document,w.reviewer_id from erp_private.tasks t join erp_private.task_procedures w using(task_id) where t.project_id=${P} and t.template_key like 'tpl:%' order by t.recurring_key`;
  assert.equal(made.length,12);assert.equal(new Set(made.map(m=>m.recurring_key)).size,12);
- assert.ok(made.filter(m=>/Review VAT/.test(m.task_name)).every(m=>m.assigned_to===actors.SUPERVISOR.staff_id));assert.ok(made.filter(m=>/Collect and upload sales/.test(m.task_name)).every(m=>m.assigned_to===actors.ASSISTANT.staff_id&&m.requires_document));
+ assert.ok(made.every(m=>m.assigned_to===actors.ASSISTANT.staff_id&&m.reviewer_id===actors.SUPERVISOR.staff_id));
+ assert.ok(made.some(m=>/Review VAT/.test(m.task_name)));
+ assert.ok(made.filter(m=>/Collect and upload sales/.test(m.task_name)).every(m=>m.requires_document));
  const rel2=await st('MANAGER',{action:'engagement_setup_release',setup_id:ap1.setup_id});assert.equal(rel2.already,true);assert.equal((await tx`select count(*)::int n from erp_private.tasks where project_id=${P} and template_key like 'tpl:%'`)[0].n,12);
  const done=await st('MANAGER',{action:'engagement_setup_list',client_id:C});assert.equal(done.setups[0].status,'Released');assert.equal(done.setups[0].tasks_created,12);assert.ok(done.setups[0].skipped.some(s=>s.task_key==='paye_working'));
+ // A released 18-month engagement can receive verified 2026 work without creating 2027 or repeating its general intake.
+ {
+  const client=id(),project=id(),codes=['Company','VAT','PAYE'];
+  const statuses=Object.fromEntries(codes.map(code=>[code,{registered:'YES',applicable:'YES',client_status:'ACTIVE',evidence_reference:'Fictional iTax evidence',effective_from:'2026-01-01',effective_to:'2026-12-31',handling_firm_ids:[F]}]));
+  await tx`insert into erp_private.clients(client_id,company_name,owner_staff_id,legal_entity_type,year_end_month,year_end_day) values(${client},'Spare Mate (test fixture)',${actors.MANAGER.staff_id},'Limited company',12,31)`;
+  await tx`insert into erp_private.client_firm_links(client_id,firm_id) values(${client},${F})`;
+  await tx`insert into erp_private.projects(project_id,client_id,handling_firm_id,project_name,service_code,owner_staff_id) values(${project},${client},${F},'Fictional multi-year tax work','TAX-COMP',${actors.MANAGER.staff_id})`;
+  await db.exec('set session_replication_role=replica');await tx`update erp_private.projects set status='Active' where project_id=${project}`;await db.exec('set session_replication_role=origin');
+  const profile=(await tx`insert into erp_private.client_tax_profiles(client_id,entity_type,residency,regime,obligations,effective_from,effective_to,notes,status,created_by,verified_by,verified_at,obligation_statuses,obligations_reviewed_at)
+   values(${client},'Company','Resident','Standard',${tx.array(codes)},'2026-01-01','2026-12-31','Fictional profile','Verified',${actors.MANAGER.staff_id},${actors.PARTNER.staff_id},now(),${tx.json(statuses)}::jsonb,now()) returning profile_id`)[0];
+  for(const code of codes)await tx`insert into erp_private.client_tax_obligations(client_id,profile_id,obligation_code,effective_from,effective_to,registered,applicable,client_status,evidence_reference,handling_firm_ids)
+   values(${client},${profile.profile_id},${code},'2026-01-01','2026-12-31','YES','YES','ACTIVE','Fictional iTax evidence',${tx.array([F])}::uuid[])`;
+  const setup=await st('MANAGER',{...base,client_id:client,project_id:project,template_id:T2,period_end:'2027-06-30',action:'engagement_setup_apply',confirm:true});
+  assert.equal(setup.tasks_created,84);
+  assert.equal(setup.skipped.filter(s=>s.kind==='Pending tax verification').length,24);
+  const supplement={action:'engagement_setup_release',setup_id:setup.setup_id,tax_period:{start:'2026-01-01',end:'2026-12-31'},confirm:true};
+  await assert.rejects(()=>st('SUPERVISOR',supplement),/Manager or Partner/);
+  assert.equal((await st('MANAGER',{...supplement,tax_period:{start:'2027-01-01',end:'2027-06-30'}})).tasks_created,0);
+  assert.equal((await st('MANAGER',supplement)).tasks_created,1);
+  const again=await st('MANAGER',supplement);assert.equal(again.tasks_created,0);assert.equal(again.already_exists,49);
+  const income=await tx`select t.period_start::text,t.period_end::text,t.assigned_to,w.reviewer_id from erp_private.tasks t join erp_private.task_procedures w using(task_id) where t.project_id=${project} and t.template_key='tpl:income_tax'`;
+  assert.deepEqual(income,[{period_start:'2026-01-01',period_end:'2026-12-31',assigned_to:actors.ASSISTANT.staff_id,reviewer_id:actors.SUPERVISOR.staff_id}]);
+  assert.equal((await tx`select count(*)::int n from erp_private.audit_events where record_key=${setup.setup_id} and action='ENGAGEMENT_VERIFIED_TAX_TASKS_RELEASED'`)[0].n,1);
+  const listed=await st('MANAGER',{action:'engagement_setup_list',client_id:client});
+  assert.equal(listed.setups[0].pending_tax_months.length,12);
+  const januaryStatus=Object.fromEntries(codes.map(code=>[code,{...statuses[code],effective_from:'2027-01-01',effective_to:'2027-01-31'}]));
+  const [january]=await tx`insert into erp_private.client_tax_profiles(client_id,entity_type,residency,regime,obligations,effective_from,effective_to,notes,status,created_by,verified_by,verified_at,obligation_statuses,obligations_reviewed_at)
+   values(${client},'Company','Resident','Standard',${tx.array(codes)},'2027-01-01','2027-01-31','Fictional January profile','Verified',${actors.MANAGER.staff_id},${actors.PARTNER.staff_id},now(),${tx.json(januaryStatus)}::jsonb,now()) returning profile_id`;
+  for(const code of codes)await tx`insert into erp_private.client_tax_obligations(client_id,profile_id,obligation_code,effective_from,effective_to,registered,applicable,client_status,evidence_reference,handling_firm_ids)
+   values(${client},${january.profile_id},${code},'2027-01-01','2027-01-31','YES','YES','ACTIVE','Fictional January evidence',${tx.array([F])}::uuid[])`;
+  const allMonths={...supplement,tax_period:{start:'2026-01-01',end:'2027-06-30'}};
+  const nextRelease=await st('MANAGER',allMonths);
+  assert.equal(nextRelease.tasks_created,4,'one newly verified month adds VAT and PAYE preparer and reviewer tasks');
+  assert.equal(nextRelease.already_exists,48,'previous monthly work stays in the same project');
+  assert.equal(nextRelease.skipped.filter(row=>row.kind==='Pending tax verification').length,20);
+  assert.equal((await st('MANAGER',allMonths)).tasks_created,0);
+  assert.equal((await tx`select count(*)::int n from erp_private.projects where client_id=${client}`)[0].n,1);
+
+ }
  // Build 2857: the preview counts periods, tasks and folders from the plan, and each task made has one folder in the same step, none twice.
  assert.deepEqual(a1.plan.summary,{periods:new Set(a1.plan.create.map(c=>c.period_start+'|'+c.period_end)).size,tasks:12,folders:12});
  const folders=await tx`select f.path_prefix,f.task_id,f.service_code,f.client_id,t.recurring_key from erp_private.evidence_folders f join erp_private.tasks t on t.task_id=f.task_id where f.project_id=${P} order by f.path_prefix`;

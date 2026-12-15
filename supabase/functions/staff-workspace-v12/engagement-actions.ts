@@ -3,7 +3,7 @@ import {fail,text,uuid,choice,date,revision} from './validation.mjs';
 import {clientMinimum,MINIMUM} from './client-glance-actions.ts';
 import {confirmedLetterOnFile,confirmedLetterReferenceOnFile} from './letter-reference-actions.ts';
 import {currentSectors} from './activity-sectors.ts';
-import {syncClientDependencyTasks} from './dependency-tasks.ts';
+import {applyDependencyTasks} from './dependency-tasks.ts';
 import {number,day} from './suite-rules.mjs';
 import {one,leader,today} from './suite-actions.ts';
 
@@ -323,10 +323,13 @@ export async function engagementAction(tx:any,a:any,p:any):Promise<any>{
   if(!pdfLetterOk&&!(await confirmedLetterOnFile(tx,project.client_id,today())))fail(400,'Record the engagement letter and have it confirmed by a Manager or Partner (by reference or signed PDF) before activation.');
   if(project.sme_audit_exempt&&project.service_code.startsWith('AUD-')&&!project.audit_requested)fail(400,'Confirm that the client has requested an optional audit before activating it.');
   {const gaps=(await tx`select erp_private.project_team_gaps(${project.project_id}::uuid) g`)[0].g as string[];if(gaps.length)fail(400,teamGapMessage(gaps));}
-  await tx`update erp_private.projects set status='Active' where project_id=${project.project_id}`;await syncClientDependencyTasks(tx,a,project.client_id);
+  await tx`update erp_private.projects set status='Active' where project_id=${project.project_id}`;
+  const dependencies=await applyDependencyTasks(tx,a,project.project_id,today());
   await tx`select erp_private.ensure_project_channel(${project.project_id}::uuid)`;
   const [generated]=await tx`select erp_private.generate_project_tasks(${project.project_id}::uuid) generated`;
-  return {ok:true,project_status:'Active',generated:generated.generated,warnings:pendingSetupChange?['A client activity change is still waiting for review. The engagement is active; the change joins the dependency map when a Manager or Partner approves it.']:[]};
+  const warnings=pendingSetupChange?['A client activity change is still waiting for review. The engagement is active; the change joins the dependency map when a Manager or Partner approves it.']:[];
+  if(dependencies.skipped)warnings.push(dependencies.skipped);
+  return {ok:true,project_status:'Active',generated:generated.generated,warnings};
  }
  if(p.action==='engagement_finalize'){
   if(project.tax_master&&(await tx`select project_id from erp_private.project_schedules where project_id=${project.project_id} and enabled and ends_on>=(now() at time zone 'Africa/Nairobi')::date and frequency<>'Once-off'`).length)fail(400,'Archive closed monthly periods from Projects & tasks. End or pause the ongoing service schedule before finalising the master engagement.');

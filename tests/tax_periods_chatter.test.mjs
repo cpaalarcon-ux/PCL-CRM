@@ -2,6 +2,7 @@ import test from 'node:test';import assert from 'node:assert/strict';import fs f
 const require=createRequire(import.meta.url),{PGlite}=require(require.resolve('@electric-sql/pglite',{paths:[process.env.PCL_TEST_MODULES||process.cwd()]}));
 const {discussionAction}=await import('../supabase/functions/staff-workspace-v12/discussion-actions.ts');
 const {workbookAction}=await import('../supabase/functions/staff-workspace-v12/workbook-actions.ts');
+const {workspaceAction}=await import('../supabase/functions/staff-workspace-v12/workspace-actions.ts');
 const {taxPeriodAction}=await import('../supabase/functions/staff-workspace-v12/tax-period-actions.ts');
 const root=path.resolve(import.meta.dirname,'..'),db=new PGlite(),id=()=>crypto.randomUUID(),F=id(),F2=id(),C=id(),P=id(),H=id(),T=id(),IT=id(),actors={};
 const tx=async(parts,...v)=>(await db.query(parts.reduce((s,p,i)=>s+p+(i<v.length?'$'+(i+1):''),''),v)).rows;tx.json=x=>JSON.stringify(x);tx.array=x=>'{'+x.join(',')+'}';
@@ -26,8 +27,6 @@ test('Monthly tax work, archive integrity and private chatter',async(t)=>{
  await tx`update erp_private.projects set status='Active' where project_id=${P}`;
  for(const role of Object.keys(actors))await tx`insert into erp_private.project_assignments(project_id,staff_id,handling_firm_id,role_on_job) values(${P},${actors[role].staff_id},${F},${role})`;
  await tx`insert into erp_private.project_schedules(project_id,frequency,pack,starts_on,ends_on,effective_from,obligations,assigned_to,reviewer_id) values(${P},'Weekly + Monthly','Tax Compilation','2026-09-01','2026-12-31','2026-09-01',ARRAY['VAT','PAYE','Payroll'],${actors.ASSISTANT.staff_id},${actors.SUPERVISOR.staff_id})`;
- assert.equal((await as('MANAGER',()=>tx`select erp_private.generate_project_tasks(${P}::uuid) n`))[0].n,0,'Pending opening balances keep scheduled task release blocked');
- await tx`update erp_private.clients set opening_balance_status='No opening balances',opening_balance_note='Fictional test client starts without balances',opening_balance_confirmed_by=${actors.MANAGER.staff_id},opening_balance_confirmed_at=now() where client_id=${C}`;
  const occ=(await tx`select * from erp_private.schedule_occurrences('Weekly + Monthly','Tax Compilation','2026-10-01','2026-12-31','2026-10-01',ARRAY['VAT','PAYE','Payroll'],'2027-01-01T00:00Z')`);
  const oct=occ.find(o=>o.template_key==='monthly-paye'&&new Date(o.period_start).toISOString().slice(0,10)==='2026-10-01');assert.equal(new Date(oct.due_at).toISOString(),'2026-11-06T20:59:00.000Z');
  assert.equal(new Date(occ.find(o=>o.template_key==='monthly-payroll'&&new Date(o.period_start).toISOString().slice(0,10)==='2026-10-01').release_at).toISOString(),'2026-10-22T00:00:00.000Z');
@@ -35,7 +34,11 @@ test('Monthly tax work, archive integrity and private chatter',async(t)=>{
  assert.equal(new Date(occ.find(o=>o.template_key==='monthly-vat'&&new Date(o.period_start).toISOString().slice(0,10)==='2026-10-01').due_at).toISOString(),'2026-11-15T20:59:00.000Z');
  const w44=occ.filter(o=>o.template_key==='weekly-sales'&&o.task_name.includes('2026-W44'));assert.equal(w44.length,2);assert.equal(new Date(w44[0].period_end).toISOString().slice(0,10),'2026-10-31');assert.equal(new Date(w44[1].period_start).toISOString().slice(0,10),'2026-11-01');
  assert(occ.some(o=>o.template_key==='weekly-sales'&&o.task_name.includes('2026-W53')));assert(!occ.some(o=>o.task_name.includes('W54')));
- const generated=await as('MANAGER',()=>tx`select erp_private.generate_project_tasks(${P}::uuid) n`);assert(generated[0].n>20,'released weekly and monthly work should be generated');assert.equal((await as('MANAGER',()=>tx`select erp_private.generate_project_tasks(${P}::uuid) n`))[0].n,0);
+ const generated=await as('MANAGER',()=>tx`select erp_private.generate_project_tasks(${P}::uuid) n`);assert(generated[0].n>20,'scheduled work releases before Opening TB posting');assert.equal((await as('MANAGER',()=>tx`select erp_private.generate_project_tasks(${P}::uuid) n`))[0].n,0);
+ const generatedTasks=await tx`select t.assigned_to,t.template_key,tp.reviewer_id from erp_private.tasks t join erp_private.task_procedures tp using(task_id) where t.project_id=${P}`;
+ assert.ok(generatedTasks.some(t=>t.template_key.includes('review')));
+ assert.equal(generatedTasks.some(t=>['monthly-vat','monthly-paye'].includes(t.template_key)),false,'unverified months never generate filing tasks');
+ assert.ok(generatedTasks.every(t=>t.assigned_to===actors.ASSISTANT.staff_id&&t.reviewer_id===actors.SUPERVISOR.staff_id));
  await tx`update erp_private.projects set status='Draft' where project_id=${P}`;
  assert.equal((await as('MANAGER',()=>tx`select erp_private.generate_project_tasks(${P}::uuid) n`))[0].n,0,'Draft projects never release more tasks');
  await tx`update erp_private.projects set status='Active' where project_id=${P}`;
@@ -80,5 +83,64 @@ test('Monthly tax work, archive integrity and private chatter',async(t)=>{
  await assert.rejects(()=>as('MANAGER',()=>tx`update erp_private.project_work_periods set status='Open',archived_at=null where work_period_id=${sep.work_period_id}`),/immutable/);
  await tx`update erp_private.project_assignments set deleted_at=now() where project_id=${P} and staff_id=${actors.ASSISTANT.staff_id}`;
  await assert.rejects(()=>chat('ASSISTANT',{action:'discussion_messages',channel_id:channel.channel_id}),/not available/);
+
+ await t.test('Siritamu fixture: schedule keeps the full engagement, releases verified months and never repeats a task',async()=>{
+  const client=id(),project=id(),codes=['VAT','PAYE'];
+  const start='2026-11-01',end='2027-02-28';
+  await tx`insert into erp_private.clients(client_id,company_name,owner_staff_id,legal_entity_type,entity_evidence,year_end_month,year_end_day)
+   values(${client},'Siritamu (test fixture)',${actors.MANAGER.staff_id},'Limited company','Fictional registration certificate',12,31)`;
+  await tx`insert into erp_private.client_firm_links(client_id,firm_id) values(${client},${F})`;
+  await tx`insert into erp_private.projects(project_id,client_id,handling_firm_id,project_name,service_code,owner_staff_id,tax_master)
+   values(${project},${client},${F},'Siritamu (test fixture) tax project','TAX-COMP',${actors.MANAGER.staff_id},true)`;
+  await tx`insert into erp_private.project_assignments(project_id,staff_id,handling_firm_id,role_on_job)
+   values(${project},${actors.MANAGER.staff_id},${F},'MANAGER'),(${project},${actors.ASSISTANT.staff_id},${F},'ASSISTANT'),(${project},${actors.SUPERVISOR.staff_id},${F},'SUPERVISOR')`;
+  const addProfile=async(status,from,to)=>{
+   const verified=status==='Verified';
+   const obligations=Object.fromEntries(codes.map(code=>[code,{registered:'YES',applicable:'YES',client_status:'ACTIVE',evidence_reference:'Fictional iTax evidence',effective_from:from,effective_to:to,handling_firm_ids:[F]}]));
+   const [profile]=await tx`insert into erp_private.client_tax_profiles(client_id,entity_type,residency,regime,obligations,effective_from,effective_to,notes,status,created_by,verified_by,verified_at,obligations_reviewed_at,obligation_statuses)
+    values(${client},'Company','Resident','Standard',${tx.array(codes)}::text[],${from},${to},'Fictional iTax records',${status},${actors.MANAGER.staff_id},${verified?actors.PARTNER.staff_id:null},case when ${verified}::boolean then now() end,case when ${verified}::boolean then now() end,${tx.json(obligations)}::jsonb) returning profile_id`;
+   for(const code of codes)await tx`insert into erp_private.client_tax_obligations(client_id,profile_id,obligation_code,effective_from,effective_to,registered,applicable,client_status,evidence_reference,handling_firm_ids)
+    values(${client},${profile.profile_id},${code},${from},${to},'YES','YES','ACTIVE','Fictional iTax evidence',${tx.array([F])}::uuid[])`;
+   return profile.profile_id;
+  };
+  await addProfile('Verified','2026-01-01','2026-12-31');
+  await addProfile('Draft','2027-01-01','2027-01-31');
+  const preview=()=>as('MANAGER',a=>workspaceAction(tx,a,{action:'schedule_config_preview',project_id:project,client_id:client,firm_id:F,frequency:'Monthly',starts_on:start,ends_on:end,assigned_to:actors.ASSISTANT.staff_id,reviewer_id:actors.SUPERVISOR.staff_id,obligations:codes,enabled:true}));
+  let plan=await preview();
+  assert.equal(plan.pending_tax_months.length,4);
+  assert.ok(plan.pending_tax_months.every(x=>x.period_start>='2027-01-01'&&/verified tax profile/.test(x.reason)));
+  assert.equal(plan.breakdown.find(x=>x.template_key==='monthly-vat').total,2);
+  const [projectRow]=await tx`select revision from erp_private.projects where project_id=${project}`;
+  const saved=await as('MANAGER',a=>workspaceAction(tx,a,{action:'project_save',project_id:project,revision:projectRow.revision,
+   client_id:client,firm_id:F,service_code:'TAX-COMP',frequency:'Monthly',starts_on:start,ends_on:end,
+   assigned_to:actors.ASSISTANT.staff_id,reviewer_id:actors.SUPERVISOR.staff_id,obligations:codes,enabled:true,
+   require_schedule_preview:true,schedule_previewed:true,confirm_task_backlog:true}));
+  assert.equal(saved.project_id,project);
+  assert.equal(saved.project_status,'Draft');
+  assert.equal(saved.generated,0);
+  const run=()=>tx`select erp_private.generate_project_tasks(${project}::uuid,'2027-03-01T00:00Z'::timestamptz) n`;
+  assert.equal((await run())[0].n,0,'draft project stays draft');
+  await db.exec('set session_replication_role=replica');
+  try{await tx`update erp_private.projects set status='Active',client_hold='Dormant' where project_id=${project}`;}finally{await db.exec('set session_replication_role=origin');}
+  assert.equal((await run())[0].n,0,'client hold stops the scheduler');
+  await db.exec('set session_replication_role=replica');
+  try{await tx`update erp_private.projects set client_hold=null where project_id=${project}`;}finally{await db.exec('set session_replication_role=origin');}
+  const [gate]=await tx`select erp_private.project_task_release_block(${project}::uuid) block, status, client_hold from erp_private.projects where project_id=${project}`;
+  assert.equal(gate.block,null,JSON.stringify(gate));
+  const released=await run();
+  assert.ok(released[0].n>0,JSON.stringify(await tx`select enabled,starts_on,ends_on,effective_from,obligations from erp_private.project_schedules where project_id=${project}`));
+  const taxTasks=()=>tx`select template_key,period_start::text from erp_private.tasks where project_id=${project} and template_key in ('monthly-vat','monthly-paye') order by period_start,template_key`;
+  assert.deepEqual((await taxTasks()).map(x=>x.period_start),['2026-11-01','2026-11-01','2026-12-01','2026-12-01']);
+  assert.equal((await run())[0].n,0);
+  await addProfile('Verified','2027-01-01','2027-01-31');
+  assert.equal((await run())[0].n,2,'verification releases only the two newly eligible tasks');
+  assert.equal((await run())[0].n,0);
+  plan=await preview();
+  assert.deepEqual(plan.pending_tax_months.map(x=>x.period_start),['2027-02-01','2027-02-01']);
+  assert.equal(plan.breakdown.some(x=>['monthly-vat','monthly-paye'].includes(x.template_key)),false,'preview excludes generated tasks on the same project');
+  assert.equal((await tx`select count(*)::int n from erp_private.projects where client_id=${client}`)[0].n,1);
+  assert.equal((await taxTasks()).length,6);
+ });
+
  const privateTables=await tx`select relname,relrowsecurity,relforcerowsecurity from pg_class where relname in ('project_work_periods','work_period_tasks','discussion_channels','discussion_messages','discussion_reads')`;assert.equal(privateTables.length,5);assert(privateTables.every(t=>t.relrowsecurity&&t.relforcerowsecurity));
 });

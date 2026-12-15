@@ -45,6 +45,7 @@ export function clientProfile(ctx){
    return `${pills}<div class="client-overview-grid">
     <section class="card section-space" id="clientIdentityCard"><div class="section-head"><h3>iTax identity</h3>${leader?btn(`data-cprofile-tab="setup"`,'Edit on Set-up','secondary'):''}</div>
      <div class="scroll"><table><tbody>${sectionA.map(row).join('')}</tbody></table></div>
+     <div id="clientIdentityAddress" data-id="${id}"><p class="muted">Loading the address…</p></div>
      <h4>Directors, partners and owners</h4>${owners.length?`<div class="scroll"><table><thead><tr><th>Name</th><th>KRA PIN</th><th>Association</th><th>Share</th></tr></thead><tbody>${ownerRows.join('')}</tbody></table></div><p class="${Math.abs(total-100)<0.001?'muted':'missing'}">Shares total ${esc(String(Math.round(total*100)/100))}%${Math.abs(total-100)<0.001?'':' (must total 100%)'}</p>`:'<p class="empty">No owners recorded yet. Add them under Know your client.</p>'}
      <p class="muted">The iTax profile PDF can be attached to an iTax check. ID numbers, dates of birth and bank account numbers are never stored.</p></section>
     <div id="clientReturnsHost" class="itax-host" data-id="${id}"><p class="muted">Loading returns…</p></div>

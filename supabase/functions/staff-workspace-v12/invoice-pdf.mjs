@@ -9,20 +9,20 @@ export const ETIMS_CREDIT_WATERMARK='NOT YET RECORDED AS A KRA eTIMS CREDIT NOTE
 export const THANKS='Thank you for your continued trust and partnership. We truly appreciate your business.';
 const priorBalanceLabel=/^\s*(?:balance\s+b\s*\/\s*f|balance brought forward|arrears from prior (?:billing )?period)\b/i;
 
-function priorInvoiceRows(invoice, totals, credit) {
+function priorFeeAmounts(lines, originalCents) {
+ const amounts=lines.map(line=>line.quantity==null||line.unit_price==null
+  ? null : Math.round(Number(line.quantity)*Number(line.unit_price)*100));
+ return amounts.every(Number.isFinite)&&amounts.reduce((sum,amount)=>sum+amount,0)===originalCents?amounts:null;
+}
+
+function priorInvoiceRows(invoice, totals, credit, broughtForward) {
  if(credit)return [['Net Amount',totals.net,false],['VAT',totals.vat,false],['Total Credit',invoice.original_total,true]];
 
  const rows=[];
  const originalCents=Math.round(Number(invoice.original_total)*100);
  const dueCents=Math.round(Number(invoice.outstanding_balance)*100);
- const lines=Array.isArray(invoice.lines)?invoice.lines:[];
- const lineAmounts=lines.map(line=>line.quantity==null||line.unit_price==null
-  ? null : Math.round(Number(line.quantity)*Number(line.unit_price)*100));
- if(lineAmounts.every(Number.isFinite)&&lineAmounts.reduce((sum,amount)=>sum+amount,0)===originalCents){
-  const broughtForward=lineAmounts.reduce((sum,amount,index)=>priorBalanceLabel.test(lines[index].description)?sum+amount:sum,0);
-  if(broughtForward>0&&broughtForward<=originalCents){
-   rows.push(['Current Invoice Amount',(originalCents-broughtForward)/100,false],['Balance Brought Forward',broughtForward/100,false]);
-  }
+ if(broughtForward>0&&broughtForward<=originalCents){
+  rows.push(['Current Invoice Amount',(originalCents-broughtForward)/100,false],['Balance Brought Forward',broughtForward/100,false]);
  }
  rows.push(['Original Invoice Amount',invoice.original_total,true]);
  rows.push(['Less Amounts Applied',Math.max(0,originalCents-dueCents)/100,false]);
@@ -56,9 +56,16 @@ export function invoiceTotals(i){
  return {net,vat,total,paid,credited,brought_forward:bf,due:Math.round((total-paid-credited+bf+Number.EPSILON)*100)/100};
 }
 export async function invoicePdf(d,{PDFDocument,StandardFonts,rgb}){
- const i=d.invoice,cn=d.credit||null,docName=cn?'Credit note':'Invoice',t=invoiceTotals(i),historical=d.historical===true,draft=i.status==='Draft',doc=await PDFDocument.create(),font=await doc.embedFont(StandardFonts.Helvetica),bold=await doc.embedFont(StandardFonts.HelveticaBold),italic=await doc.embedFont(StandardFonts.HelveticaBoldOblique);
+ const i=d.invoice,cn=d.credit||null,docName=cn?'Credit note':'Invoice',t=invoiceTotals(i),historical=d.historical===true,feeNote=historical&&!cn,draft=i.status==='Draft',doc=await PDFDocument.create(),font=await doc.embedFont(StandardFonts.Helvetica),bold=await doc.embedFont(StandardFonts.HelveticaBold),italic=await doc.embedFont(StandardFonts.HelveticaBoldOblique);
  const when=new Date(String(i.invoice_date).slice(0,10)+'T00:00:00Z');doc.setTitle(safe(`${docName} ${i.invoice_number||'DRAFT'}`));doc.setAuthor(safe(d.firm.legal_name));doc.setCreator('PCL Nexus');doc.setProducer('PCL Nexus');doc.setCreationDate(when);doc.setModificationDate(when);
- const W=595.28,H=841.89,M=36,CW=W-2*M,grey=rgb(.35,.35,.35),light=rgb(.85,.85,.85),pale=rgb(.94,.94,.94),blue=rgb(.12,.3,.5),ink=rgb(0,0,0);
+ const W=feeNote?612:595.28,H=feeNote?792:841.89,M=feeNote?54:36,CW=W-2*M,grey=rgb(.35,.35,.35),light=rgb(.85,.85,.85),pale=rgb(.94,.94,.94),blue=rgb(.12,.3,.5),ink=rgb(0,0,0);
+ const green=rgb(39/255,60/255,24/255),softGreen=rgb(226/255,239/255,217/255),white=rgb(1,1,1);
+ const firmContact=[d.firm.physical_address,d.firm.phone?'Tel: '+d.firm.phone:'',d.firm.email].filter(Boolean).join('  |  ');
+ const sourceLines=Array.isArray(i.lines)?i.lines:[];
+ const originalCents=Math.round(Number(i.original_total)*100);
+ const feeAmounts=feeNote?priorFeeAmounts(sourceLines,originalCents):null;
+ const broughtForward=feeAmounts?.reduce((sum,value,n)=>priorBalanceLabel.test(sourceLines[n].description)?sum+value:sum,0)??0;
+ const hasBalanceSplit=broughtForward>0&&broughtForward<=originalCents;
  let logo=null;if(d.logo?.bytes?.length){try{logo=d.logo.mime_type==='image/png'?await doc.embedPng(d.logo.bytes):await doc.embedJpg(d.logo.bytes);}catch{logo=null;}}
  let page=doc.addPage([W,H]),y=H-M,pageNo=1;
  const centre=(txt,size,f,yy,color=ink)=>{const s=safe(txt);page.drawText(s,{x:(W-f.widthOfTextAtSize(s,size))/2,y:yy,size,font:f,color});};
@@ -70,15 +77,44 @@ export async function invoicePdf(d,{PDFDocument,StandardFonts,rgb}){
  const header=first=>{
   if(!first){page.drawText(safe(`${d.firm.legal_name} · ${docName} ${i.invoice_number||'DRAFT'} (continued)`),{x:M,y:H-M,size:9,font:bold,color:grey});y=H-M-24;return;}
   if(logo){const sc=Math.min(170/logo.width,56/logo.height,1),w=logo.width*sc,h=logo.height*sc;page.drawImage(logo,{x:(W-w)/2,y:y-h,width:w,height:h});y-=h+6;}
-  centre(String(d.firm.legal_name).toUpperCase(),14,bold,y-12);y-=28;
-  const contact=[d.firm.physical_address,d.firm.kra_pin?'PIN: '+d.firm.kra_pin:'',d.firm.phone?'Tel: '+d.firm.phone:'',d.firm.email].filter(Boolean).join(' | ');
-  if(contact){centre(contact,7.5,font,y,grey);y-=12;}
-  page.drawLine({start:{x:M,y:y-2},end:{x:W-M,y:y-2},thickness:.8,color:ink});y-=18;
+  for(const line of wrap(bold,14,String(d.firm.legal_name).toUpperCase(),CW)){centre(line,14,bold,y-12);y-=17;}
+  y-=11;
+  const pin=d.firm.kra_pin?'PIN: '+d.firm.kra_pin:'';
+  const contact=feeNote?pin:[d.firm.physical_address,pin,d.firm.phone?'Tel: '+d.firm.phone:'',d.firm.email].filter(Boolean).join(' | ');
+  for(const line of wrap(font,7.5,contact,CW)){if(line){centre(line,7.5,font,y,grey);y-=12;}}
+  page.drawLine({start:{x:M,y:y-2},end:{x:W-M,y:y-2},thickness:.8,color:feeNote?green:ink});y-=18;
   const word=cn?'C R E D I T   N O T E':'I N V O I C E';centre(word,10.5,bold,y);y-=14;
  };
- const footer=()=>{};
+ const footer=()=>{
+  if(!feeNote)return;
+  page.drawLine({start:{x:M,y:53},end:{x:W-M,y:53},thickness:.6,color:green});
+  centre(d.firm.legal_name,8.5,bold,40,green);
+  wrap(font,7,firmContact,CW).slice(0,2).forEach((line,n)=>{if(line)centre(line,7,font,30-n*8,grey);});
+ };
  const newPage=()=>{footer();page=doc.addPage([W,H]);pageNo++;header(false);watermark();};
  watermark();header(true);
+ if(feeNote){
+  const widths=[82,170,72,CW-324];
+  const pairs=[
+   ['Invoice No.',i.invoice_number,'Invoice Date',formatDay(i.invoice_date)],
+   ['Client',d.client.name,'Client PIN',d.client.pin],
+   ...(d.client.address||d.client.attention?[['Address',d.client.address,'Attn',d.client.attention]]:[]),
+   ...(i.due_date?[['Due Date',formatDay(i.due_date),'','']]:[])
+  ];
+  for(const cells of pairs){
+   const parts=cells.map((value,n)=>wrap(n%2?font:bold,9.5,value||'',widths[n]-12));
+   const height=Math.max(22,parts.reduce((max,lines)=>Math.max(max,lines.length),0)*12+9);
+   let x=M;
+   parts.forEach((lines,n)=>{
+    const label=n%2===0&&cells[n];const fill=label?softGreen:white;
+    page.drawRectangle({x,y:y-height,width:widths[n],height,color:fill,borderColor:light,borderWidth:.5});
+    lines.forEach((line,k)=>page.drawText(line,{x:x+6,y:y-14-k*12,size:9.5,font:label?bold:font,color:ink}));
+    x+=widths[n];
+   });
+   y-=height;
+  }
+  y-=18;
+ }else{
  // Number and date box
  page.drawRectangle({x:M,y:y-38,width:CW,height:38,borderColor:light,borderWidth:.8});
  page.drawText(cn?'Credit Note Number:':'Invoice Number:',{x:M+10,y:y-15,size:11.5,font:bold});page.drawText(safe(i.invoice_number||'DRAFT — NOT ISSUED'),{x:M+CW*.47,y:y-15,size:11.5,font:bold,color:blue});
@@ -91,10 +127,45 @@ export async function invoicePdf(d,{PDFDocument,StandardFonts,rgb}){
  page.drawText('Bill To:',{x:M+8,y:y-11,size:8.5,font:bold});
  bill.forEach((l,n)=>page.drawText(safe(l),{x:M+8,y:y-22-n*10.5,size:n===0?9.5:8.5,font:n===0?bold:font}));
  y-=bh+10;
+ }
  // Lines
  const colNo=M+4,colDesc=M+34,colAmt=W-M-6,descW=colAmt-colDesc-100;
  const divX=colDesc-6,vline=(y0,y1)=>page.drawLine({start:{x:divX,y:y0},end:{x:divX,y:y1},thickness:.5,color:light});
  const head=()=>{page.drawRectangle({x:M,y:y-20,width:CW,height:20,color:light});vline(y,y-20);page.drawText('#',{x:colNo+8,y:y-14,size:11,font:bold});centre('Description',11,bold,y-14);right(historical?'Net amount':'Amount',11,bold,colAmt,y-14);y-=20;};
+ if(feeNote){
+  const scopeX=M+158,amountX=W-M-101;
+  const feeHead=()=>{
+   page.drawRectangle({x:M,y:y-25,width:CW,height:25,color:green});
+   page.drawText('Engagement Workstream',{x:M+7,y:y-16,size:9.5,font:bold,color:white});
+   page.drawText('Scope of Professional Services',{x:scopeX+7,y:y-16,size:9.5,font:bold,color:white});
+   right(feeAmounts?'Amount (KES)':'Net Amount (KES)',9.5,bold,W-M-7,y-16,white);
+   y-=25;
+  };
+  feeHead();
+  const feeLines=sourceLines.map((line,n)=>({line,amount:feeAmounts?feeAmounts[n]/100:line.total}))
+   .filter(({line})=>!hasBalanceSplit||!priorBalanceLabel.test(line.description));
+  for(const {line,amount} of feeLines.length?feeLines:[{line:{description:'No current charges'},amount:0}]){
+   const [name,...scope]=priorDescription(line.description).split('\n');
+   const service=feeLines.length===1&&amount!==0?d.service_name:null;
+   if(service&&name&&service.toLowerCase()!==name.toLowerCase())scope.unshift(name);
+   const workstream=wrap(bold,9.5,service||name||'Professional fees',scopeX-M-14);
+   const details=scope.flatMap(part=>wrap(font,9.5,part,amountX-scopeX-14));
+   const length=Math.max(workstream.length,details.length);
+   for(let first=0;first<length;){
+    const reserve=M+175;
+    if(y-25<reserve){newPage();feeHead();}
+    const count=Math.min(length-first,Math.floor((y-reserve-12)/12));
+    const height=Math.max(25,count*12+12);
+    page.drawRectangle({x:M,y:y-height,width:CW,height,borderColor:light,borderWidth:.6});
+    for(const x of [scopeX,amountX])page.drawLine({start:{x,y},end:{x,y:y-height},thickness:.5,color:light});
+    workstream.slice(first,first+count).forEach((part,k)=>page.drawText(part,{x:M+7,y:y-15-k*12,size:9.5,font:bold}));
+    details.slice(first,first+count).forEach((part,k)=>page.drawText(part,{x:scopeX+7,y:y-15-k*12,size:9.5,font}));
+    if(first===0&&amount!=null)right(money(amount),9.5,font,W-M-7,y-15);
+    y-=height;
+    first+=count;
+   }
+  }
+ }else{
  head();
  if(!historical){page.drawRectangle({x:M,y:y-20,width:CW,height:20,color:pale});vline(y,y-20);page.drawText(cn?'Credit against our professional fees:':'To our professional fees:',{x:colDesc,y:y-14,size:11,font:bold});right('KShs.',11,bold,colAmt,y-14);y-=20;}
  const lines=Array.isArray(i.lines)?i.lines:[];
@@ -107,12 +178,13 @@ export async function invoicePdf(d,{PDFDocument,StandardFonts,rgb}){
   page.drawText(String(n+1)+'.',{x:colNo+4,y:y-14,size:10,font:bold});wrapped.forEach((ln,k)=>page.drawText(ln,{x:colDesc,y:y-14-k*12,size:9.5,font}));
   if(l.total!=null)right(money(l.total)+' KSh',9.5,font,colAmt,y-14);y-=h;
  });
+ }
  // Narration only when it adds to the lines
- const narr=String(i.description||'').trim();if(narr&&!lines.some(l=>String(l.description||'').trim()===narr)&&!narr.includes('·')){const w=wrap(italic,8.5,narr,CW);for(const ln of w){if(y<M+215)newPage();page.drawText(ln,{x:M,y:y-12,size:8.5,font,color:grey});y-=11;}y-=6;}
+ const narr=String(i.description||'').trim();if(narr&&!sourceLines.some(l=>String(l.description||'').trim()===narr)&&!narr.includes('·')){const w=wrap(italic,8.5,narr,CW);for(const ln of w){if(y<M+215)newPage();page.drawText(ln,{x:M,y:y-12,size:8.5,font,color:grey});y-=11;}y-=6;}
  // Totals
  if(y-170<M)newPage();
- y-=6;const tx=W-M-225,rows=historical?priorInvoiceRows(i,t,cn):cn?[['Net Amount',t.net,false],['VAT',t.vat,false],['Total Credit',t.total,true]]:[['Net Amount',t.net,false],['VAT',t.vat,false],['Current Invoice Amount',t.total,true],['Amount Paid',t.paid,false],...(t.credited>0?[['Credit Notes',t.credited,false]]:[]),['Balance Brought Forward',t.brought_forward,false],['Total Amount Due',t.due,true]];
- rows.forEach(([label,v,strong],n)=>{const last=n===rows.length-1;if(last)page.drawRectangle({x:tx-4,y:y-17,width:CW-(tx-M)+4,height:18,color:pale});page.drawLine({start:{x:tx-4,y:y+1},end:{x:W-M,y:y+1},thickness:.4,color:light});page.drawText(label,{x:tx,y:y-12,size:10.5,font:bold});right(money(v)+' KSh',10.5,strong?bold:font,W-M-4,y-12);page.drawLine({start:{x:tx-4,y:y+1},end:{x:tx-4,y:y-17},thickness:.5,color:light});y-=18;});
+ y-=6;const tx=feeNote?M+4:W-M-225,rows=historical?priorInvoiceRows(i,t,cn,broughtForward):cn?[['Net Amount',t.net,false],['VAT',t.vat,false],['Total Credit',t.total,true]]:[['Net Amount',t.net,false],['VAT',t.vat,false],['Current Invoice Amount',t.total,true],['Amount Paid',t.paid,false],...(t.credited>0?[['Credit Notes',t.credited,false]]:[]),['Balance Brought Forward',t.brought_forward,false],['Total Amount Due',t.due,true]];
+ rows.forEach(([label,v,strong],n)=>{const last=n===rows.length-1;if(last)page.drawRectangle({x:tx-4,y:y-17,width:CW-(tx-M)+4,height:18,color:feeNote?softGreen:pale});page.drawLine({start:{x:tx-4,y:y+1},end:{x:W-M,y:y+1},thickness:.4,color:light});page.drawText(label,{x:tx,y:y-12,size:10.5,font:bold});right(money(v)+' KSh',10.5,strong?bold:font,W-M-4,y-12);page.drawLine({start:{x:tx-4,y:y+1},end:{x:tx-4,y:y-17},thickness:.5,color:light});y-=18;});
  page.drawLine({start:{x:tx-4,y:y+1},end:{x:W-M,y:y+1},thickness:.4,color:light});
  y-=14;
  if(historical&&!cn){
@@ -130,7 +202,8 @@ export async function invoicePdf(d,{PDFDocument,StandardFonts,rgb}){
  y-=6;if(y<M+30)newPage();
  page.drawLine({start:{x:M,y},end:{x:W-M,y},thickness:.4,color:light});
  centre(THANKS,7.5,italic,y-13);
+ footer();
  // Page numbers only when the invoice runs to more than one page, as on the firm's sample invoice.
- if(doc.getPageCount()>1)doc.getPages().forEach((pg,n)=>pg.drawText(safe(`Page ${n+1} of ${doc.getPageCount()}`),{x:W-M-52,y:22,size:7.5,font,color:grey}));
+ if(doc.getPageCount()>1)doc.getPages().forEach((pg,n)=>pg.drawText(safe(`Page ${n+1} of ${doc.getPageCount()}`),{x:W-M-52,y:feeNote?12:22,size:7.5,font,color:grey}));
  return doc.save({useObjectStreams:false});
 }
