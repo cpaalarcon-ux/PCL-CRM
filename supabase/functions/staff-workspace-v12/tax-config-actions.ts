@@ -6,6 +6,7 @@ import {one,leader,today} from './suite-actions.ts';
 import {taxTestingEnabled,testingAuthorizationIssue,stagingRates,preferredRates} from './testing-rates.mjs';
 import {turnoverWatch,trailingYear} from './turnover-watch.mjs';
 import {summarySalesRows} from './period-import-actions.ts';
+import {overrideRequested,recordSelfApproval,selfApprovalHint} from './self-approval.ts';
 const partner=(a:any)=>{if(a.category_code!=='PARTNER')fail(403,'Engagement Partner approval is required.');};
 // An Engagement Partner outranks the Tax Manager (build 2836), so a Partner may confirm and approve every tax rule, including VAT, credit (withholding tax) and excise rules.
 // A Manager needs the Tax Manager assignment with the permission on. The preparer of a rule never approves it. The database enforces the same again.
@@ -136,8 +137,14 @@ export async function taxConfigAction(tx:any,a:any,p:any):Promise<any>{
   leader(a);fail(409,'Verified tax profiles and their obligation facts are immutable. Create a new dated profile version and have a different Manager or Partner review it.');
  }
  if(p.action==='tax_profile_verify'){
-  leader(a);const r=one(await tx`select * from erp_private.client_tax_profiles where profile_id=${uuid(p.profile_id)} for update`);current(r,p);const clean=validateProfile(r);if(r.status!=='Draft')fail(400,'This profile is already verified.');if(r.created_by===a.staff_id)fail(403,'The person who prepared this profile cannot activate it. A different Manager or Partner must review the profile and its dependency preview.');if(p.confirm_obligations!==true)fail(400,'Confirm registration, residence, regime, iTax evidence and unresolved applicability items.');await linkedFirms(tx,r.client_id,clean);
-  await tx`update erp_private.client_tax_profiles set status='Verified',verified_by=${a.staff_id},verified_at=now(),obligations_reviewed_by=${a.staff_id},obligations_reviewed_at=now() where profile_id=${r.profile_id}`;await saveProfileObligations(tx,a,r);await syncClientDependencyTasks(tx,a,r.client_id);return {ok:true};
+  leader(a);const r=one(await tx`select * from erp_private.client_tax_profiles where profile_id=${uuid(p.profile_id)} for update`);current(r,p);const clean=validateProfile(r);if(r.status!=='Draft')fail(400,'This profile is already verified.');// Partner self-approval override: the preparer may verify only as a Partner, with a recorded reason.
+  const selfReason=overrideRequested(p);let selfOverride:string|null=null;
+  if(r.created_by===a.staff_id&&!selfReason)fail(403,a.category_code==='PARTNER'?selfApprovalHint(a,'tax profile'):'The person who prepared this profile cannot activate it. A different Manager or Partner must review the profile and its dependency preview.');
+  if(r.created_by!==a.staff_id&&selfReason)fail(400,'You did not prepare this profile, so verify it through the ordinary review without an override reason.');
+  if(p.confirm_obligations!==true)fail(400,'Confirm registration, residence, regime, iTax evidence and unresolved applicability items.');
+  if(r.created_by===a.staff_id)selfOverride=await recordSelfApproval(tx,a,'client_tax_profiles',r.profile_id,selfReason);
+  await linkedFirms(tx,r.client_id,clean);
+  await tx`update erp_private.client_tax_profiles set status='Verified',verified_by=${a.staff_id},verified_at=now(),obligations_reviewed_by=${a.staff_id},obligations_reviewed_at=now(),self_approval_override_id=${selfOverride} where profile_id=${r.profile_id}`;await saveProfileObligations(tx,a,r);await syncClientDependencyTasks(tx,a,r.client_id);return {ok:true};
  }
  if(p.action==='release_read'){
   if(a.category_code==='ADMIN')return {environment:'STAGING',automatic_checks:null,read_only:true,checks:await tx`select * from erp_private.release_checks order by check_code`,limits:['Client portal and external PBC links are not connected.','Full audit programmes and specialist tax regimes require separate implementation.','Email/SMS delivery, payment gateways and eTIMS submission are not connected.','Production MFA, backup/restore and agreed load tests require evidence before cutover.']};

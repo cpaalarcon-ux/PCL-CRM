@@ -7,6 +7,7 @@ import {fail,uuid,text,choice,date,revision} from './validation.mjs';
 import {requireClassified} from './legal-structure-actions.ts';
 import {booksPack,stockStepDone,provisionalNote,parseProvisional,cleanReason,PROVISIONAL_MARK,PROVISIONAL_MIN,PROVISIONAL_MAX} from './books-pack-rules.mjs';
 import {chosenReviewer,mustBeAskedReviewer,reviewCandidates,notifyReviewers,notifyOutcome} from './review-queue.ts';
+import {overrideRequested,recordSelfApproval,selfApprovalHint} from './self-approval.ts';
 
 const one=(r:any[])=>{if(!r.length)fail(403,'Record unavailable to this account.');return r[0];};
 const leader=(a:any)=>{if(!['PARTNER','MANAGER'].includes(a.category_code))fail(403,'A Partner or Manager must approve the client chart of accounts.');};
@@ -156,7 +157,7 @@ export async function clientChartAction(tx:any,a:any,p:any){
   return {books_pack:pack,stock_step_done:stockStepDone(pack)};
  }
  if(p.action==='v3_client_chart_read'){
-  const cid=uuid(p.client_id),versions=await tx`select version_id,effective_from,entity_type,packs,cardinality(accounts) account_count,extra_accounts,status,prepared_by,prepared_at,reviewed_by,reviewed_at,review_note,revision,requested_reviewer_id,erp_private.reviewer_label(requested_reviewer_id) requested_reviewer_name,checked_by,checked_at,check_note,erp_private.reviewer_label(checked_by) checked_by_name,erp_private.is_junior_preparer(prepared_by) needs_check from erp_private.client_chart_versions where client_id=${cid} order by created_at desc limit 20`;
+  const cid=uuid(p.client_id),versions=await tx`select version_id,effective_from,entity_type,packs,cardinality(accounts) account_count,extra_accounts,status,prepared_by,prepared_at,reviewed_by,reviewed_at,review_note,revision,requested_reviewer_id,erp_private.reviewer_label(requested_reviewer_id) requested_reviewer_name,checked_by,checked_at,check_note,erp_private.reviewer_label(checked_by) checked_by_name,erp_private.is_junior_preparer(prepared_by) needs_check,self_approval_override_id,(select o.reason from erp_private.self_approval_overrides o where o.override_id=self_approval_override_id) self_approval_reason from erp_private.client_chart_versions where client_id=${cid} order by created_at desc limit 20`;
   const firstPeriod=(await tx`select min(starts_on) d from erp_private.ledger_periods where client_id=${cid}`)[0]?.d;
   const from=date(p.effective_from)||day(firstPeriod)||`${new Date().getUTCFullYear()}-01-01`;
   const {catalog,...prop}=await proposal(tx,cid,from);
@@ -215,8 +216,14 @@ export async function clientChartAction(tx:any,a:any,p:any){
  leader(a);const v=one(await tx`select * from erp_private.client_chart_versions where version_id=${uuid(p.version_id)} for update`);
  if(String(v.revision)!==revision(p.revision))fail(409,'This chart version changed. Refresh before reviewing.');
  if(v.status!=='Draft')fail(400,'Only a chart version waiting for review can be approved or returned.');
- if(v.prepared_by===a.staff_id)fail(403,'A different Manager or Partner must review this client chart.');await mustBeAskedReviewer(tx,a,v.requested_reviewer_id);
  const status=choice(p.status,['Approved','Returned']),note=text(p.review_note,2000);if(note.length<10)fail(400,'Enter a review note of at least 10 characters.');
+ // Partner self-approval override: the preparer may approve only as a Partner, with a recorded reason. Returning one's own chart is not a review.
+ const selfReason=overrideRequested(p);let selfOverride:string|null=null;
+ if(v.prepared_by===a.staff_id){
+  if(!selfReason||status!=='Approved')fail(403,selfApprovalHint(a,'client chart'));
+  selfOverride=await recordSelfApproval(tx,a,'client_chart_versions',v.version_id,selfReason);
+ }else if(selfReason)fail(400,'You did not prepare this chart, so approve it through the ordinary review without an override reason.');
+ await mustBeAskedReviewer(tx,a,v.requested_reviewer_id);
  if(status==='Approved'&&(await tx`select erp_private.is_junior_preparer(${v.prepared_by}) j`)[0]?.j){
   if(!v.checked_by)fail(409,'This chart was prepared by an Assistant. A Supervisor, Manager or Partner must check it before it can be approved.');
   if(v.checked_by===a.staff_id)fail(403,'You checked this chart. A different Manager or Partner must approve it.');
@@ -239,9 +246,9 @@ export async function clientChartAction(tx:any,a:any,p:any){
   if(missing.length)fail(409,`The client has started using accounts outside this version since it was proposed (${missing.slice(0,5).map((e:any)=>e.code).join(', ')}). Return it and propose a new version.`);
  }
  const storedNote=status==='Approved'&&pack?.gaps.length?provisionalNote(note,pack.gaps,stockReason):note;
- await tx`update erp_private.client_chart_versions set status=${status},reviewed_by=${a.staff_id},reviewed_at=now(),review_note=${storedNote} where version_id=${v.version_id}`;
+ await tx`update erp_private.client_chart_versions set status=${status},reviewed_by=${a.staff_id},reviewed_at=now(),review_note=${storedNote},self_approval_override_id=${selfOverride} where version_id=${v.version_id}`;
  if(pack&&pack.acknowledgement_required)await tx`insert into erp_private.audit_events(actor_auth_id,database_role,table_name,action,record_key,before_values,after_values)
   values(${a.auth_user_id},current_user,'client_chart_versions','BOOKS_PACK_REVIEWED',${v.version_id},${tx.json({})},${tx.json({as_at:pack.as_at,gaps:pack.gaps,complete:pack.complete,missing:pack.gaps,provisional:pack.gaps.length>0,provisional_stock_note:pack.gaps.length?stockReason:null,vat_categories_sold:pack.vat_categories_sold,stock:pack.activities.filter((r:any)=>r.needs_stock).map((r:any)=>({activity:r.activity_name,method:r.policy?.inventory_method||null,count_frequency:r.policy?.count_frequency||null,categories:r.categories.map((x:any)=>x.stock_class)})),reviewed_by:a.staff_id})})`;
- await notifyOutcome(tx,v.prepared_by,v.client_id,'client chart of accounts',status,note,'outcome:chart:'+v.version_id+':'+status);
+ if(!selfOverride)await notifyOutcome(tx,v.prepared_by,v.client_id,'client chart of accounts',status,note,'outcome:chart:'+v.version_id+':'+status);
  return {ok:true,status};
 }
