@@ -11,8 +11,8 @@ test('built modules get one link under their parent, for the right roles',()=>{
   assert.deepEqual(moduleLinks(me('PARTNER'),'audit',()=>true,{forensic:true}).map(x=>x.key),['forensic']);
   assert.deepEqual(moduleLinks(me('ASSISTANT'),'audit',()=>true,{forensic:true}).map(x=>x.key),['forensic']);
   assert.deepEqual(moduleLinks(me('ASSISTANT'),'audit',()=>true,{forensic:false}).map(x=>x.key),[]);
-  // Navigation step 2: KRA notices moved under Tax & Returns.
-  for(const r of ['PARTNER','MANAGER','SUPERVISOR','ASSISTANT'])assert.deepEqual(moduleLinks(me(r),'tax').map(x=>x.key),['kra'],r+' tax');
+  // Navigation step 2: KRA notices moved under Tax & Returns. 14 Dec 2026: the iTax internal codes register sits beside them.
+  for(const r of ['PARTNER','MANAGER','SUPERVISOR','ASSISTANT'])assert.deepEqual(moduleLinks(me(r),'tax').map(x=>x.key),['kra','internalcodes'],r+' tax');
   for(const r of ['INTERN','ADMIN'])assert.deepEqual(moduleLinks(me(r),'tax'),[],r+' tax');
   assert.deepEqual(moduleLinks(me('INTERN'),'audit'),[]);
   assert.deepEqual(moduleLinks(me('ADMIN'),'audit'),[]);
@@ -46,11 +46,11 @@ test('AUP has no list screen so no link; a module that is not built lists no rol
   assert.ok(!MODULE_LINKS.some(m=>!m.built&&m.roles.length),'an unbuilt module must not list roles');
 });
 test('every link points at an action its screen really handles',()=>{
-  const kra=rd('staff-kra.mjs'),inc=rd('staff-incoming.mjs'),fo=rd('staff-forensic.mjs'),res=rd('staff-resources.mjs'),cmp=rd('staff-compliance.mjs');
+  const kra=rd('staff-kra.mjs'),inc=rd('staff-incoming.mjs'),fo=rd('staff-forensic.mjs'),res=rd('staff-resources.mjs'),cmp=rd('staff-compliance.mjs'),codes=rd('staff-internal-codes.mjs');
   assert.match(kra,/action==='kra-open'/);
   assert.match(inc,/action==='incoming-open'/);
   assert.match(inc,/action==='incoming-timeline-pick'/);
-  for(const m of MODULE_LINKS.filter(x=>x.built))assert.ok(kra.includes(`'${m.action}'`)||inc.includes(`'${m.action}'`)||fo.includes(`'${m.action}'`)||res.includes(`'${m.action}'`)||cmp.includes(`'${m.action}'`),m.key);
+  for(const m of MODULE_LINKS.filter(x=>x.built))assert.ok(kra.includes(`'${m.action}'`)||inc.includes(`'${m.action}'`)||fo.includes(`'${m.action}'`)||res.includes(`'${m.action}'`)||cmp.includes(`'${m.action}'`)||codes.includes(`'${m.action}'`),m.key);
 });
 test('the sidebar draws the links as sub-items that open the module, never as a page or a current page',()=>{
   const app=rd('staff-pilot.mjs');

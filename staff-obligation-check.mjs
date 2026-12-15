@@ -4,9 +4,17 @@
 // pending request. The server makes every decision and every block; this panel only displays and asks.
 const CLASS={Confirmed:'ok','Not registered':'bad',Exempt:'warn','Needs verification':'warn'};
 const e=(esc,v)=>esc(String(v??''));
+export function pendingTaxMonthsHtml(months,esc){
+ const pending=(months||[]).filter(month=>month.reason);
+ if(!pending.length)return '';
+ return `<details class="section-space" open><summary>Pending VAT and PAYE months (${pending.length})</summary><ul>${pending.map(month=>`<li>${e(esc,month.code)} · ${e(esc,month.period_start.slice(0,7))} · ${e(esc,month.reason)}</li>`).join('')}</ul></details>`;
+}
 export function obligationPanelHtml(result,esc=v=>String(v??'')){
  const rows=(result&&result.rows)||[];
- if(!rows.length)return '<p class="muted">Choose a recurring tax service above to check it against the client’s verified tax profile.</p>';
+ const months=result?.months||[];
+ if(!rows.length&&!months.length)return '<p class="muted">Choose a recurring tax service above to check it against the client’s verified tax profile.</p>';
+ const monthly=months.length?`<p role="status">${months.filter(month=>!month.reason).length} VAT and PAYE obligation months are verified for this schedule.</p>${pendingTaxMonthsHtml(months,esc)}`:'';
+ if(!rows.length)return monthly;
  const me=result.me,canDecide=!!result.can_decide;
  const body=rows.map(r=>{
   const ex=r.exception;let action='';
@@ -19,7 +27,7 @@ export function obligationPanelHtml(result,esc=v=>String(v??'')){
   }else action=`<span class="actions"><input aria-label="Why this task is needed" data-ob-reason="${e(esc,r.code)}" placeholder="Why is this task needed? (15+ characters)" maxlength="500"><button type="button" data-ob-request="${e(esc,r.code)}">Request exception</button></span>`;
   return `<tr><th scope="row">${e(esc,r.code)}</th><td><span class="badge ${CLASS[r.state]||'warn'}">${e(esc,r.state)}</span></td><td>${e(esc,r.reason)}</td><td>${action}</td></tr>`;
  }).join('');
- return `<table class="obligation-check"><thead><tr><th>Obligation</th><th>State</th><th>Why</th><th>Exception</th></tr></thead><tbody>${body}</tbody></table>${result.blocked?`<p class="info" role="status">${e(esc,result.blocked)}</p>`:'<p class="muted" role="status">Every selected obligation can be scheduled.</p>'}`;
+ return `<table class="obligation-check"><thead><tr><th>Obligation</th><th>State</th><th>Why</th><th>Exception</th></tr></thead><tbody>${body}</tbody></table>${result.blocked?`<p class="info" role="status">${e(esc,result.blocked)}</p>`:`<p class="muted" role="status">${months.length?'Other selected obligations can be scheduled.':'Every selected obligation can be scheduled.'}</p>`}${monthly}`;
 }
 // request(payload) is the workspace's request function; inputs() returns {client_id,starts_on,ends_on,frequency,obligations}.
 export function mountObligationCheck(box,{request,esc,inputs,notify=()=>{}}){

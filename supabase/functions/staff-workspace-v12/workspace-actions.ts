@@ -1,7 +1,8 @@
 import {fail,text,uuid,date,revision,choice} from './validation.mjs';
 import {projectEditor,scheduleInput,defaultProjectName,timeInput,nairobiDate} from './workspace-rules.mjs';
 import {expectedHours,taskPosition,periods,compare} from './time-budget-rules.mjs';
-import {requireObligationsAllowed} from './obligation-check-actions.ts';
+import {monthlyTaxCodes,monthlyTaxRows,requireObligationsAllowed} from './obligation-check-actions.ts';
+import {MONTHLY_FREQUENCIES} from './obligation-check-rules.mjs';
 import {requireRightChart} from './legal-structure-actions.ts';
 const one=(r:any[])=>{if(!r.length)fail(403,'This record is not available to your account.');return r[0];};
 const editor=(a:any)=>{if(!projectEditor(a))fail(403,'A Partner, Manager or Supervisor must manage this project.');};
@@ -11,7 +12,7 @@ export async function requireProjectSetup(tx:any,cid:string){
 }
 async function requireScheduleObligations(tx:any,s:any,cid:string){
  // Build 2814: each selected obligation is Confirmed, or covered by an approved exception, before any tax work is scheduled.
- await requireObligationsAllowed(tx,cid,s);
+ await requireObligationsAllowed(tx,cid,s,true);
 }
 export async function projectTaskGate(tx:any,pid:string){
  const {reason}=one(await tx`select erp_private.project_task_release_block(${pid}::uuid) as reason`);
@@ -31,19 +32,33 @@ export async function workspaceExtra(tx:any){
  task_events:await tx`select * from erp_private.task_events order by created_at desc limit 200`,
  workbook_batches:await tx`select * from erp_private.workbook_batches order by created_at desc limit 200`};
 }
-async function previewSchedule(tx:any,s:any,cid:string){
+const scheduleDay=(value:any)=>value instanceof Date?value.toISOString().slice(0,10):String(value).slice(0,10);
+const monthlyTaskCode=(key:string)=>key==='monthly-vat'?'VAT':key==='monthly-paye'?'PAYE':null;
+function eligibleOccurrences(rows:any[],months:any[]){
+ const verified=new Set(months.filter(m=>!m.reason).map(m=>m.code+':'+m.period_start));
+ return rows.filter(row=>{const code=monthlyTaskCode(row.template_key);return !code||verified.has(code+':'+scheduleDay(row.period_start));});
+}
+async function previewSchedule(tx:any,s:any,cid:string,firm:string,pid:string|null=null){
  const catchup_task=s.enabled&&s.catchup_starts_on?{starts_on:s.catchup_starts_on,ends_on:s.catchup_ends_on}:null;
  if(!s.enabled)return {enabled:false,total:0,due_now:0,upcoming:0,breakdown:[],catchup_task:null};
  const client=one(await tx`select year_end_month,year_end_day from erp_private.clients where client_id=${cid} and deleted_at is null`);
  if(!client.year_end_month||!client.year_end_day)fail(400,'Set the client financial year-end before previewing tasks.');
  const through=`${s.ends_on}T23:59:59+03:00`;
- const occurrences=await tx`select template_key,task_name,period_start,period_end,release_at,release_at<=now() as due_now
+ const planned=await tx`select template_key,task_name,period_start,period_end,release_at,release_at<=now() as due_now
   from erp_private.schedule_occurrences(${s.frequency},${s.pack},${s.starts_on},${s.ends_on},${s.starts_on},${tx.array(s.obligations)},${through}::timestamptz,${client.year_end_month},${client.year_end_day})
   order by release_at,template_key limit 2000`;
+ const codes=MONTHLY_FREQUENCIES.includes(s.frequency)?monthlyTaxCodes(s.obligations):[];
+ const months=await monthlyTaxRows(tx,cid,firm,codes,s.starts_on,s.ends_on,pid);
+ let occurrences=eligibleOccurrences(planned,months);
+ if(pid){
+  const existing=await tx`select recurring_key from erp_private.tasks where project_id=${pid} and recurring_key is not null`;
+  const keys=new Set(existing.map((row:any)=>row.recurring_key));
+  occurrences=occurrences.filter(row=>!keys.has(row.template_key+':'+scheduleDay(row.period_start)));
+ }
  const grouped=new Map<string,any>();for(const row of occurrences){const item=grouped.get(row.template_key)||{template_key:row.template_key,task_name:row.task_name,total:0,due_now:0,upcoming:0};item.total++;if(row.due_now)item.due_now++;else item.upcoming++;grouped.set(row.template_key,item);}
  const breakdown=[...grouped.values()];
  const total=breakdown.reduce((sum:number,row:any)=>sum+Number(row.total),0),due_now=breakdown.reduce((sum:number,row:any)=>sum+Number(row.due_now),0);
- return {enabled:true,total,due_now,upcoming:total-due_now,breakdown,catchup_task,financial_year_end:{month:client.year_end_month,day:client.year_end_day},periods:occurrences.slice(0,3).map((x:any)=>({start:x.period_start,end:x.period_end}))};
+ return {enabled:true,total,due_now,upcoming:total-due_now,breakdown,catchup_task,pending_tax_months:months.filter((month:any)=>month.reason),financial_year_end:{month:client.year_end_month,day:client.year_end_day},periods:occurrences.slice(0,3).map((x:any)=>({start:x.period_start,end:x.period_end}))};
 }
 // Expected hours are seen and set only by Engagement Partners and Managers a Partner has selected (the TIME_BUDGET right).
 async function seesTimeBudget(tx:any){return (await tx`select erp_private.sees_time_budget() ok`)[0].ok===true;}
@@ -99,7 +114,7 @@ export async function workspaceAction(tx:any,a:any,p:any,{draftOnly=false}={}):P
   one(await tx`select client_id from erp_private.client_firm_links where client_id=${cid} and firm_id=${firm} and deleted_at is null`);
   let existingSchedule=null;if(p.project_id){const project=one(await tx`select client_id,handling_firm_id from erp_private.projects where project_id=${uuid(p.project_id)} and deleted_at is null`);if(project.client_id!==cid||project.handling_firm_id!==firm)fail(400,'Choose the client and handling firm assigned to this project.');existingSchedule=(await tx`select project_id from erp_private.project_schedules where project_id=${uuid(p.project_id)} and deleted_at is null limit 1`)[0]||null;}
   if(!existingSchedule&&s.pack==='Tax Compilation'&&s.frequency!=='Once-off'&&s.starts_on.slice(8,10)!=='01')fail(400,'Set recurring work to the first day of the client’s current reporting month. Earlier missing months can be added as one catch-up task.');
-  return await previewSchedule(tx,s,cid);
+  return await previewSchedule(tx,s,cid,firm,p.project_id?uuid(p.project_id):null);
  }
  if(p.action==='project_hub_page'){
   const pageSize=Number(p.page_size||25);if(!Number.isInteger(pageSize)||pageSize<1||pageSize>50)fail(400,'Choose a project page size from 1 to 50.');
@@ -208,7 +223,7 @@ export async function workspaceAction(tx:any,a:any,p:any,{draftOnly=false}={}):P
   if(service!=='TAX-COMP'&&s.obligations.length)fail(400,'Recurring tax work must use the KRA Tax Compilation service.');
   if(p.require_schedule_preview===true){
    if(p.schedule_previewed!==true)fail(400,'Preview the task schedule before saving.');
-   const preview=await previewSchedule(tx,s,cid);
+   const preview=await previewSchedule(tx,s,cid,firm,old?pid:null);
    if(preview.due_now>12&&p.confirm_task_backlog!==true)fail(400,`The schedule would create ${preview.due_now} tasks now. Review the catch-up count and confirm, or change the start date.`);
   }
   const isTaxMaster=service==='TAX-COMP'&&s.pack==='Tax Compilation';
@@ -254,8 +269,10 @@ export async function workspaceAction(tx:any,a:any,p:any,{draftOnly=false}={}):P
  if(p.action==='generate_tasks'){editor(a);const pid=uuid(p.project_id),gate=await projectTaskGate(tx,pid);if(!gate.ready)fail(400,gate.reason);return one(await tx`select erp_private.generate_project_tasks(${pid}::uuid) generated`);}
  if(p.action==='schedule_preview'){
   const s=one(await tx`select * from erp_private.project_schedules where project_id=${uuid(p.project_id)}`);
-  const client=one(await tx`select c.year_end_month,c.year_end_day from erp_private.projects p join erp_private.clients c using(client_id) where p.project_id=${s.project_id}`);
-  return {financial_year_end:{month:client.year_end_month,day:client.year_end_day},catchup_task:s.enabled&&s.catchup_starts_on?{starts_on:s.catchup_starts_on,ends_on:s.catchup_ends_on}:null,occurrences:await tx`select distinct on(o.release_at,o.template_key,o.period_start) o.* from (select * from erp_private.project_schedule_history where project_id=${s.project_id} and enabled union all select * from erp_private.project_schedules where project_id=${s.project_id} and enabled) v cross join lateral erp_private.schedule_occurrences(v.frequency,v.pack,v.starts_on,v.ends_on,v.effective_from,v.obligations,now()+interval '40 days',${client.year_end_month},${client.year_end_day}) o where o.release_at>now() order by o.release_at,o.template_key,o.period_start,v.version limit 100`};
+  const client=one(await tx`select c.year_end_month,c.year_end_day,p.client_id,p.handling_firm_id from erp_private.projects p join erp_private.clients c using(client_id) where p.project_id=${s.project_id}`);
+  const occurrences=await tx`select distinct on(o.release_at,o.template_key,o.period_start) o.* from (select * from erp_private.project_schedule_history where project_id=${s.project_id} and enabled union all select * from erp_private.project_schedules where project_id=${s.project_id} and enabled) v cross join lateral erp_private.schedule_occurrences(v.frequency,v.pack,v.starts_on,v.ends_on,v.effective_from,v.obligations,now()+interval '40 days',${client.year_end_month},${client.year_end_day}) o where o.release_at>now() order by o.release_at,o.template_key,o.period_start,v.version limit 100`;
+  const months=s.enabled&&MONTHLY_FREQUENCIES.includes(s.frequency)?await monthlyTaxRows(tx,client.client_id,client.handling_firm_id,monthlyTaxCodes(s.obligations),scheduleDay(s.starts_on),scheduleDay(s.ends_on),s.project_id):[];
+  return {financial_year_end:{month:client.year_end_month,day:client.year_end_day},catchup_task:s.enabled&&s.catchup_starts_on?{starts_on:s.catchup_starts_on,ends_on:s.catchup_ends_on}:null,occurrences:eligibleOccurrences(occurrences,months),pending_tax_months:months.filter((m:any)=>m.reason)};
  }
  if(p.action==='task_create'){
   editor(a);if(p.unassigned===true||!p.assigned_to)fail(400,'Assign this task to an Assistant. Tasks are not left unassigned.');

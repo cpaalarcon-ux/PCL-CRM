@@ -264,3 +264,19 @@ test('iPhone and iPad in a Safari tab get no notification switch until the Home 
  assert.equal(iosNeedsHomeScreen(tabIos),true);assert.equal(iosNeedsHomeScreen(iPadDesktopMode),true);
  assert.equal(iosNeedsHomeScreen(installed),false);assert.equal(iosNeedsHomeScreen(mac),false);
 });
+
+test('service worker: a Social (WhatsApp, Facebook, Instagram) notification opens that social conversation',async()=>{
+ const page=tab('https://pclnexus.com/staff');const w=worker([page]);
+ await w.fire('notificationclick',{notification:{data:{url:'/staff?social=s1',channel_id:null,social_id:'s1'},close(){}}});
+ assert.equal(JSON.stringify(page.messages),JSON.stringify([{type:'pcl-open-chat',channel_id:null,social_id:'s1'}]));
+ const none=worker([]);await none.fire('notificationclick',{notification:{data:{url:'/staff?social=s1',social_id:'s1'},close(){}}});
+ assert.equal(JSON.stringify(none.opened),JSON.stringify(['https://pclnexus.com/staff?social=s1']));
+});
+
+test('service worker: a chat notification keeps its data shape; a Social one adds social_id',async()=>{
+ const chat={title:'t',url:'/staff?chat=c1',channel_id:'c1'},soc={title:'WhatsApp: +2547',url:'/staff?social=s1',channel_id:null,social_id:'s1'};
+ let w=worker([tab('https://pclnexus.com/staff')]);await w.fire('push',{data:{json:()=>chat,text:()=>JSON.stringify(chat)}});
+ assert.equal(JSON.stringify(w.shown[0].data),JSON.stringify({url:'/staff?chat=c1',channel_id:'c1'}));
+ w=worker([tab('https://pclnexus.com/staff')]);await w.fire('push',{data:{json:()=>soc,text:()=>JSON.stringify(soc)}});
+ assert.equal(JSON.stringify(w.shown[0].data),JSON.stringify({url:'/staff?social=s1',channel_id:null,social_id:'s1'}));
+});

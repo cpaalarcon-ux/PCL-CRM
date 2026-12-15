@@ -15,6 +15,8 @@ import {staffRightsAction} from './staff-rights-actions.ts';
 import {discussionAction} from './discussion-actions.ts';
 import {pushAction,pushConfig} from './push-actions.ts';
 import {dispatchPushes} from './push-dispatch.mjs';
+import {socialAction} from './social-actions.ts';
+import {META_WEBHOOK_PATH,handleMetaWebhook,socialStore,socialNotify} from './social-webhook.mjs';
 import {requestBucket,REQUEST_LIMIT_MESSAGE} from './request-limit-rules.mjs';
 import {offlineDraftAction} from './offline-draft-actions.ts';
 import {communicationFollowupAction} from './communication-followup-actions.ts';
@@ -59,6 +61,7 @@ import {letterReferenceAction} from './letter-reference-actions.ts';
 import {workingNotesAction} from './working-notes-actions.ts';
 import {clientGlanceAction} from './client-glance-actions.ts';
 import {itaxCheckAction} from './itax-check-actions.ts';
+import {internalCodeAction} from './internal-code-actions.ts';
 import {clientReturnsAction} from './client-returns-actions.ts';
 import {workspaceAction} from './workspace-actions.ts';
 import {workbookAction} from './workbook-actions.ts';
@@ -674,6 +677,7 @@ async function action(id:any,p:any){
   const reference=await referenceAction(tx,a,p);if(reference!==undefined)return reference;
   if(p.action==='discussion_attachment_discard')return discardAttachment(tx,a,p,admin.storage.from(BUCKET));
   const push=await pushAction(tx,a,p,PUSH);if(push!==undefined)return push;
+  const social=await socialAction(tx,a,p);if(social!==undefined)return social;
   let discussionAreas:Promise<string[]>|undefined;
   const discussion=await discussionAction(tx,a,p,async area=>{
    if(!staffAreaCanUse(a.category_code,await (discussionAreas??=restrictedAreas(tx,a.staff_id)),area))return false;
@@ -692,6 +696,7 @@ async function action(id:any,p:any){
   const workingNotes=await workingNotesAction(tx,a,p);if(workingNotes!==undefined)return workingNotes;
   const glance=await clientGlanceAction(tx,a,p);if(glance!==undefined)return glance;
   const itaxCheck=await itaxCheckAction(tx,a,p);if(itaxCheck!==undefined)return itaxCheck;
+  const internalCode=await internalCodeAction(tx,a,p);if(internalCode!==undefined)return internalCode;
   const returnsStrip=await clientReturnsAction(tx,a,p);if(returnsStrip!==undefined)return returnsStrip;
   const procedure=await procedureAction(tx,a,p,taxAction);if(procedure!==undefined)return procedure;
   const prior=await priorBillingAction(tx,a,p);if(prior!==undefined)return prior;
@@ -926,7 +931,14 @@ async function action(id:any,p:any){
   return run(p);
  });
 }
+// Meta (WhatsApp, Facebook, Instagram) calls .../staff-workspace-v12/meta-webhook directly. It is signed with the Meta app secret
+// instead of a staff sign-in, carries no browser origin, and never reaches the staff request handling below.
+async function metaWebhook(req:Request){
+ try{return await handleMetaWebhook(req,{appSecret:Deno.env.get('META_APP_SECRET'),verifyToken:Deno.env.get('META_WEBHOOK_VERIFY_TOKEN'),store:socialStore(sql),notify:socialNotify(sql,PUSH),log:(m:string)=>console.error(m)});}
+ catch(e:any){console.error('meta webhook failed',{code:e?.code||'INTERNAL',type:e?.name||'Error'});return new Response('Retry later.',{status:500,headers:{'Content-Type':'text/plain'}});}
+}
 Deno.serve(async(req:Request)=>{
+ if(META_WEBHOOK_PATH.test(new URL(req.url).pathname))return metaWebhook(req);
  const origin=req.headers.get('origin')||'';
  const headers:Record<string,string>={'Content-Type':'application/json','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Vary':'Origin'};
  if(origin){

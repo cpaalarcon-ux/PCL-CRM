@@ -60,7 +60,7 @@ async function main(){
  const origin='http://127.0.0.1:'+server.address().port;
  let browser;
  try{
-  // The full Chromium build in headless mode: the slimmer headless shell always reports notifications as blocked.
+  // Use full Chromium in headless mode; the slimmer shell can block notifications in this test.
   browser=await chromium.launch({headless:true,...(process.env.PCL_BROWSER_EXECUTABLE?{executablePath:process.env.PCL_BROWSER_EXECUTABLE}:{channel:'chromium'})});
   const context=await browser.newContext({viewport:{width:1280,height:820}});
   await context.grantPermissions(['notifications'],{origin});
@@ -70,6 +70,7 @@ async function main(){
   cdp.on('ServiceWorker.workerRegistrationUpdated',e=>{for(const r of e.registrations)if(!r.isDeleted)registrations.set(r.scopeURL,r.registrationId);});
   await cdp.send('ServiceWorker.enable');
   await page.goto(origin+'/staff');
+  assert.equal(await page.evaluate(()=>Notification.permission),'granted','Chromium must honor the test context notification permission');
   await page.waitForFunction(()=>window.sent.some(p=>p.action==='discussion_list'));
 
   // 1. Turn on desktop notifications from the Messenger's sound settings.

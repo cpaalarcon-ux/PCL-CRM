@@ -1,7 +1,7 @@
 import {createClient} from './vendor/supabase-discussion.mjs';
-import {expiryNote,RINGTONES,callRingPrefs,loadPrefs,savePrefs,incomingChats,shouldBeep,titleWithCount,createBeeper,tickFor,toastItems,shouldToast,shouldDesktop,dndActive,dndUntil,dndLabel,DEFAULT_MESSAGE_VOLUME} from './staff-messenger-alerts.mjs?v=20261210-sounds-v1';
+import {expiryNote,RINGTONES,callRingPrefs,loadPrefs,savePrefs,incomingChats,shouldBeep,titleWithCount,createBeeper,tickFor,toastItems,shouldToast,shouldDesktop,dndActive,dndUntil,dndLabel,DEFAULT_MESSAGE_VOLUME,snippetOf} from './staff-messenger-alerts.mjs?v=20261210-sounds-v1';
 import {createToasts} from './staff-toasts.mjs?v=20261210-toast-v1';
-import {createPush,iosNeedsHomeScreen} from './staff-messenger-push.mjs?v=2';
+import {createPush,iosNeedsHomeScreen} from './staff-messenger-push.mjs?v=3';
 import {createCalls,callsSupported} from './staff-chat-call.mjs?v=20261210-ring-v2';
 import {createGroupCalls} from './staff-group-call.mjs?v=1';
 // The staff workspace keeps private conversations and related work together: direct chats, administrator-managed groups,
@@ -9,6 +9,7 @@ import {createGroupCalls} from './staff-group-call.mjs?v=1';
 // manages groups and members but never reads a chat they are not in.
 import {observeMessengerThread} from './staff-messenger-thread.mjs?v=20261119-workspace';
 import {openFollowupForm,openCardDialog} from './staff-communication-followups.mjs?v=3';
+import {createSocial} from './staff-messenger-social.mjs?v=20261215-account-form-stability';
 
 const filters=['All','Unread','Direct','Groups'];
 const fileTypes='',blockedTypes=/\.(exe|msi|bat|cmd|com|scr|pif|js|mjs|jse|vbs|vbe|wsf|wsh|ps1|sh|jar|dll|sys|apk|app|dmg|iso|lnk|reg|hta|cpl|docm|xlsm|pptm|dotm)$/i;
@@ -39,9 +40,20 @@ export function createMessenger(ctx){
  const prefs=loadPrefs(),beeper=createBeeper(window),calls=createCalls({request,notice,beeper,ringPrefs:()=>callRingPrefs(prefs),onChange:()=>paintBadge(),host:()=>panel()?.open?panel():document.body}),groupCalls=createGroupCalls({request,notice,esc,host:()=>panel()?.open?panel():document.body}),viewingId=()=>state.open&&state.view==='thread'&&document.visibilityState==='visible'?state.selected:null;
  // Choices are kept per person on this browser; they are picked up as soon as we know who is signed in.
  function adoptPrefs(){const id=d()?.me?.staff_id;if(!id||id===prefsFor)return;for(const k of Object.keys(prefs))delete prefs[k];Object.assign(prefs,loadPrefs(undefined,id));prefsFor=id;}
- const toaster=createToasts({doc:document,win:window,onOpen:id=>{toggle(true);return openChannel(id);}});
+ const openSocialInbox=id=>{if(!d()||!social.allowed())return;toggle(true);void showList('social').then(()=>id&&social.open(id));};
+ const toaster=createToasts({doc:document,win:window,onOpen:id=>{if(String(id).startsWith('social:'))return openSocialInbox(String(id).slice(7));toggle(true);return openChannel(id);}});
  // Background push (works with the ERP closed). In a browser without service workers the old in-page desktop alert is used.
- const push=createPush({request,win:window,onOpenChat:id=>{if(!d())return;toggle(true);return openChannel(id);}});
+ const push=createPush({request,win:window,onOpenChat:id=>{if(!d())return;toggle(true);return openChannel(id);},onOpenSocial:async id=>{if(!d()||!social.allowed())return;toggle(true);await showList('social');return social.open(id);}});
+ // Client Inbox: the firm's WhatsApp, Facebook and Instagram messages. It paints the whole layout while open.
+ const social=createSocial({esc,request,notice,data:d,onBack:()=>toggle(false),onChange:()=>{
+  paintBadge();const title=document.querySelector('#messengerTitle');
+  if(title&&state.tab==='social')title.textContent=['accounts','access'].includes(social.state.view)?'Apps & Channels':'Client Inbox';
+ },onInbound:items=>{
+  if(prefs.sound&&!dndActive(prefs))beeper.play(Date.now(),false,prefs.msgVolume);
+  const alerts=items.map(c=>({channelId:'social:'+c.conversation_id,title:`${c.channel} · ${c.account_name}`,sender:c.contact_name||`${c.channel} contact`,snippet:snippetOf(c.last_body)}));
+  if(shouldToast(prefs,{panelOpen:state.open&&state.tab==='social'})&&(!push.active()||!document.hidden))toaster.show(alerts);
+  else if(!push.active()&&shouldDesktop(prefs,{permission:window.Notification?.permission,hidden:document.hidden}))toaster.desktop(alerts);
+ }});social.bind();
  const inMessenger=()=>state.open&&document.visibilityState==='visible';
  const isAdmin=()=>d()?.me?.category_code==='ADMIN',isIntern=()=>d()?.me?.category_code==='INTERN',canGroup=()=>['ADMIN','PARTNER','MANAGER'].includes(d()?.me?.category_code);
  const nairobi='Africa/Nairobi';
@@ -63,7 +75,7 @@ export function createMessenger(ctx){
  const icon=c=>c.kind==='Group'?'👥':c.kind==='Direct'?initials(label(c)):c.kind==='Task'?'☑':'▤';
  const kindLabel=c=>({Direct:'One-to-one',Group:'Group',Task:'Task discussion',Project:'Project discussion'}[c.kind]||c.kind);
  const roleLabel=code=>({PARTNER:'Engagement Partner',MANAGER:'Manager',SUPERVISOR:'Audit Supervisor',ASSISTANT:'Audit Assistant',INTERN:'Intern',ADMIN:'System Administrator'}[code]||code);
- const unreadTotal=()=>state.channels.reduce((n,c)=>n+Number(c.unread||0),0);
+ const unreadTotal=()=>state.channels.reduce((n,c)=>n+Number(c.unread||0),0)+social.unread();
  function mount(){
   const host=document.querySelector('#messenger');if(!host)return;
   if(!host.dataset.ready){
@@ -237,6 +249,8 @@ export function createMessenger(ctx){
   const layout=document.querySelector('#messengerLayout');
   if(!layout||!state.open)return;
   threadDisplay?.close();threadDisplay=null;
+  if(state.tab==='social'){imageObserver?.disconnect();document.querySelector('#messengerTitle').textContent=['accounts','access'].includes(social.state.view)?'Apps & Channels':'Client Inbox';social.paint(layout);document.querySelector('#messengerSound').innerHTML=soundButton();paintCallSound();return;}
+  document.querySelector('#messengerTitle').textContent='PCL Messenger';
   imageObserver?.disconnect();
   const isThread=state.view==='thread';
   layout.classList.toggle('messenger-show-detail',state.view!=='list');
@@ -547,6 +561,7 @@ export function createMessenger(ctx){
   threadRequest=null;sourceMessage=null;report('');state.view='list';if(tab)state.tab=tab;state.selected=null;state.thread=null;generation++;
   if(subscription){void client?.removeChannel(subscription);subscription=null;}
   paint();
+  if(state.tab==='social'){if(social.allowed())await social.openInbox();return;}
   if(canGroup()&&state.tab==='groups'){try{state.groups=(await request({action:'discussion_group_overview'})).groups||[];}catch(e){notice(e.message,true);}paintBody();}
   else await refreshList();
  }
@@ -681,6 +696,17 @@ export function createMessenger(ctx){
   }
   push.focus(inMessenger());paintBadge();
  }
+ function openClientInbox(id=null){
+  if(!social.allowed()){notice('Client Inbox is not available to this account.',true);return;}
+  state.tab='social';state.view='list';toggle(true);
+  void showList('social').then(()=>id&&social.open(id));
+ }
+ async function openAppsChannels(){
+  if(d()?.me?.category_code!=='PARTNER'){notice('Only a Partner can manage Apps & Channels.',true);return;}
+  state.tab='social';state.view='list';toggle(true);
+  await showList('social');
+  await social.openAccounts();
+ }
  function shareRecord(kind,id){
   const record=kind==='task'?d().tasks.find(t=>t.task_id===id):d().documents.find(f=>f.document_id===id);
   if(!record)return;
@@ -692,10 +718,10 @@ export function createMessenger(ctx){
  }
  document.addEventListener('click',async e=>{
   if(!d())return;
-  if(e.target.closest('#messengerButton')){toggle();return;}
+  if(e.target.closest('#messengerButton')){if(!state.open&&state.tab==='social'){state.tab='chats';state.view='list';}toggle();return;}
   const b=e.target.closest('[data-msgr]');
   if(b){try{await click(b);}catch(err){report(err.message);}return;}
-  if(e.target.closest('[data-messenger-open]')){toggle(true);return;}
+  if(e.target.closest('[data-messenger-open]')){if(state.tab==='social'){state.tab='chats';state.view='list';}toggle(true);return;}
   const task=e.target.closest('[data-messenger-share-task]'),doc=e.target.closest('[data-messenger-share-document]');
   if(task)shareRecord('task',task.dataset.messengerShareTask);
   if(doc)shareRecord('document',doc.dataset.messengerShareDocument);
@@ -738,7 +764,8 @@ export function createMessenger(ctx){
   // Keep checking while the tab is in the background so the title count and the beep work there; a hidden tab only refreshes the list, never the open conversation.
   const sweep=()=>{try{const k='pcl-att-sweep',t=Number(localStorage.getItem(k)||0);if(Date.now()-t>3600000){localStorage.setItem(k,String(Date.now()));void request({action:'discussion_attachment_sweep'}).catch(()=>{});}}catch{}};sweep();
   void startPush();
-  timer=window.setInterval(()=>{if(!d())return;void refreshList();push.focus(inMessenger());void calls.check();void userLive();if(document.visibilityState==='visible'&&state.open&&state.view==='thread'&&state.selected)void loadThread(state.selected,{quiet:true});},15000);
+  if(social.allowed())void social.refresh();
+  timer=window.setInterval(()=>{if(!d())return;void refreshList();push.focus(inMessenger());void calls.check();void userLive();if(social.allowed())void social.refresh();if(document.visibilityState==='visible'&&state.open&&state.tab!=='social'&&state.view==='thread'&&state.selected)void loadThread(state.selected,{quiet:true});},15000);
   callTimer=window.setInterval(()=>{if(d()&&!userOk)void calls.check();},3000);
  }
  // Background push for this person on this browser: renew the subscription (no prompt; only if they turned it on before), then open
@@ -749,6 +776,8 @@ export function createMessenger(ctx){
   if(prefs.desktop&&push.supported)await push.sync(prefs,{quiet:true});
   const url=new URL(window.location.href),chat=url.searchParams.get('chat');
   if(chat&&/^[0-9a-f-]{36}$/i.test(chat)){url.searchParams.delete('chat');window.history.replaceState(window.history.state,'',url.pathname+url.search+url.hash);toggle(true);void openChannel(chat);}
+  const socialChat=url.searchParams.get('social');
+  if(socialChat&&/^[0-9a-f-]{36}$/i.test(socialChat)&&social.allowed()){url.searchParams.delete('social');window.history.replaceState(window.history.state,'',url.pathname+url.search+url.hash);toggle(true);await showList('social');void social.open(socialChat);}
  }
  function stop(){
   toaster.clear();push.reset();if(timer)window.clearInterval(timer);timer=null;if(callTimer)window.clearInterval(callTimer);callTimer=null;calls.stop();if(userSub)void client?.removeChannel(userSub);userSub=null;userToken=null;userOk=false;generation++;baselined=false;if(baseTitle!==null){document.title=baseTitle;baseTitle=null;}if(subscription)void client?.removeChannel(subscription);subscription=null;
@@ -759,10 +788,11 @@ export function createMessenger(ctx){
   images.clear();
   if(recording){recording.cancelled=true;recording.recorder.state!=='inactive'&&recording.recorder.stop();}
   for(const draft of drafts.values())for(const f of draft.files){f.controller?.abort();if(f.preview)URL.revokeObjectURL(f.preview);}
-  drafts.clear();pendingShare=null;opener=null;panel()?.remove();mounted=false;
+  drafts.clear();pendingShare=null;opener=null;panel()?.remove();mounted=false;social.reset();
   Object.assign(state,{open:false,view:'list',tab:'chats',channels:[],selected:null,thread:null,groups:[],directory:[],contacts:[],query:'',filter:'All'});picked=new Set();editing=null;
   const host=document.querySelector('#messenger');if(host){host.replaceChildren();delete host.dataset.ready;}
  }
- return {start,stop,signOutPush:()=>push.disable(),open:()=>toggle(true),unread:unreadTotal,isMounted:()=>mounted,createFromMessage,
+ return {start,stop,signOutPush:()=>push.disable(),open:()=>{if(state.tab==='social'){state.tab='chats';state.view='list';}toggle(true);},openClientInbox,openAppsChannels,unread:unreadTotal,isMounted:()=>mounted,createFromMessage,
   openMessage:(channel,message)=>{toggle(true);return openChannel(channel,message);}};
 }
+
