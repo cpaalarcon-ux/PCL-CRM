@@ -41,7 +41,7 @@ test('load file rules: every line is checked and one error stops the file',()=>{
  assert.match(wrongPin.errors[0].message,/source PIN does not match/);
  const duplicate=checkPriorBilling(rowsOf([{...invoice,source_detail:JSON.stringify({...detail,allocations:[...detail.allocations,...detail.allocations]})}]),matched);
  assert.match(duplicate.errors[0].message,/source ID is repeated/);
- for(const a of ['prior_billing_batches','prior_billing_decide','prior_billing_client','prior_receipt_add','prior_receipt_reverse','prior_billing_stage'])assert.equal(areaForStaffAction(a),'billing_wip');
+ for(const a of ['prior_billing_list','prior_billing_batches','prior_billing_decide','prior_billing_client','prior_receipt_add','prior_receipt_reverse','prior_billing_stage'])assert.equal(areaForStaffAction(a),'billing_wip');
 });
 
 const root=path.resolve(import.meta.dirname,'..'),db=new PGlite(),id=()=>crypto.randomUUID(),F=id(),C=id(),C2=id(),P=id(),P2=id(),actors={};
@@ -120,6 +120,9 @@ test('billing from the previous system: checked, staged by Finance, approved by 
  await assert.rejects(()=>reverse('MANAGER',r2.receipt_id,'short'),/at least 10 characters/);const rv=await reverse('MANAGER',r2.receipt_id,'Bank returned the transfer');
  await assert.rejects(()=>reverse('MANAGER',r2.receipt_id,'Trying to reverse it twice'),/already reversed/);await assert.rejects(()=>reverse('MANAGER',rv.receipt_id,'Reversing the reversal itself'),/cannot itself be reversed/);
  view=await act('MANAGER',{action:'prior_billing_client',client_id:C});assert.equal(view.totals.outstanding,600);assert.equal(view.receipts.length,3);
+ // Finance & Billing lists read every previous-system document and receipt in one call, with the client's name.
+ {const list=await act('MANAGER',{action:'prior_billing_list'});assert.equal(list.documents.filter(d=>d.client_id===C).length,4);assert.equal(list.receipts.filter(r=>r.client_id===C).length,3);assert.ok(list.documents.every(d=>d.company_name&&d.client_id));assert.equal(Number(list.documents.find(d=>d.reference==='INV/T/001').outstanding)>=0,true);assert.ok(list.receipts.some(r=>r.reversed));
+  await assert.rejects(()=>act('ASSISTANT',{action:'prior_billing_list'}),/do not have access/);}
  await assert.rejects(()=>tx`delete from erp_private.prior_billing_receipts`,/kept as loaded/);
 
  // 7. The client statement carries the previous-system documents and the receipts in one running balance.

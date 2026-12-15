@@ -56,3 +56,11 @@ export async function listPdf(options){
  if(!pdf.size||await pdf.slice(0,5).text()!=='%PDF-')throw new Error('The PDF could not be generated. Please try again.');
  return pdf;
 }
+
+// Any other browser-built PDF (Finance receipts) uses the same renderer and checks.
+export async function pdfFromDefinition(definition){
+ const renderer=await loadRenderer();
+ const pdf=await new Promise(resolve=>renderer.createPdf(definition).getBlob(resolve));
+ if(!pdf.size||await pdf.slice(0,5).text()!=='%PDF-')throw new Error('The PDF could not be generated. Please try again.');
+ return pdf;
+}
