@@ -15,6 +15,24 @@ function placeRight(page,value,rightX,y,size,font,color,lib){
  page.drawText(s,{x:rightX-font.widthOfTextAtSize(s,size),y,size,font,color:hexColor(lib.rgb,color)});
 }
 function wrapped(value,font,size,width){return wrap(font,size,textValue(value),width).filter(Boolean);}
+function historicalServiceDates(description){
+ return description.replace(/\b(\d{1,2})\/(\d{1,2})\/(\d{4})\s+to\s+(\d{1,2})\/(\d{1,2})\/(\d{4})\b/gi,(range,a,b,y,c,d,z)=>{
+  const dayFirst=Number(a)>12||Number(c)>12,monthFirst=Number(b)>12||Number(d)>12;
+  if(dayFirst===monthFirst)return range;
+  const iso=(x,m,year)=>year+'-'+m.padStart(2,'0')+'-'+x.padStart(2,'0');
+  const from=dayFirst?iso(a,b,y):iso(b,a,y),to=dayFirst?iso(c,d,z):iso(d,c,z);
+  const valid=value=>{const date=new Date(value+'T00:00:00Z');return Number.isFinite(date.valueOf())&&date.toISOString().slice(0,10)===value;};
+  return valid(from)&&valid(to)&&from<=to?formatDay(from)+' to '+formatDay(to):range;
+ });
+}
+function historicalDescription(value){
+ return historicalServiceDates(String(value||'')
+  .replace(/\b(?:historical copy|system[- ]generated|balance at import|(?:copy of the )?previous[- ]system record)\b/gi,'')
+  .replace(/\bbalance\s+b\s*\/\s*f\b/gi,'')
+  .replace(/\btax compilation\s+(?:and|&)\s+compliance(?: services)?\b|\btax comp\b\.?(?![\w])/gi,'Tax Compilation & Compliance Services')
+  .split(/\r?\n/).map(line=>line.trim().replace(/^[\s:|–—-]+|[\s:|–—-]+$/g,''))
+  .filter(Boolean).join('\n'));
+}
 function wrappedHeight(value,font,size,width,leading=11){return wrapped(value,font,size,width).length*leading;}
 function drawWrapped(page,value,x,y,width,size,font,color,lib,leading=11){
  const lines=wrapped(value,font,size,width);
@@ -102,7 +120,7 @@ function drawFooter(pages,profile,lib,closing){
   page.drawLine({start:{x:M,y:63},end:{x:W-M,y:63},thickness:1,color:hexColor(lib.rgb,COLORS.border)});
   const line1=(company+' � '+details).toUpperCase();
   drawWrapped(page,line1,M,50,W-2*M-55,7.1,font,COLORS.footer,lib,9);
-  placeRight(page,'Page '+(index+1)+' of '+pages.length,W-M,22,7.2,font,COLORS.footer,lib);
+  if(pages.length>1)placeRight(page,'Page '+(index+1)+' of '+pages.length,W-M,22,7.2,font,COLORS.footer,lib);
  });
 }
 function setDocumentInfo(doc,title,firm,when){
@@ -150,7 +168,8 @@ function drawSummary(page,rows,x,topY,width,profile,lib,finalLabel){
 function drawPaymentCard(page,instructions,topY,x,width,profile,lib,signatory){
  const {font,bold}=profile,lines=instructions.flatMap(line=>wrapped(line,font,8.5,width-22));
  const signer=signatory?wrapped('Authorised signatory: '+signatory,font,8.2,width-22):[];
- const all=[...(lines.length?lines:['Payment details have not been entered for this issuing firm.']),...signer];
+ const all=[...lines,...signer];
+ if(!all.length)return 0;
  const h=Math.max(110,42+all.length*11);
  page.drawRectangle({x,y:topY-h,width,height:h,color:hexColor(lib.rgb,COLORS.callout)});
  page.drawRectangle({x,y:topY-h,width:3,height:h,color:hexColor(lib.rgb,COLORS.ink)});
@@ -166,8 +185,15 @@ function wrapQr(page,url,x,topY,maxSize,lib){
   return size;
  }catch{return 0;}
 }
-function totals(invoice){
- const net=Number(invoice.net_amount||0),vat=Number(invoice.vat_amount||0),total=Math.round((net+vat+Number.EPSILON)*100)/100;
+function totals(invoice,historical=false){
+ const net=Number(invoice.net_amount||0),vat=Number(invoice.vat_amount||0);
+ const gross=historical&&invoice.original_total!=null?Number(invoice.original_total):net+vat;
+ const total=Math.round((gross+Number.EPSILON)*100)/100;
+ if(historical&&invoice.outstanding_balance!=null&&Number.isFinite(Number(invoice.outstanding_balance))){
+  const due=Math.round((Number(invoice.outstanding_balance)+Number.EPSILON)*100)/100;
+  const applied=Math.max(0,Math.round((total-due+Number.EPSILON)*100)/100);
+  return {net,vat,total,paid:applied,credited:0,brought:0,due};
+ }
  const paid=Number(invoice.paid_amount||0),credited=Number(invoice.credited_amount||0),brought=Number(invoice.brought_forward||0);
  return {net,vat,total,paid,credited,brought,due:Math.round((total-paid-credited+brought+Number.EPSILON)*100)/100};
 }
@@ -189,7 +215,7 @@ function pdfName(kind,number,client,from,to){return fileName(kind,number,client,
 
 export async function executiveInvoicePdf(d,lib){
  const i=d.invoice||{},credit=d.credit||null,firm=d.firm||{},client=d.client||{},name=client.name||client.company_name||'Client';
- const title=credit?'CREDIT NOTE':'TAX INVOICE',number=i.invoice_number||'DRAFT',invoiceTotals=totals(i);
+ const title=credit?'CREDIT NOTE':'TAX INVOICE',number=i.invoice_number||'DRAFT',invoiceTotals=totals(i,!!d.historical);
  const {doc,font,bold}=await documentFonts(lib,title+' '+number,firm,i.invoice_date),logo=await embedLogo(doc,d.logo);
  const profile=profileBase(doc,lib,{firm,logo,title,meta:[[credit?'CREDIT NOTE NO.':'INVOICE NO.',number],[credit?'CREDIT NOTE DATE':'INVOICE DATE',safeDate(i.invoice_date)],[credit?'ORIGINAL INVOICE':'DUE DATE',credit?(credit.against||''):(i.due_date?safeDate(i.due_date):'')]]});
  const pages=[];let page=firstPage(profile,pages),y=drawClient(page,client,profile.H-184,profile,lib)-9;
@@ -198,6 +224,7 @@ export async function executiveInvoicePdf(d,lib){
  const lines=Array.isArray(i.lines)?i.lines:[];
  for(const line of lines){
   let scope=String(line.description||'Professional services');
+  if(d.historical)scope=historicalDescription(scope);
   if(line.line_type==='Disbursement')scope+=' (disbursement, no VAT)';
   if(line.quantity!=null&&Number(line.quantity)!==1&&line.unit_price!=null)scope+=' ('+line.quantity+' x KES '+money(line.unit_price)+(line.includes_vat?' incl. VAT':'')+')';
   if(line.milestone)scope+=' � '+line.milestone;
