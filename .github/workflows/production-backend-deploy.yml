@@ -96,7 +96,7 @@ jobs:
           node-version: '24'
 
       - name: Check the release files
-        run: node --test tests/migration_history.test.mjs tests/environment_build.test.mjs tests/production_workflow.test.mjs
+        run: node --test tests/migration_history.test.mjs tests/environment_build.test.mjs tests/production_workflow.test.mjs tests/production_migration_plan.test.mjs
 
       - name: Install Supabase CLI
         run: |
@@ -115,26 +115,54 @@ jobs:
           node scripts/verify-change-desk-migrations.mjs
 
       - name: Check pending migrations (dry run)
+        id: migration_plan
         shell: bash
         run: |
           set -euo pipefail
           supabase migration list --linked --password "$SUPABASE_DB_PASSWORD" | tee migration-list.txt
-          supabase db push --linked --dry-run --password "$SUPABASE_DB_PASSWORD" 2>&1 | tee dry-run.txt
-          # The newest migration already applied in production. Nothing pending may be older than it.
+          supabase db push --linked --dry-run --include-all --password "$SUPABASE_DB_PASSWORD" 2>&1 | tee dry-run.txt
+          # Discovery only. The apply step independently checks the entire migration history.
           last=$(grep -oE '^[[:space:]]*[0-9]{14}[[:space:]]*\|[[:space:]]*[0-9]{14}' migration-list.txt | grep -oE '[0-9]{14}$' | sort | tail -1 || true)
           pending=$(grep -oE '[0-9]{14}_[A-Za-z0-9_]+\.sql' dry-run.txt | sort -u || true)
           echo "Last applied: ${last:-none (new project)}"; echo "Pending: ${pending:-none}"
-          if [ -n "${last:-}" ]; then
-            for f in $pending; do
-              v=${f%%_*}
-              if [ "$v" \< "$last" ] || [ "$v" = "$last" ]; then
-                echo "::error::$f is older than the last applied production migration. Stop and reconcile by hand."; exit 1
-              fi
-            done
-          fi
+          LAST_APPLIED_MIGRATION="${last:-}" PENDING_MIGRATIONS="$pending" node scripts/production-migration-plan.mjs | tee -a "$GITHUB_OUTPUT"
 
       - name: Apply pending migrations
-        run: supabase db push --linked --password "$SUPABASE_DB_PASSWORD"
+        env:
+          INCLUDE_ALL_MIGRATIONS: ${{ steps.migration_plan.outputs.include_all }}
+        run: |
+          if [ "$INCLUDE_ALL_MIGRATIONS" = "true" ]; then
+            set -euo pipefail
+            # One recovery only. Fail closed if the file, project, remote tip, or pending set differs.
+            node --input-type=module <<'NODE'
+            import {readLinkedMigrationHistory} from './scripts/verify-change-desk-migrations.mjs';
+            import {readFileSync,readdirSync,existsSync} from 'node:fs';
+            import {execFileSync} from 'node:child_process';
+            const file = '20261231130000_partner_self_approval_override.sql';
+            const dir = 'supabase/migrations/';
+            const hash = execFileSync('git',['hash-object',dir+file],{encoding:'utf8'}).trim();
+            if(hash !== '355325dd9d08aecd92af80c303a061d47a63df58') throw Error('Unreviewed migration contents');
+            const projectRef = process.env.PROJECT_REF;
+            if(projectRef !== 'tafrrmcxrsorffkonrxq' || readFileSync('supabase/.temp/project-ref','utf8').trim() !== projectRef)
+              throw Error('Unexpected production target');
+            const remote = readLinkedMigrationHistory({
+              projectRef,password:process.env.SUPABASE_DB_PASSWORD,
+              poolerUrl:existsSync('supabase/.temp/pooler-url') ? readFileSync('supabase/.temp/pooler-url','utf8').trim() : '',
+              query:"select json_agg(version order by version) from supabase_migrations.schema_migrations"
+            });
+            const files = readdirSync(dir).filter(f=>f.endsWith('.sql'));
+            const versions = new Set(files.map(f=>f.slice(0,14)));
+            const pending = files.filter(f=>!remote.includes(f.slice(0,14)));
+            if(remote.at(-1)!=='20270102100000' || remote.some(v=>!versions.has(v)) ||
+               versions.size!==files.length || pending.length!==1 || pending[0]!==file)
+              throw Error('Production migration history no longer matches the reviewed recovery');
+            console.log('Verified sole pending migration', file, hash);
+          NODE
+            supabase db push --linked --include-all --password "$SUPABASE_DB_PASSWORD"
+            supabase db push --linked --dry-run --password "$SUPABASE_DB_PASSWORD"
+          else
+            supabase db push --linked --password "$SUPABASE_DB_PASSWORD"
+          fi
 
       - name: Set the function's site address and allowed origins
         env:
