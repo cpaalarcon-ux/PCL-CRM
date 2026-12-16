@@ -1,5 +1,5 @@
 import {letterPdf,letterDetails} from './letter-pdf.mjs';
-import {invoicePdf,invoiceTotals} from './invoice-pdf.mjs';
+import {invoicePdf,invoiceTotals,receiptPdf,statementPdf,executiveFileName} from './invoice-pdf.mjs';
 import {automaticBreakMinutes,lateClockIn} from './attendance-rules.mjs';
 import {fail,text,uuid,choice,date,revision} from './validation.mjs';
 import {number,amount,day,range,safeUrl,rateParameters,invoiceLines,FIRM_VAT_RATE,VAT_POLICY,busySeason,weekdays,round,recurringFeePeriods,servicePeriod,serviceNarration,formatDay,creditNoteLines,CREDIT_REASONS} from './suite-rules.mjs';
@@ -316,27 +316,43 @@ export async function suiteAction(tx:any,a:any,p:any):Promise<any>{
  if(p.action==='credit_note_pdf'){
   const c=one(await tx`select * from erp_private.invoice_credit_notes where credit_note_id=${uuid(p.credit_note_id)} and deleted_at is null`);await financial(tx,c.project_id,false);
   if(c.status==='Void')fail(400,'A void credit note has no PDF.');if(!PDFLib)fail(500,'PDF generation is not available.');
-  const inv=one(await tx`select invoice_number from erp_private.invoices where invoice_id=${c.invoice_id}`),firm=one(await tx`select legal_name,kra_pin,phone,email,physical_address,payment_instructions from erp_private.firms where firm_id=${c.firm_id}`),client=one(await tx`select company_name,kra_pin from erp_private.clients where client_id=${c.client_id}`);
+  const inv=one(await tx`select invoice_number from erp_private.invoices where invoice_id=${c.invoice_id}`),firm=one(await tx`select * from erp_private.firms where firm_id=${c.firm_id}`),client=one(await tx`select company_name,kra_pin from erp_private.clients where client_id=${c.client_id}`);
   const contact=(await tx`select full_name from erp_private.client_contacts where client_id=${c.client_id} and role_in_decision='Billing Contact' order by created_at limit 1`)[0],logoRow=(await tx`select mime_type,data_base64 from erp_private.firm_logos where firm_id=${c.firm_id}`)[0];
-  const bytes=await invoicePdf({firm,client:{name:client.company_name,pin:client.kra_pin,attention:contact?.full_name?'Attn: '+contact.full_name:''},etims:c.etims_credit_note_no?{etims_invoice_no:c.etims_credit_note_no,qr_url:null,etims_issued_on:c.etims_issued_on}:null,logo:logoRow?{mime_type:logoRow.mime_type,bytes:Uint8Array.from(atob(logoRow.data_base64),ch=>ch.charCodeAt(0))}:null,credit:{against:inv.invoice_number},invoice:{...c,invoice_number:c.credit_note_number,invoice_date:c.credit_date,due_date:null,status:c.status==='Issued'?'Posted':'Draft',description:c.reason,paid_amount:0,brought_forward:0}},PDFLib);
+  const service=(await tx`select s.service_name from erp_private.projects p join erp_private.services s using(service_code) where p.project_id=${c.project_id}`)[0];
+  const bytes=await invoicePdf({firm,service_name:service?.service_name,client:{name:client.company_name,pin:client.kra_pin,attention:contact?.full_name?'Attn: '+contact.full_name:''},etims:c.etims_credit_note_no?{etims_invoice_no:c.etims_credit_note_no,qr_url:null,etims_issued_on:c.etims_issued_on}:null,logo:logoRow?{mime_type:logoRow.mime_type,bytes:Uint8Array.from(atob(logoRow.data_base64),ch=>ch.charCodeAt(0))}:null,credit:{against:inv.invoice_number},invoice:{...c,invoice_number:c.credit_note_number,invoice_date:c.credit_date,due_date:null,status:c.status==='Issued'?'Posted':'Draft',description:c.reason,paid_amount:0,brought_forward:0}},PDFLib);
   let b='';for(let k=0;k<bytes.length;k+=16384)b+=String.fromCharCode(...bytes.subarray(k,k+16384));
   await tx`insert into erp_private.audit_events(actor_auth_id,database_role,table_name,action,record_key,after_values) values(${a.auth_user_id},current_user,'invoice_credit_notes','CREDIT_NOTE_PDF',${c.credit_note_id},${tx.json({status:c.status,credit_note_number:c.credit_note_number})})`;
-  return {file_name:(c.credit_note_number?String(c.credit_note_number).replace(/[^A-Za-z0-9]+/g,'_'):'Draft_credit_note_'+String(c.credit_note_id).slice(0,8))+'.pdf',mime_type:'application/pdf',base64:btoa(b)};
+  return {file_name:executiveFileName('CREDIT_NOTE',c.credit_note_number||'Draft_credit_note_'+String(c.credit_note_id).slice(0,8),client.company_name),mime_type:'application/pdf',base64:btoa(b)};
+ }
+ if(p.action==='receipt_pdf'){
+  const payment=one(await tx`select * from erp_private.payments where payment_id=${uuid(p.payment_id)}`);
+  if(payment.reverses_id||(await tx`select payment_id from erp_private.payments where reverses_id=${payment.payment_id} limit 1`).length)fail(400,'A reversed receipt has no active PDF.');
+  const inv=one(await tx`select i.*,c.company_name,c.kra_pin from erp_private.invoices i join erp_private.clients c using(client_id) where i.invoice_id=${payment.invoice_id} and i.deleted_at is null`);
+  await financial(tx,inv.project_id,false);
+  if(inv.status!=='Posted')fail(400,'A receipt PDF is available only for a posted invoice.');
+  if(String(payment.firm_id)!==String(inv.firm_id))fail(400,'The receipt issuer does not match the invoice issuer. Contact a Partner.');
+  const firm=one(await tx`select * from erp_private.firms where firm_id=${payment.firm_id}`),logoRow=(await tx`select mime_type,data_base64 from erp_private.firm_logos where firm_id=${payment.firm_id}`)[0];
+  const logo=logoRow?{mime_type:logoRow.mime_type,bytes:Uint8Array.from(atob(logoRow.data_base64),ch=>ch.charCodeAt(0))}:null;
+  const bytes=await receiptPdf({firm,logo,client:{name:inv.company_name,pin:inv.kra_pin},receipt:payment,invoiceNumber:inv.invoice_number},PDFLib);
+  let base='';for(let k=0;k<bytes.length;k+=16384)base+=String.fromCharCode(...bytes.subarray(k,k+16384));
+  await tx`insert into erp_private.audit_events(actor_auth_id,database_role,table_name,action,record_key,after_values) values(${a.auth_user_id},current_user,'payments','RECEIPT_PDF',${payment.payment_id},${tx.json({receipt_number:payment.receipt_number,firm_id:payment.firm_id})})`;
+  return {file_name:executiveFileName('RECEIPT','Receipt_'+payment.receipt_number,inv.company_name),mime_type:'application/pdf',base64:btoa(base)};
  }
  if(p.action==='invoice_pdf'){
   const i=one(await tx`select * from erp_private.invoices where invoice_id=${uuid(p.invoice_id)} and deleted_at is null`);await financial(tx,i.project_id,false);
   if(i.status==='Void')fail(400,'A void invoice has no PDF.');
   if(!PDFLib)fail(500,'Invoice PDF generation is not available.');
-  const firm=one(await tx`select legal_name,kra_pin,phone,email,physical_address,payment_instructions from erp_private.firms where firm_id=${i.firm_id}`),client=one(await tx`select company_name,kra_pin from erp_private.clients where client_id=${i.client_id}`);
+  const firm=one(await tx`select * from erp_private.firms where firm_id=${i.firm_id}`),client=one(await tx`select company_name,kra_pin from erp_private.clients where client_id=${i.client_id}`);
   const logoRow=(await tx`select mime_type,data_base64 from erp_private.firm_logos where firm_id=${i.firm_id}`)[0];
   const etims=(await tx`select etims_invoice_no,qr_url,etims_issued_on from erp_private.invoice_etims where invoice_id=${i.invoice_id}`)[0]||null;
   const paid=Number((await tx`select coalesce(sum(amount),0) paid from erp_private.payments where invoice_id=${i.invoice_id}`)[0].paid),credited=Number((await tx`select erp_private.invoice_credited(${i.invoice_id}) as c`)[0].c);
   // An issued invoice shows the balance fixed when it was posted; a draft shows today's balance as a preview.
   const bf=i.status==='Posted'&&i.brought_forward!=null?Number(i.brought_forward):await broughtForward(tx,i);
-  const bytes=await invoicePdf({firm,client:{name:client.company_name,pin:client.kra_pin},etims,logo:logoRow?{mime_type:logoRow.mime_type,bytes:Uint8Array.from(atob(logoRow.data_base64),c=>c.charCodeAt(0))}:null,invoice:{...i,paid_amount:paid,credited_amount:credited,brought_forward:bf}},PDFLib);
+  const service=(await tx`select s.service_name from erp_private.projects p join erp_private.services s using(service_code) where p.project_id=${i.project_id}`)[0];
+  const bytes=await invoicePdf({firm,service_name:service?.service_name,client:{name:client.company_name,pin:client.kra_pin},etims,logo:logoRow?{mime_type:logoRow.mime_type,bytes:Uint8Array.from(atob(logoRow.data_base64),c=>c.charCodeAt(0))}:null,invoice:{...i,paid_amount:paid,credited_amount:credited,brought_forward:bf}},PDFLib);
   let b='';for(let k=0;k<bytes.length;k+=16384)b+=String.fromCharCode(...bytes.subarray(k,k+16384));
   await tx`insert into erp_private.audit_events(actor_auth_id,database_role,table_name,action,record_key,after_values) values(${a.auth_user_id},current_user,'invoices','INVOICE_PDF',${i.invoice_id},${tx.json({status:i.status,invoice_number:i.invoice_number})})`;
-  return {file_name:(i.invoice_number?String(i.invoice_number).replace(/[^A-Za-z0-9]+/g,'_'):'Draft_invoice_'+String(i.invoice_id).slice(0,8))+'.pdf',mime_type:'application/pdf',base64:btoa(b),totals:invoiceTotals({...i,paid_amount:paid,credited_amount:credited,brought_forward:bf})};
+  return {file_name:executiveFileName('INVOICE',i.invoice_number||'Draft_invoice_'+String(i.invoice_id).slice(0,8),client.company_name),mime_type:'application/pdf',base64:btoa(b),totals:invoiceTotals({...i,paid_amount:paid,credited_amount:credited,brought_forward:bf})};
  }
  if(p.action==='firm_logo_set'){
   partner(a);const fid=uuid(p.firm_id);one(await tx`select firm_id from erp_private.firms where firm_id=${fid} and deleted_at is null`);
@@ -397,7 +413,18 @@ export async function suiteAction(tx:any,a:any,p:any):Promise<any>{
   const whole=section(all),firmIds=[...new Set([...all.map((r:any)=>r.firm_id),...advances.map((x:any)=>x.firm_id)])];
   const firms=combine?firmIds.map((id:any)=>{const f=names.get(id),sec=section(all.filter((r:any)=>r.firm_id===id)),held=round(advances.filter((x:any)=>x.firm_id===id).reduce((s:number,x:any)=>s+Number(x.balance),0));return {firm_id:id,firm_code:f?.firm_code||'',legal_name:f?.legal_name||'',opening:sec.opening,invoiced:sec.invoiced,paid:sec.paid,closing:sec.closing,advances_held:held,net_after_advances:round(sec.closing-held)};}).sort((x:any,y:any)=>x.firm_code.localeCompare(y.firm_code)):[];
   const advancesHeld=round(advances.reduce((s:number,x:any)=>s+Number(x.balance),0));
-  return {opening:whole.opening,closing:whole.closing,rows:whole.rows,currency:'KES',combined:combine,firms,advances,advances_held:advancesHeld,net_after_advances:round(whole.closing-advancesHeld)};
+  const result={opening:whole.opening,closing:whole.closing,rows:whole.rows,currency:'KES',combined:combine,firms,advances,advances_held:advancesHeld,net_after_advances:round(whole.closing-advancesHeld)};
+  if(p.output==='pdf'){
+   const client=one(await tx`select company_name,kra_pin from erp_private.clients where client_id=${cid}`);
+   const ids=[...new Set(firmIds.filter(Boolean))];
+   const profiles=ids.length?await tx`select f.*,l.mime_type,l.data_base64 from erp_private.firms f left join erp_private.firm_logos l using(firm_id) where f.firm_id=any(${tx.array(ids)}::uuid[])`:[];
+   const issuers=profiles.map(({mime_type,data_base64,...f}:any)=>({...f,logo:data_base64?{mime_type,bytes:Uint8Array.from(atob(data_base64),ch=>ch.charCodeAt(0))}:null}));
+   const selected=!combine&&firm?issuers.find((x:any)=>x.firm_id===firm):!combine&&issuers.length===1?issuers[0]:null;
+   const bytes=await statementPdf({statement:result,firm:selected,logo:selected?.logo,issuers,client:{name:client.company_name,pin:client.kra_pin},from,to},PDFLib);
+   let base='';for(let k=0;k<bytes.length;k+=16384)base+=String.fromCharCode(...bytes.subarray(k,k+16384));
+   return {file_name:executiveFileName('STATEMENT','',client.company_name,from,to),mime_type:'application/pdf',base64:btoa(base)};
+  }
+  return result;
  }
  if(p.action==='wip_report'){
   leader(a);return {rows:await tx`select p.project_id,p.client_id,p.handling_firm_id,p.project_name,b.agreed_fee,b.budgeted_hours,b.budgeted_cost,

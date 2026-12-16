@@ -101,7 +101,7 @@ test('billing from the previous system: checked, staged by Finance, approved by 
  const pdfLib=require('../supabase/functions/staff-workspace-v6/node_modules/pdf-lib');setPdfLib(pdfLib);
  const invoice=view.documents.find(d=>d.reference==='INV/T/001');
  const copy=await act('MANAGER2',{action:'prior_billing_pdf',doc_id:invoice.doc_id});
- assert.equal(copy.file_name,'INV_T_001_historical.pdf');
+ assert.equal(copy.file_name,'INV_T_001_UAT_FICTIONAL_ALPHA_LTD.pdf');
  assert.equal((await pdfLib.PDFDocument.load(Buffer.from(copy.base64,'base64'))).getPageCount(),1);
  await assert.rejects(()=>act('ASSISTANT',{action:'prior_billing_pdf',doc_id:invoice.doc_id}),/do not have access/);
  assert.equal(await docs(),5);

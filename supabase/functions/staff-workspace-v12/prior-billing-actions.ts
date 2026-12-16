@@ -4,7 +4,7 @@ import {checkWorkbookZip} from './workspace-rules.mjs';
 import {day,round} from './suite-rules.mjs';
 import {sheetRows} from './owner-batch-actions.ts';
 import {nextNumber,pdfLib} from './suite-actions.ts';
-import {invoicePdf} from './invoice-pdf.mjs';
+import {invoicePdf,receiptPdf,executiveFileName} from './invoice-pdf.mjs';
 import {checkPriorBilling,clientKey,PRIOR_SHEET,PRIOR_COLUMNS,MAX_PRIOR_ROWS} from './prior-billing-rules.mjs';
 // Billing brought over from the previous system. See migration 20261219160000_prior_billing.sql for what these records are and are not.
 // Stage: a person with the Finance right uploads the load file; every line is checked; one error and nothing is kept.
@@ -56,7 +56,20 @@ export async function priorBillingAction(tx:any,a:any,p:any):Promise<any>{
  if(p.action==='prior_billing_pdf'){
   await reader(tx);
   const lib=pdfLib();if(!lib)fail(500,'Invoice PDF generation is not available.');
-  const d=one(await tx`select d.*,c.company_name,c.kra_pin as current_pin,f.legal_name,f.kra_pin as firm_pin,
+  if(p.receipt_id){
+   const r=one(await tx`select r.*,d.reference as invoice_reference,c.company_name,c.kra_pin,to_jsonb(f) as firm_profile,l.mime_type,l.data_base64,
+    exists(select 1 from erp_private.prior_billing_receipts x where x.reverses_id=r.receipt_id) as reversed
+    from erp_private.prior_billing_receipts r join erp_private.prior_billing_documents d using(doc_id) join erp_private.clients c on c.client_id=r.client_id
+    join erp_private.firms f on f.firm_id=r.firm_id left join erp_private.firm_logos l on l.firm_id=r.firm_id
+    where r.receipt_id=${uuid(p.receipt_id)} and erp_private.firm_allowed(r.firm_id)`);
+   if(r.reverses_id||r.reversed)fail(400,'A reversed receipt has no active PDF.');
+   const firm=r.firm_profile||{},logo=r.data_base64?{mime_type:r.mime_type,bytes:Uint8Array.from(atob(r.data_base64),ch=>ch.charCodeAt(0))}:null;
+   const bytes=await receiptPdf({firm,logo,client:{name:r.company_name,pin:r.kra_pin},receipt:r,invoiceNumber:r.invoice_reference},lib);
+   let base='';for(let k=0;k<bytes.length;k+=16384)base+=String.fromCharCode(...bytes.subarray(k,k+16384));
+   await tx`insert into erp_private.audit_events(actor_auth_id,database_role,table_name,action,record_key,after_values) values(${a.auth_user_id},current_user,'prior_billing_receipts','PRIOR_RECEIPT_PDF',${r.receipt_id},${tx.json({receipt_number:r.receipt_number,firm_id:r.firm_id})})`;
+   return {file_name:executiveFileName('RECEIPT','Receipt_'+r.receipt_number,r.company_name),mime_type:'application/pdf',base64:btoa(base)};
+  }
+  const d=one(await tx`select d.*,c.company_name,c.kra_pin as current_pin,to_jsonb(f) as firm_profile,f.legal_name,f.kra_pin as firm_pin,
    f.payment_instructions,f.physical_address,f.phone,f.email,l.mime_type,l.data_base64,
    s.service_name,
    case when d.kind='Invoice' then erp_private.prior_billing_outstanding(d.doc_id) end as outstanding_balance
@@ -69,7 +82,7 @@ export async function priorBillingAction(tx:any,a:any,p:any):Promise<any>{
   const lines=(source.lines||[]).map((l:any)=>({description:l.description,quantity:l.quantity??null,unit_price:l.unit_price??null,total:l.net??null}));
   if(!lines.length)lines.push({description:'Invoice details unavailable',quantity:1,total:null});
   const bytes=await invoicePdf({
-   historical:true,service_name:d.service_name,firm:{legal_name:d.legal_name,kra_pin:d.firm_pin,payment_instructions:d.payment_instructions,physical_address:d.physical_address,phone:d.phone,email:d.email},
+   historical:true,service_name:d.service_name,firm:{...(d.firm_profile||{}),legal_name:d.legal_name,kra_pin:d.firm_pin,payment_instructions:d.payment_instructions,physical_address:d.physical_address,phone:d.phone,email:d.email},
    logo:d.data_base64?{mime_type:d.mime_type,bytes:Uint8Array.from(atob(d.data_base64),ch=>ch.charCodeAt(0))}:null,
    client:{name:source.customer_name||d.company_name,pin:source.customer_pin||d.current_pin},
    credit:d.kind==='Credit note'?{against:d.reverses_reference}:null,
@@ -79,7 +92,7 @@ export async function priorBillingAction(tx:any,a:any,p:any):Promise<any>{
   let b='';for(let k=0;k<bytes.length;k+=16384)b+=String.fromCharCode(...bytes.subarray(k,k+16384));
   await tx`insert into erp_private.audit_events(actor_auth_id,database_role,table_name,action,record_key,after_values)
    values(${a.auth_user_id},current_user,'prior_billing_documents','PRIOR_BILLING_PDF',${d.doc_id},${tx.json({reference:d.reference})})`;
-  return {file_name:String(d.reference).replace(/[^A-Za-z0-9]+/g,'_')+'_historical.pdf',mime_type:'application/pdf',base64:btoa(b)};
+  return {file_name:executiveFileName(d.kind==='Credit note'?'CREDIT_NOTE':'INVOICE',d.reference,d.company_name),mime_type:'application/pdf',base64:btoa(b)};
  }
  // Finance & Billing lists: every previous-system document and receipt, so the history reads on as one list.
  if(p.action==='prior_billing_list'){
