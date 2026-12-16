@@ -245,10 +245,13 @@ export async function executiveInvoicePdf(d,lib){
   [['Original Invoice',credit.against||'-',false],['Subtotal (VAT Exclusive)',money(invoiceTotals.net)+' KES',false],['VAT (16%)',money(invoiceTotals.vat)+' KES',false],['Total Credit Note Amount',money(invoiceTotals.total)+' KES',true]]:
   [['Subtotal (VAT Exclusive)',money(invoiceTotals.net)+' KES',false],['VAT (16%)',money(invoiceTotals.vat)+' KES',false],['Total Invoice Amount (VAT Inclusive)',money(invoiceTotals.total)+' KES',true],['Less: Payments / Credits Applied',money(invoiceTotals.paid+invoiceTotals.credited)+' KES',false],['Balance Due',money(invoiceTotals.due)+' KES',true]];
  const instructions=issuerPaymentText(firm,i.payment_terms),cardLines=instructions.flatMap(line=>wrapped(line,font,8.5,cardWidth-22));
- const cardHeight=Math.max(110,42+Math.max(1,cardLines.length)*11+(firm.invoice_signatory_name||firm.signatory_name?11:0)),summaryHeight=summaryRows.length*24;
+ const signatory=firm.invoice_signatory_name||firm.signatory_name||'';
+ const signatoryLines=signatory?wrapped('Authorised signatory: '+signatory,font,8.2,cardWidth-22):[];
+ const hasPaymentCard=cardLines.length>0||signatoryLines.length>0;
+ const cardHeight=hasPaymentCard?Math.max(110,42+(cardLines.length+signatoryLines.length)*11):0,summaryHeight=summaryRows.length*24;
  if(y-Math.max(cardHeight,summaryHeight)<92){page=nextPage(profile,pages);y=profile.H-184;}
  if(y-Math.max(cardHeight,summaryHeight)<92){y=profile.H-184;}
- drawPaymentCard(page,instructions,y,cardX,cardWidth,profile,lib,firm.invoice_signatory_name||firm.signatory_name);
+ if(hasPaymentCard)drawPaymentCard(page,instructions,y,cardX,cardWidth,profile,lib,signatory);
  drawSummary(page,summaryRows,summaryX,y,summaryWidth,profile,lib,'Balance Due');
  y-=Math.max(cardHeight,summaryHeight)+15;
  if(d.etims?.etims_invoice_no){
