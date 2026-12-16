@@ -102,7 +102,7 @@ function drawFooter(pages,profile,lib,closing){
   page.drawLine({start:{x:M,y:63},end:{x:W-M,y:63},thickness:1,color:hexColor(lib.rgb,COLORS.border)});
   const line1=(company+' � '+details).toUpperCase();
   drawWrapped(page,line1,M,50,W-2*M-55,7.1,font,COLORS.footer,lib,9);
-  placeRight(page,'PAGE '+(index+1)+' OF '+pages.length,W-M,22,7.2,font,COLORS.footer,lib);
+  placeRight(page,'Page '+(index+1)+' of '+pages.length,W-M,22,7.2,font,COLORS.footer,lib);
  });
 }
 function setDocumentInfo(doc,title,firm,when){
