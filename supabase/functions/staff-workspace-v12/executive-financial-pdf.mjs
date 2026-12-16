@@ -16,7 +16,7 @@ function placeRight(page,value,rightX,y,size,font,color,lib){
 }
 function wrapped(value,font,size,width){return wrap(font,size,textValue(value),width).filter(Boolean);}
 function historicalServiceDates(description){
- return description.replace(/\\b(\\d{1,2})\\/(\\d{1,2})\\/(\\d{4})\\s+to\\s+(\\d{1,2})\\/(\\d{1,2})\\/(\\d{4})\\b/gi,(range,a,b,y,c,d,z)=>{
+ return description.replace(/\b(\d{1,2})\/(\d{1,2})\/(\d{4})\s+to\s+(\d{1,2})\/(\d{1,2})\/(\d{4})\b/gi,(range,a,b,y,c,d,z)=>{
   const dayFirst=Number(a)>12||Number(c)>12,monthFirst=Number(b)>12||Number(d)>12;
   if(dayFirst===monthFirst)return range;
   const iso=(x,m,year)=>year+'-'+m.padStart(2,'0')+'-'+x.padStart(2,'0');
@@ -27,11 +27,11 @@ function historicalServiceDates(description){
 }
 function historicalDescription(value){
  return historicalServiceDates(String(value||'')
-  .replace(/\\b(?:historical copy|system[- ]generated|balance at import|(?:copy of the )?previous[- ]system record)\\b/gi,'')
-  .replace(/\\bbalance\\s+b\\s*\\/\\s*f\\b/gi,'')
-  .replace(/\\btax compilation\\s+(?:and|&)\\s+compliance(?: services)?\\b|\\btax comp\\b\\.?(?![\\w])/gi,'Tax Compilation & Compliance Services')
-  .split(/\\r?\\n/).map(line=>line.trim().replace(/^[\\s:|–—-]+|[\\s:|–—-]+$/g,''))
-  .filter(Boolean).join('\\n'));
+  .replace(/\b(?:historical copy|system[- ]generated|balance at import|(?:copy of the )?previous[- ]system record)\b/gi,'')
+  .replace(/\bbalance\s+b\s*\/\s*f\b/gi,'')
+  .replace(/\btax compilation\s+(?:and|&)\s+compliance(?: services)?\b|\btax comp\b\.?(?![\w])/gi,'Tax Compilation & Compliance Services')
+  .split(/\r?\n/).map(line=>line.trim().replace(/^[\s:|–—-]+|[\s:|–—-]+$/g,''))
+  .filter(Boolean).join('\n'));
 }
 function wrappedHeight(value,font,size,width,leading=11){return wrapped(value,font,size,width).length*leading;}
 function drawWrapped(page,value,x,y,width,size,font,color,lib,leading=11){
