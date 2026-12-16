@@ -122,7 +122,18 @@ jobs:
           supabase migration list --linked --password "$SUPABASE_DB_PASSWORD" | tee migration-list.txt
           supabase db push --linked --dry-run --include-all --password "$SUPABASE_DB_PASSWORD" 2>&1 | tee dry-run.txt
           # Discovery only. The apply step independently checks the entire migration history.
-          last=$(grep -oE '^[[:space:]]*[0-9]{14}[[:space:]]*\|[[:space:]]*[0-9]{14}' migration-list.txt | grep -oE '[0-9]{14}$' | sort | tail -1 || true)
+          last=$(node --input-type=module <<'NODE'
+          import {readLinkedMigrationHistory} from './scripts/verify-change-desk-migrations.mjs';
+          import {readFileSync,existsSync} from 'node:fs';
+          const version=readLinkedMigrationHistory({
+            projectRef:process.env.PROJECT_REF,password:process.env.SUPABASE_DB_PASSWORD,
+            poolerUrl:existsSync('supabase/.temp/pooler-url') ? readFileSync('supabase/.temp/pooler-url','utf8').trim() : '',
+            query:"select to_json(max(version)) from supabase_migrations.schema_migrations"
+          });
+          if(typeof version!=='string' || !/^[0-9]{14}$/.test(version)) throw Error('Missing production migration version');
+          console.log(version);
+          NODE
+          )
           pending=$(grep -oE '[0-9]{14}_[A-Za-z0-9_]+\.sql' dry-run.txt | sort -u || true)
           echo "Last applied: ${last:-none (new project)}"; echo "Pending: ${pending:-none}"
           LAST_APPLIED_MIGRATION="${last:-}" PENDING_MIGRATIONS="$pending" node scripts/production-migration-plan.mjs | tee -a "$GITHUB_OUTPUT"
