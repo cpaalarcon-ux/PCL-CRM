@@ -55,7 +55,7 @@ function drawHeader(page,profile,lib){
   const scale=Math.min(60/logo.width,46/logo.height,1);
   page.drawImage(logo,{x:logoX,y:logoY,width:logo.width*scale,height:logo.height*scale});
  }
- const nameX=logo?M+70:M,nameWidth=logo?CW-260:CW-205;
+ const nameX=logo?M+70:M,nameWidth=logo?CW-285:CW-205;
  const nameLines=wrapped(firm.legal_name||profile.issuerLabel||'PCL NEXUS',bold,11.5,Math.max(120,nameWidth));
  nameLines.slice(0,2).forEach((line,index)=>placeText(page,line,nameX,H-27-index*13,11.5,bold,COLORS.ink,lib));
  let leftY=H-(logo?56:48)-nameLines.slice(0,2).length*13;
@@ -297,7 +297,7 @@ export async function statementPdf(d,lib){
   const rowHeight=Math.max(23,Math.max(...cells.map(cell=>cell.lines.length))*10+8);
   if(y-rowHeight<105){page=nextPage(profile,pages);y=profile.H-184;drawHead();}
   page.drawLine({start:{x:profile.M,y:y-rowHeight},end:{x:profile.W-profile.M,y:y-rowHeight},thickness:.55,color:hexColor(lib.rgb,COLORS.border)});
-  cells.forEach((cell,index)=>cell.lines.slice(0,4).forEach((line,lineIndex)=>{
+  cells.forEach((cell,index)=>cell.lines.forEach((line,lineIndex)=>{
    const yy=y-13-lineIndex*9;
    if(cell.amountColumn)placeRight(page,line,xs[index]+widths[index]-4,yy,7.6,font,COLORS.ink,lib);
    else placeText(page,line,xs[index]+4,yy,7.6,font,COLORS.ink,lib);
