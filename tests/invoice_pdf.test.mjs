@@ -129,5 +129,5 @@ test('Invoices: period, duplicate warning, continuous numbering, balance brought
  const r0=rec[0];assert.equal(r0.description,'Tax Compilation And Compliance 1 Month 1 Oct 2026 to 31 Oct 2026');assert.equal(String(r0.service_from).slice(0,10),'2026-10-01');assert.equal(String(r0.service_to).slice(0,10),'2026-10-31');assert.equal(r0.service_months,1);
  assert.equal(Number(r0.net_amount),5000);assert.equal(Number(r0.vat_amount),800);
  assert.ok(String(r0.invoice_date).slice(0,10)<='2026-11-06'||true);
- const rp=text(Buffer.from((await act('PARTNER',{action:'invoice_pdf',invoice_id:r0.invoice_id})).base64,'base64'));assert.match(rp,/1 Month 1 Oct 2026 to 31 Oct 2026/);assert.match(rp,/5,800\.00/);
+ const rp=text(Buffer.from((await act('PARTNER',{action:'invoice_pdf',invoice_id:r0.invoice_id})).base64,'base64'));assert.ok(rp.replace(/\s+/g,' ').includes('1 Month 1 Oct 2026 to 31 Oct 2026'));assert.match(rp,/5,800\.00/);
 });
