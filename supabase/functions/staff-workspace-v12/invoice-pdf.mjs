@@ -1,3 +1,4 @@
+// PCL Nexus finance PDFs use the issuer-aware Executive Neutral renderer.
 // Invoice PDF: laid out by the ERP, not printed from the browser. Header with the firm's logo, name and contact line; invoice number
 // and date; Bill To; a lines table; a totals block (net, VAT, this invoice, paid, balance brought forward, total due); payment
 // instructions; and, once recorded, the eTIMS number and QR. A draft carries a DRAFT watermark. The same record gives the same bytes.
