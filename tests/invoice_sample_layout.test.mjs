@@ -12,13 +12,13 @@ test('a one-page invoice has no page number, no internal payment note, and the t
  const bytes=await make(base()),t=text(bytes);
  assert.equal((await PDFLib.PDFDocument.load(bytes)).getPageCount(),1);
  assert.doesNotMatch(t,/Page 1|not yet configured/);
- assert.match(t,/Net Amount[\s\S]*VAT[\s\S]*Current Invoice Amount[\s\S]*Amount Paid[\s\S]*Balance Brought Forward[\s\S]*Total Amount Due[\s\S]*Thank you for your continued trust/);
+ assert.match(t,/Subtotal \(VAT Exclusive\)[\s\S]*VAT \(16%\)[\s\S]*Total Invoice Amount \(VAT Inclusive\)[\s\S]*Less: Payments \/ Credits Applied[\s\S]*Balance Due[\s\S]*Thank you for your continued trust/);
  assert.doesNotMatch(t,/Due:/,'no due date is printed when none is set');
 });
 test('a due date still prints when one is set, and payment instructions and the eTIMS number appear when recorded',async()=>{
  const t=text(await make(base({firm:{...base().firm,payment_instructions:'Fictional Bank, Account 0000'},etims:{etims_invoice_no:'ETIMS-1',etims_issued_on:'2026-11-02'}})));
  const withDue=text(await make({...base(),invoice:{...base().invoice,due_date:'2026-11-15'}}));
- assert.match(withDue,/Due: /);assert.match(t,/Payment instructions/);assert.match(t,/eTIMS invoice no: ETIMS-1/);
+ assert.match(withDue,/DUE DATE[\s\S]*15 Nov 2026/);assert.match(t,/PAYMENT INSTRUCTIONS/);assert.match(t,/eTIMS invoice no: ETIMS-1/);
 });
 test('a long invoice runs to several pages and numbers them',async()=>{
  const bytes=await make(base({},40));const n=(await PDFLib.PDFDocument.load(bytes)).getPageCount();assert.ok(n>1);

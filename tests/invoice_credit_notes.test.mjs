@@ -96,7 +96,7 @@ test('Credit notes: prepared by a Manager, issued by a Partner, never beyond wha
  const before=await credited(invB);await run('PARTNER','credit_note_void',c3,{reason:'Issued against the wrong line'});assert.equal(before-await credited(invB),1160);
  await assert.rejects(run('PARTNER','credit_note_void',c3,{reason:'Again'}),/already void/);
  // ---- 8. the PDF is a credit note, marked until its eTIMS number is recorded ----------------------------------------------------------------------------------
- const pdf=await act('PARTNER',{action:'credit_note_pdf',credit_note_id:c4});assert.equal(Buffer.from(pdf.base64,'base64').subarray(0,4).toString(),'%PDF');assert.match(pdf.file_name,/^CN_VCQA_2026_00003\.pdf$/);
+ const pdf=await act('PARTNER',{action:'credit_note_pdf',credit_note_id:c4});assert.equal(Buffer.from(pdf.base64,'base64').subarray(0,4).toString(),'%PDF');assert.equal(pdf.file_name,'CN_VCQA_2026_00003_FICTIONAL_MLIMA_TRADERS.pdf');
  await assert.rejects(act('PARTNER',{action:'credit_note_pdf',credit_note_id:c3}),/void credit note/);
  // ---- 9. the workspace read lists credit notes and the credited amount ------------------------------------------------------------------------------------------------
  const ws=await as('PARTNER',()=>tx`select (select count(*)::int from erp_private.invoice_credit_notes) n,erp_private.invoice_credited(${invC}) c`);assert.deepEqual([ws[0].n,num(ws[0].c)],[4,3480]);
