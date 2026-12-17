@@ -101,7 +101,7 @@ test('billing from the previous system: checked, staged by Finance, approved by 
  const pdfLib=require('../supabase/functions/staff-workspace-v6/node_modules/pdf-lib');setPdfLib(pdfLib);
  const invoice=view.documents.find(d=>d.reference==='INV/T/001');
  const copy=await act('MANAGER2',{action:'prior_billing_pdf',doc_id:invoice.doc_id});
- assert.equal(copy.file_name,'INV_T_001_UAT_FICTIONAL_ALPHA_LTD.pdf');
+ assert.equal(copy.file_name,'INV-T-001-UAT FICTIONAL ALPHA LTD.pdf');
  assert.equal((await pdfLib.PDFDocument.load(Buffer.from(copy.base64,'base64'))).getPageCount(),1);
  await assert.rejects(()=>act('ASSISTANT',{action:'prior_billing_pdf',doc_id:invoice.doc_id}),/do not have access/);
  assert.equal(await docs(),5);
@@ -139,4 +139,16 @@ test('billing from the previous system: checked, staged by Finance, approved by 
  const st2=await stage('MANAGER',[L('Invoice','INV/T/050','UAT Fictional Beta',1160,{amount_still_due:1160})],'second.xlsx');
  assert.equal((await act('PARTNER',{action:'prior_billing_decide',batch_ref:st2.batch_ref,decision:'Discard',note:'Wrong month was exported'})).status,'Discarded');assert.equal(await docs(),5);
  assert.equal((await stage('MANAGER',[L('Invoice','INV/T/050','UAT Fictional Beta',1160,{amount_still_due:1160})],'second.xlsx')).status,'STAGED');
+
+ // A later imported invoice must include only older outstanding invoices for this client and firm.
+ // Earlier receipts and reversals are already reflected in the existing 600 outstanding, and the other client's 2320 is excluded.
+ const newer=await stage('MANAGER',[L('Invoice','INV/T/100','UAT Fictional Alpha Ltd',1500,{document_date:'2026-11-01',due_date:'2026-11-15',amount_still_due:1500,source_detail:JSON.stringify({lines:[{description:'November professional services'}]})})],'later_invoice.xlsx');
+ assert.equal(newer.status,'STAGED');await act('PARTNER',{action:'prior_billing_decide',batch_ref:newer.batch_ref,decision:'Approve',note:'Checked against the carried-forward statement'});
+ const later=(await act('MANAGER2',{action:'prior_billing_client',client_id:C})).documents.find(d=>d.reference==='INV/T/100');
+ const laterPdf=await act('MANAGER2',{action:'prior_billing_pdf',doc_id:later.doc_id});
+ assert.equal(laterPdf.file_name,'INV-T-100-UAT FICTIONAL ALPHA LTD.pdf');
+ assert.deepEqual([laterPdf.payment_summary.currentDue,laterPdf.payment_summary.previousDue,laterPdf.payment_summary.totalDue],[1500,600,2100]);
+ assert.equal(Number(later.total_amount),1500,'no change to posted imported invoice');
+ const earlierCopy=await act('MANAGER2',{action:'prior_billing_pdf',doc_id:inv1.doc_id});
+ assert.equal(earlierCopy.payment_summary.previousDue,0,'same-day and later invoices are not previous balances');
 });

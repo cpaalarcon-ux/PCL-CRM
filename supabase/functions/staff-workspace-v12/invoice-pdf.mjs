@@ -5,6 +5,7 @@
 import {qrMatrix,safe,wrap} from './letter-pdf.mjs';
 import {formatDay} from './suite-rules.mjs';
 import {executiveInvoicePdf,receiptPdf,statementPdf,executiveFileName} from './executive-financial-pdf.mjs';
+import {invoicePaymentSummary} from './invoice-payment-summary.mjs';
 const money=v=>Number(v||0).toLocaleString('en-KE',{minimumFractionDigits:2,maximumFractionDigits:2});
 export const ETIMS_WATERMARK='DRAFT - NOT A VALID KRA eTIMS TAX INVOICE';
 export const ETIMS_CREDIT_WATERMARK='NOT YET RECORDED AS A KRA eTIMS CREDIT NOTE';
@@ -54,8 +55,8 @@ function priorDescription(value) {
   .filter(Boolean).join('\n'));
 }
 export function invoiceTotals(i){
- const net=Number(i.net_amount),vat=Number(i.vat_amount),total=Math.round((net+vat+Number.EPSILON)*100)/100,paid=Number(i.paid_amount||0),credited=Number(i.credited_amount||0),bf=Number(i.brought_forward||0);
- return {net,vat,total,paid,credited,brought_forward:bf,due:Math.round((total-paid-credited+bf+Number.EPSILON)*100)/100};
+ const s=invoicePaymentSummary(i);
+ return {net:s.net,vat:s.vat,total:s.total,paid:s.paid,credited:s.credited,brought_forward:s.previousDue,due:s.totalDue};
 }
 export async function invoicePdf(d,PDFLib){ return executiveInvoicePdf(d,PDFLib); }
 export {receiptPdf,statementPdf,executiveFileName};
