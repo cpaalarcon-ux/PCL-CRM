@@ -34,7 +34,7 @@ import {createOwnerMatrixUI} from './staff-owner-matrix.mjs?v=20261117-actions-v
 import {createMyApprovalsUI} from './staff-my-approvals.mjs?v=20261118-approval-board-v1&tax=20261125-v1&rev=20261119-nav&bf=20261210-starter-proposals&review=20261122-v1&bulk=20261122-v1';
 import {createResourcesUI} from './staff-resources.mjs?v=20261214-codes-v1&item-search=1';
 import {createInternalCodesUI} from './staff-internal-codes.mjs?v=20261214-v1';
-import {createTaxAreaUI} from './staff-tax-area.mjs?v=20261217-taxarea-v2';
+import {createTaxAreaUI} from './staff-tax-area.mjs?v=20261217-taxarea-v3';
 import {createDueBacklogUI} from './staff-due-backlog.mjs?v=20261112-resources-v1';
 import {createCreditUI,snapshotsView} from './staff-credits.mjs?v=20261116-whtvat-v1';
 import {createDocumentReviewUI} from './staff-document-review.mjs?v=20261110-taxrole-v3&retention=2';
@@ -59,7 +59,7 @@ const suitePermissions={
  'invoice-print':'invoice_pdf','invoice-email':'invoice_pdf','invoice-whatsapp':'invoice_pdf','invoice-share':'invoice_pdf',
  'credit-open':'credit_note_pdf','credit-print':'credit_note_pdf','credit-email':'credit_note_pdf','credit-whatsapp':'credit_note_pdf','credit-share':'credit_note_pdf',
  'prior-list':'prior_billing_list','prior-open':'prior_billing_list','prior-receipt-open':'prior_billing_list','priorreceipt-print':'prior_billing_list','priorreceipt-pdf':'prior_billing_list','priorreceipt-email':'prior_billing_list','priorreceipt-whatsapp':'prior_billing_list','priorreceipt-share':'prior_billing_list',
- 'priordoc-print':'prior_billing_pdf','priordoc-email':'prior_billing_pdf','priordoc-whatsapp':'prior_billing_pdf','priordoc-share':'prior_billing_pdf','internal-code':'internal_code_list',
+ 'priordoc-print':'prior_billing_pdf','priordoc-email':'prior_billing_pdf','priordoc-whatsapp':'prior_billing_pdf','priordoc-share':'prior_billing_pdf','internal-code':'internal_code_list','tax-payment-link':'tax_payment_link',
 };
 const financeSections=[['Invoices','invoice.view'],['Credit notes','creditnote.view'],['Payments','receipt.view'],['Recurring fees','fee.view'],['Statements','statement.view'],['Petty cash','pettycash.view'],['Budgets & WIP','wip.view']];
 export function createSuiteUI(ctx){
@@ -108,7 +108,7 @@ export function createSuiteUI(ctx){
  const internalCodes=createInternalCodesUI({request,esc,modal});
  // Tax & Returns working area, step 1 (17 Dec 2026): compliance calendar and the iTax-style client tax area (read only).
  // "Prepare this return" opens the existing New tax period form, filled in for the chosen client, obligation and period.
- const taxArea=createTaxAreaUI({request,esc,button,clientOptions,canPrepare:()=>d().me.category_code!=='INTERN',canAmend:()=>leader(),prepare:async x=>{
+ const taxArea=createTaxAreaUI({request,esc,button,clientOptions,canPrepare:()=>d().me.category_code!=='INTERN',canAmend:()=>leader(),canLink:()=>!['INTERN','ADMIN'].includes(d().me.category_code)&&suiteAllowed('tax-payment-link'),prepare:async x=>{
   await act('tax-new');const f=$('#editForm');if(!f)return;
   const mine=ctx.filtered().projects.filter(p=>p.client_id===x.client_id),pick=mine.find(p=>p.service_code==='TAX-COMP')||mine[0];
   if(pick&&[...f.elements.project_id.options].some(o=>o.value===pick.project_id))f.elements.project_id.value=pick.project_id;
