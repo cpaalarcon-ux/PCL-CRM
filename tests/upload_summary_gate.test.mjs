@@ -9,7 +9,7 @@ const root=path.resolve(import.meta.dirname,'..'),db=new PGlite(),id=()=>crypto.
 const tx=async(parts,...v)=>{const sql=parts.reduce((s,p,i)=>s+p+(i<v.length?'$'+(i+1):''),'');return (await db.query(sql,v)).rows;};tx.json=x=>JSON.stringify(x);tx.array=x=>'{'+x.join(',')+'}';
 async function as(role,fn){const a=actors[role];await db.exec('begin');try{await db.query(`select set_config('request.jwt.claims',$1,true)`,[JSON.stringify({sub:a.auth_user_id,session_id:a.session})]);await db.exec('set local role erp_api');const r=await fn(a);await db.exec('commit');return r;}catch(e){await db.exec('rollback');throw e;}}
 const sum=(role,p={})=>as(role,a=>purchaseAccountsAction(tx,a,{project_id:P,action:'purchase_accounts_summary',...p}));
-const submit=(role,CASE)=>as(role,async a=>taxAction(tx,a,{action:'tax_submit',case_id:CASE,revision:(await tx`select revision from erp_private.tax_cases where case_id=${CASE}`)[0].revision}));
+const submit=(role,CASE)=>as(role,async a=>taxAction(tx,a,{action:'tax_submit',return_note:'Fictional return note for the reviewer.',case_id:CASE,revision:(await tx`select revision from erp_private.tax_cases where case_id=${CASE}`)[0].revision}));
 
 test('the gate rules: fingerprint, which cases are held, and the message',()=>{
  const s=summariseRows([{route:2,account_code:'61000',amount:100},{account_code:null,note_code:'NO_CODES',amount:5}]);

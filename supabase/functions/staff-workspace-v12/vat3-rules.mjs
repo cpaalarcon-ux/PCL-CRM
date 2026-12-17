@@ -10,11 +10,16 @@ export function treatmentOf(key){
  if(k.includes('ZERO'))return 'Zero-rated';
  if(k.includes('EXEMPT'))return 'Exempt';
  if(k.includes('OUTSIDE'))return 'Outside scope';
- if(k.includes('STANDARD')||k.includes('PETROLEUM'))return 'Standard';
+ // Petroleum products (and any other 8% rule) go to the reduced-rate sections C and G, not with the 16% sales.
+ if(k.includes('PETROLEUM')||/(^|_)8($|_)/.test(k))return 'Reduced 8%';
+ if(k.includes('STANDARD'))return 'Standard';
  return 'Unclassified';
 }
-export const SALES_SCHEDULES=[['B','Standard','Sales at the standard rate'],['C','Zero-rated','Zero-rated sales'],['D','Exempt','Exempt sales'],['E','Outside scope','Sales outside VAT scope']];
-export const PURCHASE_SCHEDULES=[['F','Standard','Local purchases at the standard rate'],['H','Zero-rated','Zero-rated purchases'],['I','Exempt','Exempt purchases'],['I','Outside scope','Purchases outside VAT scope']];
+// Sections follow the KRA VAT3 return (and its CSV templates): sales B 16%, C 8%, D1 zero-rated, E exempt; purchases F 16%, G 8%,
+// H zero-rated, I exempt. Supplies outside the scope of VAT have no VAT3 section, so they are listed on their own sheet for reference.
+export const SALES_SCHEDULES=[['B','Standard','Sales at 16%'],['C','Reduced 8%','Sales at 8%'],['D1','Zero-rated','Zero-rated sales'],['E','Exempt','Exempt sales']];
+export const PURCHASE_SCHEDULES=[['F','Standard','Purchases at 16%'],['G','Reduced 8%','Purchases at 8%'],['H','Zero-rated','Zero-rated purchases'],['I','Exempt','Exempt purchases']];
+export const OUTSIDE_SCOPE_SHEET='Outside scope (not on VAT3)';
 const salesHead=['PIN of purchaser','Name of purchaser','Invoice date','Invoice number','Description','Taxable value (KES)','Amount of VAT (KES)','VAT rule'];
 const purchaseHead=['PIN of supplier','Name of supplier','Invoice date','Invoice number','Description','Taxable value (KES)','Input VAT in source (KES)','Claim %','Input VAT claimed (KES)','VAT rule'];
 export function vat3Schedules({rows,result,inputs}){
@@ -31,18 +36,11 @@ export function vat3Schedules({rows,result,inputs}){
   }
  }
  const sheets=[],sum=(list,i)=>kes(list.reduce((s,x)=>s+cents(x.line[i]),0));
- const sectionRows=(list,defs,head,vatIdx)=>{
-  for(const [letter,treat,label] of defs){
-   const mine=list.filter(x=>x.treat===treat);
-   const name=`${letter} ${label.trim()}`.slice(0,31),existing=sheets.find(s=>s[0]===name);
-   if(existing)continue;
-   sheets.push([name,head,[...mine.map(x=>x.line),['','TOTAL','','','',sum(mine,5),sum(mine,vatIdx),...(head===purchaseHead?['',sum(mine,8)]:[]),'']]]);
-  }
- };
- // Purchases under I share one letter: put exempt and outside-scope lines on the same sheet.
- sectionRows(sales,SALES_SCHEDULES,salesHead,6);
- const f=purchases.filter(x=>x.treat==='Standard'),h=purchases.filter(x=>x.treat==='Zero-rated'),i=purchases.filter(x=>['Exempt','Outside scope'].includes(x.treat));
- for(const [name,list] of [['F Local purchases standard',f],['H Zero-rated purchases',h],['I Exempt and outside scope',i]])sheets.push([name,purchaseHead,[...list.map(x=>x.line),['','TOTAL','','','',sum(list,5),sum(list,6),'',sum(list,8),'']]]);
+ const total=(list,head,vatIdx)=>['','TOTAL','','','',sum(list,5),sum(list,vatIdx),...(head===purchaseHead?['',sum(list,8)]:[]),''];
+ for(const [letter,treat,label] of SALES_SCHEDULES){const mine=sales.filter(x=>x.treat===treat);sheets.push([`${letter} ${label}`.slice(0,31),salesHead,[...mine.map(x=>x.line),total(mine,salesHead,6)]]);}
+ for(const [letter,treat,label] of PURCHASE_SCHEDULES){const mine=purchases.filter(x=>x.treat===treat);sheets.push([`${letter} ${label}`.slice(0,31),purchaseHead,[...mine.map(x=>x.line),total(mine,purchaseHead,6)]]);}
+ const outS=sales.filter(x=>x.treat==='Outside scope'),outP=purchases.filter(x=>x.treat==='Outside scope');
+ sheets.push([OUTSIDE_SCOPE_SHEET,['Side',...purchaseHead],[...outS.map(x=>['Sales',...x.line.slice(0,7),'','',x.line[7]]),...outP.map(x=>['Purchases',...x.line])]]);
  const rc=Number(inputs?.reverse_charge||0),wh=Number(inputs?.withholding_credit||0);
  sheets.push(['J Imported services',['Description','VAT on imported services under reverse charge (KES)'],[[rc?'Reverse charge declared on the case':'None declared',kes(cents(rc))]]]);
  sheets.push(['K Payments',['Note'],[['Payments of VAT made in the period are recorded in the KRA payment workflow (PRN), not in this ERP schedule.']]]);
@@ -52,8 +50,8 @@ export function vat3Schedules({rows,result,inputs}){
  const outputDiff=kes(standardSales-cents(result?.output)),inputDiff=kes(purchaseClaim-cents(result?.eligible_input));
  const R=result||{};
  sheets.push(['M-O Summary',['Line','KES'],[
-  ['Output VAT (schedules B to E)',kes(standardSales)],['Output VAT per tax case',R.output??''],['Difference',outputDiff],
-  ['Input VAT claimed (schedules F, H, I)',kes(purchaseClaim)],['Eligible input VAT per tax case',R.eligible_input??''],['Difference',inputDiff],
+  ['Output VAT (sections B to E)',kes(standardSales)],['Output VAT per tax case',R.output??''],['Difference',outputDiff],
+  ['Input VAT claimed (sections F to I)',kes(purchaseClaim)],['Eligible input VAT per tax case',R.eligible_input??''],['Difference',inputDiff],
   ['Reverse charge (J)',R.reverse_charge??0],['Opening credit brought forward',R.opening_credit??0],['VAT withheld credit (L)',R.withholding_credit??0],['Adjustments',R.adjustments??0],
   ['Net VAT',R.net??''],['VAT payable',R.payable??''],['Credit carried forward',R.carry_forward??'']]]);
  const issues=[];

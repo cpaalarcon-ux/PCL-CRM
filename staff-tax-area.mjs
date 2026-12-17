@@ -52,7 +52,7 @@ export function periodListHtml(groups,selectedKey,{esc=defaultEsc}={}){
 }
 
 // The right pane. `button` is the suite's button helper, so opening, preparing and amending go through the existing screens and rights.
-export function periodDetailHtml(p,{esc=defaultEsc,button=()=>'',canPrepare=false,canAmend=false}={}){
+export function periodDetailHtml(p,{esc=defaultEsc,button=()=>'',canPrepare=false,canAmend=false,form=null}={}){
  if(!p)return '<p class="muted">Choose a period on the left to see its return.</p>';
  const facts=[['Obligation',p.label],['Period',`${p.starts_on} to ${p.ends_on}`],['KRA due date',p.due_on?`${p.due_on}${p.due_confirmed?' (confirmed on iTax)':' (statutory date, not yet confirmed on iTax)'}`:'Within days of each payment (no fixed period date)'],
   ['Status',null],['Filed on',p.filed_on||'Not filed'],['iTax acknowledgment no.',p.itax_reference||'—'],['Payment reference (PRN)',p.prn||'—']];
@@ -64,7 +64,28 @@ export function periodDetailHtml(p,{esc=defaultEsc,button=()=>'',canPrepare=fals
   <dl class="facts">${facts.map(([k,v])=>`<dt>${esc(k)}</dt><dd>${v===null?stateBadge(p,esc):esc(v)}</dd>`).join('')}</dl>
   ${p.nil_declared?'<p class="info">The client declared there was nothing to report for this period on at least one source. A nil return still needs a reviewed and filed tax period.</p>':''}
   ${amendments}
+  ${returnFormHtml(form,{esc,button,caseId:p.latest_case_id})}
   <p class="muted">Figures, schedules, review and filing are in the return’s filing pack. Its data comes only from records already reviewed or posted through the existing intake screens (Excel import, direct entry, credit register).</p>`;
+}
+
+// Return form by iTax section (step 2): sections with where each figure comes from, the return summary, internal checks and the
+// blockers that stop Submit. Read only: a wrong figure is corrected on its intake screen, reached from the filing pack.
+export function returnFormHtml(f,{esc=defaultEsc,button=()=>'',caseId=''}={}){
+ if(!f)return '';
+ if(f.loading)return '<p class="muted">Loading the return form…</p>';
+ if(f.error)return `<p class="info">${esc(f.error)}</p>`;
+ const n=v=>v==null?'—':esc(new Intl.NumberFormat('en-KE',{minimumFractionDigits:2,maximumFractionDigits:2}).format(Number(v)));
+ const isVat=f.form==='VAT3';
+ const sections=f.sections.map(x=>`<tr><th scope="row">${esc(x.section)}<small>${esc(x.label)}</small></th>${isVat?`<td>${esc(String(x.lines))}</td><td>${x.taxable==null?'':n(x.taxable)}</td><td>${n(x.claimed??x.vat)}</td>`:`<td>${esc(String(x.lines))} figures</td>`}<td>${esc(x.comes_from?.screen||'')}<small>${esc(x.comes_from?.detail||'')}</small></td></tr>`).join('');
+ const head=isVat?'<tr><th>Section</th><th>Lines</th><th>Taxable value</th><th>VAT (claimed for purchases)</th><th>Comes from</th></tr>':'<tr><th>Part</th><th>Figures</th><th>Comes from</th></tr>';
+ const summary=f.summary.map(x=>`<tr><th scope="row">${esc(x.label)}</th><td>${n(x.value)}</td></tr>`).join('');
+ const checks=f.checks.length?`<h4>Internal checks</h4><ul class="tax-checks">${f.checks.map(c=>`<li><span class="badge ${c.ok?'good':'bad'}">${c.ok?'Pass':'Check'}</span> ${esc(c.label)} <small>${esc(c.detail)}</small></li>`).join('')}</ul>`:'';
+ const blockers=f.blockers.length?`<div class="tax-blockers" role="alert"><h4>Before this return can be submitted (${esc(String(f.blocker_count))})</h4>${f.blockers.map(g=>`<p><b>${esc(g.label)}</b></p><ul>${g.items.map(i=>`<li>${esc(i)}</li>`).join('')}</ul>`).join('')}<p class="muted">Clear these on the intake screens and in the filing pack. ${button('tax-open','Open the filing pack',caseId)}</p></div>`:
+  ['Draft','Returned'].includes(f.status)?'<p class="info">No blockers: the preparer can submit this return for review, with a return note.</p>':'';
+ return `<div class="tax-return-form"><h4>${esc(isVat?'VAT3 return by section':`${f.kind} return`)}${f.nil?' <span class="badge">Nil return</span>':''}</h4>
+  <div class="scroll"><table><thead>${head}</thead><tbody>${sections}</tbody></table></div>${isVat&&f.outside_scope_lines?`<p class="muted">${esc(String(f.outside_scope_lines))} line(s) are outside the scope of VAT and are not on the VAT3 return.</p>`:''}
+  ${summary?`<div class="scroll"><table><thead><tr><th>Return summary</th><th>KES</th></tr></thead><tbody>${summary}</tbody></table></div>`:''}${checks}${blockers}
+  ${f.return_note?`<p><b>Preparer’s return note:</b> ${esc(f.return_note)}</p>`:''}</div>`;
 }
 
 export function ledgerHtml(x,{esc=defaultEsc}={}){
@@ -95,7 +116,7 @@ export function paymentsHtml(x,{esc=defaultEsc}={}){
 
 export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOptions=()=>[],canPrepare=()=>false,canAmend=()=>false,prepare=async()=>{},doc=globalThis.document}={}){
  const nowMonth=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi'}).format(new Date()).slice(0,7);
- let tab=AREA_TABS[0],itab='Returns',clientId='',year='',month=nowMonth(),selected='',area=null,calendar=null;
+ let tab=AREA_TABS[0],itab='Returns',clientId='',year='',month=nowMonth(),selected='',area=null,calendar=null;const forms=new Map();
  const host=()=>doc?.querySelector?.('#taxAreaCard');
  const tabBar=(name,values,current)=>`<div class="actions subnav" role="tablist">${values.map(v=>`<button type="button" role="tab" aria-selected="${v===current}" class="${v===current?'primary':''}" data-taxarea="${name}" data-id="${esc(v)}">${esc(v)}</button>`).join('')}</div>`;
  function shell(scopeClientId=''){
@@ -112,7 +133,8 @@ export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOpti
    <p>${s.overdue?`<span class="badge bad">${esc(String(s.overdue))} overdue</span> `:''}${s.returned?`<span class="badge bad">${esc(String(s.returned))} returned</span> `:''}${s.awaiting_review?`<span class="badge warn">${esc(String(s.awaiting_review))} awaiting review</span> `:''}${s.awaiting_filing?`<span class="badge warn">${esc(String(s.awaiting_filing))} awaiting filing</span> `:''}${s.next_due?`<span class="badge info">Next due ${esc(s.next_due.due_on)} · ${esc(s.next_due.label)}</span>`:''}</p></div>`;
   let body='';
   if(itab==='Profile & obligations')body=registerHtml(area,{esc});
-  else if(itab==='Returns'){const p=findPeriod(selected);body=`<div class="tax-two-pane"><nav class="tax-pane-list" aria-label="Return periods">${periodListHtml(area.groups,selected,{esc})}</nav><div class="tax-pane-detail">${periodDetailHtml(p,{esc,button,canPrepare:canPrepare(),canAmend:canAmend()})}</div></div>`;}
+  else if(itab==='Returns'){const p=findPeriod(selected);body=`<div class="tax-two-pane"><nav class="tax-pane-list" aria-label="Return periods">${periodListHtml(area.groups,selected,{esc})}</nav><div class="tax-pane-detail">${periodDetailHtml(p,{esc,button,canPrepare:canPrepare(),canAmend:canAmend(),form:p?.latest_case_id?forms.get(p.latest_case_id)||{loading:true}:null})}</div></div>`;
+   if(p?.latest_case_id&&!forms.has(p.latest_case_id))void loadForm(p.latest_case_id);}
   else if(itab==='Payments')body=paymentsHtml(area,{esc});
   else if(itab==='Ledger')body=ledgerHtml(area,{esc});
   else if(itab==='Certificates')body=certificatesHtml(area,{esc});
@@ -125,6 +147,11 @@ export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOpti
   h.innerHTML=`<div class="section-head"><div><h2>Tax working area</h2><p class="muted">The firm’s compliance calendar and each client’s tax area, laid out like iTax. Read only: returns are prepared, reviewed, filed and amended in their filing packs.</p></div></div>${tabBar('tab',AREA_TABS,tab)}${body}`;
   h.querySelector('[data-taxarea-client]')?.addEventListener('change',e=>{clientId=e.target.value;year='';area=null;selected='';void paint();});
   h.querySelector('[data-taxarea-year]')?.addEventListener('change',e=>{year=e.target.value;area=null;selected='';void paint();});
+ }
+ async function loadForm(caseId){
+  forms.set(caseId,{loading:true});
+  try{forms.set(caseId,await request({action:'tax_return_form_read',case_id:caseId}));}catch(e){forms.set(caseId,{error:e?.message||'The return form could not be loaded.'});}
+  if(findPeriod(selected)?.latest_case_id===caseId)render();
  }
  function fail(e){const h=host();if(h)h.innerHTML=`<h2>Tax working area</h2>${tabBar('tab',AREA_TABS,tab)}<p class="error" role="alert">${esc(e?.message||'The tax working area could not be loaded.')}</p>`;}
  async function paint(){
@@ -146,6 +173,6 @@ export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOpti
  }
  doc?.addEventListener?.('click',async e=>{const b=e.target.closest?.('[data-taxarea]');if(!b||!host()?.contains(b))return;try{await handle(b.dataset.taxarea,b.dataset.id);}catch(err){fail(err);}});
  // A saved change elsewhere (a new period, a review) makes the cached view stale.
- const refresh=()=>{area=null;calendar=null;};
- return {shell,paint,handle,refresh,state:()=>({tab,itab,clientId,year,month,selected})};
+ const refresh=()=>{area=null;calendar=null;forms.clear();};
+ return {shell,paint,handle,refresh,loadForm,state:()=>({tab,itab,clientId,year,month,selected})};
 }

@@ -107,7 +107,7 @@ test('the client tax area screens render read only and route actions to the exis
  const calls=[],prepared=[];const ui=createTaxAreaUI({esc,doc,request:async p=>{calls.push(p.action);return p.action==='tax_area_read'?{...area,years:[2026],groups,summary:areaSummary(groups,'2026-12-17')}:cal;},prepare:async x=>prepared.push(x)});
  await ui.paint();await ui.handle('open-client','c1');await ui.handle('prepare',sep.key);
  assert.deepEqual(prepared,[{client_id:'c1',kind:'VAT',starts_on:'2026-09-01',ends_on:'2026-09-30',due_on:'2026-10-20'}]);
- assert.ok(calls.every(a=>['tax_area_read','tax_calendar_read'].includes(a)));
+ assert.ok(calls.every(a=>['tax_area_read','tax_calendar_read','tax_return_form_read'].includes(a)));
  assert.match(host.innerHTML,/Profile &amp; obligations|Profile & obligations/);assert.match(host.innerHTML,/tax-two-pane/);assert.equal(ui.state().tab,'Client tax area');
 });
 
@@ -116,12 +116,12 @@ test('wiring: read-only actions, rights, access area, page and cache keys; intak
  assert.match(idx,/import \{taxAreaAction\} from '\.\/tax-area-actions\.ts'/);assert.match(idx,/const taxArea=await taxAreaAction\(tx,a,p\)/);
  assert.doesNotMatch(act,/\b(insert|update|delete)\s+(into|erp_private|from)/i,'the working area never writes');
  assert.match(act,/erp_private\.client_allowed/);assert.match(act,/erp_private\.project_allowed/);
- const row=ACTION_RIGHTS.find(r=>r.code==='taxarea.view');assert.ok(row);assert.deepEqual(row.routes,['tax_area_read','tax_calendar_read']);assert.equal(row.area,'projects');
+ const row=ACTION_RIGHTS.find(r=>r.code==='taxarea.view');assert.ok(row);assert.deepEqual(row.routes,['tax_area_read','tax_calendar_read','tax_return_form_read']);assert.equal(row.area,'projects');
  assert.ok(!row.roles.includes('ADMIN'));assert.ok(row.roles.includes('INTERN')||row.roles.includes('ASSISTANT'));
  assert.equal(areaForStaffAction('tax_area_read'),'projects');assert.equal(areaForStaffAction('tax_calendar_read'),'projects');
  assert.equal(rd('staff-action-rights.mjs'),rd('supabase/functions/staff-workspace-v12/staff-action-rights.mjs'));
- const su=rd('staff-suite.mjs');assert.match(su,/staff-tax-area\.mjs\?v=20261217-taxarea-v1/);assert.match(su,/\$\{taxArea\.shell\(areaClient\)\}/);assert.match(su,/void taxArea\.paint\(\)/);
- assert.match(rd('staff-pilot.mjs'),/staff-suite\.mjs\?v=20261119-fixes-v1[^']*&taxarea=20261217-v1'/);assert.match(rd('staff-pilot.html'),/taxarea=1/);assert.match(rd('staff-pilot-auth.js'),/taxarea=1/);
+ const su=rd('staff-suite.mjs');assert.match(su,/staff-tax-area\.mjs\?v=20261217-taxarea-v\d+/);assert.match(su,/\$\{taxArea\.shell\(areaClient\)\}/);assert.match(su,/void taxArea\.paint\(\)/);
+ assert.match(rd('staff-pilot.mjs'),/staff-suite\.mjs\?v=20261119-fixes-v1[^']*&taxarea=20261217-v\d+'/);assert.match(rd('staff-pilot.html'),/taxarea=\d+/);assert.match(rd('staff-pilot-auth.js'),/taxarea=\d+/);
  for(const f of ['tax-area-actions.ts','tax-area-rules.mjs'])assert.doesNotMatch(rd('supabase/functions/staff-workspace-v12/'+f),/tax_import_core|kra_csv|crosswalk/,'no intake logic is touched or compared');
  assert.doesNotMatch(rd('staff-tax-area.mjs'),/pre-?filled|Difference/i,'no KRA pre-filled comparison anywhere');
 });

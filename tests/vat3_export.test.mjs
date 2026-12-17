@@ -17,8 +17,8 @@ test('the workbook has the schedules and agrees to the case result',async()=>{
  assert.match(f.name,/^VAT3_Schedules_2026-09-01_2026-09-30_11111111\.xlsx$/);
  const book=new ExcelJS.Workbook();await book.xlsx.load(Buffer.from(f.bytes));
  const names2=book.worksheets.map(w=>w.name);
- for(const n of ['Start Here','B Sales at the standard rate','C Zero-rated sales','F Local purchases standard','M-O Summary'])assert.ok(names2.includes(n),n+' is present: '+names2.join(', '));
- const b=book.getWorksheet('B Sales at the standard rate');assert.equal(b.getRow(2).getCell(4).value,'S1');assert.equal(Number(b.getRow(3).getCell(7).value),240,'total row');
+ for(const n of ['Start Here','B Sales at 16%','C Sales at 8%','D1 Zero-rated sales','F Purchases at 16%','M-O Summary'])assert.ok(names2.includes(n),n+' is present: '+names2.join(', '));
+ const b=book.getWorksheet('B Sales at 16%');assert.equal(b.getRow(2).getCell(4).value,'S1');assert.equal(Number(b.getRow(3).getCell(7).value),240,'total row');
  assert.match(book.getWorksheet('Start Here').getSheetValues().flat().join('|'),/Schedules agree to the tax case/);
  const bad=await vat3File(c,client,names,rows,{...result,output:100},true),b2=new ExcelJS.Workbook();await b2.xlsx.load(Buffer.from(bad.bytes));
  assert.match(b2.getWorksheet('Start Here').getSheetValues().flat().join('|'),/REVIEW REQUIRED/);

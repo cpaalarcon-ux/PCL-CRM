@@ -963,3 +963,5 @@ html{scroll-padding-top:calc(var(--detail-bar-h,0px) + .5rem)}
 .tax-period.on{border-color:var(--brand,#1d4ed8);background:#f3f6fd}
 #taxAreaCard .facts{display:grid;grid-template-columns:max-content 1fr;gap:4px 16px}#taxAreaCard .facts dt{font-weight:600}#taxAreaCard .facts dd{margin:0}
 @media (max-width:760px){.tax-two-pane{grid-template-columns:1fr}.tax-pane-list{border-right:0;max-height:none}}
+.tax-return-form{margin-top:14px}.tax-return-form td small,.tax-return-form th small{display:block;color:#5b6470;font-weight:400}
+.tax-checks{list-style:none;padding:0}.tax-checks li{margin:4px 0}.tax-blockers{border:1px solid #f3b8b2;background:#fdf3f2;border-radius:8px;padding:8px 12px;margin-top:10px}
