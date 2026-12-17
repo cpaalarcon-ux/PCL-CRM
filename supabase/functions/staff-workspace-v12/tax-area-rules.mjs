@@ -25,7 +25,7 @@ export const OBLIGATION_RULES=Object.freeze({
  'Partnership':{label:'Income Tax – Partnership',head:'Income Tax',frequency:'Annual',due:'annualIndividual',rule:'IT2P by 30 April after the year (from the 2026 year, Finance Act 2026); 30 June for earlier years.'},
  'Individual':{label:'Income Tax – Resident Individual',head:'Income Tax',frequency:'Annual',due:'annualIndividual',rule:'IT1 by 30 April after the year (from the 2026 year, Finance Act 2026); 30 June for earlier years.'},
 });
-export const ITAX_TABS=Object.freeze(['Profile & obligations','Returns','Payments','Ledger','Certificates','Notices']);
+export const ITAX_TABS=Object.freeze(['Profile & obligations','Returns','Payments','Ledger','Certificates','Notices','Reports']);
 export const PERIOD_STATES=Object.freeze({
  not_open:'Period not ended',not_started:'Not started',overdue:'Overdue',draft:'Draft',submitted:'Submitted for review',returned:'Returned to preparer',
  approved:'Approved, awaiting filing',filed_on_time:'Filed on time',filed_late:'Filed late',
