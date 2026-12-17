@@ -4,7 +4,7 @@
 // Everything here is read only. Preparing, reviewing, filing and amending still use the existing tax period screens and their
 // maker-checker rules, and data still comes in through the existing intake screens (Excel import, direct entry, credit register).
 const defaultEsc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-export const AREA_TABS=Object.freeze(['Compliance calendar','Client tax area']);
+export const AREA_TABS=Object.freeze(['Compliance calendar','Client tax area','Alerts']);
 export const ITAX_TABS=Object.freeze(['Profile & obligations','Returns','Payments','Ledger','Certificates','Notices','Reports']);
 const MONTH=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 export const monthLabel=k=>`${MONTH[Number(String(k).slice(5,7))-1]||''} ${String(k).slice(0,4)}`.trim();
@@ -213,9 +213,24 @@ export function reportHtml(r,{esc=defaultEsc,basis='month',on='',from='',to=''}=
   <h4>Tax accounts in the ledger</h4>${heads}<h4>Returns and payments</h4>${returns}<p class="muted">${esc(r.note)}</p>`;
 }
 
+// Alerts tab (step 7): the compliance alert register across the clients the person can see. Red = act now, amber = coming up.
+// No alert compares the ERP with return data downloaded from KRA. A Manager or Partner can send today's red alerts to each client's owner
+// and tax leads (once a day per alert).
+export function alertsHtml(x,{esc=defaultEsc,sent=null}={}){
+ if(!x)return '<p class="muted">Loading alerts…</p>';
+ if(x.error)return `<p class="info">${esc(x.error)}</p>`;
+ const t=x.totals;
+ const rows=x.alerts.map(a=>`<tr><td><span class="badge ${a.tone==='red'?'bad':'warn'}">${esc(x.tones?.[a.tone]||a.tone)}</span></td><th scope="row">${esc(a.company_name)}<small>${esc(a.owner_name?`Owner ${a.owner_name}`:'')}</small></th><td>${esc(a.kind_label)}</td><td>${esc(a.title)}<small>${esc(a.detail)}</small></td><td>${esc(a.date||'')}</td><td><button type="button" data-taxarea="open-client" data-id="${esc(a.client_id)}">Open tax area</button></td></tr>`).join('');
+ return `<p>${t.red?`<span class="badge bad">${esc(String(t.red))} act now</span> `:''}${t.amber?`<span class="badge warn">${esc(String(t.amber))} coming up</span> `:''}${!t.red&&!t.amber?'<span class="badge good">No alerts</span>':''} <span class="muted">${esc(String(t.clients))} client(s)</span></p>
+  ${x.can_notify&&t.red?`<div class="actions"><button type="button" class="primary" data-taxarea="alerts-notify">Send red alerts to owners and tax leads</button></div>`:''}
+  ${sent?`<p class="info" role="status">${esc(String(sent.notifications_sent))} notification(s) sent for ${esc(String(sent.red_alerts))} red alert(s). Each alert goes once a day.</p>`:''}
+  ${rows?`<div class="scroll"><table><thead><tr><th>Priority</th><th>Client</th><th>Alert</th><th>Details</th><th>Date</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`:''}
+  <p class="muted">${esc(x.note||'')}</p>`;
+}
+
 export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOptions=()=>[],canPrepare=()=>false,canAmend=()=>false,canLink=()=>false,prepare=async()=>{},doc=globalThis.document}={}){
  const nowMonth=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi'}).format(new Date()).slice(0,7);
- let tab=AREA_TABS[0],itab='Returns',clientId='',year='',month=nowMonth(),selected='',area=null,calendar=null;const forms=new Map();let pay=null,linkRow='',unlinkId='';let rep=null,rq={basis:'month',on:'',from:'',to:''};
+ let tab=AREA_TABS[0],itab='Returns',clientId='',year='',month=nowMonth(),selected='',area=null,calendar=null;const forms=new Map();let pay=null,linkRow='',unlinkId='';let rep=null,rq={basis:'month',on:'',from:'',to:''};let alerts=null,sent=null;
  const host=()=>doc?.querySelector?.('#taxAreaCard');
  const tabBar=(name,values,current)=>`<div class="actions subnav" role="tablist">${values.map(v=>`<button type="button" role="tab" aria-selected="${v===current}" class="${v===current?'primary':''}" data-taxarea="${name}" data-id="${esc(v)}">${esc(v)}</button>`).join('')}</div>`;
  function shell(scopeClientId=''){
@@ -244,7 +259,7 @@ export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOpti
  }
  function render(){
   const h=host();if(!h)return;
-  const body=tab===AREA_TABS[0]?(calendar?calendarHtml(calendar,{esc}):'<p class="muted">Loading the compliance calendar…</p>'):clientBody();
+  const body=tab===AREA_TABS[0]?(calendar?calendarHtml(calendar,{esc}):'<p class="muted">Loading the compliance calendar…</p>'):tab===AREA_TABS[2]?alertsHtml(alerts,{esc,sent}):clientBody();
   h.innerHTML=`<div class="section-head"><div><h2>Tax working area</h2><p class="muted">The firm’s compliance calendar and each client’s tax area, laid out like iTax. Read only: returns are prepared, reviewed, filed and amended in their filing packs.</p></div></div>${tabBar('tab',AREA_TABS,tab)}${body}`;
   h.querySelector('[data-taxarea-client]')?.addEventListener('change',e=>{clientId=e.target.value;year='';area=null;selected='';void paint();});
   h.querySelector('[data-taxarea-linkform]')?.addEventListener('submit',async e=>{e.preventDefault();const f=e.target,v=Object.fromEntries(new FormData(f));
@@ -276,6 +291,7 @@ export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOpti
   if(!host())return;render();
   try{
    if(tab===AREA_TABS[0]&&(!calendar||calendar.month!==month)){calendar=await request({action:'tax_calendar_read',month});render();}
+   if(tab===AREA_TABS[2]&&!alerts){try{alerts=await request({action:'tax_alerts_read'});}catch(e){alerts={error:e?.message||'Alerts could not be loaded.'};}render();}
    if(tab===AREA_TABS[1]&&clientId&&!area){const want=clientId;const r=await request({action:'tax_area_read',client_id:clientId,...(year?{year:Number(year)}:{})});if(want!==clientId)return;area=r;
     if(!findPeriod(selected)){const all=area.groups.flatMap(g=>g.periods);selected=(all.find(p=>p.overdue)||all.find(p=>p.state!=='not_open')||all[0])?.key||'';}render();}
   }catch(e){fail(e);}
@@ -292,11 +308,12 @@ export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOpti
   if(action==='tb-draft'){const f=forms.get(id);if(!f?.tb?.ledger_period_id)return true;
    await request({action:'ledger_tax_transfer_create',project_id:f.tb.ledger_project_id,period_id:f.tb.ledger_period_id,case_id:id});forms.delete(id);await loadForm(id);return true;}
   if(action==='pack-print'){const f=forms.get(id);const w=f?.pack&&globalThis.open?.('','_blank');if(w){w.document.write(packPrintHtml(f,{esc}));w.document.close();w.focus?.();w.print?.();}return true;}
+  if(action==='alerts-notify'){sent=await request({action:'tax_alerts_notify'});render();return true;}
   if(action==='prepare'){const p=findPeriod(id);if(p)await prepare({client_id:clientId,kind:p.code,starts_on:p.starts_on,ends_on:p.ends_on,due_on:p.due_on});return true;}
   return false;
  }
  doc?.addEventListener?.('click',async e=>{const b=e.target.closest?.('[data-taxarea]');if(!b||!host()?.contains(b))return;try{await handle(b.dataset.taxarea,b.dataset.id);}catch(err){fail(err);}});
  // A saved change elsewhere (a new period, a review) makes the cached view stale.
- const refresh=()=>{area=null;calendar=null;forms.clear();pay=null;rep=null;};
+ const refresh=()=>{area=null;calendar=null;forms.clear();pay=null;rep=null;alerts=null;sent=null;};
  return {shell,paint,handle,refresh,loadForm,state:()=>({tab,itab,clientId,year,month,selected})};
 }
