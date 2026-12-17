@@ -176,17 +176,26 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx playwright install --with-deps chromium
-      - name: Work out the branch preview address
-        # Cloudflare Pages publishes each branch at <alias>.<project>.pages.dev: the branch name in lower case,
-        # every other character replaced by "-", cut to 28 characters. STAGING_PAGES_HOST overrides the project host.
+      - name: Work out which staging page to test
+        # Default: the shared staging site, against the staging server that now runs this pull request.
+        # With STAGING_PREVIEW_UAT=true: this branch's own Cloudflare preview, published at
+        # <alias>.<STAGING_PAGES_HOST>: the branch name in lower case, every other character replaced by "-",
+        # cut to 28 characters. Turn it on only after the staging Pages project builds previews for all branches
+        # and the staging function's PCL_ALLOWED_ORIGINS accepts those preview addresses.
         id: preview
         env:
           HEAD_REF: ${{ github.head_ref }}
+          PREVIEW: ${{ vars.STAGING_PREVIEW_UAT }}
           PAGES_HOST: ${{ vars.STAGING_PAGES_HOST || 'pcl-crm.pages.dev' }}
         run: |
-          alias=$(printf '%s' "$HEAD_REF" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g' | cut -c1-28 | sed -E 's/^-+|-+$//g')
-          echo "url=https://$alias.$PAGES_HOST/staff-pilot" >> "$GITHUB_OUTPUT"
-          echo "Branch preview: https://$alias.$PAGES_HOST/staff-pilot"
+          if [ "$PREVIEW" = "true" ]; then
+            alias=$(printf '%s' "$HEAD_REF" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g' | cut -c1-28 | sed -E 's/^-+|-+$//g')
+            url="https://$alias.$PAGES_HOST/staff-pilot"
+          else
+            url="https://backend-staging-foundation.pcl-crm.pages.dev/staff-pilot"
+          fi
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "Staging page under test: $url"
       - name: Hosted staging check
         env:
           UAT_PAGE_URL: ${{ steps.preview.outputs.url }}

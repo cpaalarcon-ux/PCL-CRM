@@ -36,6 +36,7 @@ Only routine releases may use `production-routine`, and only when the repository
 | `RELEASE_ORCHESTRATION=off` | Pauses automatic production releases; manual `Production backend deploy` still works |
 | `AUTO_PRODUCTION_ROUTINE=true` | Lets routine releases deploy without approval through `production-routine` |
 | `PROD_SITE_ORIGIN` | Production web address for live verification (default `https://pclnexus.com`) |
+| `STAGING_PREVIEW_UAT=true` | Pull-request hosted UAT opens the branch's own Cloudflare preview instead of the shared staging site |
 | `STAGING_PAGES_HOST` | Cloudflare staging Pages host for branch previews (default `pcl-crm.pages.dev`) |
 
 ## GitHub settings (Settings, done by an administrator)
@@ -66,5 +67,8 @@ Only routine releases may use `production-routine`, and only when the repository
   `pclnexus.com`. Keep automatic production builds **on** until a release has gone through the orchestration.
   Then create a deploy hook for `main`, save its URL as `CLOUDFLARE_PAGES_DEPLOY_HOOK`, and turn off automatic
   production deployments, so the frontend only goes live after the backend.
-- Staging project `pcl-crm`: production branch `backend/staging-foundation`; preview deployments on for all
-  branches (each pull request's hosted UAT opens `<branch>.pcl-crm.pages.dev/staff-pilot`).
+- Staging project `pcl-crm`: production branch `backend/staging-foundation`. Pull-request hosted UAT tests the
+  shared staging site against the staging server running the pull request. To test each branch's own frontend,
+  turn on preview deployments for all branches, add the preview addresses to the staging function's
+  `PCL_ALLOWED_ORIGINS`, then set `STAGING_PREVIEW_UAT=true` (on 17 Dec 2026 the branch preview did not exist and
+  the staging server refused its origin with HTTP 403).
