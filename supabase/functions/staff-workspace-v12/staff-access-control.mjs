@@ -40,7 +40,7 @@ const PREFIX_AREAS=[
   [/^itax_check(?:s_read|_save)$/, 'clients'],
   [/^internal_code_(?:list|reveal|change)$/, 'projects'],
   [/^client_returns_read$/, 'clients'],
-  [/^tax_(?:area|calendar)_read$/, 'projects'],
+  [/^tax_(?:area|calendar|return_form)_read$/, 'projects'],
   [/^flag_/, 'clients'],
   [/^year_end_/, 'clients'],
   [/^setup_import_/, 'clients'],
