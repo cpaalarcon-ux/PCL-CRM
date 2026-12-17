@@ -493,7 +493,12 @@ export async function suiteAction(tx:any,a:any,p:any):Promise<any>{
  }
  if(p.action==='firm_details'){
   partner(a);if(typeof p.vat_registered!=='boolean')fail(400,'Confirm whether this firm is VAT registered.');const pin=text(p.kra_pin||'',11,false);if(pin&&!/^[A-Z][0-9]{9}[A-Z]$/.test(pin))fail(400,'Check the firm KRA PIN.');const prefix=text(p.invoice_prefix||'',40,false);if(prefix&&!/^[A-Z0-9/-]+$/.test(prefix))fail(400,'Use a prefix such as INV/PCL.');
-  one(await tx`update erp_private.firms set vat_registered=${p.vat_registered===true},payment_instructions=${text(p.payment_instructions||'',2000,false)},legal_name=${text(p.legal_name,200)},kra_pin=${pin||null},email=${text(p.email||'',200,false)},phone=${text(p.phone||'',40,false)},physical_address=${text(p.physical_address||'',500,false)},invoice_prefix=${prefix||null},invoice_numbering=${choice(p.invoice_numbering||'yearly',['yearly','continuous'])} where firm_id=${uuid(p.firm_id)} returning firm_id`);
+  one(await tx`update erp_private.firms set vat_registered=${p.vat_registered===true},
+   payment_instructions=case when ${p.payment_instructions!==undefined && (p.bank_details!==undefined || !!String(p.payment_instructions||'').trim())} then ${text(p.payment_instructions||'',2000,false)}::text else payment_instructions end,
+ bank_details=case when ${p.bank_details!==undefined} then ${text(p.bank_details||'',500,false)}::text else bank_details end,
+ payment_terms=case when ${p.payment_terms!==undefined} then ${text(p.payment_terms||'',300,false)}::text else payment_terms end,
+ invoice_signatory_name=case when ${p.invoice_signatory_name!==undefined} then ${text(p.invoice_signatory_name||'',120,false)}::text else invoice_signatory_name end,
+   legal_name=${text(p.legal_name,200)},kra_pin=${pin||null},email=${text(p.email||'',200,false)},phone=${text(p.phone||'',40,false)},physical_address=${text(p.physical_address||'',500,false)},invoice_prefix=${prefix||null},invoice_numbering=${choice(p.invoice_numbering||'yearly',['yearly','continuous'])} where firm_id=${uuid(p.firm_id)} returning firm_id`);
   if(p.manager_discount_limit_pct!==undefined&&p.manager_discount_limit_pct!==''){
    const pct=round(Number(p.manager_discount_limit_pct));if(!Number.isFinite(pct)||pct<0||pct>100)fail(400,'The Manager discount limit must be between 0 and 100 per cent.');
    const [was]=await tx`select manager_discount_limit_pct as pct from erp_private.firms where firm_id=${uuid(p.firm_id)}`;
