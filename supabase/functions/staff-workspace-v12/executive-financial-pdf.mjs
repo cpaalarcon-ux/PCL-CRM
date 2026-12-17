@@ -213,7 +213,7 @@ function pdfName(kind,number,client,from,to){return fileName(kind,number,client,
 
 export async function executiveInvoicePdf(d,lib){
  const i=d.invoice||{},credit=d.credit||null,firm=d.firm||{},client=d.client||{},name=client.name||client.company_name||'Client';
- const title=credit?'CREDIT NOTE':'TAX INVOICE',number=i.invoice_number||'DRAFT',invoiceTotals=totals(i,!!d.historical);
+ const title=credit?'CREDIT NOTE':'INVOICE',number=i.invoice_number||'DRAFT',invoiceTotals=totals(i,!!d.historical);
  const {doc,font,bold}=await documentFonts(lib,title+' '+number,firm,i.invoice_date),logo=await embedLogo(doc,d.logo);
  const profile=profileBase(doc,lib,{firm,logo,title,meta:[[credit?'CREDIT NOTE NO.':'INVOICE NO.',number],[credit?'CREDIT NOTE DATE':'INVOICE DATE',safeDate(i.invoice_date)],[credit?'ORIGINAL INVOICE':'DUE DATE',credit?(credit.against||''):(i.due_date?safeDate(i.due_date):'')]]});
  const pages=[];let page=firstPage(profile,pages),y=drawClient(page,client,profile.H-184,profile,lib)-9;
