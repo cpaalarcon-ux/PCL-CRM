@@ -1,5 +1,6 @@
 import {qrMatrix,safe,wrap} from './letter-pdf.mjs';
 import {formatDay} from './suite-rules.mjs';
+import {invoicePaymentSummary} from './invoice-payment-summary.mjs';
 
 const COLORS={white:'#FFFFFF',tint:'#F3F4F6',callout:'#F9FAFB',ink:'#111827',secondary:'#6B7280',footer:'#4B5563',border:'#D1D5DB'};
 const money=value=>Number(value||0).toLocaleString('en-KE',{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -43,6 +44,12 @@ function filePart(value){
  return textValue(value).normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toUpperCase().replace(/[^A-Z0-9]+/g,'_').replace(/^_+|_+$/g,'').slice(0,80)||'CLIENT';
 }
 function fileName(kind,number,client,from,to){
+ // Keep legal invoice references untouched; only the Windows-safe download name changes.
+ if(kind==='INVOICE'){
+  const ref=filePart(number).replace(/_/g,'-');
+  const name=textValue(client).normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toUpperCase().replace(/[^A-Z0-9 -]+/g,' ').replace(/\s+/g,' ').trim().slice(0,80).trim()||'CLIENT';
+  return ref+'-'+name+'.pdf';
+ }
  const base=kind==='STATEMENT'?'STATEMENT_'+filePart(client)+'_'+filePart(from)+'_'+filePart(to):filePart(number)+'_'+filePart(client);
  return base.replace(/_+/g,'_')+'.pdf';
 }
@@ -193,18 +200,6 @@ function wrapQr(page,url,x,topY,maxSize,lib){
   return size;
  }catch{return 0;}
 }
-function totals(invoice,historical=false){
- const net=Number(invoice.net_amount||0),vat=Number(invoice.vat_amount||0);
- const gross=historical&&invoice.original_total!=null?Number(invoice.original_total):net+vat;
- const total=Math.round((gross+Number.EPSILON)*100)/100;
- if(historical&&invoice.outstanding_balance!=null&&Number.isFinite(Number(invoice.outstanding_balance))){
-  const due=Math.round((Number(invoice.outstanding_balance)+Number.EPSILON)*100)/100;
-  const applied=Math.max(0,Math.round((total-due+Number.EPSILON)*100)/100);
-  return {net,vat,total,paid:applied,credited:0,brought:0,due};
- }
- const paid=Number(invoice.paid_amount||0),credited=Number(invoice.credited_amount||0),brought=Number(invoice.brought_forward||0);
- return {net,vat,total,paid,credited,brought,due:Math.round((total-paid-credited+brought+Number.EPSILON)*100)/100};
-}
 function profileBase(doc,lib,opts){
  const W=595.28,H=841.89,M=36,CW=W-2*M,font=doc.__font,bold=doc.__bold;
  return {doc,lib,W,H,M,CW,font,bold,firm:opts.firm||null,logo:opts.logo||null,title:opts.title||'',titleSize:opts.titleSize||20,meta:opts.meta||[],issuerLabel:opts.issuerLabel||''};
@@ -223,7 +218,7 @@ function pdfName(kind,number,client,from,to){return fileName(kind,number,client,
 
 export async function executiveInvoicePdf(d,lib){
  const i=d.invoice||{},credit=d.credit||null,firm=d.firm||{},client=d.client||{},name=client.name||client.company_name||'Client';
- const title=credit?'CREDIT NOTE':'INVOICE',number=i.invoice_number||'DRAFT',invoiceTotals=totals(i,!!d.historical);
+ const title=credit?'CREDIT NOTE':'INVOICE',number=i.invoice_number||'DRAFT',invoiceTotals=invoicePaymentSummary(i,!!d.historical);
  const {doc,font,bold}=await documentFonts(lib,title+' '+number,firm,i.invoice_date),logo=await embedLogo(doc,d.logo);
  const profile=profileBase(doc,lib,{firm,logo,title,meta:[[credit?'CREDIT NOTE NO.':'INVOICE NO.',number],[credit?'CREDIT NOTE DATE':'INVOICE DATE',safeDate(i.invoice_date)],[credit?'ORIGINAL INVOICE':'DUE DATE',credit?(credit.against||''):(i.due_date?safeDate(i.due_date):'')]]});
  const pages=[];let page=firstPage(profile,pages),y=drawClient(page,client,profile.H-184,profile,lib)-9;
@@ -247,7 +242,6 @@ export async function executiveInvoicePdf(d,lib){
   y=drawTableRow(page,{workstream:d.service_name||'Professional services',scope:i.description||'No line item details provided',amount:invoiceTotals.net},y,profile,lib);
  }
  y-=13;
- if(invoiceTotals.brought>0)placeText(page,'Balance due includes prior outstanding invoices of KES '+money(invoiceTotals.brought)+'.',profile.M,y,8.2,font,COLORS.secondary,lib),y-=15;
  const summaryWidth=credit?264:288,summaryX=profile.W-profile.M-summaryWidth,cardX=profile.M,cardWidth=credit?242:218;
  // Historic imports can mix taxable and non-taxable lines without a per-line VAT breakdown.
  // Preserve the posted amount and only label a uniform rate when the figures support it.
@@ -255,17 +249,26 @@ export async function executiveInvoicePdf(d,lib){
   Math.round(invoiceTotals.net*16)===Math.round(invoiceTotals.vat*100) ? 'VAT (16%)' : 'VAT (as recorded)';
  const summaryRows=credit?
   [['Original Invoice',credit.against||'-',false],['Subtotal (VAT Exclusive)',money(invoiceTotals.net)+' KES',false],[vatLabel,money(invoiceTotals.vat)+' KES',false],['Total Credit Note Amount',money(invoiceTotals.total)+' KES',true]]:
-  [['Subtotal (VAT Exclusive)',money(invoiceTotals.net)+' KES',false],[vatLabel,money(invoiceTotals.vat)+' KES',false],['Total Invoice Amount (VAT Inclusive)',money(invoiceTotals.total)+' KES',true],['Less: Payments / Credits Applied',money(invoiceTotals.paid+invoiceTotals.credited)+' KES',false],['Balance Due',money(invoiceTotals.due)+' KES',true]];
+  [['Subtotal (VAT Exclusive)',money(invoiceTotals.net)+' KES',false],[vatLabel,money(invoiceTotals.vat)+' KES',false],['Total Invoice Amount (VAT Inclusive)',money(invoiceTotals.total)+' KES',true],['Less: Payments / Credits Applied',money(invoiceTotals.paid+invoiceTotals.credited)+' KES',false],
+   ...(invoiceTotals.writtenOff>0?[['Less: Write-offs',money(invoiceTotals.writtenOff)+' KES',false]]:[]),
+   ['Current Invoice Balance',money(invoiceTotals.currentDue)+' KES',true],
+   ['Previous Outstanding Balance',invoiceTotals.previousDue==null?'Review required':money(invoiceTotals.previousDue)+' KES',false],
+   ...(invoiceTotals.totalDue==null?[]:[['Total Amount Payable',money(invoiceTotals.totalDue)+' KES',true]])];
  const instructions=issuerPaymentText(firm,i.payment_terms),cardLines=instructions.flatMap(line=>wrapped(line,font,8.5,cardWidth-22));
  const signatory=firm.invoice_signatory_name||firm.signatory_name||'';
  const signatoryLines=signatory?wrapped('Authorised signatory: '+signatory,font,8.5,cardWidth-22):[];
+ const balanceNote=credit?'':invoiceTotals.reason|| (i.balance_as_of?'Balances as at '+safeDate(i.balance_as_of)+'. Earlier invoices only; later invoices are excluded.':'Previous balance excludes later invoices.');
+ const noteHeight=balanceNote?wrappedHeight(balanceNote,font,8.2,profile.CW,11)+10:0;
  const remaining=[...cardLines,...signatoryLines],summaryHeight=summaryRows.length*24;
  const maxLines=Math.floor((profile.H-184-105-42)/11);
  const cardHeight=remaining.length?Math.max(110,42+Math.min(remaining.length,maxLines)*11):0;
- if(y-Math.max(cardHeight,summaryHeight)<105){page=nextPage(profile,pages);y=profile.H-184;}
+ if(y-Math.max(cardHeight,summaryHeight)-noteHeight<105){page=nextPage(profile,pages);y=profile.H-184;}
  if(remaining.length)drawPaymentCard(page,remaining.splice(0,maxLines),y,cardX,cardWidth,profile,lib);
- drawSummary(page,summaryRows,summaryX,y,summaryWidth,profile,lib,'Balance Due');
+ drawSummary(page,summaryRows,summaryX,y,summaryWidth,profile,lib,'Total Amount Payable');
  y-=Math.max(cardHeight,summaryHeight)+15;
+ if(balanceNote){if(y-noteHeight<105){page=nextPage(profile,pages);y=profile.H-184;}
+  y=drawWrapped(page,balanceNote,profile.M,y,profile.CW,8.2,font,COLORS.secondary,lib,11)-8;
+ }
  while(remaining.length){
   page=nextPage(profile,pages);y=profile.H-184;
   y-=drawPaymentCard(page,remaining.splice(0,maxLines),y,cardX,cardWidth,profile,lib,true)+15;
