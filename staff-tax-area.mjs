@@ -114,9 +114,32 @@ export function paymentsHtml(x,{esc=defaultEsc}={}){
   ${k&&k.payment_plan!=null?`<p>Payment plan on iTax at ${esc(k.checked_on)}: ${money(k.payment_plan)}.</p>`:''}`;
 }
 
-export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOptions=()=>[],canPrepare=()=>false,canAmend=()=>false,prepare=async()=>{},doc=globalThis.document}={}){
+// Payments tab (step 3): the returns of the year with what is due and paid, and the client's bank lines that pay tax.
+// A bank line is linked to the return it pays, with the KRA PRN. Linking never posts anything: the payment is already in the books.
+export function paymentsTabHtml(x,{esc=defaultEsc,canLink=false,linkRow='',unlink=''}={}){
+ if(!x)return '<p class="muted">Loading payments…</p>';
+ if(x.error)return `<p class="info">${esc(x.error)}</p>`;
+ const n=v=>v==null?'—':esc(new Intl.NumberFormat('en-KE',{minimumFractionDigits:2,maximumFractionDigits:2}).format(Number(v)));
+ const tone={paid:'good',nothing_due:'',part_paid:'warn',unpaid:'bad',overpaid:'warn',no_figure:''};
+ const t=x.totals;
+ const returns=x.returns.length?`<div class="scroll"><table><thead><tr><th>Return</th><th>Status</th><th>Due (KES)</th><th>Paid (KES)</th><th>Balance (KES)</th><th>Payment</th></tr></thead><tbody>${x.returns.map(r=>`<tr><th scope="row">${esc(r.kind)}<small>${esc(r.starts_on)} to ${esc(r.ends_on)}${r.amended?' · amended':''}</small></th><td>${esc(r.status)}</td><td>${n(r.due)}</td><td>${n(r.paid)}</td><td>${n(r.balance)}</td><td><span class="badge ${tone[r.state]||''}">${esc(r.state_label)}</span>${r.prns.length?`<small>PRN ${esc(r.prns.join(', '))}</small>`:''}</td></tr>`).join('')}</tbody></table></div>`:'<p class="muted">No returns are prepared for this year yet.</p>';
+ const options=x.cases.map(c=>`<option value="${esc(c.case_id)}">${esc(c.kind)} ${esc(c.starts_on)} to ${esc(c.ends_on)}${Number(c.amendment_no)?` (amendment ${esc(String(c.amendment_no))})`:''} · ${esc(c.status)}</option>`).join('');
+ const linkForm=p=>`<tr><td colspan="6"><form class="filters" data-taxarea-linkform data-row="${esc(p.row_id)}"><label>Return it pays<select name="case_id" required><option value="">Choose…</option>${options}</select></label>
+  <label>Amount (KES)<input name="amount" type="number" step="0.01" min="0.01" max="${esc(String(p.unlinked))}" value="${esc(String(p.unlinked))}" required></label><label>KRA PRN<input name="prn" maxlength="60" placeholder="Payment registration number"></label>
+  <button type="submit" class="primary">Link payment</button><button type="button" data-taxarea="pay-cancel">Cancel</button></form></td></tr>`;
+ const unlinkForm=l=>`<form class="filters" data-taxarea-unlinkform data-link="${esc(l.link_id)}"><label>Why remove this link? (at least 10 characters)<input name="reason" minlength="10" maxlength="1000" required></label><button type="submit">Remove link</button><button type="button" data-taxarea="pay-cancel">Cancel</button></form>`;
+ const rows=x.payments.map(p=>`<tr><td>${esc(p.date||'')}</td><td>${esc(p.description)}<small>${esc(p.reference)}</small></td><td>${esc(p.head)}<small>${esc(p.account_code)}</small></td><td>${n(p.paid)}</td>
+  <td>${p.links.map(l=>`<div>${esc(l.label)}: ${n(l.amount)}${l.prn?` · PRN ${esc(l.prn)}`:''} ${canLink&&unlink!==l.link_id?`<button type="button" data-taxarea="pay-unlink" data-id="${esc(l.link_id)}">Remove</button>`:''}${unlink===l.link_id?unlinkForm(l):''}</div>`).join('')||'<span class="muted">Not linked</span>'}</td>
+  <td>${p.unlinked>0&&canLink&&linkRow!==p.row_id?`<button type="button" data-taxarea="pay-link" data-id="${esc(p.row_id)}">Link to a return</button>`:p.unlinked>0?'':'<span class="badge good">Fully linked</span>'}</td></tr>${linkRow===p.row_id?linkForm(p):''}`).join('');
+ return `<p>Payments from the bank in ${esc(x.window.from)} to ${esc(x.window.to)}: <b>KES ${n(t.paid)}</b>${t.unlinked>0?` · <span class="badge warn">KES ${n(t.unlinked)} not linked to a return</span>`:''}${t.unpaid_returns?` · <span class="badge bad">${esc(String(t.unpaid_returns))} return(s) not fully paid, KES ${n(t.balance_due)}</span>`:''}</p>
+  <h4>Returns and payments</h4>${returns}
+  <h4>Tax payments from the bank</h4>${x.payments.length?`<div class="scroll"><table><thead><tr><th>Date</th><th>Bank line</th><th>Tax account</th><th>Paid (KES)</th><th>Linked to</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p class="muted">No bank line in this window is mapped to a tax account. Map tax payments on the bank lines first (Bank close).</p>'}
+  <p class="muted">A payment is a bank line mapped to a tax account and posted through the bank close. Linking it to a return records which return it pays and its PRN; it never posts anything, so a payment is never counted twice.</p>`;
+}
+
+export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOptions=()=>[],canPrepare=()=>false,canAmend=()=>false,canLink=()=>false,prepare=async()=>{},doc=globalThis.document}={}){
  const nowMonth=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi'}).format(new Date()).slice(0,7);
- let tab=AREA_TABS[0],itab='Returns',clientId='',year='',month=nowMonth(),selected='',area=null,calendar=null;const forms=new Map();
+ let tab=AREA_TABS[0],itab='Returns',clientId='',year='',month=nowMonth(),selected='',area=null,calendar=null;const forms=new Map();let pay=null,linkRow='',unlinkId='';
  const host=()=>doc?.querySelector?.('#taxAreaCard');
  const tabBar=(name,values,current)=>`<div class="actions subnav" role="tablist">${values.map(v=>`<button type="button" role="tab" aria-selected="${v===current}" class="${v===current?'primary':''}" data-taxarea="${name}" data-id="${esc(v)}">${esc(v)}</button>`).join('')}</div>`;
  function shell(scopeClientId=''){
@@ -135,7 +158,8 @@ export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOpti
   if(itab==='Profile & obligations')body=registerHtml(area,{esc});
   else if(itab==='Returns'){const p=findPeriod(selected);body=`<div class="tax-two-pane"><nav class="tax-pane-list" aria-label="Return periods">${periodListHtml(area.groups,selected,{esc})}</nav><div class="tax-pane-detail">${periodDetailHtml(p,{esc,button,canPrepare:canPrepare(),canAmend:canAmend(),form:p?.latest_case_id?forms.get(p.latest_case_id)||{loading:true}:null})}</div></div>`;
    if(p?.latest_case_id&&!forms.has(p.latest_case_id))void loadForm(p.latest_case_id);}
-  else if(itab==='Payments')body=paymentsHtml(area,{esc});
+  else if(itab==='Payments'){body=paymentsTabHtml(pay&&pay.key===`${clientId}|${area.financial_year.ends_on}`?pay.data:null,{esc,canLink:canLink(),linkRow,unlink:unlinkId});
+   if(!pay||pay.key!==`${clientId}|${area.financial_year.ends_on}`)void loadPayments();}
   else if(itab==='Ledger')body=ledgerHtml(area,{esc});
   else if(itab==='Certificates')body=certificatesHtml(area,{esc});
   else body=noticesHtml(area,{esc,button});
@@ -146,13 +170,23 @@ export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOpti
   const body=tab===AREA_TABS[0]?(calendar?calendarHtml(calendar,{esc}):'<p class="muted">Loading the compliance calendar…</p>'):clientBody();
   h.innerHTML=`<div class="section-head"><div><h2>Tax working area</h2><p class="muted">The firm’s compliance calendar and each client’s tax area, laid out like iTax. Read only: returns are prepared, reviewed, filed and amended in their filing packs.</p></div></div>${tabBar('tab',AREA_TABS,tab)}${body}`;
   h.querySelector('[data-taxarea-client]')?.addEventListener('change',e=>{clientId=e.target.value;year='';area=null;selected='';void paint();});
+  h.querySelector('[data-taxarea-linkform]')?.addEventListener('submit',async e=>{e.preventDefault();const f=e.target,v=Object.fromEntries(new FormData(f));
+   try{await request({action:'tax_payment_link',bank_row_id:f.dataset.row,case_id:v.case_id,amount:Number(v.amount),prn:v.prn||null});linkRow='';pay=null;forms.clear();render();}catch(err){showError(f,err);}});
+  h.querySelector('[data-taxarea-unlinkform]')?.addEventListener('submit',async e=>{e.preventDefault();const f=e.target;
+   try{await request({action:'tax_payment_unlink',link_id:f.dataset.link,reason:new FormData(f).get('reason')});unlinkId='';pay=null;render();}catch(err){showError(f,err);}});
   h.querySelector('[data-taxarea-year]')?.addEventListener('change',e=>{year=e.target.value;area=null;selected='';void paint();});
+ }
+ async function loadPayments(){
+  const key=`${clientId}|${area.financial_year.ends_on}`;pay={key,data:null};
+  try{pay={key,data:await request({action:'tax_payments_read',client_id:clientId,year:Number(area.financial_year.ends_on.slice(0,4))})};}catch(e){pay={key,data:{error:e?.message||'Payments could not be loaded.'}};}
+  if(itab==='Payments')render();
  }
  async function loadForm(caseId){
   forms.set(caseId,{loading:true});
   try{forms.set(caseId,await request({action:'tax_return_form_read',case_id:caseId}));}catch(e){forms.set(caseId,{error:e?.message||'The return form could not be loaded.'});}
   if(findPeriod(selected)?.latest_case_id===caseId)render();
  }
+ function showError(f,err){let p=f.querySelector('.error');if(!p){p=doc.createElement('p');p.className='error';p.setAttribute('role','alert');f.append(p);}p.textContent=err?.message||'That did not work.';}
  function fail(e){const h=host();if(h)h.innerHTML=`<h2>Tax working area</h2>${tabBar('tab',AREA_TABS,tab)}<p class="error" role="alert">${esc(e?.message||'The tax working area could not be loaded.')}</p>`;}
  async function paint(){
   if(!host())return;render();
@@ -168,11 +202,14 @@ export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOpti
   if(action==='month'){month=id;calendar=null;await paint();return true;}
   if(action==='open-client'){clientId=id;tab=AREA_TABS[1];area=null;selected='';year='';await paint();return true;}
   if(action==='period'){selected=id;render();return true;}
+  if(action==='pay-link'){linkRow=id;unlinkId='';render();return true;}
+  if(action==='pay-unlink'){unlinkId=id;linkRow='';render();return true;}
+  if(action==='pay-cancel'){linkRow='';unlinkId='';render();return true;}
   if(action==='prepare'){const p=findPeriod(id);if(p)await prepare({client_id:clientId,kind:p.code,starts_on:p.starts_on,ends_on:p.ends_on,due_on:p.due_on});return true;}
   return false;
  }
  doc?.addEventListener?.('click',async e=>{const b=e.target.closest?.('[data-taxarea]');if(!b||!host()?.contains(b))return;try{await handle(b.dataset.taxarea,b.dataset.id);}catch(err){fail(err);}});
  // A saved change elsewhere (a new period, a review) makes the cached view stale.
- const refresh=()=>{area=null;calendar=null;forms.clear();};
+ const refresh=()=>{area=null;calendar=null;forms.clear();pay=null;};
  return {shell,paint,handle,refresh,loadForm,state:()=>({tab,itab,clientId,year,month,selected})};
 }

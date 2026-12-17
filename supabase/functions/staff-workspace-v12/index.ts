@@ -65,6 +65,7 @@ import {internalCodeAction} from './internal-code-actions.ts';
 import {clientReturnsAction} from './client-returns-actions.ts';
 import {taxAreaAction} from './tax-area-actions.ts';
 import {taxReturnFormAction} from './tax-return-form-actions.ts';
+import {taxPaymentAction} from './tax-payment-actions.ts';
 import {workspaceAction} from './workspace-actions.ts';
 import {workbookAction} from './workbook-actions.ts';
 import {suiteRead,suiteAction,setPdfLib} from './suite-actions.ts';
@@ -702,6 +703,7 @@ async function action(id:any,p:any){
   const returnsStrip=await clientReturnsAction(tx,a,p);if(returnsStrip!==undefined)return returnsStrip;
   const taxArea=await taxAreaAction(tx,a,p);if(taxArea!==undefined)return taxArea;
   const returnFormRead=await taxReturnFormAction(tx,a,p);if(returnFormRead!==undefined)return returnFormRead;
+  const taxPayment=await taxPaymentAction(tx,a,p);if(taxPayment!==undefined)return taxPayment;
   const procedure=await procedureAction(tx,a,p,taxAction);if(procedure!==undefined)return procedure;
   const prior=await priorBillingAction(tx,a,p);if(prior!==undefined)return prior;
   const petty=await pettyCashAction(tx,a,p);if(petty!==undefined)return petty;
