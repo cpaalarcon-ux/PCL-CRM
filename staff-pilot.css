@@ -954,3 +954,12 @@ html{scroll-padding-top:calc(var(--detail-bar-h,0px) + .5rem)}
 .record-share{display:flex;flex-wrap:wrap;gap:8px;padding:10px 12px;border:1px solid var(--line);border-radius:var(--radius,10px);background:var(--panel,#f4f6f8)}.record-actions{flex-wrap:wrap}
 @media(max-width:800px){.finance-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media print{.finance-kpis,.record-share,.record-actions,.record-facts{display:none!important}}
+/* Tax & Returns working area, step 1 (17 Dec 2026): compliance calendar and the two-pane client tax area. */
+.tax-pane-detail li small{display:block;color:#5b6470}.tax-calendar td{vertical-align:top;min-width:9em}.tax-calendar td div{margin-bottom:6px}.tax-calendar small,.tax-period-list small{display:block}
+.tax-two-pane{display:grid;grid-template-columns:minmax(220px,320px) 1fr;gap:16px;margin-top:12px}
+.tax-pane-list{border-right:1px solid var(--line,#e3e6ea);padding-right:12px;max-height:70vh;overflow:auto}
+.tax-period-group h4{margin:12px 0 4px}.tax-period-list{list-style:none;margin:0;padding:0}
+.tax-period{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:4px;width:100%;text-align:left;margin:2px 0;background:none;border:1px solid transparent}
+.tax-period.on{border-color:var(--brand,#1d4ed8);background:#f3f6fd}
+#taxAreaCard .facts{display:grid;grid-template-columns:max-content 1fr;gap:4px 16px}#taxAreaCard .facts dt{font-weight:600}#taxAreaCard .facts dd{margin:0}
+@media (max-width:760px){.tax-two-pane{grid-template-columns:1fr}.tax-pane-list{border-right:0;max-height:none}}

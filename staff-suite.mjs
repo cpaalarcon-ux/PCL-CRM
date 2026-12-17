@@ -34,6 +34,7 @@ import {createOwnerMatrixUI} from './staff-owner-matrix.mjs?v=20261117-actions-v
 import {createMyApprovalsUI} from './staff-my-approvals.mjs?v=20261118-approval-board-v1&tax=20261125-v1&rev=20261119-nav&bf=20261210-starter-proposals&review=20261122-v1&bulk=20261122-v1';
 import {createResourcesUI} from './staff-resources.mjs?v=20261214-codes-v1&item-search=1';
 import {createInternalCodesUI} from './staff-internal-codes.mjs?v=20261214-v1';
+import {createTaxAreaUI} from './staff-tax-area.mjs?v=20261217-taxarea-v1';
 import {createDueBacklogUI} from './staff-due-backlog.mjs?v=20261112-resources-v1';
 import {createCreditUI,snapshotsView} from './staff-credits.mjs?v=20261116-whtvat-v1';
 import {createDocumentReviewUI} from './staff-document-review.mjs?v=20261110-taxrole-v3&retention=2';
@@ -105,6 +106,14 @@ export function createSuiteUI(ctx){
  const dueBacklog=createDueBacklogUI({...ctx,button,area,check});
  const resources=createResourcesUI(ctx);
  const internalCodes=createInternalCodesUI({request,esc,modal});
+ // Tax & Returns working area, step 1 (17 Dec 2026): compliance calendar and the iTax-style client tax area (read only).
+ // "Prepare this return" opens the existing New tax period form, filled in for the chosen client, obligation and period.
+ const taxArea=createTaxAreaUI({request,esc,button,clientOptions,canPrepare:()=>d().me.category_code!=='INTERN',canAmend:()=>leader(),prepare:async x=>{
+  await act('tax-new');const f=$('#editForm');if(!f)return;
+  const mine=ctx.filtered().projects.filter(p=>p.client_id===x.client_id),pick=mine.find(p=>p.service_code==='TAX-COMP')||mine[0];
+  if(pick&&[...f.elements.project_id.options].some(o=>o.value===pick.project_id))f.elements.project_id.value=pick.project_id;
+  if([...f.elements.kind.options].some(o=>o.value===x.kind))f.elements.kind.value=x.kind;
+  f.elements.kind.dispatchEvent(new Event('change'));f.elements.starts_on.value=x.starts_on;f.elements.ends_on.value=x.ends_on;f.elements.ends_on.dispatchEvent(new Event('change'));}});
  const docReview=createDocumentReviewUI({...ctx,button,area,check});
  const clientSupport=createClientSupportUI({...ctx,button,area,check});
  const credits=createCreditUI({...ctx,button,area,check,openTax:id=>taxOpen(id)});
@@ -228,12 +237,13 @@ export function createSuiteUI(ctx){
  // Nothing here is new data: the periods are the same records as the filing-pack list, and the due dates come from the calendar.
  const TAX_DUE_KINDS=['kra','kra_suggested','return','payment'];let taxScope=null;
  const scopeClientName=()=>{if(!taxScope)return '';const cid=taxScope.kind==='client'?taxScope.id:d().projects.find(p=>p.project_id===taxScope.id)?.client_id;return d().clients.find(c=>c.client_id===cid)?.company_name||'';};
- function taxReturns(scope=null){const role=d().me.category_code,lead=['PARTNER','MANAGER'].includes(role);taxScope=scope;
+ function taxReturns(scope=null){const role=d().me.category_code,lead=['PARTNER','MANAGER'].includes(role);taxScope=scope;taxArea.refresh();const areaClient=scope?.kind==='client'?scope.id:scope?.kind==='project'?(d().projects.find(p=>p.project_id===scope.id)?.client_id||''):'';
   return `<section class="card" id="taxReturnsPage"><div class="section-head"><div><span class="eyebrow">WORK</span><h2>${esc(NAV_NAMES.tax)}</h2></div><div class="actions">${role!=='INTERN'?button('tax-new','+ New tax period'):''}${['PARTNER','MANAGER','SUPERVISOR','ASSISTANT'].includes(role)?button('kra-open','KRA notices')+button('internal-codes-open','Internal codes (iTax)'):''}${lead?button('duebacklog-open','Periods waiting for a KRA due date'):''}</div></div><p class="muted">Every tax period the firm is preparing, the KRA notices it has received, and what falls due with KRA this month. The ERP prepares filing packs; staff still file on iTax and keep the acknowledgment in the linked task.</p></section>
+  ${taxArea.shell(areaClient)}
   <section class="card section-space" id="taxDueMonth" aria-live="polite"><h2>Due with KRA this month</h2><p class="muted">Loading this month's due dates…</p></section>
   <section class="card section-space" id="taxPeriodsCard"><h2>Tax periods and filing packs</h2>${taxCasesHtml(scope)}</section>
   <section class="card section-space"><h2>Payroll returns</h2><p class="muted">PAYE, P9 forms and the statutory payroll files are prepared from each client's payroll register, under the client's payroll work in ${esc(NAV_NAMES.projects)}.</p></section>`;}
- async function paintTaxDue(){const box=$('#taxDueMonth');if(!box)return;
+ async function paintTaxDue(){void taxArea.paint();const box=$('#taxDueMonth');if(!box)return;
   try{const r=await request({action:'calendar_read'});if(!$('#taxDueMonth'))return;
    const days=(r.days||[]).map(x=>({date:x.date,items:(x.items||[]).filter(i=>TAX_DUE_KINDS.includes(i.kind)&&(!scopeClientName()||i.client===scopeClientName()))})).filter(x=>x.items.length),n=days.reduce((t,x)=>t+x.items.length,0),late=days.reduce((t,x)=>t+x.items.filter(i=>i.overdue).length,0);
    box.innerHTML=`<h2>Due with KRA this month</h2><p class="muted">${n} item${n===1?'':'s'} in ${esc(r.month)}${late?`, <b>${late} overdue</b>`:''}. KRA dates marked "Not confirmed on iTax" are suggestions until someone checks them on iTax.</p>`+(n?calendarDays(days,esc):'<p class="muted">Nothing falls due with KRA this month.</p>');}

@@ -1,0 +1,151 @@
+// Tax & Returns working area, step 1 (17 Dec 2026): the firm compliance calendar and the iTax-style client tax area.
+// The client tax area mirrors the iTax menu (Profile & obligations, Returns, Payments, Ledger, Certificates, Notices). Returns is a
+// two-pane view: the client's periods for its own financial year on the left, the chosen period on the right.
+// Everything here is read only. Preparing, reviewing, filing and amending still use the existing tax period screens and their
+// maker-checker rules, and data still comes in through the existing intake screens (Excel import, direct entry, credit register).
+const defaultEsc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+export const AREA_TABS=Object.freeze(['Compliance calendar','Client tax area']);
+export const ITAX_TABS=Object.freeze(['Profile & obligations','Returns','Payments','Ledger','Certificates','Notices']);
+const MONTH=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+export const monthLabel=k=>`${MONTH[Number(String(k).slice(5,7))-1]||''} ${String(k).slice(0,4)}`.trim();
+export const shiftMonth=(k,n)=>{let [y,m]=String(k).slice(0,7).split('-').map(Number);m+=n;while(m<1){m+=12;y-=1;}while(m>12){m-=12;y+=1;}return `${y}-${String(m).padStart(2,'0')}`;};
+// Badge colour for a period state.
+export const TONE=Object.freeze({not_open:'',not_started:'info',overdue:'bad',draft:'warn',submitted:'warn',returned:'bad',approved:'warn',filed_on_time:'good',filed_late:'warn'});
+const day=v=>v?String(v).slice(0,10):'';
+const money=n=>n==null?'—':new Intl.NumberFormat('en-KE',{style:'currency',currency:'KES'}).format(Number(n));
+// A monthly period reads as "Nov 2026"; anything longer reads as its dates.
+export const periodName=p=>p.starts_on.slice(0,7)===p.ends_on.slice(0,7)?monthLabel(p.starts_on):`${day(p.starts_on)} to ${day(p.ends_on)}`;
+
+export function stateBadge(p,esc=defaultEsc){
+ const label=p.state_label||p.state;
+ return `<span class="badge ${TONE[p.state]||''}">${esc(label)}</span>${p.overdue&&p.state!=='overdue'?' <span class="badge bad">Overdue</span>':''}${p.amended?' <span class="badge info">Amended</span>':''}${p.nil_declared?' <span class="badge">Nil declared</span>':''}`;
+}
+
+export function calendarHtml(cal,{esc=defaultEsc}={}){
+ const t=cal.totals||{};
+ const head=`<div class="section-head"><div><h3>Compliance calendar · ${esc(monthLabel(cal.month))}</h3><p class="muted">Every return that falls due with KRA this month, for the clients you can see. Monthly returns due this month are for ${esc(monthLabel(shiftMonth(cal.month,-1)))}.</p></div>
+  <div class="actions"><button type="button" data-taxarea="month" data-id="${esc(shiftMonth(cal.month,-1))}">‹ Previous month</button><button type="button" data-taxarea="month" data-id="${esc(shiftMonth(cal.month,1))}">Next month ›</button></div></div>
+  <p><span class="badge">${esc(String(t.due||0))} due</span> <span class="badge good">${esc(String(t.filed||0))} filed</span> <span class="badge warn">${esc(String(t.in_progress||0))} in progress</span> <span class="badge info">${esc(String(t.not_started||0))} not started</span> <span class="badge bad">${esc(String(t.overdue||0))} overdue</span></p>`;
+ if(!cal.rows.length)return head+'<p class="muted">Nothing falls due this month for the clients you can see.</p>';
+ const codes=cal.codes||[];
+ const rows=cal.rows.map(r=>`<tr><th scope="row"><button type="button" class="link" data-taxarea="open-client" data-id="${esc(r.client_id)}">${esc(r.company_name)}</button><small>${esc(r.kra_pin||'No PIN recorded')}</small></th>${codes.map(c=>{const items=r.items.filter(i=>i.code===c.code);
+  return `<td>${items.map(i=>`<div title="${esc(`${i.label}, ${periodName(i)}: due ${i.due_on}${i.due_confirmed?'':' (suggested)'}${i.filed_on?`, filed ${i.filed_on}`:''}`)}">${stateBadge(i,esc)}<small>due ${esc(i.due_on||'—')}</small></div>`).join('')||'<span class="muted">—</span>'}</td>`;}).join('')}</tr>`).join('');
+ return `${head}<div class="scroll"><table class="tax-calendar"><thead><tr><th>Client</th>${codes.map(c=>`<th scope="col">${esc(c.label)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>
+  <p class="muted">Due dates are KRA dates confirmed on iTax where recorded, otherwise the statutory date. Filing status comes from the filing records kept with each return.</p>`;
+}
+
+export function registerHtml(x,{esc=defaultEsc}={}){
+ const p=x.profile,c=x.client,fy=x.financial_year;
+ const yesNo=v=>v==='YES'?'Yes':v==='NO'?'No':v==='TO_CONFIRM'?'To confirm':'Unknown';
+ const rows=x.register.rows.map(r=>`<tr><th scope="row">${esc(r.label)}<small>${esc(r.head)}</small></th><td>${esc(r.frequency)}</td><td>${esc(r.rule)}</td><td>${esc(yesNo(r.registered))} / ${esc(yesNo(r.applicable))}</td><td>${esc(r.effective_from||'')} to ${esc(r.effective_to||'')}${r.in_force?'':' <span class="badge">Not in force today</span>'}</td><td>${esc(r.client_status)}</td></tr>`).join('');
+ return `<dl class="facts"><dt>KRA PIN</dt><dd>${esc(c.kra_pin||'Not recorded')}</dd><dt>Entity</dt><dd>${esc(c.legal_entity_type||p?.entity_type||'Not recorded')}</dd>
+  <dt>Tax profile</dt><dd>${p?`${esc(p.regime)} regime · ${esc(p.residency)} · ${esc(p.status)}`:'No tax profile yet'}</dd><dt>Financial year</dt><dd>${esc(fy.starts_on)} to ${esc(fy.ends_on)}${fy.source==='ledger'?' (from the client ledger)':' (from the recorded year end)'}</dd></dl>
+  ${rows?`<div class="scroll"><table><thead><tr><th>Obligation (iTax name)</th><th>Frequency</th><th>Filing and payment rule</th><th>Registered / applies</th><th>In force</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p class="info">No obligations are recorded on the client’s tax profile yet. Add them in the client’s Set-up, tax profile.</p>'}
+  ${x.register.not_held.length?`<p class="muted"><b>Not held:</b> ${x.register.not_held.map(n=>esc(n.label)).join(', ')}.</p>`:''}
+  <p class="muted">Obligations are changed on the client’s tax profile (Set-up), with its own review. This register only reads them.</p>`;
+}
+
+export function periodListHtml(groups,selectedKey,{esc=defaultEsc}={}){
+ if(!groups.length)return '<p class="muted">No obligation is held for this financial year.</p>';
+ return groups.map(g=>`<div class="tax-period-group"><h4>${esc(g.label)} <small>${esc(g.frequency)}${g.counts.overdue?` · <b>${esc(String(g.counts.overdue))} overdue</b>`:''}</small></h4>
+  <ul class="tax-period-list">${g.periods.map(p=>`<li><button type="button" class="tax-period${p.key===selectedKey?' on':''}" aria-pressed="${p.key===selectedKey}" data-taxarea="period" data-id="${esc(p.key)}"><span>${esc(periodName(p))}</span>${stateBadge(p,esc)}</button></li>`).join('')||'<li class="muted">No periods yet.</li>'}</ul></div>`).join('');
+}
+
+// The right pane. `button` is the suite's button helper, so opening, preparing and amending go through the existing screens and rights.
+export function periodDetailHtml(p,{esc=defaultEsc,button=()=>'',canPrepare=false,canAmend=false}={}){
+ if(!p)return '<p class="muted">Choose a period on the left to see its return.</p>';
+ const facts=[['Obligation',p.label],['Period',`${p.starts_on} to ${p.ends_on}`],['KRA due date',p.due_on?`${p.due_on}${p.due_confirmed?' (confirmed on iTax)':' (statutory date, not yet confirmed on iTax)'}`:'Within days of each payment (no fixed period date)'],
+  ['Status',null],['Filed on',p.filed_on||'Not filed'],['iTax acknowledgment no.',p.itax_reference||'—'],['Payment reference (PRN)',p.prn||'—']];
+ const amendments=p.amendments.length?`<h4>Amendments</h4><ol>${p.amendments.map(a=>`<li>Amendment ${esc(String(a.amendment_no))} · ${esc(a.status)}${a.filed_on?` · filed ${esc(a.filed_on)}`:''}${a.itax_reference?` · iTax ${esc(a.itax_reference)}`:''}${a.reason?`<small>${esc(a.reason)}</small>`:''} ${button('tax-open','Open',a.case_id)}</li>`).join('')}</ol>`:'';
+ const actions=[p.case_id?button('tax-open','Open return and filing pack',p.case_id,'class="primary"'):'',
+  !p.case_id&&p.state!=='not_open'&&canPrepare?`<button type="button" class="primary" data-taxarea="prepare" data-id="${esc(p.key)}">Prepare this return</button>`:'',
+  p.filed_on&&canAmend&&p.latest_case_id?button('tax-amend','Amend this filed return',p.latest_case_id):''].join('');
+ return `<div class="section-head"><h3>${esc(p.label)} · ${esc(periodName(p))}</h3><div class="actions">${actions}</div></div>
+  <dl class="facts">${facts.map(([k,v])=>`<dt>${esc(k)}</dt><dd>${v===null?stateBadge(p,esc):esc(v)}</dd>`).join('')}</dl>
+  ${p.nil_declared?'<p class="info">The client declared there was nothing to report for this period on at least one source. A nil return still needs a reviewed and filed tax period.</p>':''}
+  ${amendments}
+  <p class="muted">Figures, schedules, review and filing are in the return’s filing pack. Its data comes only from records already reviewed or posted through the existing intake screens (Excel import, direct entry, credit register).</p>`;
+}
+
+export function ledgerHtml(x,{esc=defaultEsc}={}){
+ const k=x.itax_check;
+ if(!k)return '<p class="info">No iTax check is recorded for this client yet. Record one from the client file (iTax checks) after reading the iTax ledger.</p>';
+ const rows=(k.balances||[]).map(b=>`<tr><th scope="row">${esc(b.tax_head)}</th><td>${money(b.main_balance)}</td><td>${money(b.penalty_interest)}</td><td>${money(b.advance_payment)}</td></tr>`).join('');
+ return `<p>Balances as seen on the iTax ledger on <b>${esc(k.checked_on)}</b>.</p>${rows?`<div class="scroll"><table><thead><tr><th>Tax head</th><th>Principal</th><th>Penalty and interest</th><th>Advance / credit</th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p class="muted">No balances were recorded on that check.</p>'}
+  <p class="muted">A positive amount is owed to KRA. Reconciling these balances with the client ledger comes with the payments step.</p>`;
+}
+
+export function certificatesHtml(x,{esc=defaultEsc}={}){
+ const k=x.itax_check;
+ if(!k)return '<p class="info">No iTax check is recorded yet, so the Tax Compliance Certificate status is unknown.</p>';
+ return `<dl class="facts"><dt>TCC status</dt><dd>${esc(k.tcc_status)}</dd><dt>Serial</dt><dd>${esc(k.tcc_serial||'—')}</dd><dt>Expires</dt><dd>${esc(k.tcc_expires_on||'—')}</dd><dt>Checked on</dt><dd>${esc(k.checked_on)}</dd></dl>
+  <p class="muted">From the latest iTax check. Withholding certificates are kept in the credit register.</p>`;
+}
+
+export function noticesHtml(x,{esc=defaultEsc,button=()=>''}={}){
+ if(!x.notices.length)return `<p class="muted">No KRA notices are logged for this client.</p>${button('kra-open','KRA notices')}`;
+ return `<div class="scroll"><table><thead><tr><th>Notice</th><th>Tax head / period</th><th>Dated</th><th>Deadline</th><th>Status</th></tr></thead><tbody>${x.notices.map(n=>`<tr><th scope="row">${esc(n.notice_type)}<small>${esc(n.notice_reference)}</small></th><td>${esc(n.tax_head)}<small>${esc(n.period_start||'')} to ${esc(n.period_end||'')}</small></td><td>${esc(n.notice_date||'')}</td><td>${esc(n.deadline_date||'—')}</td><td>${esc(n.status)}</td></tr>`).join('')}</tbody></table></div>${button('kra-open','Open KRA notices')}`;
+}
+
+export function paymentsHtml(x,{esc=defaultEsc}={}){
+ const k=x.itax_check;
+ return `<p class="info">Tax payments are recorded today through the client’s bank lines, mapped to the tax payable accounts. A payments register linked to each return and its PRN comes in the next update.</p>
+  ${k&&k.payment_plan!=null?`<p>Payment plan on iTax at ${esc(k.checked_on)}: ${money(k.payment_plan)}.</p>`:''}`;
+}
+
+export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOptions=()=>[],canPrepare=()=>false,canAmend=()=>false,prepare=async()=>{},doc=globalThis.document}={}){
+ const nowMonth=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi'}).format(new Date()).slice(0,7);
+ let tab=AREA_TABS[0],itab='Returns',clientId='',year='',month=nowMonth(),selected='',area=null,calendar=null;
+ const host=()=>doc?.querySelector?.('#taxAreaCard');
+ const tabBar=(name,values,current)=>`<div class="actions subnav" role="tablist">${values.map(v=>`<button type="button" role="tab" aria-selected="${v===current}" class="${v===current?'primary':''}" data-taxarea="${name}" data-id="${esc(v)}">${esc(v)}</button>`).join('')}</div>`;
+ function shell(scopeClientId=''){
+  if(scopeClientId&&scopeClientId!==clientId){clientId=scopeClientId;tab=AREA_TABS[1];area=null;selected='';}
+  return `<section class="card section-space" id="taxAreaCard" aria-live="polite"><p class="muted">Loading the tax working area…</p></section>`;
+ }
+ const findPeriod=key=>area?.groups.flatMap(g=>g.periods).find(p=>p.key===key)||null;
+ function clientBody(){
+  const picker=`<div class="filters"><label>Client<select data-taxarea-client><option value="">Choose a client…</option>${clientOptions().map(([id,name])=>`<option value="${esc(id)}" ${id===clientId?'selected':''}>${esc(name)}</option>`).join('')}</select></label>
+   ${area?`<label>Financial year<select data-taxarea-year>${area.years.map(y=>`<option value="${esc(String(y))}" ${String(y)===area.financial_year.ends_on.slice(0,4)?'selected':''}>Year ending in ${esc(String(y))}</option>`).join('')}</select></label>`:''}</div>`;
+  if(!clientId)return picker+'<p class="muted">Choose a client to open its tax area.</p>';
+  if(!area)return picker+'<p class="muted">Loading…</p>';
+  const s=area.summary,head=`<div class="section-head"><div><h3>${esc(area.client.company_name)}</h3><p class="muted">KRA PIN ${esc(area.client.kra_pin||'not recorded')} · financial year ${esc(area.financial_year.starts_on)} to ${esc(area.financial_year.ends_on)}</p></div>
+   <p>${s.overdue?`<span class="badge bad">${esc(String(s.overdue))} overdue</span> `:''}${s.returned?`<span class="badge bad">${esc(String(s.returned))} returned</span> `:''}${s.awaiting_review?`<span class="badge warn">${esc(String(s.awaiting_review))} awaiting review</span> `:''}${s.awaiting_filing?`<span class="badge warn">${esc(String(s.awaiting_filing))} awaiting filing</span> `:''}${s.next_due?`<span class="badge info">Next due ${esc(s.next_due.due_on)} · ${esc(s.next_due.label)}</span>`:''}</p></div>`;
+  let body='';
+  if(itab==='Profile & obligations')body=registerHtml(area,{esc});
+  else if(itab==='Returns'){const p=findPeriod(selected);body=`<div class="tax-two-pane"><nav class="tax-pane-list" aria-label="Return periods">${periodListHtml(area.groups,selected,{esc})}</nav><div class="tax-pane-detail">${periodDetailHtml(p,{esc,button,canPrepare:canPrepare(),canAmend:canAmend()})}</div></div>`;}
+  else if(itab==='Payments')body=paymentsHtml(area,{esc});
+  else if(itab==='Ledger')body=ledgerHtml(area,{esc});
+  else if(itab==='Certificates')body=certificatesHtml(area,{esc});
+  else body=noticesHtml(area,{esc,button});
+  return picker+head+tabBar('itab',ITAX_TABS,itab)+body;
+ }
+ function render(){
+  const h=host();if(!h)return;
+  const body=tab===AREA_TABS[0]?(calendar?calendarHtml(calendar,{esc}):'<p class="muted">Loading the compliance calendar…</p>'):clientBody();
+  h.innerHTML=`<div class="section-head"><div><h2>Tax working area</h2><p class="muted">The firm’s compliance calendar and each client’s tax area, laid out like iTax. Read only: returns are prepared, reviewed, filed and amended in their filing packs.</p></div></div>${tabBar('tab',AREA_TABS,tab)}${body}`;
+  h.querySelector('[data-taxarea-client]')?.addEventListener('change',e=>{clientId=e.target.value;year='';area=null;selected='';void paint();});
+  h.querySelector('[data-taxarea-year]')?.addEventListener('change',e=>{year=e.target.value;area=null;selected='';void paint();});
+ }
+ function fail(e){const h=host();if(h)h.innerHTML=`<h2>Tax working area</h2>${tabBar('tab',AREA_TABS,tab)}<p class="error" role="alert">${esc(e?.message||'The tax working area could not be loaded.')}</p>`;}
+ async function paint(){
+  if(!host())return;render();
+  try{
+   if(tab===AREA_TABS[0]&&(!calendar||calendar.month!==month)){calendar=await request({action:'tax_calendar_read',month});render();}
+   if(tab===AREA_TABS[1]&&clientId&&!area){const want=clientId;const r=await request({action:'tax_area_read',client_id:clientId,...(year?{year:Number(year)}:{})});if(want!==clientId)return;area=r;
+    if(!findPeriod(selected)){const all=area.groups.flatMap(g=>g.periods);selected=(all.find(p=>p.overdue)||all.find(p=>p.state!=='not_open')||all[0])?.key||'';}render();}
+  }catch(e){fail(e);}
+ }
+ async function handle(action,id){
+  if(action==='tab'){tab=id;await paint();return true;}
+  if(action==='itab'){itab=id;render();return true;}
+  if(action==='month'){month=id;calendar=null;await paint();return true;}
+  if(action==='open-client'){clientId=id;tab=AREA_TABS[1];area=null;selected='';year='';await paint();return true;}
+  if(action==='period'){selected=id;render();return true;}
+  if(action==='prepare'){const p=findPeriod(id);if(p)await prepare({client_id:clientId,kind:p.code,starts_on:p.starts_on,ends_on:p.ends_on,due_on:p.due_on});return true;}
+  return false;
+ }
+ doc?.addEventListener?.('click',async e=>{const b=e.target.closest?.('[data-taxarea]');if(!b||!host()?.contains(b))return;try{await handle(b.dataset.taxarea,b.dataset.id);}catch(err){fail(err);}});
+ // A saved change elsewhere (a new period, a review) makes the cached view stale.
+ const refresh=()=>{area=null;calendar=null;};
+ return {shell,paint,handle,refresh,state:()=>({tab,itab,clientId,year,month,selected})};
+}
