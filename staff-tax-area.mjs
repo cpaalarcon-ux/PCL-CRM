@@ -64,13 +64,26 @@ export function periodDetailHtml(p,{esc=defaultEsc,button=()=>'',canPrepare=fals
   <dl class="facts">${facts.map(([k,v])=>`<dt>${esc(k)}</dt><dd>${v===null?stateBadge(p,esc):esc(v)}</dd>`).join('')}</dl>
   ${p.nil_declared?'<p class="info">The client declared there was nothing to report for this period on at least one source. A nil return still needs a reviewed and filed tax period.</p>':''}
   ${amendments}
-  ${returnFormHtml(form,{esc,button,caseId:p.latest_case_id})}
+  ${returnFormHtml(form,{esc,button,caseId:p.latest_case_id,canDraft:canPrepare})}
   <p class="muted">Figures, schedules, review and filing are in the return’s filing pack. Its data comes only from records already reviewed or posted through the existing intake screens (Excel import, direct entry, credit register).</p>`;
+}
+
+// TB effect (step 4): what the return does to the trial balance. For VAT, one transfer journal moves the input VAT and VAT withheld
+// claimed on the return into 21020, so 21020 shows the net VAT payable. It is drafted here and posted on the ledger by a different
+// Manager or Partner once the return is filed.
+export function tbHtml(tb,{esc=defaultEsc,n=v=>esc(String(v)),caseId='',canDraft=false}={}){
+ if(!tb)return '';
+ if(!tb.applies)return `<h4>TB effect</h4><p class="muted">${esc(tb.note)}</p>`;
+ const rows=(tb.lines||[]).map(l=>`<tr><td>${esc(l.account_code)}</td><td>${esc(l.description||'')}</td><td>${Number(l.debit)?n(l.debit):''}</td><td>${Number(l.credit)?n(l.credit):''}</td></tr>`).join('');
+ const status=tb.journal?`<p>Transfer journal <b>${esc(tb.journal.reference)}</b>: <span class="badge ${tb.journal.status==='Posted'?'good':'warn'}">${esc(tb.journal.status)}</span>${tb.journal.status!=='Posted'?' · submit and post it on the client ledger (Journals).':''}</p>`:'';
+ const action=tb.can_draft&&canDraft?(tb.ledger_period_id?`<button type="button" class="primary" data-taxarea="tb-draft" data-id="${esc(caseId)}">Draft the VAT transfer journal</button>`:'<p class="info">Open the client year on the ledger first, then draft the transfer.</p>'):'';
+ return `<h4>TB effect</h4>${status}${rows?`<div class="scroll"><table><thead><tr><th>Account</th><th>${tb.journal?'Journal line':'Proposed line'}</th><th>Debit</th><th>Credit</th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p class="muted">The return claims no input VAT or withholding credit, so nothing is transferred.</p>'}
+  <p class="muted">${esc(tb.note)} After the transfer, 21020 shows the return’s net VAT: payable KES ${n(tb.payable)}${tb.carry_forward?`, credit carried forward KES ${n(tb.carry_forward)}`:''}. The VAT itself reached the TB from the sales and purchase journals; payments clear 21020 through the bank.</p>${action}`;
 }
 
 // Return form by iTax section (step 2): sections with where each figure comes from, the return summary, internal checks and the
 // blockers that stop Submit. Read only: a wrong figure is corrected on its intake screen, reached from the filing pack.
-export function returnFormHtml(f,{esc=defaultEsc,button=()=>'',caseId=''}={}){
+export function returnFormHtml(f,{esc=defaultEsc,button=()=>'',caseId='',canDraft=false}={}){
  if(!f)return '';
  if(f.loading)return '<p class="muted">Loading the return form…</p>';
  if(f.error)return `<p class="info">${esc(f.error)}</p>`;
@@ -85,7 +98,7 @@ export function returnFormHtml(f,{esc=defaultEsc,button=()=>'',caseId=''}={}){
  return `<div class="tax-return-form"><h4>${esc(isVat?'VAT3 return by section':`${f.kind} return`)}${f.nil?' <span class="badge">Nil return</span>':''}</h4>
   <div class="scroll"><table><thead>${head}</thead><tbody>${sections}</tbody></table></div>${isVat&&f.outside_scope_lines?`<p class="muted">${esc(String(f.outside_scope_lines))} line(s) are outside the scope of VAT and are not on the VAT3 return.</p>`:''}
   ${summary?`<div class="scroll"><table><thead><tr><th>Return summary</th><th>KES</th></tr></thead><tbody>${summary}</tbody></table></div>`:''}${checks}${blockers}
-  ${f.return_note?`<p><b>Preparer’s return note:</b> ${esc(f.return_note)}</p>`:''}</div>`;
+  ${f.return_note?`<p><b>Preparer’s return note:</b> ${esc(f.return_note)}</p>`:''}${tbHtml(f.tb,{esc,n,caseId,canDraft})}</div>`;
 }
 
 export function ledgerHtml(x,{esc=defaultEsc}={}){
@@ -205,6 +218,8 @@ export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOpti
   if(action==='pay-link'){linkRow=id;unlinkId='';render();return true;}
   if(action==='pay-unlink'){unlinkId=id;linkRow='';render();return true;}
   if(action==='pay-cancel'){linkRow='';unlinkId='';render();return true;}
+  if(action==='tb-draft'){const f=forms.get(id);if(!f?.tb?.ledger_period_id)return true;
+   await request({action:'ledger_tax_transfer_create',project_id:f.tb.ledger_project_id,period_id:f.tb.ledger_period_id,case_id:id});forms.delete(id);await loadForm(id);return true;}
   if(action==='prepare'){const p=findPeriod(id);if(p)await prepare({client_id:clientId,kind:p.code,starts_on:p.starts_on,ends_on:p.ends_on,due_on:p.due_on});return true;}
   return false;
  }
