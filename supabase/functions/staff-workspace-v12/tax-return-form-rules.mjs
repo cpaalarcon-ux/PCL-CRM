@@ -81,3 +81,29 @@ export function returnForm({kind,rows,result,inputs,issues,status}){
  return {...form,kind,status,blockers,blocker_count:blockers.reduce((t,g)=>t+g.items.length,0),
   can_submit:['Draft','Returned'].includes(status)&&!blockers.length&&form.checks.every(c=>c.ok)};
 }
+
+// Filing pack identity (step 5). The internal reference names the return the same way every time:
+// RTN-<client PIN>-<tax kind>-<YYYY-MM of the period start>-A<amendment no> (A0 is the original return).
+export function internalRef({pin,kind,starts_on,amendment_no=0}){
+ const k=String(kind||'TAX').toUpperCase().replace(/[^A-Z0-9]+/g,'');
+ return `RTN-${pin||'NOPIN'}-${k}-${String(starts_on||'').slice(0,7)}-A${Number(amendment_no)||0}`;
+}
+// The watermark printed across the filing pack. Only a Filed return prints without one.
+export function packWatermark(status){
+ if(status==='Filed')return '';
+ if(status==='Locked')return 'APPROVED · NOT YET FILED ON iTax';
+ return 'DRAFT · NOT FOR FILING';
+}
+// Statutory files (NSSF, SHIF, P10) generated for the months of the period. A later file of the same kind for the same month
+// replaces the earlier one: the earlier file is kept and marked replaced, never deleted.
+export function statutoryHistory(files){
+ const list=[...(files||[])].sort((a,b)=>String(a.generated_at).localeCompare(String(b.generated_at)));
+ const latest=new Map();for(const f of list)latest.set(`${f.file_kind}|${String(f.month).slice(0,7)}`,f.export_id);
+ return list.map(f=>({...f,replaced:latest.get(`${f.file_kind}|${String(f.month).slice(0,7)}`)!==f.export_id}));
+}
+// The amendment chain for one period: the original return and each numbered amendment, in order, with what replaced what.
+export function amendmentChain(cases){
+ const list=[...(cases||[])].sort((a,b)=>Number(a.amendment_no)-Number(b.amendment_no));
+ return list.map((c,i)=>({...c,label:Number(c.amendment_no)?`Amendment ${c.amendment_no}`:'Original return',
+  superseded_by:list[i+1]&&list[i+1].amends_case_id===c.case_id&&['Locked','Filed'].includes(list[i+1].status)?list[i+1].amendment_no:null}));
+}

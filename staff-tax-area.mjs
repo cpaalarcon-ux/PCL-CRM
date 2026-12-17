@@ -98,8 +98,49 @@ export function returnFormHtml(f,{esc=defaultEsc,button=()=>'',caseId='',canDraf
  return `<div class="tax-return-form"><h4>${esc(isVat?'VAT3 return by section':`${f.kind} return`)}${f.nil?' <span class="badge">Nil return</span>':''}</h4>
   <div class="scroll"><table><thead>${head}</thead><tbody>${sections}</tbody></table></div>${isVat&&f.outside_scope_lines?`<p class="muted">${esc(String(f.outside_scope_lines))} line(s) are outside the scope of VAT and are not on the VAT3 return.</p>`:''}
   ${summary?`<div class="scroll"><table><thead><tr><th>Return summary</th><th>KES</th></tr></thead><tbody>${summary}</tbody></table></div>`:''}${checks}${blockers}
-  ${f.return_note?`<p><b>Preparer’s return note:</b> ${esc(f.return_note)}</p>`:''}${tbHtml(f.tb,{esc,n,caseId,canDraft})}</div>`;
+  ${f.return_note?`<p><b>Preparer’s return note:</b> ${esc(f.return_note)}</p>`:''}${tbHtml(f.tb,{esc,n,caseId,canDraft})}${packHtml(f.pack,{esc,caseId})}${historyHtml(f.history,{esc,button})}</div>`;
 }
+
+// Filing & acknowledgment (step 5): the pack's internal reference, the SHA-256 of the locked snapshot, who prepared and who
+// approved (a Partner self-approval is shown as such), and the iTax acknowledgment and PRN once the return is filed.
+export function packHtml(k,{esc=defaultEsc,caseId=''}={}){
+ if(!k)return '';
+ const rows=[['Internal reference',k.internal_ref],['Client',`${k.client_name||''}${k.kra_pin?` · PIN ${k.kra_pin}`:''}`],['Prepared by',k.prepared_by||'—'],
+  ['Approved by',k.reviewed_by?`${k.reviewed_by}${k.reviewed_at?` on ${String(k.reviewed_at).slice(0,10)}`:''}`:'Not yet approved'],
+  ['Locked snapshot SHA-256',k.snapshot_sha256||'Shown once the return is approved and locked'],
+  ['Filed on iTax',k.filing?`${k.filing.filed_on}${k.filing.itax_reference?` · acknowledgment ${k.filing.itax_reference}`:''}${k.filing.prn?` · PRN ${k.filing.prn}`:''}`:'Not filed']];
+ return `<h4>Filing &amp; acknowledgment</h4>${k.watermark?`<p class="badge warn">${esc(k.watermark)}</p>`:''}
+  ${k.self_approval?`<p class="info"><span class="badge warn">Partner self-approval</span> Locked by ${esc(k.self_approval.partner_name||'')} without an independent reviewer, under the Sole Practitioner Exemption. Reason: ${esc(k.self_approval.reason||'')}</p>`:''}
+  <dl class="facts">${rows.map(([a,b])=>`<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join('')}</dl>
+  <div class="actions"><button type="button" data-taxarea="pack-print" data-id="${esc(caseId)}">Print filing pack cover</button></div>
+  <p class="muted">The SHA-256 is worked out from the locked computation, so any later change would show a different value. The ERP never invents an acknowledgment number or PRN: both come from iTax and are saved in the linked task.</p>`;
+}
+
+// History (step 5): the original return and its amendments, the sales and payroll amendments made over the period, and the
+// statutory files generated for it. Nothing is overwritten: an earlier return stays as filed, an earlier file is marked replaced.
+export function historyHtml(h,{esc=defaultEsc,button=()=>''}={}){
+ if(!h)return '';
+ const chain=(h.chain||[]).map(c=>`<li>${esc(c.label)} · ${esc(c.status)}${c.filed_on?` · filed ${esc(c.filed_on)}`:''}${c.itax_reference?` · iTax ${esc(c.itax_reference)}`:''}${c.superseded_by?` · <span class="badge">amended by amendment ${esc(String(c.superseded_by))}</span>`:''}${c.reason?`<small>Reason: ${esc(c.reason)}</small>`:''} ${button('tax-open','Open',c.case_id)}</li>`).join('');
+ const src=(h.source_amendments||[]).map(x=>`<tr><td>${esc(x.kind)}</td><td>${esc(x.outcome)}</td><td>${esc(x.reason_type)}<small>${esc(x.reason||'')}</small></td><td>${esc(x.status)}</td><td>${esc(String(x.requested_at||'').slice(0,10))}</td></tr>`).join('');
+ const files=(h.statutory_files||[]).map(x=>`<tr><td>${esc(x.file_kind)}</td><td>${esc(String(x.month).slice(0,7))}</td><td>${esc(String(x.generated_at||'').slice(0,10))}<small>${esc(x.generated_by_name||'')}</small></td><td>${x.replaced?'<span class="badge">Replaced by a later file</span>':'<span class="badge good">Current</span>'}</td><td><small>${esc(String(x.content_sha256||'').slice(0,16))}…</small></td></tr>`).join('');
+ return `<h4>History</h4>${chain?`<ol class="tax-history">${chain}</ol>`:''}
+  ${src?`<h5>Sales and payroll amendments over this period</h5><div class="scroll"><table><thead><tr><th>Source</th><th>Outcome</th><th>Reason</th><th>Status</th><th>Requested</th></tr></thead><tbody>${src}</tbody></table></div><p class="muted">Made on the sales and payroll intake screens. If a filed return used the amended figures, amend the return here.</p>`:''}
+  ${files?`<h5>Statutory files</h5><div class="scroll"><table><thead><tr><th>File</th><th>Month</th><th>Generated</th><th>Status</th><th>SHA-256</th></tr></thead><tbody>${files}</tbody></table></div>`:''}`;
+}
+
+// A printable cover for the filing pack, with the watermark across it until the return is filed.
+export function packPrintHtml(f,{esc=defaultEsc}={}){
+ const k=f?.pack||{};const n=v=>v==null?'—':esc(new Intl.NumberFormat('en-KE',{minimumFractionDigits:2,maximumFractionDigits:2}).format(Number(v)));
+ const rows=[['Internal reference',k.internal_ref],['Client',k.client_name],['KRA PIN',k.kra_pin||'—'],['Status',k.status],['Prepared by',k.prepared_by],['Approved by',k.reviewed_by||'—'],
+  ['Partner self-approval',k.self_approval?`Yes. Reason: ${k.self_approval.reason}`:'No'],['Locked snapshot SHA-256',k.snapshot_sha256||'—'],['iTax acknowledgment',k.filing?.itax_reference||'—'],['PRN',k.filing?.prn||'—'],['Filed on',k.filing?.filed_on||'—']];
+ return `<!doctype html><html><head><meta charset="utf-8"><title>${esc(k.internal_ref||'Filing pack')}</title><style>body{font:14px system-ui,sans-serif;margin:32px;color:#1d2733}h1{font-size:20px}table{border-collapse:collapse;width:100%;margin:12px 0}td,th{border:1px solid #c9d2dc;padding:6px;text-align:left}.wm{position:fixed;top:40%;left:0;right:0;text-align:center;font-size:48px;color:rgba(200,40,40,.18);transform:rotate(-24deg);pointer-events:none}</style></head><body>
+  ${k.watermark?`<div class="wm">${esc(k.watermark)}</div>`:''}<h1>${esc(f?.kind||'')} return filing pack · ${esc(f?.starts_on||'')} to ${esc(f?.ends_on||'')}</h1>
+  <table><tbody>${rows.map(([a,b])=>`<tr><th>${esc(a)}</th><td>${esc(String(b??''))}</td></tr>`).join('')}</tbody></table>
+  <table><thead><tr><th>Return summary</th><th>KES</th></tr></thead><tbody>${(f?.summary||[]).map(x=>`<tr><td>${esc(x.label)}</td><td>${n(x.value)}</td></tr>`).join('')}</tbody></table>
+  ${f?.return_note?`<p><b>Preparer’s return note:</b> ${esc(f.return_note)}</p>`:''}${k.review_note?`<p><b>Review conclusion:</b> ${esc(k.review_note)}</p>`:''}
+  <p style="color:#5b6773">Working pack from the ERP. It is not an official KRA return or receipt.</p></body></html>`;
+}
+
 
 export function ledgerHtml(x,{esc=defaultEsc}={}){
  const k=x.itax_check;
@@ -220,6 +261,7 @@ export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOpti
   if(action==='pay-cancel'){linkRow='';unlinkId='';render();return true;}
   if(action==='tb-draft'){const f=forms.get(id);if(!f?.tb?.ledger_period_id)return true;
    await request({action:'ledger_tax_transfer_create',project_id:f.tb.ledger_project_id,period_id:f.tb.ledger_period_id,case_id:id});forms.delete(id);await loadForm(id);return true;}
+  if(action==='pack-print'){const f=forms.get(id);const w=f?.pack&&globalThis.open?.('','_blank');if(w){w.document.write(packPrintHtml(f,{esc}));w.document.close();w.focus?.();w.print?.();}return true;}
   if(action==='prepare'){const p=findPeriod(id);if(p)await prepare({client_id:clientId,kind:p.code,starts_on:p.starts_on,ends_on:p.ends_on,due_on:p.due_on});return true;}
   return false;
  }
