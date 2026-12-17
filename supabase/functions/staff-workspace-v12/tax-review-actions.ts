@@ -352,8 +352,11 @@ export async function taxAction(tx:any,a:any,p:any):Promise<any>{
   }
   await assertSummaryViewed(tx,c);// Build 2901: the preparer must have opened the upload summary first.
   const s=await taxSummary(tx,c);if(s.issues.length)fail(400,s.issues.join(' '));
+  // Step 2 of the Tax & Returns working area: the preparer leaves a return note for the reviewer.
+  const returnNote=typeof p.return_note==='string'?p.return_note.trim():'';
+  if(returnNote.length<10||returnNote.length>2000)fail(400,'Add a return note for the reviewer (10 to 2,000 characters): what the return covers and anything to look at.');
   await takeSnapshot(tx,a,c,s,'SUBMITTED');
-  await tx`update erp_private.tax_cases set status='Submitted',result=${tx.json(s.result)} where case_id=${c.case_id}`;return {ok:true};
+  await tx`update erp_private.tax_cases set status='Submitted',result=${tx.json(s.result)},return_note=${returnNote} where case_id=${c.case_id}`;return {ok:true};
  }
  if(p.action==='tax_review'){
   editor(a);if(c.prepared_by===a.staff_id)fail(403,'Another reviewer must approve your computation.');if(c.status!=='Submitted')fail(400,'Choose a submitted case.');const status=choice(p.status,['Locked','Returned']),note=text(p.review_note,2000);

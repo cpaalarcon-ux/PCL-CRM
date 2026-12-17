@@ -33,7 +33,7 @@ for row in r['rows']:
 r=call({'action':'tax_read','case_id':case},A);assert r['result']['payable']==128,r['result']
 call({'action':'tax_save','case_id':case,'revision':r['case']['revision'],'inputs':{'bank_reconciliation':'Fictional deposits agreed; differences reviewed against source invoices.','return_tied':True}},A)
 r=call({'action':'tax_read','case_id':case},A);assert not r['issues'],r['issues']
-call({'action':'tax_submit','case_id':case,'revision':r['case']['revision']},A)
+call({'action':'tax_submit','case_id':case,'revision':r['case']['revision'],'return_note':'Fictional return note for the reviewer.'},A)
 r=call({'action':'tax_read','case_id':case},P);call({'action':'tax_review','case_id':case,'revision':r['case']['revision'],'status':'Locked','review_note':'Fictional independent review'},P)
 call({'action':'workbook_map','row_id':purchase['row_id'],'revision':purchase['revision'],'route':2,'category_code':'EXP01','narration':'Blocked alteration'},A,400)
 x=call({'action':'suite_export','kind':'Tax','record_id':case},P);z=zipfile.ZipFile(io.BytesIO(base64.b64decode(x['base64'])));assert '01_Summary_Report.pdf' in z.namelist()

@@ -55,7 +55,7 @@ const groups=[
  ['itaxcheck','clients','iTax checks (KRA balances and TCC)',staff,{view:['itax_checks_read'],create:['itax_check_save']}],
  ['itaxcode','projects','iTax internal codes (compliance clients)',staff,{view:['internal_code_list','internal_code_reveal'],edit:['internal_code_change']}],
  ['returnsstrip','clients','Client returns strip (obligations and filings)',staff,{view:['client_returns_read']}],
- ['taxarea','projects','Client tax area and compliance calendar (read only)',staff,{view:['tax_area_read','tax_calendar_read']}],
+ ['taxarea','projects','Client tax area and compliance calendar (read only)',staff,{view:['tax_area_read','tax_calendar_read','tax_return_form_read']}],
  ['setupimport','clients','Bulk import of set-up data',leaders,{view:['setup_import_list'],create:['setup_import_stage'],review:['setup_import_confirm']}],
  ['readiness','clients','Client readiness confirmations',staff,{view:['client_readiness_queue','client_readiness_export','client_readiness_preview'],submit:['client_readiness_submit']},{submit:['ASSISTANT','SUPERVISOR']}],
  ['letterref','clients','Engagement letters held in the physical file',leaders,{view:['letter_ref_list'],create:['letter_ref_record','letter_ref_add'],review:['letter_ref_confirm']}],
