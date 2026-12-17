@@ -2,17 +2,29 @@ name: Staging backend deploy
 
 # Deploys the staging backend only: pending database migrations and the
 # staff-workspace-v12 Edge Function for Supabase project pcl-erp-staging.
-# It never targets production. Trigger it by pushing a commit from
-# backend/staging-foundation to the deploy/staging-backend branch:
-#   git push origin <commit>:refs/heads/deploy/staging-backend
+# It never targets production. It runs automatically:
+#   - on every pull request into main that is ready for review (pre-merge staging deployment of the
+#     pull request's merge result, then the hosted UAT against the Cloudflare preview of its branch);
+#   - when a commit from backend/staging-foundation is pushed to the deploy/staging-backend branch:
+#       git push origin <commit>:refs/heads/deploy/staging-backend
+#   - on demand from the Actions tab.
+# Checks registered for branch protection (exact names):
+#   Staging backend verification  – migrations applied, function deployed, smoke test passed
+#   Staging hosted UAT             – pull requests only: hosted checks against the branch preview and the staging server
 # Required repository secrets:
 #   SUPABASE_ACCESS_TOKEN  – personal access token of a staging project admin
 #   SUPABASE_DB_PASSWORD   – staging database password
+# Pull requests from forks get no secrets, so their staging verification fails closed.
 
 on:
   push:
     branches:
       - deploy/staging-backend
+  pull_request:
+    branches:
+      - main
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -29,6 +41,9 @@ env:
 
 jobs:
   deploy:
+    name: Staging backend verification
+    # Draft pull requests wait until they are marked ready for review.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -36,11 +51,18 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Refuse commits that are not on the staging branch
+      - name: Refuse commits that are not on the staging branch or a pull request into main
+        env:
+          EVENT_NAME: ${{ github.event_name }}
         run: |
-          git fetch --no-tags origin backend/staging-foundation
-          git merge-base --is-ancestor HEAD origin/backend/staging-foundation \
-            || { echo "::error::This commit is not on backend/staging-foundation."; exit 1; }
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            echo "Pre-merge staging deployment of the pull request merge result."
+          else
+            git fetch --no-tags origin backend/staging-foundation main
+            git merge-base --is-ancestor HEAD origin/backend/staging-foundation \
+              || git merge-base --is-ancestor HEAD origin/main \
+              || { echo "::error::This commit is not on backend/staging-foundation or main."; exit 1; }
+          fi
           test -n "$SUPABASE_ACCESS_TOKEN" && test -n "$SUPABASE_DB_PASSWORD" \
             || { echo "::error::Add SUPABASE_ACCESS_TOKEN and SUPABASE_DB_PASSWORD secrets first."; exit 1; }
           echo "Deploying $(git rev-parse --short HEAD) to staging project $PROJECT_REF"
@@ -139,3 +161,42 @@ jobs:
             -d '{"action":"workspace"}')
           echo "HTTP $code"; cat body.txt; echo
           case "$code" in 401|403) echo "Protected action correctly refused";; *) echo "::error::Expected 401/403, got $code"; exit 1;; esac
+
+  hosted:
+    name: Staging hosted UAT
+    needs: deploy
+    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Work out the branch preview address
+        # Cloudflare Pages publishes each branch at <alias>.<project>.pages.dev: the branch name in lower case,
+        # every other character replaced by "-", cut to 28 characters. STAGING_PAGES_HOST overrides the project host.
+        id: preview
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+          PAGES_HOST: ${{ vars.STAGING_PAGES_HOST || 'pcl-crm.pages.dev' }}
+        run: |
+          alias=$(printf '%s' "$HEAD_REF" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g' | cut -c1-28 | sed -E 's/^-+|-+$//g')
+          echo "url=https://$alias.$PAGES_HOST/staff-pilot" >> "$GITHUB_OUTPUT"
+          echo "Branch preview: https://$alias.$PAGES_HOST/staff-pilot"
+      - name: Hosted staging check
+        env:
+          UAT_PAGE_URL: ${{ steps.preview.outputs.url }}
+          UAT_ASSISTANT_LOGIN: ${{ secrets.UAT_ASSISTANT_LOGIN }}
+          UAT_ASSISTANT_PASSWORD: ${{ secrets.UAT_ASSISTANT_PASSWORD }}
+          UAT_MANAGER_LOGIN: ${{ secrets.UAT_MANAGER_LOGIN }}
+          UAT_MANAGER_PASSWORD: ${{ secrets.UAT_MANAGER_PASSWORD }}
+          UAT_PARTNER_LOGIN: ${{ secrets.UAT_PARTNER_LOGIN }}
+          UAT_PARTNER_PASSWORD: ${{ secrets.UAT_PARTNER_PASSWORD }}
+          UAT_CLIENT_ID: ${{ vars.UAT_CLIENT_ID }}
+          UAT_PROJECT_ID: ${{ vars.UAT_PROJECT_ID }}
+          UAT_PERIOD_ID: ${{ vars.UAT_PERIOD_ID }}
+        run: node scripts/hosted-uat.mjs

@@ -1,0 +1,198 @@
+name: Release orchestration
+
+# One approved change, one complete release. After every merge into main this workflow:
+#   1. Release authorization   – waits for Staging browser UAT, Staging hosted check and Release checks to pass
+#                                 on the merged commit, then assesses the risk of everything not yet in production.
+#   2. Production backend      – calls Production backend deploy. High-risk releases (financial calculations, tax,
+#                                 payroll, database migrations, authentication and access, release machinery) and,
+#                                 until AUTO_PRODUCTION_ROUTINE is "true", every release go through the protected
+#                                 "production" environment, where a Partner or authorised administrator approves
+#                                 once. Routine releases go through "production-routine" with no manual step.
+#   3. Frontend deployment     – triggers the Cloudflare Pages production build after the backend is live, when the
+#                                 CLOUDFLARE_PAGES_DEPLOY_HOOK secret exists (add it only after Cloudflare's automatic
+#                                 production builds are switched off; until then Cloudflare builds main by itself).
+#   4. Production verification – checks the live page and server carry this release.
+#   5. Release completion report.
+# Repository variables: RELEASE_ORCHESTRATION=off pauses it; AUTO_PRODUCTION_ROUTINE=true allows the routine path.
+# If main moves on while a release waits, the older release stops as superseded and the newer one carries on.
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-orchestration
+  cancel-in-progress: false
+
+jobs:
+  authorize:
+    name: Release authorization
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    permissions:
+      contents: read
+      actions: read
+      deployments: read
+    outputs:
+      proceed: ${{ steps.gate.outputs.proceed }}
+      risk: ${{ steps.risk.outputs.risk }}
+      environment: ${{ steps.risk.outputs.environment }}
+      reasons: ${{ steps.risk.outputs.reasons }}
+      previous: ${{ steps.previous.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Only the current tip of main, and only when switched on
+        id: start
+        env:
+          SWITCH: ${{ vars.RELEASE_ORCHESTRATION }}
+        run: |
+          git fetch --no-tags origin main
+          if [ "$SWITCH" = "off" ]; then echo "::notice::Release orchestration is switched off (RELEASE_ORCHESTRATION=off)."; echo "go=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]; then echo "::notice::Superseded by a newer commit on main."; echo "go=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          echo "go=true" >> "$GITHUB_OUTPUT"
+
+      - name: Wait for the staging checks on this exact commit
+        if: steps.start.outputs.go == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          sha=$(git rev-parse HEAD)
+          for attempt in $(seq 1 90); do
+            waiting=0
+            for wf in "Staging browser UAT" "Staging hosted check" "Release checks"; do
+              runs=$(gh run list --repo "$REPO" --workflow "$wf" --commit "$sha" --json status,conclusion,event \
+                --jq '[.[]|select(.event!="workflow_run")]')
+              ok=$(jq '[.[]|select(.conclusion=="success")]|length' <<<"$runs")
+              open=$(jq '[.[]|select(.status!="completed")]|length' <<<"$runs")
+              if [ "$ok" -ge 1 ]; then continue; fi
+              if [ "$open" -ge 1 ] || [ "$(jq length <<<"$runs")" = 0 ]; then waiting=1; continue; fi
+              echo "::error::'$wf' did not pass on $sha. Fix it on a new pull request; this release stops here."; exit 1
+            done
+            [ "$waiting" = 0 ] && { echo "All staging checks passed on $sha."; exit 0; }
+            echo "Waiting for staging checks (attempt $attempt)…"; sleep 60
+          done
+          echo "::error::The staging checks did not finish within 90 minutes."; exit 1
+
+      - name: Find the commit now in production
+        id: previous
+        if: steps.start.outputs.go == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          best=""; best_at=""
+          for env in production production-routine; do
+            for row in $(gh api "repos/$REPO/deployments?environment=$env&per_page=30" --jq '.[]|"\(.id),\(.sha),\(.created_at)"'); do
+              IFS=, read -r id sha at <<<"$row"
+              state=$(gh api "repos/$REPO/deployments/$id/statuses?per_page=1" --jq '.[0].state // ""')
+              if [ "$state" = "success" ]; then
+                if [ -z "$best_at" ] || [[ "$at" > "$best_at" ]]; then best="$sha"; best_at="$at"; fi
+                break
+              fi
+            done
+          done
+          echo "Last successful production deployment: ${best:-none} ${best_at}"
+          echo "sha=$best" >> "$GITHUB_OUTPUT"
+
+      - name: Assess the release risk
+        id: risk
+        if: steps.start.outputs.go == 'true'
+        env:
+          BASE: ${{ steps.previous.outputs.sha }}
+          AUTO_PRODUCTION_ROUTINE: ${{ vars.AUTO_PRODUCTION_ROUTINE }}
+        run: node scripts/release-risk.mjs --base "$BASE" --head "$(git rev-parse HEAD)"
+
+      - name: Confirm this is still the newest release
+        id: gate
+        if: steps.start.outputs.go == 'true'
+        run: |
+          git fetch --no-tags origin main
+          if [ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]; then
+            echo "::notice::Superseded by a newer commit on main while the checks ran."; echo "proceed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "proceed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  backend:
+    name: Production backend
+    needs: authorize
+    if: needs.authorize.outputs.proceed == 'true'
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/production-backend-deploy.yml
+    with:
+      confirm: DEPLOY TO PRODUCTION
+      environment: ${{ needs.authorize.outputs.environment }}
+    secrets: inherit
+
+  frontend:
+    name: Frontend deployment
+    needs: backend
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Start the Cloudflare Pages production build
+        env:
+          DEPLOY_HOOK: ${{ secrets.CLOUDFLARE_PAGES_DEPLOY_HOOK }}
+        run: |
+          if [ -z "$DEPLOY_HOOK" ]; then
+            echo "No CLOUDFLARE_PAGES_DEPLOY_HOOK secret: Cloudflare Pages builds main automatically." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$DEPLOY_HOOK")
+          [ "$code" = 200 ] || { echo "::error::Cloudflare deploy hook answered HTTP $code"; exit 1; }
+          echo "Cloudflare Pages production build started after the backend deployment." | tee -a "$GITHUB_STEP_SUMMARY"
+
+  verify:
+    name: Production verification
+    needs: [backend, frontend]
+    uses: ./.github/workflows/production-verification.yml
+
+  report:
+    name: Release completion report
+    needs: [authorize, backend, frontend, verify]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Write the release report
+        env:
+          AUTH: ${{ needs.authorize.result }}
+          PROCEED: ${{ needs.authorize.outputs.proceed }}
+          RISK: ${{ needs.authorize.outputs.risk }}
+          TARGET: ${{ needs.authorize.outputs.environment }}
+          REASONS: ${{ needs.authorize.outputs.reasons }}
+          PREVIOUS: ${{ needs.authorize.outputs.previous }}
+          BACKEND: ${{ needs.backend.result }}
+          FRONTEND: ${{ needs.frontend.result }}
+          VERIFY: ${{ needs.verify.result }}
+          SHA: ${{ github.sha }}
+        run: |
+          {
+            echo "## PCL Nexus release report"
+            echo "- Commit: \`$SHA\`"
+            echo "- Previously in production: \`${PREVIOUS:-none recorded}\`"
+            echo "- Risk: **${RISK:-not assessed}** (${REASONS:-none})"
+            echo "- Production environment: \`${TARGET:-none}\`"
+            echo
+            echo "| Stage | Result |"
+            echo "|---|---|"
+            echo "| Release authorization (staging checks + risk) | $AUTH |"
+            echo "| Production backend | $BACKEND |"
+            echo "| Frontend deployment | $FRONTEND |"
+            echo "| Production verification | $VERIFY |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$AUTH" = success ] && [ "$PROCEED" != true ]; then echo "Release skipped (superseded or switched off)." >> "$GITHUB_STEP_SUMMARY"; exit 0; fi
+          for r in "$AUTH" "$BACKEND" "$FRONTEND" "$VERIFY"; do [ "$r" = success ] || exit 1; done
