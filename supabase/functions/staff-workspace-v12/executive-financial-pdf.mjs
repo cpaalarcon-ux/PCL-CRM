@@ -248,7 +248,7 @@ export async function executiveInvoicePdf(d,lib){
  }
  y-=13;
  if(invoiceTotals.brought>0)placeText(page,'Balance due includes prior outstanding invoices of KES '+money(invoiceTotals.brought)+'.',profile.M,y,8.2,font,COLORS.secondary,lib),y-=15;
- const summaryWidth=264,summaryX=profile.W-profile.M-summaryWidth,cardX=profile.M,cardWidth=242;
+ const summaryWidth=credit?264:288,summaryX=profile.W-profile.M-summaryWidth,cardX=profile.M,cardWidth=credit?242:218;
  // Historic imports can mix taxable and non-taxable lines without a per-line VAT breakdown.
  // Preserve the posted amount and only label a uniform rate when the figures support it.
  const vatLabel=invoiceTotals.net>0 && !lines.some(line=>line.line_type==='Disbursement') &&
