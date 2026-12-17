@@ -12,7 +12,7 @@ test('a one-page invoice has no page number, no internal payment note, and the t
  const bytes=await make(base()),t=text(bytes);
  assert.equal((await PDFLib.PDFDocument.load(bytes)).getPageCount(),1);
  assert.doesNotMatch(t,/Page 1|not yet configured/);
- assert.match(t,/Subtotal \(VAT Exclusive\)[\s\S]*VAT \(16%\)[\s\S]*Total Invoice Amount \(VAT Inclusive\)[\s\S]*Less: Payments \/ Credits Applied[\s\S]*Balance Due[\s\S]*Thank you for your continued trust/);
+ assert.match(t,/Subtotal \(VAT Exclusive\)[\s\S]*VAT \(16%\)[\s\S]*Total Invoice Amount \(VAT Inclusive\)[\s\S]*Less: Payments \/ Credits Applied[\s\S]*Current Invoice Balance[\s\S]*Previous Outstanding Balance[\s\S]*Total Amount Payable[\s\S]*Thank you for your continued trust/);
  assert.doesNotMatch(t,/Due:/,'no due date is printed when none is set');
 });
 test('a due date still prints when one is set, and payment instructions and the eTIMS number appear when recorded',async()=>{

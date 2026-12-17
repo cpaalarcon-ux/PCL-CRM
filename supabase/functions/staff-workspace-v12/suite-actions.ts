@@ -1,5 +1,6 @@
 import {letterPdf,letterDetails} from './letter-pdf.mjs';
 import {invoicePdf,invoiceTotals,receiptPdf,statementPdf,executiveFileName} from './invoice-pdf.mjs';
+import {invoicePreviousOutstanding,invoicePaymentSummary} from './invoice-payment-summary.mjs';
 import {automaticBreakMinutes,lateClockIn} from './attendance-rules.mjs';
 import {fail,text,uuid,choice,date,revision} from './validation.mjs';
 import {number,amount,day,range,safeUrl,rateParameters,invoiceLines,FIRM_VAT_RATE,VAT_POLICY,busySeason,weekdays,round,recurringFeePeriods,servicePeriod,serviceNarration,formatDay,creditNoteLines,CREDIT_REASONS} from './suite-rules.mjs';
@@ -345,14 +346,16 @@ export async function suiteAction(tx:any,a:any,p:any):Promise<any>{
   const firm=one(await tx`select * from erp_private.firms where firm_id=${i.firm_id}`),client=one(await tx`select company_name,kra_pin from erp_private.clients where client_id=${i.client_id}`);
   const logoRow=(await tx`select mime_type,data_base64 from erp_private.firm_logos where firm_id=${i.firm_id}`)[0];
   const etims=(await tx`select etims_invoice_no,qr_url,etims_issued_on from erp_private.invoice_etims where invoice_id=${i.invoice_id}`)[0]||null;
-  const paid=Number((await tx`select coalesce(sum(amount),0) paid from erp_private.payments where invoice_id=${i.invoice_id}`)[0].paid),credited=Number((await tx`select erp_private.invoice_credited(${i.invoice_id}) as c`)[0].c);
-  // An issued invoice shows the balance fixed when it was posted; a draft shows today's balance as a preview.
-  const bf=i.status==='Posted'&&i.brought_forward!=null?Number(i.brought_forward):await broughtForward(tx,i);
+  const sums=one(await tx`select coalesce((select sum(amount) from erp_private.payments where invoice_id=${i.invoice_id}),0) paid,erp_private.invoice_credited(${i.invoice_id}) credited,erp_private.invoice_written_off(${i.invoice_id}) written_off`);
+  // Keep the issue-time snapshot on the posted record. The payment summary on a freshly
+  // downloaded copy uses the live earlier outstanding balances and is dated accordingly.
+  const previous=await invoicePreviousOutstanding(tx,i);
+  const invoice={...i,paid_amount:Number(sums.paid),credited_amount:Number(sums.credited),written_off_amount:Number(sums.written_off),previous_outstanding:previous.amount,previous_balance_note:previous.reason,balance_as_of:today()};
   const service=(await tx`select s.service_name from erp_private.projects p join erp_private.services s using(service_code) where p.project_id=${i.project_id}`)[0];
-  const bytes=await invoicePdf({firm,service_name:service?.service_name,client:{name:client.company_name,pin:client.kra_pin},etims,logo:logoRow?{mime_type:logoRow.mime_type,bytes:Uint8Array.from(atob(logoRow.data_base64),c=>c.charCodeAt(0))}:null,invoice:{...i,paid_amount:paid,credited_amount:credited,brought_forward:bf}},PDFLib);
+  const bytes=await invoicePdf({firm,service_name:service?.service_name,client:{name:client.company_name,pin:client.kra_pin},etims,logo:logoRow?{mime_type:logoRow.mime_type,bytes:Uint8Array.from(atob(logoRow.data_base64),c=>c.charCodeAt(0))}:null,invoice},PDFLib);
   let b='';for(let k=0;k<bytes.length;k+=16384)b+=String.fromCharCode(...bytes.subarray(k,k+16384));
   await tx`insert into erp_private.audit_events(actor_auth_id,database_role,table_name,action,record_key,after_values) values(${a.auth_user_id},current_user,'invoices','INVOICE_PDF',${i.invoice_id},${tx.json({status:i.status,invoice_number:i.invoice_number})})`;
-  return {file_name:executiveFileName('INVOICE',i.invoice_number||'Draft_invoice_'+String(i.invoice_id).slice(0,8),client.company_name),mime_type:'application/pdf',base64:btoa(b),totals:invoiceTotals({...i,paid_amount:paid,credited_amount:credited,brought_forward:bf})};
+  return {file_name:executiveFileName('INVOICE',i.invoice_number||'Draft_invoice_'+String(i.invoice_id).slice(0,8),client.company_name),mime_type:'application/pdf',base64:btoa(b),totals:invoiceTotals(invoice),payment_summary:invoicePaymentSummary(invoice)};
  }
  if(p.action==='firm_logo_set'){
   partner(a);const fid=uuid(p.firm_id);one(await tx`select firm_id from erp_private.firms where firm_id=${fid} and deleted_at is null`);
