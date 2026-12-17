@@ -49,7 +49,7 @@ export function runChecks(dir = root) {
   const findings = [];
   const files = execFileSync('git', ['ls-files', '-z'], {cwd: dir, encoding: 'utf8'}).split('\0').filter(Boolean);
   for (const rel of files) {
-    if (BINARY.test(rel) || /(^|\/)package-lock\.json$/.test(rel) || rel === 'scripts/security-checks.mjs' || rel === 'tests/security_checks.test.mjs') continue;
+    if (BINARY.test(rel) || /(^|\/)package-lock\.json$/.test(rel) || rel === 'scripts/security-checks.mjs') continue;
     const abs = path.join(dir, rel);
     let st; try { st = fs.statSync(abs); } catch { continue; }
     if (!st.isFile() || st.size > 5_000_000) continue;

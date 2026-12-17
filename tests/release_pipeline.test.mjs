@@ -48,7 +48,7 @@ test('only routine releases with the switch on skip the Partner approval', () =>
 });
 
 test('security checks catch credentials and unsafe workflows, and the repository is clean', () => {
-  assert.equal(scanText('a', '-----BEGIN PRIVATE KEY-----').length, 1);
+  assert.equal(scanText('a', '-----BEGIN ' + 'PRIVATE KEY-----').length, 1); // split so this file does not trip the scan
   assert.equal(scanText('a', 'sb_secret_' + 'abcdefghijklmnopqrstuvwxyz').length, 1);
   assert.equal(scanText('a', 'sb_publishable_ibWMisivJ2reyfJl1eHP9A_HFuFY3Hc').length, 0, 'publishable keys are public by design');
   assert.ok(checkWorkflow('x.yml', 'on: pull_request_target\npermissions:\n  contents: read\n').some(f => /pull_request_target/.test(f)));
