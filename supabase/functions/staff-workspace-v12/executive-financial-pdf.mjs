@@ -123,13 +123,18 @@ function drawFooter(pages,profile,lib,closing){
   page.drawLine({start:{x:M,y:63},end:{x:W-M,y:63},thickness:1,color:hexColor(lib.rgb,COLORS.border)});
   const line1=(profile.title==='INVOICE'?details:company+' | '+details).toUpperCase();
   drawWrapped(page,line1,M,50,W-2*M-55,7.1,font,COLORS.footer,lib,9);
-  if(pages.length>1)placeRight(page,'Page '+(index+1)+' of '+pages.length,W-M,22,7.2,font,COLORS.footer,lib);
+  if(pages.length>1)(profile.title==='INVOICE'?placeText:placeRight)(page,'Page '+(index+1)+' of '+pages.length,profile.title==='INVOICE'?M:W-M,22,7.2,font,COLORS.footer,lib);
  });
 }
 function setDocumentInfo(doc,title,firm,when){
  doc.setTitle(safe(title));doc.setAuthor(safe(firm?.legal_name||'PCL Nexus'));doc.setCreator('PCL Nexus');doc.setProducer('PCL Nexus');
  const date=new Date(String(when||'').slice(0,10)+'T00:00:00Z');
  if(Number.isFinite(date.valueOf())){doc.setCreationDate(date);doc.setModificationDate(date);}
+}
+// Use a shared left edge for invoice amounts and totals.
+function invoiceAmount(page,value,y,font,profile,lib){
+ const size=Math.min(9.2,90/font.widthOfTextAtSize(value,1));
+ placeText(page,value,profile.W-profile.M-98,y,size,font,COLORS.ink,lib);
 }
 function drawTableHeader(page,y,profile,lib){
  const {M,CW,font,bold}=profile,widths=[122,CW-242,120],xs=[M,M+122,M+CW-120],h=34;
@@ -138,8 +143,8 @@ function drawTableHeader(page,y,profile,lib){
  page.drawLine({start:{x:M,y:y-h},end:{x:M+CW,y:y-h},thickness:1.5,color:hexColor(lib.rgb,COLORS.ink)});
  drawWrapped(page,'ENGAGEMENT WORKSTREAM',xs[0]+6,y-13,widths[0]-12,7.8,bold,COLORS.ink,lib,9);
  drawWrapped(page,'SCOPE OF PROFESSIONAL SERVICES',xs[1]+6,y-13,widths[1]-12,7.8,bold,COLORS.ink,lib,9);
- const amountLines=wrapped('AMOUNT (KES - VAT EXCL.)',bold,7.4,widths[2]-10);
- amountLines.forEach((line,index)=>placeRight(page,line,xs[2]+widths[2]-6,y-13-index*9,7.4,bold,COLORS.ink,lib));
+ const amountLines=wrapped('AMOUNT (KES - VAT EXCL.)',bold,7.4,profile.title==='INVOICE'?90:widths[2]-10);
+ amountLines.forEach((line,index)=>(profile.title==='INVOICE'?placeText:placeRight)(page,line,profile.title==='INVOICE'?xs[2]+22:xs[2]+widths[2]-6,y-13-index*9,7.4,bold,COLORS.ink,lib));
  return y-h;
 }
 function drawTableRow(page,item,y,profile,lib){
@@ -151,7 +156,8 @@ function drawTableRow(page,item,y,profile,lib){
  page.drawLine({start:{x:M,y:y-h},end:{x:M+CW,y:y-h},thickness:.65,color:hexColor(lib.rgb,COLORS.border)});
  work.forEach((line,index)=>placeText(page,line,xs[0]+6,y-14-index*12,9.2,bold,COLORS.ink,lib));
  scope.forEach((line,index)=>placeText(page,line,xs[1]+6,y-14-index*12,9.2,font,COLORS.ink,lib));
- placeRight(page,money(item.amount),xs[2]+widths[2]-7,y-14,9.2,font,COLORS.ink,lib);
+ if(profile.title==='INVOICE')invoiceAmount(page,money(item.amount),y-14,font,profile,lib);
+ else placeRight(page,money(item.amount),xs[2]+widths[2]-7,y-14,9.2,font,COLORS.ink,lib);
  return y-h;
 }
 function drawSummary(page,rows,x,topY,width,profile,lib,finalLabel){
@@ -162,7 +168,8 @@ function drawSummary(page,rows,x,topY,width,profile,lib,finalLabel){
   if(last)page.drawRectangle({x,y:bottom,width,height:rowH,color:hexColor(lib.rgb,COLORS.tint)});
   page.drawLine({start:{x,y},end:{x:x+width,y},thickness:last?2:0.5,color:hexColor(lib.rgb,last?COLORS.ink:COLORS.border)});
   placeText(page,row[0],x+8,y-16,9.2,row[2]?bold:font,COLORS.ink,lib);
-  placeRight(page,row[1],x+width-8,y-16,9.2,row[2]?bold:font,COLORS.ink,lib);
+  if(profile.title==='INVOICE')invoiceAmount(page,row[1],y-16,row[2]?bold:font,profile,lib);
+  else placeRight(page,row[1],x+width-8,y-16,9.2,row[2]?bold:font,COLORS.ink,lib);
   y=bottom;
  });
  page.drawLine({start:{x,y},end:{x:x+width,y},thickness:.5,color:hexColor(lib.rgb,COLORS.border)});
