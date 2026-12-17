@@ -16,6 +16,10 @@ on:
   release:
     types: [created]
 
+# Read-only by default; the provenance job asks for the extra rights it needs.
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest

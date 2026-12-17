@@ -15,12 +15,23 @@ const browser = fs.readFileSync(new URL('../.github/workflows/staging-browser-ua
 const migrationPlan = fs.readFileSync(new URL('../scripts/production-migration-plan.mjs', import.meta.url), 'utf8');
 const REF = 'yfjiculexbzpkvtapudk';
 
-test('production workflow needs the production environment, a typed confirmation and main only', () => {
-  assert.match(prod, /environment: production/);
+test('production workflow needs a production environment, a typed confirmation and main only', () => {
   assert.match(prod, /DEPLOY TO PRODUCTION/);
   assert.match(prod, /workflow_dispatch/);
-  assert.ok(!/\n\s*push:/.test(prod), 'no push trigger: production is started by a person');
+  assert.match(prod, /^  workflow_call:\s*$/m, 'the release orchestration calls it');
+  assert.ok(!/\n\s*push:/.test(prod), 'no push trigger: production is started by a person or the release orchestration');
   assert.match(prod, /origin\/main/);
+});
+
+test('production uses the protected environment unless the routine path is chosen, and the routine path never migrates', () => {
+  const env = prod.match(/^    environment: (.+)$/m)?.[1] || '';
+  assert.equal(env, "${{ inputs.environment == 'production-routine' && 'production-routine' || 'production' }}",
+    'manual runs and anything but production-routine fall back to the protected environment');
+  assert.match(prod, /default: production\n/);
+  const guard = prod.indexOf('Refuse migrations on the routine path');
+  assert.ok(guard > prod.indexOf('Check pending migrations (dry run)') && guard < prod.indexOf('- name: Apply pending migrations'),
+    'the routine path stops before any migration is applied');
+  assert.match(prod, /if: inputs\.environment == 'production-routine'/);
 });
 
 test('production workflow takes its project from a variable and refuses the staging project', () => {
@@ -42,6 +53,8 @@ test('production uses its own secrets and staging never does', () => {
 test('production requires green staging checks, migration safety and the same function settings as staging', () => {
   assert.match(prod, /Staging browser UAT/);
   assert.match(prod, /Staging hosted check/);
+  assert.match(prod, /"Release checks"/);
+  assert.match(prod, /select\(\.conclusion=="success" and \.event!="workflow_run"\)/, 'runs started by another workflow do not count');
   assert.match(prod, /db push --linked --dry-run/);
   assert.match(migrationPlan, /older than the last applied production migration/);
   assert.match(prod, /steps\.migration_plan\.outputs\.include_all/);
@@ -146,4 +159,28 @@ test('both required staging checks run on every push to main', () => {
     assert.match(workflow, /^  push:\s*$/m);
     assert.match(push, /^      - main\s*$/m);
   }
+});
+
+test('staging checks also run before merging: pull requests into main', () => {
+  const prBranches = w => (w.match(/^  pull_request:\s*\n((?:    .*\n|      .*\n)+)/m)?.[1] || '');
+  assert.match(prBranches(browser), /^      - main\s*$/m);
+  assert.match(prBranches(staging), /^      - main\s*$/m);
+  assert.match(browser, /name: Automated regression tests/);
+  assert.match(browser, /name: Staging browser UAT/);
+  assert.match(staging, /name: Staging backend verification/);
+  assert.match(staging, /name: Staging hosted UAT/);
+});
+
+test('staging deploys automatically but only from the staging branch, main or a pull request into main', () => {
+  assert.match(staging, /^      - deploy\/staging-backend\s*$/m);
+  assert.match(staging, /merge-base --is-ancestor HEAD origin\/backend\/staging-foundation/);
+  assert.match(staging, /merge-base --is-ancestor HEAD origin\/main/);
+  assert.match(staging, /!github\.event\.pull_request\.draft/);
+  assert.ok(!/pull_request_target/.test(staging), 'fork pull requests never receive staging secrets');
+});
+
+test('the hosted check runs again after a successful staging deployment, on the deployed commit', () => {
+  assert.match(hosted, /workflow_run:\s*\n\s*workflows: \['Staging backend deploy'\]/);
+  assert.match(hosted, /github\.event\.workflow_run\.conclusion == 'success'/);
+  assert.match(hosted, /ref: \$\{\{ github\.event\.workflow_run\.head_sha \|\| github\.sha \}\}/);
 });

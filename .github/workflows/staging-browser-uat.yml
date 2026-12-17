@@ -1,5 +1,10 @@
 name: Staging browser UAT
 
+# Pre-merge acceptance testing. Runs on every pull request into main (required before merging), on every
+# push to main (so the release orchestration finds it green on the release commit), and on the staging branch.
+# Two checks, registered under these exact names for branch protection:
+#   Automated regression tests  – the full node test suite
+#   Staging browser UAT          – the Playwright user-workflow tests
 on:
   push:
     branches:
@@ -8,18 +13,25 @@ on:
       - main
   pull_request:
     branches:
+      - main
       - backend/staging-foundation
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: staging-browser-uat-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  browser-uat:
+  regression:
+    name: Automated regression tests
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
-      - name: Check out staging branch
+      - name: Check out the change
         uses: actions/checkout@v4
 
       - name: Set up Node.js
@@ -44,6 +56,29 @@ jobs:
 
       - name: Run automated regression suite
         run: npm test
+
+  browser-uat:
+    name: Staging browser UAT
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Check out the change
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            supabase/functions/staff-workspace-v6/package-lock.json
+
+      - name: Install browser and database test dependencies
+        run: npm ci
+
+      - name: Install ERP function dependencies
+        run: npm ci --prefix supabase/functions/staff-workspace-v6
 
       - name: Install Playwright Chromium
         run: npx playwright install --with-deps chromium
