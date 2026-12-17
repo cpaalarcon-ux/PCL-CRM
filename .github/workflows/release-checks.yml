@@ -1,0 +1,60 @@
+name: Release checks
+
+# Pre-merge checks, registered under these exact names for branch protection:
+#   Security checks          – credential scan, workflow hygiene and known critical dependency vulnerabilities
+#   Release risk assessment  – says whether this change is routine or needs Partner approval before production
+# The risk assessment itself passes for both outcomes: a high-risk change may merge and reach staging, but the
+# release orchestration then sends it to the protected "production" environment for approval.
+on:
+  pull_request:
+    branches:
+      - main
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-checks-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  security:
+    name: Security checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Credential scan and workflow hygiene
+        run: node scripts/security-checks.mjs
+      - name: Critical dependency vulnerabilities
+        run: |
+          npm audit --audit-level=critical --package-lock-only
+          npm audit --audit-level=critical --package-lock-only --prefix supabase/functions/staff-workspace-v6
+
+  risk:
+    name: Release risk assessment
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Assess the change
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          AUTO_PRODUCTION_ROUTINE: ${{ vars.AUTO_PRODUCTION_ROUTINE }}
+        run: |
+          base="$BASE_SHA"
+          case "$base" in 0000000000000000000000000000000000000000) base="";; esac
+          node scripts/release-risk.mjs --base "$base" --head "$(git rev-parse HEAD)"

@@ -1,0 +1,29 @@
+name: Production verification
+
+# Verifies the live production application after a release: the live page and the live server carry this
+# commit's build label, the page talks only to the production project, and protected actions refuse anonymous
+# calls. Read-only: it signs in as nobody, uses no secrets and changes nothing.
+# Called by the Release orchestration after each production deployment; can also be started by hand.
+# PROD_SITE_ORIGIN (repository variable) is the production web address; default https://pclnexus.com.
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Production verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Verify the live application
+        env:
+          PROD_SITE_ORIGIN: ${{ vars.PROD_SITE_ORIGIN || 'https://pclnexus.com' }}
+          VERIFY_WAIT_SECONDS: ${{ vars.PROD_VERIFY_WAIT_SECONDS || '900' }}
+        run: node scripts/production-verify.mjs
