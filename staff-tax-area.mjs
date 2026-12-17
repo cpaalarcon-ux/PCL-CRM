@@ -228,9 +228,25 @@ export function alertsHtml(x,{esc=defaultEsc,sent=null}={}){
   <p class="muted">${esc(x.note||'')}</p>`;
 }
 
+// Instalment tax planner (step 8), under Payments: 25% of the lower of this year's estimate and 110% of last year's tax, due on the
+// 20th of months 4, 6, 9 and 12 of the client's financial year, against the posted payments to 10140. Read only.
+export function instalmentHtml(x,{esc=defaultEsc,estimate=''}={}){
+ const n=v=>v==null?'—':esc(new Intl.NumberFormat('en-KE',{minimumFractionDigits:2,maximumFractionDigits:2}).format(Number(v)));
+ const form=`<form class="filters" data-taxarea-instform><label>This year’s estimated income tax (KES)<input type="number" name="estimate" min="0" step="0.01" value="${esc(String(estimate??''))}"></label><button type="submit">Work out instalments</button></form>`;
+ if(!x)return `<h4>Instalment tax planner</h4>${form}<p class="muted">Loading…</p>`;
+ if(x.error)return `<h4>Instalment tax planner</h4>${form}<p class="info">${esc(x.error)}</p>`;
+ const tone={covered:'good',to_pay:'',due_today:'warn',late:'bad'};
+ const basis=x.basis==='estimate'?'this year’s estimate':x.basis==='prior_110'?'110% of last year’s tax':'';
+ return `<h4>Instalment tax planner</h4>${form}
+  <p>${x.prior_return?`Last year’s tax (${esc(x.prior_return.kind)} return, ${esc(x.prior_return.status)}): KES ${n(x.prior_return.tax)} · 110%: KES ${n(x.prior_110)}`:'No filed or approved income tax return for last year in the ERP.'}${x.estimate!=null?` · Estimate: KES ${n(x.estimate)}`:''}</p>
+  ${x.problem?`<p class="info">${esc(x.problem)}</p>`:`<p>Based on ${esc(basis)}: KES ${n(x.base)}, so each instalment is KES ${n(x.per_instalment)}.</p>
+  <div class="scroll"><table><thead><tr><th>Instalment</th><th>Due</th><th>Amount (KES)</th><th>Required to date</th><th>Paid to date</th><th>Short</th><th>Status</th></tr></thead><tbody>${x.rows.map(r=>`<tr><th scope="row">${esc(String(r.no))} (month ${esc(String(r.month))})</th><td>${esc(r.due_on)}</td><td>${n(r.required)}</td><td>${n(r.cumulative_required)}</td><td>${n(r.paid_to_date)}</td><td>${n(r.shortfall)}</td><td><span class="badge ${tone[r.state]||''}">${esc(x.states?.[r.state]||r.state)}</span></td></tr>`).join('')}</tbody></table></div>`}
+  <p class="muted">${esc(x.note||'Payments are the posted debits to the instalment tax account (10140) in the year.')}</p>`;
+}
+
 export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOptions=()=>[],canPrepare=()=>false,canAmend=()=>false,canLink=()=>false,prepare=async()=>{},doc=globalThis.document}={}){
  const nowMonth=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi'}).format(new Date()).slice(0,7);
- let tab=AREA_TABS[0],itab='Returns',clientId='',year='',month=nowMonth(),selected='',area=null,calendar=null;const forms=new Map();let pay=null,linkRow='',unlinkId='';let rep=null,rq={basis:'month',on:'',from:'',to:''};let alerts=null,sent=null;
+ let tab=AREA_TABS[0],itab='Returns',clientId='',year='',month=nowMonth(),selected='',area=null,calendar=null;const forms=new Map();let pay=null,linkRow='',unlinkId='';let rep=null,rq={basis:'month',on:'',from:'',to:''};let alerts=null,sent=null;let inst=null,estimate='';
  const host=()=>doc?.querySelector?.('#taxAreaCard');
  const tabBar=(name,values,current)=>`<div class="actions subnav" role="tablist">${values.map(v=>`<button type="button" role="tab" aria-selected="${v===current}" class="${v===current?'primary':''}" data-taxarea="${name}" data-id="${esc(v)}">${esc(v)}</button>`).join('')}</div>`;
  function shell(scopeClientId=''){
@@ -250,7 +266,8 @@ export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOpti
   else if(itab==='Returns'){const p=findPeriod(selected);body=`<div class="tax-two-pane"><nav class="tax-pane-list" aria-label="Return periods">${periodListHtml(area.groups,selected,{esc})}</nav><div class="tax-pane-detail">${periodDetailHtml(p,{esc,button,canPrepare:canPrepare(),canAmend:canAmend(),form:p?.latest_case_id?forms.get(p.latest_case_id)||{loading:true}:null})}</div></div>`;
    if(p?.latest_case_id&&!forms.has(p.latest_case_id))void loadForm(p.latest_case_id);}
   else if(itab==='Payments'){body=paymentsTabHtml(pay&&pay.key===`${clientId}|${area.financial_year.ends_on}`?pay.data:null,{esc,canLink:canLink(),linkRow,unlink:unlinkId});
-   if(!pay||pay.key!==`${clientId}|${area.financial_year.ends_on}`)void loadPayments();}
+   if(!pay||pay.key!==`${clientId}|${area.financial_year.ends_on}`)void loadPayments();
+   const ik=`${clientId}|${area.financial_year.ends_on}|${estimate}`;body+=instalmentHtml(inst&&inst.key===ik?inst.data:null,{esc,estimate});if(!inst||inst.key!==ik)void loadInstalments();}
   else if(itab==='Reports'){const key=`${clientId}|${JSON.stringify(rq)}`;body=reportHtml(rep&&rep.key===key?rep.data:null,{esc,...rq});if(!rep||rep.key!==key)void loadReport();}
   else if(itab==='Ledger')body=ledgerHtml(area,{esc});
   else if(itab==='Certificates')body=certificatesHtml(area,{esc});
@@ -268,6 +285,7 @@ export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOpti
    try{await request({action:'tax_payment_unlink',link_id:f.dataset.link,reason:new FormData(f).get('reason')});unlinkId='';pay=null;render();}catch(err){showError(f,err);}});
   h.querySelector('[data-taxarea-reportform] select[name=basis]')?.addEventListener('change',e=>{rq={...rq,basis:e.target.value};if(rq.basis!=='custom')render();else{rep={key:`${clientId}|${JSON.stringify(rq)}`,data:{error:'Enter the start and end dates, then Show report.'}};render();}});
   h.querySelector('[data-taxarea-reportform]')?.addEventListener('submit',e=>{e.preventDefault();const v=Object.fromEntries(new FormData(e.target));rq={basis:v.basis||'month',on:v.on||'',from:v.from||'',to:v.to||''};rep=null;render();});
+  h.querySelector('[data-taxarea-instform]')?.addEventListener('submit',e=>{e.preventDefault();estimate=String(new FormData(e.target).get('estimate')||'');render();});
   h.querySelector('[data-taxarea-year]')?.addEventListener('change',e=>{year=e.target.value;area=null;selected='';void paint();});
  }
  async function loadPayments(){
@@ -279,6 +297,11 @@ export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOpti
   const key=`${clientId}|${JSON.stringify(rq)}`;rep={key,data:null};
   try{rep={key,data:await request({action:'tax_report_read',client_id:clientId,basis:rq.basis,...(rq.basis==='custom'?{from:rq.from,to:rq.to}:rq.on?{on:rq.on}:{})})};}catch(e){rep={key,data:{error:e?.message||'The report could not be loaded.'}};}
   if(itab==='Reports')render();
+ }
+ async function loadInstalments(){
+  const key=`${clientId}|${area.financial_year.ends_on}|${estimate}`;inst={key,data:null};
+  try{inst={key,data:await request({action:'tax_instalment_plan_read',client_id:clientId,year:Number(area.financial_year.ends_on.slice(0,4)),...(estimate!==''?{estimate:Number(estimate)}:{})})};}catch(e){inst={key,data:{error:e?.message||'The instalment plan could not be loaded.'}};}
+  if(itab==='Payments')render();
  }
  async function loadForm(caseId){
   forms.set(caseId,{loading:true});
@@ -314,6 +337,6 @@ export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOpti
  }
  doc?.addEventListener?.('click',async e=>{const b=e.target.closest?.('[data-taxarea]');if(!b||!host()?.contains(b))return;try{await handle(b.dataset.taxarea,b.dataset.id);}catch(err){fail(err);}});
  // A saved change elsewhere (a new period, a review) makes the cached view stale.
- const refresh=()=>{area=null;calendar=null;forms.clear();pay=null;rep=null;alerts=null;sent=null;};
+ const refresh=()=>{area=null;calendar=null;forms.clear();pay=null;rep=null;alerts=null;sent=null;inst=null;};
  return {shell,paint,handle,refresh,loadForm,state:()=>({tab,itab,clientId,year,month,selected})};
 }

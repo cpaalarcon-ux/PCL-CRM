@@ -42,6 +42,7 @@ const PREFIX_AREAS=[
   [/^client_returns_read$/, 'clients'],
   [/^tax_(?:area|calendar|return_form|report|alerts)_read$/, 'projects'],
   [/^tax_alerts_notify$/, 'projects'],
+  [/^tax_instalment_plan_read$/, 'projects'],
   [/^tax_payment(?:s_read|_link|_unlink)$/, 'projects'],
   [/^flag_/, 'clients'],
   [/^year_end_/, 'clients'],
