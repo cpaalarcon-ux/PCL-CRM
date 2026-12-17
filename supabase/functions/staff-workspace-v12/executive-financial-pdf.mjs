@@ -68,15 +68,18 @@ function drawHeader(page,profile,lib){
  const {W,H,M,CW,font,bold}=profile;
  const ink=hexColor(lib.rgb,COLORS.ink),secondary=hexColor(lib.rgb,COLORS.secondary);
  page.drawRectangle({x:0,y:H-3,width:W,height:3,color:ink});
- const firm=profile.firm||{},logo=profile.logo,logoX=M,logoY=H-58;
+ const firm=profile.firm||{},logo=profile.logo,issuer=firm.legal_name||profile.issuerLabel||'PCL NEXUS';
+ const acl=firm.firm_code?firm.firm_code==='ACL':/^ALARCON CONSULTANTS (LTD\.?|LIMITED)$/i.test(issuer.trim());
+ // The ACL invoice logo includes the legal name. Keep a text fallback if embedding fails.
+ const wordmark=profile.title==='INVOICE'&&acl&&logo;
  if(logo){
-  const scale=Math.min(60/logo.width,46/logo.height,1);
-  page.drawImage(logo,{x:logoX,y:logoY,width:logo.width*scale,height:logo.height*scale});
+  const scale=wordmark?Math.min((CW-205)/logo.width,67.5/logo.height):Math.min(60/logo.width,46/logo.height,1);
+  page.drawImage(logo,{x:M,y:wordmark?H-12-logo.height*scale:H-58,width:logo.width*scale,height:logo.height*scale});
  }
- const nameX=logo?M+70:M,nameWidth=logo?CW-285:CW-205;
- const nameLines=wrapped(firm.legal_name||profile.issuerLabel||'PCL NEXUS',bold,11.5,Math.max(120,nameWidth));
+ const nameX=logo&&!wordmark?M+70:M,nameWidth=logo&&!wordmark?CW-285:CW-205;
+ const nameLines=wordmark?[]:wrapped(issuer,bold,11.5,Math.max(120,nameWidth));
  nameLines.slice(0,2).forEach((line,index)=>placeText(page,line,nameX,H-27-index*13,11.5,bold,COLORS.ink,lib));
- let leftY=H-(logo?56:48)-nameLines.slice(0,2).length*13;
+ let leftY=wordmark?H-94:H-(logo?56:48)-nameLines.slice(0,2).length*13;
  const pin=firm.kra_pin?'KRA PIN: '+firm.kra_pin:'';
  if(pin){placeText(page,pin,nameX,leftY,8.5,bold,COLORS.secondary,lib);leftY-=12;}
  const address=firm.physical_address||firm.postal_address||firm.po_box||'';
@@ -118,9 +121,9 @@ function drawFooter(pages,profile,lib,closing){
  pages.forEach((page,index)=>{
   if(index===pages.length-1&&closing)placeText(page,closing,M,73,8.5,font,COLORS.footer,lib);
   page.drawLine({start:{x:M,y:63},end:{x:W-M,y:63},thickness:1,color:hexColor(lib.rgb,COLORS.border)});
-  const line1=(company+' | '+details).toUpperCase();
+  const line1=(profile.title==='INVOICE'?details:company+' | '+details).toUpperCase();
   drawWrapped(page,line1,M,50,W-2*M-55,7.1,font,COLORS.footer,lib,9);
-  if(pages.length>1)placeRight(page,'Page '+(index+1)+' of '+pages.length,W-M,22,7.2,font,COLORS.footer,lib);
+  if(pages.length>1)(profile.title==='INVOICE'?placeText:placeRight)(page,'Page '+(index+1)+' of '+pages.length,profile.title==='INVOICE'?M:W-M,22,7.2,font,COLORS.footer,lib);
  });
 }
 function setDocumentInfo(doc,title,firm,when){
@@ -128,15 +131,20 @@ function setDocumentInfo(doc,title,firm,when){
  const date=new Date(String(when||'').slice(0,10)+'T00:00:00Z');
  if(Number.isFinite(date.valueOf())){doc.setCreationDate(date);doc.setModificationDate(date);}
 }
+// Use a shared left edge for invoice amounts and totals.
+function invoiceAmount(page,value,y,font,profile,lib){
+ const size=Math.min(9.2,90/font.widthOfTextAtSize(value,1));
+ placeText(page,value,profile.W-profile.M-98,y,size,font,COLORS.ink,lib);
+}
 function drawTableHeader(page,y,profile,lib){
  const {M,CW,font,bold}=profile,widths=[122,CW-242,120],xs=[M,M+122,M+CW-120],h=34;
  page.drawRectangle({x:M,y:y-h,width:CW,height:h,color:hexColor(lib.rgb,COLORS.tint)});
  page.drawLine({start:{x:M,y},end:{x:M+CW,y},thickness:1.5,color:hexColor(lib.rgb,COLORS.ink)});
  page.drawLine({start:{x:M,y:y-h},end:{x:M+CW,y:y-h},thickness:1.5,color:hexColor(lib.rgb,COLORS.ink)});
- placeText(page,'ENGAGEMENT WORKSTREAM',xs[0]+6,y-21,7.8,bold,COLORS.ink,lib);
+ drawWrapped(page,'ENGAGEMENT WORKSTREAM',xs[0]+6,y-13,widths[0]-12,7.8,bold,COLORS.ink,lib,9);
  drawWrapped(page,'SCOPE OF PROFESSIONAL SERVICES',xs[1]+6,y-13,widths[1]-12,7.8,bold,COLORS.ink,lib,9);
- const amountLines=wrapped('AMOUNT (KES - VAT EXCL.)',bold,7.4,widths[2]-10);
- amountLines.forEach((line,index)=>placeRight(page,line,xs[2]+widths[2]-6,y-13-index*9,7.4,bold,COLORS.ink,lib));
+ const amountLines=wrapped('AMOUNT (KES - VAT EXCL.)',bold,7.4,profile.title==='INVOICE'?90:widths[2]-10);
+ amountLines.forEach((line,index)=>(profile.title==='INVOICE'?placeText:placeRight)(page,line,profile.title==='INVOICE'?xs[2]+22:xs[2]+widths[2]-6,y-13-index*9,7.4,bold,COLORS.ink,lib));
  return y-h;
 }
 function drawTableRow(page,item,y,profile,lib){
@@ -148,7 +156,8 @@ function drawTableRow(page,item,y,profile,lib){
  page.drawLine({start:{x:M,y:y-h},end:{x:M+CW,y:y-h},thickness:.65,color:hexColor(lib.rgb,COLORS.border)});
  work.forEach((line,index)=>placeText(page,line,xs[0]+6,y-14-index*12,9.2,bold,COLORS.ink,lib));
  scope.forEach((line,index)=>placeText(page,line,xs[1]+6,y-14-index*12,9.2,font,COLORS.ink,lib));
- placeRight(page,money(item.amount),xs[2]+widths[2]-7,y-14,9.2,font,COLORS.ink,lib);
+ if(profile.title==='INVOICE')invoiceAmount(page,money(item.amount),y-14,font,profile,lib);
+ else placeRight(page,money(item.amount),xs[2]+widths[2]-7,y-14,9.2,font,COLORS.ink,lib);
  return y-h;
 }
 function drawSummary(page,rows,x,topY,width,profile,lib,finalLabel){
@@ -159,7 +168,8 @@ function drawSummary(page,rows,x,topY,width,profile,lib,finalLabel){
   if(last)page.drawRectangle({x,y:bottom,width,height:rowH,color:hexColor(lib.rgb,COLORS.tint)});
   page.drawLine({start:{x,y},end:{x:x+width,y},thickness:last?2:0.5,color:hexColor(lib.rgb,last?COLORS.ink:COLORS.border)});
   placeText(page,row[0],x+8,y-16,9.2,row[2]?bold:font,COLORS.ink,lib);
-  placeRight(page,row[1],x+width-8,y-16,9.2,row[2]?bold:font,COLORS.ink,lib);
+  if(profile.title==='INVOICE')invoiceAmount(page,row[1],y-16,row[2]?bold:font,profile,lib);
+  else placeRight(page,row[1],x+width-8,y-16,9.2,row[2]?bold:font,COLORS.ink,lib);
   y=bottom;
  });
  page.drawLine({start:{x,y},end:{x:x+width,y},thickness:.5,color:hexColor(lib.rgb,COLORS.border)});
@@ -213,7 +223,7 @@ function pdfName(kind,number,client,from,to){return fileName(kind,number,client,
 
 export async function executiveInvoicePdf(d,lib){
  const i=d.invoice||{},credit=d.credit||null,firm=d.firm||{},client=d.client||{},name=client.name||client.company_name||'Client';
- const title=credit?'CREDIT NOTE':'TAX INVOICE',number=i.invoice_number||'DRAFT',invoiceTotals=totals(i,!!d.historical);
+ const title=credit?'CREDIT NOTE':'INVOICE',number=i.invoice_number||'DRAFT',invoiceTotals=totals(i,!!d.historical);
  const {doc,font,bold}=await documentFonts(lib,title+' '+number,firm,i.invoice_date),logo=await embedLogo(doc,d.logo);
  const profile=profileBase(doc,lib,{firm,logo,title,meta:[[credit?'CREDIT NOTE NO.':'INVOICE NO.',number],[credit?'CREDIT NOTE DATE':'INVOICE DATE',safeDate(i.invoice_date)],[credit?'ORIGINAL INVOICE':'DUE DATE',credit?(credit.against||''):(i.due_date?safeDate(i.due_date):'')]]});
  const pages=[];let page=firstPage(profile,pages),y=drawClient(page,client,profile.H-184,profile,lib)-9;
@@ -238,7 +248,7 @@ export async function executiveInvoicePdf(d,lib){
  }
  y-=13;
  if(invoiceTotals.brought>0)placeText(page,'Balance due includes prior outstanding invoices of KES '+money(invoiceTotals.brought)+'.',profile.M,y,8.2,font,COLORS.secondary,lib),y-=15;
- const summaryWidth=264,summaryX=profile.W-profile.M-summaryWidth,cardX=profile.M,cardWidth=242;
+ const summaryWidth=credit?264:288,summaryX=profile.W-profile.M-summaryWidth,cardX=profile.M,cardWidth=credit?242:218;
  // Historic imports can mix taxable and non-taxable lines without a per-line VAT breakdown.
  // Preserve the posted amount and only label a uniform rate when the figures support it.
  const vatLabel=invoiceTotals.net>0 && !lines.some(line=>line.line_type==='Disbursement') &&
