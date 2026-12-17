@@ -5,6 +5,7 @@ import {day,round} from './suite-rules.mjs';
 import {sheetRows} from './owner-batch-actions.ts';
 import {nextNumber,pdfLib} from './suite-actions.ts';
 import {invoicePdf,receiptPdf,executiveFileName} from './invoice-pdf.mjs';
+import {invoicePreviousOutstanding,invoicePaymentSummary} from './invoice-payment-summary.mjs';
 import {checkPriorBilling,clientKey,PRIOR_SHEET,PRIOR_COLUMNS,MAX_PRIOR_ROWS} from './prior-billing-rules.mjs';
 // Billing brought over from the previous system. See migration 20261219160000_prior_billing.sql for what these records are and are not.
 // Stage: a person with the Finance right uploads the load file; every line is checked; one error and nothing is kept.
@@ -81,18 +82,21 @@ export async function priorBillingAction(tx:any,a:any,p:any):Promise<any>{
   const source=d.source_detail||{};
   const lines=(source.lines||[]).map((l:any)=>({description:l.description,quantity:l.quantity??null,unit_price:l.unit_price??null,total:l.net??null}));
   if(!lines.length)lines.push({description:'Invoice details unavailable',quantity:1,total:null});
+  const previous=d.kind==='Invoice'?await invoicePreviousOutstanding(tx,{...d,invoice_date:d.doc_date,invoice_number:d.reference}):{amount:null,reason:''};
+  const invoice={invoice_number:d.reference,invoice_date:d.doc_date,due_date:d.due_date,status:'Historical',
+   net_amount:d.net_amount,vat_amount:d.vat_amount,original_total:d.total_amount,outstanding_balance:d.outstanding_balance,lines,
+   previous_outstanding:previous.amount,previous_balance_note:previous.reason,balance_as_of:nairobi()};
   const bytes=await invoicePdf({
    historical:true,service_name:d.service_name,firm:{...(d.firm_profile||{}),legal_name:d.legal_name,kra_pin:d.firm_pin,payment_instructions:d.payment_instructions,physical_address:d.physical_address,phone:d.phone,email:d.email},
    logo:d.data_base64?{mime_type:d.mime_type,bytes:Uint8Array.from(atob(d.data_base64),ch=>ch.charCodeAt(0))}:null,
    client:{name:source.customer_name||d.company_name,pin:source.customer_pin||d.current_pin},
    credit:d.kind==='Credit note'?{against:d.reverses_reference}:null,
-   invoice:{invoice_number:d.reference,invoice_date:d.doc_date,due_date:d.due_date,status:'Historical',
-    net_amount:d.net_amount,vat_amount:d.vat_amount,original_total:d.total_amount,outstanding_balance:d.outstanding_balance,lines}
+   invoice
   },lib);
   let b='';for(let k=0;k<bytes.length;k+=16384)b+=String.fromCharCode(...bytes.subarray(k,k+16384));
   await tx`insert into erp_private.audit_events(actor_auth_id,database_role,table_name,action,record_key,after_values)
    values(${a.auth_user_id},current_user,'prior_billing_documents','PRIOR_BILLING_PDF',${d.doc_id},${tx.json({reference:d.reference})})`;
-  return {file_name:executiveFileName(d.kind==='Credit note'?'CREDIT_NOTE':'INVOICE',d.reference,d.company_name),mime_type:'application/pdf',base64:btoa(b)};
+  return {file_name:executiveFileName(d.kind==='Credit note'?'CREDIT_NOTE':'INVOICE',d.reference,d.company_name),mime_type:'application/pdf',base64:btoa(b),...(d.kind==='Invoice'?{payment_summary:invoicePaymentSummary(invoice,true)}:{})};
  }
  // Finance & Billing lists: every previous-system document and receipt, so the history reads on as one list.
  if(p.action==='prior_billing_list'){
