@@ -24,8 +24,14 @@ export const OBLIGATION_RULES=Object.freeze({
  'Company':{label:'Income Tax – Company',head:'Income Tax',frequency:'Annual',due:'annual6',rule:'IT2C by the last day of the 6th month after the financial year end; instalments in months 4, 6, 9 and 12 of the year.'},
  'Partnership':{label:'Income Tax – Partnership',head:'Income Tax',frequency:'Annual',due:'annualIndividual',rule:'IT2P by 30 April after the year (from the 2026 year, Finance Act 2026); 30 June for earlier years.'},
  'Individual':{label:'Income Tax – Resident Individual',head:'Income Tax',frequency:'Annual',due:'annualIndividual',rule:'IT1 by 30 April after the year (from the 2026 year, Finance Act 2026); 30 June for earlier years.'},
+ // Obligations recorded on tax profiles that have no ERP return computation yet (step 8). They are listed in the register with their
+ // filing rule; no periods are generated for them, so they never raise a false overdue alert. Their returns are tracked on iTax.
+ 'Instalment tax':{label:'Income Tax – Instalment tax',head:'Income Tax',frequency:'Quarterly (4 per year)',due:'tracked',rule:'25% of the lower of this year’s estimated tax and 110% of last year’s tax, by the 20th day of the 4th, 6th, 9th and 12th months of the client’s financial year. See the instalment planner under Payments.'},
+ 'Advance tax':{label:'Advance Tax (commercial vehicles)',head:'Income Tax',frequency:'Annual / before transfer',due:'tracked',rule:'Paid by 20 January each year, or before the vehicle is registered or transferred.'},
+ 'Excise duty':{label:'Excise Duty',head:'Excise',frequency:'Monthly',due:'tracked',rule:'Excise return and payment by the 20th of the following month.'},
+ 'SEPT':{label:'Significant Economic Presence Tax',head:'Income Tax',frequency:'Monthly',due:'tracked',rule:'Return and payment by the 20th of the following month (regulations of September 2026).'},
 });
-export const ITAX_TABS=Object.freeze(['Profile & obligations','Returns','Payments','Ledger','Certificates','Notices']);
+export const ITAX_TABS=Object.freeze(['Profile & obligations','Returns','Payments','Ledger','Certificates','Notices','Reports']);
 export const PERIOD_STATES=Object.freeze({
  not_open:'Period not ended',not_started:'Not started',overdue:'Overdue',draft:'Draft',submitted:'Submitted for review',returned:'Returned to preparer',
  approved:'Approved, awaiting filing',filed_on_time:'Filed on time',filed_late:'Filed late',

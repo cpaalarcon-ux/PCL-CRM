@@ -9,7 +9,7 @@ import {PERIOD_STATES,ITAX_TABS,financialYear,obligationRegister,periodList,area
 
 const nairobiToday=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi'}).format(new Date());
 
-async function clientRecords(tx:any,ids:string[],from:string,to:string){
+export async function clientRecords(tx:any,ids:string[],from:string,to:string){
  const cases=await tx`select tc.case_id,tc.project_id,p.client_id,tc.kind,tc.starts_on,tc.ends_on,tc.status,tc.amendment_no,tc.amends_case_id,tc.amendment_reason,tc.filing_date
   from erp_private.tax_cases tc join erp_private.projects p on p.project_id=tc.project_id
   where p.client_id=any(${ids}::uuid[]) and tc.deleted_at is null and erp_private.project_allowed(tc.project_id) and tc.ends_on>=${from}::date and tc.starts_on<=${to}::date`;

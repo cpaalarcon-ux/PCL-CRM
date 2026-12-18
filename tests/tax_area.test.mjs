@@ -69,7 +69,7 @@ test('the obligations register lists held obligations with their iTax rule and e
   {obligation_code:'VAT',registered:'YES',applicable:'YES',client_status:'ACTIVE',effective_from:'2026-01-01',effective_to:'2026-06-30',is_selected:true}],'2026-12-17');
  assert.deepEqual(r.rows.map(x=>[x.code,x.in_force]),[['VAT',false],['PAYE',true]]);
  assert.match(r.rows[1].rule,/9th/);assert.ok(r.not_held.some(n=>n.code==='Company'));assert.ok(!r.not_held.some(n=>n.code==='VAT'));
- assert.equal(Object.keys(OBLIGATION_RULES).length,15,'every tax period kind has an iTax rule');
+ assert.equal(Object.keys(OBLIGATION_RULES).length,19,'every tax period kind and tracked obligation has an iTax rule');
 });
 
 test('the compliance calendar lists returns due in the month across clients',()=>{
@@ -107,7 +107,7 @@ test('the client tax area screens render read only and route actions to the exis
  const calls=[],prepared=[];const ui=createTaxAreaUI({esc,doc,request:async p=>{calls.push(p.action);return p.action==='tax_area_read'?{...area,years:[2026],groups,summary:areaSummary(groups,'2026-12-17')}:cal;},prepare:async x=>prepared.push(x)});
  await ui.paint();await ui.handle('open-client','c1');await ui.handle('prepare',sep.key);
  assert.deepEqual(prepared,[{client_id:'c1',kind:'VAT',starts_on:'2026-09-01',ends_on:'2026-09-30',due_on:'2026-10-20'}]);
- assert.ok(calls.every(a=>['tax_area_read','tax_calendar_read','tax_return_form_read'].includes(a)));
+ assert.ok(calls.every(a=>['tax_area_read','tax_calendar_read','tax_return_form_read','tax_report_read','tax_alerts_read','tax_instalment_plan_read'].includes(a)));
  assert.match(host.innerHTML,/Profile &amp; obligations|Profile & obligations/);assert.match(host.innerHTML,/tax-two-pane/);assert.equal(ui.state().tab,'Client tax area');
 });
 
@@ -116,7 +116,7 @@ test('wiring: read-only actions, rights, access area, page and cache keys; intak
  assert.match(idx,/import \{taxAreaAction\} from '\.\/tax-area-actions\.ts'/);assert.match(idx,/const taxArea=await taxAreaAction\(tx,a,p\)/);
  assert.doesNotMatch(act,/\b(insert|update|delete)\s+(into|erp_private|from)/i,'the working area never writes');
  assert.match(act,/erp_private\.client_allowed/);assert.match(act,/erp_private\.project_allowed/);
- const row=ACTION_RIGHTS.find(r=>r.code==='taxarea.view');assert.ok(row);assert.deepEqual(row.routes,['tax_area_read','tax_calendar_read','tax_return_form_read']);assert.equal(row.area,'projects');
+ const row=ACTION_RIGHTS.find(r=>r.code==='taxarea.view');assert.ok(row);assert.deepEqual(row.routes,['tax_area_read','tax_calendar_read','tax_return_form_read','tax_report_read','tax_alerts_read','tax_instalment_plan_read']);assert.equal(row.area,'projects');
  assert.ok(!row.roles.includes('ADMIN'));assert.ok(row.roles.includes('INTERN')||row.roles.includes('ASSISTANT'));
  assert.equal(areaForStaffAction('tax_area_read'),'projects');assert.equal(areaForStaffAction('tax_calendar_read'),'projects');
  assert.equal(rd('staff-action-rights.mjs'),rd('supabase/functions/staff-workspace-v12/staff-action-rights.mjs'));

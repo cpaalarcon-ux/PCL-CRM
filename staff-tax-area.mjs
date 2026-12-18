@@ -4,8 +4,8 @@
 // Everything here is read only. Preparing, reviewing, filing and amending still use the existing tax period screens and their
 // maker-checker rules, and data still comes in through the existing intake screens (Excel import, direct entry, credit register).
 const defaultEsc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-export const AREA_TABS=Object.freeze(['Compliance calendar','Client tax area']);
-export const ITAX_TABS=Object.freeze(['Profile & obligations','Returns','Payments','Ledger','Certificates','Notices']);
+export const AREA_TABS=Object.freeze(['Compliance calendar','Client tax area','Alerts']);
+export const ITAX_TABS=Object.freeze(['Profile & obligations','Returns','Payments','Ledger','Certificates','Notices','Reports']);
 const MONTH=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 export const monthLabel=k=>`${MONTH[Number(String(k).slice(5,7))-1]||''} ${String(k).slice(0,4)}`.trim();
 export const shiftMonth=(k,n)=>{let [y,m]=String(k).slice(0,7).split('-').map(Number);m+=n;while(m<1){m+=12;y-=1;}while(m>12){m-=12;y+=1;}return `${y}-${String(m).padStart(2,'0')}`;};
@@ -191,9 +191,62 @@ export function paymentsTabHtml(x,{esc=defaultEsc,canLink=false,linkRow='',unlin
   <p class="muted">A payment is a bank line mapped to a tax account and posted through the bank close. Linking it to a return records which return it pays and its PRN; it never posts anything, so a payment is never counted twice.</p>`;
 }
 
+// Reports tab (step 6): week, month, quarter, financial year or custom dates. Two columns only: This period and Year to date from
+// the client's own financial year start. Weekly and custom reports, and any period not yet ended, are marked provisional.
+export const REPORT_BASES=Object.freeze([['week','Week'],['month','Month'],['quarter','Quarter'],['year','Financial year'],['custom','Custom dates']]);
+export function reportHtml(r,{esc=defaultEsc,basis='month',on='',from='',to=''}={}){
+ const n=v=>v==null?'—':esc(new Intl.NumberFormat('en-KE',{minimumFractionDigits:2,maximumFractionDigits:2}).format(Number(v)));
+ const form=`<form class="filters" data-taxarea-reportform><label>Report<select name="basis">${REPORT_BASES.map(([v,l])=>`<option value="${v}" ${v===basis?'selected':''}>${esc(l)}</option>`).join('')}</select></label>
+  ${basis==='custom'?`<label>From<input type="date" name="from" value="${esc(from)}" required></label><label>To<input type="date" name="to" value="${esc(to)}" required></label>`:`<label>Date in the period<input type="date" name="on" value="${esc(on)}"></label>`}
+  <button type="submit" class="primary">Show report</button></form>`;
+ if(!r)return form+'<p class="muted">Loading the report…</p>';
+ if(r.error)return form+`<p class="info">${esc(r.error)}</p>`;
+ const w=r.window,h=r.tax_heads,t=r.returns;
+ const heads=h.rows.length?`<div class="scroll"><table><thead><tr><th rowspan="2">Tax head</th><th colspan="3">This period</th><th colspan="3">Year to date</th><th rowspan="2">Balance at ${esc(w.ends_on)}</th></tr>
+  <tr><th>Charged</th><th>Paid / cleared</th><th>Net</th><th>Charged</th><th>Paid / cleared</th><th>Net</th></tr></thead><tbody>${h.rows.map(x=>`<tr><th scope="row">${esc(x.tax_head)}<small>${esc(x.account_code)}</small></th><td>${n(x.period.charged)}</td><td>${n(x.period.cleared)}</td><td>${n(x.period.net)}</td><td>${n(x.ytd.charged)}</td><td>${n(x.ytd.cleared)}</td><td>${n(x.ytd.net)}</td><td>${n(x.closing)}</td></tr>`).join('')}
+  <tr><th scope="row">Total</th><td>${n(h.totals.period.charged)}</td><td>${n(h.totals.period.cleared)}</td><td>${n(h.totals.period.net)}</td><td>${n(h.totals.ytd.charged)}</td><td>${n(h.totals.ytd.cleared)}</td><td>${n(h.totals.ytd.net)}</td><td></td></tr></tbody></table></div>`:'<p class="muted">No posted ledger lines on tax accounts in this window.</p>';
+ const cell=x=>`<td>${esc(String(x.returns))}</td><td>${esc(String(x.filed))}${x.filed_late?`<small>${esc(String(x.filed_late))} late</small>`:''}</td><td>${esc(String(x.outstanding))}${x.overdue?`<small class="bad">${esc(String(x.overdue))} overdue</small>`:''}</td><td>${n(x.due)}</td><td>${n(x.paid)}</td>`;
+ const returns=t.by_kind.length?`<div class="scroll"><table><thead><tr><th rowspan="2">Return</th><th colspan="5">This period</th><th colspan="5">Year to date</th></tr><tr>${'<th>Returns</th><th>Filed</th><th>Outstanding</th><th>Due (KES)</th><th>Paid (KES)</th>'.repeat(2)}</tr></thead>
+  <tbody>${t.by_kind.map(k=>`<tr><th scope="row">${esc(k.kind)}</th>${cell(k.period)}${cell(k.ytd)}</tr>`).join('')}<tr><th scope="row">All returns</th>${cell(t.period)}${cell(t.ytd)}</tr></tbody></table></div>`:'<p class="muted">No returns end in this window.</p>';
+ return `${form}<h4>${esc(w.label)}${w.provisional?' <span class="badge warn">Provisional</span>':''}</h4>
+  <p class="muted">This period ${esc(w.starts_on)} to ${esc(w.ends_on)} · Year to date from ${esc(w.ytd_starts_on)} (start of the client’s financial year ending ${esc(w.fy_ends_on)}).</p>
+  <h4>Tax accounts in the ledger</h4>${heads}<h4>Returns and payments</h4>${returns}<p class="muted">${esc(r.note)}</p>`;
+}
+
+// Alerts tab (step 7): the compliance alert register across the clients the person can see. Red = act now, amber = coming up.
+// No alert compares the ERP with return data downloaded from KRA. A Manager or Partner can send today's red alerts to each client's owner
+// and tax leads (once a day per alert).
+export function alertsHtml(x,{esc=defaultEsc,sent=null}={}){
+ if(!x)return '<p class="muted">Loading alerts…</p>';
+ if(x.error)return `<p class="info">${esc(x.error)}</p>`;
+ const t=x.totals;
+ const rows=x.alerts.map(a=>`<tr><td><span class="badge ${a.tone==='red'?'bad':'warn'}">${esc(x.tones?.[a.tone]||a.tone)}</span></td><th scope="row">${esc(a.company_name)}<small>${esc(a.owner_name?`Owner ${a.owner_name}`:'')}</small></th><td>${esc(a.kind_label)}</td><td>${esc(a.title)}<small>${esc(a.detail)}</small></td><td>${esc(a.date||'')}</td><td><button type="button" data-taxarea="open-client" data-id="${esc(a.client_id)}">Open tax area</button></td></tr>`).join('');
+ return `<p>${t.red?`<span class="badge bad">${esc(String(t.red))} act now</span> `:''}${t.amber?`<span class="badge warn">${esc(String(t.amber))} coming up</span> `:''}${!t.red&&!t.amber?'<span class="badge good">No alerts</span>':''} <span class="muted">${esc(String(t.clients))} client(s)</span></p>
+  ${x.can_notify&&t.red?`<div class="actions"><button type="button" class="primary" data-taxarea="alerts-notify">Send red alerts to owners and tax leads</button></div>`:''}
+  ${sent?`<p class="info" role="status">${esc(String(sent.notifications_sent))} notification(s) sent for ${esc(String(sent.red_alerts))} red alert(s). Each alert goes once a day.</p>`:''}
+  ${rows?`<div class="scroll"><table><thead><tr><th>Priority</th><th>Client</th><th>Alert</th><th>Details</th><th>Date</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`:''}
+  <p class="muted">${esc(x.note||'')}</p>`;
+}
+
+// Instalment tax planner (step 8), under Payments: 25% of the lower of this year's estimate and 110% of last year's tax, due on the
+// 20th of months 4, 6, 9 and 12 of the client's financial year, against the posted payments to 10140. Read only.
+export function instalmentHtml(x,{esc=defaultEsc,estimate=''}={}){
+ const n=v=>v==null?'—':esc(new Intl.NumberFormat('en-KE',{minimumFractionDigits:2,maximumFractionDigits:2}).format(Number(v)));
+ const form=`<form class="filters" data-taxarea-instform><label>This year’s estimated income tax (KES)<input type="number" name="estimate" min="0" step="0.01" value="${esc(String(estimate??''))}"></label><button type="submit">Work out instalments</button></form>`;
+ if(!x)return `<h4>Instalment tax planner</h4>${form}<p class="muted">Loading…</p>`;
+ if(x.error)return `<h4>Instalment tax planner</h4>${form}<p class="info">${esc(x.error)}</p>`;
+ const tone={covered:'good',to_pay:'',due_today:'warn',late:'bad'};
+ const basis=x.basis==='estimate'?'this year’s estimate':x.basis==='prior_110'?'110% of last year’s tax':'';
+ return `<h4>Instalment tax planner</h4>${form}
+  <p>${x.prior_return?`Last year’s tax (${esc(x.prior_return.kind)} return, ${esc(x.prior_return.status)}): KES ${n(x.prior_return.tax)} · 110%: KES ${n(x.prior_110)}`:'No filed or approved income tax return for last year in the ERP.'}${x.estimate!=null?` · Estimate: KES ${n(x.estimate)}`:''}</p>
+  ${x.problem?`<p class="info">${esc(x.problem)}</p>`:`<p>Based on ${esc(basis)}: KES ${n(x.base)}, so each instalment is KES ${n(x.per_instalment)}.</p>
+  <div class="scroll"><table><thead><tr><th>Instalment</th><th>Due</th><th>Amount (KES)</th><th>Required to date</th><th>Paid to date</th><th>Short</th><th>Status</th></tr></thead><tbody>${x.rows.map(r=>`<tr><th scope="row">${esc(String(r.no))} (month ${esc(String(r.month))})</th><td>${esc(r.due_on)}</td><td>${n(r.required)}</td><td>${n(r.cumulative_required)}</td><td>${n(r.paid_to_date)}</td><td>${n(r.shortfall)}</td><td><span class="badge ${tone[r.state]||''}">${esc(x.states?.[r.state]||r.state)}</span></td></tr>`).join('')}</tbody></table></div>`}
+  <p class="muted">${esc(x.note||'Payments are the posted debits to the instalment tax account (10140) in the year.')}</p>`;
+}
+
 export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOptions=()=>[],canPrepare=()=>false,canAmend=()=>false,canLink=()=>false,prepare=async()=>{},doc=globalThis.document}={}){
  const nowMonth=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi'}).format(new Date()).slice(0,7);
- let tab=AREA_TABS[0],itab='Returns',clientId='',year='',month=nowMonth(),selected='',area=null,calendar=null;const forms=new Map();let pay=null,linkRow='',unlinkId='';
+ let tab=AREA_TABS[0],itab='Returns',clientId='',year='',month=nowMonth(),selected='',area=null,calendar=null;const forms=new Map();let pay=null,linkRow='',unlinkId='';let rep=null,rq={basis:'month',on:'',from:'',to:''};let alerts=null,sent=null;let inst=null,estimate='';
  const host=()=>doc?.querySelector?.('#taxAreaCard');
  const tabBar=(name,values,current)=>`<div class="actions subnav" role="tablist">${values.map(v=>`<button type="button" role="tab" aria-selected="${v===current}" class="${v===current?'primary':''}" data-taxarea="${name}" data-id="${esc(v)}">${esc(v)}</button>`).join('')}</div>`;
  function shell(scopeClientId=''){
@@ -213,7 +266,9 @@ export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOpti
   else if(itab==='Returns'){const p=findPeriod(selected);body=`<div class="tax-two-pane"><nav class="tax-pane-list" aria-label="Return periods">${periodListHtml(area.groups,selected,{esc})}</nav><div class="tax-pane-detail">${periodDetailHtml(p,{esc,button,canPrepare:canPrepare(),canAmend:canAmend(),form:p?.latest_case_id?forms.get(p.latest_case_id)||{loading:true}:null})}</div></div>`;
    if(p?.latest_case_id&&!forms.has(p.latest_case_id))void loadForm(p.latest_case_id);}
   else if(itab==='Payments'){body=paymentsTabHtml(pay&&pay.key===`${clientId}|${area.financial_year.ends_on}`?pay.data:null,{esc,canLink:canLink(),linkRow,unlink:unlinkId});
-   if(!pay||pay.key!==`${clientId}|${area.financial_year.ends_on}`)void loadPayments();}
+   if(!pay||pay.key!==`${clientId}|${area.financial_year.ends_on}`)void loadPayments();
+   const ik=`${clientId}|${area.financial_year.ends_on}|${estimate}`;body+=instalmentHtml(inst&&inst.key===ik?inst.data:null,{esc,estimate});if(!inst||inst.key!==ik)void loadInstalments();}
+  else if(itab==='Reports'){const key=`${clientId}|${JSON.stringify(rq)}`;body=reportHtml(rep&&rep.key===key?rep.data:null,{esc,...rq});if(!rep||rep.key!==key)void loadReport();}
   else if(itab==='Ledger')body=ledgerHtml(area,{esc});
   else if(itab==='Certificates')body=certificatesHtml(area,{esc});
   else body=noticesHtml(area,{esc,button});
@@ -221,18 +276,31 @@ export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOpti
  }
  function render(){
   const h=host();if(!h)return;
-  const body=tab===AREA_TABS[0]?(calendar?calendarHtml(calendar,{esc}):'<p class="muted">Loading the compliance calendar…</p>'):clientBody();
+  const body=tab===AREA_TABS[0]?(calendar?calendarHtml(calendar,{esc}):'<p class="muted">Loading the compliance calendar…</p>'):tab===AREA_TABS[2]?alertsHtml(alerts,{esc,sent}):clientBody();
   h.innerHTML=`<div class="section-head"><div><h2>Tax working area</h2><p class="muted">The firm’s compliance calendar and each client’s tax area, laid out like iTax. Read only: returns are prepared, reviewed, filed and amended in their filing packs.</p></div></div>${tabBar('tab',AREA_TABS,tab)}${body}`;
   h.querySelector('[data-taxarea-client]')?.addEventListener('change',e=>{clientId=e.target.value;year='';area=null;selected='';void paint();});
   h.querySelector('[data-taxarea-linkform]')?.addEventListener('submit',async e=>{e.preventDefault();const f=e.target,v=Object.fromEntries(new FormData(f));
    try{await request({action:'tax_payment_link',bank_row_id:f.dataset.row,case_id:v.case_id,amount:Number(v.amount),prn:v.prn||null});linkRow='';pay=null;forms.clear();render();}catch(err){showError(f,err);}});
   h.querySelector('[data-taxarea-unlinkform]')?.addEventListener('submit',async e=>{e.preventDefault();const f=e.target;
    try{await request({action:'tax_payment_unlink',link_id:f.dataset.link,reason:new FormData(f).get('reason')});unlinkId='';pay=null;render();}catch(err){showError(f,err);}});
+  h.querySelector('[data-taxarea-reportform] select[name=basis]')?.addEventListener('change',e=>{rq={...rq,basis:e.target.value};if(rq.basis!=='custom')render();else{rep={key:`${clientId}|${JSON.stringify(rq)}`,data:{error:'Enter the start and end dates, then Show report.'}};render();}});
+  h.querySelector('[data-taxarea-reportform]')?.addEventListener('submit',e=>{e.preventDefault();const v=Object.fromEntries(new FormData(e.target));rq={basis:v.basis||'month',on:v.on||'',from:v.from||'',to:v.to||''};rep=null;render();});
+  h.querySelector('[data-taxarea-instform]')?.addEventListener('submit',e=>{e.preventDefault();estimate=String(new FormData(e.target).get('estimate')||'');render();});
   h.querySelector('[data-taxarea-year]')?.addEventListener('change',e=>{year=e.target.value;area=null;selected='';void paint();});
  }
  async function loadPayments(){
   const key=`${clientId}|${area.financial_year.ends_on}`;pay={key,data:null};
   try{pay={key,data:await request({action:'tax_payments_read',client_id:clientId,year:Number(area.financial_year.ends_on.slice(0,4))})};}catch(e){pay={key,data:{error:e?.message||'Payments could not be loaded.'}};}
+  if(itab==='Payments')render();
+ }
+ async function loadReport(){
+  const key=`${clientId}|${JSON.stringify(rq)}`;rep={key,data:null};
+  try{rep={key,data:await request({action:'tax_report_read',client_id:clientId,basis:rq.basis,...(rq.basis==='custom'?{from:rq.from,to:rq.to}:rq.on?{on:rq.on}:{})})};}catch(e){rep={key,data:{error:e?.message||'The report could not be loaded.'}};}
+  if(itab==='Reports')render();
+ }
+ async function loadInstalments(){
+  const key=`${clientId}|${area.financial_year.ends_on}|${estimate}`;inst={key,data:null};
+  try{inst={key,data:await request({action:'tax_instalment_plan_read',client_id:clientId,year:Number(area.financial_year.ends_on.slice(0,4)),...(estimate!==''?{estimate:Number(estimate)}:{})})};}catch(e){inst={key,data:{error:e?.message||'The instalment plan could not be loaded.'}};}
   if(itab==='Payments')render();
  }
  async function loadForm(caseId){
@@ -246,6 +314,7 @@ export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOpti
   if(!host())return;render();
   try{
    if(tab===AREA_TABS[0]&&(!calendar||calendar.month!==month)){calendar=await request({action:'tax_calendar_read',month});render();}
+   if(tab===AREA_TABS[2]&&!alerts){try{alerts=await request({action:'tax_alerts_read'});}catch(e){alerts={error:e?.message||'Alerts could not be loaded.'};}render();}
    if(tab===AREA_TABS[1]&&clientId&&!area){const want=clientId;const r=await request({action:'tax_area_read',client_id:clientId,...(year?{year:Number(year)}:{})});if(want!==clientId)return;area=r;
     if(!findPeriod(selected)){const all=area.groups.flatMap(g=>g.periods);selected=(all.find(p=>p.overdue)||all.find(p=>p.state!=='not_open')||all[0])?.key||'';}render();}
   }catch(e){fail(e);}
@@ -262,11 +331,12 @@ export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOpti
   if(action==='tb-draft'){const f=forms.get(id);if(!f?.tb?.ledger_period_id)return true;
    await request({action:'ledger_tax_transfer_create',project_id:f.tb.ledger_project_id,period_id:f.tb.ledger_period_id,case_id:id});forms.delete(id);await loadForm(id);return true;}
   if(action==='pack-print'){const f=forms.get(id);const w=f?.pack&&globalThis.open?.('','_blank');if(w){w.document.write(packPrintHtml(f,{esc}));w.document.close();w.focus?.();w.print?.();}return true;}
+  if(action==='alerts-notify'){sent=await request({action:'tax_alerts_notify'});render();return true;}
   if(action==='prepare'){const p=findPeriod(id);if(p)await prepare({client_id:clientId,kind:p.code,starts_on:p.starts_on,ends_on:p.ends_on,due_on:p.due_on});return true;}
   return false;
  }
  doc?.addEventListener?.('click',async e=>{const b=e.target.closest?.('[data-taxarea]');if(!b||!host()?.contains(b))return;try{await handle(b.dataset.taxarea,b.dataset.id);}catch(err){fail(err);}});
  // A saved change elsewhere (a new period, a review) makes the cached view stale.
- const refresh=()=>{area=null;calendar=null;forms.clear();pay=null;};
+ const refresh=()=>{area=null;calendar=null;forms.clear();pay=null;rep=null;alerts=null;sent=null;inst=null;};
  return {shell,paint,handle,refresh,loadForm,state:()=>({tab,itab,clientId,year,month,selected})};
 }
