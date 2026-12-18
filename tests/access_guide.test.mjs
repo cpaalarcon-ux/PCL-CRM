@@ -70,7 +70,13 @@ test('every routed staff action has an access area and unknown actions fail clos
  assert.equal(areaForStaffAction('future_unregistered_action'),null);
  // The workspace protocol is authenticated once, but dispatches data reads to
  // their actual section and verifies direct records' individual view rights.
- assert.match(api,/if\(!contextOnly&&!sectionAllowed\(section,a\.category_code,areas,off\)\)deny\(\)/);
+ // Single-section requests are normalized to a one-element array. Any
+ // unauthorized group in a batch must deny the entire request before reading.
+ assert.match(api,/sections=workspaceReadBatch\(p\.sections\)/);
+ assert.match(api,/sections=\[workspaceReadSection\(p\.section\)\]/);
+ assert.match(api,/if\(sections\.some\(key=>!sectionAllowed\(key,a\.category_code,areas,off\)\)\)deny\(\)/);
+ assert.ok(api.indexOf('if(sections.some(key=>!sectionAllowed(key,a.category_code,areas,off)))deny()')<api.indexOf("const suiteKeys=sections.filter"));
+ assert.match(api,/if\(firmId&&!access\.firm_ids\.includes\(firmId\)\|\|off\.includes\('lead\.view'\)\)deny\(\)/);
  assert.match(api,/sectionAllowed\('finance_registers',a\.category_code,areas,off\)\|\|off\.includes\('invoice\.view'\)\)deny\(\)/);
  assert.match(api,/sectionAllowed\('document_register',a\.category_code,areas,off\)\|\|off\.includes\('files\.view'\)\)deny\(\)/);
  assert.match(api,/const requestArea=areaForStaffAction\(String\(p\.action\|\|''\)\);if\(!requestArea\)deny\(\);await requireStaffArea\(tx,a,requestArea\)/);
