@@ -30,12 +30,105 @@ const contentType=file=>({'.html':'text/html','.mjs':'text/javascript','.js':'te
 let failed=false;
 const limits={home:4000,cold:6000,warm:1500,search:3000,profile:3000,save:3000};
 function timing(role,kind,view,ms){const pass=ms<limits[kind];console.log((pass?'PERF PASS ':'PERF FAIL ')+role+' '+kind+' '+view+' '+ms+'ms (limit '+limits[kind]+'ms)');if(!pass)failed=true;}
-// The previously authorised single staging financial year has now been
-// created. This candidate must not repeat that mutation. Preserve the release
-// gate until fresh save-timing evidence is reviewed with the final candidate.
-const saveMeasured=false;
+// The owner authorised exactly one new 2028 fictional staging year after
+// confirming the previous 2027 read-back. No production origin or API is
+// accepted; an existing or overlapping year blocks any further write.
+const yearFixture={clientId:'f1c4538f-f94f-4834-86e2-223ad034082d',projectId:'5de54ecc-7972-40d4-8ab9-1de0b5b950f1',name:'UAT Fictional Mlima Hardware Limited',starts:'2028-01-01',ends:'2028-12-31'};
+let saveMeasured=false;
+async function measureFictionalYearSave(){
+  const context=await browser.newContext({serviceWorkers:'block'}),page=await context.newPage();
+  const fixture=yearFixture;
+  let phase='staging identity',writes=0,workspaceReads=0,reportReads=0,armed=false;
+  const isAction=(r,action)=>r.ok()&&r.url()===api&&r.request().method()==='POST'&&r.request().postDataJSON()?.action===action;
+  const overlaps=p=>String(p.starts_on).slice(0,10)<=fixture.ends&&String(p.ends_on).slice(0,10)>=fixture.starts;
+  try{
+    if(!origin.endsWith('.pcl-crm.pages.dev')||new URL(api).hostname!=='yfjiculexbzpkvtapudk.supabase.co')throw Error('Not the authorised staging environment');
+    await context.route(origin+'/**',async route=>{
+      const url=new URL(route.request().url());let file=path.resolve(out,'.'+decodeURIComponent(url.pathname));
+      if(!path.extname(file))file+='.html';
+      if(!file.startsWith(out+path.sep)||!fs.existsSync(file))return route.fulfill({status:404});
+      return route.fulfill({status:200,contentType:contentType(file),headers:{'Cache-Control':'no-store'},body:fs.readFileSync(file)});
+    });
+    await context.route(api,async route=>{
+      if(route.request().method()==='POST'){
+        const p=route.request().postDataJSON();
+        if(p?.action==='workspace')workspaceReads++;
+        if(p?.action==='ledger_read')reportReads++;
+        if(p?.action==='ledger_period_create'){
+          if(!armed||writes||p.project_id!==fixture.projectId||p.starts_on!==fixture.starts||p.ends_on!==fixture.ends){console.error('UAT year write guard refused: unexpected or duplicate payload');return route.abort('blockedbyclient');}
+          writes++;
+        }
+      }
+      return route.continue();
+    });
+    phase='fictional Partner sign-in';await page.goto(pageURL);
+    await page.locator('[name="login_id"]').fill(process.env.UAT_PARTNER_LOGIN);
+    await page.locator('#loginForm [name="password"]').fill(process.env.UAT_PARTNER_PASSWORD);
+    const landing=page.waitForResponse(r=>isAction(r,'workspace_landing'),{timeout:45000});
+    await page.locator('#loginForm button[type="submit"]').click();
+    const ld=await (await landing).json();
+    if(ld.me?.category_code!=='PARTNER'||!ld.uat_client_scope||!ld.access_context)throw Error('No fictional staging scope');
+    await page.locator('#workspace:not([hidden]) #sideNav [data-open-workspace]').first().waitFor({timeout:45000});
+    phase='dedicated fictional project';
+    const url=new URL(pageURL);url.hash=new URLSearchParams({project:fixture.projectId,tab:'Accounting & tax'}).toString();
+    const workspace=page.waitForResponse(r=>isAction(r,'workspace'),{timeout:60000});
+    await page.goto(url.toString());
+    const wd=await (await workspace).json();
+    if(!wd.uat_client_scope||wd.me?.category_code!=='PARTNER'||!wd.clients?.some(c=>c.client_id===fixture.clientId&&c.company_name===fixture.name)||!wd.projects?.some(p=>p.project_id===fixture.projectId&&p.client_id===fixture.clientId))throw Error('Fixture identity mismatch');
+    const tab=page.locator('[data-v6="project-tab"][data-tab="Accounting & tax"]');
+    await tab.waitFor({timeout:60000});
+    if(await tab.getAttribute('aria-selected')!=='true')await tab.click();
+    phase='check all existing client accounting years';
+    const periods=page.waitForResponse(r=>isAction(r,'ledger_periods'),{timeout:60000});
+    await page.locator('[data-ledger="open"][data-id="'+fixture.projectId+'"]').click();
+    const before=await (await periods).json();
+    if(!Array.isArray(before.periods)||!before.periods.length||before.periods.some(overlaps))throw Error('Year overlaps or period list missing');
+    const previous2027=before.periods.filter(p=>String(p.starts_on).slice(0,10)==='2027-01-01'&&String(p.ends_on).slice(0,10)==='2027-12-31');
+    if(previous2027.length!==1||String(before.client?.latest_client_period_end).slice(0,10)!=='2027-12-31'||!before.periods.some(p=>String(p.starts_on).slice(0,10)==='2026-01-01'&&String(p.ends_on).slice(0,10)==='2026-12-31'))throw Error('Existing fictional 2026 and 2027 read-back failed; do not write');
+    if(before.periods.some(p=>p.client_id!==fixture.clientId||p.project_id!==fixture.projectId))throw Error('Unexpected financial-year scope');
+    console.log('PASS fictional 2027 year normal ERP read-back; no 2028 overlap.');
+    phase='prepare confirmed save';
+    await page.locator('#editor[open] [data-ledger="new-period"]').click({timeout:60000});
+    // Verify the ERP itself suggests the next verified client financial
+    // year. Never overwrite an incorrect default and accidentally pass.
+    if(await page.locator('#editForm [name="starts_on"]').inputValue()!==fixture.starts||
+       await page.locator('#editForm [name="ends_on"]').inputValue()!==fixture.ends)throw Error('Automatic next financial year suggestion is incorrect; no write allowed.');
+    console.log('PASS next financial year automatically suggested as 2028 without manual date entry.');
+    // The modal exposes the visible header Save button; its inner submit
+    // button is deliberately hidden by the editor stylesheet.
+    const saveButton=page.locator('#editor[open] #editorSave');
+    await saveButton.waitFor({state:'visible',timeout:15000});
+    phase='submit fictional financial-year form';
+    const save=page.waitForResponse(r=>r.url()===api&&r.request().method()==='POST'&&r.request().postDataJSON()?.action==='ledger_period_create',{timeout:30000}).catch(()=>null);
+    const w0=workspaceReads,r0=reportReads,start=performance.now();
+    armed=true;
+    await saveButton.click({timeout:15000});
+    const response=await save;
+    if(!response||!response.ok()){console.error('UAT year response: '+(response?'HTTP '+response.status():'no response'));throw Error('Year request did not succeed');}
+    const confirmation=await response.json();
+    phase='verify visible confirmation';
+    await page.locator('#editor[open]').getByText('Saved successfully.',{exact:true}).waitFor({timeout:30000});
+    armed=false;
+    const ms=Math.round(performance.now()-start);
+    if(writes!==1||typeof confirmation.period_id!=='string'||!confirmation.period_id||workspaceReads!==w0||reportReads!==r0)throw Error('Save caused a retry, unexpected full workspace or report calculation');
+    phase='independent saved-year read-back';
+    // Reopen through the application's normal authenticated request path,
+    // including refreshed session/region headers. The accounting report is
+    // explicitly requested only AFTER measuring visible save confirmation.
+    console.log('Observed visible save confirmation: '+ms+'ms; independent read-back pending.');
+    const readBack=page.waitForResponse(r=>isAction(r,'ledger_periods')&&r.request().postDataJSON()?.project_id===fixture.projectId,{timeout:60000});
+    await page.locator('#editor[open] [data-ledger="open-created-year"]').click({timeout:15000});
+    const verified=await (await readBack).json();
+    const matching=verified?.periods?.filter(overlaps)||[];
+    if(matching.length!==1||matching[0].client_id!==fixture.clientId||matching[0].project_id!==fixture.projectId||matching[0].period_id!==confirmation.period_id||String(matching[0].starts_on).slice(0,10)!==fixture.starts||String(matching[0].ends_on).slice(0,10)!==fixture.ends)throw Error('Verified period mismatch');
+    saveMeasured=true;timing('PARTNER','save','fictional-client-year',ms);
+    console.log('PASS fictional staging financial-year save and independent read-back; one write, no workspace reload or report calculation.');
+  }catch{
+    failed=true;console.error('FAIL fictional client-year save: '+phase+'; no further write attempted.');
+  }finally{await context.close();}
+}
 try {
-  console.log('READ ONLY: prior single fictional client-year creation is not repeated.');
+  await measureFictionalYearSave();
   for(const role of roles){
     const context=await browser.newContext({serviceWorkers:'block'});
     const page=await context.newPage();
@@ -288,7 +381,7 @@ try {
     }finally{await context.close();}
   }
 } finally {await browser.close();fs.rmSync(out,{recursive:true,force:true});}
-if(!saveMeasured){console.error('RELEASE BLOCKED: final-candidate client-year save latency not reverified; authorised prior write is not repeated.');failed=true;}
+if(!saveMeasured){console.error('RELEASE BLOCKED: authorised fictional 2028 save/read-back latency not verified; do not repeat a created year.');failed=true;}
 // Phase 4C/D is a staging-only candidate: complete sub-tab/data pagination and
 // all remaining link coverage before any production review is allowed.
 console.error('STAGING ONLY: release remains blocked pending remaining Phase 4 section isolation and acceptance coverage.');

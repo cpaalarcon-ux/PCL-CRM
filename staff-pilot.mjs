@@ -1096,7 +1096,7 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button,a[d
  if(b.dataset.taskUpload){const t=data.tasks.find(x=>x.task_id===b.dataset.taskUpload),p=data.projects.find(x=>x.project_id===t?.project_id);if(t&&p)upload({client_id:p.client_id,firm_id:p.handling_firm_id,project_id:p.project_id,task_id:t.task_id,category:'Working Papers'});}
  if(b.dataset.link)await credentials(b.dataset.link);
  if(b.dataset.disable){const id=b.dataset.disable;modal('Disable staff access',`<p>Disable ${esc(staffName(id))}? Historical work will remain, and the next request from this account will be blocked.</p><button id="confirmDisable" class="primary">Confirm disable</button>`);$('#confirmDisable').onclick=async()=>{try{await request({action:'staff_disable',staff_id:id});$('#editor').close();await load();notice('Staff access disabled.');}catch(err){$('#editorNotice').textContent=err.message;}};}
- if(b.dataset.download){b.disabled=true;try{const d=data.documents.find(x=>x.document_id===b.dataset.download),blob=await request({action:'download',document_id:d.document_id},{blob:true}),u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=d.file_name;a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);}finally{b.disabled=false;}}
+ if(b.dataset.download){b.disabled=true;try{const id=b.dataset.download,d=data.documents.find(x=>x.document_id===id),blob=await request({action:'download',document_id:id},{blob:true}),u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=d?.file_name||b.dataset.downloadName||'document';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);}finally{b.disabled=false;}}
  }catch(err){notice(err.message,true);}});
 for(const eventName of ['input','change'])document.addEventListener(eventName,event=>{
  const form=event.target.closest?.('#content form');
@@ -1245,7 +1245,7 @@ async function openRecordReference({kind,id}){
    suite.openInvoiceReference(id);
   }else{
    before.documents=[...(before.documents||[]).filter(x=>x.document_id!==id),record];
-   modal('Document · '+record.file_name,`<p>Client: ${esc(clientName(record.client_id))}</p><p>Category: ${esc(record.category)}</p><p>Uploaded: ${esc(shortDate(record.uploaded_at))}</p>${record.file_removed_at?'<p>The stored file has been removed under the retention policy.</p>':`<button type="button" data-download="${esc(id)}">Download file</button>`}`,null,null,{backLabel:'Return to Documents'});
+   modal('Document · '+record.file_name,`<p>Client: ${esc(clientName(record.client_id))}</p><p>Category: ${esc(record.category)}</p><p>Uploaded: ${esc(shortDate(record.uploaded_at))}</p>${record.file_removed_at?'<p>The stored file has been removed under the retention policy.</p>':`<button type="button" data-download="${esc(id)}" data-download-name="${esc(record.file_name)}">Download file</button>`}`,null,null,{backLabel:'Return to Documents'});
   }
  }catch{if(!accessBlocked)notice('This record is unavailable or you are not authorised to view it.',true);}
 }

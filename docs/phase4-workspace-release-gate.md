@@ -178,3 +178,33 @@ the final commit under all five real staging identities; verify cache,
 all links, and confirmed save timing; run all full regressions and protected
 release checks. No thresholds lowered, no production permission changed,
 no approval or merge while any mandatory check is unresolved.
+
+## Permanent financial-year rollover and authorised 2028 staging test
+
+The owner requested year-independent behavior rather than a patch for each
+calendar year. The client-year dialog now proposes the first date after the
+latest authorised client accounting period and the next verified year-end.
+For a new client it uses the current Nairobi calendar year and verified
+year-end. The existing year dates remain editable; missing/invalid verified
+dates are not silently fabricated. The normal ledger-period response includes
+only the latest end-date of RLS-visible client years, not a cross-firm record
+list. Existing authenticated server checks and client-wide transaction-lock
+and overlap trigger remain authoritative. Synthetic tests cover calendar
+rollover through 2050, non-December year-end, changed year-end, and invalid
+calendar dates. No annual code change is required.
+
+The staging-only client and project have been independently confirmed as a
+fictional UAT fixture. As checked on 18 December 2026, exactly one 2027 year
+exists, and no financial period overlaps 1 January–31 December 2028. The
+owner explicitly authorised at most one new 2028 year after the read-back
+fix. The new hosted test first opens the normal ERP financial-year register,
+verifies the existing 2026 and 2027 periods and absence of any 2028 overlap,
+and requires the form itself to suggest 2028, without entering dates by hand.
+It permits only that precise write, measures the visible confirmation and
+checks that no full workspace/report is read during saving; only then opens
+accounting by explicit click and reads back the new year through the normal
+authenticated ERP request. If a year already exists or a step fails, no
+additional write is permitted. No production client or year is changed.
+Future rollover behavior is verified by non-mutating generated unit cases,
+not by automatically creating another staging or production financial year
+on every run.
