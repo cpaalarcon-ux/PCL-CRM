@@ -157,3 +157,53 @@ export async function readWorkspaceCoreSection(tx:any,section:string,areas:strin
  }
  throw Error('Invalid core register.');
 }
+
+// A bounded standalone document register. Filter the invoker-visible set
+// before paging, with the same assignment/reviewer/task rules as the workspace.
+// No confidential file contents or storage URLs are read by this query.
+export async function readWorkspaceDocumentPage(tx:any,a:any,areas:string[],off:string[],page:number,kind:string,firmId:string|null,recordId:string|null=null){
+ const role=a.category_code,full=['PARTNER','MANAGER'].includes(role),intern=role==='INTERN',supervisor=role==='SUPERVISOR',projectAccess=areas.includes('projects');
+ if(!areas.includes('documents')||off.includes('files.view'))return {documents:[],has_more:false};
+ const size=25;
+ const rows=await tx`with workspace_clients as materialized (
+   select client_id from erp_private.clients where deleted_at is null
+ ), workspace_projects as materialized (
+   select p.project_id,p.client_id from erp_private.projects p join workspace_clients c using(client_id) where p.deleted_at is null
+ ), workspace_tasks as materialized (
+   select t.task_id,t.project_id,t.assigned_to,t.status from erp_private.tasks t join workspace_projects p using(project_id) where t.deleted_at is null
+ ), allocated as materialized (
+   select p.project_id from workspace_projects p
+   where ${projectAccess&&!full}::boolean and (${supervisor}::boolean or (not ${intern}::boolean and exists (
+    select 1 from erp_private.project_assignments a where a.project_id=p.project_id and a.deleted_at is null and a.staff_id=${a.staff_id}
+    and (a.start_date is null or a.start_date<=(now() at time zone 'Africa/Nairobi')::date)
+    and (a.end_date is null or a.end_date>=(now() at time zone 'Africa/Nairobi')::date)
+   )))
+ ), task_access as materialized (
+   select t.task_id,t.project_id from workspace_tasks t where ${projectAccess&&!full}::boolean and (
+    t.assigned_to=${a.staff_id} or (not ${intern}::boolean and (
+     exists(select 1 from erp_private.task_procedures w where w.task_id=t.task_id and w.reviewer_id=${a.staff_id} and w.prepared_by is distinct from ${a.staff_id})
+     or (t.status='In Review' and exists(select 1 from erp_private.project_schedules s where s.project_id=t.project_id and s.deleted_at is null and s.reviewer_id=${a.staff_id}))
+    ))
+   )
+ ), visible_projects as materialized (
+   select project_id from allocated union select project_id from task_access
+ ), visible_tasks as materialized (
+   select t.task_id from workspace_tasks t join allocated p using(project_id) union select task_id from task_access
+ ), documents as (
+   select (d.category='Import Sources' or exists(select 1 from erp_private.workbook_batches b where b.document_id=d.document_id)) is_import_source,
+    exists(select 1 from erp_private.workbook_batches b where b.document_id=d.document_id) has_import_history,
+    d.document_id,d.doc_ref,d.client_id,d.handling_firm_id,d.project_id,d.task_id,d.category,d.import_purpose,d.file_name,d.file_size_bytes,d.version,d.is_locked,d.uploaded_at,d.uploaded_by,d.archived_at,d.archive_reason,d.retention_class,d.keep_until,d.file_removed_at,d.source_type,d.confidentiality,d.communication_id
+   from erp_private.documents d join workspace_clients c on c.client_id=d.client_id
+   left join workspace_projects p on p.project_id=d.project_id and p.client_id=d.client_id
+   where d.deleted_at is null and (d.project_id is null or p.project_id is not null)
+    and (${firmId===null}::boolean or d.handling_firm_id=${firmId})
+    and (${recordId===null}::boolean or d.document_id=${recordId})
+    and (${full}::boolean or exists(select 1 from visible_projects v where v.project_id=d.project_id)
+      or exists(select 1 from visible_tasks v where v.task_id=d.task_id)
+      or (d.project_id is null and d.task_id is null and exists(select 1 from visible_projects v join workspace_projects p using(project_id) where p.client_id=d.client_id)))
+ ) select * from documents where (${recordId!==null}::boolean or (${kind}='Archived sources' and archived_at is not null)
+   or (archived_at is null and ((${kind}='Import Sources' and is_import_source) or (${kind}='Evidence' and not coalesce(is_import_source,false)))))
+ order by uploaded_at desc,document_id
+ limit ${size+1} offset ${page*size}`;
+ return {documents:rows.slice(0,size),has_more:rows.length>size};
+}

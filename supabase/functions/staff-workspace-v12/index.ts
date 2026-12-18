@@ -51,7 +51,7 @@ import {accountingAction} from './accounting-actions.ts';
 import {ledgerAction} from './ledger-actions.ts';
 import {purchaseLedgerAction} from './purchase-ledger-actions.ts';
 import {taxConfigAction} from './tax-config-actions.ts';
-import {readWorkspace,readWorkspaceLanding,readWorkspaceHistory,readWorkspaceCoreSection} from './workspace-read.ts';
+import {readWorkspace,readWorkspaceLanding,readWorkspaceHistory,readWorkspaceCoreSection,readWorkspaceDocumentPage} from './workspace-read.ts';
 import {readWorkspaceAccessContext} from './workspace-access-context.ts';
 import {workspaceModules,measureWorkspaceRead} from './workspace-read-performance.mjs';
 import {workspaceSections,workspaceReadSection,sectionAllowed,financeSectionPayload,sectionSuitePayload,HISTORY_DATA,CORE_DATA} from './workspace-section-data.mjs';
@@ -640,10 +640,8 @@ async function action(id:any,p:any){
     [record]=await tx`select i.*,coalesce((select sum(p.amount) from erp_private.payments p where p.invoice_id=i.invoice_id),0) paid_amount,erp_private.invoice_credited(i.invoice_id) credited_amount,erp_private.invoice_written_off(i.invoice_id) written_off_amount,(select to_jsonb(e)-'project_id'-'firm_id' from erp_private.invoice_etims e where e.invoice_id=i.invoice_id) etims from erp_private.invoices i where i.invoice_id=${recordId} and i.deleted_at is null and erp_private.finance_allowed(i.project_id,false)`;
    }else if(kind==='document'){
     if(!sectionAllowed('document_register',a.category_code,areas,off)||off.includes('files.view'))deny();
-    const core=await readWorkspaceCoreSection(tx,'document_register',areas,off,recordId);
-    const refs=['PARTNER','MANAGER'].includes(a.category_code)?{}:await readWorkspaceHistory(tx,a,'scope_only');
-    const safe=filterActionWorkspace(scopeWorkspaceRecords(filterWorkspaceAccess({...refs,...core,me:{},suite:{}},areas),a.category_code,a.staff_id),off);
-    record=safe.documents?.[0];
+    const core=await readWorkspaceDocumentPage(tx,a,areas,off,0,'Evidence',null,recordId);
+    record=core.documents?.[0];
    }else fail(400,'Invalid workspace record type.');
    if(!record)deny();
    return {kind,record,...access,commit:release.commit,build:release.build};
@@ -664,6 +662,13 @@ async function action(id:any,p:any){
     const ref=['PARTNER','MANAGER'].includes(a.category_code)?{}:await readWorkspaceHistory(tx,a,'scope_only');
     const safe=filterActionWorkspace(scopeWorkspaceRecords(filterWorkspaceAccess({me:{},...ref,suite},areas),a.category_code,a.staff_id),off);
     return {...context,suite:sectionSuitePayload(section,safe.suite)};
+   }
+   if(section==='document_register'&&p.page!==undefined){
+    const page=p.page,kind=p.kind??'Evidence',firmId=p.firm_id==null?null:uuid(p.firm_id);
+    if(!Number.isInteger(page)||page<0||page>10000||!['Evidence','Import Sources','Archived sources'].includes(kind))fail(400,'Invalid document page or category.');
+    if(firmId&&!access.firm_ids.includes(firmId))deny();
+    const result=await measureWorkspaceRead(a.category_code,'document_page',()=>readWorkspaceDocumentPage(tx,a,areas,off,page,kind,firmId));
+    return {...context,core:{documents:result.documents},document_page:{page,page_size:25,kind,firm_id:firmId,has_more:result.has_more}};
    }
    if(Object.hasOwn(CORE_DATA,section)){
     const core=await measureWorkspaceRead(a.category_code,section,()=>readWorkspaceCoreSection(tx,section,areas,off));

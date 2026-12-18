@@ -58,7 +58,7 @@ test('individual access restrictions only narrow the current role baseline',()=>
 
 test('every routed staff action has an access area and unknown actions fail closed',()=>{
  const dir=new URL('../supabase/functions/staff-workspace-v12/',import.meta.url);
- const actions=new Set(),sharedActions=new Set(['release_info','login','refresh_session','setup','setup_status','request_partner_recovery','session_activity','workspace','workspace_landing','logout']);
+ const actions=new Set(),sharedActions=new Set(['release_info','login','refresh_session','setup','setup_status','request_partner_recovery','session_activity','workspace','workspace_landing','workspace_context','workspace_section','workspace_record','logout']);
  for(const name of fs.readdirSync(dir).filter(x=>/\.(?:ts|mjs)$/.test(x))){
   const source=fs.readFileSync(new URL(name,dir),'utf8');
   for(const match of source.matchAll(/(?:p|payload|body)\.action\s*===?\s*['"]([A-Za-z0-9_-]+)['"]/g))actions.add(match[1]);
@@ -68,6 +68,11 @@ test('every routed staff action has an access area and unknown actions fail clos
  const unmapped=[...actions].filter(action=>!sharedActions.has(action)&&!areaForStaffAction(action));
  assert.deepEqual(unmapped,[],'every server route action must be classified before it is callable');
  assert.equal(areaForStaffAction('future_unregistered_action'),null);
+ // The workspace protocol is authenticated once, but dispatches data reads to
+ // their actual section and verifies direct records' individual view rights.
+ assert.match(api,/if\(!contextOnly&&!sectionAllowed\(section,a\.category_code,areas,off\)\)deny\(\)/);
+ assert.match(api,/sectionAllowed\('finance_registers',a\.category_code,areas,off\)\|\|off\.includes\('invoice\.view'\)\)deny\(\)/);
+ assert.match(api,/sectionAllowed\('document_register',a\.category_code,areas,off\)\|\|off\.includes\('files\.view'\)\)deny\(\)/);
  assert.match(api,/const requestArea=areaForStaffAction\(String\(p\.action\|\|''\)\);if\(!requestArea\)deny\(\);await requireStaffArea\(tx,a,requestArea\)/);
  assert.match(api,/if\(target\.staff_id===a\.staff_id\)/);
  assert.match(api,/STAFF_AREA_ACCESS_CHANGED/);
@@ -104,3 +109,4 @@ test('supervisors see and review every project and task in the firm',()=>{
  const other=scoped.clients.find(x=>x.client_id==='c2');
  assert.equal(other.details_visible,true);
 });
+

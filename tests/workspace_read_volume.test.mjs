@@ -6,7 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {PGlite} from '@electric-sql/pglite';
-import {readWorkspace,readWorkspaceHistory,readWorkspaceCoreSection} from '../supabase/functions/staff-workspace-v12/workspace-read.ts';
+import {readWorkspace,readWorkspaceHistory,readWorkspaceCoreSection,readWorkspaceDocumentPage} from '../supabase/functions/staff-workspace-v12/workspace-read.ts';
 import {readWorkspaceAccessContext} from '../supabase/functions/staff-workspace-v12/workspace-access-context.ts';
 import {scopeWorkspaceRecords,defaultStaffAreas,filterWorkspaceAccess} from '../supabase/functions/staff-workspace-v12/staff-access-control.mjs';
 const fixture=`
@@ -158,6 +158,36 @@ test('five fictional roles retain RLS, bounded data shapes, and on-demand histor
     const scoped=scopeWorkspaceRecords(filterWorkspaceAccess({...ref,...core,me:{},suite:{}},areas),role,staffId);
     assert.deepEqual(stable(scoped[key]),stable(baseline[key]),role+' independent '+key);
    }
+   // Page every authorised document category before slicing; page sizes,
+   // deterministic ordering, direct links and no cross-firm records.
+   const docKey=d=>d.document_id,ids=rows=>rows.map(docKey).sort();
+   // Uncapped reference data read under the same fixture RLS role; the
+   // production's legacy 500-document snapshot is not the expected total.
+   const allRefs={
+    projects:await tx`select * from erp_private.projects where deleted_at is null`,
+    tasks:await tx`select * from erp_private.tasks where deleted_at is null`,
+    assignments:await tx`select * from erp_private.project_assignments where deleted_at is null`,
+    schedules:await tx`select * from erp_private.project_schedules where deleted_at is null`,
+    task_procedures:await tx`select * from erp_private.task_procedures`,
+    documents:await tx`select d.*, (d.category='Import Sources' or exists(select 1 from erp_private.workbook_batches b where b.document_id=d.document_id)) is_import_source from erp_private.documents d join erp_private.clients c on c.client_id=d.client_id left join erp_private.projects p on p.project_id=d.project_id and p.client_id=d.client_id where (d.project_id is null or p.project_id is not null)`
+   };
+   const allDocs=scopeWorkspaceRecords(filterWorkspaceAccess({...allRefs,me:{},suite:{}},areas),role,staffId).documents;
+   if(role==='PARTNER')assert.equal(allDocs.length,600,'full register exceeds legacy snapshot');
+   for(const kind of ['Evidence','Import Sources','Archived sources']){
+    const expected=allDocs.filter(d=>kind==='Archived sources'?!!d.archived_at:!d.archived_at&&!!d.is_import_source===(kind==='Import Sources'));
+    const pages=[];let page=0,more;
+    do{const result=await readWorkspaceDocumentPage(tx,actor,areas,[],page++,kind,null);assert.ok(result.documents.length<=25);pages.push(...result.documents);more=result.has_more;assert.ok(page<30,'paging must terminate');}while(more);
+    assert.equal(new Set(pages.map(docKey)).size,pages.length,role+' no duplicate document pages');
+    assert.deepEqual(ids(pages),ids(expected),role+' exact authorised '+kind+' set');
+    if(pages.length){
+     const first=pages[0],direct=await readWorkspaceDocumentPage(tx,actor,areas,[],0,'Evidence',null,first.document_id);
+     assert.deepEqual(ids(direct.documents),[first.document_id],role+' direct record read');
+     const firmPage=await readWorkspaceDocumentPage(tx,actor,areas,[],0,kind,first.handling_firm_id);
+     assert.ok(firmPage.documents.every(d=>d.handling_firm_id===first.handling_firm_id));
+    }
+   }
+   const deniedDocs=await readWorkspaceDocumentPage(tx,actor,areas,['files.view'],0,'Evidence',null);
+   assert.deepEqual(deniedDocs.documents,[],role+' individual file right denied');
    const access=await readWorkspaceAccessContext(tx,actor),again=await readWorkspaceAccessContext(tx,actor);
    assert.equal(access.scope_stamp,again.scope_stamp);assert.match(access.scope_stamp,/^[a-f0-9]{32}$/);
    await tx`select set_config('pcl.test_firm',${firm==='F1'?'F2':'F1'},false)`;

@@ -85,7 +85,8 @@ test('the Messenger wires the pop-ups, the two switches and the cache tokens',()
  const m=fs.readFileSync(new URL('../staff-messenger.mjs',import.meta.url),'utf8');
  assert.match(m,/from '\.\/staff-toasts\.mjs\?v=/);assert.match(m,/data-msgr="toasts"/);assert.match(m,/data-msgr="desktop"/);assert.match(m,/aria-label="Sounds and alerts"/);
  assert.match(m,/toaster\.show\(items\)/);assert.match(m,/toaster\.desktop\(items\)/);assert.match(m,/requestDesktop\(\)/);
- assert.match(fs.readFileSync(new URL('../staff-pilot.mjs',import.meta.url),'utf8'),/staff-messenger\.mjs\?v=[^']*toast=1/);
+ assert.match(fs.readFileSync(new URL('../staff-global-messenger.mjs',import.meta.url),'utf8'),/staff-messenger\.mjs\?v=[^']*toast=1/);
  assert.match(fs.readFileSync(new URL('../staff-pilot-auth.js',import.meta.url),'utf8'),/toast=1/);
  assert.match(fs.readFileSync(new URL('../staff-pilot.css',import.meta.url),'utf8'),/\.messenger-toasts\{/);
 });
+

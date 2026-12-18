@@ -10,7 +10,7 @@ import {actionsForCategory} from '../staff-access-guide.mjs';
 const CATEGORIES=['PARTNER','MANAGER','SUPERVISOR','ASSISTANT','INTERN','ADMIN'];
 const AREAS=STAFF_ACCESS_AREAS.map(a=>a.code);
 const dir=new URL('../supabase/functions/staff-workspace-v12/',import.meta.url);
-const sharedActions=new Set(['release_info','login','refresh_session','setup','setup_status','request_partner_recovery','session_activity','workspace','workspace_landing','logout']);
+const sharedActions=new Set(['release_info','login','refresh_session','setup','setup_status','request_partner_recovery','session_activity','workspace','workspace_landing','workspace_context','workspace_section','workspace_record','logout']);
 const actions=(()=>{
  const found=new Set();
  for(const name of fs.readdirSync(dir).filter(x=>/\.(?:ts|mjs)$/.test(x))){
@@ -151,3 +151,4 @@ test('workspace data: a category sees client and tax detail only in the sections
  const manager=scopeWorkspaceRecords(filterWorkspaceAccess(workspace(),defaultStaffAreas('MANAGER')),'MANAGER','s1');
  assert.deepEqual(manager.tasks.map(t=>t.task_id).sort(),['t1','t2']);
 });
+

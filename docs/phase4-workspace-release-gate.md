@@ -122,3 +122,59 @@ The remaining full section/tab isolation, server-side 25-row pagination,
 Messenger paging, all restricted links and actual five-role hosted results
 still require validation. This candidate intentionally remains blocked for
 production even if the save timing passes.
+
+## Next staging candidate — register pages and measured cold-load correction
+
+The 18 December hosted run of commit `77186b4` returned:
+
+| Role | Home | Cold Clients | Cold Projects | Outcome |
+| --- | ---: | ---: | ---: | --- |
+| Partner | 1.303s | 7.492s | 5.314s | Main areas, warm revisits, record links and cache tests passed; cold Clients failed |
+| Manager | 1.504s | 7.971s | 6.053s | Main areas, warm revisits, record links and cache tests passed; cold Clients and Projects failed |
+| Supervisor | 1.681s | 6.153s | 5.156s | Cold Clients and saved-link check failed |
+| Assistant | Unverified | Unverified | Unverified | Sign-in did not complete |
+| Intern | Unverified | Unverified | Unverified | Sign-in did not complete |
+
+Source: hosted staging UAT run 50311204164. The assistant and intern
+fixture accounts are active and linked, but no session was established by
+this run. Collect HTTP status diagnostics before diagnosing credentials;
+do not reset production credentials or grant wider access.
+
+The single approved 2027 fictional staging year exists and independently
+read back without overlaps. The hosted browser test failed at its independent
+saved-year read-back step, so its save-latency criterion has NOT passed.
+All subsequent hosted runs in this candidate are read-only; never repeat
+the prior financial-year creation. The save-latency gate stays blocked
+pending acceptable final-candidate evidence.
+
+This candidate adds:
+
+- Standalone Documents: 25-row server pages after firm/category/assignment
+  filtering, with deterministic ordering and exact single-record links.
+  Existing scoped client/project document screens remain legacy-shaped.
+  Reuse only a fresh in-memory page for the same snapshot and scope; do not
+  label page rows a complete dataset or retain them across a scope change.
+- Messenger: 25-row server pages, search and filters before offset/limit,
+  an entire-authorized-inbox unread count, request-generation checks,
+  previous/next controls and count-only closed polling except for bounded
+  previews of new messages after the user has previously opened the drawer.
+- Clients: defer task history and, for the existing server-paged Manager
+  and Partner register, defer full document and contact lists. Its server
+  register already returns per-client opening-source, contact and tax facts.
+  Other roles keep their existing card inputs until a scoped summary is tested.
+- New production-volume fixture assertions compare every document category
+  against the uncapped authorised reference set, including more than the old
+  500-record limit, no overlap, denied rights and exact direct reads. A browser
+  fixture checks Messenger page sizes, search and global unread counts.
+  Hosted tests wait for actual document page rendering and validate category
+  changes and next pages without another full workspace read.
+
+**Outstanding / mandatory before production:** complete remaining per-tab and
+per-record splitting, especially Finance (server totals must remain exact),
+tax, client profile, project, people/time and communications registers and
+all role-specific records; eliminate redundant common reference requests;
+resolve the failed cold performance and saved-link/sign-in checks; verify
+the final commit under all five real staging identities; verify cache,
+all links, and confirmed save timing; run all full regressions and protected
+release checks. No thresholds lowered, no production permission changed,
+no approval or merge while any mandatory check is unresolved.

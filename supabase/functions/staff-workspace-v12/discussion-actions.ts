@@ -24,12 +24,31 @@ export async function discussionAction(tx:any,a:any,p:any,canArea:(area:string)=
    where x.author_id is distinct from ${a.staff_id} and x.sequence>coalesce(r.last_sequence,0)`;
   return {unread:Number(r?.unread||0)};
  }
- if(p.action==='discussion_list')return {channels:await tx`select c.*,coalesce(m.sequence,0) last_sequence,m.created_at last_message_at,left(coalesce(nullif(m.body,''),case when m.shared_task_id is not null then 'Shared task' when m.shared_document_id is not null then 'Shared document' when m.sequence is not null then 'Attachment' end),120) last_body,m.author_id last_author_id,(select p.full_name from erp_private.chat_people(c.channel_id) p where p.staff_id=m.author_id) last_author_name,
+ if(p.action==='discussion_list'){
+  // Legacy callers retain their 100-row response. The global drawer requests
+  // bounded, deterministic pages and searches the authorised conversation set.
+  const paged=p.page!==undefined||p.page_size!==undefined||p.filter!==undefined||p.q!==undefined;
+  const page=paged?(p.page??0):0,size=paged?(p.page_size??25):100,filter=paged?(p.filter??'All'):'All',q=paged?String(p.q??'').trim():'';
+  if(!Number.isInteger(page)||page<0||page>10000||![25,50,100].includes(size)||!['All','Unread','Direct','Groups'].includes(filter)||q.length>120)fail(400,'Invalid conversation page or filter.');
+  const rows=await tx`with listed as (select c.*,coalesce(m.sequence,0) last_sequence,m.created_at last_message_at,left(coalesce(nullif(m.body,''),case when m.shared_task_id is not null then 'Shared task' when m.shared_document_id is not null then 'Shared document' when m.sequence is not null then 'Attachment' end),120) last_body,m.author_id last_author_id,(select p.full_name from erp_private.chat_people(c.channel_id) p where p.staff_id=m.author_id) last_author_name,
  (select count(*)::int from erp_private.discussion_messages x where x.channel_id=c.channel_id and x.author_id is distinct from ${a.staff_id} and x.sequence>coalesce(r.last_sequence,0)) unread,
  (select count(*)::int from erp_private.discussion_mentions dm join erp_private.discussion_messages x on x.message_id=dm.message_id where dm.channel_id=c.channel_id and dm.staff_id=${a.staff_id} and x.sequence>coalesce(r.last_sequence,0)) unread_mentions,
  case when c.kind='Direct' then (select p.full_name from erp_private.chat_people(c.channel_id) p where p.staff_id=case when c.dm_low=${a.staff_id} then c.dm_high else c.dm_low end) else c.title end display_title
  from erp_private.discussion_channels c left join lateral(select sequence,created_at,body,author_id,shared_task_id,shared_document_id from erp_private.discussion_messages where channel_id=c.channel_id order by sequence desc limit 1)m on true
- left join erp_private.discussion_reads r on r.channel_id=c.channel_id and r.staff_id=${a.staff_id} order by m.created_at desc nulls last,c.created_at desc limit 100`};
+ left join erp_private.discussion_reads r on r.channel_id=c.channel_id and r.staff_id=${a.staff_id})
+   select * from listed where
+    (${filter}='All' or (${filter}='Unread' and unread>0) or (${filter}='Direct' and kind='Direct') or (${filter}='Groups' and kind='Group'))
+    and (${q}='' or strpos(lower(coalesce(display_title,'')),lower(${q}))>0 or strpos(lower(coalesce(last_body,'')),lower(${q}))>0)
+   order by last_message_at desc nulls last,created_at desc,channel_id
+   limit ${size+(paged?1:0)} offset ${page*size}`;
+  if(!paged)return {channels:rows};
+  // Counts describe the entire authorised inbox, never just the visible page.
+  const [total]=await tx`select count(*)::int unread
+   from erp_private.discussion_channels c join erp_private.discussion_messages x on x.channel_id=c.channel_id
+   left join erp_private.discussion_reads r on r.channel_id=c.channel_id and r.staff_id=${a.staff_id}
+   where x.author_id is distinct from ${a.staff_id} and x.sequence>coalesce(r.last_sequence,0)`;
+  return {channels:rows.slice(0,size),page,page_size:size,has_more:rows.length>size,unread:Number(total?.unread||0)};
+ }
  if(p.action==='discussion_open'){
   if(p.kind==='Direct'){
    if(a.category_code==='INTERN')fail(403,'Interns can reply to a conversation but cannot start one.');

@@ -3,7 +3,16 @@ import {sectionsForView,mergeSectionData,applySectionData,HISTORY_DATA,CORE_AREA
 import {modulesForView,mergeWorkspaceModules,retryWorkspaceRead,workspaceReadTransportError,WORKSPACE_READ_TIMEOUTS} from './staff-workspace-read-policy.mjs';
 import {retentionNote} from './document-retention-view.mjs';
 import {clearWorkspaceTiming,recordAreaOpening,recordWorkspaceTiming,summarizeWorkspaceTiming,timingRows} from './staff-workspace-timing.mjs?v=20261125-v2';
-let documentKind='Evidence';
+let documentKind='Evidence',documentPage=null,documentPageIndex=0,landingRoleHint=null;
+const standaloneDocuments=route=>route.view==='documents'&&!route.scope;
+// Role hint is only a read-plan hint from the authenticated landing response.
+// Every actual query and access decision still uses the server-side actor.
+const routeSections=route=>sectionsForView(route.view).filter(key=>{
+ if(standaloneDocuments(route)&&key==='document_register')return false;
+ if(route.view==='clients'&&['PARTNER','MANAGER'].includes(data?.me?.category_code||landingRoleHint)&&['document_register','contact_register'].includes(key))return false;
+ return true;
+});
+const routeModules=route=>modulesForView(route.view).filter(key=>!(standaloneDocuments(route)&&key==='document_history')&&!(route.view==='clients'&&key==='work_history'));
 import {addClientButton,proposalsCard,proposeButtons,bindProposals} from './staff-proposals.mjs?v=20261109-kyc-v1&kycev=20261129-v1&kycgroups=20261130-v1&create-client=20261128-v2&batch=20261125-v3&fold=20261125-v1&pick=20261126-v1&clientqueue=20261130-v1&subopt=20261130-v2&readiness=1';
 import {policyCard,otherPoliciesCard,goLiveCard,bindGoLive,policyWarnings,assistantLockBanner,assistantEntryOpen,bindPolicies} from './staff-policies.mjs?v=20261109-dr-v1';
 import {createContentSwap} from './staff-content-swap.mjs?v=20261125-scroll-v1&fold=20261125-v1&single=20261125-v1';
@@ -87,7 +96,7 @@ const options=(items,value,blank='Choose…')=>`<option value="">${esc(blank)}</
 let lastRoute=null,activeWorkspaceHash=null,activeWorkspaceEntry=0,workspaceSwitchPending=false,accessBlocked=false;
 function notice(message,error=false){$('#notice').textContent=message;$('#notice').className=error?'error':'';}
 function signedOut(message=''){session.end(message);}
-function showSignedOut(message=''){accessBlocked=false;if(typeof explicitSectionUse!=='undefined'){explicitSectionUse.clear();sectionLoadedAt.clear();}document.querySelector('#workspaceAccessLock')?.remove();$('#editor').style.visibility='';$('#editor').inert=false;drafts?.detach();drafts?.clearAsides();activeWorkspaceHash=null;lastRoute=null;if(typeof audit!=='undefined'){audit=null;auditActor=null;leads=null;}if(typeof teamUI!=='undefined'){teamUI?.reset();teamUI=null;metricsUI=null;}clearWorkspaceTiming();timingTargets.clear();registerExtras.clear();clientProfileRequest=null;data=null;navFlags={forensic:false,mlro:false};forensicMenuAt=0;mlroMenuAt=0;navBadges={};navOpenFor='';navBadgeAt=0;cardFlags=new Map();cardWip=new Map();workReady=new Map();workReadyLoaded=false;workReadyFailed=false;cardFacts.key='';cardFacts.at=0;document.body.classList.remove('nav-open');presence?.clear();if(typeof bell!=='undefined')bell.paint();if(typeof holidaysUI!=='undefined'){holidaysUI?.reset();holidaysUI=null;}if(typeof suite!=='undefined')suite.chat?.clear();if(typeof messengerContext!=='undefined')releaseGlobalMessenger(messengerContext);document.body.classList.remove('workspace-active');$('#workspace').hidden=true;$('#signin').hidden=false;$('#account').replaceChildren();$('#content').replaceChildren();if($('#workspaceSearch'))$('#workspaceSearch').value='';if($('#workspaceSearchResults')){$('#workspaceSearchResults').replaceChildren();$('#workspaceSearchResults').hidden=true;}$('#editor').close();$('#editorBody').replaceChildren();if(message)notice(message,true);document.dispatchEvent(new CustomEvent('pcl-staff-session-ended',{detail:message}));}
+function showSignedOut(message=''){accessBlocked=false;if(typeof explicitSectionUse!=='undefined'){explicitSectionUse.clear();sectionLoadedAt.clear();}document.querySelector('#workspaceAccessLock')?.remove();$('#editor').style.visibility='';$('#editor').inert=false;drafts?.detach();drafts?.clearAsides();activeWorkspaceHash=null;lastRoute=null;documentPage=null;documentPageIndex=0;landingRoleHint=null;if(typeof audit!=='undefined'){audit=null;auditActor=null;leads=null;}if(typeof teamUI!=='undefined'){teamUI?.reset();teamUI=null;metricsUI=null;}clearWorkspaceTiming();timingTargets.clear();registerExtras.clear();clientProfileRequest=null;data=null;navFlags={forensic:false,mlro:false};forensicMenuAt=0;mlroMenuAt=0;navBadges={};navOpenFor='';navBadgeAt=0;cardFlags=new Map();cardWip=new Map();workReady=new Map();workReadyLoaded=false;workReadyFailed=false;cardFacts.key='';cardFacts.at=0;document.body.classList.remove('nav-open');presence?.clear();if(typeof bell!=='undefined')bell.paint();if(typeof holidaysUI!=='undefined'){holidaysUI?.reset();holidaysUI=null;}if(typeof suite!=='undefined')suite.chat?.clear();if(typeof messengerContext!=='undefined')releaseGlobalMessenger(messengerContext);document.body.classList.remove('workspace-active');$('#workspace').hidden=true;$('#signin').hidden=false;$('#account').replaceChildren();$('#content').replaceChildren();if($('#workspaceSearch'))$('#workspaceSearch').value='';if($('#workspaceSearchResults')){$('#workspaceSearchResults').replaceChildren();$('#workspaceSearchResults').hidden=true;}$('#editor').close();$('#editorBody').replaceChildren();if(message)notice(message,true);document.dispatchEvent(new CustomEvent('pcl-staff-session-ended',{detail:message}));}
 async function send(p,{file=false,blob=false,uploadKind='',headers:extra={},timeoutMs=0}={}){
  const headers={apikey:KEY,'x-region':'ap-south-1',...extra};if(uploadKind)headers['x-erp-upload-kind']=uploadKind;if(!file)headers['Content-Type']='application/json';
  const api=!file&&!blob&&data&&extra.Authorization?staffReadRequestUrl(API,p?.action,readRoutePreference()||defaultReadRoute()):API;
@@ -164,7 +173,7 @@ async function request(p,{auth=true,...options}={}){
   try{const value=await send(p,{...options,headers:ctx.headers,timeoutMs:options.timeoutMs||WORKSPACE_READ_TIMEOUTS[action]||0});session.accept(ctx);return value;}
   catch(cause){session.reject(ctx,cause);throw cause;}
  },{enabled:!options.file&&!options.blob&&!options.uploadKind});if(/^(?:kra_|incoming_)/.test(String(p?.action||''))||options.uploadKind==='incoming')cardFacts.at=0;if(/^(?:compliance_|edd_|kyc_|engagement_|project_|client_save|client_setup_|client_status_policy_set)/.test(String(p?.action||'')))cardFacts.at=0;
-  for(const section of sectionsAffectedByMutation(action,options))sectionLoadedAt.delete(section);
+  for(const section of sectionsAffectedByMutation(action,options)){sectionLoadedAt.delete(section);if(section==='document_register')documentPage=null;}
   if(/^incoming_(accept|archive|kyc_approve|choose_client|set_handling)$/.test(String(p?.action||''))||options.uploadKind==='incoming')setTimeout(()=>refreshNavBadges(true),500);{const again=alreadyImportedNote(result,action);if(again)setTimeout(()=>notice(again),0);}return result;}
  catch(cause){error=true;if(!['workspace','workspace_landing','workspace_section','workspace_context','release_info'].includes(action)&&isConnectionDrop(cause))throw Object.assign(Error(connectionDropMessage(action)),{cause,connection_dropped:true});throw cause;}
  finally{if(started!==null&&data?.me.staff_id===staffId)recordWorkspaceTiming(action,{started,role,area,error});}
@@ -172,9 +181,9 @@ async function request(p,{auth=true,...options}={}){
 const load=createLoadQueue(options=>loadNow(options));
 async function loadNow({waitForPresence=false,workspaceModules=[],...requestOptions}={}){
  const route=workspaceRoute(activeWorkspaceHash??location.hash)||{view:'home'};
- const wanted=mergeWorkspaceModules(modulesForView(route.view),workspaceModules);
- const wantedSections=mergeSectionData(sectionsForView(route.view),[...explicitSectionUse],route.view==='clients'&&data?.workspace_sections?.includes('client_proposals')?['client_proposals']:[]);
- const previous=data;const next=await request({action:'workspace',workspace_modules:wanted,workspace_sections:wantedSections},requestOptions);if(accessBlocked)return;if(previous?.access_context&&!sameAccessIdentity(previous.access_context,next.access_context)){lockWorkspaceAccess();return;}data=next;if(data.access_context)void clearOwnedWorkspaceCaches(data.access_context.build);sectionLoadedAt=new Map([...(data.workspace_modules||[]),...(data.workspace_sections||[])].map(key=>[key,Date.now()]));registerExtras.clear();clientProfileRequest=null;syncViewStaff();clientPage=null;clientMappingReadiness=null;clientMappingReadinessRequest=null;document.body.classList.add('workspace-active');$('#signin').hidden=true;$('#workspace').hidden=false;$('#uatScopeNotice').hidden=!data.uat_client_scope;$('#account').innerHTML=`<span>${esc(data.me.full_name)}</span><button id="logout">Sign out</button>`;$('#logout').onclick=()=>presence.requestLogout();bindGlobalMessenger(messengerContext,canArea('communications')&&canUseAction(data.me.restricted_rights,{action:'discussion_list'}));
+ const wanted=mergeWorkspaceModules(routeModules(route),workspaceModules);
+ const wantedSections=mergeSectionData(routeSections(route),[...explicitSectionUse],route.view==='clients'&&data?.workspace_sections?.includes('client_proposals')?['client_proposals']:[]);
+ const previous=data;const next=await request({action:'workspace',workspace_modules:wanted,workspace_sections:wantedSections},requestOptions);if(accessBlocked)return;if(!previous&&landingRoleHint&&next.me?.category_code!==landingRoleHint)throw Error('Your role changed. Refresh to open your authorised workspace.');if(previous?.access_context&&!sameAccessIdentity(previous.access_context,next.access_context)){lockWorkspaceAccess();return;}data=next;documentPage=null;if(data.access_context)void clearOwnedWorkspaceCaches(data.access_context.build);sectionLoadedAt=new Map([...(data.workspace_modules||[]),...(data.workspace_sections||[])].map(key=>[key,Date.now()]));registerExtras.clear();clientProfileRequest=null;syncViewStaff();clientPage=null;clientMappingReadiness=null;clientMappingReadinessRequest=null;document.body.classList.add('workspace-active');$('#signin').hidden=true;$('#workspace').hidden=false;$('#uatScopeNotice').hidden=!data.uat_client_scope;$('#account').innerHTML=`<span>${esc(data.me.full_name)}</span><button id="logout">Sign out</button>`;$('#logout').onclick=()=>presence.requestLogout();bindGlobalMessenger(messengerContext,canArea('communications')&&canUseAction(data.me.restricted_rights,{action:'discussion_list'}));
  $('#greeting').textContent='My workspace';$('#roleLabel').textContent=roles[data.me.category_code]+' · '+data.me.login_id;
  $('#firmFilter').innerHTML=options(data.firms.map(x=>[x.firm_id,x.firm_code+' · '+x.legal_name]),firm,'All authorised firms');
  $('.firm-picker').hidden=data.me.category_code==='INTERN';
@@ -188,7 +197,7 @@ async function loadNow({waitForPresence=false,workspaceModules=[],...requestOpti
  if(waitForPresence)await presence.refresh();else void presence.refresh();}
 function lockWorkspaceAccess(){
  if(accessBlocked)return;
- accessBlocked=true;sectionLoadedAt.clear();releaseGlobalMessenger(messengerContext);
+ accessBlocked=true;documentPage=null;sectionLoadedAt.clear();releaseGlobalMessenger(messengerContext);
  // Hide but do not discard unsaved editor fields or saved drafts. An explicit
  // reload is required; background changes must not overwrite pending work.
  $('#workspace').hidden=true;$('#editor').style.visibility='hidden';$('#editor').inert=true;
@@ -586,12 +595,43 @@ function afterStaffRender(){
  if(staffTab==='people')bindStaffFilter(root);
  if(staffTab==='allocations'){const host=$('#allocHost');if(host)void improvements.mountAllocations(host).catch(e=>{host.innerHTML=`<p class="error" role="alert">${esc(e.message||'Allocations could not be loaded.')}</p>`;});}
 }
+function getDocumentPage(){
+ const before=data,key=JSON.stringify([documentKind,firm||null,documentPageIndex]);
+ if(documentPage?.snapshot===before&&documentPage.key===key&&(documentPage.pending||documentPage.error||sectionFresh(documentPage.at))){
+  if(!documentPage.pending&&!documentPage.error&&sectionFresh(documentPage.at)){
+   before.documents=documentPage.rows.slice();before.workspace_sections=before.workspace_sections.filter(k=>k!=='document_register');sectionLoadedAt.delete('document_register');
+  }
+  return documentPage;
+ }
+ const pending={snapshot:before,key,pending:true,rows:[]};
+ documentPage=pending;
+ void (async()=>{
+  try{
+   const expected={page:documentPageIndex,kind:documentKind,firm_id:firm||null};
+   const result=await request({action:'workspace_section',section:'document_register',...expected});
+   if(data!==before||documentPage!==pending||accessBlocked||view!=='documents'||currentRoute().scope)return;
+   if(!sameSectionAccess(before,result)){lockWorkspaceAccess();return;}
+   if(!sameWorkspaceRelease(result,document.documentElement.dataset.releaseCommit,document.documentElement.dataset.build))throw Error('A Nexus update is available. Refresh before opening this section.');
+   const page=result.document_page,rows=result.core?.documents;
+   if(!page||page.page!==expected.page||page.kind!==expected.kind||page.firm_id!==expected.firm_id||page.page_size!==25||typeof page.has_more!=='boolean'||!Array.isArray(rows)||rows.length>25)throw Error('The document register did not return the requested page.');
+   Object.assign(pending,{pending:false,rows,hasMore:page.has_more,at:Date.now()});
+   // Existing row actions look up documents in the workspace. Keep the
+   // current page there, and never advertise it as a complete register.
+   before.documents=rows.slice();
+   before.workspace_sections=before.workspace_sections.filter(k=>k!=='document_register');
+   sectionLoadedAt.delete('document_register');
+  }catch(e){if(documentPage===pending)Object.assign(pending,{pending:false,error:e.message||'The document register could not load.'});}
+  if(data===before&&documentPage===pending&&!accessBlocked&&view==='documents'&&!currentRoute().scope)render();
+ })();
+ return pending;
+}
 function documents(scope=null){
  const batchDocs=new Set((data.workbook_batches||[]).map(b=>b.document_id)),isImport=d=>d.is_import_source||d.category==='Import Sources'||batchDocs.has(d.document_id),archivedView=documentKind==='Archived sources';
- const rows=filtered().documents.filter(d=>workspaceRecordMatches(d,scope,data)&&(archivedView?!!d.archived_at:!d.archived_at&&(isImport(d)===(documentKind==='Import Sources'))));
+ const page=!scope&&Array.isArray(data.workspace_sections)?getDocumentPage():null;
+ const rows=page?page.rows:filtered().documents.filter(d=>workspaceRecordMatches(d,scope,data)&&(archivedView?!!d.archived_at:!d.archived_at&&(isImport(d)===(documentKind==='Import Sources'))));
  const title=archivedView?'Archived import sources':documentKind==='Import Sources'?'Import sources':'Private evidence & reports';
  const uploadButton=archivedView?'':data.me.category_code==='INTERN'?'':documentKind==='Import Sources'?`<div class="actions"><button class="primary" data-new-source>+ Upload ledger source</button>${isLeader()&&scope?.kind!=='project'?'<button data-open-opening>+ Stage opening TB</button>':''}${isLeader()?suite.button('docclean-run','Run cleanup now'):''}</div>`:'<button class="primary" data-new="upload">+ Upload document</button>';
- return (scope?'':incomingCardHtml(data.me,suite.button)+'<div id="docGrantsCard"></div><div id="retentionCard"></div>')+`<div class="card"><div class="section-head"><h2>${title}</h2>${uploadButton}</div><div class="actions"><button data-document-kind="Evidence">Evidence & reports</button><button data-document-kind="Import Sources">Import sources</button><button data-document-kind="Archived sources">Archived sources</button>${documentKind==='Import Sources'?'<a class="button" href="/templates/Purchases_Monthly_Four_Sheet_Template.xlsx" download>Download purchases template (four sheets)</a><a class="button" href="/templates/Sales_Multi_Month_Template.xlsx" download>Download sales template (several months)</a><a class="button" href="/Opening_TB_Upload_Template.xlsx" download>Download opening TB template</a>':''}</div>${documentKind==='Import Sources'?'<p class="muted">Purchases use the four-sheet template (one sheet for each VAT category) for a month or a week. The routing code and TB code columns use ERP codes; a valid pair is checked by the ERP and preselects a suggestion for staff confirmation. Opening TB can be uploaded from the setup guide after the client year exists; it remains source data until mapped and imported as a draft journal.</p>':''}<details class="doc-note"><summary>Uploaded the wrong file?</summary><p class="muted">If you uploaded the wrong file, remove it from active mapping. The file and import history stay under Archived sources. Uploaders can remove unmapped data; a Partner or Manager must archive rows that have been mapped, reviewed or posted.</p></details><div class="scroll doc-roster"><table data-views="Category" aria-label="${esc(title)} list"><thead><tr><th>File</th><th>Client / task</th><th>Category</th><th>Added</th><th>Status / archive reason</th><th>Action</th></tr></thead><tbody>${rows.map(d=>{const imported=isImport(d),canArchive=!archivedView&&imported&&data.me.category_code!=='INTERN'&&(isLeader()||d.uploaded_by===data.me.staff_id),label=d.import_purpose==='Opening TB'?'Opening TB source — not evidence':imported?'Import source — feeds ledgers':d.category;return `<tr><td>${esc(d.file_name)}<small>Version ${d.version} · ${(d.file_size_bytes/1024).toFixed(1)} KB ${d.is_locked?'· Locked':''}</small>${retentionNote(d,shortDate)}</td><td>${esc(clientName(d.client_id))}<small>${esc(firmName(d.handling_firm_id))}</small></td><td>${label}${d.source_type&&d.source_type!=='Upload'?`<small>Received by ${esc(d.source_type)}${d.confidentiality==='Restricted'?' · Restricted':''}</small>`:d.confidentiality==='Restricted'?'<small>Restricted</small>':''}</td><td>${esc(shortDate(d.uploaded_at))}</td><td>${d.archived_at?`Archived ${esc(shortDate(d.archived_at))}<small>${esc(d.archive_reason||'')}</small>`:'Active'}${!archivedView&&!['INTERN','ADMIN'].includes(data.me.category_code)?`<div data-review-state="${d.document_id}"></div>`:''}</td><td><div class="actions"><a href="#document=${esc(d.document_id)}">View details</a><button data-download="${d.document_id}">Download</button><button type="button" data-messenger-share-document="${d.document_id}">Share document</button>${(items=>items.length?`<details class="cc-more cc-more-wide"><summary aria-label="More actions for ${esc(d.file_name)}" title="More actions"><span aria-hidden="true">More ▾</span></summary><div class="cc-menu" role="menu" aria-label="More actions for ${esc(d.file_name)}">${items.join('')}</div></details>`:'')([!archivedView&&!['INTERN','ADMIN'].includes(data.me.category_code)?suite.button('docrev-open','Review & access',d.document_id):'',!archivedView&&['PARTNER','MANAGER','SUPERVISOR'].includes(data.me.category_code)&&!imported?suite.button('incoming-links','Linked records',d.document_id):'',!archivedView&&d.project_id&&/\.(xlsx|csv|zip)$/i.test(d.file_name)&&data.me.category_code!=='INTERN'?`<button type="button" data-v6="import" data-id="${d.document_id}">Review source</button>`:'',canArchive?`<button type="button" class="danger" data-archive-source="${d.document_id}">Remove upload</button>`:''].filter(Boolean))}</div></td></tr>`;}).join('')}</tbody></table></div>${!rows.length?empty(archivedView?'No archived import sources.':documentKind==='Import Sources'?'No active import sources.':'No evidence or reports available to your account yet.'):''}</div>`;
+ return (scope?'':incomingCardHtml(data.me,suite.button)+'<div id="docGrantsCard"></div><div id="retentionCard"></div>')+`<div class="card"><div class="section-head"><h2>${title}</h2>${uploadButton}</div><div class="actions"><button data-document-kind="Evidence">Evidence & reports</button><button data-document-kind="Import Sources">Import sources</button><button data-document-kind="Archived sources">Archived sources</button>${documentKind==='Import Sources'?'<a class="button" href="/templates/Purchases_Monthly_Four_Sheet_Template.xlsx" download>Download purchases template (four sheets)</a><a class="button" href="/templates/Sales_Multi_Month_Template.xlsx" download>Download sales template (several months)</a><a class="button" href="/Opening_TB_Upload_Template.xlsx" download>Download opening TB template</a>':''}</div>${documentKind==='Import Sources'?'<p class="muted">Purchases use the four-sheet template (one sheet for each VAT category) for a month or a week. The routing code and TB code columns use ERP codes; a valid pair is checked by the ERP and preselects a suggestion for staff confirmation. Opening TB can be uploaded from the setup guide after the client year exists; it remains source data until mapped and imported as a draft journal.</p>':''}<details class="doc-note"><summary>Uploaded the wrong file?</summary><p class="muted">If you uploaded the wrong file, remove it from active mapping. The file and import history stay under Archived sources. Uploaders can remove unmapped data; a Partner or Manager must archive rows that have been mapped, reviewed or posted.</p></details><div class="scroll doc-roster"><table data-views="Category" aria-label="${esc(title)} list"><thead><tr><th>File</th><th>Client / task</th><th>Category</th><th>Added</th><th>Status / archive reason</th><th>Action</th></tr></thead><tbody>${rows.map(d=>{const imported=isImport(d),canArchive=!archivedView&&imported&&data.me.category_code!=='INTERN'&&(isLeader()||d.uploaded_by===data.me.staff_id),label=d.import_purpose==='Opening TB'?'Opening TB source — not evidence':imported?'Import source — feeds ledgers':d.category;return `<tr><td>${esc(d.file_name)}<small>Version ${d.version} · ${(d.file_size_bytes/1024).toFixed(1)} KB ${d.is_locked?'· Locked':''}</small>${retentionNote(d,shortDate)}</td><td>${esc(clientName(d.client_id))}<small>${esc(firmName(d.handling_firm_id))}</small></td><td>${label}${d.source_type&&d.source_type!=='Upload'?`<small>Received by ${esc(d.source_type)}${d.confidentiality==='Restricted'?' · Restricted':''}</small>`:d.confidentiality==='Restricted'?'<small>Restricted</small>':''}</td><td>${esc(shortDate(d.uploaded_at))}</td><td>${d.archived_at?`Archived ${esc(shortDate(d.archived_at))}<small>${esc(d.archive_reason||'')}</small>`:'Active'}${!archivedView&&!['INTERN','ADMIN'].includes(data.me.category_code)?`<div data-review-state="${d.document_id}"></div>`:''}</td><td><div class="actions"><a href="#document=${esc(d.document_id)}">View details</a><button data-download="${d.document_id}">Download</button><button type="button" data-messenger-share-document="${d.document_id}">Share document</button>${(items=>items.length?`<details class="cc-more cc-more-wide"><summary aria-label="More actions for ${esc(d.file_name)}" title="More actions"><span aria-hidden="true">More ▾</span></summary><div class="cc-menu" role="menu" aria-label="More actions for ${esc(d.file_name)}">${items.join('')}</div></details>`:'')([!archivedView&&!['INTERN','ADMIN'].includes(data.me.category_code)?suite.button('docrev-open','Review & access',d.document_id):'',!archivedView&&['PARTNER','MANAGER','SUPERVISOR'].includes(data.me.category_code)&&!imported?suite.button('incoming-links','Linked records',d.document_id):'',!archivedView&&d.project_id&&/\.(xlsx|csv|zip)$/i.test(d.file_name)&&data.me.category_code!=='INTERN'?`<button type="button" data-v6="import" data-id="${d.document_id}">Review source</button>`:'',canArchive?`<button type="button" class="danger" data-archive-source="${d.document_id}">Remove upload</button>`:''].filter(Boolean))}</div></td></tr>`;}).join('')}</tbody></table></div>${page?.pending?'<p role="status">Loading documents…</p>':page?.error?`<p role="alert" class="error">${esc(page.error)} <button data-document-retry>Retry</button></p>`:!rows.length?empty(archivedView?'No archived import sources.':documentKind==='Import Sources'?'No active import sources.':'No evidence or reports available to your account yet.'):''}${page&&!page.pending&&!page.error?`<nav class="actions" aria-label="Document pages"><button data-document-page="prev"${documentPageIndex===0?' disabled':''}>Previous</button><span>Page ${documentPageIndex+1}</span><button data-document-page="next"${!page.hasMore?' disabled':''}>Next</button></nav>`:''}</div>`;
 }
 function firms(){return policyCard(data,esc,shortDate)+otherPoliciesCard(data,esc,shortDate)+`<div class="card"><div class="section-head"><h2>Handling firms</h2><button class="primary" data-new="firm">+ Add firm</button></div><p class="muted">Add the correct registered names. A client may work with several firms, while each project belongs to one firm.</p>${data.firms.map(f=>`<div class="task"><div><b>${esc(f.legal_name)}</b><small>${esc(f.firm_code)}</small></div></div>`).join('')||empty('No firms registered yet.')}</div>`;}
 async function paintMyReviews(){const box=$('#homeMyReviews');if(!box)return;let items=[];try{items=(await request({action:'v3_review_queue'})).items||[];}catch(e){box.querySelector('.compact-empty').textContent='The review list could not be loaded. Refresh to try again.';return;}
@@ -965,7 +1005,7 @@ $('#editor').addEventListener('close',()=>{
 });
 bindItemViews({storage:globalThis.localStorage,getView:()=>view,render});
 document.addEventListener('click',e=>{if(e.target.closest('#openTimingLog'))openTimingLog();});
-$('#firmFilter').onchange=e=>{firm=e.target.value;clientPage=null;render();};
+$('#firmFilter').onchange=e=>{firm=e.target.value;clientPage=null;documentPage=null;documentPageIndex=0;render();};
 $('#staffFilter').onchange=e=>{viewStaff=e.target.value;teamUI?.reset();render();};
 document.addEventListener('click',e=>{if(e.target.closest?.('[data-staff-att]'))void paintStaffAttendance();});
 document.addEventListener('change',e=>{const t=e.target,k=t.dataset?.creg;if(!k)return;clientQuery[k]=t.type==='checkbox'?t.checked:k==='size'?Number(t.value):t.value;if(k!=='size'||true)clientQuery.page=0;clientPage=null;render();});
@@ -1045,7 +1085,9 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button,a[d
  if(b.dataset.rightRevoke)revokeRightForm(b.dataset.rightRevoke);
  if(b.dataset.task)navigateWorkspace('task',b.dataset.task);
  if(b.dataset.taskEdit&&canUseAction(data.me.restricted_rights,{action:'task_status'})){const t=data.tasks.find(x=>x.task_id===b.dataset.taskEdit);if(t)editTask(t);}
- if(b.dataset.documentKind){documentKind=b.dataset.documentKind;render();}
+ if(b.dataset.documentKind){documentKind=b.dataset.documentKind;documentPage=null;documentPageIndex=0;render();return;}
+ if(b.dataset.documentPage){documentPageIndex=Math.max(0,documentPageIndex+(b.dataset.documentPage==='next'?1:-1));documentPage=null;render();return;}
+ if(b.hasAttribute('data-document-retry')){documentPage=null;render();return;}
  if(b.dataset.archiveSource)removeImportSource(b.dataset.archiveSource);
  if(b.dataset.transactionImport){const p=data.projects.find(x=>x.project_id===b.dataset.transactionImport);if(p)upload({scope:{kind:'project',id:p.project_id},client_id:p.client_id,firm_id:p.handling_firm_id,project_id:p.project_id,excelOnly:true});}
  if(b.hasAttribute('data-new-source'))upload({...documentUploadScope(),category:'Import Sources',excelOnly:true});
@@ -1175,7 +1217,8 @@ if(!bootedByLightweightAuth){
  if(!setupWatcher.hasSetup&&session.active)load().catch(e=>signedOut(e.message));
 }
 
-export async function activateStaffWorkspace({firmId='',signOut=false,openMessenger=false}={}){
+export async function activateStaffWorkspace({firmId='',signOut=false,openMessenger=false,roleHint=null}={}){
+ landingRoleHint=roleHint;
  if(!session.active)session=createStaffSession({storage:localStorage,send,onEnd:showSignedOut});
  firm=firmId;
  view='home';
@@ -1334,7 +1377,7 @@ async function moveWorkspace(hash,{fromHistory=false,tab,period,back=false,opene
   if($('#editor').open)$('#editor').close();
   drafts?.detach();
   if(opener) returnStore.save(opener.hash,captureListState(opener.selector));
-  const requiredModules=modulesForView(to.view);
+  const requiredModules=Array.isArray(data.workspace_sections)?routeModules(to):modulesForView(to.view);
   if(Array.isArray(data.workspace_modules)&&requiredModules.some(key=>!data.workspace_modules.includes(key)||Array.isArray(data.workspace_sections)&&!sectionFresh(sectionLoadedAt.get(key)))){
    notice('Opening workspace area…');
    try{
@@ -1357,7 +1400,7 @@ async function moveWorkspace(hash,{fromHistory=false,tab,period,back=false,opene
    if(to.view==='clients'&&data.workspace_sections?.includes('client_proposals')&&!sectionFresh(sectionLoadedAt.get('client_proposals'))){
     data.proposals=[];data.workspace_sections=data.workspace_sections.filter(key=>key!=='client_proposals');
    }
-   await Promise.all([prepareAreaCode(to.view),...sectionsForView(to.view).map(ensureWorkspaceSection)]);
+   await Promise.all([prepareAreaCode(to.view),...routeSections(to).map(ensureWorkspaceSection)]);
    if(data?.me.staff_id!==account||activeWorkspaceHash!==oldHash)return false;
   }catch(error){
    if(data?.me.staff_id===account){
@@ -1373,7 +1416,7 @@ async function moveWorkspace(hash,{fromHistory=false,tab,period,back=false,opene
   if(fromHistory||changed)writeWorkspaceAddress(hash,fromHistory,index);
   activeWorkspaceEntry=index;
   const saved=back?returnStore.peek(hash):null;
-  if(changed)explicitSectionUse.clear();
+  if(changed){explicitSectionUse.clear();if(documentPage?.pending||documentPage?.error)documentPage=null;}
   applyWorkspaceRoute({hash,tab,period});
   if(saved)restoreListState(saved);
   render();
