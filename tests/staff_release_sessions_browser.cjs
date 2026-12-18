@@ -59,5 +59,33 @@ const server=http.createServer((req,res)=>{
     console.log('PASS '+role+': previous release blocked, new release restored with saved session and safe diagnostic.');
    }finally{await context.close();}
   }
+  // A release check that cannot finish (timeout, rate limit, server error) must not lock staff out of the workspace.
+  {
+   active=first;const importURLs=[];
+   const context=await browser.newContext({serviceWorkers:'block'}),page=await context.newPage();
+   try{
+    await page.route('**/staff-pilot.mjs*',route=>{importURLs.push(route.request().url());return route.abort();});
+    await page.route('https://yfjiculexbzpkvtapudk.supabase.co/**',async route=>{
+      const p=route.request().postDataJSON()||{},cors={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'*'};
+      if(p.action==='release_info')return route.fulfill({status:429,contentType:'application/json',headers:cors,json:{error:'Too many requests.'}});
+      let result={ok:true};
+      if(p.action==='login')result={access_token:'fictional-access-token',refresh_token:'fictional-refresh',session_id:'fictional-session',expires_at:Date.now()/1000+3600};
+      if(p.action==='workspace_landing')result={me:{staff_id:'fictional-staff',login_id:'fictional-user',full_name:'Fictional Staff',category_code:'MANAGER',allowed_areas:defaultStaffAreas('MANAGER')},firms:[],firm_id:null,my_work:{open_count:0,overdue_count:0,tasks:[]}};
+      if(p.action==='presence_heartbeat')result={attendance:null};
+      await route.fulfill({status:200,contentType:'application/json',headers:cors,json:result});
+    });
+    await page.goto('http://127.0.0.1:'+server.address().port+'/staff-pilot');
+    await page.fill('[name="login_id"]','fictional-user');await page.fill('#loginForm [name="password"]','fictional-password');
+    await page.locator('#loginForm button[type=submit]').click();
+    const area=page.locator('#sideNav [data-open-workspace]').first();await area.waitFor();
+    await area.click();
+    await page.getByRole('button',{name:'Retry workspace area'}).waitFor();
+    assert.ok(importURLs.length>0,'the workspace still opens when the release check is unavailable');
+    assert.doesNotMatch(await page.locator('#notice').textContent(),/RELEASE_UNAVAILABLE|RELEASE_MISMATCH/);
+    const diagnostics=await page.evaluate(()=>JSON.parse(sessionStorage.getItem('pcl-workspace-diagnostics')));
+    assert.ok(diagnostics.some(e=>e.code==='RELEASE_UNAVAILABLE'&&e.status===429),'the unavailable check is still recorded');
+    console.log('PASS release check unavailable: workspace opens, diagnostic recorded.');
+   }finally{await context.close();}
+  }
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>{server.close();for(const dir of dirs)fs.rmSync(path.join(root,dir),{recursive:true,force:true});});

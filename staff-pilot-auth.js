@@ -100,15 +100,20 @@
   function releaseError(code,cause) {
     return Object.assign(new Error(code,{cause}),{code,phase:'release-check'});
   }
+  // Blocks only a confirmed mixed release (RELEASE_MISMATCH). When the check itself cannot finish (slow link, timeout,
+  // rate limit), it records RELEASE_UNAVAILABLE and lets the workspace open: the check protects version consistency,
+  // not access, and every protected action is still authorised by the server. Both lookups run at the same time.
   async function ensureCurrentRelease() {
     if(!validCommit(pageCommit))return; // raw source/staging compatibility
+    let live,backend;
     try {
-      const response=await fetch('/release-info.json',{cache:'no-store',signal:AbortSignal.timeout(10000),credentials:'same-origin'});
-      if(!response.ok)throw releaseError('RELEASE_UNAVAILABLE');
-      const live=await response.json();
-      const backend=await send({action:'release_info'},{timeoutMs:10000});
-      if(live.commit!==pageCommit||backend.commit!==pageCommit||live.build!==document.documentElement.dataset.build||backend.build!==live.build)throw releaseError('RELEASE_MISMATCH');
-    }catch(error){throw error?.phase==='release-check'?error:releaseError('RELEASE_UNAVAILABLE',error);}
+      [live,backend]=await Promise.all([
+        fetch('/release-info.json',{cache:'no-store',signal:AbortSignal.timeout(20000),credentials:'same-origin'})
+          .then(response=>{if(!response.ok)throw Object.assign(Error('release-info.json'),{status:response.status});return response.json();}),
+        send({action:'release_info'},{timeoutMs:20000}),
+      ]);
+    }catch(error){reportWorkspaceError(releaseError('RELEASE_UNAVAILABLE',error),{phase:'release-check'});return;}
+    if(live?.commit!==pageCommit||backend?.commit!==pageCommit||live?.build!==document.documentElement.dataset.build||backend?.build!==live?.build)throw releaseError('RELEASE_MISMATCH');
   }
   function showReleaseWarning() {
     const element=$('#releaseCheck');
