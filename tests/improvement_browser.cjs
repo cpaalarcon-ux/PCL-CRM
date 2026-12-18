@@ -32,6 +32,7 @@ const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURICom
  await page.route('https://yfjiculexbzpkvtapudk.supabase.co/**',async route=>{const body=route.request().postDataJSON()||{},a=body.action;calls.push(body);let r={ok:true};
  if(a==='login')r={access_token:'fictional-training-token',refresh_token:'fictional-refresh',expires_at:Date.now()/1000+3600,session_id:'training'};
  if(a==='workspace_landing')r={me:{...data.me,can_open_messenger:true,allowed_areas:['clients','projects','time_hr','documents','communications','audit','leads','staff_access','settings','billing_wip']},firms:data.firms,firm_id:null,my_work:{open_count:0,overdue_count:0,tasks:[]}};
+ if(a==='discussion_badge'||a==='social_badge')r={unread:0};
  if(a==='discussion_list')r={channels:[]};
  if(a==='discussion_call_pending')r={call:null};
  if(a==='communication_followup_list')r={items:[{kind:'correspondence',id:'test-follow-up',title:'Chase the requested information',company_name:'Example Trading Limited',status:'Waiting',owner:'Fictional Partner',due_on:'2026-10-25',waiting:true,overdue:true,opaque_reference:id(91)}]};
@@ -55,9 +56,12 @@ const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURICom
  });
  await page.goto(`http://127.0.0.1:${server.address().port}/staff-pilot`);await page.fill('[name=login_id]','training.partner');await page.fill('#loginForm [name=password]','fictional-training-only');await page.click('#loginForm button');await page.waitForSelector('#workspace:not([hidden])');
  assert.equal(calls.some(c=>c.action==='workspace'),false,'opening Home does not fetch the full workspace');
+ await page.waitForSelector('#messengerButton');
+ assert.equal(calls.some(c=>c.action==='discussion_list'),false,'login does not request conversation previews');
  await page.getByRole('button',{name:'PCL Messenger',exact:true}).click();
  await page.locator('#messengerPanel[open]').waitFor();
  assert.equal(await page.evaluate(()=>location.hash),'#view=home','Messenger opens directly from Home');
+ assert.equal(calls.some(c=>c.action==='workspace'),false,'Messenger does not fetch the full workspace');
  await page.getByRole('button',{name:'Return to ERP'}).click();
  await page.locator('#sideNav [data-view=communications], #sideNav a[href="#view=communications"]').first().click();
  await page.getByRole('heading',{name:'My Follow-ups'}).waitFor();
@@ -120,8 +124,8 @@ const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURICom
  assert.equal(await page.locator('[data-cprofile-group="setup"]').count(),1,'an in-flight save keeps the current workspace open');
  assert.equal(await page.locator('dialog.leave-dialog').count(),0,'the switch waits for the save result');
  finishIdentity();
- await page.locator('dialog.leave-dialog').getByRole('button',{name:'Stay here'}).click();
- await page.waitForFunction(()=>location.hash.startsWith('#client='));
+ await page.waitForSelector('#sideNav [data-view=staff][aria-current]');
+ assert.equal(await page.locator('dialog.leave-dialog[open]').count(),0,'successful saves permit clean navigation without extra confirmation');
  await page.waitForFunction(()=>!document.querySelector('#editor [aria-busy="true"]'),null,{timeout:20000});if(await page.locator('#closeEditor').isVisible())await page.click('#closeEditor');await page.click('#sideNav [data-view=home]');await page.waitForSelector('#sideNav [data-view=home][aria-current]');await page.click('#sideNav [data-view=clients]');await page.locator('.client-card').getByRole('button',{name:'Example Trading Limited'}).click();await page.locator('[data-cprofile-group="setup"]').click();await page.waitForSelector('[data-v3=activity]');await page.click('[data-v3=activity]');await page.waitForSelector('[data-new-activity]');await page.selectOption('[name=activity_code]',{index:1});await page.fill('[data-new-activity] [name=evidence]','Fictional activity evidence');await page.check('[name=end_activity_ids]');await page.fill('[name=end_on]',await page.locator('[name=end_on]').getAttribute('min')||'2026-12-31');await page.fill('[name=end_reason]','Fictional activity replaced');await page.click('#editorSave');await page.waitForFunction(()=>!document.querySelector('#editor [aria-busy="true"]'),null,{timeout:20000});await page.getByRole('heading',{name:'Review activity impact',exact:true}).waitFor({timeout:5000});
  const preview=calls.find(x=>x.action==='v3_activities_preview');
  assert.ok(preview,'activity preview request is sent');
@@ -151,16 +155,15 @@ const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURICom
  const confirmation=page.locator('dialog.leave-dialog');
  const staffHash=await page.evaluate(()=>location.hash);
  await page.locator('#sideNav button[data-view=clients]').click();
- await confirmation.getByRole('button',{name:'Stay here'}).click();
- assert.equal(await staffRoster.isVisible(),true,'cancelling keeps the area and list open');
- assert.equal(await page.evaluate(()=>location.hash),staffHash);
- await page.locator('#sideNav button[data-view=clients]').click();
- await confirmation.getByRole('button',{name:'Switch area'}).click();
  await page.locator('#clientRegister').waitFor();
+ assert.equal(await confirmation.count(),0,'clean section navigation requires no confirmation');
  await page.evaluate(()=>history.back());
- await confirmation.getByRole('button',{name:'Stay here'}).click();
- await page.waitForFunction(()=>location.hash==='#view=clients');
- assert.equal(await register.isVisible(),true,'cancelling browser Back preserves the current area');
+ await page.waitForSelector('#sideNav [data-view=staff][aria-current]');
+ assert.equal(await page.evaluate(()=>location.hash),staffHash,'browser Back restores the correct section URL');
+ assert.equal(await confirmation.count(),0);
+ await page.evaluate(()=>history.forward());
+ await page.waitForSelector('#clientRegister');
+ assert.equal(await register.isVisible(),true,'browser Forward restores Clients');
  await page.locator('#content [data-new=client]').click();
  await page.locator('#editForm [name=company_name]').fill('Test client draft');
  await page.evaluate(()=>{location.hash='view=staff';});
@@ -185,8 +188,13 @@ const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURICom
  assert.equal(await page.locator('#content td').filter({hasText:'INV/UNRELATED/2026'}).count(),0);
  assert.equal(await confirmation.count(),0);
  await page.locator('#sideNav button[data-view=finance]').click();
- await confirmation.getByRole('button',{name:'Stay here'}).click();
- assert.match(await page.evaluate(()=>location.hash),/scope=project/);
+ await page.waitForFunction(()=>location.hash==='#view=finance');
+ await page.locator('#content td').filter({hasText:'INV/UNRELATED/2026'}).waitFor({state:'attached'});
+ assert.equal(await confirmation.count(),0,'clean scoped-to-unscoped navigation needs no confirmation');
+ await page.evaluate(()=>history.back());
+ await page.waitForFunction(()=>location.hash.includes('scope=project'));
+ await page.locator('#content td').filter({hasText:'INV/FA/2026/00001'}).waitFor({state:'attached'});
+ assert.equal(await page.locator('#content td').filter({hasText:'INV/UNRELATED/2026'}).count(),0,'browser Back restores project scope');
  await page.getByRole('button',{name:'Back to project',exact:true}).first().click();
  await page.locator('[data-v6=project-tab][data-tab="Tasks"]').waitFor();
  await page.click('#sideNav [data-view=home]');
@@ -208,3 +216,4 @@ const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURICom
  assert.deepEqual(errors,[]);
  console.log('PASS Chromium: Home Messenger, communications queue, workspace switching, browser Back, draft protection, scoped records, client setup and purchase mapping.');
 }finally{await browser.close();server.close();}})().catch(e=>{console.error(e);server.close();process.exitCode=1;});
+
