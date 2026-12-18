@@ -6,8 +6,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {PGlite} from '@electric-sql/pglite';
-import {readWorkspace,readWorkspaceHistory} from '../supabase/functions/staff-workspace-v12/workspace-read.ts';
-import {scopeWorkspaceRecords} from '../supabase/functions/staff-workspace-v12/staff-access-control.mjs';
+import {readWorkspace,readWorkspaceHistory,readWorkspaceCoreSection} from '../supabase/functions/staff-workspace-v12/workspace-read.ts';
+import {readWorkspaceAccessContext} from '../supabase/functions/staff-workspace-v12/workspace-access-context.ts';
+import {scopeWorkspaceRecords,defaultStaffAreas,filterWorkspaceAccess} from '../supabase/functions/staff-workspace-v12/staff-access-control.mjs';
 const fixture=`
 create schema erp_private;
 create function erp_private.uat_scope_enabled() returns boolean language sql as $$ select true $$;
@@ -32,6 +33,8 @@ create table erp_private.projects(project_id text primary key,client_id text,han
 create table erp_private.ledger_periods(period_id text,client_id text,starts_on date,ends_on date,firm_id text);
 create table erp_private.ledger_journals(period_id text,kind text,status text,firm_id text);
 create table erp_private.staff_members(staff_id text,staff_identifier text,login_id text,full_name text,category_code text,employment_type text,billing_status text,branch_location text,contract_start_date date,contract_end_date date,access_status text,revision int,deleted_at timestamptz);
+create table erp_private.staff_area_restrictions(staff_id text,area_code text);
+create table erp_private.staff_right_restrictions(staff_id text,right_code text);
 create table erp_private.staff_firm_access(staff_id text,firm_id text,scope text,deleted_at timestamptz);
 create table erp_private.tasks(task_id text primary key,project_id text,assigned_to text,task_name text,description text,due_at timestamptz,status text,blocked_reason text,revision int,requires_document boolean,period_start date,period_end date,template_key text,filing_date date,task_type_id text,iso_week_year int,iso_week_number int,deleted_at timestamptz,work_seconds int not null default 0,work_started_at timestamptz);
 create function erp_private.task_work_seconds(p_task text) returns integer language sql stable set search_path to '' as $$
@@ -146,6 +149,28 @@ test('five fictional roles retain RLS, bounded data shapes, and on-demand histor
    for(const key of ['work_periods','work_period_tasks','task_events'])assert.deepEqual(stable(work[key]),stable(scopedFull[key]),role+' independent '+key);
    assert.deepEqual(stable(documents.workbook_batches),stable(scopedFull.workbook_batches),role+' independent document history');
    assert.deepEqual(work.workbook_batches,[]);assert.deepEqual(documents.task_events,[]);
+   const areas=defaultStaffAreas(role),deferred=await readWorkspace(tx,actor,new Set(),areas,[],new Set());
+   for(const k of ['documents','timesheets','staff_firms'])assert.deepEqual(deferred[k],[],role+' deferred '+k);
+   const baseline=scopeWorkspaceRecords(filterWorkspaceAccess(await readWorkspace(tx,actor,new Set(),areas,[]),areas),role,staffId);
+   const ref=['PARTNER','MANAGER'].includes(role)?{}:await readWorkspaceHistory(tx,actor,'scope_only');
+   for(const [section,key] of [['document_register','documents'],['timesheet_register','timesheets'],['staff_firm_register','staff_firms']]){
+    const core=await readWorkspaceCoreSection(tx,section,areas,[]);
+    const scoped=scopeWorkspaceRecords(filterWorkspaceAccess({...ref,...core,me:{},suite:{}},areas),role,staffId);
+    assert.deepEqual(stable(scoped[key]),stable(baseline[key]),role+' independent '+key);
+   }
+   const access=await readWorkspaceAccessContext(tx,actor),again=await readWorkspaceAccessContext(tx,actor);
+   assert.equal(access.scope_stamp,again.scope_stamp);assert.match(access.scope_stamp,/^[a-f0-9]{32}$/);
+   await tx`select set_config('pcl.test_firm',${firm==='F1'?'F2':'F1'},false)`;
+   const changed=await readWorkspaceAccessContext(tx,actor);assert.notEqual(changed.scope_stamp,access.scope_stamp,role+' firm/record scope stamp changes');
+   await tx`select set_config('pcl.test_firm',${firm},false)`;
+   if(role==='ASSISTANT'){
+    await db.exec('savepoint scope_change; reset role');
+    await tx`update erp_private.project_assignments set end_date=current_date-1 where staff_id=${staffId}`;
+    await tx`insert into erp_private.staff_right_restrictions(staff_id,right_code) values(${staffId},'client.view')`;
+    await db.exec('set role workspace_volume_reader');
+    const revoked=await readWorkspaceAccessContext(tx,actor);assert.notEqual(revoked.scope_stamp,access.scope_stamp,'revoked assignments invalidate scope');assert.ok(revoked.restricted_rights.includes('client.view'));
+    await db.exec('rollback to savepoint scope_change; release savepoint scope_change');
+   }
    await db.exec('commit');
    for(const key of ['work_periods','work_period_tasks','task_events','workbook_batches'])assert.deepEqual(compact[key],[],role+' '+key);
    assert.ok(full.work_periods.length>0&&full.task_events.length>0&&full.workbook_batches.length>0,role);

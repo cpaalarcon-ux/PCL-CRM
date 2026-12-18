@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {workspaceSections,workspaceReadSection,sectionAllowed,financeSectionPayload,sectionSuitePayload,FINANCE_KEYS} from '../supabase/functions/staff-workspace-v12/workspace-section-data.mjs';
-import {applySectionData,sectionsForView,mergeSectionData,needsFinanceData,sameWorkspaceRelease,sectionFresh} from '../staff-section-data.mjs';
+import {applySectionData,sectionsForView,mergeSectionData,needsFinanceData,sameWorkspaceRelease,sectionFresh,sectionsAffectedByMutation} from '../staff-section-data.mjs';
 import {retryWorkspaceRead} from '../staff-workspace-read-policy.mjs';
 import {rightsForRequest} from '../supabase/functions/staff-workspace-v12/staff-action-rights.mjs';
 import {defaultStaffAreas} from '../staff-access-control.mjs';
@@ -46,10 +46,10 @@ test('only explicit section data merges; wrong actor, changed grants or scope an
  assert.deepEqual(s.workspace_modules,['work_history']);assert.equal(s.workbook_batches,undefined);
 });
 test('route requests are explicit, and only safe reads retry',async()=>{
- assert.deepEqual(sectionsForView('home'),[]);
- assert.deepEqual(sectionsForView('clients'),[]);
+ assert.deepEqual(sectionsForView('home'),['tax_registers','document_register','timesheet_register','client_status_register']);
+ assert.deepEqual(sectionsForView('clients'),['document_register','client_status_register','contact_register']);
  assert.deepEqual(sectionsForView('finance'),['finance_registers']);
- assert.deepEqual(sectionsForView('time'),['people_registers']);
+ assert.deepEqual(sectionsForView('time'),['people_registers','timesheet_register']);
  assert.deepEqual(sectionsForView('leads'),['lead_registers']);
  assert.deepEqual(mergeSectionData(['client_proposals'],['finance_registers']),['finance_registers','client_proposals']);
  assert.ok(needsFinanceData('invoice-edit'));
@@ -88,4 +88,24 @@ test('lead and people responses remain disjoint from finance, clients and each o
 test('new count endpoints inherit the exact existing Messenger and Client Inbox view rights',()=>{
  assert.deepEqual(rightsForRequest({action:'discussion_badge'},'communications'),rightsForRequest({action:'discussion_list'},'communications'));
  assert.deepEqual(rightsForRequest({action:'social_badge'},'communications'),rightsForRequest({action:'social_list'},'communications'));
+});
+
+test('new core and suite groups merge only whitelisted records',()=>{
+ const s=snapshot();
+ applySectionData(s,{...context,section:'document_register',core:{documents:[{document_id:'fictional'}],timesheets:[{}]}},'document_register');
+ assert.equal(s.documents.length,1);assert.equal(s.timesheets,undefined);
+ applySectionData(s,{...context,section:'communications_registers',suite:{communications:[],tickets:[],invoices:[{}]}},'communications_registers');
+ assert.equal(s.suite.invoices,undefined);
+ assert.deepEqual(sectionsForView('staff'),['staff_firm_register']);
+ assert.equal(sectionAllowed('document_register','MANAGER',['billing_wip']),false);
+ assert.equal(sectionAllowed('timesheet_register','INTERN',['projects']),false);
+ assert.equal(sectionAllowed('staff_firm_register','INTERN',['time_hr']),false);
+ assert.equal(sectionAllowed('tax_registers','SUPERVISOR',['projects']),true);
+});
+
+test('confirmed record writes invalidate dependent register freshness, not unrelated data',()=>{
+ assert.deepEqual(sectionsAffectedByMutation('invoice_save'),['finance_registers']);
+ assert.deepEqual(sectionsAffectedByMutation('ledger_period_create'),['work_history','tax_registers','client_status_register']);
+ assert.ok(sectionsAffectedByMutation('staff_access_save').includes('kyc_detail_register'));
+ for(const action of ['workspace','workspace_context','client_register_page','discussion_badge','presence_heartbeat'])assert.deepEqual(sectionsAffectedByMutation(action),[]);
 });

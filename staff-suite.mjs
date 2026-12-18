@@ -590,7 +590,9 @@ export function createSuiteUI(ctx){
  const partnerInputs=(e={})=>`<div data-partner class="filters"><label>Partner name<input data-name value="${esc(e.name||'')}" required></label><label>Profit share %<input data-share type="number" min="0" max="100" step="0.0001" value="${e.share??100}" required></label></div>`;
  async function act(action,id,b){
   const registerGroup=sectionForSuiteAction(action);
-  if(registerGroup&&ctx.ensureWorkspaceSection)await ctx.ensureWorkspaceSection(registerGroup);
+  if(registerGroup&&ctx.ensureWorkspaceSection)await ctx.ensureWorkspaceSection(registerGroup,{persistForView:true});
+  if(ctx.ensureWorkspaceSection&&registerGroup==='kyc_detail_register')await Promise.all(['client_status_register','document_register'].map(section=>ctx.ensureWorkspaceSection(section,{persistForView:true})));
+  if(ctx.ensureWorkspaceSection&&(registerGroup==='communications_registers'||/^share-/.test(String(action))))await ctx.ensureWorkspaceSection('contact_register',{persistForView:true});
   if(await taxConfig.handle(action,id))return;
   if(await aup.handle(action,id))return;
   if(await kra.handle(action,id))return;
@@ -650,7 +652,7 @@ export function createSuiteUI(ctx){
    const existing=action==='invoice-edit'?s().invoices.find(i=>i.invoice_id===id):null;
    if(action==='invoice-edit'&&existing?.status!=='Draft')throw Error('Open a current draft invoice to edit.');
    invoiceNew(existing);return;
-  }if(action==='invoice-view'){invoice(id);return;}
+  }if(action==='invoice-view'){if(ctx.openRecordLink)await ctx.openRecordLink('invoice',id);else invoice(id);return;}
   if(action==='invoice-pdf'){savePdf(await request({action:'invoice_pdf',invoice_id:id}));return;}
   if(action==='firm-logo'){firmLogo(id);return;}
   if(action==='fee-new'){recurringFeeNew();return;}
@@ -830,6 +832,6 @@ export function createSuiteUI(ctx){
  document.addEventListener('click',async e=>{const b=e.target.closest('[data-suite]');if(!b||b.dataset.suite==='master-preview')return;try{b.disabled=true;await act(b.dataset.suite,b.dataset.id,b);}catch(err){if($('#editor').open)$('#editorNotice').textContent=err.message;else notice(err.message,true);}finally{b.disabled=false;}});
  // Finance & Billing search: narrows the open list by number, client, firm or reference without reloading.
  document.addEventListener('input',e=>{const box=e.target.closest?.('[data-finance-search]');if(!box)return;const q=box.value.trim().toLowerCase(),list=box.closest('.finance-area')?.querySelector('[data-finance-list]');if(!list)return;for(const tr of list.tBodies[0].rows)tr.hidden=!!q&&!String(tr.dataset.search||'').includes(q);});
- return {docReview,chat,finance,communications,settings,hr,button,taxList,taxReturns,paintTaxDue,myApprovalsCard:()=>myApprovals.card(),ownerMatrixCard:()=>ownerMatrix.card(),tabOf,setTab,reviewImportRows,openReference,kra,incoming,forensic,deadlines};
+ return {docReview,chat,finance,communications,settings,hr,button,taxList,taxReturns,paintTaxDue,myApprovalsCard:()=>myApprovals.card(),ownerMatrixCard:()=>ownerMatrix.card(),tabOf,setTab,reviewImportRows,openReference,openInvoiceReference:invoice,kra,incoming,forensic,deadlines};
 }
 

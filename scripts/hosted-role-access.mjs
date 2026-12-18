@@ -3,6 +3,7 @@ import path from 'node:path';
 import {chromium} from 'playwright';
 import {build} from './build-site.mjs';
 import {releaseIdentity} from './release-identity.mjs';
+import {sectionsForView,CORE_DATA,SUITE_SECTION_KEYS} from '../staff-section-data.mjs';
 
 const roles=['PARTNER','MANAGER','SUPERVISOR','ASSISTANT','INTERN'];
 const pageURL=process.env.UAT_PAGE_URL||'https://backend-staging-foundation.pcl-crm.pages.dev/staff-pilot';
@@ -27,18 +28,98 @@ const out=build({env:'staging',out:'dist-hosted-role-uat'}).out;
 const browser=await chromium.launch();
 const contentType=file=>({'.html':'text/html','.mjs':'text/javascript','.js':'text/javascript','.css':'text/css','.json':'application/json','.png':'image/png','.webp':'image/webp','.svg':'image/svg+xml'}[path.extname(file)]||'application/octet-stream');
 let failed=false;
-const limits={home:4000,cold:6000,warm:1500};
+const limits={home:4000,cold:6000,warm:1500,search:3000,profile:3000,save:3000};
 function timing(role,kind,view,ms){const pass=ms<limits[kind];console.log((pass?'PERF PASS ':'PERF FAIL ')+role+' '+kind+' '+view+' '+ms+'ms (limit '+limits[kind]+'ms)');if(!pass)failed=true;}
+// Explicit one-time fixture and dates verified in the staging database. No production
+// origin or API is accepted, and an existing/overlapping year blocks the write.
+const yearFixture={clientId:'f1c4538f-f94f-4834-86e2-223ad034082d',projectId:'5de54ecc-7972-40d4-8ab9-1de0b5b950f1',name:'UAT Fictional Mlima Hardware Limited',starts:'2027-01-01',ends:'2027-12-31'};
+let saveMeasured=false;
+async function measureFictionalYearSave(){
+  const context=await browser.newContext({serviceWorkers:'block'}),page=await context.newPage();
+  const fixture=yearFixture;
+  let phase='staging identity',writes=0,workspaceReads=0,reportReads=0,armed=false;
+  const isAction=(r,action)=>r.ok()&&r.url()===api&&r.request().method()==='POST'&&r.request().postDataJSON()?.action===action;
+  const overlaps=p=>String(p.starts_on).slice(0,10)<=fixture.ends&&String(p.ends_on).slice(0,10)>=fixture.starts;
+  try{
+    if(!origin.endsWith('.pcl-crm.pages.dev')||new URL(api).hostname!=='yfjiculexbzpkvtapudk.supabase.co')throw Error('Not the authorised staging environment');
+    await context.route(origin+'/**',async route=>{
+      const url=new URL(route.request().url());let file=path.resolve(out,'.'+decodeURIComponent(url.pathname));
+      if(!path.extname(file))file+='.html';
+      if(!file.startsWith(out+path.sep)||!fs.existsSync(file))return route.fulfill({status:404});
+      return route.fulfill({status:200,contentType:contentType(file),headers:{'Cache-Control':'no-store'},body:fs.readFileSync(file)});
+    });
+    await context.route(api,async route=>{
+      if(route.request().method()==='POST'){
+        const p=route.request().postDataJSON();
+        if(p?.action==='workspace')workspaceReads++;
+        if(p?.action==='ledger_read')reportReads++;
+        if(p?.action==='ledger_period_create'){
+          if(!armed||writes||p.project_id!==fixture.projectId||p.starts_on!==fixture.starts||p.ends_on!==fixture.ends)return route.abort('blockedbyclient');
+          writes++;
+        }
+      }
+      return route.continue();
+    });
+    phase='fictional Partner sign-in';await page.goto(pageURL);
+    await page.locator('[name="login_id"]').fill(process.env.UAT_PARTNER_LOGIN);
+    await page.locator('#loginForm [name="password"]').fill(process.env.UAT_PARTNER_PASSWORD);
+    const landing=page.waitForResponse(r=>isAction(r,'workspace_landing'),{timeout:45000});
+    await page.locator('#loginForm button[type="submit"]').click();
+    const ld=await (await landing).json();
+    if(ld.me?.category_code!=='PARTNER'||!ld.uat_client_scope||!ld.access_context)throw Error('No fictional staging scope');
+    await page.locator('#workspace:not([hidden]) #sideNav [data-open-workspace]').first().waitFor({timeout:45000});
+    phase='dedicated fictional project';
+    const url=new URL(pageURL);url.hash=new URLSearchParams({project:fixture.projectId,tab:'Accounting & tax'}).toString();
+    const workspace=page.waitForResponse(r=>isAction(r,'workspace'),{timeout:60000});
+    await page.goto(url.toString());
+    const wd=await (await workspace).json();
+    if(!wd.uat_client_scope||wd.me?.category_code!=='PARTNER'||!wd.clients?.some(c=>c.client_id===fixture.clientId&&c.company_name===fixture.name)||!wd.projects?.some(p=>p.project_id===fixture.projectId&&p.client_id===fixture.clientId))throw Error('Fixture identity mismatch');
+    const tab=page.locator('[data-v6="project-tab"][data-tab="Accounting & tax"]');
+    await tab.waitFor({timeout:60000});
+    if(await tab.getAttribute('aria-selected')!=='true')await tab.click();
+    phase='check all existing client accounting years';
+    const periods=page.waitForResponse(r=>isAction(r,'ledger_periods'),{timeout:60000});
+    await page.locator('[data-ledger="open"][data-id="'+fixture.projectId+'"]').click();
+    const before=await (await periods).json();
+    if(!Array.isArray(before.periods)||!before.periods.length||before.periods.some(overlaps))throw Error('Year overlaps or period list missing');
+    if(!before.periods.some(p=>String(p.starts_on).slice(0,10)==='2026-01-01'&&String(p.ends_on).slice(0,10)==='2026-12-31'))throw Error('Expected existing fictional period not found');
+    phase='prepare confirmed save';
+    await page.locator('#editor[open] [data-ledger="new-period"]').click({timeout:60000});
+    await page.locator('#editForm [name="starts_on"]').fill(fixture.starts);
+    await page.locator('#editForm [name="ends_on"]').fill(fixture.ends);
+    const save=page.waitForResponse(r=>isAction(r,'ledger_period_create'),{timeout:30000});
+    const w0=workspaceReads,r0=reportReads,start=performance.now();
+    armed=true;
+    await page.locator('#editForm button[type="submit"]').click();
+    const confirmation=await (await save).json();
+    await page.locator('#editor[open]').getByText('Saved successfully.',{exact:true}).waitFor({timeout:30000});
+    armed=false;
+    const ms=Math.round(performance.now()-start);
+    if(writes!==1||typeof confirmation.period_id!=='string'||!confirmation.period_id||workspaceReads!==w0||reportReads!==r0)throw Error('Save caused a retry, unexpected full workspace or report calculation');
+    phase='independent saved-year read-back';
+    const verified=await page.evaluate(async ({api,key,projectId})=>{
+      const session=JSON.parse(localStorage.getItem('pcl-staff-session-v2')||'null');if(!session?.access_token)return null;
+      const r=await fetch(api,{method:'POST',headers:{'Content-Type':'application/json',apikey:key,Authorization:'Bearer '+session.access_token,'x-erp-activity-age-ms':String(Math.max(0,Date.now()-session.last_activity))},body:JSON.stringify({action:'ledger_periods',project_id:projectId})});return r.ok()?await r.json():null;
+    },{api,key,projectId:fixture.projectId});
+    const matching=verified?.periods?.filter(overlaps)||[];
+    if(matching.length!==1||matching[0].period_id!==confirmation.period_id||String(matching[0].starts_on).slice(0,10)!==fixture.starts||String(matching[0].ends_on).slice(0,10)!==fixture.ends)throw Error('Verified period mismatch');
+    saveMeasured=true;timing('PARTNER','save','fictional-client-year',ms);
+    console.log('PASS fictional staging financial-year save and independent read-back; one write, no workspace reload or report calculation.');
+  }catch{
+    failed=true;console.error('FAIL fictional client-year save: '+phase+'; no further write attempted.');
+  }finally{await context.close();}
+}
 try {
+  await measureFictionalYearSave();
   for(const role of roles){
     const context=await browser.newContext({serviceWorkers:'block'});
     const page=await context.newPage();
-    let stage='sign-in',errors=0,landingAttempts=0,logins=0,injectLandingFailure=false,workspaceReads=0,sectionReads=0,chatLists=0,chatBadges=0;
+    let injectScopeMismatch=false,stage='sign-in',errors=0,landingAttempts=0,logins=0,injectLandingFailure=false,workspaceReads=0,sectionReads=0,chatLists=0,chatBadges=0;
     const areaImports=new Set();
-    page.on('request',r=>{const path=new URL(r.url()).pathname;if(path.endsWith('/staff-audit.mjs'))areaImports.add('audit');if(path.endsWith('/staff-leads.mjs'))areaImports.add('leads');});
+    page.on('request',r=>{const path=new URL(r.url()).pathname;if(path.endsWith('/staff-audit.mjs'))areaImports.add('audit');if(path.endsWith('/staff-leads.mjs'))areaImports.add('leads');if(path.endsWith('/staff-team.mjs'))areaImports.add('team');if(path.endsWith('/staff-holidays.mjs'))areaImports.add('firms');if(path.endsWith('/staff-metrics.mjs'))areaImports.add('metrics');});
     page.on('pageerror',()=>errors++);
     try {
-      await page.route(origin+'/**',async route=>{
+      await context.route(origin+'/**',async route=>{
         const url=new URL(route.request().url());
         let file=path.resolve(out,'.'+decodeURIComponent(url.pathname));
         if(!path.extname(file))file+='.html';
@@ -47,7 +128,7 @@ try {
       });
       // Simulate one transport failure only on the repeatable landing read.
       // Login and all other operations go directly to the real staging backend.
-      await page.route(api,async route=>{
+      await context.route(api,async route=>{
         if(route.request().method()==='POST'){
           const action=route.request().postDataJSON()?.action;
           if(action==='login')logins++;
@@ -55,6 +136,7 @@ try {
           if(action==='discussion_list')chatLists++;
           if(action==='discussion_badge')chatBadges++;
           if(action==='workspace_section')sectionReads++;
+          if(action==='workspace_context'&&injectScopeMismatch){injectScopeMismatch=false;const response=await route.fetch();if(!response.ok())return route.fulfill({response});const json=await response.json();json.scope_stamp+='-simulated-change';return route.fulfill({response,json});}
           if(action==='workspace_landing'){landingAttempts++;if(injectLandingFailure){injectLandingFailure=false;return route.abort('failed');}}
         }
         return route.continue();
@@ -66,7 +148,7 @@ try {
       const landing=page.waitForResponse(r=>r.ok()&&r.url()===api&&r.request().method()==='POST'&&r.request().postDataJSON()?.action==='workspace_landing',{timeout:45000});
       await page.locator('#loginForm button[type="submit"]').click();
       const lr=await landing, ld=await lr.json();
-      if(!lr.ok()||ld.me?.category_code!==role||!Array.isArray(ld.me.allowed_areas)||!ld.me.allowed_areas.length)throw Error('Role landing denied or incorrect');
+      if(!lr.ok()||ld.me?.category_code!==role||!Array.isArray(ld.me.allowed_areas)||!ld.me.allowed_areas.length||!ld.access_context?.scope_stamp||!ld.uat_client_scope)throw Error('Role landing denied or incorrect');
       await page.locator('#workspace:not([hidden]) #sideNav [data-open-workspace]').first().waitFor({timeout:30000});
       const homeMs=Math.round(performance.now()-homeStart);
       if(landingAttempts!==1||logins!==1)throw Error('Unexpected sign-in or landing retry');
@@ -100,7 +182,7 @@ try {
       injectLandingFailure=true;await goHome('retry');
       if(landingAttempts!==attempts+2||logins!==1)throw Error('Expected one safe read retry and one sign-in');
       const firms=x=>JSON.stringify((x.firms||[]).map(f=>f.firm_id).sort());
-      let wd;
+      let wd;const seen=new Map();
       // Every cold section starts from a fresh document with a saved session
       // and no previously loaded workspace snapshot. Do not stop on a timing
       // failure: collect all role/area measurements, but fail the release.
@@ -112,18 +194,22 @@ try {
         const area=page.locator('#sideNav [data-open-workspace][href="#view='+view+'"]');
         const started=performance.now();
         const full=page.waitForResponse(r=>r.ok()&&r.url()===api&&r.request().method()==='POST'&&r.request().postDataJSON()?.action==='workspace',{timeout:60000});
-        await area.click();wd=await (await full).json();
-        if(wd.me?.category_code!==role||!Array.isArray(wd.workspace_sections)||firms(ld)!==firms(wd))throw Error('Scope or section contract differs');
+        await area.click();wd=await (await full).json();seen.set(view,wd);
+        if(wd.me?.category_code!==role||!wd.access_context?.scope_stamp||!Array.isArray(wd.workspace_sections)||firms(ld)!==firms(wd))throw Error('Scope or section contract differs');
         if(view==='finance'&&wd.workspace_modules.length!==0)throw Error('Finance loaded unrelated histories');
         if(view!=='finance'&&wd.workspace_sections.includes('finance_registers'))throw Error('Unrelated financial registers loaded');
         if(wd.workspace_sections.includes('client_proposals'))throw Error('Unrelated proposals loaded');
         if(view!=='leads'&&wd.workspace_sections.includes('lead_registers'))throw Error('Unrelated lead data loaded');
         if(!['time','team'].includes(view)&&wd.workspace_sections.includes('people_registers'))throw Error('Unrelated HR data loaded');
+        const expected=new Set(sectionsForView(view));
+        for(const [group,keys] of Object.entries(CORE_DATA))if(!expected.has(group)&&keys.some(k=>wd[k]?.length))throw Error('Unrelated core register returned');
+        for(const [group,keys] of Object.entries(SUITE_SECTION_KEYS))if(!expected.has(group)&&keys.some(k=>wd.suite?.[k]?.length))throw Error('Unrelated suite register returned');
         await loaded(view);
         if([...areaImports].some(area=>area!==view))throw Error('Unrelated business chunk loaded');
-        if(['audit','leads'].includes(view)&&!areaImports.has(view))throw Error('Missing independent business chunk');
+        if(['audit','leads','team','firms'].includes(view)&&!areaImports.has(view))throw Error('Missing independent business chunk');
         if(workspaceReads!==before+1)throw Error('Unexpected second full workspace load');
         timing(role,'cold',view,Math.round(performance.now()-started));
+        stage='saved main area '+view;await page.reload();await loaded(view);if(logins!==1)throw Error('Saved main-area link lost session');
       }
       // Prime the allowed routes and then measure warm revisits.
       for(const pass of [0,1])for(const view of views){
@@ -133,6 +219,13 @@ try {
         const start=performance.now();
         await target.first().click();await loaded(view);
         if(pass)timing(role,'warm',view,Math.round(performance.now()-start));
+      }
+      if(views.length>1){
+        stage='main-area Back and Forward';const [first,second]=views;
+        await page.locator('#sideNav button[data-view="'+first+'"]').first().click();await loaded(first);
+        await page.locator('#sideNav button[data-view="'+second+'"]').first().click();await loaded(second);
+        await page.evaluate(()=>history.back());await loaded(first);
+        await page.evaluate(()=>history.forward());await loaded(second);
       }
       // Proposals are a sub-register, not a requirement for the Clients landing.
       if(views.includes('clients')){
@@ -155,8 +248,17 @@ try {
       // Deep links to records use scoped fictional records returned by the
       // actual backend, never arbitrary guessed IDs or production clients.
       const links=[];
-      const client=wd?.clients?.find(c=>c.details_visible);
-      const project=wd?.projects?.[0],task=wd?.tasks?.[0];
+      const client=(seen.get('clients')||wd)?.clients?.find(c=>c.details_visible&&c.company_name);
+      const project=(seen.get('projects')||wd)?.projects?.[0],task=(seen.get('projects')||wd)?.tasks?.[0];
+      if(views.includes('clients')&&client){
+        stage='client search and profile timing';
+        await page.locator('#sideNav button[data-view="clients"]').first().click();await loaded('clients');
+        const start=performance.now();await page.locator('#search').fill(client.company_name);
+        const row=page.getByRole('button',{name:client.company_name,exact:true}).first();await row.waitFor({timeout:30000});
+        timing(role,'search','clients',Math.round(performance.now()-start));
+        const opened=performance.now();await row.click();await page.locator('#clientProfileTitle').waitFor({timeout:30000});
+        timing(role,'profile','clientfile',Math.round(performance.now()-opened));
+      }
       if(views.includes('clients')&&client)links.push(['client',client.client_id,'#clientProfileTitle']);
       if(views.includes('projects')&&project)links.push(['project',project.project_id,null]);
       if(views.includes('projects')&&task)links.push(['task',task.task_id,'#taskWorkspaceTitle']);
@@ -172,8 +274,55 @@ try {
         if(selector)await page.locator(selector).waitFor({timeout:60000});
         else await page.locator('#logout').waitFor({timeout:60000});
         if(await page.locator('#loginForm').isVisible())throw Error('Direct link lost saved session');
+        if(key==='project'){
+          for(const name of await page.locator('[data-v6="project-tab"]').evaluateAll(nodes=>nodes.map(n=>n.dataset.tab))){if(!name||name==='Tasks')continue;
+            stage='project tab '+name;await page.locator('[data-v6="project-tab"][data-tab='+JSON.stringify(name)+']').click();
+            await page.waitForFunction(t=>new URLSearchParams(location.hash.slice(1)).get('tab')===t,name,{timeout:15000});
+            await page.reload();await page.locator('[data-v6="project-tab"][data-tab='+JSON.stringify(name)+'][aria-selected="true"]').waitFor({timeout:60000});
+          }
+        }
+        if(key==='client'){
+          const groups=await page.locator('[data-cprofile-group]').evaluateAll(nodes=>nodes.map(n=>n.dataset.cprofileGroup));
+          for(const group of groups.filter(g=>g!=='overview')){
+            stage='client tab '+group;await page.locator('[data-cprofile-group='+JSON.stringify(group)+']').click();
+            await page.waitForFunction(()=>!!new URLSearchParams(location.hash.slice(1)).get('tab'),{},{timeout:15000});
+            await page.reload();await page.locator('[data-cprofile-group='+JSON.stringify(group)+'][aria-selected="true"]').waitFor({timeout:60000});
+          }
+          stage='client direct link new tab';const other=await context.newPage();try{await other.goto(url.toString());await other.locator('#clientProfileTitle').waitFor({timeout:60000});}finally{await other.close();}
+        }
         console.log('PASS '+role+': '+key+' direct link and refresh');
       }
+      // Record links are exact read-only references, never a download or mutation.
+      const invoice=seen.get('finance')?.suite?.invoices?.[0],doc=seen.get('documents')?.documents?.[0];
+      for(const [kind,record,idKey] of [['invoice',invoice,'invoice_id'],['document',doc,'document_id']]){
+        if(!record)continue;
+        stage='exact '+kind+' record link';
+        const url=new URL(pageURL);url.hash=new URLSearchParams({[kind]:record[idKey]}).toString();
+        const direct=page.waitForResponse(r=>r.ok()&&r.request().method()==='POST'&&r.request().postDataJSON()?.action==='workspace_record',{timeout:60000});
+        await page.goto(url.toString());const result=await (await direct).json();
+        if(result.record?.[idKey]!==record[idKey])throw Error('Exact record response mismatch');
+        await page.locator('#editor[open]').waitFor({timeout:30000});
+        await page.reload();await page.locator('#editor[open]').waitFor({timeout:60000});
+        await page.locator('#closeEditor').click();console.log('PASS '+role+': exact '+kind+' link and refresh');
+      }
+      if((views.includes('finance')&&!invoice)||(views.includes('documents')&&!doc)){failed=true;console.error('FIXTURE GAP '+role+': missing authorized fictional invoice or document for exact record link.');}
+      stage='unauthorised record and area denial';
+      const denied=await page.evaluate(async ({api,key,role})=>{
+        const session=JSON.parse(localStorage.getItem('pcl-staff-session-v2')||'null');if(!session?.access_token)return [];
+        const payloads=[{action:'workspace_record',kind:'document',record_id:'00000000-0000-4000-8000-000000000000'}];
+        if(!['PARTNER','MANAGER'].includes(role))payloads.push({action:'workspace_section',section:'finance_registers'});
+        const statuses=[];for(const payload of payloads){const r=await fetch(api,{method:'POST',headers:{'Content-Type':'application/json',apikey:key,Authorization:'Bearer '+session.access_token,'x-erp-activity-age-ms':String(Math.max(0,Date.now()-session.last_activity))},body:JSON.stringify(payload)});statuses.push(r.status);}return statuses;
+      },{api,key,role});
+      if(!denied.length||denied.some(status=>![403,404].includes(status)))throw Error('Unauthorised read did not fail closed');
+      console.log('PASS '+role+': actual staging restricted/nonexistent record reads denied');
+      stage='version-owned cache cleanup';
+      await page.evaluate(()=>{localStorage.setItem('pcl-nexus-cache-release','old-uat-build');localStorage.setItem('pcl-nexus:record-cache:uat','synthetic');localStorage.setItem('pcl-nexus-uat-draft-sentinel','preserve');});
+      await goHome('cache-'+role);await page.waitForFunction(()=>localStorage.getItem('pcl-nexus:record-cache:uat')===null&&localStorage.getItem('pcl-nexus-uat-draft-sentinel')==='preserve',{},{timeout:30000});
+      stage='already-open scope invalidation';
+      injectScopeMismatch=true;await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+      await page.locator('#workspaceAccessLock[open]').waitFor({timeout:45000});
+      if(await page.locator('#workspace').isVisible())throw Error('Revoked scope left old workspace visible');
+      console.log('PASS '+role+': owned cache cleanup and simulated stale-scope response lock');
       if(views.includes('clients')&&!client||views.includes('projects')&&(!project||!task)){
         failed=true;console.error('FIXTURE GAP '+role+': missing authorized fictional client/project/task; record-link verification incomplete.');
       }
@@ -184,6 +333,11 @@ try {
     }finally{await context.close();}
   }
 } finally {await browser.close();fs.rmSync(out,{recursive:true,force:true});}
+if(!saveMeasured){console.error('RELEASE BLOCKED: confirmed fictional client-year save <3000ms not verified.');failed=true;}
+// Phase 4C/D is a staging-only candidate: complete sub-tab/data pagination and
+// all remaining link coverage before any production review is allowed.
+console.error('STAGING ONLY: release remains blocked pending remaining Phase 4 section isolation and acceptance coverage.');
+failed=true;
 if(failed)process.exitCode=1;
 
 

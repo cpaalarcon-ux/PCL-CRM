@@ -1,24 +1,40 @@
+import {sameAccessContext} from './staff-workspace-access-monitor.mjs';
 // Phase 4A: detach expensive optional registers from the shared reference
 // snapshot. Keep names and response shapes explicit, never infer "loaded"
 // from an empty list. Existing releases without this protocol stay compatible.
-export const SECTION_DATA=Object.freeze(['finance_registers','client_proposals','lead_registers','people_registers']);
+export const SECTION_DATA=Object.freeze(['finance_registers','client_proposals','lead_registers','people_registers','communications_registers','tax_registers','document_register','timesheet_register','staff_firm_register','client_status_register','contact_register','kyc_detail_register']);
 export const FINANCE_KEYS=Object.freeze(['recurring_fees','invoices','payments','credit_notes','advance_movements','advances']);
-export const SUITE_SECTION_KEYS=Object.freeze({finance_registers:FINANCE_KEYS,lead_registers:Object.freeze(['leads']),people_registers:Object.freeze(['leave','attendance','credentials','reviews'])});
+export const SUITE_SECTION_KEYS=Object.freeze({finance_registers:FINANCE_KEYS,lead_registers:Object.freeze(['leads']),people_registers:Object.freeze(['leave','attendance','credentials','reviews']),communications_registers:Object.freeze(['communications','tickets']),tax_registers:Object.freeze(['tax_cases']),client_status_register:Object.freeze(['tax_profiles','compliance','engagements','classification_pending_clients']),contact_register:Object.freeze(['contacts']),kyc_detail_register:Object.freeze(['owners','parties','group_profiles','licence_types','licences','licence_summary','ownership_status','kyc_evidence','kyc_rules','legal_structure_requirements','legal_structure_tax_defaults','kyc_changes'])});
+export const CORE_DATA=Object.freeze({document_register:Object.freeze(['documents']),timesheet_register:Object.freeze(['timesheets']),staff_firm_register:Object.freeze(['staff_firms'])});
+export const CORE_AREAS=Object.freeze({document_register:'documents',timesheet_register:'time_hr',staff_firm_register:'staff_access',communications_registers:'communications',tax_registers:'projects',finance_registers:'billing_wip',lead_registers:'leads',people_registers:'time_hr',client_proposals:'clients',client_status_register:'clients',contact_register:'clients',kyc_detail_register:'clients'});
 export const HISTORY_DATA=Object.freeze({
  work_history:Object.freeze(['work_periods','work_period_tasks','task_events']),
  document_history:Object.freeze(['workbook_batches'])
 });
 export function sectionsForView(view){
- if(view==='finance')return ['finance_registers'];
- if(view==='leads')return ['lead_registers'];
- if(view==='time'||view==='team')return ['people_registers'];
- return [];
+ const result=[];
+ if(view==='finance')result.push('finance_registers');
+ if(view==='leads')result.push('lead_registers');
+ if(['time','team'].includes(view))result.push('people_registers');
+ if(['communications','clientfile'].includes(view))result.push('communications_registers');
+ if(['home','tax','projects','task','clientfile'].includes(view))result.push('tax_registers');
+ if(['home','clients','clientfile','projects','task','tax','documents','audit'].includes(view))result.push('document_register');
+ if(['home','time','team','projects','task'].includes(view))result.push('timesheet_register');
+ if(view==='staff')result.push('staff_firm_register');
+ if(['home','clients','clientfile','projects','task','tax'].includes(view))result.push('client_status_register');
+ if(['clients','clientfile','communications'].includes(view))result.push('contact_register');
+ if(view==='clientfile')result.push('kyc_detail_register');
+ return result;
 }
 export function mergeSectionData(...groups){
  return SECTION_DATA.filter(key=>groups.some(group=>Array.isArray(group)&&group.includes(key)));
 }
 export function sectionForSuiteAction(action){
  if(needsFinanceData(action))return 'finance_registers';
+ if(/^(?:communication-|letter-new$|ticket-)/.test(String(action||'')))return 'communications_registers';
+ if(/^tax-amend$/.test(String(action||'')))return 'tax_registers';
+ if(/^(?:compliance(?:-|$)|kyc-|owner-|party-|group-edit$|licence-|edd$)/.test(String(action||'')))return 'kyc_detail_register';
+ if(/^contact-/.test(String(action||'')))return 'contact_register';
  if(/^(?:leave-|attendance-|credential-|review-|clock-)/.test(String(action||'')))return 'people_registers';
  return null;
 }
@@ -27,7 +43,7 @@ export function needsFinanceData(action){
 }
 const sorted=values=>JSON.stringify([...new Set(values||[])].sort());
 export function sameSectionAccess(snapshot,response){
- return !!snapshot?.me?.staff_id&&snapshot.me.staff_id===response?.staff_id
+ return (!snapshot?.access_context||sameAccessContext(snapshot.access_context,response))&&!!snapshot?.me?.staff_id&&snapshot.me.staff_id===response?.staff_id
   &&snapshot.me.category_code===response.category_code
   &&sorted(snapshot.me.allowed_areas)===sorted(response.allowed_areas)
   &&sorted(snapshot.me.restricted_rights)===sorted(response.restricted_rights)
@@ -50,7 +66,10 @@ export function applySectionData(snapshot,response,section){
   snapshot.workspace_modules=[...new Set([...(snapshot.workspace_modules||[]),section])];
   return snapshot;
  }
- if(Object.hasOwn(SUITE_SECTION_KEYS,section)){
+ if(Object.hasOwn(CORE_DATA,section)){
+  const keys=CORE_DATA[section];if(!keys.every(key=>Array.isArray(response.core?.[key])))throw Error('The requested register did not load. Retry the section.');
+  for(const key of keys)snapshot[key]=response.core[key];
+ }else if(Object.hasOwn(SUITE_SECTION_KEYS,section)){
   const keys=SUITE_SECTION_KEYS[section];
   if(!keys.every(key=>Array.isArray(response.suite?.[key])))throw Error('The requested registers did not load. Retry the section.');
   snapshot.suite={...snapshot.suite,...Object.fromEntries(keys.map(key=>[key,response.suite[key]]))};
@@ -60,4 +79,21 @@ export function applySectionData(snapshot,response,section){
  }
  snapshot.workspace_sections=mergeSectionData(snapshot.workspace_sections,[section]);
  return snapshot;
+}
+
+// Record invalidation follows successful writes only. Reads, rejected writes,
+// session pulses and Messenger transport do not evict unrelated registers.
+export function sectionsAffectedByMutation(action,{uploadKind='',file=false}={}){
+ const a=String(action||''),keys=new Set();const add=(...group)=>group.forEach(x=>keys.add(x));
+ if(file||uploadKind)add('document_register','document_history');
+ if(!/(?:_(?:save|create|update|delete|archive|restore|approve|verify|post|issue|submit|assign|remove|link|unlink|reverse|withdraw|decide|resolve|set|record|end|add|change|close|disable|reset|status|accept|reject|confirm|propose|apply|complete|review)|^clock$|^task_status)$/.test(a))return [...keys];
+ if(/^(invoice|payment|credit_note|advance|fee_schedule|billing|staff_rate|budget|petty_cash|firm_expense)_/.test(a))add('finance_registers');
+ if(/^(client|compliance|kyc|owner|beneficial_owner|party|group_profile|licence|contact|engagement|edd|v3_client)_/.test(a))add('client_status_register','contact_register','kyc_detail_register','client_proposals');
+ if(/^(project|task|work_period|month_work|ledger|v3_project|tax)_/.test(a))add('work_history','tax_registers','client_status_register');
+ if(/^(leave|attendance|credential|performance|timesheet|roster|review)_/.test(a)||a==='clock')add('people_registers','timesheet_register');
+ if(/^(communication|ticket|letter)_/.test(a))add('communications_registers');
+ if(/^(document|incoming|workbook|evidence)_/.test(a))add('document_register','document_history','kyc_detail_register');
+ if(/^(lead)_/.test(a))add('lead_registers');
+ if(/^(staff|firm|account_link)_/.test(a))add(...SECTION_DATA,...Object.keys(HISTORY_DATA));
+ return [...keys];
 }

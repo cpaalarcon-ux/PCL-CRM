@@ -6,6 +6,8 @@ import {isComplianceTask} from './staff-internal-codes.mjs?v=20261214-v1';
 export function workspaceRoute(hash){
  const p=new URLSearchParams(String(hash||'').replace(/^#/,''));
  const returnTo=safeReturnHash(p.get('returnTo')?'#'+p.get('returnTo'):''),back=returnTo?{returnTo}:{};
+ if(p.has('invoice'))return {view:'finance',record:{kind:'invoice',id:p.get('invoice')||''},...back};
+ if(p.has('document'))return {view:'documents',record:{kind:'document',id:p.get('document')||''},...back};
  if(p.has('task'))return {view:'task',id:p.get('task')||'',...back};
  if(p.has('client'))return {view:'clientfile',id:p.get('client')||'',...back};
  if(p.has('project'))return {view:'projects',id:p.get('project')||'',...back};
@@ -35,3 +37,4 @@ export function taskWorkspace(ctx){
  ${!intern&&p?`<section class="card section-space"><h2>Project working papers</h2><p class="muted">These working papers and reviews are shared across this project. Check the client and period before making changes.</p><div class="actions"><button type="button" data-v6="rows" data-id="${p.project_id}">Purchases & expenditure mapping</button><button type="button" data-ledger="open" data-id="${p.project_id}">Client accounting & profit</button><button type="button" data-accounting="reconciliations" data-id="${p.project_id}">Sales & VAT reconciliation</button><button type="button" data-v6="report" data-id="${p.project_id}">Project report</button></div>${cases.length?`<h3>Tax review periods</h3>${cases.map(c=>`<div class="task"><div><strong>${esc(c.kind)}</strong><small>${esc(shortDate(c.starts_on))} – ${esc(shortDate(c.ends_on))} · ${esc(c.status)}</small></div><button type="button" data-suite="tax-open" data-id="${c.case_id}">Open tax review</button></div>`).join('')}`:'<p class="muted section-space">No tax review periods recorded for this project.</p>'}</section>`:''}
  <section class="card section-space"><h2>Task history & handovers</h2><button type="button" data-chat-task="${t.task_id}">Open task discussion</button><div id="taskHandovers" data-task-id="${t.task_id}" aria-live="polite"></div>${events.length?events.map(x=>`<div class="task"><div><strong>${esc(x.event_type)}</strong><p class="preserve-lines">${esc(x.reason||'')}</p><small>${esc(stamp(x.created_at))} EAT</small></div></div>`).join(''):'<p class="empty">No recent handover events recorded.</p>'}</section>`;
 }
+

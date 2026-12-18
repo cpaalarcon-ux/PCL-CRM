@@ -36,7 +36,8 @@ const fixture=`<!doctype html><title>PCL Nexus</title><link rel="stylesheet" hre
  const request=async p=>{
   window.sent.push(p);
   if(p.action==='discussion_push_config')return {enabled:true,public_key:'${PUBLIC_KEY}',subscriptions:0};
-  if(p.action==='discussion_list')return {channels:[channel]};
+  if(p.action==='discussion_badge')return {unread:0};
+   if(p.action==='discussion_list')return {channels:[channel]};
   if(p.action==='discussion_group_overview')return {groups:[]};
   if(p.action==='discussion_messages'){window.opened.push(p.channel_id);return {channel,messages:[{sequence:1,message_id:'m1',author_id:'grace',body:'Please review the KRA notice',created_at:'2026-12-11T10:00:00Z'}],has_older:false};}
   return {ok:true};
@@ -71,10 +72,12 @@ async function main(){
   await cdp.send('ServiceWorker.enable');
   await page.goto(origin+'/staff');
   assert.equal(await page.evaluate(()=>Notification.permission),'granted','Chromium must honor the test context notification permission');
-  await page.waitForFunction(()=>window.sent.some(p=>p.action==='discussion_list'));
+  await page.waitForFunction(()=>window.sent.some(p=>p.action==='discussion_badge'));
+   assert.equal(await page.evaluate(()=>window.sent.some(p=>p.action==='discussion_list')),false,'Home loads only the unread badge');
 
   // 1. Turn on desktop notifications from the Messenger's sound settings.
   await page.getByRole('button',{name:/PCL Messenger/}).click();
+   await page.waitForFunction(()=>window.sent.some(p=>p.action==='discussion_list'));
   await page.getByRole('button',{name:/Sounds and alerts/}).click();
   const toggle=page.locator('[data-msgr="desktop"]');
   assert.match(await toggle.textContent(),/also when the ERP is closed/);

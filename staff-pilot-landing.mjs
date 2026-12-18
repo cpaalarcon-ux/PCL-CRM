@@ -1,3 +1,4 @@
+import {createWorkspaceAccessMonitor,clearOwnedWorkspaceCaches,showAccessReload,sameAccessContext} from './staff-workspace-access-monitor.mjs';
 import {retryWorkspaceRead,WORKSPACE_READ_TIMEOUTS} from './staff-workspace-read-policy.mjs';
 import {createStaffSession,watchStaffActivity} from './staff-session.mjs?v=20261103-idle-timeout-v1';
 import {WORKSPACE_AREAS,WORKSPACE_ROLES} from './staff-nav.mjs?v=20261211-people-v1&codes=1';
@@ -29,7 +30,7 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
  const events=new AbortController();
  const hiddenUntilOpen=[$('.workspace-search')];
  let messengerModule,messengerContext,messenger;
- let data,stopWatching,heartbeatTimer,attendance=null,changingFirm=0,opening=false;
+ let data,stopWatching,accessTimer,heartbeatTimer,attendance=null,changingFirm=0,opening=false,accessBlocked=false;
  const session=createStaffSession({storage:localStorage,send,onEnd:message=>{
   clearWorkspaceTiming();
   messengerModule?.releaseGlobalMessenger(messengerContext);
@@ -54,18 +55,26 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
  }
  function pauseActivity(){
   stopWatching?.();
-  clearInterval(heartbeatTimer);
+  clearInterval(heartbeatTimer);clearInterval(accessTimer);
  }
  function watchActivity(){
   const stop=watchStaffActivity(session);
   if(events.signal.aborted){stop();return;}
   stopWatching=stop;
+  accessTimer=setInterval(checkLandingAccess,30000);
   if(data.me.allowed_areas.includes('time_hr')){
    heartbeatTimer=setInterval(()=>void trackPresence(),60000);
    void trackPresence();
   }
  }
+ function lockLandingAccess(){
+  if(accessBlocked||events.signal.aborted)return;accessBlocked=true;pauseActivity();
+  messengerModule?.releaseGlobalMessenger(messengerContext);$('#workspace').hidden=true;showAccessReload(document);
+ }
+ const monitor=createWorkspaceAccessMonitor({current:()=>events.signal.aborted||opening||accessBlocked?null:data?.access_context,read:()=>request({action:'workspace_context'}),onChange:lockLandingAccess});
+ function checkLandingAccess(){if(!document.hidden&&!opening&&!accessBlocked)void monitor.check();}
  async function request(payload,options={}){
+  if(accessBlocked)throw Error('Workspace access changed. Reload before continuing.');
   const {timeoutMs=WORKSPACE_READ_TIMEOUTS[payload.action]||15000,blob=false}=typeof options==='number'?{timeoutMs:options}:options;
   let firstSession;
   return retryWorkspaceRead(payload,async()=>{
@@ -83,7 +92,7 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
   },{enabled:!blob});
  }
  async function startMessenger(open=false){
-  if(!data.me.can_open_messenger||events.signal.aborted)return;
+  if(!data.me.can_open_messenger||events.signal.aborted||accessBlocked)return;
   try{
    messengerModule??=await import('./staff-global-messenger.mjs');
    if(events.signal.aborted||opening||!session.check())return;
@@ -126,11 +135,11 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
   $('#content').innerHTML=paintWork(my_work);
  }
  async function openSection(hash,signOut=false,openMessenger=false){
-  if(opening||events.signal.aborted||!session.check())return;
+  if(opening||events.signal.aborted||accessBlocked||!session.check())return;
   const sectionStarted=performance.now();
   const route=new URLSearchParams(hash.slice(1));
   const area=WORKSPACE_AREAS.find(item=>item.view===route.get('view'))?.view||
-   (route.has('client')?'clientfile':route.has('project')?'projects':route.has('task')?'task':route.has('communication')?'communications':'home');
+   (route.has('client')?'clientfile':route.has('project')?'projects':route.has('task')?'task':route.has('communication')?'communications':route.has('invoice')?'finance':route.has('document')?'documents':'home');
   opening=true;
   changingFirm++;
   pauseActivity();
@@ -161,6 +170,7 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
  }
 
  data=await request({action:'workspace_landing'});
+ if(data.access_context)void clearOwnedWorkspaceCaches(data.access_context.build);
  if(events.signal.aborted)return {end:()=>{}};
  // Canonical Home address; opening the global Messenger must not navigate.
  if(!location.hash)history.replaceState(history.state,'','#view=home');
@@ -198,7 +208,8 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
   if(opening)return;
   try{
    const next=await request({action:'workspace_landing',firm_id:event.target.value});
-   if(sequence!==changingFirm||events.signal.aborted)return;
+   if(sequence!==changingFirm||events.signal.aborted||accessBlocked)return;
+   if(data.access_context&&!sameAccessContext(data.access_context,next.access_context)){lockLandingAccess();return;}
    data=next;
    if(!next.me.can_open_messenger)messengerModule?.releaseGlobalMessenger(messengerContext);
    paint();
@@ -213,9 +224,10 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
  function openRequestedArea(){
   const route=new URLSearchParams(location.hash.slice(1));
   const view=route.get('view');
-  if(['task','project','client','communication'].some(key=>route.has(key))||(view&&view!=='home'))void openSection(location.hash);
+  if(['task','project','client','communication','invoice','document'].some(key=>route.has(key))||(view&&view!=='home'))void openSection(location.hash);
  }
  window.addEventListener('hashchange',openRequestedArea,options);
+ window.addEventListener('focus',checkLandingAccess,options);document.addEventListener('visibilitychange',checkLandingAccess,options);
  watchActivity();
  void startMessenger();
  // Let Home paint before importing the full workspace for a saved link.

@@ -69,3 +69,56 @@ pending and dirty writes.
 The existing shell still activates a shared workspace for many areas and has
 cross-area data dependencies. Phase 4A/B is intentionally a draft and cannot
 establish the full performance or independent-loading guarantee.
+
+## Phase 4C/D candidate — staging-only gate
+
+The next candidate adds lazy Team, management metrics and firm-holiday UI;
+separate correspondence/tickets, tax cases, document metadata, timesheets,
+staff-firm links, contacts, client status and detailed KYC data groups. The
+initial workspace opts in by area; the explicit route/action groups are
+whitelisted and the existing RLS/role/right filtering is retained. Cross-area
+client/project/task references and some shared reference reads still exist;
+complete per-tab/per-record pagination and query isolation remain outstanding.
+Do not claim the architecture is fully independent or change financial totals
+by simply truncating the existing full register arrays.
+
+The access context now includes an authenticated, RLS-filtered scope stamp
+covering firm membership, visible clients/projects and actor-specific project
+assignments, assigned tasks and review relationships. The stamp is only a
+freshness indicator, never a grant. Focus, visibility return and a 30-second
+foreground interval revalidate active sessions; changed scope/release locks
+and hides the old screen, with explicit reload instead of forced loss of
+unsaved fields. A successful save invalidates mapped record group freshness;
+subsequent reloads request the current route and explicitly opened groups
+rather than every previously visited register. Cleanup is limited to the
+reserved application record-cache and CacheStorage namespaces; session,
+preferences, saved drafts and unrelated caches are untouched. No persistent
+confidential data cache is introduced. The fingerprint query cost and
+actual RLS behavior must be measured in hosted staging.
+
+Project tabs and selected periods are encoded in the hash. Direct invoice
+and document links request a single authorised record using existing RLS
+and rights (no automatic file download); a lower-role direct document still
+uses the existing bounded project/task access scope, which may require a
+future exact-scope lookup for records beyond the legacy project/task limits.
+Hosted UAT tests the five accounts, main area reloads, Back/Forward,
+client and project tabs, exact invoice/document links, new-tab client links,
+search/profile timings, denied reads, owned-cache cleanup and an injected
+changed scope response. Fictional database tests check independent core
+record equivalence and changed assignment/firm fingerprints. A simulated
+browser scope change is not a live permissions mutation.
+
+**Release remains blocked.** The Managing Partner subsequently authorised one
+non-overlapping fictional staging financial year. The verified staging client
+UAT Fictional Mlima Hardware Limited and its bookkeeping project already
+have a 2026 calendar year. The one-time check uses 1 January–31 December
+2027, verifies the exact staging API, fictional scope and project/client
+identity, refuses any overlap, permits only one matching create request, and
+checks the visible confirmation (<3 seconds), absence of a full refresh or
+report calculation, and independent read-back. Re-running after creation
+must block rather than create another year. All other Phase 4 role checks
+remain read-only. No production records or permissions are changed.
+The remaining full section/tab isolation, server-side 25-row pagination,
+Messenger paging, all restricted links and actual five-role hosted results
+still require validation. This candidate intentionally remains blocked for
+production even if the save timing passes.
