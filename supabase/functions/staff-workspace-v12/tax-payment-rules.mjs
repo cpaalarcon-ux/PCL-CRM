@@ -7,12 +7,15 @@
 export const PAYMENT_ACCOUNTS=Object.freeze({
  'VAT':['21000','21020','21030'],'PAYE':['21600'],'Housing levy':['21602'],'SHIF':['21601'],'NSSF':['21603'],'NITA':['21604'],
  'Fringe benefit':['21612'],'Deemed interest':['21612'],'WHT':['21606','21030'],'Company':['21605','21613','21614','10140','10150'],
- 'Partnership':['21605','21614','10140'],'Individual':['21605','21614','10140'],'TOT':['21605','21609'],'MRI':['21605','21609'],'CGT':['21605','21609'],
+ 'Partnership':['21605','21614','10140'],'Individual':['21605','21614','10140'],'TOT':['21605','21609','21616'],'MRI':['21605','21609','21617'],'CGT':['21605','21609'],'SEPT':['21605','21609'],
 });
-export const TAX_ACCOUNTS=Object.freeze([...new Set(Object.values(PAYMENT_ACCOUNTS).flat()),'21607','21608']);
+export const TAX_ACCOUNTS=Object.freeze([...new Set(Object.values(PAYMENT_ACCOUNTS).flat()),'21607','21608','21618','21619']);
+// KRA penalties and interest (18 Dec 2026). Bank lines paying them are tax payments for the reports, but they never pay a return's tax.
+export const PENALTY_ACCOUNTS=Object.freeze(['21618','21619']);
 export const ACCOUNT_HEAD=Object.freeze({'21000':'VAT','21020':'VAT','21030':'VAT withholding','21600':'PAYE','21601':'SHIF','21602':'Housing levy','21603':'NSSF','21604':'NITA',
  '21605':'Income tax','21606':'Withholding tax','21607':'Excise duty','21608':'Catering / tourism levy','21609':'Other statutory levies','21612':'Fringe benefit tax',
- '21613':'Advance tax','21614':'Instalment tax','10140':'Instalment tax','10150':'Advance tax'});
+ '21613':'Advance tax','21614':'Instalment tax','10140':'Instalment tax','10150':'Advance tax',
+ '21616':'Turnover tax','21617':'Monthly rental income tax','21618':'KRA penalties','21619':'KRA interest'});
 export const isTaxAccount=code=>TAX_ACCOUNTS.includes(String(code||''));
 
 const cents=v=>Math.round((Number(v)||0)*100),kes=c=>Math.round(c)/100;
@@ -66,6 +69,7 @@ export function linkProblem({kind,accountCode,amount,unlinked,prn}){
  const a=Number(amount);
  if(!(a>0))return 'Enter the amount of this payment that goes to the return.';
  if(cents(a)>cents(unlinked))return `Only KES ${kes(cents(unlinked))} of this bank line is not yet linked.`;
+ if(PENALTY_ACCOUNTS.includes(String(accountCode)))return 'This bank line pays a KRA penalty or interest, not the tax on a return. It is cleared against the penalty journal on the ledger.';
  if(!(PAYMENT_ACCOUNTS[kind]||[]).includes(String(accountCode)))return `This bank line is mapped to ${ACCOUNT_HEAD[accountCode]||accountCode}, which does not pay a ${kind} return. Correct the bank mapping first.`;
  if(prn!=null&&prn!==''&&!/^[A-Za-z0-9-]{3,60}$/.test(String(prn).trim()))return 'The PRN should be the KRA payment reference number (letters and digits only).';
  return '';

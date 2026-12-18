@@ -5,6 +5,7 @@
 // touch data intake (Excel imports, direct entry, the credit register). Access follows the client and project access rules.
 import {fail,uuid} from './validation.mjs';
 import {one} from './suite-actions.ts';
+import {PENALTY_SOURCE,PENALTY_HEADS} from './tax-tb-rules.mjs';
 import {PERIOD_STATES,ITAX_TABS,financialYear,obligationRegister,periodList,areaSummary,complianceCalendar,iso} from './tax-area-rules.mjs';
 
 const nairobiToday=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi'}).format(new Date());
@@ -13,6 +14,16 @@ export async function clientRecords(tx:any,ids:string[],from:string,to:string){
  const cases=await tx`select tc.case_id,tc.project_id,p.client_id,tc.kind,tc.starts_on,tc.ends_on,tc.status,tc.amendment_no,tc.amends_case_id,tc.amendment_reason,tc.filing_date
   from erp_private.tax_cases tc join erp_private.projects p on p.project_id=tc.project_id
   where p.client_id=any(${ids}::uuid[]) and tc.deleted_at is null and erp_private.project_allowed(tc.project_id) and tc.ends_on>=${from}::date and tc.starts_on<=${to}::date`;
+ // Excise months come from the excise schedules (Draft = draft, Reviewed = approved, linked return task Completed = filed on its completion date).
+ // Withdrawn schedules are left out. They read as cases of kind 'Excise duty' so the period list treats them like any monthly return.
+ const excise=await tx`select s.schedule_id,s.client_id,s.starts_on,s.ends_on,s.status,s.total_duty,s.rules_status,t.task_id,t.status task_status,t.project_id,
+   case when t.status='Completed' then (t.updated_at at time zone 'Africa/Nairobi')::date end completed_on
+  from erp_private.excise_schedules s left join erp_private.excise_schedule_tasks l on l.schedule_id=s.schedule_id
+  left join erp_private.tasks t on t.task_id=l.task_id and t.deleted_at is null
+  where s.client_id=any(${ids}::uuid[]) and s.status<>'Withdrawn' and erp_private.client_allowed(s.client_id) and s.ends_on>=${from}::date and s.starts_on<=${to}::date`;
+ for(const x of excise)cases.push({case_id:x.schedule_id,project_id:x.project_id||null,client_id:x.client_id,kind:'Excise duty',starts_on:x.starts_on,ends_on:x.ends_on,
+  status:x.completed_on?'Filed':x.status==='Reviewed'?'Locked':'Draft',amendment_no:0,amends_case_id:null,amendment_reason:null,filing_date:x.completed_on,
+  source:'excise_schedule',schedule_status:x.status,total_duty:x.total_duty,rules_status:x.rules_status,task_id:x.task_id,task_status:x.task_status});
  const filings=await tx`select f.case_id,f.client_id,f.filed_on,f.itax_reference,f.prn,f.acknowledgement_status from erp_private.tax_filings f
   where f.client_id=any(${ids}::uuid[]) and f.ends_on>=${from}::date and f.starts_on<=${to}::date`;
  const dues=await tx`select client_id,filing_class,starts_on,ends_on,kra_due_date from erp_private.period_due_dates
@@ -27,7 +38,7 @@ export async function taxAreaAction(tx:any,a:any,p:any):Promise<any>{
   const cid=uuid(p.client_id),today=nairobiToday();
   const c=one(await tx`select client_id,company_name,trading_name,kra_pin,legal_entity_type,year_end_month,year_end_day from erp_private.clients
    where client_id=${cid} and deleted_at is null and erp_private.client_allowed(client_id)`);
-  const ledgerYears=await tx`select starts_on,ends_on from erp_private.ledger_periods where client_id=${cid} order by starts_on desc`;
+  const ledgerYears=await tx`select period_id,project_id,starts_on,ends_on,erp_private.project_allowed(project_id) allowed from erp_private.ledger_periods where client_id=${cid} order by starts_on desc`;
   const endYear=p.year==null||p.year===''?null:Number(p.year);
   if(endYear!==null&&!(Number.isInteger(endYear)&&endYear>=2020&&endYear<=2100))fail(400,'Choose a financial year between 2020 and 2100.');
   const fy=financialYear({yearEndMonth:c.year_end_month,yearEndDay:c.year_end_day,ledgerYears,onDate:today,endYear});
@@ -42,6 +53,11 @@ export async function taxAreaAction(tx:any,a:any,p:any):Promise<any>{
   const balances=check?await tx`select tax_head,main_balance,penalty_interest,advance_payment from erp_private.itax_check_balances where itax_check_id=${check.itax_check_id} order by tax_head`:[];
   const notices=await tx`select case_id,notice_type,tax_head,notice_reference,period_start,period_end,notice_date,deadline_date,status from erp_private.kra_cases
    where client_id=${cid} and (status in ('Open','Responded') or notice_date>=(${today}::date-interval '24 months')) order by notice_date desc limit 50`;
+  // KRA penalty and interest journals (18 Dec 2026), drafted from the Ledger tab and posted through the journal review.
+  const penalties=await tx`select j.journal_id,j.reference,j.status,j.journal_date::text journal_date,j.source_snapshot->>'tax_head' tax_head,j.source_snapshot->>'period_month' period_month,
+    coalesce((j.source_snapshot->>'penalty')::numeric,0)::float8 penalty,coalesce((j.source_snapshot->>'interest')::numeric,0)::float8 interest
+   from erp_private.ledger_sources s join erp_private.ledger_journals j using(journal_id) join erp_private.ledger_periods lp on lp.period_id=j.period_id
+   where s.source_kind=${PENALTY_SOURCE} and lp.client_id=${cid} and erp_private.project_allowed(s.project_id) order by j.journal_date desc,j.reference desc limit 100`;
   const years=[...new Set([...ledgerYears.map((l:any)=>Number(iso(l.ends_on).slice(0,4))),Number(fy.ends_on.slice(0,4)),Number(today.slice(0,4))])].sort((x,y)=>y-x);
   return {today,tabs:ITAX_TABS,states:PERIOD_STATES,
    client:{client_id:c.client_id,company_name:c.company_name,trading_name:c.trading_name,kra_pin:c.kra_pin,legal_entity_type:c.legal_entity_type,year_end_month:c.year_end_month,year_end_day:c.year_end_day},
@@ -49,6 +65,8 @@ export async function taxAreaAction(tx:any,a:any,p:any):Promise<any>{
    register:obligationRegister(obligations,today),groups,summary:areaSummary(groups,today),
    itax_check:check&&{checked_on:iso(check.checked_on),tcc_status:check.tcc_status,tcc_serial:check.tcc_serial,tcc_expires_on:iso(check.tcc_expires_on),
     refund_payable:check.refund_payable,payment_plan:check.payment_plan,balances},
+   ledgers:ledgerYears.filter((l:any)=>l.allowed).map((l:any)=>({period_id:l.period_id,project_id:l.project_id,starts_on:iso(l.starts_on),ends_on:iso(l.ends_on)})),
+   penalties,penalty_heads:PENALTY_HEADS,
    notices:notices.map((n:any)=>({...n,period_start:iso(n.period_start),period_end:iso(n.period_end),notice_date:iso(n.notice_date),deadline_date:iso(n.deadline_date)}))};
  }
  if(p.action==='tax_calendar_read'){

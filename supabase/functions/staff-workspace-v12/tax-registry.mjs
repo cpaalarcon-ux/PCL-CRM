@@ -2,7 +2,7 @@ import {fail,text,choice,date,uuid} from './validation.mjs';
 import {number,amount,round,graduatedTax} from './suite-rules.mjs';
 import {purchaseToleranceCents} from './purchase-upload.mjs';
 
-export const taxKinds=['VAT','PAYE','Company','Partnership','Individual','TOT','MRI','WHT','CGT','Housing levy','SHIF','NSSF','NITA','Fringe benefit','Deemed interest'];
+export const taxKinds=['VAT','PAYE','Company','Partnership','Individual','TOT','MRI','WHT','CGT','Housing levy','SHIF','NSSF','NITA','Fringe benefit','Deemed interest','SEPT'];
 // Client profile positions are broader than computable tax-case kinds. The extra
 // entries record agent appointments, certificates, and conditional tax positions;
 // they must not become calculation case types by accident.
@@ -10,7 +10,7 @@ export const taxKinds=['VAT','PAYE','Company','Partnership','Individual','TOT','
 // Non-profits and public bodies pay payroll taxes only and have no income-tax position.
 // It records the filing position only: the ERP does not compute it until a separate rule is released, so it is not a case type.
 export const otherEntityIncomeKinds=['Other entity income tax'];
-export const profileKinds=[...taxKinds,'Withholding VAT agent','Withholding VAT credits received','Withholding income tax credits received','Excise duty','Instalment tax','Advance tax','NCA levy','Tourism levy','Catering levy','SEPT',...otherEntityIncomeKinds];
+export const profileKinds=[...taxKinds,'Withholding VAT agent','Withholding VAT credits received','Withholding income tax credits received','Excise duty','Instalment tax','Advance tax','NCA levy','Tourism levy','Catering levy',...otherEntityIncomeKinds];
 export const taxTypes=['VAT','PAYE','Corporation tax','Individual income tax','Withholding tax','Levy','Turnover tax','Rental income tax','Capital gains tax','NSSF','Relief / deduction','Interest benchmark','Significant economic presence tax','Registration threshold','Excise duty'];
 export const testRate=r=>r.is_test===true||/^QA/i.test(r.rate_key)||/FICTIONAL|SYNTHETIC TEST/i.test(r.label||'');
 export const obligationStatusOptions={registered:['YES','NO','UNKNOWN'],applicable:['YES','NO','TO_CONFIRM'],client_status:['ACTIVE','DORMANT','NIL_FILER','DEREGISTERED','NOT_REGISTERED','UNKNOWN']};
@@ -77,7 +77,7 @@ export function rateApprovalIssue(rate,approverId){
  return taxSourceIssue(rate?.source_url,rate?.source_note);
 }
 export const dateString=v=>v instanceof Date?v.toISOString().slice(0,10):String(v||'').slice(0,10);
-export const keys={Company:['KE_CIT_RES'],Individual:['KE_IIT_ANNUAL'],TOT:['KE_TOT'],MRI:['KE_MRI'],CGT:['KE_CGT'],PAYE:['KE_PAYE_MONTHLY','KE_AHL_EMPLOYEE','KE_AHL_EMPLOYER','KE_SHIF','KE_NSSF','KE_NITA','KE_PAYROLL_LIMITS'],'Housing levy':['KE_AHL_EMPLOYEE','KE_AHL_EMPLOYER'],SHIF:['KE_SHIF'],NSSF:['KE_NSSF'],NITA:['KE_NITA'],'Fringe benefit':['KE_FBT_BENCHMARK','KE_CIT_RES'],'Deemed interest':['KE_DEEMED_BENCHMARK','KE_WHT_DEEMED']};
+export const keys={Company:['KE_CIT_RES'],Individual:['KE_IIT_ANNUAL'],TOT:['KE_TOT'],MRI:['KE_MRI'],CGT:['KE_CGT'],PAYE:['KE_PAYE_MONTHLY','KE_AHL_EMPLOYEE','KE_AHL_EMPLOYER','KE_SHIF','KE_NSSF','KE_NITA','KE_PAYROLL_LIMITS'],'Housing levy':['KE_AHL_EMPLOYEE','KE_AHL_EMPLOYER'],SHIF:['KE_SHIF'],NSSF:['KE_NSSF'],NITA:['KE_NITA'],'Fringe benefit':['KE_FBT_BENCHMARK','KE_CIT_RES'],'Deemed interest':['KE_DEEMED_BENCHMARK','KE_WHT_DEEMED'],SEPT:['KE_SEPT']};
 export function pickRate(rates,key,start,end=start){
  const matches=rates.filter(r=>r.rate_key===key&&r.status==='Approved'&&!r.deleted_at&&!testRate(r)&&dateString(r.effective_from)<=start&&dateString(r.effective_to)>=end);
  if(matches.length!==1)fail(400,matches.length?`Multiple approved versions of ${key} cover this period.`:`Applicable approved rate missing: ${key} (${start} to ${end}).`);
@@ -135,7 +135,7 @@ export function profileIssues(profile,c){
  if(c.kind==='VAT'&&profile.regime==='TOT'&&(profile.vat_taxable_supplies_status!=='CONFIRMED'||profile.vat_taxable_supplies_12m==null||!profile.vat_threshold_checked_on||!profile.vat_threshold_evidence_reference))issues.push('Check, date and support the rolling 12-month taxable-supplies figure; VAT and TOT may coexist.');
  if(profile.regime==='Special')issues.push('Special-regime computation requires a specialist schedule; standard rates cannot be applied automatically.');
  if(['Company','Individual','TOT','MRI'].includes(c.kind)&&profile.residency!=='Resident')issues.push('This computation supports the resident standard regime. Obtain a reviewed non-resident schedule.');
- if(c.kind==='PAYE'||['Housing levy','SHIF','NSSF','NITA','Fringe benefit','Deemed interest','TOT','MRI'].includes(c.kind)){
+ if(c.kind==='PAYE'||['Housing levy','SHIF','NSSF','NITA','Fringe benefit','Deemed interest','TOT','MRI','SEPT'].includes(c.kind)){
   const last=new Date(Date.UTC(Number(c.starts_on.slice(0,4)),Number(c.starts_on.slice(5,7)),0)).toISOString().slice(0,10);
   if(c.starts_on.slice(8)!=='01'||c.ends_on!==last)issues.push('Use one complete calendar month for this calculation.');
  }
@@ -190,6 +190,7 @@ export function payrollFromRules(inputs,rules){
 export function simpleTax(kind,p,rules){
  const v=k=>amount(p[k]||0),rate=k=>number(rules[k].parameters.rate,0,100);let result={};
  if(kind==='TOT'||kind==='MRI'){const base=v('gross_receipts'),r=rate(kind==='TOT'?'KE_TOT':'KE_MRI');result={gross_receipts:base,rate:r,gross_tax:round(base*r/100),final_tax:true,expense_deductions_allowed:false,tax_base_note:kind==='TOT'?'Final tax on covered gross sales; keep excluded income separate and do not deduct expenses.':'Final tax on qualifying residential rental income.'};}
+ else if(kind==='SEPT'){const base=v('gross_receipts'),r=rate('KE_SEPT');result={gross_receipts:base,rate:r,gross_tax:round(base*r/100),final_tax:true,expense_deductions_allowed:false,tax_base_note:'Tax on gross turnover from digital services provided to users in Kenya through a significant economic presence; the rate comes only from the approved KE_SEPT rule.'};}
  else if(kind==='CGT'){const gain=round(v('proceeds')-v('acquisition_cost')-v('improvement_cost')-v('transfer_cost'));result={proceeds:v('proceeds'),adjusted_cost:round(v('acquisition_cost')+v('improvement_cost')+v('transfer_cost')),gain,rate:rate('KE_CGT'),gross_tax:round(Math.max(0,gain)*rate('KE_CGT')/100)};}
  else if(kind==='WHT'){const r=rules[p.payment_code];if(!r||r.tax_type!=='Withholding tax')fail(400,'Select a reviewed WHT payment category.');if(p.eligibility_confirmed!==true||!p.evidence_reference)fail(400,'Confirm payee residence, threshold, exemption/treaty review and evidence.');result={taxable_payment:v('taxable_payment'),rate:r.parameters.rate,gross_tax:round(v('taxable_payment')*r.parameters.rate/100)};}
  else if(['Fringe benefit','Deemed interest'].includes(kind)){if(kind==='Deemed interest'&&Number(p.actual_interest_rate||0)!==0)fail(400,'This deemed-interest schedule supports qualifying interest-free loans only.');const key=kind==='Fringe benefit'?'KE_FBT_BENCHMARK':'KE_DEEMED_BENCHMARK',benchmark=rate(key),actual=number(p.actual_interest_rate||0,0,100),benefit=round(v('loan_balance')*Math.max(0,benchmark-actual)/100/12),r=rate(kind==='Fringe benefit'?'KE_CIT_RES':'KE_WHT_DEEMED');result={loan_balance:v('loan_balance'),benchmark_interest:benchmark,actual_interest:actual,monthly_taxable_interest:benefit,rate:r,gross_tax:round(benefit*r/100)};if(!p.evidence_reference)fail(400,'Link the loan balance and interest calculation evidence.');}

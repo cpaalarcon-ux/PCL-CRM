@@ -29,3 +29,19 @@ export function tbEffect({kind,status,result,journal,lines}){
   note:status==='Filed'?'The return is filed: the transfer can be posted by a Manager or Partner who did not prepare it.':
    ['Locked'].includes(status)?'The return is approved: the transfer can be drafted now and posted once the return is filed.':'The transfer is drafted once the return is approved.'};
 }
+
+// KRA penalties and interest (18 Dec 2026). A penalty or interest charge that KRA has raised (iTax ledger, assessment or notice) drafts one
+// journal: Dr 65040 penalties and Dr 65045 interest (both added back for income tax), Cr 21618 / 21619 payable. It is posted through the
+// ordinary journal review by a different Manager or Partner. The payment later clears 21618 / 21619 through the bank close.
+export const PENALTY_SOURCE='Tax penalty';
+export const PENALTY_HEADS=Object.freeze(['VAT','PAYE','Income Tax','Withholding Tax','Turnover Tax','Monthly Rental Income','Excise Duty','SEPT','Other']);
+export const penaltyReference=(head,month,n)=>`TAX-PEN-${String(head).replace(/[^A-Za-z]/g,'').toUpperCase().slice(0,12)}-${String(month).slice(0,7)}${Number(n)>1?`-${Number(n)}`:''}`;
+export function penaltyJournalLines({penalty,interest,reference,head,month}){
+ const pc=cents(penalty),ic=cents(interest),out=[],what=`${head} ${String(month).slice(0,7)}`;
+ const line=(code,dr,cr,description)=>({account_code:code,debit:kes(dr),credit:kes(cr),source_status:'Confirmed',source_reference:reference,description});
+ if(pc<0||ic<0)return {lines:[],balanced:false,total:0,empty:false,problem:'Penalty and interest cannot be negative.'};
+ if(pc>0)out.push(line('65040',pc,0,`KRA penalty, ${what}`),line('21618',0,pc,`KRA penalty payable, ${what}`));
+ if(ic>0)out.push(line('65045',ic,0,`KRA interest on late tax, ${what}`),line('21619',0,ic,`KRA interest payable, ${what}`));
+ const dr=out.reduce((t,x)=>t+cents(x.debit),0),cr=out.reduce((t,x)=>t+cents(x.credit),0);
+ return {lines:out,balanced:dr===cr,total:kes(dr),empty:!out.length,problem:''};
+}

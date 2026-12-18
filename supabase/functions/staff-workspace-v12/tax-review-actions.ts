@@ -172,7 +172,7 @@ export async function taxSummary(tx:any,c:any){
    result={from_schedule:true,lines:whtLines.length,groups:[...groups.values()],taxable_payment:money2(whtLines.reduce((s:number,x:any)=>s+Number(x.taxable_amount),0)),gross_tax:money2(whtLines.reduce((s:number,x:any)=>s+Number(x.tax_withheld),0)),without_certificate:whtLines.filter((x:any)=>!x.certificate_issued).length};
   }
  }else if(needed.length&&needed.every(k=>rules[k])){try{result=simpleTax(c.kind,c.inputs,rules);}catch(e){issues.push((e as Error).message);}}
- if(['TOT','MRI','CGT'].includes(c.kind)&&(!c.inputs.eligibility_confirmed||!c.inputs.evidence_reference))issues.push('Confirm tax-regime eligibility / exemptions and provide the evidence reference.');
+ if(['TOT','MRI','CGT','SEPT'].includes(c.kind)&&(!c.inputs.eligibility_confirmed||!c.inputs.evidence_reference))issues.push('Confirm tax-regime eligibility / exemptions and provide the evidence reference.');
  issues.push(...ruleIssues);
  if(['TOT','MRI'].includes(c.kind)&&profile?.regime!==c.kind)issues.push('The client income regime does not match this computation.');
  if(c.kind!=='VAT'&&!c.source_document_id)issues.push('Link the supporting working-paper document.');

@@ -22,10 +22,10 @@ test('instalments: 20th of months 4, 6, 9 and 12 of the client year; 25% of the 
 
 test('tracked obligations: in the register, never as overdue periods',()=>{
  for(const k of ['Instalment tax','Advance tax','Excise duty','SEPT']){assert.ok(OBLIGATION_RULES[k],k);assert.ok(profileKinds.includes(k),'a profile obligation');}
- const ob=[{obligation_code:'SEPT',registered:'YES',applicable:'YES',is_selected:true,effective_from:'2026-01-01',effective_to:'2027-12-31'}];
+ const ob=[{obligation_code:'Advance tax',registered:'YES',applicable:'YES',is_selected:true,effective_from:'2026-01-01',effective_to:'2027-12-31'}];
  const g=periodList({obligations:ob,cases:[],filings:[],dues:[],declarations:[],fy,today:'2027-01-30'});
  assert.equal(g.length,1);assert.deepEqual(g[0].periods,[]);
- assert.match(obligationRegister(ob,'2026-12-17').rows[0].rule,/20th/);
+ assert.match(obligationRegister(ob,'2026-12-17').rows[0].rule,/20 January/);
 });
 
 test('screen and wiring: planner under Payments, read-only route',()=>{

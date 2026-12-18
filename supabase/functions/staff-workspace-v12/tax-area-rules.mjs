@@ -24,12 +24,14 @@ export const OBLIGATION_RULES=Object.freeze({
  'Company':{label:'Income Tax – Company',head:'Income Tax',frequency:'Annual',due:'annual6',rule:'IT2C by the last day of the 6th month after the financial year end; instalments in months 4, 6, 9 and 12 of the year.'},
  'Partnership':{label:'Income Tax – Partnership',head:'Income Tax',frequency:'Annual',due:'annualIndividual',rule:'IT2P by 30 April after the year (from the 2026 year, Finance Act 2026); 30 June for earlier years.'},
  'Individual':{label:'Income Tax – Resident Individual',head:'Income Tax',frequency:'Annual',due:'annualIndividual',rule:'IT1 by 30 April after the year (from the 2026 year, Finance Act 2026); 30 June for earlier years.'},
- // Obligations recorded on tax profiles that have no ERP return computation yet (step 8). They are listed in the register with their
+ // Monthly returns added on 18 Dec 2026: excise duty (from the reviewed excise schedule for the month) and SEPT (a tax period computed
+ // from the approved KE_SEPT rule).
+ 'Excise duty':{label:'Excise Duty',head:'Excise',frequency:'Monthly',due:'monthly20',rule:'Excise return and payment by the 20th of the following month. The figure is the reviewed excise schedule for the month.'},
+ 'SEPT':{label:'Significant Economic Presence Tax',head:'Income Tax',frequency:'Monthly',due:'monthly20',rule:'Return and payment by the 20th of the following month (regulations of September 2026). The rate comes only from the approved KE_SEPT rule.'},
+ // Obligations recorded on tax profiles that have no ERP return computation (step 8). They are listed in the register with their
  // filing rule; no periods are generated for them, so they never raise a false overdue alert. Their returns are tracked on iTax.
  'Instalment tax':{label:'Income Tax – Instalment tax',head:'Income Tax',frequency:'Quarterly (4 per year)',due:'tracked',rule:'25% of the lower of this year’s estimated tax and 110% of last year’s tax, by the 20th day of the 4th, 6th, 9th and 12th months of the client’s financial year. See the instalment planner under Payments.'},
  'Advance tax':{label:'Advance Tax (commercial vehicles)',head:'Income Tax',frequency:'Annual / before transfer',due:'tracked',rule:'Paid by 20 January each year, or before the vehicle is registered or transferred.'},
- 'Excise duty':{label:'Excise Duty',head:'Excise',frequency:'Monthly',due:'tracked',rule:'Excise return and payment by the 20th of the following month.'},
- 'SEPT':{label:'Significant Economic Presence Tax',head:'Income Tax',frequency:'Monthly',due:'tracked',rule:'Return and payment by the 20th of the following month (regulations of September 2026).'},
 });
 export const ITAX_TABS=Object.freeze(['Profile & obligations','Returns','Payments','Ledger','Certificates','Notices','Reports']);
 export const PERIOD_STATES=Object.freeze({
@@ -48,7 +50,7 @@ const monthKey=s=>String(s).slice(0,7);
 
 export const isMonthly=code=>/^monthly/.test(OBLIGATION_RULES[code]?.due||'');
 export const isAnnual=code=>/^annual/.test(OBLIGATION_RULES[code]?.due||'');
-const dueClass=code=>['PAYE','Housing levy','SHIF','NSSF','NITA','Fringe benefit','Deemed interest'].includes(code)?'PAYE':isAnnual(code)?'ANNUAL':['VAT','TOT','MRI'].includes(code)?'VAT':'OTHER';
+const dueClass=code=>['PAYE','Housing levy','SHIF','NSSF','NITA','Fringe benefit','Deemed interest'].includes(code)?'PAYE':isAnnual(code)?'ANNUAL':['VAT','TOT','MRI','Excise duty','SEPT'].includes(code)?'VAT':'OTHER';
 
 // The statutory due date suggested for a period end. Returns null for event-based obligations.
 export function statutoryDue(code,endsOn){
@@ -112,12 +114,15 @@ export function periodRow({code,starts_on,ends_on,cases,filings,dues,declaration
  const late=!of&&!!due&&today>due&&state!=='not_open';
  const f=original&&filingOf(original);
  const nil=declarations.some(x=>x.obligation_code===code&&monthKey(iso(x.period_month))>=monthKey(starts_on)&&monthKey(iso(x.period_month))<=monthKey(ends_on));
+ // An excise month is prepared and reviewed on the excise schedule screen, not as a tax case: it has no return form or filing pack of its own.
+ const ex=original?.source==='excise_schedule'?original:null;
  const amendments=mine.filter(c=>Number(c.amendment_no)>0).sort((a,b)=>a.amendment_no-b.amendment_no).map(c=>({case_id:c.case_id,amendment_no:Number(c.amendment_no),
   status:c.status,reason:c.amendment_reason||'',filed_on:filedOn(c),itax_reference:filingOf(c)?.itax_reference||null}));
  return {code,label:OBLIGATION_RULES[code]?.label||code,starts_on,ends_on,key:`${code}:${starts_on}`,due_on:due,due_confirmed:!!confirmed,state,state_label:PERIOD_STATES[state],
-  overdue:late,case_id:original?.case_id||null,project_id:original?.project_id||null,filed_on:of,itax_reference:f?.itax_reference||null,prn:f?.prn||null,
+  overdue:late,case_id:ex?null:original?.case_id||null,project_id:original?.project_id||null,filed_on:of,itax_reference:f?.itax_reference||null,prn:f?.prn||null,
   acknowledgement:f?.acknowledgement_status||null,nil_declared:nil,amendments,amended:amendments.length>0,
-  latest_case_id:amendments.length?amendments.at(-1).case_id:original?.case_id||null};
+  latest_case_id:ex?null:amendments.length?amendments.at(-1).case_id:original?.case_id||null,
+  excise:ex&&{schedule_id:ex.case_id,schedule_status:ex.schedule_status,total_duty:Number(ex.total_duty||0),rules_status:ex.rules_status,task_id:ex.task_id||null,task_status:ex.task_status||null}};
 }
 
 // The obligations register (Profile & obligations tab): every obligation on the client's tax profile, with its iTax name,
