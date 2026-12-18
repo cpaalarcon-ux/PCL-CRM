@@ -54,7 +54,7 @@ async function measureFictionalYearSave(){
         if(p?.action==='workspace')workspaceReads++;
         if(p?.action==='ledger_read')reportReads++;
         if(p?.action==='ledger_period_create'){
-          if(!armed||writes||p.project_id!==fixture.projectId||p.starts_on!==fixture.starts||p.ends_on!==fixture.ends)return route.abort('blockedbyclient');
+          if(!armed||writes||p.project_id!==fixture.projectId||p.starts_on!==fixture.starts||p.ends_on!==fixture.ends){console.error('UAT year write guard refused: unexpected or duplicate payload');return route.abort('blockedbyclient');}
           writes++;
         }
       }
@@ -87,11 +87,19 @@ async function measureFictionalYearSave(){
     await page.locator('#editor[open] [data-ledger="new-period"]').click({timeout:60000});
     await page.locator('#editForm [name="starts_on"]').fill(fixture.starts);
     await page.locator('#editForm [name="ends_on"]').fill(fixture.ends);
-    const save=page.waitForResponse(r=>isAction(r,'ledger_period_create'),{timeout:30000});
+    // The modal exposes the visible header Save button; its inner submit
+    // button is deliberately hidden by the editor stylesheet.
+    const saveButton=page.locator('#editor[open] #editorSave');
+    await saveButton.waitFor({state:'visible',timeout:15000});
+    phase='submit fictional financial-year form';
+    const save=page.waitForResponse(r=>r.url()===api&&r.request().method()==='POST'&&r.request().postDataJSON()?.action==='ledger_period_create',{timeout:30000}).catch(()=>null);
     const w0=workspaceReads,r0=reportReads,start=performance.now();
     armed=true;
-    await page.locator('#editForm button[type="submit"]').click();
-    const confirmation=await (await save).json();
+    await saveButton.click({timeout:15000});
+    const response=await save;
+    if(!response||!response.ok()){console.error('UAT year response: '+(response?'HTTP '+response.status():'no response'));throw Error('Year request did not succeed');}
+    const confirmation=await response.json();
+    phase='verify visible confirmation';
     await page.locator('#editor[open]').getByText('Saved successfully.',{exact:true}).waitFor({timeout:30000});
     armed=false;
     const ms=Math.round(performance.now()-start);
