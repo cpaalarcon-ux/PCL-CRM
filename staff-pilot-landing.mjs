@@ -24,7 +24,7 @@ function paintWork(work){
  </section>`;
 }
 
-export async function mountStaffLanding({send,notice,openFullWorkspace,sessionEnded,started,mode}){
+export async function mountStaffLanding({send,notice,openFullWorkspace,reportWorkspaceError,sessionEnded,started,mode}){
  const events=new AbortController();
  const hiddenUntilOpen=[$('.workspace-search')];
  let data,stopWatching,heartbeatTimer,attendance=null,changingFirm=0,opening=false;
@@ -109,17 +109,19 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,sessionEn
    await openFullWorkspace({firmId:data.firm_id||'',signOut,openMessenger});
    if(!signOut)recordAreaOpening({started:sectionStarted,role:data.me.category_code,area});
    if(!events.signal.aborted)dispose();
-  }catch{
+  }catch(error){
+   const code=reportWorkspaceError(error,{role:data.me.category_code,area});
    if(!session.check())return;
    recordWorkspaceTiming('open_area',{started:sectionStarted,role:data.me.category_code,area,error:true});
    if(previousHash!==hash)history.replaceState(null,'',previousHash||location.pathname+location.search);
    opening=false;
    watchActivity();
-   notice(openMessenger?'PCL Messenger could not load. You can stay on Home or retry.':'This workspace area could not load. You can stay on Home or retry.',true);
+   const needsRefresh=error?.phase==='module-import'||error?.code==='RELEASE_MISMATCH';
+   notice((error?.code==='RELEASE_MISMATCH'?'A PCL Nexus update is available. Refresh to open your workspace.':openMessenger?'PCL Messenger could not load. You can stay on Home or retry.':'This workspace area could not load. You can stay on Home or retry.')+' Support code: '+code,true);
    const retry=document.createElement('button');
    retry.type='button';
    retry.textContent='Retry workspace area';
-   retry.onclick=()=>void openSection(hash,signOut,openMessenger);
+   retry.onclick=()=>{if(needsRefresh){history.replaceState(null,'',hash);location.reload();}else void openSection(hash,signOut,openMessenger);};
    $('#notice').append(' ',retry);
   }
  }

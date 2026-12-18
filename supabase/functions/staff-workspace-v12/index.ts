@@ -1009,7 +1009,7 @@ Deno.serve(async(req:Request)=>{
   let result;
   // Public release identity: lets the website and checks confirm the server matches the page build.
   // When deployed from a pinned GitHub commit, the module URL carries that commit.
-  if(p.action==='release_info')result={function:'staff-workspace-v12',build:release.build,commit:(import.meta.url.match(/\/([0-9a-f]{40})\//)||[])[1]||null,partner_email_recovery:!!PARTNER_RECOVERY};
+  if(p.action==='release_info')result={function:'staff-workspace-v12',build:release.build,commit:release.commit||(import.meta.url.match(/\/([0-9a-f]{40})\//)||[])[1]||null,partner_email_recovery:!!PARTNER_RECOVERY};
   else if(p.action==='login')result=await signIn(p);
   else if(p.action==='setup')result=await setup(p);
   else if(p.action==='setup_status')result=await setupStatus(p);

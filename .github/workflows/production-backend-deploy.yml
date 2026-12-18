@@ -239,6 +239,9 @@ jobs:
           fi
           rm -f secret-names.txt
 
+      - name: Stamp the exact release identity
+        run: node scripts/release-identity.mjs production
+
       - name: Deploy staff-workspace-v12
         # Gateway JWT verification stays off: login and setup routes are called before a session exists,
         # and the function authenticates every protected action itself.
