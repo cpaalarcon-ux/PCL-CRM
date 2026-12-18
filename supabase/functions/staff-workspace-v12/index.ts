@@ -51,6 +51,7 @@ import {ledgerAction} from './ledger-actions.ts';
 import {purchaseLedgerAction} from './purchase-ledger-actions.ts';
 import {taxConfigAction} from './tax-config-actions.ts';
 import {readWorkspace,readWorkspaceLanding} from './workspace-read.ts';
+import {workspaceModules,measureWorkspaceRead} from './workspace-read-performance.mjs';
 import {setupLinkState,setupLinkMessages} from './setup-link-rules.mjs';
 import {managerResetTargets} from './manager-reset-targets.mjs';
 import {leadAction} from './lead-actions.ts';
@@ -629,22 +630,27 @@ async function action(id:any,p:any){
  return scoped(id,async(tx,a)=>{
   if(p.action==='workspace_landing')return readWorkspaceLanding(tx,a,typeof p.firm_id==='string'?p.firm_id:undefined);
   if(p.action==='workspace'){
-   const w=await readWorkspace(tx,a),denied=await restrictedAreas(tx,a.staff_id),areas=effectiveStaffAreas(a.category_code,denied);
+   let modules;try{modules=workspaceModules(p.workspace_modules);}catch{fail(400,'Invalid workspace module selection.');}
+   const measure=(phase:string,read:()=>Promise<any>)=>measureWorkspaceRead(a.category_code,phase,read);
+   return measure('total',async()=>{
+   const {denied,off}=await measure('permissions',async()=>({denied:await restrictedAreas(tx,a.staff_id),off:await restrictedRights(tx,a.staff_id)}));
+   const areas=effectiveStaffAreas(a.category_code,denied);
+   const w=await measure('core_snapshot',()=>readWorkspace(tx,a,modules,areas,off));
    const visibleStaff=Array.isArray(w.staff)?w.staff:[],staffIds=visibleStaff.map((s:any)=>s.staff_id);
-   if(staffIds.length){
+   if(staffIds.length)await measure('staff_restrictions',async()=>{
     const rows=await tx`select staff_id,area_code from erp_private.staff_area_restrictions where staff_id=any(${staffIds}::uuid[])`;
     const byStaff=new Map<string,string[]>();for(const row of rows){const list=byStaff.get(row.staff_id)||[];list.push(row.area_code);byStaff.set(row.staff_id,list);}
     const rightRows=await tx`select staff_id,right_code from erp_private.staff_right_restrictions where staff_id=any(${staffIds}::uuid[])`,rightsByStaff=new Map<string,string[]>();for(const row of rightRows){const list=rightsByStaff.get(row.staff_id)||[];list.push(row.right_code);rightsByStaff.set(row.staff_id,list);}
     w.staff=visibleStaff.map((s:any)=>({...s,restricted_areas:byStaff.get(s.staff_id)||[],restricted_rights:rightsByStaff.get(s.staff_id)||[]}));
-   }
-   w.suite=await suiteRead(tx);
-   w.policies=await policiesRead(tx);
-   w.proposals=['ASSISTANT','SUPERVISOR','MANAGER','PARTNER'].includes(a.category_code)?await proposalsRead(tx):[];
-   const off=await restrictedRights(tx,a.staff_id);
-   const [finance]=areas.includes('billing_wip')?await tx`select erp_private.has_capability('FINANCE') enabled`:[null];
+   });
+   w.suite=await measure('suite_snapshot',()=>suiteRead(tx,areas,off));
+   w.policies=await measure('policies',()=>policiesRead(tx));
+   w.proposals=areas.includes('clients')&&['ASSISTANT','SUPERVISOR','MANAGER','PARTNER'].includes(a.category_code)?await measure('proposals',()=>proposalsRead(tx)):[];
+   const [finance]=areas.includes('billing_wip')?await measure('finance_capability',()=>tx`select erp_private.has_capability('FINANCE') enabled`):[null];
    w.me={...w.me,restricted_rights:off,finance_enabled:!!finance?.enabled};
-   w.client_vault_access=await clientVaultAccess(tx,a.staff_id,areas,off);
-   return {...filterActionWorkspace(scopeWorkspaceRecords(filterWorkspaceAccess(w,areas),a.category_code,a.staff_id),off),release:'v12-uat-individual-area-access-v2'};
+   w.client_vault_access=await measure('vault_access',()=>clientVaultAccess(tx,a.staff_id,areas,off));
+   return {...filterActionWorkspace(scopeWorkspaceRecords(filterWorkspaceAccess(w,areas),a.category_code,a.staff_id),off),release:'v12-uat-individual-area-access-v2',workspace_modules:modules===null?['work_history','document_history']:[...modules]};
+   });
   }
   let actorRights:Promise<string[]>|undefined;
   const loadActorRights=()=>actorRights??=restrictedRights(tx,a.staff_id);
@@ -1057,3 +1063,4 @@ Deno.serve(async(req:Request)=>{
   return new Response(JSON.stringify({error:message,...(status<500&&e.approval_item?{approval_item:e.approval_item}:{})}),{status,headers});
  }
 });
+

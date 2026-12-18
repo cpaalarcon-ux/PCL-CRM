@@ -36,8 +36,8 @@
         referrerPolicy: 'no-referrer', signal: controller?.signal
       });
     } catch (error) {
-      if (controller && error?.name === 'AbortError') throw Error('The sign-in service did not respond in time. Check your connection and try again.');
-      if (controller && error instanceof TypeError) throw Error('Could not reach the sign-in service. Check your connection and reload the page.');
+      if (controller && error?.name === 'AbortError') throw Object.assign(Error('The sign-in service did not respond in time. Check your connection and try again.'),{code:'REQUEST_TIMEOUT',cause:error});
+      if (controller && error instanceof TypeError) throw Object.assign(Error('Could not reach the sign-in service. Check your connection and reload the page.'),{code:'NETWORK_UNAVAILABLE',cause:error});
       throw error;
     } finally {
       if (timer) window.clearTimeout(timer);
@@ -91,7 +91,7 @@
     const cause=error?.cause || error;
     const kind=['TypeError','SyntaxError','ReferenceError','RangeError','AbortError'].includes(cause?.name)?cause.name:'Error';
     const stage=['release-check','module-import','workspace-activation','landing'].includes(error?.phase)?error.phase:phase||'landing';
-    const code=error?.code==='RELEASE_MISMATCH'?'RELEASE_MISMATCH':error?.code==='RELEASE_UNAVAILABLE'?'RELEASE_UNAVAILABLE':stage.toUpperCase().replaceAll('-','_')+'_'+kind.toUpperCase();
+    const code=['REQUEST_TIMEOUT','NETWORK_UNAVAILABLE'].includes(error?.code||cause?.code)?stage.toUpperCase().replaceAll('-','_')+'_'+(error?.code||cause?.code):error?.code==='RELEASE_MISMATCH'?'RELEASE_MISMATCH':error?.code==='RELEASE_UNAVAILABLE'?'RELEASE_UNAVAILABLE':stage.toUpperCase().replaceAll('-','_')+'_'+kind.toUpperCase();
     const event={code,stage,kind,role:roles.has(role)?role:'unknown',area:areas.has(area)?area:'home',release:validCommit(pageCommit)?pageCommit:'unstamped',status:Number.isInteger(cause?.status)&&cause.status>=400&&cause.status<=599?cause.status:null,at:new Date().toISOString()};
     console.error('PCL_WORKSPACE_LOAD',event);
     try { const previous=JSON.parse(sessionStorage.getItem('pcl-workspace-diagnostics')||'[]'); sessionStorage.setItem('pcl-workspace-diagnostics',JSON.stringify([...(Array.isArray(previous)?previous:[]).slice(-9),event])); } catch {}
@@ -349,5 +349,6 @@
   if (hasSession) void openWorkspace();
   void checkRelease();
 })();
+
 
 

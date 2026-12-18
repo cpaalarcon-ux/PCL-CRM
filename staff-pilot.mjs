@@ -1,3 +1,4 @@
+import {modulesForView,mergeWorkspaceModules,retryWorkspaceRead,workspaceReadTransportError,WORKSPACE_READ_TIMEOUTS} from './staff-workspace-read-policy.mjs';
 import {retentionNote} from './document-retention-view.mjs';
 import {clearWorkspaceTiming,recordAreaOpening,recordWorkspaceTiming,summarizeWorkspaceTiming,timingRows} from './staff-workspace-timing.mjs?v=20261125-v2';
 let documentKind='Evidence';
@@ -93,7 +94,7 @@ async function send(p,{file=false,blob=false,uploadKind='',headers:extra={},time
  const api=!file&&!blob&&data&&extra.Authorization?staffReadRequestUrl(API,p?.action,readRoutePreference()||defaultReadRoute()):API;
  const controller=timeoutMs?new AbortController():null;let timer,res;
  try{if(controller)timer=setTimeout(()=>controller.abort(),timeoutMs);res=await fetch(api,{method:'POST',headers,body:file?p:JSON.stringify(p),cache:'no-store',referrerPolicy:'no-referrer',signal:controller?.signal});}
- catch(error){if(controller&&error?.name==='AbortError')throw Error('The sign-in service did not respond in time. Check your connection and try again.');if(controller&&error instanceof TypeError)throw Error('Could not reach the sign-in service. Check your connection and reload the page.');throw error;}
+ catch(error){if(controller)throw workspaceReadTransportError(error);throw error;}
  finally{if(timer)clearTimeout(timer);}
  if(!res.ok){const e=await res.json().catch(()=>({}));throw Object.assign(Error(e.error||'The request failed.'),{status:res.status,approval_item:e.approval_item});}
  return blob?res.blob():res.json();
@@ -153,17 +154,25 @@ function openTimingLog(){
 }
 async function request(p,{auth=true,...options}={}){
  if(!auth)return send(p,options);
- const ctx=await session.beforeRequest();
  const action=p?.action,started=Object.hasOwn(measuredActions,action)?performance.now():null;
  const staffId=data?.me.staff_id,role=data?.me.category_code,area=view;
- let error=false;
- try{const result=await send(p,{...options,headers:ctx.headers});session.accept(ctx);if(/^(?:kra_|incoming_)/.test(String(p?.action||''))||options.uploadKind==='incoming')cardFacts.at=0;if(/^(?:compliance_|edd_|kyc_|engagement_|project_|client_save|client_setup_|client_status_policy_set)/.test(String(p?.action||'')))cardFacts.at=0;
+ let error=false,firstSession;
+ try{const result=await retryWorkspaceRead(p,async()=>{
+  const ctx=await session.beforeRequest();
+  if(firstSession&&firstSession!==ctx.session_id)throw Error('Your session changed. Please open the workspace again.');
+  firstSession=ctx.session_id;
+  try{const value=await send(p,{...options,headers:ctx.headers,timeoutMs:options.timeoutMs||WORKSPACE_READ_TIMEOUTS[action]||0});session.accept(ctx);return value;}
+  catch(cause){session.reject(ctx,cause);throw cause;}
+ },{enabled:!options.file&&!options.blob&&!options.uploadKind});if(/^(?:kra_|incoming_)/.test(String(p?.action||''))||options.uploadKind==='incoming')cardFacts.at=0;if(/^(?:compliance_|edd_|kyc_|engagement_|project_|client_save|client_setup_|client_status_policy_set)/.test(String(p?.action||'')))cardFacts.at=0;
   if(/^incoming_(accept|archive|kyc_approve|choose_client|set_handling)$/.test(String(p?.action||''))||options.uploadKind==='incoming')setTimeout(()=>refreshNavBadges(true),500);{const again=alreadyImportedNote(result,action);if(again)setTimeout(()=>notice(again),0);}return result;}
- catch(cause){error=true;session.reject(ctx,cause);if(isConnectionDrop(cause))throw Object.assign(Error(connectionDropMessage(action)),{cause,connection_dropped:true});throw cause;}
+ catch(cause){error=true;if(isConnectionDrop(cause)&&!['workspace','workspace_landing','release_info'].includes(action))throw Object.assign(Error(connectionDropMessage(action)),{cause,connection_dropped:true});throw cause;}
  finally{if(started!==null&&data?.me.staff_id===staffId)recordWorkspaceTiming(action,{started,role,area,error});}
 }
 const load=createLoadQueue(options=>loadNow(options));
-async function loadNow({waitForPresence=false,...requestOptions}={}){data=await request({action:'workspace'},requestOptions);registerExtras.clear();clientProfileRequest=null;syncViewStaff();clientPage=null;clientMappingReadiness=null;clientMappingReadinessRequest=null;document.body.classList.add('workspace-active');$('#signin').hidden=true;$('#workspace').hidden=false;$('#uatScopeNotice').hidden=!data.uat_client_scope;$('#account').innerHTML=`<span>${esc(data.me.full_name)}</span><button id="logout">Sign out</button>`;$('#logout').onclick=()=>presence.requestLogout();if(canArea('communications')&&canUseAction(data.me.restricted_rights,{action:'discussion_list'}))messenger.start();else messenger.stop();
+async function loadNow({waitForPresence=false,workspaceModules=[],...requestOptions}={}){
+ const route=workspaceRoute(activeWorkspaceHash??location.hash)||{view:'home'};
+ const wanted=mergeWorkspaceModules(data?.workspace_modules,mergeWorkspaceModules(modulesForView(route.view),workspaceModules));
+ data=await request({action:'workspace',workspace_modules:wanted},requestOptions);registerExtras.clear();clientProfileRequest=null;syncViewStaff();clientPage=null;clientMappingReadiness=null;clientMappingReadinessRequest=null;document.body.classList.add('workspace-active');$('#signin').hidden=true;$('#workspace').hidden=false;$('#uatScopeNotice').hidden=!data.uat_client_scope;$('#account').innerHTML=`<span>${esc(data.me.full_name)}</span><button id="logout">Sign out</button>`;$('#logout').onclick=()=>presence.requestLogout();if(canArea('communications')&&canUseAction(data.me.restricted_rights,{action:'discussion_list'}))messenger.start();else messenger.stop();
  $('#greeting').textContent='My workspace';$('#roleLabel').textContent=roles[data.me.category_code]+' · '+data.me.login_id;
  $('#firmFilter').innerHTML=options(data.firms.map(x=>[x.firm_id,x.firm_code+' · '+x.legal_name]),firm,'All authorised firms');
  $('.firm-picker').hidden=data.me.category_code==='INTERN';
@@ -801,7 +810,13 @@ async function editStaffAccess(staffId){
  const formEl=$('#editForm');
  formEl.addEventListener('click',e=>{const b=e.target.closest('button[data-all]');if(!b)return;const [area,group,on]=b.dataset.all.split('|');formEl.querySelectorAll(`.rightGroup[data-group="${CSS.escape(group)}"] input[name="allowed_rights"][data-in-area="${area}"]`).forEach(c=>{c.checked=on==='1';});});
 }
-function editTask(t){modal('Update assigned task',form(`<div class="full"><h3>${esc(t.task_name)}</h3><p>${esc(t.description||'')}</p>${data.task_events.filter(e=>e.task_id===t.task_id).slice(0,10).map(e=>`<small>${shortDate(e.created_at)} · ${esc(e.event_type)}: ${esc(e.reason)}</small>`).join('')}</div>`+select('status','Task status',states,t.status)+field('filing_date','Actual filing date (required for filing tasks)',t.filing_date?.slice(0,10)||'','date',`max="${today()}"`)+`<label class="full">Work note / reason (required for Blocked, Waiting on client, Paused and Cancelled)<textarea name="blocked_reason" maxlength="1000">${esc(t.blocked_reason||'')}</textarea></label>`),f=>request({...Object.fromEntries(f),action:'task_status',task_id:t.task_id,revision:t.revision}));}
+async function editTask(t){
+ if(Array.isArray(data?.workspace_modules)&&!data.workspace_modules.includes('work_history')){
+  const who=data.me.staff_id;
+  try{await load({workspaceModules:['work_history']});if(data?.me.staff_id!==who)return;t=data.tasks.find(x=>x.task_id===t.task_id);if(!t||!data.workspace_modules?.includes('work_history'))throw Error('Task details did not load.');}
+  catch(error){notice(error.message,true);return;}
+ }
+ modal('Update assigned task',form(`<div class="full"><h3>${esc(t.task_name)}</h3><p>${esc(t.description||'')}</p>${data.task_events.filter(e=>e.task_id===t.task_id).slice(0,10).map(e=>`<small>${shortDate(e.created_at)} · ${esc(e.event_type)}: ${esc(e.reason)}</small>`).join('')}</div>`+select('status','Task status',states,t.status)+field('filing_date','Actual filing date (required for filing tasks)',t.filing_date?.slice(0,10)||'','date',`max="${today()}"`)+`<label class="full">Work note / reason (required for Blocked, Waiting on client, Paused and Cancelled)<textarea name="blocked_reason" maxlength="1000">${esc(t.blocked_reason||'')}</textarea></label>`),f=>request({...Object.fromEntries(f),action:'task_status',task_id:t.task_id,revision:t.revision}));}
 function addProject(){modal('Create draft project',form(field('project_name','Project name *','','text','required maxlength="200"')+select('client_id','Client *',data.clients.map(c=>[c.client_id,c.company_name]))+select('firm_id','Handling firm *',data.firms.map(f=>[f.firm_id,f.firm_code]))+select('service_code','Service *',data.services.map(s=>[s.service_code,s.service_name]))+select('staff_id','Initial team member',data.staff.map(s=>[s.staff_id,s.full_name]),data.me.staff_id)+`<p class="info full">This creates a draft project for the pilot. Activation requires verified onboarding and engagement approval.</p>`),f=>request({...Object.fromEntries(f),action:'project_save'}));}
 function addTask(){modal('Assign task',form(field('task_name','Task name *','','text','required maxlength="200"')+select('project_id','Project *',data.projects.map(p=>[p.project_id,p.project_name]))+select('assigned_to','Assign to an Assistant *',data.staff.filter(s=>s.category_code==='ASSISTANT'&&s.access_status!=='Inactive').map(s=>[s.staff_id,s.full_name]),'','Select an Assistant…')+`<label>Task type *<select name="task_type_id" required><option value="">Loading…</option></select></label>`+field('due_date','Due date (5:00 PM EAT)','','date','required')+`<label class="full">Instructions<textarea name="description" maxlength="2000"></textarea></label>`),f=>request({...Object.fromEntries(f),action:'task_create'}));request({action:'task_types_list'}).then(r=>{const el=document.querySelector('#editForm select[name="task_type_id"]'),types=(r.types||[]).filter(t=>(t.kind||'Task type')==='Task type'&&t.active!==false);if(!el)return;el.innerHTML=types.length?'<option value="">Choose the task type…</option>'+types.map(t=>`<option value="${esc(t.standard_id)}">${esc(t.label)}</option>`).join(''):'<option value="">No task types yet</option>';el.required=types.length>0;}).catch(()=>{});const sel=document.querySelector('#editForm select[name="assigned_to"]');if(sel){sel.required=true;const save=document.querySelector('#editForm button[type="submit"]');const sync=()=>{if(save)save.disabled=!sel.value;};sel.addEventListener('change',sync);sync();}}
 function upload(preset={}){
@@ -1086,7 +1101,7 @@ export async function activateStaffWorkspace({firmId='',signOut=false,openMessen
  if(!session.active)session=createStaffSession({storage:localStorage,send,onEnd:showSignedOut});
  firm=firmId;
  view='home';
- await load({timeoutMs:30000,waitForPresence:signOut});
+ await load({timeoutMs:WORKSPACE_READ_TIMEOUTS.workspace,waitForPresence:signOut});
  if(['Opening your secure workspace…','Opening workspace area…','Opening PCL Messenger…'].includes($('#notice').textContent))notice('');
  stopWatchingSession?.();
  stopWatchingSession=watchStaffActivity(session);
@@ -1209,6 +1224,21 @@ async function moveWorkspace(hash,{fromHistory=false,tab,period,back=false,opene
   if($('#editor').open)$('#editor').close();
   drafts?.detach();
   if(opener) returnStore.save(opener.hash,captureListState(opener.selector));
+  const requiredModules=modulesForView(to.view);
+  if(Array.isArray(data.workspace_modules)&&requiredModules.some(key=>!data.workspace_modules.includes(key))){
+   notice('Opening workspace area…');
+   try{
+    await load({workspaceModules:requiredModules,timeoutMs:WORKSPACE_READ_TIMEOUTS.workspace});
+    // The load queue can coalesce requests from a save; ensure its result covers this route.
+    if(data?.me.staff_id===account&&Array.isArray(data.workspace_modules)&&requiredModules.some(key=>!data.workspace_modules.includes(key)))
+     await load({workspaceModules:requiredModules,timeoutMs:WORKSPACE_READ_TIMEOUTS.workspace});
+    if(data?.me.staff_id!==account||activeWorkspaceHash!==oldHash)return false;
+    if(Array.isArray(data.workspace_modules)&&requiredModules.some(key=>!data.workspace_modules.includes(key)))throw Error('The requested workspace details did not load.');
+    if(!canOpenWorkspace(to.view)){restoreWorkspaceAddress();notice('This workspace area is not available to your account.',true);return false;}
+    notice('');
+   }catch(error){if(data?.me.staff_id===account){restoreWorkspaceAddress();notice(error.message||'This workspace area could not load. Please retry.',true);}return false;}
+  }
+
   const incoming=history.state?.[workspaceEntryKey];
   const index=fromHistory&&Number.isInteger(incoming)?incoming:activeWorkspaceEntry+(changed?1:0);
   if(fromHistory||changed)writeWorkspaceAddress(hash,fromHistory,index);
@@ -1298,6 +1328,7 @@ window.addEventListener('hashchange',()=>{
  void moveWorkspace(hash,{fromHistory:true,reference,back}).catch(error=>notice(error.message,true));
 });
 document.dispatchEvent(new document.defaultView.Event('pcl-staff-pilot-ready'));
+
 
 
 

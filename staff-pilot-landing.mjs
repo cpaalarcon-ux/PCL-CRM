@@ -1,3 +1,4 @@
+import {retryWorkspaceRead,WORKSPACE_READ_TIMEOUTS} from './staff-workspace-read-policy.mjs';
 import {createStaffSession,watchStaffActivity} from './staff-session.mjs?v=20261103-idle-timeout-v1';
 import {WORKSPACE_AREAS,WORKSPACE_ROLES} from './staff-nav.mjs?v=20261211-people-v1&codes=1';
 import {clearWorkspaceTiming,recordAreaOpening,recordWorkspaceTiming} from './staff-workspace-timing.mjs?v=20261125-v2';
@@ -61,16 +62,21 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
    void trackPresence();
   }
  }
- async function request(payload,timeoutMs=15000){
-  const context=await session.beforeRequest();
-  try{
-   const result=await send(payload,{headers:context.headers,timeoutMs});
-   session.accept(context);
-   return result;
-  }catch(error){
-   session.reject(context,error);
-   throw error;
-  }
+ async function request(payload,timeoutMs=WORKSPACE_READ_TIMEOUTS[payload.action]||15000){
+  let firstSession;
+  return retryWorkspaceRead(payload,async()=>{
+   const context=await session.beforeRequest();
+   if(firstSession&&firstSession!==context.session_id)throw Error('Your session changed. Please open the workspace again.');
+   firstSession=context.session_id;
+   try{
+    const result=await send(payload,{headers:context.headers,timeoutMs});
+    session.accept(context);
+    return result;
+   }catch(error){
+    session.reject(context,error);
+    throw error;
+   }
+  });
  }
  async function trackPresence(){
   if(!opening&&session.active)try{attendance=(await request({action:'presence_heartbeat'})).attendance;}catch{/* Presence can recover on the next heartbeat. */}
@@ -183,3 +189,4 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
  requestAnimationFrame(()=>requestAnimationFrame(openRequestedArea));
  return {end:()=>{if(!events.signal.aborted)session.end();}};
 }
+
