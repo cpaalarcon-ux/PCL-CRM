@@ -24,7 +24,7 @@
     element.className = error ? 'error' : '';
   }
 
-  async function send(payload, { headers: extra = {}, timeoutMs = 0 } = {}) {
+  async function send(payload, { headers: extra = {}, timeoutMs = 0, blob = false } = {}) {
     const headers = { apikey: KEY, 'x-region': 'ap-south-1', 'Content-Type': 'application/json', ...extra };
     const controller = timeoutMs ? new AbortController() : null;
     let timer;
@@ -46,7 +46,7 @@
       const result = await response.json().catch(() => ({}));
       throw Object.assign(Error(result.error || 'The request failed.'), { status: response.status });
     }
-    return response.json();
+    return blob ? response.blob() : response.json();
   }
 
   function readSavedSession() {
@@ -146,7 +146,11 @@
     try {
       const {mountStaffLanding}=await import('./staff-pilot-landing.mjs?v=20261125-v2&fold=20261125-v1&register=20261125-v2&followups=1&home=1');
       try{
-        landing=await mountStaffLanding({send,notice,openFullWorkspace,reportWorkspaceError,sessionEnded,started,mode});
+        landing=await mountStaffLanding({send,notice,openFullWorkspace,reportWorkspaceError,sessionEnded,started,mode,
+          uploadFile:async(form,headers,options)=>{
+            const {postMessengerFile}=await import('./staff-messenger-upload.mjs');
+            return postMessengerFile(API,{...headers,apikey:KEY,'x-region':'ap-south-1','x-erp-upload-kind':'messenger'},form,options);
+          }});
       }catch(error){
         // The frontend can deploy before the backend adds the landing action.
         if(![403,404].includes(error.status))throw error;
@@ -349,6 +353,7 @@
   if (hasSession) void openWorkspace();
   void checkRelease();
 })();
+
 
 
 

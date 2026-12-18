@@ -1,0 +1,66 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {workspaceSections,workspaceReadSection,sectionAllowed,financeSectionPayload,FINANCE_KEYS} from '../supabase/functions/staff-workspace-v12/workspace-section-data.mjs';
+import {applySectionData,sectionsForView,mergeSectionData,needsFinanceData,sameWorkspaceRelease,sectionFresh} from '../staff-section-data.mjs';
+import {retryWorkspaceRead} from '../staff-workspace-read-policy.mjs';
+import {defaultStaffAreas} from '../staff-access-control.mjs';
+
+test('section selection is explicit and rejects unknown or malformed data',()=>{
+ assert.equal(workspaceSections(undefined),null);
+ assert.deepEqual([...workspaceSections([])],[]);
+ assert.deepEqual([...workspaceSections(['client_proposals','client_proposals'])],['client_proposals']);
+ for(const value of [null,'finance_registers',['arbitrary'],[{}]])assert.throws(()=>workspaceSections(value));
+ for(const value of [null,undefined,['work_history'],'__proto__','constructor','unknown'])assert.throws(()=>workspaceReadSection(value));
+ assert.equal(workspaceReadSection('work_history'),'work_history');
+});
+test('five roles retain area checks and restrictions',()=>{
+ for(const role of ['PARTNER','MANAGER','SUPERVISOR','ASSISTANT','INTERN']){
+  const areas=defaultStaffAreas(role);
+  assert.equal(sectionAllowed('finance_registers',role,areas),['PARTNER','MANAGER'].includes(role));
+  assert.equal(sectionAllowed('client_proposals',role,areas),role!=='INTERN');
+  assert.equal(sectionAllowed('client_proposals',role,areas,['client.view']),false);
+  assert.equal(sectionAllowed('work_history',role,areas),true);
+  assert.equal(sectionAllowed('document_history',role,areas.filter(a=>a!=='projects')),false);
+ }
+ assert.equal(sectionAllowed('finance_registers','MANAGER',[]),false);
+});
+const snapshot=()=>({me:{staff_id:'S1',category_code:'MANAGER',allowed_areas:['billing_wip','projects'],restricted_rights:['receipt.view']},firms:[{firm_id:'F1'},{firm_id:'F2'}],suite:{contacts:['existing']},workspace_sections:[],workspace_modules:[]});
+const context={staff_id:'S1',category_code:'MANAGER',allowed_areas:['projects','billing_wip'],restricted_rights:['receipt.view'],firm_ids:['F2','F1']};
+test('only explicit section data merges; wrong actor, changed grants or scope and incomplete payload fail closed',()=>{
+ const s=snapshot(),suite=financeSectionPayload({invoices:[{invoice_id:'fictional'}],contacts:['not part of finance']});
+ assert.deepEqual(Object.keys(suite),FINANCE_KEYS);
+ for(const override of [{staff_id:'S2'},{category_code:'ASSISTANT'},{firm_ids:['F3']},{allowed_areas:['projects']},{restricted_rights:[]},{suite:{invoices:[]}}]){
+  const before=structuredClone(s);
+  assert.throws(()=>applySectionData(s,{...context,section:'finance_registers',suite,...override},'finance_registers'));
+  assert.deepEqual(s,before);
+ }
+ applySectionData(s,{...context,section:'finance_registers',suite:{...suite,contacts:['not accepted']}},'finance_registers');
+ assert.deepEqual(s.suite.contacts,['existing']);
+ assert.deepEqual(s.workspace_sections,['finance_registers']);
+ assert.deepEqual(s.suite.payments,[]);
+ applySectionData(s,{...context,section:'work_history',history:{work_periods:[],work_period_tasks:[],task_events:[],workbook_batches:['not accepted']}},'work_history');
+ assert.deepEqual(s.workspace_modules,['work_history']);assert.equal(s.workbook_batches,undefined);
+});
+test('route requests are explicit, and only safe reads retry',async()=>{
+ assert.deepEqual(sectionsForView('home'),[]);
+ assert.deepEqual(sectionsForView('clients'),[]);
+ assert.deepEqual(sectionsForView('finance'),['finance_registers']);
+ assert.deepEqual(mergeSectionData(['client_proposals'],['finance_registers']),['finance_registers','client_proposals']);
+ assert.ok(needsFinanceData('invoice-edit'));
+ let attempts=0;
+ assert.equal(await retryWorkspaceRead({action:'workspace_section'},()=>{if(!attempts++)throw Object.assign(Error('temporary'),{status:503});return 'ok';},{delay:async()=>{}}),'ok');
+ assert.equal(attempts,2);
+ attempts=0;
+ await assert.rejects(retryWorkspaceRead({action:'invoice_save'},()=>{attempts++;throw Object.assign(Error('temporary'),{status:503});},{delay:async()=>{}}));
+ assert.equal(attempts,1);
+});
+
+test('section cache expires and release identity mismatches fail closed',()=>{
+ const commit='a'.repeat(40),build='example';
+ assert.equal(sameWorkspaceRelease({commit,build},commit,build),true);
+ assert.equal(sameWorkspaceRelease({commit:'b'.repeat(40),build},commit,build),false);
+ assert.equal(sameWorkspaceRelease({commit,build:'outdated'},commit,build),false);
+ assert.equal(sectionFresh(1,300000),true);
+ assert.equal(sectionFresh(1,300001),false);
+ assert.equal(sectionFresh(undefined),false);
+});

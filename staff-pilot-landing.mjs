@@ -25,12 +25,14 @@ function paintWork(work){
  </section>`;
 }
 
-export async function mountStaffLanding({send,notice,openFullWorkspace,reportWorkspaceError,sessionEnded,started,mode}){
+export async function mountStaffLanding({send,notice,openFullWorkspace,reportWorkspaceError,sessionEnded,started,mode,uploadFile}){
  const events=new AbortController();
  const hiddenUntilOpen=[$('.workspace-search')];
+ let messengerModule,messengerContext,messenger;
  let data,stopWatching,heartbeatTimer,attendance=null,changingFirm=0,opening=false;
  const session=createStaffSession({storage:localStorage,send,onEnd:message=>{
   clearWorkspaceTiming();
+  messengerModule?.releaseGlobalMessenger(messengerContext);
   dispose();
   document.body.classList.remove('workspace-active');
   $('#workspace').hidden=true;
@@ -45,6 +47,7 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
  };
  function dispose(){
   events.abort();
+  messengerModule?.releaseGlobalMessenger(messengerContext);
   pauseActivity();
   hiddenUntilOpen.forEach(element=>{element.hidden=false;});
   setNav(false);
@@ -62,21 +65,45 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
    void trackPresence();
   }
  }
- async function request(payload,timeoutMs=WORKSPACE_READ_TIMEOUTS[payload.action]||15000){
+ async function request(payload,options={}){
+  const {timeoutMs=WORKSPACE_READ_TIMEOUTS[payload.action]||15000,blob=false}=typeof options==='number'?{timeoutMs:options}:options;
   let firstSession;
   return retryWorkspaceRead(payload,async()=>{
    const context=await session.beforeRequest();
    if(firstSession&&firstSession!==context.session_id)throw Error('Your session changed. Please open the workspace again.');
    firstSession=context.session_id;
    try{
-    const result=await send(payload,{headers:context.headers,timeoutMs});
+    const result=await send(payload,{headers:context.headers,timeoutMs,blob});
     session.accept(context);
     return result;
    }catch(error){
     session.reject(context,error);
     throw error;
    }
-  });
+  },{enabled:!blob});
+ }
+ async function startMessenger(open=false){
+  if(!data.me.can_open_messenger||events.signal.aborted)return;
+  try{
+   messengerModule??=await import('./staff-global-messenger.mjs');
+   if(events.signal.aborted||opening||!session.check())return;
+   messengerContext??={
+    data:()=>events.signal.aborted?null:data,
+    request,notice,
+    openTask:id=>void openSection(url('task',id)),
+    openProject:id=>void openSection(url('project',id)),
+    canFollowup:()=>false, // work-linked followups are enabled by the full workspace adapter
+    uploadMessenger:async(attachment,channelId,options)=>{
+     const form=new FormData();
+     form.set('file',attachment.file);form.set('attachment_id',attachment.id);form.set('channel_id',channelId);
+     const context=await session.beforeRequest();
+     try{const result=await uploadFile(form,context.headers,options);session.accept(context);return result;}
+     catch(error){session.reject(context,error);throw error;}
+    }
+   };
+   messenger=messengerModule.bindGlobalMessenger(messengerContext,true);
+   if(open)messenger.open();
+  }catch{if(open)notice('PCL Messenger could not load. Retry without leaving Home.',true);}
  }
  async function trackPresence(){
   if(!opening&&session.active)try{attendance=(await request({action:'presence_heartbeat'})).attendance;}catch{/* Presence can recover on the next heartbeat. */}
@@ -86,7 +113,7 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
   $('#roleLabel').textContent=`${WORKSPACE_ROLES[me.category_code]} · ${me.login_id}`;
   $('#greeting').textContent='My workspace';
   $('#account').innerHTML=`<span>${esc(me.full_name)}</span><button type="button" data-landing-signout>Sign out</button>`;
-  $('#messenger').innerHTML=me.can_open_messenger?'<button type="button" class="messenger-button" data-landing-messenger>PCL Messenger</button>':'';
+  if(!messenger?.isMounted())$('#messenger').innerHTML=me.can_open_messenger?'<button type="button" class="messenger-button" data-landing-messenger>PCL Messenger</button>':'';
   $('#firmFilter').replaceChildren(new Option('All authorised firms',''),...firms.map(f=>new Option(`${f.firm_code} · ${f.legal_name}`,f.firm_id)));
   $('#firmFilter').value=firm_id||'';
   $('.firm-picker').hidden=me.category_code==='INTERN';
@@ -122,6 +149,7 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
    if(previousHash!==hash)history.replaceState(null,'',previousHash||location.pathname+location.search);
    opening=false;
    watchActivity();
+   void startMessenger();
    const needsRefresh=error?.phase==='module-import'||error?.code==='RELEASE_MISMATCH';
    notice((error?.code==='RELEASE_MISMATCH'?'A PCL Nexus update is available. Refresh to open your workspace.':openMessenger?'PCL Messenger could not load. You can stay on Home or retry.':'This workspace area could not load. You can stay on Home or retry.')+' Support code: '+code,true);
    const retry=document.createElement('button');
@@ -149,7 +177,7 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
   event.stopImmediatePropagation();
   if(control.id==='navToggle'){setNav(!document.body.classList.contains('nav-open'));return;}
   if(control.id==='navBackdrop'){setNav(false);return;}
-  if(control.hasAttribute('data-landing-messenger')){void openSection('#view=home',false,true);return;}
+  if(control.hasAttribute('data-landing-messenger')){void startMessenger(true);return;}
   if(control.id==='areasHome'||control.matches('#sideNav a[aria-current]')){setNav(false);$('#areasLauncher').scrollIntoView?.();return;}
   if(control.hasAttribute('data-landing-signout')){
    if(attendance?.clock_in&&!attendance.clock_out)void openSection('#view=home',true);
@@ -170,7 +198,9 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
    const next=await request({action:'workspace_landing',firm_id:event.target.value});
    if(sequence!==changingFirm||events.signal.aborted)return;
    data=next;
+   if(!next.me.can_open_messenger)messengerModule?.releaseGlobalMessenger(messengerContext);
    paint();
+   void startMessenger();
    notice('');
   }catch(error){
    if(sequence!==changingFirm||events.signal.aborted)return;
@@ -185,8 +215,10 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
  }
  window.addEventListener('hashchange',openRequestedArea,options);
  watchActivity();
+ void startMessenger();
  // Let Home paint before importing the full workspace for a saved link.
  requestAnimationFrame(()=>requestAnimationFrame(openRequestedArea));
  return {end:()=>{if(!events.signal.aborted)session.end();}};
 }
+
 

@@ -6,7 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {PGlite} from '@electric-sql/pglite';
-import {readWorkspace} from '../supabase/functions/staff-workspace-v12/workspace-read.ts';
+import {readWorkspace,readWorkspaceHistory} from '../supabase/functions/staff-workspace-v12/workspace-read.ts';
 import {scopeWorkspaceRecords} from '../supabase/functions/staff-workspace-v12/staff-access-control.mjs';
 const fixture=`
 create schema erp_private;
@@ -139,6 +139,13 @@ test('five fictional roles retain RLS, bounded data shapes, and on-demand histor
     assert.equal(has('C18'),true,'duplicate posted journals must not duplicate client records');
    }
    const full=await readWorkspace(tx,actor,new Set(['work_history','document_history']));
+   const work=scopeWorkspaceRecords(await readWorkspaceHistory(tx,actor,'work_history'),role,staffId);
+   const documents=scopeWorkspaceRecords(await readWorkspaceHistory(tx,actor,'document_history'),role,staffId);
+   const scopedFull=scopeWorkspaceRecords(full,role,staffId);
+   const stable=rows=>rows.map(row=>JSON.stringify(row)).sort();
+   for(const key of ['work_periods','work_period_tasks','task_events'])assert.deepEqual(stable(work[key]),stable(scopedFull[key]),role+' independent '+key);
+   assert.deepEqual(stable(documents.workbook_batches),stable(scopedFull.workbook_batches),role+' independent document history');
+   assert.deepEqual(work.workbook_batches,[]);assert.deepEqual(documents.task_events,[]);
    await db.exec('commit');
    for(const key of ['work_periods','work_period_tasks','task_events','workbook_batches'])assert.deepEqual(compact[key],[],role+' '+key);
    assert.ok(full.work_periods.length>0&&full.task_events.length>0&&full.workbook_batches.length>0,role);
@@ -153,3 +160,4 @@ test('five fictional roles retain RLS, bounded data shapes, and on-demand histor
   }
  }finally{await db.close();}
 });
+

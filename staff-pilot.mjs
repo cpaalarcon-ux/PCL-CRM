@@ -1,3 +1,4 @@
+import {sectionsForView,mergeSectionData,applySectionData,HISTORY_DATA,sameSectionAccess,sameWorkspaceRelease,sectionFresh} from './staff-section-data.mjs';
 import {modulesForView,mergeWorkspaceModules,retryWorkspaceRead,workspaceReadTransportError,WORKSPACE_READ_TIMEOUTS} from './staff-workspace-read-policy.mjs';
 import {retentionNote} from './document-retention-view.mjs';
 import {clearWorkspaceTiming,recordAreaOpening,recordWorkspaceTiming,summarizeWorkspaceTiming,timingRows} from './staff-workspace-timing.mjs?v=20261125-v2';
@@ -14,7 +15,7 @@ import {createMonthWorkUI} from './staff-month-work.mjs?v=20261125-month-v2';
 import {createImprovementUI} from './staff-improvements.mjs?v=20261119-drafts2-v1&nostock=20261211&itax=1&returns=1&addr=1&onb=20261209-onb&screen=20261211-v1&team=20261212-v2&bulk=20261126-v1&names=20261127-v1&min=20261127-v1&screen=20261127-v1&ready=20261127-v1&charts=20261128-v1&letters=20261128-v1&ops=20261128-v1&run=20261128-v3&batch=20261128-v1&accept=20261128-v1&glance=20261130-v5&setup=20261130-v2&clientqueue=20261130-v1&subopt=20261130-v2&listtransfer=2&setupassignments=1&intake=1&activity-review=1&readiness=1&monthly-tax=1&self-approval=1';
 import {createProcedureUI} from './staff-procedures.mjs?v=20261121-folder-v1';
 import {workspaceRoute,taskWorkspace} from './staff-task-workspace.mjs?v=20261119-nav-v1&rev=20261119-2904&single=20261125-v1&tax=1&codes=1';
-import {needsWorkspaceConfirmation,workspaceContext,workspaceRecordMatches,workspaceScopeHash} from './staff-workspace-navigation.mjs?v=20261125-v1&tax=1';
+import {workspaceContext,workspaceRecordMatches,workspaceScopeHash} from './staff-workspace-navigation.mjs?v=20261125-v1&tax=1';
 import {returnLabel,chooseReturn,createReturnStore} from './staff-return-state.mjs?v=20261119-nav-v1';
 import {clientProfile} from './staff-client-profile.mjs?v=20261121-und-v1&rev=20261119-nav&vault=20261122-v1&fold=20261125-v1&status=20261127-v1&glance=20261130-v5&vault=20261130-v1&tabs5=1&itax=1&returns=1&addr=1';
 import {createTeamQueueUI} from './staff-team-queue.mjs?v=20261214-tq-v1';
@@ -39,7 +40,7 @@ import {pendingTaxMonthsHtml} from './staff-obligation-check.mjs?v=20261214-mont
 import {staffReadRequestUrl} from './staff-read-routing.mjs?v=20261124-mumbai-v1';
 import {watchSetupLinks,setupExpiryText} from './staff-setup-links.mjs';
 import {createWorkspaceUI} from './staff-workspace-v6.mjs?v=20261119-drafts2-v1&rev=20261119-2906&workload=20261122-v1&bulk=20261122-v1&team=20261212-v2&fold=20261125-v1&single=20261125-v1&hours=20261126-v2&status=20261127-v1&monthwork=2&transaction-import=1&itax-purchases=1&prior-period=5&credit-note-review=1&wn=1&intake=1&activity-defaults=1&people=1&monthly-tax=1';
-import {createMessenger} from './staff-messenger.mjs?v=20270101-comms-v1&followups=3&gcall=1&groups=1&jc=1&toast=1&sounds=1&push=4&social=account-scope-1';
+import {globalMessenger,bindGlobalMessenger,releaseGlobalMessenger} from './staff-global-messenger.mjs';
 import {postMessengerFile} from './staff-messenger-upload.mjs?v=20261119-workspace';
 import {createSuiteUI} from './staff-suite.mjs?v=20261119-fixes-v1&rev=20261119-legal&access=20261119-2906&wf=20261206-invoice-review&cn=20261207-credit-notes&rs=20261208-reset&bf=20261210-starter-proposals&review=20261122-v1&bulk=20261122-v1&imp=20261124-v1&fold=20261125-v1&single=20261125-v1&followups=1&status=20261127-v1&vault=20261130-v1&prior=20261127-v1&retention=2&team=1&guides=2&ownerpin=1&disc=1&costs=1&credit-claim=1&letter=1&nav=20261211-related&calm=1&codes=1&finance-records=1&comms=20261215-v1&invoice-summary=20261217-v1&taxarea=20261217-v9';
 import {createWorkQueueUI} from './staff-work-queue.mjs?v=20261119-draft-v1&rev=20261119-2903';
@@ -88,7 +89,7 @@ const options=(items,value,blank='Choose…')=>`<option value="">${esc(blank)}</
 let lastRoute=null,activeWorkspaceHash=null,activeWorkspaceEntry=0,workspaceSwitchPending=false;
 function notice(message,error=false){$('#notice').textContent=message;$('#notice').className=error?'error':'';}
 function signedOut(message=''){session.end(message);}
-function showSignedOut(message=''){drafts?.detach();drafts?.clearAsides();activeWorkspaceHash=null;lastRoute=null;clearWorkspaceTiming();timingTargets.clear();registerExtras.clear();clientProfileRequest=null;data=null;navFlags={forensic:false,mlro:false};forensicMenuAt=0;mlroMenuAt=0;navBadges={};navOpenFor='';navBadgeAt=0;cardFlags=new Map();cardWip=new Map();workReady=new Map();workReadyLoaded=false;workReadyFailed=false;cardFacts.key='';cardFacts.at=0;document.body.classList.remove('nav-open');presence?.clear();if(typeof bell!=='undefined')bell.paint();if(typeof holidaysUI!=='undefined')holidaysUI.reset();if(typeof suite!=='undefined')suite.chat?.clear();if(typeof messenger!=='undefined')messenger.stop();document.body.classList.remove('workspace-active');$('#workspace').hidden=true;$('#signin').hidden=false;$('#account').replaceChildren();$('#content').replaceChildren();if($('#workspaceSearch'))$('#workspaceSearch').value='';if($('#workspaceSearchResults')){$('#workspaceSearchResults').replaceChildren();$('#workspaceSearchResults').hidden=true;}$('#editor').close();$('#editorBody').replaceChildren();if(message)notice(message,true);document.dispatchEvent(new CustomEvent('pcl-staff-session-ended',{detail:message}));}
+function showSignedOut(message=''){drafts?.detach();drafts?.clearAsides();activeWorkspaceHash=null;lastRoute=null;clearWorkspaceTiming();timingTargets.clear();registerExtras.clear();clientProfileRequest=null;data=null;navFlags={forensic:false,mlro:false};forensicMenuAt=0;mlroMenuAt=0;navBadges={};navOpenFor='';navBadgeAt=0;cardFlags=new Map();cardWip=new Map();workReady=new Map();workReadyLoaded=false;workReadyFailed=false;cardFacts.key='';cardFacts.at=0;document.body.classList.remove('nav-open');presence?.clear();if(typeof bell!=='undefined')bell.paint();if(typeof holidaysUI!=='undefined')holidaysUI.reset();if(typeof suite!=='undefined')suite.chat?.clear();if(typeof messengerContext!=='undefined')releaseGlobalMessenger(messengerContext);document.body.classList.remove('workspace-active');$('#workspace').hidden=true;$('#signin').hidden=false;$('#account').replaceChildren();$('#content').replaceChildren();if($('#workspaceSearch'))$('#workspaceSearch').value='';if($('#workspaceSearchResults')){$('#workspaceSearchResults').replaceChildren();$('#workspaceSearchResults').hidden=true;}$('#editor').close();$('#editorBody').replaceChildren();if(message)notice(message,true);document.dispatchEvent(new CustomEvent('pcl-staff-session-ended',{detail:message}));}
 async function send(p,{file=false,blob=false,uploadKind='',headers:extra={},timeoutMs=0}={}){
  const headers={apikey:KEY,'x-region':'ap-south-1',...extra};if(uploadKind)headers['x-erp-upload-kind']=uploadKind;if(!file)headers['Content-Type']='application/json';
  const api=!file&&!blob&&data&&extra.Authorization?staffReadRequestUrl(API,p?.action,readRoutePreference()||defaultReadRoute()):API;
@@ -165,14 +166,15 @@ async function request(p,{auth=true,...options}={}){
   catch(cause){session.reject(ctx,cause);throw cause;}
  },{enabled:!options.file&&!options.blob&&!options.uploadKind});if(/^(?:kra_|incoming_)/.test(String(p?.action||''))||options.uploadKind==='incoming')cardFacts.at=0;if(/^(?:compliance_|edd_|kyc_|engagement_|project_|client_save|client_setup_|client_status_policy_set)/.test(String(p?.action||'')))cardFacts.at=0;
   if(/^incoming_(accept|archive|kyc_approve|choose_client|set_handling)$/.test(String(p?.action||''))||options.uploadKind==='incoming')setTimeout(()=>refreshNavBadges(true),500);{const again=alreadyImportedNote(result,action);if(again)setTimeout(()=>notice(again),0);}return result;}
- catch(cause){error=true;if(!['workspace','workspace_landing','release_info'].includes(action)&&isConnectionDrop(cause))throw Object.assign(Error(connectionDropMessage(action)),{cause,connection_dropped:true});throw cause;}
+ catch(cause){error=true;if(!['workspace','workspace_landing','workspace_section','workspace_context','release_info'].includes(action)&&isConnectionDrop(cause))throw Object.assign(Error(connectionDropMessage(action)),{cause,connection_dropped:true});throw cause;}
  finally{if(started!==null&&data?.me.staff_id===staffId)recordWorkspaceTiming(action,{started,role,area,error});}
 }
 const load=createLoadQueue(options=>loadNow(options));
 async function loadNow({waitForPresence=false,workspaceModules=[],...requestOptions}={}){
  const route=workspaceRoute(activeWorkspaceHash??location.hash)||{view:'home'};
  const wanted=mergeWorkspaceModules(data?.workspace_modules,mergeWorkspaceModules(modulesForView(route.view),workspaceModules));
- data=await request({action:'workspace',workspace_modules:wanted},requestOptions);registerExtras.clear();clientProfileRequest=null;syncViewStaff();clientPage=null;clientMappingReadiness=null;clientMappingReadinessRequest=null;document.body.classList.add('workspace-active');$('#signin').hidden=true;$('#workspace').hidden=false;$('#uatScopeNotice').hidden=!data.uat_client_scope;$('#account').innerHTML=`<span>${esc(data.me.full_name)}</span><button id="logout">Sign out</button>`;$('#logout').onclick=()=>presence.requestLogout();if(canArea('communications')&&canUseAction(data.me.restricted_rights,{action:'discussion_list'}))messenger.start();else messenger.stop();
+ const wantedSections=mergeSectionData(data?.workspace_sections,sectionsForView(route.view));
+ data=await request({action:'workspace',workspace_modules:wanted,workspace_sections:wantedSections},requestOptions);sectionLoadedAt=new Map([...(data.workspace_modules||[]),...(data.workspace_sections||[])].map(key=>[key,Date.now()]));registerExtras.clear();clientProfileRequest=null;syncViewStaff();clientPage=null;clientMappingReadiness=null;clientMappingReadinessRequest=null;document.body.classList.add('workspace-active');$('#signin').hidden=true;$('#workspace').hidden=false;$('#uatScopeNotice').hidden=!data.uat_client_scope;$('#account').innerHTML=`<span>${esc(data.me.full_name)}</span><button id="logout">Sign out</button>`;$('#logout').onclick=()=>presence.requestLogout();bindGlobalMessenger(messengerContext,canArea('communications')&&canUseAction(data.me.restricted_rights,{action:'discussion_list'}));
  $('#greeting').textContent='My workspace';$('#roleLabel').textContent=roles[data.me.category_code]+' · '+data.me.login_id;
  $('#firmFilter').innerHTML=options(data.firms.map(x=>[x.firm_id,x.firm_code+' · '+x.legal_name]),firm,'All authorised firms');
  $('.firm-picker').hidden=data.me.category_code==='INTERN';
@@ -182,6 +184,31 @@ async function loadNow({waitForPresence=false,workspaceModules=[],...requestOpti
  if(view==='clientfile'&&clientProfileRequest?.id===selectedClient)await clientProfileRequest.promise;
  if(reference&&view==='communications')await openCommunicationReference(reference);
  if(waitForPresence)await presence.refresh();else void presence.refresh();}
+const sectionPending=new WeakMap();
+let sectionLoadedAt=new Map();
+async function ensureWorkspaceSection(section){
+ const before=data;
+ if(!before||!Array.isArray(before.workspace_sections))return;
+ const history=Object.hasOwn(HISTORY_DATA,section);
+ if(section==='client_proposals'&&(!before.me.allowed_areas.includes('clients')||(before.me.restricted_rights||[]).includes('client.view')))return;
+ if((history?before.workspace_modules:before.workspace_sections)?.includes(section)&&sectionFresh(sectionLoadedAt.get(section)))return;
+ if(history&&!before.me.allowed_areas.includes('projects')){
+  // Legacy workspace requests returned empty history when Projects was denied.
+  for(const key of HISTORY_DATA[section])before[key]=[];
+  before.workspace_modules=[...new Set([...(before.workspace_modules||[]),section])];return;
+ }
+ // Legacy responses contain all groups; modern responses mark loaded groups,
+ // including a genuinely empty register, explicitly.
+ const bySection=sectionPending.get(before)||new Map();sectionPending.set(before,bySection);
+ if(bySection.has(section))return bySection.get(section);
+ const pending=(async()=>{
+  const result=await request({action:'workspace_section',section});
+  if(data!==before)throw Error('The workspace changed while loading. Retry the section.');
+  if(!sameWorkspaceRelease(result,document.documentElement.dataset.releaseCommit,document.documentElement.dataset.build))throw Error('A Nexus update is available. Refresh before opening this section.');
+  applySectionData(before,result,section);sectionLoadedAt.set(section,Date.now());
+ })().finally(()=>bySection.delete(section));
+ bySection.set(section,pending);return pending;
+}
 let viewStaff=VS_DEFAULT,viewStaffOpts=null,viewStaffFor='';
 function paintStaffPicker(){const w=$('#staffPicker');if(!w)return;const ok=hasPicker(viewStaffOpts);w.hidden=!ok;$('#staffFilter').innerHTML=ok?pickerOptions(viewStaffOpts,esc,viewStaff,data.me.staff_id):'';}
 async function loadViewStaff(){const who=data.me.staff_id;viewStaffFor=who;try{const o=await request({action:'view_staff_options'});if(viewStaffFor!==who)return;viewStaffOpts=o;}catch{viewStaffOpts=null;}paintStaffPicker();if(['time','team','projects','task'].includes(view))render();}
@@ -276,7 +303,7 @@ function home(){if(data.me.category_code==='ADMIN')return `<section class="card"
 
 
 function bindWorkspaceSearch(){const input=$('#workspaceSearch');if(!input)return;input.oninput=()=>{const q=input.value.trim().toLowerCase(),out=$('#workspaceSearchResults');if(q.length<2){out.replaceChildren();out.hidden=true;return;}const matches=[];
- for(const c of filtered().clients)if((c.company_name+' '+(c.kra_pin||'')).toLowerCase().includes(q))matches.push({text:'Client · '+c.company_name,html:`<button data-view="clients">${esc(c.company_name)}</button>`});
+ for(const c of filtered().clients)if((c.company_name+' '+(c.kra_pin||'')).toLowerCase().includes(q))matches.push({text:'Client · '+c.company_name,html:`<button data-client-open="${esc(c.client_id)}">${esc(c.company_name)}</button>`});
  for(const p of filtered().projects)if(!p.client_hold&&p.project_name.toLowerCase().includes(q))matches.push({text:'Project · '+p.project_name,html:`<button data-search-project="${p.project_id}">${esc(p.project_name)}</button>`});
  for(const t of filtered().tasks)if(t.task_name.toLowerCase().includes(q))matches.push({text:'Task · '+t.task_name,html:`<button data-task="${t.task_id}">${esc(t.task_name)}</button>`});
  for(const i of data.suite.invoices||[])if((i.invoice_number+' '+i.description+' '+clientName(i.client_id)).toLowerCase().includes(q))matches.push({text:'Billing invoice',html:`<button data-suite="invoice-view" data-id="${i.invoice_id}">${esc(i.invoice_number||i.description)}</button>`});
@@ -454,7 +481,7 @@ function clients(){
  return assistantLockBanner(data,esc)+`<div class="actions clients-tools"><button type="button" data-suite="roll-continue">Continue setup</button></div><div class="card client-workspace">
   <div class="section-head"><h2>Clients</h2><div class="actions">${nextAction}${addClientButton(data,'add')}</div></div>
   ${setupTools}
-  ${proposalsCard(data,esc,staffName)}
+  ${Array.isArray(data.workspace_sections)&&!data.workspace_sections.includes('client_proposals')&&!data.me.restricted_rights?.includes('client.view')?'<div class="actions"><button type="button" class="secondary" data-load-client-proposals>Open proposals</button></div>':proposalsCard(data,esc,staffName)||(data.workspace_sections?.includes('client_proposals')?'<p class="muted">No proposals to display.</p>':'')}
   <details class="settings-fold section-space" id="clientRegister" data-preserve-open open><summary id="clientRegisterSummary">Client register${Number.isFinite(total)?` <span class="badge info">${total} client${total===1?'':'s'}</span>`: ''}</summary>
    <div class="client-register-${layout}">
     <div class="client-register-quick"><input class="search" id="search" type="search" placeholder="Search client name or PIN" aria-label="Search clients" value="${leaderView?esc(clientQuery.q):''}">${viewSwitch(layout,false)}</div>
@@ -974,6 +1001,7 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button,a[d
  if(b.dataset.clientSetup)await improvements.client(b.dataset.clientSetup);
  if(b.dataset.setupGuide)await setupGuide.open(b.dataset.setupGuide);
  if(b.hasAttribute('data-client-profile-retry')){clientProfileRequest=null;render();return;}
+ if(b.hasAttribute('data-load-client-proposals')){b.disabled=true;try{await ensureWorkspaceSection('client_proposals');if(view==='clients'){render();$('#proposalsCard')?.setAttribute('open','');}}catch(err){notice(err.message,true);b.disabled=false;}return;}
  if(b.dataset.clientOpen){await navigateWorkspace('clientfile',b.dataset.clientOpen,{tab:b.dataset.clientTab});return;}
  if(b.dataset.cprofileTab){clientTab=b.dataset.cprofileTab;render();return;}
  if(b.dataset.cregPage){clientQuery.page=Math.max(0,clientQuery.page+(b.dataset.cregPage==='next'?1:-1));clientPage=null;render();return;}
@@ -1057,10 +1085,11 @@ async function uploadMessenger(attachment,channelId,options){
   return result;
  }catch(error){session.reject(sessionContext,error);throw error;}
 }
-const messenger=createMessenger({esc,request,notice,uploadMessenger,openTask:id=>navigateWorkspace('task',id),openProject:id=>navigateWorkspace('project',id),data:()=>data,
+const messengerContext={esc,request,notice,uploadMessenger,openTask:id=>navigateWorkspace('task',id),openProject:id=>navigateWorkspace('project',id),data:()=>data,
  canFollowup:()=>!!data&&['ASSISTANT','SUPERVISOR','MANAGER','PARTNER'].includes(data.me.category_code)&&canArea('projects')
-  &&['discussion_messages','communication_followup_options','communication_followup_create','task_types_list'].every(action=>canUseAction(data.me.restricted_rights,{action}))});
-const suite=createSuiteUI({upload,$,esc,openMessage:messenger.openMessage,openClientInbox:messenger.openClientInbox,openAppsChannels:messenger.openAppsChannels,createFromMessage:messenger.createFromMessage,field,select,form,modal,request,load,notice,shortDate,badge,projectName,staffName,clientName,firmName,today,empty,data:()=>data,firm:()=>firm,filtered,render,openChartAccount:(code,options)=>v6.openCatalog(code,options),openTask:id=>navigateWorkspace('task',id),navigate:next=>navigateWorkspace(next),currentHash:()=>location.hash,goHash:h=>{history.pushState(null,'',location.pathname+location.search+h);applyWorkspaceRoute();}});
+  &&['discussion_messages','communication_followup_options','communication_followup_create','task_types_list'].every(action=>canUseAction(data.me.restricted_rights,{action}))};
+const messenger=globalMessenger();
+const suite=createSuiteUI({upload,$,esc,ensureWorkspaceSection,openMessage:messenger.openMessage,openClientInbox:messenger.openClientInbox,openAppsChannels:messenger.openAppsChannels,createFromMessage:messenger.createFromMessage,field,select,form,modal,request,load,notice,shortDate,badge,projectName,staffName,clientName,firmName,today,empty,data:()=>data,firm:()=>firm,filtered,render,openChartAccount:(code,options)=>v6.openCatalog(code,options),openTask:id=>navigateWorkspace('task',id),navigate:next=>navigateWorkspace(next),currentHash:()=>location.hash,goHash:h=>{history.pushState(null,'',location.pathname+location.search+h);applyWorkspaceRoute();}});
 bindProposals({esc,field,select,options,form,modal,request,load,notice,data:()=>data,currentFirm:()=>firm});
 bindPolicies({esc,form,modal,request,data:()=>data});
 bindDocRequests({esc,form,field,select,modal,request,data:()=>data,notice,shortDate,today,load});
@@ -1190,7 +1219,7 @@ async function confirmWorkspaceSwitch(to){
  const editorDirty=editor.open&&editorEdited&&!drafts.current()?.saved();
  if(editorDirty&&!await drafts.confirmLeave(title))return false;
  const dirtyForm=inlineWorkspaceFormChanged();
- if(!dirtyForm&&(editorDirty||!needsWorkspaceConfirmation(from,to,data)))return true;
+ if(!dirtyForm)return true;
  const confirmed=await ask(document,{title,text:dirtyForm?'Changes in this workspace have not been saved.':`The current workspace will close before ${workspaceLabel(to)} opens.`,choices:[
   {id:'stay',label:dirtyForm?'Keep editing':'Stay here'},
   {id:'switch',label:dirtyForm?'Leave without saving':'Switch area'}
@@ -1221,17 +1250,35 @@ async function moveWorkspace(hash,{fromHistory=false,tab,period,back=false,opene
   }
   if(data?.me.staff_id!==account||activeWorkspaceHash!==oldHash)return false;
   const started=performance.now();
+  // Never reuse a section after the authoritative grants or build have changed.
+  // The dirty/pending-save guard above runs first; do not delete drafts or
+  // unrelated browser storage. A fresh shell will authenticate again.
+  if(Array.isArray(data.workspace_sections)&&changed){
+   try{
+    const context=await request({action:'workspace_context'});
+    if(data?.me.staff_id!==account||activeWorkspaceHash!==oldHash)return false;
+    if(!sameSectionAccess(data,context)||!sameWorkspaceRelease(context,document.documentElement.dataset.releaseCommit,document.documentElement.dataset.build)){
+     sectionLoadedAt.clear();releaseGlobalMessenger(messengerContext);data=null;
+     $('#content').replaceChildren();$('#sideNav').replaceChildren();$('#editor').close();
+     location.replace(location.pathname+location.search+hash);location.reload();return false;
+    }
+   }catch(error){restoreWorkspaceAddress();notice(error.message||'Workspace permissions could not be revalidated.',true);return false;}
+  }
   if($('#editor').open)$('#editor').close();
   drafts?.detach();
   if(opener) returnStore.save(opener.hash,captureListState(opener.selector));
   const requiredModules=modulesForView(to.view);
-  if(Array.isArray(data.workspace_modules)&&requiredModules.some(key=>!data.workspace_modules.includes(key))){
+  if(Array.isArray(data.workspace_modules)&&requiredModules.some(key=>!data.workspace_modules.includes(key)||Array.isArray(data.workspace_sections)&&!sectionFresh(sectionLoadedAt.get(key)))){
    notice('Opening workspace area…');
    try{
-    await load({workspaceModules:requiredModules,timeoutMs:WORKSPACE_READ_TIMEOUTS.workspace});
-    // The load queue can coalesce requests from a save; ensure its result covers this route.
-    if(data?.me.staff_id===account&&Array.isArray(data.workspace_modules)&&requiredModules.some(key=>!data.workspace_modules.includes(key)))
+    if(Array.isArray(data.workspace_sections)){
+     for(const section of requiredModules)await ensureWorkspaceSection(section);
+    }else{
      await load({workspaceModules:requiredModules,timeoutMs:WORKSPACE_READ_TIMEOUTS.workspace});
+     // Preserve legacy-server compatibility, including a coalesced save.
+     if(data?.me.staff_id===account&&Array.isArray(data.workspace_modules)&&requiredModules.some(key=>!data.workspace_modules.includes(key)))
+      await load({workspaceModules:requiredModules,timeoutMs:WORKSPACE_READ_TIMEOUTS.workspace});
+    }
     if(data?.me.staff_id!==account||activeWorkspaceHash!==oldHash)return false;
     if(Array.isArray(data.workspace_modules)&&requiredModules.some(key=>!data.workspace_modules.includes(key)))throw Error('The requested workspace details did not load.');
     if(!canOpenWorkspace(to.view)){restoreWorkspaceAddress();notice('This workspace area is not available to your account.',true);return false;}
@@ -1239,6 +1286,21 @@ async function moveWorkspace(hash,{fromHistory=false,tab,period,back=false,opene
    }catch(error){if(data?.me.staff_id===account){restoreWorkspaceAddress();notice(error.message||'This workspace area could not load. Please retry.',true);}return false;}
   }
 
+  try{
+   if(to.view==='clients'&&data.workspace_sections?.includes('client_proposals')&&!sectionFresh(sectionLoadedAt.get('client_proposals'))){
+    data.proposals=[];data.workspace_sections=data.workspace_sections.filter(key=>key!=='client_proposals');
+   }
+   for(const section of sectionsForView(to.view))await ensureWorkspaceSection(section);
+   if(data?.me.staff_id!==account||activeWorkspaceHash!==oldHash)return false;
+  }catch(error){
+   if(data?.me.staff_id===account){
+    restoreWorkspaceAddress();notice(error.message||'This section did not load.',true);
+    const retry=document.createElement('button');retry.type='button';retry.textContent='Retry section';
+    retry.onclick=()=>void moveWorkspace(hash,{tab,period,back,opener,reference});
+    $('#notice').append(' ',retry);
+   }
+   return false;
+  }
   const incoming=history.state?.[workspaceEntryKey];
   const index=fromHistory&&Number.isInteger(incoming)?incoming:activeWorkspaceEntry+(changed?1:0);
   if(fromHistory||changed)writeWorkspaceAddress(hash,fromHistory,index);
@@ -1328,6 +1390,7 @@ window.addEventListener('hashchange',()=>{
  void moveWorkspace(hash,{fromHistory:true,reference,back}).catch(error=>notice(error.message,true));
 });
 document.dispatchEvent(new document.defaultView.Event('pcl-staff-pilot-ready'));
+
 
 
 

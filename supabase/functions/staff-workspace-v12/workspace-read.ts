@@ -33,7 +33,7 @@ export async function readWorkspaceLanding(tx:any,a:any,requestedFirm?:string){
    tasks:tasks.map(({open_count,overdue_count,...task}:any)=>task)};
  }
  const can_open_messenger=allowed_areas.includes('communications')&&canUseAction(base.denied_rights,{action:'discussion_list'});
- return {me:{staff_id:a.staff_id,login_id:a.login_id,full_name:a.full_name,category_code:a.category_code,allowed_areas,can_open_messenger},
+ return {me:{staff_id:a.staff_id,login_id:a.login_id,full_name:a.full_name,category_code:a.category_code,allowed_areas,restricted_rights:base.denied_rights,can_open_messenger},
   uat_client_scope:base.uat_client_scope,firms:base.firms,firm_id,my_work};
 }
 
@@ -102,3 +102,34 @@ export async function readWorkspace(tx:any,a:any,modules:ReadonlySet<string>|nul
  'workbook_batches',case when ${history}::boolean then (select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select b.* from erp_private.workbook_batches b join workspace_projects p using(project_id) where b.archived_at is null order by b.created_at desc limit 200) rows) else '[]'::jsonb end) as workspace`;return r.workspace;
 }
 
+
+
+// Read only the requested history, not the core/finance/proposal snapshots.
+// Non-leaders require the same minimal role-scope relationships and limits
+// that scopeWorkspaceRecords receives from readWorkspace. Never accept
+// project/task IDs from the browser as evidence of an assignment.
+export async function readWorkspaceHistory(tx:any,a:any,section:string){
+ const work=section==='work_history',documents=section==='document_history';
+ if(!work&&!documents)throw Error('Invalid history section.');
+ const narrow=!['PARTNER','MANAGER'].includes(a.category_code);
+ const [r]=await tx`with workspace_clients as materialized (
+   select c.client_id from erp_private.clients c where c.deleted_at is null
+ ), workspace_projects as materialized (
+   select p.project_id,p.client_id,p.created_at from erp_private.projects p join workspace_clients c using(client_id) where p.deleted_at is null
+ ), workspace_tasks as materialized (
+   select t.task_id,t.project_id,t.assigned_to,t.status,t.due_at from erp_private.tasks t join workspace_projects p using(project_id) where t.deleted_at is null
+ ), workspace_periods as materialized (
+   select w.* from erp_private.project_work_periods w join workspace_projects p using(project_id) where w.status='Open'
+ )
+ select jsonb_build_object(
+ 'projects',case when ${narrow}::boolean then (select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select project_id,client_id from workspace_projects order by created_at desc limit 500) rows) else '[]'::jsonb end,
+ 'tasks',case when ${narrow}::boolean then (select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select task_id,project_id,assigned_to,status from workspace_tasks order by (status in ('Completed','Cancelled')),due_at nulls last limit 1000) rows) else '[]'::jsonb end,
+ 'assignments',case when ${narrow}::boolean then (select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select a.project_id,a.staff_id,a.start_date,a.end_date,a.allocation_percentage from erp_private.project_assignments a join workspace_projects p using(project_id) where a.deleted_at is null) rows) else '[]'::jsonb end,
+ 'schedules',case when ${narrow}::boolean then (select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select s.project_id,s.reviewer_id from erp_private.project_schedules s join workspace_projects p using(project_id) where s.deleted_at is null) rows) else '[]'::jsonb end,
+ 'task_procedures',case when ${narrow}::boolean then (select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select w.task_id,w.project_id,w.reviewer_id,w.prepared_by from erp_private.task_procedures w join workspace_projects p using(project_id)) rows) else '[]'::jsonb end,
+ 'work_periods',case when ${work}::boolean then (select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select w.* from workspace_periods w order by w.starts_on desc limit 500) rows) else '[]'::jsonb end,
+ 'work_period_tasks',case when ${work}::boolean then (select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select l.* from erp_private.work_period_tasks l join workspace_periods w using(work_period_id)) rows) else '[]'::jsonb end,
+ 'task_events',case when ${work}::boolean then (select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select e.* from erp_private.task_events e join workspace_tasks t using(task_id) order by e.created_at desc limit 200) rows) else '[]'::jsonb end,
+ 'workbook_batches',case when ${documents}::boolean then (select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select b.* from erp_private.workbook_batches b join workspace_projects p using(project_id) where b.archived_at is null order by b.created_at desc limit 200) rows) else '[]'::jsonb end) as workspace`;
+ return r.workspace;
+}

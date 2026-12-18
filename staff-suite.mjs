@@ -1,3 +1,4 @@
+import {needsFinanceData} from './staff-section-data.mjs';
 import {createFollowupsUI} from './staff-communication-followups.mjs?v=3';
 import {AREA_NAMES as NAV_NAMES} from './staff-nav.mjs?v=20261211-people-v1&codes=1';
 import {workspaceRecordMatches} from './staff-workspace-navigation.mjs?v=20261125-v1&tax=1';
@@ -588,6 +589,7 @@ export function createSuiteUI(ctx){
  const employeeInputs=(e={})=>`<fieldset data-employee class="full"><legend>Employee</legend><div class="form-grid">${[['name','Employee name','text'],['gross','Cash gross salary KES','number'],['taxable_benefits','Taxable benefits KES','number'],['other_pension','Other registered pension contribution','number'],['mortgage_interest','Qualifying mortgage interest','number'],['postretirement_medical','Registered post-retirement medical contribution','number'],['insurance_premium','Qualifying insurance premium','number'],['approved_exemption','Approved exemption amount','number'],['source_paye','P10 PAYE','number'],['evidence_reference','Relief / exemption evidence','text']].map(([k,l,t])=>`<label>${l}<input data-value="${k}" type="${t}" value="${esc(e[k]??(t==='number'?0:''))}" ${t==='number'?'min="0" step="0.01" required':k==='name'?'required':''}></label>`).join('')}<label><input data-value="resident" type="checkbox" ${e.resident!==false?'checked':''}>Resident personal relief applies</label><details class="full"><summary>Different statutory contribution bases</summary><p>Leave blank to use cash gross salary. Explain any different base.</p>${[['pensionable_pay','NSSF pensionable pay'],['shif_base','SHIF gross base'],['housing_levy_base','Housing levy gross base']].map(([k,l])=>`<label>${l}<input data-value="${k}" type="number" min="0" step="0.01" value="${e[k]??''}"></label>`).join('')}<label>Basis explanation<input data-value="base_reason" value="${esc(e.base_reason||'')}"></label></details></div></fieldset>`;
  const partnerInputs=(e={})=>`<div data-partner class="filters"><label>Partner name<input data-name value="${esc(e.name||'')}" required></label><label>Profit share %<input data-share type="number" min="0" max="100" step="0.0001" value="${e.share??100}" required></label></div>`;
  async function act(action,id,b){
+  if(needsFinanceData(action)&&ctx.ensureWorkspaceSection)await ctx.ensureWorkspaceSection('finance_registers');
   if(await taxConfig.handle(action,id))return;
   if(await aup.handle(action,id))return;
   if(await kra.handle(action,id))return;
@@ -829,3 +831,4 @@ export function createSuiteUI(ctx){
  document.addEventListener('input',e=>{const box=e.target.closest?.('[data-finance-search]');if(!box)return;const q=box.value.trim().toLowerCase(),list=box.closest('.finance-area')?.querySelector('[data-finance-list]');if(!list)return;for(const tr of list.tBodies[0].rows)tr.hidden=!!q&&!String(tr.dataset.search||'').includes(q);});
  return {docReview,chat,finance,communications,settings,hr,button,taxList,taxReturns,paintTaxDue,myApprovalsCard:()=>myApprovals.card(),ownerMatrixCard:()=>ownerMatrix.card(),tabOf,setTab,reviewImportRows,openReference,kra,incoming,forensic,deadlines};
 }
+
