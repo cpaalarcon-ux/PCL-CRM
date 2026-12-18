@@ -9,7 +9,7 @@ test('the extra cards go on one tab each, so they are no longer repeated on all 
  const suite=rd('staff-suite.mjs'),pilot=rd('staff-pilot.mjs');
  assert.match(suite,/function settings\(extra=\{\}\)\{if\(d\(\)\.me\.category_code==='ADMIN'\)return adminSettings\(\)\+Object\.values\(extra\)\.join\(''\)/);
  assert.match(suite,/for\(const \[code,html\] of Object\.entries\(extra\)\)if\(code in panels\)panels\[code\]\+=html;/);
- assert.match(pilot,/suite\.settings\(\{access:policyCard\(/);assert.match(pilot,/firm:holidaysUI\.render\(\)\}\)/);
+ assert.match(pilot,/suite\.settings\(\{access:policyCard\(/);assert.match(pilot,/firm:holidaysUI\?\.render\(\)\|\|''\}\)/);
  assert.doesNotMatch(pilot,/goLiveCard\(data,esc\)\+suite\.settings\(\)/,'nothing is added above the tab bar any more');
  assert.doesNotMatch(pilot,/suite\.settings\(\)\+holidaysUI/,'nor below the panels');
  const panels=Object.fromEntries(SETTINGS_TABS.map(t=>[t.code,'']));panels.access='<div id="policyCard">P</div>';panels.firm='<div id="holidaysCard">H</div>';

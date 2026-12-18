@@ -1407,16 +1407,30 @@ async function moveWorkspace(hash,{fromHistory=false,tab,period,back=false,opene
   }
   if(data?.me.staff_id!==account||activeWorkspaceHash!==oldHash)return false;
   const started=performance.now();
+  // Static code can download while access is checked. Data is still applied
+  // and rendered only after the latest server authorization is validated.
+  const areaCode=prepareAreaCode(to.view).then(()=>({ok:true}),error=>({ok:false,error}));
   // Never reuse a section after the authoritative grants or build have changed.
   // The dirty/pending-save guard above runs first; do not delete drafts or
   // unrelated browser storage. A fresh shell will authenticate again.
   if(Array.isArray(data.workspace_sections)&&changed){
    try{
-    const context=await request({action:'workspace_context'});
-    if(data?.me.staff_id!==account||activeWorkspaceHash!==oldHash)return false;
-    if(!sameSectionAccess(data,context)||!sameWorkspaceRelease(context,document.documentElement.dataset.releaseCommit,document.documentElement.dataset.build)){
-     lockWorkspaceAccess();return false;
+    if(data.access_context){
+     if(!sameWorkspaceRelease(data.access_context,document.documentElement.dataset.releaseCommit,document.documentElement.dataset.build)){
+      lockWorkspaceAccess();return false;
+     }
+     if(!await accessMonitor.check()){
+      if(!accessBlocked){restoreWorkspaceAddress();notice('Workspace permissions could not be revalidated.',true);}
+      return false;
+     }
+    }else{
+     const context=await request({action:'workspace_context'});
+     if(data?.me.staff_id!==account||activeWorkspaceHash!==oldHash)return false;
+     if(!sameSectionAccess(data,context)||!sameWorkspaceRelease(context,document.documentElement.dataset.releaseCommit,document.documentElement.dataset.build)){
+      lockWorkspaceAccess();return false;
+     }
     }
+    if(data?.me.staff_id!==account||activeWorkspaceHash!==oldHash)return false;
    }catch(error){restoreWorkspaceAddress();notice(error.message||'Workspace permissions could not be revalidated.',true);return false;}
   }
   if($('#editor').open)$('#editor').close();
@@ -1445,8 +1459,9 @@ async function moveWorkspace(hash,{fromHistory=false,tab,period,back=false,opene
    if(to.view==='clients'&&data.workspace_sections?.includes('client_proposals')&&!sectionFresh(sectionLoadedAt.get('client_proposals'))){
     data.proposals=[];data.workspace_sections=data.workspace_sections.filter(key=>key!=='client_proposals');
    }
-   await Promise.all([prepareAreaCode(to.view),ensureWorkspaceSections(routeSections(to))]);
-   if(data?.me.staff_id!==account||activeWorkspaceHash!==oldHash)return false;
+   const [prepared]=await Promise.all([areaCode,ensureWorkspaceSections(routeSections(to))]);
+   if(!prepared.ok)throw prepared.error;
+   if(data?.me.staff_id!==account||activeWorkspaceHash!==oldHash||accessBlocked)return false;
   }catch(error){
    if(data?.me.staff_id===account){
     restoreWorkspaceAddress();notice(error.message||'This section did not load.',true);

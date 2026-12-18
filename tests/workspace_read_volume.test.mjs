@@ -6,7 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {PGlite} from '@electric-sql/pglite';
-import {readWorkspace,readWorkspaceHistory,readWorkspaceCoreSection,readWorkspaceDocumentPage} from '../supabase/functions/staff-workspace-v12/workspace-read.ts';
+import {readWorkspace,readWorkspaceHistory,readWorkspaceCoreSection,readWorkspaceDocumentPage,readSupervisorLeadClientIds} from '../supabase/functions/staff-workspace-v12/workspace-read.ts';
 import {readWorkspaceAccessContext} from '../supabase/functions/staff-workspace-v12/workspace-access-context.ts';
 import {scopeWorkspaceRecords,defaultStaffAreas,filterWorkspaceAccess} from '../supabase/functions/staff-workspace-v12/staff-access-control.mjs';
 const fixture=`
@@ -160,6 +160,11 @@ test('five fictional roles retain RLS, bounded data shapes, and on-demand histor
    for(const k of ['documents','timesheets','staff_firms'])assert.deepEqual(deferred[k],[],role+' deferred '+k);
    const baseline=scopeWorkspaceRecords(filterWorkspaceAccess(await readWorkspace(tx,actor,new Set(),areas,[]),areas),role,staffId);
    const ref=['PARTNER','MANAGER'].includes(role)?{}:await readWorkspaceHistory(tx,actor,'scope_only');
+   if(role==='SUPERVISOR'){
+    const visible=scopeWorkspaceRecords(filterWorkspaceAccess({me:{},suite:{},...ref},areas),role,staffId);
+    const baselineClientIds=[...new Set(visible.projects.map(p=>p.client_id))].sort();
+    assert.deepEqual((await readSupervisorLeadClientIds(tx)).sort(),baselineClientIds,'fast lead scope matches the workspace project scope');
+   }
    for(const [section,key] of [['document_register','documents'],['timesheet_register','timesheets'],['staff_firm_register','staff_firms']]){
     const core=await readWorkspaceCoreSection(tx,section,areas,[]);
     const scoped=scopeWorkspaceRecords(filterWorkspaceAccess({...ref,...core,me:{},suite:{}},areas),role,staffId);

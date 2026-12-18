@@ -84,7 +84,7 @@ export async function readWorkspace(tx:any,a:any,modules:ReadonlySet<string>|nul
  'clients',(select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select c.client_id,c.company_name,c.kra_pin,c.primary_sector,c.branch_location,c.client_category,c.accepts_new_engagements,c.record_status,c.service_status,erp_private.client_status_of(c.service_status,c.record_status) client_status,c.comm_access_level,c.lifecycle_reason,c.lifecycle_changed_at,(select m.full_name from erp_private.staff_members m where m.staff_id=c.lifecycle_changed_by) lifecycle_changed_by_name,c.archive_reason,c.archived_at,c.doc_request_contact_id,c.report_delivery_contact_id,c.legal_entity_type,c.legal_structure,c.legal_subtype,c.legal_structure_note,c.legal_structure_changed_at,(select m.full_name from erp_private.staff_members m where m.staff_id=c.legal_structure_changed_by) legal_structure_changed_by_name,c.entity_evidence,c.year_end_month,c.year_end_day,c.predecessor_client_id,c.incorporation_date,c.is_pie,c.sme_audit_exempt,c.audit_requested,c.missing_fields,c.opening_balance_status,c.opening_balance_note,
   exists(select 1 from workspace_opening_clients oc where oc.client_id=c.client_id) has_opening_balance, c.revision
   from workspace_clients c order by c.company_name limit 1000) rows),
- 'projects',(select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select p.project_id,p.client_id,p.handling_firm_id,p.project_name,p.service_code,p.status,p.client_hold,erp_private.onboarding_project_hold(p.project_id)::text onboarding_hold_on,p.tax_master,p.revision from workspace_projects p order by p.created_at desc limit 500) rows),
+ 'projects',(select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select p.project_id,p.client_id,p.handling_firm_id,p.project_name,p.service_code,p.status,p.client_hold,erp_private.onboarding_project_hold(p.project_id)::text onboarding_hold_on,p.tax_master,p.revision from workspace_projects p order by p.created_at desc,p.project_id limit 500) rows),
  -- Match the existing STABLE, SECURITY INVOKER task_work_seconds(uuid)
  -- calculation exactly, using the already RLS-authorized task row instead of
  -- invoking another RLS-filtered tasks lookup for every returned task.
@@ -132,7 +132,7 @@ export async function readWorkspaceHistory(tx:any,a:any,section:string){
    select w.* from erp_private.project_work_periods w join workspace_projects p using(project_id) where w.status='Open'
  )
  select jsonb_build_object(
- 'projects',case when ${narrow}::boolean then (select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select project_id,client_id from workspace_projects order by created_at desc limit 500) rows) else '[]'::jsonb end,
+ 'projects',case when ${narrow}::boolean then (select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select project_id,client_id from workspace_projects order by created_at desc,project_id limit 500) rows) else '[]'::jsonb end,
  'tasks',case when ${narrow}::boolean then (select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select task_id,project_id,assigned_to,status from workspace_tasks order by (status in ('Completed','Cancelled')),due_at nulls last limit 1000) rows) else '[]'::jsonb end,
  'assignments',case when ${narrow}::boolean then (select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select a.project_id,a.staff_id,a.start_date,a.end_date,a.allocation_percentage from erp_private.project_assignments a join workspace_projects p using(project_id) where a.deleted_at is null) rows) else '[]'::jsonb end,
  'schedules',case when ${narrow}::boolean then (select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select s.project_id,s.reviewer_id from erp_private.project_schedules s join workspace_projects p using(project_id) where s.deleted_at is null) rows) else '[]'::jsonb end,
@@ -206,11 +206,14 @@ export async function readWorkspaceDocumentPage(tx:any,a:any,areas:string[],off:
  ), visible_tasks as materialized (
    select t.task_id from workspace_tasks t join allocated p using(project_id) union select task_id from task_access
  ), documents as (
-   select (d.category='Import Sources' or exists(select 1 from erp_private.workbook_batches b where b.document_id=d.document_id)) is_import_source,
-    exists(select 1 from erp_private.workbook_batches b where b.document_id=d.document_id) has_import_history,
+   select (d.category='Import Sources' or coalesce(source.found,false)) is_import_source,
+    coalesce(source.found,false) has_import_history,
     d.document_id,d.doc_ref,d.client_id,d.handling_firm_id,d.project_id,d.task_id,d.category,d.import_purpose,d.file_name,d.file_size_bytes,d.version,d.is_locked,d.uploaded_at,d.uploaded_by,d.archived_at,d.archive_reason,d.retention_class,d.keep_until,d.file_removed_at,d.source_type,d.confidentiality,d.communication_id
    from erp_private.documents d join workspace_clients c on c.client_id=d.client_id
    left join workspace_projects p on p.project_id=d.project_id and p.client_id=d.client_id
+   left join lateral (
+    select true as found from erp_private.workbook_batches b where b.document_id=d.document_id limit 1
+   ) source on true
    where d.deleted_at is null and (d.project_id is null or p.project_id is not null)
     and (${firmId===null}::boolean or d.handling_firm_id=${firmId})
     and (${recordId===null}::boolean or d.document_id=${recordId})
@@ -224,6 +227,17 @@ export async function readWorkspaceDocumentPage(tx:any,a:any,areas:string[],off:
  return {documents:rows.slice(0,size),has_more:rows.length>size};
 }
 
+
+// Supervisor lead visibility uses the same capped, invoker-visible projects.
+// Task and reviewer histories cannot add to this role's project scope.
+export async function readSupervisorLeadClientIds(tx:any){
+ const rows=await tx`select distinct scoped.client_id from (
+   select p.client_id from erp_private.clients c cross join lateral (
+    select p.client_id,p.created_at,p.project_id from erp_private.projects p where p.client_id=c.client_id and p.deleted_at is null offset 0
+   ) p where c.deleted_at is null order by p.created_at desc,p.project_id limit 500
+ ) scoped`;
+ return rows.map((row:{client_id:string})=>row.client_id);
+}
 
 // Paginate after invoker RLS, firm scope, existing lower-role client scope,
 // stage and literal search. Stage counts are computed over the full

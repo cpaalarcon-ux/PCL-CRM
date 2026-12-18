@@ -4,7 +4,7 @@ import {defaultStaffAreas} from '../staff-access-control.mjs';
 const require=createRequire(import.meta.url),{JSDOM}=require(require.resolve('jsdom',{paths:[process.env.PCL_TEST_MODULES||process.cwd()]}));
 const html=await readFile(new URL('../staff-pilot.html',import.meta.url),'utf8');
 const dom=new JSDOM(html,{url:'https://backend-staging-foundation.pcl-crm.pages.dev/staff-pilot'});
-for(const key of ['window','document','location','history','sessionStorage','localStorage','FormData','HTMLElement'])globalThis[key]=dom.window[key];
+for(const key of ['window','document','location','history','sessionStorage','localStorage','FormData','HTMLElement','AbortController'])globalThis[key]=dom.window[key];
 dom.window.HTMLDialogElement.prototype.showModal=function(){this.setAttribute('open','');};dom.window.HTMLDialogElement.prototype.close=function(){this.removeAttribute('open');};
 const sid='00000000-0000-4000-8000-000000000001',fid='00000000-0000-4000-8000-000000000002',cid='00000000-0000-4000-8000-000000000003',pid='00000000-0000-4000-8000-000000000004';
 const suite=Object.fromEntries(['leads','tax_profiles','rates','staff_rates','budgets','invoices','payments','communications','contacts','compliance','owners','engagements','tax_cases','leave','attendance','credentials','reviews','tickets'].map(k=>[k,[]]));
@@ -30,6 +30,12 @@ let failLetterSave=false;const calls=[];globalThis.fetch=async(url,opts)=>{const
   if(p.communication_id){const existing=suite.communications.find(c=>c.communication_id===p.communication_id);Object.assign(existing,p,{revision:existing.revision+1});return {ok:true,json:async()=>({ok:true})};}
   if(failLetterSave)return {ok:false,status:400,json:async()=>({error:'Test validation failed'})};
   const record={...p,communication_id:crypto.randomUUID(),opaque_reference:crypto.randomUUID(),reference:'COM/QA/2026/2',revision:1};suite.communications.push(record);return {ok:true,json:async()=>({communication_id:record.communication_id,reference:record.reference})};
+ }
+ if(p.action==='workspace_record'&&p.kind==='invoice'){
+  const record=suite.invoices.find(i=>i.invoice_id===p.record_id);
+  assert.ok(record,'invoice detail requests an existing fixture');
+  return {ok:true,json:async()=>({kind:p.kind,record,staff_id:sid,category_code:me.category_code,
+   allowed_areas:me.allowed_areas,restricted_rights:[],firm_ids:data.firms.map(f=>f.firm_id)})};
  }
  if(p.action==='workspace')await new Promise(r=>setTimeout(r,10));
  if(p.action==='calendar_read')return {ok:true,json:async()=>({month:'2026-12',today:'2026-12-11',count:3,overdue:0,days:[{date:'2026-12-20',items:[{date:'2026-12-20',kind:'kra',label:'KRA due',title:'VAT 2026-11-01 to 2026-11-30',client:'Fictional Client',status:'Confirmed on iTax',overdue:false},{date:'2026-12-20',kind:'task',label:'Task',title:'Fictional task not about tax',client:'Fictional Client',status:'Open',overdue:false}]}]})};

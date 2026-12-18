@@ -34,7 +34,9 @@ export function clientProfileReadPlan(tab='overview'){
  const groups=sectionsForView('clientfile').filter(key=>
   (key!=='communications_registers'||section==='activity')&&
   (key!=='tax_registers'||['tax','projects','setup'].includes(section)));
- return {groups,workHistory:!['overview','contacts','documents','aml','understanding','credentials'].includes(section)};
+ // Only the work pane presents workspace work periods and their tasks.
+ // Setup, tax and activity have separate read paths for their own records.
+ return {groups,workHistory:section==='projects'};
 }
 export function mergeSectionData(...groups){
  return SECTION_DATA.filter(key=>groups.some(group=>Array.isArray(group)&&group.includes(key)));

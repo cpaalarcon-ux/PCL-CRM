@@ -133,6 +133,7 @@ test('batch applies only the validated groups and cannot partially mutate on an 
 test('profile tab reads defer unrelated communications, tax cases and history',()=>{
  const overview=clientProfileReadPlan('overview');
  assert.ok(overview.groups.includes('kyc_detail_register'));assert.ok(!overview.groups.includes('communications_registers'));assert.ok(!overview.groups.includes('tax_registers'));assert.equal(overview.workHistory,false);
- const activity=clientProfileReadPlan('activity');assert.ok(activity.groups.includes('communications_registers'));assert.equal(activity.workHistory,true);
+ const activity=clientProfileReadPlan('activity');assert.ok(activity.groups.includes('communications_registers'));assert.equal(activity.workHistory,false);assert.equal(clientProfileReadPlan('projects').workHistory,true);
+ for(const tab of ['setup','tax'])assert.equal(clientProfileReadPlan(tab).workHistory,false);
  for(const tab of ['tax','setup','projects'])assert.ok(clientProfileReadPlan(tab).groups.includes('tax_registers'));
 });

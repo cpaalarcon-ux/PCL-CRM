@@ -359,9 +359,25 @@ try {
         if(key==='client'){
           const groups=await page.locator('[data-cprofile-group]').evaluateAll(nodes=>nodes.map(n=>n.dataset.cprofileGroup));
           for(const group of groups.filter(g=>g!=='overview')){
-            stage='client tab '+group;await page.locator('[data-cprofile-group='+JSON.stringify(group)+']').click();
-            await page.waitForFunction(()=>!!new URLSearchParams(location.hash.slice(1)).get('tab'),{},{timeout:15000});
-            await page.reload();await page.locator('[data-cprofile-group='+JSON.stringify(group)+'][aria-selected="true"]').waitFor({timeout:60000});
+            stage='client tab open '+group;
+            const selector='[data-cprofile-group='+JSON.stringify(group)+']';
+            const tab=page.locator(selector),key=await tab.getAttribute('data-cprofile-tab');
+            if(!key)throw Error('Client profile tab has no route');
+            const selected=page.locator(selector+'[aria-selected="true"]');
+            const pane=page.locator('#cppane[data-section='+JSON.stringify(key)+']');
+            const expectedAddress=address=>{
+              const params=new URLSearchParams(address.hash.slice(1));
+              return params.get('client')===id&&params.get('tab')===key;
+            };
+            await tab.click();
+            await page.waitForURL(expectedAddress,{timeout:30000});
+            await selected.waitFor({timeout:30000});
+            await pane.waitFor({timeout:30000});
+            stage='client tab refresh '+group;
+            await page.reload();
+            await selected.waitFor({timeout:60000});
+            await pane.waitFor({timeout:30000});
+            if(!expectedAddress(new URL(page.url())))throw Error('Reload changed the selected client profile tab');
           }
           stage='client direct link new tab';const other=await context.newPage();try{await other.goto(url.toString());await other.locator('#clientProfileTitle').waitFor({timeout:60000});}finally{await other.close();}
         }
