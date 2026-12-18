@@ -644,7 +644,7 @@ async function action(id:any,p:any){
     w.staff=visibleStaff.map((s:any)=>({...s,restricted_areas:byStaff.get(s.staff_id)||[],restricted_rights:rightsByStaff.get(s.staff_id)||[]}));
    });
    w.suite=await measure('suite_snapshot',()=>suiteRead(tx,areas,off));
-   w.policies=await measure('policies',()=>policiesRead(tx));
+   await measure('policies',async()=>{w.policies=await policiesRead(tx);});
    w.proposals=areas.includes('clients')&&['ASSISTANT','SUPERVISOR','MANAGER','PARTNER'].includes(a.category_code)?await measure('proposals',()=>proposalsRead(tx)):[];
    const [finance]=areas.includes('billing_wip')?await measure('finance_capability',()=>tx`select erp_private.has_capability('FINANCE') enabled`):[null];
    w.me={...w.me,restricted_rights:off,finance_enabled:!!finance?.enabled};
