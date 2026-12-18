@@ -81,9 +81,48 @@
     }
   }
 
+  // Only allowlisted diagnostic fields are retained. Never persist exception strings, URLs,
+  // stacks, staff IDs, session tokens or API response bodies.
+  const pageCommit = document.documentElement.dataset.releaseCommit || '';
+  const validCommit = value => /^[0-9a-f]{40}$/.test(value || '');
+  const roles = new Set(['PARTNER','MANAGER','SUPERVISOR','ASSISTANT','INTERN','ADMIN']);
+  const areas = new Set(['home','clients','clientfile','projects','task','tax','time','documents','communications','audit','finance','staff','firms','leads']);
+  function reportWorkspaceError(error, {role,area,phase}={}) {
+    const cause=error?.cause || error;
+    const kind=['TypeError','SyntaxError','ReferenceError','RangeError','AbortError'].includes(cause?.name)?cause.name:'Error';
+    const stage=['release-check','module-import','workspace-activation','landing'].includes(error?.phase)?error.phase:phase||'landing';
+    const code=error?.code==='RELEASE_MISMATCH'?'RELEASE_MISMATCH':error?.code==='RELEASE_UNAVAILABLE'?'RELEASE_UNAVAILABLE':stage.toUpperCase().replaceAll('-','_')+'_'+kind.toUpperCase();
+    const event={code,stage,kind,role:roles.has(role)?role:'unknown',area:areas.has(area)?area:'home',release:validCommit(pageCommit)?pageCommit:'unstamped',status:Number.isInteger(cause?.status)&&cause.status>=400&&cause.status<=599?cause.status:null,at:new Date().toISOString()};
+    console.error('PCL_WORKSPACE_LOAD',event);
+    try { const previous=JSON.parse(sessionStorage.getItem('pcl-workspace-diagnostics')||'[]'); sessionStorage.setItem('pcl-workspace-diagnostics',JSON.stringify([...(Array.isArray(previous)?previous:[]).slice(-9),event])); } catch {}
+    return code;
+  }
+  function releaseError(code,cause) {
+    return Object.assign(new Error(code,{cause}),{code,phase:'release-check'});
+  }
+  async function ensureCurrentRelease() {
+    if(!validCommit(pageCommit))return; // raw source/staging compatibility
+    try {
+      const response=await fetch('/release-info.json',{cache:'no-store',signal:AbortSignal.timeout(10000),credentials:'same-origin'});
+      if(!response.ok)throw releaseError('RELEASE_UNAVAILABLE');
+      const live=await response.json();
+      const backend=await send({action:'release_info'},{timeoutMs:10000});
+      if(live.commit!==pageCommit||backend.commit!==pageCommit||live.build!==document.documentElement.dataset.build||backend.build!==live.build)throw releaseError('RELEASE_MISMATCH');
+    }catch(error){throw error?.phase==='release-check'?error:releaseError('RELEASE_UNAVAILABLE',error);}
+  }
+  function showReleaseWarning() {
+    const element=$('#releaseCheck');
+    if(element){element.textContent='A PCL Nexus update is available. Save any open work, then refresh this page. If the warning remains, contact your ERP Manager.';element.hidden=false;}
+  }
+
   async function openFullWorkspace(options) {
+    await ensureCurrentRelease();
+    try {
     fullWorkspace ??= await import('./staff-pilot.mjs?v=20261114-setupguide-v1&rev=20261119-2906&comms=20261215-v1&upd=20261124-v1&swap=20261124-v1&reset=20261122-v1&vault=20261122-v1&create-client=20261122-v1&review=20261122-v1&bulk=20261122-v1&starter=20261210-v1&screen=20261211-v1&routing=20261124-mumbai-v1&landing=20261125-v2&fold=20261125-v1&single=20261125-v1&ownerbatch=20261125-v1&register=20261125-v2&hours=20261126-v2&agora=1&lead=20261127-v1&followups=1&status=20261127-v1&subopt=20261127-v1&clientqueue=20261130-v2&subopt=20261130-v2&prior=20261127-v1&listtransfer=2&monthwork=2&transaction-import=1&setupassignments=1&retention=2&ownerpin=1&ownerpin=1&credit-claim=1&prior-period=5&credit-note-review=1&intake=1&activity-review=1&lead-archive=1&toast=1&sounds=1&push=3&readiness=1&lead-qualification=1&lead-documents=1&monthly-tax=1&invoice-summary=20261217-v1&taxarea=9');
-    await fullWorkspace.activateStaffWorkspace(options);
+    } catch(cause) { throw Object.assign(new Error('Workspace module failed',{cause}),{phase:'module-import'}); }
+    await ensureCurrentRelease();
+    try { await fullWorkspace.activateStaffWorkspace(options); }
+    catch(cause) { throw Object.assign(new Error('Workspace activation failed',{cause}),{phase:'workspace-activation'}); }
     landing=null;
   }
 
@@ -107,17 +146,18 @@
     try {
       const {mountStaffLanding}=await import('./staff-pilot-landing.mjs?v=20261125-v2&fold=20261125-v1&register=20261125-v2&followups=1&home=1');
       try{
-        landing=await mountStaffLanding({send,notice,openFullWorkspace,sessionEnded,started,mode});
+        landing=await mountStaffLanding({send,notice,openFullWorkspace,reportWorkspaceError,sessionEnded,started,mode});
       }catch(error){
         // The frontend can deploy before the backend adds the landing action.
         if(![403,404].includes(error.status))throw error;
         await openFullWorkspace();
       }
     } catch (error) {
+      const code=reportWorkspaceError(error,{phase:'landing'});
       workspaceLoading = false;
       if (readSavedSession()) {
         if (retryButton) retryButton.hidden = false;
-        notice('Your sign-in is saved, but the workspace screens did not load. Retry loading them or refresh the page.', true);
+        notice('Your sign-in is saved, but the workspace screens did not load. Retry loading them or refresh the page. Support code: '+code, true);
       } else {
         loginButton.disabled = false;
         notice(error.status===401?error.message:'The workspace did not load. Please sign in again.', true);
@@ -290,7 +330,7 @@
       if (recoveryButton) recoveryButton.hidden = result?.partner_email_recovery !== true;
       const pageBuild = document.documentElement.dataset.build || '';
       document.documentElement.dataset.serverBuild = result?.build || '';
-      if (result?.build && pageBuild && result.build !== pageBuild) {
+      if ((result?.build && pageBuild && result.build !== pageBuild) || (validCommit(pageCommit) && result?.commit !== pageCommit)) {
         const element = $('#releaseCheck');
         if (element) {
           element.textContent = `A PCL Nexus update is available. Refresh the page (Ctrl+Shift+R). If this message stays, tell your ERP Manager before entering any work.`;
@@ -300,6 +340,8 @@
     } catch { /* The release check never blocks sign-in. */ }
   }
 
+  // An already-open full workspace is warned, never force-reloaded (unsaved work may exist).
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&validCommit(pageCommit))void ensureCurrentRelease().catch(error=>{if(error.code==='RELEASE_MISMATCH')showReleaseWarning();});});
   window.addEventListener('hashchange', captureSetupLink);
   document.documentElement.dataset.staffPilotReady = 'true';
   document.documentElement.dataset.staffPilotAuthBoot = 'true';

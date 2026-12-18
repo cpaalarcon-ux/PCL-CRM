@@ -47,8 +47,8 @@ test('production output carries the production project and not one trace of stag
     assert.ok(!t.includes(staging.publishable_key), `${path.relative(dist, f)} still holds the staging key`);
   }
   const headers = fs.readFileSync(path.join(dist, '_headers'), 'utf8').replace(/\r\n/g, '\n');
-  assert.match(headers, new RegExp(`connect-src https://${FAKE.project_ref}\\.supabase\\.co wss://${FAKE.project_ref}\\.supabase\\.co`));
-  assert.match(fs.readFileSync(path.join(dist, 'staff.html'), 'utf8'), new RegExp(`connect-src https://${FAKE.project_ref}\\.supabase\\.co`));
+  assert.match(headers, new RegExp(`connect-src 'self' https://${FAKE.project_ref}\\.supabase\\.co wss://${FAKE.project_ref}\\.supabase\\.co`));
+  assert.match(fs.readFileSync(path.join(dist, 'staff.html'), 'utf8'), new RegExp(`connect-src 'self' https://${FAKE.project_ref}\\.supabase\\.co`));
   assert.match(fs.readFileSync(path.join(dist, 'staff-pilot.mjs'), 'utf8'), new RegExp(`https://${FAKE.project_ref}\\.supabase\\.co/functions/v1/staff-workspace-v12`));
   assert.match(fs.readFileSync(path.join(dist, 'staff-messenger.mjs'), 'utf8'), new RegExp(FAKE.publishable_key));
   const staffHeaders = headers.split('\n\n').find(block => block.startsWith('/staff\n'));
