@@ -29,7 +29,7 @@ import {validateForm,watchForm,applyServerError,summary as fieldSummary} from '.
 import {setMyWork,loadMyWorkMode} from './staff-my-work.mjs?v=20261121-coa-v1';
 import {renderDashboard,drillHome} from './staff-dashboard.mjs?v=20261119-queue-v1&fold=20261125-v1&approvals=1&calm=1';
 import {createLoadQueue} from './staff-load-queue.mjs?v=20261205-load-queue';
-import {createLeadsUI} from './staff-leads.mjs?v=20261205-leads-staff&intake=1&lead-archive=1&lead-qualification=1&lead-documents=1';
+import {createAreaLoader} from './staff-area-loader.mjs';
 import {createTeamUI} from './staff-team.mjs?v=20261122-workload-v1&people=1';
 import {DEFAULT as VS_DEFAULT,hasPicker,pickerOptions,targetOf,attendanceTitle,teamTitle,narrowTasks,attendanceCards} from './staff-view-staff.mjs?v=20261109-vs-v1';
 import {createHolidaysUI} from './staff-holidays.mjs?v=20261109-rev-v1';
@@ -53,7 +53,7 @@ import {statusPolicyCard} from './staff-work-ready.mjs?v=20261118-ready-v1';
 import {clientProgress,nextStep,clientStatus,cardStatus,stateCounts,clientCard,chipRow} from './staff-client-cards.mjs?v=20261119-tabs-v1&rev=20261119-nav&register=20261125-v1&status=20261127-v1';
 import {structureRows,legalStructureFields,bindLegalStructure,structureLabel,structureFilter,unclassified,classifyTable,bindClassifyTable,classifyItems} from './staff-legal-structure.mjs?v=20261110-taxrole-v3&subopt=20261130-v2';
 import {scheduleChecks,verifiedClientTaxProfile} from './staff-client-obligations.mjs?v=20261106-othertax-v1';
-import {createAuditUI} from './staff-audit.mjs?v=20261110-taxrole-v3&rev=20261119-nav&vault=20261130-v2';
+
 import {createSetupGuideUI} from './staff-setup-guide.mjs?v=20261118-ready-v1&subopt=20261130-v2';
 import {currentReportingMonth,previousReportingMonthStart,monthEndDate} from './staff-reporting-calendar.mjs?v=20261102-reporting-calendar-v1';
 import {tabsFor,normaliseTab,STAFF_TABS,tabBarHtml,bindTabKeys,reachLine,emptyPeople,roleSummaryHtml,filterBarHtml,bindStaffFilter,accessPaneHtml,approvalsPaneHtml} from './staff-access-screen.mjs?v=20261211-screen&approvals=1';
@@ -89,7 +89,7 @@ const options=(items,value,blank='Choose…')=>`<option value="">${esc(blank)}</
 let lastRoute=null,activeWorkspaceHash=null,activeWorkspaceEntry=0,workspaceSwitchPending=false;
 function notice(message,error=false){$('#notice').textContent=message;$('#notice').className=error?'error':'';}
 function signedOut(message=''){session.end(message);}
-function showSignedOut(message=''){drafts?.detach();drafts?.clearAsides();activeWorkspaceHash=null;lastRoute=null;clearWorkspaceTiming();timingTargets.clear();registerExtras.clear();clientProfileRequest=null;data=null;navFlags={forensic:false,mlro:false};forensicMenuAt=0;mlroMenuAt=0;navBadges={};navOpenFor='';navBadgeAt=0;cardFlags=new Map();cardWip=new Map();workReady=new Map();workReadyLoaded=false;workReadyFailed=false;cardFacts.key='';cardFacts.at=0;document.body.classList.remove('nav-open');presence?.clear();if(typeof bell!=='undefined')bell.paint();if(typeof holidaysUI!=='undefined')holidaysUI.reset();if(typeof suite!=='undefined')suite.chat?.clear();if(typeof messengerContext!=='undefined')releaseGlobalMessenger(messengerContext);document.body.classList.remove('workspace-active');$('#workspace').hidden=true;$('#signin').hidden=false;$('#account').replaceChildren();$('#content').replaceChildren();if($('#workspaceSearch'))$('#workspaceSearch').value='';if($('#workspaceSearchResults')){$('#workspaceSearchResults').replaceChildren();$('#workspaceSearchResults').hidden=true;}$('#editor').close();$('#editorBody').replaceChildren();if(message)notice(message,true);document.dispatchEvent(new CustomEvent('pcl-staff-session-ended',{detail:message}));}
+function showSignedOut(message=''){drafts?.detach();drafts?.clearAsides();activeWorkspaceHash=null;lastRoute=null;if(typeof audit!=='undefined'){audit=null;auditActor=null;}clearWorkspaceTiming();timingTargets.clear();registerExtras.clear();clientProfileRequest=null;data=null;navFlags={forensic:false,mlro:false};forensicMenuAt=0;mlroMenuAt=0;navBadges={};navOpenFor='';navBadgeAt=0;cardFlags=new Map();cardWip=new Map();workReady=new Map();workReadyLoaded=false;workReadyFailed=false;cardFacts.key='';cardFacts.at=0;document.body.classList.remove('nav-open');presence?.clear();if(typeof bell!=='undefined')bell.paint();if(typeof holidaysUI!=='undefined')holidaysUI.reset();if(typeof suite!=='undefined')suite.chat?.clear();if(typeof messengerContext!=='undefined')releaseGlobalMessenger(messengerContext);document.body.classList.remove('workspace-active');$('#workspace').hidden=true;$('#signin').hidden=false;$('#account').replaceChildren();$('#content').replaceChildren();if($('#workspaceSearch'))$('#workspaceSearch').value='';if($('#workspaceSearchResults')){$('#workspaceSearchResults').replaceChildren();$('#workspaceSearchResults').hidden=true;}$('#editor').close();$('#editorBody').replaceChildren();if(message)notice(message,true);document.dispatchEvent(new CustomEvent('pcl-staff-session-ended',{detail:message}));}
 async function send(p,{file=false,blob=false,uploadKind='',headers:extra={},timeoutMs=0}={}){
  const headers={apikey:KEY,'x-region':'ap-south-1',...extra};if(uploadKind)headers['x-erp-upload-kind']=uploadKind;if(!file)headers['Content-Type']='application/json';
  const api=!file&&!blob&&data&&extra.Authorization?staffReadRequestUrl(API,p?.action,readRoutePreference()||defaultReadRoute()):API;
@@ -180,6 +180,7 @@ async function loadNow({waitForPresence=false,workspaceModules=[],...requestOpti
  $('.firm-picker').hidden=data.me.category_code==='INTERN';
  const reference=activeWorkspaceHash===null?communicationReference(location.hash):null;
  if(reference)writeWorkspaceAddress('#view=communications',true,0);
+ if(canOpenWorkspace(route.view))await prepareAreaCode(route.view);
  applyWorkspaceRoute();render();
  if(view==='clientfile'&&clientProfileRequest?.id===selectedClient)await clientProfileRequest.promise;
  if(reference&&view==='communications')await openCommunicationReference(reference);
@@ -639,7 +640,7 @@ function render(){
  if(!canOpenWorkspace(view))view='home';
  const route=currentRoute(),context=workspaceContext(route,data);
  const scopedUnavailable=route.scoped&&(!route.scope||!context);
- nav();paintCrumbs();$('#greeting').textContent=view==='task'?'Task workspace':view==='audit'?AREA_NAMES.audit:'My workspace';swapContent(workspaceContextBar(route,context)+detailReturn()+(scopedUnavailable?workspaceUnavailable():({home,task:()=>taskWorkspace({data,taskId:selectedTask,esc,shortDate,badge,staffName,clientName,firmName}),leads:leads.render,clients,clientfile:renderClientProfile,projects:()=>missingProject?'<section class="card"><h2>Project workspace unavailable</h2><p>This project is not available in your current workspace.</p><button data-view="projects">Back to projects & tasks</button></section>':v6.projects(),tax:()=>suite.taxReturns(route.scope),audit:audit.render,team:teamUI.render,time:()=>peopleHead()+staffAttendancePanel()+v6.time()+suite.hr(),staff,documents:()=>documents(route.scope),firms:()=>suite.settings({access:policyCard(data,esc,shortDate)+otherPoliciesCard(data,esc,shortDate)+statusPolicyCard(statusPolicy,{esc,fmt:shortDate})+goLiveCard(data,esc),firm:holidaysUI.render()}),communications:suite.communications,finance:()=>suite.finance(route.scope)}[view])()),view,loadViewMode(globalThis.localStorage,view),route.id||(route.scope?route.scope.kind+'.'+route.scope.id:''));v6.bind();syncTabAddress();presence.paint();bell.paint();if(view==='time')void paintStaffAttendance();if(view==='tax')void suite.paintTaxDue();if(view==='audit')audit.enter();if(view==='home'&&!['INTERN','ADMIN'].includes(data.me.category_code))void workQueue.mount();if(view==='home'&&(isLeader()||data.me.category_code==='SUPERVISOR'))void paintMyReviews();if(view==='home'&&['PARTNER','MANAGER','SUPERVISOR'].includes(data.me.category_code))void v6.paintHandovers();if(view==='clientfile'&&clientTab==='credentials'&&$('#clientTabHost')?.dataset.tab==='credentials')mountClientVault($('#clientTabHost'),{clientId:selectedClient,request,esc,shortDate});if(view==='clientfile'&&clientTab==='documents')void paintDocRequests({request,esc,shortDate,data:()=>data});if(view==='clientfile'&&((isLeader()&&['setup','tax'].includes(clientTab))||['overview','glance','aml','understanding'].includes(clientTab)))void improvements.paintClientTab(['overview','glance'].includes(clientTab)?'glance':clientTab,selectedClient).catch(e=>{const h=$('#clientTabHost');if(h)h.innerHTML='<p class="error" role="alert">'+esc(e.message)+'</p>';});if(view==='home'&&data.me.category_code==='PARTNER'){void v6.paintPartnerEscalations();void suite.kra.paintBanner();}if(view==='documents'&&!route.scoped)void suite.incoming.paintCard();if(view==='documents')void suite.docReview.paintStates();if(view==='home'&&['PARTNER','MANAGER'].includes(data.me.category_code)){void teamUI.paintPool();void metricsUI.paint();}if(view==='task')void v6.paintTaskHandovers(selectedTask);if(view==='clients'&&isLeader())void loadClientMappingReadiness();if(view==='staff')afterStaffRender();if(view==='firms')void paintStatusPolicy();if(view==='task'&&procedures)void procedures.paint(selectedTask);if(view==='communications')void suite.chat?.paint();const search=$('#search');if(search){
+ nav();paintCrumbs();$('#greeting').textContent=view==='task'?'Task workspace':view==='audit'?AREA_NAMES.audit:'My workspace';swapContent(workspaceContextBar(route,context)+detailReturn()+(scopedUnavailable?workspaceUnavailable():({home,task:()=>taskWorkspace({data,taskId:selectedTask,esc,shortDate,badge,staffName,clientName,firmName}),leads:()=>leads?.render()||'<section class="card"><p role="status">Loading Leads &amp; Pipeline…</p></section>',clients,clientfile:renderClientProfile,projects:()=>missingProject?'<section class="card"><h2>Project workspace unavailable</h2><p>This project is not available in your current workspace.</p><button data-view="projects">Back to projects & tasks</button></section>':v6.projects(),tax:()=>suite.taxReturns(route.scope),audit:()=>audit?.render()||'<section class="card"><p role="status">Loading Audit &amp; Assurance…</p></section>',team:teamUI.render,time:()=>peopleHead()+staffAttendancePanel()+v6.time()+suite.hr(),staff,documents:()=>documents(route.scope),firms:()=>suite.settings({access:policyCard(data,esc,shortDate)+otherPoliciesCard(data,esc,shortDate)+statusPolicyCard(statusPolicy,{esc,fmt:shortDate})+goLiveCard(data,esc),firm:holidaysUI.render()}),communications:suite.communications,finance:()=>suite.finance(route.scope)}[view])()),view,loadViewMode(globalThis.localStorage,view),route.id||(route.scope?route.scope.kind+'.'+route.scope.id:''));v6.bind();syncTabAddress();presence.paint();bell.paint();if(view==='time')void paintStaffAttendance();if(view==='tax')void suite.paintTaxDue();if(view==='audit')audit?.enter();if(view==='home'&&!['INTERN','ADMIN'].includes(data.me.category_code))void workQueue.mount();if(view==='home'&&(isLeader()||data.me.category_code==='SUPERVISOR'))void paintMyReviews();if(view==='home'&&['PARTNER','MANAGER','SUPERVISOR'].includes(data.me.category_code))void v6.paintHandovers();if(view==='clientfile'&&clientTab==='credentials'&&$('#clientTabHost')?.dataset.tab==='credentials')mountClientVault($('#clientTabHost'),{clientId:selectedClient,request,esc,shortDate});if(view==='clientfile'&&clientTab==='documents')void paintDocRequests({request,esc,shortDate,data:()=>data});if(view==='clientfile'&&((isLeader()&&['setup','tax'].includes(clientTab))||['overview','glance','aml','understanding'].includes(clientTab)))void improvements.paintClientTab(['overview','glance'].includes(clientTab)?'glance':clientTab,selectedClient).catch(e=>{const h=$('#clientTabHost');if(h)h.innerHTML='<p class="error" role="alert">'+esc(e.message)+'</p>';});if(view==='home'&&data.me.category_code==='PARTNER'){void v6.paintPartnerEscalations();void suite.kra.paintBanner();}if(view==='documents'&&!route.scoped)void suite.incoming.paintCard();if(view==='documents')void suite.docReview.paintStates();if(view==='home'&&['PARTNER','MANAGER'].includes(data.me.category_code)){void teamUI.paintPool();void metricsUI.paint();}if(view==='task')void v6.paintTaskHandovers(selectedTask);if(view==='clients'&&isLeader())void loadClientMappingReadiness();if(view==='staff')afterStaffRender();if(view==='firms')void paintStatusPolicy();if(view==='task'&&procedures)void procedures.paint(selectedTask);if(view==='communications')void suite.chat?.paint();const search=$('#search');if(search){
  bindClientChips();
  applyClientFilters();
  search.oninput=isLeader()?()=>{
@@ -975,7 +976,7 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button,a[d
   openWorkload({host:$('#workloadPanel'),request,leader:isLeader(),mode,firm,project:b.dataset.project||'',refresh:load,esc});
   return;
  }
- if(await audit.handle(b))return;
+ if(audit&&view==='audit'&&await audit.handle(b))return;
  if(b.dataset.openTask)navigateWorkspace('task',b.dataset.openTask);
  if(b.dataset.openProject){await navigateWorkspace('projects',b.dataset.openProject,{period:b.dataset.workPeriod});return;}
  if(b.dataset.returnBack){await goBack();return;}
@@ -1072,7 +1073,27 @@ const teamUI=createTeamUI({esc,request,notice,badge,modal,form,load,view:()=>vie
 const holidaysUI=createHolidaysUI({esc,request,notice,modal,form,field,data:()=>data,render});
 const metricsUI=createMetricsUI({esc,request});
 const bell=createBell({esc,request,notice,shortDate,load,openTask:id=>navigateWorkspace('task',id),data:()=>data});
-const leads=createLeadsUI({esc,field,select,form,modal,request,notice,badge,shortDate,firmName,clientName,today,data:()=>data,firm:()=>firm,canConvert:()=>isLeader(),canEdit:()=>data&&data.me.category_code!=='ASSISTANT',render});
+let leads=null,audit=null,auditActor=null;
+const areaLoader=createAreaLoader({
+ leads:()=>import('./staff-leads.mjs?v=20261205-leads-staff&intake=1&lead-archive=1&lead-qualification=1&lead-documents=1'),
+ audit:()=>import('./staff-audit.mjs?v=20261110-taxrole-v3&rev=20261119-nav&vault=20261130-v2')
+});
+async function prepareAreaCode(area){
+ if(area==='leads'&&!leads){
+  const {createLeadsUI}=await areaLoader.load(area);
+  if(!data||!canOpenWorkspace(area))return;
+  leads??=createLeadsUI({esc,field,select,form,modal,request,notice,badge,shortDate,firmName,clientName,today,data:()=>data,firm:()=>firm,canConvert:()=>isLeader(),canEdit:()=>data&&data.me.category_code!=='ASSISTANT',render});
+ }
+ if(area==='audit'&&(!audit||auditActor!==data?.me.staff_id)){
+  const {createAuditUI}=await areaLoader.load(area);
+  if(!data||!canOpenWorkspace(area))return;
+  const actor=data.me.staff_id;
+  if(!audit||auditActor!==actor){
+   auditActor=actor;
+   audit=createAuditUI({esc,field,select,form,modal,request,notice,shortDate,empty,render:()=>{if(data?.me.staff_id===actor&&view==='audit')render();},data:()=>data?.me.staff_id===actor?data:null,openClients:()=>navigateWorkspace('clients'),openProjects:()=>navigateWorkspace('projects'),createAuditProject:async()=>{if(!await navigateWorkspace('projects'))return;v6.editProject(null,{service_code:'AUD-STAT'});}});
+  }
+ }
+}
 async function uploadMessenger(attachment,channelId,options){
  const form=new FormData();
  form.set('file',attachment.file);
@@ -1097,7 +1118,7 @@ bindGoLive({esc,form,modal,request,field});
 // Build 2846: the guide's KYC and Tax profile buttons open through the same suite buttons the card menu uses (openSuite below), so there is no second copy of that logic.
 const setupGuide=createSetupGuideUI({$,esc,modal,request,notice,shortDate,data:()=>data,filtered,openClientSettings:improvements.client,openClientAccounts:(id,options)=>clientAccountSetup(id,options),stageOpening:stageOpeningTB,openLedger:id=>v6.openLedger(id),openOpeningImport:(id,settings)=>v6.openOpeningImport(id,settings),uploadOpeningAndImport,removeOpeningSource:(id,after)=>removeImportSource(id,after),openOpeningJournal:(id,periodId,journalId)=>v6.openOpeningJournal(id,periodId,journalId),openPurchases:id=>v6.openPurchases(id),openPeriodImports:id=>v6.openPeriodImports(id),openTaxPeriods:()=>suite.taxList(),openProject:id=>navigateWorkspace('projects',id),openProjects:()=>navigateWorkspace('projects'),openClients:()=>navigateWorkspace('clients'),openClientChart:improvements.chart,
  openSuite:(name,id)=>{const b=document.createElement('button');b.type='button';b.hidden=true;b.dataset.suite=name;b.dataset.id=id;document.body.appendChild(b);b.click();b.remove();}});
-const audit=createAuditUI({esc,field,select,form,modal,request,notice,shortDate,empty,render,data:()=>data,openClients:()=>navigateWorkspace('clients'),openProjects:()=>navigateWorkspace('projects'),createAuditProject:async()=>{if(!await navigateWorkspace('projects'))return;v6.editProject(null,{service_code:'AUD-STAT'});}});
+
 presence=createPresenceUI({$,esc,modal,form,field,select,request,load,notice,logout:async()=>{if(await drafts.beforeSignOut({editorEdited:editorEdited&&$('#editor').open})){await messenger.signOutPush();signedOut('Signed out.');}},logTime:(id,taskId,suggest)=>v6.editTime(id,taskId,suggest),data:()=>data});
 procedures=createProcedureUI({$,esc,field,select,form,modal,request,notice,today,data:()=>data});
 const bootedByLightweightAuth=document.documentElement.dataset.staffPilotAuthBoot==='true';
@@ -1290,7 +1311,7 @@ async function moveWorkspace(hash,{fromHistory=false,tab,period,back=false,opene
    if(to.view==='clients'&&data.workspace_sections?.includes('client_proposals')&&!sectionFresh(sectionLoadedAt.get('client_proposals'))){
     data.proposals=[];data.workspace_sections=data.workspace_sections.filter(key=>key!=='client_proposals');
    }
-   for(const section of sectionsForView(to.view))await ensureWorkspaceSection(section);
+   await Promise.all([prepareAreaCode(to.view),...sectionsForView(to.view).map(ensureWorkspaceSection)]);
    if(data?.me.staff_id!==account||activeWorkspaceHash!==oldHash)return false;
   }catch(error){
    if(data?.me.staff_id===account){

@@ -16,6 +16,7 @@ import {discussionAction} from './discussion-actions.ts';
 import {pushAction,pushConfig} from './push-actions.ts';
 import {dispatchPushes} from './push-dispatch.mjs';
 import {socialAction} from './social-actions.ts';
+import {socialUnreadBadge} from './workspace-messenger-badge.mjs';
 import {META_WEBHOOK_PATH,handleMetaWebhook,socialStore,socialNotify} from './social-webhook.mjs';
 import {requestBucket,REQUEST_LIMIT_MESSAGE} from './request-limit-rules.mjs';
 import {offlineDraftAction} from './offline-draft-actions.ts';
@@ -52,7 +53,7 @@ import {purchaseLedgerAction} from './purchase-ledger-actions.ts';
 import {taxConfigAction} from './tax-config-actions.ts';
 import {readWorkspace,readWorkspaceLanding,readWorkspaceHistory} from './workspace-read.ts';
 import {workspaceModules,measureWorkspaceRead} from './workspace-read-performance.mjs';
-import {workspaceSections,workspaceReadSection,sectionAllowed,financeSectionPayload,HISTORY_DATA} from './workspace-section-data.mjs';
+import {workspaceSections,workspaceReadSection,sectionAllowed,financeSectionPayload,sectionSuitePayload,HISTORY_DATA} from './workspace-section-data.mjs';
 import {setupLinkState,setupLinkMessages} from './setup-link-rules.mjs';
 import {managerResetTargets} from './manager-reset-targets.mjs';
 import {leadAction} from './lead-actions.ts';
@@ -633,16 +634,25 @@ async function action(id:any,p:any){
   if(p.action==='workspace_section'||p.action==='workspace_context'){
    const contextOnly=p.action==='workspace_context';
    let section;try{if(!contextOnly)section=workspaceReadSection(p.section);}catch{fail(400,'Invalid workspace section.');}
-   const off=await restrictedRights(tx,a.staff_id),areas=effectiveStaffAreas(a.category_code,await restrictedAreas(tx,a.staff_id));
+   // Revalidate all grants in one invoker SQL roundtrip. Do not trust
+   // role, staff, firm or permission identifiers supplied by the browser.
+   const [grants]=await tx`select
+    array(select area_code from erp_private.staff_area_restrictions where staff_id=${a.staff_id} order by area_code) denied_areas,
+    array(select right_code from erp_private.staff_right_restrictions where staff_id=${a.staff_id} order by right_code) denied_rights,
+    array(select firm_id from erp_private.firms where deleted_at is null order by firm_id) firm_ids`;
+   const off=grants.denied_rights,areas=effectiveStaffAreas(a.category_code,grants.denied_areas);
    if(!contextOnly&&!sectionAllowed(section,a.category_code,areas,off))deny();
-   // The same invoker transaction and right filters as the legacy workspace.
-   // Do not trust a role, staff ID, firm ID, or list of grants sent by the browser.
-   const firms=await tx`select firm_id from erp_private.firms where deleted_at is null`;
-   const context={section,staff_id:a.staff_id,category_code:a.category_code,allowed_areas:areas,restricted_rights:off,firm_ids:firms.map((f:any)=>f.firm_id),commit:release.commit,build:release.build};
+   const context={section,staff_id:a.staff_id,category_code:a.category_code,allowed_areas:areas,restricted_rights:off,firm_ids:grants.firm_ids,commit:release.commit,build:release.build};
    if(contextOnly)return context;
    if(section==='finance_registers'){
     const suite=await measureWorkspaceRead(a.category_code,'finance_registers',()=>suiteRead(tx,areas,off,{financeRegisters:true,financeOnly:true}));
     return {...context,suite:financeSectionPayload(filterActionWorkspace({suite},off).suite)};
+   }
+   if(section==='lead_registers'||section==='people_registers'){
+    const suite=await measureWorkspaceRead(a.category_code,section,()=>suiteRead(tx,areas,off,{financeRegisters:false,sectionOnly:section}));
+    const ref=['PARTNER','MANAGER'].includes(a.category_code)?{}:await readWorkspaceHistory(tx,a,'scope_only');
+    const safe=filterActionWorkspace(scopeWorkspaceRecords(filterWorkspaceAccess({me:{},...ref,suite},areas),a.category_code,a.staff_id),off);
+    return {...context,suite:sectionSuitePayload(section,safe.suite)};
    }
    if(section==='work_history'||section==='document_history'){
     const raw=await measureWorkspaceRead(a.category_code,section,()=>readWorkspaceHistory(tx,a,section));
@@ -666,7 +676,7 @@ async function action(id:any,p:any){
     const rightRows=await tx`select staff_id,right_code from erp_private.staff_right_restrictions where staff_id=any(${staffIds}::uuid[])`,rightsByStaff=new Map<string,string[]>();for(const row of rightRows){const list=rightsByStaff.get(row.staff_id)||[];list.push(row.right_code);rightsByStaff.set(row.staff_id,list);}
     w.staff=visibleStaff.map((s:any)=>({...s,restricted_areas:byStaff.get(s.staff_id)||[],restricted_rights:rightsByStaff.get(s.staff_id)||[]}));
    });
-   w.suite=await measure('suite_snapshot',()=>suiteRead(tx,areas,off,{financeRegisters:sections===null||sections.has('finance_registers')&&sectionAllowed('finance_registers',a.category_code,areas,off)}));
+   w.suite=await measure('suite_snapshot',()=>suiteRead(tx,areas,off,{financeRegisters:sections===null||sections.has('finance_registers')&&sectionAllowed('finance_registers',a.category_code,areas,off),leadRegisters:sections===null||sections.has('lead_registers')&&sectionAllowed('lead_registers',a.category_code,areas,off),peopleRegisters:sections===null||sections.has('people_registers')&&sectionAllowed('people_registers',a.category_code,areas,off)}));
    await measure('policies',async()=>{w.policies=await policiesRead(tx);});
    w.proposals=areas.includes('clients')&&['ASSISTANT','SUPERVISOR','MANAGER','PARTNER'].includes(a.category_code)&&(sections===null||sections.has('client_proposals')&&sectionAllowed('client_proposals',a.category_code,areas,off))?await measure('proposals',()=>proposalsRead(tx)):[];
    const [finance]=areas.includes('billing_wip')?await measure('finance_capability',()=>tx`select erp_private.has_capability('FINANCE') enabled`):[null];
@@ -712,6 +722,7 @@ async function action(id:any,p:any){
   const reference=await referenceAction(tx,a,p);if(reference!==undefined)return reference;
   if(p.action==='discussion_attachment_discard')return discardAttachment(tx,a,p,admin.storage.from(BUCKET));
   const push=await pushAction(tx,a,p,PUSH);if(push!==undefined)return push;
+  if(p.action==='social_badge')return socialUnreadBadge(tx);
   const social=await socialAction(tx,a,p);if(social!==undefined)return social;
   let discussionAreas:Promise<string[]>|undefined;
   const discussion=await discussionAction(tx,a,p,async area=>{

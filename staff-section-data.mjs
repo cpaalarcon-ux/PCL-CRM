@@ -1,18 +1,26 @@
 // Phase 4A: detach expensive optional registers from the shared reference
 // snapshot. Keep names and response shapes explicit, never infer "loaded"
 // from an empty list. Existing releases without this protocol stay compatible.
-export const SECTION_DATA=Object.freeze(['finance_registers','client_proposals']);
+export const SECTION_DATA=Object.freeze(['finance_registers','client_proposals','lead_registers','people_registers']);
 export const FINANCE_KEYS=Object.freeze(['recurring_fees','invoices','payments','credit_notes','advance_movements','advances']);
+export const SUITE_SECTION_KEYS=Object.freeze({finance_registers:FINANCE_KEYS,lead_registers:Object.freeze(['leads']),people_registers:Object.freeze(['leave','attendance','credentials','reviews'])});
 export const HISTORY_DATA=Object.freeze({
  work_history:Object.freeze(['work_periods','work_period_tasks','task_events']),
  document_history:Object.freeze(['workbook_batches'])
 });
 export function sectionsForView(view){
  if(view==='finance')return ['finance_registers'];
+ if(view==='leads')return ['lead_registers'];
+ if(view==='time'||view==='team')return ['people_registers'];
  return [];
 }
 export function mergeSectionData(...groups){
  return SECTION_DATA.filter(key=>groups.some(group=>Array.isArray(group)&&group.includes(key)));
+}
+export function sectionForSuiteAction(action){
+ if(needsFinanceData(action))return 'finance_registers';
+ if(/^(?:leave-|attendance-|credential-|review-|clock-)/.test(String(action||'')))return 'people_registers';
+ return null;
 }
 export function needsFinanceData(action){
  return /^(?:invoice-|payment-|credit-|advance-|fee-|etims-record$|receipt-|share-(?:invoice|credit|payment|advance))/.test(String(action||''));
@@ -42,9 +50,10 @@ export function applySectionData(snapshot,response,section){
   snapshot.workspace_modules=[...new Set([...(snapshot.workspace_modules||[]),section])];
   return snapshot;
  }
- if(section==='finance_registers'){
-  if(!FINANCE_KEYS.every(key=>Array.isArray(response.suite?.[key])))throw Error('Finance registers did not load. Retry the section.');
-  snapshot.suite={...snapshot.suite,...Object.fromEntries(FINANCE_KEYS.map(key=>[key,response.suite[key]]))};
+ if(Object.hasOwn(SUITE_SECTION_KEYS,section)){
+  const keys=SUITE_SECTION_KEYS[section];
+  if(!keys.every(key=>Array.isArray(response.suite?.[key])))throw Error('The requested registers did not load. Retry the section.');
+  snapshot.suite={...snapshot.suite,...Object.fromEntries(keys.map(key=>[key,response.suite[key]]))};
  }else{
   if(!Array.isArray(response.proposals))throw Error('Client proposals did not load. Retry the section.');
   snapshot.proposals=response.proposals;

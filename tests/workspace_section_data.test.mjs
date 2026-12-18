@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {workspaceSections,workspaceReadSection,sectionAllowed,financeSectionPayload,FINANCE_KEYS} from '../supabase/functions/staff-workspace-v12/workspace-section-data.mjs';
+import {workspaceSections,workspaceReadSection,sectionAllowed,financeSectionPayload,sectionSuitePayload,FINANCE_KEYS} from '../supabase/functions/staff-workspace-v12/workspace-section-data.mjs';
 import {applySectionData,sectionsForView,mergeSectionData,needsFinanceData,sameWorkspaceRelease,sectionFresh} from '../staff-section-data.mjs';
 import {retryWorkspaceRead} from '../staff-workspace-read-policy.mjs';
+import {rightsForRequest} from '../supabase/functions/staff-workspace-v12/staff-action-rights.mjs';
 import {defaultStaffAreas} from '../staff-access-control.mjs';
 
 test('section selection is explicit and rejects unknown or malformed data',()=>{
@@ -20,6 +21,9 @@ test('five roles retain area checks and restrictions',()=>{
   assert.equal(sectionAllowed('client_proposals',role,areas),role!=='INTERN');
   assert.equal(sectionAllowed('client_proposals',role,areas,['client.view']),false);
   assert.equal(sectionAllowed('work_history',role,areas),true);
+  assert.equal(sectionAllowed('lead_registers',role,areas),role!=='INTERN');
+  assert.equal(sectionAllowed('people_registers',role,areas),true);
+  assert.equal(sectionAllowed('people_registers',role,areas.filter(a=>a!=='time_hr')),false);
   assert.equal(sectionAllowed('document_history',role,areas.filter(a=>a!=='projects')),false);
  }
  assert.equal(sectionAllowed('finance_registers','MANAGER',[]),false);
@@ -45,6 +49,8 @@ test('route requests are explicit, and only safe reads retry',async()=>{
  assert.deepEqual(sectionsForView('home'),[]);
  assert.deepEqual(sectionsForView('clients'),[]);
  assert.deepEqual(sectionsForView('finance'),['finance_registers']);
+ assert.deepEqual(sectionsForView('time'),['people_registers']);
+ assert.deepEqual(sectionsForView('leads'),['lead_registers']);
  assert.deepEqual(mergeSectionData(['client_proposals'],['finance_registers']),['finance_registers','client_proposals']);
  assert.ok(needsFinanceData('invoice-edit'));
  let attempts=0;
@@ -63,4 +69,23 @@ test('section cache expires and release identity mismatches fail closed',()=>{
  assert.equal(sectionFresh(1,300000),true);
  assert.equal(sectionFresh(1,300001),false);
  assert.equal(sectionFresh(undefined),false);
+});
+
+test('lead and people responses remain disjoint from finance, clients and each other',()=>{
+ const s=snapshot();
+ const people=sectionSuitePayload('people_registers',{attendance:[{staff_id:'S1'}],leads:[{lead_id:'L1'}],invoices:[{}]});
+ assert.deepEqual(Object.keys(people),['leave','attendance','credentials','reviews']);
+ applySectionData(s,{...context,section:'people_registers',suite:people},'people_registers');
+ assert.deepEqual(s.suite.attendance,[{staff_id:'S1'}]);
+ assert.equal(s.suite.leads,undefined);
+ assert.equal(s.suite.invoices,undefined);
+ const leads=sectionSuitePayload('lead_registers',{leads:[{lead_id:'fictional'}],attendance:[{}]});
+ applySectionData(s,{...context,section:'lead_registers',suite:leads},'lead_registers');
+ assert.deepEqual(s.suite.leads,[{lead_id:'fictional'}]);
+ assert.deepEqual(s.suite.attendance,[{staff_id:'S1'}]);
+});
+
+test('new count endpoints inherit the exact existing Messenger and Client Inbox view rights',()=>{
+ assert.deepEqual(rightsForRequest({action:'discussion_badge'},'communications'),rightsForRequest({action:'discussion_list'},'communications'));
+ assert.deepEqual(rightsForRequest({action:'social_badge'},'communications'),rightsForRequest({action:'social_list'},'communications'));
 });

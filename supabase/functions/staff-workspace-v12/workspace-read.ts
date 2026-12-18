@@ -110,7 +110,7 @@ export async function readWorkspace(tx:any,a:any,modules:ReadonlySet<string>|nul
 // project/task IDs from the browser as evidence of an assignment.
 export async function readWorkspaceHistory(tx:any,a:any,section:string){
  const work=section==='work_history',documents=section==='document_history';
- if(!work&&!documents)throw Error('Invalid history section.');
+ if(!work&&!documents&&section!=='scope_only')throw Error('Invalid history section.');
  const narrow=!['PARTNER','MANAGER'].includes(a.category_code);
  const [r]=await tx`with workspace_clients as materialized (
    select c.client_id from erp_private.clients c where c.deleted_at is null

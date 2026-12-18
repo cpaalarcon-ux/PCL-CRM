@@ -50,13 +50,14 @@ export async function broughtForward(tx:any,i:any){
   from erp_private.invoices x where x.client_id=${i.client_id} and x.firm_id=${i.firm_id} and x.status='Posted' and x.deleted_at is null and x.invoice_id<>${i.invoice_id}`)[0];
  return round(Number(r?.bf||0));
 }
-export async function suiteRead(tx:any,areas:string[]|null=null,off:string[]=[],{financeRegisters=true,financeOnly=false}={}){
- const other=!financeOnly;
+export async function suiteRead(tx:any,areas:string[]|null=null,off:string[]=[],{financeRegisters=true,financeOnly=false,leadRegisters=true,peopleRegisters=true,sectionOnly=''}={}){
+ const other=!financeOnly&&!sectionOnly;
+ const leadGroup=leadRegisters&&(other||sectionOnly==='lead_registers'),peopleGroup=peopleRegisters&&(other||sectionOnly==='people_registers');
  const allowed=(area:string,right?:string)=>(areas===null||areas.includes(area))&&(!right||!off.includes(right));
  const leads=allowed('leads','lead.view'),rates=allowed('billing_wip')&&allowed('settings','settings.view'),client=allowed('clients'),finance=allowed('billing_wip'),contacts=allowed('clients','contacts.view'),kyc=allowed('clients','kycfile.view'),tax=allowed('projects','taxwork.view'),time=allowed('time_hr'),comms=allowed('communications');
  const invoices=financeRegisters&&allowed('billing_wip','invoice.view'),payments=financeRegisters&&allowed('billing_wip','receipt.view'),fees=financeRegisters&&allowed('billing_wip','fee.view'),wip=allowed('billing_wip','wip.view');
  const [r]=await tx`select jsonb_build_object(
- 'leads',case when ${other&&leads}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select l.*,a.archived_at from erp_private.leads l left join erp_private.lead_archives a using(lead_id) where l.deleted_at is null order by l.created_at desc)x) else '[]'::jsonb end,
+ 'leads',case when ${leadGroup&&leads}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select l.*,a.archived_at from erp_private.leads l left join erp_private.lead_archives a using(lead_id) where l.deleted_at is null order by l.created_at desc)x) else '[]'::jsonb end,
  'rates',case when ${other&&rates}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.tax_rates where deleted_at is null order by effective_from desc limit 300)x) else '[]'::jsonb end,
  'tax_profiles',case when ${other&&client}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.client_tax_profiles where deleted_at is null order by effective_from desc)x) else '[]'::jsonb end,
  'staff_rates',case when ${other&&wip}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.staff_rates order by effective_from desc limit 1000)x) else '[]'::jsonb end,
@@ -85,10 +86,10 @@ export async function suiteRead(tx:any,areas:string[]|null=null,off:string[]=[],
  'kyc_changes',case when ${other&&kyc}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select version_id,client_id,version_number,changed_items,change_reason,recorded_by,recorded_at,status,reviewed_by,reviewed_at from erp_private.client_kyc_change_versions order by recorded_at desc limit 1000)x) else '[]'::jsonb end,
  'engagements',case when ${other&&client}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.engagement_controls where deleted_at is null)x) else '[]'::jsonb end,
  'tax_cases',case when ${other&&tax}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select case_id,project_id,kind,starts_on,ends_on,status,prepared_by,reviewed_by,filing_date,revision,amendment_no,amends_case_id from erp_private.tax_cases where deleted_at is null order by ends_on desc limit 500)x) else '[]'::jsonb end,
- 'leave',case when ${other&&time}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.leave_requests where deleted_at is null order by starts_on desc limit 500)x) else '[]'::jsonb end,
- 'attendance',case when ${other&&time}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.attendance where deleted_at is null order by work_date desc limit 1000)x) else '[]'::jsonb end,
- 'credentials',case when ${other&&time}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.staff_credentials where deleted_at is null order by expiry_date limit 1000)x) else '[]'::jsonb end,
- 'reviews',case when ${other&&time}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.performance_reviews order by created_at desc limit 300)x) else '[]'::jsonb end,
+ 'leave',case when ${peopleGroup&&time}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.leave_requests where deleted_at is null order by starts_on desc limit 500)x) else '[]'::jsonb end,
+ 'attendance',case when ${peopleGroup&&time}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.attendance where deleted_at is null order by work_date desc limit 1000)x) else '[]'::jsonb end,
+ 'credentials',case when ${peopleGroup&&time}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.staff_credentials where deleted_at is null order by expiry_date limit 1000)x) else '[]'::jsonb end,
+ 'reviews',case when ${peopleGroup&&time}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.performance_reviews order by created_at desc limit 300)x) else '[]'::jsonb end,
  'tickets',case when ${other&&comms}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.support_tickets where deleted_at is null order by created_at desc limit 300)x) else '[]'::jsonb end
  ) as suite`;return r.suite;}
 

@@ -162,6 +162,8 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
 
  data=await request({action:'workspace_landing'});
  if(events.signal.aborted)return {end:()=>{}};
+ // Canonical Home address; opening the global Messenger must not navigate.
+ if(!location.hash)history.replaceState(history.state,'','#view=home');
  paint();
  hiddenUntilOpen.forEach(element=>{element.hidden=true;});
  document.body.classList.add('workspace-active');

@@ -33,7 +33,9 @@ try {
   for(const role of roles){
     const context=await browser.newContext({serviceWorkers:'block'});
     const page=await context.newPage();
-    let stage='sign-in',errors=0,landingAttempts=0,logins=0,injectLandingFailure=false,workspaceReads=0,sectionReads=0;
+    let stage='sign-in',errors=0,landingAttempts=0,logins=0,injectLandingFailure=false,workspaceReads=0,sectionReads=0,chatLists=0,chatBadges=0;
+    const areaImports=new Set();
+    page.on('request',r=>{const path=new URL(r.url()).pathname;if(path.endsWith('/staff-audit.mjs'))areaImports.add('audit');if(path.endsWith('/staff-leads.mjs'))areaImports.add('leads');});
     page.on('pageerror',()=>errors++);
     try {
       await page.route(origin+'/**',async route=>{
@@ -50,6 +52,8 @@ try {
           const action=route.request().postDataJSON()?.action;
           if(action==='login')logins++;
           if(action==='workspace')workspaceReads++;
+          if(action==='discussion_list')chatLists++;
+          if(action==='discussion_badge')chatBadges++;
           if(action==='workspace_section')sectionReads++;
           if(action==='workspace_landing'){landingAttempts++;if(injectLandingFailure){injectLandingFailure=false;return route.abort('failed');}}
         }
@@ -83,6 +87,8 @@ try {
       stage='global Messenger on Home';
       if(ld.me.can_open_messenger){
         await page.locator('#messengerButton').waitFor({timeout:30000});
+        if(!chatBadges)await page.waitForResponse(r=>r.ok()&&r.request().method()==='POST'&&r.request().postDataJSON()?.action==='discussion_badge',{timeout:15000});
+        if(chatLists||!chatBadges)throw Error('Messenger at login must read a count, not conversations');
         await page.locator('#messengerButton').click();
         await page.locator('#messengerPanel[open]').waitFor({timeout:30000});
         if(workspaceReads||sectionReads)throw Error('Messenger eagerly opened a workspace section');
@@ -100,7 +106,8 @@ try {
       // failure: collect all role/area measurements, but fail the release.
       for(const view of views){
         stage='cold authorized section '+view;
-        await goHome('cold-'+view);
+        areaImports.clear();await goHome('cold-'+view);
+        if(areaImports.size)throw Error('Business module eagerly imported at login');
         const before=workspaceReads;
         const area=page.locator('#sideNav [data-open-workspace][href="#view='+view+'"]');
         const started=performance.now();
@@ -110,7 +117,11 @@ try {
         if(view==='finance'&&wd.workspace_modules.length!==0)throw Error('Finance loaded unrelated histories');
         if(view!=='finance'&&wd.workspace_sections.includes('finance_registers'))throw Error('Unrelated financial registers loaded');
         if(wd.workspace_sections.includes('client_proposals'))throw Error('Unrelated proposals loaded');
+        if(view!=='leads'&&wd.workspace_sections.includes('lead_registers'))throw Error('Unrelated lead data loaded');
+        if(!['time','team'].includes(view)&&wd.workspace_sections.includes('people_registers'))throw Error('Unrelated HR data loaded');
         await loaded(view);
+        if([...areaImports].some(area=>area!==view))throw Error('Unrelated business chunk loaded');
+        if(['audit','leads'].includes(view)&&!areaImports.has(view))throw Error('Missing independent business chunk');
         if(workspaceReads!==before+1)throw Error('Unexpected second full workspace load');
         timing(role,'cold',view,Math.round(performance.now()-started));
       }

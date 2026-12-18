@@ -14,6 +14,16 @@ export async function discussionAction(tx:any,a:any,p:any,canArea:(area:string)=
  if(String(p.action).startsWith('discussion_call_')){const call=await callAction(tx,a,p);if(call!==undefined)return call;fail(400,'Unknown call action.');}
  if(p.action==='discussion_mentionable')return {people:await tx`select staff_id,full_name from erp_private.discussion_mentionable(${uuid(p.channel_id)}::uuid)`}
  if(p.action==='discussion_candidates')return {candidates:await tx`select * from erp_private.discussion_candidates() order by full_name`};
+ // Login and background badges do not fetch channel titles, previews,
+ // attachments, people or message text. The same invoker/RLS joins apply.
+ if(p.action==='discussion_badge'){
+  const [r]=await tx`select count(*)::int unread
+   from erp_private.discussion_channels c
+   join erp_private.discussion_messages x on x.channel_id=c.channel_id
+   left join erp_private.discussion_reads r on r.channel_id=c.channel_id and r.staff_id=${a.staff_id}
+   where x.author_id is distinct from ${a.staff_id} and x.sequence>coalesce(r.last_sequence,0)`;
+  return {unread:Number(r?.unread||0)};
+ }
  if(p.action==='discussion_list')return {channels:await tx`select c.*,coalesce(m.sequence,0) last_sequence,m.created_at last_message_at,left(coalesce(nullif(m.body,''),case when m.shared_task_id is not null then 'Shared task' when m.shared_document_id is not null then 'Shared document' when m.sequence is not null then 'Attachment' end),120) last_body,m.author_id last_author_id,(select p.full_name from erp_private.chat_people(c.channel_id) p where p.staff_id=m.author_id) last_author_name,
  (select count(*)::int from erp_private.discussion_messages x where x.channel_id=c.channel_id and x.author_id is distinct from ${a.staff_id} and x.sequence>coalesce(r.last_sequence,0)) unread,
  (select count(*)::int from erp_private.discussion_mentions dm join erp_private.discussion_messages x on x.message_id=dm.message_id where dm.channel_id=c.channel_id and dm.staff_id=${a.staff_id} and x.sequence>coalesce(r.last_sequence,0)) unread_mentions,
@@ -180,3 +190,4 @@ export async function discussionAction(tx:any,a:any,p:any,canArea:(area:string)=
  }
  fail(404,'Unknown discussion action.');
 }
+

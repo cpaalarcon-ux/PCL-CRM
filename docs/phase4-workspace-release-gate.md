@@ -1,6 +1,6 @@
 # Phase 4 — independent section loading, global Messenger, and versioned data
 
-Status: Phase 4A development only. **Do not merge or deploy to production.**
+Status: Phase 4A/B development only. **Do not merge or deploy to production.**
 Incident #625. Preserve existing roles, individual rights, RLS, firm scope,
 pending writes and unsaved drafts. Do not disable protected workflow checks.
 
@@ -25,6 +25,16 @@ or backend build causes clean navigation to discard the old view and reload;
 the existing dirty/save guard runs before this happens. Existing stored
 preferences, sessions, offline drafts and unrelated caches are not deleted.
 
+Phase 4B additionally isolates Lead and HR registers using the same
+invoker and record-scope filtering; their content is omitted from unrelated
+initial workspace reads. Audit and Leads are separate dynamic UI imports.
+The Messenger's first read is an aggregate unread count; the existing private
+conversation list starts only on opening the drawer and continues after use
+to retain per-chat notifications. Client Inbox has its own authorized count.
+Clean Home has a canonical hash, and tests require no full workspace request
+when opening Messenger, Back/Forward scope restoration, and protection of
+pending and dirty writes.
+
 ## Outstanding before release
 
 - Extract all per-area UI entry modules and remove the remaining shared
@@ -33,10 +43,9 @@ preferences, sessions, offline drafts and unrelated caches are not deleted.
   registers, each other area's tabs, and Compliance must be separately scoped.
 - Default 25-row server pagination with search, filtering and correct totals;
   no unrelated invoices, documents, KYC, attendance or tax data in a section.
-- Light Messenger badge-only endpoint; list recent chats on opening the
-  drawer (the existing private list/preview polling remains in Phase 4A).
-  Verify incoming message and private realtime reconnect, direct conversation
-  links, uploads, and role restrictions on fresh and resumed sessions.
+- Verify badge-only login, incoming messages and private realtime reconnect,
+  direct conversation links, uploads, and role restrictions on fresh and
+  resumed sessions. Add paging to the existing bounded conversation list.
 - Implement authoritative permission invalidation in already-open sections,
   including changed record assignments and firm membership; invalidate
   affected section data after each save and refresh only changed records.
@@ -58,5 +67,5 @@ preferences, sessions, offline drafts and unrelated caches are not deleted.
   PCL0001/PCL0004 without changing their permissions.
 
 The existing shell still activates a shared workspace for many areas and has
-cross-area data dependencies. Phase 4A is intentionally a draft and cannot
+cross-area data dependencies. Phase 4A/B is intentionally a draft and cannot
 establish the full performance or independent-loading guarantee.
