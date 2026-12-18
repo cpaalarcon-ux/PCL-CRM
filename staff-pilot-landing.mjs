@@ -55,15 +55,15 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
  }
  function pauseActivity(){
   stopWatching?.();
-  clearInterval(heartbeatTimer);clearInterval(accessTimer);
+  window.clearInterval(heartbeatTimer);window.clearInterval(accessTimer);
  }
  function watchActivity(){
   const stop=watchStaffActivity(session);
   if(events.signal.aborted){stop();return;}
   stopWatching=stop;
-  accessTimer=setInterval(checkLandingAccess,30000);
+  accessTimer=window.setInterval(checkLandingAccess,30000);
   if(data.me.allowed_areas.includes('time_hr')){
-   heartbeatTimer=setInterval(()=>void trackPresence(),60000);
+   heartbeatTimer=window.setInterval(()=>void trackPresence(),60000);
    void trackPresence();
   }
  }

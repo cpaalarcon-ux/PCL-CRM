@@ -207,7 +207,7 @@ function lockWorkspaceAccess(){
 }
 const accessMonitor=createWorkspaceAccessMonitor({current:()=>accessBlocked?null:data?.access_context,read:()=>request({action:'workspace_context'}),onChange:lockWorkspaceAccess});
 const checkAccessOnWake=()=>{if(!document.hidden&&!accessBlocked&&data?.access_context)void accessMonitor.check();};
-window.addEventListener('focus',checkAccessOnWake);document.addEventListener('visibilitychange',checkAccessOnWake);setInterval(checkAccessOnWake,30000);
+window.addEventListener('focus',checkAccessOnWake);document.addEventListener('visibilitychange',checkAccessOnWake);window.setInterval(checkAccessOnWake,30000);
 const sectionPending=new WeakMap();
 let sectionLoadedAt=new Map(),explicitSectionUse=new Set();
 async function ensureWorkspaceSection(section,options={}){

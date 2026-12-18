@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
 import {sameAccessContext,sameAccessIdentity,createWorkspaceAccessMonitor,clearOwnedWorkspaceCaches} from '../staff-workspace-access-monitor.mjs';
 const base={staff_id:'fictional',category_code:'MANAGER',scope_stamp:'scope-1',commit:'commit-1',build:'build-1',allowed_areas:['clients','projects'],restricted_rights:[],firm_ids:['A','B']};
 test('identity, firm, rights, record scope, and release changes fail closed',()=>{
@@ -19,4 +20,12 @@ test('cache cleanup removes only reserved record-cache keys and owned CacheStora
  const removed=[],caches={keys:async()=>['pcl-nexus-cache-old','other-app','drafts'],delete:async key=>{removed.push(key);return true;}};
  await clearOwnedWorkspaceCaches('build-2',{storage,caches});assert.deepEqual(removed,['pcl-nexus-cache-old']);assert.deepEqual([...items.keys()].sort(),['other','pcl-nexus-cache-release','pcl-nexus-draft']);assert.equal(items.get('pcl-nexus-cache-release'),'build-2');
  await clearOwnedWorkspaceCaches('build-2',{storage,caches});assert.equal(removed.length,1);
+});
+
+test('browser access and presence polling timers belong to the window lifecycle',async()=>{
+ const pilot=await readFile(new URL('../staff-pilot.mjs',import.meta.url),'utf8'),landing=await readFile(new URL('../staff-pilot-landing.mjs',import.meta.url),'utf8');
+ assert.match(pilot,/window\.setInterval\(checkAccessOnWake,30000\)/);
+ assert.match(landing,/accessTimer=window\.setInterval\(checkLandingAccess,30000\)/);
+ assert.match(landing,/heartbeatTimer=window\.setInterval\(/);
+ assert.match(landing,/window\.clearInterval\(heartbeatTimer\);window\.clearInterval\(accessTimer\)/);
 });
