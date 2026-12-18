@@ -7,7 +7,7 @@ export function createTaxConfigUI(ctx){
  const {$,esc,field,select,form,modal,request,shortDate,badge,today,table,button,area,check}=ctx,d=ctx.data,s=()=>d().suite;
  const nonEtims=createNonEtimsUI(ctx),exciseSchedule=createExciseScheduleUI(ctx);
  const partner=()=>d().me.category_code==='PARTNER',leader=()=>['PARTNER','MANAGER'].includes(d().me.category_code),date=v=>v?.slice(0,10)||'',test=r=>r.is_test||/^QA/i.test(r.rate_key)||/FICTIONAL|SYNTHETIC TEST/i.test(r.label||'');
- const kinds=['VAT','PAYE','Company','Partnership','Individual','TOT','MRI','WHT','CGT','Housing levy','SHIF','NSSF','NITA','Fringe benefit','Deemed interest'];
+ const kinds=['VAT','PAYE','Company','Partnership','Individual','TOT','MRI','WHT','CGT','Housing levy','SHIF','NSSF','NITA','Fringe benefit','Deemed interest','SEPT'];
  const exciseBases=['Amount per unit','Percentage of value'];
  const exciseUnits=['Litre','Kilogram','Tonne','Cubic metre','Each (per item)','Per 1,000 items'];
  const types=['VAT','PAYE','Corporation tax','Individual income tax','Withholding tax','Levy','Turnover tax','Rental income tax','Capital gains tax','NSSF','Relief / deduction','Interest benchmark','Significant economic presence tax','Registration threshold','Excise duty'];

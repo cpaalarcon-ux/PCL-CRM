@@ -1,4 +1,4 @@
-import {TRANSFER_SOURCE,transferReference,vatTransferLines} from './tax-tb-rules.mjs';
+import {TRANSFER_SOURCE,transferReference,vatTransferLines,PENALTY_SOURCE,PENALTY_HEADS,penaltyReference,penaltyJournalLines} from './tax-tb-rules.mjs';
 import {routingConfirmed} from './routing-map-rules.mjs';
 import {payrollTotals,buildPayrollJournal,payrollChanges,payrollExceptions} from './payroll-journal-rules.mjs';
 import ExcelJS from 'exceljs';
@@ -655,6 +655,28 @@ export async function ledgerAction(tx:any,a:any,p:any,storage:any){
   const made=await newJournal(tx,a,l,'Adjustment',{journal_date:day(c.ends_on),reference,description:`VAT return ${day(c.starts_on)} to ${day(c.ends_on)}${c.amendment_no?` (amendment ${c.amendment_no})`:''}: input VAT and VAT withheld transferred to 21020`,
    evidence:`Tax return ${c.case_id}, status ${c.status}`},t.lines,{kind:TRANSFER_SOURCE,case_id:c.case_id,amendment_no:c.amendment_no,replaces_journal_id:replaces},true);
   await tx`insert into erp_private.ledger_sources(source_kind,source_key,journal_id,project_id,source_revision) values(${TRANSFER_SOURCE},${c.case_id},${made.journal_id},${pid},${c.revision})`;
+  return {...made,reference,total:t.total};
+ }
+ if(p.action==='ledger_tax_penalty_create'){
+  // KRA penalty and interest journal (18 Dec 2026): drafted from the charge KRA raised, posted through the ordinary journal review
+  // by a different Manager or Partner. It never changes a return or a payment.
+  const head=String(p.tax_head||'');if(!PENALTY_HEADS.includes(head))fail(400,'Choose the tax head KRA charged the penalty or interest on.');
+  const month=String(p.period_month||'').slice(0,7);if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))fail(400,'Choose the tax period (month) the charge relates to.');
+  const jd=date(p.journal_date);if(!jd)fail(400,'Enter the date KRA raised the charge.');
+  if(jd<day(l.starts_on)||jd>day(l.ends_on))fail(400,'The charge date must fall within this financial year.');
+  const evidence=text(p.evidence||'',1000,false).trim();if(evidence.length<10)fail(400,'Give the KRA source of the charge (iTax ledger, assessment or notice reference), at least 10 characters.');
+  const penalty=p.penalty==null||p.penalty===''?0:amount(p.penalty,'penalty'),interest=p.interest==null||p.interest===''?0:amount(p.interest,'interest');
+  let notice:any=null;
+  if(p.kra_case_id){notice=one(await tx`select case_id,notice_reference from erp_private.kra_cases where case_id=${uuid(p.kra_case_id)} and client_id=${project.client_id}`);}
+  await tx`select pg_advisory_xact_lock(hashtextextended(${project.client_id+':tax-penalty'},0))`;
+  const open=(await tx`select j.reference from erp_private.ledger_sources s join erp_private.ledger_journals j using(journal_id) where s.source_kind=${PENALTY_SOURCE} and s.project_id=${pid} and j.status not in ('Posted','Reversed') and j.source_snapshot->>'tax_head'=${head} and j.source_snapshot->>'period_month'=${month}`)[0];
+  if(open)fail(409,`A penalty journal for ${head} ${month} (${open.reference}) is still waiting for review. Post or return it first.`);
+  const n=Number((await tx`select count(*)::int n from erp_private.ledger_sources s join erp_private.ledger_journals j using(journal_id) where s.source_kind=${PENALTY_SOURCE} and s.project_id=${pid} and j.source_snapshot->>'tax_head'=${head} and j.source_snapshot->>'period_month'=${month}`)[0].n)+1;
+  const reference=penaltyReference(head,month,n),t=penaltyJournalLines({penalty,interest,reference,head,month});
+  if(t.problem)fail(400,t.problem);if(t.empty)fail(400,'Enter the penalty, the interest or both.');if(!t.balanced)fail(400,'The journal does not balance.');
+  const made=await newJournal(tx,a,l,'Adjustment',{journal_date:jd,reference,description:`KRA penalty and interest, ${head} ${month}`,evidence:evidence+(notice?`; KRA notice ${notice.notice_reference||notice.case_id}`:'')},t.lines,
+   {kind:PENALTY_SOURCE,tax_head:head,period_month:month,penalty,interest,kra_case_id:notice?.case_id||null},true);
+  await tx`insert into erp_private.ledger_sources(source_kind,source_key,journal_id,project_id) values(${PENALTY_SOURCE},${project.client_id+':'+reference},${made.journal_id},${pid})`;
   return {...made,reference,total:t.total};
  }
  if(p.action==='ledger_generate_sources')return await generateSource(tx,a,l,p);
