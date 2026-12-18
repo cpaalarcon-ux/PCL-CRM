@@ -57,9 +57,13 @@ export async function readWorkspace(tx:any,a:any,modules:ReadonlySet<string>|nul
      and lp.ends_on>=(now() at time zone 'Africa/Nairobi')::date
      and lj.kind='Opening' and lj.status='Posted'
  ), workspace_projects as materialized (
-   select p.* from erp_private.projects p join workspace_clients c using(client_id) where p.deleted_at is null
+   select p.* from workspace_clients c cross join lateral (
+    select p.* from erp_private.projects p where p.client_id=c.client_id and p.deleted_at is null offset 0
+   ) p
  ), workspace_tasks as materialized (
-   select t.* from erp_private.tasks t join workspace_projects p using(project_id) where t.deleted_at is null
+   select t.* from workspace_projects p cross join lateral (
+    select t.* from erp_private.tasks t where t.project_id=p.project_id and t.deleted_at is null offset 0
+   ) t
  ), workspace_budget_access as materialized (
    select erp_private.sees_time_budget() enabled
  ), workspace_periods as materialized (
@@ -117,9 +121,13 @@ export async function readWorkspaceHistory(tx:any,a:any,section:string){
  const [r]=await tx`with workspace_clients as materialized (
    select c.client_id from erp_private.clients c where c.deleted_at is null
  ), workspace_projects as materialized (
-   select p.project_id,p.client_id,p.created_at from erp_private.projects p join workspace_clients c using(client_id) where p.deleted_at is null
+   select p.* from workspace_clients c cross join lateral (
+    select p.project_id,p.client_id,p.created_at from erp_private.projects p where p.client_id=c.client_id and p.deleted_at is null offset 0
+   ) p
  ), workspace_tasks as materialized (
-   select t.task_id,t.project_id,t.assigned_to,t.status,t.due_at from erp_private.tasks t join workspace_projects p using(project_id) where t.deleted_at is null
+   select t.* from workspace_projects p cross join lateral (
+    select t.task_id,t.project_id,t.assigned_to,t.status,t.due_at from erp_private.tasks t where t.project_id=p.project_id and t.deleted_at is null offset 0
+   ) t
  ), workspace_periods as materialized (
    select w.* from erp_private.project_work_periods w join workspace_projects p using(project_id) where w.status='Open'
  )
@@ -147,13 +155,15 @@ export async function readWorkspaceCoreSection(tx:any,section:string,areas:strin
  if(section==='timesheet_register'){
   if(!allowed('time_hr','timesheet.view'))return {timesheets:[]};
   const [r]=await tx`with workspace_clients as materialized (select client_id from erp_private.clients where deleted_at is null),
-  workspace_projects as materialized (select p.project_id from erp_private.projects p join workspace_clients c using(client_id) where p.deleted_at is null)
+  workspace_projects as materialized (select p.* from workspace_clients c cross join lateral (select p.project_id from erp_private.projects p where p.client_id=c.client_id and p.deleted_at is null offset 0) p)
   select (select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select t.* from erp_private.timesheets t join workspace_projects p using(project_id) where t.deleted_at is null order by t.work_date desc,t.created_at desc limit 1000) rows) as rows`;return {timesheets:r.rows};
  }
  if(section==='document_register'){
   if(!allowed('documents','files.view'))return {documents:[]};
   const [r]=await tx`with workspace_clients as materialized (select client_id from erp_private.clients where deleted_at is null),
-  workspace_projects as materialized (select p.project_id,p.client_id from erp_private.projects p join workspace_clients c using(client_id) where p.deleted_at is null),
+  workspace_projects as materialized (select p.* from workspace_clients c cross join lateral (
+    select p.project_id,p.client_id from erp_private.projects p where p.client_id=c.client_id and p.deleted_at is null offset 0
+   ) p),
   workspace_batch_documents as materialized (select distinct document_id from erp_private.workbook_batches where document_id is not null)
   select (select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select (d.category='Import Sources' or bd.document_id is not null) is_import_source,(bd.document_id is not null) has_import_history,d.document_id,d.doc_ref,d.client_id,d.handling_firm_id,d.project_id,d.task_id,d.category,d.import_purpose,d.file_name,d.file_size_bytes,d.version,d.is_locked,d.uploaded_at,d.uploaded_by,d.archived_at,d.archive_reason,d.retention_class,d.keep_until,d.file_removed_at,d.source_type,d.confidentiality,d.communication_id from erp_private.documents d left join workspace_batch_documents bd on bd.document_id=d.document_id join workspace_clients c on c.client_id=d.client_id left join workspace_projects p on p.project_id=d.project_id and p.client_id=d.client_id where d.deleted_at is null and (${recordId===null}::boolean or d.document_id=${recordId}) and (d.project_id is null or p.project_id is not null) order by d.uploaded_at desc limit 500) rows) as rows`;return {documents:r.rows};
  }
@@ -170,9 +180,13 @@ export async function readWorkspaceDocumentPage(tx:any,a:any,areas:string[],off:
  const rows=await tx`with workspace_clients as materialized (
    select client_id from erp_private.clients where deleted_at is null
  ), workspace_projects as materialized (
-   select p.project_id,p.client_id from erp_private.projects p join workspace_clients c using(client_id) where p.deleted_at is null
+   select p.* from workspace_clients c cross join lateral (
+    select p.project_id,p.client_id from erp_private.projects p where p.client_id=c.client_id and p.deleted_at is null offset 0
+   ) p
  ), workspace_tasks as materialized (
-   select t.task_id,t.project_id,t.assigned_to,t.status from erp_private.tasks t join workspace_projects p using(project_id) where t.deleted_at is null
+   select t.* from workspace_projects p cross join lateral (
+    select t.task_id,t.project_id,t.assigned_to,t.status from erp_private.tasks t where t.project_id=p.project_id and t.deleted_at is null offset 0
+   ) t
  ), allocated as materialized (
    select p.project_id from workspace_projects p
    where ${projectAccess&&!full}::boolean and (${supervisor}::boolean or (not ${intern}::boolean and exists (
@@ -208,4 +222,28 @@ export async function readWorkspaceDocumentPage(tx:any,a:any,areas:string[],off:
  order by uploaded_at desc,document_id
  limit ${size+1} offset ${page*size}`;
  return {documents:rows.slice(0,size),has_more:rows.length>size};
+}
+
+
+// Paginate after invoker RLS, firm scope, existing lower-role client scope,
+// stage and literal search. Stage counts are computed over the full
+// authorized firm scope (not from the visible page).
+export async function readWorkspaceLeadPage(tx:any,{page,stage,query,firmId,clientIds}:{page:number,stage:string,query:string,firmId:string|null,clientIds:string[]|null}){
+ const size=25,stageName=stage==='Inbox'?'New Lead':stage;
+ const [r]=await tx`with visible as materialized (
+  select l.*,a.archived_at from erp_private.leads l left join erp_private.lead_archives a using(lead_id)
+  where l.deleted_at is null and (${firmId}::uuid is null or l.firm_id=${firmId}::uuid)
+    and (${clientIds===null}::boolean or l.client_id is null or l.client_id=any(${clientIds||[]}::uuid[]))
+ ), filtered as materialized (
+  select v.* from visible v where
+   (${stage}='Archived' and v.archived_at is not null or ${stage}<>'Archived' and v.archived_at is null and (${stage}='All' or v.stage=${stageName}))
+   and (${query}='' or position(lower(${query}) in lower(concat_ws(' ',v.company_name,v.contact_name,v.kra_pin,v.public_source_reference,v.public_source_url)))>0)
+ ), counts as (
+  select case when archived_at is not null then 'Archived' else stage end stage,count(*)::int count from visible group by 1
+ )
+ select coalesce((select jsonb_agg(x) from (select * from filtered order by created_at desc,lead_id desc limit ${size} offset ${page*size})x),'[]'::jsonb) leads,
+  (select count(*)::int from filtered) total,
+  coalesce((select jsonb_object_agg(stage,count) from counts),'{}'::jsonb) counts`;
+ const counts=r.counts||{},total=Number(r.total)||0;
+ return {leads:r.leads,total,counts:{...counts,Inbox:counts['New Lead']||0,All:Object.entries(counts).reduce((n,[key,value])=>key==='Archived'?n:n+Number(value),0)},has_more:(page+1)*size<total};
 }

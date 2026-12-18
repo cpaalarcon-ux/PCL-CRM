@@ -51,7 +51,7 @@ import {accountingAction} from './accounting-actions.ts';
 import {ledgerAction} from './ledger-actions.ts';
 import {purchaseLedgerAction} from './purchase-ledger-actions.ts';
 import {taxConfigAction} from './tax-config-actions.ts';
-import {readWorkspace,readWorkspaceLanding,readWorkspaceHistory,readWorkspaceCoreSection,readWorkspaceDocumentPage} from './workspace-read.ts';
+import {readWorkspace,readWorkspaceLanding,readWorkspaceHistory,readWorkspaceCoreSection,readWorkspaceDocumentPage,readWorkspaceLeadPage} from './workspace-read.ts';
 import {readWorkspaceAccessContext} from './workspace-access-context.ts';
 import {workspaceModules,measureWorkspaceRead} from './workspace-read-performance.mjs';
 import {workspaceSections,workspaceReadSection,workspaceReadBatch,sectionAllowed,financeSectionPayload,sectionSuitePayload,HISTORY_DATA,CORE_DATA} from './workspace-section-data.mjs';
@@ -698,6 +698,17 @@ async function action(id:any,p:any){
    if(section==='finance_registers'){
     const suite=await measureWorkspaceRead(a.category_code,'finance_registers',()=>suiteRead(tx,areas,off,{financeRegisters:true,financeOnly:true}));
     return {...context,suite:financeSectionPayload(filterActionWorkspace({suite},off).suite)};
+   }
+   if(section==='lead_registers'&&p.page!==undefined){
+    const page=p.page,stage=p.stage??'Inbox',query=p.query??'',firmId=p.firm_id==null?null:uuid(p.firm_id);
+    if(!Number.isInteger(page)||page<0||page>10000||!['Inbox','All','Contacted','Scoping & KYC','Proposal Sent','Negotiation','Accepted','Lost','Converted','Archived'].includes(stage)||typeof query!=='string'||query.length>150)fail(400,'Invalid lead page, filter or search.');
+    if(firmId&&!access.firm_ids.includes(firmId)||off.includes('lead.view'))deny();
+    const leader=['PARTNER','MANAGER'].includes(a.category_code);
+    const ref=leader?null:await readWorkspaceHistory(tx,a,'scope_only');
+    const visible=ref?scopeWorkspaceRecords(filterWorkspaceAccess({me:{},suite:{},...ref},areas),a.category_code,a.staff_id):null;
+    const clientIds=visible?[...new Set<string>((visible.projects||[]).map((p:any)=>p.client_id))]:null;
+    const result=await measureWorkspaceRead(a.category_code,'lead_page',()=>readWorkspaceLeadPage(tx,{page,stage,query,firmId,clientIds}));
+    return {...context,suite:{leads:result.leads},lead_page:{page,page_size:25,stage,query,firm_id:firmId,total:result.total,counts:result.counts,has_more:result.has_more}};
    }
    if(['lead_registers','people_registers','communications_registers','tax_registers','client_status_register','contact_register','kyc_detail_register'].includes(section)){
     const suite=await measureWorkspaceRead(a.category_code,section,()=>suiteRead(tx,areas,off,{financeRegisters:false,sectionOnly:section}));

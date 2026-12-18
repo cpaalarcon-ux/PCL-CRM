@@ -1,6 +1,33 @@
 export function createLeadsUI(ctx){
- const {esc,field,select,form,modal,request,notice,badge,shortDate,firmName,clientName}=ctx;
- const d=()=>ctx.data(),list=()=>d().suite.leads||[],stages=['New Lead','Contacted','Scoping & KYC','Proposal Sent','Negotiation','Accepted','Lost','Converted'];
+ const {esc,field,select,form,modal,notice,badge,shortDate,firmName,clientName}=ctx;
+ const d=()=>ctx.data(),modern=()=>typeof ctx.readPage==='function'&&Array.isArray(d()?.workspace_sections),stages=['New Lead','Contacted','Scoping & KYC','Proposal Sent','Negotiation','Accepted','Lost','Converted'];
+ const life=new AbortController();
+ let page=0,query='',snapshot=null,firmId=null,cached=null,pending=null,searchTimer;
+ const request=async (payload,options)=>{const result=await ctx.request(payload,options);if(['lead_save','lead_archive','lead_convert','lead_promotion_confirm'].includes(payload?.action)){cached=null;pending=null;}return result;};
+ const currentKey=()=>JSON.stringify([page,stage,query,firmId]);
+ const list=()=>modern()?(cached?.snapshot===d()&&cached.key===currentKey()?cached.rows||[]:[]):d().suite.leads||[];
+ function resetPage(){page=0;cached=null;pending=null;}
+ function renderPage(){
+  const input=document.activeElement?.id==='leadSearch'?document.activeElement:null,selection=input?[input.selectionStart,input.selectionEnd]:null;
+  ctx.render();
+  if(selection){const next=document.getElementById('leadSearch');next?.focus({preventScroll:true});next?.setSelectionRange(...selection);}
+ }
+ function queuePage(){
+  if(!modern()||ctx.view?.()!=='leads')return;
+  if(snapshot!==d()||firmId!==(ctx.firm()||null)){snapshot=d();firmId=ctx.firm()||null;resetPage();}
+  const key=currentKey(),before=snapshot;
+  if(cached?.key===key&&(cached.error||Date.now()-cached.at<60000)||pending?.key===key)return;
+  const entry={key,snapshot:before};pending=entry;
+  void ctx.readPage({page,stage,query,firmId}).then(result=>{
+   if(pending!==entry||d()!==before||ctx.view?.()!=='leads'||key!==currentKey())return;
+   if(page>0&&result.rows.length===0&&result.total<=page*25){page=Math.max(0,Math.ceil(result.total/25)-1);cached=null;return;}
+   cached={...result,key,snapshot:before,at:Date.now()};
+  }).catch(error=>{
+   if(pending===entry&&d()===before&&ctx.view?.() ==='leads')cached={key,snapshot:before,error:error.message||'The leads could not load.'};
+  }).finally(()=>{
+   if(pending===entry){pending=null;if(d()===before&&ctx.view?.()==='leads')renderPage();}
+  });
+ }
  const btn=(a,l,id='')=>`<button type="button" data-lead="${a}" data-id="${esc(id)}">${esc(l)}</button>`;
  const stageLabel=s=>s==='Converted'?'Client linked':s;
  let stage='Inbox';
@@ -15,10 +42,12 @@ export function createLeadsUI(ctx){
   return `<small>${link} · ${shortDate(x.public_source_seen_on)}</small>`;
  }
  const MONTHS=['January','February','March','April','May','June','July','August','September','October','November','December'].map((m,i)=>[String(i+1),m]),CODES=[['AGR','AGR · Agriculture'],['CON','CON · Construction'],['EDU','EDU · Education'],['HLT','HLT · Healthcare'],['HSP','HSP · Hospitality'],['MFG','MFG · Manufacturing'],['PET','PET · Petroleum & LPG'],['PRF','PRF · Professional'],['RNT','RNT · Rental'],['RTL','RTL · Retail'],['SRV','SRV · Services'],['WHL','WHL · Wholesale']],FREQ=[['MONTHLY','Monthly'],['QUARTERLY','Quarterly'],['ANNUAL','Annual']];
- function render(){const scoped=list().filter(x=>!ctx.firm()||x.firm_id===ctx.firm()),match=(x,s)=>s==='Archived'?!!x.archived_at:!x.archived_at&&(s==='All'||x.stage===(s==='Inbox'?'New Lead':s)),rows=scoped.filter(x=>match(x,stage));
+ function render(){const paged=modern();if(paged)queuePage();const scoped=list().filter(x=>!ctx.firm()||x.firm_id===ctx.firm()),match=(x,s)=>s==='Archived'?!!x.archived_at:!x.archived_at&&(s==='All'||x.stage===(s==='Inbox'?'New Lead':s)),rows=paged?scoped:scoped.filter(x=>match(x,stage));
+  const ready=paged&&cached?.key===currentKey()&&!cached.error,counts=ready?cached.counts:null;
+  const pager=ready?`<nav class="actions" aria-label="Lead pages"><button type="button" data-lead="previous" ${page===0?'disabled':''}>Previous</button><span id="leadPageSummary" role="status">${cached.total?Math.min(page*25+1,cached.total):0}–${Math.min(page*25+rows.length,cached.total)} of ${cached.total} leads</span><button type="button" data-lead="next" ${cached.has_more?'':'disabled'}>Next</button></nav>`:paged?(cached?.key===currentKey()&&cached.error?`<p role="alert">${esc(cached.error)}</p>${btn('retry','Retry lead page')}`:'<p role="status">Loading leads…</p>'):'';
   return `<section class="card"><div class="section-head"><h2>Leads & Pipeline</h2><div class="actions">${btn('new','+ New lead')}${btn('public','+ Public source')}</div></div>
-   <div class="actions subnav">${['Inbox','All',...stages.slice(1),'Archived'].map(s=>`<button data-lead="filter" data-id="${esc(s)}" aria-pressed="${s===stage}" class="${s===stage?'primary':''}">${esc(stageLabel(s))} (${scoped.filter(x=>match(x,s)).length})</button>`).join('')}</div>
-   <input id="search" class="search" aria-label="Search leads" placeholder="Search company, contact, source or PIN">
+   <div class="actions subnav">${['Inbox','All',...stages.slice(1),'Archived'].map(s=>`<button data-lead="filter" data-id="${esc(s)}" aria-pressed="${s===stage}" class="${s===stage?'primary':''}">${esc(stageLabel(s))} (${paged?(counts?counts[s]||0:'…'):scoped.filter(x=>match(x,s)).length})</button>`).join('')}</div>
+   <input id="${paged?'leadSearch':'search'}" class="search" aria-label="Search leads" placeholder="Search company, contact, source or PIN" value="${paged?esc(query):''}">
    <div class="scroll"><table data-views="Stage / qualification"><thead><tr><th>Company / contact</th><th>Firm / service</th><th>Source</th><th>Stage / qualification</th><th>Follow-up</th><th>Action</th></tr></thead><tbody>
    ${rows.map(x=>`<tr data-search="${esc([x.company_name,x.contact_name,x.kra_pin,x.public_source_reference,x.public_source_url].join(' ').toLowerCase())}">
      <td><b>${esc(x.company_name)}</b><small>${esc(x.contact_name||'Contact missing')} · ${esc(x.email||x.phone||'Contact details missing')}</small>${x.potential_pie?'<span class="missing">Potential PIE — assess during KYC</span>':''}</td>
@@ -28,7 +57,7 @@ export function createLeadsUI(ctx){
       ${!x.client_id&&x.public_source_url?badge(x.intake?.brs_verification?'BRS verified':'BRS pending'):''}
       ${!x.client_id&&x.intake?.court_review?badge(x.intake.court_review.reviewed_by?'Court matter cleared':'Partner review pending'):''}</td><td>${shortDate(x.followup_date)}${x.followup_date&&x.followup_date.slice(0,10)<=ctx.today()&&!['Lost','Converted'].includes(x.stage)?'<span class="missing">Follow-up due</span>':''}</td>
      <td>${btn('docs','Documents',x.lead_id)}${x.client_id?`<small>Linked to ${esc(clientName(x.client_id))}</small>`+(ctx.canConvert?.()?btn('convert','Promotion preview',x.lead_id)+(!x.archived_at&&x.stage==='Converted'?btn('archive','Archive lead',x.lead_id):''):''):(ctx.canEdit?.()?btn('edit','Open / edit',x.lead_id):'')+(ctx.canConvert?.()?btn('convert','Promote to Client',x.lead_id):'')}</td>
-    </tr>`).join('')}</tbody></table></div>${!rows.length?'<p class="info">No leads in this view.</p>':''}</section>`;
+    </tr>`).join('')}</tbody></table></div> ${pager}${!rows.length&&(!paged||ready)?'<p class="info">No leads in this view.</p>':''}</section>`;
  }
  function qualificationFields(x){
   if(!x.lead_id||x.client_id)return '';
@@ -155,7 +184,9 @@ export function createLeadsUI(ctx){
    }
    if(b.dataset.leadIntakeClient)return await openIntake({client_id:b.dataset.leadIntakeClient});
    if(b.dataset.leadIntakeProject)return await openIntake({project_id:b.dataset.leadIntakeProject});
-   if(b.dataset.lead==='filter'){stage=b.dataset.id;ctx.render();return;}
+   if(b.dataset.lead==='filter'){stage=b.dataset.id;resetPage();ctx.render();return;}
+   if(b.dataset.lead==='previous'||b.dataset.lead==='next'){page=Math.max(0,page+(b.dataset.lead==='next'?1:-1));cached=null;pending=null;ctx.render();return;}
+   if(b.dataset.lead==='retry'){cached=null;pending=null;ctx.render();return;}
    if(b.dataset.lead==='new'||b.dataset.lead==='public')return edit({},b.dataset.lead==='public');
    const x=list().find(x=>x.lead_id===b.dataset.id);if(!x)throw Error('Refresh the lead list before continuing.');
    if(b.dataset.lead==='edit')edit(x);
@@ -170,6 +201,11 @@ export function createLeadsUI(ctx){
      });
    }
   }catch(err){notice(err.message,true);}
- });
- return {render};
+ },{signal:life.signal});
+ document.addEventListener('input',event=>{
+  if(event.target?.id!=='leadSearch'||!modern())return;
+  const next=event.target.value.trim().slice(0,150);clearTimeout(searchTimer);
+  searchTimer=setTimeout(()=>{if(ctx.view?.()!=='leads'||next===query)return;query=next;resetPage();renderPage();},350);
+ },{signal:life.signal});
+ return {render,reset(){life.abort();clearTimeout(searchTimer);snapshot=null;cached=null;pending=null;query='';page=0;}};
 }

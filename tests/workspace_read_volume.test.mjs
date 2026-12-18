@@ -12,10 +12,10 @@ import {scopeWorkspaceRecords,defaultStaffAreas,filterWorkspaceAccess} from '../
 const fixture=`
 create schema erp_private;
 create function erp_private.uat_scope_enabled() returns boolean language sql as $$ select true $$;
-create function erp_private.sees_time_budget() returns boolean language sql as $$ select false $$;
+create function erp_private.sees_time_budget() returns boolean language sql stable as $$ select current_setting('pcl.test_role',true) in ('PARTNER','MANAGER') $$;
 create function erp_private.client_status_of(text,text) returns text language sql as $$ select $2 $$;
 create function erp_private.onboarding_project_hold(text) returns text language sql as $$ select null::text $$;
-create function erp_private.task_logged_hours(text) returns numeric language sql as $$ select 0::numeric $$;
+create function erp_private.task_logged_hours(text) returns numeric language sql stable as $$ select case when erp_private.sees_time_budget() then 4.25::numeric else null end $$;
 create table erp_private.public_holidays(holiday_date date,is_working_day boolean);
 -- The production helper's exact calculation, with the fixture's text task ID.
 create function erp_private.working_seconds(p_from timestamptz,p_to timestamptz) returns numeric language sql stable set search_path to '' as $$
@@ -61,6 +61,7 @@ insert into erp_private.firms(firm_id,firm_code,legal_name) select 'F'||n,'F'||n
 insert into erp_private.clients(client_id,firm_id,company_name,record_status,service_status,revision) select 'C'||n,'F'||(1+n%3),'Fictional client '||lpad(n::text,4,'0'),'Active','Active',1 from generate_series(1,212) n;
 insert into erp_private.projects(project_id,client_id,handling_firm_id,project_name,status,created_at,revision) select 'P'||n,'C'||n,'F'||(1+n%3),'Fictional project '||n,'Active',now()-n*interval '1 second',1 from generate_series(1,126) n;
 insert into erp_private.tasks(task_id,project_id,assigned_to,task_name,status,due_at,revision) select 'T'||n,'P'||(1+n%126),'S'||(1+n%5),'Fictional task '||n,'Pending',now()+n*interval '1 minute',1 from generate_series(1,1800) n;
+insert into erp_private.task_expected_hours(task_id,expected_hours) select task_id,8 from erp_private.tasks where right(task_id,1) in ('2','5','8');
 -- Include varied running, stopped, future-start, null-start and removed tasks.
 update erp_private.tasks set work_seconds=length(task_id)*137,status=case when right(task_id,1) in ('1','3','5') then 'In Progress' when right(task_id,1)='9' then 'Completed' else 'Pending' end,
  work_started_at=case when right(task_id,1)='1' then now()-interval '3 days' when right(task_id,1)='3' then now()+interval '1 hour' else null end;
@@ -100,6 +101,8 @@ alter table erp_private.ledger_journals enable row level security;
 create policy opening_journal_scope on erp_private.ledger_journals for select using(current_setting('pcl.test_role')<>'INTERN' and (current_setting('pcl.test_firm')='ALL' or firm_id=current_setting('pcl.test_firm')));
 alter table erp_private.notifications enable row level security;
 create policy notification_scope on erp_private.notifications for select using(recipient_id=current_setting('pcl.test_staff'));
+create index fixture_tasks_project on erp_private.tasks(project_id);
+create index fixture_projects_client on erp_private.projects(client_id);
 create index fixture_ledger_period_client on erp_private.ledger_periods(client_id);
 create index fixture_ledger_journal_period on erp_private.ledger_journals(period_id);
 create index notification_recipient on erp_private.notifications(recipient_id,created_at desc);
@@ -115,7 +118,10 @@ test('five fictional roles retain RLS, bounded data shapes, and on-demand histor
    const sql=sqlText(strings);
    const original=sql.replace(/, workspace_opening_clients as materialized \([\s\S]*?\n \), workspace_projects/,', workspace_projects')
     .replace('exists(select 1 from workspace_opening_clients oc where oc.client_id=c.client_id)',"exists(select 1 from erp_private.ledger_periods lp join erp_private.ledger_journals lj using(period_id) where lp.client_id=c.client_id and lp.starts_on<=(now() at time zone 'Africa/Nairobi')::date and lp.ends_on>=(now() at time zone 'Africa/Nairobi')::date and lj.kind='Opening' and lj.status='Posted')")
-    .replace("(t.work_seconds+case when t.status='In Progress' then round(erp_private.working_seconds(t.work_started_at,now())) else 0 end)::integer work_seconds",'erp_private.task_work_seconds(t.task_id) work_seconds');
+    .replace("(t.work_seconds+case when t.status='In Progress' then round(erp_private.working_seconds(t.work_started_at,now())) else 0 end)::integer work_seconds",'erp_private.task_work_seconds(t.task_id) work_seconds')
+    .replace(" and (select enabled from workspace_budget_access) then erp_private.task_logged_hours", " then erp_private.task_logged_hours")
+    .replace(/select p\.\* from workspace_clients c cross join lateral \(\s*select p\.\* from erp_private\.projects p where p\.client_id=c\.client_id and p\.deleted_at is null offset 0\s*\) p/,'select p.* from erp_private.projects p join workspace_clients c using(client_id) where p.deleted_at is null')
+    .replace(/select t\.\* from workspace_projects p cross join lateral \(\s*select t\.\* from erp_private\.tasks t where t\.project_id=p\.project_id and t\.deleted_at is null offset 0\s*\) t/,'select t.* from erp_private.tasks t join workspace_projects p using(project_id) where t.deleted_at is null');
    assert.notEqual(original,sql);assert.ok(!original.includes('workspace_opening_clients'));assert.ok(original.includes('erp_private.task_work_seconds(t.task_id)'));
    return (await db.query(original,parameters)).rows;
   };
@@ -134,6 +140,7 @@ test('five fictional roles retain RLS, bounded data shapes, and on-demand histor
    assert.deepEqual(compact.clients,previous.clients,role+' opening indicators and client scope');
    assert.deepEqual(compact.tasks,previous.tasks,role+' elapsed work and task scope');
    assert.ok(compact.tasks.every(t=>Number.isInteger(t.work_seconds)&&t.work_seconds>=0));
+   if(!['PARTNER','MANAGER'].includes(role))assert.ok(compact.tasks.every(t=>t.logged_hours==null));else assert.ok(compact.tasks.some(t=>Number(t.logged_hours)===4.25));
    assert.ok(!compact.tasks.some(t=>t.task_id==='T15'));
    if(role==='INTERN')assert.ok(compact.clients.every(c=>!c.has_opening_balance));
    if(role==='MANAGER'){

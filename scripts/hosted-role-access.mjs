@@ -170,6 +170,7 @@ try {
         await page.locator('#sideNav button[data-view="'+view+'"][aria-current="page"]').first().waitFor({timeout:60000});
         await page.waitForFunction(()=>!document.querySelector('#landingMyWork')&&document.querySelector('#content')?.textContent.trim()&&document.querySelector('#notice')?.className!=='error',{},{timeout:30000});
         if(view==='documents')await page.locator('nav[aria-label="Document pages"]').waitFor({timeout:30000});
+        if(view==='leads')await page.locator('#leadPageSummary').waitFor({timeout:30000});
         if(['PARTNER','MANAGER'].includes(role)&&view==='clients')await page.locator('#clientRegisterSummary .badge').waitFor({timeout:30000});
         if(await page.locator('dialog.leave-dialog[open]').count())throw Error('Clean navigation asked for confirmation');
         if(errors)throw Error('Runtime error in an authorized area');
@@ -218,6 +219,7 @@ try {
         if(!['time','team'].includes(view)&&wd.workspace_sections.includes('people_registers'))throw Error('Unrelated HR data loaded');
         const expected=new Set(sectionsForView(view));
         if(view==='clients'){if(wd.workspace_modules.includes('work_history'))throw Error('Clients loaded unrelated task history');if(['PARTNER','MANAGER'].includes(role)){for(const group of ['document_register','contact_register']){expected.delete(group);if(wd.workspace_sections.includes(group))throw Error('Paged client register eagerly loaded '+group);}}}
+        if(view==='leads'){expected.delete('lead_registers');if(wd.suite?.leads?.length||wd.workspace_sections.includes('lead_registers'))throw Error('Leads loaded an unpaged register');}
         if(view==='documents'){expected.delete('document_register');if(wd.documents?.length||wd.workspace_modules.includes('document_history'))throw Error('Standalone documents loaded unpaged register or import history');}
         for(const [group,keys] of Object.entries(CORE_DATA))if(!expected.has(group)&&keys.some(k=>wd[k]?.length))throw Error('Unrelated core register returned');
         for(const [group,keys] of Object.entries(SUITE_SECTION_KEYS))if(!expected.has(group)&&keys.some(k=>wd.suite?.[k]?.length))throw Error('Unrelated suite register returned');
@@ -255,6 +257,28 @@ try {
           await page.waitForFunction(()=>!document.querySelector('[data-load-client-proposals]'),{},{timeout:30000});
           if(workspaceReads!==started)throw Error('Proposals reread the full workspace');
         }
+      }
+      if(views.includes('leads')){
+        stage='server-paged lead filters and search';
+        await page.locator('#sideNav button[data-view="leads"]').first().click();await loaded('leads');
+        const started=workspaceReads;
+        for(const filter of ['All','Archived','Inbox']){
+          const result=page.waitForResponse(r=>r.ok()&&r.url()===api&&r.request().method()==='POST'&&r.request().postDataJSON()?.action==='workspace_section'&&r.request().postDataJSON()?.section==='lead_registers'&&r.request().postDataJSON()?.stage===filter,{timeout:30000});
+          await page.locator('[data-lead="filter"][data-id='+JSON.stringify(filter)+']').click();const first=await(await result).json();
+          if(first.lead_page?.page!==0||first.lead_page?.page_size!==25||first.suite?.leads?.length>25||!Number.isInteger(first.lead_page?.total)||workspaceReads!==started)throw Error('Lead page contract differs');
+          await loaded('leads');
+          if(first.lead_page.has_more){
+            const next=page.waitForResponse(r=>r.ok()&&r.request().method()==='POST'&&r.request().postDataJSON()?.section==='lead_registers'&&r.request().postDataJSON()?.page===1,{timeout:30000});
+            await page.locator('[data-lead="next"]').click();const second=await(await next).json();
+            const ids=new Set(first.suite.leads.map(x=>x.lead_id));if(second.suite.leads.some(x=>ids.has(x.lead_id)))throw Error('Lead page overlap');
+            await loaded('leads');
+          }
+        }
+        const search=page.waitForResponse(r=>r.ok()&&r.request().method()==='POST'&&r.request().postDataJSON()?.section==='lead_registers'&&r.request().postDataJSON()?.query==='zz-uat-nonmatching-search',{timeout:30000});
+        await page.locator('#leadSearch').fill('zz-uat-nonmatching-search');const result=await(await search).json();
+        if(result.lead_page?.total!==0||result.suite?.leads?.length!==0||workspaceReads!==started)throw Error('Search was not applied before pagination');
+        await loaded('leads');const cleared=page.waitForResponse(r=>r.ok()&&r.request().method()==='POST'&&r.request().postDataJSON()?.section==='lead_registers'&&r.request().postDataJSON()?.query==='',{timeout:30000});await page.locator('#leadSearch').fill('');await cleared;await loaded('leads');
+        console.log('PASS '+role+': server-paged lead stage filters and search without full workspace reload');
       }
       if(views.includes('documents')){
         stage='document pages and category links';
