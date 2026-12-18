@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {workspaceSections,workspaceReadSection,sectionAllowed,financeSectionPayload,sectionSuitePayload,FINANCE_KEYS} from '../supabase/functions/staff-workspace-v12/workspace-section-data.mjs';
-import {applySectionData,sectionsForView,mergeSectionData,needsFinanceData,sameWorkspaceRelease,sectionFresh,sectionsAffectedByMutation} from '../staff-section-data.mjs';
+import {workspaceSections,workspaceReadSection,workspaceReadBatch,sectionAllowed,financeSectionPayload,sectionSuitePayload,FINANCE_KEYS} from '../supabase/functions/staff-workspace-v12/workspace-section-data.mjs';
+import {applySectionData,applySectionBatch,sectionsForView,clientProfileReadPlan,mergeSectionData,needsFinanceData,sameWorkspaceRelease,sectionFresh,sectionsAffectedByMutation} from '../staff-section-data.mjs';
 import {retryWorkspaceRead} from '../staff-workspace-read-policy.mjs';
 import {rightsForRequest} from '../supabase/functions/staff-workspace-v12/staff-action-rights.mjs';
 import {defaultStaffAreas} from '../staff-access-control.mjs';
@@ -108,4 +108,31 @@ test('confirmed record writes invalidate dependent register freshness, not unrel
  assert.deepEqual(sectionsAffectedByMutation('ledger_period_create'),['work_history','tax_registers','client_status_register']);
  assert.ok(sectionsAffectedByMutation('staff_access_save').includes('kyc_detail_register'));
  for(const action of ['workspace','workspace_context','client_register_page','discussion_badge','presence_heartbeat'])assert.deepEqual(sectionsAffectedByMutation(action),[]);
+});
+
+
+test('a navigation batch rejects duplicate, malformed or unrecognized groups',()=>{
+ assert.deepEqual(workspaceReadBatch(['work_history','tax_registers']),['work_history','tax_registers']);
+ for(const malformed of [[],null,'work_history',['__proto__'],['work_history','work_history'],[{}]])assert.throws(()=>workspaceReadBatch(malformed));
+});
+test('batch applies only the validated groups and cannot partially mutate on an invalid scope',()=>{
+ const s=snapshot(),keys=['finance_registers','work_history'];
+ const finance={...context,section:keys[0],suite:financeSectionPayload({invoices:[{invoice_id:'fictional'}]})};
+ const history={...context,section:keys[1],history:{work_periods:[],work_period_tasks:[],task_events:[]}};
+ const response={...context,sections:[finance,history]};
+ for(const invalid of [{...response,sections:[finance,{...history,staff_id:'other'}]},{...response,sections:[finance,finance]},{...response,sections:[finance]},{...response,firm_ids:['different']}]) {
+  const original=JSON.stringify(s);assert.throws(()=>applySectionBatch(s,invalid,keys));assert.equal(JSON.stringify(s),original);
+ }
+ applySectionBatch(s,response,keys);
+ assert.deepEqual(s.workspace_sections,['finance_registers']);
+ assert.deepEqual(s.workspace_modules,['work_history']);
+ assert.deepEqual(s.suite.contacts,['existing']);
+ assert.equal(s.suite.invoices[0].invoice_id,'fictional');
+});
+
+test('profile tab reads defer unrelated communications, tax cases and history',()=>{
+ const overview=clientProfileReadPlan('overview');
+ assert.ok(overview.groups.includes('kyc_detail_register'));assert.ok(!overview.groups.includes('communications_registers'));assert.ok(!overview.groups.includes('tax_registers'));assert.equal(overview.workHistory,false);
+ const activity=clientProfileReadPlan('activity');assert.ok(activity.groups.includes('communications_registers'));assert.equal(activity.workHistory,true);
+ for(const tab of ['tax','setup','projects'])assert.ok(clientProfileReadPlan(tab).groups.includes('tax_registers'));
 });

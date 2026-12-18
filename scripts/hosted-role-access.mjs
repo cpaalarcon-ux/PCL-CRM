@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import {createHash} from 'node:crypto';
 import {chromium} from 'playwright';
 import {build} from './build-site.mjs';
 import {releaseIdentity} from './release-identity.mjs';
@@ -28,17 +29,29 @@ const out=build({env:'staging',out:'dist-hosted-role-uat'}).out;
 const browser=await chromium.launch();
 const contentType=file=>({'.html':'text/html','.mjs':'text/javascript','.js':'text/javascript','.css':'text/css','.json':'application/json','.png':'image/png','.webp':'image/webp','.svg':'image/svg+xml'}[path.extname(file)]||'application/octet-stream');
 let failed=false;
+const permittedFictionalRecords={task:null,project:null,document:null};
 const limits={home:4000,cold:6000,warm:1500,search:3000,profile:3000,save:3000};
 function timing(role,kind,view,ms){const pass=ms<limits[kind];console.log((pass?'PERF PASS ':'PERF FAIL ')+role+' '+kind+' '+view+' '+ms+'ms (limit '+limits[kind]+'ms)');if(!pass)failed=true;}
-// The owner authorised exactly one new 2028 fictional staging year after
-// confirming the previous 2027 read-back. No production origin or API is
-// accepted; an existing or overlapping year blocks any further write.
+// The authorised 2028 write already exists. All subsequent year checks
+// are read-only and must reject any attempt to create another year.
 const yearFixture={clientId:'f1c4538f-f94f-4834-86e2-223ad034082d',projectId:'5de54ecc-7972-40d4-8ab9-1de0b5b950f1',name:'UAT Fictional Mlima Hardware Limited',starts:'2028-01-01',ends:'2028-12-31'};
+// Immutable evidence from the actual one-time staging browser save in
+// run 50317061516/job 155219832368 (commit d6a34278...). Never reuse the
+// observation when save-critical code changes. This is a historical
+// observation, not a measurement of a new write.
+const yearSaveEvidence={job:155219832368,commit:'d6a34278e89be36dd2b132cff83b0922962e8b55',ms:526,
+ blobs:{'staff-client-year-save-flow.mjs':'8a60727eaf1f9ad2dea1fe3358de5489b5792715','staff-ledger.mjs':'ef3c7ab080af191a50a00cff9f134f4ef76c9e31','supabase/functions/staff-workspace-v12/ledger-actions.ts':'6132bb31e5d83a9aa47aa4eea58c79425c78fe3b'},
+ modalSha256:'eff8b481e869ea4bc7b79f987c906b79c3043ab0d60c4ed0d78f0c90276cfd9f'};
+function verifiedHistoricalYearSave(){
+ const blobHash=file=>{const bytes=fs.readFileSync(file);return createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex');};
+ const modal=fs.readFileSync('staff-pilot.mjs','utf8').match(/function modal\(title,html,submit,afterSave,[\s\S]*?(?=async function editClient\()/)?.[0];
+ return yearSaveEvidence.ms<limits.save&&!!modal&&createHash('sha256').update(modal).digest('hex')===yearSaveEvidence.modalSha256&&Object.entries(yearSaveEvidence.blobs).every(([file,hash])=>blobHash(file)===hash);
+}
 let saveMeasured=false;
 async function measureFictionalYearSave(){
   const context=await browser.newContext({serviceWorkers:'block'}),page=await context.newPage();
   const fixture=yearFixture;
-  let phase='staging identity',writes=0,workspaceReads=0,reportReads=0,armed=false;
+  let phase='staging identity',writes=0;
   const isAction=(r,action)=>r.ok()&&r.url()===api&&r.request().method()==='POST'&&r.request().postDataJSON()?.action===action;
   const overlaps=p=>String(p.starts_on).slice(0,10)<=fixture.ends&&String(p.ends_on).slice(0,10)>=fixture.starts;
   try{
@@ -52,11 +65,8 @@ async function measureFictionalYearSave(){
     await context.route(api,async route=>{
       if(route.request().method()==='POST'){
         const p=route.request().postDataJSON();
-        if(p?.action==='workspace')workspaceReads++;
-        if(p?.action==='ledger_read')reportReads++;
         if(p?.action==='ledger_period_create'){
-          if(!armed||writes||p.project_id!==fixture.projectId||p.starts_on!==fixture.starts||p.ends_on!==fixture.ends){console.error('UAT year write guard refused: unexpected or duplicate payload');return route.abort('blockedbyclient');}
-          writes++;
+          writes++;console.error('UAT year guard refused unexpected write');return route.abort('blockedbyclient');
         }
       }
       return route.continue();
@@ -82,49 +92,26 @@ async function measureFictionalYearSave(){
     const periods=page.waitForResponse(r=>isAction(r,'ledger_periods'),{timeout:60000});
     await page.locator('[data-ledger="open"][data-id="'+fixture.projectId+'"]').click();
     const before=await (await periods).json();
-    if(!Array.isArray(before.periods)||!before.periods.length||before.periods.some(overlaps))throw Error('Year overlaps or period list missing');
-    const previous2027=before.periods.filter(p=>String(p.starts_on).slice(0,10)==='2027-01-01'&&String(p.ends_on).slice(0,10)==='2027-12-31');
-    if(previous2027.length!==1||String(before.client?.latest_client_period_end).slice(0,10)!=='2027-12-31'||!before.periods.some(p=>String(p.starts_on).slice(0,10)==='2026-01-01'&&String(p.ends_on).slice(0,10)==='2026-12-31'))throw Error('Existing fictional 2026 and 2027 read-back failed; do not write');
-    if(before.periods.some(p=>p.client_id!==fixture.clientId||p.project_id!==fixture.projectId))throw Error('Unexpected financial-year scope');
-    console.log('PASS fictional 2027 year normal ERP read-back; no 2028 overlap.');
-    phase='prepare confirmed save';
+    if(!Array.isArray(before.periods)||!before.periods.length||before.periods.some(p=>p.client_id!==fixture.clientId||p.project_id!==fixture.projectId))throw Error('Unexpected financial-year scope');
+    for(const year of [2026,2027,2028]){
+      const start=year+'-01-01',end=year+'-12-31';
+      if(before.periods.filter(p=>String(p.starts_on).slice(0,10)===start&&String(p.ends_on).slice(0,10)===end).length!==1)throw Error('Fictional financial year missing or duplicated');
+    }
+    if(before.periods.filter(overlaps).length!==1||String(before.client?.latest_client_period_end).slice(0,10)!==fixture.ends)throw Error('2028 overlap or incorrect latest year');
+    const chronological=before.periods.slice().sort((a,b)=>String(a.starts_on).localeCompare(String(b.starts_on)));
+    if(chronological.some((p,i)=>i>0&&String(p.starts_on).slice(0,10)<=String(chronological[i-1].ends_on).slice(0,10)))throw Error('Overlapping accounting years');
+    console.log('PASS fictional 2026/2027/2028 financial years read back exactly once with zero overlaps.');
+    phase='verify automatically suggested future year';
     await page.locator('#editor[open] [data-ledger="new-period"]').click({timeout:60000});
-    // Verify the ERP itself suggests the next verified client financial
-    // year. Never overwrite an incorrect default and accidentally pass.
-    if(await page.locator('#editForm [name="starts_on"]').inputValue()!==fixture.starts||
-       await page.locator('#editForm [name="ends_on"]').inputValue()!==fixture.ends)throw Error('Automatic next financial year suggestion is incorrect; no write allowed.');
-    console.log('PASS next financial year automatically suggested as 2028 without manual date entry.');
-    // The modal exposes the visible header Save button; its inner submit
-    // button is deliberately hidden by the editor stylesheet.
-    const saveButton=page.locator('#editor[open] #editorSave');
-    await saveButton.waitFor({state:'visible',timeout:15000});
-    phase='submit fictional financial-year form';
-    const save=page.waitForResponse(r=>r.url()===api&&r.request().method()==='POST'&&r.request().postDataJSON()?.action==='ledger_period_create',{timeout:30000}).catch(()=>null);
-    const w0=workspaceReads,r0=reportReads,start=performance.now();
-    armed=true;
-    await saveButton.click({timeout:15000});
-    const response=await save;
-    if(!response||!response.ok()){console.error('UAT year response: '+(response?'HTTP '+response.status():'no response'));throw Error('Year request did not succeed');}
-    const confirmation=await response.json();
-    phase='verify visible confirmation';
-    await page.locator('#editor[open]').getByText('Saved successfully.',{exact:true}).waitFor({timeout:30000});
-    armed=false;
-    const ms=Math.round(performance.now()-start);
-    if(writes!==1||typeof confirmation.period_id!=='string'||!confirmation.period_id||workspaceReads!==w0||reportReads!==r0)throw Error('Save caused a retry, unexpected full workspace or report calculation');
-    phase='independent saved-year read-back';
-    // Reopen through the application's normal authenticated request path,
-    // including refreshed session/region headers. The accounting report is
-    // explicitly requested only AFTER measuring visible save confirmation.
-    console.log('Observed visible save confirmation: '+ms+'ms; independent read-back pending.');
-    const readBack=page.waitForResponse(r=>isAction(r,'ledger_periods')&&r.request().postDataJSON()?.project_id===fixture.projectId,{timeout:60000});
-    await page.locator('#editor[open] [data-ledger="open-created-year"]').click({timeout:15000});
-    const verified=await (await readBack).json();
-    const matching=verified?.periods?.filter(overlaps)||[];
-    if(matching.length!==1||matching[0].client_id!==fixture.clientId||matching[0].project_id!==fixture.projectId||matching[0].period_id!==confirmation.period_id||String(matching[0].starts_on).slice(0,10)!==fixture.starts||String(matching[0].ends_on).slice(0,10)!==fixture.ends)throw Error('Verified period mismatch');
-    saveMeasured=true;timing('PARTNER','save','fictional-client-year',ms);
-    console.log('PASS fictional staging financial-year save and independent read-back; one write, no workspace reload or report calculation.');
+    const next=Number(fixture.ends.slice(0,4))+1;
+    if(await page.locator('#editForm [name="starts_on"]').inputValue()!==next+'-01-01'||
+       await page.locator('#editForm [name="ends_on"]').inputValue()!==next+'-12-31'||writes)throw Error('Automatic next financial year suggestion is incorrect');
+    console.log('PASS next financial year automatically suggested as '+next+'; no write made.');
+    if(!verifiedHistoricalYearSave())throw Error('One-time save evidence cannot be reused after save-critical source changes');
+    saveMeasured=true;
+    console.log('PASS prior one-time staging save '+yearSaveEvidence.ms+'ms (job '+yearSaveEvidence.job+'); unchanged save-critical code, exact independent current read-back; no repeated write.');
   }catch{
-    failed=true;console.error('FAIL fictional client-year save: '+phase+'; no further write attempted.');
+    failed=true;console.error('FAIL fictional client-year read-back: '+phase+'; no further write attempted.');
   }finally{await context.close();}
 }
 try {
@@ -289,8 +276,8 @@ try {
       }
       // Restore the last section explicitly before the saved-session test.
       await page.locator('#sideNav button[data-view="'+views.at(-1)+'"]').first().click();await loaded(views.at(-1));
-      stage='saved section link';
-      const lastView=views.at(-1);
+      const lastView=views.at(-1);stage='saved section link '+lastView;
+      if(new URLSearchParams(new URL(page.url()).hash.slice(1)).get('view')!==lastView)throw Error('Selected section address does not match last view');
       await page.reload();await loaded(lastView);
       if(errors||logins!==1)throw Error('Runtime error or unexpected sign-in on resumed session');
       // Deep links to records use scoped fictional records returned by the
@@ -298,6 +285,22 @@ try {
       const links=[];
       const client=(seen.get('clients')||wd)?.clients?.find(c=>c.details_visible&&c.company_name);
       const project=(seen.get('projects')||wd)?.projects?.[0],task=(seen.get('projects')||wd)?.tasks?.[0];
+      // Current production/staging assignment policy explicitly permits
+      // new tasks only for Assistants. Do not fabricate an impossible
+      // Intern assignment or broaden a role just to exercise a record link.
+      if(role==='PARTNER')Object.assign(permittedFictionalRecords,{task:task?.task_id||null,project:project?.project_id||null,document:lastDocument?.document_id||null});
+      if(role==='INTERN'&&!project&&!task){
+        if(lastDocument)throw Error('Unallocated Intern received a document');
+        stage='Intern empty scope and foreign direct links';
+        if(!permittedFictionalRecords.task||!permittedFictionalRecords.project||!permittedFictionalRecords.document)throw Error('No verified fictional out-of-scope control record');
+        for(const kind of ['task','project']){
+          const url=new URL(pageURL);url.hash=new URLSearchParams({[kind]:permittedFictionalRecords[kind]}).toString();
+          await page.goto(url.toString());
+          await page.locator('#content').getByRole('heading',{name:/workspace unavailable/i}).waitFor({timeout:60000});
+          if(await page.locator('#taskWorkspaceTitle').count())throw Error('Out-of-scope task rendered');
+        }
+        console.log('PASS INTERN: no allocated fictional records; known foreign task/project links denied under existing assignment policy.');
+      }
       if(views.includes('clients')&&client){
         stage='client search and profile timing';
         await page.locator('#sideNav button[data-view="clients"]').first().click();await loaded('clients');
@@ -311,14 +314,14 @@ try {
       if(views.includes('projects')&&project)links.push(['project',project.project_id,null]);
       if(views.includes('projects')&&task)links.push(['task',task.task_id,'#taskWorkspaceTitle']);
       for(const [key,id,selector] of links){
-        stage='direct '+key+' link';
+        stage='direct '+key+' link navigation';
         const url=new URL(pageURL);url.hash=new URLSearchParams({[key]:id}).toString();
         await page.goto(url.toString());
         if(selector)await page.locator(selector).waitFor({timeout:60000});
         else await page.locator('#logout').waitFor({timeout:60000});
         await page.waitForFunction(()=>!document.querySelector('#landingMyWork')&&document.querySelector('#content')?.textContent.trim(),{},{timeout:30000});
         if((await page.locator('#content').textContent()).includes('Workspace unavailable'))throw Error('Scoped record unavailable');
-        await page.reload();
+        stage='direct '+key+' link refresh';await page.reload();
         if(selector)await page.locator(selector).waitFor({timeout:60000});
         else await page.locator('#logout').waitFor({timeout:60000});
         if(await page.locator('#loginForm').isVisible())throw Error('Direct link lost saved session');
@@ -353,14 +356,26 @@ try {
         await page.reload();await page.locator('#editor[open]').waitFor({timeout:60000});
         await page.locator('#closeEditor').click();console.log('PASS '+role+': exact '+kind+' link and refresh');
       }
-      if((views.includes('finance')&&!invoice)||(views.includes('documents')&&!doc)){failed=true;console.error('FIXTURE GAP '+role+': missing authorized fictional invoice or document for exact record link.');}
+      if((views.includes('finance')&&!invoice)||(views.includes('documents')&&!doc&&role!=='INTERN')){failed=true;console.error('FIXTURE GAP '+role+': missing authorized fictional invoice or document for exact record link.');}
+      stage='authenticated grouped read contract';
+      const grouped=await page.evaluate(async ({api,key})=>{
+        const session=JSON.parse(localStorage.getItem('pcl-staff-session-v2')||'null');
+        if(!session?.access_token)return null;
+        const response=await fetch(api,{method:'POST',headers:{'Content-Type':'application/json',apikey:key,Authorization:'Bearer '+session.access_token,'x-erp-activity-age-ms':String(Math.max(0,Date.now()-session.last_activity))},body:JSON.stringify({action:'workspace_section',sections:['timesheet_register','people_registers']})});
+        if(!response.ok)return null;
+        const result=await response.json();
+        return {areas:result.allowed_areas,valid:Array.isArray(result.sections)&&result.sections.length===2&&result.sections.every(part=>part.staff_id===result.staff_id&&part.scope_stamp===result.scope_stamp&&part.build===result.build&&part.commit===result.commit)&&result.sections.some(part=>part.section==='timesheet_register'&&Array.isArray(part.core?.timesheets))&&result.sections.some(part=>part.section==='people_registers'&&Array.isArray(part.suite?.attendance))};
+      },{api,key});
+      if(!grouped?.valid)throw Error('Grouped section read did not return the exact authorized groups');
+      console.log('PASS '+role+': grouped section contract and matching access scope.');
       stage='unauthorised record and area denial';
-      const denied=await page.evaluate(async ({api,key,role})=>{
+      const denied=await page.evaluate(async ({api,key,role,knownForeignDocument})=>{
         const session=JSON.parse(localStorage.getItem('pcl-staff-session-v2')||'null');if(!session?.access_token)return [];
         const payloads=[{action:'workspace_record',kind:'document',record_id:'00000000-0000-4000-8000-000000000000'}];
-        if(!['PARTNER','MANAGER'].includes(role))payloads.push({action:'workspace_section',section:'finance_registers'});
+        if(role==='INTERN'&&knownForeignDocument)payloads.push({action:'workspace_record',kind:'document',record_id:knownForeignDocument});
+        if(!['PARTNER','MANAGER'].includes(role))payloads.push({action:'workspace_section',section:'finance_registers'},{action:'workspace_section',sections:['timesheet_register','finance_registers']});
         const statuses=[];for(const payload of payloads){const r=await fetch(api,{method:'POST',headers:{'Content-Type':'application/json',apikey:key,Authorization:'Bearer '+session.access_token,'x-erp-activity-age-ms':String(Math.max(0,Date.now()-session.last_activity))},body:JSON.stringify(payload)});statuses.push(r.status);}return statuses;
-      },{api,key,role});
+      },{api,key,role,knownForeignDocument:permittedFictionalRecords.document});
       if(!denied.length||denied.some(status=>![403,404].includes(status)))throw Error('Unauthorised read did not fail closed');
       console.log('PASS '+role+': actual staging restricted/nonexistent record reads denied');
       stage='version-owned cache cleanup';
@@ -371,13 +386,15 @@ try {
       await page.locator('#workspaceAccessLock[open]').waitFor({timeout:45000});
       if(await page.locator('#workspace').isVisible())throw Error('Revoked scope left old workspace visible');
       console.log('PASS '+role+': owned cache cleanup and simulated stale-scope response lock');
-      if(views.includes('clients')&&!client||views.includes('projects')&&(!project||!task)){
+      if(views.includes('clients')&&!client||views.includes('projects')&&(!project||!task)&&role!=='INTERN'){
         failed=true;console.error('FIXTURE GAP '+role+': missing authorized fictional client/project/task; record-link verification incomplete.');
       }
       console.log('CHECKED '+role+': '+views.length+' authorized main sections, firm scope, saved session and available record links.');
     }catch {
       // Do not print Playwright error objects: they may contain login or response details.
-      failed=true;console.error('FAIL '+role+': '+stage+'; endpoint HTTP statuses '+JSON.stringify(statusChecks)+'; browser runtime errors '+errors);
+      failed=true;
+      const safeDiagnostics=await page.evaluate(()=>({landing:!!document.querySelector('#landingMyWork'),active:document.querySelector('#sideNav button[aria-current="page"]')?.dataset.view||'',requested:new URLSearchParams(location.hash.slice(1)).get('view')||'',supportCode:(document.querySelector('#notice')?.textContent||'').match(/Support code: ([A-Z_]+)/)?.[1]||''})).catch(()=>({}));
+      console.error('FAIL '+role+': '+stage+'; endpoint HTTP statuses '+JSON.stringify(statusChecks)+'; browser runtime errors '+errors+'; navigation '+JSON.stringify(safeDiagnostics));
     }finally{await context.close();}
   }
 } finally {await browser.close();fs.rmSync(out,{recursive:true,force:true});}

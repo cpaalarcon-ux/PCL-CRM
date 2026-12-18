@@ -26,6 +26,16 @@ export function sectionsForView(view){
  if(view==='clientfile')result.push('kyc_detail_register');
  return result;
 }
+// Profile overview displays verified identity, the owners, current status
+// and the work summary. Communications and tax-case registers are needed
+// only in the corresponding tabs; details are loaded after tab navigation.
+export function clientProfileReadPlan(tab='overview'){
+ const section=tab==='glance'?'overview':tab;
+ const groups=sectionsForView('clientfile').filter(key=>
+  (key!=='communications_registers'||section==='activity')&&
+  (key!=='tax_registers'||['tax','projects','setup'].includes(section)));
+ return {groups,workHistory:!['overview','contacts','documents','aml','understanding','credentials'].includes(section)};
+}
 export function mergeSectionData(...groups){
  return SECTION_DATA.filter(key=>groups.some(group=>Array.isArray(group)&&group.includes(key)));
 }
@@ -78,6 +88,22 @@ export function applySectionData(snapshot,response,section){
   snapshot.proposals=response.proposals;
  }
  snapshot.workspace_sections=mergeSectionData(snapshot.workspace_sections,[section]);
+ return snapshot;
+}
+
+// Validate the full batch on a shallow working copy before committing any
+// group. applySectionData replaces arrays and the suite object, never edits
+// existing nested records. A malformed or stale result cannot partially load.
+export function applySectionBatch(snapshot,response,keys){
+ if(!Array.isArray(keys)||new Set(keys).size!==keys.length||!Array.isArray(response?.sections)||
+    response.sections.length!==keys.length||!sameSectionAccess(snapshot,response))throw Error('Invalid workspace read batch.');
+ const copy={...snapshot};
+ for(const key of keys){
+  const parts=response.sections.filter(part=>part.section===key);
+  if(parts.length!==1)throw Error('Incomplete workspace read batch.');
+  applySectionData(copy,parts[0],key);
+ }
+ Object.assign(snapshot,copy);
  return snapshot;
 }
 

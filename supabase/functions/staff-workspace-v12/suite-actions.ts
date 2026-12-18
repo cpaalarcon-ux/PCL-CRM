@@ -50,11 +50,12 @@ export async function broughtForward(tx:any,i:any){
   from erp_private.invoices x where x.client_id=${i.client_id} and x.firm_id=${i.firm_id} and x.status='Posted' and x.deleted_at is null and x.invoice_id<>${i.invoice_id}`)[0];
  return round(Number(r?.bf||0));
 }
-export async function suiteRead(tx:any,areas:string[]|null=null,off:string[]=[],{financeRegisters=true,financeOnly=false,leadRegisters=true,peopleRegisters=true,communicationRegisters=true,taxRegisters=true,clientStatusRegisters=true,contactRegisters=true,kycDetailRegisters=true,sectionOnly=''}={}){
- const other=!financeOnly&&!sectionOnly;
- const clientStatusGroup=clientStatusRegisters&&(other||sectionOnly==='client_status_register'),contactGroup=contactRegisters&&(other||sectionOnly==='contact_register'),kycDetailGroup=kycDetailRegisters&&(other||sectionOnly==='kyc_detail_register');
- const commGroup=communicationRegisters&&(other||sectionOnly==='communications_registers'),taxGroup=taxRegisters&&(other||sectionOnly==='tax_registers');
- const leadGroup=leadRegisters&&(other||sectionOnly==='lead_registers'),peopleGroup=peopleRegisters&&(other||sectionOnly==='people_registers');
+export async function suiteRead(tx:any,areas:string[]|null=null,off:string[]=[],{financeRegisters=true,financeOnly=false,leadRegisters=true,peopleRegisters=true,communicationRegisters=true,taxRegisters=true,clientStatusRegisters=true,contactRegisters=true,kycDetailRegisters=true,sectionOnly='',sectionBatch=[] as string[]}={}){
+ const other=!financeOnly&&!sectionOnly&&!sectionBatch.length;
+ const includes=(key:string)=>other||sectionOnly===key||sectionBatch.includes(key);
+ const clientStatusGroup=clientStatusRegisters&&includes('client_status_register'),contactGroup=contactRegisters&&includes('contact_register'),kycDetailGroup=kycDetailRegisters&&includes('kyc_detail_register');
+ const commGroup=communicationRegisters&&includes('communications_registers'),taxGroup=taxRegisters&&includes('tax_registers');
+ const leadGroup=leadRegisters&&includes('lead_registers'),peopleGroup=peopleRegisters&&includes('people_registers');
  const allowed=(area:string,right?:string)=>(areas===null||areas.includes(area))&&(!right||!off.includes(right));
  const leads=allowed('leads','lead.view'),rates=allowed('billing_wip')&&allowed('settings','settings.view'),client=allowed('clients'),finance=allowed('billing_wip'),contacts=allowed('clients','contacts.view'),kyc=allowed('clients','kycfile.view'),tax=allowed('projects','taxwork.view'),time=allowed('time_hr'),comms=allowed('communications');
  const invoices=financeRegisters&&allowed('billing_wip','invoice.view'),payments=financeRegisters&&allowed('billing_wip','receipt.view'),fees=financeRegisters&&allowed('billing_wip','fee.view'),wip=allowed('billing_wip','wip.view');

@@ -38,3 +38,12 @@ export function workspaceReadSection(value){
  if(typeof value!=='string'||(!SECTION_DATA.includes(value)&&!Object.hasOwn(HISTORY_DATA,value)))throw Error('Invalid workspace section.');
  return value;
 }
+
+// A navigation may need several related groups. Validate the entire read plan
+// before performing any read; a denied group rejects the whole request.
+export function workspaceReadBatch(value){
+ if(!Array.isArray(value)||!value.length||value.length>SECTION_DATA.length+Object.keys(HISTORY_DATA).length)throw Error('Invalid workspace read batch.');
+ const keys=value.map(workspaceReadSection);
+ if(new Set(keys).size!==keys.length)throw Error('Duplicate workspace section.');
+ return keys;
+}

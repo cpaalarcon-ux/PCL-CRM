@@ -1,5 +1,5 @@
 import {sameAccessContext,sameAccessIdentity,createWorkspaceAccessMonitor,clearOwnedWorkspaceCaches,showAccessReload} from './staff-workspace-access-monitor.mjs';
-import {sectionsForView,mergeSectionData,applySectionData,HISTORY_DATA,CORE_AREAS,sameSectionAccess,sameWorkspaceRelease,sectionFresh,sectionsAffectedByMutation} from './staff-section-data.mjs';
+import {sectionsForView,clientProfileReadPlan,mergeSectionData,applySectionData,applySectionBatch,HISTORY_DATA,CORE_AREAS,sameSectionAccess,sameWorkspaceRelease,sectionFresh,sectionsAffectedByMutation} from './staff-section-data.mjs';
 import {modulesForView,mergeWorkspaceModules,retryWorkspaceRead,workspaceReadTransportError,WORKSPACE_READ_TIMEOUTS} from './staff-workspace-read-policy.mjs';
 import {retentionNote} from './document-retention-view.mjs';
 import {clearWorkspaceTiming,recordAreaOpening,recordWorkspaceTiming,summarizeWorkspaceTiming,timingRows} from './staff-workspace-timing.mjs?v=20261125-v2';
@@ -7,12 +7,12 @@ let documentKind='Evidence',documentPage=null,documentPageIndex=0,landingRoleHin
 const standaloneDocuments=route=>route.view==='documents'&&!route.scope;
 // Role hint is only a read-plan hint from the authenticated landing response.
 // Every actual query and access decision still uses the server-side actor.
-const routeSections=route=>sectionsForView(route.view).filter(key=>{
+const routeSections=route=>(route.view==='clientfile'?clientProfileReadPlan(route.profileTab).groups:sectionsForView(route.view)).filter(key=>{
  if(standaloneDocuments(route)&&key==='document_register')return false;
  if(route.view==='clients'&&['PARTNER','MANAGER'].includes(data?.me?.category_code||landingRoleHint)&&['document_register','contact_register'].includes(key))return false;
  return true;
 });
-const routeModules=route=>modulesForView(route.view).filter(key=>!(standaloneDocuments(route)&&key==='document_history')&&!(route.view==='clients'&&key==='work_history'));
+const routeModules=route=>modulesForView(route.view).filter(key=>!(standaloneDocuments(route)&&key==='document_history')&&!(route.view==='clients'&&key==='work_history')&&!(route.view==='clientfile'&&key==='work_history'&&!clientProfileReadPlan(route.profileTab).workHistory));
 import {addClientButton,proposalsCard,proposeButtons,bindProposals} from './staff-proposals.mjs?v=20261109-kyc-v1&kycev=20261129-v1&kycgroups=20261130-v1&create-client=20261128-v2&batch=20261125-v3&fold=20261125-v1&pick=20261126-v1&clientqueue=20261130-v1&subopt=20261130-v2&readiness=1';
 import {policyCard,otherPoliciesCard,goLiveCard,bindGoLive,policyWarnings,assistantLockBanner,assistantEntryOpen,bindPolicies} from './staff-policies.mjs?v=20261109-dr-v1';
 import {createContentSwap} from './staff-content-swap.mjs?v=20261125-scroll-v1&fold=20261125-v1&single=20261125-v1';
@@ -180,7 +180,8 @@ async function request(p,{auth=true,...options}={}){
 }
 const load=createLoadQueue(options=>loadNow(options));
 async function loadNow({waitForPresence=false,workspaceModules=[],...requestOptions}={}){
- const route=workspaceRoute(activeWorkspaceHash??location.hash)||{view:'home'};
+ const address=activeWorkspaceHash??location.hash,route=workspaceRoute(address)||{view:'home'};
+ if(route.view==='clientfile')route.profileTab=new URLSearchParams(String(address).replace(/^#/, '')).get('tab')||'overview';
  const wanted=mergeWorkspaceModules(routeModules(route),workspaceModules);
  const wantedSections=mergeSectionData(routeSections(route),[...explicitSectionUse],route.view==='clients'&&data?.workspace_sections?.includes('client_proposals')?['client_proposals']:[]);
  const previous=data;const next=await request({action:'workspace',workspace_modules:wanted,workspace_sections:wantedSections},requestOptions);if(accessBlocked)return;if(!previous&&landingRoleHint&&next.me?.category_code!==landingRoleHint)throw Error('Your role changed. Refresh to open your authorised workspace.');if(previous?.access_context&&!sameAccessIdentity(previous.access_context,next.access_context)){lockWorkspaceAccess();return;}data=next;documentPage=null;if(data.access_context)void clearOwnedWorkspaceCaches(data.access_context.build);sectionLoadedAt=new Map([...(data.workspace_modules||[]),...(data.workspace_sections||[])].map(key=>[key,Date.now()]));registerExtras.clear();clientProfileRequest=null;syncViewStaff();clientPage=null;clientMappingReadiness=null;clientMappingReadinessRequest=null;document.body.classList.add('workspace-active');$('#signin').hidden=true;$('#workspace').hidden=false;$('#uatScopeNotice').hidden=!data.uat_client_scope;$('#account').innerHTML=`<span>${esc(data.me.full_name)}</span><button id="logout">Sign out</button>`;$('#logout').onclick=()=>presence.requestLogout();bindGlobalMessenger(messengerContext,canArea('communications')&&canUseAction(data.me.restricted_rights,{action:'discussion_list'}));
@@ -233,6 +234,37 @@ async function ensureWorkspaceSection(section,options={}){
   applySectionData(before,result,section);sectionLoadedAt.set(section,Date.now());
  })().finally(()=>bySection.delete(section));
  bySection.set(section,pending);return pending;
+}
+// Related on-demand groups share one authenticated request. Keep the old
+// single-section path for explicit actions, pagination and concurrent loads.
+async function ensureWorkspaceSections(sections){
+ const before=data;
+ if(!before||!Array.isArray(before.workspace_sections)||accessBlocked)return;
+ const bySection=sectionPending.get(before)||new Map();sectionPending.set(before,bySection);
+ const outstanding=[],keys=[];
+ for(const section of new Set(sections)){
+  const history=Object.hasOwn(HISTORY_DATA,section);
+  if(CORE_AREAS[section]&&!canArea(CORE_AREAS[section]))continue;
+  if(section==='client_proposals'&&(!before.me.allowed_areas.includes('clients')||(before.me.restricted_rights||[]).includes('client.view')))continue;
+  if((history?before.workspace_modules:before.workspace_sections)?.includes(section)&&sectionFresh(sectionLoadedAt.get(section)))continue;
+  if(history&&!before.me.allowed_areas.includes('projects')){outstanding.push(ensureWorkspaceSection(section));continue;}
+  if(bySection.has(section)){outstanding.push(bySection.get(section));continue;}
+  keys.push(section);
+ }
+ if(keys.length===1)outstanding.push(ensureWorkspaceSection(keys[0]));
+ if(keys.length>1){
+  const pending=(async()=>{
+   const result=await request({action:'workspace_section',sections:keys});
+   if(data!==before||accessBlocked)throw Error('The workspace changed while loading. Retry the section.');
+   if(before.access_context&&!sameAccessContext(before.access_context,result)){lockWorkspaceAccess();throw Error('Workspace access changed.');}
+   if(!sameWorkspaceRelease(result,document.documentElement.dataset.releaseCommit,document.documentElement.dataset.build)||
+      !(result.sections||[]).every(part=>sameWorkspaceRelease(part,document.documentElement.dataset.releaseCommit,document.documentElement.dataset.build)))
+    throw Error('A Nexus update is available. Refresh before opening this section.');
+   applySectionBatch(before,result,keys);for(const key of keys)sectionLoadedAt.set(key,Date.now());
+  })().finally(()=>keys.forEach(key=>bySection.delete(key)));
+  keys.forEach(key=>bySection.set(key,pending));outstanding.push(pending);
+ }
+ await Promise.all(outstanding);
 }
 let viewStaff=VS_DEFAULT,viewStaffOpts=null,viewStaffFor='';
 function paintStaffPicker(){const w=$('#staffPicker');if(!w)return;const ok=hasPicker(viewStaffOpts);w.hidden=!ok;$('#staffFilter').innerHTML=ok?pickerOptions(viewStaffOpts,esc,viewStaff,data.me.staff_id):'';}
@@ -1060,7 +1092,7 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button,a[d
  if(b.hasAttribute('data-client-profile-retry')){clientProfileRequest=null;render();return;}
  if(b.hasAttribute('data-load-client-proposals')){b.disabled=true;try{await ensureWorkspaceSection('client_proposals');if(view==='clients'){render();$('#proposalsCard')?.setAttribute('open','');}}catch(err){notice(err.message,true);b.disabled=false;}return;}
  if(b.dataset.clientOpen){await navigateWorkspace('clientfile',b.dataset.clientOpen,{tab:b.dataset.clientTab});return;}
- if(b.dataset.cprofileTab){clientTab=b.dataset.cprofileTab;render();return;}
+ if(b.dataset.cprofileTab){const next=b.dataset.cprofileTab,params=new URLSearchParams(String(activeWorkspaceHash).replace(/^#/,''));if(next==='overview')params.delete('tab');else params.set('tab',next);await moveWorkspace('#'+params,{tab:next});return;}
  if(b.dataset.cregPage){clientQuery.page=Math.max(0,clientQuery.page+(b.dataset.cregPage==='next'?1:-1));clientPage=null;render();return;}
  if(b.dataset.cregClear!==undefined){clearTimeout(searchTimer);if($('#search'))$('#search').value=$('#search').defaultValue;clientQuery=DEFAULT_QUERY();clientPage=null;render();return;}
  if(b.dataset.clientStatus){const to=b.dataset.clientStatus,cid=b.dataset.id,w=STATUS_WORDS[to];if(w){const c=data.clients.find(x=>x.client_id===cid)||(clientPage?.rows||[]).map(r=>r.client).find(x=>x?.client_id===cid),from=lifecycleStatus(c);modal(w.title+(c?' · '+c.company_name:''),form(lifecycleForm(to,esc,from),w.verb),f=>request({action:'client_status_set',client_id:cid,status:to,reason:f.get('reason'),old_work:f.get('old_work')||undefined}),r=>{clientPage=null;render();const n=(r?.to_redate||[]).length;if(n)notice(`${n} task${n===1?'':'s'} passed the due date while the client was not Active. Open "Status history and held work" on the client to see them and give new dates.`);},{successMessage:'Client status updated.'});}return;}
@@ -1346,6 +1378,7 @@ async function moveWorkspace(hash,{fromHistory=false,tab,period,back=false,opene
   return false;
  }
  const to=workspaceRoute(hash)||{view:'home'};
+ if(to.view==='clientfile')to.profileTab=tab||new URLSearchParams(String(hash).replace(/^#/, '')).get('tab')||'overview';
  if(!canOpenWorkspace(to.view)){
   if(fromHistory)restoreWorkspaceAddress();
   notice('This workspace area is not available to your account.',true);
@@ -1382,7 +1415,7 @@ async function moveWorkspace(hash,{fromHistory=false,tab,period,back=false,opene
    notice('Opening workspace area…');
    try{
     if(Array.isArray(data.workspace_sections)){
-     for(const section of requiredModules)await ensureWorkspaceSection(section);
+     await ensureWorkspaceSections([...requiredModules,...routeSections(to)]);
     }else{
      await load({workspaceModules:requiredModules,timeoutMs:WORKSPACE_READ_TIMEOUTS.workspace});
      // Preserve legacy-server compatibility, including a coalesced save.
@@ -1400,7 +1433,7 @@ async function moveWorkspace(hash,{fromHistory=false,tab,period,back=false,opene
    if(to.view==='clients'&&data.workspace_sections?.includes('client_proposals')&&!sectionFresh(sectionLoadedAt.get('client_proposals'))){
     data.proposals=[];data.workspace_sections=data.workspace_sections.filter(key=>key!=='client_proposals');
    }
-   await Promise.all([prepareAreaCode(to.view),...routeSections(to).map(ensureWorkspaceSection)]);
+   await Promise.all([prepareAreaCode(to.view),ensureWorkspaceSections(routeSections(to))]);
    if(data?.me.staff_id!==account||activeWorkspaceHash!==oldHash)return false;
   }catch(error){
    if(data?.me.staff_id===account){

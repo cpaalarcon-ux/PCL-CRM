@@ -54,7 +54,7 @@ import {taxConfigAction} from './tax-config-actions.ts';
 import {readWorkspace,readWorkspaceLanding,readWorkspaceHistory,readWorkspaceCoreSection,readWorkspaceDocumentPage} from './workspace-read.ts';
 import {readWorkspaceAccessContext} from './workspace-access-context.ts';
 import {workspaceModules,measureWorkspaceRead} from './workspace-read-performance.mjs';
-import {workspaceSections,workspaceReadSection,sectionAllowed,financeSectionPayload,sectionSuitePayload,HISTORY_DATA,CORE_DATA} from './workspace-section-data.mjs';
+import {workspaceSections,workspaceReadSection,workspaceReadBatch,sectionAllowed,financeSectionPayload,sectionSuitePayload,HISTORY_DATA,CORE_DATA} from './workspace-section-data.mjs';
 import {setupLinkState,setupLinkMessages} from './setup-link-rules.mjs';
 import {managerResetTargets} from './manager-reset-targets.mjs';
 import {leadAction} from './lead-actions.ts';
@@ -648,11 +648,53 @@ async function action(id:any,p:any){
   }
   if(p.action==='workspace_section'||p.action==='workspace_context'){
    const contextOnly=p.action==='workspace_context';
-   let section;try{if(!contextOnly)section=workspaceReadSection(p.section);}catch{fail(400,'Invalid workspace section.');}
+   let sections:string[]=[];try{
+    if(!contextOnly){
+     if(p.sections!==undefined){
+      if(p.section!==undefined||p.page!==undefined||p.kind!==undefined||p.firm_id!==undefined)throw Error('Invalid batch parameters.');
+      sections=workspaceReadBatch(p.sections);
+     }else sections=[workspaceReadSection(p.section)];
+    }
+   }catch{fail(400,'Invalid workspace section.');}
+   const section=sections[0];
    const access=await readWorkspaceAccessContext(tx,a),off=access.restricted_rights,areas=access.allowed_areas;
-   if(!contextOnly&&!sectionAllowed(section,a.category_code,areas,off))deny();
+   if(sections.some(key=>!sectionAllowed(key,a.category_code,areas,off)))deny();
    const context={section,...access,commit:release.commit,build:release.build};
    if(contextOnly)return context;
+   if(p.sections!==undefined){
+    // Reuse the invoker's access context and narrow role reference once.
+    // Preserve each group's authorization and filtering; never merge the
+    // raw unscoped result into a response.
+    const suiteKeys=sections.filter(key=>['lead_registers','people_registers','communications_registers','tax_registers','client_status_register','contact_register','kyc_detail_register'].includes(key));
+    let reference:Promise<any>|null=null;
+    const ref=()=>reference??=(['PARTNER','MANAGER'].includes(a.category_code)?Promise.resolve({}):readWorkspaceHistory(tx,a,'scope_only'));
+    const scoped=(raw:any)=>filterActionWorkspace(scopeWorkspaceRecords(filterWorkspaceAccess({me:{},suite:{},...raw},areas),a.category_code,a.staff_id),off);
+    const suitePromise=suiteKeys.length?(async()=>{
+     const suite=await measureWorkspaceRead(a.category_code,'section_batch_suite',()=>suiteRead(tx,areas,off,{financeRegisters:false,sectionBatch:suiteKeys}));
+     return scoped({...await ref(),suite}).suite;
+    })():null;
+    const results=await Promise.all(sections.map(async key=>{
+     const part={...access,commit:release.commit,build:release.build,section:key};
+     if(suiteKeys.includes(key))return {...part,suite:sectionSuitePayload(key,await suitePromise)};
+     if(key==='finance_registers'){
+      const suite=await measureWorkspaceRead(a.category_code,key,()=>suiteRead(tx,areas,off,{financeRegisters:true,financeOnly:true}));
+      return {...part,suite:financeSectionPayload(filterActionWorkspace({suite},off).suite)};
+     }
+     if(Object.hasOwn(CORE_DATA,key)){
+      const core=await measureWorkspaceRead(a.category_code,key,()=>readWorkspaceCoreSection(tx,key,areas,off));
+      const safe=scoped({...await ref(),...core});
+      return {...part,core:Object.fromEntries(CORE_DATA[key].map((field:string)=>[field,safe[field]||[]]))};
+     }
+     if(Object.hasOwn(HISTORY_DATA,key)){
+      const raw=await measureWorkspaceRead(a.category_code,key,()=>readWorkspaceHistory(tx,a,key));
+      const safe=scoped(raw);
+      return {...part,history:Object.fromEntries(HISTORY_DATA[key].map(field=>[field,safe[field]||[]]))};
+     }
+     const proposals=await measureWorkspaceRead(a.category_code,'proposals',()=>proposalsRead(tx));
+     return {...part,proposals};
+    }));
+    return {...access,commit:release.commit,build:release.build,sections:results};
+   }
    if(section==='finance_registers'){
     const suite=await measureWorkspaceRead(a.category_code,'finance_registers',()=>suiteRead(tx,areas,off,{financeRegisters:true,financeOnly:true}));
     return {...context,suite:financeSectionPayload(filterActionWorkspace({suite},off).suite)};
@@ -692,9 +734,10 @@ async function action(id:any,p:any){
    const w=await measure('core_snapshot',()=>readWorkspace(tx,a,modules,areas,off,sections));
    const visibleStaff=Array.isArray(w.staff)?w.staff:[],staffIds=visibleStaff.map((s:any)=>s.staff_id);
    if(staffIds.length)await measure('staff_restrictions',async()=>{
-    const rows=await tx`select staff_id,area_code from erp_private.staff_area_restrictions where staff_id=any(${staffIds}::uuid[])`;
-    const byStaff=new Map<string,string[]>();for(const row of rows){const list=byStaff.get(row.staff_id)||[];list.push(row.area_code);byStaff.set(row.staff_id,list);}
-    const rightRows=await tx`select staff_id,right_code from erp_private.staff_right_restrictions where staff_id=any(${staffIds}::uuid[])`,rightsByStaff=new Map<string,string[]>();for(const row of rightRows){const list=rightsByStaff.get(row.staff_id)||[];list.push(row.right_code);rightsByStaff.set(row.staff_id,list);}
+    const rows=await tx`select staff_id,area_code code,'area' kind from erp_private.staff_area_restrictions where staff_id=any(${staffIds}::uuid[])
+       union all select staff_id,right_code code,'right' kind from erp_private.staff_right_restrictions where staff_id=any(${staffIds}::uuid[])`;
+    const byStaff=new Map<string,string[]>(),rightsByStaff=new Map<string,string[]>();
+    for(const row of rows){const target=row.kind==='area'?byStaff:rightsByStaff;const list=target.get(row.staff_id)||[];list.push(row.code);target.set(row.staff_id,list);}
     w.staff=visibleStaff.map((s:any)=>({...s,restricted_areas:byStaff.get(s.staff_id)||[],restricted_rights:rightsByStaff.get(s.staff_id)||[]}));
    });
    w.suite=await measure('suite_snapshot',()=>suiteRead(tx,areas,off,{financeRegisters:sections===null||sections.has('finance_registers')&&sectionAllowed('finance_registers',a.category_code,areas,off),leadRegisters:sections===null||sections.has('lead_registers')&&sectionAllowed('lead_registers',a.category_code,areas,off),peopleRegisters:sections===null||sections.has('people_registers')&&sectionAllowed('people_registers',a.category_code,areas,off),communicationRegisters:sections===null||sections.has('communications_registers')&&sectionAllowed('communications_registers',a.category_code,areas,off),taxRegisters:sections===null||sections.has('tax_registers')&&sectionAllowed('tax_registers',a.category_code,areas,off),clientStatusRegisters:sections===null||sections.has('client_status_register')&&sectionAllowed('client_status_register',a.category_code,areas,off),contactRegisters:sections===null||sections.has('contact_register')&&sectionAllowed('contact_register',a.category_code,areas,off),kycDetailRegisters:sections===null||sections.has('kyc_detail_register')&&sectionAllowed('kyc_detail_register',a.category_code,areas,off)}));

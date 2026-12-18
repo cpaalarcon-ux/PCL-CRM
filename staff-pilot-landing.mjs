@@ -230,8 +230,10 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
  window.addEventListener('focus',checkLandingAccess,options);document.addEventListener('visibilitychange',checkLandingAccess,options);
  watchActivity();
  void startMessenger();
- // Let Home paint before importing the full workspace for a saved link.
- requestAnimationFrame(()=>requestAnimationFrame(openRequestedArea));
+ // An explicit saved link must not depend on animation frames: they may
+ // be suspended in a background tab. Home still activates no sections
+ // unless the address explicitly requests one.
+ queueMicrotask(openRequestedArea);
  return {end:()=>{if(!events.signal.aborted)session.end();}};
 }
 
