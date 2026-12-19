@@ -11,20 +11,32 @@ const todayStr=new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi'}).form
 const plus=n=>new Date(Date.parse(todayStr+'T00:00:00Z')+n*86400000).toISOString().slice(0,10);
 const at=day=>day+'T17:00:00+03:00';
 const mk=(id,name,status,dueDay,extra={})=>({task_id:id,project_id:'p1',assigned_to:'s-prep',task_name:name,status,due_at:at(dueDay),revision:1,template_key:'monthly-vat',period_start:'2026-10-01',period_end:'2026-10-31',...extra});
-function mount(role){
+function mount(role,{initialProject,request}={}){
  const data={me:{staff_id:'s-mgr',category_code:role},clients:[{client_id:'c1',company_name:'UAT Fictional Test Ltd'}],firms:[],services:[],candidates:[],
   projects:[{project_id:'p1',client_id:'c1',handling_firm_id:'f1',project_name:'KRA Tax Compliance — UAT Fictional Test Ltd',status:'Active',service_code:'TAX-COMP'}],
   schedules:[{project_id:'p1',frequency:'Monthly',enabled:true,starts_on:'2026-01-01',ends_on:'2026-12-31'}],work_periods:[],work_period_tasks:[],
   task_procedures:[{task_id:'t-done',project_id:'p1',profile:'Tax filing',stage:'Closed',prepared_by:'s-prep',reviewer_id:'s-rev',closed_by:'s-mgr',closed_at:'2026-11-06T10:00:00Z'}],
   tasks:[mk('t-late','Turnover tax · 2026-10-01','In Progress',plus(-2)),mk('t-week','VAT · 2026-10-01','In Review',plus(3)),mk('t-future','PAYE · 2026-11-01','Pending',plus(20)),mk('t-done','PAYE · 2026-10-01','Completed',plus(-10)),mk('t-done2','VAT · 2026-09-01','Completed',plus(-40),{period_start:'2026-09-01',period_end:'2026-09-30'})]};
  const names={'s-prep':'A. Otieno','s-rev':'S. Kamau','s-mgr':'J. Mwangi'},calls=[];
- const ctx={$,esc,field:(n,l,v='')=>`<label>${l}<input name="${n}" value="${esc(v)}"></label>`,select:(n,l,items,v)=>`<label>${l}<select name="${n}">${items.map(x=>`<option>${Array.isArray(x)?x[1]:x}</option>`).join('')}</select></label>`,form:b=>`<form id="editForm">${b}</form>`,modal:(t,h)=>{$('#title').textContent=t;$('#editorBody').innerHTML=h;},request:async p=>{calls.push(p);return {};},load:async()=>{},notice(){},shortDate:v=>String(v||'').slice(0,10),
+ const ctx={$,esc,field:(n,l,v='')=>`<label>${l}<input name="${n}" value="${esc(v)}"></label>`,select:(n,l,items,v)=>`<label>${l}<select name="${n}">${items.map(x=>`<option>${Array.isArray(x)?x[1]:x}</option>`).join('')}</select></label>`,form:b=>`<form id="editForm">${b}</form>`,modal:(t,h)=>{$('#title').textContent=t;$('#editorBody').innerHTML=h;},request:async p=>{calls.push(p);return request?request(p):{};},load:async()=>{},notice(){},shortDate:v=>String(v||'').slice(0,10),
   badge:v=>`<span class="badge">${esc(v)}</span>`,taskRows:l=>l.map(t=>`<div class="task-row">${esc(t.task_name)}</div>`).join(''),projectName:id=>id,staffName:id=>names[id]||'',clientName:id=>'UAT Fictional Test Ltd',firmName:()=>'PCL Kenya',today:()=>todayStr,empty:()=>'',data:()=>data,filtered:()=>data,firm:()=>'',
   render(){$('#content').innerHTML=ui.projects();ui.bind();}};
- const ui=createWorkspaceUI(ctx);ctx.render();
- const sel=$('#content [name=project]');sel.innerHTML='<option value="p1">x</option>';sel.value='p1';sel.onchange({target:sel});
+ const ui=createWorkspaceUI(ctx);
+ if(initialProject)ui.selectProject(initialProject);
+ ctx.render();
+ if(!initialProject){const sel=$('#content [name=project]');sel.innerHTML='<option value="p1">x</option>';sel.value='p1';sel.onchange({target:sel});}
  return {ui,ctx,calls,data};
 }
+test('an unavailable saved project link shows a scoped denial without loading the project register',async()=>{
+ const {calls}=mount('INTERN',{initialProject:'out-of-scope',request(){throw Object.assign(new Error('Denied'),{status:403});}});
+ assert.equal($('#content h2').textContent,'Loading project…');
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal($('#content h2').textContent,'Project workspace unavailable');
+ assert.equal($('#content [data-view="projects"]').textContent,'Back to projects');
+ assert.equal($('#content [name=project]'),null);
+ assert.doesNotMatch($('#content').textContent,/UAT Fictional Test Ltd/);
+ assert.deepEqual(calls,[{action:'project_detail_read',project_id:'out-of-scope'}]);
+});
 test('Open is the default view: closed tasks are hidden, and the cards count open, overdue and due-this-week work',()=>{
  mount('MANAGER');const html=$('#content').innerHTML;
  assert.match(html,/class="project-stats"/);

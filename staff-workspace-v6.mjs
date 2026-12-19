@@ -91,7 +91,7 @@ export function createWorkspaceUI(ctx){
    d().work_period_tasks=(d().work_period_tasks||[]).filter(x=>!allPeriodIds.has(x.work_period_id)&&!allTaskIds.has(x.task_id)).concat(result.work_period_tasks||[]);
    d().task_events=(d().task_events||[]).filter(x=>!allTaskIds.has(x.task_id)).concat(result.task_events||[]);
   }
-  const projectDetailStatus=pid=>{const error=projectDetailsErrors.get(pid);return error?`<p class='info'>${esc(error)} <button type='button' data-v6='project-detail-retry'>Retry</button></p>`:`<p class='muted'>Loading all authorised project tasks…</p>`;};
+  const projectDetailStatus=pid=>{const error=projectDetailsErrors.get(pid);return error?`<p class='info'>${esc(error.message)} <button type='button' data-v6='project-detail-retry'>Retry</button></p>`:`<p class='muted'>Loading all authorised project tasks…</p>`;};
   async function ensureProjectDetail(pid){
    if(!pid||projectDetailsLoaded.has(pid)||projectDetailsPending.has(pid))return;
    const epoch=detailEpoch,token={};projectDetailsPending.set(pid,token);projectDetailsErrors.delete(pid);
@@ -99,7 +99,7 @@ export function createWorkspaceUI(ctx){
     const result=await request({action:'project_detail_read',project_id:pid});
     if(epoch!==detailEpoch||projectDetailsPending.get(pid)!==token)return;
     mergeProjectDetail(result);projectNeedsDetail.delete(pid);projectDetailsLoaded.add(pid);
-   }catch(error){if(epoch===detailEpoch&&projectDetailsPending.get(pid)===token)projectDetailsErrors.set(pid,error?.message||'Could not load the project record.');}
+   }catch(error){if(epoch===detailEpoch&&projectDetailsPending.get(pid)===token)projectDetailsErrors.set(pid,{message:error?.message||'Could not load the project record.',status:error?.status});}
    finally{if(epoch===detailEpoch&&projectDetailsPending.get(pid)===token){projectDetailsPending.delete(pid);ctx.render();}}
   }
   async function loadProjectHub(reset=false){
@@ -147,7 +147,14 @@ export function createWorkspaceUI(ctx){
     const known=(d().projects||[]).some(x=>x.project_id===selected),needsDetail=projectNeedsDetail.has(selected)||!known||(d().tasks||[]).length>=1000;
     if(needsDetail)void ensureProjectDetail(selected);else projectDetailsLoaded.add(selected);
    }
-   const p=list.find(p=>p.project_id===selected)||d().projects.find(p=>p.project_id===selected),detailReady=!selected||projectDetailsLoaded.has(selected),s=p&&schedule(p.project_id),carryoverCount=p?ctx.filtered().tasks.filter(t=>t.project_id===p.project_id&&!['Completed','Cancelled'].includes(t.status)).length:0,periods=(d().work_periods||[]).filter(w=>list.some(p=>p.project_id===w.project_id));
+   const p=list.find(p=>p.project_id===selected)||d().projects.find(p=>p.project_id===selected);
+   if(selected&&!p){
+    const error=projectDetailsErrors.get(selected);
+    const exit='<button type="button" data-view="projects">Back to projects</button>';
+    if([403,404].includes(error?.status))return `<section class="card"><h2>Project workspace unavailable</h2><p>This project is unavailable to your account.</p>${exit}</section>`;
+    return `<section class="card"><h2>${error?'Could not load project':'Loading project…'}</h2>${projectDetailStatus(selected)}${exit}</section>`;
+   }
+   const detailReady=!selected||projectDetailsLoaded.has(selected),s=p&&schedule(p.project_id),carryoverCount=p?ctx.filtered().tasks.filter(t=>t.project_id===p.project_id&&!['Completed','Cancelled'].includes(t.status)).length:0,periods=(d().work_periods||[]).filter(w=>list.some(p=>p.project_id===w.project_id));
    const current=periods.filter(w=>w.project_id===selected);if(selectedPeriod&&projectDetailsLoaded.has(selected)&&!current.some(w=>w.work_period_id===selectedPeriod))selectedPeriod='';
    const periodsForTask=new Map((d().work_period_tasks||[]).map(l=>[l.task_id,l.work_period_id]));
    const tasks=ctx.filtered().tasks.filter(t=>{
