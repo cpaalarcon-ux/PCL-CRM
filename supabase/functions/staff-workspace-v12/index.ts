@@ -667,7 +667,7 @@ async function action(id:any,p:any){
     if(kind==='fee')[record]=await tx`select * from erp_private.recurring_fee_schedules where fee_schedule_id=${recordId}`;
     if(record?.invoice_id&&!off.includes('invoice.view')){
      const invoices=await tx`select i.*,coalesce((select sum(p.amount) from erp_private.payments p where p.invoice_id=i.invoice_id),0) paid_amount,
-      erp_private.invoice_credited(i.invoice_id) credited_amount
+      erp_private.invoice_credited(i.invoice_id) credited_amount,erp_private.invoice_written_off(i.invoice_id) written_off_amount
       from erp_private.invoices i where i.invoice_id=${record.invoice_id} and i.deleted_at is null`;
      related={invoices};
     }
@@ -685,6 +685,17 @@ async function action(id:any,p:any){
     record=core.documents?.[0];
    }else fail(400,'Invalid workspace record type.');
    if(!record)deny();
+   if(p.include_contacts===true&&['invoice','creditnote','receipt'].includes(kind)&&areas.includes('clients')&&
+      !off.includes('client.view')&&!off.includes('contacts.view')){
+    const client=record.client_id??related?.invoices?.[0]?.client_id;
+    if(client){
+     const contacts=await tx`select contact_id,client_id,full_name,role_in_decision,email_address,phone_number from erp_private.client_contacts
+      where client_id=${client} and deleted_at is null and erp_private.client_allowed(client_id)
+       and (nullif(email_address,'') is not null or nullif(phone_number,'') is not null)
+      order by lower(full_name),contact_id`;
+     related={...related,contacts};
+    }
+   }
    return {kind,record,...(related?{related}:{}),...access,commit:release.commit,build:release.build};
   }
   if(p.action==='workspace_section'||p.action==='workspace_context'){

@@ -189,6 +189,7 @@ try {
         if(view==='time')await page.locator('[aria-label="HR register pages"]').waitFor({timeout:30000});
         if(view==='time'&&await page.locator('#timesheetPage').count())await page.locator('[aria-label="Timesheet pages"]').waitFor({timeout:30000});
         if(view==='tax')await page.locator('[aria-label="Calendar pages"]').waitFor({timeout:30000});
+        if(view==='audit')await page.locator('[aria-label="Audit engagement pages"]').waitFor({timeout:30000});
         if(view==='finance'&&await page.locator('[data-invoice-register]').count())await page.locator('[aria-label="Invoice pages"], [aria-label="Finance register pages"]').waitFor({timeout:30000});
         if(view==='leads')await page.locator('#leadPageSummary').waitFor({timeout:30000});
         if(['PARTNER','MANAGER'].includes(role)&&view==='clients')await page.locator('#clientRegisterSummary .badge').waitFor({timeout:30000});
@@ -370,7 +371,8 @@ try {
       // Hash-only transitions are exercised above, where the prompt is accepted.
       const links=[];
       const client=(seen.get('clients')||wd)?.clients?.find(c=>c.details_visible&&c.company_name);
-      const project=(seen.get('projects')||wd)?.projects?.[0],task=(seen.get('projects')||wd)?.tasks?.[0];
+      const projectRows=(seen.get('projects')||wd)?.projects||[];
+      const project=projectRows.find(row=>row.project_id===yearFixture.projectId)||projectRows[0],task=(seen.get('projects')||wd)?.tasks?.[0];
       // Current production/staging assignment policy explicitly permits
       // new tasks only for Assistants. Do not fabricate an impossible
       // Intern assignment or broaden a role just to exercise a record link.
@@ -455,6 +457,21 @@ try {
         }
         console.log('PASS '+role+': '+key+' direct link and refresh');
       }
+      if(views.includes('audit')&&process.env.PCL_ISOLATED_STAGING==='true'){
+        const projectId='62700000-0000-4000-8000-000000000045';
+        stage='saved Audit engagement and Trial balance subtab';
+        const address=new URL(pageURL);address.searchParams.set('uat_case','audit-project');
+        address.hash=new URLSearchParams({audit:projectId,tab:'Trial balance'}).toString();
+        const read=page.waitForResponse(r=>r.ok()&&r.url()===api&&r.request().method()==='POST'&&
+         r.request().postDataJSON()?.action==='audit_workspace'&&r.request().postDataJSON()?.project_id===projectId,{timeout:45000});
+        await page.goto(address.toString());
+        const audit=(await (await read).json());
+        if(audit.project?.project_id!==projectId||audit.projects?.length!==0)throw Error('Audit saved link loaded an unrelated register');
+        const tab=page.getByRole('heading',{name:'Trial balance and account mapping',exact:true});
+        await tab.waitFor({timeout:45000});await page.reload();await tab.waitFor({timeout:45000});
+        await goHome('after-audit-'+role);
+        console.log('PASS '+role+': saved Audit engagement opens the same Trial balance subtab after reload.');
+      }
       stage='isolated finance invoice pagination';
       if(views.includes('finance')){
         await goHome('invoice-pagination');await openSection('finance');await loaded('finance');
@@ -512,6 +529,16 @@ try {
         const result=(await (await packs).json()).tax_case_page;
         if(result.page!==0||result.page_size!==25||result.rows.length>25||workspaceReads!==callsBefore)throw Error('Filing pack page did not stay isolated');
         if(process.env.PCL_ISOLATED_STAGING==='true'&&role!=='INTERN'){
+          stage='two disjoint fictional filing pack pages';
+          const pageControls=page.locator('[aria-label="Filing pack pages"]');
+          const requestPage=index=>page.waitForResponse(r=>r.ok()&&r.url()===api&&r.request().method()==='POST'&&
+           r.request().postDataJSON()?.kind==='tax_case_page'&&r.request().postDataJSON()?.page===index,{timeout:30000});
+          const next=requestPage(1);await pageControls.getByRole('button',{name:'Next page'}).click();
+          const second=(await (await next).json()).tax_case_page;
+          const caseIds=result.rows.concat(second.rows).map(row=>row.case_id);
+          if(result.rows.length!==25||result.total!==second.total||second.rows.length<6||new Set(caseIds).size!==caseIds.length||
+             caseIds.filter(caseId=>caseId.startsWith('62700000-0000-4003-8000-')).length!==30||workspaceReads!==callsBefore)throw Error('Incorrect filing pack pages or total');
+          const previous=requestPage(0);await pageControls.getByRole('button',{name:'Previous page'}).click();await previous;
           stage='filing pack fixture is visible';
           const id='62700000-0000-4000-8000-000000000035';
           if(!result.rows.some(row=>row.case_id===id))throw Error('Fictional filing pack is not visible');
@@ -543,6 +570,17 @@ try {
         if(result.record?.[idKey]!==record[idKey])throw Error('Exact record response mismatch');
         await page.locator('#editor[open]').waitFor({timeout:30000});
         await page.reload();await page.locator('#editor[open]').waitFor({timeout:60000});
+        const edit=page.locator('#editor [data-suite="invoice-edit"]');
+        if(kind==='invoice'&&await edit.isVisible()){
+          stage='open draft invoice workflow using its exact record';
+          const priorWorkspaces=workspaceReads,priorRegisters=sectionReads;
+          const freshRecord=page.waitForResponse(r=>r.ok()&&r.url()===api&&r.request().method()==='POST'&&
+           r.request().postDataJSON()?.action==='workspace_record'&&r.request().postDataJSON()?.record_id===record[idKey],{timeout:30000});
+          await edit.click();await freshRecord;
+          await page.locator('#editor #editForm [name="description"]').waitFor({timeout:30000});
+          if(workspaceReads!==priorWorkspaces||sectionReads!==priorRegisters)throw Error('Draft invoice edit loaded a broad register');
+          console.log('PASS '+role+': draft invoice edit opens using just its exact record and makes no write.');
+        }
         await page.locator('#closeEditor').click();console.log('PASS '+role+': exact '+kind+' link and refresh');
       }
       if((views.includes('finance')&&!invoice)||(views.includes('documents')&&!doc&&role!=='INTERN')){failed=true;console.error('FIXTURE GAP '+role+': missing authorized fictional invoice or document for exact record link.');}
@@ -564,6 +602,8 @@ try {
         const payloads=[{action:'workspace_record',kind:'document',record_id:'00000000-0000-4000-8000-000000000000'}];
         if(outsideInvoice)payloads.push({action:'workspace_record',kind:'invoice',record_id:outsideInvoice});
         if(role==='INTERN'&&knownForeignDocument)payloads.push({action:'workspace_record',kind:'document',record_id:knownForeignDocument});
+        if(role==='INTERN'&&outsideInvoice)payloads.push({action:'tax_read',case_id:'62700000-0000-4000-8000-000000000035',source_page:0});
+        if(role==='INTERN'&&outsideInvoice)payloads.push({action:'audit_workspace',project_id:'62700000-0000-4000-8000-000000000045',register_page:0});
         if(!['PARTNER','MANAGER'].includes(role))payloads.push(
           {action:'workspace_section',section:'finance_registers'},{action:'workspace_section',sections:['timesheet_register','finance_registers']},
           {action:'workspace_section',section:'finance_registers',kind:'invoice_page',page:0},

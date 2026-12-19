@@ -63,6 +63,19 @@ const suitePermissions={
  'priordoc-print':'prior_billing_pdf','priordoc-email':'prior_billing_pdf','priordoc-whatsapp':'prior_billing_pdf','priordoc-share':'prior_billing_pdf','internal-code':'internal_code_list','tax-payment-link':'tax_payment_link','tax-penalty-create':'ledger_tax_penalty_create',
 };
 const financeSections=[['Invoices','invoice.view'],['Credit notes','creditnote.view'],['Payments','receipt.view'],['Recurring fees','fee.view'],['Statements','statement.view'],['Petty cash','pettycash.view'],['Budgets & WIP','wip.view']];
+const financeRecordActions={
+ 'invoice-edit':'invoice','invoice-submit':'invoice','invoice-check':'invoice','invoice-return':'invoice','invoice-post':'invoice',
+ 'invoice-void':'invoice','invoice-reset':'invoice','invoice-writeoff':'invoice','etims-record':'invoice','invoice-print':'invoice',
+ 'invoice-email':'invoice','invoice-whatsapp':'invoice','invoice-share':'invoice','payment-new':'invoice','credit-new':'invoice','advance-apply':'invoice',
+ 'credit-edit':'creditnote','credit-submit':'creditnote','credit-issue':'creditnote','credit-return':'creditnote','credit-void':'creditnote',
+ 'credit-etims':'creditnote','credit-print':'creditnote','credit-email':'creditnote','credit-whatsapp':'creditnote','credit-share':'creditnote',
+ 'payment-reverse':'receipt','payment-print':'receipt','payment-pdf':'receipt','payment-email':'receipt','payment-whatsapp':'receipt','payment-share':'receipt',
+ 'advance-refund':'advance','advance-transfer':'advance','fee-pause':'fee','fee-resume':'fee','fee-cancel':'fee','fee-generate':'fee',
+};
+const standaloneFinanceActions=new Set(['invoice-new','invoice-pdf','credit-pdf','advance-new','fee-new']);
+const pagedFinanceWrites=new Set(['invoice_submit','invoice_check','invoice_write_off','invoice_reset_to_draft','invoice_post','invoice_void',
+ 'invoice_etims_record','advance_receive','advance_apply','advance_refund','advance_transfer','payment_add','payment_reverse','fee_schedule_state',
+ 'fee_schedule_add','credit_note_submit','credit_note_return','credit_note_void','credit_note_etims_record','credit_note_issue','budget_add']);
 export function createSuiteUI(ctx){
  const {$,esc,field,select,form,modal,request,load,notice,shortDate,badge,clientName,projectName,staffName,firmName,today,empty}=ctx;
  let exactInvoice=null,exactRegister=null;
@@ -85,7 +98,9 @@ export function createSuiteUI(ctx){
  };
  const financeRecordKeys={creditnote:'credit_notes',receipt:'payments',advance:'advances',fee:'recurring_fees'};
  function adoptFinanceRecord(kind,record,related){
-  exactRegister={snapshot:d(),key:financeRecordKeys[kind],record,related};
+  const snapshot=d();
+  exactInvoice=kind==='invoice'?{snapshot,record,related}:null;
+  exactRegister=kind==='invoice'?null:{snapshot,key:financeRecordKeys[kind],record,related};
  }
  const financeWrite=()=>d().me.finance_enabled??d().me.category_code==='PARTNER',leader=()=>['PARTNER','MANAGER'].includes(d().me.category_code),partner=()=>d().me.category_code==='PARTNER',editor=()=>['PARTNER','MANAGER','SUPERVISOR'].includes(d().me.category_code);
  const suiteAllowed=action=>{
@@ -95,7 +110,15 @@ export function createSuiteUI(ctx){
  const money=n=>new Intl.NumberFormat('en-KE',{style:'currency',currency:'KES'}).format(Number(n||0)),date=v=>v?.slice(0,10)||'',button=(action,label,id='',extra='')=>suiteAllowed(action)?`<button type="button" data-suite="${action}" data-id="${esc(id)}" ${extra}>${esc(label)}</button>`:'',table=(heads,rows,group)=>`<div class="scroll"><table${group===undefined?'':` data-views="${esc(group)}"`}><thead><tr>${heads.map(h=>`<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map(c=>`<td>${c??''}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
  const area=(name,label,value='',required=false)=>`<label class="full">${esc(label)}<textarea name="${name}" ${required?'required':''}>${esc(value)}</textarea></label>`,check=(name,label,yes=false)=>`<label class="full"><input type="checkbox" name="${name}" ${yes?'checked':''}>${esc(label)}</label>`;
  const val=f=>Object.fromEntries(f),submit=action=>f=>request({action,...val(f)}),holdLabel=p=>p.client_hold==='Inactive'?' (client Inactive)':p.client_hold==='Dormant'?' (client Dormant)':p.client_hold==='Archived'?' (left archived)':'',projectOptions=()=>ctx.filtered().projects.map(p=>[p.project_id,`${clientName(p.client_id)}${holdLabel(p)} · ${p.project_name} · ${firmName(p.handling_firm_id)}`]),clientOptions=()=>ctx.filtered().clients.map(c=>[c.client_id,c.company_name]);
- const actionForm=(title,body,action,extra={},label='Save',onBack)=>modal(title,form(body,label),f=>request({action,...extra,...val(f)}),onBack,{onBack});
+ function financeForm(title,html,submit,afterSave,options={}){
+  const paged=Array.isArray(d().workspace_sections)&&!!$('[data-invoice-register]');
+  if(!paged){modal(title,html,submit,afterSave,options);return;}
+  modal(title,html,submit,result=>{ctx.render();return afterSave?.(result);},{...options,refreshWorkspace:false});
+ }
+ function actionForm(title,body,action,extra={},label='Save',onBack){
+  const open=pagedFinanceWrites.has(action)?financeForm:modal;
+  open(title,form(body,label),f=>request({action,...extra,...val(f)}),onBack,{onBack});
+ }
  const chat=createDiscussionUI(ctx);
  const taxConfig=createTaxConfigUI({...ctx,table,button,area,check});
  const aup=createAupUI({...ctx,button,area,check});
@@ -418,8 +441,8 @@ export function createSuiteUI(ctx){
  function invalidatePeoplePage(){
   if(peoplePage)peoplePage={...peoplePage,result:null,error:'',pending:false};
  }
- async function paintPeople(){
-  if(!$('[data-people-page]'))return;
+ async function paintPeople(prefetch=false){
+  if(!prefetch&&!$('[data-people-page]'))return;
   const state=getPeoplePage();
   if(state.result||state.pending||state.error)return;
   state.pending=true;
@@ -658,7 +681,7 @@ export function createSuiteUI(ctx){
  };
  const workflow=html=>html?`<h3 class="section-space">Actions</h3><div class="actions record-actions">${html}</div>`:'';
  function invoice(id,record,related){
-  if(record)exactInvoice={snapshot:d(),record,related};
+  if(record)adoptFinanceRecord('invoice',record,related);
   const i=s().invoices.find(i=>i.invoice_id===id);if(!i)throw Error('Refresh Finance & Billing and open the invoice again.');const f=d().firms.find(f=>f.firm_id===i.firm_id)||{},client=d().clients.find(c=>c.client_id===i.client_id),balance=round(Math.max(0,Number(i.total_amount)-Number(i.paid_amount||0)-Number(i.credited_amount||0)-Number(i.written_off_amount||0))),period=i.service_from?`${formatDay(String(i.service_from).slice(0,10))} to ${formatDay(String(i.service_to).slice(0,10))}${i.service_months?` · ${i.service_months} month${i.service_months===1?'':'s'}`:''}`:'Not set';
   const pays=s().payments.filter(p=>p.invoice_id===id),credits=(s().credit_notes||[]).filter(c=>c.invoice_id===id);
   const linked=[...pays.map(p=>[shortDate(p.payment_date),'Payment',`${esc(p.receipt_number)}<small>${esc(p.method)}${p.reference?' · '+esc(p.reference):''}</small>`,money(p.amount),button('payment-open','Open',p.payment_id)]),...credits.map(c=>[shortDate(c.credit_date),'Credit note',`${esc(c.credit_note_number||'Draft credit note')}<small>${esc(c.status)}</small>`,money(c.total_amount),button('credit-open','Open',c.credit_note_id)])];
@@ -735,8 +758,8 @@ export function createSuiteUI(ctx){
  const messageKind=(kind,r)=>r.messageKind||(kind==='invoice'?'invoice':kind==='credit'?'credit':'receipt');
  // Email and WhatsApp: the ERP prepares the message and the PDF and opens the staff member's own app. Once they
  // confirm it went, the send is recorded in Communications (outgoing, closed) so it shows on the client timeline.
- function sendRecord(kind,id,channel){
-  const r=shareRecord(kind,id),people=clientRecipients(s().contacts,r.client_id).filter(c=>channel==='Email'?c.email_address:c.phone_number);
+ function sendRecord(kind,id,channel,contacts=s().contacts){
+  const r=shareRecord(kind,id),people=clientRecipients(contacts,r.client_id).filter(c=>channel==='Email'?c.email_address:c.phone_number);
   const first=people[0],msg=shareMessage(messageKind(kind,r),{...r.text,contactName:first?.full_name,money});
   const label=channel==='Email'?'email':'WhatsApp';
   modal(`Send ${r.label} ${r.number} by ${label}`,form(
@@ -766,7 +789,7 @@ export function createSuiteUI(ctx){
   $('#financeSentNo').onclick=()=>$('#editor').close();
   const yes=$('#financeSentYes');if(yes)yes.onclick=async e=>{e.currentTarget.disabled=true;try{await request({action:'communication_save',client_id:r.client_id,firm_id:r.firm_id,project_id:r.project_id||'',contact_id:sent.contact_id||'',channel,direction:'Outgoing',communication_date:today(),subject:`${r.label[0].toUpperCase()+r.label.slice(1)} ${r.number} sent`.slice(0,200),purpose:`${r.label[0].toUpperCase()+r.label.slice(1)} sent to the client by ${channel==='Email'?'email':'WhatsApp'} (${sent.to}).`.slice(0,1000),details:sent.text.slice(0,8000),status:'Closed',signatory_id:d().me.staff_id,request_id:crypto.randomUUID()});$('#editor').close();await load();notice(`Recorded in Communications: ${r.label} ${r.number} sent by ${channel==='Email'?'email':'WhatsApp'}.`);}catch(error){$('#editorNotice').textContent=error.message;e.currentTarget.disabled=false;}};
  }
- function invoiceNew(existing=null){modal(existing?'Edit draft invoice':'New draft invoice',form(`<p class="info full">Client and issuing firm are inherited from the selected project. Review the signed fee terms, current billing milestone and due date before posting. Fees carry VAT at 16%; disbursements are not VATable. Posting assigns the permanent invoice number.</p>`+select('project_id','Project / client / handling firm *',projectOptions())+`<p class="info full" id="invoiceClient"></p>`+field('description','Narration (printed on the invoice) *','','text','required')+field('service_from','Service period from','','date')+field('service_to','Service period to','','date')+field('invoice_date','Invoice date *',today(),'date','required')+field('due_date','Due date *',today(),'date','required')+field('external_reference','Previous-system reference (optional)')+(existing?'':field('inactive_client_reason','Reason, only if the client is Inactive or Dormant (Manager or Partner)','','text','minlength="10" maxlength="1000"'))+`<label class="full"><input type="checkbox" name="confirm_not_duplicate"> Not a duplicate: tick only if the system warns that this period is already invoiced and this is a different charge.</label>`+`<div class="full"><div id="invoiceLines">${lineInputs()}</div>${button('add-line','+ Add line')+button('add-unbilled-costs','+ Add unbilled costs for this client')}<p class="info" id="invoiceTotals"></p></div>`),f=>request({...val(f),...(existing?{action:'invoice_edit',invoice_id:existing.invoice_id,revision:existing.revision}:{action:'invoice_save'}),confirm_not_duplicate:f.has('confirm_not_duplicate'),request_id:crypto.randomUUID(),lines:[...document.querySelectorAll('[data-invoice-line]')].map(row=>Object.fromEntries([...row.querySelectorAll('[data-line]')].map(i=>[i.dataset.line,i.type==='checkbox'?String(i.checked):i.value])))}));const f=$('#editForm'),project=f.elements.project_id;
+ function invoiceNew(existing=null){financeForm(existing?'Edit draft invoice':'New draft invoice',form(`<p class="info full">Client and issuing firm are inherited from the selected project. Review the signed fee terms, current billing milestone and due date before posting. Fees carry VAT at 16%; disbursements are not VATable. Posting assigns the permanent invoice number.</p>`+select('project_id','Project / client / handling firm *',projectOptions())+`<p class="info full" id="invoiceClient"></p>`+field('description','Narration (printed on the invoice) *','','text','required')+field('service_from','Service period from','','date')+field('service_to','Service period to','','date')+field('invoice_date','Invoice date *',today(),'date','required')+field('due_date','Due date *',today(),'date','required')+field('external_reference','Previous-system reference (optional)')+(existing?'':field('inactive_client_reason','Reason, only if the client is Inactive or Dormant (Manager or Partner)','','text','minlength="10" maxlength="1000"'))+`<label class="full"><input type="checkbox" name="confirm_not_duplicate"> Not a duplicate: tick only if the system warns that this period is already invoiced and this is a different charge.</label>`+`<div class="full"><div id="invoiceLines">${lineInputs()}</div>${button('add-line','+ Add line')+button('add-unbilled-costs','+ Add unbilled costs for this client')}<p class="info" id="invoiceTotals"></p></div>`),f=>request({...val(f),...(existing?{action:'invoice_edit',invoice_id:existing.invoice_id,revision:existing.revision}:{action:'invoice_save'}),confirm_not_duplicate:f.has('confirm_not_duplicate'),request_id:crypto.randomUUID(),lines:[...document.querySelectorAll('[data-invoice-line]')].map(row=>Object.fromEntries([...row.querySelectorAll('[data-line]')].map(i=>[i.dataset.line,i.type==='checkbox'?String(i.checked):i.value])))}));const f=$('#editForm'),project=f.elements.project_id;
   if(existing){
    if(!Array.from(project.options).some(o=>o.value===existing.project_id))project.add(new project.ownerDocument.defaultView.Option(projectName(existing.project_id),existing.project_id));
    project.value=existing.project_id;project.disabled=true;
@@ -945,10 +968,14 @@ export function createSuiteUI(ctx){
   if((action==='credit-open'||action==='payment-open')&&ctx.openRecordLink){
    await ctx.openRecordLink(action==='credit-open'?'creditnote':'receipt',id);return;
   }
-  const exactKind=action==='advance-refund'||action==='advance-transfer'?'advance':/^fee-(pause|resume|cancel|generate)$/.test(action)?'fee':null;
-  if(exactKind&&ctx.readExactFinanceRecord){
-   const result=await ctx.readExactFinanceRecord(exactKind,id);
+  const pagedFinance=ctx.readExactFinanceRecord&&Array.isArray(d().workspace_sections);
+  const exactKind=pagedFinance&&Object.hasOwn(financeRecordActions,action)?financeRecordActions[action]:null;
+  let recipients;
+  if(exactKind){
+   const includeContacts=/-(?:email|whatsapp)$/.test(action);
+   const result=await ctx.readExactFinanceRecord(exactKind,id,{includeContacts});
    adoptFinanceRecord(exactKind,result.record,result.related);
+   if(includeContacts)recipients=result.related?.contacts||[];
   }
   if(action==='hr-register'){
    if(Object.hasOwn(peopleTabs[timeTab],id)){peopleTab=id;ctx.render();}
@@ -966,7 +993,7 @@ export function createSuiteUI(ctx){
   }
   const pagedCommunication=Boolean(id&&action.startsWith('communication-')&&communicationRecord(id));
   if((action==='communication-new'||action==='letter-new'||action==='communication-edit'&&pagedCommunication)&&ctx.ensureWorkspaceSection)await ctx.ensureWorkspaceSection('contact_register');
-  const registerGroup=exactKind||pagedCommunication||(action==='invoice-view'&&ctx.openRecordLink)||action==='tax-amend'||['communication-new','letter-new'].includes(action)||($('[data-people-page]')&&/^(leave-|attendance-|credential-|clock-)/.test(action))?null:sectionForSuiteAction(action);
+  const registerGroup=exactKind||(pagedFinance&&standaloneFinanceActions.has(action))||pagedCommunication||(action==='invoice-view'&&ctx.openRecordLink)||action==='tax-amend'||['communication-new','letter-new'].includes(action)||($('[data-people-page]')&&/^(leave-|attendance-|credential-|clock-)/.test(action))?null:sectionForSuiteAction(action);
   if(registerGroup&&ctx.ensureWorkspaceSection)await ctx.ensureWorkspaceSection(registerGroup,{persistForView:true});
   if(ctx.ensureWorkspaceSection&&registerGroup==='kyc_detail_register')await Promise.all(['client_status_register','document_register'].map(section=>ctx.ensureWorkspaceSection(section,{persistForView:true})));
   if(ctx.ensureWorkspaceSection&&(registerGroup==='communications_registers'||/^share-/.test(String(action))))await ctx.ensureWorkspaceSection('contact_register',{persistForView:true});
@@ -1056,13 +1083,13 @@ export function createSuiteUI(ctx){
    const remain=n=>{let net=Number(lines[n].net);for(const o of s().credit_notes||[])if(o.invoice_id===i.invoice_id&&o.status!=='Void'&&(!c||o.credit_note_id!==c.credit_note_id))for(const l of o.lines||[])if(l.line_no===n)net-=Number(l.net);return round(net);};
    const mine=n=>(c?.lines||[]).find(l=>l.line_no===n)?.net||'';
    const rows=lines.map((l,n)=>field('net_'+n,`Line ${n+1} · ${clean(l.description)} (up to ${money(remain(n))} before VAT)`,mine(n),'number',remain(n)>0?`min="0" max="${remain(n)}" step="0.01"`:'disabled')).join('');
-   modal(edit?'Edit credit note':'Credit note · '+i.invoice_number,form(`<p class="info full">Invoice ${esc(i.invoice_number)} · ${esc(clientName(i.client_id))} · total ${money(i.total_amount)} · client still owes ${money(invBalance(i))}. The credit note cannot be issued for more than the client still owes; reverse a payment first if the invoice has been paid. VAT follows each credited line.</p>`+select('reason_code','Reason *',['Billing error','Service not delivered','Fee agreed down','Duplicate invoice','Other'].map(x=>[x,x]),c?.reason_code||'Billing error')+area('reason','Explain the reason *',c?.reason||'',true)+field('credit_date','Credit note date',c?String(c.credit_date).slice(0,10):today(),'date',`required min="${String(i.invoice_date).slice(0,10)}" max="${today()}"`)+select('scope','What to credit',[['whole','The whole uncredited invoice'],['lines','Only the amounts entered below']],c?'lines':'whole')+rows,'Save credit note'),f=>{
+   financeForm(edit?'Edit credit note':'Credit note · '+i.invoice_number,form(`<p class="info full">Invoice ${esc(i.invoice_number)} · ${esc(clientName(i.client_id))} · total ${money(i.total_amount)} · client still owes ${money(invBalance(i))}. The credit note cannot be issued for more than the client still owes; reverse a payment first if the invoice has been paid. VAT follows each credited line.</p>`+select('reason_code','Reason *',['Billing error','Service not delivered','Fee agreed down','Duplicate invoice','Other'].map(x=>[x,x]),c?.reason_code||'Billing error')+area('reason','Explain the reason *',c?.reason||'',true)+field('credit_date','Credit note date',c?String(c.credit_date).slice(0,10):today(),'date',`required min="${String(i.invoice_date).slice(0,10)}" max="${today()}"`)+select('scope','What to credit',[['whole','The whole uncredited invoice'],['lines','Only the amounts entered below']],c?'lines':'whole')+rows,'Save credit note'),f=>{
     const v=val(f),open=lines.map((l,n)=>({line_no:n,net:Number(v['net_'+n]||0),rem:remain(n)})).filter(x=>x.rem>0),body=v.scope==='whole'?open.map(x=>({line_no:x.line_no,full:true})):open.filter(x=>x.net>0).map(x=>({line_no:x.line_no,net:x.net}));
     return request({action:'credit_note_save',...(edit?{credit_note_id:id,revision:c.revision}:{invoice_id:id,request_id:crypto.randomUUID()}),reason_code:v.reason_code,reason:v.reason,credit_date:v.credit_date,lines:body});});return;}
   if(action==='credit-pdf'){savePdf(await request({action:'credit_note_pdf',credit_note_id:id}));return;}
   if(action==='credit-open'){creditOpen(id);return;}if(action==='payment-open'){paymentOpen(id);return;}if(action==='prior-open'){priorOpen(id);return;}if(action==='prior-receipt-open'){priorReceiptOpen(id);return;}
   {const share=/^(invoice|credit|payment|priorreceipt|priordoc)-(print|pdf|email|whatsapp|share)$/.exec(action);if(share){const [,kind,op]=share;
-   if(op==='email'||op==='whatsapp'){sendRecord(kind,id,op==='email'?'Email':'WhatsApp');return;}
+   if(op==='email'||op==='whatsapp'){sendRecord(kind,id,op==='email'?'Email':'WhatsApp',recipients);return;}
    const r=shareRecord(kind,id),file=await r.pdf();
    if(op==='print'){printBlob(file.blob);return;}if(op==='pdf'){downloadBlob(file.blob,file.fileName);return;}
    const m=shareMessage(messageKind(kind,r),{...r.text,money});try{await sharePdf(file.blob,file.fileName,{title:m.subject,text:m.body});}catch(error){if(error?.name!=='AbortError')throw Error('This device could not share the PDF. Use Email or WhatsApp instead.');}return;}}

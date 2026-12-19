@@ -10,12 +10,13 @@ import {createPopulationsUI} from './staff-audit-populations.mjs?v=20261110-taxr
 import {createSaccoUI} from './staff-audit-sacco.mjs?v=20261110-taxrole-v3&rev=20261119-nav';
 import {createPackUI} from './staff-audit-pack.mjs?v=20261110-taxrole-v3';
 import {createAssemblyUI} from './staff-audit-assembly.mjs?v=20261110-taxrole-v3';
-import {createHomeUI,homeModel,paperStrip} from './staff-audit-home.mjs?v=20261110-taxrole-v3';
+import {createHomeUI,homeModel,paperStrip,SECTIONS} from './staff-audit-home.mjs?v=20261110-taxrole-v3';
 export function createAuditUI(ctx){
  const {esc,field,select,form,modal,request,notice,shortDate,empty,data,render:paintWorkspace=()=>{}}=ctx;
  const areas=['Permanent file','Acceptance and ethics','Planning','Risk assessment','Cash and bank','Trade receivables','Inventories','Property, plant and equipment','Trade payables','Borrowings','Taxation','Revenue','Payroll and expenses','Equity','Commitments and contingencies','Completion','Reporting and quality'];
  const lines=['Assets','Liabilities','Equity','Revenue','Cost of sales','Operating expenses','Finance costs','Tax expense','Cash flows','Disclosure only','Not applicable'];
  let snapshot=null,selected='',activeTab='Overview',selectedImport='',lineData={rows:[],total:0,unmapped:0,offset:0,page_size:100},loading=null;
+ let registerPage=0,query='',refreshVersion=0,loadError='';
  const staff=()=>data()?.me||{},money=v=>{let raw=String(v??'0').trim();if(!raw||raw==='null')raw='0';const negative=raw.startsWith('-');if(negative)raw=raw.slice(1);let [whole,fraction='']=raw.split('.');whole=whole.replace(/\B(?=(\d{3})+(?!\d))/g,',');fraction=fraction.replace(/0+$/,'');if(fraction.length<2)fraction=fraction.padEnd(2,'0');return `${negative?'-':''}${whole||'0'}.${fraction}`;},status=(v='')=>`<span class="badge ${['Approved','Confirmed','Reviewed','Completion'].includes(v)?'good':['Returned','Draft','Pending review'].includes(v)?'warn':''}">${esc(v||'Not started')}</span>`;
  const textArea=(name,label,value='',required=false,max=3000)=>`<label class="full">${label}<textarea name="${name}" maxlength="${max}" ${required?'required':''}>${esc(value||'')}</textarea></label>`;
  const requiredSelect=(name,label,items,value='')=>select(name,label,items,value).replace(`<select name="${name}">`,`<select name="${name}" required>`);
@@ -23,6 +24,8 @@ export function createAuditUI(ctx){
  const selectedProject=()=>snapshot?.project||snapshot?.projects?.find(p=>p.project_id===selected)||null;
  const selectedFile=()=>snapshot?.file||null;
  const home=createHomeUI(ctx);
+ const fileEvidenceTabs=new Set(['Trial balance','Working papers','Completion','SASRA & quality','Populations']);
+ const acceptedTabs=new Set(['Overview',...SECTIONS.flatMap(section=>section.tabs)]);
  const firm=createFirmUI({...ctx,snapshot:()=>snapshot,refresh:()=>refresh(selected)});
  const sasra=createSasraUI({...ctx,snapshot:()=>snapshot,sasra:()=>snapshot?.sasra,regulatoryRefs:()=>snapshot?.regulatory?.references||[],refresh:()=>refresh(selected)});
  const regulatory=createRegulatoryUI({...ctx,snapshot:()=>snapshot,register:()=>snapshot?.regulatory,refresh:()=>refresh(selected)});
@@ -40,24 +43,60 @@ export function createAuditUI(ctx){
   const result=await request({action:'audit_tb_lines',audit_tb_import_id:importId,offset});if(selectedImport!==importId)return;lineData=result;paintWorkspace();
  }
  async function refresh(projectId=selected){
+  const version=++refreshVersion;
+  loadError='';
   loading=Promise.all([
-   request({action:'audit_workspace',...(projectId?{project_id:projectId}:{})}),
-   projectId?ctx.loadDocuments?.():null
+   request({action:'audit_workspace',register_page:registerPage,...(projectId?{project_id:projectId}:{query})}),
+   projectId&&fileEvidenceTabs.has(activeTab)?ctx.loadDocuments?.():null
   ]).then(async ([x])=>{
+   if(version!==refreshVersion)return;
    snapshot=x;
    selected=projectId||'';
    const imports=x.imports?.filter(i=>i.status!=='Superseded')||[];
    if(!imports.some(i=>i.audit_tb_import_id===selectedImport))selectedImport=imports[0]?.audit_tb_import_id||'';
    if(!selectedImport)lineData={rows:[],total:0,unmapped:0,offset:0,page_size:100};
    paintWorkspace();
-   if(selectedImport)await loadTbLines(selectedImport,0);
-  }).catch(e=>notice(e.message,true)).finally(()=>loading=null);
+   if(selectedImport&&activeTab==='Trial balance')await loadTbLines(selectedImport,0);
+  }).catch(e=>{if(version===refreshVersion){loadError=e.message;notice(e.message,true);paintWorkspace();}}).finally(()=>{if(version===refreshVersion)loading=null;});
   return loading;
  }
- function enter(){if(loading)return;if(!snapshot||(!selected&&snapshot.project)||selected&&snapshot.project?.project_id!==selected)void refresh(selected);}
- function render(){
+ function enter(projectId=selected,tab=activeTab){
+  const tabName=acceptedTabs.has(tab)?tab:'Overview';
+  if(projectId!==selected){
+   selected=projectId;selectedImport='';activeTab=tabName;void refresh(projectId);return;
+  }
+  if(loading||loadError)return;
+  if(!snapshot||(!projectId&&snapshot.project)||projectId&&snapshot.project?.project_id!==projectId){
+   activeTab=tabName;void refresh(projectId);
+  }else if(projectId&&activeTab!==tabName)void activateTab(tabName).catch(e=>notice(e.message,true));
+ }
+ async function activateTab(tab){
+  const project=selected;
+  activeTab=tab;paintWorkspace();
+  if(project&&fileEvidenceTabs.has(tab))await ctx.loadDocuments?.();
+  if(activeTab===tab&&selected===project){
+   if(tab==='Trial balance'&&selectedImport)await loadTbLines(selectedImport,0);
+   else paintWorkspace();
+  }
+ }
+ function registerFilters(register){
+  if(!register)return '';
+  const count=snapshot.projects.length;
+  const first=count?register.page*register.page_size+1:0;
+  const last=count?first+count-1:0;
+  return `<div class="filters"><label>Search audit engagements<input id="auditRegisterQuery" type="search" maxlength="150" value="${esc(query)}"></label><button type="button" data-audit-register-search>Search</button></div>
+   <nav class="actions" aria-label="Audit engagement pages"><button type="button" data-audit-register-page="${register.page-1}" ${register.page===0?'disabled':''}>Previous page</button>
+    <span>${first}–${last} of ${register.total} engagements</span><button type="button" data-audit-register-page="${register.page+1}" ${register.has_more?'':'disabled'}>Next page</button></nav>`;
+ }
+ function render(projectId=selected){
+  if(projectId&&(projectId!==selected||projectId!==snapshot?.project?.project_id)){
+   const error=projectId===selected&&loadError;
+   return `<section class="card"><h2>${error?'Audit engagement unavailable':'Audit engagement'}</h2><p role="${error?'alert':'status'}">${esc(error||'Loading the audit engagement…')}</p><button data-audit-back>Audit engagements</button></section>`;
+  }
+  if(!projectId&&snapshot?.project)return '<section class="card"><h2>Audit engagements</h2><p role="status">Loading audit engagements…</p></section>';
+  if(!projectId&&loadError&&!snapshot)return `<section class="card"><h2>Audit engagements</h2><p role="alert">${esc(loadError)}</p><button data-audit-register-search>Retry</button></section>`;
   const s=snapshot,projects=s?.projects||[],p=selectedProject(),file=selectedFile();
-  if(!p)return `<section class="card audit-home"><div class="section-head"><div><span class="eyebrow">AUDIT & ASSURANCE</span><h2>Audit engagements</h2></div><span class="badge">Staging UAT</span></div><p class="muted">Open an authorised audit engagement to work through its file, trial balance, working papers and review checklist.</p><div class="info"><b>Staging control:</b> This module records audit work. It does not post journals to client books, submit filings or issue an audit report. Draft reports are for review only.</div>${firm.tiles(s?.firm_tiles)}${sasra.homePanel(s?.sasra,s?.regulatory)}${regulatory.panel(s?.regulatory)}${projects.length?`<div class="audit-engagement-list">${projects.map(x=>`<article class="audit-engagement-card"><div><b>${esc(x.company_name)}</b><small>${esc(x.project_name)} · ${esc(x.firm_code)} · ${esc(x.service_code)}</small>${x.audit_file_id?`<small>${esc(x.audit_file_type||'Audit file')} · year ended ${esc(shortDate(x.audit_file_ends_on))} · ${status(x.audit_file_status)}</small>`:'<small>No audit file started</small>'}</div><button class="primary" data-audit-open="${x.project_id}">${x.audit_file_id?'Open audit file':'Set up audit file'}</button></article>`).join('')}</div>`:`<div class="audit-start"><h3>Start an audit test</h3><ol><li>Complete the client’s legal details and financial year-end.</li><li>Stage the prior-year opening TB and set up the client’s account mappings.</li><li>Create a statutory-audit project. The project will then appear here.</li><li>Set up the audit file and import the current-year TB for audit mapping.</li></ol><p class="muted">Client TB and purchase uploads are working data, not audit evidence. Import the TB again inside the audit file and link supporting evidence to the relevant audit workpaper.</p><div class="actions"><button data-audit-clients>Open Clients</button><button data-audit-projects>Open Projects & tasks</button>${['PARTNER','MANAGER','SUPERVISOR'].includes(staff().category_code)?'<button class="primary" data-audit-create-project>Create statutory-audit project</button>':''}</div></div><p class="muted">No audit engagements are assigned to this view yet. If an AUD project already exists, ask a Manager to check the handling firm and your project assignment.</p>`}</section>`;
+  if(!p)return `<section class="card audit-home"><div class="section-head"><div><span class="eyebrow">AUDIT & ASSURANCE</span><h2>Audit engagements</h2></div><span class="badge">Staging UAT</span></div><p class="muted">Open an authorised audit engagement to work through its file, trial balance, working papers and review checklist.</p><div class="info"><b>Staging control:</b> This module records audit work. It does not post journals to client books, submit filings or issue an audit report. Draft reports are for review only.</div>${firm.tiles(s?.firm_tiles)}${sasra.homePanel(s?.sasra,s?.regulatory)}${regulatory.panel(s?.regulatory)}${registerFilters(s?.register)}${projects.length?`<div class="audit-engagement-list">${projects.map(x=>`<article class="audit-engagement-card"><div><b>${esc(x.company_name)}</b><small>${esc(x.project_name)} · ${esc(x.firm_code)} · ${esc(x.service_code)}</small>${x.audit_file_id?`<small>${esc(x.audit_file_type||'Audit file')} · year ended ${esc(shortDate(x.audit_file_ends_on))} · ${status(x.audit_file_status)}</small>`:'<small>No audit file started</small>'}</div><button class="primary" data-audit-open="${x.project_id}">${x.audit_file_id?'Open audit file':'Set up audit file'}</button></article>`).join('')}</div>`:query&&s?.register?'<p>No audit engagements match the search.</p>':`<div class="audit-start"><h3>Start an audit test</h3><ol><li>Complete the client’s legal details and financial year-end.</li><li>Stage the prior-year opening TB and set up the client’s account mappings.</li><li>Create a statutory-audit project. The project will then appear here.</li><li>Set up the audit file and import the current-year TB for audit mapping.</li></ol><p class="muted">Client TB and purchase uploads are working data, not audit evidence. Import the TB again inside the audit file and link supporting evidence to the relevant audit workpaper.</p><div class="actions"><button data-audit-clients>Open Clients</button><button data-audit-projects>Open Projects & tasks</button>${['PARTNER','MANAGER','SUPERVISOR'].includes(staff().category_code)?'<button class="primary" data-audit-create-project>Create statutory-audit project</button>':''}</div></div><p class="muted">No audit engagements are assigned to this view yet. If an AUD project already exists, ask a Manager to check the handling firm and your project assignment.</p>`}</section>`;
   if(!file)return `<section class="card"><div class="workspace-breadcrumb"><button data-audit-back>← Audit engagements</button><span>/</span><span>${esc(p.company_name)}</span></div><span class="eyebrow">AUDIT FILE SETUP</span><h2>${esc(p.project_name)}</h2><p>${esc(p.company_name)} · ${esc(p.firm_code)}</p><div class="info">Set the reporting period and framework first. The Partner must confirm the framework before staff can import or confirm a trial balance.</div><button class="primary" data-audit-file-create="${p.project_id}">Create audit file</button></section>`;
   const model=homeModel(s,staff()),imports=(s?.imports||[]),active=imports.filter(i=>i.status!=='Superseded'),activeImport=active.find(i=>i.audit_tb_import_id===selectedImport),tb=(lineData?.rows||[]).filter(x=>x.audit_tb_import_id===selectedImport),wp=s?.workpapers||[],completion=s?.completion||[],templates=s?.templates||[];
   return `<div class="audit-shell"><div class="workspace-breadcrumb"><button data-audit-back>← Audit engagements</button><span>/</span><span>${esc(p.company_name)}</span></div>
@@ -132,9 +171,27 @@ export function createAuditUI(ctx){
   if(b.hasAttribute('data-audit-clients')){ctx.openClients?.();return true;}
   if(b.hasAttribute('data-audit-projects')){ctx.openProjects?.();return true;}
   if(b.hasAttribute('data-audit-create-project')){ctx.createAuditProject?.();return true;}
-  if(b.dataset.auditOpen){selected=b.dataset.auditOpen;selectedImport='';activeTab='Overview';await refresh(selected);return true;}
-  if(b.hasAttribute('data-audit-back')){selected='';selectedImport='';await refresh('');return true;}
-  if(b.dataset.auditTab){activeTab=b.dataset.auditTab;paintWorkspace();return true;}
+  if(b.dataset.auditOpen){
+   if(ctx.openEngagement)await ctx.openEngagement(b.dataset.auditOpen);
+   else{selected=b.dataset.auditOpen;selectedImport='';activeTab='Overview';await refresh(selected);}
+   return true;
+  }
+  if(b.hasAttribute('data-audit-back')){
+   if(ctx.openEngagement)await ctx.openEngagement('');else{selected='';selectedImport='';await refresh('');}
+   return true;
+  }
+  if(b.hasAttribute('data-audit-register-search')){
+   query=(document.querySelector('#auditRegisterQuery')?.value||'').trim();registerPage=0;await refresh('');return true;
+  }
+  if(b.hasAttribute('data-audit-register-page')){
+   const page=Number(b.dataset.auditRegisterPage);
+   if(Number.isInteger(page)&&page>=0&&page<=10000){registerPage=page;await refresh('');}
+   return true;
+  }
+  if(b.dataset.auditTab){
+   if(ctx.openTab)await ctx.openTab(b.dataset.auditTab);else await activateTab(b.dataset.auditTab);
+   return true;
+  }
   if(await planning.handle(b,selectedFile(),areas))return true;
   if(await adjustments.handle(b,selectedFile()))return true;
   if(await leads.handle(b,selectedFile()))return true;
@@ -147,7 +204,7 @@ export function createAuditUI(ctx){
   if(await regulatory.handle(b))return true;
   if(await sasra.handle(b,selectedFile()))return true;
   if(await reports.handle(b,selectedFile()))return true;
-  if(b.dataset.auditFileCreate){const p=snapshot?.projects?.find(x=>x.project_id===b.dataset.auditFileCreate);if(p)newFile(p);return true;}
+  if(b.dataset.auditFileCreate){const p=selectedProject();if(p?.project_id===b.dataset.auditFileCreate)newFile(p);return true;}
   if(b.dataset.auditFramework){const fid=b.dataset.auditFramework,revn=b.dataset.revision;modal('Partner confirmation · reporting framework',`<p>Confirm that <b>${esc(selectedFile()?.reporting_framework)}</b> is appropriate for this client and audit period, based on your technical review.</p><p class="info">The system will not infer or approve the framework automatically. Confirming enables TB import and mapping only; it does not approve the audit opinion.</p><button class="primary" id="auditConfirmFramework">Confirm framework</button>`);document.querySelector('#auditConfirmFramework').onclick=async()=>{try{await request({action:'audit_framework_approve',audit_file_id:fid,revision:revn});document.querySelector('#editor').close();await refresh(selected);}catch(e){document.querySelector('#editorNotice').textContent=e.message;}};return true;}
   if(b.dataset.auditTbNew){openSource(selectedFile());return true;}
   if(b.dataset.auditImportId){selectedImport=b.dataset.auditImportId;lineData={rows:[],total:0,unmapped:0,offset:0,page_size:100};paintWorkspace();await loadTbLines(selectedImport,0);return true;}

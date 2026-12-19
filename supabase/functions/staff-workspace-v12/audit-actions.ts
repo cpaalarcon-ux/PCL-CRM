@@ -77,19 +77,38 @@ export async function auditAction(tx:any,a:any,p:any,storage:any):Promise<any>{
  { const asm=await assemblyAction(tx,a,p);if(asm!==undefined)return asm; }
 
  if(p.action==='audit_workspace'){
-  const projects=await tx`select p.project_id,p.client_id,p.handling_firm_id,p.project_name,p.service_code,p.status,c.company_name,c.year_end_month,c.year_end_day,f.firm_code,af.audit_file_id,af.file_status as audit_file_status,af.ends_on as audit_file_ends_on,af.file_type as audit_file_type
-   from erp_private.projects p join erp_private.clients c using(client_id) join erp_private.firms f on f.firm_id=p.handling_firm_id left join erp_private.audit_files af using(project_id)
-   where p.service_code like 'AUD-%' and p.deleted_at is null and c.deleted_at is null and erp_private.project_allowed(p.project_id)
-   order by c.company_name,p.project_name limit 300`;
-  if(!p.project_id)return {projects,firm_tiles:(await tx`select erp_private.audit_firm_tiles(14) t`)[0].t,regulatory:await regulatoryRead(tx),sasra:await sasraOverview(tx)};
+  const page=p.register_page,query=p.query??'',paged=page!==undefined,pageSize=25;
+  if(paged&&(!Number.isInteger(page)||page<0||page>10000||typeof query!=='string'||query.length>150))fail(400,'Choose a valid Audit register page or search.');
+  let projects:any[]=[],register:any=null;
+  if(!paged||!p.project_id){
+   const search=paged?query:'';
+   const [result]=await tx`with visible as materialized (
+    select p.project_id,p.client_id,p.handling_firm_id,p.project_name,p.service_code,p.status,c.company_name,c.year_end_month,c.year_end_day,f.firm_code,
+     af.audit_file_id,af.file_status as audit_file_status,af.ends_on as audit_file_ends_on,af.file_type as audit_file_type
+    from erp_private.projects p join erp_private.clients c using(client_id) join erp_private.firms f on f.firm_id=p.handling_firm_id left join erp_private.audit_files af using(project_id)
+    where p.service_code like 'AUD-%' and p.deleted_at is null and c.deleted_at is null and erp_private.project_allowed(p.project_id)
+     and (${search}='' or position(lower(${search}) in lower(concat_ws(' ',c.company_name,p.project_name,f.firm_code,p.service_code)))>0)
+   ), requested as (select * from visible order by company_name,project_name,project_id limit ${paged?pageSize:300} offset ${paged?page*pageSize:0})
+   select (select count(*)::int from visible) total,
+    coalesce((select jsonb_agg(r order by r.company_name,r.project_name,r.project_id) from requested r),'[]'::jsonb) projects`;
+   projects=result.projects;
+   if(paged)register={page,page_size:pageSize,query,total:result.total,has_more:(page+1)*pageSize<result.total};
+  }
+  if(!p.project_id)return {projects,...(register?{register}:{}),firm_tiles:(await tx`select erp_private.audit_firm_tiles(14) t`)[0].t,regulatory:await regulatoryRead(tx),sasra:await sasraOverview(tx)};
   const project=one(await tx`select p.project_id,p.client_id,p.handling_firm_id,p.project_name,p.service_code,p.status,c.company_name,c.year_end_month,c.year_end_day,f.firm_code
    from erp_private.projects p join erp_private.clients c using(client_id) join erp_private.firms f on f.firm_id=p.handling_firm_id
    where p.project_id=${uuid(p.project_id)} and p.service_code like 'AUD-%' and erp_private.project_allowed(p.project_id)`);
   const file=(await tx`select * from erp_private.audit_files where project_id=${project.project_id}`)[0]||null;
-  if(!file)return {sacco:null,pack:null,assembly:null,populations:[],population_policy:null,projects,project,file:null,imports:[],tb_lines:[],workpapers:[],completion:[],materiality:[],risks:[],risk_links:[],planning_gate:null,adjustments:[],adjustment_lines:[],adjusted_tb:[],misstatements:null,tb_accounts:[],lead_schedule:[],reports:[],report_status:[],mgmt_points:[],analytics_runs:[],analytics_alerts:[],time_summary:null,my_tasks:[],billing_link:null,readiness:{file_ready:false}};
+  if(!file){
+   const prior=paged?await tx`select af.audit_file_id,af.client_id,af.handling_firm_id,af.file_type audit_file_type,
+     af.ends_on audit_file_ends_on,af.file_status audit_file_status,${project.company_name}::text company_name
+    from erp_private.audit_files af where af.client_id=${project.client_id} and af.handling_firm_id=${project.handling_firm_id}
+     and af.file_status in ('Approved','Completion','Archived') order by af.ends_on desc,af.audit_file_id`:projects;
+   return {sacco:null,pack:null,assembly:null,populations:[],population_policy:null,projects:prior,project,file:null,imports:[],tb_lines:[],workpapers:[],completion:[],materiality:[],risks:[],risk_links:[],planning_gate:null,adjustments:[],adjustment_lines:[],adjusted_tb:[],misstatements:null,tb_accounts:[],lead_schedule:[],reports:[],report_status:[],mgmt_points:[],analytics_runs:[],analytics_alerts:[],time_summary:null,my_tasks:[],billing_link:null,readiness:{file_ready:false}};
+  }
   const imports=await tx`select * from erp_private.audit_tb_imports where audit_file_id=${file.audit_file_id} order by created_at desc`;
   const active=imports.filter((x:any)=>x.status!=='Superseded'),activeIds=active.map((x:any)=>x.audit_tb_import_id),activeImport=active[0]||null;
-  const tb_lines=activeImport?await tx`select l.audit_tb_line_id,l.audit_tb_import_id,l.source_row,l.legacy_account_code,l.legacy_account_name,l.source_debit,l.source_credit,l.audit_account_id,l.audit_area,l.financial_statement_line,l.mapping_confidence,i.status as import_status,i.period_kind,i.revision as import_revision
+  const tb_lines=activeImport&&!paged?await tx`select l.audit_tb_line_id,l.audit_tb_import_id,l.source_row,l.legacy_account_code,l.legacy_account_name,l.source_debit,l.source_credit,l.audit_account_id,l.audit_area,l.financial_statement_line,l.mapping_confidence,i.status as import_status,i.period_kind,i.revision as import_revision
    from erp_private.audit_tb_lines l join erp_private.audit_tb_imports i using(audit_tb_import_id) where l.audit_tb_import_id=${activeImport.audit_tb_import_id} order by l.source_row limit 100`:[];
   const tb_summaries=active.length?await tx`select l.audit_tb_import_id,count(*)::int total,count(*) filter(where l.audit_account_id is null)::int unmapped,coalesce(sum(l.source_debit),0) total_debit,coalesce(sum(l.source_credit),0) total_credit
    from erp_private.audit_tb_lines l where l.audit_tb_import_id=any(${tx.array(activeIds)}::uuid[]) group by l.audit_tb_import_id`:[];

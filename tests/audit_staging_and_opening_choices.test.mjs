@@ -38,6 +38,27 @@ test('audit TB staging (import, map, confirm, comparative) and opening TB accoun
    assert.equal((await tx`select status from erp_private.audit_tb_imports where audit_tb_import_id=${imp.audit_tb_import_id}`)[0].status,'Confirmed');
   }
   const w=await audit('REV',{action:'audit_workspace',project_id:PA});assert.equal(w.readiness.current_tb_confirmed,true);assert.equal(w.readiness.all_lines_mapped,true);
+  const scoped=await audit('REV',{action:'audit_workspace',project_id:PA,register_page:0});
+  assert.deepEqual(scoped.projects,[]);assert.deepEqual(scoped.tb_lines,[]);
+  assert.equal(scoped.project.project_id,PA);assert.deepEqual(scoped.readiness,w.readiness);
+ });
+
+ await t.test('Audit register pages, search and direct links use the authorized firm projects',async()=>{
+  const otherFirm=id(),otherProject=id();
+  await tx`insert into erp_private.firms(firm_id,firm_code,legal_name) values(${otherFirm},'AUDOTHER','Another fictional firm')`;
+  await tx`insert into erp_private.client_firm_links(client_id,firm_id) values(${C},${otherFirm})`;
+  await tx`insert into erp_private.projects(project_id,client_id,handling_firm_id,project_name,service_code,owner_staff_id)
+   select gen_random_uuid(),${C},${F},'Fictional audit '||n,'AUD-STAT',${actors.PREP.staff_id} from generate_series(1,29) n`;
+  await tx`insert into erp_private.projects(project_id,client_id,handling_firm_id,project_name,service_code,owner_staff_id)
+   values(${otherProject},${C},${otherFirm},'Fictional audit other firm','AUD-STAT',${actors.PREP.staff_id})`;
+  const first=await audit('REV',{action:'audit_workspace',register_page:0,query:'Fictional audit'});
+  const second=await audit('REV',{action:'audit_workspace',register_page:1,query:'Fictional audit'});
+  assert.deepEqual(first.register,{page:0,page_size:25,query:'Fictional audit',total:30,has_more:true});
+  assert.equal(second.register.total,30);assert.equal(second.register.has_more,false);
+  const projects=[...first.projects,...second.projects];
+  assert.equal(new Set(projects.map(project=>project.project_id)).size,30);
+  assert.ok(projects.every(project=>project.handling_firm_id===F));
+  await assert.rejects(()=>audit('REV',{action:'audit_workspace',register_page:0,project_id:otherProject}),/engagement unavailable/);
  });
 
  await t.test('opening TB: the ERP account chosen on the import screen is applied, and income/expense lines are named',async()=>{

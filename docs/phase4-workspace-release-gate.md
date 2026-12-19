@@ -253,3 +253,11 @@ existing assignment and review rules. Documents can load the requested page
 alongside permission revalidation after a confirmed switch. Hosted UAT still
 needs to verify the Contacts and Evidence tabs, filing-pack links, warm Documents
 timing and the five exact-commit role results.
+
+The following candidate also uses exact Finance reads to open record actions and
+client-scoped recipients. Successful Finance writes refresh the current register
+without reloading the workspace. The Audit engagement register uses 25-row
+pages, and a saved engagement link can open the selected subtab without reading
+the engagement register. Opening the Audit overview defers document candidates
+and detailed trial-balance rows. Separate fictional Audit and Tax fixtures
+exercise saved links, cross-role denials and multiple Tax filing-pack pages.

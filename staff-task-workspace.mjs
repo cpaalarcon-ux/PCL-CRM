@@ -8,6 +8,7 @@ export function workspaceRoute(hash){
  const returnTo=safeReturnHash(p.get('returnTo')?'#'+p.get('returnTo'):''),back=returnTo?{returnTo}:{};
  for(const kind of ['invoice','creditnote','receipt'])if(p.has(kind))return {view:'finance',record:{kind,id:p.get(kind)||''},...back};
  if(p.has('taxcase'))return {view:'tax',record:{kind:'taxcase',id:p.get('taxcase')||''},...back};
+ if(p.has('audit'))return {view:'audit',id:p.get('audit')||'',auditTab:p.get('tab')||'Overview',...back};
  if(p.has('document'))return {view:'documents',record:{kind:'document',id:p.get('document')||''},...back};
  if(p.has('task'))return {view:'task',id:p.get('task')||'',...back};
  if(p.has('client'))return {view:'clientfile',id:p.get('client')||'',...back};
