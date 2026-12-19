@@ -6,7 +6,7 @@
 import {choice,fail,uuid} from './validation.mjs';
 import {one} from './suite-actions.ts';
 import {PENALTY_SOURCE,PENALTY_HEADS} from './tax-tb-rules.mjs';
-import {PERIOD_STATES,ITAX_TABS,financialYear,obligationRegister,periodList,areaSummary,complianceCalendarPage,iso} from './tax-area-rules.mjs';
+import {PERIOD_STATES,ITAX_TABS,financialYear,obligationRegister,periodList,pageReturnPeriods,areaSummary,complianceCalendarPage,iso} from './tax-area-rules.mjs';
 
 const nairobiToday=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi'}).format(new Date());
 
@@ -38,6 +38,9 @@ export async function taxAreaAction(tx:any,a:any,p:any):Promise<any>{
   const cid=uuid(p.client_id),today=nairobiToday();
   const pane=p.pane==null?null:choice(p.pane,ITAX_TABS);
   const forPane=(...panes:string[])=>pane===null||panes.includes(pane);
+  const pageTabs=['Returns','Ledger','Notices'];
+  const entryPage=p.page??0,entryPageSize=25;
+  if(!Number.isInteger(entryPage)||entryPage<0||entryPage>10000||p.page!==undefined&&!pageTabs.includes(pane??''))fail(400,'Choose a valid page for Returns, Ledger or Notices.');
   const c=one(await tx`select client_id,company_name,trading_name,kra_pin,legal_entity_type,year_end_month,year_end_day from erp_private.clients
    where client_id=${cid} and deleted_at is null and erp_private.client_allowed(client_id)`);
   const ledgerYears=await tx`select period_id,project_id,starts_on,ends_on,erp_private.project_allowed(project_id) allowed from erp_private.ledger_periods where client_id=${cid} order by starts_on desc`;
@@ -52,10 +55,9 @@ export async function taxAreaAction(tx:any,a:any,p:any):Promise<any>{
   const check=forPane('Ledger','Certificates')?(await tx`select itax_check_id,checked_on,tcc_status,tcc_serial,tcc_expires_on,refund_payable,payment_plan from erp_private.itax_checks
    where client_id=${cid} order by checked_on desc,created_at desc limit 1`)[0]||null:null;
   const balances=check&&forPane('Ledger')?await tx`select tax_head,main_balance,penalty_interest,advance_payment from erp_private.itax_check_balances where itax_check_id=${check.itax_check_id} order by tax_head`:[];
-  const entryPage=p.page??0,entryPageSize=25;
-  if(!Number.isInteger(entryPage)||entryPage<0||entryPage>10000||
-   (p.page!==undefined&&pane!=='Ledger'&&pane!=='Notices'))fail(400,'Choose a valid page for the Ledger or Notices.');
+  const returnPage=pane==='Returns'?pageReturnPeriods(groups,entryPage,entryPageSize):null;
   let notices:any[]=[],penalties:any[]=[],totalEntries=0;
+  if(returnPage)totalEntries=returnPage.total;
   if(forPane('Notices')){
    const [result]=await tx`with visible as materialized (
     select case_id,notice_type,tax_head,notice_reference,period_start,period_end,notice_date,deadline_date,status from erp_private.kra_cases
@@ -83,12 +85,12 @@ export async function taxAreaAction(tx:any,a:any,p:any):Promise<any>{
   return {today,pane,tabs:ITAX_TABS,states:PERIOD_STATES,
    client:{client_id:c.client_id,company_name:c.company_name,trading_name:c.trading_name,kra_pin:c.kra_pin,legal_entity_type:c.legal_entity_type,year_end_month:c.year_end_month,year_end_day:c.year_end_day},
    financial_year:fy,years,profile:profile&&{...profile,effective_from:iso(profile.effective_from),effective_to:iso(profile.effective_to)},
-   register:obligationRegister(obligations,today),groups,summary:areaSummary(groups,today),
+   register:obligationRegister(obligations,today),groups:returnPage?.groups??groups,summary:areaSummary(groups,today),
    itax_check:check&&{checked_on:iso(check.checked_on),tcc_status:check.tcc_status,tcc_serial:check.tcc_serial,tcc_expires_on:iso(check.tcc_expires_on),
     refund_payable:check.refund_payable,payment_plan:check.payment_plan,balances},
    ledgers:(forPane('Ledger')?ledgerYears:[]).filter((l:any)=>l.allowed).map((l:any)=>({period_id:l.period_id,project_id:l.project_id,starts_on:iso(l.starts_on),ends_on:iso(l.ends_on)})),
    penalties,penalty_heads:PENALTY_HEADS,
-   ...(['Ledger','Notices'].includes(pane??'')?{entries_page:{page:entryPage,page_size:entryPageSize,total:totalEntries,has_more:(entryPage+1)*entryPageSize<totalEntries}}:{}),
+   ...(pageTabs.includes(pane??'')?{entries_page:{page:entryPage,page_size:entryPageSize,total:totalEntries,has_more:(entryPage+1)*entryPageSize<totalEntries}}:{}),
    notices:notices.map((n:any)=>({...n,period_start:iso(n.period_start),period_end:iso(n.period_end),notice_date:iso(n.notice_date),deadline_date:iso(n.deadline_date)}))};
  }
  if(p.action==='tax_calendar_read'){

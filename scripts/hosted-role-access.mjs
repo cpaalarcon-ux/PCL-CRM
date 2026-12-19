@@ -437,8 +437,10 @@ try {
             await pane.waitFor({timeout:30000});
             if(group==='activity'&&views.includes('communications'))await page.locator('[aria-label="Client activity pages"]').waitFor({timeout:30000});
             if(group==='kyc'){
+              stage='client Contacts register page';
               await page.locator('[aria-label="Client file pages"]').waitFor({timeout:30000});
-              await page.locator('[data-cprofile-tab="documents"]').click();
+              stage='client KYC Evidence register page';
+              await page.locator('.subtabs [data-cprofile-tab="documents"]').click();
               await page.locator('#cppane[data-section="documents"] [aria-label="Client file pages"]').waitFor({timeout:30000});
               await tab.click();
               await pane.waitFor({timeout:30000});

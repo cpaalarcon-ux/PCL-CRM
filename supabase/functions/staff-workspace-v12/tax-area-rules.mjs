@@ -159,6 +159,18 @@ export function periodList({obligations,cases,filings,dues,declarations,fy,today
  return groups;
 }
 
+export function pageReturnPeriods(groups,page,pageSize){
+ const start=page*pageSize,end=start+pageSize;
+ let total=0;
+ const rows=[];
+ for(const group of groups){
+  const periods=group.periods.slice(Math.max(0,start-total),Math.max(0,end-total));
+  total+=group.periods.length;
+  if(periods.length)rows.push({...group,periods});
+ }
+ return {groups:rows,total,has_more:end<total};
+}
+
 // What the client owes the firm's attention right now: overdue periods, returned work and the next due date.
 export function areaSummary(groups,today){
  const all=groups.flatMap(g=>g.periods);

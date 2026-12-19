@@ -55,7 +55,7 @@ import {accountingAction} from './accounting-actions.ts';
 import {ledgerAction} from './ledger-actions.ts';
 import {purchaseLedgerAction} from './purchase-ledger-actions.ts';
 import {taxConfigAction} from './tax-config-actions.ts';
-import {readClientActivityPage,readTimesheetPage,readCommunicationPage,readWorkspace,readWorkspaceLanding,readWorkspaceHistory,readWorkspaceCoreSection,readWorkspaceDocumentPage,readWorkspaceLeadPage,readWorkspaceTaxCasePage,readSupervisorLeadClientIds} from './workspace-read.ts';
+import {readClientActivityPage,readTimesheetPage,readCommunicationPage,readWorkspace,readWorkspaceLanding,readWorkspaceHistory,readWorkspaceCoreSection,readWorkspaceDocumentPage,readWorkspaceLeadPage,readWorkspaceTaxCasePage,readSupervisorLeadClientIds,readPagedWorkspaceProjects} from './workspace-read.ts';
 import {readWorkspaceAccessContext} from './workspace-access-context.ts';
 import {workspaceModules,measureWorkspaceRead} from './workspace-read-performance.mjs';
 import {workspaceSections,workspaceReadSection,workspaceReadBatch,sectionAllowed,financeSectionPayload,sectionSuitePayload,HISTORY_DATA,CORE_DATA} from './workspace-section-data.mjs';
@@ -785,11 +785,7 @@ async function action(id:any,p:any){
     if(typeof register!=='string'||registerSection[register]!==section||!Number.isInteger(page)||page<0||page>10000||
        typeof query!=='string'||query.length>150)fail(400,'Invalid client file register or page.');
     if(!areas.includes('clients')||off.includes('client.view')||off.includes(clientProfileRegisterRights[register]))deny();
-    if(!leader){
-     const ref=await readWorkspaceHistory(tx,a,'scope_only');
-     const visible=scopeWorkspaceRecords(filterWorkspaceAccess({me:{},suite:{},...ref},areas),a.category_code,a.staff_id);
-     if(!visible.projects?.some((project:any)=>project.client_id===client))deny();
-    }
+    if(!leader&&(!areas.includes('projects')||!(await readPagedWorkspaceProjects(tx,a,{client})).length))deny();
     const fileAccess=areas.includes('documents')&&!off.includes('files.view');
     const result=await measureWorkspaceRead(a.category_code,'client_profile_page',()=>readClientProfilePage(tx,{
      client,register,page,query,fileAccess,kycAccess:!off.includes('kycfile.view'),options:leader&&p.options===true
@@ -812,9 +808,8 @@ async function action(id:any,p:any){
     if(off.includes('timesheet.view')||firm&&!access.firm_ids.includes(firm)||approvals&&!leader)deny();
     let projects:string[]|null=null;
     if(!leader){
-     const ref=await readWorkspaceHistory(tx,a,'scope_only');
-     const visible=scopeWorkspaceRecords(filterWorkspaceAccess({me:{},suite:{},...ref},areas),a.category_code,a.staff_id);
-     projects=(visible.projects||[]).map((record:any)=>record.project_id);
+     const visible=areas.includes('projects')?await readPagedWorkspaceProjects(tx,a,{firm}):[];
+     projects=visible.map((record:any)=>record.project_id);
     }
     const result=await measureWorkspaceRead(a.category_code,'timesheet_page',()=>readTimesheetPage(tx,a,{page,week,firm,approvals,projects}));
     return {...context,timesheet_page:{...result,firm_id:firm,week,approvals}};
@@ -827,11 +822,7 @@ async function action(id:any,p:any){
      where client_id=${client} and deleted_at is null and erp_private.client_allowed(client_id)`;
     if(!target)deny();
     const leader=['PARTNER','MANAGER'].includes(a.category_code);
-    if(!leader){
-     const ref=await readWorkspaceHistory(tx,a,'scope_only');
-     const workspace=scopeWorkspaceRecords(filterWorkspaceAccess({me:{},suite:{},...ref},areas),a.category_code,a.staff_id);
-     if(!workspace.projects?.some((project:any)=>project.client_id===client))deny();
-    }
+    if(!leader&&(!areas.includes('projects')||!(await readPagedWorkspaceProjects(tx,a,{client})).length))deny();
     const external=leader||a.category_code==='SUPERVISOR'&&target.comm_access_level!=='MANAGERS_AND_PARTNERS';
     const result=await measureWorkspaceRead(a.category_code,'client_activity_page',()=>readClientActivityPage(tx,{client,page,external,
      communications:!off.includes('letters.view'),kyc:!off.includes('kycfile.view')}));
@@ -844,9 +835,8 @@ async function action(id:any,p:any){
     if(off.includes(right)||firm&&!access.firm_ids.includes(firm)||['ADMIN','INTERN'].includes(a.category_code)&&register!=='support')deny();
     let projects:string[]|null=null;
     if(!['PARTNER','MANAGER','SUPERVISOR'].includes(a.category_code)){
-     const ref=await readWorkspaceHistory(tx,a,'scope_only');
-     const visible=scopeWorkspaceRecords(filterWorkspaceAccess({me:{},suite:{},...ref},areas),a.category_code,a.staff_id);
-     projects=(visible.projects||[]).map((record:any)=>record.project_id);
+     const visible=areas.includes('projects')?await readPagedWorkspaceProjects(tx,a):[];
+     projects=visible.map((record:any)=>record.project_id);
     }
     const result=await measureWorkspaceRead(a.category_code,'communication_page',()=>readCommunicationPage(tx,{page,query,firm,register,projects,names:areas.includes('clients')&&!off.includes('client.view')}));
     return {...context,communication_page:{...result,firm_id:firm,query,register}};
@@ -858,9 +848,8 @@ async function action(id:any,p:any){
     if(off.includes('taxwork.view')||firm&&!access.firm_ids.includes(firm))deny();
     let projects:string[]|null=null;
     if(!['PARTNER','MANAGER','SUPERVISOR'].includes(a.category_code)){
-     const ref=await readWorkspaceHistory(tx,a,'scope_only');
-     const visible=scopeWorkspaceRecords(filterWorkspaceAccess({me:{},suite:{},...ref},areas),a.category_code,a.staff_id);
-     projects=(visible.projects||[]).map((record:any)=>record.project_id);
+     const visible=areas.includes('projects')?await readPagedWorkspaceProjects(tx,a,{client,firm,project}):[];
+     projects=visible.map((record:any)=>record.project_id);
     }
     const result=await measureWorkspaceRead(a.category_code,'tax_case_page',()=>readWorkspaceTaxCasePage(tx,{page,query,firm,client,project,projects}));
     return {...context,tax_case_page:{...result,firm_id:firm,client_id:client,project_id:project,query}};

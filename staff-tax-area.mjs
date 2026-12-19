@@ -309,7 +309,7 @@ export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOpti
   else if(itab==='Ledger')body=ledgerHtml(area,{esc,canPenalty:canPenalty(),penaltyOpen});
   else if(itab==='Certificates')body=certificatesHtml(area,{esc});
   else body=noticesHtml(area,{esc,button});
-  const p=area.entries_page,n=itab==='Ledger'?area.penalties?.length:area.notices?.length;
+  const p=area.entries_page,n=itab==='Returns'?area.groups.reduce((count,group)=>count+group.periods.length,0):itab==='Ledger'?area.penalties?.length:area.notices?.length;
   const pagination=p?`<nav class="actions" aria-label="Client tax record pages"><button type="button" data-taxarea="entry-page" data-id="${p.page-1}" ${p.page===0?'disabled':''}>Previous page</button>
    <span>${n?p.page*p.page_size+1:0}–${n?p.page*p.page_size+n:0} of ${p.total} records</span>
    <button type="button" data-taxarea="entry-page" data-id="${p.page+1}" ${p.has_more?'':'disabled'}>Next page</button></nav>`:'';
@@ -381,7 +381,7 @@ export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOpti
    if(areaPending?.key===key)return;
    const pending={key};areaPending=pending;
    try{
-    const result=await request({action:'tax_area_read',client_id:clientId,pane:itab,...(['Ledger','Notices'].includes(itab)?{page:entryPage}:{}),...(year?{year:Number(year)}:{})});
+    const result=await request({action:'tax_area_read',client_id:clientId,pane:itab,...(['Returns','Ledger','Notices'].includes(itab)?{page:entryPage}:{}),...(year?{year:Number(year)}:{})});
     if(areaPending!==pending||areaKey()!==key)return;
     area=result;
     if(itab==='Returns'&&!findPeriod(selected)){

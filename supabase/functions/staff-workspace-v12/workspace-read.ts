@@ -243,6 +243,30 @@ export async function readWorkspaceDocumentPage(tx:any,a:any,areas:string[],off:
 }
 
 
+// Apply the same assignment, task ownership and review rules used by the
+// document register. A page or exact client lookup must not inherit the old
+// workspace snapshot's project and task limits.
+export async function readPagedWorkspaceProjects(tx:any,a:any,{client=null,firm=null,project=null}:{client?:string|null,firm?:string|null,project?:string|null}={}){
+ const staffId=a.staff_id,supervisor=a.category_code==='SUPERVISOR',intern=a.category_code==='INTERN';
+ return tx`select p.project_id,p.client_id from erp_private.projects p
+  join erp_private.clients c on c.client_id=p.client_id and c.deleted_at is null
+  where p.deleted_at is null
+   and (${client===null} or p.client_id=${client})
+   and (${firm===null} or p.handling_firm_id=${firm})
+   and (${project===null} or p.project_id=${project})
+   and (${supervisor} or (
+    not ${intern} and exists(select 1 from erp_private.project_assignments pa
+     where pa.project_id=p.project_id and pa.staff_id=${staffId} and pa.deleted_at is null
+      and (pa.start_date is null or pa.start_date<=(now() at time zone 'Africa/Nairobi')::date)
+      and (pa.end_date is null or pa.end_date>=(now() at time zone 'Africa/Nairobi')::date))
+   ) or exists(select 1 from erp_private.tasks t where t.project_id=p.project_id and t.deleted_at is null
+    and (t.assigned_to=${staffId} or not ${intern} and (
+     exists(select 1 from erp_private.task_procedures w where w.task_id=t.task_id and w.reviewer_id=${staffId} and w.prepared_by is distinct from ${staffId})
+     or t.status='In Review' and exists(select 1 from erp_private.project_schedules s where s.project_id=p.project_id and s.deleted_at is null and s.reviewer_id=${staffId})
+    ))
+   ))`;
+}
+
 // Supervisor lead visibility uses the same capped, invoker-visible projects.
 // Task and reviewer histories cannot add to this role's project scope.
 export async function readSupervisorLeadClientIds(tx:any){

@@ -863,11 +863,16 @@ function afterStaffRender(){
  if(staffTab==='people')bindStaffFilter(root);
  if(staffTab==='allocations'){const host=$('#allocHost');if(host)void improvements.mountAllocations(host).catch(e=>{host.innerHTML=`<p class="error" role="alert">${esc(e.message||'Allocations could not be loaded.')}</p>`;});}
 }
-function documentPageParameters(route=currentRoute()){
+function documentPageParameters(route=currentRoute(),applyScope=true){
  const scope=route.scope,scopeKey=scope?`${scope.kind}.${scope.id}`:'';
- if(scopeKey!==documentScopeKey){documentScopeKey=scopeKey;documentPageIndex=0;documentQuery='';}
- return {page:documentPageIndex,kind:documentKind,firm_id:firm||null,query:documentQuery,
+ const sameScope=scopeKey===documentScopeKey;
+ if(!sameScope&&applyScope){documentScopeKey=scopeKey;documentPageIndex=0;documentQuery='';}
+ return {page:sameScope?documentPageIndex:0,kind:documentKind,firm_id:firm||null,query:sameScope?documentQuery:'',
   client_id:scope?.kind==='client'?scope.id:null,project_id:scope?.kind==='project'?scope.id:null};
+}
+function cachedDocumentPage(expected){
+ return documentPage?.snapshot===data&&documentPage.key===JSON.stringify(expected)&&
+  (documentPage.pending||documentPage.error||sectionFresh(documentPage.at));
 }
 function startDocumentPage(expected=documentPageParameters()){
  const read=request({action:'workspace_section',section:'document_register',...expected});
@@ -882,14 +887,14 @@ function findWorkspaceDocument(id){
 }
 function getDocumentPage(initial=null){
  const before=data,expected=documentPageParameters(),key=JSON.stringify(expected);
- if(documentPage?.snapshot===before&&documentPage.key===key&&(documentPage.pending||documentPage.error||sectionFresh(documentPage.at)))return documentPage;
+ if(cachedDocumentPage(expected))return documentPage;
  const pending={snapshot:before,key,pending:true,rows:[]};
  documentPage=pending;
  const {read}=initial&&JSON.stringify(initial.expected)===key?initial:startDocumentPage(expected);
  void (async()=>{
   try{
    const result=await read;
-   if(data!==before||documentPage!==pending||accessBlocked||!pagedDocuments(currentRoute()))return;
+   if(data!==before||documentPage!==pending||accessBlocked)return;
    if(!sameSectionAccess(before,result)){lockWorkspaceAccess();return;}
    if(!sameWorkspaceRelease(result,document.documentElement.dataset.releaseCommit,document.documentElement.dataset.build))throw Error('A Nexus update is available. Refresh before opening this section.');
    const page=result.document_page,rows=result.core?.documents;
@@ -1511,7 +1516,7 @@ bindPolicies({esc,form,modal,request,data:()=>data});
 bindDocRequests({esc,form,field,select,modal,request,data:()=>data,notice,shortDate,today,load});
 bindGoLive({esc,form,modal,request,field});
 // Build 2846: the guide's KYC and Tax profile buttons open through the same suite buttons the card menu uses (openSuite below), so there is no second copy of that logic.
-const setupGuide=createSetupGuideUI({$,esc,modal,request,notice,shortDate,loadDocuments:()=>ensureWorkspaceSection('document_register'),data:()=>data,filtered,openClientSettings:improvements.client,openClientAccounts:(id,options)=>clientAccountSetup(id,options),stageOpening:stageOpeningTB,openLedger:id=>v6.openLedger(id),openOpeningImport:(id,settings)=>v6.openOpeningImport(id,settings),uploadOpeningAndImport,removeOpeningSource:(id,after)=>removeImportSource(id,after),openOpeningJournal:(id,periodId,journalId)=>v6.openOpeningJournal(id,periodId,journalId),openPurchases:id=>v6.openPurchases(id),openPeriodImports:id=>v6.openPeriodImports(id),openTaxPeriods:()=>suite.taxList(),openProject:id=>navigateWorkspace('projects',id),openProjects:()=>navigateWorkspace('projects'),openClients:()=>navigateWorkspace('clients'),openClientChart:improvements.chart,
+const setupGuide=createSetupGuideUI({$,esc,modal,request,notice,shortDate,loadDocuments:()=>ensureWorkspaceSection('document_register'),data:()=>data,filtered,openClientSettings:improvements.client,openClientAccounts:(id,options)=>clientAccountSetup(id,options),stageOpening:stageOpeningTB,openLedger:id=>v6.openLedger(id),openOpeningImport:(id,settings)=>v6.openOpeningImport(id,settings),uploadOpeningAndImport,removeOpeningSource:(id,after)=>removeImportSource(id,after),openOpeningJournal:(id,periodId,journalId)=>v6.openOpeningJournal(id,periodId,journalId),openPurchases:id=>v6.openPurchases(id),openPeriodImports:id=>v6.openPeriodImports(id),openTaxPeriods:id=>suite.taxList(id?{kind:'client',id}:null),openProject:id=>navigateWorkspace('projects',id),openProjects:()=>navigateWorkspace('projects'),openClients:()=>navigateWorkspace('clients'),openClientChart:improvements.chart,
  openSuite:(name,id)=>{const b=document.createElement('button');b.type='button';b.hidden=true;b.dataset.suite=name;b.dataset.id=id;document.body.appendChild(b);b.click();b.remove();}});
 
 presence=createPresenceUI({$,esc,modal,form,field,select,request,load,notice,logout:async()=>{if(await drafts.beforeSignOut({editorEdited:editorEdited&&$('#editor').open})){await messenger.signOutPush();signedOut('Signed out.');}},logTime:(id,taskId,suggest)=>v6.editTime(id,taskId,suggest),data:()=>data});
@@ -1720,6 +1725,11 @@ async function moveWorkspace(hash,{fromHistory=false,tab,period,back=false,opene
   // unrelated browser storage. A fresh shell will authenticate again.
   const stagedNavigation=Array.isArray(data.workspace_sections);
   const routeGroups=[...routeModules(to),...routeSections(to)];
+  let incomingDocuments=null;
+  if(stagedNavigation&&changed&&pagedDocuments(to)&&to.scope?.kind!=='project'&&!to.record){
+   const expected=documentPageParameters(to,false);
+   if(!cachedDocumentPage(expected)||documentPage.error)incomingDocuments=startDocumentPage(expected);
+  }
   const pendingGroups=stagedNavigation&&changed&&data.access_context&&
    sameWorkspaceRelease(data.access_context,document.documentElement.dataset.releaseCommit,document.documentElement.dataset.build)
    ?ensureWorkspaceSections(routeGroups):null;
@@ -1787,9 +1797,10 @@ async function moveWorkspace(hash,{fromHistory=false,tab,period,back=false,opene
   if(fromHistory||changed)writeWorkspaceAddress(hash,fromHistory||replace,index);
   activeWorkspaceEntry=index;
   const saved=back?returnStore.peek(hash):null;
-  if(changed){explicitSectionUse.clear();if(documentPage?.pending||documentPage?.error)documentPage=null;}
+  if(changed){explicitSectionUse.clear();if(documentPage?.error)documentPage=null;}
   applyWorkspaceRoute({hash,tab,period});
   if(saved)restoreListState(saved);
+  if(incomingDocuments)getDocumentPage(incomingDocuments);
   render();
   if(changed){
    recordAreaOpening({started,role:data.me.category_code,area:view});

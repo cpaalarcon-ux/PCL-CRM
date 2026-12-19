@@ -1,11 +1,22 @@
 // Tax & Returns working area, step 1 (17 Dec 2026): obligations register, period list by the client's own financial year,
 // the firm compliance calendar, and the read-only client tax area screen.
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';
-import {OBLIGATION_RULES,statutoryDue,financialYear,yearMonths,periodRow,periodList,obligationRegister,areaSummary,complianceCalendar,complianceCalendarPage} from '../supabase/functions/staff-workspace-v12/tax-area-rules.mjs';
+import {OBLIGATION_RULES,statutoryDue,financialYear,yearMonths,periodRow,periodList,pageReturnPeriods,obligationRegister,areaSummary,complianceCalendar,complianceCalendarPage} from '../supabase/functions/staff-workspace-v12/tax-area-rules.mjs';
 import {calendarHtml,registerHtml,periodListHtml,periodDetailHtml,ledgerHtml,noticesHtml,createTaxAreaUI,shiftMonth,periodName} from '../staff-tax-area.mjs';
 import {ACTION_RIGHTS} from '../staff-action-rights.mjs';
 import {areaForStaffAction} from '../supabase/functions/staff-workspace-v12/staff-access-control.mjs';
 const rd=f=>fs.readFileSync(new URL('../'+f,import.meta.url),'utf8');
+
+test('return pages preserve order, group counts and every period across page boundaries',()=>{
+ const groups=['VAT','PAYE','TOT'].map(code=>({code,counts:{overdue:6},periods:Array.from({length:12},(_,i)=>({key:`${code}-${i}`}))}));
+ const first=pageReturnPeriods(groups,0,25),second=pageReturnPeriods(groups,1,25),empty=pageReturnPeriods(groups,2,25);
+ const periods=result=>result.groups.flatMap(group=>group.periods.map(period=>period.key));
+ assert.equal(first.total,36);assert.equal(second.total,36);assert.equal(empty.total,36);
+ assert.equal(first.has_more,true);assert.equal(second.has_more,false);
+ assert.equal(periods(first).length,25);assert.equal(periods(second).length,11);assert.deepEqual(periods(empty),[]);
+ assert.deepEqual([...periods(first),...periods(second)],periods({groups}));
+ assert.equal(first.groups.at(-1).counts.overdue,second.groups[0].counts.overdue);
+});
 
 test('statutory due dates follow the KRA rules, including the 2027 IT1/IT2P date',()=>{
  assert.equal(statutoryDue('VAT','2026-11-30'),'2026-12-20');assert.equal(statutoryDue('PAYE','2026-12-31'),'2027-01-09');

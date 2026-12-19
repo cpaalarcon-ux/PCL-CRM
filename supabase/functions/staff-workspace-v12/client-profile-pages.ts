@@ -27,7 +27,7 @@ export async function readClientProfilePage(tx:any,{
   [worth]=await tx`select coalesce(sum(ownership_percentage),0) owner_total from erp_private.beneficial_owners where deleted_at is null and client_id=${client}`;
   break;
  case 'evidence':
-  source=tx`select e.evidence_id,e.document_id,e.document_type,e.evidence_form,e.physical_location,e.online_reference,
+  source=tx`select e.evidence_id,d.document_id,e.document_type,e.evidence_form,e.physical_location,e.online_reference,
    d.doc_ref,d.file_name,coalesce(e.created_at::text,'') order_text,e.evidence_id order_id
    from erp_private.client_kyc_evidence e left join erp_private.documents d on ${fileAccess} and d.document_id=e.document_id
     and d.client_id=e.client_id and d.category='Permanent File' and d.project_id is null

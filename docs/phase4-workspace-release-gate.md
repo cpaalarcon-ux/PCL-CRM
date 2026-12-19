@@ -244,3 +244,12 @@ cross-firm invoice denial and a live fictional assignment expiry with the client
 draft sentinel preserved. Verify the client Contacts and KYC document pages, saved private Messenger
 links, reconnection and attachment access before lifting the production gate. Shared staging and production must
 not be used for fixture writes.
+
+The next candidate pages client return periods while keeping the financial-year
+summary complete, and reads saved filing packs without taking a writer lock or
+sending the full locked source snapshot to a paged screen. Assignment checks for
+the affected registers use the uncapped, invoker-visible projects with the
+existing assignment and review rules. Documents can load the requested page
+alongside permission revalidation after a confirmed switch. Hosted UAT still
+needs to verify the Contacts and Evidence tabs, filing-pack links, warm Documents
+timing and the five exact-commit role results.

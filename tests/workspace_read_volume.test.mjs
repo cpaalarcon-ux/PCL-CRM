@@ -6,7 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {PGlite} from '@electric-sql/pglite';
-import {readWorkspace,readWorkspaceHistory,readWorkspaceCoreSection,readWorkspaceDocumentPage,readSupervisorLeadClientIds} from '../supabase/functions/staff-workspace-v12/workspace-read.ts';
+import {readWorkspace,readWorkspaceHistory,readWorkspaceCoreSection,readWorkspaceDocumentPage,readSupervisorLeadClientIds,readPagedWorkspaceProjects} from '../supabase/functions/staff-workspace-v12/workspace-read.ts';
 import {readWorkspaceAccessContext} from '../supabase/functions/staff-workspace-v12/workspace-access-context.ts';
 import {scopeWorkspaceRecords,defaultStaffAreas,filterWorkspaceAccess} from '../supabase/functions/staff-workspace-v12/staff-access-control.mjs';
 const fixture=`
@@ -183,7 +183,17 @@ test('five fictional roles retain RLS, bounded data shapes, and on-demand histor
     task_procedures:await tx`select * from erp_private.task_procedures`,
     documents:await tx`select d.*, (d.category='Import Sources' or exists(select 1 from erp_private.workbook_batches b where b.document_id=d.document_id)) is_import_source from erp_private.documents d join erp_private.clients c on c.client_id=d.client_id left join erp_private.projects p on p.project_id=d.project_id and p.client_id=d.client_id where (d.project_id is null or p.project_id is not null)`
    };
-   const allDocs=scopeWorkspaceRecords(filterWorkspaceAccess({...allRefs,me:{},suite:{}},areas),role,staffId).documents;
+   const allScoped=scopeWorkspaceRecords(filterWorkspaceAccess({...allRefs,me:{},suite:{}},areas),role,staffId);
+   if(['SUPERVISOR','ASSISTANT','INTERN'].includes(role)){
+    const pagedScope=await readPagedWorkspaceProjects(tx,actor);
+    assert.deepEqual(pagedScope.map(p=>p.project_id).sort(),allScoped.projects.map(p=>p.project_id).sort(),role+' page scope matches uncapped assignment scope');
+    if(pagedScope.length){
+     const {project_id,client_id}=pagedScope[0];
+     assert.deepEqual(await readPagedWorkspaceProjects(tx,actor,{project:project_id,client:client_id,firm}),[{project_id,client_id}]);
+     assert.deepEqual(await readPagedWorkspaceProjects(tx,actor,{project:project_id,client:client_id,firm:'F2'}),[]);
+    }
+   }
+   const allDocs=allScoped.documents;
    if(role==='PARTNER')assert.equal(allDocs.length,600,'full register exceeds legacy snapshot');
    for(const kind of ['Evidence','Import Sources','Archived sources']){
     const expected=allDocs.filter(d=>kind==='Archived sources'?!!d.archived_at:!d.archived_at&&!!d.is_import_source===(kind==='Import Sources'));

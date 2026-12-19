@@ -111,7 +111,7 @@ export function createSetupGuideUI(ctx){
    const canReplaceOpening=!opening.notApplicable&&!opening.posted&&!opening.awaitingReview&&!!project&&latestPeriod?.status==='Open';
    const openingFixButtons=canReplaceOpening?((openingSource?action('remove-opening-source','Remove this upload (wrong or refused file)',openingSource.document_id):'')+(openingJournal?action('opening-upload-import','Upload corrected TB & replace draft',`${project.project_id}|${latestPeriod.period_id}`):'')):'';
    const openingButtons=(opening.notApplicable?'':openingJournal&&project&&latestPeriod?action('opening-journal',opening.awaitingReview?'Review, approve & post opening TB':'Continue opening TB',`${project.project_id}|${latestPeriod.period_id}|${openingJournal.journal_id}`):project&&latestPeriod?.status==='Open'&&sourceStaged?action('opening-import','Map & import opening TB',`${project.project_id}|${latestPeriod.period_id}`):project&&latestPeriod?.status==='Open'?action('opening-upload-import','Upload, map & import opening TB',`${project.project_id}|${latestPeriod.period_id}`):project?action('ledger','Create client year',project.project_id):action('projects','Create Draft project'))+openingFixButtons;
-   const taxButton=action('tax-periods','Open tax periods');
+   const taxButton=action('tax-periods','Open tax periods',clientId);
    const currentYearStart=periods[0]?.starts_on||project?.schedule_starts_on||'',currentYearEnd=periods[0]?.ends_on||project?.schedule_ends_on||'',currentYearLabel=currentYearStart&&currentYearEnd?`${shortDate(currentYearStart)} – ${shortDate(currentYearEnd)}`:periods.length?'Year dates unavailable':'Not set';
    const salesImportText=periodImports.filter(x=>x.kind==='Sales').map(x=>`Sales ${shortDate(x.starts_on)}–${shortDate(x.ends_on)} · ${x.status} · ${Number(x.source_rows||0)} source row(s)`),payrollImportText=projectReport?.accounting_available===false?['Payroll details are restricted for this access role']:payrollImports.map(x=>`Payroll ${shortDate(x.starts_on)}–${shortDate(x.ends_on)} · ${x.status} · ${Number(x.source_rows||0)} source row(s)`),savedImports=[...salesImportText,...payrollImportText].join('; ')||'No saved sales / payroll summary imports.';
    // Build 2846: the same steps, names and order as the client card and the client file (staff-setup-spine.mjs). Five belong to the client; three belong to this project.
@@ -169,7 +169,7 @@ export function createSetupGuideUI(ctx){
    if(a==='opening-journal'){const [projectId,periodId,journalId]=id.split('|');await ctx.openOpeningJournal(projectId,periodId,journalId);}
    if(a==='purchases')await ctx.openPurchases(id);
    if(a==='period-imports')await ctx.openPeriodImports(id);
-   if(a==='tax-periods')ctx.openTaxPeriods();
+   if(a==='tax-periods')await ctx.openTaxPeriods(id);
    if(a==='project')ctx.openProject(id);
    if(a==='projects')ctx.openProjects();
    if(a==='clients')ctx.openClients();
