@@ -117,8 +117,8 @@ export function applySectionBatch(snapshot,response,keys){
 export function sectionsAffectedByMutation(action,{uploadKind='',file=false}={}){
  const a=String(action||''),keys=new Set();const add=(...group)=>group.forEach(x=>keys.add(x));
  if(file||uploadKind)add('document_register','document_history');
- if(!/(?:_(?:save|create|update|delete|archive|restore|approve|verify|post|issue|submit|assign|remove|link|unlink|reverse|withdraw|decide|resolve|set|record|end|add|change|close|disable|reset|status|accept|reject|confirm|propose|apply|complete|review)|^clock$|^task_status)$/.test(a))return [...keys];
- if(/^(invoice|payment|credit_note|advance|fee_schedule|billing|staff_rate|budget|petty_cash|firm_expense)_/.test(a))add('finance_registers');
+ if(!/(?:_(?:save|create|update|delete|archive|restore|approve|verify|post|issue|submit|assign|remove|link|unlink|reverse|withdraw|decide|resolve|set|record|end|add|change|close|disable|reset|status|accept|reject|confirm|propose|apply|complete|review)|^clock$|^task_status|^tax_amend|^fee_schedule_generate_due)$/.test(a))return [...keys];
+ if(/^(invoice|payment|credit_note|advance|fee_schedule|billing|staff_rate|budget|petty_cash|firm_expense|prior_receipt|prior_billing)_/.test(a))add('finance_registers');
  if(/^(client|compliance|kyc|owner|beneficial_owner|party|group_profile|licence|contact|engagement|edd|v3_client)_/.test(a))add('client_status_register','contact_register','kyc_detail_register','client_proposals');
  if(/^(project|task|work_period|month_work|ledger|v3_project|tax)_/.test(a))add('work_history','tax_registers','client_status_register');
  if(/^(leave|attendance|credential|performance|timesheet|roster|review)_/.test(a)||a==='clock')add('people_registers','timesheet_register');

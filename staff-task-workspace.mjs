@@ -7,6 +7,7 @@ export function workspaceRoute(hash){
  const p=new URLSearchParams(String(hash||'').replace(/^#/,''));
  const returnTo=safeReturnHash(p.get('returnTo')?'#'+p.get('returnTo'):''),back=returnTo?{returnTo}:{};
  if(p.has('invoice'))return {view:'finance',record:{kind:'invoice',id:p.get('invoice')||''},...back};
+ if(p.has('taxcase'))return {view:'tax',record:{kind:'taxcase',id:p.get('taxcase')||''},...back};
  if(p.has('document'))return {view:'documents',record:{kind:'document',id:p.get('document')||''},...back};
  if(p.has('task'))return {view:'task',id:p.get('task')||'',...back};
  if(p.has('client'))return {view:'clientfile',id:p.get('client')||'',...back};

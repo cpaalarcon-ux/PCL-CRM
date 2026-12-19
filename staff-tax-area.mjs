@@ -23,14 +23,19 @@ export function stateBadge(p,esc=defaultEsc){
 
 export function calendarHtml(cal,{esc=defaultEsc}={}){
  const t=cal.totals||{};
+ const pagination=Number.isInteger(cal.page)?`<form class="filters" data-taxarea-calendar-search><label>Search clients<input type="search" name="query" value="${esc(cal.query||'')}" maxlength="120"></label><button type="submit">Search</button></form>
+  <div class="actions" aria-label="Calendar pages"><span>${cal.rows.length?cal.page*cal.page_size+1:0}–${cal.rows.length?cal.page*cal.page_size+cal.rows.length:0} of ${cal.total_clients} clients</span>
+  <button type="button" data-taxarea="calendar-page" data-id="${cal.page-1}" ${cal.page===0?'disabled':''}>Previous page</button>
+  <button type="button" data-taxarea="calendar-page" data-id="${cal.page+1}" ${cal.has_more?'':'disabled'}>Next page</button></div>`:'';
+
  const head=`<div class="section-head"><div><h3>Compliance calendar · ${esc(monthLabel(cal.month))}</h3><p class="muted">Every return that falls due with KRA this month, for the clients you can see. Monthly returns due this month are for ${esc(monthLabel(shiftMonth(cal.month,-1)))}.</p></div>
   <div class="actions"><button type="button" data-taxarea="month" data-id="${esc(shiftMonth(cal.month,-1))}">‹ Previous month</button><button type="button" data-taxarea="month" data-id="${esc(shiftMonth(cal.month,1))}">Next month ›</button></div></div>
   <p><span class="badge">${esc(String(t.due||0))} due</span> <span class="badge good">${esc(String(t.filed||0))} filed</span> <span class="badge warn">${esc(String(t.in_progress||0))} in progress</span> <span class="badge info">${esc(String(t.not_started||0))} not started</span> <span class="badge bad">${esc(String(t.overdue||0))} overdue</span></p>`;
- if(!cal.rows.length)return head+'<p class="muted">Nothing falls due this month for the clients you can see.</p>';
+ if(!cal.rows.length)return head+pagination+'<p class="muted">Nothing falls due this month for the clients you can see.</p>';
  const codes=cal.codes||[];
  const rows=cal.rows.map(r=>`<tr><th scope="row"><button type="button" class="link" data-taxarea="open-client" data-id="${esc(r.client_id)}">${esc(r.company_name)}</button><small>${esc(r.kra_pin||'No PIN recorded')}</small></th>${codes.map(c=>{const items=r.items.filter(i=>i.code===c.code);
   return `<td>${items.map(i=>`<div title="${esc(`${i.label}, ${periodName(i)}: due ${i.due_on}${i.due_confirmed?'':' (suggested)'}${i.filed_on?`, filed ${i.filed_on}`:''}`)}">${stateBadge(i,esc)}<small>due ${esc(i.due_on||'—')}</small></div>`).join('')||'<span class="muted">—</span>'}</td>`;}).join('')}</tr>`).join('');
- return `${head}<div class="scroll"><table class="tax-calendar"><thead><tr><th>Client</th>${codes.map(c=>`<th scope="col">${esc(c.label)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>
+ return `${head}${pagination}<div class="scroll"><table class="tax-calendar"><thead><tr><th>Client</th>${codes.map(c=>`<th scope="col">${esc(c.label)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>
   <p class="muted">Due dates are KRA dates confirmed on iTax where recorded, otherwise the statutory date. Filing status comes from the filing records kept with each return.</p>`;
 }
 
@@ -275,9 +280,10 @@ export function instalmentHtml(x,{esc=defaultEsc,estimate=''}={}){
   <p class="muted">${esc(x.note||'Payments are the posted debits to the instalment tax account (10140) in the year.')}</p>`;
 }
 
-export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOptions=()=>[],canPrepare=()=>false,canAmend=()=>false,canLink=()=>false,canPenalty=()=>false,prepare=async()=>{},doc=globalThis.document}={}){
+export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOptions=()=>[],firm=()=>'',canPrepare=()=>false,canAmend=()=>false,canLink=()=>false,canPenalty=()=>false,prepare=async()=>{},doc=globalThis.document}={}){
  const nowMonth=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi'}).format(new Date()).slice(0,7);
  let tab=AREA_TABS[0],itab='Returns',clientId='',year='',month=nowMonth(),selected='',area=null,calendar=null;const forms=new Map();let pay=null,linkRow='',unlinkId='';let rep=null,rq={basis:'month',on:'',from:'',to:''};let alerts=null,sent=null,penaltyOpen=false;let inst=null,estimate='';
+ let calendarPage=0,calendarQuery='',calendarKey='',calendarPending=null,areaPending=null;
  const host=()=>doc?.querySelector?.('#taxAreaCard');
  const tabBar=(name,values,current)=>`<div class="actions subnav" role="tablist">${values.map(v=>`<button type="button" role="tab" aria-selected="${v===current}" class="${v===current?'primary':''}" data-taxarea="${name}" data-id="${esc(v)}">${esc(v)}</button>`).join('')}</div>`;
  function shell(scopeClientId=''){
@@ -290,7 +296,7 @@ export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOpti
    ${area?`<label>Financial year<select data-taxarea-year>${area.years.map(y=>`<option value="${esc(String(y))}" ${String(y)===area.financial_year.ends_on.slice(0,4)?'selected':''}>Year ending in ${esc(String(y))}</option>`).join('')}</select></label>`:''}</div>`;
   if(!clientId)return picker+'<p class="muted">Choose a client to open its tax area.</p>';
   if(!area)return picker+'<p class="muted">Loading…</p>';
-  const s=area.summary,head=`<div class="section-head"><div><h3>${esc(area.client.company_name)}</h3><p class="muted">KRA PIN ${esc(area.client.kra_pin||'not recorded')} · financial year ${esc(area.financial_year.starts_on)} to ${esc(area.financial_year.ends_on)}</p></div>
+  const s=area.summary||{},head=`<div class="section-head"><div><h3>${esc(area.client.company_name)}</h3><p class="muted">KRA PIN ${esc(area.client.kra_pin||'not recorded')} · financial year ${esc(area.financial_year.starts_on)} to ${esc(area.financial_year.ends_on)}</p></div>
    <p>${s.overdue?`<span class="badge bad">${esc(String(s.overdue))} overdue</span> `:''}${s.returned?`<span class="badge bad">${esc(String(s.returned))} returned</span> `:''}${s.awaiting_review?`<span class="badge warn">${esc(String(s.awaiting_review))} awaiting review</span> `:''}${s.awaiting_filing?`<span class="badge warn">${esc(String(s.awaiting_filing))} awaiting filing</span> `:''}${s.next_due?`<span class="badge info">Next due ${esc(s.next_due.due_on)} · ${esc(s.next_due.label)}</span>`:''}</p></div>`;
   let body='';
   if(itab==='Profile & obligations')body=registerHtml(area,{esc});
@@ -309,6 +315,7 @@ export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOpti
   const h=host();if(!h)return;
   const body=tab===AREA_TABS[0]?(calendar?calendarHtml(calendar,{esc}):'<p class="muted">Loading the compliance calendar…</p>'):tab===AREA_TABS[2]?alertsHtml(alerts,{esc,sent}):clientBody();
   h.innerHTML=`<div class="section-head"><div><h2>Tax working area</h2><p class="muted">The firm’s compliance calendar and each client’s tax area, laid out like iTax. Read only: returns are prepared, reviewed, filed and amended in their filing packs.</p></div></div>${tabBar('tab',AREA_TABS,tab)}${body}`;
+  h.querySelector('[data-taxarea-calendar-search]')?.addEventListener('submit',e=>{e.preventDefault();calendarQuery=String(new FormData(e.target).get('query')||'').trim();calendarPage=0;void paint();});
   h.querySelector('[data-taxarea-client]')?.addEventListener('change',e=>{clientId=e.target.value;year='';area=null;selected='';void paint();});
   h.querySelector('[data-taxarea-linkform]')?.addEventListener('submit',async e=>{e.preventDefault();const f=e.target,v=Object.fromEntries(new FormData(f));
    try{await request({action:'tax_payment_link',bank_row_id:f.dataset.row,case_id:v.case_id,amount:Number(v.amount),prn:v.prn||null});linkRow='';pay=null;forms.clear();render();}catch(err){showError(f,err);}});
@@ -346,19 +353,46 @@ export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOpti
  }
  function showError(f,err){let p=f.querySelector('.error');if(!p){p=doc.createElement('p');p.className='error';p.setAttribute('role','alert');f.append(p);}p.textContent=err?.message||'That did not work.';}
  function fail(e){const h=host();if(h)h.innerHTML=`<h2>Tax working area</h2>${tabBar('tab',AREA_TABS,tab)}<p class="error" role="alert">${esc(e?.message||'The tax working area could not be loaded.')}</p>`;}
+ const areaKey=()=>JSON.stringify([clientId,year,itab]);
+ const calendarRequestKey=()=>JSON.stringify([month,calendarPage,calendarQuery,firm()]);
  async function paint(){
-  if(!host())return;render();
-  try{
-   if(tab===AREA_TABS[0]&&(!calendar||calendar.month!==month)){calendar=await request({action:'tax_calendar_read',month});render();}
-   if(tab===AREA_TABS[2]&&!alerts){try{alerts=await request({action:'tax_alerts_read'});}catch(e){alerts={error:e?.message||'Alerts could not be loaded.'};}render();}
-   if(tab===AREA_TABS[1]&&clientId&&!area){const want=clientId;const r=await request({action:'tax_area_read',client_id:clientId,...(year?{year:Number(year)}:{})});if(want!==clientId)return;area=r;
-    if(!findPeriod(selected)){const all=area.groups.flatMap(g=>g.periods);selected=(all.find(p=>p.overdue)||all.find(p=>p.state!=='not_open')||all[0])?.key||'';}render();}
-  }catch(e){fail(e);}
+  if(!host())return;
+  if(tab===AREA_TABS[0]&&calendarKey!==calendarRequestKey())calendar=null;
+  render();
+  if(tab===AREA_TABS[0]&&!calendar){
+   const key=calendarRequestKey();
+   if(calendarPending?.key===key)return;
+   const pending={key};calendarPending=pending;
+   try{
+    const result=await request({action:'tax_calendar_read',month,page:calendarPage,query:calendarQuery,firm_id:firm()||null});
+    if(calendarPending===pending&&calendarRequestKey()===key){calendar=result;calendarKey=key;if(tab===AREA_TABS[0])render();}
+   }catch(e){if(calendarPending===pending&&calendarRequestKey()===key&&tab===AREA_TABS[0])fail(e);}
+   finally{if(calendarPending===pending)calendarPending=null;}
+  }else if(tab===AREA_TABS[2]&&!alerts){
+   try{alerts=await request({action:'tax_alerts_read'});}catch(e){alerts={error:e?.message||'Alerts could not be loaded.'};}
+   if(tab===AREA_TABS[2])render();
+  }else if(tab===AREA_TABS[1]&&clientId&&!area){
+   const key=areaKey();
+   if(areaPending?.key===key)return;
+   const pending={key};areaPending=pending;
+   try{
+    const result=await request({action:'tax_area_read',client_id:clientId,pane:itab,...(year?{year:Number(year)}:{})});
+    if(areaPending!==pending||areaKey()!==key)return;
+    area=result;
+    if(itab==='Returns'&&!findPeriod(selected)){
+     const periods=area.groups.flatMap(group=>group.periods);
+     selected=(periods.find(p=>p.overdue)||periods.find(p=>p.state!=='not_open')||periods[0])?.key||'';
+    }
+    if(tab===AREA_TABS[1])render();
+   }catch(e){if(areaPending===pending&&areaKey()===key&&tab===AREA_TABS[1])fail(e);}
+   finally{if(areaPending===pending)areaPending=null;}
+  }
  }
  async function handle(action,id){
   if(action==='tab'){tab=id;await paint();return true;}
-  if(action==='itab'){itab=id;render();return true;}
-  if(action==='month'){month=id;calendar=null;await paint();return true;}
+  if(action==='itab'){if(ITAX_TABS.includes(id)&&itab!==id){itab=id;area=null;await paint();}return true;}
+  if(action==='month'){month=id;calendarPage=0;await paint();return true;}
+  if(action==='calendar-page'){const page=Number(id);if(Number.isSafeInteger(page)&&page>=0){calendarPage=page;await paint();}return true;}
   if(action==='open-client'){clientId=id;tab=AREA_TABS[1];area=null;selected='';year='';await paint();return true;}
   if(action==='period'){selected=id;render();return true;}
   if(action==='pay-link'){linkRow=id;unlinkId='';render();return true;}
@@ -375,6 +409,6 @@ export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOpti
  }
  doc?.addEventListener?.('click',async e=>{const b=e.target.closest?.('[data-taxarea]');if(!b||!host()?.contains(b))return;try{await handle(b.dataset.taxarea,b.dataset.id);}catch(err){fail(err);}});
  // A saved change elsewhere (a new period, a review) makes the cached view stale.
- const refresh=()=>{area=null;calendar=null;forms.clear();pay=null;rep=null;alerts=null;sent=null;inst=null;};
+ const refresh=()=>{area=null;areaPending=null;calendar=null;calendarPending=null;forms.clear();pay=null;rep=null;alerts=null;sent=null;inst=null;};
  return {shell,paint,handle,refresh,loadForm,state:()=>({tab,itab,clientId,year,month,selected})};
 }

@@ -102,5 +102,11 @@ insert into erp_private.invoices(invoice_id,request_id,project_id,client_id,firm
  values ('62700000-0000-4000-8000-000000000022','62700000-0000-4000-8000-000000000023','5de54ecc-7972-40d4-8ab9-1de0b5b950f1',
  'f1c4538f-f94f-4834-86e2-223ad034082d','62700000-0000-4000-8000-000000000010','UAT Fictional draft invoice',current_date,current_date,
  '[{"description":"UAT Fictional bookkeeping","line_type":"Fee","quantity":1,"unit_price":100,"net":100,"vat_rate":16,"vat":16}]',100,16,'62700000-0000-4000-8000-000000000001') on conflict (invoice_id) do nothing;
+insert into erp_private.invoices(invoice_id,request_id,project_id,client_id,firm_id,invoice_number,description,invoice_date,due_date,lines,net_amount,vat_amount,created_by)
+ select ('62700000-0000-4001-8000-'||lpad(n::text,12,'0'))::uuid,('62700000-0000-4002-8000-'||lpad(n::text,12,'0'))::uuid,
+ '5de54ecc-7972-40d4-8ab9-1de0b5b950f1','f1c4538f-f94f-4834-86e2-223ad034082d','62700000-0000-4000-8000-000000000010',
+ 'UAT627-PAGED-'||n,'UAT fictional invoice pagination',date '2026-02-01'+n,date '2026-03-31',
+ '[{"description":"UAT Fictional bookkeeping","line_type":"Fee","quantity":1,"unit_price":100,"net":100,"vat_rate":16,"vat":16}]',100,16,'62700000-0000-4000-8000-000000000001'
+ from generate_series(1,30) n on conflict (invoice_id) do nothing;
 commit;`,{roles:JSON.stringify(rows),file:fixtureFile,bytes:Buffer.byteLength(evidence),sha:createHash('sha256').update(evidence).digest('hex')});
 console.log('Five fictional roles and record-link fixtures verified on isolated staging.');

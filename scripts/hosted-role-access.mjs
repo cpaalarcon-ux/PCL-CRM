@@ -118,11 +118,19 @@ try {
     const context=await browser.newContext({serviceWorkers:'block'});
     const page=await context.newPage();
     let injectScopeMismatch=false,stage='sign-in',errors=0,landingAttempts=0,logins=0,injectLandingFailure=false,workspaceReads=0,sectionReads=0,chatLists=0,chatBadges=0,publicReleaseReads=0;
-    let fullDocumentReads=0,documentPages=0,lastDocument=null;const statusChecks={login:null,landing:null,workspace:null,section:null,context:null,release:null};
+    let fullDocumentReads=0,documentPages=0,lastDocument=null,lastInvoice=null;const statusChecks={login:null,landing:null,workspace:null,section:null,context:null,release:null};
     page.on('response',async r=>{
       if(r.url()!==api||r.request().method()!=='POST')return;
       try{const p=r.request().postDataJSON();const actionKey={login:'login',workspace_landing:'landing',workspace:'workspace',workspace_section:'section',workspace_context:'context',release_info:'release'}[p?.action];
-      if(actionKey)statusChecks[actionKey]=r.status();if(!r.ok())return;if(p?.action==='workspace_section'&&p.section==='document_register'&&Number.isInteger(p.page)){const result=await r.json();if(result.core?.documents?.length)lastDocument=result.core.documents[0];}}catch{}
+      if(actionKey)statusChecks[actionKey]=r.status();
+      if(!r.ok())return;
+      if(p?.action==='workspace_section'&&p.section==='document_register'&&Number.isInteger(p.page)){
+        const result=await r.json();if(result.core?.documents?.length)lastDocument=result.core.documents[0];
+      }
+      if(p?.action==='workspace_section'&&p.kind==='invoice_page'&&p.page===0&&!p.query){
+        const result=await r.json();const invoice=result.invoice_page?.rows?.find(row=>!row.historical);
+        if(invoice)lastInvoice={invoice_id:invoice.id};
+      }}catch{}
     });
     const areaImports=new Set();
     page.on('request',r=>{const path=new URL(r.url()).pathname;if(path.endsWith('/staff-audit.mjs'))areaImports.add('audit');if(path.endsWith('/staff-leads.mjs'))areaImports.add('leads');if(path.endsWith('/staff-team.mjs'))areaImports.add('team');if(path.endsWith('/staff-holidays.mjs'))areaImports.add('firms');if(path.endsWith('/staff-metrics.mjs'))areaImports.add('metrics');});
@@ -177,6 +185,7 @@ try {
         await page.locator('#sideNav button[data-view="'+view+'"][aria-current="page"]').first().waitFor({timeout:60000});
         await page.waitForFunction(()=>!document.querySelector('#landingMyWork')&&document.querySelector('#content')?.textContent.trim()&&document.querySelector('#notice')?.className!=='error',{},{timeout:30000});
         if(view==='documents')await page.locator('nav[aria-label="Document pages"]').waitFor({timeout:30000});
+        if(view==='finance'&&await page.locator('[data-invoice-register]').count())await page.locator('[aria-label="Invoice pages"]').waitFor({timeout:30000});
         if(view==='leads')await page.locator('#leadPageSummary').waitFor({timeout:30000});
         if(['PARTNER','MANAGER'].includes(role)&&view==='clients')await page.locator('#clientRegisterSummary .badge').waitFor({timeout:30000});
         if(await page.locator('dialog.leave-dialog[open]').count())throw Error('A confirmation was left open after navigation');
@@ -239,7 +248,7 @@ try {
         const expected=new Set(sectionsForView(view));
         const deferred=view==='clients'
           ?['document_register','contact_register',...(['PARTNER','MANAGER'].includes(role)?[]:['client_status_register'])]
-          :view==='projects'?['document_register','timesheet_register','tax_registers']:[];
+          :view==='projects'?['document_register','timesheet_register','tax_registers']:view==='finance'?['finance_registers']:view==='tax'?['tax_registers']:[];
         if(view==='clients'&&wd.workspace_modules.includes('work_history'))throw Error('Clients loaded unrelated task history');
         for(const group of deferred){
           expected.delete(group);
@@ -430,8 +439,42 @@ try {
         }
         console.log('PASS '+role+': '+key+' direct link and refresh');
       }
+      stage='isolated finance invoice pagination';
+      if(views.includes('finance')){
+        await goHome('invoice-pagination');await openSection('finance');await loaded('finance');
+        const callsBefore=workspaceReads;
+        const readInvoices=predicate=>page.waitForResponse(r=>{
+          const p=r.request().method()==='POST'&&r.request().postDataJSON();
+          return r.ok()&&r.url()===api&&p?.kind==='invoice_page'&&predicate(p);
+        },{timeout:30000}).then(r=>r.json()).then(r=>r.invoice_page);
+        const form=page.locator('[data-invoice-register-search]');
+        const first=readInvoices(p=>p.query==='UAT627-PAGED');
+        await form.locator('input').fill('UAT627-PAGED');await form.getByRole('button',{name:'Search'}).click();
+        const one=await first;
+        if(one.page!==0||one.page_size!==25||one.rows.length>25)throw Error('Invoice search did not return a bounded first page');
+        if(process.env.PCL_ISOLATED_STAGING==='true'){
+          if(one.rows.length!==25||one.total!==30||!one.has_more)throw Error('Missing isolated invoice paging fixtures');
+          const next=readInvoices(p=>p.page===1&&p.query==='UAT627-PAGED');
+          await page.getByRole('button',{name:'Next page',exact:true}).click();
+          const two=await next;
+          if(two.rows.length!==5||two.has_more||two.total!==one.total||two.rows.some(row=>one.rows.some(first=>first.id===row.id))||
+             JSON.stringify(one.summary)!==JSON.stringify(two.summary))throw Error('Invoice pages overlap or have different totals');
+        }
+        if(workspaceReads!==callsBefore)throw Error('Invoice paging reloaded the workspace');
+        console.log('PASS '+role+': invoice search and server pages without a shared workspace reload.');
+      }
+      stage='on-demand filing pack page';
+      if(views.includes('tax')){
+        await goHome('filing-packs');await openSection('tax');await loaded('tax');
+        const callsBefore=workspaceReads;
+        const packs=page.waitForResponse(r=>r.ok()&&r.url()===api&&r.request().method()==='POST'&&r.request().postDataJSON()?.kind==='tax_case_page',{timeout:30000});
+        await page.getByRole('button',{name:'Show filing packs',exact:true}).click();
+        const result=(await (await packs).json()).tax_case_page;
+        if(result.page!==0||result.page_size!==25||result.rows.length>25||workspaceReads!==callsBefore)throw Error('Filing pack page did not stay isolated');
+        console.log('PASS '+role+': opened a bounded filing pack page on demand.');
+      }
       // Record links are exact read-only references, never a download or mutation.
-      const invoice=seen.get('finance')?.suite?.invoices?.[0],doc=lastDocument;
+      const invoice=lastInvoice,doc=lastDocument;
       for(const [kind,record,idKey] of [['invoice',invoice,'invoice_id'],['document',doc,'document_id']]){
         if(!record)continue;
         stage='exact '+kind+' record link';
@@ -460,7 +503,10 @@ try {
         const session=JSON.parse(localStorage.getItem('pcl-staff-session-v2')||'null');if(!session?.access_token)return [];
         const payloads=[{action:'workspace_record',kind:'document',record_id:'00000000-0000-4000-8000-000000000000'}];
         if(role==='INTERN'&&knownForeignDocument)payloads.push({action:'workspace_record',kind:'document',record_id:knownForeignDocument});
-        if(!['PARTNER','MANAGER'].includes(role))payloads.push({action:'workspace_section',section:'finance_registers'},{action:'workspace_section',sections:['timesheet_register','finance_registers']});
+        if(!['PARTNER','MANAGER'].includes(role))payloads.push(
+          {action:'workspace_section',section:'finance_registers'},{action:'workspace_section',sections:['timesheet_register','finance_registers']},
+          {action:'workspace_section',section:'finance_registers',kind:'invoice_page',page:0},
+        );
         const statuses=[];for(const payload of payloads){const r=await fetch(api,{method:'POST',headers:{'Content-Type':'application/json',apikey:key,Authorization:'Bearer '+session.access_token,'x-erp-activity-age-ms':String(Math.max(0,Date.now()-session.last_activity))},body:JSON.stringify(payload)});statuses.push(r.status);}return statuses;
       },{api,key,role,knownForeignDocument:permittedFictionalRecords.document});
       if(!denied.length||denied.some(status=>![403,404].includes(status)))throw Error('Unauthorised read did not fail closed');

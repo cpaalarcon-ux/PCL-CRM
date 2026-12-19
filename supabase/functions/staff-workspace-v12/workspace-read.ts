@@ -269,3 +269,29 @@ export async function readWorkspaceLeadPage(tx:any,{page,stage,query,firmId,clie
  const counts=r.counts||{},total=Number(r.total)||0;
  return {leads:r.leads,total,counts:{...counts,Inbox:counts['New Lead']||0,All:Object.entries(counts).reduce((n,[key,value])=>key==='Archived'?n:n+Number(value),0)},has_more:(page+1)*size<total};
 }
+
+export async function readWorkspaceTaxCasePage(tx:any, {
+ page, query, firm, client, project, projects
+}:{page:number,query:string,firm:string|null,client:string|null,project:string|null,projects:string[]|null}) {
+ const size=25;
+ const [result]=await tx`
+  with filtered as materialized (
+   select c.case_id,c.project_id,p.project_name,c.kind,c.starts_on,c.ends_on,c.status,c.amendment_no
+   from erp_private.tax_cases c join erp_private.projects p using(project_id)
+   join erp_private.clients cl using(client_id)
+   where c.deleted_at is null and p.deleted_at is null and erp_private.project_allowed(p.project_id)
+   and (${projects===null} or p.project_id=any(${projects||[]}::uuid[]))
+   and (${firm}::uuid is null or p.handling_firm_id=${firm}::uuid)
+   and (${client}::uuid is null or p.client_id=${client}::uuid)
+   and (${project}::uuid is null or p.project_id=${project}::uuid)
+   and (${query}='' or position(lower(${query}) in lower(concat_ws(' ',c.kind,c.status,c.starts_on::text,c.ends_on::text,p.project_name,cl.company_name)))>0)
+  ), requested as (
+   select f.*,not exists(
+    select 1 from erp_private.tax_cases x where x.deleted_at is null and x.project_id=f.project_id
+     and x.kind=f.kind and x.starts_on=f.starts_on and x.ends_on=f.ends_on and x.amendment_no>f.amendment_no
+   ) is_latest from filtered f order by ends_on desc,case_id limit ${size} offset ${page*size}
+  )
+  select (select count(*)::int from filtered) total,
+   coalesce((select jsonb_agg(r order by r.ends_on desc,r.case_id) from requested r),'[]'::jsonb) rows`;
+ return {...result,page,page_size:size,has_more:(page+1)*size<result.total};
+}

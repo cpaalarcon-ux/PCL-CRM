@@ -1,7 +1,7 @@
 // Tax & Returns working area, step 1 (17 Dec 2026): obligations register, period list by the client's own financial year,
 // the firm compliance calendar, and the read-only client tax area screen.
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';
-import {OBLIGATION_RULES,statutoryDue,financialYear,yearMonths,periodRow,periodList,obligationRegister,areaSummary,complianceCalendar} from '../supabase/functions/staff-workspace-v12/tax-area-rules.mjs';
+import {OBLIGATION_RULES,statutoryDue,financialYear,yearMonths,periodRow,periodList,obligationRegister,areaSummary,complianceCalendar,complianceCalendarPage} from '../supabase/functions/staff-workspace-v12/tax-area-rules.mjs';
 import {calendarHtml,registerHtml,periodListHtml,periodDetailHtml,ledgerHtml,noticesHtml,createTaxAreaUI,shiftMonth,periodName} from '../staff-tax-area.mjs';
 import {ACTION_RIGHTS} from '../staff-action-rights.mjs';
 import {areaForStaffAction} from '../supabase/functions/staff-workspace-v12/staff-access-control.mjs';
@@ -83,6 +83,28 @@ test('the compliance calendar lists returns due in the month across clients',()=
  assert.equal(cal.totals.due,4);assert.equal(cal.totals.overdue,1);assert.deepEqual(cal.codes.map(c=>c.code),['VAT','PAYE','TOT','Company']);
 });
 
+test('calendar pagination preserves complete due totals, skips clients without a due period and has no overlapping pages',async()=>{
+ const obligation={obligation_code:'VAT',registered:'YES',applicable:'YES'};
+ const clients=Array.from({length:63},(_,i)=>({
+  client_id:String(i),company_name:`Fictional Client ${String(i).padStart(2,'0')}`,
+  obligations:i%7===0?[]:[obligation]
+ }));
+ const source={cases:[],filings:[],dues:[],declarations:[]};
+ const date={month:'2026-12',today:'2026-12-17'};
+ const expected=complianceCalendar({...date,...source,clients});
+ async function* loadBatches(){
+  for(let i=0;i<clients.length;i+=12)yield {...source,clients:clients.slice(i,i+12)};
+ }
+ const results=await Promise.all([0,1,2,3].map(page=>complianceCalendarPage({...date,page,loadBatches})));
+ assert.deepEqual(results.map(result=>result.rows.length),[25,25,4,0]);
+ assert.deepEqual(results.map(result=>result.has_more),[true,true,false,false]);
+ assert.deepEqual(results.flatMap(result=>result.rows),expected.rows);
+ for(const result of results){
+  assert.equal(result.total_clients,54);
+  assert.deepEqual(result.totals,expected.totals);
+  assert.deepEqual(result.codes,expected.codes);
+ }
+});
 test('the client tax area screens render read only and route actions to the existing screens',async()=>{
  const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
  assert.equal(shiftMonth('2026-01',-1),'2025-12');assert.equal(shiftMonth('2026-12',1),'2027-01');
@@ -104,11 +126,13 @@ test('the client tax area screens render read only and route actions to the exis
  assert.match(registerHtml(area,{esc}),/Value Added Tax \(VAT\)/);assert.match(ledgerHtml(area,{esc}),/2026-12-11/);assert.match(noticesHtml(area,{esc}),/No KRA notices/);
  // The controller asks only the two read actions and passes the chosen period to the existing New tax period form.
  const host={innerHTML:'',querySelector:()=>null,contains:()=>true},doc={querySelector:q=>q==='#taxAreaCard'?host:null,addEventListener(){}};
- const calls=[],prepared=[];const ui=createTaxAreaUI({esc,doc,request:async p=>{calls.push(p.action);return p.action==='tax_area_read'?{...area,years:[2026],groups,summary:areaSummary(groups,'2026-12-17')}:cal;},prepare:async x=>prepared.push(x)});
+ const calls=[],requests=[],prepared=[];const ui=createTaxAreaUI({esc,doc,request:async p=>{calls.push(p.action);requests.push(p);return p.action==='tax_area_read'?{...area,years:[2026],groups,summary:areaSummary(groups,'2026-12-17')}:cal;},prepare:async x=>prepared.push(x)});
  await ui.paint();await ui.handle('open-client','c1');await ui.handle('prepare',sep.key);
  assert.deepEqual(prepared,[{client_id:'c1',kind:'VAT',starts_on:'2026-09-01',ends_on:'2026-09-30',due_on:'2026-10-20'}]);
  assert.ok(calls.every(a=>['tax_area_read','tax_calendar_read','tax_return_form_read','tax_report_read','tax_alerts_read','tax_instalment_plan_read'].includes(a)));
  assert.match(host.innerHTML,/Profile &amp; obligations|Profile & obligations/);assert.match(host.innerHTML,/tax-two-pane/);assert.equal(ui.state().tab,'Client tax area');
+ assert.equal(requests.find(p=>p.action==='tax_area_read').pane,'Returns');
+ await ui.handle('itab','Notices');assert.equal(requests.at(-1).pane,'Notices');
 });
 
 test('wiring: read-only actions, rights, access area, page and cache keys; intake untouched',()=>{
