@@ -20,8 +20,10 @@ test('the recipient function is not callable by browser roles, and the reaction 
  assert.match(sql,/AFTER INSERT OR DELETE ON erp_private\.discussion_reactions/);
 });
 
-test('the browser refreshes its chat list on the chat signal and keeps its polling as the fallback',()=>{
+test('the browser refreshes the open chat list or closed unread badge on the chat signal and retains polling',()=>{
  const ui=read('staff-messenger.mjs');
- assert.match(ui,/event:'chat'\},\(\)=>\{void refreshList\(\);\}/);
- assert.match(ui,/window\.setInterval\(\(\)=>\{if\(!d\(\)\)return;void refreshList\(\)/,'polling stays as the fallback');
+ assert.match(ui,/discussion_badge/);
+ assert.match(ui,/event:'chat'\},\(\)=>\{void \(state\.open\?refreshList\(\):refreshClosed\(\)\);\}/);
+ assert.match(ui,/window\.setInterval\(\(\)=>\{if\(!d\(\)\)return;void \(state\.open\?refreshList\(\):refreshClosed\(\)\)/,'polling stays as the fallback');
 });
+

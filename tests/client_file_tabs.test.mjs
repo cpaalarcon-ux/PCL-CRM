@@ -51,7 +51,7 @@ test('the old long window is split in two and every entry point lands in the fil
 
 test('the page paints the host after every render of the tab, for Managers and Partners only, and shows a failure in place',()=>{
  const p=rd('staff-pilot.mjs');
- assert.match(p,/if\(view==='clientfile'&&\(\(isLeader\(\)&&\['setup','tax'\]\.includes\(clientTab\)\)\|\|\['overview','glance','aml','understanding'\]\.includes\(clientTab\)\)\)void improvements\.paintClientTab\(\['overview','glance'\]\.includes\(clientTab\)\?'glance':clientTab,selectedClient\)\.catch\(/);
+ assert.match(p,/if\(view==='clientfile'&&\(\(isLeader\(\)&&clientTab==='setup'\)\|\|\['overview','glance','tax','aml','understanding'\]\.includes\(clientTab\)\)\)void improvements\.paintClientTab\(\['overview','glance'\]\.includes\(clientTab\)\?'glance':clientTab,selectedClient\)\.catch\(/);
  assert.match(p,/staff-improvements\.mjs\?v=20261119-drafts2-v1/);
 });
 

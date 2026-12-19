@@ -159,6 +159,18 @@ export function periodList({obligations,cases,filings,dues,declarations,fy,today
  return groups;
 }
 
+export function pageReturnPeriods(groups,page,pageSize){
+ const start=page*pageSize,end=start+pageSize;
+ let total=0;
+ const rows=[];
+ for(const group of groups){
+  const periods=group.periods.slice(Math.max(0,start-total),Math.max(0,end-total));
+  total+=group.periods.length;
+  if(periods.length)rows.push({...group,periods});
+ }
+ return {groups:rows,total,has_more:end<total};
+}
+
 // What the client owes the firm's attention right now: overdue periods, returned work and the next due date.
 export function areaSummary(groups,today){
  const all=groups.flatMap(g=>g.periods);
@@ -170,7 +182,7 @@ export function areaSummary(groups,today){
 // The firm compliance calendar: for one calendar month, every return that falls due in it, across the clients the person can see.
 // Monthly returns due in the month are for the month before; an annual return is listed when its due date falls in the month.
 // clients: [{client_id,company_name,kra_pin,year_end_month,year_end_day,obligations:[...],ledgerYears:[...]}]
-export function complianceCalendar({month,clients,cases,filings,dues,declarations,today}){
+export function complianceCalendar({month,clients,cases,filings,dues,declarations,today,preserveOrder=false}){
  const [y,m]=String(month).slice(0,7).split('-').map(Number),first=ymd(y,m,1),last=ymd(y,m,lastDay(y,m));
  const py=m===1?y-1:y,pm=m===1?12:m-1,prevStart=ymd(py,pm,1),prevEnd=ymd(py,pm,lastDay(py,pm));
  const rows=[];
@@ -188,10 +200,29 @@ export function complianceCalendar({month,clients,cases,filings,dues,declaration
   }
   if(items.length)rows.push({client_id:c.client_id,company_name:c.company_name,kra_pin:c.kra_pin||null,items:items.map(i=>({...i,tone:STATE_TONE[i.state]}))});
  }
- rows.sort((a,b)=>String(a.company_name).localeCompare(String(b.company_name)));
+ if(!preserveOrder)rows.sort((a,b)=>String(a.company_name).localeCompare(String(b.company_name)));
  const items=rows.flatMap(r=>r.items);
  const codes=[...new Set(items.map(i=>i.code))].sort((a,b)=>Object.keys(OBLIGATION_RULES).indexOf(a)-Object.keys(OBLIGATION_RULES).indexOf(b));
  return {month:`${y}-${pad(m)}`,starts_on:first,ends_on:last,codes:codes.map(code=>({code,label:OBLIGATION_RULES[code].label})),rows,
   totals:{due:items.length,filed:items.filter(i=>i.filed_on).length,overdue:items.filter(i=>i.overdue).length,in_progress:items.filter(i=>['draft','submitted','returned','approved'].includes(i.state)).length,
    not_started:items.filter(i=>i.state==='not_started').length}};
+}
+
+// Combine client batches after applying the existing due-date rules. Keep only
+// the requested page while counting all matching clients and obligations.
+export async function complianceCalendarPage({month, today, page, loadBatches}) {
+ const pageSize = 25;
+ const result = complianceCalendar({month, today, clients:[], cases:[], filings:[], dues:[], declarations:[]});
+ const codes = new Map();
+ let total = 0;
+ for await (const batch of loadBatches()) {
+  const calendar = complianceCalendar({month, today, ...batch, preserveOrder:true});
+  const start = Math.max(0, page * pageSize - total);
+  result.rows.push(...calendar.rows.slice(start, start + pageSize - result.rows.length));
+  total += calendar.rows.length;
+  for (const key of Object.keys(result.totals)) result.totals[key] += calendar.totals[key];
+  for (const code of calendar.codes) codes.set(code.code, code);
+ }
+ result.codes = Object.keys(OBLIGATION_RULES).filter(key => codes.has(key)).map(key => codes.get(key));
+ return {...result, page, page_size:pageSize, total_clients:total, has_more:(page + 1) * pageSize < total};
 }

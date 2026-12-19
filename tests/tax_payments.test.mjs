@@ -83,6 +83,17 @@ test('database: links only money paid out of this client\'s bank, never more tha
  await assert.rejects(tx`delete from erp_private.tax_payment_links where link_id=${L.link_id}`,/never deleted/);
  const after=await act('MANAGER',{action:'tax_payments_read',client_id:C,year:2026});
  const ret=after.returns.find(x=>x.case_id===VAT);assert.equal(ret.paid,700);assert.deepEqual(ret.prns,['2020261100001']);
+ for(let i=1;i<=26;i++)await row({date:'2026-11-30',description:'Fictional payment '+i,debit:10,credit:0},'21020');
+ const first=await act('ASSISTANT',{action:'tax_payments_read',client_id:C,year:2026,bank_page:0,return_page:0});
+ const second=await act('ASSISTANT',{action:'tax_payments_read',client_id:C,year:2026,bank_page:1,return_page:0});
+ assert.deepEqual(first.bank_page,{page:0,page_size:25,total:28,has_more:true});
+ assert.deepEqual(second.bank_page,{page:1,page_size:25,total:28,has_more:false});
+ assert.equal(first.payments.length,25);assert.equal(second.payments.length,3);
+ assert.equal(new Set([...first.payments,...second.payments].map(payment=>payment.row_id)).size,28);
+ assert.equal(first.totals.paid,1660);assert.equal(first.totals.unlinked,960);
+ assert.deepEqual(first.totals,second.totals);
+ assert.equal(first.returns.find(x=>x.case_id===VAT).paid,700,'linked money from another bank page still applies to the return');
+ assert.equal(first.return_page.total,1);
  await assert.rejects(act('MANAGER',{action:'tax_payment_unlink',link_id:L.link_id,reason:'short'}),/10 to 1,000/);
  await act('MANAGER',{action:'tax_payment_unlink',link_id:L.link_id,reason:'Linked to the wrong month by mistake.'});
  const kept=await tx`select removed_reason,removed_by from erp_private.tax_payment_links where link_id=${L.link_id}`;assert.equal(kept[0].removed_by,actors.MANAGER.staff_id,'the removed link is kept for the record');

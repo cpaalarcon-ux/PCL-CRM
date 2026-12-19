@@ -16,6 +16,7 @@ import {stockGateIssues} from './stock-vat.ts';
 import {assertSummaryViewed} from './upload-summary-gate.ts';
 import {sourceTotals,rulesStatus,rowFingerprint,appliedRateSummary} from './snapshot-rules.mjs';
 import {overrideRequested,recordSelfApproval} from './self-approval.ts';
+import {readPagedWorkspaceProjects} from './workspace-read.ts';
 const dateText=(v:any)=>v instanceof Date?v.toISOString().slice(0,10):String(v).slice(0,10);
 const editor=(a:any)=>{if(!['PARTNER','MANAGER','SUPERVISOR'].includes(a.category_code))fail(403,'A Supervisor, Manager or Partner must review this work.');};
 const fresh=(r:any,p:any)=>{if(String(r.revision)!==revision(p.revision))fail(409,'This record changed. Refresh before saving.');};
@@ -328,13 +329,23 @@ export async function taxAction(tx:any,a:any,p:any):Promise<any>{
   editor(a);const f=one(await tx`select * from erp_private.tax_findings where finding_id=${uuid(p.finding_id)}`);fresh(f,p);
   await tx`update erp_private.tax_findings set status='Resolved',resolution=${text(p.resolution,2000)},resolved_by=${a.staff_id} where finding_id=${f.finding_id}`;return {ok:true};
  }
- const c=one(await tx`select * from erp_private.tax_cases where case_id=${uuid(p.case_id)} for update`);await tx`select pg_advisory_xact_lock(hashtextextended(${c.project_id+':tax'},0))`;
+ const caseId=uuid(p.case_id);
  if(p.action==='tax_read'){
-  const summary=await taxSummary(tx,c),frozen=['Locked','Filed'].includes(c.status)?c.review_snapshot:null;
+  const c=one(await tx`select * from erp_private.tax_cases where case_id=${caseId} and deleted_at is null`);
+  if(!['PARTNER','MANAGER','SUPERVISOR'].includes(a.category_code)&&!(await readPagedWorkspaceProjects(tx,a,{project:c.project_id})).length)fail(403,'This return is outside your assigned work.');
+  const sourcePage=p.source_page;
+  if(sourcePage!==undefined&&(!Number.isInteger(sourcePage)||sourcePage<0||sourcePage>400))fail(400,'Choose a valid source-row page.');
+  const {review_snapshot,...record}=c;
+  const limit=25,summary=await taxSummary(tx,c),frozen=['Locked','Filed'].includes(c.status)?review_snapshot:null;
   const self_approval_available=c.status==='Submitted'&&c.prepared_by===a.staff_id?await selfReturnAvailable(tx):false;
   const self_approval=c.self_approval_override_id?(await tx`select reason,created_at,erp_private.staff_name(partner_staff_id) partner_name from erp_private.self_approval_overrides where override_id=${c.self_approval_override_id}`)[0]||null:null;
-  return {self_approval_available,self_approval,case:c,credits_claimed:await tx`select * from erp_private.tax_credit_claimed(${c.case_id}::uuid)`,snapshots:await tx`select snapshot_id,snapshot_no,stage,taken_by,taken_at,rules_status,source_totals,source_row_count,source_hash,credits_claimed from erp_private.tax_computation_snapshots where case_id=${c.case_id} order by snapshot_no`,...summary,...(frozen?{result:frozen.result||c.result,source_application:frozen.source_application||summary.source_application,applied_rates:frozen.applied_rates||summary.applied_rates,profile:frozen.profile||summary.profile,reconciliation:frozen.reconciliation||summary.reconciliation}:{}),rows:summary.rows.map((r:any)=>({row_id:r.row_id,revision:r.revision,dataset:r.dataset,source_row:r.source_row,normalized:r.normalized,route:r.route,category_code:r.category_code,account_code:r.account_code,account_name:r.account_name,catalog_version:r.catalog_version,parent_row_id:r.parent_row_id,first_use_date:r.first_use_date,first_use_status:r.first_use_status,decision:r.decision,deductible_percentage:r.deductible_percentage,input_attribution:r.input_attribution??null,claimed_vat:r.claimed_vat??null,reviewed_by:r.reviewed_by,source_revision:r.source_revision,vat_rate_key:r.vat_rate_key,vat_difference_reason:r.vat_difference_reason,income_treatment:r.income_treatment,applied_rate:r.applied_rate,prior_period_credit:r.prior_period_credit,credit_check_current:r.credit_check_current,credit_claim_evidence:r.credit_claim_evidence}))};
+  const total=summary.rows.length,rows=sourcePage===undefined?summary.rows:summary.rows.slice(sourcePage*limit,(sourcePage+1)*limit);
+  const paging=sourcePage===undefined?{}:{source_page:{page:sourcePage,page_size:limit,total,has_more:(sourcePage+1)*limit<total,
+   has_non_etims:summary.rows.some((row:any)=>row.dataset==='Non-eTIMS')}};
+  return {self_approval_available,...paging,self_approval,case:sourcePage===undefined?c:record,credits_claimed:await tx`select * from erp_private.tax_credit_claimed(${c.case_id}::uuid)`,snapshots:await tx`select snapshot_id,snapshot_no,stage,taken_by,taken_at,rules_status,source_totals,source_row_count,source_hash,credits_claimed from erp_private.tax_computation_snapshots where case_id=${c.case_id} order by snapshot_no`,...summary,...(frozen?{result:frozen.result||c.result,source_application:frozen.source_application||summary.source_application,applied_rates:frozen.applied_rates||summary.applied_rates,profile:frozen.profile||summary.profile,reconciliation:frozen.reconciliation||summary.reconciliation}:{}),rows:rows.map((r:any)=>({row_id:r.row_id,revision:r.revision,dataset:r.dataset,source_row:r.source_row,normalized:r.normalized,route:r.route,category_code:r.category_code,account_code:r.account_code,account_name:r.account_name,catalog_version:r.catalog_version,parent_row_id:r.parent_row_id,first_use_date:r.first_use_date,first_use_status:r.first_use_status,decision:r.decision,deductible_percentage:r.deductible_percentage,input_attribution:r.input_attribution??null,claimed_vat:r.claimed_vat??null,reviewed_by:r.reviewed_by,source_revision:r.source_revision,vat_rate_key:r.vat_rate_key,vat_difference_reason:r.vat_difference_reason,income_treatment:r.income_treatment,applied_rate:r.applied_rate,prior_period_credit:r.prior_period_credit,credit_check_current:r.credit_check_current,credit_claim_evidence:r.credit_claim_evidence}))};
  }
+ const c=one(await tx`select * from erp_private.tax_cases where case_id=${caseId} and deleted_at is null for update`);
+ await tx`select pg_advisory_xact_lock(hashtextextended(${c.project_id+':tax'},0))`;
  fresh(c,p);
  if(p.action==='tax_save'||p.action==='tax_preview'){
   if(!['Draft','Returned'].includes(c.status))fail(400,'Only a draft or returned case can be changed.');if(c.prepared_by!==a.staff_id)fail(403,'The assigned preparer must update the computation.');

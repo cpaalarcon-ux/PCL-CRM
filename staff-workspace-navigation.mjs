@@ -33,6 +33,13 @@ export function needsWorkspaceConfirmation(from,to,data){
  return (relatedArea[from.view]||from.view)!==(relatedArea[to.view]||to.view);
 }
 
+// Home is the shared landing. Record pages stay in their owning section.
+export function switchesWorkspaceSection(from,to){
+ const current=relatedArea[from.view]||from.view;
+ const next=relatedArea[to.view]||to.view;
+ return current!=='home'&&current!==next;
+}
+
 export function workspaceRecordMatches(record,scope,data){
  if(!scope)return true;
  if(scope.kind==='client'&&record.client_id)return record.client_id===scope.id;

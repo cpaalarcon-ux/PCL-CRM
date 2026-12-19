@@ -20,7 +20,7 @@ test('Smart Back: filter a project by period, open a task, press Back, land on t
  assert.ok($('.detail-return .workspace-header'),'the header sits in the same sticky bar as Back');assert.equal(document.querySelectorAll('#content .workspace-header').length,1);assert.equal($('.detail-return').firstElementChild.dataset.returnBack,'1','Back stays first');
  assert.match($('.workspace-header').textContent,/Fictional client/);assert.match($('.workspace-header').textContent,/Fictional VAT Project/);assert.match($('.workspace-header').textContent,/Monthly · 2026-10-01/);assert.match($('.workspace-header .status-badge').textContent,/Pending/);
  await click('[data-return-back]');
- assert.equal(location.hash,'#project='+id(3));
+ assert.equal(location.hash,'#project='+id(3)+'&period='+oct);
  assert.equal($('#content [name=workPeriod]').value,oct,'the period filter is still October');
  const again=[...document.querySelectorAll('#content .task-title')].map(x=>x.textContent);assert.ok(again.some(x=>/Upload weekly purchases/.test(x)));assert.ok(!again.some(x=>/September bank review/.test(x)));
  assert.ok(document.activeElement?.matches?.('[data-task-row],[data-open-task],.task-title,[data-task],#greeting')||document.activeElement===document.body,'focus returns to the task that was opened, moves to the page heading, or stays on the page');

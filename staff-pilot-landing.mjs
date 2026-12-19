@@ -1,3 +1,4 @@
+import {createWorkspaceAccessMonitor,clearOwnedWorkspaceCaches,showAccessReload,sameAccessContext} from './staff-workspace-access-monitor.mjs';
 import {retryWorkspaceRead,WORKSPACE_READ_TIMEOUTS} from './staff-workspace-read-policy.mjs';
 import {createStaffSession,watchStaffActivity} from './staff-session.mjs?v=20261103-idle-timeout-v1';
 import {WORKSPACE_AREAS,WORKSPACE_ROLES} from './staff-nav.mjs?v=20261211-people-v1&codes=1';
@@ -8,9 +9,17 @@ const esc=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&
 const date=new Intl.DateTimeFormat('en-GB',{timeZone:'Africa/Nairobi',day:'numeric',month:'short',year:'numeric'});
 const url=(name,value)=>'#'+new URLSearchParams({[name]:value});
 const link=(hash,label,classes)=>`<a class="${classes}" data-open-workspace href="${esc(hash)}">${label}</a>`;
+const recordWorkspaces={client:'clientfile',project:'projects',task:'task',communication:'communications',invoice:'finance',
+ creditnote:'finance',receipt:'finance',taxcase:'tax',audit:'audit',document:'documents'};
+export function landingRecordWorkspace(route){
+ const key=Object.keys(recordWorkspaces).find(name=>route.has(name));
+ return key?recordWorkspaces[key]:null;
+}
 
-function paintWork(work){
+function paintWork(work,{pending=false,failed=false}={}){
  const details=link('#view=home','Open full dashboard','link');
+ if(pending)return `<section class="card"><h2>My Work</h2><p role="status">Loading your work summary…</p>${details}</section>`;
+ if(failed)return `<section class="card"><h2>My Work</h2><p role="status">Could not load your work summary.</p><button type="button" data-landing-work-retry>Retry</button> ${details}</section>`;
  if(!work)return `<section class="card"><h2>My workspace</h2>${details}</section>`;
  const rows=work.tasks.map(t=>`<div class="home-exception-row"><div><b>${esc(t.task_name)}</b><small>${esc(t.project_name)} · ${esc(t.status)} · ${t.due_at?esc(date.format(new Date(t.due_at))):'No due date'}</small></div>${link(url('task',t.task_id),'Open task','link')}</div>`).join('');
  return `<section class="home-summary-metrics" aria-label="My work summary">
@@ -25,12 +34,14 @@ function paintWork(work){
  </section>`;
 }
 
-export async function mountStaffLanding({send,notice,openFullWorkspace,reportWorkspaceError,sessionEnded,started,mode}){
+export async function mountStaffLanding({send,notice,openFullWorkspace,reportWorkspaceError,sessionEnded,started,mode,uploadFile}){
  const events=new AbortController();
  const hiddenUntilOpen=[$('.workspace-search')];
- let data,stopWatching,heartbeatTimer,attendance=null,changingFirm=0,opening=false;
+ let messengerModule,messengerContext,messenger;
+ let data,workRead,stopWatching,accessTimer,heartbeatTimer,attendance=null,changingFirm=0,opening=false,accessBlocked=false;
  const session=createStaffSession({storage:localStorage,send,onEnd:message=>{
   clearWorkspaceTiming();
+  messengerModule?.releaseGlobalMessenger(messengerContext);
   dispose();
   document.body.classList.remove('workspace-active');
   $('#workspace').hidden=true;
@@ -45,48 +56,99 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
  };
  function dispose(){
   events.abort();
+  messengerModule?.releaseGlobalMessenger(messengerContext);
   pauseActivity();
   hiddenUntilOpen.forEach(element=>{element.hidden=false;});
   setNav(false);
  }
  function pauseActivity(){
   stopWatching?.();
-  clearInterval(heartbeatTimer);
+  window.clearInterval(heartbeatTimer);window.clearInterval(accessTimer);
  }
  function watchActivity(){
   const stop=watchStaffActivity(session);
   if(events.signal.aborted){stop();return;}
   stopWatching=stop;
+  accessTimer=window.setInterval(checkLandingAccess,30000);
   if(data.me.allowed_areas.includes('time_hr')){
-   heartbeatTimer=setInterval(()=>void trackPresence(),60000);
+   heartbeatTimer=window.setInterval(()=>void trackPresence(),60000);
    void trackPresence();
   }
  }
- async function request(payload,timeoutMs=WORKSPACE_READ_TIMEOUTS[payload.action]||15000){
+ function lockLandingAccess(){
+  if(accessBlocked||events.signal.aborted)return;accessBlocked=true;pauseActivity();
+  messengerModule?.releaseGlobalMessenger(messengerContext);$('#workspace').hidden=true;showAccessReload(document);
+ }
+ const monitor=createWorkspaceAccessMonitor({current:()=>events.signal.aborted||opening||accessBlocked?null:data?.access_context,read:()=>request({action:'workspace_context'}),onChange:lockLandingAccess});
+ function checkLandingAccess(){if(!document.hidden&&!opening&&!accessBlocked)void monitor.check();}
+ async function request(payload,options={}){
+  if(accessBlocked)throw Error('Workspace access changed. Reload before continuing.');
+  const {timeoutMs=WORKSPACE_READ_TIMEOUTS[payload.action]||15000,blob=false}=typeof options==='number'?{timeoutMs:options}:options;
   let firstSession;
   return retryWorkspaceRead(payload,async()=>{
    const context=await session.beforeRequest();
    if(firstSession&&firstSession!==context.session_id)throw Error('Your session changed. Please open the workspace again.');
    firstSession=context.session_id;
    try{
-    const result=await send(payload,{headers:context.headers,timeoutMs});
+    const result=await send(payload,{headers:context.headers,timeoutMs,blob});
     session.accept(context);
     return result;
    }catch(error){
     session.reject(context,error);
     throw error;
    }
-  });
+  },{enabled:!blob});
+ }
+ async function startMessenger(open=false){
+  if(!data.me.can_open_messenger||events.signal.aborted||accessBlocked)return;
+  try{
+   messengerModule??=await import('./staff-global-messenger.mjs');
+   if(events.signal.aborted||opening||!session.check())return;
+   messengerContext??={
+    data:()=>events.signal.aborted?null:data,
+    request,notice,
+    openTask:id=>void openSection(url('task',id)),
+    openProject:id=>void openSection(url('project',id)),
+    canFollowup:()=>false, // work-linked followups are enabled by the full workspace adapter
+    uploadMessenger:async(attachment,channelId,options)=>{
+     const form=new FormData();
+     form.set('file',attachment.file);form.set('attachment_id',attachment.id);form.set('channel_id',channelId);
+     const context=await session.beforeRequest();
+     try{const result=await uploadFile(form,context.headers,options);session.accept(context);return result;}
+     catch(error){session.reject(context,error);throw error;}
+    }
+   };
+   messenger=messengerModule.bindGlobalMessenger(messengerContext,true);
+   if(open)messenger.open();
+  }catch{if(open)notice('PCL Messenger could not load. Retry without leaving Home.',true);}
  }
  async function trackPresence(){
   if(!opening&&session.active)try{attendance=(await request({action:'presence_heartbeat'})).attendance;}catch{/* Presence can recover on the next heartbeat. */}
  }
+ function paintWorkSummary(failed=false){
+  $('#content').innerHTML=paintWork(data.my_work,{pending:!failed&&data.my_work_pending,failed});
+ }
+ async function loadWorkSummary(){
+  const before=data;
+  if(!before.my_work_pending||workRead===before||opening||events.signal.aborted||accessBlocked)return;
+  workRead=before;
+  paintWorkSummary();
+  try{
+   const next=await request({action:'workspace_landing',firm_id:before.firm_id||undefined,defer_my_work:false});
+   if(data!==before||events.signal.aborted||accessBlocked)return;
+   if(before.access_context&&!sameAccessContext(before.access_context,next.access_context)){lockLandingAccess();return;}
+   data={...before,my_work:next.my_work,my_work_pending:false};
+   if(!opening)paintWorkSummary();
+  }catch{
+   if(data===before&&!opening&&!events.signal.aborted&&!accessBlocked)paintWorkSummary(true);
+  }finally{if(workRead===before)workRead=null;}
+ }
  function paint(){
-  const {me,firms,firm_id,uat_client_scope,my_work}=data,areas=WORKSPACE_AREAS.filter(item=>me.allowed_areas.includes(item.area));
+  const {me,firms,firm_id,uat_client_scope}=data,areas=WORKSPACE_AREAS.filter(item=>me.allowed_areas.includes(item.area));
   $('#roleLabel').textContent=`${WORKSPACE_ROLES[me.category_code]} · ${me.login_id}`;
   $('#greeting').textContent='My workspace';
   $('#account').innerHTML=`<span>${esc(me.full_name)}</span><button type="button" data-landing-signout>Sign out</button>`;
-  $('#messenger').innerHTML=me.can_open_messenger?'<button type="button" class="messenger-button" data-landing-messenger>PCL Messenger</button>':'';
+  if(!messenger?.isMounted())$('#messenger').innerHTML=me.can_open_messenger?'<button type="button" class="messenger-button" data-landing-messenger>PCL Messenger</button>':'';
   $('#firmFilter').replaceChildren(new Option('All authorised firms',''),...firms.map(f=>new Option(`${f.firm_code} · ${f.legal_name}`,f.firm_id)));
   $('#firmFilter').value=firm_id||'';
   $('.firm-picker').hidden=me.category_code==='INTERN';
@@ -96,14 +158,13 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
   $('#areasHome').hidden=true;
   $('#sideNav').innerHTML=`<a class="side-item" href="#view=home" aria-current="page"><span class="side-icon" aria-hidden="true">⌂</span><span class="side-label">Home</span></a>`+areas.map(a=>link(url('view',a.view),`<span class="side-icon" aria-hidden="true">${a.icon}</span><span class="side-label">${esc(a.title)}</span>`,'side-item')).join('');
   $('#nav').innerHTML=areas.length?'':'<p class="empty">No workspace areas are assigned to this account.</p>';
-  $('#content').innerHTML=paintWork(my_work);
+  paintWorkSummary();
  }
  async function openSection(hash,signOut=false,openMessenger=false){
-  if(opening||events.signal.aborted||!session.check())return;
+  if(opening||events.signal.aborted||accessBlocked||!session.check())return;
   const sectionStarted=performance.now();
   const route=new URLSearchParams(hash.slice(1));
-  const area=WORKSPACE_AREAS.find(item=>item.view===route.get('view'))?.view||
-   (route.has('client')?'clientfile':route.has('project')?'projects':route.has('task')?'task':route.has('communication')?'communications':'home');
+  const area=WORKSPACE_AREAS.find(item=>item.view===route.get('view'))?.view||landingRecordWorkspace(route)||'home';
   opening=true;
   changingFirm++;
   pauseActivity();
@@ -112,7 +173,7 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
   const previousHash=location.hash;
   if(previousHash!==hash)history.pushState(null,'',hash);
   try{
-   await openFullWorkspace({firmId:data.firm_id||'',signOut,openMessenger});
+   await openFullWorkspace({firmId:data.firm_id||'',signOut,openMessenger,roleHint:data.me.category_code,backendRelease:data.access_context,leadAccess:data.me.allowed_areas.includes('leads')&&!data.me.restricted_rights?.includes('lead.view')});
    if(!signOut)recordAreaOpening({started:sectionStarted,role:data.me.category_code,area});
    if(!events.signal.aborted)dispose();
   }catch(error){
@@ -122,6 +183,9 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
    if(previousHash!==hash)history.replaceState(null,'',previousHash||location.pathname+location.search);
    opening=false;
    watchActivity();
+   void startMessenger();
+   if(data.my_work&&!$('#landingMyWork'))paintWorkSummary();
+   void loadWorkSummary();
    const needsRefresh=error?.phase==='module-import'||error?.code==='RELEASE_MISMATCH';
    notice((error?.code==='RELEASE_MISMATCH'?'A PCL Nexus update is available. Refresh to open your workspace.':openMessenger?'PCL Messenger could not load. You can stay on Home or retry.':'This workspace area could not load. You can stay on Home or retry.')+' Support code: '+code,true);
    const retry=document.createElement('button');
@@ -132,8 +196,11 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
   }
  }
 
- data=await request({action:'workspace_landing'});
+ data=await request({action:'workspace_landing',defer_my_work:true});
+ if(data.access_context)void clearOwnedWorkspaceCaches(data.access_context.build);
  if(events.signal.aborted)return {end:()=>{}};
+ // Canonical Home address; opening the global Messenger must not navigate.
+ if(!location.hash)history.replaceState(history.state,'','#view=home');
  paint();
  hiddenUntilOpen.forEach(element=>{element.hidden=true;});
  document.body.classList.add('workspace-active');
@@ -143,13 +210,14 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
  notice('');
  const options={capture:true,signal:events.signal};
  document.addEventListener('click',event=>{
-  const control=event.target.closest?.('[data-open-workspace],[data-landing-signout],[data-landing-messenger],#navToggle,#navBackdrop,#areasHome,#sideNav a[aria-current]');
+  const control=event.target.closest?.('[data-open-workspace],[data-landing-signout],[data-landing-messenger],[data-landing-work-retry],#navToggle,#navBackdrop,#areasHome,#sideNav a[aria-current]');
   if(!control||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
   event.preventDefault();
   event.stopImmediatePropagation();
   if(control.id==='navToggle'){setNav(!document.body.classList.contains('nav-open'));return;}
   if(control.id==='navBackdrop'){setNav(false);return;}
-  if(control.hasAttribute('data-landing-messenger')){void openSection('#view=home',false,true);return;}
+  if(control.hasAttribute('data-landing-messenger')){void startMessenger(true);return;}
+  if(control.hasAttribute('data-landing-work-retry')){void loadWorkSummary();return;}
   if(control.id==='areasHome'||control.matches('#sideNav a[aria-current]')){setNav(false);$('#areasLauncher').scrollIntoView?.();return;}
   if(control.hasAttribute('data-landing-signout')){
    if(attendance?.clock_in&&!attendance.clock_out)void openSection('#view=home',true);
@@ -167,10 +235,14 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
   const sequence=++changingFirm;
   if(opening)return;
   try{
-   const next=await request({action:'workspace_landing',firm_id:event.target.value});
-   if(sequence!==changingFirm||events.signal.aborted)return;
+   const next=await request({action:'workspace_landing',firm_id:event.target.value,defer_my_work:true});
+   if(sequence!==changingFirm||events.signal.aborted||accessBlocked)return;
+   if(data.access_context&&!sameAccessContext(data.access_context,next.access_context)){lockLandingAccess();return;}
    data=next;
+   if(!next.me.can_open_messenger)messengerModule?.releaseGlobalMessenger(messengerContext);
    paint();
+   void startMessenger();
+   void loadWorkSummary();
    notice('');
   }catch(error){
    if(sequence!==changingFirm||events.signal.aborted)return;
@@ -181,12 +253,17 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
  function openRequestedArea(){
   const route=new URLSearchParams(location.hash.slice(1));
   const view=route.get('view');
-  if(['task','project','client','communication'].some(key=>route.has(key))||(view&&view!=='home'))void openSection(location.hash);
+  if(landingRecordWorkspace(route)||(view&&view!=='home'))void openSection(location.hash);
  }
  window.addEventListener('hashchange',openRequestedArea,options);
+ window.addEventListener('focus',checkLandingAccess,options);document.addEventListener('visibilitychange',checkLandingAccess,options);
  watchActivity();
- // Let Home paint before importing the full workspace for a saved link.
- requestAnimationFrame(()=>requestAnimationFrame(openRequestedArea));
+ void startMessenger();
+ // An explicit saved link must not depend on animation frames: they may
+ // be suspended in a background tab. Home still activates no sections
+ // unless the address explicitly requests one.
+ queueMicrotask(()=>{openRequestedArea();void loadWorkSummary();});
  return {end:()=>{if(!events.signal.aborted)session.end();}};
 }
+
 
