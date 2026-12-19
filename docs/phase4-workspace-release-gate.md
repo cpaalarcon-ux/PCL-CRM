@@ -233,7 +233,7 @@ PR #627 uses its own staging backend and five fictional roles. It adds separate
 25-row register reads for Finance invoices, credit notes, receipts, advances,
 advance movements, recurring fees and budgets. The invoice summary counts all
 authorized records and preserves the previous-system amounts. Tax filing packs,
-calendar clients, due dates, notices and penalty journals are paged. Project
+calendar clients, due dates, notices, penalty journals and source-review rows are paged. Project
 details open through the scoped project read. Documents, correspondence, letters,
 support tickets, client activity, time entries and HR registers also have
 independent paged reads. Groups involving authorizations and financial calculations
@@ -241,7 +241,6 @@ keep the same invoker rights and review workflows.
 
 The release check still requires an exact-commit five-role run, including
 cross-firm invoice denial and a live fictional assignment expiry with the client
-draft sentinel preserved. Complete acceptance for the remaining client Contacts
-and KYC document views and the outstanding Messenger realtime and attachment
-scenarios before lifting the production gate. Shared staging and production must
+draft sentinel preserved. Verify the client Contacts and KYC document pages, saved private Messenger
+links, reconnection and attachment access before lifting the production gate. Shared staging and production must
 not be used for fixture writes.

@@ -436,6 +436,13 @@ try {
             await selected.waitFor({timeout:30000});
             await pane.waitFor({timeout:30000});
             if(group==='activity'&&views.includes('communications'))await page.locator('[aria-label="Client activity pages"]').waitFor({timeout:30000});
+            if(group==='kyc'){
+              await page.locator('[aria-label="Client file pages"]').waitFor({timeout:30000});
+              await page.locator('[data-cprofile-tab="documents"]').click();
+              await page.locator('#cppane[data-section="documents"] [aria-label="Client file pages"]').waitFor({timeout:30000});
+              await tab.click();
+              await pane.waitFor({timeout:30000});
+            }
             stage='client tab refresh '+group;
             await page.reload();
             await selected.waitFor({timeout:60000});
@@ -563,6 +570,70 @@ try {
       },{api,key,role,knownForeignDocument:permittedFictionalRecords.document,outsideInvoice});
       if(!denied.length||denied.some(status=>![403,404].includes(status)))throw Error('Unauthorised read did not fail closed');
       console.log('PASS '+role+': actual staging restricted/nonexistent record reads denied');
+      if(role==='SUPERVISOR'&&process.env.PCL_ISOLATED_STAGING==='true'){
+        stage='isolated Messenger identities';
+        const ids={PARTNER:'62700000-0000-4000-8000-000000000001',MANAGER:'62700000-0000-4000-8000-000000000002',SUPERVISOR:'62700000-0000-4000-8000-000000000003'};
+        if(ld.me.staff_id!==ids.SUPERVISOR)throw Error('Unexpected isolated Messenger recipient');
+        const post=async(payload,token)=>fetch(api,{method:'POST',headers:{'Content-Type':'application/json',apikey:key,Origin:origin,
+          ...(token?{Authorization:'Bearer '+token,'x-erp-activity-age-ms':'0'}:{})},body:JSON.stringify(payload)});
+        const readOk=async(response)=>{
+          const r=await response;if(!r.ok)throw Error('Staging Messenger returned HTTP '+r.status);return r.json();
+        };
+        const useRole=async name=>{
+          const auth=await readOk(post({action:'login',login_id:process.env['UAT_'+name+'_LOGIN'],password:process.env['UAT_'+name+'_PASSWORD']}));
+          const actor=await readOk(post({action:'workspace_context'},auth.access_token));
+          if(actor.category_code!==name||actor.staff_id!==ids[name])throw Error('Unexpected isolated Messenger account');
+          return auth.access_token;
+        };
+        const partner=await useRole('PARTNER'),other=await useRole('MANAGER');
+        const {channel}=await readOk(post({action:'discussion_open',kind:'Direct',staff_id:ids.SUPERVISOR},partner));
+        if(![channel.dm_low,channel.dm_high].includes(ids.PARTNER)||![channel.dm_low,channel.dm_high].includes(ids.SUPERVISOR)){
+          throw Error('Messenger fixture is outside the two authorized fictional accounts');
+        }
+        const marker='Isolated staging Messenger '+crypto.randomUUID(), channel_id=channel.channel_id;
+        stage='private Messenger denies a nonparticipant';
+        const forbidden=await post({action:'discussion_messages',channel_id},other);
+        if(![403,404].includes(forbidden.status))throw Error('A nonparticipant could open the conversation');
+        const send=(body,attachments=[])=>readOk(post({action:'discussion_send',channel_id,body,request_id:crypto.randomUUID(),attachment_ids:attachments},partner));
+        const first=await send(marker);
+        stage='saved Messenger link works before opening a section';
+        const address=new URL(pageURL);address.searchParams.set('conversation',channel_id);address.searchParams.set('uat_case','isolated-messenger');
+        const beforeWorkspace=workspaceReads;
+        await page.goto(address.toString());await waitHome();
+        await page.locator('#messengerTimeline').getByText(marker,{exact:true}).waitFor({timeout:45000});
+        if(workspaceReads!==beforeWorkspace||!first.message_id)throw Error('Messenger opened a workspace area');
+        await page.reload();
+        await page.locator('#messengerTimeline').getByText(marker,{exact:true}).waitFor({timeout:45000});
+        stage='Messenger receives after a disconnected browser reconnects';
+        const body='Queued while offline '+marker;
+        await context.setOffline(true);
+        try{await send(body);}finally{await context.setOffline(false);}
+        await page.locator('#messengerTimeline').getByText(body,{exact:true}).waitFor({timeout:60000});
+        stage='private Messenger attachment';
+        const id=crypto.randomUUID(),form=new FormData(),bytes=`reference,note
+UAT627,Fictional Messenger attachment
+`;
+        form.set('file',new Blob([bytes],{type:'text/csv'}),'uat-pr627-messenger.csv');
+        form.set('attachment_id',id);form.set('channel_id',channel_id);
+        await readOk(fetch(api,{method:'POST',headers:{apikey:key,Origin:origin,Authorization:'Bearer '+partner,'x-erp-activity-age-ms':'0','x-erp-upload-kind':'messenger'},body:form}));
+        await send('Attachment '+marker,[id]);
+        await page.locator('#messengerTimeline').getByRole('button',{name:/uat-pr627-messenger\.csv/}).last().waitFor({timeout:60000});
+        const download=await post({action:'discussion_attachment_download',attachment_id:id},other);
+        if(![403,404].includes(download.status))throw Error('A nonparticipant could download the attachment');
+        const recipientFile=await page.evaluate(async ({url,key,attachment})=>{
+          const session=JSON.parse(localStorage.getItem('pcl-staff-session-v2')||'null');
+          if(!session?.access_token)return null;
+          const response=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json',apikey:key,
+            Authorization:'Bearer '+session.access_token,'x-erp-activity-age-ms':'0'},
+            body:JSON.stringify({action:'discussion_attachment_download',attachment_id:attachment})});
+          return response.ok?await response.text():null;
+        },{url:api,key,attachment:id});
+        if(recipientFile!==bytes)throw Error('The authorized recipient could not download the original attachment');
+        if(workspaceReads!==beforeWorkspace)throw Error('Messenger loaded an unrelated section');
+        await page.locator('#messengerPanel [data-msgr="close"]').click();
+        await openSection('tax');await loaded('tax');
+        console.log('PASS SUPERVISOR: saved private Messenger link, reconnect, attachment and nonparticipant denials.');
+      }
       stage='version-owned cache cleanup';
       await page.evaluate(()=>{localStorage.setItem('pcl-nexus-cache-release','old-uat-build');localStorage.setItem('pcl-nexus:record-cache:uat','synthetic');localStorage.setItem('pcl-nexus-uat-draft-sentinel','preserve');});
       await goHome('cache-'+role);await page.waitForFunction(()=>localStorage.getItem('pcl-nexus:record-cache:uat')===null&&localStorage.getItem('pcl-nexus-uat-draft-sentinel')==='preserve',{},{timeout:30000});

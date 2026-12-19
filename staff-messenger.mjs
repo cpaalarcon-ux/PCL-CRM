@@ -200,11 +200,12 @@ export function createMessenger(ctx){
   body.innerHTML=html;body.scrollTop=top;
   if(focused)Array.from(body.querySelectorAll('[data-msgr="open"]')).find(b=>b.dataset.id===focused)?.focus({preventScroll:true});
  }
+ const conversationActions=c=>callButtons(c)+muteButton(c.channel_id)+'<button type="button" class="messenger-icon" data-msgr="copy-conversation" aria-label="Copy conversation link">Copy link</button>';
  function threadView(){
   const c=state.thread?.channel;
   if(!c)return header('Opening conversation','',true)+'<p class="messenger-empty" role="status">Loading messages…</p>';
   const sub=c.kind==='Group'?`Group · ${state.thread.members?.length||0} members`:kindLabel(c);
-  return `<div id="messengerThreadHead">${header(label(state.thread.listing||c),sub,true,callButtons(c)+muteButton(c.channel_id))}</div>
+  return `<div id="messengerThreadHead">${header(label(state.thread.listing||c),sub,true,conversationActions(c))}</div>
    ${sourceMessage?'<div class="messenger-actions"><button type="button" data-msgr="latest">Jump to latest messages</button></div>':''}
    <div class="messenger-thread-frame"><div class="messenger-messages" id="messengerMessages" tabindex="0" aria-label="Conversation messages"><div id="messengerTimeline"></div></div>
    <button type="button" id="messengerNewMessages" class="messenger-new-messages" data-msgr="bottom" hidden>↓ New messages</button></div>
@@ -691,7 +692,17 @@ export function createMessenger(ctx){
   if(a==='toasts'){prefs.toasts=!prefs.toasts;savePrefs(prefs,undefined,prefsFor);if(!prefs.toasts)toaster.clear();paintAlertPrefs();document.querySelector('[data-msgr="toasts"]')?.focus();return;}
   if(a==='desktop'){if(prefs.desktop){prefs.desktop=false;savePrefs(prefs,undefined,prefsFor);void push.disable();paintAlertPrefs();document.querySelector('[data-msgr="desktop"]')?.focus();return;}const answer=await toaster.requestDesktop();prefs.desktop=answer==='granted';savePrefs(prefs,undefined,prefsFor);if(answer!=='granted')notice(answer==='denied'?'Desktop notifications are blocked. Allow them in your browser site settings.':'Desktop notifications were not turned on.');else if(push.supported){try{const r=await push.sync(prefs);notice(r==='on'?'Desktop notifications are on, also when the ERP is closed.':'Desktop notifications are on while the ERP is open. Background notifications are not set up on the server yet.');}catch{notice('Desktop notifications are on while the ERP is open. Background notifications could not be turned on in this browser.');}}paintAlertPrefs();document.querySelector('[data-msgr="desktop"]')?.focus();return;}
   if(a==='mute-chat'){if(prefs.muted[id])delete prefs.muted[id];else prefs.muted[id]=true;savePrefs(prefs,undefined,prefsFor);void push.prefsChanged(prefs);paintBody();const head=document.querySelector('#messengerThreadHead');
-   if(head){head.innerHTML=header(label(state.thread.listing),kindLabel(state.thread.channel),true,callButtons(state.thread.channel)+muteButton(id));head.querySelector('[data-msgr="mute-chat"]')?.focus();}return;}
+   if(head){head.innerHTML=header(label(state.thread.listing),kindLabel(state.thread.channel),true,conversationActions(state.thread.channel));head.querySelector('[data-msgr="mute-chat"]')?.focus();}return;}
+  if(a==='copy-conversation'){
+   const channel=state.thread?.channel?.channel_id;
+   if(!channel)return;
+   const link=new URL(window.location.pathname,window.location.origin);
+   link.searchParams.set('conversation',channel);
+   if(sourceMessage)link.searchParams.set('message',sourceMessage);
+   try{await navigator.clipboard.writeText(link.toString());report('Conversation link copied.');}
+   catch{report('The browser could not copy the conversation link.');}
+   return;
+  }
   if(a==='call-audio'||a==='call-video'){const c=state.thread?.channel;if(c)return calls.start(c.channel_id,a==='call-video'?'video':'audio',label(state.thread.listing||c));return;}
   if(a==='tab')return showList(id);
   if(a==='open')return openChannel(id);
@@ -828,6 +839,10 @@ export function createMessenger(ctx){
   if(prefs.desktop&&push.supported)await push.sync(prefs,{quiet:true});
   const url=new URL(window.location.href),chat=url.searchParams.get('chat');
   if(chat&&/^[0-9a-f-]{36}$/i.test(chat)){url.searchParams.delete('chat');window.history.replaceState(window.history.state,'',url.pathname+url.search+url.hash);toggle(true);void openChannel(chat);}
+  const conversation=url.searchParams.get('conversation'),message=url.searchParams.get('message');
+  if(conversation&&/^[0-9a-f-]{36}$/i.test(conversation)){
+   toggle(true);void openChannel(conversation,message&&/^[0-9a-f-]{36}$/i.test(message)?message:null);
+  }
   const socialChat=url.searchParams.get('social');
   if(socialChat&&/^[0-9a-f-]{36}$/i.test(socialChat)&&social.allowed()){url.searchParams.delete('social');window.history.replaceState(window.history.state,'',url.pathname+url.search+url.hash);toggle(true);await showList('social');void social.open(socialChat);}
  }

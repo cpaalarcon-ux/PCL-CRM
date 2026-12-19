@@ -13,7 +13,7 @@ const routeSections=route=>(route.view==='clientfile'?clientProfileReadPlan(rout
  if(route.view==='finance'&&key==='finance_registers')return false;
  if(route.view==='tax'&&key==='tax_registers')return false;
  if(route.view==='communications'&&['communications_registers','contact_register'].includes(key))return false;
- if(route.view==='clientfile'&&route.profileTab==='activity')return false;
+ if(route.view==='clientfile'&&['activity','contacts','documents'].includes(route.profileTab))return false;
  if(route.view==='time'&&['timesheet_register','people_registers'].includes(key))return false;
  if(route.view==='leads'&&key==='lead_registers')return false;
  if(route.view==='audit'&&key==='document_register')return false;
@@ -198,7 +198,8 @@ async function request(p,{auth=true,...options}={}){
   try{const value=await send(p,{...options,headers:ctx.headers,timeoutMs:options.timeoutMs||WORKSPACE_READ_TIMEOUTS[action]||0});session.accept(ctx);return value;}
   catch(cause){session.reject(ctx,cause);throw cause;}
  },{enabled:!options.file&&!options.blob&&!options.uploadKind});if(/^(?:kra_|incoming_)/.test(String(p?.action||''))||options.uploadKind==='incoming')cardFacts.at=0;if(/^(?:compliance_|edd_|kyc_|engagement_|project_|client_save|client_setup_|client_status_policy_set)/.test(String(p?.action||'')))cardFacts.at=0;
-  for(const section of sectionsAffectedByMutation(action,options)){sectionLoadedAt.delete(section);if(section==='document_register')documentPage=null;if(section==='finance_registers')suite.invalidateInvoicePage();if(section==='tax_registers')suite.invalidateTaxCasePage();if(section==='communications_registers')suite.invalidateCommunicationPage();if(['communications_registers','kyc_detail_register'].includes(section))clientActivityPage=null;if(section==='timesheet_register')v6.invalidateTimesheetPage();if(section==='people_registers')suite.invalidatePeoplePage();}
+  for(const section of sectionsAffectedByMutation(action,options)){sectionLoadedAt.delete(section);if(section==='document_register')documentPage=null;if(section==='finance_registers')suite.invalidateInvoicePage();if(section==='tax_registers')suite.invalidateTaxCasePage();if(section==='communications_registers')suite.invalidateCommunicationPage();if(['communications_registers','kyc_detail_register'].includes(section))clientActivityPage=null;
+  if(['contact_register','document_register','kyc_detail_register'].includes(section))profileRegister=null;if(section==='timesheet_register')v6.invalidateTimesheetPage();if(section==='people_registers')suite.invalidatePeoplePage();}
   if(/^incoming_(accept|archive|kyc_approve|choose_client|set_handling)$/.test(String(p?.action||''))||options.uploadKind==='incoming')setTimeout(()=>refreshNavBadges(true),500);{const again=alreadyImportedNote(result,action);if(again)setTimeout(()=>notice(again),0);}return result;}
  catch(cause){error=true;if(!['workspace','workspace_landing','workspace_section','workspace_context','release_info'].includes(action)&&isConnectionDrop(cause))throw Object.assign(Error(connectionDropMessage(action)),{cause,connection_dropped:true});throw cause;}
  finally{if(started!==null&&data?.me.staff_id===staffId)recordWorkspaceTiming(action,{started,role,area,error});}
@@ -751,6 +752,45 @@ function readClientActivity(clientId,previousPage=0){
  })();
  return state;
 }
+const profileRegisters={
+ contacts:[['contacts','Contacts','contact_register','clients','contacts.view'],['owners','Directors, partners and owners','kyc_detail_register','clients','kycfile.view']],
+ documents:[['evidence','Evidence','kyc_detail_register','clients','kycfile.view'],['permanent_files','Permanent File','document_register','documents','files.view'],['other_files','Other client files','document_register','documents','files.view']]
+};
+let profileRegister=null;
+function getProfileRegister(client,tab){
+ const available=profileRegisters[tab].filter(([, , , area,right])=>canArea(area)&&!(data.me.restricted_rights||[]).includes(right));
+ if(!available.length)return {available,result:null,error:'No registers are available on this tab.'};
+ if(profileRegister?.snapshot!==data||profileRegister.client!==client||profileRegister.tab!==tab){
+  profileRegister={snapshot:data,tab,client,register:available[0][0],page:0,query:'',options:false,result:null,error:'',pending:false};
+ }
+ const state=profileRegister;state.available=available;
+ if(state.result||state.pending||state.error)return state;
+ state.pending=true;
+ const target=available.find(([kind])=>kind===state.register);
+ if(!target){state.error='This register is unavailable.';state.pending=false;return state;}
+ void (async()=>{
+  try{
+   const result=await request({action:'workspace_section',section:target[2],kind:'client_profile_page',register:state.register,
+    client_id:state.client,page:state.page,query:state.query,options:state.options});
+   if(profileRegister!==state||data!==state.snapshot||accessBlocked)return;
+   if(!sameSectionAccess(state.snapshot,result)||!sameWorkspaceRelease(result,document.documentElement.dataset.releaseCommit,document.documentElement.dataset.build)){
+    lockWorkspaceAccess();return;
+   }
+   const list=result.client_profile_page;
+   if(list?.client_id!==state.client||list.register!==state.register||list.page!==state.page||list.page_size!==25||
+      list.query!==state.query||!Array.isArray(list.rows)||list.rows.length>25||!Number.isInteger(list.total)||list.total<0||
+      typeof list.has_more!=='boolean'||!Array.isArray(list.routing))throw Error('The client file did not return the requested page.');
+   state.result=list;
+  }catch(error){if(profileRegister===state)state.error=error.message;}
+  finally{state.pending=false;if(profileRegister===state&&data===state.snapshot&&view==='clientfile'&&clientTab===state.tab&&!accessBlocked)render();}
+ })();
+ return state;
+}
+function changeProfileRegister(values){
+ const current=profileRegister;
+ if(!current||current.snapshot!==data||current.client!==selectedClient||current.tab!==clientTab)return;
+ profileRegister={...current,...values,result:null,error:'',pending:false};render();
+}
 function renderClientProfile(){
  const c=data.clients.find(x=>x.client_id===selectedClient);let progress=null,step=null,status=null;
  if(!c){
@@ -761,7 +801,9 @@ function renderClientProfile(){
  if(c&&isLeader()){const missing=c.details_visible?clientMissing(c):[],stagedTB=c.staged_tb??data.documents.some(d=>d.client_id===c.client_id&&d.import_purpose==='Opening TB'&&!d.archived_at&&!d.deleted_at);progress=clientProgress({client:c,missing,compliance:(data.suite?.compliance||[]).find(x=>x.client_id===c.client_id),contacts:(data.suite?.contacts||[]).filter(x=>x.client_id===c.client_id),taxProfiles:data.suite?.tax_profiles||[],readiness:clientMappingReadiness?.get(c.client_id),stagedTB,registerFacts:c});step=nextStep(progress);void ensureCardFacts([c.client_id]);status=cardStatus(progress,{flags:cardFlags.get(c.client_id)||null,meta:(clientPage?.rows||[]).find(r=>r.client_id===c.client_id)||null,wr:workReadyOf(c.client_id)});}
  const activity=clientTab==='activity'&&c?.details_visible&&Array.isArray(data.workspace_sections)&&canArea('communications')
   ?readClientActivity(c.client_id,clientActivityPage?.snapshot===data&&clientActivityPage.clientId===c.client_id?clientActivityPage.page:0):null;
- return clientProfile({category:data.me.category_code,data,activity,clientId:selectedClient,tab:clientTab,esc,shortDate,badge,staffName,structureLabel,progress,status,step,leader:isLeader(),wr:c?workReadyOf(c.client_id):undefined,requireChart:workReadyChart});
+ const register=c?.details_visible&&Array.isArray(data.workspace_sections)&&Object.hasOwn(profileRegisters,clientTab)
+  ?getProfileRegister(c.client_id,clientTab):null;
+ return clientProfile({category:data.me.category_code,data,activity,register,clientId:selectedClient,tab:clientTab,esc,shortDate,badge,staffName,structureLabel,progress,status,step,leader:isLeader(),wr:c?workReadyOf(c.client_id):undefined,requireChart:workReadyChart});
 }
 async function removeImportSource(documentId,after){const d=findWorkspaceDocument(documentId);if(!d){notice('That upload is no longer available. Refresh and try again.',true);return;}let bank=null;if(d.project_id){try{bank=(await request({action:'delete_redo_plan',project_id:d.project_id,document_id:d.document_id})).bank||null;}catch{bank=null;}}if(bank&&!bank.allowed){modal('This bank statement cannot be removed',`<div class="form-grid">${bankRemovalHtml(bank,esc)}</div>`);return;}modal('Remove incorrect import upload',form(bankRemovalHtml(bank,esc)+`<p class="info full"><b>${esc(d.file_name)}</b><br>This removes the source and its imported rows from active mapping. It does not permanently delete the file, imported data or accounting history. They remain available in Archived sources. If any row has been mapped, reviewed or posted, a Partner or Manager must archive it as a controlled correction.</p><label class="full">Why is this upload being removed? *<textarea name="reason" required minlength="3" maxlength="1000" placeholder="For example, the wrong client workbook was uploaded"></textarea></label><label class="full"><input name="confirm_remove" type="checkbox" required> I confirm this is the wrong upload and want to remove it from active mapping.</label>`,'Confirm removal'),f=>request({action:'document_archive',document_id:d.document_id,reason:f.get('reason'),confirmed:f.has('confirm_remove')}),result=>{documentKind='Archived sources';render();notice(`Removed from active mapping. ${result.retained_rows||0} imported row(s) and the original file remain available in Archived sources.`);if(after)after();});}
 function stageOpeningTB(clientId){const c=data.clients.find(x=>x.client_id===clientId);if(!c)return;const firms=data.client_firms.filter(x=>x.client_id===clientId),firmId=firms.length===1?firms[0].firm_id:'';upload({openingTB:true,client_id:clientId,firm_id:firmId});}
@@ -1245,6 +1287,11 @@ document.addEventListener('toggle',event=>{
  if(panel.id==='homeWorkQueueList'&&panel.open&&panel.isConnected&&view==='home'&&data?.me.category_code==='ASSISTANT'&&!panel.querySelector('[data-wq-bound]'))void workQueue.mount();
 },true);
 document.addEventListener('submit',event=>{
+ if(!event.target.matches?.('[data-client-file-search]'))return;
+ event.preventDefault();const query=String(new FormData(event.target).get('query')||'').trim();
+ changeProfileRegister({query,page:0});
+});
+document.addEventListener('submit',event=>{
  if(!event.target.matches?.('[data-document-search]'))return;
  event.preventDefault();documentQuery=String(new FormData(event.target).get('query')||'').trim();
  documentPage=null;documentPageIndex=0;render();
@@ -1306,6 +1353,17 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button,a[d
  if(b.dataset.new){({client:()=>editClient(),staff:()=>editStaff(),project:()=>v6.editProject(),task:()=>v6.newTask(),upload:()=>upload(documentUploadScope()),firm:()=>modal('Add handling firm',form(field('firm_code','Firm code *','','text','required maxlength="16"')+field('legal_name','Registered legal name *','','text','required maxlength="200"')),f=>request({...Object.fromEntries(f),action:'firm_save'}))}[b.dataset.new])();}
  if(b.dataset.clientSetup)await improvements.client(b.dataset.clientSetup);
  if(b.dataset.setupGuide)await setupGuide.open(b.dataset.setupGuide);
+ if(b.hasAttribute('data-client-file-register')){
+  const register=b.dataset.clientFileRegister;
+  if(profileRegister?.available.some(([kind])=>kind===register))changeProfileRegister({register,page:0,query:'',options:false});
+  return;
+ }
+ if(b.hasAttribute('data-client-file-page')){
+  const page=Number(b.dataset.clientFilePage);
+  if(Number.isInteger(page)&&page>=0&&page<=10000)changeProfileRegister({page});
+  return;
+ }
+ if(b.hasAttribute('data-client-file-routing')){changeProfileRegister({options:true});return;}
  if(b.hasAttribute('data-client-activity-page')){
   const page=Number(b.dataset.clientActivityPage);
   if(view==='clientfile'&&clientTab==='activity'&&Number.isInteger(page)&&page>=0&&page<=10000){

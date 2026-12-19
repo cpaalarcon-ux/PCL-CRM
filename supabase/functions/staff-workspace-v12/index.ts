@@ -1,3 +1,4 @@
+import {clientProfileRegisterRights,readClientProfilePage} from './client-profile-pages.ts';
 import {peoplePageRights,readPeoplePage} from './people-pages.ts';
 import {financeRegisterRights,readFinanceRegisterPage} from './finance-register-page.ts';
 import {readFinanceInvoicePage} from './finance-invoice-page.ts';
@@ -775,6 +776,25 @@ async function action(id:any,p:any){
     }
     const result=await measureWorkspaceRead(a.category_code,'lead_page',()=>readWorkspaceLeadPage(tx,{page,stage,query,firmId,clientIds}));
     return {...context,suite:{leads:result.leads},lead_page:{page,page_size:25,stage,query,firm_id:firmId,total:result.total,counts:result.counts,has_more:result.has_more}};
+   }
+   if(p.kind==='client_profile_page'&&['contact_register','document_register','kyc_detail_register'].includes(section)){
+    const page=p.page,client=uuid(p.client_id),register=p.register,query=p.query??'';
+    const leader=['PARTNER','MANAGER'].includes(a.category_code);
+    const registerSection={contacts:'contact_register',owners:'kyc_detail_register',evidence:'kyc_detail_register',
+     permanent_files:'document_register',other_files:'document_register'} as Record<string,string>;
+    if(typeof register!=='string'||registerSection[register]!==section||!Number.isInteger(page)||page<0||page>10000||
+       typeof query!=='string'||query.length>150)fail(400,'Invalid client file register or page.');
+    if(!areas.includes('clients')||off.includes('client.view')||off.includes(clientProfileRegisterRights[register]))deny();
+    if(!leader){
+     const ref=await readWorkspaceHistory(tx,a,'scope_only');
+     const visible=scopeWorkspaceRecords(filterWorkspaceAccess({me:{},suite:{},...ref},areas),a.category_code,a.staff_id);
+     if(!visible.projects?.some((project:any)=>project.client_id===client))deny();
+    }
+    const fileAccess=areas.includes('documents')&&!off.includes('files.view');
+    const result=await measureWorkspaceRead(a.category_code,'client_profile_page',()=>readClientProfilePage(tx,{
+     client,register,page,query,fileAccess,kycAccess:!off.includes('kycfile.view'),options:leader&&p.options===true
+    }));
+    return {...context,client_profile_page:{...result,client_id:client,register,query}};
    }
    if(section==='people_registers'&&p.kind==='people_page'){
     const page=p.page,register=p.register;
