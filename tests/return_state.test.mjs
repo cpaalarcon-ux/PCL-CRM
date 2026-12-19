@@ -13,6 +13,9 @@ test('workspaceRoute reads a valid returnTo and drops a bad one',()=>{
  assert.deepEqual(workspaceRoute('#task=abc&returnTo=project%3Dp1'),{view:'task',id:'abc',returnTo:'#project=p1'});
  assert.deepEqual(workspaceRoute('#task=abc&returnTo=https%3A%2F%2Fevil.example'),{view:'task',id:'abc'});
  assert.deepEqual(workspaceRoute('#client=c1'),{view:'clientfile',id:'c1'});
+ for(const [kind,view] of [['invoice','finance'],['creditnote','finance'],['receipt','finance'],['taxcase','tax']]){
+  assert.deepEqual(workspaceRoute('#'+kind+'=saved'),{view,record:{kind,id:'saved'}});
+ }
 });
 test('workspace switches distinguish linked records from firm-wide areas and other clients',()=>{
  const data={clients:[{client_id:'c1'},{client_id:'c2'}],projects:[{project_id:'p1',client_id:'c1'},{project_id:'p2',client_id:'c2'}],tasks:[{task_id:'t1',project_id:'p1'}]};

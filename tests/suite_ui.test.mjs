@@ -31,6 +31,16 @@ let failLetterSave=false;const calls=[];globalThis.fetch=async(url,opts)=>{const
   if(failLetterSave)return {ok:false,status:400,json:async()=>({error:'Test validation failed'})};
   const record={...p,communication_id:crypto.randomUUID(),opaque_reference:crypto.randomUUID(),reference:'COM/QA/2026/2',revision:1};suite.communications.push(record);return {ok:true,json:async()=>({communication_id:record.communication_id,reference:record.reference})};
  }
+ if(p.action==='communication_qr'){
+  const row=suite.communications.find(c=>c.communication_id===p.communication_id);
+  assert.ok(row,'build the QR for an existing letter');
+  return {ok:true,json:async()=>({communication_id:row.communication_id,opaque_reference:row.opaque_reference,reference:row.reference})};
+ }
+ if(p.action==='communication_resolve'){
+  const communication=suite.communications.find(c=>c.opaque_reference===p.opaque_reference);
+  assert.ok(communication,'resolve an existing saved communication');
+  return {ok:true,json:async()=>({communication})};
+ }
  if(p.action==='workspace_record'&&p.kind==='invoice'){
   const record=suite.invoices.find(i=>i.invoice_id===p.record_id);
   assert.ok(record,'invoice detail requests an existing fixture');

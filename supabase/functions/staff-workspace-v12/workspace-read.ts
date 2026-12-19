@@ -181,11 +181,11 @@ export async function readWorkspaceCoreSection(tx:any,section:string,areas:strin
 // A bounded standalone document register. Filter the invoker-visible set
 // before paging, with the same assignment/reviewer/task rules as the workspace.
 // No confidential file contents or storage URLs are read by this query.
-export async function readWorkspaceDocumentPage(tx:any,a:any,areas:string[],off:string[],page:number,kind:string,firmId:string|null,recordId:string|null=null){
+export async function readWorkspaceDocumentPage(tx:any,a:any,areas:string[],off:string[],page:number,kind:string,firmId:string|null,recordId:string|null=null,{query='',client=null,project=null}:{query?:string,client?:string|null,project?:string|null}={}){
  const role=a.category_code,full=['PARTNER','MANAGER'].includes(role),intern=role==='INTERN',supervisor=role==='SUPERVISOR',projectAccess=areas.includes('projects');
- if(!areas.includes('documents')||off.includes('files.view'))return {documents:[],has_more:false};
+ if(!areas.includes('documents')||off.includes('files.view'))return {documents:[],total:0,has_more:false};
  const size=25;
- const rows=await tx`with workspace_clients as materialized (
+ const [result]=await tx`with workspace_clients as materialized (
    select client_id from erp_private.clients where deleted_at is null
  ), workspace_projects as materialized (
    select p.* from workspace_clients c cross join lateral (
@@ -225,14 +225,21 @@ export async function readWorkspaceDocumentPage(tx:any,a:any,areas:string[],off:
    where d.deleted_at is null and (d.project_id is null or p.project_id is not null)
     and (${firmId===null}::boolean or d.handling_firm_id=${firmId})
     and (${recordId===null}::boolean or d.document_id=${recordId})
+    and (${client===null}::boolean or d.client_id=${client})
+    and (${project===null}::boolean or d.project_id=${project} or
+      exists(select 1 from workspace_tasks t where t.task_id=d.task_id and t.project_id=${project}))
+    and (${query}='' or position(lower(${query}) in lower(concat_ws(' ',d.file_name,d.doc_ref,d.category)))>0)
     and (${full}::boolean or exists(select 1 from visible_projects v where v.project_id=d.project_id)
       or exists(select 1 from visible_tasks v where v.task_id=d.task_id)
       or (d.project_id is null and d.task_id is null and exists(select 1 from visible_projects v join workspace_projects p using(project_id) where p.client_id=d.client_id)))
- ) select * from documents where (${recordId!==null}::boolean or (${kind}='Archived sources' and archived_at is not null)
+ ), filtered as materialized (select * from documents where (${recordId!==null}::boolean or (${kind}='Archived sources' and archived_at is not null)
    or (archived_at is null and ((${kind}='Import Sources' and is_import_source) or (${kind}='Evidence' and not coalesce(is_import_source,false)))))
- order by uploaded_at desc,document_id
- limit ${size+1} offset ${page*size}`;
- return {documents:rows.slice(0,size),has_more:rows.length>size};
+ ), requested as (
+  select * from filtered order by uploaded_at desc,document_id limit ${size} offset ${page*size}
+ )
+ select (select count(*)::int from filtered) total,
+  coalesce((select jsonb_agg(d order by d.uploaded_at desc,d.document_id) from requested d),'[]'::jsonb) documents`;
+ return {...result,has_more:(page+1)*size<result.total};
 }
 
 
@@ -293,5 +300,52 @@ export async function readWorkspaceTaxCasePage(tx:any, {
   )
   select (select count(*)::int from filtered) total,
    coalesce((select jsonb_agg(r order by r.ends_on desc,r.case_id) from requested r),'[]'::jsonb) rows`;
+ return {...result,page,page_size:size,has_more:(page+1)*size<result.total};
+}
+
+export async function readCommunicationPage(tx:any, {
+ register, page, query, firm, projects, names
+}:{register:string,page:number,query:string,firm:string|null,projects:string[]|null,names:boolean}) {
+ const size=25;
+ const source=register==='support'?tx`
+  select t.*,t.created_at sort_date,t.ticket_id sort_id from erp_private.support_tickets t
+  where t.deleted_at is null and (${projects===null} or t.project_id is null or t.project_id=any(${projects||[]}::uuid[]))
+  and (${query}='' or position(lower(${query}) in lower(concat_ws(' ',t.ticket_number::text,t.subject,t.status,t.priority)))>0)`:tx`
+  select c.*,c.communication_date sort_date,c.communication_id sort_id from erp_private.communications c
+  left join erp_private.clients cl using(client_id)
+  where c.deleted_at is null and (${firm}::uuid is null or c.firm_id=${firm}::uuid)
+  and (${register}<>'letters' or c.channel='Letter')
+  and (${projects===null} or c.project_id is null or c.project_id=any(${projects||[]}::uuid[]))
+  and (${query}='' or position(lower(${query}) in lower(concat_ws(' ',c.reference,c.subject,c.purpose,c.channel,c.status,case when ${names} then cl.company_name end)))>0)`;
+ const [result]=await tx`
+  with filtered as materialized (${source}), requested as (
+   select * from filtered order by sort_date desc,sort_id limit ${size} offset ${page*size}
+  )
+  select (select count(*)::int from filtered) total,
+   coalesce((select jsonb_agg(to_jsonb(r)-'sort_date'-'sort_id' order by r.sort_date desc,r.sort_id) from requested r),'[]'::jsonb) rows`;
+ return {...result,page,page_size:size,has_more:(page+1)*size<result.total};
+}
+
+export async function readTimesheetPage(tx:any,a:any,{
+ page, week, firm, approvals, projects
+}:{page:number,week:string,firm:string|null,approvals:boolean,projects:string[]|null}) {
+ const size=25;
+ const [result]=await tx`
+  with visible as materialized (
+   select t.* from erp_private.timesheets t join erp_private.projects p using(project_id)
+   join erp_private.clients c on c.client_id=p.client_id
+   where t.deleted_at is null and p.deleted_at is null and c.deleted_at is null
+    and (${firm}::uuid is null or p.handling_firm_id=${firm}::uuid)
+    and (${projects===null} or p.project_id=any(${projects||[]}::uuid[]))
+    and ((${approvals} and t.staff_id<>${a.staff_id} and t.status='Submitted') or
+     (not ${approvals} and t.staff_id=${a.staff_id} and t.work_date between ${week}::date and ${week}::date+6))
+  ), requested as (
+   select * from visible order by work_date desc,created_at desc,timesheet_id limit ${size} offset ${page*size}
+  ), daily as (
+   select work_date,sum(hours) hours from visible group by work_date
+  )
+  select (select count(*)::int from visible) total,
+   coalesce((select jsonb_agg(r order by r.work_date desc,r.created_at desc,r.timesheet_id) from requested r),'[]'::jsonb) rows,
+   coalesce((select jsonb_object_agg(work_date,hours) from daily where work_date between ${week}::date and ${week}::date+6),'{}'::jsonb) hours_by_day`;
  return {...result,page,page_size:size,has_more:(page+1)*size<result.total};
 }

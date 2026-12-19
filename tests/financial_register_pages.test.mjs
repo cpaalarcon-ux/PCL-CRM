@@ -11,24 +11,24 @@ test('invoice pages merge historical records, apply RLS before counting, and kee
    create schema erp_private;
    create table erp_private.clients(client_id uuid primary key,company_name text);
    create table erp_private.firms(firm_id uuid primary key,firm_code text,legal_name text);
-   create table erp_private.invoices(invoice_id uuid primary key,invoice_date date,invoice_number text,due_date date,total_amount numeric,client_id uuid,firm_id uuid,status text,review_stage text,deleted_at date);
-   create table erp_private.payments(invoice_id uuid,amount numeric,payment_date date,firm_id uuid);
+   create table erp_private.invoices(invoice_id uuid primary key,invoice_date date,invoice_number text,due_date date,total_amount numeric,client_id uuid,firm_id uuid,project_id uuid,status text,review_stage text,deleted_at date);
+   create table erp_private.payments(invoice_id uuid,amount numeric,payment_date date,firm_id uuid,client_id uuid,project_id uuid);
    create table erp_private.invoice_etims(invoice_id uuid,etims_invoice_no text);
-   create table erp_private.invoice_credit_notes(status text,firm_id uuid,deleted_at date);
+   create table erp_private.invoice_credit_notes(status text,firm_id uuid,deleted_at date,client_id uuid,project_id uuid);
    create table erp_private.prior_billing_documents(doc_id uuid,doc_date date,reference text,due_date date,total_amount numeric,client_id uuid,firm_id uuid,kind text);
-   create table erp_private.prior_billing_receipts(amount numeric,payment_date date,firm_id uuid);
+   create table erp_private.prior_billing_receipts(amount numeric,payment_date date,firm_id uuid,client_id uuid);
    create function erp_private.prior_billing_outstanding(uuid) returns numeric language sql immutable as $$ select 80::numeric $$;
    create function erp_private.invoice_credited(uuid) returns numeric language sql immutable as $$ select 5::numeric $$;
    insert into erp_private.firms values ('${firm}','FIC','Fictional Firm'),('${foreign}','OTHER','Other Firm');
    insert into erp_private.clients values ('${firm}','Fictional Client');
    insert into erp_private.invoices
-    select md5('invoice'||n)::uuid,current_date,'INV%_'||n,current_date-1,100,'${firm}','${firm}','Posted','Draft',null
+    select md5('invoice'||n)::uuid,current_date,'INV%_'||n,current_date-1,100,'${firm}','${firm}','${firm}','Posted','Draft',null
     from generate_series(1,30) n;
-   insert into erp_private.invoices values (md5('foreign')::uuid,current_date,'INV%_Foreign',current_date-1,900,'${firm}','${foreign}','Posted','Draft',null);
-   insert into erp_private.payments values (md5('invoice1')::uuid,10,current_date,'${firm}');
-   insert into erp_private.invoice_credit_notes values ('Submitted','${firm}',null);
+   insert into erp_private.invoices values (md5('foreign')::uuid,current_date,'INV%_Foreign',current_date-1,900,'${firm}','${foreign}','${foreign}','Posted','Draft',null);
+   insert into erp_private.payments values (md5('invoice1')::uuid,10,current_date,'${firm}','${firm}','${firm}');
+   insert into erp_private.invoice_credit_notes values ('Submitted','${firm}',null,'${firm}','${firm}');
    insert into erp_private.prior_billing_documents values (md5('history')::uuid,current_date,'INV%_History',current_date-1,100,'${firm}','${firm}','Invoice');
-   insert into erp_private.prior_billing_receipts values (20,current_date,'${firm}');
+   insert into erp_private.prior_billing_receipts values (20,current_date,'${firm}','${firm}');
    create role test_finance_reader;
    grant usage on schema erp_private to test_finance_reader;
    grant select on all tables in schema erp_private to test_finance_reader;
@@ -54,5 +54,8 @@ test('invoice pages merge historical records, apply RLS before counting, and kee
   assert.equal(limited.summary.openCount,30);
   assert.equal(limited.summary.received,0);
   assert.equal(limited.summary.awaitingCheck,0);
+  const project=await readFinanceInvoicePage(sql,{...options,project:firm,page:0});
+  assert.equal(project.total,30,'prior-system invoices have no project association');
+  assert.equal(project.summary.received,10);
  }finally{await db.close();}
 });

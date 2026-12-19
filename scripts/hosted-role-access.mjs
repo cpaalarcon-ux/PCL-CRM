@@ -185,6 +185,8 @@ try {
         await page.locator('#sideNav button[data-view="'+view+'"][aria-current="page"]').first().waitFor({timeout:60000});
         await page.waitForFunction(()=>!document.querySelector('#landingMyWork')&&document.querySelector('#content')?.textContent.trim()&&document.querySelector('#notice')?.className!=='error',{},{timeout:30000});
         if(view==='documents')await page.locator('nav[aria-label="Document pages"]').waitFor({timeout:30000});
+        if(view==='communications'&&role==='INTERN')await page.locator('[aria-label="Communications pages"]').waitFor({timeout:30000});
+        if(view==='time'&&await page.locator('#timesheetPage').count())await page.locator('[aria-label="Timesheet pages"]').waitFor({timeout:30000});
         if(view==='tax')await page.locator('[aria-label="Calendar pages"]').waitFor({timeout:30000});
         if(view==='finance'&&await page.locator('[data-invoice-register]').count())await page.locator('[aria-label="Invoice pages"], [aria-label="Finance register pages"]').waitFor({timeout:30000});
         if(view==='leads')await page.locator('#leadPageSummary').waitFor({timeout:30000});
@@ -199,6 +201,8 @@ try {
       const sectionButton=view=>page.locator('#sideNav button[data-view='+JSON.stringify(view)+']').first();
       const confirmSection=()=>page.getByRole('button',{name:'Switch area',exact:true}).click({timeout:15000});
       const openSection=async view=>{
+        const landingLink=page.locator('#sideNav [data-open-workspace][href="#view='+view+'"]');
+        if(await landingLink.count()){await landingLink.click({timeout:15000});return;}
         const previous=await selectedSection();
         await sectionButton(view).click();
         if(previous!=='home'&&previous!==view)await confirmSection();
@@ -249,7 +253,7 @@ try {
         const expected=new Set(sectionsForView(view));
         const deferred=view==='clients'
           ?['document_register','contact_register',...(['PARTNER','MANAGER'].includes(role)?[]:['client_status_register'])]
-          :view==='projects'?['document_register','timesheet_register','tax_registers']:view==='finance'?['finance_registers']:view==='tax'?['tax_registers']:[];
+          :view==='projects'?['document_register','timesheet_register','tax_registers']:view==='finance'?['finance_registers']:view==='tax'?['tax_registers']:view==='communications'?['communications_registers','contact_register']:view==='time'?['timesheet_register']:[];
         if(view==='clients'&&wd.workspace_modules.includes('work_history'))throw Error('Clients loaded unrelated task history');
         for(const group of deferred){
           expected.delete(group);
@@ -472,6 +476,21 @@ try {
         }
         if(workspaceReads!==callsBefore)throw Error('Finance tabs reloaded the workspace');
         console.log('PASS '+role+': invoice search and server pages without a shared workspace reload.');
+      }
+      if(views.includes('communications')&&role!=='INTERN'){
+        stage='on-demand correspondence page';
+        await goHome('correspondence');await openSection('communications');await loaded('communications');
+        const callsBefore=workspaceReads;
+        for(const [tab,register] of [['Client Correspondence','correspondence'],['Letters','letters'],['Staff Support','support']]){
+          const result=page.waitForResponse(r=>r.ok()&&r.url()===api&&r.request().method()==='POST'&&
+            r.request().postDataJSON()?.kind==='communication_page'&&r.request().postDataJSON()?.register===register,{timeout:30000});
+          await page.locator('[data-suite="comms-tab"][data-id='+JSON.stringify(tab)+']').click();
+          const data=(await (await result).json()).communication_page;
+          if(data.page_size!==25||data.rows.length>25||data.register!==register)throw Error('Invalid communications page');
+          await page.locator('[aria-label="Communications pages"]').waitFor({timeout:30000});
+        }
+        if(workspaceReads!==callsBefore)throw Error('Communications tabs reloaded the workspace');
+        console.log('PASS '+role+': correspondence, letters and support open their own bounded pages.');
       }
       stage='on-demand filing pack page';
       if(views.includes('tax')){

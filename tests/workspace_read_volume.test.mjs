@@ -76,7 +76,7 @@ update erp_private.ledger_periods set firm_id='F2' where period_id='L12';
 insert into erp_private.ledger_journals select 'L'||n,'Opening',case when n=9 then 'Draft' else 'Posted' end,'F'||(1+n%3) from generate_series(1,126) n;
 update erp_private.ledger_journals set firm_id='F2' where period_id='L15';
 insert into erp_private.ledger_journals values ('L18','Opening','Posted','F1'),('L9','General','Posted','F1');
-insert into erp_private.documents(document_id,client_id,handling_firm_id,project_id,category,uploaded_at) select 'D'||n,'C'||(1+n%126),'F'||(1+(1+n%126)%3),'P'||(1+n%126),'Evidence',now()-n*interval '1 second' from generate_series(1,600) n;
+insert into erp_private.documents(document_id,client_id,handling_firm_id,project_id,category,file_name,uploaded_at) select 'D'||n,'C'||(1+n%126),'F'||(1+(1+n%126)%3),'P'||(1+n%126),'Evidence','Fictional %_ '||n||'.pdf',now()-n*interval '1 second' from generate_series(1,600) n;
 insert into erp_private.project_assignments(project_id,staff_id,allocation_percentage) select 'P'||n,'S'||(1+n%5),100 from generate_series(1,126) n;
 insert into erp_private.project_work_periods select 'W'||n,'P'||n,'Open',current_date-n from generate_series(1,126) n;
 insert into erp_private.work_period_tasks select 'W'||(1+n%126),'T'||n from generate_series(1,1800) n;
@@ -188,7 +188,7 @@ test('five fictional roles retain RLS, bounded data shapes, and on-demand histor
    for(const kind of ['Evidence','Import Sources','Archived sources']){
     const expected=allDocs.filter(d=>kind==='Archived sources'?!!d.archived_at:!d.archived_at&&!!d.is_import_source===(kind==='Import Sources'));
     const pages=[];let page=0,more;
-    do{const result=await readWorkspaceDocumentPage(tx,actor,areas,[],page++,kind,null);assert.ok(result.documents.length<=25);pages.push(...result.documents);more=result.has_more;assert.ok(page<30,'paging must terminate');}while(more);
+    do{const result=await readWorkspaceDocumentPage(tx,actor,areas,[],page++,kind,null);assert.ok(result.documents.length<=25);assert.equal(result.total,expected.length);pages.push(...result.documents);more=result.has_more;assert.ok(page<30,'paging must terminate');}while(more);
     assert.equal(new Set(pages.map(docKey)).size,pages.length,role+' no duplicate document pages');
     assert.deepEqual(ids(pages),ids(expected),role+' exact authorised '+kind+' set');
     if(pages.length){
@@ -196,6 +196,9 @@ test('five fictional roles retain RLS, bounded data shapes, and on-demand histor
      assert.deepEqual(ids(direct.documents),[first.document_id],role+' direct record read');
      const firmPage=await readWorkspaceDocumentPage(tx,actor,areas,[],0,kind,first.handling_firm_id);
      assert.ok(firmPage.documents.every(d=>d.handling_firm_id===first.handling_firm_id));
+     const found=await readWorkspaceDocumentPage(tx,actor,areas,[],0,kind,null,null,{client:first.client_id,query:first.file_name});
+     assert.ok(found.documents.some(record=>record.document_id===first.document_id),'literal search finds the scoped document');
+     assert.ok(found.documents.every(record=>record.client_id===first.client_id),'scoped search cannot return another client');
     }
    }
    const deniedDocs=await readWorkspaceDocumentPage(tx,actor,areas,['files.view'],0,'Evidence',null);
