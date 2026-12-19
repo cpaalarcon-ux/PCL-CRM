@@ -1,16 +1,16 @@
 // The register page is separate from invoice details and workflow data.
 // Historical documents and ERP invoices share the same sort, search and page.
 export async function readFinanceInvoicePage(tx:any, {
- page, query, firm, prior, receipts, credits
-}:{page:number,query:string,firm:string|null,prior:boolean,receipts:boolean,credits:boolean}) {
+ page, query, firm, prior, receipts, credits, clientNames=true
+}:{page:number,query:string,firm:string|null,prior:boolean,receipts:boolean,credits:boolean,clientNames?:boolean}) {
  const limit=25;
  const [result]=await tx`
   with visible as materialized (
    select i.invoice_id id,i.invoice_date record_date,i.invoice_number reference,i.due_date,
     i.total_amount,i.client_id,i.firm_id,i.status,coalesce(i.review_stage,'Draft') review_stage,
-    false historical,c.company_name,f.firm_code,f.legal_name,
+    false historical,case when ${clientNames} then c.company_name else null end company_name,f.firm_code,f.legal_name,
     (select e.etims_invoice_no from erp_private.invoice_etims e where e.invoice_id=i.invoice_id) etims_number
-   from erp_private.invoices i join erp_private.clients c using(client_id) join erp_private.firms f on f.firm_id=i.firm_id
+   from erp_private.invoices i left join erp_private.clients c using(client_id) join erp_private.firms f on f.firm_id=i.firm_id
    where i.deleted_at is null and (${firm}::uuid is null or i.firm_id=${firm}::uuid)
    union all
    select d.doc_id,d.doc_date,d.reference,d.due_date,d.total_amount,d.client_id,d.firm_id,'Posted','',true,c.company_name,f.firm_code,f.legal_name,null

@@ -185,7 +185,8 @@ try {
         await page.locator('#sideNav button[data-view="'+view+'"][aria-current="page"]').first().waitFor({timeout:60000});
         await page.waitForFunction(()=>!document.querySelector('#landingMyWork')&&document.querySelector('#content')?.textContent.trim()&&document.querySelector('#notice')?.className!=='error',{},{timeout:30000});
         if(view==='documents')await page.locator('nav[aria-label="Document pages"]').waitFor({timeout:30000});
-        if(view==='finance'&&await page.locator('[data-invoice-register]').count())await page.locator('[aria-label="Invoice pages"]').waitFor({timeout:30000});
+        if(view==='tax')await page.locator('[aria-label="Calendar pages"]').waitFor({timeout:30000});
+        if(view==='finance'&&await page.locator('[data-invoice-register]').count())await page.locator('[aria-label="Invoice pages"], [aria-label="Finance register pages"]').waitFor({timeout:30000});
         if(view==='leads')await page.locator('#leadPageSummary').waitFor({timeout:30000});
         if(['PARTNER','MANAGER'].includes(role)&&view==='clients')await page.locator('#clientRegisterSummary .badge').waitFor({timeout:30000});
         if(await page.locator('dialog.leave-dialog[open]').count())throw Error('A confirmation was left open after navigation');
@@ -461,6 +462,15 @@ try {
              JSON.stringify(one.summary)!==JSON.stringify(two.summary))throw Error('Invoice pages overlap or have different totals');
         }
         if(workspaceReads!==callsBefore)throw Error('Invoice paging reloaded the workspace');
+        for(const [tab,register] of [['Credit notes','credit_notes'],['Payments','receipts'],['Recurring fees','recurring_fees']]){
+          stage='Finance tab '+tab;
+          const result=page.waitForResponse(r=>r.ok()&&r.url()===api&&r.request().method()==='POST'&&r.request().postDataJSON()?.register===register,{timeout:30000});
+          await page.locator('[data-suite="finance-tab"][data-id='+JSON.stringify(tab)+']').click();
+          const body=(await (await result).json()).finance_page;
+          if(body.register!==register||body.page_size!==25||body.rows.length>25)throw Error('Finance tab returned an invalid page');
+          await page.locator('[data-finance-register='+JSON.stringify(register)+'] [aria-label="Finance register pages"]').waitFor({timeout:30000});
+        }
+        if(workspaceReads!==callsBefore)throw Error('Finance tabs reloaded the workspace');
         console.log('PASS '+role+': invoice search and server pages without a shared workspace reload.');
       }
       stage='on-demand filing pack page';
@@ -471,6 +481,18 @@ try {
         await page.getByRole('button',{name:'Show filing packs',exact:true}).click();
         const result=(await (await packs).json()).tax_case_page;
         if(result.page!==0||result.page_size!==25||result.rows.length>25||workspaceReads!==callsBefore)throw Error('Filing pack page did not stay isolated');
+        if(process.env.PCL_ISOLATED_STAGING==='true'&&role!=='INTERN'){
+          stage='saved filing pack link';
+          const id='62700000-0000-4000-8000-000000000035';
+          if(!result.rows.some(row=>row.case_id===id))throw Error('Fictional filing pack is not visible');
+          await page.locator('[data-suite="tax-case-page-open"][data-id='+JSON.stringify(id)+']').click();
+          await page.locator('#editor[open]').waitFor({timeout:30000});
+          const address=new URL(page.url());
+          if(new URLSearchParams(address.hash.slice(1)).get('taxcase')!==id)throw Error('Filing pack lost its saved address');
+          await page.reload();
+          await page.locator('#editor[open]').waitFor({timeout:45000});
+          await page.locator('#closeEditor').click();
+        }
         console.log('PASS '+role+': opened a bounded filing pack page on demand.');
       }
       // Record links are exact read-only references, never a download or mutation.
@@ -499,16 +521,18 @@ try {
       if(!grouped?.valid)throw Error('Grouped section read did not return the exact authorized groups');
       console.log('PASS '+role+': grouped section contract and matching access scope.');
       stage='unauthorised record and area denial';
-      const denied=await page.evaluate(async ({api,key,role,knownForeignDocument})=>{
+      const outsideInvoice=process.env.PCL_ISOLATED_STAGING==='true'&&role!=='PARTNER'?'62700000-0000-4000-8000-000000000033':null;
+      const denied=await page.evaluate(async ({api,key,role,knownForeignDocument,outsideInvoice})=>{
         const session=JSON.parse(localStorage.getItem('pcl-staff-session-v2')||'null');if(!session?.access_token)return [];
         const payloads=[{action:'workspace_record',kind:'document',record_id:'00000000-0000-4000-8000-000000000000'}];
+        if(outsideInvoice)payloads.push({action:'workspace_record',kind:'invoice',record_id:outsideInvoice});
         if(role==='INTERN'&&knownForeignDocument)payloads.push({action:'workspace_record',kind:'document',record_id:knownForeignDocument});
         if(!['PARTNER','MANAGER'].includes(role))payloads.push(
           {action:'workspace_section',section:'finance_registers'},{action:'workspace_section',sections:['timesheet_register','finance_registers']},
           {action:'workspace_section',section:'finance_registers',kind:'invoice_page',page:0},
         );
         const statuses=[];for(const payload of payloads){const r=await fetch(api,{method:'POST',headers:{'Content-Type':'application/json',apikey:key,Authorization:'Bearer '+session.access_token,'x-erp-activity-age-ms':String(Math.max(0,Date.now()-session.last_activity))},body:JSON.stringify(payload)});statuses.push(r.status);}return statuses;
-      },{api,key,role,knownForeignDocument:permittedFictionalRecords.document});
+      },{api,key,role,knownForeignDocument:permittedFictionalRecords.document,outsideInvoice});
       if(!denied.length||denied.some(status=>![403,404].includes(status)))throw Error('Unauthorised read did not fail closed');
       console.log('PASS '+role+': actual staging restricted/nonexistent record reads denied');
       stage='version-owned cache cleanup';

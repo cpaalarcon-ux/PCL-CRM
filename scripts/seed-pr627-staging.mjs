@@ -53,7 +53,8 @@ insert into erp_private.workspace_features(feature_key,enabled) values ('uat_cli
  on conflict (feature_key) do update set enabled=excluded.enabled;
 
 insert into erp_private.firms(firm_id,firm_code,legal_name)
- values ('62700000-0000-4000-8000-000000000010','UAT627','UAT Fictional Firm') on conflict (firm_id) do nothing;
+ values ('62700000-0000-4000-8000-000000000010','UAT627','UAT Fictional Firm'),
+ ('62700000-0000-4000-8000-000000000011','UAT627X','UAT Fictional Other Firm') on conflict (firm_id) do nothing;
 
 insert into erp_private.staff_members(staff_id,auth_user_id,staff_identifier,login_id,full_name,category_code,employment_type,contract_end_date,access_status)
  select staff,auth,'UAT627-'||role,login,'UAT Fictional '||role,role,case when role='INTERN' then 'Internship' else 'Permanent' end,
@@ -71,14 +72,19 @@ insert into erp_private.staff_capabilities(staff_id,capability)
 insert into erp_private.clients(client_id,company_name,record_status,service_status,client_category,legal_structure,legal_subtype,
  legal_entity_type,entity_evidence,year_end_month,year_end_day,owner_staff_id,is_uat_fixture)
  values ('f1c4538f-f94f-4834-86e2-223ad034082d','UAT Fictional Mlima Hardware Limited','Existing','Active','Corporate',
+ 'Limited Company','Private Limited Company','Limited company','Fictional staging fixture',12,31,'62700000-0000-4000-8000-000000000001',true),
+ ('62700000-0000-4000-8000-000000000031','UAT Fictional Other Firm Client','Existing','Active','Corporate',
  'Limited Company','Private Limited Company','Limited company','Fictional staging fixture',12,31,'62700000-0000-4000-8000-000000000001',true) on conflict (client_id) do nothing;
 
 insert into erp_private.client_firm_links(client_id,firm_id)
- values ('f1c4538f-f94f-4834-86e2-223ad034082d','62700000-0000-4000-8000-000000000010') on conflict do nothing;
+ values ('f1c4538f-f94f-4834-86e2-223ad034082d','62700000-0000-4000-8000-000000000010'),
+ ('62700000-0000-4000-8000-000000000031','62700000-0000-4000-8000-000000000011') on conflict do nothing;
 
 insert into erp_private.projects(project_id,client_id,handling_firm_id,project_name,service_code,status,owner_staff_id)
  values ('5de54ecc-7972-40d4-8ab9-1de0b5b950f1','f1c4538f-f94f-4834-86e2-223ad034082d','62700000-0000-4000-8000-000000000010',
- 'UAT Fictional Mlima bookkeeping','ACC-BOOK','Draft','62700000-0000-4000-8000-000000000001') on conflict (project_id) do nothing;
+ 'UAT Fictional Mlima bookkeeping','ACC-BOOK','Draft','62700000-0000-4000-8000-000000000001'),
+ ('62700000-0000-4000-8000-000000000032','62700000-0000-4000-8000-000000000031','62700000-0000-4000-8000-000000000011',
+ 'UAT Fictional Other Firm bookkeeping','ACC-BOOK','Draft','62700000-0000-4000-8000-000000000001') on conflict (project_id) do nothing;
 
 insert into erp_private.project_assignments(project_id,staff_id,handling_firm_id,role_on_job)
  select '5de54ecc-7972-40d4-8ab9-1de0b5b950f1',staff,'62700000-0000-4000-8000-000000000010',role
@@ -96,7 +102,10 @@ insert into erp_private.documents(document_id,client_id,handling_firm_id,project
 insert into erp_private.ledger_periods(project_id,client_id,handling_firm_id,starts_on,ends_on,entity_type,entity_evidence,created_by)
  select '5de54ecc-7972-40d4-8ab9-1de0b5b950f1','f1c4538f-f94f-4834-86e2-223ad034082d','62700000-0000-4000-8000-000000000010',
  make_date(y,1,1),make_date(y,12,31),'Limited company','Fictional staging fixture','62700000-0000-4000-8000-000000000001'
- from generate_series(2026,2028) y on conflict (project_id,starts_on,ends_on) do nothing;
+ from generate_series(2026,2028) y
+ where not exists(select 1 from erp_private.ledger_periods lp
+  where lp.project_id='5de54ecc-7972-40d4-8ab9-1de0b5b950f1' and lp.starts_on=make_date(y,1,1) and lp.ends_on=make_date(y,12,31))
+ on conflict (project_id,starts_on,ends_on) do nothing;
 
 insert into erp_private.invoices(invoice_id,request_id,project_id,client_id,firm_id,description,invoice_date,due_date,lines,net_amount,vat_amount,created_by)
  values ('62700000-0000-4000-8000-000000000022','62700000-0000-4000-8000-000000000023','5de54ecc-7972-40d4-8ab9-1de0b5b950f1',
@@ -108,5 +117,15 @@ insert into erp_private.invoices(invoice_id,request_id,project_id,client_id,firm
  'UAT627-PAGED-'||n,'UAT fictional invoice pagination',date '2026-02-01'+n,date '2026-03-31',
  '[{"description":"UAT Fictional bookkeeping","line_type":"Fee","quantity":1,"unit_price":100,"net":100,"vat_rate":16,"vat":16}]',100,16,'62700000-0000-4000-8000-000000000001'
  from generate_series(1,30) n on conflict (invoice_id) do nothing;
+
+insert into erp_private.invoices(invoice_id,request_id,project_id,client_id,firm_id,invoice_number,description,invoice_date,due_date,lines,net_amount,vat_amount,created_by)
+ values ('62700000-0000-4000-8000-000000000033','62700000-0000-4000-8000-000000000034','62700000-0000-4000-8000-000000000032',
+ '62700000-0000-4000-8000-000000000031','62700000-0000-4000-8000-000000000011','UAT627-OUTSIDE','Fictional cross-firm invoice',
+ date '2026-03-31',date '2026-03-31','[{"description":"UAT Fictional bookkeeping","line_type":"Fee","quantity":1,"unit_price":100,"net":100,"vat_rate":16,"vat":16}]',
+ 100,16,'62700000-0000-4000-8000-000000000001') on conflict (invoice_id) do nothing;
+insert into erp_private.tax_cases(case_id,project_id,kind,starts_on,ends_on,prepared_by)
+ select '62700000-0000-4000-8000-000000000035','5de54ecc-7972-40d4-8ab9-1de0b5b950f1','VAT',date '2026-11-01',date '2026-11-30',
+ '62700000-0000-4000-8000-000000000004'
+ where not exists(select 1 from erp_private.tax_cases where case_id='62700000-0000-4000-8000-000000000035');
 commit;`,{roles:JSON.stringify(rows),file:fixtureFile,bytes:Buffer.byteLength(evidence),sha:createHash('sha256').update(evidence).digest('hex')});
 console.log('Five fictional roles and record-link fixtures verified on isolated staging.');

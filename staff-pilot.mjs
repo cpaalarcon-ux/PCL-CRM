@@ -297,19 +297,20 @@ async function readLeadPage({page,stage,query,firmId}){
  if(result.section!=='lead_registers'||!meta||meta.page!==page||meta.page_size!==25||meta.stage!==stage||meta.query!==query||meta.firm_id!==firmId||!Number.isInteger(meta.total)||meta.total<0||typeof meta.has_more!=='boolean'||!meta.counts||!Array.isArray(result.suite?.leads)||result.suite.leads.length>25)throw Error('The lead register did not load. Retry the page.');
  return {...meta,rows:result.suite.leads};
 }
-async function readFinanceInvoicePage({page,query,firmId}){
+async function readFinanceInvoicePage({page,query,firmId,register='invoices'}){
  const before=data;
  if(!before||accessBlocked||!canArea('billing_wip'))throw Error('The invoice register is unavailable.');
- const result=await request({action:'workspace_section',section:'finance_registers',kind:'invoice_page',page,query,firm_id:firmId});
+ const invoice=register==='invoices';
+ const result=await request({action:'workspace_section',section:'finance_registers',kind:invoice?'invoice_page':'finance_page',register,page,query,firm_id:firmId});
  if(data!==before||accessBlocked)throw Error('The workspace changed while loading the invoice register.');
  if(!sameSectionAccess(before,result)||!sameWorkspaceRelease(result,document.documentElement.dataset.releaseCommit,document.documentElement.dataset.build)){
   lockWorkspaceAccess();throw Error('Workspace access changed.');
  }
- const register=result.invoice_page;
- if(result.section!=='finance_registers'||register?.page!==page||register.page_size!==25||register.query!==query||
-    register.firm_id!==firmId||!Number.isInteger(register.total)||register.total<0||typeof register.has_more!=='boolean'||
-    !Array.isArray(register.rows)||register.rows.length>25||!register.summary)throw Error('The invoice register did not load. Retry the page.');
- return register;
+ const payload=invoice?result.invoice_page:result.finance_page;
+ if(result.section!=='finance_registers'||payload?.page!==page||payload.page_size!==25||payload.query!==query||
+    payload.firm_id!==firmId||(!invoice&&payload.register!==register)||!Number.isInteger(payload.total)||payload.total<0||typeof payload.has_more!=='boolean'||
+    !Array.isArray(payload.rows)||payload.rows.length>25||(invoice&&!payload.summary))throw Error('The Finance register did not load. Retry the page.');
+ return payload;
 }
 async function readTaxCasePage({page,query,firmId,scope}){
  const before=data;
@@ -1335,7 +1336,7 @@ const messengerContext={esc,request,notice,uploadMessenger,findDocument:findWork
  canFollowup:()=>!!data&&['ASSISTANT','SUPERVISOR','MANAGER','PARTNER'].includes(data.me.category_code)&&canArea('projects')
   &&['discussion_messages','communication_followup_options','communication_followup_create','task_types_list'].every(action=>canUseAction(data.me.restricted_rights,{action}))};
 const messenger=globalMessenger();
-const suite=createSuiteUI({upload,$,esc,ensureWorkspaceSection,readFinanceInvoicePage,readTaxCasePage,openRecordLink:(kind,id)=>moveWorkspace('#'+new URLSearchParams({[kind]:id})),openMessage:messenger.openMessage,openClientInbox:messenger.openClientInbox,openAppsChannels:messenger.openAppsChannels,createFromMessage:messenger.createFromMessage,field,select,form,modal,request,load,notice,shortDate,badge,projectName,staffName,clientName,firmName,today,empty,data:()=>data,firm:()=>firm,filtered,render,openChartAccount:(code,options)=>v6.openCatalog(code,options),openTask:id=>navigateWorkspace('task',id),navigate:next=>navigateWorkspace(next),currentHash:()=>location.hash,goHash:h=>moveWorkspace(h)});
+const suite=createSuiteUI({upload,$,esc,ensureWorkspaceSection,readFinanceInvoicePage,readTaxCasePage,readExactFinanceRecord,openRecordLink:(kind,id)=>moveWorkspace('#'+new URLSearchParams({[kind]:id})),openMessage:messenger.openMessage,openClientInbox:messenger.openClientInbox,openAppsChannels:messenger.openAppsChannels,createFromMessage:messenger.createFromMessage,field,select,form,modal,request,load,notice,shortDate,badge,projectName,staffName,clientName,firmName,today,empty,data:()=>data,firm:()=>firm,filtered,render,openChartAccount:(code,options)=>v6.openCatalog(code,options),openTask:id=>navigateWorkspace('task',id),navigate:next=>navigateWorkspace(next),currentHash:()=>location.hash,goHash:h=>moveWorkspace(h)});
 bindProposals({esc,field,select,options,form,modal,request,load,notice,data:()=>data,currentFirm:()=>firm});
 bindPolicies({esc,form,modal,request,data:()=>data});
 bindDocRequests({esc,form,field,select,modal,request,data:()=>data,notice,shortDate,today,load});
@@ -1386,8 +1387,21 @@ export async function activateStaffWorkspace({firmId='',signOut=false,openMessen
  if(openMessenger&&messenger.isMounted()){$('#messengerButton')?.focus();messenger.open();}
 }
 
+async function readExactFinanceRecord(kind,id){
+ const snapshot=data;
+ if(!snapshot||accessBlocked)throw Error('The record is unavailable.');
+ const result=await request({action:'workspace_record',kind,record_id:id});
+ if(data!==snapshot||accessBlocked)throw Error('The workspace changed while loading the record.');
+ if(!sameSectionAccess(snapshot,result)||!sameWorkspaceRelease(result,document.documentElement.dataset.releaseCommit,document.documentElement.dataset.build)){
+  lockWorkspaceAccess();throw Error('Workspace access changed.');
+ }
+ const fields={invoice:'invoice_id',creditnote:'credit_note_id',receipt:'payment_id',advance:'advance_id',fee:'fee_schedule_id'};
+ if(result.kind!==kind||result.record?.[fields[kind]]!==id)throw Error('The record is unavailable.');
+ return result;
+}
+
 async function openRecordReference({kind,id}){
- const before=data;if(!before||accessBlocked||!['invoice','document','taxcase'].includes(kind)||!id)return;
+ const before=data;if(!before||accessBlocked||!['invoice','document','taxcase','creditnote','receipt'].includes(kind)||!id)return;
  try{
   if(kind==='taxcase'){await suite.openTaxReference(id);return;}
   const result=await request({action:'workspace_record',kind,record_id:id});
@@ -1395,10 +1409,12 @@ async function openRecordReference({kind,id}){
   if(!sameSectionAccess(before,result)||!sameWorkspaceRelease(result,document.documentElement.dataset.releaseCommit,document.documentElement.dataset.build)){
    lockWorkspaceAccess();return;
   }
-  const record=result.record,key=kind==='invoice'?'invoice_id':'document_id';
+  const record=result.record,key={invoice:'invoice_id',document:'document_id',creditnote:'credit_note_id',receipt:'payment_id'}[kind];
   if(result.kind!==kind||record?.[key]!==id)throw Error('Record unavailable.');
   if(kind==='invoice'){
    suite.openInvoiceReference(id,record,result.related);
+  }else if(kind==='receipt'||kind==='creditnote'){
+   suite.openFinanceReference(kind,id,record,result.related);
   }else{
    before.documents=[...(before.documents||[]).filter(x=>x.document_id!==id),record];
    modal('Document · '+record.file_name,`<p>Client: ${esc(clientName(record.client_id))}</p><p>Category: ${esc(record.category)}</p><p>Uploaded: ${esc(shortDate(record.uploaded_at))}</p>${record.file_removed_at?'<p>The stored file has been removed under the retention policy.</p>':`<button type="button" data-download="${esc(id)}" data-download-name="${esc(record.file_name)}">Download file</button>`}`,null,null,{backLabel:'Return to Documents'});

@@ -1,3 +1,4 @@
+import {financeRegisterRights,readFinanceRegisterPage} from './finance-register-page.ts';
 import {readFinanceInvoicePage} from './finance-invoice-page.ts';
 import {yearEndMonth,yearEndDayFor,YEAR_END_MESSAGE} from './year-end-rules.mjs';
 import JSZip from 'jszip';
@@ -654,6 +655,28 @@ async function action(id:any,p:any){
       and erp_private.advance_balance(ad.advance_id)>0 order by ad.received_date desc,ad.advance_id`;
      related={payments,credit_notes,advances};
     }
+   }else if(['creditnote','receipt','advance','fee'].includes(kind)){
+    const financeRecordRights:Record<string,string>={creditnote:'creditnote.view',receipt:'receipt.view',advance:'receipt.view',fee:'fee.view'};
+    const right=financeRecordRights[kind];
+    if(!sectionAllowed('finance_registers',a.category_code,areas,off)||off.includes(right))deny();
+    if(kind==='creditnote')[record]=await tx`select * from erp_private.invoice_credit_notes where credit_note_id=${recordId} and deleted_at is null`;
+    if(kind==='receipt')[record]=await tx`select * from erp_private.payments where payment_id=${recordId}`;
+    if(kind==='advance')[record]=await tx`select ad.*,erp_private.advance_balance(ad.advance_id) as balance from erp_private.client_advances ad where ad.advance_id=${recordId}`;
+    if(kind==='fee')[record]=await tx`select * from erp_private.recurring_fee_schedules where fee_schedule_id=${recordId}`;
+    if(record?.invoice_id&&!off.includes('invoice.view')){
+     const invoices=await tx`select i.*,coalesce((select sum(p.amount) from erp_private.payments p where p.invoice_id=i.invoice_id),0) paid_amount,
+      erp_private.invoice_credited(i.invoice_id) credited_amount
+      from erp_private.invoices i where i.invoice_id=${record.invoice_id} and i.deleted_at is null`;
+     related={invoices};
+    }
+    if(record&&kind==='creditnote'){
+     const credit_notes=await tx`select c.* from erp_private.invoice_credit_notes c where c.invoice_id=${record.invoice_id} and c.deleted_at is null`;
+     related={...related,credit_notes};
+    }
+    if(record&&kind==='receipt'){
+     const reversals=await tx`select * from erp_private.payments where reverses_id=${recordId}`;
+     related={...related,payments:reversals};
+    }
    }else if(kind==='document'){
     if(!sectionAllowed('document_register',a.category_code,areas,off)||off.includes('files.view'))deny();
     const core=await readWorkspaceDocumentPage(tx,a,areas,off,0,'Evidence',null,recordId);
@@ -716,8 +739,17 @@ async function action(id:any,p:any){
     if(!Number.isInteger(page)||page<0||page>10000||typeof query!=='string'||query.length>150)fail(400,'Invalid invoice page or search.');
     if(off.includes('invoice.view')||firm&&!access.firm_ids.includes(firm))deny();
     const prior=!off.includes('priorbilling.view')&&(await tx`select erp_private.prior_billing_reader() ok`)[0]?.ok===true;
-    const result=await measureWorkspaceRead(a.category_code,'finance_invoice_page',()=>readFinanceInvoicePage(tx,{page,query,firm,prior,receipts:!off.includes('receipt.view'),credits:!off.includes('creditnote.view')}));
+    const result=await measureWorkspaceRead(a.category_code,'finance_invoice_page',()=>readFinanceInvoicePage(tx,{page,query,firm,prior,receipts:!off.includes('receipt.view'),credits:!off.includes('creditnote.view'),clientNames:areas.includes('clients')&&!off.includes('client.view')}));
     return {...context,invoice_page:{...result,firm_id:firm,query}};
+   }
+   if(section==='finance_registers'&&p.kind==='finance_page'){
+    const page=p.page,query=p.query??'',firm=p.firm_id==null?null:uuid(p.firm_id),register=p.register;
+    if(typeof register!=='string'||!Object.hasOwn(financeRegisterRights,register)||!Number.isInteger(page)||page<0||page>10000||typeof query!=='string'||query.length>150)fail(400,'Invalid Finance register page or search.');
+    if(off.includes(financeRegisterRights[register])||firm&&!access.firm_ids.includes(firm))deny();
+    const previous=['receipts','credit_notes'].includes(register)&&!off.includes('priorbilling.view')&&(await tx`select erp_private.prior_billing_reader() ok`)[0]?.ok===true;
+    const names=areas.includes('clients')&&!off.includes('client.view');
+    const result=await measureWorkspaceRead(a.category_code,'finance_register_page',()=>readFinanceRegisterPage(tx,{page,query,firm,register,previous,names,invoiceReferences:!off.includes('invoice.view')}));
+    return {...context,finance_page:{...result,firm_id:firm,query,register}};
    }
    if(section==='finance_registers'){
     const suite=await measureWorkspaceRead(a.category_code,'finance_registers',()=>suiteRead(tx,areas,off,{financeRegisters:true,financeOnly:true}));
