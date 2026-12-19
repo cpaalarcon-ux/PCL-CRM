@@ -1,12 +1,10 @@
-import {execFileSync} from 'node:child_process';
+import fs from 'node:fs';
 import {createHash} from 'node:crypto';
 import {branchRef,stagingTarget} from './pr627-staging.mjs';
 
 const target=stagingTarget();
 if(!target.isolated)throw Error('Fictional role seeding requires the isolated branch');
-const db=new URL(process.env.PCL_STAGING_DB_URL);
-if(db.hostname!==`db.${branchRef}.supabase.co`&&
- !(db.hostname.endsWith('.pooler.supabase.com')&&db.username===`postgres.${branchRef}`))throw Error('Unexpected UAT database');
+if(fs.readFileSync('supabase/.temp/project-ref','utf8').trim()!==branchRef)throw Error('Unexpected linked UAT database');
 const api=`https://${branchRef}.supabase.co`;
 const admin=process.env.PCL_STAGING_AUTH_ADMIN;
 const roles=['PARTNER','MANAGER','SUPERVISOR','ASSISTANT','INTERN'];
@@ -14,19 +12,28 @@ const staffPrefix='62700000-0000-4000-8000-00000000000';
 const fixtureFile='pr627/fictional-evidence.txt';
 const evidence='PCL Nexus fictional staging evidence for PR 627.\n';
 
-function query(sql,vars={}){
- const parameters=Object.entries(vars).flatMap(([name,value])=>['-v',`${name}=${value}`]);
- return execFileSync('psql',[db.href,'-X','-qAt','-v','ON_ERROR_STOP=1',...parameters],{input:sql,encoding:'utf8'}).trim();
+async function query(sql,vars={}){
+ const query=sql.replace(/:'([a-z]+)'/g,(_match,name)=>{
+  if(!Object.hasOwn(vars,name))throw Error('Missing fictional fixture value');
+  return `'${String(vars[name]).replaceAll("'","''")}'`;
+ });
+ const response=await fetch(`https://api.supabase.com/v1/projects/${branchRef}/database/query`,{
+  method:'POST',headers:{Authorization:`Bearer ${process.env.SUPABASE_ACCESS_TOKEN}`,'Content-Type':'application/json'},
+  body:JSON.stringify({query})
+ });
+ if(!response.ok){const err=await response.json().catch(()=>({}));throw Error(`Isolated staging fixture SQL failed (HTTP ${response.status}): ${String(err.message||'no detail').slice(0,400)}`);}
+ const result=await response.json();
+ return result[0]?String(Object.values(result[0])[0]):'';
 }
-if(query(`select count(*) from erp_private.clients where not is_uat_fixture;`) !== '0')throw Error('Isolated staging unexpectedly contains non-fixture clients');
-if(query(`select count(*) from supabase_migrations.schema_migrations where version>'20270108100000';`) !== '0')throw Error('Isolated staging includes a migration outside PR 627');
+if(await query(`select count(*) from erp_private.clients where not is_uat_fixture;`) !== '0')throw Error('Isolated staging unexpectedly contains non-fixture clients');
+if(await query(`select count(*) from supabase_migrations.schema_migrations where version>'20270108100000';`) !== '0')throw Error('Isolated staging includes a migration outside PR 627');
 const headers={Authorization:`Bearer ${admin}`,apikey:admin,'Content-Type':'application/json'};
 const rows=[];
 for(const [i,role] of roles.entries()){
  const staff=staffPrefix+(i+1),email=`${staff}@staff.pcl.invalid`;
  const login=process.env[`UAT_${role}_LOGIN`],password=process.env[`UAT_${role}_PASSWORD`];
  if(!/^[A-Za-z0-9][A-Za-z0-9._-]{2,79}$/.test(login||'')||!password)throw Error(`Missing fictional ${role} credentials`);
- let auth=query(`select id from auth.users where email=:'email';`,{email});
+ let auth=await query(`select id from auth.users where email=:'email';`,{email});
  if(!auth){
   const response=await fetch(`${api}/auth/v1/admin/users`,{method:'POST',headers,body:JSON.stringify({email,password,email_confirm:true})});
   if(!response.ok)throw Error(`Could not create isolated ${role} user (HTTP ${response.status})`);
@@ -41,7 +48,7 @@ const upload=await fetch(`${api}/storage/v1/object/staff-pilot-private/${fixture
 });
 if(!upload.ok)throw Error(`Could not seed isolated evidence file (HTTP ${upload.status})`);
 
-query(`begin;
+await query(`begin;
 insert into erp_private.workspace_features(feature_key,enabled) values ('uat_client_scope',true)
  on conflict (feature_key) do update set enabled=excluded.enabled;
 

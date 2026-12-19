@@ -82,8 +82,12 @@ jobs:
         run: node scripts/pr627-staging.mjs --deploy
 
       - name: Link the staging project
-        if: env.PCL_ISOLATED_STAGING != 'true'
-        run: supabase link --project-ref "$PROJECT_REF" --password "$SUPABASE_DB_PASSWORD"
+        run: |
+          if [ "$PCL_ISOLATED_STAGING" = 'true' ]; then
+            env -u SUPABASE_DB_PASSWORD supabase link --project-ref "$PROJECT_REF" --yes
+          else
+            supabase link --project-ref "$PROJECT_REF" --password "$SUPABASE_DB_PASSWORD"
+          fi
 
       - name: Check pending migrations (dry run)
         if: env.PCL_ISOLATED_STAGING != 'true'
@@ -108,8 +112,8 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$PCL_ISOLATED_STAGING" = 'true' ]; then
-            supabase db push --db-url "$PCL_STAGING_DB_URL" --dry-run --include-all 2>&1 | tee dry-run.txt
-            supabase db push --db-url "$PCL_STAGING_DB_URL" --include-all
+            env -u SUPABASE_DB_PASSWORD supabase db push --linked --dry-run --include-all 2>&1 | tee dry-run.txt
+            env -u SUPABASE_DB_PASSWORD supabase db push --linked --include-all --yes
           else
             supabase db push --linked --include-all --password "$SUPABASE_DB_PASSWORD"
           fi

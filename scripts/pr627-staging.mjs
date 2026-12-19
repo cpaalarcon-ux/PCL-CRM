@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import {randomBytes} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
 import {build,loadEnvironment} from './build-site.mjs';
@@ -63,35 +62,10 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   fs.writeFileSync(file,JSON.stringify({name:'staging',project_ref:branchRef,publishable_key:publishable}));
   fs.appendFileSync(process.env.GITHUB_ENV,`PROJECT_REF=${branchRef}\nPCL_STAGING_ENV_FILE=${file}\nPCL_STAGING_PUBLIC_KEY=${publishable}\n`);
   if(process.argv.includes('--deploy')){
-   const config=await fetch(`https://api.supabase.com/v1/branches/${branchRef}`,{
-    headers:{Authorization:`Bearer ${process.env.SUPABASE_ACCESS_TOKEN}`}
-   });
-   let database;
-   if(config.ok)database=await config.json();
-   else if(config.status===403){
-    const password=randomBytes(30).toString('base64url');
-    console.log(`::add-mask::${password}`);
-    const reset=await fetch(`https://api.supabase.com/v1/projects/${branchRef}/database/password`,{
-     method:'PATCH',headers:{Authorization:`Bearer ${process.env.SUPABASE_ACCESS_TOKEN}`,'Content-Type':'application/json'},
-     body:JSON.stringify({password})
-    });
-    if(!reset.ok)throw Error(`Could not set an isolated staging database password (HTTP ${reset.status})`);
-    database={ref:branchRef,db_pass:password};
-   }else throw Error(`Could not retrieve isolated branch connection details (HTTP ${config.status})`);
-   if(database.ref!==branchRef||!database.db_pass)throw Error('Isolated staging database connection is missing');
-   const pooler=await fetch(`https://api.supabase.com/v1/projects/${branchRef}/config/database/pooler`,{
-    headers:{Authorization:`Bearer ${process.env.SUPABASE_ACCESS_TOKEN}`}
-   });
-   const pools=pooler.ok?await pooler.json():[];
-   const primary=pools.find(x=>x.database_type==='PRIMARY'&&x.db_host?.endsWith('.pooler.supabase.com')&&['postgres',`postgres.${branchRef}`].includes(x.db_user));
-   const db=new URL(primary?`postgresql://postgres.${branchRef}@${primary.db_host}:5432/postgres`:`postgresql://postgres@db.${branchRef}.supabase.co:5432/postgres`);
-   db.password=encodeURIComponent(database.db_pass);
-   db.searchParams.set('sslmode','require');
    const admin=keys.find(k=>k.name==='service_role')?.api_key||keys.find(k=>k.type==='secret'&&k.api_key?.startsWith('sb_secret_'))?.api_key;
    if(!admin)throw Error('Isolated staging Auth admin credential not found');
-   console.log(`::add-mask::${db.href}\n::add-mask::${admin}`);
-   if(db.password)console.log(`::add-mask::${decodeURIComponent(db.password)}`);
-   fs.appendFileSync(process.env.GITHUB_ENV,`PCL_STAGING_DB_URL=${db.href}\nPCL_STAGING_AUTH_ADMIN=${admin}\n`);
+   console.log(`::add-mask::${admin}`);
+   fs.appendFileSync(process.env.GITHUB_ENV,`PCL_STAGING_AUTH_ADMIN=${admin}\n`);
   }
  }
 }
