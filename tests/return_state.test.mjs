@@ -2,7 +2,7 @@ import test from 'node:test';import assert from 'node:assert/strict';
 import {safeReturnHash,returnLabel,chooseReturn,createReturnStore} from '../staff-return-state.mjs';
 import {workspaceRoute} from '../staff-task-workspace.mjs';
 import {workspaceHeader,statusTone} from '../staff-workspace-header.mjs';
-import {needsWorkspaceConfirmation,workspaceContext,workspaceRecordMatches,workspaceScopeHash} from '../staff-workspace-navigation.mjs';
+import {switchesWorkspaceSection,needsWorkspaceConfirmation,workspaceContext,workspaceRecordMatches,workspaceScopeHash} from '../staff-workspace-navigation.mjs';
 const id='00000000-0000-4000-8000-000000000003';
 test('returnTo is only ever one of the app\'s own routes, never another address',()=>{
  for(const good of ['#view=home','view=projects','#project='+id,'#client='+id,'#task='+id])assert.equal(safeReturnHash(good),good.startsWith('#')?good:'#'+good);
@@ -54,4 +54,14 @@ test('the workspace header gives the trail and a written status, never colour al
  assert.match(h,/<header class="workspace-header" aria-label="Where you are working">/);assert.match(h,/Chev &lt;b>Energies/);assert.match(h,/Client: /);assert.match(h,/Period: /);assert.match(h,/Status: <\/span>Awaiting review/);assert.match(h,/tone-wait/);assert.match(h,/aria-hidden="true">●/);
  assert.equal(workspaceHeader({}),'');assert.equal(statusTone('Completed'),'good');assert.equal(statusTone('Blocked'),'bad');assert.equal(statusTone('Whatever'),'neutral');
  assert.doesNotMatch(workspaceHeader({client:'A',esc:x=>x}),/wh-status/);
+});
+
+test('switching top-level sections prompts, while opening a section from Home or staying in its record views does not',()=>{
+ const at=view=>({view});
+ assert.equal(switchesWorkspaceSection(at('home'),at('clients')),false);
+ assert.equal(switchesWorkspaceSection(at('clients'),at('home')),true);
+ assert.equal(switchesWorkspaceSection(at('clients'),at('clientfile')),false);
+ assert.equal(switchesWorkspaceSection(at('projects'),at('task')),false);
+ assert.equal(switchesWorkspaceSection(at('task'),at('documents')),true);
+ assert.equal(switchesWorkspaceSection(at('clients'),at('firms')),true);
 });

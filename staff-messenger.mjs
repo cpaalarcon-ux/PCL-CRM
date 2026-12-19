@@ -85,6 +85,7 @@ export function createMessenger(ctx){
    dialog.id='messengerPanel';dialog.className='messenger-panel';dialog.setAttribute('aria-labelledby','messengerTitle');
    dialog.innerHTML=`<header class="messenger-top"><h2 id="messengerTitle">PCL Messenger</h2><div><span id="messengerSound"></span><span id="messengerCallSound"></span><button type="button" class="messenger-exit" data-msgr="close">Return to ERP</button></div></header><div id="messengerGlobalStatus" class="messenger-global-status" role="alert"></div><div class="messenger-layout" id="messengerLayout"></div>`;
    dialog.addEventListener('cancel',event=>{event.preventDefault();toggle(false);});
+   dialog.addEventListener('keydown',event=>{if(event.key==='Escape'&&!dialog.matches(':modal')){event.preventDefault();toggle(false);}});
    document.body.append(dialog);
   }
   mounted=true;paintBadge();
@@ -729,7 +730,12 @@ export function createMessenger(ctx){
   if(open){
    if(state.page!==0||state.filter!=='All'||state.query)resetListPage();
    opener=document.activeElement;
-   if(!dialog.open)dialog.showModal();
+   if(!dialog.open){
+    // At desktop widths the drawer can stay open while staff switch workspace
+    // sections. Retain a modal over an already open editor and on small screens.
+    if(globalThis.matchMedia?.('(min-width: 960px)').matches&&!document.querySelector('dialog:modal')&&dialog.show)dialog.show();
+    else dialog.showModal();
+   }
    calls.place();groupCalls.place();if(!document.querySelector('#messengerLayout').children.length)paint();
    if(state.view==='thread'&&state.selected){void loadThread(state.selected,{quiet:true});focusComposer();}
    else{void refreshList();document.querySelector('#messengerSearch')?.focus();}

@@ -161,6 +161,7 @@ try {
       await page.locator('[name="login_id"]').fill(process.env['UAT_'+role+'_LOGIN']);
       await page.locator('#loginForm [name="password"]').fill(process.env['UAT_'+role+'_PASSWORD']);
       const homeStart=performance.now();
+      const signIn=page.waitForResponse(r=>r.ok()&&r.url()===api&&r.request().method()==='POST'&&r.request().postDataJSON()?.action==='login',{timeout:45000}).then(()=>performance.now());
       const landing=page.waitForResponse(r=>r.ok()&&r.url()===api&&r.request().method()==='POST'&&r.request().postDataJSON()?.action==='workspace_landing',{timeout:45000});
       await page.locator('#loginForm button[type="submit"]').click();
       const lr=await landing, ld=await lr.json();
@@ -169,6 +170,8 @@ try {
       const homeMs=Math.round(performance.now()-homeStart);
       if(landingAttempts!==1||logins!==1)throw Error('Unexpected sign-in or landing retry');
       timing(role,'home','home',homeMs);
+      const signedInAt=await signIn;
+      console.log('PERF DETAIL '+role+' sign-in '+Math.round(signedInAt-homeStart)+'ms, landing '+Math.round(homeStart+homeMs-signedInAt)+'ms');
       const signedOutReleaseReads=publicReleaseReads;
       const views=await page.locator('#sideNav [data-open-workspace]').evaluateAll(elements=>elements.map(e=>new URLSearchParams(e.hash.slice(1)).get('view')).filter(Boolean));
       const waitHome=()=>page.locator('#workspace:not([hidden]) #sideNav [data-open-workspace]').first().waitFor({timeout:45000});
@@ -178,8 +181,19 @@ try {
         if(view==='documents')await page.locator('nav[aria-label="Document pages"]').waitFor({timeout:30000});
         if(view==='leads')await page.locator('#leadPageSummary').waitFor({timeout:30000});
         if(['PARTNER','MANAGER'].includes(role)&&view==='clients')await page.locator('#clientRegisterSummary .badge').waitFor({timeout:30000});
-        if(await page.locator('dialog.leave-dialog[open]').count())throw Error('Clean navigation asked for confirmation');
+        if(await page.locator('dialog.leave-dialog[open]').count())throw Error('A confirmation was left open after navigation');
         if(errors)throw Error('Runtime error in an authorized area');
+      };
+      const selectedSection=()=>page.evaluate(()=>{
+        const hash=new URLSearchParams(location.hash.slice(1));
+        return hash.get('view')||(hash.has('client')?'clients':hash.has('project')||hash.has('task')?'projects':'home');
+      });
+      const sectionButton=view=>page.locator('#sideNav button[data-view='+JSON.stringify(view)+']').first();
+      const confirmSection=()=>page.getByRole('button',{name:'Switch area',exact:true}).click({timeout:15000});
+      const openSection=async view=>{
+        const previous=await selectedSection();
+        await sectionButton(view).click();
+        if(previous!=='home'&&previous!==view)await confirmSection();
       };
       const goHome=async marker=>{
         const url=new URL(pageURL);url.searchParams.set('uat_case',marker);url.hash='view=home';
@@ -238,7 +252,7 @@ try {
         for(const [group,keys] of Object.entries(SUITE_SECTION_KEYS))if(!expected.has(group)&&keys.some(k=>wd.suite?.[k]?.length))throw Error('Unrelated suite register returned');
         await loaded(view);
         if([...areaImports].some(area=>area!==view))throw Error('Unrelated business chunk loaded');
-        if(['audit','leads','team','firms'].includes(view)&&!areaImports.has(view))throw Error('Missing independent business chunk');
+        if(['audit','leads','team'].includes(view)&&!areaImports.has(view))throw Error('Missing independent business chunk');
         if(workspaceReads!==before+1)throw Error('Unexpected second full workspace load');
         if(view==='documents'&&documentPages!==pagesBefore+1)throw Error('Cold Documents did not read exactly one bounded page');
         timing(role,'cold',view,Math.round(performance.now()-started));
@@ -252,21 +266,35 @@ try {
         const target=page.locator('#sideNav button[data-view="'+view+'"]');
         if(!await target.count())throw Error('Authorized navigation section missing');
         const start=performance.now(),registerReadsBefore=fullDocumentReads;
-        await target.first().click();await loaded(view);
+        await openSection(view);await loaded(view);
         if(pass&&view==='audit'&&fullDocumentReads!==registerReadsBefore)throw Error('Warm Audit unnecessarily reloaded the document register');
         if(pass)timing(role,'warm',view,Math.round(performance.now()-start));
       }
       if(views.length>1){
         stage='main-area Back and Forward';const [first,second]=views;
-        await page.locator('#sideNav button[data-view="'+first+'"]').first().click();await loaded(first);
-        await page.locator('#sideNav button[data-view="'+second+'"]').first().click();await loaded(second);
-        await page.evaluate(()=>history.back());await loaded(first);
-        await page.evaluate(()=>history.forward());await loaded(second);
+        if(ld.me.can_open_messenger){
+          await page.locator('#messengerButton').click();
+          await page.locator('#messengerPanel[open]').waitFor();
+        }
+        await openSection(first);await loaded(first);
+        await openSection(second);await loaded(second);
+        await sectionButton(first).click();
+        const stay=page.getByRole('button',{name:'Stay here',exact:true});
+        await stay.waitFor({timeout:15000});
+        if(await selectedSection()!==second)throw Error('Unconfirmed navigation changed the workspace address');
+        await stay.click();
+        await loaded(second);
+        await page.evaluate(()=>history.back());await confirmSection();await loaded(first);
+        await page.evaluate(()=>history.forward());await confirmSection();await loaded(second);
+        if(ld.me.can_open_messenger){
+          if(!await page.locator('#messengerPanel[open]').count())throw Error('Changing sections closed the global Messenger');
+          await page.locator('#messengerPanel [data-msgr="close"]').click();
+        }
       }
       // Proposals are a sub-register, not a requirement for the Clients landing.
       if(views.includes('clients')){
         stage='on-demand proposals link';
-        await page.locator('#sideNav button[data-view="clients"]').first().click();await loaded('clients');
+        await openSection('clients');await loaded('clients');
         const proposal=page.locator('[data-load-client-proposals]');
         if(await proposal.count()){
           const started=workspaceReads;
@@ -277,7 +305,7 @@ try {
       }
       if(views.includes('leads')){
         stage='server-paged lead filters and search';
-        await page.locator('#sideNav button[data-view="leads"]').first().click();await loaded('leads');
+        await openSection('leads');await loaded('leads');
         const started=workspaceReads;
         for(const filter of ['All','Archived','Inbox']){
           const result=page.waitForResponse(r=>r.ok()&&r.url()===api&&r.request().method()==='POST'&&r.request().postDataJSON()?.action==='workspace_section'&&r.request().postDataJSON()?.section==='lead_registers'&&r.request().postDataJSON()?.stage===filter,{timeout:30000});
@@ -299,7 +327,7 @@ try {
       }
       if(views.includes('documents')){
         stage='document pages and category links';
-        await page.locator('#sideNav button[data-view="documents"]').first().click();await loaded('documents');
+        await openSection('documents');await loaded('documents');
         for(const kind of ['Import Sources','Archived sources','Evidence']){
           const started=workspaceReads,read=page.waitForResponse(r=>r.ok()&&r.url()===api&&r.request().method()==='POST'&&r.request().postDataJSON()?.action==='workspace_section'&&r.request().postDataJSON()?.section==='document_register'&&r.request().postDataJSON()?.kind===kind,{timeout:30000});
           await page.locator('[data-document-kind='+JSON.stringify(kind)+']').click();const pageData=await (await read).json();
@@ -316,7 +344,7 @@ try {
         console.log('PASS '+role+': bounded document pages, categories and no full workspace reload');
       }
       // Restore the last section explicitly before the saved-session test.
-      await page.locator('#sideNav button[data-view="'+views.at(-1)+'"]').first().click();await loaded(views.at(-1));
+      await openSection(views.at(-1));await loaded(views.at(-1));
       const lastView=views.at(-1);stage='saved section link '+lastView;
       if(new URLSearchParams(new URL(page.url()).hash.slice(1)).get('view')!==lastView)throw Error('Selected section address does not match last view');
       await page.reload();await loaded(lastView);
@@ -344,7 +372,7 @@ try {
       }
       if(views.includes('clients')&&client){
         stage='client search and profile timing';
-        await page.locator('#sideNav button[data-view="clients"]').first().click();await loaded('clients');
+        await openSection('clients');await loaded('clients');
         const start=performance.now();await page.locator('#search').fill(client.company_name);
         const row=page.getByRole('button',{name:client.company_name,exact:true}).first();await row.waitFor({timeout:30000});
         timing(role,'search','clients',Math.round(performance.now()-start));

@@ -13,11 +13,12 @@ const ctx=(over={})=>({data:base,clientId:'c1',esc,shortDate:x=>String(x).slice(
 test('five tabs, Overview first, and each section shows only this client’s records',()=>{
  assert.deepEqual(PROFILE_TABS.map(x=>x[1]),['Overview','Contacts','KYC documents','AML scope','Understanding the client','Client set-up','Tax profile','Projects & tasks','Communications & changes']);
  let h=clientProfile(ctx());for(const l of ['Overview','Know your client','Set-up','Work','Activity'])assert.match(h,new RegExp('>'+l+'<'));assert.match(h,/id="clientIdentityCard"/);assert.match(h,/id="clientDueCard"/);assert.match(h,/data-tab="glance"/,'At a glance is painted on Overview');assert.match(h,/A123456789Z/);assert.match(h,/aria-selected="true"[^>]*data-cprofile-tab="overview"/);
- h=clientProfile(ctx({tab:'contacts'}));assert.match(h,/Wanjiru Kamau/);assert.match(h,/data-suite="compliance"/);
+ assert.doesNotMatch(h,/clientReturnsHost|clientItaxHost|Directors, partners and owners/);
+ h=clientProfile(ctx({tab:'contacts'}));assert.match(h,/Directors, partners and owners/);assert.match(h,/Wanjiru Kamau/);assert.match(h,/data-suite="compliance"/);
  h=clientProfile(ctx({tab:'projects'}));assert.match(h,/Fictional tax compliance/);assert.match(h,/VAT return Nov/);assert.doesNotMatch(h,/Other client/);assert.doesNotMatch(h,/Old task/,'completed tasks are not listed as open');assert.match(h,/data-open-project="p1"/);assert.match(h,/data-open-task="t1"/);
  h=clientProfile(ctx({tab:'documents'}));assert.match(h,/KYC verified/);assert.match(h,/Certificate of Incorporation/);assert.match(h,/cert\.pdf/);assert.doesNotMatch(h,/secret\.pdf/);
  h=clientProfile(ctx({tab:'activity'}));assert.match(h,/Asked for bank statements/);assert.match(h,/Updated director list/);assert.doesNotMatch(h,/Other client call/);assert.ok(h.indexOf('Chase Friday')<h.indexOf('Asked for bank statements'),'newest first');assert.match(h,/Internal/);
- h=clientProfile(ctx({tab:'tax'}));assert.match(h,/Verified/);assert.match(h,/data-suite="tax-profile"/);
+ h=clientProfile(ctx({tab:'tax'}));assert.match(h,/clientReturnsHost/);assert.match(h,/clientItaxHost/);assert.match(h,/Verified/);assert.match(h,/data-suite="tax-profile"/);
 });
 test('KRA access opens only for clients permitted by the credential vault',()=>{
  const data={...base,client_vault_access:['c1']};

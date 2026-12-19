@@ -22,13 +22,23 @@ export function createWorkspaceUI(ctx){
  const d=()=>ctx.data(),editor=()=>['PARTNER','MANAGER','SUPERVISOR'].includes(d().me.category_code),leader=()=>['PARTNER','MANAGER'].includes(d().me.category_code);
  let itemsView=loadMode(globalThis.localStorage),selected='',selectedPeriod='',showSchedules=false,taskFilter='All',projectTab='Tasks',tabProject='',workSearch='',workFirm='',workShow='open',workYear='',workHub={key:'',items:[],snapshot_at:'',cursor:null,has_more:false,loaded:false,busy:false,error:'',serial:0},projectDetailsLoaded=new Set(),projectDetailsPending=new Map(),projectDetailsErrors=new Map(),projectNeedsDetail=new Set(),detailEpoch=0,cachedData=null,timeFilter='My time',week='',importPage=0;
  // Client notes & access tab: optional working notes and KRA portal status. One request per project; the result is kept so a redraw does not blank the tab.
- const wn={pid:'',data:null};
+ const wn={pid:'',data:null,pending:'',failed:''};
  async function loadWn(){
-  const pid=selected;if(!pid)return;
-  try{const r=await request({action:'working_notes_read',project_id:pid});wn.pid=pid;wn.data=r;if(selected===pid&&projectTab==='Client notes & access')ctx.render();}
-  catch(err){notice(err.message||'The client notes could not be loaded.',true);}
+  const pid=selected,workspace=d();
+  if(!pid||wn.pending===pid||wn.pid===pid||wn.failed===pid)return;
+  wn.pending=pid;
+  try{
+   const r=await request({action:'working_notes_read',project_id:pid});
+   if(d()!==workspace||selected!==pid)return;
+   wn.pid=pid;wn.data=r;
+   if(projectTab==='Client notes & access')ctx.render();
+  }catch(err){
+   if(d()===workspace&&selected===pid&&projectTab==='Client notes & access'){
+    wn.failed=pid;notice(err.message||'The client notes could not be loaded.',true);ctx.render();
+   }
+  }finally{if(wn.pending===pid)wn.pending='';}
  }
- const wnDone=out=>{wn.pid=selected;wn.data=out;ctx.render();};
+ const wnDone=out=>{wn.pid=selected;wn.failed='';wn.data=out;ctx.render();};
  function wnEdit(){
   const pid=selected;
   modal('Client working notes',form(notesFormHtml(wn.data?.current,{esc}),'Save notes'),f=>request({action:'working_notes_save',project_id:pid,sections:Object.fromEntries(['business','people','records','risks','other'].map(k=>[k,f.get(k)])),change_note:f.get('change_note')}),out=>wnDone(out),{refreshWorkspace:false,successMessage:'Saved.'});
@@ -150,7 +160,7 @@ export function createWorkspaceUI(ctx){
     return taskFilter==='All'||taskFilter==='Overdue'&&!!t.due_at&&new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi'}).format(new Date(t.due_at))<today()||taskFilter==='My tasks'&&t.assigned_to===d().me.staff_id||taskFilter==='Catch-up uploads'&&t.template_key==='catchup-upload'||taskFilter==='Weekly'&&t.template_key?.startsWith('weekly-')||taskFilter==='Monthly'&&t.template_key?.startsWith('monthly-')||taskFilter==='Annually'&&t.template_key?.startsWith('annual-')||taskFilter===w?.stage;
    });
    const now=today(),years=[...new Set([...periods.map(w=>w.starts_on.slice(0,4)),now.slice(0,4),...(workYear?[workYear]:[])])].sort().reverse(),year=workYear||now.slice(0,4);
-   const hubKey=JSON.stringify({firm:ctx.firm()||workFirm||'',search:workSearch.trim(),show:workShow,year});if(workHub.key!==hubKey)void loadProjectHub(true);
+   const hubKey=JSON.stringify({firm:ctx.firm()||workFirm||'',search:workSearch.trim(),show:workShow,year});if(!selected&&workHub.key!==hubKey)void loadProjectHub(true);
    const monthName=v=>new Intl.DateTimeFormat('en-GB',{month:'short',timeZone:'UTC'}).format(new Date(v.slice(0,10)+'T00:00:00Z'));
    const chipLabel=w=>w.period_kind==='Monthly'?monthName(w.starts_on):w.period_kind==='Weekly'?'Wk '+shortDate(w.starts_on):w.period_kind==='Quarterly'?'Q'+(Math.floor(Number(w.starts_on.slice(5,7))/3)+1):w.period_kind==='Annually'?'Annual':'Once-off';
    const boardRows=(workHub.items||[]).map(item=>{const ps=(item.periods||[]).slice().sort((a,b)=>a.starts_on.localeCompare(b.starts_on)||a.period_kind.localeCompare(b.period_kind)),open=Number(item.open_count||0),overdue=Number(item.overdue_count||0);return {p:item,ps,open,overdue};});
@@ -176,7 +186,7 @@ export function createWorkspaceUI(ctx){
   if(selected!==tabProject){tabProject=selected;projectTab='Tasks';}
   const projectTabs=['Tasks','Schedule',...(d().me.category_code!=='INTERN'?['Imports','Accounting & tax']:[]),'Reports & team',...(d().me.category_code!=='INTERN'?['Client notes & access']:[])];if(!projectTabs.includes(projectTab))projectTab='Tasks';
   const tabBar=p?`<div class="project-tabs" role="tablist">${projectTabs.map(t=>`<button type="button" role="tab" class="ptab${projectTab===t?' on':''}" aria-selected="${projectTab===t}" data-v6="project-tab" data-tab="${esc(t)}">${esc(t)}</button>`).join('')}</div>`:'';
-  const tabPanel=({'Schedule':`<div class="project-panel">${secSchedule}${scheduleHelp}</div>`,'Imports':`<div class="project-panel">${secImports}</div>`,'Accounting & tax':`<div class="project-panel">${secAccounting}</div>`,'Reports & team':`<div class="project-panel">${secReports}</div>`,'Client notes & access':`<div class="project-panel" id="wnPanel">${wn.pid===p?.project_id&&wn.data?wnPanelHtml(wn.data,{esc,canEdit:true}):'<p class="muted">Loading…</p>'}</div>`})[projectTab]||'';
+  const tabPanel=({'Schedule':`<div class="project-panel">${secSchedule}${scheduleHelp}</div>`,'Imports':`<div class="project-panel">${secImports}</div>`,'Accounting & tax':`<div class="project-panel">${secAccounting}</div>`,'Reports & team':`<div class="project-panel">${secReports}</div>`,'Client notes & access':`<div class="project-panel" id="wnPanel">${wn.pid===p?.project_id&&wn.data?wnPanelHtml(wn.data,{esc,canEdit:true}):wn.failed===p?.project_id?'<button type="button" data-v6="wn-retry">Retry client notes</button>':'<p class="muted">Loading…</p>'}</div>`})[projectTab]||'';
   
 const workCards=`<div class="work-board">
     <div class="work-board-tools"><label>Client<input name="workSearch" type="search" placeholder="Search client name" value="${esc(workSearch)}"></label>${select('workFirm','Firm',firmChoices,workFirm,'All firms')}${select('workShow','Show',[['open','With open work'],['overdue','Overdue only'],['all','All engagements']],workShow)}${select('workYear','Year',years.map(y=>[y,y]),year)}</div>
@@ -474,6 +484,7 @@ const workCards=`<div class="work-board">
  async function imported(id,offset=0){return accounting.imported(id,{offset});}
 
  function bind(){
+  if($('#wnPanel')&&projectTab==='Client notes & access')void loadWn();
   const projectPicker=$('#content [name=project]');
   if(projectPicker)projectPicker.onchange=async()=>{
    if(ctx.openProject){
@@ -508,7 +519,8 @@ const workCards=`<div class="work-board">
    if(b.dataset.v6==='project-detail-retry'){projectDetailsErrors.delete(selected);await ensureProjectDetail(selected);}
   if(b.dataset.v6==='schedule-view'){showSchedules=!showSchedules;selected='';selectedPeriod='';ctx.render();}
   if(b.dataset.v6==='task')newTask();
-  if(b.dataset.v6==='project-tab'){projectTab=b.dataset.tab||'Tasks';ctx.render();if(projectTab==='Client notes & access')loadWn();}
+  if(b.dataset.v6==='project-tab'){if(ctx.openProjectTab)await ctx.openProjectTab(b.dataset.tab||'Tasks');else{projectTab=b.dataset.tab||'Tasks';ctx.render();}}
+  if(b.dataset.v6==='wn-retry'){wn.failed='';void loadWn();}
   if(b.dataset.v6==='wn-edit')wnEdit();
   if(b.dataset.v6==='wn-access')wnAccess(b.dataset.portal);
   if(b.dataset.v6==='task-filter'){taskFilter=b.dataset.filter||'All';ctx.render();}

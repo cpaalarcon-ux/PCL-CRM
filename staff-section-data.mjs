@@ -26,17 +26,20 @@ export function sectionsForView(view){
  if(view==='clientfile')result.push('kyc_detail_register');
  return result;
 }
-// Profile overview displays verified identity, the owners, current status
-// and the work summary. Communications and tax-case registers are needed
-// only in the corresponding tabs; details are loaded after tab navigation.
+// The client identity and summary are in the core snapshot. Detail registers
+// follow the selected tab so a saved tab URL has the same read plan as a click.
 export function clientProfileReadPlan(tab='overview'){
- const section=tab==='glance'?'overview':tab;
- const groups=sectionsForView('clientfile').filter(key=>
-  (key!=='communications_registers'||section==='activity')&&
-  (key!=='tax_registers'||['tax','projects','setup'].includes(section)));
- // Only the work pane presents workspace work periods and their tasks.
- // Setup, tax and activity have separate read paths for their own records.
- return {groups,workHistory:section==='projects'};
+ const groups={
+  overview:['client_status_register'],
+  glance:['client_status_register'],
+  contacts:['contact_register','kyc_detail_register'],
+  documents:['document_register','client_status_register','kyc_detail_register'],
+  activity:['communications_registers','kyc_detail_register'],
+  tax:['client_status_register','tax_registers'],
+  setup:['client_status_register','tax_registers','document_register'],
+  projects:['tax_registers']
+ };
+ return {groups:groups[tab]||[],workHistory:tab==='projects'};
 }
 export function mergeSectionData(...groups){
  return SECTION_DATA.filter(key=>groups.some(group=>Array.isArray(group)&&group.includes(key)));
