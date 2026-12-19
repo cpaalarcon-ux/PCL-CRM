@@ -144,7 +144,9 @@ export function createWorkspaceUI(ctx){
   const list=ctx.filtered().projects.filter(p=>!p.client_hold);
    syncProjectCaches();if(ctx.firm()&&workFirm&&workFirm!==ctx.firm())workFirm='';
    if(selected&&!projectDetailsLoaded.has(selected)&&!projectDetailsErrors.has(selected)){
-    const known=(d().projects||[]).some(x=>x.project_id===selected),needsDetail=projectNeedsDetail.has(selected)||!known||(d().tasks||[]).length>=1000;
+    const known=(d().projects||[]).some(x=>x.project_id===selected);
+    const needsDetail=projectNeedsDetail.has(selected)||!known||(d().tasks||[]).length>=1000||
+     Array.isArray(d().workspace_modules)&&!d().workspace_modules.includes('work_history');
     if(needsDetail)void ensureProjectDetail(selected);else projectDetailsLoaded.add(selected);
    }
    const p=list.find(p=>p.project_id===selected)||d().projects.find(p=>p.project_id===selected);

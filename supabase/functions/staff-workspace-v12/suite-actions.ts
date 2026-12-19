@@ -51,7 +51,7 @@ export async function broughtForward(tx:any,i:any){
   from erp_private.invoices x where x.client_id=${i.client_id} and x.firm_id=${i.firm_id} and x.status='Posted' and x.deleted_at is null and x.invoice_id<>${i.invoice_id}`)[0];
  return round(Number(r?.bf||0));
 }
-export async function suiteRead(tx:any,areas:string[]|null=null,off:string[]=[],{financeRegisters=true,financeOnly=false,leadRegisters=true,peopleRegisters=true,communicationRegisters=true,taxRegisters=true,clientStatusRegisters=true,contactRegisters=true,kycDetailRegisters=true,sectionOnly='',sectionBatch=[] as string[],explain=false}={}){
+export async function suiteRead(tx:any,areas:string[]|null=null,off:string[]=[],{financeRegisters=true,financeOnly=false,includeBudgetRegister=true,leadRegisters=true,peopleRegisters=true,communicationRegisters=true,taxRegisters=true,clientStatusRegisters=true,contactRegisters=true,kycDetailRegisters=true,sectionOnly='',sectionBatch=[] as string[],explain=false}={}){
  const other=!financeOnly&&!sectionOnly&&!sectionBatch.length;
  const includes=(key:string)=>other||sectionOnly===key||sectionBatch.includes(key);
  const clientStatusGroup=clientStatusRegisters&&includes('client_status_register'),contactGroup=contactRegisters&&includes('contact_register'),kycDetailGroup=kycDetailRegisters&&includes('kyc_detail_register');
@@ -66,7 +66,7 @@ export async function suiteRead(tx:any,areas:string[]|null=null,off:string[]=[],
  'rates',case when ${other&&rates}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.tax_rates where deleted_at is null order by effective_from desc limit 300)x) else '[]'::jsonb end,
  'tax_profiles',case when ${clientStatusGroup&&client}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.client_tax_profiles where deleted_at is null order by effective_from desc)x) else '[]'::jsonb end,
  'staff_rates',case when ${other&&wip}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.staff_rates order by effective_from desc limit 1000)x) else '[]'::jsonb end,
- 'budgets',case when ${other&&wip}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.project_budgets order by effective_from desc limit 1000)x) else '[]'::jsonb end,
+ 'budgets',case when ${other&&wip&&includeBudgetRegister}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.project_budgets order by effective_from desc limit 1000)x) else '[]'::jsonb end,
  'recurring_fees',case when ${fees}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.recurring_fee_schedules order by starts_on desc limit 1000)x) else '[]'::jsonb end,
  'invoices',case when ${invoices}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select i.*,coalesce((select sum(p.amount) from erp_private.payments p where p.invoice_id=i.invoice_id),0) as paid_amount,erp_private.invoice_credited(i.invoice_id) as credited_amount,erp_private.invoice_written_off(i.invoice_id) as written_off_amount,(select to_jsonb(e)-'project_id'-'firm_id' from erp_private.invoice_etims e where e.invoice_id=i.invoice_id) as etims from erp_private.invoices i where deleted_at is null order by invoice_date desc limit 1000)x) else '[]'::jsonb end,
  'payments',case when ${payments}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.payments order by payment_date desc limit 1000)x) else '[]'::jsonb end,

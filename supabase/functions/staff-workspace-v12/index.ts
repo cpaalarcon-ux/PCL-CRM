@@ -1,3 +1,4 @@
+import {peoplePageRights,readPeoplePage} from './people-pages.ts';
 import {financeRegisterRights,readFinanceRegisterPage} from './finance-register-page.ts';
 import {readFinanceInvoicePage} from './finance-invoice-page.ts';
 import {yearEndMonth,yearEndDayFor,YEAR_END_MESSAGE} from './year-end-rules.mjs';
@@ -53,7 +54,7 @@ import {accountingAction} from './accounting-actions.ts';
 import {ledgerAction} from './ledger-actions.ts';
 import {purchaseLedgerAction} from './purchase-ledger-actions.ts';
 import {taxConfigAction} from './tax-config-actions.ts';
-import {readTimesheetPage,readCommunicationPage,readWorkspace,readWorkspaceLanding,readWorkspaceHistory,readWorkspaceCoreSection,readWorkspaceDocumentPage,readWorkspaceLeadPage,readWorkspaceTaxCasePage,readSupervisorLeadClientIds} from './workspace-read.ts';
+import {readClientActivityPage,readTimesheetPage,readCommunicationPage,readWorkspace,readWorkspaceLanding,readWorkspaceHistory,readWorkspaceCoreSection,readWorkspaceDocumentPage,readWorkspaceLeadPage,readWorkspaceTaxCasePage,readSupervisorLeadClientIds} from './workspace-read.ts';
 import {readWorkspaceAccessContext} from './workspace-access-context.ts';
 import {workspaceModules,measureWorkspaceRead} from './workspace-read-performance.mjs';
 import {workspaceSections,workspaceReadSection,workspaceReadBatch,sectionAllowed,financeSectionPayload,sectionSuitePayload,HISTORY_DATA,CORE_DATA} from './workspace-section-data.mjs';
@@ -775,6 +776,15 @@ async function action(id:any,p:any){
     const result=await measureWorkspaceRead(a.category_code,'lead_page',()=>readWorkspaceLeadPage(tx,{page,stage,query,firmId,clientIds}));
     return {...context,suite:{leads:result.leads},lead_page:{page,page_size:25,stage,query,firm_id:firmId,total:result.total,counts:result.counts,has_more:result.has_more}};
    }
+   if(section==='people_registers'&&p.kind==='people_page'){
+    const page=p.page,register=p.register;
+    const leader=['PARTNER','MANAGER'].includes(a.category_code);
+    if(typeof register!=='string'||!Object.hasOwn(peoplePageRights,register)||!Number.isInteger(page)||page<0||page>10000)fail(400,'Invalid People register or page.');
+    if(off.includes(peoplePageRights[register])||(!leader&&['leave_approvals','team_attendance','roster'].includes(register)))deny();
+    const includeClock=!off.includes('attendance.view')&&['own_leave','own_attendance'].includes(register);
+    const result=await measureWorkspaceRead(a.category_code,'people_page',()=>readPeoplePage(tx,a,{register,page,leader,includeClock}));
+    return {...context,people_page:{...result,register}};
+   }
    if(section==='timesheet_register'&&p.kind==='timesheet_page'){
     const page=p.page,week=date(p.week),firm=p.firm_id==null?null:uuid(p.firm_id),approvals=p.approvals===true;
     const leader=['PARTNER','MANAGER'].includes(a.category_code);
@@ -788,6 +798,24 @@ async function action(id:any,p:any){
     }
     const result=await measureWorkspaceRead(a.category_code,'timesheet_page',()=>readTimesheetPage(tx,a,{page,week,firm,approvals,projects}));
     return {...context,timesheet_page:{...result,firm_id:firm,week,approvals}};
+   }
+   if(section==='communications_registers'&&p.kind==='client_activity_page'){
+    const page=p.page,client=uuid(p.client_id);
+    if(!Number.isInteger(page)||page<0||page>10000)fail(400,'Invalid client activity page.');
+    if(!areas.includes('clients')||off.includes('client.view'))deny();
+    const [target]=await tx`select client_id,comm_access_level from erp_private.clients
+     where client_id=${client} and deleted_at is null and erp_private.client_allowed(client_id)`;
+    if(!target)deny();
+    const leader=['PARTNER','MANAGER'].includes(a.category_code);
+    if(!leader){
+     const ref=await readWorkspaceHistory(tx,a,'scope_only');
+     const workspace=scopeWorkspaceRecords(filterWorkspaceAccess({me:{},suite:{},...ref},areas),a.category_code,a.staff_id);
+     if(!workspace.projects?.some((project:any)=>project.client_id===client))deny();
+    }
+    const external=leader||a.category_code==='SUPERVISOR'&&target.comm_access_level!=='MANAGERS_AND_PARTNERS';
+    const result=await measureWorkspaceRead(a.category_code,'client_activity_page',()=>readClientActivityPage(tx,{client,page,external,
+     communications:!off.includes('letters.view'),kyc:!off.includes('kycfile.view')}));
+    return {...context,client_activity_page:{...result,client_id:client}};
    }
    if(section==='communications_registers'&&p.kind==='communication_page'){
     const page=p.page,query=p.query??'',firm=p.firm_id==null?null:uuid(p.firm_id),register=p.register;
@@ -860,7 +888,7 @@ async function action(id:any,p:any){
     for(const row of rows){const target=row.kind==='area'?byStaff:rightsByStaff;const list=target.get(row.staff_id)||[];list.push(row.code);target.set(row.staff_id,list);}
     w.staff=visibleStaff.map((s:any)=>({...s,restricted_areas:byStaff.get(s.staff_id)||[],restricted_rights:rightsByStaff.get(s.staff_id)||[]}));
    });
-   w.suite=await measure('suite_snapshot',()=>suiteRead(tx,areas,off,{financeRegisters:sections===null||sections.has('finance_registers')&&sectionAllowed('finance_registers',a.category_code,areas,off),leadRegisters:sections===null||sections.has('lead_registers')&&sectionAllowed('lead_registers',a.category_code,areas,off),peopleRegisters:sections===null||sections.has('people_registers')&&sectionAllowed('people_registers',a.category_code,areas,off),communicationRegisters:sections===null||sections.has('communications_registers')&&sectionAllowed('communications_registers',a.category_code,areas,off),taxRegisters:sections===null||sections.has('tax_registers')&&sectionAllowed('tax_registers',a.category_code,areas,off),clientStatusRegisters:sections===null||sections.has('client_status_register')&&sectionAllowed('client_status_register',a.category_code,areas,off),contactRegisters:sections===null||sections.has('contact_register')&&sectionAllowed('contact_register',a.category_code,areas,off),kycDetailRegisters:sections===null||sections.has('kyc_detail_register')&&sectionAllowed('kyc_detail_register',a.category_code,areas,off)}));
+   w.suite=await measure('suite_snapshot',()=>suiteRead(tx,areas,off,{includeBudgetRegister:sections===null,financeRegisters:sections===null||sections.has('finance_registers')&&sectionAllowed('finance_registers',a.category_code,areas,off),leadRegisters:sections===null||sections.has('lead_registers')&&sectionAllowed('lead_registers',a.category_code,areas,off),peopleRegisters:sections===null||sections.has('people_registers')&&sectionAllowed('people_registers',a.category_code,areas,off),communicationRegisters:sections===null||sections.has('communications_registers')&&sectionAllowed('communications_registers',a.category_code,areas,off),taxRegisters:sections===null||sections.has('tax_registers')&&sectionAllowed('tax_registers',a.category_code,areas,off),clientStatusRegisters:sections===null||sections.has('client_status_register')&&sectionAllowed('client_status_register',a.category_code,areas,off),contactRegisters:sections===null||sections.has('contact_register')&&sectionAllowed('contact_register',a.category_code,areas,off),kycDetailRegisters:sections===null||sections.has('kyc_detail_register')&&sectionAllowed('kyc_detail_register',a.category_code,areas,off)}));
    await measure('policies',async()=>{w.policies=await policiesRead(tx);});
    w.proposals=areas.includes('clients')&&['ASSISTANT','SUPERVISOR','MANAGER','PARTNER'].includes(a.category_code)&&(sections===null||sections.has('client_proposals')&&sectionAllowed('client_proposals',a.category_code,areas,off))?await measure('proposals',()=>proposalsRead(tx)):[];
    const [finance]=areas.includes('billing_wip')?await measure('finance_capability',()=>tx`select erp_private.has_capability('FINANCE') enabled`):[null];

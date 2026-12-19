@@ -349,3 +349,24 @@ export async function readTimesheetPage(tx:any,a:any,{
    coalesce((select jsonb_object_agg(work_date,hours) from daily where work_date between ${week}::date and ${week}::date+6),'{}'::jsonb) hours_by_day`;
  return {...result,page,page_size:size,has_more:(page+1)*size<result.total};
 }
+
+export async function readClientActivityPage(tx:any,{
+ client,page,communications,kyc,external
+}:{client:string,page:number,communications:boolean,kyc:boolean,external:boolean}) {
+ const size=25;
+ const [result]=await tx`
+  with events as materialized (
+   select c.communication_id id,c.communication_date::timestamp at time zone 'Africa/Nairobi' occurred,c.channel kind,c.subject body,
+    case when c.channel='Internal note' then 'Internal' else 'Client communication' end note
+   from erp_private.communications c where ${communications} and c.client_id=${client}
+    and c.deleted_at is null and (${external} or c.channel='Internal note')
+   union all
+   select v.version_id,v.recorded_at,'KYC change',coalesce(nullif(v.change_reason,''),'KYC record changed'),'Internal'
+   from erp_private.client_kyc_change_versions v where ${kyc} and v.client_id=${client}
+  ), requested as (
+   select * from events order by occurred desc,id,kind limit ${size} offset ${page*size}
+  )
+  select (select count(*)::int from events) total,
+   coalesce((select jsonb_agg(r order by r.occurred desc,r.id,r.kind) from requested r),'[]'::jsonb) rows`;
+ return {...result,page,page_size:size,has_more:(page+1)*size<result.total};
+}

@@ -174,7 +174,7 @@ export function createSuiteUI(ctx){
   const tile=(label,value,note)=>`<div><small>${esc(label)}</small><strong>${value}</strong>${note?`<small class="muted">${esc(note)}</small>`:''}</div>`;
   return `<div class="finance-kpis" aria-label="Finance summary">${tile('Owed by clients',money(add(k.outstanding,priorOpen.reduce((t,x)=>t+Number(x.outstanding),0))),`${k.openCount+priorOpen.length} open invoice(s)`)}${tile('Overdue',money(add(k.overdue,priorOver.reduce((t,x)=>t+Number(x.outstanding),0))),`${k.overdueCount+priorOver.length} past the due date`)}${tile('Received this month',money(add(k.received,priorReceived)),'')}${tile('Waiting for a check',String(k.awaitingCheck),`${k.drafts} draft invoice(s)`)}</div>`;
  }
- const financeRegisterKeys={Invoices:'invoices','Credit notes':'credit_notes','Recurring fees':'recurring_fees'};
+ const financeRegisterKeys={Invoices:'invoices','Credit notes':'credit_notes','Recurring fees':'recurring_fees','Budgets & WIP':'project_budgets'};
  const paymentTabs={'Receipts':'receipts','Advances received':'advances','Refunds and transfers':'advance_movements'};
  let paymentTab='Receipts',financeScope=null;
  const financeRegisterKey=()=>financeTab==='Payments'?paymentTabs[paymentTab]:financeRegisterKeys[financeTab];
@@ -231,6 +231,9 @@ export function createSuiteUI(ctx){
     `${esc(r.related_reference||'')}<small>${firmNameOrCode(r)}</small>`,money(r.amount),esc(r.extra),
     esc(r.description)+(r.destination_receipt?`<small>To ${esc(r.destination_receipt)} · ${esc(firmName(r.destination_firm))}</small>`:'')
    ]}],
+   ['project_budgets',{heads:['Project','Effective date','Agreed fee','Budget hours','Budget cost','Billing'],cells:r=>[
+    esc(r.related_reference),shortDate(r.record_date),money(r.amount),esc(r.budgeted_hours),money(r.budgeted_cost),button('task-billing','Billed by task',r.project_id)
+   ]}],
    ['recurring_fees',{heads:['Project / invoice description','Fee before VAT','VAT rate','Frequency / dates','Status','Actions'],cells:r=>[
     `${esc(r.related_reference)}<small>${esc(r.description)}</small>`,money(r.amount),`${Number(r.vat_rate)}%`,
     `${esc(r.extra)}<small>${shortDate(r.record_date)} – ${r.ends_on?shortDate(r.ends_on):'No end date'}</small>`,
@@ -242,7 +245,8 @@ export function createSuiteUI(ctx){
   ]);
   const {heads,cells}=layouts.get(state.register);
   const primary=!state.scope&&state.register==='recurring_fees'&&partner()?button('fee-new','+ Set up recurring fee','','class="primary"')
-   :!state.scope&&financeTab==='Payments'&&financeWrite()?button('advance-new','+ Record advance','','class="primary"'):'';
+   :!state.scope&&financeTab==='Payments'&&financeWrite()?button('advance-new','+ Record advance','','class="primary"')
+   :!state.scope&&state.register==='project_budgets'?button('wip','Open profitability report')+(partner()?button('budget','+ Add fee / budget version','','class="primary"'):''):'';
   const range=page?.rows.length?`${page.page*page.page_size+1}–${page.page*page.page_size+page.rows.length}`:'0';
   return `<section class="card finance-area" data-invoice-register data-finance-register="${esc(state.register)}">
    <div class="section-head"><div><h2>${esc(NAV_NAMES.finance)}</h2><p class="muted">KES · ${state.firm?esc(firmName(state.firm)):'All firms you can see'}</p></div>${primary}</div>
@@ -401,14 +405,75 @@ export function createSuiteUI(ctx){
   if(extraCard)panel+=typeof extraCard==='function'?extraCard():extraCard;
   const panels={[active]:panel};
   return frame.bar()+layoutView({active:settingsTab,panels,button});}
+ const peopleTabs={'My HR':{'Leave':'own_leave','Attendance':'own_attendance'},'Leave approvals':{'Leave approvals':'leave_approvals'},
+  'Team planner':{'Assignments':'roster','Attendance':'team_attendance'},'Credentials':{'Credentials':'credentials'}};
+ let peoplePage=null,peopleTab='';
+ function getPeoplePage(){
+  const snapshot=d(),tabs=peopleTabs[timeTab];
+  if(!Object.hasOwn(tabs,peopleTab))peopleTab=Object.keys(tabs)[0];
+  const register=tabs[peopleTab];
+  if(peoplePage?.snapshot!==snapshot||peoplePage.register!==register)peoplePage={snapshot,register,page:0,result:null,error:'',pending:false};
+  return peoplePage;
+ }
+ function invalidatePeoplePage(){
+  if(peoplePage)peoplePage={...peoplePage,result:null,error:'',pending:false};
+ }
+ async function paintPeople(){
+  if(!$('[data-people-page]'))return;
+  const state=getPeoplePage();
+  if(state.result||state.pending||state.error)return;
+  state.pending=true;
+  try{const result=await ctx.readPeoplePage({page:state.page,register:state.register});
+   if(peoplePage===state)state.result=result;
+  }catch(e){if(peoplePage===state)state.error=e.message;}
+  finally{state.pending=false;if(peoplePage===state&&d()===state.snapshot&&$('[data-people-page]'))ctx.render();}
+ }
+ function findPeopleRow(register,field,id){
+  return (peoplePage?.snapshot===d()?peoplePage.result?.rows.find(row=>row[field]===id):null)||s()[register].find(row=>row[field]===id);
+ }
+ function pagedHR(){
+  const me=d().me.staff_id,leaderTabs=leader()?['My HR','Leave approvals','Team planner','Credentials']:['My HR','Credentials'];
+  if(!leaderTabs.includes(timeTab))timeTab='My HR';
+  const state=getPeoplePage(),page=state.result,detailTabs=Object.keys(peopleTabs[timeTab]),open=page?.clock;
+  const actions=timeTab==='My HR'?`<div class="actions">${page?(!open?button('clock-in','Clock in'):open.clock_in&&!open.clock_out?button('clock-out','Clock out'):badge(open.status+' · '+(open.clock_out?'Clocked out':'Today'))):''}${button('leave-new','+ Request leave')}${button('credential-new','+ Add credential / CPD')}</div>`
+   :timeTab==='Team planner'?`<div class="actions">${button('roster','Schedule assignment')}${button('performance','Record engagement feedback')}</div>`:timeTab==='Credentials'?button('credential-new','+ Add credential / CPD'):'';
+  let body='';
+  if(page){
+   const rows=page.rows;
+   if(state.register==='own_leave')body=table(['Dates','Type','Working days','Status','Review'],rows.map(l=>[
+    `${shortDate(l.starts_on)} – ${shortDate(l.ends_on)}`,esc(l.leave_type),l.working_days,badge(l.status),esc(l.review_note||'')
+   ]));
+   if(state.register==='leave_approvals')body=table(['Staff','Dates','Type / busy season','Status','Action'],rows.map(l=>[
+    esc(staffName(l.staff_id)),`${shortDate(l.starts_on)} – ${shortDate(l.ends_on)}`,esc(l.leave_type)+(l.busy_season?'<small>Partner approval required</small>':''),
+    badge(l.status),l.status==='Pending'&&l.staff_id!==me?button('leave-review','Review',l.leave_id):''
+   ]));
+   if(state.register.endsWith('_attendance'))body=attendanceRows(rows);
+   if(state.register==='roster')body=table(['Staff','Project','Dates','Allocation'],rows.map(a=>[
+    esc(staffName(a.staff_id)),`${esc(projectName(a.project_id))}<small>${esc(firmName(a.handling_firm_id))}</small>`,
+    `${shortDate(a.start_date)} – ${shortDate(a.end_date)}`,esc(a.allocation_percentage)+'%'
+   ]));
+   if(state.register==='credentials')body=table(['Staff','Credential','Status','Hours / expiry','Verification'],rows.map(c=>[
+    esc(staffName(c.staff_id)),`${esc(c.credential_type)}<small>${esc(c.description)}</small>`,badge(c.status),
+    `${esc(c.cpd_hours)} CPD hours<small>${shortDate(c.expiry_date)}</small>`,
+    c.verified_by?esc(staffName(c.verified_by)):leader()&&c.staff_id!==me?button('credential-verify','Verify',c.credential_id):'Awaiting verification'
+   ]));
+  }
+  const range=page?.rows.length?`${page.page*page.page_size+1}–${page.page*page.page_size+page.rows.length}`:'0';
+  return `<section class="card section-space" data-people-page><h2>HR &amp; attendance</h2>${tabs('hr-tab',leaderTabs,timeTab)}
+   ${detailTabs.length>1?tabs('hr-register',detailTabs,peopleTab):''}${actions}
+   ${state.error?`<p role="alert">${esc(state.error)}</p>${button('people-retry','Retry')}`:page?body
+    +`<div class="actions" aria-label="HR register pages"><span>${range} of ${page.total} records</span>${button('people-page','Previous page',page.page-1,page.page===0?'disabled':'')}${button('people-page','Next page',page.page+1,page.has_more?'':'disabled')}</div>`
+    :'<p role="status">Loading HR records…</p>'}</section>`;
+ }
  function hr(){
+  if(ctx.readPeoplePage&&Array.isArray(d().workspace_sections))return pagedHR();
   const me=d().me.staff_id,open=s().attendance.find(x=>x.staff_id===me&&date(x.work_date)===today()),mine=s().leave.filter(l=>l.staff_id===me),team=leader();
   return `<section class="card section-space"><h2>HR & attendance</h2>${tabs('hr-tab',team?['My HR','Leave approvals','Team planner','Credentials']:['My HR','Credentials'],timeTab)}${timeTab==='My HR'?`<div class="actions">${!open?button('clock-in','Clock in'):open.clock_in&&!open.clock_out?button('clock-out','Clock out'):badge(open.status+' · '+(open.clock_out?'Clocked out':'Today'))}${button('leave-new','+ Request leave')}${button('credential-new','+ Add credential / CPD')}</div><h3 class="section-space">My leave</h3>${table(['Dates','Type','Working days','Status','Review'],mine.map(l=>[`${shortDate(l.starts_on)} – ${shortDate(l.ends_on)}`,esc(l.leave_type),l.working_days,badge(l.status),esc(l.review_note||'')]))}<h3 class="section-space">My attendance</h3>${attendanceRows(s().attendance.filter(t=>t.staff_id===me))}`:timeTab==='Leave approvals'?table(['Staff','Dates','Type / busy season','Status','Action'],s().leave.map(l=>[esc(staffName(l.staff_id)),`${shortDate(l.starts_on)} – ${shortDate(l.ends_on)}`,esc(l.leave_type)+(l.busy_season?'<small>Partner approval required</small>':''),badge(l.status),l.status==='Pending'&&l.staff_id!==me?button('leave-review','Review',l.leave_id):''])):timeTab==='Team planner'?`<div class="actions">${button('roster','Schedule assignment')}${button('performance','Record engagement feedback')}</div>${table(['Staff','Project / firm','Dates','Allocation'],d().assignments.filter(a=>a.start_date).map(a=>[esc(staffName(a.staff_id)),`${esc(projectName(a.project_id))}<small>${esc(firmName(d().projects.find(p=>p.project_id===a.project_id)?.handling_firm_id))}</small>`,`${shortDate(a.start_date)} – ${shortDate(a.end_date)}`,esc(a.allocation_percentage)+'%']))}<h3 class="section-space">Team attendance</h3>${attendanceRows(s().attendance)}`:`${button('credential-new','+ Add credential / CPD')}${table(['Staff','Credential','Status','Hours / expiry','Verification'],s().credentials.map(c=>[esc(staffName(c.staff_id)),`${esc(c.credential_type)}<small>${esc(c.description)}</small>`,badge(c.status),`${esc(c.cpd_hours)} CPD hours<small>${shortDate(c.expiry_date)}</small>`,c.verified_by?esc(staffName(c.verified_by)):team&&c.staff_id!==me?button('credential-verify','Verify',c.credential_id):'Awaiting verification']))}`}</section>`;
  }
  const attendanceRows=rows=>table(['Staff / date','Location','Clock in / out','Status','Action'],rows.slice(0,60).map(t=>[`${esc(staffName(t.staff_id))}<small>${shortDate(t.work_date)}</small>`,esc(t.location),`${t.clock_in?new Date(t.clock_in).toLocaleTimeString('en-GB',{timeZone:'Africa/Nairobi'}):'—'} / ${t.clock_out?new Date(t.clock_out).toLocaleTimeString('en-GB',{timeZone:'Africa/Nairobi'}):'—'}`,badge(t.status)+(t.review_required?'<small class="missing">Estimated attendance — review required</small>':''),leader()&&t.staff_id!==d().me.staff_id&&t.clock_in?button('attendance-correct','Correct with reason',t.attendance_id):'']),'Status');
  // Navigation step 6: the open tab of each page, so the page address can carry it.
- const tabOf=v=>v==='firms'?[settingsTab,'overview']:v==='finance'?[financeTab==='Payments'&&paymentTab!=='Receipts'?`Payments / ${paymentTab}`:financeTab,'Invoices']:v==='communications'?[commsTab,'My Follow-ups']:v==='time'?[timeTab,'My HR']:null;
- function setTab(v,t){if(v==='firms')settingsTab=t;else if(v==='finance'){const [section,payment]=t.split(' / ');financeTab=section;paymentTab=Object.hasOwn(paymentTabs,payment)?payment:'Receipts';}else if(v==='communications')commsTab=t;else if(v==='time')timeTab=t;}
+ const tabOf=v=>v==='firms'?[settingsTab,'overview']:v==='finance'?[financeTab==='Payments'&&paymentTab!=='Receipts'?`Payments / ${paymentTab}`:financeTab,'Invoices']:v==='communications'?[commsTab,'My Follow-ups']:v==='time'?[peopleTab&&peopleTab!==Object.keys(peopleTabs[timeTab]||{})[0]?`${timeTab} / ${peopleTab}`:timeTab,'My HR']:null;
+ function setTab(v,t){if(v==='firms')settingsTab=t;else if(v==='finance'){const [section,payment]=t.split(' / ');financeTab=section;paymentTab=Object.hasOwn(paymentTabs,payment)?payment:'Receipts';}else if(v==='communications')commsTab=t;else if(v==='time'){const [tab,register]=t.split(' / ');timeTab=Object.hasOwn(peopleTabs,tab)?tab:'My HR';peopleTab=register||'';}}
  function taxList(){modal('Tax preparation & filing packs',taxCasesHtml());}
  // Navigation step 2 (11 Dec 2026): the same list is shown on the Tax & Returns page, so it is built once here.
  function taxCasesHtml(scope=null){const inScope=c=>!scope||(scope.kind==='project'?c.project_id===scope.id:d().projects.some(p=>p.project_id===c.project_id&&p.client_id===scope.id));const cases=s().tax_cases.filter(c=>ctx.filtered().projects.some(p=>p.project_id===c.project_id)&&inScope(c));return `${d().me.category_code!=='INTERN'?button('tax-new','+ New tax period'):''}<p class="muted section-space">Prepare and review each obligation for the client’s reporting period. The download is a staff filing pack with reconciliations and return-entry schedules. Staff still complete the current official KRA return and retain its acknowledgment and payment reference in the linked task. The ERP does not submit returns to KRA.</p>${cases.length?table(['Project','Obligation / period','ERP status','Action'],cases.map(c=>[esc(projectName(c.project_id)),`${esc(c.kind)}${c.amendment_no?` · <b>Amendment ${c.amendment_no}</b>`:''}<small>${shortDate(c.starts_on)} – ${shortDate(c.ends_on)}</small>`,badge(c.status),button('tax-open','Open filing pack',c.case_id)+(c.status==='Filed'&&d().me.category_code!=='INTERN'&&['PARTNER','MANAGER'].includes(d().me.category_code)&&!s().tax_cases.some(x=>x.project_id===c.project_id&&x.kind===c.kind&&x.starts_on===c.starts_on&&x.ends_on===c.ends_on&&(x.amendment_no||0)>(c.amendment_no||0))?button('tax-amend','Amend this filed return',c.case_id):'')])):'<div class="info section-space"><b>No tax periods yet</b><p>Create a period after confirming the client reporting dates and required source data. Until the inputs and reviews are complete, the tax position will be shown as Not ready.</p></div>'}`;}
@@ -432,7 +497,7 @@ export function createSuiteUI(ctx){
   if(!state.open)return `<h2>Tax periods and filing packs</h2>${button('tax-case-page-show','Show filing packs')}`;
   const rows=(page?.rows||[]).map(record=>[
    esc(record.project_name),`${esc(record.kind)}${record.amendment_no?` · Amendment ${record.amendment_no}`:''}<small>${shortDate(record.starts_on)} – ${shortDate(record.ends_on)}</small>`,
-   badge(record.status),button('tax-case-page-open','Open filing pack',record.case_id)
+   badge(record.status),`<a href="#taxcase=${esc(record.case_id)}" data-workspace-record>Open filing pack</a>`
     +(record.status==='Filed'&&record.is_latest&&leader()?button('tax-amend','Amend this filed return',record.case_id):'')
   ]);
   const range=page?.rows.length?`${page.page*page.page_size+1}–${page.page*page.page_size+page.rows.length}`:'0';
@@ -861,7 +926,6 @@ export function createSuiteUI(ctx){
    if(action==='tax-case-page'){const page=Number(id);if(!Number.isInteger(page)||page<0||page>10000)return;state.page=page;}
    invalidateTaxCasePage();await paintTaxCasePage();return;
   }
-  if(action==='tax-case-page-open'){if(ctx.openRecordLink)await ctx.openRecordLink('taxcase',id);else await taxOpen(id);return;}
   if(action==='prior-invoice-page-open'){await openPriorInvoicePageRecord(id);return;}
   if(action==='finance-payment-tab'){if(Object.hasOwn(paymentTabs,id)){paymentTab=id;ctx.render();}return;}
   if((action==='credit-open'||action==='payment-open')&&ctx.openRecordLink){
@@ -872,6 +936,15 @@ export function createSuiteUI(ctx){
    const result=await ctx.readExactFinanceRecord(exactKind,id);
    adoptFinanceRecord(exactKind,result.record,result.related);
   }
+  if(action==='hr-register'){
+   if(Object.hasOwn(peopleTabs[timeTab],id)){peopleTab=id;ctx.render();}
+   return;
+  }
+  if(action==='people-page'||action==='people-retry'){
+   const state=getPeoplePage();
+   if(action==='people-page'){const page=Number(id);if(!Number.isInteger(page)||page<0||page>10000)return;state.page=page;}
+   invalidatePeoplePage();ctx.render();return;
+  }
   if(action==='communications-page'||action==='communications-retry'){
    const state=getCommunicationPage();
    if(action==='communications-page'){const page=Number(id);if(!Number.isInteger(page)||page<0||page>10000)return;state.page=page;}
@@ -879,7 +952,7 @@ export function createSuiteUI(ctx){
   }
   const pagedCommunication=Boolean(id&&action.startsWith('communication-')&&communicationRecord(id));
   if((action==='communication-new'||action==='letter-new'||action==='communication-edit'&&pagedCommunication)&&ctx.ensureWorkspaceSection)await ctx.ensureWorkspaceSection('contact_register');
-  const registerGroup=exactKind||pagedCommunication||(action==='invoice-view'&&ctx.openRecordLink)||action==='tax-amend'||['communication-new','letter-new'].includes(action)?null:sectionForSuiteAction(action);
+  const registerGroup=exactKind||pagedCommunication||(action==='invoice-view'&&ctx.openRecordLink)||action==='tax-amend'||['communication-new','letter-new'].includes(action)||($('[data-people-page]')&&/^(leave-|attendance-|credential-|clock-)/.test(action))?null:sectionForSuiteAction(action);
   if(registerGroup&&ctx.ensureWorkspaceSection)await ctx.ensureWorkspaceSection(registerGroup,{persistForView:true});
   if(ctx.ensureWorkspaceSection&&registerGroup==='kyc_detail_register')await Promise.all(['client_status_register','document_register'].map(section=>ctx.ensureWorkspaceSection(section,{persistForView:true})));
   if(ctx.ensureWorkspaceSection&&(registerGroup==='communications_registers'||/^share-/.test(String(action))))await ctx.ensureWorkspaceSection('contact_register',{persistForView:true});
@@ -913,7 +986,7 @@ export function createSuiteUI(ctx){
   if(await resources.handle(action))return;
   if(await internalCodes.handle(action,id))return;
   if(await credits.handle(action,id))return;
-  if(await frame.handle(action,id))return;if(await settingsHub.handle(action,id))return;if(await myApprovals.handle(action,id)){if(action==='ap-approve-selected'&&myApprovals.approved()){frame.refresh();ctx.render();}return;}if(await ownerMatrix.handle(action,id))return;if(await stmtReview.handle(action,id))return;if(action==='settings-tab'){settingsTab=id;if(id==='overview')frame.refresh();ctx.render();return;}if(action==='finance-tab'){financeTab=id;paymentTab='Receipts';ctx.render();return;}if(action==='comms-tab'){commsTab=id;ctx.render();return;}if(action==='hr-tab'){timeTab=id;ctx.render();return;}
+  if(await frame.handle(action,id))return;if(await settingsHub.handle(action,id))return;if(await myApprovals.handle(action,id)){if(action==='ap-approve-selected'&&myApprovals.approved()){frame.refresh();ctx.render();}return;}if(await ownerMatrix.handle(action,id))return;if(await stmtReview.handle(action,id))return;if(action==='settings-tab'){settingsTab=id;if(id==='overview')frame.refresh();ctx.render();return;}if(action==='finance-tab'){financeTab=id;paymentTab='Receipts';ctx.render();return;}if(action==='comms-tab'){commsTab=id;ctx.render();return;}if(action==='hr-tab'&&Object.hasOwn(peopleTabs,id)){timeTab=id;peopleTab='';ctx.render();return;}
   if(action==='remove-invoice-line'){if($('#invoiceLines').children.length>1)b.closest('[data-invoice-line]').remove();invoiceTotals();return;}
   if(action==='add-unbilled-costs'){
    const pid=currentProject(),project=(d().projects||[]).find(x=>x.project_id===pid);if(!project){notice('Choose the project first.');return;}
@@ -1050,10 +1123,10 @@ export function createSuiteUI(ctx){
   if(action==='clock-in'){const r=await request({action:'presence_heartbeat'}),clock=r.server_time?new Intl.DateTimeFormat('en-GB',{timeZone:'Africa/Nairobi',dateStyle:'medium',timeStyle:'medium'}).format(new Date(r.server_time))+' EAT':'Recorded by the server when you confirm';actionForm('Clock in now','<p class="info full">Clock-in time is set automatically by the server when you confirm. You do not enter a time.</p><p class="full"><b>Current system time:</b> '+esc(clock)+'</p>'+select('location','Work location',['Nairobi office','Bungoma office','Kisii office','Client site','Remote'],'Nairobi office')+area('reason','Reason if late / location note'),'clock',{operation:'in'},'Clock in now');return;}
   if(action==='clock-out'){actionForm('Clock out now','<p class="info full">Clock-out uses the current server time automatically. Break minutes come from Take break / Resume work. Manager corrections remain a separate audited action.</p>','clock',{operation:'out'},'Clock out now');return;}
   if(action==='leave-new'){actionForm('Request leave',select('leave_type','Leave type',['Annual','Sick','Study','Maternity / Paternity'],'Annual')+field('starts_on','First day',today(),'date','required')+field('ends_on','Last day',today(),'date','required')+area('reason','Reason *','',true)+'<p class="info full">Any overlap with 15 January–30 April requires Partner review. Working-day counts exclude weekends; public holidays and leave entitlement must be checked by the reviewer.</p>','leave_request');return;}
-  if(action==='leave-review'){const l=s().leave.find(x=>x.leave_id===id);modal('Review leave',form(`<p>${esc(staffName(l.staff_id))} · ${shortDate(l.starts_on)} – ${shortDate(l.ends_on)}</p>`+select('status','Decision',['Approved','Rejected'],'Approved')+area('review_note','Review / cover arrangements * (at least 10 characters)','',true)+check('capacity_acknowledged','I have checked fieldwork assignments and arranged cover')),f=>request({action:'leave_review',...val(f),leave_id:id,revision:l.revision,capacity_acknowledged:f.has('capacity_acknowledged')}));return;}
-  if(action==='attendance-correct'){const t=s().attendance.find(x=>x.attendance_id===id);actionForm('Approve attendance correction',field('clock_out','Correct clock-out · include +03:00 offset *',date(t.work_date)+'T17:00:00+03:00','text','required')+area('reason','Correction reason *','',true),'attendance_correct',{attendance_id:id,revision:t.revision});return;}
+  if(action==='leave-review'){const l=findPeopleRow('leave','leave_id',id);if(!l)throw Error('Reopen the leave entry to review it.');modal('Review leave',form(`<p>${esc(staffName(l.staff_id))} · ${shortDate(l.starts_on)} – ${shortDate(l.ends_on)}</p>`+select('status','Decision',['Approved','Rejected'],'Approved')+area('review_note','Review / cover arrangements * (at least 10 characters)','',true)+check('capacity_acknowledged','I have checked fieldwork assignments and arranged cover')),f=>request({action:'leave_review',...val(f),leave_id:id,revision:l.revision,capacity_acknowledged:f.has('capacity_acknowledged')}));return;}
+  if(action==='attendance-correct'){const t=findPeopleRow('attendance','attendance_id',id);if(!t)throw Error('Reopen the attendance entry to correct it.');actionForm('Approve attendance correction',field('clock_out','Correct clock-out · include +03:00 offset *',date(t.work_date)+'T17:00:00+03:00','text','required')+area('reason','Correction reason *','',true),'attendance_correct',{attendance_id:id,revision:t.revision});return;}
   if(action==='credential-new'){actionForm('Add credential / CPD',select('credential_type','Type',['CPA paper','ICPAK membership','CPD','Degree','Induction'],'CPD')+field('description','Description *','','text','required')+select('status','Status',['In progress','Passed','Expired'],'Passed')+field('issue_date','Earned / issued',today(),'date','required')+field('expiry_date','Expiry (if applicable)','','date')+field('cpd_hours','CPD hours',0,'number','min="0" step="0.25"')+field('evidence_reference','Certificate / evidence reference *','','text','required'),'credential_add');return;}
-  if(action==='credential-verify'){const c=s().credentials.find(x=>x.credential_id===id);actionForm('Verify credential',`<p>${esc(c.description)} · ${esc(c.evidence_reference)}</p>`,'credential_verify',{credential_id:id,revision:c.revision},'Confirm verified');return;}
+  if(action==='credential-verify'){const c=findPeopleRow('credentials','credential_id',id);if(!c)throw Error('Reopen the credential to verify it.');actionForm('Verify credential',`<p>${esc(c.description)} · ${esc(c.evidence_reference)}</p>`,'credential_verify',{credential_id:id,revision:c.revision},'Confirm verified');return;}
   if(action==='roster'||action==='performance'){const opts=d().assignments.map(a=>[a.project_id+'|'+a.staff_id,projectName(a.project_id)+' · '+staffName(a.staff_id)]);modal(action==='roster'?'Schedule fieldwork':'Engagement feedback',form(select('assignment','Project team member',opts)+(action==='roster'?field('starts_on','From',today(),'date','required')+field('ends_on','Through',today(),'date','required')+field('allocation_percentage','Allocation %',100,'number','required min="1" max="100"'):field('technical_score','Technical knowledge · 1–5',3,'number','required min="1" max="5"')+field('punctuality_score','Punctuality · 1–5',3,'number','required min="1" max="5"')+field('workpaper_score','Working paper quality · 1–5',3,'number','required min="1" max="5"')+area('comments','Feedback *','',true))),f=>{const [project_id,staff_id]=String(f.get('assignment')).split('|');return request({action:action==='roster'?'roster_save':'performance_add',...val(f),project_id,staff_id});});return;}
   if(action==='ticket-new'){actionForm('New support ticket',field('subject','Subject *','','text','required')+select('category','Category',['IT','Audit software','Tax','Billing','Client documents','Attendance'],'IT')+select('priority','Priority',['Low','Medium','High','Critical'],'Medium')+select('project_id','Related project',projectOptions())+select('assigned_to','Support reviewer',[...new Map(d().candidates.filter(x=>['PARTNER','MANAGER','SUPERVISOR'].includes(x.category_code)).map(x=>[x.staff_id,x.full_name])).entries()])+area('description','Issue and assistance needed *','',true),'ticket_add');return;}
   if(action==='ticket'){const r=await request({action:'ticket_read',ticket_id:id}),t=r.ticket;actionForm('Ticket ALC-'+t.ticket_number,`<p><b>${esc(t.subject)}</b></p><p>${esc(t.description)}</p><div class="full">${r.replies.map(x=>`<p><b>${esc(staffName(x.staff_id))}</b>: ${esc(x.message)}</p>`).join('')}</div>`+select('status','Status',['Open','In progress','Pending requester','Resolved','Closed'],t.status)+area('message','Reply *','',true),'ticket_reply',{ticket_id:id,revision:t.revision});return;}
@@ -1142,6 +1215,6 @@ export function createSuiteUI(ctx){
  });
  // Finance & Billing search: narrows the open list by number, client, firm or reference without reloading.
  document.addEventListener('input',e=>{const box=e.target.closest?.('[data-finance-search]');if(!box)return;const q=box.value.trim().toLowerCase(),list=box.closest('.finance-area')?.querySelector('[data-finance-list]');if(!list)return;for(const tr of list.tBodies[0].rows)tr.hidden=!!q&&!String(tr.dataset.search||'').includes(q);});
- return {docReview,chat,finance,paintFinance,invalidateInvoicePage,communications,paintCommunications,invalidateCommunicationPage,settings,hr,button,taxList,taxReturns,paintTaxDue,invalidateTaxCasePage,openTaxReference:id=>{taxPage=0;return taxOpen(id);},myApprovalsCard:()=>myApprovals.card(),ownerMatrixCard:()=>ownerMatrix.card(),tabOf,setTab,reviewImportRows,openReference,openFinanceReference:(kind,id,record,related)=>{adoptFinanceRecord(kind,record,related);return kind==='creditnote'?creditOpen(id):paymentOpen(id);},openInvoiceReference:(id,record,related)=>{exactInvoice={snapshot:d(),record,related};return invoice(id);},kra,incoming,forensic,deadlines};
+ return {docReview,chat,finance,paintFinance,invalidateInvoicePage,communications,paintCommunications,invalidateCommunicationPage,settings,hr,paintPeople,invalidatePeoplePage,button,taxList,taxReturns,paintTaxDue,invalidateTaxCasePage,openTaxReference:id=>{taxPage=0;return taxOpen(id);},myApprovalsCard:()=>myApprovals.card(),ownerMatrixCard:()=>ownerMatrix.card(),tabOf,setTab,reviewImportRows,openReference,openFinanceReference:(kind,id,record,related)=>{adoptFinanceRecord(kind,record,related);return kind==='creditnote'?creditOpen(id):paymentOpen(id);},openInvoiceReference:(id,record,related)=>{exactInvoice={snapshot:d(),record,related};return invoice(id);},kra,incoming,forensic,deadlines};
 }
 

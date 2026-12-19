@@ -226,3 +226,22 @@ Leads & Pipeline now has a proposed dedicated 25-row server page with firm, role
 The next core-read candidate correlates task and project RLS-filtered scans to the already authorised project/client parent keys, using the existing project-client and task-project indexes. No RLS policy, authorization helper or database privilege is changed. The volume regression reconstructs the prior joins and compares returned client and task fields for all five roles. Stage timing must independently confirm actual gains.
 
 The previous full regression stalled after the first nine tests. A likely cause was an access polling interval created on the Node-global timer rather than the browser window; closing a simulated browser did not dispose it. Both shell intervals and the full workspace access monitor now use window-owned timers. The 30-second access-check cadence and fail-closed behavior are unchanged. Full CI must verify termination; this is not evidence that the previous regression passed.
+
+## 19 December 2026 candidate
+
+PR #627 uses its own staging backend and five fictional roles. It adds separate
+25-row register reads for Finance invoices, credit notes, receipts, advances,
+advance movements, recurring fees and budgets. The invoice summary counts all
+authorized records and preserves the previous-system amounts. Tax filing packs,
+calendar clients, due dates, notices and penalty journals are paged. Project
+details open through the scoped project read. Documents, correspondence, letters,
+support tickets, client activity, time entries and HR registers also have
+independent paged reads. Groups involving authorizations and financial calculations
+keep the same invoker rights and review workflows.
+
+The release check still requires an exact-commit five-role run, including
+cross-firm invoice denial and a live fictional assignment expiry with the client
+draft sentinel preserved. Complete acceptance for the remaining client Contacts
+and KYC document views and the outstanding Messenger realtime and attachment
+scenarios before lifting the production gate. Shared staging and production must
+not be used for fixture writes.

@@ -13,7 +13,7 @@ export const PROFILE_ALIASES={glance:'overview'};
 export const groupOf=key=>PROFILE_GROUPS.find(g=>g[2].includes(PROFILE_ALIASES[key]||key))?.[0]||'overview';
 
 export function clientProfile(ctx){
- const {data:d,clientId,tab:askedTab='overview',esc,shortDate,badge,staffName,structureLabel,progress,status,step,leader,wr,requireChart}=ctx;
+ const {data:d,clientId,tab:askedTab='overview',esc,shortDate,badge,staffName,structureLabel,progress,status,step,leader,wr,requireChart,activity}=ctx;
  const c=d.clients.find(x=>x.client_id===clientId);
  const back='<button type="button" data-view="clients">Back to clients</button>';
  if(!c)return `<section class="card"><h2>Client unavailable</h2><p>This client is not available in your current workspace. Refresh, or ask your Manager to check your assignment.</p>${back}</section>`;
@@ -78,6 +78,15 @@ export function clientProfile(ctx){
     ${docRequestShell(c.client_id,d.me.category_code,esc)}`;
   },
   activity:()=>{
+   if(activity){
+    const list=activity.result,rows=list?.rows||[],count=rows.length;
+    const range=count?`${list.page*list.page_size+1}–${list.page*list.page_size+count}`:'0';
+    return `<div class="section-space">${commAccessCard(c,d.me.category_code,esc)}</div>`+
+     (activity.error?`<p role="alert">${esc(activity.error)}</p><button type="button" data-client-activity-page="${activity.page}">Retry</button>`:activity.pending?'<p role="status">Loading client activity…</p>':
+      (count?`<div class="client-activity-list">${rows.map(item=>`<div class="task"><div><b>${esc(item.kind)}</b> · ${esc(item.body)}<small>${esc(shortDate(item.occurred))} · ${esc(item.note)}</small></div></div>`).join('')}</div>`:'<p class="empty">No communication or changes recorded for this client.</p>')
+      +`<nav class="actions" aria-label="Client activity pages"><button type="button" data-client-activity-page="${list.page-1}" ${list.page===0?'disabled':''}>Previous page</button>
+       <span>${range} of ${list.total} activity records</span><button type="button" data-client-activity-page="${list.page+1}" ${list.has_more?'':'disabled'}>Next page</button></nav>`);
+   }
    const role=d.me.category_code,locked=!commExternalAllowed(role,c.comm_access_level),comms=(suite.communications||[]).filter(x=>x.client_id===c.client_id&&(!locked||x.channel==='Internal note')).map(x=>({at:x.communication_date,kind:x.channel,text:x.subject,note:x.channel==='Internal note'?'Internal':'Client communication'}));
    const kyc=(suite.kyc_changes||[]).filter(x=>x.client_id===c.client_id).map(x=>({at:x.recorded_at,kind:'KYC change',text:x.change_reason||'KYC record changed',note:'Internal'}));
    const items=[...comms,...kyc].sort((a,b)=>String(b.at).localeCompare(String(a.at))).slice(0,60);

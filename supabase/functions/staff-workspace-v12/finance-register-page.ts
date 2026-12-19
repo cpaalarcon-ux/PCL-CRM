@@ -5,6 +5,7 @@ export const financeRegisterRights:Record<string,string> = {
  advances:'receipt.view',
  advance_movements:'receipt.view',
  recurring_fees:'fee.view',
+ project_budgets:'wip.view',
 };
 
 export async function readFinanceRegisterPage(tx:any, {
@@ -75,6 +76,16 @@ export async function readFinanceRegisterPage(tx:any, {
    from erp_private.advance_movements m join erp_private.client_advances ad on ad.advance_id=m.advance_id
    left join erp_private.client_advances t on t.advance_id=m.to_advance_id
    left join erp_private.clients cl on cl.client_id=m.client_id where ${belongs(tx`m.firm_id`,tx`m.client_id`,tx`ad.project_id`)}`;
+  break;
+ case 'project_budgets':
+  source=tx`
+   select b.budget_id id,b.effective_from record_date,null::text reference,p.client_id,p.handling_firm_id firm_id,
+    case when ${names} then cl.company_name end company_name,'Budget version' status,b.agreed_fee amount,
+    p.project_name related_reference,b.reason description,null::text extra,'erp' origin,
+    b.project_id,b.budgeted_hours,b.budgeted_cost
+   from erp_private.project_budgets b join erp_private.projects p using(project_id)
+   left join erp_private.clients cl using(client_id)
+   where p.deleted_at is null and ${belongs(tx`p.handling_firm_id`,tx`p.client_id`,tx`p.project_id`)}`;
   break;
  case 'recurring_fees':
   source=tx`

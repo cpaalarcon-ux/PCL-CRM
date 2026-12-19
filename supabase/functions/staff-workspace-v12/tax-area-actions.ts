@@ -52,13 +52,33 @@ export async function taxAreaAction(tx:any,a:any,p:any):Promise<any>{
   const check=forPane('Ledger','Certificates')?(await tx`select itax_check_id,checked_on,tcc_status,tcc_serial,tcc_expires_on,refund_payable,payment_plan from erp_private.itax_checks
    where client_id=${cid} order by checked_on desc,created_at desc limit 1`)[0]||null:null;
   const balances=check&&forPane('Ledger')?await tx`select tax_head,main_balance,penalty_interest,advance_payment from erp_private.itax_check_balances where itax_check_id=${check.itax_check_id} order by tax_head`:[];
-  const notices=forPane('Notices')?await tx`select case_id,notice_type,tax_head,notice_reference,period_start,period_end,notice_date,deadline_date,status from erp_private.kra_cases
-   where client_id=${cid} and (status in ('Open','Responded') or notice_date>=(${today}::date-interval '24 months')) order by notice_date desc,case_id desc limit 50`:[];
-  // KRA penalty and interest journals (18 Dec 2026), drafted from the Ledger tab and posted through the journal review.
-  const penalties=forPane('Ledger')?await tx`select j.journal_id,j.reference,j.status,j.journal_date::text journal_date,j.source_snapshot->>'tax_head' tax_head,j.source_snapshot->>'period_month' period_month,
-    coalesce((j.source_snapshot->>'penalty')::numeric,0)::float8 penalty,coalesce((j.source_snapshot->>'interest')::numeric,0)::float8 interest
-   from erp_private.ledger_sources s join erp_private.ledger_journals j using(journal_id) join erp_private.ledger_periods lp on lp.period_id=j.period_id
-   where s.source_kind=${PENALTY_SOURCE} and lp.client_id=${cid} and erp_private.project_allowed(s.project_id) order by j.journal_date desc,j.reference desc limit 100`:[];
+  const entryPage=p.page??0,entryPageSize=25;
+  if(!Number.isInteger(entryPage)||entryPage<0||entryPage>10000||
+   (p.page!==undefined&&pane!=='Ledger'&&pane!=='Notices'))fail(400,'Choose a valid page for the Ledger or Notices.');
+  let notices:any[]=[],penalties:any[]=[],totalEntries=0;
+  if(forPane('Notices')){
+   const [result]=await tx`with visible as materialized (
+    select case_id,notice_type,tax_head,notice_reference,period_start,period_end,notice_date,deadline_date,status from erp_private.kra_cases
+    where client_id=${cid} and (status in ('Open','Responded') or notice_date>=${today}::date-interval '24 months')
+   ), page as (
+    select * from visible order by notice_date desc,case_id desc limit ${pane===null?50:entryPageSize} offset ${entryPage*entryPageSize}
+   ) select (select count(*)::int from visible) total,
+    coalesce((select jsonb_agg(n order by n.notice_date desc,n.case_id desc) from page n),'[]'::jsonb) rows`;
+   notices=result.rows;totalEntries=result.total;
+  }
+  if(forPane('Ledger')){
+   const [result]=await tx`with visible as materialized (
+    select j.journal_id,j.reference,j.status,j.journal_date::text journal_date,j.source_snapshot->>'tax_head' tax_head,
+     j.source_snapshot->>'period_month' period_month,coalesce((j.source_snapshot->>'penalty')::numeric,0)::float8 penalty,
+     coalesce((j.source_snapshot->>'interest')::numeric,0)::float8 interest
+    from erp_private.ledger_sources s join erp_private.ledger_journals j using(journal_id) join erp_private.ledger_periods lp on lp.period_id=j.period_id
+    where s.source_kind=${PENALTY_SOURCE} and lp.client_id=${cid} and erp_private.project_allowed(s.project_id)
+   ), page as (
+    select * from visible order by journal_date desc,reference desc,journal_id desc limit ${pane===null?100:entryPageSize} offset ${entryPage*entryPageSize}
+   ) select (select count(*)::int from visible) total,
+    coalesce((select jsonb_agg(j order by j.journal_date desc,j.reference desc,j.journal_id desc) from page j),'[]'::jsonb) rows`;
+   penalties=result.rows;totalEntries=result.total;
+  }
   const years=[...new Set([...ledgerYears.map((l:any)=>Number(iso(l.ends_on).slice(0,4))),Number(fy.ends_on.slice(0,4)),Number(today.slice(0,4))])].sort((x,y)=>y-x);
   return {today,pane,tabs:ITAX_TABS,states:PERIOD_STATES,
    client:{client_id:c.client_id,company_name:c.company_name,trading_name:c.trading_name,kra_pin:c.kra_pin,legal_entity_type:c.legal_entity_type,year_end_month:c.year_end_month,year_end_day:c.year_end_day},
@@ -68,6 +88,7 @@ export async function taxAreaAction(tx:any,a:any,p:any):Promise<any>{
     refund_payable:check.refund_payable,payment_plan:check.payment_plan,balances},
    ledgers:(forPane('Ledger')?ledgerYears:[]).filter((l:any)=>l.allowed).map((l:any)=>({period_id:l.period_id,project_id:l.project_id,starts_on:iso(l.starts_on),ends_on:iso(l.ends_on)})),
    penalties,penalty_heads:PENALTY_HEADS,
+   ...(['Ledger','Notices'].includes(pane??'')?{entries_page:{page:entryPage,page_size:entryPageSize,total:totalEntries,has_more:(entryPage+1)*entryPageSize<totalEntries}}:{}),
    notices:notices.map((n:any)=>({...n,period_start:iso(n.period_start),period_end:iso(n.period_end),notice_date:iso(n.notice_date),deadline_date:iso(n.deadline_date)}))};
  }
  if(p.action==='tax_calendar_read'){

@@ -13,17 +13,16 @@ const routeSections=route=>(route.view==='clientfile'?clientProfileReadPlan(rout
  if(route.view==='finance'&&key==='finance_registers')return false;
  if(route.view==='tax'&&key==='tax_registers')return false;
  if(route.view==='communications'&&['communications_registers','contact_register'].includes(key))return false;
- if(route.view==='time'&&key==='timesheet_register')return false;
+ if(route.view==='clientfile'&&route.profileTab==='activity')return false;
+ if(route.view==='time'&&['timesheet_register','people_registers'].includes(key))return false;
  if(route.view==='leads'&&key==='lead_registers')return false;
  if(route.view==='audit'&&key==='document_register')return false;
  if(route.view==='clients'&&['document_register','contact_register'].includes(key))return false;
  if(route.view==='clients'&&!['PARTNER','MANAGER'].includes(data?.me?.category_code||landingRoleHint)&&key==='client_status_register')return false;
- if(route.view==='projects'&&key==='document_register')return route.projectTab==='Imports';
- if(route.view==='projects'&&key==='timesheet_register')return route.projectTab==='Reports & team';
- if(route.view==='projects'&&key==='tax_registers')return route.projectTab==='Accounting & tax';
+ if(route.view==='projects'&&['document_register','timesheet_register','tax_registers'].includes(key))return false;
  return true;
 });
-const routeModules=route=>modulesForView(route.view).filter(key=>!(pagedDocuments(route)&&key==='document_history')&&!(['clients','communications'].includes(route.view)&&key==='work_history')&&!(route.view==='clientfile'&&key==='work_history'&&!clientProfileReadPlan(route.profileTab).workHistory));
+const routeModules=route=>modulesForView(route.view).filter(key=>!(pagedDocuments(route)&&key==='document_history')&&!(['clients','communications','projects','time','team'].includes(route.view)&&key==='work_history')&&!(route.view==='clientfile'&&key==='work_history'&&!clientProfileReadPlan(route.profileTab).workHistory));
 import {addClientButton,proposalsCard,proposeButtons,bindProposals} from './staff-proposals.mjs?v=20261109-kyc-v1&kycev=20261129-v1&kycgroups=20261130-v1&create-client=20261128-v2&batch=20261125-v3&fold=20261125-v1&pick=20261126-v1&clientqueue=20261130-v1&subopt=20261130-v2&readiness=1';
 import {policyCard,otherPoliciesCard,goLiveCard,bindGoLive,policyWarnings,assistantLockBanner,assistantEntryOpen,bindPolicies} from './staff-policies.mjs?v=20261109-dr-v1';
 import {createContentSwap} from './staff-content-swap.mjs?v=20261125-scroll-v1&fold=20261125-v1&single=20261125-v1';
@@ -199,7 +198,7 @@ async function request(p,{auth=true,...options}={}){
   try{const value=await send(p,{...options,headers:ctx.headers,timeoutMs:options.timeoutMs||WORKSPACE_READ_TIMEOUTS[action]||0});session.accept(ctx);return value;}
   catch(cause){session.reject(ctx,cause);throw cause;}
  },{enabled:!options.file&&!options.blob&&!options.uploadKind});if(/^(?:kra_|incoming_)/.test(String(p?.action||''))||options.uploadKind==='incoming')cardFacts.at=0;if(/^(?:compliance_|edd_|kyc_|engagement_|project_|client_save|client_setup_|client_status_policy_set)/.test(String(p?.action||'')))cardFacts.at=0;
-  for(const section of sectionsAffectedByMutation(action,options)){sectionLoadedAt.delete(section);if(section==='document_register')documentPage=null;if(section==='finance_registers')suite.invalidateInvoicePage();if(section==='tax_registers')suite.invalidateTaxCasePage();if(section==='communications_registers')suite.invalidateCommunicationPage();if(section==='timesheet_register')v6.invalidateTimesheetPage();}
+  for(const section of sectionsAffectedByMutation(action,options)){sectionLoadedAt.delete(section);if(section==='document_register')documentPage=null;if(section==='finance_registers')suite.invalidateInvoicePage();if(section==='tax_registers')suite.invalidateTaxCasePage();if(section==='communications_registers')suite.invalidateCommunicationPage();if(['communications_registers','kyc_detail_register'].includes(section))clientActivityPage=null;if(section==='timesheet_register')v6.invalidateTimesheetPage();if(section==='people_registers')suite.invalidatePeoplePage();}
   if(/^incoming_(accept|archive|kyc_approve|choose_client|set_handling)$/.test(String(p?.action||''))||options.uploadKind==='incoming')setTimeout(()=>refreshNavBadges(true),500);{const again=alreadyImportedNote(result,action);if(again)setTimeout(()=>notice(again),0);}return result;}
  catch(cause){error=true;if(!['workspace','workspace_landing','workspace_section','workspace_context','release_info'].includes(action)&&isConnectionDrop(cause))throw Object.assign(Error(connectionDropMessage(action)),{cause,connection_dropped:true});throw cause;}
  finally{if(started!==null&&data?.me.staff_id===staffId)recordWorkspaceTiming(action,{started,role,area,error});}
@@ -358,6 +357,21 @@ async function readTimesheetPage({page,week,firmId,approvals}){
     list.rows.length>25||!list.hours_by_day)throw Error('The timesheet register did not load. Retry the page.');
  return list;
 }
+async function readPeoplePage({page,register}){
+ const before=data;
+ if(!before||accessBlocked||!canArea('time_hr'))throw Error('The HR register is unavailable.');
+ const result=await request({action:'workspace_section',section:'people_registers',kind:'people_page',page,register});
+ if(data!==before||accessBlocked)throw Error('The workspace changed while loading HR records.');
+ if(!sameSectionAccess(before,result)||!sameWorkspaceRelease(result,document.documentElement.dataset.releaseCommit,document.documentElement.dataset.build)){
+  lockWorkspaceAccess();throw Error('Workspace access changed.');
+ }
+ const list=result.people_page;
+ if(result.section!=='people_registers'||list?.page!==page||list.page_size!==25||list.register!==register||
+    !Number.isInteger(list.total)||list.total<0||typeof list.has_more!=='boolean'||!Array.isArray(list.rows)||list.rows.length>25){
+  throw Error('The HR register did not load. Retry the page.');
+ }
+ return list;
+}
 async function ensureWorkspaceSections(sections){
  const before=data;
  if(!before||!Array.isArray(before.workspace_sections)||accessBlocked)return;
@@ -394,7 +408,29 @@ function syncViewStaff(){if(viewStaffFor!==data.me.staff_id){viewStaff=VS_DEFAUL
 // Navigation step 3: People & Time is one area. Its head carries the Timing log (moved from the top bar) and, for leaders, the Workload page.
 function peopleHead(){const lead=['PARTNER','MANAGER','SUPERVISOR'].includes(data.me.category_code);return `<section class="card" id="peopleTimeHead"><div class="section-head"><div><h2>${esc(AREA_NAMES.time)}</h2><p class="muted">Your time, attendance, leave and credentials${lead?', and your team\'s workload':''}.</p></div><div class="actions">${lead?`<button type="button" data-view="team">${esc(AREA_NAMES.team)}</button>`:''}<button type="button" id="openTimingLog" class="secondary">Timing log</button></div></div></section>`;}
 function staffAttendancePanel(){return hasPicker(viewStaffOpts)?'<section class="card section-space" id="staffAttendance"><p class="muted">Loading attendance…</p></section>':'';}
-async function paintStaffAttendance(){const box=$('#staffAttendance');if(!box||!hasPicker(viewStaffOpts))return;const sel=viewStaff;try{const r=await request({action:'presence_team',target_staff_id:targetOf(sel,data.me.staff_id)});const now=$('#staffAttendance');if(!now||sel!==viewStaff)return;now.innerHTML=`<div class="section-head"><h2>${esc(attendanceTitle(sel,viewStaffOpts))}</h2><button type="button" data-staff-att="refresh">Refresh</button></div>`+attendanceCards(r.rows,esc);}catch(e){const now=$('#staffAttendance');if(now)now.innerHTML=`<h2>Attendance</h2><p class="info">${esc(e.message)}</p>`;}}
+let attendanceRequest=null;
+async function paintStaffAttendance(refresh=false){
+ const box=$('#staffAttendance'),snapshot=data,selection=viewStaff;
+ if(!box||!hasPicker(viewStaffOpts))return;
+ const target=targetOf(selection,snapshot.me.staff_id);
+ if(refresh||attendanceRequest?.snapshot!==snapshot||attendanceRequest.target!==target||
+    attendanceRequest.finished&&Date.now()-attendanceRequest.finished>=30000){
+  const entry={snapshot,target,finished:0,request:null};
+  entry.request=request({action:'presence_team',target_staff_id:target}).finally(()=>{entry.finished=Date.now();});
+  attendanceRequest=entry;
+ }
+ const entry=attendanceRequest;
+ try{
+  const result=await entry.request,host=$('#staffAttendance');
+  if(!host||data!==snapshot||selection!==viewStaff||attendanceRequest!==entry||accessBlocked)return;
+  host.innerHTML=`<div class="section-head"><h2>${esc(attendanceTitle(selection,viewStaffOpts))}</h2><button type="button" data-staff-att="refresh">Refresh</button></div>${attendanceCards(result.rows,esc)}`;
+ }catch(error){
+  if(data===snapshot&&selection===viewStaff&&attendanceRequest===entry&&!accessBlocked){
+   attendanceRequest=null;
+   const host=$('#staffAttendance');if(host)host.innerHTML=`<h2>Attendance</h2><p class="info">${esc(error.message)}</p>`;
+  }
+ }
+}
 function filtered(){const projects=data.projects.filter(p=>!firm||p.handling_firm_id===firm),ids=new Set(projects.map(x=>x.project_id));return {projects,tasks:(['projects','task'].includes(view)?narrowTasks(data.tasks,viewStaff,data.me.staff_id):data.tasks).filter(t=>!firm||ids.has(t.project_id)),clients:data.clients.filter(c=>!firm||data.client_firms?.some(l=>l.client_id===c.client_id&&l.firm_id===firm)),documents:data.documents.filter(d=>!firm||d.handling_firm_id===firm)};}
 const clientMissing=c=>[...(c.missing_fields||[]),...(!c.legal_structure?['Legal structure']:[]),...(!c.legal_entity_type?['Legal Entity Type']:[]),...(String(c.entity_evidence||'').trim().length<10?['Legal entity evidence']:[]),...(!c.year_end_month||!c.year_end_day?['Financial year-end']:[])];
 function viewClientFile(clientId){const c=data.clients.find(x=>x.client_id===clientId&&x.details_visible);if(!c){notice('Client details are available after the project or task is allocated to you.',true);return;}const fields=[['KRA PIN',c.kra_pin],['Sector',c.primary_sector],['Branch',c.branch_location],['Legal structure',c.legal_structure],['Subcategory',c.legal_subtype],['Accounting family (legal entity type)',c.legal_entity_type],['Financial year-end',c.year_end_month&&c.year_end_day?`${String(c.year_end_day).padStart(2,'0')}/${String(c.year_end_month).padStart(2,'0')}`:'' ],['Incorporation date',c.incorporation_date],['Entity evidence',c.entity_evidence]],projects=data.projects.filter(p=>p.client_id===clientId);modal('Client file · '+c.company_name,`<p class="muted">Read-only client details for work assigned to you.</p><div class="scroll"><table><tbody>${fields.map(([label,value])=>`<tr><th>${esc(label)}</th><td>${esc(value||'Not recorded')}</td></tr>`).join('')}</tbody></table></div><h3>Assigned project work</h3>${projects.length?`<div class="actions">${projects.map(p=>`<button type="button" data-open-project="${p.project_id}">${esc(p.project_name)}</button>`).join('')}</div>`:'<p class="muted">No project is currently linked to this client.</p>'}`);}
@@ -691,6 +727,30 @@ function clients(){
   </details>
  </div>`;
 }
+let clientActivityPage=null;
+function readClientActivity(clientId,previousPage=0){
+ const before=data;
+ if(clientActivityPage?.snapshot===before&&clientActivityPage.clientId===clientId&&clientActivityPage.page===previousPage)return clientActivityPage;
+ const state={snapshot:before,clientId,page:previousPage,pending:true,result:null,error:''};
+ clientActivityPage=state;
+ void (async()=>{
+  try{
+   const result=await request({action:'workspace_section',section:'communications_registers',kind:'client_activity_page',client_id:clientId,page:previousPage});
+   if(data!==before||clientActivityPage!==state||accessBlocked)return;
+   if(!sameSectionAccess(before,result)||!sameWorkspaceRelease(result,document.documentElement.dataset.releaseCommit,document.documentElement.dataset.build)){
+    lockWorkspaceAccess();return;
+   }
+   const payload=result.client_activity_page;
+   if(payload?.client_id!==clientId||payload.page!==previousPage||payload.page_size!==25||
+      !Number.isInteger(payload.total)||payload.total<0||typeof payload.has_more!=='boolean'||!Array.isArray(payload.rows)||payload.rows.length>25){
+    throw Error('The client activity page did not load. Retry the page.');
+   }
+   state.result=payload;
+  }catch(e){if(clientActivityPage===state)state.error=e.message;}
+  finally{state.pending=false;if(clientActivityPage===state&&data===before&&!accessBlocked&&view==='clientfile'&&clientTab==='activity'&&selectedClient===clientId)render();}
+ })();
+ return state;
+}
 function renderClientProfile(){
  const c=data.clients.find(x=>x.client_id===selectedClient);let progress=null,step=null,status=null;
  if(!c){
@@ -699,7 +759,9 @@ function renderClientProfile(){
   if(pending?.error)return `<section class="card"><h2>Client unavailable</h2><p role="alert">${esc(pending.error)}</p><button type="button" data-client-profile-retry>Retry</button></section>`;
  }
  if(c&&isLeader()){const missing=c.details_visible?clientMissing(c):[],stagedTB=c.staged_tb??data.documents.some(d=>d.client_id===c.client_id&&d.import_purpose==='Opening TB'&&!d.archived_at&&!d.deleted_at);progress=clientProgress({client:c,missing,compliance:(data.suite?.compliance||[]).find(x=>x.client_id===c.client_id),contacts:(data.suite?.contacts||[]).filter(x=>x.client_id===c.client_id),taxProfiles:data.suite?.tax_profiles||[],readiness:clientMappingReadiness?.get(c.client_id),stagedTB,registerFacts:c});step=nextStep(progress);void ensureCardFacts([c.client_id]);status=cardStatus(progress,{flags:cardFlags.get(c.client_id)||null,meta:(clientPage?.rows||[]).find(r=>r.client_id===c.client_id)||null,wr:workReadyOf(c.client_id)});}
- return clientProfile({category:data.me.category_code,data,clientId:selectedClient,tab:clientTab,esc,shortDate,badge,staffName,structureLabel,progress,status,step,leader:isLeader(),wr:c?workReadyOf(c.client_id):undefined,requireChart:workReadyChart});
+ const activity=clientTab==='activity'&&c?.details_visible&&Array.isArray(data.workspace_sections)&&canArea('communications')
+  ?readClientActivity(c.client_id,clientActivityPage?.snapshot===data&&clientActivityPage.clientId===c.client_id?clientActivityPage.page:0):null;
+ return clientProfile({category:data.me.category_code,data,activity,clientId:selectedClient,tab:clientTab,esc,shortDate,badge,staffName,structureLabel,progress,status,step,leader:isLeader(),wr:c?workReadyOf(c.client_id):undefined,requireChart:workReadyChart});
 }
 async function removeImportSource(documentId,after){const d=findWorkspaceDocument(documentId);if(!d){notice('That upload is no longer available. Refresh and try again.',true);return;}let bank=null;if(d.project_id){try{bank=(await request({action:'delete_redo_plan',project_id:d.project_id,document_id:d.document_id})).bank||null;}catch{bank=null;}}if(bank&&!bank.allowed){modal('This bank statement cannot be removed',`<div class="form-grid">${bankRemovalHtml(bank,esc)}</div>`);return;}modal('Remove incorrect import upload',form(bankRemovalHtml(bank,esc)+`<p class="info full"><b>${esc(d.file_name)}</b><br>This removes the source and its imported rows from active mapping. It does not permanently delete the file, imported data or accounting history. They remain available in Archived sources. If any row has been mapped, reviewed or posted, a Partner or Manager must archive it as a controlled correction.</p><label class="full">Why is this upload being removed? *<textarea name="reason" required minlength="3" maxlength="1000" placeholder="For example, the wrong client workbook was uploaded"></textarea></label><label class="full"><input name="confirm_remove" type="checkbox" required> I confirm this is the wrong upload and want to remove it from active mapping.</label>`,'Confirm removal'),f=>request({action:'document_archive',document_id:d.document_id,reason:f.get('reason'),confirmed:f.has('confirm_remove')}),result=>{documentKind='Archived sources';render();notice(`Removed from active mapping. ${result.retained_rows||0} imported row(s) and the original file remain available in Archived sources.`);if(after)after();});}
 function stageOpeningTB(clientId){const c=data.clients.find(x=>x.client_id===clientId);if(!c)return;const firms=data.client_firms.filter(x=>x.client_id===clientId),firmId=firms.length===1?firms[0].firm_id:'';upload({openingTB:true,client_id:clientId,firm_id:firmId});}
@@ -869,7 +931,7 @@ function render(){
  if(!canOpenWorkspace(view))view='home';
  const route=currentRoute(),context=workspaceContext(route,data);
  const scopedUnavailable=route.scoped&&(!route.scope||!context);
- nav();paintCrumbs();$('#greeting').textContent=view==='task'?'Task workspace':view==='audit'?AREA_NAMES.audit:'My workspace';swapContent(workspaceContextBar(route,context)+detailReturn()+(scopedUnavailable?workspaceUnavailable():({home,task:()=>taskWorkspace({data,taskId:selectedTask,esc,shortDate,badge,staffName,clientName,firmName}),leads:()=>leads?.render()||'<section class="card"><p role="status">Loading Leads &amp; Pipeline…</p></section>',clients,clientfile:renderClientProfile,projects:()=>missingProject?'<section class="card"><h2>Project workspace unavailable</h2><p>This project is not available in your current workspace.</p><button data-view="projects">Back to projects & tasks</button></section>':v6.projects(),tax:()=>suite.taxReturns(route.scope),audit:()=>audit?.render()||'<section class="card"><p role="status">Loading Audit &amp; Assurance…</p></section>',team:()=>teamUI?.render()||'<section class="card"><p role="status">Loading Team…</p></section>',time:()=>peopleHead()+staffAttendancePanel()+v6.time()+suite.hr(),staff,documents:()=>documents(route.scope),firms:()=>suite.settings({access:()=>policyCard(data,esc,shortDate)+otherPoliciesCard(data,esc,shortDate)+statusPolicyCard(statusPolicy,{esc,fmt:shortDate})+goLiveCard(data,esc),firm:()=>holidayCard()}),communications:suite.communications,finance:()=>suite.finance(route.scope)}[view])()),view,loadViewMode(globalThis.localStorage,view),route.id||(route.scope?route.scope.kind+'.'+route.scope.id:''));v6.bind();syncTabAddress();presence.paint();bell.paint();if(view==='time')void paintStaffAttendance();if(view==='tax')void suite.paintTaxDue();if(view==='finance')void suite.paintFinance();if(view==='audit')audit?.enter();if(view==='home'&&!['INTERN','ADMIN'].includes(data.me.category_code)&&(data.me.category_code!=='ASSISTANT'||$('#homeWorkQueueList')?.open))void workQueue.mount();if(view==='home'&&(isLeader()||data.me.category_code==='SUPERVISOR'))void paintMyReviews();if(view==='home'&&['PARTNER','MANAGER','SUPERVISOR'].includes(data.me.category_code))void v6.paintHandovers();if(view==='clientfile'&&clientTab==='credentials'&&$('#clientTabHost')?.dataset.tab==='credentials')mountClientVault($('#clientTabHost'),{clientId:selectedClient,request,esc,shortDate});if(view==='clientfile'&&clientTab==='documents')void paintDocRequests({request,esc,shortDate,data:()=>data});if(view==='clientfile'&&((isLeader()&&clientTab==='setup')||['overview','glance','tax','aml','understanding'].includes(clientTab)))void improvements.paintClientTab(['overview','glance'].includes(clientTab)?'glance':clientTab,selectedClient).catch(e=>{const h=$('#clientTabHost');if(h)h.innerHTML='<p class="error" role="alert">'+esc(e.message)+'</p>';});if(view==='home'&&data.me.category_code==='PARTNER'){void v6.paintPartnerEscalations();void suite.kra.paintBanner();}if(view==='documents'&&!route.scoped)void suite.incoming.paintCard();if(view==='documents')void suite.docReview.paintStates();if(view==='home'&&['PARTNER','MANAGER'].includes(data.me.category_code)){void teamUI?.paintPool();void metricsUI?.paint();}if(view==='task')void v6.paintTaskHandovers(selectedTask);if(view==='clients'&&isLeader())void loadClientMappingReadiness();if(view==='staff')afterStaffRender();if(view==='firms'&&suite.tabOf('firms')[0]==='access')void paintStatusPolicy();if(view==='task'&&procedures)void procedures.paint(selectedTask);if(view==='communications'){void suite.chat?.paint();void suite.paintCommunications();}const search=$('#search');if(search){
+ nav();paintCrumbs();$('#greeting').textContent=view==='task'?'Task workspace':view==='audit'?AREA_NAMES.audit:'My workspace';swapContent(workspaceContextBar(route,context)+detailReturn()+(scopedUnavailable?workspaceUnavailable():({home,task:()=>taskWorkspace({data,taskId:selectedTask,esc,shortDate,badge,staffName,clientName,firmName}),leads:()=>leads?.render()||'<section class="card"><p role="status">Loading Leads &amp; Pipeline…</p></section>',clients,clientfile:renderClientProfile,projects:()=>missingProject?'<section class="card"><h2>Project workspace unavailable</h2><p>This project is not available in your current workspace.</p><button data-view="projects">Back to projects & tasks</button></section>':v6.projects(),tax:()=>suite.taxReturns(route.scope),audit:()=>audit?.render()||'<section class="card"><p role="status">Loading Audit &amp; Assurance…</p></section>',team:()=>teamUI?.render()||'<section class="card"><p role="status">Loading Team…</p></section>',time:()=>peopleHead()+staffAttendancePanel()+v6.time()+suite.hr(),staff,documents:()=>documents(route.scope),firms:()=>suite.settings({access:()=>policyCard(data,esc,shortDate)+otherPoliciesCard(data,esc,shortDate)+statusPolicyCard(statusPolicy,{esc,fmt:shortDate})+goLiveCard(data,esc),firm:()=>holidayCard()}),communications:suite.communications,finance:()=>suite.finance(route.scope)}[view])()),view,loadViewMode(globalThis.localStorage,view),route.id||(route.scope?route.scope.kind+'.'+route.scope.id:''));v6.bind();syncTabAddress();presence.paint();bell.paint();if(view==='time'){void paintStaffAttendance();void suite.paintPeople();}if(view==='tax')void suite.paintTaxDue();if(view==='finance')void suite.paintFinance();if(view==='audit')audit?.enter();if(view==='home'&&!['INTERN','ADMIN'].includes(data.me.category_code)&&(data.me.category_code!=='ASSISTANT'||$('#homeWorkQueueList')?.open))void workQueue.mount();if(view==='home'&&(isLeader()||data.me.category_code==='SUPERVISOR'))void paintMyReviews();if(view==='home'&&['PARTNER','MANAGER','SUPERVISOR'].includes(data.me.category_code))void v6.paintHandovers();if(view==='clientfile'&&clientTab==='credentials'&&$('#clientTabHost')?.dataset.tab==='credentials')mountClientVault($('#clientTabHost'),{clientId:selectedClient,request,esc,shortDate});if(view==='clientfile'&&clientTab==='documents')void paintDocRequests({request,esc,shortDate,data:()=>data});if(view==='clientfile'&&((isLeader()&&clientTab==='setup')||['overview','glance','tax','aml','understanding'].includes(clientTab)))void improvements.paintClientTab(['overview','glance'].includes(clientTab)?'glance':clientTab,selectedClient).catch(e=>{const h=$('#clientTabHost');if(h)h.innerHTML='<p class="error" role="alert">'+esc(e.message)+'</p>';});if(view==='home'&&data.me.category_code==='PARTNER'){void v6.paintPartnerEscalations();void suite.kra.paintBanner();}if(view==='documents'&&!route.scoped)void suite.incoming.paintCard();if(view==='documents')void suite.docReview.paintStates();if(view==='home'&&['PARTNER','MANAGER'].includes(data.me.category_code)){void teamUI?.paintPool();void metricsUI?.paint();}if(view==='task')void v6.paintTaskHandovers(selectedTask);if(view==='clients'&&isLeader())void loadClientMappingReadiness();if(view==='staff')afterStaffRender();if(view==='firms'&&suite.tabOf('firms')[0]==='access')void paintStatusPolicy();if(view==='task'&&procedures)void procedures.paint(selectedTask);if(view==='communications'){void suite.chat?.paint();void suite.paintCommunications();}const search=$('#search');if(search){
  bindClientChips();
  applyClientFilters();
  search.oninput=isLeader()?()=>{
@@ -1189,7 +1251,7 @@ document.addEventListener('submit',event=>{
 });
 $('#firmFilter').onchange=e=>{firm=e.target.value;clientPage=null;documentPage=null;documentPageIndex=0;documentQuery='';render();};
 $('#staffFilter').onchange=e=>{viewStaff=e.target.value;teamUI?.reset();render();};
-document.addEventListener('click',e=>{if(e.target.closest?.('[data-staff-att]'))void paintStaffAttendance();});
+document.addEventListener('click',e=>{if(e.target.closest?.('[data-staff-att]'))void paintStaffAttendance(true);});
 document.addEventListener('change',e=>{const t=e.target,k=t.dataset?.creg;if(!k)return;clientQuery[k]=t.type==='checkbox'?t.checked:k==='size'?Number(t.value):t.value;if(k!=='size'||true)clientQuery.page=0;clientPage=null;render();});
 document.addEventListener('submit',async e=>{const f=e.target.closest?.('form[data-comm-form]');if(!f)return;e.preventDefault();const b=f.querySelector('button[type=submit]');if(savingWorkspaceForms.has(f))return;b.disabled=true;const finish=trackWorkspaceSave(f);let saved=false;try{await request({action:'client_comm_access_save',client_id:f.dataset.commForm,level:f.elements.level.value,reason:f.elements.reason.value});changedWorkspaceForms.delete(f);await load();saved=true;notice('Communication access saved.');}catch(err){notice(err.message,true);}finally{b.disabled=false;finish(saved);}});
 document.addEventListener('submit',async e=>{const f=e.target.closest?.('form[data-routing-form]');if(!f)return;e.preventDefault();const b=f.querySelector('button[type=submit]');if(savingWorkspaceForms.has(f))return;b.disabled=true;const finish=trackWorkspaceSave(f);let saved=false;try{await request({action:'client_routing_save',client_id:f.dataset.routingForm,doc_request_contact_id:f.elements.doc_request_contact_id.value||null,report_delivery_contact_id:f.elements.report_delivery_contact_id.value||null});changedWorkspaceForms.delete(f);await load();saved=true;notice('Contact routing saved.');}catch(err){notice(err.message,true);}finally{b.disabled=false;finish(saved);}});
@@ -1200,7 +1262,7 @@ globalThis.matchMedia?.('(min-width:769px)')?.addEventListener?.('change',e=>{if
 document.addEventListener('click',e=>{const more=e.target.closest('.cc-more');document.querySelectorAll('.cc-more[open]').forEach(d=>{if(d!==more||e.target.closest('.cc-menu button'))d.open=false;});});
 document.addEventListener('keydown',e=>{if(e.key!=='Escape')return;const d=document.querySelector('.cc-more[open]');if(d){d.open=false;d.querySelector('summary')?.focus();}});
 document.addEventListener('change',e=>{const k=e.target.dataset?.myWorkSelect;if(!k)return;setMyWork(k,e.target.value,globalThis.localStorage);render();});
-document.addEventListener('click',async e=>{const b=e.target.closest('button,a[data-open-task],a[data-open-project],a[data-workspace-view],a[data-view]');
+document.addEventListener('click',async e=>{const b=e.target.closest('button,a[data-open-task],a[data-open-project],a[data-workspace-view],a[data-workspace-record],a[data-view]');
  if(b?.dataset.navToggle){toggleNavGroup(b.dataset.navToggle);return;}
  if(b?.dataset.myWork){setMyWork(b.dataset.myWork,b.dataset.value,globalThis.localStorage);render();return;}
  if(b&&b.closest('#sideNav'))setNavDrawer(false);
@@ -1216,6 +1278,10 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button,a[d
  }
  if(audit&&view==='audit'&&await audit.handle(b))return;
  if(b.hasAttribute('data-load-firm-holidays')){holidayRouteLoad=null;render();return;}
+ if(b.hasAttribute('data-workspace-record')){
+  if(!e.metaKey&&!e.ctrlKey&&!e.altKey&&!e.shiftKey){e.preventDefault();await moveWorkspace(b.hash);}
+  return;
+ }
  if(b.dataset.openTask)navigateWorkspace('task',b.dataset.openTask);
  if(b.dataset.openProject){await navigateWorkspace('projects',b.dataset.openProject,{period:b.dataset.workPeriod});return;}
  if(b.dataset.returnBack){await goBack();return;}
@@ -1240,6 +1306,13 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button,a[d
  if(b.dataset.new){({client:()=>editClient(),staff:()=>editStaff(),project:()=>v6.editProject(),task:()=>v6.newTask(),upload:()=>upload(documentUploadScope()),firm:()=>modal('Add handling firm',form(field('firm_code','Firm code *','','text','required maxlength="16"')+field('legal_name','Registered legal name *','','text','required maxlength="200"')),f=>request({...Object.fromEntries(f),action:'firm_save'}))}[b.dataset.new])();}
  if(b.dataset.clientSetup)await improvements.client(b.dataset.clientSetup);
  if(b.dataset.setupGuide)await setupGuide.open(b.dataset.setupGuide);
+ if(b.hasAttribute('data-client-activity-page')){
+  const page=Number(b.dataset.clientActivityPage);
+  if(view==='clientfile'&&clientTab==='activity'&&Number.isInteger(page)&&page>=0&&page<=10000){
+   clientActivityPage=null;readClientActivity(selectedClient,page);render();
+  }
+  return;
+ }
  if(b.hasAttribute('data-client-profile-retry')){clientProfileRequest=null;render();return;}
  if(b.hasAttribute('data-load-client-proposals')){b.disabled=true;try{await ensureWorkspaceSection('client_proposals');if(view==='clients'){render();$('#proposalsCard')?.setAttribute('open','');}}catch(err){notice(err.message,true);b.disabled=false;}return;}
  if(b.dataset.clientOpen){await navigateWorkspace('clientfile',b.dataset.clientOpen,{tab:b.dataset.clientTab});return;}
@@ -1374,7 +1447,7 @@ const messengerContext={esc,request,notice,uploadMessenger,findDocument:findWork
  canFollowup:()=>!!data&&['ASSISTANT','SUPERVISOR','MANAGER','PARTNER'].includes(data.me.category_code)&&canArea('projects')
   &&['discussion_messages','communication_followup_options','communication_followup_create','task_types_list'].every(action=>canUseAction(data.me.restricted_rights,{action}))};
 const messenger=globalMessenger();
-const suite=createSuiteUI({upload,$,esc,ensureWorkspaceSection,readFinanceInvoicePage,readTaxCasePage,readExactFinanceRecord,readCommunicationPage,openRecordLink:(kind,id)=>moveWorkspace('#'+new URLSearchParams({[kind]:id})),openMessage:messenger.openMessage,openClientInbox:messenger.openClientInbox,openAppsChannels:messenger.openAppsChannels,createFromMessage:messenger.createFromMessage,field,select,form,modal,request,load,notice,shortDate,badge,projectName,staffName,clientName,firmName,today,empty,data:()=>data,firm:()=>firm,filtered,render,openChartAccount:(code,options)=>v6.openCatalog(code,options),openTask:id=>navigateWorkspace('task',id),navigate:next=>navigateWorkspace(next),currentHash:()=>location.hash,goHash:h=>moveWorkspace(h)});
+const suite=createSuiteUI({upload,$,esc,ensureWorkspaceSection,readFinanceInvoicePage,readTaxCasePage,readExactFinanceRecord,readCommunicationPage,readPeoplePage,openRecordLink:(kind,id)=>moveWorkspace('#'+new URLSearchParams({[kind]:id})),openMessage:messenger.openMessage,openClientInbox:messenger.openClientInbox,openAppsChannels:messenger.openAppsChannels,createFromMessage:messenger.createFromMessage,field,select,form,modal,request,load,notice,shortDate,badge,projectName,staffName,clientName,firmName,today,empty,data:()=>data,firm:()=>firm,filtered,render,openChartAccount:(code,options)=>v6.openCatalog(code,options),openTask:id=>navigateWorkspace('task',id),navigate:next=>navigateWorkspace(next),currentHash:()=>location.hash,goHash:h=>moveWorkspace(h)});
 bindProposals({esc,field,select,options,form,modal,request,load,notice,data:()=>data,currentFirm:()=>firm});
 bindPolicies({esc,form,modal,request,data:()=>data});
 bindDocRequests({esc,form,field,select,modal,request,data:()=>data,notice,shortDate,today,load});

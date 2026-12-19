@@ -186,6 +186,7 @@ try {
         await page.waitForFunction(()=>!document.querySelector('#landingMyWork')&&document.querySelector('#content')?.textContent.trim()&&document.querySelector('#notice')?.className!=='error',{},{timeout:30000});
         if(view==='documents')await page.locator('nav[aria-label="Document pages"]').waitFor({timeout:30000});
         if(view==='communications'&&role==='INTERN')await page.locator('[aria-label="Communications pages"]').waitFor({timeout:30000});
+        if(view==='time')await page.locator('[aria-label="HR register pages"]').waitFor({timeout:30000});
         if(view==='time'&&await page.locator('#timesheetPage').count())await page.locator('[aria-label="Timesheet pages"]').waitFor({timeout:30000});
         if(view==='tax')await page.locator('[aria-label="Calendar pages"]').waitFor({timeout:30000});
         if(view==='finance'&&await page.locator('[data-invoice-register]').count())await page.locator('[aria-label="Invoice pages"], [aria-label="Finance register pages"]').waitFor({timeout:30000});
@@ -253,8 +254,8 @@ try {
         const expected=new Set(sectionsForView(view));
         const deferred=view==='clients'
           ?['document_register','contact_register',...(['PARTNER','MANAGER'].includes(role)?[]:['client_status_register'])]
-          :view==='projects'?['document_register','timesheet_register','tax_registers']:view==='finance'?['finance_registers']:view==='tax'?['tax_registers']:view==='communications'?['communications_registers','contact_register']:view==='time'?['timesheet_register']:[];
-        if(view==='clients'&&wd.workspace_modules.includes('work_history'))throw Error('Clients loaded unrelated task history');
+          :view==='projects'?['document_register','timesheet_register','tax_registers']:view==='finance'?['finance_registers']:view==='tax'?['tax_registers']:view==='communications'?['communications_registers','contact_register']:view==='time'?['timesheet_register','people_registers']:[];
+        if(['clients','projects','time','team'].includes(view)&&wd.workspace_modules.includes('work_history'))throw Error(view+' loaded unrelated task history');
         for(const group of deferred){
           expected.delete(group);
           if(wd.workspace_sections.includes(group))throw Error(view+' eagerly loaded '+group);
@@ -396,7 +397,7 @@ try {
         timing(role,'profile','clientfile',Math.round(performance.now()-opened));
       }
       if(views.includes('clients')&&client)links.push(['client',client.client_id,'#clientProfileTitle']);
-      if(views.includes('projects')&&project)links.push(['project',project.project_id,null]);
+      if(views.includes('projects')&&project)links.push(['project',project.project_id,'.project-tabs']);
       if(views.includes('projects')&&task)links.push(['task',task.task_id,'#taskWorkspaceTitle']);
       for(const [key,id,selector] of links){
         stage='direct '+key+' link navigation';
@@ -434,6 +435,7 @@ try {
             await page.waitForURL(expectedAddress,{timeout:30000});
             await selected.waitFor({timeout:30000});
             await pane.waitFor({timeout:30000});
+            if(group==='activity'&&views.includes('communications'))await page.locator('[aria-label="Client activity pages"]').waitFor({timeout:30000});
             stage='client tab refresh '+group;
             await page.reload();
             await selected.waitFor({timeout:60000});
@@ -466,7 +468,7 @@ try {
              JSON.stringify(one.summary)!==JSON.stringify(two.summary))throw Error('Invoice pages overlap or have different totals');
         }
         if(workspaceReads!==callsBefore)throw Error('Invoice paging reloaded the workspace');
-        for(const [tab,register] of [['Credit notes','credit_notes'],['Payments','receipts'],['Recurring fees','recurring_fees']]){
+        for(const [tab,register] of [['Credit notes','credit_notes'],['Payments','receipts'],['Recurring fees','recurring_fees'],['Budgets & WIP','project_budgets']]){
           stage='Finance tab '+tab;
           const result=page.waitForResponse(r=>r.ok()&&r.url()===api&&r.request().method()==='POST'&&r.request().postDataJSON()?.register===register,{timeout:30000});
           await page.locator('[data-suite="finance-tab"][data-id='+JSON.stringify(tab)+']').click();
@@ -501,13 +503,20 @@ try {
         const result=(await (await packs).json()).tax_case_page;
         if(result.page!==0||result.page_size!==25||result.rows.length>25||workspaceReads!==callsBefore)throw Error('Filing pack page did not stay isolated');
         if(process.env.PCL_ISOLATED_STAGING==='true'&&role!=='INTERN'){
-          stage='saved filing pack link';
+          stage='filing pack fixture is visible';
           const id='62700000-0000-4000-8000-000000000035';
           if(!result.rows.some(row=>row.case_id===id))throw Error('Fictional filing pack is not visible');
-          await page.locator('[data-suite="tax-case-page-open"][data-id='+JSON.stringify(id)+']').click();
+          stage='filing pack saved link opens';
+          const link=page.locator('#taxPeriodsCard a[href="#taxcase='+id+'"]');
+          await link.waitFor({timeout:30000});
+          const read=page.waitForResponse(r=>r.url()===api&&r.request().method()==='POST'&&r.request().postDataJSON()?.action==='tax_read',{timeout:30000});
+          await link.click();
+          const detail=await read;
+          stage='filing pack detail HTTP '+detail.status();
+          if(!detail.ok())throw Error('Fictional filing pack detail was denied');
           await page.locator('#editor[open]').waitFor({timeout:30000});
-          const address=new URL(page.url());
-          if(new URLSearchParams(address.hash.slice(1)).get('taxcase')!==id)throw Error('Filing pack lost its saved address');
+          await page.waitForURL(address=>new URLSearchParams(address.hash.slice(1)).get('taxcase')===id,{timeout:15000});
+          stage='saved filing pack reload';
           await page.reload();
           await page.locator('#editor[open]').waitFor({timeout:45000});
           await page.locator('#closeEditor').click();
