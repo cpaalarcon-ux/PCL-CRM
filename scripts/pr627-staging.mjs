@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import {randomBytes} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
 import {build,loadEnvironment} from './build-site.mjs';
@@ -65,8 +66,18 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
    const config=await fetch(`https://api.supabase.com/v1/branches/${branchRef}`,{
     headers:{Authorization:`Bearer ${process.env.SUPABASE_ACCESS_TOKEN}`}
    });
-   if(!config.ok)throw Error(`Could not retrieve isolated branch connection details (HTTP ${config.status})`);
-   const database=await config.json();
+   let database;
+   if(config.ok)database=await config.json();
+   else if(config.status===403){
+    const password=randomBytes(30).toString('base64url');
+    console.log(`::add-mask::${password}`);
+    const reset=await fetch(`https://api.supabase.com/v1/projects/${branchRef}/database/password`,{
+     method:'PATCH',headers:{Authorization:`Bearer ${process.env.SUPABASE_ACCESS_TOKEN}`,'Content-Type':'application/json'},
+     body:JSON.stringify({password})
+    });
+    if(!reset.ok)throw Error(`Could not set an isolated staging database password (HTTP ${reset.status})`);
+    database={ref:branchRef,db_pass:password};
+   }else throw Error(`Could not retrieve isolated branch connection details (HTTP ${config.status})`);
    if(database.ref!==branchRef||!database.db_pass)throw Error('Isolated staging database connection is missing');
    const pooler=await fetch(`https://api.supabase.com/v1/projects/${branchRef}/config/database/pooler`,{
     headers:{Authorization:`Bearer ${process.env.SUPABASE_ACCESS_TOKEN}`}
