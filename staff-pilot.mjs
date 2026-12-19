@@ -200,7 +200,7 @@ async function request(p,{auth=true,...options}={}){
  finally{if(started!==null&&data?.me.staff_id===staffId)recordWorkspaceTiming(action,{started,role,area,error});}
 }
 const load=createLoadQueue(options=>loadNow(options));
-async function loadNow({waitForPresence=false,workspaceModules=[],...requestOptions}={}){
+async function loadNow({waitForPresence=false,workspaceModules=[],backendRelease=null,...requestOptions}={}){
  const address=activeWorkspaceHash??location.hash,route=workspaceRoute(address)||{view:'home'};
  if(route.view==='clientfile')route.profileTab=new URLSearchParams(String(address).replace(/^#/, '')).get('tab')||'overview';
  const wanted=mergeWorkspaceModules(routeModules(route),workspaceModules);
@@ -214,7 +214,10 @@ async function loadNow({waitForPresence=false,workspaceModules=[],...requestOpti
   ?startLeadPage({page:0,stage:'Inbox',query:'',firmId:firm||null}):null;
  const initialClients=!previous&&route.view==='clients'&&['PARTNER','MANAGER'].includes(landingRoleHint)
   ?startClientPage():null;
- const next=await request({action:'workspace',workspace_modules:wanted,workspace_sections:wantedSections},requestOptions);if(accessBlocked)return;if(!previous&&landingRoleHint&&next.me?.category_code!==landingRoleHint)throw Error('Your role changed. Refresh to open your authorised workspace.');if(previous?.access_context&&!sameAccessIdentity(previous.access_context,next.access_context)){lockWorkspaceAccess();return;}data=next;documentPage=null;if(data.access_context)void clearOwnedWorkspaceCaches(data.access_context.build);sectionLoadedAt=new Map([...(data.workspace_modules||[]),...(data.workspace_sections||[])].map(key=>[key,Date.now()]));registerExtras.clear();clientProfileRequest=null;syncViewStaff();clientPage=null;clientMappingReadiness=null;clientMappingReadinessRequest=null;document.body.classList.add('workspace-active');$('#signin').hidden=true;$('#workspace').hidden=false;$('#uatScopeNotice').hidden=!data.uat_client_scope;$('#account').innerHTML=`<span>${esc(data.me.full_name)}</span><button id="logout">Sign out</button>`;$('#logout').onclick=()=>presence.requestLogout();bindGlobalMessenger(messengerContext,canArea('communications')&&canUseAction(data.me.restricted_rights,{action:'discussion_list'}));
+ const next=await request({action:'workspace',workspace_modules:wanted,workspace_sections:wantedSections},requestOptions);
+ if(backendRelease&&!sameWorkspaceRelease(next.access_context,document.documentElement.dataset.releaseCommit,document.documentElement.dataset.build))
+  throw Object.assign(Error('Refresh to open the current workspace release.'),{code:'RELEASE_MISMATCH'});
+ if(accessBlocked)return;if(!previous&&landingRoleHint&&next.me?.category_code!==landingRoleHint)throw Error('Your role changed. Refresh to open your authorised workspace.');if(previous?.access_context&&!sameAccessIdentity(previous.access_context,next.access_context)){lockWorkspaceAccess();return;}data=next;documentPage=null;if(data.access_context)void clearOwnedWorkspaceCaches(data.access_context.build);sectionLoadedAt=new Map([...(data.workspace_modules||[]),...(data.workspace_sections||[])].map(key=>[key,Date.now()]));registerExtras.clear();clientProfileRequest=null;syncViewStaff();clientPage=null;clientMappingReadiness=null;clientMappingReadinessRequest=null;document.body.classList.add('workspace-active');$('#signin').hidden=true;$('#workspace').hidden=false;$('#uatScopeNotice').hidden=!data.uat_client_scope;$('#account').innerHTML=`<span>${esc(data.me.full_name)}</span><button id="logout">Sign out</button>`;$('#logout').onclick=()=>presence.requestLogout();bindGlobalMessenger(messengerContext,canArea('communications')&&canUseAction(data.me.restricted_rights,{action:'discussion_list'}));
  $('#greeting').textContent='My workspace';$('#roleLabel').textContent=roles[data.me.category_code]+' · '+data.me.login_id;
  $('#firmFilter').innerHTML=options(data.firms.map(x=>[x.firm_id,x.firm_code+' · '+x.legal_name]),firm,'All authorised firms');
  $('.firm-picker').hidden=data.me.category_code==='INTERN';
@@ -1318,13 +1321,13 @@ if(!bootedByLightweightAuth){
  if(!setupWatcher.hasSetup&&session.active)load().catch(e=>signedOut(e.message));
 }
 
-export async function activateStaffWorkspace({firmId='',signOut=false,openMessenger=false,roleHint=null,leadAccess=false}={}){
+export async function activateStaffWorkspace({firmId='',signOut=false,openMessenger=false,roleHint=null,leadAccess=false,backendRelease=null}={}){
  landingRoleHint=roleHint;
  landingLeadAccess=leadAccess;
  if(!session.active)session=createStaffSession({storage:localStorage,send,onEnd:showSignedOut});
  firm=firmId;
  view='home';
- await load({timeoutMs:WORKSPACE_READ_TIMEOUTS.workspace,waitForPresence:signOut});
+ await load({timeoutMs:WORKSPACE_READ_TIMEOUTS.workspace,waitForPresence:signOut,backendRelease});
  if(['Opening your secure workspace…','Opening workspace area…','Opening PCL Messenger…'].includes($('#notice').textContent))notice('');
  stopWatchingSession?.();
  stopWatchingSession=watchStaffActivity(session);

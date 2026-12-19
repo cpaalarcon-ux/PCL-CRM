@@ -119,7 +119,7 @@ try {
   for(const role of roles){
     const context=await browser.newContext({serviceWorkers:'block'});
     const page=await context.newPage();
-    let injectScopeMismatch=false,stage='sign-in',errors=0,landingAttempts=0,logins=0,injectLandingFailure=false,workspaceReads=0,sectionReads=0,chatLists=0,chatBadges=0;
+    let injectScopeMismatch=false,stage='sign-in',errors=0,landingAttempts=0,logins=0,injectLandingFailure=false,workspaceReads=0,sectionReads=0,chatLists=0,chatBadges=0,publicReleaseReads=0;
     let fullDocumentReads=0,documentPages=0,lastDocument=null;const statusChecks={login:null,landing:null,workspace:null,section:null,context:null,release:null};
     page.on('response',async r=>{
       if(r.url()!==api||r.request().method()!=='POST')return;
@@ -147,6 +147,7 @@ try {
             if(payload.section==='document_register'&&Number.isInteger(payload.page))documentPages++;
           }
           if(action==='login')logins++;
+          if(action==='release_info'&&!route.request().headers().authorization)publicReleaseReads++;
           if(action==='workspace')workspaceReads++;
           if(action==='discussion_list')chatLists++;
           if(action==='discussion_badge')chatBadges++;
@@ -168,6 +169,7 @@ try {
       const homeMs=Math.round(performance.now()-homeStart);
       if(landingAttempts!==1||logins!==1)throw Error('Unexpected sign-in or landing retry');
       timing(role,'home','home',homeMs);
+      const signedOutReleaseReads=publicReleaseReads;
       const views=await page.locator('#sideNav [data-open-workspace]').evaluateAll(elements=>elements.map(e=>new URLSearchParams(e.hash.slice(1)).get('view')).filter(Boolean));
       const waitHome=()=>page.locator('#workspace:not([hidden]) #sideNav [data-open-workspace]').first().waitFor({timeout:45000});
       const loaded=async view=>{
@@ -241,6 +243,7 @@ try {
         if(view==='documents'&&documentPages!==pagesBefore+1)throw Error('Cold Documents did not read exactly one bounded page');
         timing(role,'cold',view,Math.round(performance.now()-started));
         stage='saved main area '+view;await page.reload();await loaded(view);if(logins!==1)throw Error('Saved main-area link lost session');
+        if(publicReleaseReads!==signedOutReleaseReads)throw Error('Saved session used the anonymous release endpoint');
         if(role==='SUPERVISOR'&&view==='leads')console.log('PASS SUPERVISOR: saved Leads link rendered after reload without another login.');
       }
       // Prime the allowed routes and then measure warm revisits.

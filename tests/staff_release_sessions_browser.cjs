@@ -27,15 +27,15 @@ const server=http.createServer((req,res)=>{
  const browser=await chromium.launch({headless:true,...(process.env.PCL_BROWSER_EXECUTABLE?{executablePath:process.env.PCL_BROWSER_EXECUTABLE}:{}),args:['--no-sandbox']});
  try{
   for(const role of roles){
-   active=first;let logins=0,importURLs=[];
+   active=first;let logins=0,publicReleaseReads=0,importURLs=[];
    const context=await browser.newContext({serviceWorkers:'block'}),page=await context.newPage();
    try{
     await page.route('**/staff-pilot.mjs*',route=>{importURLs.push(route.request().url());return route.abort();});
     await page.route('https://yfjiculexbzpkvtapudk.supabase.co/**',async route=>{
       const p=route.request().postDataJSON()||{};let result={ok:true};
       if(p.action==='login'){logins++;result={access_token:'fictional-access-token',refresh_token:'fictional-refresh',session_id:'fictional-session',expires_at:Date.now()/1000+3600};}
-      if(p.action==='release_info')result=manifest();
-      if(p.action==='workspace_landing')result={me:{staff_id:'fictional-staff',login_id:'fictional-user',full_name:'Fictional Staff',category_code:role,allowed_areas:defaultStaffAreas(role)},firms:[],firm_id:null,my_work:{open_count:0,overdue_count:0,tasks:[]}};
+      if(p.action==='release_info'){publicReleaseReads++;result=manifest();}
+      if(p.action==='workspace_landing')result={me:{staff_id:'fictional-staff',login_id:'fictional-user',full_name:'Fictional Staff',category_code:role,allowed_areas:defaultStaffAreas(role)},firms:[],firm_id:null,my_work:{open_count:0,overdue_count:0,tasks:[]},access_context:manifest()};
       if(p.action==='presence_heartbeat')result={attendance:null};
       await route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'*'},json:result});
     });
@@ -60,6 +60,7 @@ const server=http.createServer((req,res)=>{
      assert.equal(new URL(page.url()).hash,'#view=leads');
     }
     assert.equal(logins,1,'refresh preserves the saved sign-in');
+    assert.equal(publicReleaseReads,1,'only the signed-out page requests anonymous release metadata');
     assert.ok(importURLs.some(url=>url.endsWith('?release='+next)),'only the new module URL is requested');
     assert.match(await page.locator('#notice').textContent(),/MODULE_IMPORT_TYPEERROR/);
     const diagnostics=await page.evaluate(()=>JSON.parse(sessionStorage.getItem('pcl-workspace-diagnostics')));
