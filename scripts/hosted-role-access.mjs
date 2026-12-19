@@ -120,7 +120,7 @@ try {
     const context=await browser.newContext({serviceWorkers:'block'});
     const page=await context.newPage();
     let injectScopeMismatch=false,stage='sign-in',errors=0,landingAttempts=0,logins=0,injectLandingFailure=false,workspaceReads=0,sectionReads=0,chatLists=0,chatBadges=0;
-    let lastDocument=null;const statusChecks={login:null,landing:null,workspace:null,section:null,context:null};
+    let fullDocumentReads=0,documentPages=0,lastDocument=null;const statusChecks={login:null,landing:null,workspace:null,section:null,context:null};
     page.on('response',async r=>{
       if(r.url()!==api||r.request().method()!=='POST')return;
       try{const p=r.request().postDataJSON();const actionKey={login:'login',workspace_landing:'landing',workspace:'workspace',workspace_section:'section',workspace_context:'context'}[p?.action];
@@ -141,7 +141,11 @@ try {
       // Login and all other operations go directly to the real staging backend.
       await context.route(api,async route=>{
         if(route.request().method()==='POST'){
-          const action=route.request().postDataJSON()?.action;
+          const payload=route.request().postDataJSON(),action=payload?.action;
+          if(action==='workspace_section'){
+            if(payload.sections?.includes('document_register')||payload.section==='document_register'&&payload.page===undefined)fullDocumentReads++;
+            if(payload.section==='document_register'&&Number.isInteger(payload.page))documentPages++;
+          }
           if(action==='login')logins++;
           if(action==='workspace')workspaceReads++;
           if(action==='discussion_list')chatLists++;
@@ -206,7 +210,7 @@ try {
         stage='cold authorized section '+view;
         areaImports.clear();await goHome('cold-'+view);
         if(areaImports.size)throw Error('Business module eagerly imported at login');
-        const before=workspaceReads;
+        const before=workspaceReads,pagesBefore=documentPages;
         const area=page.locator('#sideNav [data-open-workspace][href="#view='+view+'"]');
         const started=performance.now();
         const full=page.waitForResponse(r=>r.ok()&&r.url()===api&&r.request().method()==='POST'&&r.request().postDataJSON()?.action==='workspace',{timeout:60000});
@@ -227,6 +231,7 @@ try {
         if([...areaImports].some(area=>area!==view))throw Error('Unrelated business chunk loaded');
         if(['audit','leads','team','firms'].includes(view)&&!areaImports.has(view))throw Error('Missing independent business chunk');
         if(workspaceReads!==before+1)throw Error('Unexpected second full workspace load');
+        if(view==='documents'&&documentPages!==pagesBefore+1)throw Error('Cold Documents did not read exactly one bounded page');
         timing(role,'cold',view,Math.round(performance.now()-started));
         stage='saved main area '+view;await page.reload();await loaded(view);if(logins!==1)throw Error('Saved main-area link lost session');
       }
@@ -235,8 +240,9 @@ try {
         stage='warm authorized section '+view;
         const target=page.locator('#sideNav button[data-view="'+view+'"]');
         if(!await target.count())throw Error('Authorized navigation section missing');
-        const start=performance.now();
+        const start=performance.now(),registerReadsBefore=fullDocumentReads;
         await target.first().click();await loaded(view);
+        if(pass&&view==='audit'&&fullDocumentReads!==registerReadsBefore)throw Error('Warm Audit unnecessarily reloaded the document register');
         if(pass)timing(role,'warm',view,Math.round(performance.now()-start));
       }
       if(views.length>1){

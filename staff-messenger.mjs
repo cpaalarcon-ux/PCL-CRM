@@ -754,7 +754,7 @@ export function createMessenger(ctx){
   await social.openAccounts();
  }
  function shareRecord(kind,id){
-  const record=kind==='task'?d().tasks.find(t=>t.task_id===id):d().documents.find(f=>f.document_id===id);
+  const record=kind==='task'?d().tasks.find(t=>t.task_id===id):ctx.findDocument?.(id)||d().documents?.find(f=>f.document_id===id);
   if(!record)return;
   pendingShare={kind,id,title:kind==='task'?record.task_name:record.file_name};
   if(!state.open)toggle(true);

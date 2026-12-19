@@ -185,14 +185,21 @@ async function loadNow({waitForPresence=false,workspaceModules=[],...requestOpti
  if(route.view==='clientfile')route.profileTab=new URLSearchParams(String(address).replace(/^#/, '')).get('tab')||'overview';
  const wanted=mergeWorkspaceModules(routeModules(route),workspaceModules);
  const wantedSections=mergeSectionData(routeSections(route),[...explicitSectionUse],route.view==='clients'&&data?.workspace_sections?.includes('client_proposals')?['client_proposals']:[]);
- const previous=data;const next=await request({action:'workspace',workspace_modules:wanted,workspace_sections:wantedSections},requestOptions);if(accessBlocked)return;if(!previous&&landingRoleHint&&next.me?.category_code!==landingRoleHint)throw Error('Your role changed. Refresh to open your authorised workspace.');if(previous?.access_context&&!sameAccessIdentity(previous.access_context,next.access_context)){lockWorkspaceAccess();return;}data=next;documentPage=null;if(data.access_context)void clearOwnedWorkspaceCaches(data.access_context.build);sectionLoadedAt=new Map([...(data.workspace_modules||[]),...(data.workspace_sections||[])].map(key=>[key,Date.now()]));registerExtras.clear();clientProfileRequest=null;syncViewStaff();clientPage=null;clientMappingReadiness=null;clientMappingReadinessRequest=null;document.body.classList.add('workspace-active');$('#signin').hidden=true;$('#workspace').hidden=false;$('#uatScopeNotice').hidden=!data.uat_client_scope;$('#account').innerHTML=`<span>${esc(data.me.full_name)}</span><button id="logout">Sign out</button>`;$('#logout').onclick=()=>presence.requestLogout();bindGlobalMessenger(messengerContext,canArea('communications')&&canUseAction(data.me.restricted_rights,{action:'discussion_list'}));
+ const previous=data;
+ // The standalone page and the workspace bootstrap are separately authorised.
+ // Run their initial reads together, then accept the page only if its scope,
+ // release and exact paging parameters match the authenticated snapshot.
+ const initialDocuments=!previous&&standaloneDocuments(route)?startDocumentPage():null;
+ const next=await request({action:'workspace',workspace_modules:wanted,workspace_sections:wantedSections},requestOptions);if(accessBlocked)return;if(!previous&&landingRoleHint&&next.me?.category_code!==landingRoleHint)throw Error('Your role changed. Refresh to open your authorised workspace.');if(previous?.access_context&&!sameAccessIdentity(previous.access_context,next.access_context)){lockWorkspaceAccess();return;}data=next;documentPage=null;if(data.access_context)void clearOwnedWorkspaceCaches(data.access_context.build);sectionLoadedAt=new Map([...(data.workspace_modules||[]),...(data.workspace_sections||[])].map(key=>[key,Date.now()]));registerExtras.clear();clientProfileRequest=null;syncViewStaff();clientPage=null;clientMappingReadiness=null;clientMappingReadinessRequest=null;document.body.classList.add('workspace-active');$('#signin').hidden=true;$('#workspace').hidden=false;$('#uatScopeNotice').hidden=!data.uat_client_scope;$('#account').innerHTML=`<span>${esc(data.me.full_name)}</span><button id="logout">Sign out</button>`;$('#logout').onclick=()=>presence.requestLogout();bindGlobalMessenger(messengerContext,canArea('communications')&&canUseAction(data.me.restricted_rights,{action:'discussion_list'}));
  $('#greeting').textContent='My workspace';$('#roleLabel').textContent=roles[data.me.category_code]+' · '+data.me.login_id;
  $('#firmFilter').innerHTML=options(data.firms.map(x=>[x.firm_id,x.firm_code+' · '+x.legal_name]),firm,'All authorised firms');
  $('.firm-picker').hidden=data.me.category_code==='INTERN';
  const reference=activeWorkspaceHash===null?communicationReference(location.hash):null;
  if(reference)writeWorkspaceAddress('#view=communications',true,0);
  if(canOpenWorkspace(route.view))await prepareAreaCode(route.view);
- applyWorkspaceRoute();render();
+ applyWorkspaceRoute();
+ if(initialDocuments&&Array.isArray(data.workspace_sections)&&standaloneDocuments(currentRoute()))getDocumentPage(initialDocuments);
+ render();
  if(view==='clientfile'&&clientProfileRequest?.id===selectedClient)await clientProfileRequest.promise;
  if(reference&&view==='communications')await openCommunicationReference(reference);
  if(route.record&&view===route.view)await openRecordReference(route.record);
@@ -581,7 +588,7 @@ function renderClientProfile(){
  if(c&&isLeader()){const missing=c.details_visible?clientMissing(c):[],stagedTB=c.staged_tb??data.documents.some(d=>d.client_id===c.client_id&&d.import_purpose==='Opening TB'&&!d.archived_at&&!d.deleted_at);progress=clientProgress({client:c,missing,compliance:(data.suite?.compliance||[]).find(x=>x.client_id===c.client_id),contacts:(data.suite?.contacts||[]).filter(x=>x.client_id===c.client_id),taxProfiles:data.suite?.tax_profiles||[],readiness:clientMappingReadiness?.get(c.client_id),stagedTB,registerFacts:c});step=nextStep(progress);void ensureCardFacts([c.client_id]);status=cardStatus(progress,{flags:cardFlags.get(c.client_id)||null,meta:(clientPage?.rows||[]).find(r=>r.client_id===c.client_id)||null,wr:workReadyOf(c.client_id)});}
  return clientProfile({category:data.me.category_code,data,clientId:selectedClient,tab:clientTab,esc,shortDate,badge,staffName,structureLabel,progress,status,step,leader:isLeader(),wr:c?workReadyOf(c.client_id):undefined,requireChart:workReadyChart});
 }
-async function removeImportSource(documentId,after){const d=data.documents.find(x=>x.document_id===documentId);if(!d){notice('That upload is no longer available. Refresh and try again.',true);return;}let bank=null;if(d.project_id){try{bank=(await request({action:'delete_redo_plan',project_id:d.project_id,document_id:d.document_id})).bank||null;}catch{bank=null;}}if(bank&&!bank.allowed){modal('This bank statement cannot be removed',`<div class="form-grid">${bankRemovalHtml(bank,esc)}</div>`);return;}modal('Remove incorrect import upload',form(bankRemovalHtml(bank,esc)+`<p class="info full"><b>${esc(d.file_name)}</b><br>This removes the source and its imported rows from active mapping. It does not permanently delete the file, imported data or accounting history. They remain available in Archived sources. If any row has been mapped, reviewed or posted, a Partner or Manager must archive it as a controlled correction.</p><label class="full">Why is this upload being removed? *<textarea name="reason" required minlength="3" maxlength="1000" placeholder="For example, the wrong client workbook was uploaded"></textarea></label><label class="full"><input name="confirm_remove" type="checkbox" required> I confirm this is the wrong upload and want to remove it from active mapping.</label>`,'Confirm removal'),f=>request({action:'document_archive',document_id:d.document_id,reason:f.get('reason'),confirmed:f.has('confirm_remove')}),result=>{documentKind='Archived sources';render();notice(`Removed from active mapping. ${result.retained_rows||0} imported row(s) and the original file remain available in Archived sources.`);if(after)after();});}
+async function removeImportSource(documentId,after){const d=findWorkspaceDocument(documentId);if(!d){notice('That upload is no longer available. Refresh and try again.',true);return;}let bank=null;if(d.project_id){try{bank=(await request({action:'delete_redo_plan',project_id:d.project_id,document_id:d.document_id})).bank||null;}catch{bank=null;}}if(bank&&!bank.allowed){modal('This bank statement cannot be removed',`<div class="form-grid">${bankRemovalHtml(bank,esc)}</div>`);return;}modal('Remove incorrect import upload',form(bankRemovalHtml(bank,esc)+`<p class="info full"><b>${esc(d.file_name)}</b><br>This removes the source and its imported rows from active mapping. It does not permanently delete the file, imported data or accounting history. They remain available in Archived sources. If any row has been mapped, reviewed or posted, a Partner or Manager must archive it as a controlled correction.</p><label class="full">Why is this upload being removed? *<textarea name="reason" required minlength="3" maxlength="1000" placeholder="For example, the wrong client workbook was uploaded"></textarea></label><label class="full"><input name="confirm_remove" type="checkbox" required> I confirm this is the wrong upload and want to remove it from active mapping.</label>`,'Confirm removal'),f=>request({action:'document_archive',document_id:d.document_id,reason:f.get('reason'),confirmed:f.has('confirm_remove')}),result=>{documentKind='Archived sources';render();notice(`Removed from active mapping. ${result.retained_rows||0} imported row(s) and the original file remain available in Archived sources.`);if(after)after();});}
 function stageOpeningTB(clientId){const c=data.clients.find(x=>x.client_id===clientId);if(!c)return;const firms=data.client_firms.filter(x=>x.client_id===clientId),firmId=firms.length===1?firms[0].firm_id:'';upload({openingTB:true,client_id:clientId,firm_id:firmId});}
 async function clientAccountSetup(clientId,options={}){
  if(Object.prototype.hasOwnProperty.call(options,'onReturn')){clientAccountReturn=options.onReturn;clientAccountReturnLabel=options.returnLabel||'Return to purchase mapping';}
@@ -639,33 +646,39 @@ function afterStaffRender(){
  if(staffTab==='people')bindStaffFilter(root);
  if(staffTab==='allocations'){const host=$('#allocHost');if(host)void improvements.mountAllocations(host).catch(e=>{host.innerHTML=`<p class="error" role="alert">${esc(e.message||'Allocations could not be loaded.')}</p>`;});}
 }
-function getDocumentPage(){
- const before=data,key=JSON.stringify([documentKind,firm||null,documentPageIndex]);
- if(documentPage?.snapshot===before&&documentPage.key===key&&(documentPage.pending||documentPage.error||sectionFresh(documentPage.at))){
-  if(!documentPage.pending&&!documentPage.error&&sectionFresh(documentPage.at)){
-   before.documents=documentPage.rows.slice();before.workspace_sections=before.workspace_sections.filter(k=>k!=='document_register');sectionLoadedAt.delete('document_register');
-  }
-  return documentPage;
- }
+function documentPageParameters(){
+ return {page:documentPageIndex,kind:documentKind,firm_id:firm||null};
+}
+function startDocumentPage(expected=documentPageParameters()){
+ const read=request({action:'workspace_section',section:'document_register',...expected});
+ // The bootstrap can end before it consumes this promise.
+ void read.catch(()=>{});
+ return {expected,read};
+}
+function findWorkspaceDocument(id){
+ const pageRows=standaloneDocuments(currentRoute())&&documentPage?.snapshot===data&&!documentPage.pending&&!documentPage.error
+  ?documentPage.rows:[];
+ return pageRows.find(row=>row.document_id===id)||data?.documents?.find(row=>row.document_id===id);
+}
+function getDocumentPage(initial=null){
+ const before=data,expected=documentPageParameters(),key=JSON.stringify(expected);
+ if(documentPage?.snapshot===before&&documentPage.key===key&&(documentPage.pending||documentPage.error||sectionFresh(documentPage.at)))return documentPage;
  const pending={snapshot:before,key,pending:true,rows:[]};
  documentPage=pending;
+ const {read}=initial&&JSON.stringify(initial.expected)===key?initial:startDocumentPage(expected);
  void (async()=>{
   try{
-   const expected={page:documentPageIndex,kind:documentKind,firm_id:firm||null};
-   const result=await request({action:'workspace_section',section:'document_register',...expected});
-   if(data!==before||documentPage!==pending||accessBlocked||view!=='documents'||currentRoute().scope)return;
+   const result=await read;
+   if(data!==before||documentPage!==pending||accessBlocked||!standaloneDocuments(currentRoute()))return;
    if(!sameSectionAccess(before,result)){lockWorkspaceAccess();return;}
    if(!sameWorkspaceRelease(result,document.documentElement.dataset.releaseCommit,document.documentElement.dataset.build))throw Error('A Nexus update is available. Refresh before opening this section.');
    const page=result.document_page,rows=result.core?.documents;
    if(!page||page.page!==expected.page||page.kind!==expected.kind||page.firm_id!==expected.firm_id||page.page_size!==25||typeof page.has_more!=='boolean'||!Array.isArray(rows)||rows.length>25)throw Error('The document register did not return the requested page.');
+   // Audit and other workspaces reuse their own authorised register. A
+   // standalone 25-row page must neither replace nor invalidate that data.
    Object.assign(pending,{pending:false,rows,hasMore:page.has_more,at:Date.now()});
-   // Existing row actions look up documents in the workspace. Keep the
-   // current page there, and never advertise it as a complete register.
-   before.documents=rows.slice();
-   before.workspace_sections=before.workspace_sections.filter(k=>k!=='document_register');
-   sectionLoadedAt.delete('document_register');
   }catch(e){if(documentPage===pending)Object.assign(pending,{pending:false,error:e.message||'The document register could not load.'});}
-  if(data===before&&documentPage===pending&&!accessBlocked&&view==='documents'&&!currentRoute().scope)render();
+  if(data===before&&documentPage===pending&&!accessBlocked&&standaloneDocuments(currentRoute()))render();
  })();
  return pending;
 }
@@ -1140,7 +1153,7 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button,a[d
  if(b.dataset.taskUpload){const t=data.tasks.find(x=>x.task_id===b.dataset.taskUpload),p=data.projects.find(x=>x.project_id===t?.project_id);if(t&&p)upload({client_id:p.client_id,firm_id:p.handling_firm_id,project_id:p.project_id,task_id:t.task_id,category:'Working Papers'});}
  if(b.dataset.link)await credentials(b.dataset.link);
  if(b.dataset.disable){const id=b.dataset.disable;modal('Disable staff access',`<p>Disable ${esc(staffName(id))}? Historical work will remain, and the next request from this account will be blocked.</p><button id="confirmDisable" class="primary">Confirm disable</button>`);$('#confirmDisable').onclick=async()=>{try{await request({action:'staff_disable',staff_id:id});$('#editor').close();await load();notice('Staff access disabled.');}catch(err){$('#editorNotice').textContent=err.message;}};}
- if(b.dataset.download){b.disabled=true;try{const id=b.dataset.download,d=data.documents.find(x=>x.document_id===id),blob=await request({action:'download',document_id:id},{blob:true}),u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=d?.file_name||b.dataset.downloadName||'document';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);}finally{b.disabled=false;}}
+ if(b.dataset.download){b.disabled=true;try{const id=b.dataset.download,d=findWorkspaceDocument(id),blob=await request({action:'download',document_id:id},{blob:true}),u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=d?.file_name||b.dataset.downloadName||'document';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);}finally{b.disabled=false;}}
  }catch(err){notice(err.message,true);}});
 for(const eventName of ['input','change'])document.addEventListener(eventName,event=>{
  const form=event.target.closest?.('#content form');
@@ -1220,7 +1233,7 @@ async function uploadMessenger(attachment,channelId,options){
   return result;
  }catch(error){session.reject(sessionContext,error);throw error;}
 }
-const messengerContext={esc,request,notice,uploadMessenger,openTask:id=>navigateWorkspace('task',id),openProject:id=>navigateWorkspace('project',id),data:()=>data,
+const messengerContext={esc,request,notice,uploadMessenger,findDocument:findWorkspaceDocument,openTask:id=>navigateWorkspace('task',id),openProject:id=>navigateWorkspace('project',id),data:()=>data,
  canFollowup:()=>!!data&&['ASSISTANT','SUPERVISOR','MANAGER','PARTNER'].includes(data.me.category_code)&&canArea('projects')
   &&['discussion_messages','communication_followup_options','communication_followup_create','task_types_list'].every(action=>canUseAction(data.me.restricted_rights,{action}))};
 const messenger=globalMessenger();
