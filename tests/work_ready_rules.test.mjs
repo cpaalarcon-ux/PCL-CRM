@@ -116,7 +116,7 @@ test('wiring: actions routed to Clients, loaded for leaders only, one cache toke
  for(const a of ['client_work_ready','client_status_policy_read','client_status_policy_set'])assert.equal(areaForStaffAction(a),'clients',a);
  const pilot=read('staff-pilot.mjs');
  assert.match(pilot,/request\(\{action:'client_work_ready',client_ids:list\}\)/);assert.match(pilot,/const workReadyOf=id=>workReadyFailed\?undefined:workReadyLoaded\?workReady\.get\(id\):null;/);
- assert.match(pilot,/statusPolicyCard\(statusPolicy,\{esc,fmt:shortDate\}\)/);assert.match(pilot,/if\(view==='firms'\)void paintStatusPolicy\(\)/);
+ assert.match(pilot,/statusPolicyCard\(statusPolicy,\{esc,fmt:shortDate\}\)/);assert.match(pilot,/if\(view==='firms'&&suite\.tabOf\('firms'\)\[0\]==='access'\)void paintStatusPolicy\(\)/);
  assert.match(pilot,/action:'client_status_policy_set',require_chart:turnOn,reason:f\.get\('reason'\)/);
  for(const f of ['staff-client-cards.mjs','staff-client-profile.mjs','staff-setup-guide.mjs'])assert.match(read(f),/staff-setup-spine\.mjs\?v=20261118-ready-v1/,f);
  for(const f of ['staff-client-cards.mjs','staff-client-profile.mjs'])assert.match(read(f),/staff-work-ready\.mjs\?v=20261118-ready-v1/,f);
