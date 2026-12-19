@@ -9,8 +9,8 @@ const api=`https://${branchRef}.supabase.co`;
 const admin=process.env.PCL_STAGING_AUTH_ADMIN;
 const roles=['PARTNER','MANAGER','SUPERVISOR','ASSISTANT','INTERN'];
 const staffPrefix='62700000-0000-4000-8000-00000000000';
-const fixtureFile='pr627/fictional-evidence.txt';
-const evidence='PCL Nexus fictional staging evidence for PR 627.\n';
+const fixtureFile='pr627/fictional-evidence.csv';
+const evidence='reference,note\nUAT627,Fictional staging evidence\n';
 
 async function query(sql,vars={}){
  const query=sql.replace(/:'([a-z]+)'/g,(_match,name)=>{
@@ -44,7 +44,7 @@ for(const [i,role] of roles.entries()){
 }
 
 const upload=await fetch(`${api}/storage/v1/object/staff-pilot-private/${fixtureFile}`,{
- method:'POST',headers:{...headers,'Content-Type':'text/plain','x-upsert':'true'},body:evidence
+ method:'POST',headers:{...headers,'Content-Type':'text/csv','x-upsert':'true'},body:evidence
 });
 if(!upload.ok)throw Error(`Could not seed isolated evidence file (HTTP ${upload.status})`);
 
@@ -90,8 +90,8 @@ insert into erp_private.tasks(task_id,project_id,assigned_to,task_name,due_at)
 
 insert into erp_private.documents(document_id,client_id,handling_firm_id,project_id,task_id,category,file_name,object_key,file_size_bytes,sha256,mime_type,uploaded_by)
  values ('62700000-0000-4000-8000-000000000021','f1c4538f-f94f-4834-86e2-223ad034082d','62700000-0000-4000-8000-000000000010',
- '5de54ecc-7972-40d4-8ab9-1de0b5b950f1','62700000-0000-4000-8000-000000000020','Working Papers','fictional-evidence.txt',
- :'file',:'bytes'::bigint,:'sha','text/plain','62700000-0000-4000-8000-000000000001') on conflict (document_id) do nothing;
+ '5de54ecc-7972-40d4-8ab9-1de0b5b950f1','62700000-0000-4000-8000-000000000020','Working Papers','fictional-evidence.csv',
+ :'file',:'bytes'::bigint,:'sha','text/csv','62700000-0000-4000-8000-000000000001') on conflict (document_id) do nothing;
 
 insert into erp_private.ledger_periods(project_id,client_id,handling_firm_id,starts_on,ends_on,entity_type,entity_evidence,created_by)
  select '5de54ecc-7972-40d4-8ab9-1de0b5b950f1','f1c4538f-f94f-4834-86e2-223ad034082d','62700000-0000-4000-8000-000000000010',
