@@ -1,6 +1,7 @@
 import {effectiveStaffAreas} from './staff-access-control.mjs';
 import {canUseAction,hasVisibleActionGroup} from './staff-action-rights.mjs';
 import {measureWorkspaceRead} from './workspace-read-performance.mjs';
+import {explainTag,listTimings} from './workspace-read-profile.mjs';
 
 export async function readWorkspaceLanding(tx:any,a:any,requestedFirm?:string){
  const [base]=await measureWorkspaceRead(a.category_code,'landing_context',()=>tx`select
@@ -40,12 +41,13 @@ export async function readWorkspaceLanding(tx:any,a:any,requestedFirm?:string){
 // Materialize the *same* RLS-filtered active parent relations once. The
 // old joins checked project/client scope repeatedly for every child dataset.
 // Keep this an invoker query: never use a service-role snapshot or cached grants.
-export async function readWorkspace(tx:any,a:any,modules:ReadonlySet<string>|null=null,areas:string[]|null=null,off:string[]=[]){
+export async function readWorkspace(tx:any,a:any,modules:ReadonlySet<string>|null=null,areas:string[]|null=null,off:string[]=[],options:{explain?:boolean}={}){
  const allowed=(area:string,right?:string)=>(areas===null||areas.includes(area))&&(!right||!off.includes(right));
  const detail=(modules===null||modules.has('work_history'))&&allowed('projects');
  const history=(modules===null||modules.has('document_history'))&&allowed('projects');
  const staff=allowed('staff_access','staff.view'),documents=allowed('documents','files.view'),time=allowed('time_hr','timesheet.view'),communications=allowed('communications');
- const [r]=await tx`with workspace_clients as materialized (
+ const q=options.explain?explainTag(tx):tx;
+ const rows=await q`with workspace_clients as materialized (
    select c.* from erp_private.clients c where c.deleted_at is null
  ), workspace_opening_clients as materialized (
    -- Preserve the invoker's visibility on BOTH ledger relations. Resolve the
@@ -99,6 +101,8 @@ export async function readWorkspace(tx:any,a:any,modules:ReadonlySet<string>|nul
  'task_procedures',(select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select w.task_id,w.project_id,w.profile,w.stage,w.case_id,w.reviewer_id,w.prepared_by,w.closed_at,w.closed_by,w.revision from erp_private.task_procedures w join workspace_projects p using(project_id)) rows),
  'sales_reviews',(select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select s.reconciliation_id,s.project_id,s.review_type,s.starts_on,s.ends_on,s.status,s.prepared_by,s.revision,s.result from erp_private.sales_reconciliations s join workspace_projects p using(project_id) order by s.ends_on desc limit 100) rows),
  'task_events',case when ${detail}::boolean then (select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select e.* from erp_private.task_events e join workspace_tasks t using(task_id) order by e.created_at desc limit 200) rows) else '[]'::jsonb end,
- 'workbook_batches',case when ${history}::boolean then (select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select b.* from erp_private.workbook_batches b join workspace_projects p using(project_id) where b.archived_at is null order by b.created_at desc limit 200) rows) else '[]'::jsonb end) as workspace`;return r.workspace;
+ 'workbook_batches',case when ${history}::boolean then (select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select b.* from erp_private.workbook_batches b join workspace_projects p using(project_id) where b.archived_at is null order by b.created_at desc limit 200) rows) else '[]'::jsonb end) as workspace`;
+ if(options.explain)return listTimings(rows);
+ return rows[0].workspace;
 }
 

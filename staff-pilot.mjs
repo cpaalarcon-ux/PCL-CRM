@@ -52,7 +52,6 @@ import {statusPolicyCard} from './staff-work-ready.mjs?v=20261118-ready-v1';
 import {clientProgress,nextStep,clientStatus,cardStatus,stateCounts,clientCard,chipRow} from './staff-client-cards.mjs?v=20261119-tabs-v1&rev=20261119-nav&register=20261125-v1&status=20261127-v1';
 import {structureRows,legalStructureFields,bindLegalStructure,structureLabel,structureFilter,unclassified,classifyTable,bindClassifyTable,classifyItems} from './staff-legal-structure.mjs?v=20261110-taxrole-v3&subopt=20261130-v2';
 import {scheduleChecks,verifiedClientTaxProfile} from './staff-client-obligations.mjs?v=20261106-othertax-v1';
-import {createAuditUI} from './staff-audit.mjs?v=20261110-taxrole-v3&rev=20261119-nav&vault=20261130-v2';
 import {createSetupGuideUI} from './staff-setup-guide.mjs?v=20261118-ready-v1&subopt=20261130-v2';
 import {currentReportingMonth,previousReportingMonthStart,monthEndDate} from './staff-reporting-calendar.mjs?v=20261102-reporting-calendar-v1';
 import {tabsFor,normaliseTab,STAFF_TABS,tabBarHtml,bindTabKeys,reachLine,emptyPeople,roleSummaryHtml,filterBarHtml,bindStaffFilter,accessPaneHtml,approvalsPaneHtml} from './staff-access-screen.mjs?v=20261211-screen&approvals=1';
@@ -117,6 +116,19 @@ const measuredActions={
  ledger_report_gate:'Check financial report readiness'
 };
 const timingTargets=new Map();
+// Step 1 of the ERP speed plan: Partners see which server lists take the time in the main workspace load.
+async function measureServerLists(){
+ const button=$('#timingProfile'),host=$('#timingProfileResult');if(!button||!host)return;
+ button.disabled=true;host.innerHTML='<p class="muted" role="status">Measuring…</p>';
+ try{
+  const r=await request({action:'workspace_read_profile'});
+  const seconds=ms=>(Number(ms||0)/1000).toFixed(2)+' s';
+  const table=(caption,items,label)=>`<div class="scroll"><table><caption>${esc(caption)}</caption><thead><tr><th>${label}</th><th>Time</th></tr></thead><tbody>${(items||[]).filter(x=>x.ms>0).slice(0,15).map(x=>`<tr><td>${esc(x.list||x.name)}</td><td>${seconds(x.ms)}</td></tr>`).join('')||'<tr><td colspan="2">Nothing measurable.</td></tr>'}</tbody></table></div>`;
+  host.innerHTML=`<p>Main lists ${seconds(r.core?.total_ms)}, firm lists ${seconds(r.suite?.total_ms)}, proposals ${seconds(r.proposals_ms)}.</p>`+
+   table('Main lists, slowest first',r.core?.lists,'List')+table('Shared client, project and task sets (inside the lists above)',r.core?.shared,'Set')+table('Firm lists, slowest first',r.suite?.lists,'List');
+ }catch(e){host.innerHTML=`<p class="error" role="alert">${esc(e.message||'Could not measure the workspace load.')}</p>`;}
+ finally{button.disabled=false;}
+}
 function openTimingLog(){
  const selectedAction=$('#timingAction')?.value||'workbook_rows';
  const targetInput=field('timing_seconds','Target time in seconds',timingTargets.get(selectedAction)??'','number','min="0.01" step="0.01"');
@@ -138,7 +150,9 @@ function openTimingLog(){
   `<div class="filters"><label>Settings and Financial Reports read routing for this browser<select id="staffReadRoute">${routeOptions}</select></label></div>`+
   `<div class="filters" id="timingSettings"><label>Action<select id="timingAction">${options(Object.entries(measuredActions),selectedAction)}</select></label>${targetInput}<button type="button" id="timingSet">Set target</button></div>`+
   (summary?`<div class="scroll"><table><caption>Screen timings this session</caption><thead><tr><th>Action</th><th>Context</th><th>Runs</th><th>Typical (p50)</th><th>Slow (p95)</th><th>Failed</th></tr></thead><tbody>${summary}</tbody></table></div>`:'')+
-  `<div class="scroll"><table><thead>${heading}</thead><tbody>${rows||'<tr><td colspan="6">No measured actions yet.</td></tr>'}</tbody></table></div>`);
+  `<div class="scroll"><table><thead>${heading}</thead><tbody>${rows||'<tr><td colspan="6">No measured actions yet.</td></tr>'}</tbody></table></div>`+
+  (data?.me?.category_code==='PARTNER'?'<h3>Server lists</h3><p>Measures once which lists make the workspace load slow, using your own access. It takes about as long as one full load.</p><div class="filters"><button type="button" id="timingProfile">Measure server lists</button></div><div id="timingProfileResult"></div>':''));
+ $('#timingProfile')?.addEventListener('click',measureServerLists);
  $('#staffReadRoute').onchange=e=>{
   if(e.target.value)localStorage.setItem(readRouteKey,e.target.value);
   else localStorage.removeItem(readRouteKey);
@@ -1068,7 +1082,19 @@ bindGoLive({esc,form,modal,request,field});
 // Build 2846: the guide's KYC and Tax profile buttons open through the same suite buttons the card menu uses (openSuite below), so there is no second copy of that logic.
 const setupGuide=createSetupGuideUI({$,esc,modal,request,notice,shortDate,data:()=>data,filtered,openClientSettings:improvements.client,openClientAccounts:(id,options)=>clientAccountSetup(id,options),stageOpening:stageOpeningTB,openLedger:id=>v6.openLedger(id),openOpeningImport:(id,settings)=>v6.openOpeningImport(id,settings),uploadOpeningAndImport,removeOpeningSource:(id,after)=>removeImportSource(id,after),openOpeningJournal:(id,periodId,journalId)=>v6.openOpeningJournal(id,periodId,journalId),openPurchases:id=>v6.openPurchases(id),openPeriodImports:id=>v6.openPeriodImports(id),openTaxPeriods:()=>suite.taxList(),openProject:id=>navigateWorkspace('projects',id),openProjects:()=>navigateWorkspace('projects'),openClients:()=>navigateWorkspace('clients'),openClientChart:improvements.chart,
  openSuite:(name,id)=>{const b=document.createElement('button');b.type='button';b.hidden=true;b.dataset.suite=name;b.dataset.id=id;document.body.appendChild(b);b.click();b.remove();}});
-const audit=createAuditUI({esc,field,select,form,modal,request,notice,shortDate,empty,render,data:()=>data,openClients:()=>navigateWorkspace('clients'),openProjects:()=>navigateWorkspace('projects'),createAuditProject:async()=>{if(!await navigateWorkspace('projects'))return;v6.editProject(null,{service_code:'AUD-STAT'});}});
+// Audit & Assurance screens (about 255 KB in 14 files) are downloaded only the first time someone opens the Audit area,
+// so every other area loads without them. Audit data was already read on demand through its own audit_workspace request.
+let auditUI=null,auditLoading=null;
+function loadAuditUI(){
+ return auditLoading??=import('./staff-audit.mjs?v=20261110-taxrole-v3&rev=20261119-nav&vault=20261130-v2')
+  .then(({createAuditUI})=>auditUI=createAuditUI({esc,field,select,form,modal,request,notice,shortDate,empty,render,data:()=>data,openClients:()=>navigateWorkspace('clients'),openProjects:()=>navigateWorkspace('projects'),createAuditProject:async()=>{if(!await navigateWorkspace('projects'))return;v6.editProject(null,{service_code:'AUD-STAT'});}}))
+  .catch(error=>{auditLoading=null;notice('Audit & Assurance did not finish loading. Check your connection, then open it again.',true);throw error;});
+}
+const audit={
+ render:()=>auditUI?auditUI.render():'<section class="card audit-home"><span class="eyebrow">AUDIT & ASSURANCE</span><p class="muted" role="status">Loading Audit & Assurance…</p></section>',
+ enter(){if(auditUI){auditUI.enter();return;}loadAuditUI().then(()=>{if(view==='audit'&&data)render();},()=>{});},
+ handle:b=>auditUI?auditUI.handle(b):false
+};
 presence=createPresenceUI({$,esc,modal,form,field,select,request,load,notice,logout:async()=>{if(await drafts.beforeSignOut({editorEdited:editorEdited&&$('#editor').open})){await messenger.signOutPush();signedOut('Signed out.');}},logTime:(id,taskId,suggest)=>v6.editTime(id,taskId,suggest),data:()=>data});
 procedures=createProcedureUI({$,esc,field,select,form,modal,request,notice,today,data:()=>data});
 const bootedByLightweightAuth=document.documentElement.dataset.staffPilotAuthBoot==='true';

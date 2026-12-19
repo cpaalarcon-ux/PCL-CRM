@@ -31,7 +31,8 @@ function usedNames(text,arg){const used=new Set([...text.matchAll(new RegExp('\\
 for(const f of files){for(const m of src[f].matchAll(/export\s+function\s+(create\w+)\s*\((\w+)\)/g)){
  mods[f+'#'+m[1]]={file:f,fn:m[1],arg:m[2],used:usedNames(src[f],m[2])}}}
 // which module file a caller's import of createXxx comes from
-const importFrom=(caller,fn)=>{const m=src[caller].match(new RegExp('import\\s*\\{[^}]*\\b'+fn+'\\b[^}]*\\}\\s*from\\s*\'\\./([\\w.-]+\\.mjs)'));return m&&m[1]};
+// A module loaded on demand, import('./x.mjs?...').then(({createXxx})=>createXxx({...})), counts like a static import.
+const importFrom=(caller,fn)=>{const m=src[caller].match(new RegExp('import\\s*\\{[^}]*\\b'+fn+'\\b[^}]*\\}\\s*from\\s*\'\\./([\\w.-]+\\.mjs)'))||src[caller].match(new RegExp('import\\(\'\\./([\\w.-]+\\.mjs)[^\']*\'\\)\\s*\\.then\\(\\(\\{[^}]*\\b'+fn+'\\b'));return m&&m[1]};
 // each creation site: {caller, mod, keys, spreads}
 const sites=[];
 for(const caller of files){for(const m of src[caller].matchAll(/\b(create\w+)\(\{/g)){const f=importFrom(caller,m[1]);const mod=mods[f+'#'+m[1]];if(!mod)continue;
