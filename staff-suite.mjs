@@ -415,20 +415,36 @@ export function createSuiteUI(ctx){
    if(current&&taxCaseRegister===state&&d()===state.snapshot)current.innerHTML=taxCasePageHtml();
   }
  }
- const TAX_DUE_KINDS=['kra','kra_suggested','return','payment'];let taxScope=null,taxSnapshot=null;
- const scopeClientName=()=>{if(!taxScope)return '';const cid=taxScope.kind==='client'?taxScope.id:d().projects.find(p=>p.project_id===taxScope.id)?.client_id;return d().clients.find(c=>c.client_id===cid)?.company_name||'';};
- function taxReturns(scope=null){const role=d().me.category_code,lead=['PARTNER','MANAGER'].includes(role);if(taxSnapshot!==d()||taxCaseScopeKey(taxScope)!==taxCaseScopeKey(scope)){taxSnapshot=d();taxArea.refresh();}
+ const TAX_DUE_KINDS=['kra','kra_suggested','return','payment'];let taxScope=null,taxSnapshot=null,taxDuePage=0,taxDueRequest=null;
+ const scopeClientId=()=>taxScope?.kind==='client'?taxScope.id:taxScope?.kind==='project'?d().projects.find(p=>p.project_id===taxScope.id)?.client_id||null:null;
+ function taxReturns(scope=null){const role=d().me.category_code,lead=['PARTNER','MANAGER'].includes(role);if(taxSnapshot!==d()||taxCaseScopeKey(taxScope)!==taxCaseScopeKey(scope)){taxSnapshot=d();taxDuePage=0;taxArea.refresh();}
   taxScope=scope;const areaClient=scope?.kind==='client'?scope.id:scope?.kind==='project'?(d().projects.find(p=>p.project_id===scope.id)?.client_id||''):'';
   return `<section class="card" id="taxReturnsPage"><div class="section-head"><div><span class="eyebrow">WORK</span><h2>${esc(NAV_NAMES.tax)}</h2></div><div class="actions">${role!=='INTERN'?button('tax-new','+ New tax period'):''}${['PARTNER','MANAGER','SUPERVISOR','ASSISTANT'].includes(role)?button('kra-open','KRA notices')+button('internal-codes-open','Internal codes (iTax)'):''}${lead?button('duebacklog-open','Periods waiting for a KRA due date'):''}</div></div><p class="muted">Every tax period the firm is preparing, the KRA notices it has received, and what falls due with KRA this month. The ERP prepares filing packs; staff still file on iTax and keep the acknowledgment in the linked task.</p></section>
   ${taxArea.shell(areaClient)}
   <section class="card section-space" id="taxDueMonth" aria-live="polite"><h2>Due with KRA this month</h2><p class="muted">Loading this month's due dates…</p></section>
   <section class="card section-space" id="taxPeriodsCard" ${ctx.readTaxCasePage?'data-tax-case-page':''}>${ctx.readTaxCasePage?taxCasePageHtml():`<h2>Tax periods and filing packs</h2>${taxCasesHtml(scope)}`}</section>
   <section class="card section-space"><h2>Payroll returns</h2><p class="muted">PAYE, P9 forms and the statutory payroll files are prepared from each client's payroll register, under the client's payroll work in ${esc(NAV_NAMES.projects)}.</p></section>`;}
- async function paintTaxDue(){void taxArea.paint();void paintTaxCasePage();const box=$('#taxDueMonth');if(!box)return;
-  try{const r=await request({action:'calendar_read'});if(!$('#taxDueMonth'))return;
-   const days=(r.days||[]).map(x=>({date:x.date,items:(x.items||[]).filter(i=>TAX_DUE_KINDS.includes(i.kind)&&(!scopeClientName()||i.client===scopeClientName()))})).filter(x=>x.items.length),n=days.reduce((t,x)=>t+x.items.length,0),late=days.reduce((t,x)=>t+x.items.filter(i=>i.overdue).length,0);
-   box.innerHTML=`<h2>Due with KRA this month</h2><p class="muted">${n} item${n===1?'':'s'} in ${esc(r.month)}${late?`, <b>${late} overdue</b>`:''}. KRA dates marked "Not confirmed on iTax" are suggestions until someone checks them on iTax.</p>`+(n?calendarDays(days,esc):'<p class="muted">Nothing falls due with KRA this month.</p>');}
-  catch(e){const b=$('#taxDueMonth');if(b)b.innerHTML=`<h2>Due with KRA this month</h2><p class="error" role="alert">${esc(e.message)}</p>`;}}
+ async function paintTaxDue(){
+  void taxArea.paint();void paintTaxCasePage();void paintTaxDeadlinePage();
+ }
+ async function paintTaxDeadlinePage(){
+  const element=$('#taxDueMonth');if(!element)return;
+  const pending={element,page:taxDuePage};taxDueRequest=pending;
+  try{
+   const r=await request({action:'calendar_read',kind:'tax',page:taxDuePage,client_id:scopeClientId(),firm_id:ctx.firm()||null});
+   if(taxDueRequest!==pending||$('#taxDueMonth')!==element)return;
+   const days=(r.days||[]).map(day=>({date:day.date,items:(day.items||[]).filter(item=>TAX_DUE_KINDS.includes(item.kind))})).filter(day=>day.items.length);
+   const visible=days.reduce((count,day)=>count+day.items.length,0);
+   const total=r.page===pending.page?r.count:visible;
+   const overdue=r.page===pending.page?r.overdue:days.reduce((count,day)=>count+day.items.filter(item=>item.overdue).length,0);
+   element.innerHTML=`<h2>Due with KRA this month</h2><p class="muted">${total} item${total===1?'':'s'} in ${esc(r.month)}${overdue?`, <b>${overdue} overdue</b>`:''}. KRA dates marked "Not confirmed on iTax" are suggestions until someone checks them on iTax.</p>`
+    +(visible?calendarDays(days,esc):'<p class="muted">No due dates on this page.</p>')
+    +(Number.isInteger(r.page)?`<div class="actions" aria-label="Tax deadline pages">${button('tax-deadline-page','Previous page',r.page-1,r.page===0?'disabled':'')}${button('tax-deadline-page','Next page',r.page+1,r.has_more?'':'disabled')}</div>`:'');
+  }catch(e){
+   if(taxDueRequest===pending&&$('#taxDueMonth')===element)element.innerHTML=`<h2>Due with KRA this month</h2><p class="error" role="alert">${esc(e.message)}</p>`;
+  }
+ }
+
  const bandInputs=(b={})=>`<div data-band-row class="filters"><label>Upper limit<input data-upper type="number" min="0" step="0.01" value="${b.upper??''}"></label><label>Rate %<input data-rate type="number" min="0" max="100" step="0.001" required value="${b.rate??''}"></label>${button('remove-band','Remove band')}</div>`;
  function editRate(id){const r=s().rates.find(x=>x.rate_id===id)||{},params=r.parameters||{};
   modal(id?'Edit draft rate':'Add dated tax rate',form(field('rate_key','Rate code *',r.rate_key||'','text','required')+field('label','Description / application *',r.label||'','text','required')+select('tax_type','Tax type *',['VAT','PAYE','Corporation tax','Individual income tax','Withholding tax','Levy'],r.tax_type||'VAT')+field('effective_from','Effective from *',date(r.effective_from)||today(),'date','required')+field('effective_to','Effective to *',date(r.effective_to)||today().slice(0,4)+'-12-31','date','required')+`<div id="rateValues" class="full"></div>`+field('source_url','Official source URL *',r.source_url||'','url','required')+area('source_note','Legal basis / applicability *',r.source_note||'',true)),f=>{const v=val(f),bands=[...document.querySelectorAll('[data-band-row]')].map(row=>({upper:row.querySelector('[data-upper]').value===''?null:Number(row.querySelector('[data-upper]').value),rate:Number(row.querySelector('[data-rate]').value)}));return request({action:'rate_save',...v,rate_id:id,revision:r.revision,parameters:['PAYE','Individual income tax'].includes(v.tax_type)?{bands,personal_relief:Number(v.personal_relief)}:{rate:Number(v.rate)}});});
@@ -789,6 +805,10 @@ export function createSuiteUI(ctx){
    const state=invoiceRegisterState();
    if(action==='invoice-register-page'){const page=Number(id);if(!Number.isInteger(page)||page<0||page>10000)return;state.page=page;}
    invalidateInvoicePage();ctx.render();return;
+  }
+  if(action==='tax-deadline-page'){
+   const page=Number(id);if(Number.isInteger(page)&&page>=0&&page<=10000){taxDuePage=page;await paintTaxDeadlinePage();}
+   return;
   }
   if(['tax-case-page-show','tax-case-page','tax-case-page-retry'].includes(action)){
    const state=taxCaseState();state.open=true;

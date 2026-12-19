@@ -159,7 +159,7 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
   const sectionStarted=performance.now();
   const route=new URLSearchParams(hash.slice(1));
   const area=WORKSPACE_AREAS.find(item=>item.view===route.get('view'))?.view||
-   (route.has('client')?'clientfile':route.has('project')?'projects':route.has('task')?'task':route.has('communication')?'communications':route.has('invoice')?'finance':route.has('document')?'documents':'home');
+   (route.has('client')?'clientfile':route.has('project')?'projects':route.has('task')?'task':route.has('communication')?'communications':['invoice','creditnote','receipt'].some(key=>route.has(key))?'finance':route.has('taxcase')?'tax':route.has('document')?'documents':'home');
   opening=true;
   changingFirm++;
   pauseActivity();
@@ -248,7 +248,7 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
  function openRequestedArea(){
   const route=new URLSearchParams(location.hash.slice(1));
   const view=route.get('view');
-  if(['task','project','client','communication','invoice','document'].some(key=>route.has(key))||(view&&view!=='home'))void openSection(location.hash);
+  if(['task','project','client','communication','invoice','creditnote','receipt','taxcase','document'].some(key=>route.has(key))||(view&&view!=='home'))void openSection(location.hash);
  }
  window.addEventListener('hashchange',openRequestedArea,options);
  window.addEventListener('focus',checkLandingAccess,options);document.addEventListener('visibilitychange',checkLandingAccess,options);
