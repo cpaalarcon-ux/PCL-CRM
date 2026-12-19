@@ -3,26 +3,29 @@ import {canUseAction,hasVisibleActionGroup} from './staff-action-rights.mjs';
 import {measureWorkspaceRead} from './workspace-read-performance.mjs';
 import {explainTag,listTimings} from './workspace-read-profile.mjs';
 
-export async function readWorkspaceLanding(tx:any,a:any,requestedFirm?:string){
- const [base]=await measureWorkspaceRead(a.category_code,'landing_context',()=>tx`select
+export async function readWorkspaceLanding(tx:any,a:any,requestedFirm?:string,landingData?:any){
+ const base=landingData||(await measureWorkspaceRead(a.category_code,'landing_context',()=>tx`select
    erp_private.uat_scope_enabled() as uat_client_scope,
    array(select area_code from erp_private.staff_area_restrictions where staff_id=${a.staff_id}) as denied_areas,
    array(select right_code from erp_private.staff_right_restrictions where staff_id=${a.staff_id}) as denied_rights,
    coalesce((select jsonb_agg(f order by f.firm_code) from
-     (select firm_id,firm_code,legal_name from erp_private.firms where deleted_at is null) f),'[]'::jsonb) as firms`);
+     (select firm_id,firm_code,legal_name from erp_private.firms where deleted_at is null) f),'[]'::jsonb) as firms`))[0];
  const allowed_areas=effectiveStaffAreas(a.category_code,base.denied_areas)
    .filter(area=>hasVisibleActionGroup(a.category_code,area,base.denied_rights));
  const firm_id=base.firms.find((f:any)=>f.firm_id===requestedFirm)?.firm_id||null;
  let my_work=null;
  if(allowed_areas.includes('projects')&&!base.denied_rights.includes('task.view')){
-  const tasks=await measureWorkspaceRead(a.category_code,'landing_tasks',()=>tx`select t.task_id,t.task_name,t.status,t.due_at,p.project_name,
+  const tasks=await measureWorkspaceRead(a.category_code,'landing_tasks',()=>tx`with assigned as materialized (
+    select task_id,task_name,status,due_at,project_id from erp_private.tasks
+    where assigned_to=${a.staff_id} and deleted_at is null and status not in ('Completed','Cancelled')
+   )
+   select t.task_id,t.task_name,t.status,t.due_at,p.project_name,
     count(*) over ()::int as open_count,
     count(*) filter (where (t.due_at at time zone 'Africa/Nairobi')::date < (now() at time zone 'Africa/Nairobi')::date) over ()::int as overdue_count
-   from erp_private.tasks t
+   from assigned t
    join erp_private.projects p using(project_id)
    join erp_private.clients c using(client_id)
-   where t.assigned_to=${a.staff_id} and t.deleted_at is null and p.deleted_at is null and c.deleted_at is null
-     and t.status not in ('Completed','Cancelled')
+   where p.deleted_at is null and c.deleted_at is null
      and (${firm_id}::uuid is null or p.handling_firm_id=${firm_id}::uuid)
    order by case
      when (t.due_at at time zone 'Africa/Nairobi')::date < (now() at time zone 'Africa/Nairobi')::date then 0

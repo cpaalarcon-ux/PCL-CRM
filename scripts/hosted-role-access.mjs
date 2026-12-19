@@ -222,7 +222,14 @@ try {
         if(view!=='leads'&&wd.workspace_sections.includes('lead_registers'))throw Error('Unrelated lead data loaded');
         if(!['time','team'].includes(view)&&wd.workspace_sections.includes('people_registers'))throw Error('Unrelated HR data loaded');
         const expected=new Set(sectionsForView(view));
-        if(view==='clients'){if(wd.workspace_modules.includes('work_history'))throw Error('Clients loaded unrelated task history');if(['PARTNER','MANAGER'].includes(role)){for(const group of ['document_register','contact_register']){expected.delete(group);if(wd.workspace_sections.includes(group))throw Error('Paged client register eagerly loaded '+group);}}}
+        const deferred=view==='clients'
+          ?['document_register','contact_register',...(['PARTNER','MANAGER'].includes(role)?[]:['client_status_register'])]
+          :view==='projects'?['document_register','timesheet_register','tax_registers']:[];
+        if(view==='clients'&&wd.workspace_modules.includes('work_history'))throw Error('Clients loaded unrelated task history');
+        for(const group of deferred){
+          expected.delete(group);
+          if(wd.workspace_sections.includes(group))throw Error(view+' eagerly loaded '+group);
+        }
         if(view==='leads'){expected.delete('lead_registers');if(wd.suite?.leads?.length||wd.workspace_sections.includes('lead_registers'))throw Error('Leads loaded an unpaged register');}
         if(view==='documents'){expected.delete('document_register');if(wd.documents?.length||wd.workspace_modules.includes('document_history'))throw Error('Standalone documents loaded unpaged register or import history');}
         for(const [group,keys] of Object.entries(CORE_DATA))if(!expected.has(group)&&keys.some(k=>wd[k]?.length))throw Error('Unrelated core register returned');
@@ -234,6 +241,7 @@ try {
         if(view==='documents'&&documentPages!==pagesBefore+1)throw Error('Cold Documents did not read exactly one bounded page');
         timing(role,'cold',view,Math.round(performance.now()-started));
         stage='saved main area '+view;await page.reload();await loaded(view);if(logins!==1)throw Error('Saved main-area link lost session');
+        if(role==='SUPERVISOR'&&view==='leads')console.log('PASS SUPERVISOR: saved Leads link rendered after reload without another login.');
       }
       // Prime the allowed routes and then measure warm revisits.
       for(const pass of [0,1])for(const view of views){

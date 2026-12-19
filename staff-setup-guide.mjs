@@ -38,10 +38,14 @@ export function createSetupGuideUI(ctx){
 
  async function open(clientId){
   const client=d().clients.find(c=>c.client_id===clientId);if(!client)return;
-  const project=activeProject(clientId),documents=d().documents.filter(x=>x.client_id===clientId&&!x.archived_at&&!x.deleted_at),openingSource=documents.find(x=>x.import_purpose==='Opening TB'&&(!project||!x.handling_firm_id||x.handling_firm_id===project.handling_firm_id));
+  const workspace=d(),project=activeProject(clientId);
   if($('#editor').open)$('#editor').close();
   modal('Complete setup and reporting',`<p class="muted">${esc(client.company_name)} · Read-only checklist. This screen does not import, approve, post, activate or file anything. Complete the steps in order; open only the action you need.</p><p class="info">One preparer uploads, maps and imports the prior-year closing TB in one sitting. A different Manager or Partner reviews mapping changes and the opening journal together, then approves and posts once. Only posted entries feed reports and tax checks; Import Sources are not evidence.</p><div id="setupGuideContent" aria-live="polite"><p>Checking the client setup and latest ledger status…</p></div>`);
   try{
+   await ctx.loadDocuments?.();
+   if(d()!==workspace||!$('#editor').open||!$('#setupGuideContent'))return;
+   const documents=workspace.documents.filter(x=>x.client_id===clientId&&!x.archived_at&&!x.deleted_at);
+   const openingSource=documents.find(x=>x.import_purpose==='Opening TB'&&(!project||!x.handling_firm_id||x.handling_firm_id===project.handling_firm_id));
    let accountRead=null,projectReport=null,periods=[],latestPeriod=null,ledger=null,openingDetail=null,requestErrors=[];
    if(project){
     const results=await Promise.allSettled([request({action:'v3_client_accounts_read',client_id:clientId}),request({action:'project_report',project_id:project.project_id}),request({action:'ledger_periods',project_id:project.project_id})]);

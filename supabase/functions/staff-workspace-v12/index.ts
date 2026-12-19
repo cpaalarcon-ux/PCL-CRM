@@ -631,7 +631,11 @@ async function action(id:any,p:any){
   await admin.auth.admin.signOut(id.jwt,'local');return {ok:true};
  }
  return scoped(id,async(tx,a)=>{
-  if(p.action==='workspace_landing'){const access=await readWorkspaceAccessContext(tx,a);const landing=await readWorkspaceLanding(tx,a,typeof p.firm_id==='string'?p.firm_id:undefined);return {...landing,access_context:{...access,commit:release.commit,build:release.build}};}
+  if(p.action==='workspace_landing'){
+   const {landing:landingData,...access}=await measureWorkspaceRead(a.category_code,'landing_context',()=>readWorkspaceAccessContext(tx,a,true));
+   const landing=await readWorkspaceLanding(tx,a,typeof p.firm_id==='string'?p.firm_id:undefined,landingData);
+   return {...landing,access_context:{...access,commit:release.commit,build:release.build}};
+  }
   if(p.action==='workspace_record'){
    const kind=p.kind,recordId=uuid(p.record_id),access=await readWorkspaceAccessContext(tx,a),areas=access.allowed_areas,off=access.restricted_rights;
    let record;

@@ -13,7 +13,9 @@ const routeSections=route=>(route.view==='clientfile'?clientProfileReadPlan(rout
  if(route.view==='leads'&&key==='lead_registers')return false;
  if(route.view==='audit'&&key==='document_register')return false;
  if(route.view==='clientfile'&&route.profileTab==='overview'&&key==='document_register'&&['PARTNER','MANAGER'].includes(data?.me?.category_code||landingRoleHint))return false;
- if(route.view==='clients'&&['PARTNER','MANAGER'].includes(data?.me?.category_code||landingRoleHint)&&['document_register','contact_register'].includes(key))return false;
+ if(route.view==='clients'&&['document_register','contact_register'].includes(key))return false;
+ if(route.view==='clients'&&!['PARTNER','MANAGER'].includes(data?.me?.category_code||landingRoleHint)&&key==='client_status_register')return false;
+ if(route.view==='projects'&&!route.id&&['document_register','timesheet_register','tax_registers'].includes(key))return false;
  return true;
 });
 const routeModules=route=>modulesForView(route.view).filter(key=>!(standaloneDocuments(route)&&key==='document_history')&&!(['clients','communications'].includes(route.view)&&key==='work_history')&&!(route.view==='clientfile'&&key==='work_history'&&!clientProfileReadPlan(route.profileTab).workHistory));
@@ -584,8 +586,8 @@ function clients(){
  const cards=rows.map(c=>{
   const row=meta.get(c.client_id)||null;
   const registerFacts=row?.client?{kyc_verified:c.kyc_verified,has_contact:c.has_contact,tax_verified:row.tax_verified}:undefined;
-  const missing=c.details_visible?clientMissing(c):[],stagedTB=c.staged_tb??data.documents.some(d=>d.client_id===c.client_id&&d.import_purpose==='Opening TB'&&!d.archived_at&&!d.deleted_at);
-  const progress=clientProgress({client:c,missing,compliance:(data.suite?.compliance||[]).find(x=>x.client_id===c.client_id),contacts:(data.suite?.contacts||[]).filter(x=>x.client_id===c.client_id),taxProfiles:data.suite?.tax_profiles||[],readiness:clientMappingReadiness?.get(c.client_id),stagedTB,registerFacts});
+  const missing=leaderView&&c.details_visible?clientMissing(c):[],stagedTB=leaderView&&(c.staged_tb??data.documents.some(d=>d.client_id===c.client_id&&d.import_purpose==='Opening TB'&&!d.archived_at&&!d.deleted_at));
+  const progress=leaderView?clientProgress({client:c,missing,compliance:(data.suite?.compliance||[]).find(x=>x.client_id===c.client_id),contacts:(data.suite?.contacts||[]).filter(x=>x.client_id===c.client_id),taxProfiles:data.suite?.tax_profiles||[],readiness:clientMappingReadiness?.get(c.client_id),stagedTB,registerFacts}):null;
   const light=isLeader()?'':(data.me.category_code==='ASSISTANT'&&!assistantEntryOpen(data)?'':proposeButtons(c.client_id,data.me.category_code,suite.button,esc));
   const searchText=(c.company_name+' '+(c.details_visible?c.kra_pin||'':'')+' '+(c.legal_structure||'')+' '+(c.legal_subtype||'')).toLowerCase();
   const flags=cardFlags.get(c.client_id)||null,wip=cardWip.get(c.client_id)||null;
@@ -1285,7 +1287,7 @@ bindPolicies({esc,form,modal,request,data:()=>data});
 bindDocRequests({esc,form,field,select,modal,request,data:()=>data,notice,shortDate,today,load});
 bindGoLive({esc,form,modal,request,field});
 // Build 2846: the guide's KYC and Tax profile buttons open through the same suite buttons the card menu uses (openSuite below), so there is no second copy of that logic.
-const setupGuide=createSetupGuideUI({$,esc,modal,request,notice,shortDate,data:()=>data,filtered,openClientSettings:improvements.client,openClientAccounts:(id,options)=>clientAccountSetup(id,options),stageOpening:stageOpeningTB,openLedger:id=>v6.openLedger(id),openOpeningImport:(id,settings)=>v6.openOpeningImport(id,settings),uploadOpeningAndImport,removeOpeningSource:(id,after)=>removeImportSource(id,after),openOpeningJournal:(id,periodId,journalId)=>v6.openOpeningJournal(id,periodId,journalId),openPurchases:id=>v6.openPurchases(id),openPeriodImports:id=>v6.openPeriodImports(id),openTaxPeriods:()=>suite.taxList(),openProject:id=>navigateWorkspace('projects',id),openProjects:()=>navigateWorkspace('projects'),openClients:()=>navigateWorkspace('clients'),openClientChart:improvements.chart,
+const setupGuide=createSetupGuideUI({$,esc,modal,request,notice,shortDate,loadDocuments:()=>ensureWorkspaceSection('document_register'),data:()=>data,filtered,openClientSettings:improvements.client,openClientAccounts:(id,options)=>clientAccountSetup(id,options),stageOpening:stageOpeningTB,openLedger:id=>v6.openLedger(id),openOpeningImport:(id,settings)=>v6.openOpeningImport(id,settings),uploadOpeningAndImport,removeOpeningSource:(id,after)=>removeImportSource(id,after),openOpeningJournal:(id,periodId,journalId)=>v6.openOpeningJournal(id,periodId,journalId),openPurchases:id=>v6.openPurchases(id),openPeriodImports:id=>v6.openPeriodImports(id),openTaxPeriods:()=>suite.taxList(),openProject:id=>navigateWorkspace('projects',id),openProjects:()=>navigateWorkspace('projects'),openClients:()=>navigateWorkspace('clients'),openClientChart:improvements.chart,
  openSuite:(name,id)=>{const b=document.createElement('button');b.type='button';b.hidden=true;b.dataset.suite=name;b.dataset.id=id;document.body.appendChild(b);b.click();b.remove();}});
 
 presence=createPresenceUI({$,esc,modal,form,field,select,request,load,notice,logout:async()=>{if(await drafts.beforeSignOut({editorEdited:editorEdited&&$('#editor').open})){await messenger.signOutPush();signedOut('Signed out.');}},logTime:(id,taskId,suggest)=>v6.editTime(id,taskId,suggest),data:()=>data});
