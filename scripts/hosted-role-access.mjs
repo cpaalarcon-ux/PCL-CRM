@@ -290,6 +290,7 @@ try {
           if(!await page.locator('#messengerPanel[open]').count())throw Error('Changing sections closed the global Messenger');
           await page.locator('#messengerPanel [data-msgr="close"]').click();
         }
+        console.log('PASS '+role+': confirm and cancel switches, Back and Forward, and independent Messenger.');
       }
       // Proposals are a sub-register, not a requirement for the Clients landing.
       if(views.includes('clients')){
@@ -351,6 +352,8 @@ try {
       if(errors||logins!==1)throw Error('Runtime error or unexpected sign-in on resumed session');
       // Deep links to records use scoped fictional records returned by the
       // actual backend, never arbitrary guessed IDs or production clients.
+      // Distinct query markers force a document navigation for direct links.
+      // Hash-only transitions are exercised above, where the prompt is accepted.
       const links=[];
       const client=(seen.get('clients')||wd)?.clients?.find(c=>c.details_visible&&c.company_name);
       const project=(seen.get('projects')||wd)?.projects?.[0],task=(seen.get('projects')||wd)?.tasks?.[0];
@@ -363,7 +366,7 @@ try {
         stage='Intern empty scope and foreign direct links';
         if(!permittedFictionalRecords.task||!permittedFictionalRecords.project||!permittedFictionalRecords.document)throw Error('No verified fictional out-of-scope control record');
         for(const kind of ['task','project']){
-          const url=new URL(pageURL);url.hash=new URLSearchParams({[kind]:permittedFictionalRecords[kind]}).toString();
+          const url=new URL(pageURL);url.searchParams.set('uat_case','foreign-'+kind);url.hash=new URLSearchParams({[kind]:permittedFictionalRecords[kind]}).toString();
           await page.goto(url.toString());
           await page.locator('#content').getByRole('heading',{name:/workspace unavailable/i}).waitFor({timeout:60000});
           if(await page.locator('#taskWorkspaceTitle').count())throw Error('Out-of-scope task rendered');
@@ -384,7 +387,7 @@ try {
       if(views.includes('projects')&&task)links.push(['task',task.task_id,'#taskWorkspaceTitle']);
       for(const [key,id,selector] of links){
         stage='direct '+key+' link navigation';
-        const url=new URL(pageURL);url.hash=new URLSearchParams({[key]:id}).toString();
+        const url=new URL(pageURL);url.searchParams.set('uat_case','direct-'+key);url.hash=new URLSearchParams({[key]:id}).toString();
         await page.goto(url.toString());
         if(selector)await page.locator(selector).waitFor({timeout:60000});
         else await page.locator('#logout').waitFor({timeout:60000});
@@ -433,7 +436,7 @@ try {
       for(const [kind,record,idKey] of [['invoice',invoice,'invoice_id'],['document',doc,'document_id']]){
         if(!record)continue;
         stage='exact '+kind+' record link';
-        const url=new URL(pageURL);url.hash=new URLSearchParams({[kind]:record[idKey]}).toString();
+        const url=new URL(pageURL);url.searchParams.set('uat_case','exact-'+kind);url.hash=new URLSearchParams({[kind]:record[idKey]}).toString();
         const direct=page.waitForResponse(r=>r.ok()&&r.request().method()==='POST'&&r.request().postDataJSON()?.action==='workspace_record',{timeout:60000});
         await page.goto(url.toString());const result=await (await direct).json();
         if(result.record?.[idKey]!==record[idKey])throw Error('Exact record response mismatch');
