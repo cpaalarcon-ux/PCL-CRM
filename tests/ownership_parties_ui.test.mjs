@@ -61,7 +61,7 @@ test('rights: a Manager or Partner records the register; nobody below does',()=>
  assert.match(rd(fx+'staff-access-control.mjs'),/owner_add\|owner_share_amend\|party_add\|party_end\|group_profile_save\|licence_add\|licence_end\|contact_save/);
 });
 test('read path and release counts',()=>{
- const r=rd(fx+'suite-actions.ts');assert.match(r,/'parties',\(select/);assert.match(r,/'group_profiles',\(select/);assert.match(r,/'ownership_status',\(select coalesce\(jsonb_agg\(x\),'\[\]'\) from \(select \* from erp_private\.ownership_status_all\(\)\)x\)/);
+ const r=rd(fx+'suite-actions.ts');assert.match(r,/'parties',(?:case when \$\{clientGroup\}::boolean then )?\(select/);assert.match(r,/'group_profiles',(?:case when \$\{clientGroup\}::boolean then )?\(select/);assert.match(r,/'ownership_status',(?:case when \$\{clientGroup\}::boolean then )?\(select coalesce\(jsonb_agg\(x\),'\[\]'\) from \(select \* from erp_private\.ownership_status_all\(\)\)x\)/);
  const t=rd(fx+'tax-config-actions.ts');assert.match(t,/ownership_status_all\(\) where cardinality\(issues\)>0\) ownership_register_gaps/);assert.match(t,/group_unassessed_count\(\) clients_group_status_not_recorded/);
 });
 test('screen wiring and build label',()=>{

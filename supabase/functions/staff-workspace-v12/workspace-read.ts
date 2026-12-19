@@ -1,6 +1,6 @@
 import {effectiveStaffAreas} from './staff-access-control.mjs';
 import {canUseAction,hasVisibleActionGroup} from './staff-action-rights.mjs';
-import {measureWorkspaceRead} from './workspace-read-performance.mjs';
+import {measureWorkspaceRead,wantsGroup} from './workspace-read-performance.mjs';
 import {explainTag,listTimings} from './workspace-read-profile.mjs';
 
 export async function readWorkspaceLanding(tx:any,a:any,requestedFirm?:string){
@@ -41,11 +41,12 @@ export async function readWorkspaceLanding(tx:any,a:any,requestedFirm?:string){
 // Materialize the *same* RLS-filtered active parent relations once. The
 // old joins checked project/client scope repeatedly for every child dataset.
 // Keep this an invoker query: never use a service-role snapshot or cached grants.
-export async function readWorkspace(tx:any,a:any,modules:ReadonlySet<string>|null=null,areas:string[]|null=null,off:string[]=[],options:{explain?:boolean}={}){
+export async function readWorkspace(tx:any,a:any,modules:ReadonlySet<string>|null=null,areas:string[]|null=null,off:string[]=[],options:{explain?:boolean,groups?:ReadonlySet<string>|null}={}){
+ const want=(group:string)=>wantsGroup(options.groups,group);
  const allowed=(area:string,right?:string)=>(areas===null||areas.includes(area))&&(!right||!off.includes(right));
  const detail=(modules===null||modules.has('work_history'))&&allowed('projects');
  const history=(modules===null||modules.has('document_history'))&&allowed('projects');
- const staff=allowed('staff_access','staff.view'),documents=allowed('documents','files.view'),time=allowed('time_hr','timesheet.view'),communications=allowed('communications');
+ const staff=allowed('staff_access','staff.view')&&want('staff'),documents=allowed('documents','files.view')&&want('documents'),time=allowed('time_hr','timesheet.view')&&want('time_hr'),communications=allowed('communications');
  const q=options.explain?explainTag(tx):tx;
  const rows=await q`with workspace_clients as materialized (
    select c.* from erp_private.clients c where c.deleted_at is null

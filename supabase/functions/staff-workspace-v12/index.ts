@@ -51,7 +51,7 @@ import {ledgerAction} from './ledger-actions.ts';
 import {purchaseLedgerAction} from './purchase-ledger-actions.ts';
 import {taxConfigAction} from './tax-config-actions.ts';
 import {readWorkspace,readWorkspaceLanding} from './workspace-read.ts';
-import {workspaceModules,measureWorkspaceRead} from './workspace-read-performance.mjs';
+import {workspaceModules,workspaceGroups,wantsGroup,measureWorkspaceRead,WORKSPACE_GROUPS} from './workspace-read-performance.mjs';
 import {setupLinkState,setupLinkMessages} from './setup-link-rules.mjs';
 import {managerResetTargets} from './manager-reset-targets.mjs';
 import {leadAction} from './lead-actions.ts';
@@ -630,12 +630,13 @@ async function action(id:any,p:any){
  return scoped(id,async(tx,a)=>{
   if(p.action==='workspace_landing')return readWorkspaceLanding(tx,a,typeof p.firm_id==='string'?p.firm_id:undefined);
   if(p.action==='workspace'){
-   let modules;try{modules=workspaceModules(p.workspace_modules);}catch{fail(400,'Invalid workspace module selection.');}
+   let modules,groups;try{modules=workspaceModules(p.workspace_modules);}catch{fail(400,'Invalid workspace module selection.');}
+   try{groups=workspaceGroups(p.workspace_groups);}catch{fail(400,'Invalid workspace group selection.');}
    const measure=(phase:string,read:()=>Promise<any>)=>measureWorkspaceRead(a.category_code,phase,read);
    return measure('total',async()=>{
    const {denied,off}=await measure('permissions',async()=>({denied:await restrictedAreas(tx,a.staff_id),off:await restrictedRights(tx,a.staff_id)}));
    const areas=effectiveStaffAreas(a.category_code,denied);
-   const w=await measure('core_snapshot',()=>readWorkspace(tx,a,modules,areas,off));
+   const w=await measure('core_snapshot',()=>readWorkspace(tx,a,modules,areas,off,{groups}));
    const visibleStaff=Array.isArray(w.staff)?w.staff:[],staffIds=visibleStaff.map((s:any)=>s.staff_id);
    if(staffIds.length)await measure('staff_restrictions',async()=>{
     const rows=await tx`select staff_id,area_code from erp_private.staff_area_restrictions where staff_id=any(${staffIds}::uuid[])`;
@@ -643,13 +644,13 @@ async function action(id:any,p:any){
     const rightRows=await tx`select staff_id,right_code from erp_private.staff_right_restrictions where staff_id=any(${staffIds}::uuid[])`,rightsByStaff=new Map<string,string[]>();for(const row of rightRows){const list=rightsByStaff.get(row.staff_id)||[];list.push(row.right_code);rightsByStaff.set(row.staff_id,list);}
     w.staff=visibleStaff.map((s:any)=>({...s,restricted_areas:byStaff.get(s.staff_id)||[],restricted_rights:rightsByStaff.get(s.staff_id)||[]}));
    });
-   w.suite=await measure('suite_snapshot',()=>suiteRead(tx,areas,off));
+   w.suite=await measure('suite_snapshot',()=>suiteRead(tx,areas,off,{groups}));
    await measure('policies',async()=>{w.policies=await policiesRead(tx);});
-   w.proposals=areas.includes('clients')&&['ASSISTANT','SUPERVISOR','MANAGER','PARTNER'].includes(a.category_code)?await measure('proposals',()=>proposalsRead(tx)):[];
+   w.proposals=wantsGroup(groups,'client_records')&&areas.includes('clients')&&['ASSISTANT','SUPERVISOR','MANAGER','PARTNER'].includes(a.category_code)?await measure('proposals',()=>proposalsRead(tx)):[];
    const [finance]=areas.includes('billing_wip')?await measure('finance_capability',()=>tx`select erp_private.has_capability('FINANCE') enabled`):[null];
    w.me={...w.me,restricted_rights:off,finance_enabled:!!finance?.enabled};
    w.client_vault_access=await measure('vault_access',()=>clientVaultAccess(tx,a.staff_id,areas,off));
-   return {...filterActionWorkspace(scopeWorkspaceRecords(filterWorkspaceAccess(w,areas),a.category_code,a.staff_id),off),release:'v12-uat-individual-area-access-v2',workspace_modules:modules===null?['work_history','document_history']:[...modules]};
+   return {...filterActionWorkspace(scopeWorkspaceRecords(filterWorkspaceAccess(w,areas),a.category_code,a.staff_id),off),release:'v12-uat-individual-area-access-v2',workspace_modules:modules===null?['work_history','document_history']:[...modules],workspace_groups:groups===null?Object.keys(WORKSPACE_GROUPS):[...groups]};
    });
   }
   // Step 1 of the ERP speed plan: a Partner can measure which lists make the workspace load slow.

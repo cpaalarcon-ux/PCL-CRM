@@ -81,7 +81,7 @@ test('rights: a Manager or Partner records licences',()=>{
  assert.match(rd(fx+'staff-access-control.mjs'),/group_profile_save\|licence_add\|licence_end\|contact_save/);
 });
 test('read path and release counts',()=>{
- const r=rd(fx+'suite-actions.ts');for(const k of ['licence_types','licences','licence_summary'])assert.match(r,new RegExp("'"+k+"',\\(select"));
+ const r=rd(fx+'suite-actions.ts');for(const k of ['licence_types','licences','licence_summary'])assert.match(r,new RegExp("'"+k+"',(?:case when \\$\\{clientGroup\\}::boolean then )?\\(select"));
  const t=rd(fx+'tax-config-actions.ts');
  assert.match(t,/licence_summary_all\(\) where state='Expired'\) licences_expired/);assert.match(t,/state='Expiring'\) licences_expiring/);assert.match(t,/state='Missing'\) expected_licences_missing/);
 });
