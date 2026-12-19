@@ -175,3 +175,30 @@ test('a Partner can time each list of the same workspace read under the same acc
   assert.ok(Array.isArray(normal.clients)&&normal.clients.length>0);
  }finally{await db.close();}
 });
+test('per-area workspace groups return the same rows as the full read, and nothing else',async()=>{
+ const {WORKSPACE_GROUPS}=await import('../supabase/functions/staff-workspace-v12/workspace-read-performance.mjs');
+ const db=new PGlite();try{
+  await db.exec(fixture);
+  const sqlText=strings=>strings.reduce((query,part,i)=>query+(i?'$'+i:'')+part,'');
+  const tx=async(strings,...parameters)=>(await db.query(sqlText(strings),parameters)).rows;
+  const grouped=new Set(Object.values(WORKSPACE_GROUPS).flatMap(g=>g.top));
+  for(const [i,role] of ['PARTNER','MANAGER','SUPERVISOR','ASSISTANT','INTERN'].entries()){
+   const staffId='S'+(i+1),firm=role==='PARTNER'?'ALL':'F1';
+   await db.exec(`reset role; select set_config('pcl.test_firm','${firm}',false); select set_config('pcl.test_staff','${staffId}',false); select set_config('pcl.test_role','${role}',false); set role workspace_volume_reader;`);
+   const actor={staff_id:staffId,login_id:'fictional',full_name:'Fictional staff',category_code:role};
+   const modules=new Set(['work_history','document_history']);
+   await db.exec('begin');
+   const full=await readWorkspace(tx,actor,modules);
+   const base=await readWorkspace(tx,actor,modules,null,[],{groups:new Set()});
+   const parts=[];for(const group of Object.keys(WORKSPACE_GROUPS))parts.push([group,await readWorkspace(tx,actor,modules,null,[],{groups:new Set([group])})]);
+   await db.exec('commit');
+   assert.deepEqual(Object.keys(base).sort(),Object.keys(full).sort(),role+' same shape');
+   for(const key of Object.keys(full)){
+    if(grouped.has(key))assert.deepEqual(base[key],[],role+' base leaves '+key+' to its group');
+    else assert.deepEqual(base[key],full[key],role+' base '+key);
+   }
+   for(const [group,part] of parts)for(const key of WORKSPACE_GROUPS[group].top)if(key in full)assert.deepEqual(part[key],full[key],role+' '+group+' '+key);
+   if(role==='PARTNER')assert.ok(full.documents.length>0,role+' fixture has grouped rows');
+  }
+ }finally{await db.close();}
+});

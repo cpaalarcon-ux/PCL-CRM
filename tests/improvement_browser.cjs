@@ -39,7 +39,8 @@ const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURICom
  if(a==='client_glance')r={client:data.clients[0],minimum:{identity:'Missing',owners_kyc:'Missing',activities:'Missing',year_end:'Missing'},ready_for_activation:false,next_actions:[],obligations:[],activities:[],owners:0};
  if(a==='client_setup_onboarding_run')r={total:2,counts:{KYC:1,DONE:1},stages:[{key:'KYC',label:'Verify KYC',action:'bulk-setup',op:'KYC_VERIFY',help:'Complete the KYC file.'},{key:'DONE',label:'Active'},{key:'LETTER',label:'Confirm letters'}],rows:[{client_id:cid,company_name:'Example Trading Limited',stage:'KYC'},{client_id:overflowClient.client_id,company_name:overflowClient.company_name,stage:'DONE'}]};
  if(a==='client_card_flags'||a==='client_card_wip'||a==='client_work_ready')r={rows:[]};
- if(a==='workspace')r=data;if(a==='client_register_page'){
+ // Report only the requested groups as loaded, so the per-area read, the background fill and the button guard all run.
+ if(a==='workspace')r=Array.isArray(body.workspace_groups)?{...data,workspace_groups:body.workspace_groups}:data;if(a==='client_register_page'){
   if(body.client_id)r={client:body.client_id===savedLinkClient.client_id?savedLinkClient:overflowClient};
   else r={total:data.clients.length+1,page:0,page_size:25,pages:1,rows:[...data.clients,overflowClient].map(c=>({client_id:c.client_id,client:c,active_projects:0,open_tasks:0,overdue_tasks:0,next_deadline:null,kyc_complete:false,tax_verified:false,opening_done:false}))};
  }if(a==='presence_heartbeat')r={status:'Not clocked in',server_time:'2026-10-26T06:15:00Z',attendance:null,presence:null,timer:null};if(a==='procedure_read')r={record:{...workflow,task_id:body.task_id},events:[]};
@@ -205,6 +206,9 @@ const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURICom
  const log=await page.locator('#editorBody').textContent();
  for(const label of ['Sign-in to Home','Open workspace area','Save to updated screen','Typical (p50)','Slow (p95)','New sign-in','First open','Repeat open'])assert.ok(log.includes(label),label);
  assert.deepEqual(errors,[]);
- assert.deepEqual(errors,[]);
+ const reads=calls.filter(c=>c.action==='workspace');
+ assert.ok(reads.every(c=>Array.isArray(c.workspace_groups)),'every workspace read names its groups');
+ assert.ok(reads.some(c=>c.workspace_groups.length<7),'the first area reads only its own groups');
+ assert.deepEqual([...new Set(reads.flatMap(c=>c.workspace_groups))].sort(),['billing','client_records','communications','documents','leads','staff','time_hr'],'the rest of the workspace loads in the background');
  console.log('PASS Chromium: Home Messenger, communications queue, workspace switching, browser Back, draft protection, scoped records, client setup and purchase mapping.');
 }finally{await browser.close();server.close();}})().catch(e=>{console.error(e);server.close();process.exitCode=1;});

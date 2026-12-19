@@ -1,4 +1,4 @@
-import {modulesForView,mergeWorkspaceModules,retryWorkspaceRead,workspaceReadTransportError,WORKSPACE_READ_TIMEOUTS} from './staff-workspace-read-policy.mjs';
+import {modulesForView,mergeWorkspaceModules,groupsForView,mergeWorkspaceGroups,missingWorkspaceGroups,keepUnrequestedGroups,retryWorkspaceRead,workspaceReadTransportError,WORKSPACE_READ_TIMEOUTS} from './staff-workspace-read-policy.mjs';
 import {retentionNote} from './document-retention-view.mjs';
 import {clearWorkspaceTiming,recordAreaOpening,recordWorkspaceTiming,summarizeWorkspaceTiming,timingRows} from './staff-workspace-timing.mjs?v=20261125-v2';
 let documentKind='Evidence';
@@ -182,11 +182,57 @@ async function request(p,{auth=true,...options}={}){
  catch(cause){error=true;if(!['workspace','workspace_landing','release_info'].includes(action)&&isConnectionDrop(cause))throw Object.assign(Error(connectionDropMessage(action)),{cause,connection_dropped:true});throw cause;}
  finally{if(started!==null&&data?.me.staff_id===staffId)recordWorkspaceTiming(action,{started,role,area,error});}
 }
-const load=createLoadQueue(options=>loadNow(options));
-async function loadNow({waitForPresence=false,workspaceModules=[],...requestOptions}={}){
+// ERP speed plan: a read covers the open area's groups (plus the shared base). Queued reads merge their groups.
+const mergeLoadOptions=(a={},b={})=>({...a,...b,workspaceModules:mergeWorkspaceModules(a.workspaceModules,b.workspaceModules),workspaceGroups:mergeWorkspaceGroups(a.workspaceGroups,b.workspaceGroups),
+ viewGroups:a.viewGroups!==false||b.viewGroups!==false,background:!!(a.background&&b.background),waitForPresence:!!(a.waitForPresence||b.waitForPresence),timeoutMs:Math.max(a.timeoutMs||0,b.timeoutMs||0)||undefined});
+const load=createLoadQueue(options=>loadNow(options),mergeLoadOptions);
+// Groups loaded before the latest save. Opening their area shows them at once and refreshes them behind the screen.
+const staleGroups=new Set();
+let workspaceFill=null,guardedClickPending=false;
+// The rest of the workspace loads right after the first area paints. Buttons wait for it (see workspaceFillGuard).
+function ensureWorkspaceFilled(){
+ const missing=missingWorkspaceGroups(data);
+ if(!missing.length)return Promise.resolve();
+ if(!workspaceFill){
+  const who=data?.me.staff_id;
+  workspaceFill=load({workspaceGroups:missing,viewGroups:false,background:true,timeoutMs:WORKSPACE_READ_TIMEOUTS.workspace})
+   .then(()=>{if(data?.me.staff_id===who&&missingWorkspaceGroups(data).length)throw Error('The rest of your workspace did not load. Please retry.');})
+   .finally(()=>{workspaceFill=null;});
+ }
+ return workspaceFill;
+}
+function canRepaintAfterFill(){
+ if(guardedClickPending||workspaceSwitchPending||$('#editor')?.open)return false;
+ const active=document.activeElement;
+ return !(active&&$('#content')?.contains(active)&&/^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName));
+}
+function workspaceFillGuard(event){
+ if(event.__pclFilled||!data||!missingWorkspaceGroups(data).length)return;
+ const inside=el=>$('#content')?.contains(el)||$('#editor')?.contains(el);
+ let control,again;
+ if(event.type==='submit'){control=event.target;if(!inside(control))return;again=()=>control.requestSubmit();}
+ else{
+  control=event.target.closest?.('button,[role="button"],input[type="submit"],input[type="button"]');
+  if(!control||!inside(control)||control.disabled)return;
+  again=()=>{const replay=new MouseEvent('click',{bubbles:true,cancelable:true});replay.__pclFilled=true;control.dispatchEvent(replay);};
+ }
+ event.preventDefault();event.stopImmediatePropagation();
+ guardedClickPending=true;notice('Loading the rest of your workspace…');
+ ensureWorkspaceFilled().then(()=>{guardedClickPending=false;notice('');if(control.isConnected)again();},error=>{guardedClickPending=false;notice(error.message||'The rest of your workspace did not load. Please retry.',true);});
+}
+if(typeof document!=='undefined'){document.addEventListener('click',workspaceFillGuard,true);document.addEventListener('submit',workspaceFillGuard,true);}
+async function loadNow({waitForPresence=false,workspaceModules=[],workspaceGroups=[],viewGroups=true,background=false,...requestOptions}={}){
  const route=workspaceRoute(activeWorkspaceHash??location.hash)||{view:'home'};
  const wanted=mergeWorkspaceModules(data?.workspace_modules,mergeWorkspaceModules(modulesForView(route.view),workspaceModules));
- data=await request({action:'workspace',workspace_modules:wanted},requestOptions);registerExtras.clear();clientProfileRequest=null;syncViewStaff();clientPage=null;clientMappingReadiness=null;clientMappingReadinessRequest=null;document.body.classList.add('workspace-active');$('#signin').hidden=true;$('#workspace').hidden=false;$('#uatScopeNotice').hidden=!data.uat_client_scope;$('#account').innerHTML=`<span>${esc(data.me.full_name)}</span><button id="logout">Sign out</button>`;$('#logout').onclick=()=>presence.requestLogout();if(canArea('communications')&&canUseAction(data.me.restricted_rights,{action:'discussion_list'}))messenger.start();else messenger.stop();
+ const groups=mergeWorkspaceGroups(viewGroups?groupsForView(route.view):[],workspaceGroups);
+ const previous=data,next=await request({action:'workspace',workspace_modules:wanted,workspace_groups:groups},requestOptions);
+ data=keepUnrequestedGroups(previous,next);
+ if(previous?.me.staff_id!==data.me.staff_id)staleGroups.clear();
+ for(const group of groups)staleGroups.delete(group);
+ // A save refreshes only the open area; lists of other areas are now older than that save.
+ if(viewGroups&&previous?.me.staff_id===data.me.staff_id&&Array.isArray(next.workspace_groups))for(const group of previous.workspace_groups||[])if(!next.workspace_groups.includes(group))staleGroups.add(group);
+ if(background){if(canRepaintAfterFill()){registerExtras.clear();applyWorkspaceRoute();render();}return;}
+registerExtras.clear();clientProfileRequest=null;syncViewStaff();clientPage=null;clientMappingReadiness=null;clientMappingReadinessRequest=null;document.body.classList.add('workspace-active');$('#signin').hidden=true;$('#workspace').hidden=false;$('#uatScopeNotice').hidden=!data.uat_client_scope;$('#account').innerHTML=`<span>${esc(data.me.full_name)}</span><button id="logout">Sign out</button>`;$('#logout').onclick=()=>presence.requestLogout();if(canArea('communications')&&canUseAction(data.me.restricted_rights,{action:'discussion_list'}))messenger.start();else messenger.stop();
  $('#greeting').textContent='My workspace';$('#roleLabel').textContent=roles[data.me.category_code]+' · '+data.me.login_id;
  $('#firmFilter').innerHTML=options(data.firms.map(x=>[x.firm_id,x.firm_code+' · '+x.legal_name]),firm,'All authorised firms');
  $('.firm-picker').hidden=data.me.category_code==='INTERN';
@@ -195,7 +241,8 @@ async function loadNow({waitForPresence=false,workspaceModules=[],...requestOpti
  applyWorkspaceRoute();render();
  if(view==='clientfile'&&clientProfileRequest?.id===selectedClient)await clientProfileRequest.promise;
  if(reference&&view==='communications')await openCommunicationReference(reference);
- if(waitForPresence)await presence.refresh();else void presence.refresh();}
+ if(waitForPresence)await presence.refresh();else void presence.refresh();
+ setTimeout(()=>{void ensureWorkspaceFilled().catch(()=>{});},0);}
 let viewStaff=VS_DEFAULT,viewStaffOpts=null,viewStaffFor='';
 function paintStaffPicker(){const w=$('#staffPicker');if(!w)return;const ok=hasPicker(viewStaffOpts);w.hidden=!ok;$('#staffFilter').innerHTML=ok?pickerOptions(viewStaffOpts,esc,viewStaff,data.me.staff_id):'';}
 async function loadViewStaff(){const who=data.me.staff_id;viewStaffFor=who;try{const o=await request({action:'view_staff_options'});if(viewStaffFor!==who)return;viewStaffOpts=o;}catch{viewStaffOpts=null;}paintStaffPicker();if(['time','team','projects','task'].includes(view))render();}
@@ -1250,16 +1297,19 @@ async function moveWorkspace(hash,{fromHistory=false,tab,period,back=false,opene
   if($('#editor').open)$('#editor').close();
   drafts?.detach();
   if(opener) returnStore.save(opener.hash,captureListState(opener.selector));
-  const requiredModules=modulesForView(to.view);
-  if(Array.isArray(data.workspace_modules)&&requiredModules.some(key=>!data.workspace_modules.includes(key))){
+  const requiredModules=modulesForView(to.view),requiredGroups=groupsForView(to.view);
+  const lacking=()=>Array.isArray(data.workspace_modules)&&requiredModules.some(key=>!data.workspace_modules.includes(key))||missingWorkspaceGroups(data).some(key=>requiredGroups.includes(key));
+  // The background fill already covers every missing group; waiting for it beats queueing a second read behind it.
+  if(lacking()&&workspaceFill){notice('Opening workspace area…');await workspaceFill.catch(()=>{});if(data?.me.staff_id!==account||activeWorkspaceHash!==oldHash)return false;if(!lacking())notice('');}
+  if(lacking()){
    notice('Opening workspace area…');
    try{
-    await load({workspaceModules:requiredModules,timeoutMs:WORKSPACE_READ_TIMEOUTS.workspace});
+    const options={workspaceModules:requiredModules,workspaceGroups:requiredGroups,viewGroups:false,timeoutMs:WORKSPACE_READ_TIMEOUTS.workspace};
+    await load(options);
     // The load queue can coalesce requests from a save; ensure its result covers this route.
-    if(data?.me.staff_id===account&&Array.isArray(data.workspace_modules)&&requiredModules.some(key=>!data.workspace_modules.includes(key)))
-     await load({workspaceModules:requiredModules,timeoutMs:WORKSPACE_READ_TIMEOUTS.workspace});
+    if(data?.me.staff_id===account&&lacking())await load(options);
     if(data?.me.staff_id!==account||activeWorkspaceHash!==oldHash)return false;
-    if(Array.isArray(data.workspace_modules)&&requiredModules.some(key=>!data.workspace_modules.includes(key)))throw Error('The requested workspace details did not load.');
+    if(lacking())throw Error('The requested workspace details did not load.');
     if(!canOpenWorkspace(to.view)){restoreWorkspaceAddress();notice('This workspace area is not available to your account.',true);return false;}
     notice('');
    }catch(error){if(data?.me.staff_id===account){restoreWorkspaceAddress();notice(error.message||'This workspace area could not load. Please retry.',true);}return false;}
@@ -1282,6 +1332,9 @@ async function moveWorkspace(hash,{fromHistory=false,tab,period,back=false,opene
   }
   if(saved)restoreScroll(saved);
   if(reference)await openCommunicationReference(reference);
+  // Lists older than the latest save show at once and refresh behind the screen.
+  const staleHere=requiredGroups.filter(key=>staleGroups.has(key));
+  if(staleHere.length)setTimeout(()=>{void load({workspaceGroups:staleHere,viewGroups:false,background:true}).catch(()=>{});},0);
   return true;
  }finally{workspaceSwitchPending=false;}
 }

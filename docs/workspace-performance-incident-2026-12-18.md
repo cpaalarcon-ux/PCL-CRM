@@ -17,3 +17,10 @@ Live release PR 621 established release integrity. A real Manager account could 
 - After production deployment, recheck real affected staff fresh and resumed sessions. Inspect the sanitized timing phases and request latency; confirm no repeated landing/activation errors. Do not mark the incident closed until actual staff confirm. No production approval based on synthetic or staging equivalence alone.
 
 The complete conversion of shared cross-area data into independently paginated per-module reads is a subsequent architectural improvement, contingent on preserving dashboard and cross-area correctness.
+
+## Follow-up: per-area workspace groups (19 December 2026)
+- The `workspace` read now accepts `workspace_groups` (documents, staff, time_hr, billing, client_records, leads, communications). The shared record-scope base (clients, projects, tasks, assignments, schedules, procedures, firms, notifications and reference lists) is always read, because record scoping for every role depends on it. A request without `workspace_groups` still receives every group, so older desktop builds keep working. No policy, grant, credential or schema change.
+- The web client reads only the open area's groups first, then loads the remaining groups once in the background. Buttons and form submits inside the workspace wait for that background read, so no action runs with a list that has not loaded yet.
+- After a save, only the open area's groups (plus the base) are re-read. Groups of other areas are marked older than the save; opening such an area shows them at once and refreshes them behind the screen.
+- Tests: union-of-groups equals the full read for all five fictional roles on the production-shaped fixture; every suite list belongs to exactly one group and is skipped when its group is not requested; browser and server group lists match; queued reads merge their groups.
+- The base still includes the task and client lists with per-row functions. Use Workspace timings > "Measure server lists" in production to pick the next lists to rewrite set-based.
