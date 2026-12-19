@@ -42,6 +42,8 @@ test('audit TB staging (import, map, confirm, comparative) and opening TB accoun
   assert.deepEqual(scoped.projects,[]);assert.deepEqual(scoped.tb_lines,[]);
   assert.equal(scoped.project.project_id,PA);assert.deepEqual(scoped.readiness,w.readiness);
   assert.deepEqual(scoped.tb_accounts,[]);
+  assert.ok(Array.isArray(w.licences));
+  assert.deepEqual(scoped.licences,w.licences);
   const details=await audit('REV',{action:'audit_workspace',project_id:PA,detail_tab:'Adjustments',detail_only:true});
   assert.equal(details.project_id,PA);assert.equal(details.audit_file_id,file.audit_file_id);assert.equal(details.tab,'Adjustments');
   assert.deepEqual(details.details.tb_accounts,w.tb_accounts);
@@ -66,8 +68,8 @@ test('audit TB staging (import, map, confirm, comparative) and opening TB accoun
   const pending=projects.find(project=>project.project_name==='Fictional audit 1');
   const setup=await audit('REV',{action:'audit_workspace',register_page:0,project_id:pending.project_id});
   assert.equal(setup.project.project_id,pending.project_id);
-  assert.deepEqual({file:setup.file,sacco:setup.sacco,pack:setup.pack,ready:setup.readiness.file_ready},
-   {file:null,sacco:null,pack:null,ready:false});
+  assert.deepEqual({file:setup.file,sacco:setup.sacco,pack:setup.pack,assembly:setup.assembly,ready:setup.readiness.file_ready},
+   {file:null,sacco:null,pack:null,assembly:null,ready:false});
   await assert.rejects(()=>audit('REV',{action:'audit_workspace',register_page:0,project_id:otherProject}),/engagement unavailable/);
   await assert.rejects(()=>audit('REV',{action:'audit_workspace',project_id:otherProject,detail_tab:'Adjustments',detail_only:true}),/engagement unavailable/);
  });
