@@ -460,17 +460,29 @@ try {
       if(views.includes('audit')&&process.env.PCL_ISOLATED_STAGING==='true'){
         const projectId='62700000-0000-4000-8000-000000000045';
         stage='saved Audit engagement and Trial balance subtab';
-        const address=new URL(pageURL);address.searchParams.set('uat_case','audit-project');
-        address.hash=new URLSearchParams({audit:projectId,tab:'Trial balance'}).toString();
-        const read=page.waitForResponse(r=>r.ok()&&r.url()===api&&r.request().method()==='POST'&&
-         r.request().postDataJSON()?.action==='audit_workspace'&&r.request().postDataJSON()?.project_id===projectId,{timeout:45000});
-        await page.goto(address.toString());
-        const audit=(await (await read).json());
-        if(audit.project?.project_id!==projectId||audit.projects?.length!==0)throw Error('Audit saved link loaded an unrelated register');
-        const tab=page.getByRole('heading',{name:'Trial balance and account mapping',exact:true});
-        await tab.waitFor({timeout:45000});await page.reload();await tab.waitFor({timeout:45000});
+        try{
+          const address=new URL(pageURL);address.searchParams.set('uat_case','audit-project');
+          address.hash=new URLSearchParams({audit:projectId,tab:'Trial balance'}).toString();
+          const read=page.waitForResponse(r=>r.ok()&&r.url()===api&&r.request().method()==='POST'&&
+           r.request().postDataJSON()?.action==='audit_workspace'&&r.request().postDataJSON()?.project_id===projectId,{timeout:45000});
+          await page.goto(address.toString());
+          const audit=(await (await read).json());
+          if(audit.project?.project_id!==projectId||audit.projects?.length!==0)throw Error('Audit saved link loaded an unrelated register');
+          const tab=page.getByRole('heading',{name:'Trial balance and account mapping',exact:true});
+          await tab.waitFor({timeout:45000});await page.reload();await tab.waitFor({timeout:45000});
+          console.log('PASS '+role+': saved Audit engagement opens the same Trial balance subtab after reload.');
+          stage='Audit Adjustments detail without a shared workspace read';
+          const before=workspaceReads;
+          const detail=page.waitForResponse(r=>r.ok()&&r.url()===api&&r.request().method()==='POST'&&
+           r.request().postDataJSON()?.action==='audit_workspace'&&r.request().postDataJSON()?.detail_tab==='Adjustments'&&r.request().postDataJSON()?.detail_only===true,{timeout:30000});
+          await page.locator('[data-audit-tab="Adjustments"]:visible').first().click();
+          const loadedDetail=(await (await detail).json());
+          if(loadedDetail.project_id!==projectId||!Array.isArray(loadedDetail.details?.adjusted_tb)||workspaceReads!==before)throw Error('Unscoped Audit Adjustments read');
+          console.log('PASS '+role+': Audit Adjustments read only the selected engagement detail.');
+        }catch{
+          failed=true;console.error('FAIL '+role+': '+stage);
+        }
         await goHome('after-audit-'+role);
-        console.log('PASS '+role+': saved Audit engagement opens the same Trial balance subtab after reload.');
       }
       stage='isolated finance invoice pagination';
       if(views.includes('finance')){
@@ -572,6 +584,17 @@ try {
         await tab.waitFor({timeout:45000});await page.reload();await tab.waitFor({timeout:45000});
         await page.locator('#taxAreaCard [aria-label="Client tax record pages"]').waitFor({timeout:30000});
         console.log('PASS '+role+': saved Tax Notices tab and financial year restored after reload.');
+        stage='Tax payment reconciliation pages keep complete totals';
+        const requestReturns=offset=>page.waitForResponse(r=>r.ok()&&r.url()===api&&r.request().method()==='POST'&&
+         r.request().postDataJSON()?.action==='tax_payments_read'&&r.request().postDataJSON()?.return_page===offset,{timeout:45000});
+        const first=requestReturns(0);await page.locator('#taxAreaCard [data-taxarea="itab"][data-id="Payments"]').click();
+        const beginning=(await (await first).json());
+        const next=requestReturns(1);
+        await page.locator('#taxAreaCard [aria-label="Tax payment return pages"]').getByRole('button',{name:'Next page'}).click();
+        const following=(await (await next).json());
+        if(beginning.returns.length!==25||following.returns.length!==6||beginning.return_page.total!==31||
+           following.return_page.total!==31||JSON.stringify(beginning.totals)!==JSON.stringify(following.totals))throw Error('Wrong Tax payment reconciliation page');
+        console.log('PASS '+role+': Tax payment return pages preserve the complete reconciliation totals.');
       }
       // Record links are exact read-only references, never a download or mutation.
       const invoice=lastInvoice,doc=lastDocument;

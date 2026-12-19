@@ -266,3 +266,8 @@ The Tax working-area module loads on entry to Tax. Saved Tax links restore the
 client, financial year and selected working-area tab, with permission checks
 still running on each read. The fictional Tax fixture insert was syntax-checked
 and exercised with the Audit fixture in a rolled-back isolated transaction.
+
+Saved Audit engagement links now activate Audit directly from the landing
+page. Working-paper history, adjustment details and the template register load
+on their own tabs. Tax payment and return rows use separate 25-row pages, and
+the reconciliation includes all authorized bank lines and linked payments.

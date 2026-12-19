@@ -212,6 +212,9 @@ export function paymentsTabHtml(x,{esc=defaultEsc,canLink=false,linkRow='',unlin
  const n=v=>v==null?'—':esc(new Intl.NumberFormat('en-KE',{minimumFractionDigits:2,maximumFractionDigits:2}).format(Number(v)));
  const tone={paid:'good',nothing_due:'',part_paid:'warn',unpaid:'bad',overpaid:'warn',no_figure:''};
  const t=x.totals;
+ const pages=(record,count,action,label)=>record?`<nav class="actions" aria-label="${label}"><button type="button" data-taxarea="${action}" data-id="${record.page-1}" ${record.page===0?'disabled':''}>Previous page</button>
+  <span>${count?record.page*record.page_size+1:0}–${count?record.page*record.page_size+count:0} of ${record.total} records</span>
+  <button type="button" data-taxarea="${action}" data-id="${record.page+1}" ${record.has_more?'':'disabled'}>Next page</button></nav>`:'';
  const returns=x.returns.length?`<div class="scroll"><table><thead><tr><th>Return</th><th>Status</th><th>Due (KES)</th><th>Paid (KES)</th><th>Balance (KES)</th><th>Payment</th></tr></thead><tbody>${x.returns.map(r=>`<tr><th scope="row">${esc(r.kind)}<small>${esc(r.starts_on)} to ${esc(r.ends_on)}${r.amended?' · amended':''}</small></th><td>${esc(r.status)}</td><td>${n(r.due)}</td><td>${n(r.paid)}</td><td>${n(r.balance)}</td><td><span class="badge ${tone[r.state]||''}">${esc(r.state_label)}</span>${r.prns.length?`<small>PRN ${esc(r.prns.join(', '))}</small>`:''}</td></tr>`).join('')}</tbody></table></div>`:'<p class="muted">No returns are prepared for this year yet.</p>';
  const options=x.cases.map(c=>`<option value="${esc(c.case_id)}">${esc(c.kind)} ${esc(c.starts_on)} to ${esc(c.ends_on)}${Number(c.amendment_no)?` (amendment ${esc(String(c.amendment_no))})`:''} · ${esc(c.status)}</option>`).join('');
  const linkForm=p=>`<tr><td colspan="6"><form class="filters" data-taxarea-linkform data-row="${esc(p.row_id)}"><label>Return it pays<select name="case_id" required><option value="">Choose…</option>${options}</select></label>
@@ -222,8 +225,9 @@ export function paymentsTabHtml(x,{esc=defaultEsc,canLink=false,linkRow='',unlin
   <td>${p.links.map(l=>`<div>${esc(l.label)}: ${n(l.amount)}${l.prn?` · PRN ${esc(l.prn)}`:''} ${canLink&&unlink!==l.link_id?`<button type="button" data-taxarea="pay-unlink" data-id="${esc(l.link_id)}">Remove</button>`:''}${unlink===l.link_id?unlinkForm(l):''}</div>`).join('')||'<span class="muted">Not linked</span>'}</td>
   <td>${p.unlinked>0&&canLink&&linkRow!==p.row_id?`<button type="button" data-taxarea="pay-link" data-id="${esc(p.row_id)}">Link to a return</button>`:p.unlinked>0?'':'<span class="badge good">Fully linked</span>'}</td></tr>${linkRow===p.row_id?linkForm(p):''}`).join('');
  return `<p>Payments from the bank in ${esc(x.window.from)} to ${esc(x.window.to)}: <b>KES ${n(t.paid)}</b>${t.unlinked>0?` · <span class="badge warn">KES ${n(t.unlinked)} not linked to a return</span>`:''}${t.unpaid_returns?` · <span class="badge bad">${esc(String(t.unpaid_returns))} return(s) not fully paid, KES ${n(t.balance_due)}</span>`:''}</p>
-  <h4>Returns and payments</h4>${returns}
+  <h4>Returns and payments</h4>${returns}${pages(x.return_page,x.returns.length,'pay-return-page','Tax payment return pages')}
   <h4>Tax payments from the bank</h4>${x.payments.length?`<div class="scroll"><table><thead><tr><th>Date</th><th>Bank line</th><th>Tax account</th><th>Paid (KES)</th><th>Linked to</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p class="muted">No bank line in this window is mapped to a tax account. Map tax payments on the bank lines first (Bank close).</p>'}
+  ${pages(x.bank_page,x.payments.length,'pay-bank-page','Tax bank payment pages')}
   <p class="muted">A payment is a bank line mapped to a tax account and posted through the bank close. Linking it to a return records which return it pays and its PRN; it never posts anything, so a payment is never counted twice.</p>`;
 }
 
@@ -283,10 +287,12 @@ export function instalmentHtml(x,{esc=defaultEsc,estimate=''}={}){
 export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOptions=()=>[],firm=()=>'',canPrepare=()=>false,canAmend=()=>false,canLink=()=>false,canPenalty=()=>false,prepare=async()=>{},onRouteChange=()=>{},doc=globalThis.document}={}){
  const nowMonth=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi'}).format(new Date()).slice(0,7);
  let tab=AREA_TABS[0],itab='Returns',clientId='',year='',month=nowMonth(),selected='',area=null,calendar=null;const forms=new Map();let pay=null,linkRow='',unlinkId='';let rep=null,rq={basis:'month',on:'',from:'',to:''};let alerts=null,sent=null,penaltyOpen=false;let inst=null,estimate='';
- let entryPage=0,calendarPage=0,calendarQuery='',calendarKey='',calendarPending=null,areaPending=null;
+ let entryPage=0,calendarPage=0,calendarQuery='',calendarKey='',calendarPending=null,areaPending=null,bankPage=0,paymentReturnPage=0;
  const host=()=>doc?.querySelector?.('#taxAreaCard');
  const tabBar=(name,values,current)=>`<div class="actions subnav" role="tablist">${values.map(v=>`<button type="button" role="tab" aria-selected="${v===current}" class="${v===current?'primary':''}" data-taxarea="${name}" data-id="${esc(v)}">${esc(v)}</button>`).join('')}</div>`;
  const saveRoute=()=>onRouteChange({tab,itab,clientId,year,month});
+ const clearPaymentPages=()=>{bankPage=0;paymentReturnPage=0;pay=null;linkRow='';unlinkId='';};
+ const paymentKey=()=>JSON.stringify([clientId,area?.financial_year.ends_on,bankPage,paymentReturnPage]);
  function shell(scopeClientId='',saved=null){
   if(saved){
    const nextTab=AREA_TABS.includes(saved.tab)?saved.tab:scopeClientId?AREA_TABS[1]:AREA_TABS[0];
@@ -296,9 +302,10 @@ export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOpti
    const nextYear=/^(?:20[2-9]\d|2100)$/.test(saved.year||'')?saved.year:'';
    const nextMonth=/^\d{4}-(0[1-9]|1[0-2])$/.test(saved.month||'')?saved.month:nowMonth();
    if(nextPane!==itab||nextClient!==clientId||nextYear!==year){area=null;entryPage=0;selected='';}
+   if(nextClient!==clientId||nextYear!==year)clearPaymentPages();
    if(nextMonth!==month)calendarPage=0;
    tab=nextTab;itab=nextPane;clientId=nextClient;year=nextYear;month=nextMonth;
-  }else if(scopeClientId&&scopeClientId!==clientId){clientId=scopeClientId;tab=AREA_TABS[1];area=null;entryPage=0;selected='';}
+  }else if(scopeClientId&&scopeClientId!==clientId){clientId=scopeClientId;tab=AREA_TABS[1];area=null;entryPage=0;selected='';clearPaymentPages();}
   return `<section class="card section-space" id="taxAreaCard" aria-live="polite"><p class="muted">Loading the tax working area…</p></section>`;
  }
  const findPeriod=key=>area?.groups.flatMap(g=>g.periods).find(p=>p.key===key)||null;
@@ -313,8 +320,8 @@ export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOpti
   if(itab==='Profile & obligations')body=registerHtml(area,{esc});
   else if(itab==='Returns'){const p=findPeriod(selected);body=`<div class="tax-two-pane"><nav class="tax-pane-list" aria-label="Return periods">${periodListHtml(area.groups,selected,{esc})}</nav><div class="tax-pane-detail">${periodDetailHtml(p,{esc,button,clientId,canPrepare:canPrepare(),canAmend:canAmend(),form:p?.latest_case_id?forms.get(p.latest_case_id)||{loading:true}:null})}</div></div>`;
    if(p?.latest_case_id&&!forms.has(p.latest_case_id))void loadForm(p.latest_case_id);}
-  else if(itab==='Payments'){body=paymentsTabHtml(pay&&pay.key===`${clientId}|${area.financial_year.ends_on}`?pay.data:null,{esc,canLink:canLink(),linkRow,unlink:unlinkId});
-   if(!pay||pay.key!==`${clientId}|${area.financial_year.ends_on}`)void loadPayments();
+  else if(itab==='Payments'){const key=paymentKey();body=paymentsTabHtml(pay?.key===key?pay.data:null,{esc,canLink:canLink(),linkRow,unlink:unlinkId});
+   if(pay?.key!==key)void loadPayments(key);
    const ik=`${clientId}|${area.financial_year.ends_on}|${estimate}`;body+=instalmentHtml(inst&&inst.key===ik?inst.data:null,{esc,estimate});if(!inst||inst.key!==ik)void loadInstalments();}
   else if(itab==='Reports'){const key=`${clientId}|${JSON.stringify(rq)}`;body=reportHtml(rep&&rep.key===key?rep.data:null,{esc,...rq});if(!rep||rep.key!==key)void loadReport();}
   else if(itab==='Ledger')body=ledgerHtml(area,{esc,canPenalty:canPenalty(),penaltyOpen});
@@ -331,7 +338,7 @@ export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOpti
   const body=tab===AREA_TABS[0]?(calendar?calendarHtml(calendar,{esc}):'<p class="muted">Loading the compliance calendar…</p>'):tab===AREA_TABS[2]?alertsHtml(alerts,{esc,sent}):clientBody();
   h.innerHTML=`<div class="section-head"><div><h2>Tax working area</h2><p class="muted">The firm’s compliance calendar and each client’s tax area, laid out like iTax. Read only: returns are prepared, reviewed, filed and amended in their filing packs.</p></div></div>${tabBar('tab',AREA_TABS,tab)}${body}`;
   h.querySelector('[data-taxarea-calendar-search]')?.addEventListener('submit',e=>{e.preventDefault();calendarQuery=String(new FormData(e.target).get('query')||'').trim();calendarPage=0;void paint();});
-  h.querySelector('[data-taxarea-client]')?.addEventListener('change',e=>{clientId=e.target.value;year='';entryPage=0;area=null;selected='';saveRoute();void paint();});
+  h.querySelector('[data-taxarea-client]')?.addEventListener('change',e=>{clientId=e.target.value;year='';entryPage=0;area=null;selected='';clearPaymentPages();saveRoute();void paint();});
   h.querySelector('[data-taxarea-linkform]')?.addEventListener('submit',async e=>{e.preventDefault();const f=e.target,v=Object.fromEntries(new FormData(f));
    try{await request({action:'tax_payment_link',bank_row_id:f.dataset.row,case_id:v.case_id,amount:Number(v.amount),prn:v.prn||null});linkRow='';pay=null;forms.clear();render();}catch(err){showError(f,err);}});
   h.querySelector('[data-taxarea-penaltyform]')?.addEventListener('submit',async e=>{e.preventDefault();const f=e.target,v=Object.fromEntries(new FormData(f));
@@ -344,12 +351,13 @@ export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOpti
   h.querySelector('[data-taxarea-reportform] select[name=basis]')?.addEventListener('change',e=>{rq={...rq,basis:e.target.value};if(rq.basis!=='custom')render();else{rep={key:`${clientId}|${JSON.stringify(rq)}`,data:{error:'Enter the start and end dates, then Show report.'}};render();}});
   h.querySelector('[data-taxarea-reportform]')?.addEventListener('submit',e=>{e.preventDefault();const v=Object.fromEntries(new FormData(e.target));rq={basis:v.basis||'month',on:v.on||'',from:v.from||'',to:v.to||''};rep=null;render();});
   h.querySelector('[data-taxarea-instform]')?.addEventListener('submit',e=>{e.preventDefault();estimate=String(new FormData(e.target).get('estimate')||'');render();});
-  h.querySelector('[data-taxarea-year]')?.addEventListener('change',e=>{year=e.target.value;entryPage=0;area=null;selected='';saveRoute();void paint();});
+  h.querySelector('[data-taxarea-year]')?.addEventListener('change',e=>{year=e.target.value;entryPage=0;area=null;selected='';clearPaymentPages();saveRoute();void paint();});
  }
- async function loadPayments(){
-  const key=`${clientId}|${area.financial_year.ends_on}`;pay={key,data:null};
-  try{pay={key,data:await request({action:'tax_payments_read',client_id:clientId,year:Number(area.financial_year.ends_on.slice(0,4))})};}catch(e){pay={key,data:{error:e?.message||'Payments could not be loaded.'}};}
-  if(itab==='Payments')render();
+ async function loadPayments(key){
+  const pending={key,data:null};pay=pending;
+  try{pending.data=await request({action:'tax_payments_read',client_id:clientId,year:Number(area.financial_year.ends_on.slice(0,4)),bank_page:bankPage,return_page:paymentReturnPage});}
+  catch(e){pending.data={error:e?.message||'Payments could not be loaded.'};}
+  if(pay===pending&&paymentKey()===key&&itab==='Payments')render();
  }
  async function loadReport(){
   const key=`${clientId}|${JSON.stringify(rq)}`;rep={key,data:null};
@@ -414,7 +422,15 @@ export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOpti
   }
   if(action==='month'){month=id;calendarPage=0;saveRoute();await paint();return true;}
   if(action==='calendar-page'){const page=Number(id);if(Number.isSafeInteger(page)&&page>=0){calendarPage=page;await paint();}return true;}
-  if(action==='open-client'){clientId=id;tab=AREA_TABS[1];entryPage=0;area=null;selected='';year='';saveRoute();await paint();return true;}
+  if(action==='open-client'){clientId=id;tab=AREA_TABS[1];entryPage=0;area=null;selected='';year='';clearPaymentPages();saveRoute();await paint();return true;}
+  if(action==='pay-bank-page'||action==='pay-return-page'){
+   const page=Number(id);
+   if(Number.isInteger(page)&&page>=0&&page<=10000){
+    if(action==='pay-bank-page')bankPage=page;else paymentReturnPage=page;
+    linkRow='';unlinkId='';render();
+   }
+   return true;
+  }
   if(action==='period'){selected=id;render();return true;}
   if(action==='pay-link'){linkRow=id;unlinkId='';render();return true;}
   if(action==='pay-unlink'){unlinkId=id;linkRow='';render();return true;}

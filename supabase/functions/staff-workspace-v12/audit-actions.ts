@@ -20,6 +20,20 @@ const one=(r:any[])=>{if(!r.length)fail(403,'Audit record or engagement unavaila
 const leader=(a:any)=>{if(!['PARTNER','MANAGER'].includes(a.category_code))fail(403,'A Manager or Engagement Partner must complete this audit control.');};
 const editor=(a:any)=>{if(!['PARTNER','MANAGER','SUPERVISOR'].includes(a.category_code))fail(403,'An Audit Supervisor, Manager or Partner must complete this review.');};
 const rev=(r:any,p:any)=>{if(String(r.revision)!==revision(p.revision))fail(409,'This audit record changed. Refresh the Audit workspace and try again.');};
+const auditDetailTabs=['Working papers','Adjustments','Template register'];
+async function auditTabDetails(tx:any,file:any,tab:string|null){
+ const read=(name:string)=>tab===null||tab===name;
+ const workpaper_versions=read('Working papers')?await tx`select v.audit_workpaper_id,v.version_number,v.action,v.snapshot,v.actor_id,v.created_at
+  from erp_private.audit_workpaper_versions v where v.audit_file_id=${file.audit_file_id} order by v.audit_workpaper_id,v.version_number`:[];
+ const templates=read('Template register')?await tx`select * from erp_private.audit_templates where handling_firm_id=${file.handling_firm_id} order by audit_area,title,template_version desc`:[];
+ const adjustment_lines=read('Adjustments')?await tx`select l.adjustment_id,l.line_no,l.audit_account_id,m.legacy_account_code account_code,m.legacy_account_name account_name,m.financial_statement_line,l.debit,l.credit,l.memo
+  from erp_private.audit_adjustment_lines l join erp_private.audit_account_mappings m on m.audit_account_id=l.audit_account_id where l.audit_file_id=${file.audit_file_id} order by l.adjustment_id,l.line_no`:[];
+ const adjusted_tb=read('Adjustments')?await tx`select * from erp_private.audit_adjusted_tb(${file.audit_file_id}::uuid)`:[];
+ const tb_accounts=read('Adjustments')?await tx`select distinct m.audit_account_id,m.legacy_account_code account_code,m.legacy_account_name account_name,m.audit_area,m.financial_statement_line
+  from erp_private.audit_tb_lines l join erp_private.audit_tb_imports i on i.audit_tb_import_id=l.audit_tb_import_id join erp_private.audit_account_mappings m on m.audit_account_id=l.audit_account_id
+  where i.audit_file_id=${file.audit_file_id} and i.status<>'Superseded' order by m.legacy_account_code limit 1000`:[];
+ return {workpaper_versions,templates,adjustment_lines,adjusted_tb,tb_accounts};
+}
 const sha=async(v:string)=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(v)))).map(x=>x.toString(16).padStart(2,'0')).join('');
 function rawCell(sheet:any,row:number,column:number){const value=sheet.getRow(row).getCell(column).value;if(value&&typeof value==='object'&&!(value instanceof Date)&&'result' in value)return value.result;return value;}
 function amount(value:any,label:string){
@@ -79,8 +93,10 @@ export async function auditAction(tx:any,a:any,p:any,storage:any):Promise<any>{
  if(p.action==='audit_workspace'){
   const page=p.register_page,query=p.query??'',paged=page!==undefined,pageSize=25;
   if(paged&&(!Number.isInteger(page)||page<0||page>10000||typeof query!=='string'||query.length>150))fail(400,'Choose a valid Audit register page or search.');
+  const tab=p.detail_tab==null?null:choice(p.detail_tab,auditDetailTabs);
+  if(p.detail_only===true&&(!p.project_id||!tab))fail(400,'Choose an audit engagement and tab.');
   let projects:any[]=[],register:any=null;
-  if(!paged||!p.project_id){
+  if(p.detail_only!==true&&(!paged||!p.project_id)){
    const search=paged?query:'';
    const [result]=await tx`with visible as materialized (
     select p.project_id,p.client_id,p.handling_firm_id,p.project_name,p.service_code,p.status,c.company_name,c.year_end_month,c.year_end_day,f.firm_code,
@@ -99,6 +115,10 @@ export async function auditAction(tx:any,a:any,p:any,storage:any):Promise<any>{
    from erp_private.projects p join erp_private.clients c using(client_id) join erp_private.firms f on f.firm_id=p.handling_firm_id
    where p.project_id=${uuid(p.project_id)} and p.service_code like 'AUD-%' and erp_private.project_allowed(p.project_id)`);
   const file=(await tx`select * from erp_private.audit_files where project_id=${project.project_id}`)[0]||null;
+  if(p.detail_only===true){
+   if(!file)fail(403,'Audit file unavailable.');
+   return {project_id:project.project_id,audit_file_id:file.audit_file_id,tab,details:await auditTabDetails(tx,file,tab)};
+  }
   if(!file){
    const prior=paged?await tx`select af.audit_file_id,af.client_id,af.handling_firm_id,af.file_type audit_file_type,
      af.ends_on audit_file_ends_on,af.file_status audit_file_status,${project.company_name}::text company_name
@@ -113,18 +133,14 @@ export async function auditAction(tx:any,a:any,p:any,storage:any):Promise<any>{
   const tb_summaries=active.length?await tx`select l.audit_tb_import_id,count(*)::int total,count(*) filter(where l.audit_account_id is null)::int unmapped,coalesce(sum(l.source_debit),0) total_debit,coalesce(sum(l.source_credit),0) total_credit
    from erp_private.audit_tb_lines l where l.audit_tb_import_id=any(${tx.array(activeIds)}::uuid[]) group by l.audit_tb_import_id`:[];
   const workpapers=await tx`select * from erp_private.audit_workpapers where audit_file_id=${file.audit_file_id} order by audit_area,workpaper_ref limit 500`;
-  const workpaper_versions=await tx`select v.audit_workpaper_id,v.version_number,v.action,v.snapshot,v.actor_id,v.created_at from erp_private.audit_workpaper_versions v where v.audit_file_id=${file.audit_file_id} order by v.audit_workpaper_id,v.version_number`;
   const completion=await tx`select * from erp_private.audit_completion_items where audit_file_id=${file.audit_file_id} order by item_key`;
   const checklist=await tx`select count(*)::int total,count(*) filter(where status='Reviewed')::int reviewed from erp_private.audit_completion_items where audit_file_id=${file.audit_file_id}`;
   const currentSummary=(await tx`select i.audit_tb_import_id,i.status,i.difference,i.difference=0 as balanced,count(l.audit_tb_line_id)::int total,count(l.audit_tb_line_id) filter(where l.audit_account_id is null)::int unmapped from erp_private.audit_tb_imports i left join erp_private.audit_tb_lines l using(audit_tb_import_id) where i.audit_file_id=${file.audit_file_id} and i.period_kind='Current' and i.status='Confirmed' group by i.audit_tb_import_id limit 1`)[0]||null;
-  const templates=await tx`select * from erp_private.audit_templates where handling_firm_id=${file.handling_firm_id} order by audit_area,title,template_version desc`;
   const materiality=await tx`select m.*,ps.full_name prepared_by_name,ap.full_name approved_by_name from erp_private.audit_materiality m join erp_private.staff_members ps on ps.staff_id=m.prepared_by left join erp_private.staff_members ap on ap.staff_id=m.approved_by where m.audit_file_id=${file.audit_file_id} order by m.version_number desc`;
   const risks=await tx`select r.*,cs.full_name created_by_name from erp_private.audit_risks r join erp_private.staff_members cs on cs.staff_id=r.created_by where r.audit_file_id=${file.audit_file_id} order by r.risk_seq`;
   const risk_links=await tx`select l.audit_workpaper_id,l.risk_id from erp_private.audit_workpaper_risks l where l.audit_file_id=${file.audit_file_id} and l.unlinked_at is null`;
   const planning_gate=(await tx`select erp_private.audit_planning_gate(${file.audit_file_id}) g`)[0].g;
   const adjustments=await tx`select a.*,ps.full_name prepared_by_name,rv.full_name reviewer_name,e.profit_effect,e.tax_effect,e.net_assets_effect from erp_private.audit_adjustments a join erp_private.staff_members ps on ps.staff_id=a.prepared_by left join erp_private.staff_members rv on rv.staff_id=a.reviewer_id cross join lateral erp_private.audit_entry_effects(a.adjustment_id) e where a.audit_file_id=${file.audit_file_id} order by a.adj_seq`;
-  const adjustment_lines=await tx`select l.adjustment_id,l.line_no,l.audit_account_id,m.legacy_account_code account_code,m.legacy_account_name account_name,m.financial_statement_line,l.debit,l.credit,l.memo from erp_private.audit_adjustment_lines l join erp_private.audit_account_mappings m on m.audit_account_id=l.audit_account_id where l.audit_file_id=${file.audit_file_id} order by l.adjustment_id,l.line_no`;
-  const adjusted_tb=await tx`select * from erp_private.audit_adjusted_tb(${file.audit_file_id}::uuid)`;
   const misstatements=(await tx`select erp_private.audit_misstatement_schedule(${file.audit_file_id}::uuid) s`)[0].s;
   const lead_schedule=(await tx`select erp_private.audit_lead_schedule(${file.audit_file_id}::uuid) s`)[0].s;
   const reports=await tx`select r.report_id,r.kind,r.version_number,r.status,r.params,r.body,r.body_sha256,r.prepared_by,ps.full_name prepared_by_name,r.submitted_at,r.reviewer_id,rv.full_name reviewer_name,r.reviewed_at,r.review_note,r.created_at,r.basis_sha256 from erp_private.audit_reports r join erp_private.staff_members ps on ps.staff_id=r.prepared_by left join erp_private.staff_members rv on rv.staff_id=r.reviewer_id where r.audit_file_id=${file.audit_file_id} and r.status<>'Superseded' order by r.kind,r.version_number desc limit 40`;
@@ -137,7 +153,6 @@ export async function auditAction(tx:any,a:any,p:any,storage:any):Promise<any>{
   const analytics_runs=await tx`select r.run_id,r.params,r.population_journals,r.population_lines,r.tests,r.alerts_added,r.run_at,s.full_name run_by_name from erp_private.audit_analytic_runs r join erp_private.staff_members s on s.staff_id=r.run_by where r.audit_file_id=${file.audit_file_id} order by r.run_at desc limit 10`;
   const analytics_alerts=await tx`select al.alert_id,al.run_id,al.test_kind,al.severity,al.title,al.detail,al.status,al.clear_note,al.cleared_at,cb.full_name cleared_by_name,al.created_at from erp_private.audit_analytic_alerts al left join erp_private.staff_members cb on cb.staff_id=al.cleared_by where al.audit_file_id=${file.audit_file_id} order by (al.status='Open') desc,case al.severity when 'High' then 1 when 'Medium' then 2 else 3 end,al.created_at limit 300`;
   const mgmt_points=await tx`select p.*,db.full_name decided_by_name from erp_private.audit_management_points p left join erp_private.staff_members db on db.staff_id=p.decided_by where p.audit_file_id=${file.audit_file_id} order by p.point_seq limit 300`;
-  const tb_accounts=await tx`select distinct m.audit_account_id,m.legacy_account_code account_code,m.legacy_account_name account_name,m.audit_area,m.financial_statement_line from erp_private.audit_tb_lines l join erp_private.audit_tb_imports i on i.audit_tb_import_id=l.audit_tb_import_id join erp_private.audit_account_mappings m on m.audit_account_id=l.audit_account_id where i.audit_file_id=${file.audit_file_id} and i.status<>'Superseded' order by m.legacy_account_code limit 1000`;
   const sasra=await sasraFileOverview(tx,file.audit_file_id);
   const sacco=await saccoWorkspace(tx,file.audit_file_id);
   const pack=await packWorkspace(tx,file.audit_file_id);
@@ -145,7 +160,8 @@ export async function auditAction(tx:any,a:any,p:any,storage:any):Promise<any>{
   const populations=(await tx`select erp_private.audit_population_list(${file.audit_file_id}::uuid) s`)[0].s;
   const population_policy=(await tx`select erp_private.audit_population_policy() s`)[0].s;
   const licences=await tx`select * from erp_private.audit_licence_flags(${project.client_id}::uuid)`;
-  return {sasra,sacco,pack,assembly,populations,population_policy,projects,project,file,imports,tb_lines,tb_summaries,active_import_id:activeImport?.audit_tb_import_id||null,workpapers,workpaper_versions,completion,templates,materiality,risks,risk_links,planning_gate,adjustments,adjustment_lines,adjusted_tb,misstatements,tb_accounts,lead_schedule,reports,report_status,mgmt_points,analytics_runs,analytics_alerts,time_summary,my_tasks,billing_link,readiness:{framework_approved:file.framework_status==='Approved',current_tb_balanced:!!currentSummary&&currentSummary.balanced,current_tb_confirmed:!!currentSummary,all_lines_mapped:!!currentSummary&&Number(currentSummary.total)>0&&Number(currentSummary.unmapped)===0,workpapers_present:workpapers.length>0,workpapers_resolved:workpapers.length>0&&workpapers.every((x:any)=>x.status==='Approved'),completion_total:checklist[0]?.total||0,completion_reviewed:checklist[0]?.reviewed||0},licences};
+  const details=await auditTabDetails(tx,file,paged?tab||'Overview':null);
+  return {sasra,sacco,pack,assembly,populations,population_policy,projects,project,file,imports,tb_lines,tb_summaries,active_import_id:activeImport?.audit_tb_import_id||null,workpapers,completion,materiality,risks,risk_links,planning_gate,adjustments,misstatements,lead_schedule,reports,report_status,mgmt_points,analytics_runs,analytics_alerts,time_summary,my_tasks,billing_link,readiness:{framework_approved:file.framework_status==='Approved',current_tb_balanced:!!currentSummary&&currentSummary.balanced,current_tb_confirmed:!!currentSummary,all_lines_mapped:!!currentSummary&&Number(currentSummary.total)>0&&Number(currentSummary.unmapped)===0,workpapers_present:workpapers.length>0,workpapers_resolved:workpapers.length>0&&workpapers.every((x:any)=>x.status==='Approved'),completion_total:checklist[0]?.total||0,completion_reviewed:checklist[0]?.reviewed||0},licences,...details};
  }
 
  if(p.action==='audit_tb_lines'){

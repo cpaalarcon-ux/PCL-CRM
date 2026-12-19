@@ -9,6 +9,12 @@ const esc=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&
 const date=new Intl.DateTimeFormat('en-GB',{timeZone:'Africa/Nairobi',day:'numeric',month:'short',year:'numeric'});
 const url=(name,value)=>'#'+new URLSearchParams({[name]:value});
 const link=(hash,label,classes)=>`<a class="${classes}" data-open-workspace href="${esc(hash)}">${label}</a>`;
+const recordWorkspaces={client:'clientfile',project:'projects',task:'task',communication:'communications',invoice:'finance',
+ creditnote:'finance',receipt:'finance',taxcase:'tax',audit:'audit',document:'documents'};
+export function landingRecordWorkspace(route){
+ const key=Object.keys(recordWorkspaces).find(name=>route.has(name));
+ return key?recordWorkspaces[key]:null;
+}
 
 function paintWork(work,{pending=false,failed=false}={}){
  const details=link('#view=home','Open full dashboard','link');
@@ -158,8 +164,7 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
   if(opening||events.signal.aborted||accessBlocked||!session.check())return;
   const sectionStarted=performance.now();
   const route=new URLSearchParams(hash.slice(1));
-  const area=WORKSPACE_AREAS.find(item=>item.view===route.get('view'))?.view||
-   (route.has('client')?'clientfile':route.has('project')?'projects':route.has('task')?'task':route.has('communication')?'communications':['invoice','creditnote','receipt'].some(key=>route.has(key))?'finance':route.has('taxcase')?'tax':route.has('document')?'documents':'home');
+  const area=WORKSPACE_AREAS.find(item=>item.view===route.get('view'))?.view||landingRecordWorkspace(route)||'home';
   opening=true;
   changingFirm++;
   pauseActivity();
@@ -248,7 +253,7 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
  function openRequestedArea(){
   const route=new URLSearchParams(location.hash.slice(1));
   const view=route.get('view');
-  if(['task','project','client','communication','invoice','creditnote','receipt','taxcase','document'].some(key=>route.has(key))||(view&&view!=='home'))void openSection(location.hash);
+  if(landingRecordWorkspace(route)||(view&&view!=='home'))void openSection(location.hash);
  }
  window.addEventListener('hashchange',openRequestedArea,options);
  window.addEventListener('focus',checkLandingAccess,options);document.addEventListener('visibilitychange',checkLandingAccess,options);

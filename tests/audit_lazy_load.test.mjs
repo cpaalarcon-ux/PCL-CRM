@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {workspaceRoute} from '../staff-task-workspace.mjs';
+import {landingRecordWorkspace} from '../staff-pilot-landing.mjs';
 
 const read=file=>readFileSync(new URL('../'+file,import.meta.url),'utf8');
 function staticGraph(entry){
@@ -31,6 +32,8 @@ test('Audit loads on first opening and Forensic on first forensic button',()=>{
 
 test('a saved audit link opens its owning section and selected tab',()=>{
  const id='62700000-0000-4000-8000-000000000045';
+ assert.equal(landingRecordWorkspace(new URLSearchParams({audit:id,tab:'Trial balance'})),'audit');
+ assert.equal(landingRecordWorkspace(new URLSearchParams({view:'home'})),null);
  assert.deepEqual(workspaceRoute('#audit='+id),{view:'audit',id,auditTab:'Overview'});
  assert.deepEqual(workspaceRoute('#audit='+id+'&tab=Trial+balance'),{view:'audit',id,auditTab:'Trial balance'});
 });
