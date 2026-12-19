@@ -54,6 +54,15 @@ async function clientTurnover(tx:any,clientId:string,start:string,end:string){
  return {total:Math.round(total*100)/100,taxable:Math.round((total-exempt)*100)/100,months:Math.min(12,months.size)};
 }
 export async function taxConfigAction(tx:any,a:any,p:any):Promise<any>{
+ // Input VAT apportionment (VAT Act s.17(6)): the firm's 90% / 10% de minimis setting. Read by managers and partners; only a Partner changes it, with a recorded reason.
+ if(p.action==='vat_apportionment_policy_read'){
+  leader(a);return (await tx`select s.value,s.note,s.updated_at,(select m.full_name from erp_private.staff_members m where m.staff_id=s.updated_by) updated_by_name from erp_private.system_settings s where s.key='VAT_APPORTIONMENT_DE_MINIMIS'`)[0]||{value:'false',note:null};
+ }
+ if(p.action==='vat_apportionment_policy_save'){
+  if(a.category_code!=='PARTNER')fail(403,'Only a Partner can set the VAT apportionment de minimis rule.');
+  const value=choice(String(p.value??''),['true','false']);
+  return (await tx`select erp_private.vat_apportionment_policy_save(${value},${text(p.note||'',1000,false)}) r`)[0].r;
+ }
  if(p.action==='rate_save'){
   leader(a);const type=choice(p.tax_type,taxTypes),key=text(p.rate_key,60).toUpperCase();if(!/^[A-Z0-9_-]+$/.test(key))fail(400,'Use a stable code with letters, numbers, underscore or hyphen.');
   const [from,to]=range(p.effective_from,p.effective_to),rawUrl=text(p.source_url||'',1000,false),url=rawUrl?safeUrl(rawUrl):'',note=text(p.source_note||'',4000,false);

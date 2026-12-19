@@ -8,6 +8,7 @@ import {money} from './accounting-rules.mjs';
 import {dependencyTaskAction,syncClientDependencyTasks} from './dependency-tasks.ts';
 import {notifyReviewers,notifyOutcome} from './review-queue.ts';
 import {suggestionsFor} from './purchase-history.ts';
+import {rowClaimCents} from './vat-apportionment-rules.mjs';
 const one=(r:any[])=>{if(!r.length)fail(403,'Record unavailable to this account.');return r[0];};
 const leader=(a:any)=>{if(!['PARTNER','MANAGER'].includes(a.category_code))fail(403,'A Partner or Manager must maintain client configuration.');};
 const reviewer=(a:any)=>{if(!['PARTNER','MANAGER','SUPERVISOR'].includes(a.category_code))fail(403,'Independent Supervisor, Manager or Partner review required.');};
@@ -37,14 +38,16 @@ export const digest=async(v:any)=>Array.from(new Uint8Array(await crypto.subtle.
 async function project(tx:any,id:any){return one(await tx`select * from erp_private.projects where project_id=${uuid(id)} and deleted_at is null`);}
 async function evidence(tx:any,id:any,pid:string){return one(await tx`select document_id from erp_private.documents where document_id=${uuid(id)} and project_id=${pid} and deleted_at is null`);}
 async function stockSource(tx:any,c:any){
- const rows=await tx`select r.row_id,r.revision,r.account_code,r.normalized,r.review_details,r.route,v.decision,v.source_revision,v.deductible_percentage from erp_private.workbook_rows r join erp_private.workbook_batches b using(batch_id) left join erp_private.tax_row_reviews v using(row_id) where r.project_id=${c.project_id} and b.archived_at is null and b.period_start>=${asDay(c.starts_on)} and b.period_end<=${asDay(c.ends_on)} and not r.is_split_parent and r.dataset in ('Purchases','Expenditure','Non-eTIMS') order by r.row_id limit 10001`;
+ const rows=await tx`select r.row_id,r.revision,r.account_code,r.normalized,r.review_details,r.route,v.decision,v.source_revision,v.deductible_percentage,v.input_attribution,case when v.input_attribution='Mixed' then erp_private.vat_apportionment_ratio(r.project_id,b.period_start) end apportionment_ratio from erp_private.workbook_rows r join erp_private.workbook_batches b using(batch_id) left join erp_private.tax_row_reviews v using(row_id) where r.project_id=${c.project_id} and b.archived_at is null and b.period_start>=${asDay(c.starts_on)} and b.period_end<=${asDay(c.ends_on)} and not r.is_split_parent and r.dataset in ('Purchases','Expenditure','Non-eTIMS') order by r.row_id limit 10001`;
  if(rows.length>10000)fail(400,'Use a stock period with at most 10,000 source rows.');
  const vat=c.vat_category||null;
  const selected=vat?rows.filter((r:any)=>r.route===1&&r.review_details?.activity_id===c.activity_id&&r.normalized?.vat_category===vat):rows.filter((r:any)=>r.review_details?.activity_id===c.activity_id&&r.review_details?.stock_class===c.stock_class&&r.route===1);
  const net_sales=vat?(await salesNetByCategory(tx,c.project_id,c.starts_on,c.ends_on))[vat]??0:null;
- const cost=(r:any)=>money(Number(r.normalized.amount||0)+(r.decision==='Eligible'?Number(r.normalized.vat||0)*(1-Number(r.deductible_percentage||0)/100):r.decision==='Excluded'?Number(r.normalized.vat||0):0));
+ // Unclaimed input VAT is part of cost. Apportioned rows use the period's ratio (section 17(6)); until the VAT return is calculated they count as fully claimed and are listed as unreviewed below.
+ const claimOf=(r:any)=>{const v=Math.round(Number(r.normalized.vat||0)*100),c=rowClaimCents(r,v);return (c??v)/100;};
+ const cost=(r:any)=>money(Number(r.normalized.amount||0)+(r.decision==='Eligible'?Number(r.normalized.vat||0)-claimOf(r):r.decision==='Excluded'?Number(r.normalized.vat||0):0));
  const landed=(r:any)=>['50030','50040','50050'].includes(r.account_code);
- return {rows,net_sales,fingerprint:await digest(vat?{rows,net_sales}:rows),selected_count:selected.length,resale_purchases:money(selected.filter((r:any)=>!landed(r)).reduce((s:number,r:any)=>s+cost(r),0)),landed_costs:money(selected.filter(landed).reduce((s:number,r:any)=>s+cost(r),0)),unreviewed:selected.filter((r:any)=>r.source_revision!==r.revision||!['Eligible','Excluded'].includes(r.decision)).length,unallocated:rows.filter((r:any)=>!r.account_code||r.route===1&&(!r.review_details?.activity_id||!r.review_details?.stock_class)).length};
+ return {rows,net_sales,fingerprint:await digest(vat?{rows,net_sales}:rows),selected_count:selected.length,resale_purchases:money(selected.filter((r:any)=>!landed(r)).reduce((s:number,r:any)=>s+cost(r),0)),landed_costs:money(selected.filter(landed).reduce((s:number,r:any)=>s+cost(r),0)),unreviewed:selected.filter((r:any)=>r.source_revision!==r.revision||!['Eligible','Excluded'].includes(r.decision)||r.decision==='Eligible'&&rowClaimCents(r,Math.round(Number(r.normalized.vat||0)*100))===null).length,unallocated:rows.filter((r:any)=>!r.account_code||r.route===1&&(!r.review_details?.activity_id||!r.review_details?.stock_class)).length};
 }
 // A new stock roll opens at the last approved closing of the same activity and stock class (any earlier project of the same client).
 async function carriedOpening(tx:any,clientId:string,activityId:string,stockClass:string,startsOn:string){

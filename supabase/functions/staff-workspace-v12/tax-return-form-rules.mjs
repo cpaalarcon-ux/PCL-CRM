@@ -53,7 +53,9 @@ export function vatReturnForm({rows,result,inputs}){
   {section:'J',label:'Imported services (reverse charge)',lines:0,vat:kes(R.reverse_charge??inputs?.reverse_charge),comes_from:COMES_FROM.case},
   {section:'L',label:'VAT withheld (credit)',lines:0,vat:kes(R.withholding_credit??inputs?.withholding_credit),comes_from:COMES_FROM.credits}];
  const outside=v.sheets.find(s=>s[0]===OUTSIDE_SCOPE_SHEET)?.[2]||[];
- const summary=[['Output VAT',R.output],['Input VAT claimed',R.eligible_input],['Reverse charge',R.reverse_charge??0],['Credit brought forward',R.opening_credit??0],
+ const summary=[['Output VAT',R.output],['Input VAT claimed',R.eligible_input],
+  ...(R.apportionment?[['Input VAT not claimed under apportionment',kes(R.apportionment.exempt_input)+kes(R.apportionment.mixed_not_claimed)]]:[]),
+ ['Reverse charge',R.reverse_charge??0],['Credit brought forward',R.opening_credit??0],
   ['VAT withheld credit',R.withholding_credit??0],['Adjustments',R.adjustments??0],['Net VAT',R.net],['VAT payable',R.payable],['Credit carried forward',R.carry_forward]]
   .map(([label,value])=>({label,value:value==null||value===''?null:kes(value)}));
  const checks=[
@@ -61,9 +63,16 @@ export function vatReturnForm({rows,result,inputs}){
   {label:'Input VAT on the sections equals the return',ok:v.tie_out.input_difference===0,detail:v.tie_out.input_difference?`Difference KES ${v.tie_out.input_difference}`:'Agrees'},
   {label:'Every line has a VAT treatment',ok:v.tie_out.unclassified===0,detail:v.tie_out.unclassified?`${v.tie_out.unclassified} line(s) without a VAT rule`:'All classified'},
  ];
+ // Apportionment (section 17(6)): the ratio on the return must agree to the taxable and exempt sales on sections B to E.
+ const A=R.apportionment||null;
+ if(A){
+  const val=l=>sections.find(s=>s.section===l)?.taxable||0,taxable=kes(val('B')+val('C')+val('D1')),total=kes(taxable+val('E'));
+  const fromSections=total>0?Math.round(taxable/total*10000)/10000:null,ok=fromSections===(A.ratio??null);
+  checks.push({label:'Apportionment ratio agrees to sections B to E',ok,detail:ok?(A.ratio==null?'No sales in the period':`${kes(A.ratio*10000)}%`):`Sections give ${fromSections==null?'no ratio':kes(fromSections*10000)+'%'}, the return uses ${A.ratio==null?'no ratio':kes(A.ratio*10000)+'%'}`});
+ }
  const totalLines=sections.reduce((t,s)=>t+s.lines,0)+outside.length;
  const nil=totalLines===0&&kes(R.output)===0&&kes(R.eligible_input)===0;
- return {form:'VAT3',sections,outside_scope_lines:outside.length,summary,checks,nil,skipped:v.counts.skipped};
+ return {form:'VAT3',sections,outside_scope_lines:outside.length,summary,checks,nil,skipped:v.counts.skipped,apportionment:A};
 }
 
 // Any other return: the computed figures in the order the calculation gives them.

@@ -1,0 +1,81 @@
+import test from 'node:test';import assert from 'node:assert/strict';
+import {supplyRatio,appliedRatio,apportionClaims,apportionmentIssues,apportionmentSummary,claimCents,rowClaimCents} from '../supabase/functions/staff-workspace-v12/vat-apportionment-rules.mjs';
+import {vat3Schedules,APPORTIONMENT_SHEET} from '../supabase/functions/staff-workspace-v12/vat3-rules.mjs';
+import {vatReturnForm} from '../supabase/functions/staff-workspace-v12/tax-return-form-rules.mjs';
+import {costJournal} from '../supabase/functions/staff-workspace-v12/ledger-rules.mjs';
+const sale=(inv,amt,vat,key,decision='Confirmed')=>({dataset:'Sales',decision,vat_rate_key:key,normalized:{invoice:inv,date:'2026-09-05',party:'Fictional Duka Ltd',amount:amt,vat}});
+const buy=(id,vat,attr,pct=100,decision='Eligible',dataset='Purchases')=>({row_id:id,dataset,decision,vat_rate_key:'KE_VAT_STANDARD',deductible_percentage:pct,input_attribution:attr,normalized:{invoice:id,date:'2026-09-07',party:'Fictional Supplier',amount:vat/0.16,vat}});
+
+test('B / C: 16%, 8% and zero-rated sales are taxable; exempt adds to C; outside scope and unconfirmed sales are left out',()=>{
+ const r=supplyRatio([sale('S1',6000,960,'KE_VAT_STANDARD'),sale('S2',1000,80,'KE_VAT_PETROLEUM_8'),sale('S3',1000,0,'KE_VAT_ZERO'),sale('S4',2000,0,'KE_VAT_EXEMPT'),sale('S5',5000,0,'KE_VAT_OUTSIDE'),sale('S6',9000,1440,'KE_VAT_STANDARD','Unresolved')]);
+ assert.deepEqual([r.taxable_supplies,r.exempt_supplies,r.total_supplies,r.outside_scope_supplies,r.ratio,r.has_exempt],[8000,2000,10000,5000,0.8,true]);
+ assert.equal(supplyRatio([sale('S1',2,0,'KE_VAT_STANDARD'),sale('S2',1,0,'KE_VAT_EXEMPT')]).ratio,0.6667,'held to 4 decimal places');
+ assert.equal(supplyRatio([]).ratio,null,'no sales, no ratio');
+});
+
+test('de minimis is off by default; when on, above 90% claims all and below 10% claims nothing',()=>{
+ assert.equal(appliedRatio(0.95).ratio_applied,0.95);
+ assert.deepEqual([appliedRatio(0.95,{deMinimis:true}).ratio_applied,appliedRatio(0.05,{deMinimis:true}).ratio_applied,appliedRatio(0.5,{deMinimis:true}).ratio_applied],[1,0,0.5]);
+ assert.equal(appliedRatio(null).ratio_applied,null);
+ const o=appliedRatio(null,{override:{ratio:'72.5'}});assert.equal(o.ratio_applied,0.725);assert.match(o.method,/Recorded/);
+ assert.equal(appliedRatio(0.8,{override:{ratio:'10'}}).ratio_applied,0.8,'a recorded ratio is used only when the period has no sales');
+});
+
+test('claims: taxable in full, exempt nil, mixed at the ratio after the deductible share; rows add up to the return',()=>{
+ const rows=[{key:'a',vat:160,input_attribution:'Taxable'},{key:'b',vat:320,input_attribution:'Exempt'},{key:'c',vat:100.01,input_attribution:'Mixed'},{key:'d',vat:200,deductible_percentage:50,input_attribution:'Mixed'},{key:'e',vat:16}];
+ const c=apportionClaims(rows,0.6667);
+ assert.deepEqual([...c.claims.values()],[160,0,66.68,66.67,16]);
+ assert.equal(c.claimed,309.35);assert.equal(c.mixed_input,200.01);assert.equal(c.mixed_claimed,133.35);assert.equal(c.mixed_not_claimed,66.66);assert.equal(c.exempt_input,320);
+ assert.equal([...c.claims.values()].reduce((s,v)=>s+Math.round(v*100),0)/100,c.claimed);
+ const none=apportionClaims([{key:'c',vat:100,input_attribution:'Mixed'}],null);assert.equal(none.missing_ratio,true);assert.equal(none.claimed,0);
+});
+
+test('one rounding everywhere: claimCents and rowClaimCents agree with the case',()=>{
+ assert.equal(claimCents(10001,100,'Mixed',0.6667),6668);assert.equal(claimCents(10001,100,'Mixed',null),null);assert.equal(claimCents(10001,100,'Exempt',1),0);assert.equal(claimCents(10001,50,'Taxable',null),5001);
+ assert.equal(rowClaimCents({decision:'Excluded',input_attribution:'Mixed'},10000),0);
+ assert.equal(rowClaimCents({decision:'Eligible',deductible_percentage:100,input_attribution:'Mixed',apportionment_ratio:'0.8'},10000),8000);
+});
+
+test('blockers: unconfirmed purchases when the period has exempt sales, no ratio, no basis for a recorded ratio',()=>{
+ const ratioInfo=supplyRatio([sale('S1',800,128,'KE_VAT_STANDARD'),sale('S2',200,0,'KE_VAT_EXEMPT')]),applied=appliedRatio(ratioInfo.ratio);
+ const rows=[buy('P1',160,null),buy('P2',160,'Taxable'),buy('P3',0,null),buy('P4',16,null,100,'Excluded')];
+ const claimInfo=apportionClaims(rows.map(r=>({key:r.row_id,vat:r.normalized.vat,input_attribution:r.input_attribution})),applied.ratio_applied);
+ const issues=apportionmentIssues({ratioInfo,applied,claimInfo,purchaseRows:rows});
+ assert.equal(issues.length,1);assert.match(issues[0],/1 purchase row/);
+ const noSales=supplyRatio([]),miss=apportionClaims([{key:'x',vat:10,input_attribution:'Mixed'}],null);
+ assert.match(apportionmentIssues({ratioInfo:noSales,applied:appliedRatio(null),claimInfo:miss,purchaseRows:[]})[0],/no sales/);
+ assert.match(apportionmentIssues({ratioInfo:noSales,applied:appliedRatio(null,{override:{ratio:50}}),claimInfo:apportionClaims([],0.5),purchaseRows:[],overrideBasis:''})[0],/basis/);
+ const pure=supplyRatio([sale('S1',800,128,'KE_VAT_STANDARD')]);
+ assert.deepEqual(apportionmentIssues({ratioInfo:pure,applied:appliedRatio(pure.ratio),claimInfo:apportionClaims([],1),purchaseRows:rows}),[],'a fully taxable client is never asked');
+});
+
+test('VAT3: claimed VAT per row from the case, a Used for column, an apportionment sheet and a summary line that ties out',()=>{
+ const sales=[sale('S1',8000,1280,'KE_VAT_STANDARD'),sale('S2',2000,0,'KE_VAT_EXEMPT')];
+ const purchases=[buy('P1',160,'Taxable'),buy('P2',320,'Exempt'),buy('P3',480,'Mixed')];
+ const ratioInfo=supplyRatio(sales),applied=appliedRatio(ratioInfo.ratio),claimInfo=apportionClaims(purchases.map(r=>({key:r.row_id,vat:r.normalized.vat,deductible_percentage:100,input_attribution:r.input_attribution})),applied.ratio_applied);
+ for(const r of purchases)r.claimed_vat=claimInfo.claims.get(r.row_id);
+ const result={output:1280,eligible_input:claimInfo.claimed,net:1280-claimInfo.claimed,payable:1280-claimInfo.claimed,carry_forward:0,apportionment:apportionmentSummary(ratioInfo,applied,claimInfo)};
+ assert.equal(claimInfo.claimed,544,'160 + 0 + 480 x 80%');
+ const v=vat3Schedules({rows:[...sales,...purchases],result,inputs:{}});
+ assert.deepEqual(v.issues,[]);
+ const F=v.sheets.find(s=>s[0].startsWith('F '));assert.equal(F[1].at(-1),'Used for');assert.deepEqual(F[2].slice(0,3).map(l=>[l[7],l[8],l[10]]),[[100,160,'Taxable supplies'],[0,0,'Exempt supplies'],[80,384,'Both (apportioned)']]);
+ assert.equal(F[2].at(-1)[8],544);assert.equal(F[2].at(-1).length,F[1].length);
+ const A=v.sheets.find(s=>s[0]===APPORTIONMENT_SHEET)[2];assert.equal(A.find(x=>x[0]==='B / C')[1],'80%');assert.equal(A.find(x=>x[0].startsWith('A '))[1],480);
+ assert.equal(v.sheets.find(s=>s[0]==='M-O Summary')[2].find(x=>x[0].startsWith('Input VAT not claimed'))[1],416,'320 exempt + 96 apportioned out');
+ const form=vatReturnForm({rows:[...sales,...purchases],result,inputs:{}});
+ assert.ok(form.checks.find(c=>c.label.startsWith('Apportionment')).ok);assert.equal(form.apportionment.ratio,0.8);
+ assert.equal(form.summary.find(x=>x.label.startsWith('Input VAT not claimed')).value,416);
+});
+
+test('VAT3: a return locked before apportionment keeps its figures and has no apportionment sheet',()=>{
+ const v=vat3Schedules({rows:[sale('S1',1000,160,'KE_VAT_STANDARD'),buy('P1',160,undefined,50)],result:{output:160,eligible_input:80},inputs:{}});
+ assert.deepEqual(v.issues,[]);assert.equal(v.sheets.some(s=>s[0]===APPORTIONMENT_SHEET),false);
+});
+
+test('purchase journal: the unclaimed part of apportioned VAT goes to cost, and posting waits for the ratio',()=>{
+ const row={row_id:'r1',revision:1,source_revision:1,decision:'Eligible',income_treatment:'Allowable',account_code:'61000',route:2,dataset:'Purchases',deductible_percentage:100,input_attribution:'Mixed',apportionment_ratio:'0.75',normalized:{amount:1000,vat:160,description:'Fictional audit fee'}};
+ const lines=costJournal(row);
+ assert.deepEqual(lines.map(l=>[l.account_code,l.debit,l.credit]),[['61000',1040,0],['10160',120,0],['20000',0,1160]]);
+ assert.throws(()=>costJournal({...row,apportionment_ratio:null}),/Calculate the VAT return/);
+ assert.deepEqual(costJournal({...row,input_attribution:'Exempt'}).map(l=>[l.account_code,l.debit,l.credit]),[['61000',1160,0],['20000',0,1160]]);
+});
