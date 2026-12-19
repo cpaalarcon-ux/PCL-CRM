@@ -227,4 +227,25 @@ test('five fictional roles retain RLS, bounded data shapes, and on-demand histor
   }
  }finally{await db.close();}
 });
-
+test('a Partner can time each list of the same workspace read under the same access rules',async()=>{
+ const db=new PGlite();try{
+  await db.exec(fixture);
+  const sqlText=strings=>strings.reduce((query,part,i)=>query+(i?'$'+i:'')+part,'');
+  const seen=[];
+  const tx=async(strings,...parameters)=>{const sql=sqlText(strings);seen.push(sql);return (await db.query(sql,parameters)).rows;};
+  await db.exec(`reset role; select set_config('pcl.test_firm','ALL',false); select set_config('pcl.test_staff','S1',false); select set_config('pcl.test_role','PARTNER',false); set role workspace_volume_reader;`);
+  const actor={staff_id:'S1',login_id:'fictional',full_name:'Fictional staff',category_code:'PARTNER'};
+  const profile=await readWorkspace(tx,actor,new Set(['work_history']),null,[],null,{explain:true});
+  assert.ok(seen[0].startsWith('explain (analyze, verbose, format json) with workspace_clients'));
+  const lists=profile.lists.map(x=>x.list);
+  for(const key of ['clients','projects','tasks','documents','notifications'])assert.ok(lists.includes(key),key);
+  assert.ok(profile.lists.every(x=>Number.isInteger(x.ms)&&x.ms>=0));
+  assert.ok(profile.lists.some(x=>x.ms>0),'at least one list takes measurable time');
+  for(let i=1;i<profile.lists.length;i++)assert.ok(profile.lists[i-1].ms>=profile.lists[i].ms,'slowest first');
+  assert.ok(profile.shared.some(x=>x.name==='workspace_clients'));
+  assert.ok(Number.isInteger(profile.total_ms));
+  // The normal read is unchanged by the option.
+  const normal=await readWorkspace(tx,actor,new Set(['work_history']));
+  assert.ok(Array.isArray(normal.clients)&&normal.clients.length>0);
+ }finally{await db.close();}
+});

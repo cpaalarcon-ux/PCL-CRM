@@ -129,6 +129,19 @@ const measuredActions={
  ledger_report_gate:'Check financial report readiness'
 };
 const timingTargets=new Map();
+// Step 1 of the ERP speed plan: Partners see which server lists take the time in the main workspace load.
+async function measureServerLists(){
+ const button=$('#timingProfile'),host=$('#timingProfileResult');if(!button||!host)return;
+ button.disabled=true;host.innerHTML='<p class="muted" role="status">Measuring…</p>';
+ try{
+  const r=await request({action:'workspace_read_profile'});
+  const seconds=ms=>(Number(ms||0)/1000).toFixed(2)+' s';
+  const table=(caption,items,label)=>`<div class="scroll"><table><caption>${esc(caption)}</caption><thead><tr><th>${label}</th><th>Time</th></tr></thead><tbody>${(items||[]).filter(x=>x.ms>0).slice(0,15).map(x=>`<tr><td>${esc(x.list||x.name)}</td><td>${seconds(x.ms)}</td></tr>`).join('')||'<tr><td colspan="2">Nothing measurable.</td></tr>'}</tbody></table></div>`;
+  host.innerHTML=`<p>Main lists ${seconds(r.core?.total_ms)}, firm lists ${seconds(r.suite?.total_ms)}, proposals ${seconds(r.proposals_ms)}.</p>`+
+   table('Main lists, slowest first',r.core?.lists,'List')+table('Shared client, project and task sets (inside the lists above)',r.core?.shared,'Set')+table('Firm lists, slowest first',r.suite?.lists,'List');
+ }catch(e){host.innerHTML=`<p class="error" role="alert">${esc(e.message||'Could not measure the workspace load.')}</p>`;}
+ finally{button.disabled=false;}
+}
 function openTimingLog(){
  const selectedAction=$('#timingAction')?.value||'workbook_rows';
  const targetInput=field('timing_seconds','Target time in seconds',timingTargets.get(selectedAction)??'','number','min="0.01" step="0.01"');
@@ -150,7 +163,9 @@ function openTimingLog(){
   `<div class="filters"><label>Settings and Financial Reports read routing for this browser<select id="staffReadRoute">${routeOptions}</select></label></div>`+
   `<div class="filters" id="timingSettings"><label>Action<select id="timingAction">${options(Object.entries(measuredActions),selectedAction)}</select></label>${targetInput}<button type="button" id="timingSet">Set target</button></div>`+
   (summary?`<div class="scroll"><table><caption>Screen timings this session</caption><thead><tr><th>Action</th><th>Context</th><th>Runs</th><th>Typical (p50)</th><th>Slow (p95)</th><th>Failed</th></tr></thead><tbody>${summary}</tbody></table></div>`:'')+
-  `<div class="scroll"><table><thead>${heading}</thead><tbody>${rows||'<tr><td colspan="6">No measured actions yet.</td></tr>'}</tbody></table></div>`);
+  `<div class="scroll"><table><thead>${heading}</thead><tbody>${rows||'<tr><td colspan="6">No measured actions yet.</td></tr>'}</tbody></table></div>`+
+  (data?.me?.category_code==='PARTNER'?'<h3>Server lists</h3><p>Measures once which lists make the workspace load slow, using your own access. It takes about as long as one full load.</p><div class="filters"><button type="button" id="timingProfile">Measure server lists</button></div><div id="timingProfileResult"></div>':''));
+ $('#timingProfile')?.addEventListener('click',measureServerLists);
  $('#staffReadRoute').onchange=e=>{
   if(e.target.value)localStorage.setItem(readRouteKey,e.target.value);
   else localStorage.removeItem(readRouteKey);
