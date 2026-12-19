@@ -21,6 +21,16 @@ test('a failed read does not block the follow-up, and the next call starts fresh
 });
 test('pilot uses the queue and shows the saved message before the refresh',()=>{
  const s=fs.readFileSync(new URL('../staff-pilot.mjs',import.meta.url),'utf8');
- assert.match(s,/const load=createLoadQueue\(options=>loadNow\(options\)\)/);
+ assert.match(s,/const load=createLoadQueue\(options=>loadNow\(options\)(,mergeLoadOptions)?\)/);
  assert.match(s,/notice\(successMessage\);\s*if\(refreshWorkspace\)await load\(\);/);
+});
+test('queued callers with different options share one follow-up read that covers all of them',async()=>{
+ const seen=[];let release;
+ const load=createLoadQueue(options=>{seen.push(options);return seen.length===1?new Promise(r=>{release=r;}):Promise.resolve();},
+  (a,b)=>({groups:[...new Set([...(a.groups||[]),...(b.groups||[])])]}));
+ const first=load({groups:['a']});
+ const b=load({groups:['b']}),c=load({groups:['c']});
+ assert.strictEqual(b,c);
+ release();await first;await b;
+ assert.deepEqual(seen,[{groups:['a']},{groups:['b','c']}]);
 });
