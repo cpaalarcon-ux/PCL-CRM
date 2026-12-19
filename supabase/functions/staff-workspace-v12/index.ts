@@ -652,6 +652,19 @@ async function action(id:any,p:any){
    return {...filterActionWorkspace(scopeWorkspaceRecords(filterWorkspaceAccess(w,areas),a.category_code,a.staff_id),off),release:'v12-uat-individual-area-access-v2',workspace_modules:modules===null?['work_history','document_history']:[...modules]};
    });
   }
+  // Step 1 of the ERP speed plan: a Partner can measure which lists make the workspace load slow.
+  // It explains the same reads under the caller's own access rules, once, on request; no normal load runs it.
+  if(p.action==='workspace_read_profile'){
+   if(a.category_code!=='PARTNER')fail(403,'Only a Partner can measure the workspace load.');
+   const denied=await restrictedAreas(tx,a.staff_id),off=await restrictedRights(tx,a.staff_id),areas=effectiveStaffAreas(a.category_code,denied);
+   if(!areas.includes('settings'))fail(403,'Only a Partner with Settings access can measure the workspace load.');
+   const started=performance.now(),core=await readWorkspace(tx,a,workspaceModules(['work_history']),areas,off,{explain:true});
+   const suite=await suiteRead(tx,areas,off,{explain:true});
+   const proposalsStarted=performance.now();if(areas.includes('clients'))await proposalsRead(tx);const proposalsMs=Math.round(performance.now()-proposalsStarted);
+   const profile={measured_at:new Date().toISOString(),elapsed_ms:Math.round(performance.now()-started),core,suite,proposals_ms:proposalsMs};
+   try{console.info('PCL_WORKSPACE_LIST_TIMING',JSON.stringify({core_ms:core.total_ms,suite_ms:suite.total_ms,proposals_ms:proposalsMs,core_top:core.lists.slice(0,8),suite_top:suite.lists.slice(0,8),shared:core.shared}));}catch{/* diagnostics only */}
+   return profile;
+  }
   let actorRights:Promise<string[]>|undefined;
   const loadActorRights=()=>actorRights??=restrictedRights(tx,a.staff_id);
   const run=async(p:any):Promise<any>=>{

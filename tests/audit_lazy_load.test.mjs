@@ -1,0 +1,27 @@
+// Step 1 of the ERP speed plan: Audit & Assurance and Forensic screens are not part of the main workspace download.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+
+const read=file=>readFileSync(new URL('../'+file,import.meta.url),'utf8');
+function staticGraph(entry){
+ const seen=new Set(),walk=file=>{
+  if(seen.has(file))return;seen.add(file);
+  for(const m of read(file).matchAll(/^\s*(?:import|export)\s[^'"]*?from\s*['"]\.\/([^'"?]+)/gm))walk(m[1]);
+ };
+ walk(entry);return seen;
+}
+
+test('the main workspace does not statically import any Audit or Forensic screen',()=>{
+ const graph=[...staticGraph('staff-pilot.mjs')];
+ assert.deepEqual(graph.filter(f=>/^staff-(audit|forensic)/.test(f)&&f!=='staff-audit-lock.mjs'),[]);
+});
+
+test('Audit loads on first opening and Forensic on first forensic button',()=>{
+ const pilot=read('staff-pilot.mjs'),suite=read('staff-suite.mjs');
+ assert.match(pilot,/import\('\.\/staff-audit\.mjs\?/);
+ assert.match(pilot,/render:\(\)=>auditUI\?auditUI\.render\(\):/);
+ assert.match(pilot,/handle:b=>auditUI\?auditUI\.handle\(b\):false/);
+ assert.match(suite,/import\('\.\/staff-forensic\.mjs\?/);
+ assert.match(suite,/if\(!String\(action\|\|''\)\.startsWith\('forensic-'\)\)return false;/);
+});

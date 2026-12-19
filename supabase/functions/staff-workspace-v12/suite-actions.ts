@@ -1,4 +1,5 @@
 import {letterPdf,letterDetails} from './letter-pdf.mjs';
+import {explainTag,listTimings} from './workspace-read-profile.mjs';
 import {invoicePdf,invoiceTotals,receiptPdf,statementPdf,executiveFileName} from './invoice-pdf.mjs';
 import {invoicePreviousOutstanding,invoicePaymentSummary} from './invoice-payment-summary.mjs';
 import {automaticBreakMinutes,lateClockIn} from './attendance-rules.mjs';
@@ -50,11 +51,12 @@ export async function broughtForward(tx:any,i:any){
   from erp_private.invoices x where x.client_id=${i.client_id} and x.firm_id=${i.firm_id} and x.status='Posted' and x.deleted_at is null and x.invoice_id<>${i.invoice_id}`)[0];
  return round(Number(r?.bf||0));
 }
-export async function suiteRead(tx:any,areas:string[]|null=null,off:string[]=[]){
+export async function suiteRead(tx:any,areas:string[]|null=null,off:string[]=[],options:{explain?:boolean}={}){
  const allowed=(area:string,right?:string)=>(areas===null||areas.includes(area))&&(!right||!off.includes(right));
  const leads=allowed('leads','lead.view'),rates=allowed('billing_wip')&&allowed('settings','settings.view'),client=allowed('clients'),finance=allowed('billing_wip'),contacts=allowed('clients','contacts.view'),kyc=allowed('clients','kycfile.view'),tax=allowed('projects','taxwork.view'),time=allowed('time_hr'),comms=allowed('communications');
  const invoices=allowed('billing_wip','invoice.view'),payments=allowed('billing_wip','receipt.view'),fees=allowed('billing_wip','fee.view'),wip=allowed('billing_wip','wip.view');
- const [r]=await tx`select jsonb_build_object(
+ const q=options.explain?explainTag(tx):tx;
+ const rows=await q`select jsonb_build_object(
  'leads',case when ${leads}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select l.*,a.archived_at from erp_private.leads l left join erp_private.lead_archives a using(lead_id) where l.deleted_at is null order by l.created_at desc)x) else '[]'::jsonb end,
  'rates',case when ${rates}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.tax_rates where deleted_at is null order by effective_from desc limit 300)x) else '[]'::jsonb end,
  'tax_profiles',case when ${client}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.client_tax_profiles where deleted_at is null order by effective_from desc)x) else '[]'::jsonb end,
@@ -89,7 +91,9 @@ export async function suiteRead(tx:any,areas:string[]|null=null,off:string[]=[])
  'credentials',case when ${time}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.staff_credentials where deleted_at is null order by expiry_date limit 1000)x) else '[]'::jsonb end,
  'reviews',case when ${time}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.performance_reviews order by created_at desc limit 300)x) else '[]'::jsonb end,
  'tickets',case when ${comms}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.support_tickets where deleted_at is null order by created_at desc limit 300)x) else '[]'::jsonb end
- ) as suite`;return r.suite;}
+ ) as suite`;
+ if(options.explain)return listTimings(rows);
+ return rows[0].suite;}
 
 export async function suiteAction(tx:any,a:any,p:any):Promise<any>{
  if(p.action==='fee_schedule_add'){
