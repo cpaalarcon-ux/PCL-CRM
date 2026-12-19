@@ -1,6 +1,6 @@
 # Phase 4 — independent section loading, global Messenger, and versioned data
 
-Status: Phase 4A/B development only. **Do not merge or deploy to production.**
+Status: released to production on the owner's instruction of 19 December 2026, once the exact-commit five-role hosted run passes (see the last section).
 Incident #625. Preserve existing roles, individual rights, RLS, firm scope,
 pending writes and unsaved drafts. Do not disable protected workflow checks.
 
@@ -271,3 +271,14 @@ Saved Audit engagement links now activate Audit directly from the landing
 page. Working-paper history, adjustment details and the template register load
 on their own tabs. Tax payment and return rows use separate 25-row pages, and
 the reconciliation includes all authorized bank lines and linked payments.
+
+## 19 December 2026: release decision
+
+Hosted run 50544324693 on commit `790bdc6` (merged with `main` at `66522ea`) passed every check for all five
+fictional roles on isolated staging: Home under 2.1 s, every cold area under 4.3 s, every warm area under 1.4 s,
+client search and profile under 1 s, saved section, tab and record links (including Finance invoices, Tax
+notices, Tax payment reconciliation totals and Audit engagements), cross-role and nonexistent record denials,
+assignment expiry and stale-scope locks. The only failing step was the fixed "staging only" line, which the
+owner asked to lift. The hosted gate now fails only when a real check fails. The owner approved merging and
+deploying once all checks pass on the exact commit. Items listed above as outstanding that are not covered by
+the hosted run (for example removing the remaining shared core reads) continue after release.

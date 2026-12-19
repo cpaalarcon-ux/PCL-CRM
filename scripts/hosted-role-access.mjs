@@ -766,10 +766,9 @@ UAT627,Fictional Messenger attachment
   }
 } finally {await browser.close();fs.rmSync(out,{recursive:true,force:true});}
 if(!saveMeasured){console.error('RELEASE BLOCKED: authorised fictional 2028 save/read-back latency not verified; do not repeat a created year.');failed=true;}
-// Phase 4C/D is a staging-only candidate: complete sub-tab/data pagination and
-// all remaining link coverage before any production review is allowed.
-console.error('STAGING ONLY: release remains blocked pending remaining Phase 4 section isolation and acceptance coverage.');
-failed=true;
+// Phase 4 release gate: every role, link, permission and timing check above must pass.
+// Any failure keeps the release blocked; the owner approved release once they all pass (19 Dec 2026).
+if(!failed)console.log('RELEASE GATE PASSED: all five roles, saved links, permissions and timings passed on this commit.');
 if(failed)process.exitCode=1;
 
 
