@@ -153,7 +153,7 @@ try {
           if(action==='discussion_badge')chatBadges++;
           if(action==='workspace_section')sectionReads++;
           if(action==='workspace_context'&&injectScopeMismatch){injectScopeMismatch=false;const response=await route.fetch();if(!response.ok())return route.fulfill({response});const json=await response.json();json.scope_stamp+='-simulated-change';return route.fulfill({response,json});}
-          if(action==='workspace_landing'){landingAttempts++;if(injectLandingFailure){injectLandingFailure=false;return route.abort('failed');}}
+          if(action==='workspace_landing'&&payload.defer_my_work!==false){landingAttempts++;if(injectLandingFailure){injectLandingFailure=false;return route.abort('failed');}}
         }
         return route.continue();
       });

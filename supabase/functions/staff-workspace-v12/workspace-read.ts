@@ -3,7 +3,7 @@ import {canUseAction,hasVisibleActionGroup} from './staff-action-rights.mjs';
 import {measureWorkspaceRead} from './workspace-read-performance.mjs';
 import {explainTag,listTimings} from './workspace-read-profile.mjs';
 
-export async function readWorkspaceLanding(tx:any,a:any,requestedFirm?:string,landingData?:any){
+export async function readWorkspaceLanding(tx:any,a:any,requestedFirm?:string,landingData?:any,deferMyWork=false){
  const base=landingData||(await measureWorkspaceRead(a.category_code,'landing_context',()=>tx`select
    erp_private.uat_scope_enabled() as uat_client_scope,
    array(select area_code from erp_private.staff_area_restrictions where staff_id=${a.staff_id}) as denied_areas,
@@ -14,7 +14,8 @@ export async function readWorkspaceLanding(tx:any,a:any,requestedFirm?:string,la
    .filter(area=>hasVisibleActionGroup(a.category_code,area,base.denied_rights));
  const firm_id=base.firms.find((f:any)=>f.firm_id===requestedFirm)?.firm_id||null;
  let my_work=null;
- if(allowed_areas.includes('projects')&&!base.denied_rights.includes('task.view')){
+ const canReadMyWork=allowed_areas.includes('projects')&&!base.denied_rights.includes('task.view');
+ if(canReadMyWork&&!deferMyWork){
   const tasks=await measureWorkspaceRead(a.category_code,'landing_tasks',()=>tx`with assigned as materialized (
     select task_id,task_name,status,due_at,project_id from erp_private.tasks
     where assigned_to=${a.staff_id} and deleted_at is null and status not in ('Completed','Cancelled')
@@ -38,7 +39,7 @@ export async function readWorkspaceLanding(tx:any,a:any,requestedFirm?:string,la
  }
  const can_open_messenger=allowed_areas.includes('communications')&&canUseAction(base.denied_rights,{action:'discussion_list'});
  return {me:{staff_id:a.staff_id,login_id:a.login_id,full_name:a.full_name,category_code:a.category_code,allowed_areas,restricted_rights:base.denied_rights,can_open_messenger},
-  uat_client_scope:base.uat_client_scope,firms:base.firms,firm_id,my_work};
+  uat_client_scope:base.uat_client_scope,firms:base.firms,firm_id,my_work,...(deferMyWork&&canReadMyWork?{my_work_pending:true}:{})};
 }
 
 // Materialize the *same* RLS-filtered active parent relations once. The

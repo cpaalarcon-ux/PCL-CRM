@@ -10,8 +10,10 @@ const date=new Intl.DateTimeFormat('en-GB',{timeZone:'Africa/Nairobi',day:'numer
 const url=(name,value)=>'#'+new URLSearchParams({[name]:value});
 const link=(hash,label,classes)=>`<a class="${classes}" data-open-workspace href="${esc(hash)}">${label}</a>`;
 
-function paintWork(work){
+function paintWork(work,{pending=false,failed=false}={}){
  const details=link('#view=home','Open full dashboard','link');
+ if(pending)return `<section class="card"><h2>My Work</h2><p role="status">Loading your work summary…</p>${details}</section>`;
+ if(failed)return `<section class="card"><h2>My Work</h2><p role="status">Could not load your work summary.</p><button type="button" data-landing-work-retry>Retry</button> ${details}</section>`;
  if(!work)return `<section class="card"><h2>My workspace</h2>${details}</section>`;
  const rows=work.tasks.map(t=>`<div class="home-exception-row"><div><b>${esc(t.task_name)}</b><small>${esc(t.project_name)} · ${esc(t.status)} · ${t.due_at?esc(date.format(new Date(t.due_at))):'No due date'}</small></div>${link(url('task',t.task_id),'Open task','link')}</div>`).join('');
  return `<section class="home-summary-metrics" aria-label="My work summary">
@@ -30,7 +32,7 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
  const events=new AbortController();
  const hiddenUntilOpen=[$('.workspace-search')];
  let messengerModule,messengerContext,messenger;
- let data,stopWatching,accessTimer,heartbeatTimer,attendance=null,changingFirm=0,opening=false,accessBlocked=false;
+ let data,workRead,stopWatching,accessTimer,heartbeatTimer,attendance=null,changingFirm=0,opening=false,accessBlocked=false;
  const session=createStaffSession({storage:localStorage,send,onEnd:message=>{
   clearWorkspaceTiming();
   messengerModule?.releaseGlobalMessenger(messengerContext);
@@ -117,8 +119,26 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
  async function trackPresence(){
   if(!opening&&session.active)try{attendance=(await request({action:'presence_heartbeat'})).attendance;}catch{/* Presence can recover on the next heartbeat. */}
  }
+ function paintWorkSummary(failed=false){
+  $('#content').innerHTML=paintWork(data.my_work,{pending:!failed&&data.my_work_pending,failed});
+ }
+ async function loadWorkSummary(){
+  const before=data;
+  if(!before.my_work_pending||workRead===before||opening||events.signal.aborted||accessBlocked)return;
+  workRead=before;
+  paintWorkSummary();
+  try{
+   const next=await request({action:'workspace_landing',firm_id:before.firm_id||undefined,defer_my_work:false});
+   if(data!==before||events.signal.aborted||accessBlocked)return;
+   if(before.access_context&&!sameAccessContext(before.access_context,next.access_context)){lockLandingAccess();return;}
+   data={...before,my_work:next.my_work,my_work_pending:false};
+   if(!opening)paintWorkSummary();
+  }catch{
+   if(data===before&&!opening&&!events.signal.aborted&&!accessBlocked)paintWorkSummary(true);
+  }finally{if(workRead===before)workRead=null;}
+ }
  function paint(){
-  const {me,firms,firm_id,uat_client_scope,my_work}=data,areas=WORKSPACE_AREAS.filter(item=>me.allowed_areas.includes(item.area));
+  const {me,firms,firm_id,uat_client_scope}=data,areas=WORKSPACE_AREAS.filter(item=>me.allowed_areas.includes(item.area));
   $('#roleLabel').textContent=`${WORKSPACE_ROLES[me.category_code]} · ${me.login_id}`;
   $('#greeting').textContent='My workspace';
   $('#account').innerHTML=`<span>${esc(me.full_name)}</span><button type="button" data-landing-signout>Sign out</button>`;
@@ -132,7 +152,7 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
   $('#areasHome').hidden=true;
   $('#sideNav').innerHTML=`<a class="side-item" href="#view=home" aria-current="page"><span class="side-icon" aria-hidden="true">⌂</span><span class="side-label">Home</span></a>`+areas.map(a=>link(url('view',a.view),`<span class="side-icon" aria-hidden="true">${a.icon}</span><span class="side-label">${esc(a.title)}</span>`,'side-item')).join('');
   $('#nav').innerHTML=areas.length?'':'<p class="empty">No workspace areas are assigned to this account.</p>';
-  $('#content').innerHTML=paintWork(my_work);
+  paintWorkSummary();
  }
  async function openSection(hash,signOut=false,openMessenger=false){
   if(opening||events.signal.aborted||accessBlocked||!session.check())return;
@@ -159,6 +179,8 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
    opening=false;
    watchActivity();
    void startMessenger();
+   if(data.my_work&&!$('#landingMyWork'))paintWorkSummary();
+   void loadWorkSummary();
    const needsRefresh=error?.phase==='module-import'||error?.code==='RELEASE_MISMATCH';
    notice((error?.code==='RELEASE_MISMATCH'?'A PCL Nexus update is available. Refresh to open your workspace.':openMessenger?'PCL Messenger could not load. You can stay on Home or retry.':'This workspace area could not load. You can stay on Home or retry.')+' Support code: '+code,true);
    const retry=document.createElement('button');
@@ -169,7 +191,7 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
   }
  }
 
- data=await request({action:'workspace_landing'});
+ data=await request({action:'workspace_landing',defer_my_work:true});
  if(data.access_context)void clearOwnedWorkspaceCaches(data.access_context.build);
  if(events.signal.aborted)return {end:()=>{}};
  // Canonical Home address; opening the global Messenger must not navigate.
@@ -183,13 +205,14 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
  notice('');
  const options={capture:true,signal:events.signal};
  document.addEventListener('click',event=>{
-  const control=event.target.closest?.('[data-open-workspace],[data-landing-signout],[data-landing-messenger],#navToggle,#navBackdrop,#areasHome,#sideNav a[aria-current]');
+  const control=event.target.closest?.('[data-open-workspace],[data-landing-signout],[data-landing-messenger],[data-landing-work-retry],#navToggle,#navBackdrop,#areasHome,#sideNav a[aria-current]');
   if(!control||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
   event.preventDefault();
   event.stopImmediatePropagation();
   if(control.id==='navToggle'){setNav(!document.body.classList.contains('nav-open'));return;}
   if(control.id==='navBackdrop'){setNav(false);return;}
   if(control.hasAttribute('data-landing-messenger')){void startMessenger(true);return;}
+  if(control.hasAttribute('data-landing-work-retry')){void loadWorkSummary();return;}
   if(control.id==='areasHome'||control.matches('#sideNav a[aria-current]')){setNav(false);$('#areasLauncher').scrollIntoView?.();return;}
   if(control.hasAttribute('data-landing-signout')){
    if(attendance?.clock_in&&!attendance.clock_out)void openSection('#view=home',true);
@@ -207,13 +230,14 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
   const sequence=++changingFirm;
   if(opening)return;
   try{
-   const next=await request({action:'workspace_landing',firm_id:event.target.value});
+   const next=await request({action:'workspace_landing',firm_id:event.target.value,defer_my_work:true});
    if(sequence!==changingFirm||events.signal.aborted||accessBlocked)return;
    if(data.access_context&&!sameAccessContext(data.access_context,next.access_context)){lockLandingAccess();return;}
    data=next;
    if(!next.me.can_open_messenger)messengerModule?.releaseGlobalMessenger(messengerContext);
    paint();
    void startMessenger();
+   void loadWorkSummary();
    notice('');
   }catch(error){
    if(sequence!==changingFirm||events.signal.aborted)return;
@@ -233,7 +257,7 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
  // An explicit saved link must not depend on animation frames: they may
  // be suspended in a background tab. Home still activates no sections
  // unless the address explicitly requests one.
- queueMicrotask(openRequestedArea);
+ queueMicrotask(()=>{openRequestedArea();void loadWorkSummary();});
  return {end:()=>{if(!events.signal.aborted)session.end();}};
 }
 
