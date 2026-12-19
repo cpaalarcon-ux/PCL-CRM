@@ -62,16 +62,16 @@ insert into erp_private.staff_capabilities(staff_id,capability)
  where role in ('PARTNER','MANAGER') on conflict do nothing;
 
 insert into erp_private.clients(client_id,company_name,record_status,service_status,client_category,legal_structure,legal_subtype,
- year_end_month,year_end_day,owner_staff_id,is_uat_fixture)
+ legal_entity_type,entity_evidence,year_end_month,year_end_day,owner_staff_id,is_uat_fixture)
  values ('f1c4538f-f94f-4834-86e2-223ad034082d','UAT Fictional Mlima Hardware Limited','Existing','Active','Corporate',
- 'Limited Company','Private Limited Company',12,31,'62700000-0000-4000-8000-000000000001',true) on conflict (client_id) do nothing;
+ 'Limited Company','Private Limited Company','Limited company','Fictional staging fixture',12,31,'62700000-0000-4000-8000-000000000001',true) on conflict (client_id) do nothing;
 
 insert into erp_private.client_firm_links(client_id,firm_id)
  values ('f1c4538f-f94f-4834-86e2-223ad034082d','62700000-0000-4000-8000-000000000010') on conflict do nothing;
 
 insert into erp_private.projects(project_id,client_id,handling_firm_id,project_name,service_code,status,owner_staff_id)
  values ('5de54ecc-7972-40d4-8ab9-1de0b5b950f1','f1c4538f-f94f-4834-86e2-223ad034082d','62700000-0000-4000-8000-000000000010',
- 'UAT Fictional Mlima bookkeeping','ACC-BOOK','Active','62700000-0000-4000-8000-000000000001') on conflict (project_id) do nothing;
+ 'UAT Fictional Mlima bookkeeping','ACC-BOOK','Draft','62700000-0000-4000-8000-000000000001') on conflict (project_id) do nothing;
 
 insert into erp_private.project_assignments(project_id,staff_id,handling_firm_id,role_on_job)
  select '5de54ecc-7972-40d4-8ab9-1de0b5b950f1',staff,'62700000-0000-4000-8000-000000000010',role

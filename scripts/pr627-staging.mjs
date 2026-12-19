@@ -7,7 +7,6 @@ import {build,loadEnvironment} from './build-site.mjs';
 
 export const sharedRef='yfjiculexbzpkvtapudk';
 export const branchRef='hvtgweqbkhkqfzcujvfe';
-export const branchName='pr-627-isolated-staging';
 export const origin='http://127.0.0.1:4180';
 const releaseBase='66522ea4f6460d261e813eb59f57b63607739d22';
 
@@ -63,13 +62,19 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   fs.writeFileSync(file,JSON.stringify({name:'staging',project_ref:branchRef,publishable_key:publishable}));
   fs.appendFileSync(process.env.GITHUB_ENV,`PROJECT_REF=${branchRef}\nPCL_STAGING_ENV_FILE=${file}\nPCL_STAGING_PUBLIC_KEY=${publishable}\n`);
   if(process.argv.includes('--deploy')){
-   const vars=execFileSync('supabase',['--experimental','branches','get',branchName,'--project-ref',sharedRef,'-o','env'],{encoding:'utf8',stdio:['ignore','pipe','ignore']});
-   const read=name=>vars.match(new RegExp(`^${name}=(.*)$`,'m'))?.[1].trim().replace(/^["']|["']$/g,'');
-   const uri=read('POSTGRES_URL')||read('POSTGRES_URL_NON_POOLING');
-   if(!uri)throw Error('Isolated staging database connection is missing');
-   const db=new URL(uri);
-   if(db.hostname.endsWith('.pooler.supabase.com')&&db.username===`postgres.${branchRef}`)db.port='5432';
-   else if(db.hostname!==`db.${branchRef}.supabase.co`)throw Error('Unexpected isolated staging database connection');
+   const config=await fetch(`https://api.supabase.com/v1/branches/${branchRef}`,{
+    headers:{Authorization:`Bearer ${process.env.SUPABASE_ACCESS_TOKEN}`}
+   });
+   if(!config.ok)throw Error(`Could not retrieve isolated branch connection details (HTTP ${config.status})`);
+   const database=await config.json();
+   if(database.ref!==branchRef||!database.db_pass)throw Error('Isolated staging database connection is missing');
+   const pooler=await fetch(`https://api.supabase.com/v1/projects/${branchRef}/config/database/pooler`,{
+    headers:{Authorization:`Bearer ${process.env.SUPABASE_ACCESS_TOKEN}`}
+   });
+   const pools=pooler.ok?await pooler.json():[];
+   const primary=pools.find(x=>x.database_type==='PRIMARY'&&x.db_host?.endsWith('.pooler.supabase.com')&&['postgres',`postgres.${branchRef}`].includes(x.db_user));
+   const db=new URL(primary?`postgresql://postgres.${branchRef}@${primary.db_host}:5432/postgres`:`postgresql://postgres@db.${branchRef}.supabase.co:5432/postgres`);
+   db.password=encodeURIComponent(database.db_pass);
    db.searchParams.set('sslmode','require');
    const admin=keys.find(k=>k.name==='service_role')?.api_key||keys.find(k=>k.type==='secret'&&k.api_key?.startsWith('sb_secret_'))?.api_key;
    if(!admin)throw Error('Isolated staging Auth admin credential not found');
