@@ -25,7 +25,7 @@ const groups=[
  ['priorbilling','billing_wip','Billing from the previous system',leaders,{view:['prior_billing_batches','prior_billing_client','prior_billing_pdf','prior_billing_list'],create:['prior_billing_stage','prior_receipt_add'],approve:['prior_billing_decide'],reverse:['prior_receipt_reverse']},{approve:['PARTNER']}],
  ['journal','projects','Journals and opening balances',staff,{
   view:['ledger_journal_read','ledger_account_read','ledger_year_close_read','record_comment_list'],
-  create:['ledger_journal_save','ledger_year_close_prepare','record_comment_add','ledger_opening_propose','ledger_import_commit','ledger_generate_sources','ledger_period_import_create','ledger_payroll_create','ledger_payroll_journal_create','ledger_depreciation_create','ledger_stock_propose','ledger_withholding_create','ledger_supplier_build'],
+  create:['ledger_journal_save','ledger_year_close_prepare','record_comment_add','ledger_opening_propose','ledger_import_commit','ledger_generate_sources','ledger_period_import_create','ledger_payroll_create','ledger_payroll_journal_create','ledger_depreciation_create','ledger_stock_propose','ledger_withholding_create','ledger_tax_transfer_create','ledger_tax_penalty_create','ledger_supplier_build'],
   edit:['ledger_journal_metadata','ledger_journal_line_fix','ledger_journal_refresh'], submit:['ledger_journal_submit'],
   review:['ledger_journal_check'],post:['ledger_journal_review'],reverse:['ledger_reverse','sales_amend_prepare','sales_legacy_prepare'],
  },{review:[...leaders,'SUPERVISOR'],post:leaders,reverse:leaders}],
@@ -55,6 +55,9 @@ const groups=[
  ['itaxcheck','clients','iTax checks (KRA balances and TCC)',staff,{view:['itax_checks_read'],create:['itax_check_save']}],
  ['itaxcode','projects','iTax internal codes (compliance clients)',staff,{view:['internal_code_list','internal_code_reveal'],edit:['internal_code_change']}],
  ['returnsstrip','clients','Client returns strip (obligations and filings)',staff,{view:['client_returns_read']}],
+ ['taxarea','projects','Client tax area and compliance calendar (read only)',staff,{view:['tax_area_read','tax_calendar_read','tax_return_form_read','tax_report_read','tax_alerts_read','tax_instalment_plan_read']}],
+ ['taxalert','projects','Send red tax alerts to client owners and tax leads',leaders,{create:['tax_alerts_notify']}],
+ ['taxpay','projects','Tax payments linked to returns',staff,{view:['tax_payments_read'],create:['tax_payment_link'],edit:['tax_payment_unlink']}],
  ['setupimport','clients','Bulk import of set-up data',leaders,{view:['setup_import_list'],create:['setup_import_stage'],review:['setup_import_confirm']}],
  ['readiness','clients','Client readiness confirmations',staff,{view:['client_readiness_queue','client_readiness_export','client_readiness_preview'],submit:['client_readiness_submit']},{submit:['ASSISTANT','SUPERVISOR']}],
  ['letterref','clients','Engagement letters held in the physical file',leaders,{view:['letter_ref_list'],create:['letter_ref_record','letter_ref_add'],review:['letter_ref_confirm']}],

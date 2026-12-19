@@ -1,7 +1,9 @@
 name: Staging hosted check
 
-# Runs against the live staging site and server after every push to the staging branch, and on demand
-# by pushing any commit to uat/hosted or dispatching the workflow on the release commit on main.
+# Runs against the live staging site and server after every push to the staging branch, again after every
+# successful staging backend deployment from deploy/staging-backend (so the check sees the new server), and on
+# demand by pushing any commit to uat/hosted or dispatching the workflow on the release commit on main.
+# Pull requests into main get the same check as "Staging hosted UAT" inside the Staging backend deploy workflow.
 # It waits for the Cloudflare Pages build, then checks that the
 # page, the server and this commit share one build label, and runs the role and workflow checks when
 # the fictional UAT accounts and client are configured. Fictional data only.
@@ -12,6 +14,9 @@ on:
       - uat/hosted
       # Also on every merge into main, so the production deploy finds this check already green on its commit.
       - main
+  workflow_run:
+    workflows: ['Staging backend deploy']
+    types: [completed]
   workflow_dispatch:
 
 permissions:
@@ -23,10 +28,17 @@ concurrency:
 
 jobs:
   hosted:
+    # After a staging deployment, only when it succeeded and came from a push (pull requests check themselves).
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The deployed commit after a staging deployment; otherwise the commit that started this run.
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -39,9 +51,15 @@ jobs:
           UAT_ASSISTANT_PASSWORD: ${{ secrets.UAT_ASSISTANT_PASSWORD }}
           UAT_MANAGER_LOGIN: ${{ secrets.UAT_MANAGER_LOGIN }}
           UAT_MANAGER_PASSWORD: ${{ secrets.UAT_MANAGER_PASSWORD }}
+          UAT_SUPERVISOR_LOGIN: ${{ secrets.UAT_SUPERVISOR_LOGIN }}
+          UAT_SUPERVISOR_PASSWORD: ${{ secrets.UAT_SUPERVISOR_PASSWORD }}
+          UAT_INTERN_LOGIN: ${{ secrets.UAT_INTERN_LOGIN }}
+          UAT_INTERN_PASSWORD: ${{ secrets.UAT_INTERN_PASSWORD }}
           UAT_PARTNER_LOGIN: ${{ secrets.UAT_PARTNER_LOGIN }}
           UAT_PARTNER_PASSWORD: ${{ secrets.UAT_PARTNER_PASSWORD }}
           UAT_CLIENT_ID: ${{ vars.UAT_CLIENT_ID }}
           UAT_PROJECT_ID: ${{ vars.UAT_PROJECT_ID }}
           UAT_PERIOD_ID: ${{ vars.UAT_PERIOD_ID }}
-        run: node scripts/hosted-uat.mjs
+        run: |
+          node scripts/hosted-role-access.mjs
+          node scripts/hosted-uat.mjs

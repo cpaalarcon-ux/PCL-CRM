@@ -1,19 +1,21 @@
 import {effectiveStaffAreas} from './staff-access-control.mjs';
 import {canUseAction,hasVisibleActionGroup} from './staff-action-rights.mjs';
+import {measureWorkspaceRead} from './workspace-read-performance.mjs';
+import {explainTag,listTimings} from './workspace-read-profile.mjs';
 
 export async function readWorkspaceLanding(tx:any,a:any,requestedFirm?:string){
- const [base]=await tx`select
+ const [base]=await measureWorkspaceRead(a.category_code,'landing_context',()=>tx`select
    erp_private.uat_scope_enabled() as uat_client_scope,
    array(select area_code from erp_private.staff_area_restrictions where staff_id=${a.staff_id}) as denied_areas,
    array(select right_code from erp_private.staff_right_restrictions where staff_id=${a.staff_id}) as denied_rights,
    coalesce((select jsonb_agg(f order by f.firm_code) from
-     (select firm_id,firm_code,legal_name from erp_private.firms where deleted_at is null) f),'[]'::jsonb) as firms`;
+     (select firm_id,firm_code,legal_name from erp_private.firms where deleted_at is null) f),'[]'::jsonb) as firms`);
  const allowed_areas=effectiveStaffAreas(a.category_code,base.denied_areas)
    .filter(area=>hasVisibleActionGroup(a.category_code,area,base.denied_rights));
  const firm_id=base.firms.find((f:any)=>f.firm_id===requestedFirm)?.firm_id||null;
  let my_work=null;
  if(allowed_areas.includes('projects')&&!base.denied_rights.includes('task.view')){
-  const tasks=await tx`select t.task_id,t.task_name,t.status,t.due_at,p.project_name,
+  const tasks=await measureWorkspaceRead(a.category_code,'landing_tasks',()=>tx`select t.task_id,t.task_name,t.status,t.due_at,p.project_name,
     count(*) over ()::int as open_count,
     count(*) filter (where (t.due_at at time zone 'Africa/Nairobi')::date < (now() at time zone 'Africa/Nairobi')::date) over ()::int as overdue_count
    from erp_private.tasks t
@@ -27,7 +29,7 @@ export async function readWorkspaceLanding(tx:any,a:any,requestedFirm?:string){
      when t.status in ('Returned','Blocked','Pending manager') then 1
      when t.status='In Review' then 2 else 3 end,
      t.due_at nulls last,t.task_id
-   limit 5`;
+   limit 5`);
   my_work={open_count:tasks[0]?.open_count??0,overdue_count:tasks[0]?.overdue_count??0,
    tasks:tasks.map(({open_count,overdue_count,...task}:any)=>task)};
  }
@@ -36,9 +38,36 @@ export async function readWorkspaceLanding(tx:any,a:any,requestedFirm?:string){
   uat_client_scope:base.uat_client_scope,firms:base.firms,firm_id,my_work};
 }
 
-// The full workspace read batches the common ERP records into one query.
-export async function readWorkspace(tx:any,a:any){
- const [r]=await tx`select jsonb_build_object(
+// Materialize the *same* RLS-filtered active parent relations once. The
+// old joins checked project/client scope repeatedly for every child dataset.
+// Keep this an invoker query: never use a service-role snapshot or cached grants.
+export async function readWorkspace(tx:any,a:any,modules:ReadonlySet<string>|null=null,areas:string[]|null=null,off:string[]=[],options:{explain?:boolean}={}){
+ const allowed=(area:string,right?:string)=>(areas===null||areas.includes(area))&&(!right||!off.includes(right));
+ const detail=(modules===null||modules.has('work_history'))&&allowed('projects');
+ const history=(modules===null||modules.has('document_history'))&&allowed('projects');
+ const staff=allowed('staff_access','staff.view'),documents=allowed('documents','files.view'),time=allowed('time_hr','timesheet.view'),communications=allowed('communications');
+ const q=options.explain?explainTag(tx):tx;
+ const rows=await q`with workspace_clients as materialized (
+   select c.* from erp_private.clients c where c.deleted_at is null
+ ), workspace_opening_clients as materialized (
+   -- Preserve the invoker's visibility on BOTH ledger relations. Resolve the
+   -- existence check once for the authorized client set, not per client row.
+   select distinct lp.client_id from erp_private.ledger_periods lp
+   join workspace_clients c on c.client_id=lp.client_id
+   join erp_private.ledger_journals lj using(period_id)
+   where lp.starts_on<=(now() at time zone 'Africa/Nairobi')::date
+     and lp.ends_on>=(now() at time zone 'Africa/Nairobi')::date
+     and lj.kind='Opening' and lj.status='Posted'
+ ), workspace_projects as materialized (
+   select p.* from erp_private.projects p join workspace_clients c using(client_id) where p.deleted_at is null
+ ), workspace_tasks as materialized (
+   select t.* from erp_private.tasks t join workspace_projects p using(project_id) where t.deleted_at is null
+ ), workspace_periods as materialized (
+   select w.* from erp_private.project_work_periods w join workspace_projects p using(project_id) where w.status='Open'
+ ), workspace_batch_documents as materialized (
+   select distinct b.document_id from erp_private.workbook_batches b where b.document_id is not null
+ )
+ select jsonb_build_object(
  'me',jsonb_build_object('staff_id',${a.staff_id}::text,'login_id',${a.login_id}::text,'full_name',${a.full_name}::text,'category_code',${a.category_code}::text,'sees_time_budget',erp_private.sees_time_budget()),
  'uat_client_scope',erp_private.uat_scope_enabled(),
  'legal_structure_types',(select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select structure,subtype,engine_family,kyc_entity_type,sort_order,retired,sacco_type from erp_private.legal_structure_types order by structure,sort_order) rows),
@@ -49,25 +78,31 @@ export async function readWorkspace(tx:any,a:any){
  case when ${a.category_code}::text='PARTNER' then invoice_signatory_name end as invoice_signatory_name,
  exists(select 1 from erp_private.firm_logos l where l.firm_id=erp_private.firms.firm_id) as has_logo from erp_private.firms where deleted_at is null order by firm_code) rows),
  'clients',(select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select c.client_id,c.company_name,c.kra_pin,c.primary_sector,c.branch_location,c.client_category,c.accepts_new_engagements,c.record_status,c.service_status,erp_private.client_status_of(c.service_status,c.record_status) client_status,c.comm_access_level,c.lifecycle_reason,c.lifecycle_changed_at,(select m.full_name from erp_private.staff_members m where m.staff_id=c.lifecycle_changed_by) lifecycle_changed_by_name,c.archive_reason,c.archived_at,c.doc_request_contact_id,c.report_delivery_contact_id,c.legal_entity_type,c.legal_structure,c.legal_subtype,c.legal_structure_note,c.legal_structure_changed_at,(select m.full_name from erp_private.staff_members m where m.staff_id=c.legal_structure_changed_by) legal_structure_changed_by_name,c.entity_evidence,c.year_end_month,c.year_end_day,c.predecessor_client_id,c.incorporation_date,c.is_pie,c.sme_audit_exempt,c.audit_requested,c.missing_fields,c.opening_balance_status,c.opening_balance_note,
-  exists(select 1 from erp_private.ledger_periods lp join erp_private.ledger_journals lj using(period_id) where lp.client_id=c.client_id and lp.starts_on<=(now() at time zone 'Africa/Nairobi')::date and lp.ends_on>=(now() at time zone 'Africa/Nairobi')::date and lj.kind='Opening' and lj.status='Posted') has_opening_balance, c.revision
-  from erp_private.clients c where c.deleted_at is null order by c.company_name limit 1000) rows),
- 'projects',(select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select p.project_id,p.client_id,p.handling_firm_id,p.project_name,p.service_code,p.status,p.client_hold,erp_private.onboarding_project_hold(p.project_id)::text onboarding_hold_on,p.tax_master,p.revision from erp_private.projects p join erp_private.clients c using(client_id) where p.deleted_at is null and c.deleted_at is null order by p.created_at desc limit 500) rows),
- 'tasks',(select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select t.task_id,t.project_id,t.assigned_to,t.task_name,t.description,t.due_at,t.status,t.blocked_reason,t.revision,t.requires_document,t.period_start,t.period_end,t.template_key,t.filing_date,t.task_type_id,(select e.expected_hours from erp_private.task_expected_hours e where e.task_id=t.task_id) expected_hours,(case when exists(select 1 from erp_private.task_expected_hours e where e.task_id=t.task_id) then erp_private.task_logged_hours(t.task_id) end) logged_hours,erp_private.task_work_seconds(t.task_id) work_seconds,(select rp.review_pool_status from erp_private.task_review_pool rp where rp.task_id=t.task_id) review_pool_status,t.iso_week_year,t.iso_week_number from erp_private.tasks t join erp_private.projects p using(project_id) join erp_private.clients c using(client_id) where t.deleted_at is null and p.deleted_at is null and c.deleted_at is null order by (t.status in ('Completed','Cancelled')),t.due_at nulls last limit 1000) rows),
- 'documents',(select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select (d.category='Import Sources' or exists(select 1 from erp_private.workbook_batches wb where wb.document_id=d.document_id)) is_import_source,exists(select 1 from erp_private.workbook_batches wb where wb.document_id=d.document_id) has_import_history,d.document_id,d.doc_ref,d.client_id,d.handling_firm_id,d.project_id,d.task_id,d.category,d.import_purpose,d.file_name,d.file_size_bytes,d.version,d.is_locked,d.uploaded_at,d.uploaded_by,d.archived_at,d.archive_reason,d.retention_class,d.keep_until,d.file_removed_at,d.source_type,d.confidentiality,d.communication_id from erp_private.documents d join erp_private.clients c on c.client_id=d.client_id left join erp_private.projects p on p.project_id=d.project_id and p.client_id=d.client_id where d.deleted_at is null and c.deleted_at is null and (d.project_id is null or (p.project_id is not null and p.deleted_at is null)) order by d.uploaded_at desc limit 500) rows),
- 'staff',(select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select staff_id,staff_identifier,login_id,full_name,category_code,employment_type,billing_status,branch_location,contract_start_date,contract_end_date,access_status,revision from erp_private.staff_members where deleted_at is null order by full_name limit 500) rows),
- 'staff_firms',(select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select staff_id,firm_id,scope from erp_private.staff_firm_access where deleted_at is null) rows),
- 'client_firms',(select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select l.client_id,l.firm_id from erp_private.client_firm_links l join erp_private.clients c using(client_id) where l.deleted_at is null and c.deleted_at is null) rows),
- 'assignments',(select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select a.project_id,a.staff_id,a.start_date,a.end_date,a.allocation_percentage from erp_private.project_assignments a join erp_private.projects p using(project_id) join erp_private.clients c using(client_id) where a.deleted_at is null and p.deleted_at is null and c.deleted_at is null) rows),
- 'work_periods',(select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select w.* from erp_private.project_work_periods w join erp_private.projects p using(project_id) join erp_private.clients c using(client_id) where w.status='Open' and p.deleted_at is null and c.deleted_at is null order by w.starts_on desc limit 500) rows),
- 'work_period_tasks',(select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select l.* from erp_private.work_period_tasks l join erp_private.project_work_periods w using(work_period_id) join erp_private.projects p using(project_id) join erp_private.clients c using(client_id) where w.status='Open' and p.deleted_at is null and c.deleted_at is null) rows),
+  exists(select 1 from workspace_opening_clients oc where oc.client_id=c.client_id) has_opening_balance, c.revision
+  from workspace_clients c order by c.company_name limit 1000) rows),
+ 'projects',(select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select p.project_id,p.client_id,p.handling_firm_id,p.project_name,p.service_code,p.status,p.client_hold,erp_private.onboarding_project_hold(p.project_id)::text onboarding_hold_on,p.tax_master,p.revision from workspace_projects p order by p.created_at desc limit 500) rows),
+ -- Match the existing STABLE, SECURITY INVOKER task_work_seconds(uuid)
+ -- calculation exactly, using the already RLS-authorized task row instead of
+ -- invoking another RLS-filtered tasks lookup for every returned task.
+ 'tasks',(select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select t.task_id,t.project_id,t.assigned_to,t.task_name,t.description,t.due_at,t.status,t.blocked_reason,t.revision,t.requires_document,t.period_start,t.period_end,t.template_key,t.filing_date,t.task_type_id,eh.expected_hours,(case when eh.task_id is not null then erp_private.task_logged_hours(t.task_id) end) logged_hours,(t.work_seconds+case when t.status='In Progress' then round(erp_private.working_seconds(t.work_started_at,now())) else 0 end)::integer work_seconds,(select rp.review_pool_status from erp_private.task_review_pool rp where rp.task_id=t.task_id) review_pool_status,t.iso_week_year,t.iso_week_number from workspace_tasks t left join erp_private.task_expected_hours eh using(task_id) order by (t.status in ('Completed','Cancelled')),t.due_at nulls last limit 1000) rows),
+ 'documents',case when ${documents}::boolean then (select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select (d.category='Import Sources' or bd.document_id is not null) is_import_source,(bd.document_id is not null) has_import_history,d.document_id,d.doc_ref,d.client_id,d.handling_firm_id,d.project_id,d.task_id,d.category,d.import_purpose,d.file_name,d.file_size_bytes,d.version,d.is_locked,d.uploaded_at,d.uploaded_by,d.archived_at,d.archive_reason,d.retention_class,d.keep_until,d.file_removed_at,d.source_type,d.confidentiality,d.communication_id from erp_private.documents d left join workspace_batch_documents bd on bd.document_id=d.document_id join workspace_clients c on c.client_id=d.client_id left join workspace_projects p on p.project_id=d.project_id and p.client_id=d.client_id where d.deleted_at is null and (d.project_id is null or p.project_id is not null) order by d.uploaded_at desc limit 500) rows) else '[]'::jsonb end,
+ 'staff',case when ${staff}::boolean then (select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select staff_id,staff_identifier,login_id,full_name,category_code,employment_type,billing_status,branch_location,contract_start_date,contract_end_date,access_status,revision from erp_private.staff_members where deleted_at is null order by full_name limit 500) rows) else '[]'::jsonb end,
+ 'staff_firms',case when ${staff}::boolean then (select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select staff_id,firm_id,scope from erp_private.staff_firm_access where deleted_at is null) rows) else '[]'::jsonb end,
+ 'client_firms',(select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select l.client_id,l.firm_id from erp_private.client_firm_links l join workspace_clients c using(client_id) where l.deleted_at is null) rows),
+ 'assignments',(select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select a.project_id,a.staff_id,a.start_date,a.end_date,a.allocation_percentage from erp_private.project_assignments a join workspace_projects p using(project_id) where a.deleted_at is null) rows),
+ 'work_periods',case when ${detail}::boolean then (select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select w.* from workspace_periods w order by w.starts_on desc limit 500) rows) else '[]'::jsonb end,
+ 'work_period_tasks',case when ${detail}::boolean then (select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select l.* from erp_private.work_period_tasks l join workspace_periods w using(work_period_id)) rows) else '[]'::jsonb end,
  'services',(select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select service_code,service_name from erp_private.services where is_active order by service_name) rows),
  'sectors',(select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select sector_id,name,parent_id from erp_private.sectors where deleted_at is null order by name) rows),
  'candidates',(select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select * from erp_private.assignment_candidates()) rows),
- 'schedules',(select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select s.* from erp_private.project_schedules s join erp_private.projects p using(project_id) join erp_private.clients c using(client_id) where s.deleted_at is null and p.deleted_at is null and c.deleted_at is null) rows),
- 'timesheets',(select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select t.* from erp_private.timesheets t join erp_private.projects p using(project_id) join erp_private.clients c using(client_id) where t.deleted_at is null and p.deleted_at is null and c.deleted_at is null order by t.work_date desc,t.created_at desc limit 1000) rows),
- 'notifications',(select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select n.* from erp_private.notifications n where (n.task_id is null or exists(select 1 from erp_private.tasks nt join erp_private.projects np using(project_id) join erp_private.clients nc using(client_id) where nt.task_id=n.task_id and nt.deleted_at is null and np.deleted_at is null and nc.deleted_at is null)) and not exists(select 1 from erp_private.notification_reads nr where nr.notification_id=n.notification_id and nr.staff_id=${a.staff_id}) order by n.created_at desc limit 50) rows),
- 'task_procedures',(select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select w.task_id,w.project_id,w.profile,w.stage,w.case_id,w.reviewer_id,w.prepared_by,w.closed_at,w.closed_by,w.revision from erp_private.task_procedures w join erp_private.projects p using(project_id) join erp_private.clients c using(client_id) where p.deleted_at is null and c.deleted_at is null) rows),
- 'sales_reviews',(select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select s.reconciliation_id,s.project_id,s.review_type,s.starts_on,s.ends_on,s.status,s.prepared_by,s.revision,s.result from erp_private.sales_reconciliations s join erp_private.projects p using(project_id) join erp_private.clients c using(client_id) where p.deleted_at is null and c.deleted_at is null order by s.ends_on desc limit 100) rows),
- 'task_events',(select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select e.* from erp_private.task_events e join erp_private.tasks t using(task_id) join erp_private.projects p using(project_id) join erp_private.clients c using(client_id) where t.deleted_at is null and p.deleted_at is null and c.deleted_at is null order by e.created_at desc limit 200) rows),
- 'workbook_batches',(select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select b.* from erp_private.workbook_batches b join erp_private.projects p using(project_id) join erp_private.clients c using(client_id) where p.deleted_at is null and c.deleted_at is null and b.archived_at is null order by b.created_at desc limit 200) rows)) as workspace`;return r.workspace;
+ 'schedules',(select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select s.* from erp_private.project_schedules s join workspace_projects p using(project_id) where s.deleted_at is null) rows),
+ 'timesheets',case when ${time}::boolean then (select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select t.* from erp_private.timesheets t join workspace_projects p using(project_id) where t.deleted_at is null order by t.work_date desc,t.created_at desc limit 1000) rows) else '[]'::jsonb end,
+ 'notifications',case when ${communications}::boolean then (select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select n.* from erp_private.notifications n where n.recipient_id=${a.staff_id} and (n.task_id is null or exists(select 1 from workspace_tasks nt where nt.task_id=n.task_id)) and not exists(select 1 from erp_private.notification_reads nr where nr.notification_id=n.notification_id and nr.staff_id=${a.staff_id}) order by n.created_at desc limit 50) rows) else '[]'::jsonb end,
+ 'task_procedures',(select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select w.task_id,w.project_id,w.profile,w.stage,w.case_id,w.reviewer_id,w.prepared_by,w.closed_at,w.closed_by,w.revision from erp_private.task_procedures w join workspace_projects p using(project_id)) rows),
+ 'sales_reviews',(select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select s.reconciliation_id,s.project_id,s.review_type,s.starts_on,s.ends_on,s.status,s.prepared_by,s.revision,s.result from erp_private.sales_reconciliations s join workspace_projects p using(project_id) order by s.ends_on desc limit 100) rows),
+ 'task_events',case when ${detail}::boolean then (select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select e.* from erp_private.task_events e join workspace_tasks t using(task_id) order by e.created_at desc limit 200) rows) else '[]'::jsonb end,
+ 'workbook_batches',case when ${history}::boolean then (select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select b.* from erp_private.workbook_batches b join workspace_projects p using(project_id) where b.archived_at is null order by b.created_at desc limit 200) rows) else '[]'::jsonb end) as workspace`;
+ if(options.explain)return listTimings(rows);
+ return rows[0].workspace;
 }
+

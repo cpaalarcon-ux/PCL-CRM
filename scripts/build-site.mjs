@@ -7,6 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {releaseIdentity} from './release-identity.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const STAGING = JSON.parse(fs.readFileSync(path.join(root, 'environments/staging.json'), 'utf8'));
@@ -63,15 +64,29 @@ export function reachable(entry = ENTRY) {
   return [...seen].sort();
 }
 
-export function build({env, out, file = ''}) {
+// Canonicalize executable asset URLs across the whole reachable module graph; different hand-written
+// query strings for the same file must not create separate JavaScript module instances.
+// Only local files included in this build are rewritten. External URLs and non-executable data are untouched.
+export function stampModuleReferences(source, rel, files, commit) {
+  return source.replace(/(["'`])((?:\.{1,2}\/|\/)?[A-Za-z0-9_\-./]+\.(?:mjs|js|css))(?:\?[^"'\x60\s]*)?\1/g,
+    (whole,quote,ref)=>{
+      const resolved=ref.startsWith('/')?ref.slice(1):path.posix.normalize(path.posix.join(path.posix.dirname(rel),ref));
+      if(!files.has(resolved))return whole;
+      return quote+ref+'?release='+commit+quote;
+    });
+}
+
+export function build({env, out, file = '', commit}) {
   const cfg = loadEnvironment(env, file);
   const production = env === 'production';
+  const release = releaseIdentity({environment:env,commit});
   const staffPath = production ? '/staff' : '/staff-pilot';
   const dist = path.resolve(root, out);
   if (dist === root || !dist.startsWith(root + path.sep)) throw new Error('The output directory must be a new folder inside the repository.');
   const files = reachable(); // checked before anything is deleted
   fs.rmSync(dist, {recursive: true, force: true});
   const published = [];
+  const reachableFiles = new Set(files);
   for (const rel of files) {
     const publicFile = rel === 'staff-pilot.html' ? staffPath.slice(1) + '.html' : rel;
     const to = path.join(dist, publicFile);
@@ -80,6 +95,11 @@ export function build({env, out, file = ''}) {
     if (TEXT.test(rel) || rel === '_headers') {
       let t = fs.readFileSync(path.join(root, rel), 'utf8');
       t = t.split(STAGING.project_ref).join(cfg.project_ref).split(STAGING.publishable_key).join(cfg.publishable_key);
+      if (rel === 'staff-pilot.html') {
+        t=t.replace(/data-build="[^"]+"/,`data-build="${release.build}" data-release-commit="${release.commit}"`);
+      }
+      if (FOLLOW.test(rel)) t=stampModuleReferences(t,rel,reachableFiles,release.commit);
+      if (rel === '_headers') t += '\n\n/*.mjs\n  Cache-Control: no-store\n\n/*.js\n  Cache-Control: no-store\n\n/*.css\n  Cache-Control: no-store\n\n/release-info.json\n  Cache-Control: no-store\n';
       if (production && rel === 'staff-pilot.html') {
         t = t.replace(/<!-- staging-only -->[\s\S]*?<!-- \/staging-only -->/g, '');
       }
@@ -94,6 +114,7 @@ export function build({env, out, file = ''}) {
       fs.writeFileSync(to, t);
     } else fs.copyFileSync(path.join(root, rel), to);
   }
+  fs.writeFileSync(path.join(dist,'release-info.json'),JSON.stringify(release)+'\n');
   fs.writeFileSync(path.join(dist, '_redirects'), `/ ${staffPath} 302\n`);
   if (production) {
     // Return a real 404 for the retired route and other unknown paths.
@@ -109,7 +130,7 @@ export function build({env, out, file = ''}) {
     }
     if (bad.length) { fs.rmSync(dist, {recursive: true, force: true}); throw new Error('Staging references remain in: ' + bad.join(', ')); }
   }
-  return {env, out: dist, files: files.length, project_ref: cfg.project_ref};
+  return {env, out: dist, files: files.length, project_ref: cfg.project_ref, release};
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

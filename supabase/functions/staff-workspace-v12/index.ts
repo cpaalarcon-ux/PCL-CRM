@@ -51,6 +51,7 @@ import {ledgerAction} from './ledger-actions.ts';
 import {purchaseLedgerAction} from './purchase-ledger-actions.ts';
 import {taxConfigAction} from './tax-config-actions.ts';
 import {readWorkspace,readWorkspaceLanding} from './workspace-read.ts';
+import {workspaceModules,measureWorkspaceRead} from './workspace-read-performance.mjs';
 import {setupLinkState,setupLinkMessages} from './setup-link-rules.mjs';
 import {managerResetTargets} from './manager-reset-targets.mjs';
 import {leadAction} from './lead-actions.ts';
@@ -63,6 +64,12 @@ import {clientGlanceAction} from './client-glance-actions.ts';
 import {itaxCheckAction} from './itax-check-actions.ts';
 import {internalCodeAction} from './internal-code-actions.ts';
 import {clientReturnsAction} from './client-returns-actions.ts';
+import {taxAreaAction} from './tax-area-actions.ts';
+import {taxReturnFormAction} from './tax-return-form-actions.ts';
+import {taxPaymentAction} from './tax-payment-actions.ts';
+import {taxReportAction} from './tax-report-actions.ts';
+import {taxAlertAction} from './tax-alert-actions.ts';
+import {taxInstalmentAction} from './tax-instalment-actions.ts';
 import {workspaceAction} from './workspace-actions.ts';
 import {workbookAction} from './workbook-actions.ts';
 import {suiteRead,suiteAction,setPdfLib} from './suite-actions.ts';
@@ -623,22 +630,40 @@ async function action(id:any,p:any){
  return scoped(id,async(tx,a)=>{
   if(p.action==='workspace_landing')return readWorkspaceLanding(tx,a,typeof p.firm_id==='string'?p.firm_id:undefined);
   if(p.action==='workspace'){
-   const w=await readWorkspace(tx,a),denied=await restrictedAreas(tx,a.staff_id),areas=effectiveStaffAreas(a.category_code,denied);
+   let modules;try{modules=workspaceModules(p.workspace_modules);}catch{fail(400,'Invalid workspace module selection.');}
+   const measure=(phase:string,read:()=>Promise<any>)=>measureWorkspaceRead(a.category_code,phase,read);
+   return measure('total',async()=>{
+   const {denied,off}=await measure('permissions',async()=>({denied:await restrictedAreas(tx,a.staff_id),off:await restrictedRights(tx,a.staff_id)}));
+   const areas=effectiveStaffAreas(a.category_code,denied);
+   const w=await measure('core_snapshot',()=>readWorkspace(tx,a,modules,areas,off));
    const visibleStaff=Array.isArray(w.staff)?w.staff:[],staffIds=visibleStaff.map((s:any)=>s.staff_id);
-   if(staffIds.length){
+   if(staffIds.length)await measure('staff_restrictions',async()=>{
     const rows=await tx`select staff_id,area_code from erp_private.staff_area_restrictions where staff_id=any(${staffIds}::uuid[])`;
     const byStaff=new Map<string,string[]>();for(const row of rows){const list=byStaff.get(row.staff_id)||[];list.push(row.area_code);byStaff.set(row.staff_id,list);}
     const rightRows=await tx`select staff_id,right_code from erp_private.staff_right_restrictions where staff_id=any(${staffIds}::uuid[])`,rightsByStaff=new Map<string,string[]>();for(const row of rightRows){const list=rightsByStaff.get(row.staff_id)||[];list.push(row.right_code);rightsByStaff.set(row.staff_id,list);}
     w.staff=visibleStaff.map((s:any)=>({...s,restricted_areas:byStaff.get(s.staff_id)||[],restricted_rights:rightsByStaff.get(s.staff_id)||[]}));
-   }
-   w.suite=await suiteRead(tx);
-   w.policies=await policiesRead(tx);
-   w.proposals=['ASSISTANT','SUPERVISOR','MANAGER','PARTNER'].includes(a.category_code)?await proposalsRead(tx):[];
-   const off=await restrictedRights(tx,a.staff_id);
-   const [finance]=areas.includes('billing_wip')?await tx`select erp_private.has_capability('FINANCE') enabled`:[null];
+   });
+   w.suite=await measure('suite_snapshot',()=>suiteRead(tx,areas,off));
+   await measure('policies',async()=>{w.policies=await policiesRead(tx);});
+   w.proposals=areas.includes('clients')&&['ASSISTANT','SUPERVISOR','MANAGER','PARTNER'].includes(a.category_code)?await measure('proposals',()=>proposalsRead(tx)):[];
+   const [finance]=areas.includes('billing_wip')?await measure('finance_capability',()=>tx`select erp_private.has_capability('FINANCE') enabled`):[null];
    w.me={...w.me,restricted_rights:off,finance_enabled:!!finance?.enabled};
-   w.client_vault_access=await clientVaultAccess(tx,a.staff_id,areas,off);
-   return {...filterActionWorkspace(scopeWorkspaceRecords(filterWorkspaceAccess(w,areas),a.category_code,a.staff_id),off),release:'v12-uat-individual-area-access-v2'};
+   w.client_vault_access=await measure('vault_access',()=>clientVaultAccess(tx,a.staff_id,areas,off));
+   return {...filterActionWorkspace(scopeWorkspaceRecords(filterWorkspaceAccess(w,areas),a.category_code,a.staff_id),off),release:'v12-uat-individual-area-access-v2',workspace_modules:modules===null?['work_history','document_history']:[...modules]};
+   });
+  }
+  // Step 1 of the ERP speed plan: a Partner can measure which lists make the workspace load slow.
+  // It explains the same reads under the caller's own access rules, once, on request; no normal load runs it.
+  if(p.action==='workspace_read_profile'){
+   if(a.category_code!=='PARTNER')fail(403,'Only a Partner can measure the workspace load.');
+   const denied=await restrictedAreas(tx,a.staff_id),off=await restrictedRights(tx,a.staff_id),areas=effectiveStaffAreas(a.category_code,denied);
+   if(!areas.includes('settings'))fail(403,'Only a Partner with Settings access can measure the workspace load.');
+   const started=performance.now(),core=await readWorkspace(tx,a,workspaceModules(['work_history']),areas,off,{explain:true});
+   const suite=await suiteRead(tx,areas,off,{explain:true});
+   const proposalsStarted=performance.now();if(areas.includes('clients'))await proposalsRead(tx);const proposalsMs=Math.round(performance.now()-proposalsStarted);
+   const profile={measured_at:new Date().toISOString(),elapsed_ms:Math.round(performance.now()-started),core,suite,proposals_ms:proposalsMs};
+   try{console.info('PCL_WORKSPACE_LIST_TIMING',JSON.stringify({core_ms:core.total_ms,suite_ms:suite.total_ms,proposals_ms:proposalsMs,core_top:core.lists.slice(0,8),suite_top:suite.lists.slice(0,8),shared:core.shared}));}catch{/* diagnostics only */}
+   return profile;
   }
   let actorRights:Promise<string[]>|undefined;
   const loadActorRights=()=>actorRights??=restrictedRights(tx,a.staff_id);
@@ -698,6 +723,12 @@ async function action(id:any,p:any){
   const itaxCheck=await itaxCheckAction(tx,a,p);if(itaxCheck!==undefined)return itaxCheck;
   const internalCode=await internalCodeAction(tx,a,p);if(internalCode!==undefined)return internalCode;
   const returnsStrip=await clientReturnsAction(tx,a,p);if(returnsStrip!==undefined)return returnsStrip;
+  const taxArea=await taxAreaAction(tx,a,p);if(taxArea!==undefined)return taxArea;
+  const returnFormRead=await taxReturnFormAction(tx,a,p);if(returnFormRead!==undefined)return returnFormRead;
+  const taxPayment=await taxPaymentAction(tx,a,p);if(taxPayment!==undefined)return taxPayment;
+  const taxReport=await taxReportAction(tx,a,p);if(taxReport!==undefined)return taxReport;
+  const taxAlert=await taxAlertAction(tx,a,p);if(taxAlert!==undefined)return taxAlert;
+  const taxInstalment=await taxInstalmentAction(tx,a,p);if(taxInstalment!==undefined)return taxInstalment;
   const procedure=await procedureAction(tx,a,p,taxAction);if(procedure!==undefined)return procedure;
   const prior=await priorBillingAction(tx,a,p);if(prior!==undefined)return prior;
   const petty=await pettyCashAction(tx,a,p);if(petty!==undefined)return petty;
@@ -997,7 +1028,7 @@ Deno.serve(async(req:Request)=>{
   let result;
   // Public release identity: lets the website and checks confirm the server matches the page build.
   // When deployed from a pinned GitHub commit, the module URL carries that commit.
-  if(p.action==='release_info')result={function:'staff-workspace-v12',build:release.build,commit:(import.meta.url.match(/\/([0-9a-f]{40})\//)||[])[1]||null,partner_email_recovery:!!PARTNER_RECOVERY};
+  if(p.action==='release_info')result={function:'staff-workspace-v12',build:release.build,commit:release.commit||(import.meta.url.match(/\/([0-9a-f]{40})\//)||[])[1]||null,partner_email_recovery:!!PARTNER_RECOVERY};
   else if(p.action==='login')result=await signIn(p);
   else if(p.action==='setup')result=await setup(p);
   else if(p.action==='setup_status')result=await setupStatus(p);
@@ -1045,3 +1076,4 @@ Deno.serve(async(req:Request)=>{
   return new Response(JSON.stringify({error:message,...(status<500&&e.approval_item?{approval_item:e.approval_item}:{})}),{status,headers});
  }
 });
+

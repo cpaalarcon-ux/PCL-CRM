@@ -1,5 +1,7 @@
 import {letterPdf,letterDetails} from './letter-pdf.mjs';
+import {explainTag,listTimings} from './workspace-read-profile.mjs';
 import {invoicePdf,invoiceTotals,receiptPdf,statementPdf,executiveFileName} from './invoice-pdf.mjs';
+import {invoicePreviousOutstanding,invoicePaymentSummary} from './invoice-payment-summary.mjs';
 import {automaticBreakMinutes,lateClockIn} from './attendance-rules.mjs';
 import {fail,text,uuid,choice,date,revision} from './validation.mjs';
 import {number,amount,day,range,safeUrl,rateParameters,invoiceLines,FIRM_VAT_RATE,VAT_POLICY,busySeason,weekdays,round,recurringFeePeriods,servicePeriod,serviceNarration,formatDay,creditNoteLines,CREDIT_REASONS} from './suite-rules.mjs';
@@ -49,42 +51,49 @@ export async function broughtForward(tx:any,i:any){
   from erp_private.invoices x where x.client_id=${i.client_id} and x.firm_id=${i.firm_id} and x.status='Posted' and x.deleted_at is null and x.invoice_id<>${i.invoice_id}`)[0];
  return round(Number(r?.bf||0));
 }
-export async function suiteRead(tx:any){const [r]=await tx`select jsonb_build_object(
- 'leads',(select coalesce(jsonb_agg(x),'[]') from (select l.*,a.archived_at from erp_private.leads l left join erp_private.lead_archives a using(lead_id) where l.deleted_at is null order by l.created_at desc)x),
- 'rates',(select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.tax_rates where deleted_at is null order by effective_from desc limit 300)x),
- 'tax_profiles',(select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.client_tax_profiles where deleted_at is null order by effective_from desc)x),
- 'staff_rates',(select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.staff_rates order by effective_from desc limit 1000)x),
- 'budgets',(select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.project_budgets order by effective_from desc limit 1000)x),
- 'recurring_fees',(select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.recurring_fee_schedules order by starts_on desc limit 1000)x),
- 'invoices',(select coalesce(jsonb_agg(x),'[]') from (select i.*,coalesce((select sum(p.amount) from erp_private.payments p where p.invoice_id=i.invoice_id),0) as paid_amount,erp_private.invoice_credited(i.invoice_id) as credited_amount,erp_private.invoice_written_off(i.invoice_id) as written_off_amount,(select to_jsonb(e)-'project_id'-'firm_id' from erp_private.invoice_etims e where e.invoice_id=i.invoice_id) as etims from erp_private.invoices i where deleted_at is null order by invoice_date desc limit 1000)x),
- 'payments',(select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.payments order by payment_date desc limit 1000)x),
- 'credit_notes',(select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.invoice_credit_notes where deleted_at is null order by credit_date desc,created_at desc limit 1000)x),
+export async function suiteRead(tx:any,areas:string[]|null=null,off:string[]=[],options:{explain?:boolean}={}){
+ const allowed=(area:string,right?:string)=>(areas===null||areas.includes(area))&&(!right||!off.includes(right));
+ const leads=allowed('leads','lead.view'),rates=allowed('billing_wip')&&allowed('settings','settings.view'),client=allowed('clients'),finance=allowed('billing_wip'),contacts=allowed('clients','contacts.view'),kyc=allowed('clients','kycfile.view'),tax=allowed('projects','taxwork.view'),time=allowed('time_hr'),comms=allowed('communications');
+ const invoices=allowed('billing_wip','invoice.view'),payments=allowed('billing_wip','receipt.view'),fees=allowed('billing_wip','fee.view'),wip=allowed('billing_wip','wip.view');
+ const q=options.explain?explainTag(tx):tx;
+ const rows=await q`select jsonb_build_object(
+ 'leads',case when ${leads}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select l.*,a.archived_at from erp_private.leads l left join erp_private.lead_archives a using(lead_id) where l.deleted_at is null order by l.created_at desc)x) else '[]'::jsonb end,
+ 'rates',case when ${rates}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.tax_rates where deleted_at is null order by effective_from desc limit 300)x) else '[]'::jsonb end,
+ 'tax_profiles',case when ${client}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.client_tax_profiles where deleted_at is null order by effective_from desc)x) else '[]'::jsonb end,
+ 'staff_rates',case when ${wip}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.staff_rates order by effective_from desc limit 1000)x) else '[]'::jsonb end,
+ 'budgets',case when ${wip}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.project_budgets order by effective_from desc limit 1000)x) else '[]'::jsonb end,
+ 'recurring_fees',case when ${fees}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.recurring_fee_schedules order by starts_on desc limit 1000)x) else '[]'::jsonb end,
+ 'invoices',case when ${invoices}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select i.*,coalesce((select sum(p.amount) from erp_private.payments p where p.invoice_id=i.invoice_id),0) as paid_amount,erp_private.invoice_credited(i.invoice_id) as credited_amount,erp_private.invoice_written_off(i.invoice_id) as written_off_amount,(select to_jsonb(e)-'project_id'-'firm_id' from erp_private.invoice_etims e where e.invoice_id=i.invoice_id) as etims from erp_private.invoices i where deleted_at is null order by invoice_date desc limit 1000)x) else '[]'::jsonb end,
+ 'payments',case when ${payments}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.payments order by payment_date desc limit 1000)x) else '[]'::jsonb end,
+ 'credit_notes',case when ${finance}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.invoice_credit_notes where deleted_at is null order by credit_date desc,created_at desc limit 1000)x) else '[]'::jsonb end,
  'advance_movements',(select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.advance_movements order by movement_date desc,created_at desc limit 1000)x),
  'advances',(select coalesce(jsonb_agg(x),'[]') from (select a.*,erp_private.advance_balance(a.advance_id) as balance from erp_private.client_advances a order by a.received_date desc,a.created_at desc limit 1000)x),
- 'communications',(select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.communications where deleted_at is null order by communication_date desc limit 500)x),
- 'contacts',(select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.client_contacts where deleted_at is null)x),
- 'compliance',(select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.client_compliance where deleted_at is null)x),
- 'owners',(select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.beneficial_owners where deleted_at is null)x),
+ 'communications',case when ${comms}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.communications where deleted_at is null order by communication_date desc limit 500)x) else '[]'::jsonb end,
+ 'contacts',case when ${contacts}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.client_contacts where deleted_at is null)x) else '[]'::jsonb end,
+ 'compliance',case when ${kyc}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.client_compliance where deleted_at is null)x) else '[]'::jsonb end,
+ 'owners',case when ${kyc}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.beneficial_owners where deleted_at is null)x) else '[]'::jsonb end,
  'parties',(select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.client_parties order by role,appointed_on,party_id)x),
  'group_profiles',(select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.client_group_profile)x),
  'licence_types',(select coalesce(jsonb_agg(x),'[]') from (select type_code,label,authority,warn_days,rule_status,note from erp_private.licence_types where rule_status<>'Retired' order by sort_order)x),
  'licences',(select coalesce(jsonb_agg(x),'[]') from (select l.*,erp_private.licence_state(l.expires_on,t.warn_days) as state,l.expires_on-(now() at time zone 'Africa/Nairobi')::date as days_left from erp_private.client_licences l join erp_private.licence_types t on t.type_code=l.licence_type order by l.expires_on,l.licence_id)x),
  'licence_summary',(select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.licence_summary_all())x),
  'ownership_status',(select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.ownership_status_all())x),
- 'kyc_evidence',(select coalesce(jsonb_agg(x),'[]') from (select evidence_id,client_id,document_type,evidence_form,covered_items,document_id,document_reference,evidence_date,expires_on,physical_location,copy_type,sighted_by,sighted_at,online_source,online_reference,checked_by,checked_at,recorded_by,created_at,revision from erp_private.client_kyc_evidence where deleted_at is null)x),
+ 'kyc_evidence',case when ${kyc}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select evidence_id,client_id,document_type,evidence_form,covered_items,document_id,document_reference,evidence_date,expires_on,physical_location,copy_type,sighted_by,sighted_at,online_source,online_reference,checked_by,checked_at,recorded_by,created_at,revision from erp_private.client_kyc_evidence where deleted_at is null)x) else '[]'::jsonb end,
  'kyc_rules',(select coalesce(jsonb_agg(x),'[]') from (select rule_code,label,accepted_forms,renewal_days,required_for_entities,rule_status from erp_private.kyc_evidence_rules where rule_status<>'Retired' order by rule_code)x),
  'legal_structure_requirements',(select coalesce(jsonb_agg(x),'[]') from (select r.structure,r.subtype,r.rule_code,r.requirement,r.note,r.sort_order from erp_private.legal_structure_requirements r order by r.structure,r.subtype,r.sort_order)x),
  'classification_pending_clients',(select coalesce(jsonb_agg(client_id),'[]') from erp_private.clients where deleted_at is null and erp_private.client_classification_pending(client_id)),
  'legal_structure_tax_defaults',(select coalesce(jsonb_agg(x),'[]') from (select structure,subtype,taxpayer_class,profile_entity_type,suggested_obligations,note,rule_status from erp_private.legal_structure_tax_defaults order by structure,subtype)x),
- 'kyc_changes',(select coalesce(jsonb_agg(x),'[]') from (select version_id,client_id,version_number,changed_items,change_reason,recorded_by,recorded_at,status,reviewed_by,reviewed_at from erp_private.client_kyc_change_versions order by recorded_at desc limit 1000)x),
- 'engagements',(select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.engagement_controls where deleted_at is null)x),
- 'tax_cases',(select coalesce(jsonb_agg(x),'[]') from (select case_id,project_id,kind,starts_on,ends_on,status,prepared_by,reviewed_by,filing_date,revision,amendment_no,amends_case_id from erp_private.tax_cases where deleted_at is null order by ends_on desc limit 500)x),
- 'leave',(select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.leave_requests where deleted_at is null order by starts_on desc limit 500)x),
- 'attendance',(select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.attendance where deleted_at is null order by work_date desc limit 1000)x),
- 'credentials',(select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.staff_credentials where deleted_at is null order by expiry_date limit 1000)x),
- 'reviews',(select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.performance_reviews order by created_at desc limit 300)x),
- 'tickets',(select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.support_tickets where deleted_at is null order by created_at desc limit 300)x)
- ) as suite`;return r.suite;}
+ 'kyc_changes',case when ${kyc}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select version_id,client_id,version_number,changed_items,change_reason,recorded_by,recorded_at,status,reviewed_by,reviewed_at from erp_private.client_kyc_change_versions order by recorded_at desc limit 1000)x) else '[]'::jsonb end,
+ 'engagements',case when ${client}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.engagement_controls where deleted_at is null)x) else '[]'::jsonb end,
+ 'tax_cases',case when ${tax}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select case_id,project_id,kind,starts_on,ends_on,status,prepared_by,reviewed_by,filing_date,revision,amendment_no,amends_case_id from erp_private.tax_cases where deleted_at is null order by ends_on desc limit 500)x) else '[]'::jsonb end,
+ 'leave',case when ${time}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.leave_requests where deleted_at is null order by starts_on desc limit 500)x) else '[]'::jsonb end,
+ 'attendance',case when ${time}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.attendance where deleted_at is null order by work_date desc limit 1000)x) else '[]'::jsonb end,
+ 'credentials',case when ${time}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.staff_credentials where deleted_at is null order by expiry_date limit 1000)x) else '[]'::jsonb end,
+ 'reviews',case when ${time}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.performance_reviews order by created_at desc limit 300)x) else '[]'::jsonb end,
+ 'tickets',case when ${comms}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.support_tickets where deleted_at is null order by created_at desc limit 300)x) else '[]'::jsonb end
+ ) as suite`;
+ if(options.explain)return listTimings(rows);
+ return rows[0].suite;}
 
 export async function suiteAction(tx:any,a:any,p:any):Promise<any>{
  if(p.action==='fee_schedule_add'){
@@ -345,14 +354,16 @@ export async function suiteAction(tx:any,a:any,p:any):Promise<any>{
   const firm=one(await tx`select * from erp_private.firms where firm_id=${i.firm_id}`),client=one(await tx`select company_name,kra_pin from erp_private.clients where client_id=${i.client_id}`);
   const logoRow=(await tx`select mime_type,data_base64 from erp_private.firm_logos where firm_id=${i.firm_id}`)[0];
   const etims=(await tx`select etims_invoice_no,qr_url,etims_issued_on from erp_private.invoice_etims where invoice_id=${i.invoice_id}`)[0]||null;
-  const paid=Number((await tx`select coalesce(sum(amount),0) paid from erp_private.payments where invoice_id=${i.invoice_id}`)[0].paid),credited=Number((await tx`select erp_private.invoice_credited(${i.invoice_id}) as c`)[0].c);
-  // An issued invoice shows the balance fixed when it was posted; a draft shows today's balance as a preview.
-  const bf=i.status==='Posted'&&i.brought_forward!=null?Number(i.brought_forward):await broughtForward(tx,i);
+  const sums=one(await tx`select coalesce((select sum(amount) from erp_private.payments where invoice_id=${i.invoice_id}),0) paid,erp_private.invoice_credited(${i.invoice_id}) credited,erp_private.invoice_written_off(${i.invoice_id}) written_off`);
+  // Keep the issue-time snapshot on the posted record. The payment summary on a freshly
+  // downloaded copy uses the live earlier outstanding balances and is dated accordingly.
+  const previous=await invoicePreviousOutstanding(tx,i);
+  const invoice={...i,paid_amount:Number(sums.paid),credited_amount:Number(sums.credited),written_off_amount:Number(sums.written_off),previous_outstanding:previous.amount,previous_balance_note:previous.reason,balance_as_of:today()};
   const service=(await tx`select s.service_name from erp_private.projects p join erp_private.services s using(service_code) where p.project_id=${i.project_id}`)[0];
-  const bytes=await invoicePdf({firm,service_name:service?.service_name,client:{name:client.company_name,pin:client.kra_pin},etims,logo:logoRow?{mime_type:logoRow.mime_type,bytes:Uint8Array.from(atob(logoRow.data_base64),c=>c.charCodeAt(0))}:null,invoice:{...i,paid_amount:paid,credited_amount:credited,brought_forward:bf}},PDFLib);
+  const bytes=await invoicePdf({firm,service_name:service?.service_name,client:{name:client.company_name,pin:client.kra_pin},etims,logo:logoRow?{mime_type:logoRow.mime_type,bytes:Uint8Array.from(atob(logoRow.data_base64),c=>c.charCodeAt(0))}:null,invoice},PDFLib);
   let b='';for(let k=0;k<bytes.length;k+=16384)b+=String.fromCharCode(...bytes.subarray(k,k+16384));
   await tx`insert into erp_private.audit_events(actor_auth_id,database_role,table_name,action,record_key,after_values) values(${a.auth_user_id},current_user,'invoices','INVOICE_PDF',${i.invoice_id},${tx.json({status:i.status,invoice_number:i.invoice_number})})`;
-  return {file_name:executiveFileName('INVOICE',i.invoice_number||'Draft_invoice_'+String(i.invoice_id).slice(0,8),client.company_name),mime_type:'application/pdf',base64:btoa(b),totals:invoiceTotals({...i,paid_amount:paid,credited_amount:credited,brought_forward:bf})};
+  return {file_name:executiveFileName('INVOICE',i.invoice_number||'Draft_invoice_'+String(i.invoice_id).slice(0,8),client.company_name),mime_type:'application/pdf',base64:btoa(b),totals:invoiceTotals(invoice),payment_summary:invoicePaymentSummary(invoice)};
  }
  if(p.action==='firm_logo_set'){
   partner(a);const fid=uuid(p.firm_id);one(await tx`select firm_id from erp_private.firms where firm_id=${fid} and deleted_at is null`);
@@ -585,3 +596,4 @@ export async function suiteAction(tx:any,a:any,p:any):Promise<any>{
  }
  return undefined;
 }
+

@@ -1,3 +1,4 @@
+import {TRANSFER_SOURCE,transferReference,vatTransferLines,PENALTY_SOURCE,PENALTY_HEADS,penaltyReference,penaltyJournalLines} from './tax-tb-rules.mjs';
 import {routingConfirmed} from './routing-map-rules.mjs';
 import {payrollTotals,buildPayrollJournal,payrollChanges,payrollExceptions} from './payroll-journal-rules.mjs';
 import ExcelJS from 'exceljs';
@@ -631,6 +632,53 @@ export async function ledgerAction(tx:any,a:any,p:any,storage:any){
   await tx`insert into erp_private.ledger_sources(source_kind,source_key,journal_id,project_id) values('Withholding schedule',${result.journal_id},${result.journal_id},${pid})`;
   return {...result,lines:lines.length,tax_withheld:total/100};
  }
+ if(p.action==='ledger_tax_transfer_create'){
+  // Tax & Returns step 4: an approved VAT return drafts one transfer journal (input VAT and VAT withheld into 21020). It is posted
+  // through the ordinary journal review by a different Manager or Partner, and only once the return is filed. An amendment reverses
+  // the earlier posted transfer in the same journal. The journal is generated: it is refreshed or reversed, never typed over.
+  const c=one(await tx`select tc.* from erp_private.tax_cases tc join erp_private.projects pr on pr.project_id=tc.project_id where tc.case_id=${uuid(p.case_id)} and pr.client_id=${project.client_id} and tc.deleted_at is null and erp_private.project_allowed(tc.project_id) for update of tc`);
+  if(c.kind!=='VAT')fail(400,'Only a VAT return drafts a transfer journal. Other returns reach the TB through their own source journals.');
+  if(!['Locked','Filed'].includes(c.status))fail(400,'Draft the transfer once the return is approved (Locked) or filed.');
+  if(day(c.ends_on)<day(l.starts_on)||day(c.ends_on)>day(l.ends_on))fail(400,'Choose the financial year that contains the end of this return period.');
+  await tx`select pg_advisory_xact_lock(hashtextextended(${c.case_id+':tax-transfer'},0))`;
+  if((await tx`select 1 from erp_private.ledger_sources where source_kind=${TRANSFER_SOURCE} and source_key=${c.case_id}`).length)fail(409,'This return already has a transfer journal. Open it on the ledger.');
+  let previous:any[]=[],replaces:string|null=null;
+  if(c.amends_case_id){
+   const earlier=(await tx`select s.journal_id,j.status from erp_private.ledger_sources s join erp_private.ledger_journals j using(journal_id) where s.source_kind=${TRANSFER_SOURCE} and s.source_key=${c.amends_case_id}`)[0];
+   if(earlier&&earlier.status!=='Posted')fail(409,'The transfer for the return being amended is not posted yet. Post or return it first.');
+   if(earlier){previous=await tx`select account_code,debit,credit,source_reference from erp_private.ledger_lines where journal_id=${earlier.journal_id}`;replaces=earlier.journal_id;}
+  }
+  const result=c.review_snapshot?.result||c.result,reference=transferReference(c.kind,day(c.starts_on),c.amendment_no);
+  const t=vatTransferLines({result,reference,previous});
+  if(t.empty)fail(400,'The return claims no input VAT or withholding credit, so there is nothing to transfer.');
+  if(!t.balanced)fail(400,'The transfer does not balance. Refresh the return figures and try again.');
+  const made=await newJournal(tx,a,l,'Adjustment',{journal_date:day(c.ends_on),reference,description:`VAT return ${day(c.starts_on)} to ${day(c.ends_on)}${c.amendment_no?` (amendment ${c.amendment_no})`:''}: input VAT and VAT withheld transferred to 21020`,
+   evidence:`Tax return ${c.case_id}, status ${c.status}`},t.lines,{kind:TRANSFER_SOURCE,case_id:c.case_id,amendment_no:c.amendment_no,replaces_journal_id:replaces},true);
+  await tx`insert into erp_private.ledger_sources(source_kind,source_key,journal_id,project_id,source_revision) values(${TRANSFER_SOURCE},${c.case_id},${made.journal_id},${pid},${c.revision})`;
+  return {...made,reference,total:t.total};
+ }
+ if(p.action==='ledger_tax_penalty_create'){
+  // KRA penalty and interest journal (18 Dec 2026): drafted from the charge KRA raised, posted through the ordinary journal review
+  // by a different Manager or Partner. It never changes a return or a payment.
+  const head=String(p.tax_head||'');if(!PENALTY_HEADS.includes(head))fail(400,'Choose the tax head KRA charged the penalty or interest on.');
+  const month=String(p.period_month||'').slice(0,7);if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))fail(400,'Choose the tax period (month) the charge relates to.');
+  const jd=date(p.journal_date);if(!jd)fail(400,'Enter the date KRA raised the charge.');
+  if(jd<day(l.starts_on)||jd>day(l.ends_on))fail(400,'The charge date must fall within this financial year.');
+  const evidence=text(p.evidence||'',1000,false).trim();if(evidence.length<10)fail(400,'Give the KRA source of the charge (iTax ledger, assessment or notice reference), at least 10 characters.');
+  const penalty=p.penalty==null||p.penalty===''?0:amount(p.penalty,'penalty'),interest=p.interest==null||p.interest===''?0:amount(p.interest,'interest');
+  let notice:any=null;
+  if(p.kra_case_id){notice=one(await tx`select case_id,notice_reference from erp_private.kra_cases where case_id=${uuid(p.kra_case_id)} and client_id=${project.client_id}`);}
+  await tx`select pg_advisory_xact_lock(hashtextextended(${project.client_id+':tax-penalty'},0))`;
+  const open=(await tx`select j.reference from erp_private.ledger_sources s join erp_private.ledger_journals j using(journal_id) where s.source_kind=${PENALTY_SOURCE} and s.project_id=${pid} and j.status not in ('Posted','Reversed') and j.source_snapshot->>'tax_head'=${head} and j.source_snapshot->>'period_month'=${month}`)[0];
+  if(open)fail(409,`A penalty journal for ${head} ${month} (${open.reference}) is still waiting for review. Post or return it first.`);
+  const n=Number((await tx`select count(*)::int n from erp_private.ledger_sources s join erp_private.ledger_journals j using(journal_id) where s.source_kind=${PENALTY_SOURCE} and s.project_id=${pid} and j.source_snapshot->>'tax_head'=${head} and j.source_snapshot->>'period_month'=${month}`)[0].n)+1;
+  const reference=penaltyReference(head,month,n),t=penaltyJournalLines({penalty,interest,reference,head,month});
+  if(t.problem)fail(400,t.problem);if(t.empty)fail(400,'Enter the penalty, the interest or both.');if(!t.balanced)fail(400,'The journal does not balance.');
+  const made=await newJournal(tx,a,l,'Adjustment',{journal_date:jd,reference,description:`KRA penalty and interest, ${head} ${month}`,evidence:evidence+(notice?`; KRA notice ${notice.notice_reference||notice.case_id}`:'')},t.lines,
+   {kind:PENALTY_SOURCE,tax_head:head,period_month:month,penalty,interest,kra_case_id:notice?.case_id||null},true);
+  await tx`insert into erp_private.ledger_sources(source_kind,source_key,journal_id,project_id) values(${PENALTY_SOURCE},${project.client_id+':'+reference},${made.journal_id},${pid})`;
+  return {...made,reference,total:t.total};
+ }
  if(p.action==='ledger_generate_sources')return await generateSource(tx,a,l,p);
  if(p.action==='ledger_payroll_create'){
   const items=payrollJournal(p),snapshot={kind:'Payroll control',inputs:{...p,action:undefined}};
@@ -704,6 +752,7 @@ export async function ledgerAction(tx:any,a:any,p:any,storage:any){
    if(j.status!=='Submitted'||(own&&!(selfReason&&j.kind==='Opening'&&p.status==='Posted')))fail(403,own&&j.status==='Submitted'&&j.kind==='Opening'&&a.category_code==='PARTNER'?selfApprovalHint(a,'opening TB'):'A different Manager or Partner must review the submitted journal.');
    if(!own&&selfReason)fail(400,'You did not prepare this entry, so approve it through the ordinary review without an override reason.');
    const status=choice(p.status,['Posted','Returned']);let activated:string[]=[];
+   if(status==='Posted'&&j.source_snapshot?.kind===TRANSFER_SOURCE){const tc=(await tx`select status from erp_private.tax_cases where case_id=${j.source_snapshot.case_id}`)[0];if(tc?.status!=='Filed')fail(409,'Post the VAT transfer once its return is filed on iTax and the filing is recorded.');}
    const selfOverride:string|null=own?await recordSelfApproval(tx,a,'ledger_journals',j.journal_id,selfReason):null;if(status==='Posted'){const jr=(await tx`select erp_private.is_junior_preparer(${j.prepared_by}) a,erp_private.is_junior_preparer(${j.last_prepared_by}) b`)[0];if(jr.a||jr.b){if(!j.checked_by)fail(409,'This entry was prepared by an Assistant. A Supervisor, Manager or Partner must check it before it can be approved and posted.');if(j.checked_by===a.staff_id)fail(403,'You checked this entry. A different Manager or Partner must approve and post it.');}}if(status==='Posted'){await requireOpeningTb(tx,l.client_id,l.project_id,l.period_id,j.kind);const chart=await approvedChart(tx,l.client_id,day(j.journal_date||l.starts_on)),outside=chart?(await lines(tx,j.journal_id)).filter((x:any)=>x.account_code&&(Number(x.debit)||Number(x.credit))&&!chart.codes.has(x.account_code)):[];if(outside.length)fail(400,`Return this journal: ${[...new Set(outside.map((x:any)=>x.account_code))].map((c:any)=>chartMessage(c)).join(' ')}`);await sourceCheck(tx,j);await confirmJournalSources(tx,a,project,j,l,p.review_note);activated=await activateJournalMappings(tx,a,project.client_id,j,l,await lines(tx,j.journal_id),selfOverride);}await tx`update erp_private.ledger_journals set status=${status},reviewed_by=${a.staff_id},review_note=${text(p.review_note,5000)},self_approval_override_id=${selfOverride} where journal_id=${j.journal_id}`;if(!selfOverride)await notifyOutcome(tx,j.last_prepared_by||j.prepared_by,l.client_id,`${j.kind==='Opening'?'opening balances':j.kind.toLowerCase()+' journal'} ${j.reference}`,status,text(p.review_note,5000),'outcome:journal:'+j.journal_id+':'+Date.now());return {ok:true,journal_id:j.journal_id,activated_mapping_count:activated.length};}
   return {ok:true,journal_id:j.journal_id};
  }

@@ -3,11 +3,14 @@ name: Production backend deploy
 # Deploys the PRODUCTION backend: pending database migrations and the staff-workspace-v12 Edge Function.
 # It is separate from the staging workflow and can never target the staging project.
 #
-# How to run (after the production project exists and the secrets below are added to the GitHub "production" environment):
-#   1. After an approved merge into main, manually run Staging browser UAT and Staging hosted check
-#      on main. Both must be green on the exact commit to deploy.
-#   2. Start this workflow from the Actions tab ("Run workflow"), on the main branch.
-#   3. A reviewer named on the "production" environment must approve before anything runs.
+# How it starts:
+#   - Automatically: the Release orchestration workflow calls it after a merge into main, once the staging checks
+#     are green on that exact commit. High-risk releases (and every release until the repository variable
+#     AUTO_PRODUCTION_ROUTINE is "true") use the protected "production" environment, so a reviewer named there
+#     (Partner or authorised administrator) must approve before anything runs. Routine releases may use
+#     "production-routine", which never applies database migrations.
+#   - By hand: start this workflow from the Actions tab ("Run workflow") on main, type the confirmation, and a
+#     reviewer named on the "production" environment approves.
 # The web app is built separately by the production Cloudflare Pages project
 #   (build command: node scripts/build-site.mjs --env production --out dist, output directory: dist).
 #
@@ -24,6 +27,17 @@ on:
         description: 'Type DEPLOY TO PRODUCTION to continue'
         required: true
         type: string
+  workflow_call:
+    inputs:
+      confirm:
+        description: 'DEPLOY TO PRODUCTION, passed by the release orchestration'
+        required: true
+        type: string
+      environment:
+        description: 'production (approval required) or production-routine (routine releases, no migrations)'
+        required: false
+        type: string
+        default: production
 
 permissions:
   contents: read
@@ -43,13 +57,16 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    environment: production
+    # Manual runs always use the protected environment. Called runs use the one the risk assessment chose.
+    environment: ${{ inputs.environment == 'production-routine' && 'production-routine' || 'production' }}
     steps:
       - name: Confirm the request
         env:
           DEPLOY_CONFIRMATION: ${{ inputs.confirm }}
+          DEPLOY_ENVIRONMENT: ${{ inputs.environment == 'production-routine' && 'production-routine' || 'production' }}
         run: |
           [ "$DEPLOY_CONFIRMATION" = "DEPLOY TO PRODUCTION" ] || { echo "::error::Confirmation text does not match."; exit 1; }
+          echo "Deploying through the $DEPLOY_ENVIRONMENT environment."
 
       - uses: actions/checkout@v4
         with:
@@ -86,8 +103,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha=$(git rev-parse HEAD)
-          for wf in "Staging browser UAT" "Staging hosted check"; do
-            c=$(gh run list --repo "${{ github.repository }}" --workflow "$wf" --commit "$sha" --json conclusion --jq '[.[]|select(.conclusion=="success")]|length')
+          for wf in "Staging browser UAT" "Staging hosted check" "Release checks"; do
+            # Runs started by another workflow carry main's commit without testing it, so they do not count.
+            c=$(gh run list --repo "${{ github.repository }}" --workflow "$wf" --commit "$sha" --json conclusion,event --jq '[.[]|select(.conclusion=="success" and .event!="workflow_run")]|length')
             [ "${c:-0}" -ge 1 ] || { echo "::error::'$wf' has no successful run on $sha."; exit 1; }
           done
 
@@ -137,6 +155,14 @@ jobs:
           pending=$(grep -oE '[0-9]{14}_[A-Za-z0-9_]+\.sql' dry-run.txt | sort -u || true)
           echo "Last applied: ${last:-none (new project)}"; echo "Pending: ${pending:-none}"
           LAST_APPLIED_MIGRATION="${last:-}" PENDING_MIGRATIONS="$pending" node scripts/production-migration-plan.mjs | tee -a "$GITHUB_OUTPUT"
+
+      - name: Refuse migrations on the routine path
+        if: inputs.environment == 'production-routine'
+        shell: bash
+        run: |
+          pending=$(grep -oE '[0-9]{14}_[A-Za-z0-9_]+\.sql' dry-run.txt | sort -u || true)
+          [ -z "$pending" ] || { echo "::error::Database migrations need the protected production environment and Partner approval: $pending"; exit 1; }
+          echo "No pending migrations on the routine path."
 
       - name: Apply pending migrations
         env:
@@ -212,6 +238,9 @@ jobs:
             echo "New production VAPID keys stored."
           fi
           rm -f secret-names.txt
+
+      - name: Stamp the exact release identity
+        run: node scripts/release-identity.mjs production
 
       - name: Deploy staff-workspace-v12
         # Gateway JWT verification stays off: login and setup routes are called before a session exists,

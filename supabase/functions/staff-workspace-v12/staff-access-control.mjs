@@ -35,11 +35,17 @@ export function effectiveStaffAreas(role,restricted=[]){
 }
 
 const PREFIX_AREAS=[
+  // Partner-only measurement of the workspace load (ERP speed plan step 1).
+  [/^workspace_read_profile$/, 'settings'],
   [/^lead_/, 'leads'],
   [/^client_glance$/, 'clients'],
   [/^itax_check(?:s_read|_save)$/, 'clients'],
   [/^internal_code_(?:list|reveal|change)$/, 'projects'],
   [/^client_returns_read$/, 'clients'],
+  [/^tax_(?:area|calendar|return_form|report|alerts)_read$/, 'projects'],
+  [/^tax_alerts_notify$/, 'projects'],
+  [/^tax_instalment_plan_read$/, 'projects'],
+  [/^tax_payment(?:s_read|_link|_unlink)$/, 'projects'],
   [/^flag_/, 'clients'],
   [/^year_end_/, 'clients'],
   [/^setup_import_/, 'clients'],
