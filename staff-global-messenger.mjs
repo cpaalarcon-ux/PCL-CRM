@@ -7,6 +7,7 @@ export function globalMessenger(){
  if(!instance)instance=createMessenger({
   esc:value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),
   data:()=>active?.data()||null,
+  findDocument:id=>active?.findDocument?.(id),
   notice:(...args)=>active?.notice(...args),
   request:(...args)=>active?active.request(...args):Promise.reject(Error('Sign in to use Messenger.')),
   uploadMessenger:(...args)=>active?active.uploadMessenger(...args):Promise.reject(Error('Sign in to use Messenger.')),
