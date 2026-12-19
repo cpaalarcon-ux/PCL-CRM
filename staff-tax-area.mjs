@@ -365,6 +365,7 @@ export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOpti
    const pending={key};calendarPending=pending;
    try{
     const result=await request({action:'tax_calendar_read',month,page:calendarPage,query:calendarQuery,firm_id:firm()||null});
+    if(!Array.isArray(result?.rows)||!Array.isArray(result.codes)||!result.totals)throw Error('The compliance calendar returned an incomplete response.');
     if(calendarPending===pending&&calendarRequestKey()===key){calendar=result;calendarKey=key;if(tab===AREA_TABS[0])render();}
    }catch(e){if(calendarPending===pending&&calendarRequestKey()===key&&tab===AREA_TABS[0])fail(e);}
    finally{if(calendarPending===pending)calendarPending=null;}

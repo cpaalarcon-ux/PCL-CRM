@@ -539,10 +539,42 @@ try {
       await page.evaluate(()=>{localStorage.setItem('pcl-nexus-cache-release','old-uat-build');localStorage.setItem('pcl-nexus:record-cache:uat','synthetic');localStorage.setItem('pcl-nexus-uat-draft-sentinel','preserve');});
       await goHome('cache-'+role);await page.waitForFunction(()=>localStorage.getItem('pcl-nexus:record-cache:uat')===null&&localStorage.getItem('pcl-nexus-uat-draft-sentinel')==='preserve',{},{timeout:30000});
       stage='already-open scope invalidation';
-      injectScopeMismatch=true;await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
-      await page.locator('#workspaceAccessLock[open]').waitFor({timeout:45000});
-      if(await page.locator('#workspace').isVisible())throw Error('Revoked scope left old workspace visible');
-      console.log('PASS '+role+': owned cache cleanup and simulated stale-scope response lock');
+      if(role==='ASSISTANT'&&process.env.PCL_ISOLATED_STAGING==='true'){
+        const pid='62700000-0000-4000-8000-000000000036',sid='62700000-0000-4000-8000-000000000004';
+        const title='UAT Fictional assignment test';
+        const recordUrl=new URL(pageURL);recordUrl.hash='project='+pid;
+        await page.goto(recordUrl.toString());
+        await page.getByText(title,{exact:true}).first().waitFor({timeout:30000});
+        await page.evaluate(()=>localStorage.setItem('pcl-nexus-uat-draft-sentinel','preserve'));
+        async function stagingPost(payload,token){
+          const response=await fetch(api,{method:'POST',headers:{'Content-Type':'application/json',apikey:key,Origin:origin,
+            ...(token?{Authorization:'Bearer '+token,'x-erp-activity-age-ms':'0'}:{})},body:JSON.stringify(payload)});
+          if(!response.ok)throw Error('Isolated assignment check received HTTP '+response.status);
+          return response.json();
+        }
+        const approver=await stagingPost({action:'login',login_id:process.env.UAT_PARTNER_LOGIN,password:process.env.UAT_PARTNER_PASSWORD});
+        const target=await stagingPost({action:'workspace_context'},approver.access_token);
+        if(target.category_code!=='PARTNER'||target.staff_id!=='62700000-0000-4000-8000-000000000001')throw Error('Unexpected isolated assignment approver');
+        const inNairobi=date=>new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi',year:'numeric',month:'2-digit',day:'2-digit'}).format(date);
+        const now=new Date(),today=inNairobi(now),yesterday=inNairobi(new Date(now.getTime()-86400000));
+        const setAssignment=day=>stagingPost({action:'roster_save',project_id:pid,staff_id:sid,starts_on:day,ends_on:day,allocation_percentage:25},approver.access_token);
+        try{
+          await setAssignment(yesterday);
+          await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+          await page.locator('#workspaceAccessLock[open]').waitFor({timeout:45000});
+          if(await page.locator('#workspace').isVisible())throw Error('Expired assignment left the open project visible');
+          if(await page.evaluate(()=>localStorage.getItem('pcl-nexus-uat-draft-sentinel'))!=='preserve')throw Error('Access lock discarded the draft sentinel');
+          const denied=page.waitForResponse(r=>r.ok()&&r.url()===api&&r.request().method()==='POST'&&r.request().postDataJSON()?.action==='workspace',{timeout:30000});
+          await page.reload();const restricted=await (await denied).json();
+          if(restricted.projects?.some(project=>project.project_id===pid))throw Error('Expired assignment still returned the project');
+        }finally{await setAssignment(today);}
+        console.log('PASS '+role+': live staging assignment expiry locks the open project, rejects the saved link and preserves the draft sentinel.');
+      }else{
+        injectScopeMismatch=true;await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+        await page.locator('#workspaceAccessLock[open]').waitFor({timeout:45000});
+        if(await page.locator('#workspace').isVisible())throw Error('Revoked scope left old workspace visible');
+        console.log('PASS '+role+': owned cache cleanup and simulated stale-scope response lock');
+      }
       if(views.includes('clients')&&!client||views.includes('projects')&&(!project||!task)&&role!=='INTERN'){
         failed=true;console.error('FIXTURE GAP '+role+': missing authorized fictional client/project/task; record-link verification incomplete.');
       }

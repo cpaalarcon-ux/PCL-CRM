@@ -90,6 +90,15 @@ insert into erp_private.project_assignments(project_id,staff_id,handling_firm_id
  select '5de54ecc-7972-40d4-8ab9-1de0b5b950f1',staff,'62700000-0000-4000-8000-000000000010',role
  from jsonb_to_recordset(:'roles'::jsonb) as u(staff uuid,role text) where role<>'INTERN' on conflict do nothing;
 
+insert into erp_private.projects(project_id,client_id,handling_firm_id,project_name,service_code,status,owner_staff_id)
+ values ('62700000-0000-4000-8000-000000000036','f1c4538f-f94f-4834-86e2-223ad034082d','62700000-0000-4000-8000-000000000010',
+ 'UAT Fictional assignment test','ACC-BOOK','Draft','62700000-0000-4000-8000-000000000001') on conflict (project_id) do nothing;
+
+insert into erp_private.project_assignments(project_id,staff_id,handling_firm_id,role_on_job,start_date,end_date,allocation_percentage)
+ values ('62700000-0000-4000-8000-000000000036','62700000-0000-4000-8000-000000000004','62700000-0000-4000-8000-000000000010',
+ 'ASSISTANT',(now() at time zone 'Africa/Nairobi')::date,(now() at time zone 'Africa/Nairobi')::date,25)
+ on conflict (project_id,staff_id) do update set start_date=excluded.start_date,end_date=excluded.end_date,allocation_percentage=excluded.allocation_percentage;
+
 insert into erp_private.tasks(task_id,project_id,assigned_to,task_name,due_at)
  values ('62700000-0000-4000-8000-000000000020','5de54ecc-7972-40d4-8ab9-1de0b5b950f1','62700000-0000-4000-8000-000000000004',
  'UAT Fictional bookkeeping task',now()+interval '7 days') on conflict (task_id) do nothing;

@@ -38,6 +38,7 @@ let failLetterSave=false;const calls=[];globalThis.fetch=async(url,opts)=>{const
    allowed_areas:me.allowed_areas,restricted_rights:[],firm_ids:data.firms.map(f=>f.firm_id)})};
  }
  if(p.action==='workspace')await new Promise(r=>setTimeout(r,10));
+ if(p.action==='tax_calendar_read')return {ok:true,json:async()=>({month:p.month,rows:[],codes:[],totals:{due:0},page:p.page,page_size:25,total_clients:0,has_more:false,query:p.query})};
  if(p.action==='calendar_read')return {ok:true,json:async()=>({month:'2026-12',today:'2026-12-11',count:3,overdue:0,days:[{date:'2026-12-20',items:[{date:'2026-12-20',kind:'kra',label:'KRA due',title:'VAT 2026-11-01 to 2026-11-30',client:'Fictional Client',status:'Confirmed on iTax',overdue:false},{date:'2026-12-20',kind:'task',label:'Task',title:'Fictional task not about tax',client:'Fictional Client',status:'Open',overdue:false}]}]})};
 const result=p.action==='login'?{access_token:'qa',refresh_token:'refresh',expires_at:Date.now()/1000+3600,session_id:'qa',idle_timeout_seconds:1800}:p.action==='workspace'?data:p.action==='statement'?{opening:0,closing:0,rows:[],currency:'KES'}:{ok:true};return {ok:true,json:async()=>result};};
 const pause=()=>new Promise(r=>setTimeout(r,40));const click=async s=>{
