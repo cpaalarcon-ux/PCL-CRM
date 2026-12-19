@@ -280,14 +280,25 @@ export function instalmentHtml(x,{esc=defaultEsc,estimate=''}={}){
   <p class="muted">${esc(x.note||'Payments are the posted debits to the instalment tax account (10140) in the year.')}</p>`;
 }
 
-export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOptions=()=>[],firm=()=>'',canPrepare=()=>false,canAmend=()=>false,canLink=()=>false,canPenalty=()=>false,prepare=async()=>{},doc=globalThis.document}={}){
+export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOptions=()=>[],firm=()=>'',canPrepare=()=>false,canAmend=()=>false,canLink=()=>false,canPenalty=()=>false,prepare=async()=>{},onRouteChange=()=>{},doc=globalThis.document}={}){
  const nowMonth=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi'}).format(new Date()).slice(0,7);
  let tab=AREA_TABS[0],itab='Returns',clientId='',year='',month=nowMonth(),selected='',area=null,calendar=null;const forms=new Map();let pay=null,linkRow='',unlinkId='';let rep=null,rq={basis:'month',on:'',from:'',to:''};let alerts=null,sent=null,penaltyOpen=false;let inst=null,estimate='';
  let entryPage=0,calendarPage=0,calendarQuery='',calendarKey='',calendarPending=null,areaPending=null;
  const host=()=>doc?.querySelector?.('#taxAreaCard');
  const tabBar=(name,values,current)=>`<div class="actions subnav" role="tablist">${values.map(v=>`<button type="button" role="tab" aria-selected="${v===current}" class="${v===current?'primary':''}" data-taxarea="${name}" data-id="${esc(v)}">${esc(v)}</button>`).join('')}</div>`;
- function shell(scopeClientId=''){
-  if(scopeClientId&&scopeClientId!==clientId){clientId=scopeClientId;tab=AREA_TABS[1];area=null;entryPage=0;selected='';}
+ const saveRoute=()=>onRouteChange({tab,itab,clientId,year,month});
+ function shell(scopeClientId='',saved=null){
+  if(saved){
+   const nextTab=AREA_TABS.includes(saved.tab)?saved.tab:scopeClientId?AREA_TABS[1]:AREA_TABS[0];
+   const nextPane=ITAX_TABS.includes(saved.itab)?saved.itab:'Returns';
+   const validClient=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(saved.clientId||'');
+   const nextClient=validClient?saved.clientId:scopeClientId;
+   const nextYear=/^(?:20[2-9]\d|2100)$/.test(saved.year||'')?saved.year:'';
+   const nextMonth=/^\d{4}-(0[1-9]|1[0-2])$/.test(saved.month||'')?saved.month:nowMonth();
+   if(nextPane!==itab||nextClient!==clientId||nextYear!==year){area=null;entryPage=0;selected='';}
+   if(nextMonth!==month)calendarPage=0;
+   tab=nextTab;itab=nextPane;clientId=nextClient;year=nextYear;month=nextMonth;
+  }else if(scopeClientId&&scopeClientId!==clientId){clientId=scopeClientId;tab=AREA_TABS[1];area=null;entryPage=0;selected='';}
   return `<section class="card section-space" id="taxAreaCard" aria-live="polite"><p class="muted">Loading the tax working area…</p></section>`;
  }
  const findPeriod=key=>area?.groups.flatMap(g=>g.periods).find(p=>p.key===key)||null;
@@ -320,7 +331,7 @@ export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOpti
   const body=tab===AREA_TABS[0]?(calendar?calendarHtml(calendar,{esc}):'<p class="muted">Loading the compliance calendar…</p>'):tab===AREA_TABS[2]?alertsHtml(alerts,{esc,sent}):clientBody();
   h.innerHTML=`<div class="section-head"><div><h2>Tax working area</h2><p class="muted">The firm’s compliance calendar and each client’s tax area, laid out like iTax. Read only: returns are prepared, reviewed, filed and amended in their filing packs.</p></div></div>${tabBar('tab',AREA_TABS,tab)}${body}`;
   h.querySelector('[data-taxarea-calendar-search]')?.addEventListener('submit',e=>{e.preventDefault();calendarQuery=String(new FormData(e.target).get('query')||'').trim();calendarPage=0;void paint();});
-  h.querySelector('[data-taxarea-client]')?.addEventListener('change',e=>{clientId=e.target.value;year='';entryPage=0;area=null;selected='';void paint();});
+  h.querySelector('[data-taxarea-client]')?.addEventListener('change',e=>{clientId=e.target.value;year='';entryPage=0;area=null;selected='';saveRoute();void paint();});
   h.querySelector('[data-taxarea-linkform]')?.addEventListener('submit',async e=>{e.preventDefault();const f=e.target,v=Object.fromEntries(new FormData(f));
    try{await request({action:'tax_payment_link',bank_row_id:f.dataset.row,case_id:v.case_id,amount:Number(v.amount),prn:v.prn||null});linkRow='';pay=null;forms.clear();render();}catch(err){showError(f,err);}});
   h.querySelector('[data-taxarea-penaltyform]')?.addEventListener('submit',async e=>{e.preventDefault();const f=e.target,v=Object.fromEntries(new FormData(f));
@@ -333,7 +344,7 @@ export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOpti
   h.querySelector('[data-taxarea-reportform] select[name=basis]')?.addEventListener('change',e=>{rq={...rq,basis:e.target.value};if(rq.basis!=='custom')render();else{rep={key:`${clientId}|${JSON.stringify(rq)}`,data:{error:'Enter the start and end dates, then Show report.'}};render();}});
   h.querySelector('[data-taxarea-reportform]')?.addEventListener('submit',e=>{e.preventDefault();const v=Object.fromEntries(new FormData(e.target));rq={basis:v.basis||'month',on:v.on||'',from:v.from||'',to:v.to||''};rep=null;render();});
   h.querySelector('[data-taxarea-instform]')?.addEventListener('submit',e=>{e.preventDefault();estimate=String(new FormData(e.target).get('estimate')||'');render();});
-  h.querySelector('[data-taxarea-year]')?.addEventListener('change',e=>{year=e.target.value;entryPage=0;area=null;selected='';void paint();});
+  h.querySelector('[data-taxarea-year]')?.addEventListener('change',e=>{year=e.target.value;entryPage=0;area=null;selected='';saveRoute();void paint();});
  }
  async function loadPayments(){
   const key=`${clientId}|${area.financial_year.ends_on}`;pay={key,data:null};
@@ -394,16 +405,16 @@ export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOpti
   }
  }
  async function handle(action,id){
-  if(action==='tab'){tab=id;await paint();return true;}
-  if(action==='itab'){if(ITAX_TABS.includes(id)&&itab!==id){itab=id;entryPage=0;area=null;await paint();}return true;}
+  if(action==='tab'){if(AREA_TABS.includes(id)){tab=id;saveRoute();await paint();}return true;}
+  if(action==='itab'){if(ITAX_TABS.includes(id)&&itab!==id){itab=id;entryPage=0;area=null;saveRoute();await paint();}return true;}
   if(action==='entry-page'){
    const page=Number(id);
    if(Number.isInteger(page)&&page>=0&&page<=10000){entryPage=page;area=null;await paint();}
    return true;
   }
-  if(action==='month'){month=id;calendarPage=0;await paint();return true;}
+  if(action==='month'){month=id;calendarPage=0;saveRoute();await paint();return true;}
   if(action==='calendar-page'){const page=Number(id);if(Number.isSafeInteger(page)&&page>=0){calendarPage=page;await paint();}return true;}
-  if(action==='open-client'){clientId=id;tab=AREA_TABS[1];entryPage=0;area=null;selected='';year='';await paint();return true;}
+  if(action==='open-client'){clientId=id;tab=AREA_TABS[1];entryPage=0;area=null;selected='';year='';saveRoute();await paint();return true;}
   if(action==='period'){selected=id;render();return true;}
   if(action==='pay-link'){linkRow=id;unlinkId='';render();return true;}
   if(action==='pay-unlink'){unlinkId=id;linkRow='';render();return true;}

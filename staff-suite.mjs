@@ -34,7 +34,6 @@ import {createOwnerMatrixUI} from './staff-owner-matrix.mjs?v=20261117-actions-v
 import {createMyApprovalsUI} from './staff-my-approvals.mjs?v=20261118-approval-board-v1&tax=20261125-v1&rev=20261119-nav&bf=20261210-starter-proposals&review=20261122-v1&bulk=20261122-v1';
 import {createResourcesUI} from './staff-resources.mjs?v=20261214-codes-v1&item-search=1';
 import {createInternalCodesUI} from './staff-internal-codes.mjs?v=20261214-v1';
-import {createTaxAreaUI} from './staff-tax-area.mjs?v=20261217-taxarea-v9';
 import {SELF_APPROVAL_WARNING} from './staff-self-approval.mjs?v=20261215-v1';
 import {createDueBacklogUI} from './staff-due-backlog.mjs?v=20261112-resources-v1';
 import {createCreditUI,snapshotsView} from './staff-credits.mjs?v=20261116-whtvat-v1';
@@ -160,12 +159,31 @@ export function createSuiteUI(ctx){
  const internalCodes=createInternalCodesUI({request,esc,modal});
  // Tax & Returns working area, step 1 (17 Dec 2026): compliance calendar and the iTax-style client tax area (read only).
  // "Prepare this return" opens the existing New tax period form, filled in for the chosen client, obligation and period.
- const taxArea=createTaxAreaUI({request,esc,button,clientOptions,firm:ctx.firm,canPrepare:()=>d().me.category_code!=='INTERN',canAmend:()=>leader(),canLink:()=>!['INTERN','ADMIN'].includes(d().me.category_code)&&suiteAllowed('tax-payment-link'),canPenalty:()=>!['INTERN','ADMIN'].includes(d().me.category_code)&&suiteAllowed('tax-penalty-create'),prepare:async x=>{
-  await act('tax-new');const f=$('#editForm');if(!f)return;
-  const mine=ctx.filtered().projects.filter(p=>p.client_id===x.client_id),pick=mine.find(p=>p.service_code==='TAX-COMP')||mine[0];
-  if(pick&&[...f.elements.project_id.options].some(o=>o.value===pick.project_id))f.elements.project_id.value=pick.project_id;
-  if([...f.elements.kind.options].some(o=>o.value===x.kind))f.elements.kind.value=x.kind;
-  f.elements.kind.dispatchEvent(new Event('change'));f.elements.starts_on.value=x.starts_on;f.elements.ends_on.value=x.ends_on;f.elements.ends_on.dispatchEvent(new Event('change'));}});
+ let taxArea=null,taxAreaLoad=null;
+ function prepareTaxArea(){
+  if(taxArea)return Promise.resolve(taxArea);
+  taxAreaLoad??=import('./staff-tax-area.mjs?v=20261217-taxarea-v9').then(({createTaxAreaUI})=>{
+   taxArea=createTaxAreaUI({
+    request,esc,button,clientOptions,firm:ctx.firm,onRouteChange:ctx.saveTaxLocation,
+    canPrepare:()=>d().me.category_code!=='INTERN',canAmend:leader,
+    canLink:()=>!['INTERN','ADMIN'].includes(d().me.category_code)&&suiteAllowed('tax-payment-link'),
+    canPenalty:()=>!['INTERN','ADMIN'].includes(d().me.category_code)&&suiteAllowed('tax-penalty-create'),
+    prepare:async period=>{
+     await act('tax-new');
+     const form=$('#editForm');if(!form)return;
+     const matches=ctx.filtered().projects.filter(project=>project.client_id===period.client_id);
+     const project=matches.find(row=>row.service_code==='TAX-COMP')||matches[0];
+     if(project&&[...form.elements.project_id.options].some(option=>option.value===project.project_id))form.elements.project_id.value=project.project_id;
+     if([...form.elements.kind.options].some(option=>option.value===period.kind))form.elements.kind.value=period.kind;
+     form.elements.kind.dispatchEvent(new Event('change'));
+     form.elements.starts_on.value=period.starts_on;form.elements.ends_on.value=period.ends_on;
+     form.elements.ends_on.dispatchEvent(new Event('change'));
+    },
+   });
+   return taxArea;
+  }).finally(()=>{taxAreaLoad=null;});
+  return taxAreaLoad;
+ }
  const docReview=createDocumentReviewUI({...ctx,button,area,check});
  const clientSupport=createClientSupportUI({...ctx,button,area,check});
  const credits=createCreditUI({...ctx,button,area,check,openTax:id=>taxOpen(id)});
@@ -175,7 +193,7 @@ export function createSuiteUI(ctx){
  // Finance & Billing (build: finance records). One list per record type, each record opens a detail view with
  // Print, Download PDF, Email and WhatsApp. Workflow buttons and rights are unchanged: they moved from the list rows
  // into the detail view, the way Communications and Projects open a record before acting on it.
- const invBalance=i=>round(Number(i.total_amount)-Number(i.paid_amount||0)-Number(i.credited_amount||0));
+ const invBalance=i=>round(Math.max(0,Number(i.total_amount)-Number(i.paid_amount||0)-Number(i.credited_amount||0)-Number(i.written_off_amount||0)));
  const reviewNote=i=>i.status!=='Draft'?'':i.review_stage==='Submitted'?`<small>Submitted by ${esc(staffName(i.submitted_by))}</small>`:i.review_stage==='Checked'?`<small>Checked by ${esc(staffName(i.checked_by))}${i.review_override_reason?' (Partner override recorded)':''}</small>`:i.return_note?`<small class="error">Returned: ${esc(i.return_note)}</small>`:'';
  const managerCanIssue=(c,inv)=>d().me.category_code==='MANAGER'&&c.status==='Submitted'&&c.reason_code==='Fee agreed down'&&c.prepared_by!==d().me.staff_id&&String(c.reason||'').trim().length>=10&&Number(c.net_amount)<=round(Number(inv.net_amount||0)*Number(d().firms.find(f=>f.firm_id===c.firm_id)?.manager_discount_limit_pct??5)/100);
  const canReset=i=>financeWrite()&&partner()&&i.status==='Posted'&&!i.etims&&Number(i.paid_amount)===0&&!Number(i.credited_amount||0)&&!i.has_active_credit_note&&!(s().credit_notes||[]).some(c=>c.invoice_id===i.invoice_id&&c.status!=='Void')&&!!d().firms.find(f=>f.firm_id===i.firm_id)?.allow_invoice_reset_to_draft;
@@ -521,7 +539,7 @@ export function createSuiteUI(ctx){
  }
  function invalidateTaxCasePage(){
   if(taxCaseRegister)taxCaseRegister={...taxCaseRegister,data:null,pending:false,error:''};
-  taxArea.refresh();
+  taxArea?.refresh();
  }
  function taxCasePageHtml(filter){
   const state=taxCaseState(filter),page=state.data;
@@ -555,15 +573,15 @@ export function createSuiteUI(ctx){
  }
  const TAX_DUE_KINDS=['kra','kra_suggested','return','payment'];let taxScope=null,taxSnapshot=null,taxDuePage=0,taxDueRequest=null;
  const scopeClientId=()=>taxScope?.kind==='client'?taxScope.id:taxScope?.kind==='project'?d().projects.find(p=>p.project_id===taxScope.id)?.client_id||null:null;
- function taxReturns(scope=null){const role=d().me.category_code,lead=['PARTNER','MANAGER'].includes(role);if(taxSnapshot!==d()||taxCaseScopeKey(taxScope)!==taxCaseScopeKey(scope)){taxSnapshot=d();taxDuePage=0;taxArea.refresh();}
+ function taxReturns(scope=null){const role=d().me.category_code,lead=['PARTNER','MANAGER'].includes(role);if(taxSnapshot!==d()||taxCaseScopeKey(taxScope)!==taxCaseScopeKey(scope)){taxSnapshot=d();taxDuePage=0;taxArea?.refresh();}
   taxScope=scope;const areaClient=scope?.kind==='client'?scope.id:scope?.kind==='project'?(d().projects.find(p=>p.project_id===scope.id)?.client_id||''):'';
   return `<section class="card" id="taxReturnsPage"><div class="section-head"><div><span class="eyebrow">WORK</span><h2>${esc(NAV_NAMES.tax)}</h2></div><div class="actions">${role!=='INTERN'?button('tax-new','+ New tax period'):''}${['PARTNER','MANAGER','SUPERVISOR','ASSISTANT'].includes(role)?button('kra-open','KRA notices')+button('internal-codes-open','Internal codes (iTax)'):''}${lead?button('duebacklog-open','Periods waiting for a KRA due date'):''}</div></div><p class="muted">Every tax period the firm is preparing, the KRA notices it has received, and what falls due with KRA this month. The ERP prepares filing packs; staff still file on iTax and keep the acknowledgment in the linked task.</p></section>
-  ${taxArea.shell(areaClient)}
+  ${taxArea?.shell(areaClient,ctx.readTaxLocation?.())||'<section class="card" id="taxAreaCard"><p role="status">Loading the tax working area…</p></section>'}
   <section class="card section-space" id="taxDueMonth" aria-live="polite"><h2>Due with KRA this month</h2><p class="muted">Loading this month's due dates…</p></section>
   <section class="card section-space" id="taxPeriodsCard" ${ctx.readTaxCasePage?'data-tax-case-page':''}>${ctx.readTaxCasePage?taxCasePageHtml(scope):`<h2>Tax periods and filing packs</h2>${taxCasesHtml(scope)}`}</section>
   <section class="card section-space"><h2>Payroll returns</h2><p class="muted">PAYE, P9 forms and the statutory payroll files are prepared from each client's payroll register, under the client's payroll work in ${esc(NAV_NAMES.projects)}.</p></section>`;}
  async function paintTaxDue(){
-  void taxArea.paint();void paintTaxCasePage();void paintTaxDeadlinePage();
+  if(taxArea)void taxArea.paint();void paintTaxCasePage();void paintTaxDeadlinePage();
  }
  async function paintTaxDeadlinePage(){
   const element=$('#taxDueMonth');if(!element)return;
@@ -682,7 +700,7 @@ export function createSuiteUI(ctx){
  const workflow=html=>html?`<h3 class="section-space">Actions</h3><div class="actions record-actions">${html}</div>`:'';
  function invoice(id,record,related){
   if(record)adoptFinanceRecord('invoice',record,related);
-  const i=s().invoices.find(i=>i.invoice_id===id);if(!i)throw Error('Refresh Finance & Billing and open the invoice again.');const f=d().firms.find(f=>f.firm_id===i.firm_id)||{},client=d().clients.find(c=>c.client_id===i.client_id),balance=round(Math.max(0,Number(i.total_amount)-Number(i.paid_amount||0)-Number(i.credited_amount||0)-Number(i.written_off_amount||0))),period=i.service_from?`${formatDay(String(i.service_from).slice(0,10))} to ${formatDay(String(i.service_to).slice(0,10))}${i.service_months?` · ${i.service_months} month${i.service_months===1?'':'s'}`:''}`:'Not set';
+  const i=s().invoices.find(i=>i.invoice_id===id);if(!i)throw Error('Refresh Finance & Billing and open the invoice again.');const f=d().firms.find(f=>f.firm_id===i.firm_id)||{},client=d().clients.find(c=>c.client_id===i.client_id),balance=invBalance(i),period=i.service_from?`${formatDay(String(i.service_from).slice(0,10))} to ${formatDay(String(i.service_to).slice(0,10))}${i.service_months?` · ${i.service_months} month${i.service_months===1?'':'s'}`:''}`:'Not set';
   const pays=s().payments.filter(p=>p.invoice_id===id),credits=(s().credit_notes||[]).filter(c=>c.invoice_id===id);
   const linked=[...pays.map(p=>[shortDate(p.payment_date),'Payment',`${esc(p.receipt_number)}<small>${esc(p.method)}${p.reference?' · '+esc(p.reference):''}</small>`,money(p.amount),button('payment-open','Open',p.payment_id)]),...credits.map(c=>[shortDate(c.credit_date),'Credit note',`${esc(c.credit_note_number||'Draft credit note')}<small>${esc(c.status)}</small>`,money(c.total_amount),button('credit-open','Open',c.credit_note_id)])];
   const send=i.status==='Posted';
@@ -1261,6 +1279,6 @@ export function createSuiteUI(ctx){
   adoptFinanceRecord(kind,record,related);
   return kind==='creditnote'?creditOpen(id):paymentOpen(id);
  }
- return {docReview,chat,finance,paintFinance,invalidateInvoicePage,communications,paintCommunications,invalidateCommunicationPage,settings,hr,paintPeople,invalidatePeoplePage,button,taxList,taxReturns,paintTaxDue,invalidateTaxCasePage,openTaxReference,myApprovalsCard:()=>myApprovals.card(),ownerMatrixCard:()=>ownerMatrix.card(),tabOf,setTab,reviewImportRows,openFinanceReference,openReference,openInvoiceReference:invoice,kra,incoming,forensic,deadlines};
+ return {docReview,chat,finance,paintFinance,invalidateInvoicePage,communications,paintCommunications,invalidateCommunicationPage,settings,hr,paintPeople,invalidatePeoplePage,button,taxList,taxReturns,prepareTaxArea,paintTaxDue,invalidateTaxCasePage,openTaxReference,myApprovalsCard:()=>myApprovals.card(),ownerMatrixCard:()=>ownerMatrix.card(),tabOf,setTab,reviewImportRows,openFinanceReference,openReference,openInvoiceReference:invoice,kra,incoming,forensic,deadlines};
 }
 

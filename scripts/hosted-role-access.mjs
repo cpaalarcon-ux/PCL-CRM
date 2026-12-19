@@ -133,7 +133,7 @@ try {
       }}catch{}
     });
     const areaImports=new Set();
-    page.on('request',r=>{const path=new URL(r.url()).pathname;if(path.endsWith('/staff-audit.mjs'))areaImports.add('audit');if(path.endsWith('/staff-leads.mjs'))areaImports.add('leads');if(path.endsWith('/staff-team.mjs'))areaImports.add('team');if(path.endsWith('/staff-holidays.mjs'))areaImports.add('firms');if(path.endsWith('/staff-metrics.mjs'))areaImports.add('metrics');});
+    page.on('request',r=>{const path=new URL(r.url()).pathname;if(path.endsWith('/staff-audit.mjs'))areaImports.add('audit');if(path.endsWith('/staff-leads.mjs'))areaImports.add('leads');if(path.endsWith('/staff-tax-area.mjs'))areaImports.add('tax');if(path.endsWith('/staff-team.mjs'))areaImports.add('team');if(path.endsWith('/staff-holidays.mjs'))areaImports.add('firms');if(path.endsWith('/staff-metrics.mjs'))areaImports.add('metrics');});
     page.on('pageerror',()=>errors++);
     try {
       await context.route(origin+'/**',async route=>{
@@ -267,7 +267,7 @@ try {
         for(const [group,keys] of Object.entries(SUITE_SECTION_KEYS))if(!expected.has(group)&&keys.some(k=>wd.suite?.[k]?.length))throw Error('Unrelated suite register returned');
         await loaded(view);
         if([...areaImports].some(area=>area!==view))throw Error('Unrelated business chunk loaded');
-        if(['audit','leads','team'].includes(view)&&!areaImports.has(view))throw Error('Missing independent business chunk');
+        if(['audit','leads','tax','team'].includes(view)&&!areaImports.has(view))throw Error('Missing independent business chunk');
         if(workspaceReads!==before+1)throw Error('Unexpected second full workspace load');
         if(view==='documents'&&documentPages!==pagesBefore+1)throw Error('Cold Documents did not read exactly one bounded page');
         timing(role,'cold',view,Math.round(performance.now()-started));
@@ -558,6 +558,20 @@ try {
           await page.locator('#closeEditor').click();
         }
         console.log('PASS '+role+': opened a bounded filing pack page on demand.');
+      }
+      if(role==='PARTNER'&&process.env.PCL_ISOLATED_STAGING==='true'){
+        stage='saved client Tax notices pane';
+        const address=new URL(pageURL);address.searchParams.set('uat_case','saved-tax-notices');
+        address.hash=new URLSearchParams({view:'tax',taxSection:'Client tax area',taxPane:'Notices',taxClient:yearFixture.clientId,taxYear:'2026'}).toString();
+        const notices=page.waitForResponse(r=>r.ok()&&r.url()===api&&r.request().method()==='POST'&&
+         r.request().postDataJSON()?.action==='tax_area_read'&&r.request().postDataJSON()?.pane==='Notices',{timeout:45000});
+        await page.goto(address.toString());
+        const payload=(await notices).request().postDataJSON();
+        if(payload.client_id!==yearFixture.clientId||payload.year!==2026||payload.page!==0)throw Error('Saved Tax pane changed its scope or year');
+        const tab=page.locator('#taxAreaCard [data-taxarea="itab"][data-id="Notices"][aria-selected="true"]');
+        await tab.waitFor({timeout:45000});await page.reload();await tab.waitFor({timeout:45000});
+        await page.locator('#taxAreaCard [aria-label="Client tax record pages"]').waitFor({timeout:30000});
+        console.log('PASS '+role+': saved Tax Notices tab and financial year restored after reload.');
       }
       // Record links are exact read-only references, never a download or mutation.
       const invoice=lastInvoice,doc=lastDocument;

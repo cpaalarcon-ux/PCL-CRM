@@ -151,18 +151,18 @@ insert into erp_private.tax_cases(case_id,project_id,kind,starts_on,ends_on,prep
  where not exists(select 1 from erp_private.tax_cases where case_id='62700000-0000-4000-8000-000000000035');
 
 insert into erp_private.tax_cases(case_id,project_id,kind,starts_on,ends_on,prepared_by)
- select ('62700000-0000-4003-8000-'||lpad(f.n::text,12,'0'))::uuid,p.project_id,f.kind,f.month,
-  (f.month + interval '1 month - 1 day')::date,'62700000-0000-4000-8000-000000000004'
+ select ('62700000-0000-4003-8000-'||lpad(f.n::text,12,'0'))::uuid,p.project_id,f.kind,f.starts_on,
+  (f.starts_on + interval '1 month - 1 day')::date,'62700000-0000-4000-8000-000000000004'
  from erp_private.projects p join erp_private.clients c using(client_id)
  cross join lateral (
-  select row_number() over(order by m.month,k.kind) n,m.month::date month,k.kind
-  from generate_series(date '2026-01-01',date '2026-10-01',interval '1 month') m(month)
+  select row_number() over(order by m.period_start,k.kind) n,m.period_start::date as starts_on,k.kind
+  from generate_series(date '2026-01-01',date '2026-10-01',interval '1 month') m(period_start)
   cross join (values ('VAT'),('PAYE'),('TOT')) k(kind)
  ) f
  where p.project_id='5de54ecc-7972-40d4-8ab9-1de0b5b950f1' and c.is_uat_fixture and p.deleted_at is null
  and not exists(select 1 from erp_private.tax_cases prev
-  where prev.project_id=p.project_id and prev.kind=f.kind and prev.starts_on=f.month
-    and prev.ends_on=(f.month + interval '1 month - 1 day')::date and prev.amendment_no=0)
+  where prev.project_id=p.project_id and prev.kind=f.kind and prev.starts_on=f.starts_on
+    and prev.ends_on=(f.starts_on + interval '1 month - 1 day')::date and prev.amendment_no=0)
  on conflict (case_id) do nothing;
 commit;`,{roles:JSON.stringify(rows),file:fixtureFile,bytes:Buffer.byteLength(evidence),sha:createHash('sha256').update(evidence).digest('hex')});
 console.log('Five fictional roles and record-link fixtures verified on isolated staging.');

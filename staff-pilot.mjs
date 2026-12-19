@@ -1461,6 +1461,7 @@ async function prepareAreaCode(area,tab){
  if(!actor||!canOpenWorkspace(area))return;
  const homeManagement=area==='home'&&['PARTNER','MANAGER'].includes(data.me.category_code);
  const pending=[];
+ if(area==='tax')pending.push(suite.prepareTaxArea());
  if((area==='team'||homeManagement)&&!teamUI)pending.push(areaLoader.load('team').then(({createTeamUI})=>{
   if(data?.me.staff_id===actor)teamUI??=createTeamUI({esc,request,notice,badge,modal,form,load,view:()=>view,render,viewTarget:()=>targetOf(viewStaff,data.me.staff_id),viewTitle:()=>teamTitle(viewStaff,viewStaffOpts)});
  }));
@@ -1510,7 +1511,7 @@ const messengerContext={esc,request,notice,uploadMessenger,findDocument:findWork
  canFollowup:()=>!!data&&['ASSISTANT','SUPERVISOR','MANAGER','PARTNER'].includes(data.me.category_code)&&canArea('projects')
   &&['discussion_messages','communication_followup_options','communication_followup_create','task_types_list'].every(action=>canUseAction(data.me.restricted_rights,{action}))};
 const messenger=globalMessenger();
-const suite=createSuiteUI({upload,$,esc,ensureWorkspaceSection,readFinanceInvoicePage,readTaxCasePage,readExactFinanceRecord,readCommunicationPage,readPeoplePage,openRecordLink:(kind,id)=>moveWorkspace('#'+new URLSearchParams({[kind]:id})),openMessage:messenger.openMessage,openClientInbox:messenger.openClientInbox,openAppsChannels:messenger.openAppsChannels,createFromMessage:messenger.createFromMessage,field,select,form,modal,request,load,notice,shortDate,badge,projectName,staffName,clientName,firmName,today,empty,data:()=>data,firm:()=>firm,filtered,render,openChartAccount:(code,options)=>v6.openCatalog(code,options),openTask:id=>navigateWorkspace('task',id),navigate:next=>navigateWorkspace(next),currentHash:()=>location.hash,goHash:h=>moveWorkspace(h)});
+const suite=createSuiteUI({upload,$,esc,ensureWorkspaceSection,readFinanceInvoicePage,readTaxCasePage,readTaxLocation,saveTaxLocation,readExactFinanceRecord,readCommunicationPage,readPeoplePage,openRecordLink:(kind,id)=>moveWorkspace('#'+new URLSearchParams({[kind]:id})),openMessage:messenger.openMessage,openClientInbox:messenger.openClientInbox,openAppsChannels:messenger.openAppsChannels,createFromMessage:messenger.createFromMessage,field,select,form,modal,request,load,notice,shortDate,badge,projectName,staffName,clientName,firmName,today,empty,data:()=>data,firm:()=>firm,filtered,render,openChartAccount:(code,options)=>v6.openCatalog(code,options),openTask:id=>navigateWorkspace('task',id),navigate:next=>navigateWorkspace(next),currentHash:()=>location.hash,goHash:h=>moveWorkspace(h)});
 bindProposals({esc,field,select,options,form,modal,request,load,notice,data:()=>data,currentFirm:()=>firm});
 bindPolicies({esc,form,modal,request,data:()=>data});
 bindDocRequests({esc,form,field,select,modal,request,data:()=>data,notice,shortDate,today,load});
@@ -1643,6 +1644,20 @@ function restoreScroll(saved){
 }
 function writeWorkspaceAddress(hash,replace,index){
  history[replace?'replaceState':'pushState']({...history.state,[workspaceEntryKey]:index},'',location.pathname+location.search+hash);
+}
+const taxStateFields={tab:'taxSection',itab:'taxPane',clientId:'taxClient',year:'taxYear',month:'taxMonth'};
+function readTaxLocation(){
+ const params=new URLSearchParams(String(activeWorkspaceHash||location.hash).slice(1));
+ return Object.fromEntries(Object.entries(taxStateFields).map(([field,param])=>[field,params.get(param)||'']));
+}
+function saveTaxLocation(state){
+ if(!activeWorkspaceHash||view!=='tax'||currentRoute().record)return;
+ const params=new URLSearchParams(activeWorkspaceHash.slice(1));
+ for(const [field,param] of Object.entries(taxStateFields)){
+  if(state[field])params.set(param,state[field]);else params.delete(param);
+ }
+ const hash='#'+params;
+ if(hash!==activeWorkspaceHash){activeWorkspaceHash=hash;writeWorkspaceAddress(hash,true,activeWorkspaceEntry);}
 }
 function restoreWorkspaceAddress(){
  const shown=history.state?.[workspaceEntryKey];

@@ -261,3 +261,8 @@ pages, and a saved engagement link can open the selected subtab without reading
 the engagement register. Opening the Audit overview defers document candidates
 and detailed trial-balance rows. Separate fictional Audit and Tax fixtures
 exercise saved links, cross-role denials and multiple Tax filing-pack pages.
+
+The Tax working-area module loads on entry to Tax. Saved Tax links restore the
+client, financial year and selected working-area tab, with permission checks
+still running on each read. The fictional Tax fixture insert was syntax-checked
+and exercised with the Audit fixture in a rolled-back isolated transaction.

@@ -18,6 +18,23 @@ test('return pages preserve order, group counts and every period across page bou
  assert.equal(first.groups.at(-1).counts.overdue,second.groups[0].counts.overdue);
 });
 
+test('a saved client Tax pane requests only its client, year and records',async()=>{
+ const clientId='62700000-0000-4000-8000-000000000031',host={innerHTML:'',querySelector:()=>null},calls=[],routes=[];
+ const doc={querySelector:()=>host,addEventListener(){}};
+ const ui=createTaxAreaUI({doc,onRouteChange:route=>routes.push(route),request:async payload=>{
+  calls.push(payload);
+  return {client:{company_name:'Fictional client'},financial_year:{starts_on:'2027-01-01',ends_on:'2027-12-31'},years:[2027],
+   notices:[],groups:[],itax_check:null,entries_page:{page:0,page_size:25,total:0,has_more:false}};
+ }});
+ ui.shell('',{tab:'Client tax area',itab:'Notices',clientId,year:'2027',month:'2026-12'});
+ await ui.paint();
+ assert.deepEqual(calls,[{action:'tax_area_read',client_id:clientId,pane:'Notices',page:0,year:2027}]);
+ assert.match(host.innerHTML,/aria-selected="true"[^>]+data-id="Notices"/);
+ await ui.handle('itab','Ledger');
+ assert.deepEqual(calls[1],{action:'tax_area_read',client_id:clientId,pane:'Ledger',page:0,year:2027});
+ assert.deepEqual(routes[0],{tab:'Client tax area',itab:'Ledger',clientId,year:'2027',month:'2026-12'});
+});
+
 test('statutory due dates follow the KRA rules, including the 2027 IT1/IT2P date',()=>{
  assert.equal(statutoryDue('VAT','2026-11-30'),'2026-12-20');assert.equal(statutoryDue('PAYE','2026-12-31'),'2027-01-09');
  assert.equal(statutoryDue('TOT','2026-11-30'),'2026-12-20');assert.equal(statutoryDue('Fringe benefit','2026-11-30'),'2026-12-09','FBT is in the P10');
@@ -155,7 +172,7 @@ test('wiring: read-only actions, rights, access area, page and cache keys; intak
  assert.ok(!row.roles.includes('ADMIN'));assert.ok(row.roles.includes('INTERN')||row.roles.includes('ASSISTANT'));
  assert.equal(areaForStaffAction('tax_area_read'),'projects');assert.equal(areaForStaffAction('tax_calendar_read'),'projects');
  assert.equal(rd('staff-action-rights.mjs'),rd('supabase/functions/staff-workspace-v12/staff-action-rights.mjs'));
- const su=rd('staff-suite.mjs');assert.match(su,/staff-tax-area\.mjs\?v=20261217-taxarea-v\d+/);assert.match(su,/\$\{taxArea\.shell\(areaClient\)\}/);assert.match(su,/void taxArea\.paint\(\)/);
+ const su=rd('staff-suite.mjs');assert.match(su,/staff-tax-area\.mjs\?v=20261217-taxarea-v\d+/);assert.match(su,/taxArea\?\.shell\(areaClient,ctx\.readTaxLocation\?\.\(\)\)/);assert.match(su,/void taxArea\.paint\(\)/);
  assert.match(rd('staff-pilot.mjs'),/staff-suite\.mjs\?v=20261119-fixes-v1[^']*&taxarea=20261217-v\d+'/);assert.match(rd('staff-pilot.html'),/taxarea=\d+/);assert.match(rd('staff-pilot-auth.js'),/taxarea=\d+/);
  for(const f of ['tax-area-actions.ts','tax-area-rules.mjs'])assert.doesNotMatch(rd('supabase/functions/staff-workspace-v12/'+f),/tax_import_core|kra_csv|crosswalk/,'no intake logic is touched or compared');
  assert.doesNotMatch(rd('staff-tax-area.mjs'),/pre-?filled|Difference/i,'no KRA pre-filled comparison anywhere');
