@@ -21,7 +21,9 @@ export const SALES_SCHEDULES=[['B','Standard','Sales at 16%'],['C','Reduced 8%',
 export const PURCHASE_SCHEDULES=[['F','Standard','Purchases at 16%'],['G','Reduced 8%','Purchases at 8%'],['H','Zero-rated','Zero-rated purchases'],['I','Exempt','Exempt purchases']];
 export const OUTSIDE_SCOPE_SHEET='Outside scope (not on VAT3)';
 const salesHead=['PIN of purchaser','Name of purchaser','Invoice date','Invoice number','Description','Taxable value (KES)','Amount of VAT (KES)','VAT rule'];
-const purchaseHead=['PIN of supplier','Name of supplier','Invoice date','Invoice number','Description','Taxable value (KES)','Input VAT in source (KES)','Claim %','Input VAT claimed (KES)','VAT rule'];
+const purchaseHead=['PIN of supplier','Name of supplier','Invoice date','Invoice number','Description','Taxable value (KES)','Input VAT in source (KES)','Claim %','Input VAT claimed (KES)','VAT rule','Used for'];
+const USED_FOR={Taxable:'Taxable supplies',Exempt:'Exempt supplies',Mixed:'Both (apportioned)'};
+export const APPORTIONMENT_SHEET='Input VAT apportionment';
 export function vat3Schedules({rows,result,inputs}){
  const sales=[],purchases=[],skipped={sales:0,purchases:0};
  for(const r of rows||[]){
@@ -31,16 +33,19 @@ export function vat3Schedules({rows,result,inputs}){
    sales.push({treat,line:[n.party_pin||'',n.party||'',dateText(n.date),n.invoice||'',n.description||'',kes(cents(n.amount)),kes(cents(n.vat)),r.vat_rate_key||'']});
   }else if(PURCHASE.includes(r.dataset)){
    if(r.decision!=='Eligible'){skipped.purchases++;continue;}
-   const pct=Number(r.deductible_percentage??100),claim=kes(Math.round(cents(n.vat)*pct/100));
-   purchases.push({treat,claim,line:[n.party_pin||'',n.party||'',dateText(n.date),n.invoice||n.reference||'',n.description||'',kes(cents(n.amount)),kes(cents(n.vat)),pct,claim,r.vat_rate_key||'']});
+   // The tax case works out each row's claim after apportionment (section 17(6)) and passes it as claimed_vat. Rows from returns
+   // locked before apportionment existed have none, and claim VAT x deductible %, as they did.
+   const pct=Number(r.deductible_percentage??100),claim=r.claimed_vat!=null?kes(cents(r.claimed_vat)):kes(Math.round(cents(n.vat)*pct/100));
+   const shownPct=cents(n.vat)?Math.round(cents(claim)/cents(n.vat)*1000000)/10000:pct;
+   purchases.push({treat,claim,attribution:r.input_attribution||null,line:[n.party_pin||'',n.party||'',dateText(n.date),n.invoice||n.reference||'',n.description||'',kes(cents(n.amount)),kes(cents(n.vat)),shownPct,claim,r.vat_rate_key||'',USED_FOR[r.input_attribution]||(r.claimed_vat!=null?'Taxable supplies (not confirmed)':'')]});
   }
  }
  const sheets=[],sum=(list,i)=>kes(list.reduce((s,x)=>s+cents(x.line[i]),0));
- const total=(list,head,vatIdx)=>['','TOTAL','','','',sum(list,5),sum(list,vatIdx),...(head===purchaseHead?['',sum(list,8)]:[]),''];
+ const total=(list,head,vatIdx)=>['','TOTAL','','','',sum(list,5),sum(list,vatIdx),...(head===purchaseHead?['',sum(list,8)]:[]),'',...(head===purchaseHead?['']:[])];
  for(const [letter,treat,label] of SALES_SCHEDULES){const mine=sales.filter(x=>x.treat===treat);sheets.push([`${letter} ${label}`.slice(0,31),salesHead,[...mine.map(x=>x.line),total(mine,salesHead,6)]]);}
  for(const [letter,treat,label] of PURCHASE_SCHEDULES){const mine=purchases.filter(x=>x.treat===treat);sheets.push([`${letter} ${label}`.slice(0,31),purchaseHead,[...mine.map(x=>x.line),total(mine,purchaseHead,6)]]);}
  const outS=sales.filter(x=>x.treat==='Outside scope'),outP=purchases.filter(x=>x.treat==='Outside scope');
- sheets.push([OUTSIDE_SCOPE_SHEET,['Side',...purchaseHead],[...outS.map(x=>['Sales',...x.line.slice(0,7),'','',x.line[7]]),...outP.map(x=>['Purchases',...x.line])]]);
+ sheets.push([OUTSIDE_SCOPE_SHEET,['Side',...purchaseHead],[...outS.map(x=>['Sales',...x.line.slice(0,7),'','',x.line[7],'']),...outP.map(x=>['Purchases',...x.line])]]);
  const rc=Number(inputs?.reverse_charge||0),wh=Number(inputs?.withholding_credit||0);
  sheets.push(['J Imported services',['Description','VAT on imported services under reverse charge (KES)'],[[rc?'Reverse charge declared on the case':'None declared',kes(cents(rc))]]]);
  sheets.push(['K Payments',['Note'],[['Payments of VAT made in the period are recorded in the KRA payment workflow (PRN), not in this ERP schedule.']]]);
@@ -48,9 +53,23 @@ export function vat3Schedules({rows,result,inputs}){
  const known=x=>x.treat!=='Unclassified',standardSales=sales.filter(known).reduce((s,x)=>s+cents(x.line[6]),0),purchaseClaim=purchases.filter(known).reduce((s,x)=>s+cents(x.claim),0);
  const unclassified=[...sales.filter(x=>x.treat==='Unclassified'),...purchases.filter(x=>x.treat==='Unclassified')].length;
  const outputDiff=kes(standardSales-cents(result?.output)),inputDiff=kes(purchaseClaim-cents(result?.eligible_input));
- const R=result||{};
+ const R=result||{},A=R.apportionment;
+ if(A){
+  const mixed=purchases.filter(x=>x.attribution==='Mixed');
+  sheets.push([APPORTIONMENT_SHEET,['Line','Value'],[
+   ['Legal basis','VAT Act section 17(6): input tax on purchases used for both taxable and exempt supplies is deducted as A x B / C'],
+   ['B  Taxable supplies (sections B, C and D1), KES',A.taxable_supplies],['Exempt supplies (section E), KES',A.exempt_supplies],['C  Total supplies (B plus exempt), KES',A.total_supplies],
+   ['Outside the scope of VAT (left out of B and C), KES',A.outside_scope_supplies??0],
+   ['B / C',A.ratio==null?'Not available':`${kes(A.ratio*10000)}%`],['How the ratio was set',A.method],['90% / 10% de minimis',A.de_minimis],
+   ['Ratio applied',A.ratio_applied==null?'Not available':`${kes(A.ratio_applied*10000)}%`],
+   ['Input VAT on purchases for taxable supplies only, KES',A.taxable_input],['Input VAT on purchases for exempt supplies only (not claimed), KES',A.exempt_input],
+   ['A  Input VAT on purchases used for both, KES',A.mixed_input],['Claimed on purchases used for both (A x ratio), KES',A.mixed_claimed],['Not claimed on purchases used for both, KES',A.mixed_not_claimed],
+   ['Purchase lines apportioned',mixed.length],
+   ['Note','A, taxable and exempt input are after each line’s deductible share (disallowed items such as cars and entertainment). Confirm against the current KRA VAT3 whether apportionment is keyed in its own box or only through input VAT claimed.']]]);
+ }
  sheets.push(['M-O Summary',['Line','KES'],[
   ['Output VAT (sections B to E)',kes(standardSales)],['Output VAT per tax case',R.output??''],['Difference',outputDiff],
+  ...(A?[['Input VAT not claimed under apportionment (section 17(6))',kes(cents(A.exempt_input)+cents(A.mixed_not_claimed))]]:[]),
   ['Input VAT claimed (sections F to I)',kes(purchaseClaim)],['Eligible input VAT per tax case',R.eligible_input??''],['Difference',inputDiff],
   ['Reverse charge (J)',R.reverse_charge??0],['Opening credit brought forward',R.opening_credit??0],['VAT withheld credit (L)',R.withholding_credit??0],['Adjustments',R.adjustments??0],
   ['Net VAT',R.net??''],['VAT payable',R.payable??''],['Credit carried forward',R.carry_forward??'']]]);
