@@ -49,6 +49,7 @@ test('route requests are explicit, and only safe reads retry',async()=>{
  assert.deepEqual(sectionsForView('home'),['tax_registers','document_register','timesheet_register','client_status_register']);
  assert.deepEqual(sectionsForView('clients'),['document_register','client_status_register','contact_register']);
  assert.deepEqual(sectionsForView('finance'),['finance_registers']);
+ assert.deepEqual(sectionsForView('tax'),['tax_registers']);
  assert.deepEqual(sectionsForView('time'),['people_registers','timesheet_register']);
  assert.deepEqual(sectionsForView('leads'),['lead_registers']);
  assert.deepEqual(mergeSectionData(['client_proposals'],['finance_registers']),['finance_registers','client_proposals']);

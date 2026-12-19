@@ -233,6 +233,7 @@ try {
         await area.click();wd=await (await full).json();seen.set(view,wd);
         if(wd.me?.category_code!==role||!wd.access_context?.scope_stamp||!Array.isArray(wd.workspace_sections)||firms(ld)!==firms(wd))throw Error('Scope or section contract differs');
         if(view==='finance'&&wd.workspace_modules.length!==0)throw Error('Finance loaded unrelated histories');
+        if(view==='tax'&&(wd.workspace_modules.length||wd.workspace_sections.includes('document_register')||wd.workspace_sections.includes('client_status_register')))throw Error('Tax loaded unrelated records before opening a filing pack');
         if(view!=='finance'&&wd.workspace_sections.includes('finance_registers'))throw Error('Unrelated financial registers loaded');
         if(wd.workspace_sections.includes('client_proposals'))throw Error('Unrelated proposals loaded');
         if(view!=='leads'&&wd.workspace_sections.includes('lead_registers'))throw Error('Unrelated lead data loaded');

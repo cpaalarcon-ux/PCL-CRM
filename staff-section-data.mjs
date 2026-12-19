@@ -18,10 +18,10 @@ export function sectionsForView(view){
  if(['time','team'].includes(view))result.push('people_registers');
  if(['communications','clientfile'].includes(view))result.push('communications_registers');
  if(['home','tax','projects','task','clientfile'].includes(view))result.push('tax_registers');
- if(['home','clients','clientfile','projects','task','tax','documents','audit'].includes(view))result.push('document_register');
+ if(['home','clients','clientfile','projects','task','documents','audit'].includes(view))result.push('document_register');
  if(['home','time','team','projects','task'].includes(view))result.push('timesheet_register');
  if(view==='staff')result.push('staff_firm_register');
- if(['home','clients','clientfile','projects','task','tax'].includes(view))result.push('client_status_register');
+ if(['home','clients','clientfile','projects','task'].includes(view))result.push('client_status_register');
  if(['clients','clientfile','communications'].includes(view))result.push('contact_register');
  if(view==='clientfile')result.push('kyc_detail_register');
  return result;

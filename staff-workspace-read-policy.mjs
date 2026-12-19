@@ -4,8 +4,8 @@ const RETRYABLE = new Set(['workspace_landing','workspace','workspace_section','
 const TRANSIENT = new Set([408,502,503,504]);
 export const WORKSPACE_READ_TIMEOUTS = Object.freeze({workspace_landing:30000,workspace:60000,workspace_section:30000,workspace_record:15000,workspace_context:10000,release_info:10000});
 export const WORKSPACE_MODULES = Object.freeze(['work_history','document_history']);
-const workViews = new Set(['home','clients','clientfile','projects','task','tax','communications','time','team','workload']);
-const compactViews = new Set(['finance','audit','staff','firms','leads','documents']);
+const workViews = new Set(['home','clients','clientfile','projects','task','communications','time','team','workload']);
+const compactViews = new Set(['finance','audit','staff','firms','leads','documents','tax']);
 export function modulesForView(view){
  if(view==='documents')return ['document_history'];
  if(workViews.has(view))return ['work_history'];
