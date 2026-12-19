@@ -100,13 +100,36 @@
   function releaseError(code,cause) {
     return Object.assign(new Error(code,{cause}),{code,phase:'release-check'});
   }
+  async function readReleaseWithRetry(read) {
+    try { return await read(5000); }
+    catch (error) {
+      const transient = [408, 502, 503, 504].includes(error?.status) ||
+        ['REQUEST_TIMEOUT', 'NETWORK_UNAVAILABLE'].includes(error?.code) ||
+        error instanceof TypeError || ['TimeoutError', 'AbortError'].includes(error?.name);
+      if (!transient) throw error;
+      return read(10000);
+    }
+  }
+  let pendingBackendRelease;
+  function readBackendRelease() {
+    pendingBackendRelease ??= readReleaseWithRetry(timeoutMs =>
+      send({ action: 'release_info' }, { timeoutMs })
+    ).finally(() => { pendingBackendRelease = null; });
+    return pendingBackendRelease;
+  }
+  function readFrontendRelease() {
+    return readReleaseWithRetry(async timeoutMs => {
+      const response = await fetch('/release-info.json',{
+        cache:'no-store',signal:AbortSignal.timeout(timeoutMs),credentials:'same-origin'
+      });
+      if (!response.ok) throw Object.assign(Error('Release manifest unavailable'),{status:response.status});
+      return response.json();
+    });
+  }
   async function ensureCurrentRelease() {
     if(!validCommit(pageCommit))return; // raw source/staging compatibility
     try {
-      const response=await fetch('/release-info.json',{cache:'no-store',signal:AbortSignal.timeout(10000),credentials:'same-origin'});
-      if(!response.ok)throw releaseError('RELEASE_UNAVAILABLE');
-      const live=await response.json();
-      const backend=await send({action:'release_info'},{timeoutMs:10000});
+      const [live,backend]=await Promise.all([readFrontendRelease(),readBackendRelease()]);
       if(live.commit!==pageCommit||backend.commit!==pageCommit||live.build!==document.documentElement.dataset.build||backend.build!==live.build)throw releaseError('RELEASE_MISMATCH');
     }catch(error){throw error?.phase==='release-check'?error:releaseError('RELEASE_UNAVAILABLE',error);}
   }
@@ -330,7 +353,7 @@
   // Release identity: warn (without blocking sign-in) when the page and the ERP server builds differ.
   async function checkRelease() {
     try {
-      const result = await send({ action: 'release_info' }, { timeoutMs: 10000 });
+      const result = await readBackendRelease();
       if (recoveryButton) recoveryButton.hidden = result?.partner_email_recovery !== true;
       const pageBuild = document.documentElement.dataset.build || '';
       document.documentElement.dataset.serverBuild = result?.build || '';

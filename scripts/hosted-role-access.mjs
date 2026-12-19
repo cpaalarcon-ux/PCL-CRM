@@ -120,10 +120,10 @@ try {
     const context=await browser.newContext({serviceWorkers:'block'});
     const page=await context.newPage();
     let injectScopeMismatch=false,stage='sign-in',errors=0,landingAttempts=0,logins=0,injectLandingFailure=false,workspaceReads=0,sectionReads=0,chatLists=0,chatBadges=0;
-    let fullDocumentReads=0,documentPages=0,lastDocument=null;const statusChecks={login:null,landing:null,workspace:null,section:null,context:null};
+    let fullDocumentReads=0,documentPages=0,lastDocument=null;const statusChecks={login:null,landing:null,workspace:null,section:null,context:null,release:null};
     page.on('response',async r=>{
       if(r.url()!==api||r.request().method()!=='POST')return;
-      try{const p=r.request().postDataJSON();const actionKey={login:'login',workspace_landing:'landing',workspace:'workspace',workspace_section:'section',workspace_context:'context'}[p?.action];
+      try{const p=r.request().postDataJSON();const actionKey={login:'login',workspace_landing:'landing',workspace:'workspace',workspace_section:'section',workspace_context:'context',release_info:'release'}[p?.action];
       if(actionKey)statusChecks[actionKey]=r.status();if(!r.ok())return;if(p?.action==='workspace_section'&&p.section==='document_register'&&Number.isInteger(p.page)){const result=await r.json();if(result.core?.documents?.length)lastDocument=result.core.documents[0];}}catch{}
     });
     const areaImports=new Set();

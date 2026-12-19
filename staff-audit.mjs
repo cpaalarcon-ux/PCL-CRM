@@ -40,7 +40,10 @@ export function createAuditUI(ctx){
   const result=await request({action:'audit_tb_lines',audit_tb_import_id:importId,offset});if(selectedImport!==importId)return;lineData=result;paintWorkspace();
  }
  async function refresh(projectId=selected){
-  loading=request({action:'audit_workspace',...(projectId?{project_id:projectId}:{})}).then(async x=>{
+  loading=Promise.all([
+   request({action:'audit_workspace',...(projectId?{project_id:projectId}:{})}),
+   projectId?ctx.loadDocuments?.():null
+  ]).then(async ([x])=>{
    snapshot=x;
    selected=projectId||'';
    const imports=x.imports?.filter(i=>i.status!=='Superseded')||[];

@@ -5,9 +5,12 @@ const roles=['PARTNER','MANAGER','SUPERVISOR','ASSISTANT','INTERN'];
 const first='a'.repeat(40),next='b'.repeat(40);
 const root=path.resolve(__dirname,'..');
 const dirs=['dist-release-browser-a-'+process.pid,'dist-release-browser-b-'+process.pid];
-let active=first,outputs={};
+let active=first,outputs={},transientManifestFailures=0,failedManifests=0;
 const server=http.createServer((req,res)=>{
   const dir=outputs[active],url=new URL(req.url,'http://localhost');
+  if(url.pathname==='/release-info.json'&&transientManifestFailures>0){
+    transientManifestFailures--;failedManifests++;res.writeHead(503);return res.end();
+  }
   let file=path.resolve(dir,'.'+url.pathname);if(!path.extname(file))file+='.html';
   if(!file.startsWith(dir+path.sep)||!fs.existsSync(file)){res.writeHead(404);return res.end();}
   const mime={'.html':'text/html','.mjs':'text/javascript','.js':'text/javascript','.css':'text/css','.json':'application/json','.png':'image/png','.webp':'image/webp'};
@@ -46,9 +49,16 @@ const server=http.createServer((req,res)=>{
     await page.getByRole('button',{name:'Retry workspace area'}).waitFor();
     assert.match(await page.locator('#notice').textContent(),/RELEASE_MISMATCH/);
     assert.deepEqual(importURLs,[],'never load a mixed-version workspace');
-    await page.getByRole('button',{name:'Retry workspace area'}).click();
+    if(role==='SUPERVISOR'){
+     transientManifestFailures=1;
+     await page.goto('http://127.0.0.1:'+server.address().port+'/staff-pilot?resume=1#view=leads');
+    }else await page.getByRole('button',{name:'Retry workspace area'}).click();
     await page.waitForFunction(commit=>document.documentElement.dataset.releaseCommit===commit,next);
     await page.getByRole('button',{name:'Retry workspace area'}).waitFor();
+    if(role==='SUPERVISOR'){
+     assert.equal(failedManifests,1,'the saved Leads link survived one failed release manifest read');
+     assert.equal(new URL(page.url()).hash,'#view=leads');
+    }
     assert.equal(logins,1,'refresh preserves the saved sign-in');
     assert.ok(importURLs.some(url=>url.endsWith('?release='+next)),'only the new module URL is requested');
     assert.match(await page.locator('#notice').textContent(),/MODULE_IMPORT_TYPEERROR/);

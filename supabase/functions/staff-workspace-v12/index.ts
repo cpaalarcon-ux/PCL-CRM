@@ -907,7 +907,14 @@ async function action(id:any,p:any){
   const lifecycle=await clientLifecycleAction(tx,a,p);if(lifecycle!==undefined)return lifecycle;
   const kycOptions=await kycProposalAction(tx,a,p);if(kycOptions!==undefined)return kycOptions;
   const viewStaff=await viewStaffAction(tx,a,p);if(viewStaff!==undefined)return viewStaff;
-  const register=await clientRegisterAction(tx,a,p);if(register!==undefined)return register;
+  const register=await clientRegisterAction(tx,a,p);
+  if(register!==undefined){
+   if(p.action==='client_register_page'&&p.include_access_context===true){
+    const access=await readWorkspaceAccessContext(tx,a);
+    return {...register,access_context:{...access,commit:release.commit,build:release.build}};
+   }
+   return register;
+  }
   const docRequest=await documentRequestAction(tx,a,p);if(docRequest!==undefined)return docRequest;
   const holidays=await holidayAction(tx,a,p);if(holidays!==undefined)return holidays;
   const metrics=await metricsAction(tx,a,p);if(metrics!==undefined)return metrics;

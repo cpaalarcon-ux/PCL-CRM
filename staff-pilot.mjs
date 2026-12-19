@@ -3,17 +3,20 @@ import {sectionsForView,clientProfileReadPlan,mergeSectionData,applySectionData,
 import {modulesForView,mergeWorkspaceModules,retryWorkspaceRead,workspaceReadTransportError,WORKSPACE_READ_TIMEOUTS} from './staff-workspace-read-policy.mjs';
 import {retentionNote} from './document-retention-view.mjs';
 import {clearWorkspaceTiming,recordAreaOpening,recordWorkspaceTiming,summarizeWorkspaceTiming,timingRows} from './staff-workspace-timing.mjs?v=20261125-v2';
-let documentKind='Evidence',documentPage=null,documentPageIndex=0,landingRoleHint=null;
+let documentKind='Evidence',documentPage=null,documentPageIndex=0,landingRoleHint=null,landingLeadAccess=false;
+const initialLeadPages=new WeakMap();
 const standaloneDocuments=route=>route.view==='documents'&&!route.scope;
 // Role hint is only a read-plan hint from the authenticated landing response.
 // Every actual query and access decision still uses the server-side actor.
 const routeSections=route=>(route.view==='clientfile'?clientProfileReadPlan(route.profileTab).groups:sectionsForView(route.view)).filter(key=>{
  if(standaloneDocuments(route)&&key==='document_register')return false;
  if(route.view==='leads'&&key==='lead_registers')return false;
+ if(route.view==='audit'&&key==='document_register')return false;
+ if(route.view==='clientfile'&&route.profileTab==='overview'&&key==='document_register'&&['PARTNER','MANAGER'].includes(data?.me?.category_code||landingRoleHint))return false;
  if(route.view==='clients'&&['PARTNER','MANAGER'].includes(data?.me?.category_code||landingRoleHint)&&['document_register','contact_register'].includes(key))return false;
  return true;
 });
-const routeModules=route=>modulesForView(route.view).filter(key=>!(standaloneDocuments(route)&&key==='document_history')&&!(route.view==='clients'&&key==='work_history')&&!(route.view==='clientfile'&&key==='work_history'&&!clientProfileReadPlan(route.profileTab).workHistory));
+const routeModules=route=>modulesForView(route.view).filter(key=>!(standaloneDocuments(route)&&key==='document_history')&&!(['clients','communications'].includes(route.view)&&key==='work_history')&&!(route.view==='clientfile'&&key==='work_history'&&!clientProfileReadPlan(route.profileTab).workHistory));
 import {addClientButton,proposalsCard,proposeButtons,bindProposals} from './staff-proposals.mjs?v=20261109-kyc-v1&kycev=20261129-v1&kycgroups=20261130-v1&create-client=20261128-v2&batch=20261125-v3&fold=20261125-v1&pick=20261126-v1&clientqueue=20261130-v1&subopt=20261130-v2&readiness=1';
 import {policyCard,otherPoliciesCard,goLiveCard,bindGoLive,policyWarnings,assistantLockBanner,assistantEntryOpen,bindPolicies} from './staff-policies.mjs?v=20261109-dr-v1';
 import {createContentSwap} from './staff-content-swap.mjs?v=20261125-scroll-v1&fold=20261125-v1&single=20261125-v1';
@@ -190,15 +193,21 @@ async function loadNow({waitForPresence=false,workspaceModules=[],...requestOpti
  // Run their initial reads together, then accept the page only if its scope,
  // release and exact paging parameters match the authenticated snapshot.
  const initialDocuments=!previous&&standaloneDocuments(route)?startDocumentPage():null;
+ const initialLead=!previous&&route.view==='leads'&&landingLeadAccess
+  ?startLeadPage({page:0,stage:'Inbox',query:'',firmId:firm||null}):null;
+ const initialClients=!previous&&route.view==='clients'&&['PARTNER','MANAGER'].includes(landingRoleHint)
+  ?startClientPage():null;
  const next=await request({action:'workspace',workspace_modules:wanted,workspace_sections:wantedSections},requestOptions);if(accessBlocked)return;if(!previous&&landingRoleHint&&next.me?.category_code!==landingRoleHint)throw Error('Your role changed. Refresh to open your authorised workspace.');if(previous?.access_context&&!sameAccessIdentity(previous.access_context,next.access_context)){lockWorkspaceAccess();return;}data=next;documentPage=null;if(data.access_context)void clearOwnedWorkspaceCaches(data.access_context.build);sectionLoadedAt=new Map([...(data.workspace_modules||[]),...(data.workspace_sections||[])].map(key=>[key,Date.now()]));registerExtras.clear();clientProfileRequest=null;syncViewStaff();clientPage=null;clientMappingReadiness=null;clientMappingReadinessRequest=null;document.body.classList.add('workspace-active');$('#signin').hidden=true;$('#workspace').hidden=false;$('#uatScopeNotice').hidden=!data.uat_client_scope;$('#account').innerHTML=`<span>${esc(data.me.full_name)}</span><button id="logout">Sign out</button>`;$('#logout').onclick=()=>presence.requestLogout();bindGlobalMessenger(messengerContext,canArea('communications')&&canUseAction(data.me.restricted_rights,{action:'discussion_list'}));
  $('#greeting').textContent='My workspace';$('#roleLabel').textContent=roles[data.me.category_code]+' · '+data.me.login_id;
  $('#firmFilter').innerHTML=options(data.firms.map(x=>[x.firm_id,x.firm_code+' · '+x.legal_name]),firm,'All authorised firms');
  $('.firm-picker').hidden=data.me.category_code==='INTERN';
  const reference=activeWorkspaceHash===null?communicationReference(location.hash):null;
  if(reference)writeWorkspaceAddress('#view=communications',true,0);
+ if(initialLead&&data.access_context&&canOpenWorkspace('leads'))initialLeadPages.set(data,initialLead);
  if(canOpenWorkspace(route.view))await prepareAreaCode(route.view);
  applyWorkspaceRoute();
  if(initialDocuments&&Array.isArray(data.workspace_sections)&&standaloneDocuments(currentRoute()))getDocumentPage(initialDocuments);
+ if(initialClients&&data.access_context&&view==='clients'&&isLeader())void fetchClientPage(initialClients);
  render();
  if(view==='clientfile'&&clientProfileRequest?.id===selectedClient)await clientProfileRequest.promise;
  if(reference&&view==='communications')await openCommunicationReference(reference);
@@ -245,10 +254,17 @@ async function ensureWorkspaceSection(section,options={}){
 }
 // Related on-demand groups share one authenticated request. Keep the old
 // single-section path for explicit actions, pagination and concurrent loads.
+function startLeadPage({page,stage,query,firmId}){
+ const read=request({action:'workspace_section',section:'lead_registers',page,stage,query,firm_id:firmId});
+ void read.catch(()=>{});
+ return {key:JSON.stringify([page,stage,query,firmId]),read};
+}
 async function readLeadPage({page,stage,query,firmId}){
  const before=data;
  if(!before||accessBlocked||!canArea('leads'))throw Error('The lead register is unavailable.');
- const result=await request({action:'workspace_section',section:'lead_registers',page,stage,query,firm_id:firmId});
+ const initial=initialLeadPages.get(before);
+ initialLeadPages.delete(before);
+ const result=await (initial?.key===JSON.stringify([page,stage,query,firmId])?initial:startLeadPage({page,stage,query,firmId})).read;
  if(data!==before||accessBlocked)throw Error('The workspace changed while loading leads.');
  if(before.access_context&&!sameAccessContext(before.access_context,result)){lockWorkspaceAccess();throw Error('Workspace access changed.');}
  if(!sameWorkspaceRelease(result,document.documentElement.dataset.releaseCommit,document.documentElement.dataset.build))throw Error('A Nexus update is available. Refresh before opening this section.');
@@ -474,15 +490,26 @@ function loadRegisterProfile(id){
  });
  return lookup;
 }
-async function fetchClientPage(){
+function startClientPage(){
+ const key=JSON.stringify([clientQuery,firm]);
+ const read=request({...queryToRequest(clientQuery,firm),include_access_context:true});
+ void read.catch(()=>{});
+ return {key,read};
+}
+async function fetchClientPage(initial=null){
  if(clientPageLoading)return;clientPageLoading=true;const snap=JSON.stringify([clientQuery,firm]),workspace=data;
  let page;
  try{
-  page=await request(queryToRequest(clientQuery,firm));
+  if(initial?.key===snap){
+   page=await initial.read;
+   if(data!==workspace||accessBlocked)return;
+   if(!sameSectionAccess(workspace,page.access_context)){lockWorkspaceAccess();return;}
+  }else page=await request(queryToRequest(clientQuery,firm));
   if(!Array.isArray(page?.rows))throw Error('The Clients register could not be loaded.');
  }
  catch(e){page={error:e.message,rows:[],total:0,page:0,pages:1,page_size:clientQuery.size};}
- clientPageLoading=false;if(!data)return;
+ finally{clientPageLoading=false;}
+ if(!data)return;
  if(data!==workspace){if(view==='clients')return fetchClientPage();return;}
  if(JSON.stringify([clientQuery,firm])!==snap){if(view==='clients')return fetchClientPage();return;}
  if(page.page>0&&page.page>=page.pages){clientQuery.page=page.pages-1;return fetchClientPage();}
@@ -1217,7 +1244,7 @@ async function prepareAreaCode(area){
   const actor=data.me.staff_id;
   if(!audit||auditActor!==actor){
    auditActor=actor;
-   audit=createAuditUI({esc,field,select,form,modal,request,notice,shortDate,empty,render:()=>{if(data?.me.staff_id===actor&&view==='audit')render();},data:()=>data?.me.staff_id===actor?data:null,openClients:()=>navigateWorkspace('clients'),openProjects:()=>navigateWorkspace('projects'),createAuditProject:async()=>{if(!await navigateWorkspace('projects'))return;v6.editProject(null,{service_code:'AUD-STAT'});}});
+   audit=createAuditUI({esc,field,select,form,modal,request,notice,shortDate,empty,loadDocuments:()=>ensureWorkspaceSection('document_register'),render:()=>{if(data?.me.staff_id===actor&&view==='audit')render();},data:()=>data?.me.staff_id===actor?data:null,openClients:()=>navigateWorkspace('clients'),openProjects:()=>navigateWorkspace('projects'),createAuditProject:async()=>{if(!await navigateWorkspace('projects'))return;v6.editProject(null,{service_code:'AUD-STAT'});}});
   }
  }
 }
@@ -1274,8 +1301,9 @@ if(!bootedByLightweightAuth){
  if(!setupWatcher.hasSetup&&session.active)load().catch(e=>signedOut(e.message));
 }
 
-export async function activateStaffWorkspace({firmId='',signOut=false,openMessenger=false,roleHint=null}={}){
+export async function activateStaffWorkspace({firmId='',signOut=false,openMessenger=false,roleHint=null,leadAccess=false}={}){
  landingRoleHint=roleHint;
+ landingLeadAccess=leadAccess;
  if(!session.active)session=createStaffSession({storage:localStorage,send,onEnd:showSignedOut});
  firm=firmId;
  view='home';
@@ -1426,7 +1454,13 @@ async function moveWorkspace(hash,{fromHistory=false,tab,period,back=false,opene
   // Never reuse a section after the authoritative grants or build have changed.
   // The dirty/pending-save guard above runs first; do not delete drafts or
   // unrelated browser storage. A fresh shell will authenticate again.
-  if(Array.isArray(data.workspace_sections)&&changed){
+  const stagedNavigation=Array.isArray(data.workspace_sections);
+  const routeGroups=[...routeModules(to),...routeSections(to)];
+  const pendingGroups=stagedNavigation&&changed&&data.access_context&&
+   sameWorkspaceRelease(data.access_context,document.documentElement.dataset.releaseCommit,document.documentElement.dataset.build)
+   ?ensureWorkspaceSections(routeGroups):null;
+  void pendingGroups?.catch(()=>{});
+  if(stagedNavigation&&changed){
    try{
     if(data.access_context){
      if(!sameWorkspaceRelease(data.access_context,document.documentElement.dataset.releaseCommit,document.documentElement.dataset.build)){
@@ -1454,7 +1488,7 @@ async function moveWorkspace(hash,{fromHistory=false,tab,period,back=false,opene
    notice('Opening workspace area…');
    try{
     if(Array.isArray(data.workspace_sections)){
-     await ensureWorkspaceSections([...requiredModules,...routeSections(to)]);
+     await (pendingGroups||ensureWorkspaceSections(routeGroups));
     }else{
      await load({workspaceModules:requiredModules,timeoutMs:WORKSPACE_READ_TIMEOUTS.workspace});
      // Preserve legacy-server compatibility, including a coalesced save.
@@ -1472,7 +1506,7 @@ async function moveWorkspace(hash,{fromHistory=false,tab,period,back=false,opene
    if(to.view==='clients'&&data.workspace_sections?.includes('client_proposals')&&!sectionFresh(sectionLoadedAt.get('client_proposals'))){
     data.proposals=[];data.workspace_sections=data.workspace_sections.filter(key=>key!=='client_proposals');
    }
-   const [prepared]=await Promise.all([areaCode,ensureWorkspaceSections(routeSections(to))]);
+   const [prepared]=await Promise.all([areaCode,pendingGroups||ensureWorkspaceSections(routeSections(to))]);
    if(!prepared.ok)throw prepared.error;
    if(data?.me.staff_id!==account||activeWorkspaceHash!==oldHash||accessBlocked)return false;
   }catch(error){
