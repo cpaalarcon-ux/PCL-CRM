@@ -1,0 +1,81 @@
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import {execFileSync} from 'node:child_process';
+import {pathToFileURL} from 'node:url';
+import {build,loadEnvironment} from './build-site.mjs';
+
+export const sharedRef='yfjiculexbzpkvtapudk';
+export const branchRef='hvtgweqbkhkqfzcujvfe';
+export const branchName='pr-627-isolated-staging';
+export const origin='http://127.0.0.1:4180';
+const releaseBase='66522ea4f6460d261e813eb59f57b63607739d22';
+
+export function usesIsolatedStaging(event,env=process.env){
+ if(event.pull_request)return event.pull_request.number===627&&event.pull_request.base.ref==='main'
+  &&event.pull_request.head.repo.full_name===event.pull_request.base.repo.full_name;
+ if((event.workflow_run?.head_branch||env.GITHUB_REF_NAME)!=='main')return false;
+ const [parents,subject]=execFileSync('git',['show','-s','--format=%P%n%s','HEAD'],{encoding:'utf8'}).trim().split('\n');
+ return parents.split(' ').length===2&&parents.split(' ')[0]===releaseBase&&subject.endsWith('(#627)');
+}
+
+export function stagingTarget(env=process.env){
+ const isolated=env.PCL_ISOLATED_STAGING==='true';
+ const file=isolated?env.PCL_STAGING_ENV_FILE:'';
+ if(isolated&&!file)throw Error('Isolated staging build configuration is missing');
+ const cfg=loadEnvironment('staging',file);
+ if(cfg.project_ref!==(isolated?branchRef:sharedRef))throw Error('Unexpected staging project');
+ const page=isolated?`${origin}/staff-pilot`:env.UAT_PAGE_URL||'https://backend-staging-foundation.pcl-crm.pages.dev/staff-pilot';
+ if(!isolated&&!new URL(page).origin.endsWith('.pcl-crm.pages.dev'))throw Error('Expected the staging Pages site');
+ return {isolated,file,page,key:cfg.publishable_key,api:`https://${cfg.project_ref}.supabase.co/functions/v1/staff-workspace-v12`};
+}
+
+export async function serveIsolatedBuild(){
+ const target=stagingTarget();
+ if(!target.isolated)throw Error('This server is for isolated staging only');
+ const dist=build({env:'staging',file:target.file,out:'dist-isolated-uat'}).out;
+ const types={'.html':'text/html','.js':'text/javascript','.mjs':'text/javascript','.css':'text/css','.json':'application/json','.png':'image/png','.svg':'image/svg+xml','.webp':'image/webp'};
+ const server=http.createServer((req,res)=>{
+  let file=path.resolve(dist,'.'+new URL(req.url,origin).pathname);
+  if(!path.extname(file))file+='.html';
+  if(!file.startsWith(dist+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()){res.writeHead(404).end();return;}
+  res.writeHead(200,{'Content-Type':types[path.extname(file)]||'application/octet-stream','Cache-Control':'no-store'});
+  fs.createReadStream(file).pipe(res);
+ });
+ await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(4180,'127.0.0.1',resolve);});
+ return server;
+}
+
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
+ const event=JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH,'utf8'));
+ const isolated=usesIsolatedStaging(event);
+ fs.appendFileSync(process.env.GITHUB_ENV,`PCL_ISOLATED_STAGING=${isolated}\n`);
+ fs.appendFileSync(process.env.GITHUB_OUTPUT,`isolated=${isolated}\n`);
+ if(isolated){
+  const response=await fetch(`https://api.supabase.com/v1/projects/${branchRef}/api-keys?reveal=true`,{
+   headers:{Authorization:`Bearer ${process.env.SUPABASE_ACCESS_TOKEN}`}
+  });
+  if(!response.ok)throw Error(`Could not read isolated staging API keys (HTTP ${response.status})`);
+  const keys=await response.json();
+  const publishable=keys.find(k=>k.type==='publishable'&&k.api_key?.startsWith('sb_publishable_'))?.api_key;
+  const file=path.join(process.env.RUNNER_TEMP,'pcl-isolated-staging.json');
+  if(!publishable)throw Error('Isolated staging publishable key not found');
+  fs.writeFileSync(file,JSON.stringify({name:'staging',project_ref:branchRef,publishable_key:publishable}));
+  fs.appendFileSync(process.env.GITHUB_ENV,`PROJECT_REF=${branchRef}\nPCL_STAGING_ENV_FILE=${file}\nPCL_STAGING_PUBLIC_KEY=${publishable}\n`);
+  if(process.argv.includes('--deploy')){
+   const vars=execFileSync('supabase',['--experimental','branches','get',branchName,'--project-ref',sharedRef,'-o','env'],{encoding:'utf8',stdio:['ignore','pipe','ignore']});
+   const read=name=>vars.match(new RegExp(`^${name}=(.*)$`,'m'))?.[1].trim().replace(/^["']|["']$/g,'');
+   const uri=read('POSTGRES_URL')||read('POSTGRES_URL_NON_POOLING');
+   if(!uri)throw Error('Isolated staging database connection is missing');
+   const db=new URL(uri);
+   if(db.hostname.endsWith('.pooler.supabase.com')&&db.username===`postgres.${branchRef}`)db.port='5432';
+   else if(db.hostname!==`db.${branchRef}.supabase.co`)throw Error('Unexpected isolated staging database connection');
+   db.searchParams.set('sslmode','require');
+   const admin=keys.find(k=>k.name==='service_role')?.api_key||keys.find(k=>k.type==='secret'&&k.api_key?.startsWith('sb_secret_'))?.api_key;
+   if(!admin)throw Error('Isolated staging Auth admin credential not found');
+   console.log(`::add-mask::${db.href}\n::add-mask::${admin}`);
+   if(db.password)console.log(`::add-mask::${decodeURIComponent(db.password)}`);
+   fs.appendFileSync(process.env.GITHUB_ENV,`PCL_STAGING_DB_URL=${db.href}\nPCL_STAGING_AUTH_ADMIN=${admin}\n`);
+  }
+ }
+}

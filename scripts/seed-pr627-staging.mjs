@@ -1,0 +1,99 @@
+import {execFileSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
+import {branchRef,stagingTarget} from './pr627-staging.mjs';
+
+const target=stagingTarget();
+if(!target.isolated)throw Error('Fictional role seeding requires the isolated branch');
+const db=new URL(process.env.PCL_STAGING_DB_URL);
+if(db.hostname!==`db.${branchRef}.supabase.co`&&
+ !(db.hostname.endsWith('.pooler.supabase.com')&&db.username===`postgres.${branchRef}`))throw Error('Unexpected UAT database');
+const api=`https://${branchRef}.supabase.co`;
+const admin=process.env.PCL_STAGING_AUTH_ADMIN;
+const roles=['PARTNER','MANAGER','SUPERVISOR','ASSISTANT','INTERN'];
+const staffPrefix='62700000-0000-4000-8000-00000000000';
+const fixtureFile='pr627/fictional-evidence.txt';
+const evidence='PCL Nexus fictional staging evidence for PR 627.\n';
+
+function query(sql,vars={}){
+ const parameters=Object.entries(vars).flatMap(([name,value])=>['-v',`${name}=${value}`]);
+ return execFileSync('psql',[db.href,'-X','-qAt','-v','ON_ERROR_STOP=1',...parameters],{input:sql,encoding:'utf8'}).trim();
+}
+if(query(`select count(*) from erp_private.clients where not is_uat_fixture;`) !== '0')throw Error('Isolated staging unexpectedly contains non-fixture clients');
+if(query(`select count(*) from supabase_migrations.schema_migrations where version>'20270108100000';`) !== '0')throw Error('Isolated staging includes a migration outside PR 627');
+const headers={Authorization:`Bearer ${admin}`,apikey:admin,'Content-Type':'application/json'};
+const rows=[];
+for(const [i,role] of roles.entries()){
+ const staff=staffPrefix+(i+1),email=`${staff}@staff.pcl.invalid`;
+ const login=process.env[`UAT_${role}_LOGIN`],password=process.env[`UAT_${role}_PASSWORD`];
+ if(!/^[A-Za-z0-9][A-Za-z0-9._-]{2,79}$/.test(login||'')||!password)throw Error(`Missing fictional ${role} credentials`);
+ let auth=query(`select id from auth.users where email=:'email';`,{email});
+ if(!auth){
+  const response=await fetch(`${api}/auth/v1/admin/users`,{method:'POST',headers,body:JSON.stringify({email,password,email_confirm:true})});
+  if(!response.ok)throw Error(`Could not create isolated ${role} user (HTTP ${response.status})`);
+  const created=await response.json();auth=created.id||created.user?.id;
+ }
+ if(!/^[0-9a-f-]{36}$/.test(auth||''))throw Error(`Missing isolated ${role} Auth identity`);
+ rows.push({staff,auth,role,login});
+}
+
+const upload=await fetch(`${api}/storage/v1/object/staff-pilot-private/${fixtureFile}`,{
+ method:'POST',headers:{...headers,'Content-Type':'text/plain','x-upsert':'true'},body:evidence
+});
+if(!upload.ok)throw Error(`Could not seed isolated evidence file (HTTP ${upload.status})`);
+
+query(`begin;
+insert into erp_private.workspace_features(feature_key,enabled) values ('uat_client_scope',true)
+ on conflict (feature_key) do update set enabled=excluded.enabled;
+
+insert into erp_private.firms(firm_id,firm_code,legal_name)
+ values ('62700000-0000-4000-8000-000000000010','UAT627','UAT Fictional Firm') on conflict (firm_id) do nothing;
+
+insert into erp_private.staff_members(staff_id,auth_user_id,staff_identifier,login_id,full_name,category_code,employment_type,contract_end_date,access_status)
+ select staff,auth,'UAT627-'||role,login,'UAT Fictional '||role,role,case when role='INTERN' then 'Internship' else 'Permanent' end,
+ case when role='INTERN' then date '2035-12-31' end,'Active'
+ from jsonb_to_recordset(:'roles'::jsonb) as u(staff uuid,auth uuid,role text,login text) on conflict (staff_id) do nothing;
+
+insert into erp_private.staff_firm_access(staff_id,firm_id,scope)
+ select staff,'62700000-0000-4000-8000-000000000010',case when role in ('PARTNER','MANAGER','SUPERVISOR') then 'Firm' else 'Assigned' end
+ from jsonb_to_recordset(:'roles'::jsonb) as u(staff uuid,role text) on conflict do nothing;
+
+insert into erp_private.staff_capabilities(staff_id,capability)
+ select staff,'FINANCE' from jsonb_to_recordset(:'roles'::jsonb) as u(staff uuid,role text)
+ where role in ('PARTNER','MANAGER') on conflict do nothing;
+
+insert into erp_private.clients(client_id,company_name,record_status,service_status,client_category,legal_structure,legal_subtype,
+ year_end_month,year_end_day,owner_staff_id,is_uat_fixture)
+ values ('f1c4538f-f94f-4834-86e2-223ad034082d','UAT Fictional Mlima Hardware Limited','Existing','Active','Corporate',
+ 'Limited Company','Private Limited Company',12,31,'62700000-0000-4000-8000-000000000001',true) on conflict (client_id) do nothing;
+
+insert into erp_private.client_firm_links(client_id,firm_id)
+ values ('f1c4538f-f94f-4834-86e2-223ad034082d','62700000-0000-4000-8000-000000000010') on conflict do nothing;
+
+insert into erp_private.projects(project_id,client_id,handling_firm_id,project_name,service_code,status,owner_staff_id)
+ values ('5de54ecc-7972-40d4-8ab9-1de0b5b950f1','f1c4538f-f94f-4834-86e2-223ad034082d','62700000-0000-4000-8000-000000000010',
+ 'UAT Fictional Mlima bookkeeping','ACC-BOOK','Active','62700000-0000-4000-8000-000000000001') on conflict (project_id) do nothing;
+
+insert into erp_private.project_assignments(project_id,staff_id,handling_firm_id,role_on_job)
+ select '5de54ecc-7972-40d4-8ab9-1de0b5b950f1',staff,'62700000-0000-4000-8000-000000000010',role
+ from jsonb_to_recordset(:'roles'::jsonb) as u(staff uuid,role text) where role<>'INTERN' on conflict do nothing;
+
+insert into erp_private.tasks(task_id,project_id,assigned_to,task_name,due_at)
+ values ('62700000-0000-4000-8000-000000000020','5de54ecc-7972-40d4-8ab9-1de0b5b950f1','62700000-0000-4000-8000-000000000004',
+ 'UAT Fictional bookkeeping task',now()+interval '7 days') on conflict (task_id) do nothing;
+
+insert into erp_private.documents(document_id,client_id,handling_firm_id,project_id,task_id,category,file_name,object_key,file_size_bytes,sha256,mime_type,uploaded_by)
+ values ('62700000-0000-4000-8000-000000000021','f1c4538f-f94f-4834-86e2-223ad034082d','62700000-0000-4000-8000-000000000010',
+ '5de54ecc-7972-40d4-8ab9-1de0b5b950f1','62700000-0000-4000-8000-000000000020','Working Papers','fictional-evidence.txt',
+ :'file',:'bytes'::bigint,:'sha','text/plain','62700000-0000-4000-8000-000000000001') on conflict (document_id) do nothing;
+
+insert into erp_private.ledger_periods(project_id,client_id,handling_firm_id,starts_on,ends_on,entity_type,entity_evidence,created_by)
+ select '5de54ecc-7972-40d4-8ab9-1de0b5b950f1','f1c4538f-f94f-4834-86e2-223ad034082d','62700000-0000-4000-8000-000000000010',
+ make_date(y,1,1),make_date(y,12,31),'Limited company','Fictional staging fixture','62700000-0000-4000-8000-000000000001'
+ from generate_series(2026,2028) y on conflict (project_id,starts_on,ends_on) do nothing;
+
+insert into erp_private.invoices(invoice_id,request_id,project_id,client_id,firm_id,description,invoice_date,due_date,lines,net_amount,vat_amount,created_by)
+ values ('62700000-0000-4000-8000-000000000022','62700000-0000-4000-8000-000000000023','5de54ecc-7972-40d4-8ab9-1de0b5b950f1',
+ 'f1c4538f-f94f-4834-86e2-223ad034082d','62700000-0000-4000-8000-000000000010','UAT Fictional draft invoice',current_date,current_date,
+ '[{"description":"UAT Fictional bookkeeping","quantity":1,"unit_price":100,"vat_rate":0}]',100,0,'62700000-0000-4000-8000-000000000001') on conflict (invoice_id) do nothing;
+commit;`,{roles:JSON.stringify(rows),file:fixtureFile,bytes:Buffer.byteLength(evidence),sha:createHash('sha256').update(evidence).digest('hex')});
+console.log('Five fictional roles and record-link fixtures verified on isolated staging.');

@@ -5,12 +5,11 @@ import {chromium} from 'playwright';
 import {build} from './build-site.mjs';
 import {releaseIdentity} from './release-identity.mjs';
 import {sectionsForView,CORE_DATA,SUITE_SECTION_KEYS} from '../staff-section-data.mjs';
+import {stagingTarget} from './pr627-staging.mjs';
 
 const roles=['PARTNER','MANAGER','SUPERVISOR','ASSISTANT','INTERN'];
-const pageURL=process.env.UAT_PAGE_URL||'https://backend-staging-foundation.pcl-crm.pages.dev/staff-pilot';
+const {page:pageURL,api,key,file}=stagingTarget();
 const origin=new URL(pageURL).origin;
-const api='https://yfjiculexbzpkvtapudk.supabase.co/functions/v1/staff-workspace-v12';
-const key='sb_publishable_ibWMisivJ2reyfJl1eHP9A_HFuFY3Hc';
 const release=releaseIdentity({environment:'staging'});
 const missing=roles.filter(role=>!process.env['UAT_'+role+'_LOGIN']||!process.env['UAT_'+role+'_PASSWORD']);
 if(missing.length)throw Error('Mandatory fictional staging accounts missing: '+missing.join(', ')+'. Configure the corresponding UAT role secrets.');
@@ -25,7 +24,7 @@ for(let elapsed=0;elapsed<=600;elapsed+=15){
   if(elapsed<600)await new Promise(r=>setTimeout(r,15000));
 }
 if(!matched)throw Error('Staging backend is not running the exact CI checkout; role verification cannot pass.');
-const out=build({env:'staging',out:'dist-hosted-role-uat'}).out;
+const out=build({env:'staging',file,out:'dist-hosted-role-uat'}).out;
 const browser=await chromium.launch();
 const contentType=file=>({'.html':'text/html','.mjs':'text/javascript','.js':'text/javascript','.css':'text/css','.json':'application/json','.png':'image/png','.webp':'image/webp','.svg':'image/svg+xml'}[path.extname(file)]||'application/octet-stream');
 let failed=false;
@@ -55,7 +54,6 @@ async function measureFictionalYearSave(){
   const isAction=(r,action)=>r.ok()&&r.url()===api&&r.request().method()==='POST'&&r.request().postDataJSON()?.action===action;
   const overlaps=p=>String(p.starts_on).slice(0,10)<=fixture.ends&&String(p.ends_on).slice(0,10)>=fixture.starts;
   try{
-    if(!origin.endsWith('.pcl-crm.pages.dev')||new URL(api).hostname!=='yfjiculexbzpkvtapudk.supabase.co')throw Error('Not the authorised staging environment');
     await context.route(origin+'/**',async route=>{
       const url=new URL(route.request().url());let file=path.resolve(out,'.'+decodeURIComponent(url.pathname));
       if(!path.extname(file))file+='.html';

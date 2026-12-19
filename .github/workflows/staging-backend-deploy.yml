@@ -78,10 +78,15 @@ jobs:
           npm install -g supabase@2
           supabase --version
 
+      - name: Select the staging target
+        run: node scripts/pr627-staging.mjs --deploy
+
       - name: Link the staging project
+        if: env.PCL_ISOLATED_STAGING != 'true'
         run: supabase link --project-ref "$PROJECT_REF" --password "$SUPABASE_DB_PASSWORD"
 
       - name: Check pending migrations (dry run)
+        if: env.PCL_ISOLATED_STAGING != 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -102,7 +107,29 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          supabase db push --linked --include-all --password "$SUPABASE_DB_PASSWORD"
+          if [ "$PCL_ISOLATED_STAGING" = 'true' ]; then
+            supabase db push --db-url "$PCL_STAGING_DB_URL" --dry-run --include-all 2>&1 | tee dry-run.txt
+            supabase db push --db-url "$PCL_STAGING_DB_URL" --include-all
+          else
+            supabase db push --linked --include-all --password "$SUPABASE_DB_PASSWORD"
+          fi
+
+      - name: Prepare fictional accounts on isolated staging
+        if: env.PCL_ISOLATED_STAGING == 'true'
+        env:
+          UAT_ASSISTANT_LOGIN: ${{ secrets.UAT_ASSISTANT_LOGIN }}
+          UAT_ASSISTANT_PASSWORD: ${{ secrets.UAT_ASSISTANT_PASSWORD }}
+          UAT_MANAGER_LOGIN: ${{ secrets.UAT_MANAGER_LOGIN }}
+          UAT_MANAGER_PASSWORD: ${{ secrets.UAT_MANAGER_PASSWORD }}
+          UAT_SUPERVISOR_LOGIN: ${{ secrets.UAT_SUPERVISOR_LOGIN }}
+          UAT_SUPERVISOR_PASSWORD: ${{ secrets.UAT_SUPERVISOR_PASSWORD }}
+          UAT_INTERN_LOGIN: ${{ secrets.UAT_INTERN_LOGIN }}
+          UAT_INTERN_PASSWORD: ${{ secrets.UAT_INTERN_PASSWORD }}
+          UAT_PARTNER_LOGIN: ${{ secrets.UAT_PARTNER_LOGIN }}
+          UAT_PARTNER_PASSWORD: ${{ secrets.UAT_PARTNER_PASSWORD }}
+        run: |
+          node scripts/seed-pr627-staging.mjs
+          supabase secrets set PCL_SITE_ORIGIN=http://127.0.0.1:4180 PCL_ALLOWED_ORIGINS=http://127.0.0.1:4180 --project-ref "$PROJECT_REF"
 
       - name: Set the Messenger push keys once
         # Makes a staging-only VAPID key pair the first time and stores it as Edge Function secrets.
@@ -157,11 +184,13 @@ jobs:
 
       - name: Smoke test – protected action refuses an anonymous call
         run: |
+          staging_origin=https://backend-staging-foundation.pcl-crm.pages.dev
+          if [ "$PCL_ISOLATED_STAGING" = 'true' ]; then staging_origin=http://127.0.0.1:4180; fi
           code=$(curl -s -o body.txt -w '%{http_code}' -X POST \
             "https://$PROJECT_REF.supabase.co/functions/v1/staff-workspace-v12" \
             -H 'Content-Type: application/json' \
-            -H 'Origin: https://backend-staging-foundation.pcl-crm.pages.dev' \
-            -H 'apikey: sb_publishable_ibWMisivJ2reyfJl1eHP9A_HFuFY3Hc' \
+            -H "Origin: $staging_origin" \
+            -H "apikey: ${PCL_STAGING_PUBLIC_KEY:-sb_publishable_ibWMisivJ2reyfJl1eHP9A_HFuFY3Hc}" \
             -d '{"action":"workspace"}')
           echo "HTTP $code"; cat body.txt; echo
           case "$code" in 401|403) echo "Protected action correctly refused";; *) echo "::error::Expected 401/403, got $code"; exit 1;; esac
@@ -180,6 +209,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx playwright install --with-deps chromium
+      - name: Select the staging target
+        run: node scripts/pr627-staging.mjs
       - name: Work out which staging page to test
         # Default: the shared staging site, against the staging server that now runs this pull request.
         # With STAGING_PREVIEW_UAT=true: this branch's own Cloudflare preview, published at
