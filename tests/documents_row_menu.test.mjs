@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const rd=f=>readFileSync(new URL('../'+f,import.meta.url),'utf8');
 const pilot=rd('staff-pilot.mjs'),css=rd('staff-pilot.css');
-const cell=pilot.match(/<td><div class="actions"><button data-download="\$\{d\.document_id\}">Download<\/button>([^]*?)<\/div><\/td><\/tr>`;\}\)\.join/)[1];
+const cell=pilot.match(/<td><div class="actions"><a href="#document=[^"]+">View details<\/a><button data-download="\$\{d\.document_id\}">Download<\/button>([^]*?)<\/div><\/td><\/tr>`;\}\)\.join/)[1];
 
 test('Download stays in view; the other four actions sit in one More menu',()=>{
  assert.match(cell,/<details class="cc-more cc-more-wide">/);
@@ -15,7 +15,7 @@ test('Download stays in view; the other four actions sit in one More menu',()=>{
 
 test('the role rules on each moved action are unchanged',()=>{
  assert.match(cell,/!archivedView&&!\['INTERN','ADMIN'\]\.includes\(data\.me\.category_code\)\?suite\.button\('docrev-open'/);
- assert.match(cell,/\['PARTNER','MANAGER','SUPERVISOR'\]\.includes\(data\.me\.category_code\)&&!imported\?suite\.button\('incoming-links'/);
+ assert.match(cell,/!archivedView&&\['PARTNER','MANAGER','SUPERVISOR'\]\.includes\(data\.me\.category_code\)&&!imported\?suite\.button\('incoming-links'/);
  assert.match(cell,/d\.project_id&&\/\\\.\(xlsx\|csv\|zip\)\$\/i\.test\(d\.file_name\)&&data\.me\.category_code!=='INTERN'/);
  assert.match(cell,/canArchive\?`<button type="button" class="danger" data-archive-source/);
  assert.match(pilot,/canArchive=!archivedView&&imported&&data\.me\.category_code!=='INTERN'&&\(isLeader\(\)\|\|d\.uploaded_by===data\.me\.staff_id\)/);

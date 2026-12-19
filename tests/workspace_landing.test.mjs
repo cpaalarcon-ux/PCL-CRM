@@ -44,6 +44,24 @@ test('the landing read returns a bounded list of assigned open work within the p
   assert.equal(landing.my_work.tasks[0].task_id,'overdue');
   assert.deepEqual(Object.keys(landing.my_work.tasks[0]).sort(),['due_at','project_name','status','task_id','task_name']);
 
+  const landingReads=[];
+  const tracked=(strings,...parameters)=>{landingReads.push(strings.join('?'));return tx(strings,...parameters);};
+  const reused=await readWorkspaceLanding(tracked,actor,undefined,{
+   denied_areas:[],denied_rights:[],firms:landing.firms,uat_client_scope:landing.uat_client_scope
+  });
+  assert.deepEqual(reused,landing);
+  assert.equal(landingReads.length,1);
+  assert.match(landingReads[0],/with assigned as materialized/);
+  landingReads.length=0;
+  const shell=await readWorkspaceLanding(tracked,actor,landing.firms[0].firm_id,{
+   denied_areas:[],denied_rights:[],firms:landing.firms,uat_client_scope:landing.uat_client_scope
+  },true);
+  assert.equal(shell.firm_id,landing.firms[0].firm_id);
+  assert.equal(shell.my_work,null);
+  assert.equal(shell.my_work_pending,true);
+  assert.equal(shell.me.can_open_messenger,true);
+  assert.deepEqual(landingReads,[]);
+
   const firmLanding=await readWorkspaceLanding(tx,actor,landing.firms[0].firm_id);
   assert.equal(firmLanding.my_work.open_count,6);
   assert.equal(firmLanding.my_work.overdue_count,0);

@@ -2,7 +2,7 @@
 // parameters are logged. Each fixed label identifies one implementation query.
 const MODULES=['work_history','document_history'];
 const ROLES=new Set(['PARTNER','MANAGER','SUPERVISOR','ASSISTANT','INTERN','ADMIN']);
-const PHASES=new Set(['landing_context','landing_tasks','permissions','core_snapshot','staff_restrictions','suite_snapshot','policies','proposals','finance_capability','vault_access','total']);
+const PHASES=new Set(['landing_context','landing_tasks','permissions','section_batch_suite','document_page','lead_page','core_snapshot','staff_restrictions','suite_snapshot','finance_registers','lead_registers','people_registers','communications_registers','tax_registers','document_register','timesheet_register','staff_firm_register','client_status_register','contact_register','kyc_detail_register','work_history','document_history','policies','proposals','finance_capability','vault_access','total']);
 export function workspaceModules(value){
  if(value===undefined)return null; // legacy clients still receive the complete shape
  if(!Array.isArray(value)||value.some(item=>!MODULES.includes(item)))throw Object.assign(Error('Invalid workspace module selection.'),{code:'INVALID_MODULES'});
@@ -19,3 +19,4 @@ export async function measureWorkspaceRead(role,phase,read,options={}){
   }
  }
 }
+

@@ -30,6 +30,8 @@ const server = http.createServer((req, res) => {
     const page = await browser.newPage();
     const errors = [];
     let mainRequested = false, releaseChecks = 0, serverBuild = '', emailRecoveryEnabled = false, landingChecks = 0;
+    let releaseSummary;
+    const summaryReady = new Promise(resolve => { releaseSummary = resolve; });
     const workspaceStarts = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.route('**/staff-pilot.mjs*', route => {
@@ -50,7 +52,8 @@ const server = http.createServer((req, res) => {
         return;
       }
       if (payload.action === 'workspace_landing') {
-        landingChecks += 1;
+        if (payload.defer_my_work) landingChecks += 1;
+        else await summaryReady;
         assert.equal(route.request().headers().authorization, 'Bearer fictional-access-token');
         await route.fulfill({
           status: 200,
@@ -59,7 +62,8 @@ const server = http.createServer((req, res) => {
           json: {
             me: { staff_id: 'fictional-staff', login_id: 'fictional-test-user', full_name: 'Test Staff', category_code: 'ASSISTANT', allowed_areas: ['projects'] },
             firms: [], firm_id: null, uat_client_scope: false,
-            my_work: { open_count: 1, overdue_count: 0, tasks: [{ task_id: 'fictional-task', task_name: 'Prepare test work', project_name: 'Test project', status: 'Pending', due_at: null }] }
+            my_work_pending: payload.defer_my_work === true,
+            my_work: payload.defer_my_work ? null : { open_count: 1, overdue_count: 0, tasks: [{ task_id: 'fictional-task', task_name: 'Prepare test work', project_name: 'Test project', status: 'Pending', due_at: null }] }
           }
         });
         return;
@@ -107,6 +111,10 @@ const server = http.createServer((req, res) => {
     await page.getByText('If email recovery is enabled for this login ID', { exact: false }).waitFor();
     assert.equal(mainRequested, false, 'requesting recovery must not open the ERP workspace');
     await signIn.click();
+    await page.getByText('Loading your work summary…', { exact: true }).waitFor();
+    assert.equal(await page.locator('#workspace').isVisible(), true);
+    assert.equal(mainRequested, false, 'Home is ready while the summary request is pending');
+    releaseSummary();
     const assignedTasks = page.locator('#content summary').filter({ hasText: 'Assigned tasks' });
     await assignedTasks.waitFor();
     assert.equal(await page.getByText('Prepare test work', { exact: true }).isVisible(), false);
@@ -122,6 +130,7 @@ const server = http.createServer((req, res) => {
     await page.goto(`http://127.0.0.1:${server.address().port}/staff-pilot?from=bookmark#view=clients`);
     await page.getByRole('button', { name: 'Retry workspace area' }).waitFor();
     assert.deepEqual(workspaceStarts, [1, 2], 'opening a saved Clients link also requests the landing dashboard before loading full modules');
+    await assignedTasks.waitFor();
     await assignedTasks.click();
     assert.equal(await page.getByText('Prepare test work', { exact: true }).isVisible(), true, 'a saved-link failure keeps Home visible');
     assert.equal(await page.locator('#signin').isVisible(), false, 'a detail failure leaves the saved sign-in active');

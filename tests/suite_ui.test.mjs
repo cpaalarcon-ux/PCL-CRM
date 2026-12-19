@@ -4,7 +4,7 @@ import {defaultStaffAreas} from '../staff-access-control.mjs';
 const require=createRequire(import.meta.url),{JSDOM}=require(require.resolve('jsdom',{paths:[process.env.PCL_TEST_MODULES||process.cwd()]}));
 const html=await readFile(new URL('../staff-pilot.html',import.meta.url),'utf8');
 const dom=new JSDOM(html,{url:'https://backend-staging-foundation.pcl-crm.pages.dev/staff-pilot'});
-for(const key of ['window','document','location','history','sessionStorage','localStorage','FormData','HTMLElement'])globalThis[key]=dom.window[key];
+for(const key of ['window','document','location','history','sessionStorage','localStorage','FormData','HTMLElement','AbortController'])globalThis[key]=dom.window[key];
 dom.window.HTMLDialogElement.prototype.showModal=function(){this.setAttribute('open','');};dom.window.HTMLDialogElement.prototype.close=function(){this.removeAttribute('open');};
 const sid='00000000-0000-4000-8000-000000000001',fid='00000000-0000-4000-8000-000000000002',cid='00000000-0000-4000-8000-000000000003',pid='00000000-0000-4000-8000-000000000004';
 const suite=Object.fromEntries(['leads','tax_profiles','rates','staff_rates','budgets','invoices','payments','communications','contacts','compliance','owners','engagements','tax_cases','leave','attendance','credentials','reviews','tickets'].map(k=>[k,[]]));
@@ -31,7 +31,24 @@ let failLetterSave=false;const calls=[];globalThis.fetch=async(url,opts)=>{const
   if(failLetterSave)return {ok:false,status:400,json:async()=>({error:'Test validation failed'})};
   const record={...p,communication_id:crypto.randomUUID(),opaque_reference:crypto.randomUUID(),reference:'COM/QA/2026/2',revision:1};suite.communications.push(record);return {ok:true,json:async()=>({communication_id:record.communication_id,reference:record.reference})};
  }
+ if(p.action==='communication_qr'){
+  const row=suite.communications.find(c=>c.communication_id===p.communication_id);
+  assert.ok(row,'build the QR for an existing letter');
+  return {ok:true,json:async()=>({communication_id:row.communication_id,opaque_reference:row.opaque_reference,reference:row.reference})};
+ }
+ if(p.action==='communication_resolve'){
+  const communication=suite.communications.find(c=>c.opaque_reference===p.opaque_reference);
+  assert.ok(communication,'resolve an existing saved communication');
+  return {ok:true,json:async()=>({communication})};
+ }
+ if(p.action==='workspace_record'&&p.kind==='invoice'){
+  const record=suite.invoices.find(i=>i.invoice_id===p.record_id);
+  assert.ok(record,'invoice detail requests an existing fixture');
+  return {ok:true,json:async()=>({kind:p.kind,record,staff_id:sid,category_code:me.category_code,
+   allowed_areas:me.allowed_areas,restricted_rights:[],firm_ids:data.firms.map(f=>f.firm_id)})};
+ }
  if(p.action==='workspace')await new Promise(r=>setTimeout(r,10));
+ if(p.action==='tax_calendar_read')return {ok:true,json:async()=>({month:p.month,rows:[],codes:[],totals:{due:0},page:p.page,page_size:25,total_clients:0,has_more:false,query:p.query})};
  if(p.action==='calendar_read')return {ok:true,json:async()=>({month:'2026-12',today:'2026-12-11',count:3,overdue:0,days:[{date:'2026-12-20',items:[{date:'2026-12-20',kind:'kra',label:'KRA due',title:'VAT 2026-11-01 to 2026-11-30',client:'Fictional Client',status:'Confirmed on iTax',overdue:false},{date:'2026-12-20',kind:'task',label:'Task',title:'Fictional task not about tax',client:'Fictional Client',status:'Open',overdue:false}]}]})};
 const result=p.action==='login'?{access_token:'qa',refresh_token:'refresh',expires_at:Date.now()/1000+3600,session_id:'qa',idle_timeout_seconds:1800}:p.action==='workspace'?data:p.action==='statement'?{opening:0,closing:0,rows:[],currency:'KES'}:{ok:true};return {ok:true,json:async()=>result};};
 const pause=()=>new Promise(r=>setTimeout(r,40));const click=async s=>{
@@ -90,6 +107,8 @@ test('connected navigation, activation controls, tax bands and invoice form are 
  await click('[data-lead="filter"][data-id="All"]');
  assert.equal(document.querySelector(`[data-lead="convert"][data-id="${linkedLead.lead_id}"]`),null);
  await click('[data-view="firms"]');
+ assert.equal(document.querySelector('[data-suite="rate-new"]'),null,'overview leaves the accounting controls unloaded');
+ await click('[data-suite="settings-tab"][data-id="accounting"]');
  await click('[data-suite="rate-new"]');const f=document.querySelector('#editForm');f.elements.tax_type.value='PAYE';f.elements.tax_type.dispatchEvent(new dom.window.Event('change'));await click('[data-suite="add-band"]');assert.equal(document.querySelectorAll('[data-band-row]').length,2);await click('[data-suite="remove-band"]');assert.equal(document.querySelectorAll('[data-band-row]').length,1);document.querySelector('#editor').close();
  await click('[data-view="finance"]');await click('[data-suite="invoice-new"]');const inv=document.querySelector('#editForm');inv.elements.project_id.value=pid;inv.elements.description.value='QA invoice';inv.querySelector('[data-line=description]').value='QA fee';inv.querySelector('[data-line=unit_price]').value='100';inv.dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));await pause();assert.ok(calls.some(p=>p.action==='invoice_save'&&p.project_id===pid&&p.lines[0].unit_price==='100'&&p.lines[0].line_type==='Fee'&&p.lines[0].vat_rate===undefined&&p.lines[0].includes_vat===undefined&&p.confirm_not_duplicate===false));
  {const invId=crypto.randomUUID();suite.invoices.push({invoice_id:invId,firm_id:fid,client_id:cid,project_id:pid,invoice_number:'INV/QA/00001',status:'Posted',invoice_date:'2026-11-01',due_date:'2026-11-15',service_from:'2026-11-01',service_to:'2026-11-30',service_months:1,brought_forward:500,paid_amount:0,total_amount:4000,net_amount:3448.28,vat_amount:551.72,lines:[{description:'Fee',quantity:1,unit_price:4000,vat_rate:16,includes_vat:true,net:3448.28,vat:551.72,total:4000}]});await click('[data-view="finance"]');await click(`[data-suite="invoice-view"][data-id="${invId}"]`);assert.match(document.querySelector('#editorBody').textContent,/Service period: 1 Nov 2026 to 30 Nov 2026 · 1 month/);assert.match(document.querySelector('#editorBody').textContent,/Previous balance recorded at posting Ksh\s*500\.00 \(historical snapshot\)/);assert.match(document.querySelector('#editorBody').textContent,/Invoice balanceKsh\s*4,000\.00/);assert.doesNotMatch(document.querySelector('#editorBody').textContent,/Total due Ksh\s*4,500\.00/,'the posting snapshot is not presented as the currently payable total');globalThis.URL.createObjectURL=()=>'blob:x';globalThis.URL.revokeObjectURL=()=>{};await click(`[data-suite="invoice-pdf"][data-id="${invId}"]`);assert.ok(calls.some(c=>c.action==='invoice_pdf'&&c.invoice_id===invId));for(const a of ['invoice-print','invoice-email','invoice-whatsapp'])assert.ok(document.querySelector(`#editorBody [data-suite="${a}"][data-id="${invId}"]`),'detail view offers '+a);await click(`[data-suite="invoice-whatsapp"][data-id="${invId}"]`);assert.match(document.querySelector('#editorTitle').textContent,/Send invoice INV\/QA\/00001 by WhatsApp/);assert.match(document.querySelector('#editForm').elements.message.value,/invoice INV\/QA\/00001/);document.querySelector('#editor').close();assert.ok(document.querySelector('.finance-kpis'),'summary figures above the lists');assert.ok(document.querySelector('[data-suite="finance-tab"][data-id="Credit notes"]'),'credit notes have their own tab');assert.ok(calls.some(c=>c.action==='prior_billing_list'),'previous-system billing is read for the lists');}
