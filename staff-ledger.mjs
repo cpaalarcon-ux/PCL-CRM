@@ -1,4 +1,4 @@
-import {createClientYearSaveFlow} from './staff-client-year-save-flow.mjs';
+import {createClientYearSaveFlow,suggestClientFinancialYear} from './staff-client-year-save-flow.mjs';
 import {canUseAction} from './staff-action-rights.mjs?v=20261119-2906';
 import {createBankTotalsUI} from './staff-bank-totals.mjs?v=20261114-banktotals-v1&rev=20261119-nav';
 import {applyFields} from './staff-drafts.mjs?v=20261119-drafts2-v1';
@@ -331,13 +331,12 @@ export function createLedgerUI(ctx,{onPayrollImport}={}){
   return `<h3>Stock journals</h3><p class="muted">Each approved periodic stock roll changes inventory by closing minus opening. The proposed draft journal debits or credits ${esc(stockRolls.accounts.inventory)} Inventory against ${esc(stockRolls.accounts.movement)} Inventory opening/closing adjustment. It is posted only after an independent reviewer approves it. A count variance is not adjusted here.</p>${rows.length?table(['Stock class','Roll period','Method','Opening','Closing','Change','Journal'],rows):'<p class="muted">No approved stock rolls end in this financial year yet.</p>'}`;
  }
  async function newPeriod(){
-  const c=base.client||{},year=new Date().getUTCFullYear(),end=`${year}-${String(c.year_end_month||12).padStart(2,'0')}-${String(c.year_end_day||31).padStart(2,'0')}`,start=new Date(end+'T00:00:00Z');
-  start.setUTCFullYear(start.getUTCFullYear()-1);start.setUTCDate(start.getUTCDate()+1);
+  const c=base.client||{},suggested=suggestClientFinancialYear({yearEndMonth:c.year_end_month,yearEndDay:c.year_end_day,periods:base.periods||[],latestClientEnd:c.latest_client_period_end});
   const flow=createClientYearSaveFlow({projectId:pid,request,onSaved:year=>{
    if(pid!==year.project_id)return;
    show('Client year created',`<p class="info"><b>Saved successfully.</b> ${esc(shortDate(year.starts_on))} – ${esc(shortDate(year.ends_on))}.</p><p>Open client accounting when you are ready to work on this year.</p><div class="actions">${btn('open-created-year','Open client accounting',year.period_id)}</div>`,null,null,{backLabel:'Return to list'});
   }});
-  show('Set up client financial year',form(`<p class="full">Use the year-end verified in the client profile. One client year is shared across the handling engagement and cannot overlap another client year.</p>${field('starts_on','Year starts *',start.toISOString().slice(0,10),'date','required')}${field('ends_on','Year ends *',end,'date','required')}`,'Create client year'),flow.save,flow.afterSave,flow.options);
+  show('Set up client financial year',form(`<p class="full">Use the year-end verified in the client profile. One client year is shared across the handling engagement and cannot overlap another client year.</p>${suggested.reason?`<p class="info full">${esc(suggested.reason)}</p>`:''}${field('starts_on','Year starts *',suggested.starts_on,'date','required')}${field('ends_on','Year ends *',suggested.ends_on,'date','required')}`,'Create client year'),flow.save,flow.afterSave,flow.options);
  }
  function openingMappingsPanel(){
   const j=journal?.journal;if(!j||j.kind!=='Opening'||j.source_snapshot?.kind!=='Excel')return '';

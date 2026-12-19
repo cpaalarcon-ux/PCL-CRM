@@ -98,6 +98,10 @@ input[type=hidden]{display:none!important}.kyc-evidence-item{display:flex;justif
 dialog.messenger-panel{position:fixed;inset:0;margin:0;padding:0;border:0;border-radius:0;width:100%;max-width:none;height:100dvh;max-height:none;overflow:hidden;background:#f8faf9;color:var(--text)}
 dialog.messenger-panel:not([open]){display:none}
 dialog.messenger-panel[open]{display:flex;flex-direction:column}
+@media(min-width:960px){
+ dialog.messenger-panel[open]:not(:modal){inset:64px 0 0 auto;width:min(780px,calc(100vw - 240px));height:calc(100dvh - 64px);z-index:70;border-left:1px solid var(--line);box-shadow:-8px 0 30px #0f172a30}
+ dialog.messenger-panel[open]:not(:modal) .messenger-layout{grid-template-columns:minmax(200px,34%) minmax(0,1fr)}
+}
 .messenger-panel::backdrop{background:#0f172a70}
 .messenger-head{display:flex;align-items:center;gap:10px;padding:12px 14px;background:var(--green);color:#fff}.messenger-title{flex:1;min-width:0}.messenger-title b,.messenger-title small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.messenger-title small{color:#cadbd1;font-size:12px}
 .messenger-icon{background:transparent;border:0;color:#fff;font-size:18px;cursor:pointer;padding:4px 8px;border-radius:8px}.messenger-icon:hover{background:#ffffff25}

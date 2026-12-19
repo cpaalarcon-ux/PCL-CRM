@@ -12,6 +12,11 @@ function entries(s,i){const keys=[],spreads=[];let depth=0,tok='',q=null,key=tru
  const flush=()=>{const t=tok.trim();if(t.startsWith('...'))spreads.push(t.slice(3).trim());else if(t)keys.push(ident(t));tok='';key=true};
  for(let k=i;k<s.length;k++){const c=s[k];
   if(q){if(c==='\\'){k++;continue}if(c===q)q=null;continue}
+  // Skip regex literals after expression-opening tokens: their quotes and
+  // braces are not JS string/object delimiters (e.g. an HTML escape regex).
+  if(c==='/'&&/[=(,:!\[?;]/.test(s.slice(0,k).trimEnd().at(-1)||'')){
+   let j=k+1,inClass=false;for(;j<s.length;j++){if(s[j]==='\\'){j++;continue}if(s[j]==='[')inClass=true;if(s[j]===']')inClass=false;if(s[j]==='/'&&!inClass)break}if(j<s.length){k=j;continue}
+  }
   if(c==='"'||c==="'"||c==='`'){q=c;continue}
   if(c==='{'||c==='('||c==='['){depth++;if(depth===1){tok='';key=true}continue}
   if(c==='}'||c===')'||c===']'){if(depth===1)flush();depth--;if(depth===0)break;continue}
@@ -31,8 +36,12 @@ function usedNames(text,arg){const used=new Set([...text.matchAll(new RegExp('\\
 for(const f of files){for(const m of src[f].matchAll(/export\s+function\s+(create\w+)\s*\((\w+)\)/g)){
  mods[f+'#'+m[1]]={file:f,fn:m[1],arg:m[2],used:usedNames(src[f],m[2])}}}
 // which module file a caller's import of createXxx comes from
-// A module loaded on demand, import('./x.mjs?...').then(({createXxx})=>createXxx({...})), counts like a static import.
-const importFrom=(caller,fn)=>{const m=src[caller].match(new RegExp('import\\s*\\{[^}]*\\b'+fn+'\\b[^}]*\\}\\s*from\\s*\'\\./([\\w.-]+\\.mjs)'))||src[caller].match(new RegExp('import\\(\'\\./([\\w.-]+\\.mjs)[^\']*\'\\)\\s*\\.then\\(\\(\\{[^}]*\\b'+fn+'\\b'));return m&&m[1]};
+const importFrom=(caller,fn)=>{
+ const m=src[caller].match(new RegExp('import\\s*\\{[^}]*\\b'+fn+'\\b[^}]*\\}\\s*from\\s*\'\\./([\\w.-]+\\.mjs)'));if(m)return m[1];
+ // Match a lazy import only when its actual exported factory is known.
+ const candidates=[...src[caller].matchAll(/import\(\s*['"]\.\/([\w.-]+\.mjs)(?:\?[^'"]*)?['"]\)/g)].map(m=>m[1]).filter(f=>Object.hasOwn(mods,f+'#'+fn));
+ return new Set(candidates).size===1?candidates[0]:null;
+};
 // each creation site: {caller, mod, keys, spreads}
 const sites=[];
 for(const caller of files){for(const m of src[caller].matchAll(/\b(create\w+)\(\{/g)){const f=importFrom(caller,m[1]);const mod=mods[f+'#'+m[1]];if(!mod)continue;
@@ -63,3 +72,4 @@ test('the setup guide chart-of-accounts button is connected, and a missing step 
  assert.match(g,/if\(a==='chart'\)await ctx\.openClientChart\(id\)/);
  assert.match(g,/This step is not connected in this build/);
 });
+

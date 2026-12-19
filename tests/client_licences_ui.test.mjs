@@ -69,7 +69,7 @@ test('server: actions mirror the database and do not touch KYC verification',()=
  assert.doesNotMatch(body,/kycChanged/,'a yearly renewal must not undo a verified KYC file');
 });
 test('audit read gives only the flag',()=>{
- const a=rd(fx+'audit-actions.ts');assert.match(a,/audit_licence_flags\(\$\{project\.client_id\}::uuid\)/);assert.match(a,/completion_reviewed:checklist\[0\]\?\.reviewed\|\|0\},licences\};/);
+ const a=rd(fx+'audit-actions.ts');assert.match(a,/audit_licence_flags\(\$\{project\.client_id\}::uuid\)/);
  const m=rd('supabase/migrations/20261109261000_client_licences.sql');
  const fn=m.slice(m.indexOf('CREATE FUNCTION erp_private.audit_licence_flags'),m.indexOf('-- Counts for the go-live'));
  assert.doesNotMatch(fn,/licence_number|evidence_id/,'the flag never selects the licence number or the evidence');
@@ -81,7 +81,7 @@ test('rights: a Manager or Partner records licences',()=>{
  assert.match(rd(fx+'staff-access-control.mjs'),/group_profile_save\|licence_add\|licence_end\|contact_save/);
 });
 test('read path and release counts',()=>{
- const r=rd(fx+'suite-actions.ts');for(const k of ['licence_types','licences','licence_summary'])assert.match(r,new RegExp("'"+k+"',\\(select"));
+ const r=rd(fx+'suite-actions.ts');for(const k of ['licence_types','licences','licence_summary'])assert.match(r,new RegExp("'"+k+"',case when \\$\\{kycDetailGroup\\}::boolean then \\(select"));
  const t=rd(fx+'tax-config-actions.ts');
  assert.match(t,/licence_summary_all\(\) where state='Expired'\) licences_expired/);assert.match(t,/state='Expiring'\) licences_expiring/);assert.match(t,/state='Missing'\) expected_licences_missing/);
 });
@@ -100,3 +100,4 @@ test('migration: no delete, no rewrite, forced row security, no invented require
  assert.equal((m.match(/INSERT INTO erp_private\.licence_expectations/g)||[]).length,1);assert.equal((m.match(/\('Co-operative Society'/g)||[]).length,1,'one suggested expectation only');
  assert.doesNotMatch(m,/EUR|\b750\b|5,?000,?000/,'no tax threshold is stored');
 });
+

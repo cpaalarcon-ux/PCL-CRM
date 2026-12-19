@@ -2,7 +2,7 @@ import test from 'node:test';import assert from 'node:assert/strict';
 import {safeReturnHash,returnLabel,chooseReturn,createReturnStore} from '../staff-return-state.mjs';
 import {workspaceRoute} from '../staff-task-workspace.mjs';
 import {workspaceHeader,statusTone} from '../staff-workspace-header.mjs';
-import {needsWorkspaceConfirmation,workspaceContext,workspaceRecordMatches,workspaceScopeHash} from '../staff-workspace-navigation.mjs';
+import {switchesWorkspaceSection,needsWorkspaceConfirmation,workspaceContext,workspaceRecordMatches,workspaceScopeHash} from '../staff-workspace-navigation.mjs';
 const id='00000000-0000-4000-8000-000000000003';
 test('returnTo is only ever one of the app\'s own routes, never another address',()=>{
  for(const good of ['#view=home','view=projects','#project='+id,'#client='+id,'#task='+id])assert.equal(safeReturnHash(good),good.startsWith('#')?good:'#'+good);
@@ -13,6 +13,9 @@ test('workspaceRoute reads a valid returnTo and drops a bad one',()=>{
  assert.deepEqual(workspaceRoute('#task=abc&returnTo=project%3Dp1'),{view:'task',id:'abc',returnTo:'#project=p1'});
  assert.deepEqual(workspaceRoute('#task=abc&returnTo=https%3A%2F%2Fevil.example'),{view:'task',id:'abc'});
  assert.deepEqual(workspaceRoute('#client=c1'),{view:'clientfile',id:'c1'});
+ for(const [kind,view] of [['invoice','finance'],['creditnote','finance'],['receipt','finance'],['taxcase','tax']]){
+  assert.deepEqual(workspaceRoute('#'+kind+'=saved'),{view,record:{kind,id:'saved'}});
+ }
 });
 test('workspace switches distinguish linked records from firm-wide areas and other clients',()=>{
  const data={clients:[{client_id:'c1'},{client_id:'c2'}],projects:[{project_id:'p1',client_id:'c1'},{project_id:'p2',client_id:'c2'}],tasks:[{task_id:'t1',project_id:'p1'}]};
@@ -54,4 +57,14 @@ test('the workspace header gives the trail and a written status, never colour al
  assert.match(h,/<header class="workspace-header" aria-label="Where you are working">/);assert.match(h,/Chev &lt;b>Energies/);assert.match(h,/Client: /);assert.match(h,/Period: /);assert.match(h,/Status: <\/span>Awaiting review/);assert.match(h,/tone-wait/);assert.match(h,/aria-hidden="true">●/);
  assert.equal(workspaceHeader({}),'');assert.equal(statusTone('Completed'),'good');assert.equal(statusTone('Blocked'),'bad');assert.equal(statusTone('Whatever'),'neutral');
  assert.doesNotMatch(workspaceHeader({client:'A',esc:x=>x}),/wh-status/);
+});
+
+test('switching top-level sections prompts, while opening a section from Home or staying in its record views does not',()=>{
+ const at=view=>({view});
+ assert.equal(switchesWorkspaceSection(at('home'),at('clients')),false);
+ assert.equal(switchesWorkspaceSection(at('clients'),at('home')),true);
+ assert.equal(switchesWorkspaceSection(at('clients'),at('clientfile')),false);
+ assert.equal(switchesWorkspaceSection(at('projects'),at('task')),false);
+ assert.equal(switchesWorkspaceSection(at('task'),at('documents')),true);
+ assert.equal(switchesWorkspaceSection(at('clients'),at('firms')),true);
 });

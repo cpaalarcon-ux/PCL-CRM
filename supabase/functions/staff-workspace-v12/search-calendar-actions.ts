@@ -1,4 +1,4 @@
-import {fail} from './validation.mjs';
+import {fail,uuid} from './validation.mjs';
 import {cleanQuery,queryProblem,likePattern,monthRange,shiftMonth,calendarEvents,byDay,PER_KIND,noteHit} from './search-calendar-rules.mjs';
 // Build 2835: one search box across clients, engagements, projects, tasks and trial-balance accounts, and a month calendar of due dates. Both are reads under the
 // signed-in person's own row access: nothing here widens what a person can see.
@@ -42,10 +42,29 @@ export async function searchCalendarAction(tx:any,a:any,p:any):Promise<any>{
   return {query:cleanQuery(p.q),clients:out};
  }
  const today=nairobiToday(),month=String(p.month||today.slice(0,7)),range=monthRange(month);if(!range)fail(400,'Choose a month as YYYY-MM.');
- const tasks=await tx`select t.task_id,t.project_id,t.task_name,t.status,t.due_at,c.company_name as client_name from erp_private.tasks t join erp_private.projects p on p.project_id=t.project_id join erp_private.clients c on c.client_id=p.client_id where t.deleted_at is null and t.due_at is not null and (t.due_at at time zone 'Africa/Nairobi')::date between ${range.from}::date and ${range.to}::date`;
- const dues=await tx`select d.*,c.company_name as client_name from erp_private.period_due_dates d join erp_private.clients c on c.client_id=d.client_id where coalesce(d.kra_due_date,d.suggested_due_date) between ${range.from}::date and ${range.to}::date`;
- const periods=await tx`select pr.*,c.company_name as client_name from erp_private.client_periods pr join erp_private.clients c on c.client_id=pr.client_id where pr.return_due_date between ${range.from}::date and ${range.to}::date or pr.internal_due_date between ${range.from}::date and ${range.to}::date or pr.payment_due_date between ${range.from}::date and ${range.to}::date`;
+ const taxOnly=p.kind==='tax';
+ if(p.kind!==undefined&&!taxOnly)fail(400,'Choose an available calendar.');
+ const client=taxOnly&&p.client_id?uuid(p.client_id):null,firm=taxOnly&&p.firm_id?uuid(p.firm_id):null;
+ const page=taxOnly&&p.page!==undefined?p.page:0,pageSize=25;
+ if(!Number.isInteger(page)||page<0||page>10000)fail(400,'Choose a valid calendar page.');
+ if(firm&&!(await tx`select erp_private.firm_allowed(${firm}) as permitted`)[0]?.permitted)fail(403,'This firm is not available to your account.');
+ const tasks=taxOnly?[]:await tx`select t.task_id,t.project_id,t.task_name,t.status,t.due_at,c.company_name as client_name
+  from erp_private.tasks t join erp_private.projects p on p.project_id=t.project_id join erp_private.clients c on c.client_id=p.client_id
+  where t.deleted_at is null and t.due_at is not null and (t.due_at at time zone 'Africa/Nairobi')::date between ${range.from}::date and ${range.to}::date`;
+ const dues=await tx`select d.*,c.company_name as client_name from erp_private.period_due_dates d join erp_private.clients c on c.client_id=d.client_id
+  where coalesce(d.kra_due_date,d.suggested_due_date) between ${range.from}::date and ${range.to}::date
+  and (${client}::uuid is null or d.client_id=${client}::uuid)
+  and (${firm}::uuid is null or exists(select 1 from erp_private.client_firm_links l where l.client_id=c.client_id and l.firm_id=${firm} and l.deleted_at is null))`;
+ const periods=await tx`select pr.*,c.company_name as client_name from erp_private.client_periods pr join erp_private.clients c on c.client_id=pr.client_id
+  where (pr.return_due_date between ${range.from}::date and ${range.to}::date
+   or (not ${taxOnly} and pr.internal_due_date between ${range.from}::date and ${range.to}::date)
+   or pr.payment_due_date between ${range.from}::date and ${range.to}::date)
+  and (${client}::uuid is null or pr.client_id=${client}::uuid)
+  and (${firm}::uuid is null or exists(select 1 from erp_private.client_firm_links l where l.client_id=c.client_id and l.firm_id=${firm} and l.deleted_at is null))`;
  const taskRows=tasks.map((t:any)=>({...t,due_at:new Date(t.due_at).toLocaleString('sv-SE',{timeZone:'Africa/Nairobi'}).replace(' ','T')}));
- const events=calendarEvents({tasks:taskRows,dues,periods,today,range});
- return {month,previous:shiftMonth(month,-1),next:shiftMonth(month,1),today,range,days:byDay(events),count:events.length,overdue:events.filter((e:any)=>e.overdue).length};
+ const events=calendarEvents({tasks:taskRows,dues,periods,today,range}).filter((event:any)=>!taxOnly||['kra','kra_suggested','return','payment'].includes(event.kind));
+ const visible=taxOnly?events.slice(page*pageSize,(page+1)*pageSize):events;
+ return {month,previous:shiftMonth(month,-1),next:shiftMonth(month,1),today,range,days:byDay(visible),
+  count:events.length,overdue:events.filter((e:any)=>e.overdue).length,
+  ...(taxOnly?{page,page_size:pageSize,has_more:(page+1)*pageSize<events.length}:{})};
 }

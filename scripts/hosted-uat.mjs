@@ -7,10 +7,11 @@
 // Credentials are read from the environment only and never printed.
 import fs from 'node:fs';
 import {chromium} from 'playwright';
+import {serveIsolatedBuild,stagingTarget} from './pr627-staging.mjs';
 
-const PAGE=process.env.UAT_PAGE_URL||'https://backend-staging-foundation.pcl-crm.pages.dev/staff-pilot';
-const API=process.env.UAT_API_URL||'https://yfjiculexbzpkvtapudk.supabase.co/functions/v1/staff-workspace-v12';
-const KEY='sb_publishable_ibWMisivJ2reyfJl1eHP9A_HFuFY3Hc',ORIGIN=new URL(PAGE).origin;
+const target=stagingTarget();
+const {page:PAGE,key:KEY}=target,API=target.isolated?target.api:process.env.UAT_API_URL||target.api,ORIGIN=new URL(PAGE).origin;
+const isolatedSite=target.isolated?await serveIsolatedBuild():null;
 const expected=JSON.parse(fs.readFileSync(new URL('../supabase/functions/staff-workspace-v12/release.json',import.meta.url),'utf8')).build;
 const waitSeconds=Number(process.env.UAT_WAIT_SECONDS||600),stamp=new Date().toISOString().replace(/\D/g,'').slice(0,14);
 const results=[];let failed=false;
@@ -139,7 +140,10 @@ try{
   }else console.log('Workflow checks skipped: set UAT_CLIENT_ID, UAT_PROJECT_ID and UAT_PERIOD_ID repository variables.');
  }else console.log('Role checks skipped: set UAT_ASSISTANT/MANAGER/PARTNER _LOGIN and _PASSWORD secrets.');
 }catch(e){record('Hosted UAT run',false,e.message);}
-finally{for(const s of Object.values(sessions))await call({action:'logout'},s.token).catch(()=>{});}
+finally{
+ for(const s of Object.values(sessions))await call({action:'logout'},s.token).catch(()=>{});
+ if(isolatedSite)await new Promise(resolve=>isolatedSite.close(resolve));
+}
 
 if(process.env.GITHUB_STEP_SUMMARY)fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,`### Hosted staging check (build ${expected})\n\n| Check | Result | Detail |\n|---|---|---|\n${results.map(r=>`| ${r.name} | ${r.ok?'✅ Pass':'❌ Fail'} | ${String(r.detail).replace(/\|/g,'/')} |`).join('\n')}\n\nVAT/PAYE computation confirming its summary remains a manual staff test.\n`);
 process.exitCode=failed?1:0;

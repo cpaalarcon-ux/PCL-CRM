@@ -61,6 +61,7 @@ test('the Messenger has one Sounds and alerts panel with Do Not Disturb, two vol
  const m=fs.readFileSync(new URL('../staff-messenger.mjs',import.meta.url),'utf8');
  for(const needle of ['aria-label="Sounds and alerts"','data-msgr="dnd"','data-msgr-ring="msgvolume"','data-msgr="msg-preview"','data-msgr-ring="volume"','data-msgr="ring-preview"','data-msgr="toasts"','data-msgr="desktop"','function adoptPrefs','savePrefs(prefs,undefined,prefsFor)','beeper.play(Date.now(),false,prefs.msgVolume)'])assert.ok(m.includes(needle),needle);
  assert.equal(/savePrefs\(prefs\)/.test(m),false,'every save goes to the signed-in person\'s own set');
- assert.match(fs.readFileSync(new URL('../staff-pilot.mjs',import.meta.url),'utf8'),/staff-messenger\.mjs\?v=[^']*sounds=1/);
+ assert.match(fs.readFileSync(new URL('../staff-global-messenger.mjs',import.meta.url),'utf8'),/staff-messenger\.mjs\?v=[^']*sounds=1/);
  assert.match(fs.readFileSync(new URL('../staff-pilot.css',import.meta.url),'utf8'),/\.messenger-sounds\{/);
 });
+

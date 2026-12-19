@@ -22,7 +22,7 @@ export function calendarEvents({tasks=[],dues=[],periods=[],today,range}){
   out.push({date:d,kind:confirmed?'kra':'kra_suggested',label:confirmed?KIND_LABEL.kra:KIND_LABEL.kra_suggested,title:`${r.filing_class} ${day(r.starts_on)} to ${day(r.ends_on)}`,client:r.client_name||'',status:confirmed?'Confirmed on iTax':'Not confirmed on iTax',overdue:d<today});}
  for(const r of periods)for(const [key,col] of [['return','return_due_date'],['internal','internal_due_date'],['payment','payment_due_date']]){const d=day(r[col]);if(!inRange(d))continue;
   out.push({date:d,kind:key,label:KIND_LABEL[key],title:`Accounting period ${day(r.starts_on)} to ${day(r.ends_on)}`,client:r.client_name||'',status:'Scheduled',overdue:d<today});}
- return out.sort((a,b)=>a.date.localeCompare(b.date)||a.kind.localeCompare(b.kind)||a.title.localeCompare(b.title));
+ return out.sort((a,b)=>a.date.localeCompare(b.date)||a.kind.localeCompare(b.kind)||a.title.localeCompare(b.title)||a.client.localeCompare(b.client)||a.status.localeCompare(b.status));
 }
 export function byDay(events){const m=new Map();for(const e of events){if(!m.has(e.date))m.set(e.date,[]);m.get(e.date).push(e);}return [...m.entries()].map(([date,items])=>({date,items}));}
 

@@ -5,6 +5,7 @@ import {workspaceModules,measureWorkspaceRead} from '../supabase/functions/staff
 
 test('work history and document history are loaded only when needed; unknown views remain complete',()=>{
  assert.deepEqual(modulesForView('finance'),[]);
+ assert.deepEqual(modulesForView('tax'),[]);
  assert.deepEqual(modulesForView('projects'),['work_history']);
  assert.deepEqual(modulesForView('task'),['work_history']);
  assert.deepEqual(modulesForView('documents'),['document_history']);

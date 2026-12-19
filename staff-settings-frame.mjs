@@ -119,11 +119,11 @@ export function createSettingsFrameUI(ctx){
   if(action==='settings-record-close'){const t=rec?.tab;rec=null;recFailed='';ov=null;if(t)ctx.setSettingsTab(t);ctx.render();return true;}
   if(action==='configure-go'){
    const {kind,from,target}=parseConfigure(id);if(!target){notice('That setting cannot be opened from here.');return true;}
-   if(target.view){document.getElementById('editor')?.close?.();ctx.navigate(target.view);notice(`Opened Clients. ${target.label}: ${target.where}.`);return true;}
+   if(target.view){if(await ctx.navigate(target.view))notice(`Opened Clients. ${target.label}: ${target.where}.`);return true;}
    ret={label:from,where:target.where,hash:ctx.currentHash()};rec=null;recFailed='';ctx.setSettingsTab(target.tab);
-   document.getElementById('editor')?.close?.();ctx.navigate('firms');return true;
+   if(!await ctx.navigate('firms'))ret=null;return true;
   }
-  if(action==='configure-return'){const h=ret?.hash;ret=null;ov=null;ctx.goHash(h||'#view=home');return true;}
+  if(action==='configure-return'){const h=ret?.hash;if(await ctx.goHash(h||'#view=home')){ret=null;ov=null;}return true;}
   if(action==='configure-cancel'){ret=null;ctx.render();return true;}
   return false;
  }
