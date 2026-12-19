@@ -101,6 +101,6 @@ insert into erp_private.ledger_periods(project_id,client_id,handling_firm_id,sta
 insert into erp_private.invoices(invoice_id,request_id,project_id,client_id,firm_id,description,invoice_date,due_date,lines,net_amount,vat_amount,created_by)
  values ('62700000-0000-4000-8000-000000000022','62700000-0000-4000-8000-000000000023','5de54ecc-7972-40d4-8ab9-1de0b5b950f1',
  'f1c4538f-f94f-4834-86e2-223ad034082d','62700000-0000-4000-8000-000000000010','UAT Fictional draft invoice',current_date,current_date,
- '[{"description":"UAT Fictional bookkeeping","quantity":1,"unit_price":100,"vat_rate":0}]',100,0,'62700000-0000-4000-8000-000000000001') on conflict (invoice_id) do nothing;
+ '[{"description":"UAT Fictional bookkeeping","line_type":"Fee","quantity":1,"unit_price":100,"net":100,"vat_rate":16,"vat":16}]',100,16,'62700000-0000-4000-8000-000000000001') on conflict (invoice_id) do nothing;
 commit;`,{roles:JSON.stringify(rows),file:fixtureFile,bytes:Buffer.byteLength(evidence),sha:createHash('sha256').update(evidence).digest('hex')});
 console.log('Five fictional roles and record-link fixtures verified on isolated staging.');
