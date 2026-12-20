@@ -9,7 +9,7 @@ export const sharedRef='yfjiculexbzpkvtapudk';
 export const branchRef='hvtgweqbkhkqfzcujvfe';
 export const origin='http://127.0.0.1:4180';
 // Pull requests that run on the isolated staging project, and the main commit each one merges onto.
-const isolatedReleases=new Map([[627,'66522ea4f6460d261e813eb59f57b63607739d22'],[632,'7897ba88431a12cdbbd0896ec66a93d8d39e30ad']]);
+const isolatedReleases=new Map([[627,'66522ea4f6460d261e813eb59f57b63607739d22'],[632,'7897ba88431a12cdbbd0896ec66a93d8d39e30ad'],[633,'d1884ee828f5e2ddf81d958e6cf3ded279610c70']]);
 
 export function usesIsolatedStaging(event,env=process.env){
  if(event.pull_request)return isolatedReleases.has(event.pull_request.number)&&event.pull_request.base.ref==='main'

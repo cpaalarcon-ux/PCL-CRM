@@ -23,7 +23,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: staging-hosted-check
+  # A run that the job condition below skips (another branch's or a pull request's staging deployment) gets its
+  # own group, so it can never cancel a real check that is running, such as the release check on main.
+  group: >-
+    ${{ github.event_name == 'workflow_run' &&
+        (github.event.workflow_run.conclusion != 'success' || github.event.workflow_run.event != 'push') &&
+        format('staging-hosted-skipped-{0}', github.run_id) || 'staging-hosted-check' }}
   cancel-in-progress: true
 
 jobs:
