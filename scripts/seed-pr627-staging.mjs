@@ -109,7 +109,7 @@ insert into erp_private.projects(project_id,client_id,handling_firm_id,project_n
 
 insert into erp_private.project_assignments(project_id,staff_id,handling_firm_id,role_on_job,start_date,end_date,allocation_percentage)
  values ('62700000-0000-4000-8000-000000000036','62700000-0000-4000-8000-000000000004','62700000-0000-4000-8000-000000000010',
- 'ASSISTANT',(now() at time zone 'Africa/Nairobi')::date,(now() at time zone 'Africa/Nairobi')::date,25)
+ 'ASSISTANT',(now() at time zone 'Africa/Nairobi')::date,(now() at time zone 'Africa/Nairobi')::date+1,25)
  on conflict (project_id,staff_id) do update set start_date=excluded.start_date,end_date=excluded.end_date,allocation_percentage=excluded.allocation_percentage;
 
 insert into erp_private.tasks(task_id,project_id,assigned_to,task_name,due_at)

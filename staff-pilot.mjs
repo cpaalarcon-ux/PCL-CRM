@@ -1775,6 +1775,7 @@ async function moveWorkspace(hash,{fromHistory=false,tab,period,back=false,opene
     if(data?.me.staff_id!==account||activeWorkspaceHash!==oldHash)return false;
    }catch(error){restoreWorkspaceAddress();notice(error.message||'Workspace permissions could not be revalidated.',true);return false;}
   }
+  if(stagedNavigation&&changed&&to.view==='communications')suite.prepareCommunications(requestedTab);
   if($('#editor').open)$('#editor').close();
   drafts?.detach();
   if(opener) returnStore.save(opener.hash,captureListState(opener.selector));
