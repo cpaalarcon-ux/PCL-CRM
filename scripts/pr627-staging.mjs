@@ -8,14 +8,17 @@ import {build,loadEnvironment} from './build-site.mjs';
 export const sharedRef='yfjiculexbzpkvtapudk';
 export const branchRef='hvtgweqbkhkqfzcujvfe';
 export const origin='http://127.0.0.1:4180';
-const releaseBase='66522ea4f6460d261e813eb59f57b63607739d22';
+// Pull requests that run on the isolated staging project, and the main commit each one merges onto.
+const isolatedReleases=new Map([[627,'66522ea4f6460d261e813eb59f57b63607739d22'],[632,'7897ba88431a12cdbbd0896ec66a93d8d39e30ad']]);
 
 export function usesIsolatedStaging(event,env=process.env){
- if(event.pull_request)return event.pull_request.number===627&&event.pull_request.base.ref==='main'
+ if(event.pull_request)return isolatedReleases.has(event.pull_request.number)&&event.pull_request.base.ref==='main'
   &&event.pull_request.head.repo.full_name===event.pull_request.base.repo.full_name;
  if((event.workflow_run?.head_branch||env.GITHUB_REF_NAME)!=='main')return false;
  const [parents,subject]=execFileSync('git',['show','-s','--format=%P%n%s','HEAD'],{encoding:'utf8'}).trim().split('\n');
- return parents.split(' ').length===2&&parents.split(' ')[0]===releaseBase&&subject.endsWith('(#627)');
+ const [base,head]=parents.split(' ');
+ if(!head||parents.split(' ').length!==2)return false;
+ return [...isolatedReleases].some(([number,releaseBase])=>base===releaseBase&&subject.endsWith(`(#${number})`));
 }
 
 export function stagingTarget(env=process.env){

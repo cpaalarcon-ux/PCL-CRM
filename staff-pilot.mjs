@@ -1760,10 +1760,11 @@ async function moveWorkspace(hash,{fromHistory=false,tab,period,back=false,opene
      if(!sameWorkspaceRelease(data.access_context,document.documentElement.dataset.releaseCommit,document.documentElement.dataset.build)){
       lockWorkspaceAccess();return false;
      }
-     if(!await accessMonitor.check()){
-      if(!accessBlocked){restoreWorkspaceAddress();notice('Workspace permissions could not be revalidated.',true);}
-      return false;
-     }
+     // Warm switches open at once; the permission re-check runs alongside. A changed scope or release
+     // locks the screen (accessMonitor onChange). If the re-check cannot complete, the screen is locked
+     // too, so nothing stays visible without a confirmed check. Every data read still runs RLS on the server.
+     const checkedFor=data;
+     void accessMonitor.check().then(ok=>{if(!ok&&!accessBlocked&&data===checkedFor)lockWorkspaceAccess();});
     }else{
      const context=await request({action:'workspace_context'});
      if(data?.me.staff_id!==account||activeWorkspaceHash!==oldHash)return false;
