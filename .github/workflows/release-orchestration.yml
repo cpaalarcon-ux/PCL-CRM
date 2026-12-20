@@ -75,7 +75,7 @@ jobs:
             waiting=0
             for wf in "Staging browser UAT" "$hosted_workflow" "Release checks"; do
               runs=$(gh run list --repo "$REPO" --workflow "$wf" --commit "$sha" --json databaseId,status,conclusion,event \
-                --jq '[.[]|select(.event!="workflow_run")]')
+                --jq '[.[]|select(.conclusion!="skipped" and .conclusion!="cancelled")]')
               if [ "$wf" = "Staging backend deploy" ]; then
                 # A successful workflow with a skipped hosted job is not release evidence.
                 for id in $(jq -r '.[]|select(.conclusion=="success")|.databaseId' <<<"$runs"); do

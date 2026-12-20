@@ -6,7 +6,7 @@ import {usesIsolatedStaging} from '../scripts/pr627-staging.mjs';
 
 test('the #627 follow-up selects isolated staging only for the trusted main pull request',()=>{
  const repo={full_name:'cpaalarcon-ux/PCL-CRM'};
- const pull_request={number:900,base:{sha:'d1884ee828f5e2ddf81d958e6cf3ded279610c70',ref:'main',repo},
+ const pull_request={number:900,base:{sha:'dcc4784fab40bdc80a5792ddbdeb185856ad76d7',ref:'main',repo},
   head:{ref:'fix/pr627-staging-communications',repo}};
  assert.equal(usesIsolatedStaging({pull_request}),true);
  assert.equal(usesIsolatedStaging({pull_request:{...pull_request,head:{...pull_request.head,repo:{full_name:'someone/fork'}}}}),false);
