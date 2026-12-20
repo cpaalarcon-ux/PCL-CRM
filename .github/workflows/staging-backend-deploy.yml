@@ -10,7 +10,7 @@ name: Staging backend deploy
 #   - on demand from the Actions tab.
 # Checks registered for branch protection (exact names):
 #   Staging backend verification  – migrations applied, function deployed, smoke test passed
-#   Staging hosted UAT             – pull requests only: hosted checks against the branch preview and the staging server
+#   Staging hosted UAT             – pull requests and isolated releases on main
 # Required repository secrets:
 #   SUPABASE_ACCESS_TOKEN  – personal access token of a staging project admin
 #   SUPABASE_DB_PASSWORD   – staging database password
@@ -47,6 +47,9 @@ jobs:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    outputs:
+      isolated: ${{ steps.target.outputs.isolated }}
+      commit: ${{ steps.identity.outputs.commit }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -79,6 +82,7 @@ jobs:
           supabase --version
 
       - name: Select the staging target
+        id: target
         run: node scripts/pr627-staging.mjs --deploy
 
       - name: Link the staging project
@@ -167,7 +171,10 @@ jobs:
           rm -f secret-names.txt
 
       - name: Stamp the exact release identity
-        run: node scripts/release-identity.mjs staging
+        id: identity
+        run: |
+          node scripts/release-identity.mjs staging
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Deploy staff-workspace-v12
         # Gateway JWT verification stays off: login/setup routes are called before a session exists,
@@ -202,11 +209,17 @@ jobs:
   hosted:
     name: Staging hosted UAT
     needs: deploy
-    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
+    # Keep the isolated backend and its hosted run under the same workflow lock.
+    if: >-
+      (github.event_name == 'pull_request' && !github.event.pull_request.draft) ||
+      (github.ref == 'refs/heads/main' && needs.deploy.outputs.isolated == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.deploy.outputs.commit }}
+          fetch-depth: 2
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -214,7 +227,11 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - name: Select the staging target
-        run: node scripts/pr627-staging.mjs
+        env:
+          EXPECTED_ISOLATED: ${{ needs.deploy.outputs.isolated }}
+        run: |
+          node scripts/pr627-staging.mjs
+          grep -Fx "PCL_ISOLATED_STAGING=$EXPECTED_ISOLATED" "$GITHUB_ENV"
       - name: Work out which staging page to test
         # Default: the shared staging site, against the staging server that now runs this pull request.
         # With STAGING_PREVIEW_UAT=true: this branch's own Cloudflare preview, published at

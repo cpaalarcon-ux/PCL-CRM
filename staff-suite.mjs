@@ -368,8 +368,12 @@ export function createSuiteUI(ctx){
   const kpis=['Invoices','Credit notes','Payments'].includes(financeTab)&&tabsAllowed.includes('Invoices')?financeKpis(invoices,payments,creditNotes,priorInvoices):'';
   return `<section class="card finance-area"><div class="section-head"><div><h2>${esc(NAV_NAMES.finance)}</h2><p class="muted">KES · ${firm?esc(firmName(firm)):'All firms you can see'}${priorLoading?' · loading previous-system billing…':''}</p></div><div class="actions">${primary}</div></div>${kpis}${tabs('finance-tab',tabsAllowed,financeTab)}${body}</section>`;
  }
- const followups=createFollowupsUI({esc,request,firm:ctx.firm,today,openTask:ctx.openTask,openMessage:ctx.openMessage,
+ const followups=createFollowupsUI({esc,request,firm:ctx.firm,scope:()=>d().access_context||d(),today,openTask:ctx.openTask,openMessage:ctx.openMessage,
   openCorrespondence:openReference,openTicket:clientSupport.openTicket,createFromMessage:ctx.createFromMessage});
+ function prepareCommunications(tab){
+  if((tab||commsTab)==='My Follow-ups'&&!['INTERN','ADMIN'].includes(d().me.category_code)&&
+   canUseAction(d().me.restricted_rights,{action:'communication_followup_list'}))followups.prepare();
+ }
  const communicationRegisterKeys={'Client Correspondence':'correspondence','Letters':'letters','Staff Support':'support'};
  let communicationPage=null;
  function getCommunicationPage(){
@@ -1279,6 +1283,6 @@ export function createSuiteUI(ctx){
   adoptFinanceRecord(kind,record,related);
   return kind==='creditnote'?creditOpen(id):paymentOpen(id);
  }
- return {docReview,chat,finance,paintFinance,invalidateInvoicePage,communications,paintCommunications,invalidateCommunicationPage,settings,hr,paintPeople,invalidatePeoplePage,button,taxList,taxReturns,prepareTaxArea,paintTaxDue,invalidateTaxCasePage,openTaxReference,myApprovalsCard:()=>myApprovals.card(),ownerMatrixCard:()=>ownerMatrix.card(),tabOf,setTab,reviewImportRows,openFinanceReference,openReference,openInvoiceReference:invoice,kra,incoming,forensic,deadlines};
+ return {docReview,chat,finance,paintFinance,invalidateInvoicePage,communications,prepareCommunications,paintCommunications,invalidateCommunicationPage,settings,hr,paintPeople,invalidatePeoplePage,button,taxList,taxReturns,prepareTaxArea,paintTaxDue,invalidateTaxCasePage,openTaxReference,myApprovalsCard:()=>myApprovals.card(),ownerMatrixCard:()=>ownerMatrix.card(),tabOf,setTab,reviewImportRows,openFinanceReference,openReference,openInvoiceReference:invoice,kra,incoming,forensic,deadlines};
 }
 
