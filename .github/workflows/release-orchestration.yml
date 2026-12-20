@@ -71,8 +71,10 @@ jobs:
           for attempt in $(seq 1 90); do
             waiting=0
             for wf in "Staging browser UAT" "Staging hosted check" "Release checks"; do
+              # A run started after the staging deployment (workflow_run) checks this same commit and counts too.
+              # Skipped and cancelled runs are not results: they neither pass nor fail the release.
               runs=$(gh run list --repo "$REPO" --workflow "$wf" --commit "$sha" --json status,conclusion,event \
-                --jq '[.[]|select(.event!="workflow_run")]')
+                --jq '[.[]|select(.conclusion!="skipped" and .conclusion!="cancelled")]')
               ok=$(jq '[.[]|select(.conclusion=="success")]|length' <<<"$runs")
               open=$(jq '[.[]|select(.status!="completed")]|length' <<<"$runs")
               if [ "$ok" -ge 1 ]; then continue; fi
