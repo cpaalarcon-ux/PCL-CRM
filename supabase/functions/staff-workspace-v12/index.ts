@@ -144,7 +144,7 @@ import {masterImport} from './master-import.ts';
 import {applyLegalStructure,requireRightChart,classifyClientsAction} from './legal-structure-actions.ts';
 import { createClient } from 'supabase';
 import postgres from 'postgres';
-import { HttpError,fail,text,uuid,choice,date,password,login,revision,staffInput,fileType,allowedOrigin,sectors,statuses,documentObjectKey,assertDocumentLinks } from './validation.mjs';
+import { HttpError,fail,text,uuid,choice,date,password,login,revision,staffInput,fileType,allowedOrigin,workspaceOrigins,sectors,statuses,documentObjectKey,assertDocumentLinks } from './validation.mjs';
 import {clientFilingPrefix} from './engagement-setup-rules.mjs';
 import {amlReportAction} from './aml-report-actions.ts';
 import {clientScopeAction} from './client-scope-actions.ts';
@@ -195,7 +195,7 @@ const SITE_ORIGIN=(Deno.env.get('PCL_SITE_ORIGIN')||(IS_STAGING_PROJECT?'https:/
 const SETUP_BASE=SITE_ORIGIN?SITE_ORIGIN+(IS_STAGING_PROJECT?'/staff-pilot.html':'/staff'):'';
 const PARTNER_RECOVERY=partnerRecoveryConfig(name=>Deno.env.get(name),SITE_ORIGIN,IS_STAGING_PROJECT);
 const ORIGINS=(Deno.env.get('PCL_ALLOWED_ORIGINS')||'').split(',').map(x=>x.trim()).filter(Boolean);
-const ORIGIN_LIST:string[]|null=ORIGINS.length?ORIGINS:(IS_STAGING_PROJECT?null:[]);
+const ORIGIN_LIST:string[]=workspaceOrigins(ORIGINS,IS_STAGING_PROJECT);
 const sha=async(s:string|Uint8Array)=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',typeof s==='string'?new TextEncoder().encode(s).buffer:new Uint8Array(s).buffer))).map(x=>x.toString(16).padStart(2,'0')).join('');
 const nonce=()=>Array.from(crypto.getRandomValues(new Uint8Array(32))).map(x=>x.toString(16).padStart(2,'0')).join('');
 const decode=(jwt:string)=>JSON.parse(atob(jwt.split('.')[1].replace(/-/g,'+').replace(/_/g,'/')));

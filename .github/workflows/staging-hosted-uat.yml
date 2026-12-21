@@ -5,7 +5,7 @@ name: Staging hosted check
 # demand by pushing any commit to uat/hosted or dispatching the workflow on the release commit on main.
 # Pull requests into main get the same check as "Staging hosted UAT" inside the Staging backend deploy workflow.
 # It waits for the Cloudflare Pages build, then checks that the
-# page, the server and this commit share one build label, and runs the role and workflow checks when
+# page, the server and this commit share one exact release identity, and runs the role and workflow checks when
 # the fictional UAT accounts and client are configured. Fictional data only.
 on:
   push:
@@ -54,6 +54,8 @@ jobs:
         # Isolated releases run this job inside the deployment workflow's lock.
         if: steps.target.outputs.isolated != 'true'
         env:
+          # Foundation checks retain their own alias; main and deploy checks require the published candidate.
+          UAT_PAGE_URL: ${{ (github.event.workflow_run.head_branch || github.ref_name) == 'backend/staging-foundation' && 'https://backend-staging-foundation.pcl-crm.pages.dev/staff-pilot' || 'https://uat-staging-candidate.pcl-crm.pages.dev/staff-pilot' }}
           UAT_ASSISTANT_LOGIN: ${{ secrets.UAT_ASSISTANT_LOGIN }}
           UAT_ASSISTANT_PASSWORD: ${{ secrets.UAT_ASSISTANT_PASSWORD }}
           UAT_MANAGER_LOGIN: ${{ secrets.UAT_MANAGER_LOGIN }}

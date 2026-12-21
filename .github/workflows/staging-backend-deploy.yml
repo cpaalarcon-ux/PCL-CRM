@@ -232,26 +232,13 @@ jobs:
         run: |
           node scripts/pr627-staging.mjs
           grep -Fx "PCL_ISOLATED_STAGING=$EXPECTED_ISOLATED" "$GITHUB_ENV"
-      - name: Work out which staging page to test
-        # Default: the shared staging site, against the staging server that now runs this pull request.
-        # With STAGING_PREVIEW_UAT=true: this branch's own Cloudflare preview, published at
-        # <alias>.<STAGING_PAGES_HOST>: the branch name in lower case, every other character replaced by "-",
-        # cut to 28 characters. Turn it on only after the staging Pages project builds previews for all branches
-        # and the staging function's PCL_ALLOWED_ORIGINS accepts those preview addresses.
+      - name: Select the published staging candidate
+        # The restricted preview branch is pinned to the exact tested merge commit.
+        # A stale or absent preview must fail identity verification, not fall back to the foundation page.
+        # Isolated staging continues to serve its checkout locally.
         id: preview
-        env:
-          HEAD_REF: ${{ github.head_ref }}
-          PREVIEW: ${{ vars.STAGING_PREVIEW_UAT }}
-          PAGES_HOST: ${{ vars.STAGING_PAGES_HOST || 'pcl-crm.pages.dev' }}
         run: |
-          if [ "$PREVIEW" = "true" ]; then
-            alias=$(printf '%s' "$HEAD_REF" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g' | cut -c1-28 | sed -E 's/^-+|-+$//g')
-            url="https://$alias.$PAGES_HOST/staff-pilot"
-          else
-            url="https://backend-staging-foundation.pcl-crm.pages.dev/staff-pilot"
-          fi
-          echo "url=$url" >> "$GITHUB_OUTPUT"
-          echo "Staging page under test: $url"
+          echo "url=https://uat-staging-candidate.pcl-crm.pages.dev/staff-pilot" >> "$GITHUB_OUTPUT"
       - name: Hosted staging check
         env:
           UAT_PAGE_URL: ${{ steps.preview.outputs.url }}
