@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {supplyRatio,appliedRatio,apportionClaims,apportionmentIssues,apportionmentSummary,claimCents,rowClaimCents,vatApportionmentPeriodRule,parseVatStatutoryReview,vatStatutoryReviewIssues} from '../supabase/functions/staff-workspace-v12/vat-apportionment-rules.mjs';
+import {supplyRatio,appliedRatio,apportionClaims,apportionmentIssues,apportionmentSummary,claimCents,rowClaimCents,vatApportionmentPeriodRule,parseVatStatutoryReview,vatStatutoryReviewIssues,vat3Reconciliation,readVat3Review,VAT3_REVIEW_PREFIX} from '../supabase/functions/staff-workspace-v12/vat-apportionment-rules.mjs';
 import {vat3Schedules,APPORTIONMENT_SHEET} from '../supabase/functions/staff-workspace-v12/vat3-rules.mjs';
 import {vatReturnForm} from '../supabase/functions/staff-workspace-v12/tax-return-form-rules.mjs';
 import {costJournal} from '../supabase/functions/staff-workspace-v12/ledger-rules.mjs';
@@ -132,4 +132,57 @@ test('credit and mixed recovery round half away from zero exactly like PostgreSQ
  const c=apportionClaims([{key:'credit',vat:-0.01,input_attribution:'Mixed'}],0.5);assert.equal(c.claimed,-0.01);assert.equal(c.claims.get('credit'),-0.01);
  const row={row_id:'credit',revision:1,source_revision:1,decision:'Eligible',income_treatment:'Allowable',account_code:'61000',route:2,dataset:'Purchases',deductible_percentage:100,input_attribution:'Mixed',apportionment_ratio:'0.5',normalized:{amount:-0.06,vat:-0.01}};
  assert.deepEqual(costJournal(row).map(l=>[l.account_code,l.debit,l.credit]),[['61000',0,0.06],['10160',0,0.01],['20000',0.07,0]]);
+});
+
+const testDoc='12345678-1234-1234-1234-123456789abc';
+const reviewInput=record=>({adjustment_basis:'VAT statutory review: NONE\n'+VAT3_REVIEW_PREFIX+JSON.stringify(record)});
+function exampleReconciliation({mixed=[0.01,0.01],direct=0,taxable=0,ratio=0.5}={}){
+ const ratioInfo={ratio,has_exempt:true,has_domestic_activity:true,taxable_supplies:ratio*100,exempt_supplies:(1-ratio)*100,total_supplies:100};
+ const applied=appliedRatio(ratio,{startsOn:'2026-09-01',endsOn:'2026-09-30',supplyAmounts:ratioInfo});
+ const claims=apportionClaims([
+  ...mixed.map((vat,k)=>({key:'P'+k,vat,input_attribution:'Mixed',deductible_percentage:100})),
+  {key:'T',vat:taxable,input_attribution:'Taxable',deductible_percentage:100},
+  {key:'E',vat:direct,input_attribution:'Exempt',deductible_percentage:100}
+ ],applied.ratio_applied);
+ const net=Number((16-claims.claimed).toFixed(2));
+ const result={output:16,eligible_input:claims.claimed,payable:Math.max(0,net),carry_forward:Math.max(0,-net),apportionment:apportionmentSummary(ratioInfo,applied,claims)};
+ const a=result.apportionment.template_projection;
+ const reviewed={version:'15.0.14',method:'O_FIELDS',document_id:testDoc,line16:String(a.line16_exempt),line17:String(a.line17_common),line19:String(claims.claimed),payable:String(result.payable),carry_forward:String(result.carry_forward)};
+ return {result,reviewed,projection:a};
+}
+test('VAT3 current worksheet bridge explicitly exposes aggregate versus signed row rounding differences',()=>{
+ const {result,reviewed,projection:p}=exampleReconciliation();
+ assert.equal(result.eligible_input,0.02);
+ assert.equal(p.line17_common,0.02);assert.equal(p.line18_estimated,0.01);assert.equal(p.line19_estimated,0.01);assert.equal(p.estimated_difference,-0.01);
+ assert.ok(vat3Reconciliation(result,reviewInput({...reviewed,line19:'0.01'})).issues.length,'actual aggregate difference is a blocker');
+ assert.deepEqual(vat3Reconciliation(result,reviewInput({...reviewed,method:'INVOICE_CLAIMS',line16:'0',line17:'0'})).issues,[],'actual validated reduced invoice totals tie without double apportionment');
+ assert.ok(vat3Reconciliation(result,reviewInput({...reviewed,method:'INVOICE_CLAIMS',line16:'0',line17:'0.02'})).issues.some(x=>x.includes('double apportionment')));
+ const credit=exampleReconciliation({mixed:[-0.01,-0.01]});
+ assert.equal(credit.result.eligible_input,-0.02);assert.equal(credit.projection.estimated_difference,0.01);
+});
+test('VAT3 actual full-input O-fields route reconciles exact direct, common, deductible and final totals',()=>{
+ const {result,reviewed,projection:p}=exampleReconciliation({mixed:[160,320],direct:80,taxable:160,ratio:0.8});
+ assert.equal(p.before_apportionment,720);assert.equal(p.line16_exempt,80);assert.equal(p.line17_common,480);
+ assert.equal(p.line18_estimated,96);assert.equal(p.line19_estimated,544);assert.equal(p.estimated_difference,0);
+ assert.equal(result.payable,0);assert.equal(result.carry_forward,528);
+ assert.deepEqual(vat3Reconciliation(result,reviewInput(reviewed)).issues,[]);
+ for(const patch of [{line16:'79.99'},{line17:'0'},{line19:'543.99'},{payable:''},{carry_forward:'528.01'},{line19:'544.000'},{version:''},{document_id:'other'},{method:'BOTH'}])
+  assert.ok(vat3Reconciliation(result,reviewInput({...reviewed,...patch})).issues.length,JSON.stringify(patch));
+ assert.ok(vat3Reconciliation(result,{}).issues.length);
+ assert.equal(readVat3Review(reviewInput(reviewed).adjustment_basis+'\n'+VAT3_REVIEW_PREFIX+JSON.stringify(reviewed)),null);
+ const stock={adjustments:50,adjustment_basis:'VAT statutory review: STOCK17A\n'+VAT3_REVIEW_PREFIX+JSON.stringify(reviewed)};
+ assert.ok(vatStatutoryReviewIssues({endsOn:'2026-09-30',inputs:stock,sourceDocumentId:testDoc}).some(x=>x.includes('stock schedule')),'worksheet metadata cannot substitute for stock evidence');
+ result.apportionment.template_review=reviewed;
+ const schedules=vat3Schedules({rows:[],result:{...result,output:0,eligible_input:0},inputs:{}});
+ const sheet=schedules.sheets.find(s=>s[0]==='VAT3 template reconciliation');
+ assert.equal(sheet[2].find(x=>x[0]==='Actual O line 19')[1],'544');
+});
+test('current template estimate refuses unsupported automatic ratio treatment; legacy locked snapshots remain untouched',()=>{
+ const {result}=exampleReconciliation();
+ const prior=apportionmentSummary({ratio:0.95,has_exempt:true},appliedRatio(0.95,{startsOn:'2024-11-01',endsOn:'2024-11-30'}),apportionClaims([{key:'M',vat:100,input_attribution:'Mixed',deductible_percentage:100}],1));
+ assert.equal(prior.template_projection.line18_estimated,null);
+ assert.equal(prior.template_projection.line19_estimated,null);
+ assert.deepEqual(vat3Reconciliation({eligible_input:80,apportionment:{claimed:80}},{}),{record:null,issues:[]});
+ const pure=apportionmentSummary({ratio:1,has_exempt:false},appliedRatio(1),apportionClaims([{key:'T',vat:100,input_attribution:'Taxable',deductible_percentage:100}],1));
+ assert.equal(pure.template_projection,null);
 });

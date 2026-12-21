@@ -24,7 +24,7 @@ export function vatApportionmentPeriodRule(startsOn,endsOn){
 // The declaration is stored in the existing adjustment evidence field, which is also permitted on amendments.
 const STATUTORY_REVIEW=/^VAT statutory review: (NONE|STOCK17A|AGENCY|BOTH)(?:\r?\n|$)/;
 export function parseVatStatutoryReview(value){
- const text=String(value||''),match=text.match(STATUTORY_REVIEW);
+ const text=String(value||'').split(/\r?\n/).filter(line=>!line.startsWith(VAT3_REVIEW_PREFIX)).join('\n'),match=text.match(STATUTORY_REVIEW);
  return {review:match?.[1]||'',evidence:match?text.slice(match[0].length).trim():text.trim()};
 }
 export function vatStatutoryReviewIssues({endsOn,inputs={},sourceDocumentId=null}){
@@ -130,8 +130,65 @@ export function claimCents(vatCents,deductiblePercentage,attribution,ratio){
 export function rowClaimCents(row,vatCents){return row?.decision==='Eligible'?claimCents(vatCents,row.deductible_percentage,attributionOf(row),row.apportionment_ratio):0;}
 
 // The apportionment block saved on the case result and shown on the VAT3 working.
+export const VAT3_REVIEW_PREFIX='VAT3 reconciliation: ';
+// Current template inspection: O_VAT_Due lines 16 (exempt only), 17 (common), 18 (common disallowance),
+// 19 (deductible). The worksheet aggregates; the accounting records round individual signed rows.
+// This estimate is a bridge, not a claim that we executed the official workbook or that a filing is ready.
+export function vat3TemplateProjection(A){
+ const required=Boolean(A.has_exempt||A.mixed_rows||Number(A.exempt_input));
+ if(!required)return null;
+ const direct=cents(A.exempt_input),mixed=cents(A.mixed_input),base=cents(A.taxable_input)+direct+mixed;
+ const current=A.period_rule==='Current'&&A.method==='Actual ratio for the period'&&A.ratio_applied!=null;
+ const allowed=!A.mixed_rows||current;
+ const disallowed=allowed?(A.mixed_rows?claimCents(mixed,100,'Mixed',1-A.ratio_applied):0):null;
+ const expected=disallowed==null?null:base-direct-disallowed;
+ return {required,reference_version:'15.0.14',before_apportionment:kes(base),
+  pre_apportionment_disallowed:kes(cents(A.input_vat_in_source)-base),
+  line16_exempt:kes(direct),line17_common:kes(mixed),
+  taxable_percent:current?Math.round(A.ratio_applied*10000)/100:null,
+  line18_estimated:disallowed==null?null:kes(disallowed),line19_estimated:expected==null?null:kes(expected),
+  ledger_input:A.claimed,estimated_difference:expected==null?null:kes(expected-cents(A.claimed))};
+}
+
+const worksheetMoney=v=>{
+ // Reject blanks, arbitrary text, excessive precision or unsafe values; preserve signed credit notes.
+ const s=String(v??'').trim();
+ if(!/^-?\d+(?:\.\d{1,2})?$/.test(s))return null;
+ const n=Number(s),c=Math.round(n*100);
+ return Number.isSafeInteger(c)?c:null;
+};
+export function readVat3Review(value){
+ const lines=String(value||'').split(/\r?\n/).filter(l=>l.startsWith(VAT3_REVIEW_PREFIX));
+ if(lines.length!==1)return null;
+ try{
+  const r=JSON.parse(lines[0].slice(VAT3_REVIEW_PREFIX.length));
+  if(!r||typeof r!=='object'||Array.isArray(r))return null;
+  return Object.fromEntries(['version','method','document_id','line16','line17','line19','payable','carry_forward'].map(k=>[k,typeof r[k]==='string'?r[k].trim():typeof r[k]==='number'?String(r[k]):'']));
+ }catch{return null;}
+}
+// An actual validated, linked worksheet is required for apportioned cases before submission and lock.
+// The same source numbers are independently reviewed through the existing maker-checker lock.
+export function vat3Reconciliation(result,inputs={}){
+ const projection=result.apportionment?.template_projection;
+ if(!projection?.required)return {record:null,issues:[]};
+ const record=readVat3Review(inputs.adjustment_basis),issues=[];
+ if(!record)return {record:null,issues:['Record the actual VAT3 worksheet version, reconciliation method, figures and project evidence before submission. Do not use estimated template values as a filing.']};
+ if(!/^\d+(?:\.\d+){1,3}$/.test(record.version)||!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(record.document_id))
+  issues.push('Record the applicable VAT3 template version and link the reviewed worksheet in this project.');
+ if(!['O_FIELDS','INVOICE_CLAIMS'].includes(record.method))issues.push('Choose exactly one VAT3 method: full eligible inputs with O lines 16 and 17, or invoice-level reduced claims with both O fields zero.');
+ const match=(key,expected)=>worksheetMoney(record[key])!==null&&worksheetMoney(record[key])===worksheetMoney(expected);
+ if(record.method==='O_FIELDS'&&(!match('line16',projection.line16_exempt)||!match('line17',projection.line17_common)))
+  issues.push('VAT3 O lines 16 and 17 must equal the full reviewed direct-exempt and common input before apportionment.');
+ if(record.method==='INVOICE_CLAIMS'&&(!match('line16',0)||!match('line17',0)))
+  issues.push('For invoice-level reduced claims, O lines 16 and 17 must both be zero to prevent double apportionment.');
+ if(!match('line19',result.eligible_input)||!match('payable',result.payable)||!match('carry_forward',result.carry_forward))
+  issues.push('The actual VAT3 deductible input, final payable and credit carried forward must tie exactly to the reviewed case and ledger. Resolve differences with the Tax Lead; do not change source figures or invent a rounding adjustment.');
+ return {record,issues};
+}
+
 export function apportionmentSummary(ratioInfo,applied,claimInfo){
- return {...ratioInfo,...applied,...Object.fromEntries(Object.entries(claimInfo).filter(([k])=>k!=='claims'))};
+ const summary={...ratioInfo,...applied,...Object.fromEntries(Object.entries(claimInfo).filter(([k])=>k!=='claims'))};
+ return {...summary,template_projection:vat3TemplateProjection(summary)};
 }
 
 // Blockers the tax case raises. salesHaveExempt: the period's sales include exempt supplies.

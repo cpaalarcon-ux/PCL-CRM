@@ -8,7 +8,7 @@ import {taxKinds,pickRate,profileIssues,keys,testRate,payrollFromRules,simpleTax
 import {fail,text,uuid,choice,revision,date} from './validation.mjs';
 import {range,day,number,amount,round,filingKinds,vatCalculation,incomeCalculation,payrollCalculation} from './suite-rules.mjs';
 import {pendingVatCredit} from './vat3-rules.mjs';
-import {supplyRatio,appliedRatio,apportionClaims,apportionmentSummary,apportionmentIssues,ATTRIBUTIONS,parseVatStatutoryReview,vatStatutoryReviewIssues} from './vat-apportionment-rules.mjs';
+import {supplyRatio,appliedRatio,apportionClaims,apportionmentSummary,apportionmentIssues,ATTRIBUTIONS,parseVatStatutoryReview,vatStatutoryReviewIssues,vat3Reconciliation} from './vat-apportionment-rules.mjs';
 import {one,leader,today} from './suite-actions.ts';
 import {assertSupportedPeriod} from './supported-period.ts';
 import {annualTaxLedgerControl} from './ledger-actions.ts';
@@ -136,6 +136,13 @@ export async function taxSummary(tx:any,c:any){
   issues.push(...apportionmentIssues({ratioInfo,applied,claimInfo,purchaseRows:rows.filter((r:any)=>r.approved_for_return),overrideBasis:c.inputs.apportionment_basis}));
   result=vatCalculation({output:round(output),eligible_input:round(input),opening_credit:opening,withholding_credit:c.inputs.withholding_credit||0,reverse_charge:c.inputs.reverse_charge||0,adjustments:c.inputs.adjustments||0});
   result.apportionment=apportionmentSummary(ratioInfo,applied,claimInfo);
+  const vat3Check=vat3Reconciliation(result,c.inputs);
+  result.apportionment.template_review=vat3Check.record;
+  issues.push(...vat3Check.issues);
+  if(vat3Check.record&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(vat3Check.record.document_id)){
+   const docs=await tx`select document_id from erp_private.documents where document_id=${uuid(vat3Check.record.document_id)} and project_id=${c.project_id} and archived_at is null and deleted_at is null`;
+   if(!docs.length)issues.push('The linked reviewed VAT3 worksheet is unavailable or belongs to another project.');
+  }
   const statutoryReview=parseVatStatutoryReview(c.inputs.adjustment_basis);
   issues.push(...vatStatutoryReviewIssues({endsOn:dateText(c.ends_on),inputs:c.inputs,sourceDocumentId:c.source_document_id}));
   if(['STOCK17A','BOTH'].includes(statutoryReview.review)&&c.source_document_id){

@@ -65,7 +65,19 @@ export function vat3Schedules({rows,result,inputs}){
    ['Input VAT on purchases for taxable supplies only, KES',A.taxable_input],['Input VAT on purchases for exempt supplies only (not claimed), KES',A.exempt_input],
    ['A  Input VAT on purchases used for both, KES',A.mixed_input],['Claimed on purchases used for both (A x ratio), KES',A.mixed_claimed],['Not claimed on purchases used for both, KES',A.mixed_not_claimed],
    ['Purchase lines apportioned',mixed.length],
-   ['Note','A, taxable and exempt input are after each line’s deductible share (disallowed items such as cars and entertainment). These internal schedules already show net input VAT claimed. In iTax choose either reduced purchase claims or the common / exempt input VAT fields in O_VAT Due; never reduce the same input VAT twice. Confirm the live VAT3 template and reconcile its payable/credit to this working before filing.']]]);
+   ['Note','A, taxable and exempt input are after each line’s deductible share (restricted items). These are internal schedules, not upload-ready KRA sheets. F/G calculates VAT from the taxable value in the official workbook. Never change source invoice values to hide a difference. Choose full eligible input with O lines 16 and 17 OR reduced invoice claims with both fields zero; never both.']]]); 
+  const T=A.template_projection,E=A.template_review;
+  if(T)sheets.push(['VAT3 template reconciliation',['Worksheet / control','KES or reference'],[
+   ['Reference inspected','KRA VAT3 v'+T.reference_version+' (December 2026); confirm the version applicable to the period'],
+   ['Input before apportionment (after other restrictions)',T.before_apportionment],['Other input restrictions',T.pre_apportionment_disallowed],
+   ['O line 16 · directly exempt input',T.line16_exempt],['O line 17 · common input',T.line17_common],
+   ['Current taxable percentage',T.taxable_percent??'Refer for period-specific treatment'],['O line 18 · estimated common disallowance',T.line18_estimated??'Not estimated'],
+   ['O line 19 · estimated deductible input',T.line19_estimated??'Not estimated'],['Reviewed row-level deductible input / ledger',T.ledger_input],
+   ['Estimated aggregate less ledger difference',T.estimated_difference??'Review required'],
+   ['Actual reviewed worksheet version',E?.version||'Not recorded'],['Reconciliation method',E?.method||'Not recorded'],
+   ['Actual O line 16',E?.line16??'Not recorded'],['Actual O line 17',E?.line17??'Not recorded'],['Actual O line 19',E?.line19??'Not recorded'],
+   ['Actual final payable',E?.payable??'Not recorded'],['Actual credit carried forward',E?.carry_forward??'Not recorded'],
+   ['Control','An estimate is not acceptance. The validated applicable workbook and ledger must agree exactly; the linked evidence is independently reviewed.']]]);
  }
  sheets.push(['M-O Summary',['Line','KES'],[
   ['Output VAT (sections B to E)',kes(standardSales)],['Output VAT per tax case',R.output??''],['Difference',outputDiff],
