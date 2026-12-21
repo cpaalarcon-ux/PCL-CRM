@@ -51,10 +51,10 @@ test('production uses its own secrets and staging never does', () => {
 });
 
 test('production requires green staging checks, migration safety and the same function settings as staging', () => {
-  assert.match(prod, /Staging browser UAT/);
-  assert.match(prod, /Staging hosted check/);
-  assert.match(prod, /"Release checks"/);
-  assert.match(prod, /select\(\.conclusion=="success" and \.event!="workflow_run"\)/, 'runs started by another workflow do not count');
+  assert.match(prod, /node scripts\/release-evidence\.mjs --commit "\$\(git rev-parse HEAD\)" --wait-seconds 0/);
+  assert.ok(prod.indexOf('Require green staging checks on this exact commit') < prod.indexOf('Link the production project'));
+  assert.match(prod, /tests\/release_evidence\.test\.mjs/);
+  assert.match(prod, /tests\/published_staging_identity\.test\.mjs/);
   assert.match(prod, /db push --linked --dry-run/);
   assert.match(migrationPlan, /older than the last applied production migration/);
   assert.match(prod, /steps\.migration_plan\.outputs\.include_all/);
@@ -62,7 +62,7 @@ test('production requires green staging checks, migration safety and the same fu
 });
 
 test('both required staging checks can be dispatched on the exact main release commit', () => {
-  assert.match(prod, /--commit "\$sha"/);
+  assert.match(prod, /--commit "\$\(git rev-parse HEAD\)"/);
   for (const workflow of [hosted, browser]) {
     assert.match(workflow, /^  workflow_dispatch:\s*$/m);
   }

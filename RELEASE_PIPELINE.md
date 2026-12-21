@@ -1,74 +1,88 @@
 # PCL Nexus automated release pipeline
 
-One authorisation, one complete release. This file says how a change travels from an approved pull request to
-live production, and which GitHub and Cloudflare settings it relies on.
+The permanent policy is the [Development, Testing and Release Control Framework](docs/development-testing-release-framework.md).
+This page describes its technical implementation. A change to release machinery
+is itself high-risk and must be adopted through a protected release.
 
-## Flow
+## Flow and existing protected check names
 
-| Stage | Where | Who |
-|---|---|---|
-| Pull request into main | GitHub | Developer or Claude |
-| Automated regression tests | `Staging browser UAT` workflow | Automatic |
-| Staging browser UAT | `Staging browser UAT` workflow | Automatic |
-| Security checks | `Release checks` workflow | Automatic |
-| Release risk assessment | `Release checks` workflow | Automatic |
-| Staging backend verification (deploys the PR to staging) | `Staging backend deploy` workflow | Automatic |
-| Staging hosted UAT (branch preview + staging server) | `Staging backend deploy` workflow | Automatic |
-| Merge into main | GitHub auto-merge once required checks pass | Automatic |
-| Release authorization (staging checks on the merged commit + risk since the last production release) | `Release orchestration` | Automatic |
-| Production backend | `Production backend deploy` (called) | Automatic for routine releases; **Partner approval** for high-risk ones |
-| Frontend deployment | Cloudflare Pages (deploy hook once automatic builds are off) | Automatic |
-| Production verification | `Production verification` (called) | Automatic |
-| Release completion report | `Release orchestration` summary | Automatic |
+| Stage | Where |
+| --- | --- |
+| Source, impact, fictional test plan | Issue and draft PR; separate branch |
+| Automated regression tests | Staging browser UAT workflow |
+| Staging browser UAT | Staging browser UAT workflow |
+| Security checks | Release checks workflow |
+| Release risk assessment | Release checks workflow |
+| Staging backend verification | Staging backend deploy workflow, dry-run + deployed identity |
+| Staging hosted UAT | Actual authenticated five-role and performance checks; exact candidate |
+| Independent module acceptance and review | Private evidence associated with the PR |
+| Merge into main | Only through existing protected PR and checks |
+| Release authorization | Release orchestration; actual latest exact main workflow jobs and steps |
+| Production backend | Called protected workflow, or already-authorised routine path when eligible |
+| Frontend deployment | Configured deployment hook after backend succeeds |
+| Production verification | Read-only published HTML, manifest, backend identity and anonymous refusal |
+| Release closure | Authorised live access, business verification, approval and evidence recorded separately |
 
-### Risk rules (`scripts/release-risk.mjs`)
+The exact-release evidence gate in `scripts/release-evidence.mjs` is used by
+orchestration and again by the protected backend workflow after approval. It
+selects the latest direct main run for the full SHA and checks the latest run
+attempt's required jobs and actual named steps. It rejects skipped, failed,
+cancelled, missing, mismatched or incomplete evidence; a successful old run
+cannot mask a subsequent failure. A workflow triggered by another workflow is
+not direct release evidence. A failed-only rerun without all required jobs in
+its latest attempt requires an entire workflow rerun on the same commit.
+No new branch-protection check names are needed for this gate.
 
-A release is **high risk** when anything not yet in production touches database migrations, financial
-calculations, tax, payroll, authentication or access, or the release machinery itself, or when no earlier
-production deployment can be found. High-risk releases always go through the protected `production` environment.
-Only routine releases may use `production-routine`, and only when the repository variable
-`AUTO_PRODUCTION_ROUTINE` is `true`. The routine path refuses to apply database migrations.
+Shared staging requires successful backend verification and the direct hosted
+check. An authorised isolated target uses the hosted job within the deployment
+workflow's lock. The test must actually execute; a skipped standalone hosted
+check alone is not evidence. Isolated local builds cannot substitute for
+published shared preview proof. Shared role tests must open real published
+assets and verify HTML, manifest and backend commit before and after.
 
-### Switches (repository variables)
+## Risk and approval
 
-| Variable | Effect |
-|---|---|
-| `RELEASE_ORCHESTRATION=off` | Pauses automatic production releases; manual `Production backend deploy` still works |
-| `AUTO_PRODUCTION_ROUTINE=true` | Lets routine releases deploy without approval through `production-routine` |
-| `PROD_SITE_ORIGIN` | Production web address for live verification (default `https://pclnexus.com`) |
-| `STAGING_PREVIEW_UAT=true` | Pull-request hosted UAT opens the branch's own Cloudflare preview instead of the shared staging site |
-| `STAGING_PAGES_HOST` | Cloudflare staging Pages host for branch previews (default `pcl-crm.pages.dev`) |
+The conservative automated classifier in `scripts/release-risk.mjs` compares
+the proposed release with the prior deployed baseline. Independent review must
+confirm the verified release identity, scope and business evidence; when
+uncertain protect the release. Migrations, finance, tax, payroll, access,
+security, governance, system-wide workspace changes and release machinery
+require the protected production environment and Partner approval. The permitted
+routine path remains migration-free, defaulting to protected unless explicitly
+enabled. Never weaken branch protection or reviewer requirements to release.
 
-## GitHub settings (Settings, done by an administrator)
+## Existing configuration — verify, do not casually alter
 
-1. **General → Pull Requests**: Allow merge commits on, Allow squash merging on, Allow rebase merging unchanged,
-   Allow auto-merge on, Automatically delete head branches on.
-2. **Actions → General**: Actions enabled; Allowed actions = GitHub-owned and specified actions, with
-   `slsa-framework/slsa-github-generator/*` listed (used by the SLSA workflow); Workflow permissions = Read
-   repository contents; "Allow GitHub Actions to create and approve pull requests" off.
-3. **Branches → main** (classic protection; the existing ruleset already blocks deletion and force pushes):
-   require a pull request (0 approvals, keep as now), require status checks, require branches to be up to date,
-   require conversation resolution, do not allow bypass. Add required checks **only after each has run green on a
-   pull request**: `Automated regression tests`, `Security checks`, `Staging browser UAT`,
-   `Release risk assessment`, then `Staging backend verification` and `Staging hosted UAT`.
-4. **Environments**:
-   - `production`: required reviewers = Partner or authorised administrator, deployment branches = `main`.
-     Keeps the existing PROD_* secrets and variables.
-   - `production-routine` (new): no reviewers, deployment branches = `main`. Leave it **without** secrets until
-     the routine path has been tested; then add the same PROD_* names with restricted credentials.
-   - `staging` is not used as a GitHub environment; staging secrets stay as repository secrets.
-5. **Secrets**: keep the existing ones. Add `CLOUDFLARE_PAGES_DEPLOY_HOOK` (repository secret) only when
-   Cloudflare's automatic production builds are switched off.
+- `main`: protected PRs, up-to-date checks, resolved review conversations,
+  no force pushes or deletion. Existing registered checks remain unchanged.
+- Staging: keep a stable foundation and dedicated exact candidate preview.
+  Advance only the dedicated preview ref to the verified merge/main SHA with
+  an expected-head guard, while no shared staging candidate is being tested.
+  Ensure published build command emits release-stamped assets; verify the
+  actual deployment and identity, not simply branch naming. Do not enable
+  uncontrolled previews or use a production project for tests.
+- Production: protected environment for high risk; routine environment only
+  under existing approved controls. Keep automatic frontend production builds
+  disabled when the configured hook provides backend-first ordering. Never
+  change production settings to pass a test. Missing deployment hook blocks
+  orchestration before the backend; no fallback claiming implicit deployment.
+- Staging and production credentials remain separate and restricted. Do not
+  expose credentials, private operational details or fixture identifiers in
+  public evidence; use the authorised private release record.
+- Existing automatic routine/orchestration switches remain unchanged. A manual
+  protected backend invocation is for authorised recovery only; it still uses
+  exact evidence and does not eliminate frontend and live verification duties.
 
-## Cloudflare (Workers & Pages)
+### Existing configuration switches
 
-- Production project `pcl-nexus-production`: Git repository `cpaalarcon-ux/PCL-CRM`, production branch `main`,
-  build command `node scripts/build-site.mjs --env production --out dist`, output `dist`, custom domain
-  `pclnexus.com`. Keep automatic production builds **on** until a release has gone through the orchestration.
-  Then create a deploy hook for `main`, save its URL as `CLOUDFLARE_PAGES_DEPLOY_HOOK`, and turn off automatic
-  production deployments, so the frontend only goes live after the backend.
-- Staging project `pcl-crm`: production branch `backend/staging-foundation`. Pull-request hosted UAT tests the
-  shared staging site against the staging server running the pull request. To test each branch's own frontend,
-  turn on preview deployments for all branches, add the preview addresses to the staging function's
-  `PCL_ALLOWED_ORIGINS`, then set `STAGING_PREVIEW_UAT=true` (on 17 Dec 2026 the branch preview did not exist and
-  the staging server refused its origin with HTTP 403).
+| Control | Required behaviour |
+| --- | --- |
+| RELEASE_ORCHESTRATION | Existing pause switch; leave unchanged unless expressly authorised. |
+| AUTO_PRODUCTION_ROUTINE | Existing routine-release switch; protected production is the default. |
+| PROD_SITE_ORIGIN | Existing authorised production verification origin. |
+| STAGING_PREVIEW_UAT / STAGING_PAGES_HOST | Existing staging preview configuration; dedicated exact candidate is the release target, never an arbitrary head-only branch. |
+
+Use the [release acceptance record](docs/release-acceptance-record.md).
+Automated deployment success is not authenticated live acceptance or approval
+of actual accounting/tax outcomes. Preserve evidence of all attempts and stop
+on unresolved defects, version mismatch or mandatory missing results.

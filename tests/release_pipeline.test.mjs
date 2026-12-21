@@ -19,6 +19,10 @@ test('release risk: migrations, tax, payroll, finance, access and release machin
     ['staff-access-screen.mjs', 'authentication and access'],
     ['.github/workflows/production-backend-deploy.yml', 'release or deployment machinery'],
     ['environments/production.json', 'release or deployment machinery'],
+    ['docs/development-testing-release-framework.md', 'release control policy'],
+    ['scripts/release-evidence.mjs', 'release or deployment machinery'],
+    ['staff-workspace-read-policy.mjs', 'workspace architecture and performance'],
+    ['staff-kyc-grid.mjs', 'governance, audit and compliance'],
   ];
   for (const [file, why] of cases) {
     const r = assessRisk({files: [file]});
@@ -67,7 +71,11 @@ test('pre-merge checks carry the exact names used for branch protection', () => 
 
 test('release orchestration: staging green first, then backend, then frontend, then live verification and a report', () => {
   assert.match(orchestration, /^  push:\s*\n\s*branches:\s*\n\s*- main\s*$/m);
-  for (const wfName of ['Staging browser UAT', 'Staging hosted check', 'Release checks']) assert.ok(orchestration.includes(`"${wfName}"`), wfName);
+  assert.match(orchestration, /node scripts\/release-evidence\.mjs --commit "\$\(git rev-parse HEAD\)" --wait-seconds 5400/);
+  assert.ok(orchestration.indexOf('Require the configured backend-first frontend deployment hook') < orchestration.indexOf('  backend:'));
+  assert.match(orchestration, /Confirm the frontend release still matches main/);
+  assert.doesNotMatch(orchestration, /Cloudflare Pages builds main automatically/);
+  assert.match(orchestration, /Authenticated live access and business acceptance must be recorded separately/);
   assert.match(orchestration, /uses: \.\/\.github\/workflows\/production-backend-deploy\.yml/);
   assert.match(orchestration, /environment: \$\{\{ needs\.authorize\.outputs\.environment \}\}/);
   assert.match(orchestration, /frontend:\s*\n\s*name: Frontend deployment\s*\n\s*needs: backend/);
