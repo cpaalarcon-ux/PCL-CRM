@@ -188,7 +188,8 @@ test('the hosted check runs again after a successful staging deployment, on the 
 test('shared staging verifies immutable source and exact preview admission before mutations, then holds the lock through hosted UAT',()=>{
   const source=staging.indexOf('Verify candidate and immutable migration history');
   const admission=staging.indexOf('Require exact shared-staging admission before mutation');
-  assert.ok(source>=0&&source<admission&&admission<staging.indexOf('Link the staging project'));
+  const isolation=staging.indexOf('Verify schema-change isolation policy');
+  assert.ok(source>=0&&source<isolation&&isolation<admission&&admission<staging.indexOf('Link the staging project'));
   assert.match(staging,/group: staging-backend-deploy/);
   assert.match(hosted,/group: staging-backend-deploy/);
   assert.match(staging,/github\.ref == 'refs\/heads\/main'\n    runs-on/);

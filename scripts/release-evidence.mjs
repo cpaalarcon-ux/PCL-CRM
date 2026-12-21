@@ -4,7 +4,7 @@ import {pathToFileURL} from 'node:url';
 
 export function requirements(isolated = false) {
   const backend = {'Staging backend verification': [
-    'Verify candidate and immutable migration history', 'Select the staging target',
+    'Verify candidate and immutable migration history', 'Select the staging target', 'Verify schema-change isolation policy',
     ...(!isolated ? ['Require exact shared-staging admission before mutation'] : []), 'Link the staging project',
     ...(isolated ? ['Prepare fictional accounts on isolated staging'] : ['Check pending migrations (dry run)']),
     'Apply pending migrations', 'Stamp the exact release identity',

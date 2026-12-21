@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {parseMigrationTree,verifyMigrationHistory,verifyCheckout,runIntegrity} from '../scripts/candidate-integrity.mjs';
+import {parseMigrationTree,verifyMigrationHistory,verifyCheckout,runIntegrity,verifySchemaIsolation} from '../scripts/candidate-integrity.mjs';
 
 const old='20260101000000_initial.sql', later='20260102000000_add.sql', early='20250101000000_bad.sql';
 const a='a'.repeat(40), b='b'.repeat(40), c='c'.repeat(40);
@@ -32,4 +32,13 @@ test('CLI integrity uses the checked-out full candidate and exact old tree',()=>
   };
   assert.equal(runIntegrity(env,git).added,1);
   assert.throws(()=>runIntegrity({...env,BASE_SHA:''},git),/baseline/);
+});
+
+test('schema-changing PRs require authorised isolated target; unknown inventory or target refuses all staging mutations',()=>{
+  assert.throws(()=>verifySchemaIsolation({event:'pull_request',isolated:'false',added:1}),/isolated staging/);
+  assert.doesNotThrow(()=>verifySchemaIsolation({event:'pull_request',isolated:'true',added:1}));
+  assert.doesNotThrow(()=>verifySchemaIsolation({event:'pull_request',isolated:'false',added:0}));
+  assert.doesNotThrow(()=>verifySchemaIsolation({event:'push',isolated:'false',added:1}));
+  for(const patch of [{isolated:''},{added:NaN},{added:-1}])
+    assert.throws(()=>verifySchemaIsolation({event:'pull_request',isolated:'true',added:1,...patch}),/unverified/);
 });

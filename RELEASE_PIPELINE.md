@@ -35,6 +35,9 @@ No new branch-protection check names are needed for this gate.
 
 The security and staging deployment workflows verify the exact source checkout
 and append-only migration history with `scripts/candidate-integrity.mjs`.
+Any new migration in a PR requires an approved isolated staging target; the
+workflow refuses shared deployment rather than creating schema drift. A merged
+main commit may reconcile shared staging with the verified reviewed history.
 Before shared staging mutations, `scripts/staging-admission.mjs` verifies the
 current source or synthetic merge ref, exact approved preview branch, published
 HTML and manifest. A missing or mismatched preview stops deployment before

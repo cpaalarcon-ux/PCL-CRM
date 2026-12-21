@@ -69,9 +69,11 @@ be treated as optional or passed by a skipped run.
   authenticated tests and read-back. Keep other candidates in draft until
   authorised. Confirm exact main again after changes and reconcile shared
   staging safely before starting the next candidate.
-- For schema-changing work use a reviewed isolated staging target with fictional
-  fixtures and separate migration history where available; do not contaminate a
-  known-mainline shared target. If isolation or recovery needs another project,
+- Schema-changing PRs require a reviewed, authorised isolated staging target
+  with fictional fixtures and separate migration history. CI refuses new PR
+  migrations on shared staging; if a suitable isolation target is unavailable,
+  keep the change blocked. Approved merged main may reconcile shared staging
+  through the normal exact identity and migration guards. If isolation or recovery needs another project,
   preservation plan, or cost, obtain approval first. Isolated local build UAT
   must be clearly labelled; it does not prove the shared published preview.
 - Migration history is authoritative: forward-only corrections, no retrospective

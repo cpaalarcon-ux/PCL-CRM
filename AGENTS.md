@@ -16,7 +16,8 @@ for every change. It is the standing policy for humans and coding agents.
 - Before shared-staging mutation verify live source and dedicated preview refs,
   published frontend identity and complete migration history. Hold the deployment
   lock through required hosted checks; diagnostics are not acceptance evidence.
-- Applied migrations are immutable; corrections are forward-only. Fail closed
+- New schema-changing PRs require an approved isolated staging target; keep them
+  blocked if unavailable. Applied migrations are immutable; corrections are forward-only. Fail closed
   on schema drift, missing migration, mixed release, incomplete evidence or
   permission denial. Never change production settings or test limits to pass.
 - Document expected and actual unit, financial, regression, role, scope, timing,

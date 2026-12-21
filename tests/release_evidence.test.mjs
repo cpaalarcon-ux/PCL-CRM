@@ -78,6 +78,8 @@ test('shared staging requires backend dry run and real hosted step',()=>{
   assert.equal(verdict(h).status,'failed');
   const i=fixture();i['release-checks.yml'].jobs[0].steps.find(s=>s.name==='Verify candidate and immutable migration history').conclusion='skipped';
   assert.equal(verdict(i).status,'failed');
+  const j=fixture();j[backend].jobs[0].steps.find(s=>s.name==='Verify schema-change isolation policy').conclusion='skipped';
+  assert.equal(verdict(j).status,'failed');
 });
 test('isolated staging requires actual hosted UAT and fixture provisioning',()=>{
   const f=fixture(true);f[backend].jobs[1].conclusion='skipped';

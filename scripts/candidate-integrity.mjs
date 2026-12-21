@@ -1,5 +1,6 @@
 // Validate release source and append-only migration history before deployment.
 import {execFileSync} from 'node:child_process';
+import {appendFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 
 const sha = /^[0-9a-f]{40}$/;
@@ -58,7 +59,22 @@ export function runIntegrity(env=process.env, readGit=git) {
   return verifyMigrationHistory(entries(base),entries(actual));
 }
 
+export function verifySchemaIsolation({event,isolated,added}) {
+  if(!['true','false'].includes(isolated)||!Number.isSafeInteger(added)||added<0)
+    throw Error('Staging target or migration inventory is unverified');
+  if(event==='pull_request'&&added>0&&isolated!=='true')
+    throw Error('Schema-changing pull requests require a separately approved isolated staging target');
+}
+
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
-  const result=runIntegrity();
-  console.log('Exact candidate; prior migration files preserved; '+result.added+' forward migration(s).');
+  if(process.argv.includes('--verify-staging-target')){
+    const value=process.env.MIGRATIONS_ADDED;
+    const added=/^\d+$/.test(value||'')?Number(value):NaN;
+    verifySchemaIsolation({event:process.env.GITHUB_EVENT_NAME,isolated:process.env.PCL_ISOLATED_STAGING,added});
+    console.log('Schema-change staging isolation policy verified.');
+  }else{
+    const result=runIntegrity();
+    if(process.env.GITHUB_OUTPUT)appendFileSync(process.env.GITHUB_OUTPUT,'new_migrations='+result.added+'\n');
+    console.log('Exact candidate; prior migration files preserved; '+result.added+' forward migration(s).');
+  }
 }
