@@ -19,15 +19,34 @@ export async function readWorkspaceLanding(tx:any,a:any,requestedFirm?:string,la
   const tasks=await measureWorkspaceRead(a.category_code,'landing_tasks',()=>tx`with assigned as materialized (
     select task_id,task_name,status,due_at,project_id from erp_private.tasks
     where assigned_to=${a.staff_id} and deleted_at is null and status not in ('Completed','Cancelled')
+   ), project_ids as materialized (
+    select distinct project_id from assigned
+   ), visible_projects as materialized (
+    -- Recheck each distinct assigned parent under the same invoker RLS.
+    -- Bounded indexed lookups avoid re-evaluating the parent policies per task.
+    select p.project_id,p.client_id,p.project_name from project_ids x
+    cross join lateral (
+     select p.project_id,p.client_id,p.project_name from erp_private.projects p
+     where p.project_id=x.project_id and p.deleted_at is null
+       and (${firm_id}::uuid is null or p.handling_firm_id=${firm_id}::uuid)
+     offset 0
+    ) p
+   ), client_ids as materialized (
+    select distinct client_id from visible_projects
+   ), visible_clients as materialized (
+    select c.client_id from client_ids x
+    cross join lateral (
+     select c.client_id from erp_private.clients c
+     where c.client_id=x.client_id and c.deleted_at is null
+     offset 0
+    ) c
    )
    select t.task_id,t.task_name,t.status,t.due_at,p.project_name,
     count(*) over ()::int as open_count,
     count(*) filter (where (t.due_at at time zone 'Africa/Nairobi')::date < (now() at time zone 'Africa/Nairobi')::date) over ()::int as overdue_count
    from assigned t
-   join erp_private.projects p using(project_id)
-   join erp_private.clients c using(client_id)
-   where p.deleted_at is null and c.deleted_at is null
-     and (${firm_id}::uuid is null or p.handling_firm_id=${firm_id}::uuid)
+   join visible_projects p using(project_id)
+   join visible_clients c using(client_id)
    order by case
      when (t.due_at at time zone 'Africa/Nairobi')::date < (now() at time zone 'Africa/Nairobi')::date then 0
      when t.status in ('Returned','Blocked','Pending manager') then 1
