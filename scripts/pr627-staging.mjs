@@ -4,6 +4,8 @@ import path from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
 import {build,loadEnvironment} from './build-site.mjs';
+import {releaseIdentity} from './release-identity.mjs';
+import {requirePublishedFrontendIdentity,requireStagingPreviewRef} from './published-staging-identity.mjs';
 
 export const sharedRef='yfjiculexbzpkvtapudk';
 export const branchRef='hvtgweqbkhkqfzcujvfe';
@@ -14,19 +16,25 @@ const followupBase='dcc4784fab40bdc80a5792ddbdeb185856ad76d7';
 const followupTitle=/^Fix staging identity and Manager Communications \(#\d+\)$/;
 const isolatedReleases=new Map([[627,'66522ea4f6460d261e813eb59f57b63607739d22'],[632,'7897ba88431a12cdbbd0896ec66a93d8d39e30ad'],[633,'d1884ee828f5e2ddf81d958e6cf3ded279610c70']]);
 
+export function publishedYearReadbackCandidate(event){
+ const pr=event.pull_request;
+ if(pr?.number!==630)return false;
+ if(pr.base.ref!=='main'||pr.base.repo?.full_name!=='cpaalarcon-ux/PCL-CRM'||
+    pr.head.repo?.full_name!==pr.base.repo.full_name||pr.head.ref!=='claude/project-thread-579nfw'||
+    pr.base.sha!=='fd60019fb713a7558c96663025657c89ab70561d')
+  throw Error('The #630 published year-readback candidate must be reverified.');
+ return true;
+}
 export function usesIsolatedStaging(event,env=process.env){
  if(event.pull_request){
   const pr=event.pull_request;
+  // The approved 2029 save belongs to the original shared fictional fixture.
+  // #630 final acceptance must read that actual record, not seed a replacement
+  // on the isolated branch. Require the exact trusted PR and original base.
+  if(publishedYearReadbackCandidate(event))return false;
   const trusted=pr.base.ref==='main'&&pr.head.repo?.full_name===pr.base.repo.full_name;
   if(trusted&&pr.head.ref===followupBranch){
    if(pr.base.sha!==followupBase)throw Error('The #627 follow-up must be rebased and reverified against the current main.');
-   return true;
-  }
-  // #630 technical acceptance must not mutate shared staging. This explicit
-  // draft candidate uses the existing isolated branch and verified main base.
-  // Post-merge and shared staging release identity checks remain unchanged.
-  if(trusted&&pr.number===630){
-   if(pr.head.ref!=='claude/project-thread-579nfw'||pr.base.sha!=='fd60019fb713a7558c96663025657c89ab70561d')throw Error('The #630 isolated candidate must be rebased and reverified.');
    return true;
   }
   return trusted&&isolatedReleases.has(pr.number);
@@ -72,6 +80,19 @@ export async function serveIsolatedBuild(){
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  const event=JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH,'utf8'));
  const isolated=usesIsolatedStaging(event);
+ // Fail before linking or migrating shared staging if its dedicated preview
+ // is not already the exact checkout. Hosted tests subsequently require the
+ // live backend identity too; never accept the foundation or a local build.
+ if(publishedYearReadbackCandidate(event)&&process.argv.includes('--deploy')){
+  if(isolated||process.env.PROJECT_REF!==sharedRef)throw Error('Unexpected #630 staging target');
+  const page='https://uat-staging-candidate.pcl-crm.pages.dev/staff-pilot';
+  const release=releaseIdentity({environment:'staging'});
+  const opts={page,release,candidateRequired:true};
+  requireStagingPreviewRef(opts);
+  await requirePublishedFrontendIdentity(opts);
+  requireStagingPreviewRef(opts);
+  console.log('Exact shared staging preview verified before database link.');
+ }
  fs.appendFileSync(process.env.GITHUB_ENV,`PCL_ISOLATED_STAGING=${isolated}\n`);
  fs.appendFileSync(process.env.GITHUB_OUTPUT,`isolated=${isolated}\n`);
  if(isolated){

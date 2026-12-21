@@ -214,7 +214,8 @@ jobs:
       (github.event_name == 'pull_request' && !github.event.pull_request.draft) ||
       (github.ref == 'refs/heads/main' && needs.deploy.outputs.isolated == 'true')
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # Three independent, sequential five-role runs for #630, with one staging lock.
+    timeout-minutes: ${{ github.event_name == 'pull_request' && github.event.pull_request.number == 630 && 100 || 30 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -242,6 +243,7 @@ jobs:
       - name: Hosted staging check
         env:
           UAT_PAGE_URL: ${{ steps.preview.outputs.url }}
+          PCL_FIVE_ROLE_RUNS: ${{ github.event_name == 'pull_request' && github.event.pull_request.number == 630 && '3' || '1' }}
           UAT_ASSISTANT_LOGIN: ${{ secrets.UAT_ASSISTANT_LOGIN }}
           UAT_ASSISTANT_PASSWORD: ${{ secrets.UAT_ASSISTANT_PASSWORD }}
           UAT_MANAGER_LOGIN: ${{ secrets.UAT_MANAGER_LOGIN }}
@@ -256,5 +258,15 @@ jobs:
           UAT_PROJECT_ID: ${{ vars.UAT_PROJECT_ID }}
           UAT_PERIOD_ID: ${{ vars.UAT_PERIOD_ID }}
         run: |
-          node scripts/hosted-role-access.mjs
+          set -euo pipefail
+          if [ "$PCL_FIVE_ROLE_RUNS" = '3' ]; then
+            test "$PCL_ISOLATED_STAGING" = 'false'
+          fi
+          for ((run=1; run<=PCL_FIVE_ROLE_RUNS; run++)); do
+            echo "Five-role acceptance run $run of $PCL_FIVE_ROLE_RUNS"
+            node scripts/hosted-role-access.mjs
+            echo "PASS complete five-role acceptance run $run of $PCL_FIVE_ROLE_RUNS"
+          done
+          # Run the existing workflow checks once, rather than repeating
+          # their fictional journal/KYC/asset exercises for each role run.
           node scripts/hosted-uat.mjs
