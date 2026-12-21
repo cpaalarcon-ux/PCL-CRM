@@ -9,15 +9,29 @@ export const sharedRef='yfjiculexbzpkvtapudk';
 export const branchRef='hvtgweqbkhkqfzcujvfe';
 export const origin='http://127.0.0.1:4180';
 // Pull requests that run on the isolated staging project, and the main commit each one merges onto.
+const followupBranch='fix/pr627-staging-communications';
+const followupBase='dcc4784fab40bdc80a5792ddbdeb185856ad76d7';
+const followupTitle=/^Fix staging identity and Manager Communications \(#\d+\)$/;
 const isolatedReleases=new Map([[627,'66522ea4f6460d261e813eb59f57b63607739d22'],[632,'7897ba88431a12cdbbd0896ec66a93d8d39e30ad'],[633,'d1884ee828f5e2ddf81d958e6cf3ded279610c70']]);
 
 export function usesIsolatedStaging(event,env=process.env){
- if(event.pull_request)return isolatedReleases.has(event.pull_request.number)&&event.pull_request.base.ref==='main'
-  &&event.pull_request.head.repo.full_name===event.pull_request.base.repo.full_name;
+ if(event.pull_request){
+  const pr=event.pull_request;
+  const trusted=pr.base.ref==='main'&&pr.head.repo?.full_name===pr.base.repo.full_name;
+  if(trusted&&pr.head.ref===followupBranch){
+   if(pr.base.sha!==followupBase)throw Error('The #627 follow-up must be rebased and reverified against the current main.');
+   return true;
+  }
+  return trusted&&isolatedReleases.has(pr.number);
+ }
  if((event.workflow_run?.head_branch||env.GITHUB_REF_NAME)!=='main')return false;
  const [parents,subject]=execFileSync('git',['show','-s','--format=%P%n%s','HEAD'],{encoding:'utf8'}).trim().split('\n');
  const [base,head]=parents.split(' ');
  if(!head||parents.split(' ').length!==2)return false;
+ if(followupTitle.test(subject)){
+  if(base!==followupBase)throw Error('The #627 follow-up was merged against an unverified base.');
+  return true;
+ }
  return [...isolatedReleases].some(([number,releaseBase])=>base===releaseBase&&subject.endsWith(`(#${number})`));
 }
 

@@ -188,6 +188,11 @@ try {
         await page.waitForFunction(()=>!document.querySelector('#landingMyWork')&&document.querySelector('#content')?.textContent.trim()&&document.querySelector('#notice')?.className!=='error',{},{timeout:30000});
         if(view==='documents')await page.locator('nav[aria-label="Document pages"]').waitFor({timeout:30000});
         if(view==='communications'&&role==='INTERN')await page.locator('[aria-label="Communications pages"]').waitFor({timeout:30000});
+        if(view==='communications'&&role==='MANAGER'&&await page.locator('#communicationFollowups').count()){
+          const pane=page.locator('#communicationFollowups:is([data-followup-state="ready"],[data-followup-state="error"])');
+          await pane.waitFor({timeout:30000});
+          if(await pane.getAttribute('data-followup-state')!=='ready')throw Error('Manager follow-ups did not load');
+        }
         if(view==='time')await page.locator('[aria-label="HR register pages"]').waitFor({timeout:30000});
         if(view==='time'&&await page.locator('#timesheetPage').count())await page.locator('[aria-label="Timesheet pages"]').waitFor({timeout:30000});
         if(view==='tax')await page.locator('[aria-label="Calendar pages"]').waitFor({timeout:30000});
@@ -770,7 +775,12 @@ UAT627,Fictional Messenger attachment
 if(!saveMeasured){console.error('RELEASE BLOCKED: authorised fictional year save/read-back latency not verified; do not repeat a created year.');failed=true;}
 // Phase 4 release gate: every role, link, permission and timing check above must pass.
 // Any failure keeps the release blocked; the owner approved release once they all pass (19 Dec 2026).
-if(!failed)console.log('RELEASE GATE PASSED: all five roles, saved links, permissions and timings passed on this commit.');
+if(!failed){
+ const response=await fetch(api,{method:'POST',headers:{'Content-Type':'application/json',apikey:key,Origin:origin},body:JSON.stringify({action:'release_info'})});
+ const info=await response.json();
+ if(!response.ok||info.commit!==release.commit||info.build!==release.build)throw Error('Staging backend changed during the role run.');
+ console.log('RELEASE GATE PASSED: all five roles, saved links, permissions and timings passed on '+release.commit+'.');
+}
 if(failed)process.exitCode=1;
 
 
