@@ -6,27 +6,41 @@ import {build} from './build-site.mjs';
 import {releaseIdentity} from './release-identity.mjs';
 import {sectionsForView,CORE_DATA,SUITE_SECTION_KEYS} from '../staff-section-data.mjs';
 import {stagingTarget} from './pr627-staging.mjs';
+import {requirePublishedStagingIdentity,requireStagingPreviewRef} from './published-staging-identity.mjs';
 
 const roles=['PARTNER','MANAGER','SUPERVISOR','ASSISTANT','INTERN'];
-const {page:pageURL,api,key,file}=stagingTarget();
+const {page:pageURL,api,key,file,isolated}=stagingTarget();
 const origin=new URL(pageURL).origin;
 const release=releaseIdentity({environment:'staging'});
+const candidateRequired=process.env.GITHUB_EVENT_NAME==='pull_request'||(process.env.GITHUB_REF_NAME==='main'&&process.env.GITHUB_EVENT_NAME!=='workflow_run');
+async function requirePublishedCandidate(){
+ requireStagingPreviewRef({page:pageURL,release,candidateRequired});
+ await requirePublishedStagingIdentity({page:pageURL,api,key,release});
+ requireStagingPreviewRef({page:pageURL,release,candidateRequired});
+}
 const missing=roles.filter(role=>!process.env['UAT_'+role+'_LOGIN']||!process.env['UAT_'+role+'_PASSWORD']);
 if(missing.length)throw Error('Mandatory fictional staging accounts missing: '+missing.join(', ')+'. Configure the corresponding UAT role secrets.');
-// The main-branch staging deploy may still be starting. Never accept a different backend commit.
+// The staging deploy may still be starting. Shared staging requires all three published identities.
 let matched=false;
 for(let elapsed=0;elapsed<=600;elapsed+=15){
   try {
-    const r=await fetch(api,{method:'POST',headers:{'Content-Type':'application/json',apikey:key,Origin:origin},body:JSON.stringify({action:'release_info'})});
+    if(!isolated){await requirePublishedCandidate();matched=true;break;}
+    const r=await fetch(api,{method:'POST',headers:{'Content-Type':'application/json',apikey:key,Origin:origin},body:JSON.stringify({action:'release_info'}),signal:AbortSignal.timeout(15000)});
     const info=await r.json();
     if(r.ok&&info.commit===release.commit&&info.build===release.build){matched=true;break;}
   }catch{}
   if(elapsed<600)await new Promise(r=>setTimeout(r,15000));
 }
-if(!matched)throw Error('Staging backend is not running the exact CI checkout; role verification cannot pass.');
-const out=build({env:'staging',file,out:'dist-hosted-role-uat'}).out;
+if(!matched)throw Error('Staging identity is not the exact CI checkout; role verification cannot pass.');
+console.log(isolated?'Exact isolated backend checked; local build is not published Pages evidence.':'PASS published staging HTML, frontend manifest and backend match the exact candidate.');
+const out=isolated?build({env:'staging',file,out:'dist-hosted-role-uat'}).out:null;
 const browser=await chromium.launch();
 const contentType=file=>({'.html':'text/html','.mjs':'text/javascript','.js':'text/javascript','.css':'text/css','.json':'application/json','.png':'image/png','.webp':'image/webp','.svg':'image/svg+xml'}[path.extname(file)]||'application/octet-stream');
+async function requireBrowserIdentity(page){
+ const identity=await page.evaluate(()=>({commit:document.documentElement.dataset.releaseCommit,build:document.documentElement.dataset.build}));
+ if(new URL(page.url()).origin!==origin||identity.commit!==release.commit||identity.build!==release.build)
+  throw Error('Browser document is not the exact staging candidate');
+}
 let failed=false;
 const permittedFictionalRecords={task:null,project:null,document:null};
 const limits={home:4000,cold:6000,warm:1500,search:3000,profile:3000,save:3000};
@@ -54,7 +68,7 @@ async function measureFictionalYearSave(){
   const isAction=(r,action)=>r.ok()&&r.url()===api&&r.request().method()==='POST'&&r.request().postDataJSON()?.action===action;
   const overlaps=p=>String(p.starts_on).slice(0,10)<=fixture.ends&&String(p.ends_on).slice(0,10)>=fixture.starts;
   try{
-    await context.route(origin+'/**',async route=>{
+    if(isolated) await context.route(origin+'/**',async route=>{
       const url=new URL(route.request().url());let file=path.resolve(out,'.'+decodeURIComponent(url.pathname));
       if(!path.extname(file))file+='.html';
       if(!file.startsWith(out+path.sep)||!fs.existsSync(file))return route.fulfill({status:404});
@@ -69,7 +83,7 @@ async function measureFictionalYearSave(){
       }
       return route.continue();
     });
-    phase='fictional Partner sign-in';await page.goto(pageURL);
+    phase='fictional Partner sign-in';await page.goto(pageURL);await requireBrowserIdentity(page);
     await page.locator('[name="login_id"]').fill(process.env.UAT_PARTNER_LOGIN);
     await page.locator('#loginForm [name="password"]').fill(process.env.UAT_PARTNER_PASSWORD);
     const landing=page.waitForResponse(r=>isAction(r,'workspace_landing'),{timeout:45000});
@@ -136,7 +150,7 @@ try {
     page.on('request',r=>{const path=new URL(r.url()).pathname;if(path.endsWith('/staff-audit.mjs'))areaImports.add('audit');if(path.endsWith('/staff-leads.mjs'))areaImports.add('leads');if(path.endsWith('/staff-tax-area.mjs'))areaImports.add('tax');if(path.endsWith('/staff-team.mjs'))areaImports.add('team');if(path.endsWith('/staff-holidays.mjs'))areaImports.add('firms');if(path.endsWith('/staff-metrics.mjs'))areaImports.add('metrics');});
     page.on('pageerror',()=>errors++);
     try {
-      await context.route(origin+'/**',async route=>{
+      if(isolated) await context.route(origin+'/**',async route=>{
         const url=new URL(route.request().url());
         let file=path.resolve(out,'.'+decodeURIComponent(url.pathname));
         if(!path.extname(file))file+='.html';
@@ -163,7 +177,7 @@ try {
         }
         return route.continue();
       });
-      await page.goto(pageURL);
+      await page.goto(pageURL);await requireBrowserIdentity(page);
       await page.locator('[name="login_id"]').fill(process.env['UAT_'+role+'_LOGIN']);
       await page.locator('#loginForm [name="password"]').fill(process.env['UAT_'+role+'_PASSWORD']);
       const homeStart=performance.now();
@@ -769,7 +783,8 @@ UAT627,Fictional Messenger attachment
       console.error('FAIL '+role+': '+stage+'; endpoint HTTP statuses '+JSON.stringify(statusChecks)+'; browser runtime errors '+errors+'; navigation '+JSON.stringify(safeDiagnostics));
     }finally{await context.close();}
   }
-} finally {await browser.close();fs.rmSync(out,{recursive:true,force:true});}
+} finally {await browser.close();if(out)fs.rmSync(out,{recursive:true,force:true});}
+if(!isolated){await requirePublishedCandidate();console.log('PASS exact published staging identity rechecked after five-role testing.');}
 if(!saveMeasured){console.error('RELEASE BLOCKED: authorised fictional 2028 save/read-back latency not verified; do not repeat a created year.');failed=true;}
 // Phase 4 release gate: every role, link, permission and timing check above must pass.
 // Any failure keeps the release blocked; the owner approved release once they all pass (19 Dec 2026).

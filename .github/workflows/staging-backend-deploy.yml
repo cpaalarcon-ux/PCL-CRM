@@ -75,6 +75,13 @@ jobs:
         with:
           node-version: '22'
 
+      - name: Verify candidate and immutable migration history
+        id: integrity
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/candidate-integrity.mjs
+
       - name: Install Supabase CLI
         # Installed from npm so the workflow only uses GitHub-owned actions.
         run: |
@@ -84,6 +91,15 @@ jobs:
       - name: Select the staging target
         id: target
         run: node scripts/pr627-staging.mjs --deploy
+
+      - name: Verify schema-change isolation policy
+        env:
+          MIGRATIONS_ADDED: ${{ steps.integrity.outputs.new_migrations }}
+        run: node scripts/candidate-integrity.mjs --verify-staging-target
+
+      - name: Require exact shared-staging admission before mutation
+        if: env.PCL_ISOLATED_STAGING != 'true'
+        run: node scripts/staging-admission.mjs
 
       - name: Link the staging project
         run: |
@@ -195,8 +211,12 @@ jobs:
 
       - name: Smoke test – protected action refuses an anonymous call
         run: |
-          staging_origin=https://backend-staging-foundation.pcl-crm.pages.dev
-          if [ "$PCL_ISOLATED_STAGING" = 'true' ]; then staging_origin=http://127.0.0.1:4180; fi
+          if [ "$PCL_ISOLATED_STAGING" = 'true' ]; then
+            staging_origin=http://127.0.0.1:4180
+          else
+            page="$(node scripts/staging-admission.mjs --page)"
+            staging_origin="${page%/staff-pilot}"
+          fi
           code=$(curl -s -o body.txt -w '%{http_code}' -X POST \
             "https://$PROJECT_REF.supabase.co/functions/v1/staff-workspace-v12" \
             -H 'Content-Type: application/json' \
@@ -209,10 +229,10 @@ jobs:
   hosted:
     name: Staging hosted UAT
     needs: deploy
-    # Keep the isolated backend and its hosted run under the same workflow lock.
+    # Keep deployment and all required hosted UAT under the same workflow lock.
     if: >-
       (github.event_name == 'pull_request' && !github.event.pull_request.draft) ||
-      (github.ref == 'refs/heads/main' && needs.deploy.outputs.isolated == 'true')
+      github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -232,26 +252,15 @@ jobs:
         run: |
           node scripts/pr627-staging.mjs
           grep -Fx "PCL_ISOLATED_STAGING=$EXPECTED_ISOLATED" "$GITHUB_ENV"
-      - name: Work out which staging page to test
-        # Default: the shared staging site, against the staging server that now runs this pull request.
-        # With STAGING_PREVIEW_UAT=true: this branch's own Cloudflare preview, published at
-        # <alias>.<STAGING_PAGES_HOST>: the branch name in lower case, every other character replaced by "-",
-        # cut to 28 characters. Turn it on only after the staging Pages project builds previews for all branches
-        # and the staging function's PCL_ALLOWED_ORIGINS accepts those preview addresses.
+      - name: Select the approved staging page
         id: preview
-        env:
-          HEAD_REF: ${{ github.head_ref }}
-          PREVIEW: ${{ vars.STAGING_PREVIEW_UAT }}
-          PAGES_HOST: ${{ vars.STAGING_PAGES_HOST || 'pcl-crm.pages.dev' }}
         run: |
-          if [ "$PREVIEW" = "true" ]; then
-            alias=$(printf '%s' "$HEAD_REF" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g' | cut -c1-28 | sed -E 's/^-+|-+$//g')
-            url="https://$alias.$PAGES_HOST/staff-pilot"
+          if [ "$PCL_ISOLATED_STAGING" = 'true' ]; then
+            url="http://127.0.0.1:4180/staff-pilot"
           else
-            url="https://backend-staging-foundation.pcl-crm.pages.dev/staff-pilot"
+            url="$(node scripts/staging-admission.mjs --page)"
           fi
           echo "url=$url" >> "$GITHUB_OUTPUT"
-          echo "Staging page under test: $url"
       - name: Hosted staging check
         env:
           UAT_PAGE_URL: ${{ steps.preview.outputs.url }}
@@ -271,3 +280,7 @@ jobs:
         run: |
           node scripts/hosted-role-access.mjs
           node scripts/hosted-uat.mjs
+
+      - name: Verify final published staging identity
+        if: env.PCL_ISOLATED_STAGING != 'true'
+        run: node scripts/staging-admission.mjs --verify-published

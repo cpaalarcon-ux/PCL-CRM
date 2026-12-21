@@ -98,23 +98,17 @@ jobs:
           case "$site,$origins" in *backend-staging-foundation*|*"$STAGING_PROJECT_REF"*) echo "::error::A staging address was given for production."; exit 1;; esac
           case ",$origins," in *",$site,"*) ;; *) echo "::error::PROD_ALLOWED_ORIGINS must include PROD_SITE_ORIGIN."; exit 1;; esac
 
-      - name: Require green staging checks on this exact commit
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          sha=$(git rev-parse HEAD)
-          for wf in "Staging browser UAT" "Staging hosted check" "Release checks"; do
-            # Runs started by another workflow carry main's commit without testing it, so they do not count.
-            c=$(gh run list --repo "${{ github.repository }}" --workflow "$wf" --commit "$sha" --json conclusion,event --jq '[.[]|select(.conclusion=="success" and .event!="workflow_run")]|length')
-            [ "${c:-0}" -ge 1 ] || { echo "::error::'$wf' has no successful run on $sha."; exit 1; }
-          done
-
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
 
+      - name: Require green staging checks on this exact commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/release-evidence.mjs --commit "$(git rev-parse HEAD)" --wait-seconds 0
+
       - name: Check the release files
-        run: node --test tests/migration_history.test.mjs tests/environment_build.test.mjs tests/production_workflow.test.mjs tests/production_migration_plan.test.mjs
+        run: node --test tests/migration_history.test.mjs tests/environment_build.test.mjs tests/production_workflow.test.mjs tests/production_migration_plan.test.mjs tests/release_evidence.test.mjs tests/published_staging_identity.test.mjs
 
       - name: Install Supabase CLI
         run: |

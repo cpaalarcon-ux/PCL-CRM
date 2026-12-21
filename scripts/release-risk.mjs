@@ -17,7 +17,10 @@ import {fileURLToPath} from 'node:url';
 // Path rules apply to every changed file.
 export const PATH_RULES = [
   ['database migration', /^supabase\/migrations\//],
-  ['release or deployment machinery', /^(\.github\/|scripts\/(build-site|production-|verify-change-desk|release-|security-checks)|environments\/|_headers$|_redirects$|wrangler\.)/],
+  ['release or deployment machinery', /^(\.github\/|scripts\/(build-site|production-|verify-change-desk|release-|security-checks|hosted-|published-staging-|candidate-integrity|staging-admission|pr627-staging|seed-pr627-staging)|environments\/|_headers$|_redirects$|wrangler\.)/],
+  ['release control policy', /^(AGENTS\.md|RELEASE_PIPELINE\.md|docs\/development-testing-release-framework\.md|docs\/release-acceptance-record\.md|docs\/release-incident-and-recovery-runbook\.md)$/],
+  ['workspace architecture and performance', /^(staff-(pilot|pilot-boot|pilot-landing|workspace-v6|workspace-navigation|workspace-read-policy|workspace-timing|section-data|area-loader|read-routing|global-messenger)\.(mjs|js)|supabase\/functions\/[^/]+\/(snapshot|workspace|suite)-[^/]+)$/],
+  ['governance, audit and compliance', /(kyc|aml|compliance|audit[-_]|approval|maker[-_]?checker)/i],
   ['backend function settings', /^supabase\/(config\.toml|functions\/[^/]+\/(deno\.json|import_map\.json|release\.json))$/],
   ['financial calculations', /(financ|invoice|billing|ledger|journal|posting|depreciat|capital[-_ ]?allow|wear[-_ ]?and[-_ ]?tear|trial[-_ ]?balance|opening[-_ ]?tb|statutory|cash[-_ ]?flow)/i],
   ['tax', /(tax|vat|itax|etims|withholding|wht|instal+ment|turnover|kra|rate[-_ ]?register)/i],

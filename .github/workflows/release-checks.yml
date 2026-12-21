@@ -29,9 +29,16 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - name: Verify candidate and immutable migration history
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/candidate-integrity.mjs
       - name: Credential scan and workflow hygiene
         run: node scripts/security-checks.mjs
       - name: Critical dependency vulnerabilities
