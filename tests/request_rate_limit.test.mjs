@@ -21,7 +21,7 @@ test('requests without a sign-in, or with a broken token, count per network addr
 test('the shared firm-wide bucket is gone and the message no longer reads like a failed sign-in',()=>{
  const index=fs.readFileSync(new URL('../supabase/functions/staff-workspace-v12/index.ts',import.meta.url),'utf8');
  assert.doesNotMatch(index,/request-global/);
- assert.match(index,/const rate=requestBucket\(req\.headers\);await limit\(rate\.key,rate\.max,sql,REQUEST_LIMIT_MESSAGE\)/);
+ assert.match(index,/[ ,]rate=requestBucket\(req\.headers\);await limit\(rate\.key,rate\.max,sql,REQUEST_LIMIT_MESSAGE\)/);
  assert.match(index,/await limit\('login:'\+user,12\)/,'sign-in keeps its strict limit');
  assert.doesNotMatch(REQUEST_LIMIT_MESSAGE,/attempts/i);
 });
