@@ -106,3 +106,30 @@ test('purchase journal: the unclaimed part of apportioned VAT goes to cost, and 
  assert.throws(()=>costJournal({...row,apportionment_ratio:null}),/Calculate the VAT return/);
  assert.deepEqual(costJournal({...row,input_attribution:'Exempt'}).map(l=>[l.account_code,l.debit,l.credit]),[['61000',1160,0],['20000',0,1160]]);
 });
+
+test('actual net-zero or negative turnover cannot be treated as a no-sales ratio override; exempt activity remains attributable',()=>{
+ const options={startsOn:'2026-09-01',endsOn:'2026-09-30',override:{ratio:100}};
+ for(const sales of [[sale('S1',1000,160,'KE_VAT_STANDARD'),sale('S2',-500,0,'KE_VAT_EXEMPT')],[sale('S1',1000,160,'KE_VAT_STANDARD'),sale('S2',-1000,-160,'KE_VAT_STANDARD')],[sale('S1',-100,-16,'KE_VAT_STANDARD')]]){
+  const amounts=supplyRatio(sales);assert.equal(amounts.ratio,null);assert.equal(amounts.has_domestic_activity,true);
+  const applied=appliedRatio(amounts.ratio,{...options,supplyAmounts:amounts});assert.equal(applied.ratio_applied,null);
+  const claimInfo=apportionClaims([{key:'M',vat:160,input_attribution:'Mixed'}],null);
+  assert.match(apportionmentIssues({ratioInfo:amounts,applied,claimInfo,purchaseRows:[]})[0],/net turnover/);
+ }
+ const nil=supplyRatio([]);assert.equal(appliedRatio(nil.ratio,{...options,supplyAmounts:nil}).ratio_applied,1,'a genuinely nil turnover period can retain a supported override');
+ const exemptZero=supplyRatio([sale('S1',1000,160,'KE_VAT_STANDARD'),sale('S2',500,0,'KE_VAT_EXEMPT'),sale('S3',-500,0,'KE_VAT_EXEMPT')]);
+ assert.equal(exemptZero.exempt_supplies,0);assert.equal(exemptZero.has_exempt,true);assert.equal(exemptZero.ratio,1);
+ const claims=apportionClaims([{key:'P1',vat:160}],1);assert.match(apportionmentIssues({ratioInfo:exemptZero,applied:appliedRatio(exemptZero.ratio,{...options,supplyAmounts:exemptZero}),claimInfo:claims,purchaseRows:[buy('P1',160,null)]})[0],/Confirm what each claimed purchase/);
+});
+
+test('credit and mixed recovery round half away from zero exactly like PostgreSQL numeric',()=>{
+ assert.equal(claimCents(-10001,50,'Taxable',null),-5001);
+ assert.equal(claimCents(10001,50,'Taxable',null),5001);
+ assert.equal(claimCents(-1,100,'Mixed',0.5),-1);
+ assert.equal(claimCents(1,100,'Mixed',0.5),1);
+ assert.equal(claimCents(-10001,'66.6667','Mixed','0.7500'),-5001);
+ assert.equal(claimCents(-10001,'66.6667','Mixed','0.7500'),-claimCents(10001,'66.6667','Mixed','0.7500'));
+ assert.equal(claimCents(-1,0,'Taxable',null),0);
+ const c=apportionClaims([{key:'credit',vat:-0.01,input_attribution:'Mixed'}],0.5);assert.equal(c.claimed,-0.01);assert.equal(c.claims.get('credit'),-0.01);
+ const row={row_id:'credit',revision:1,source_revision:1,decision:'Eligible',income_treatment:'Allowable',account_code:'61000',route:2,dataset:'Purchases',deductible_percentage:100,input_attribution:'Mixed',apportionment_ratio:'0.5',normalized:{amount:-0.06,vat:-0.01}};
+ assert.deepEqual(costJournal(row).map(l=>[l.account_code,l.debit,l.credit]),[['61000',0,0.06],['10160',0,0.01],['20000',0.07,0]]);
+});
