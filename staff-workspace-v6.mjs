@@ -22,13 +22,23 @@ export function createWorkspaceUI(ctx){
  const d=()=>ctx.data(),editor=()=>['PARTNER','MANAGER','SUPERVISOR'].includes(d().me.category_code),leader=()=>['PARTNER','MANAGER'].includes(d().me.category_code);
  let itemsView=loadMode(globalThis.localStorage),selected='',selectedPeriod='',showSchedules=false,taskFilter='All',projectTab='Tasks',tabProject='',workSearch='',workFirm='',workShow='open',workYear='',workHub={key:'',items:[],snapshot_at:'',cursor:null,has_more:false,loaded:false,busy:false,error:'',serial:0},projectDetailsLoaded=new Set(),projectDetailsPending=new Map(),projectDetailsErrors=new Map(),projectNeedsDetail=new Set(),detailEpoch=0,cachedData=null,timeFilter='My time',week='',importPage=0;
  // Client notes & access tab: optional working notes and KRA portal status. One request per project; the result is kept so a redraw does not blank the tab.
- const wn={pid:'',data:null};
+ const wn={pid:'',data:null,pending:'',failed:''};
  async function loadWn(){
-  const pid=selected;if(!pid)return;
-  try{const r=await request({action:'working_notes_read',project_id:pid});wn.pid=pid;wn.data=r;if(selected===pid&&projectTab==='Client notes & access')ctx.render();}
-  catch(err){notice(err.message||'The client notes could not be loaded.',true);}
+  const pid=selected,workspace=d();
+  if(!pid||wn.pending===pid||wn.pid===pid||wn.failed===pid)return;
+  wn.pending=pid;
+  try{
+   const r=await request({action:'working_notes_read',project_id:pid});
+   if(d()!==workspace||selected!==pid)return;
+   wn.pid=pid;wn.data=r;
+   if(projectTab==='Client notes & access')ctx.render();
+  }catch(err){
+   if(d()===workspace&&selected===pid&&projectTab==='Client notes & access'){
+    wn.failed=pid;notice(err.message||'The client notes could not be loaded.',true);ctx.render();
+   }
+  }finally{if(wn.pending===pid)wn.pending='';}
  }
- const wnDone=out=>{wn.pid=selected;wn.data=out;ctx.render();};
+ const wnDone=out=>{wn.pid=selected;wn.failed='';wn.data=out;ctx.render();};
  function wnEdit(){
   const pid=selected;
   modal('Client working notes',form(notesFormHtml(wn.data?.current,{esc}),'Save notes'),f=>request({action:'working_notes_save',project_id:pid,sections:Object.fromEntries(['business','people','records','risks','other'].map(k=>[k,f.get(k)])),change_note:f.get('change_note')}),out=>wnDone(out),{refreshWorkspace:false,successMessage:'Saved.'});
@@ -81,7 +91,7 @@ export function createWorkspaceUI(ctx){
    d().work_period_tasks=(d().work_period_tasks||[]).filter(x=>!allPeriodIds.has(x.work_period_id)&&!allTaskIds.has(x.task_id)).concat(result.work_period_tasks||[]);
    d().task_events=(d().task_events||[]).filter(x=>!allTaskIds.has(x.task_id)).concat(result.task_events||[]);
   }
-  const projectDetailStatus=pid=>{const error=projectDetailsErrors.get(pid);return error?`<p class='info'>${esc(error)} <button type='button' data-v6='project-detail-retry'>Retry</button></p>`:`<p class='muted'>Loading all authorised project tasks…</p>`;};
+  const projectDetailStatus=pid=>{const error=projectDetailsErrors.get(pid);return error?`<p class='info'>${esc(error.message)} <button type='button' data-v6='project-detail-retry'>Retry</button></p>`:`<p class='muted'>Loading all authorised project tasks…</p>`;};
   async function ensureProjectDetail(pid){
    if(!pid||projectDetailsLoaded.has(pid)||projectDetailsPending.has(pid))return;
    const epoch=detailEpoch,token={};projectDetailsPending.set(pid,token);projectDetailsErrors.delete(pid);
@@ -89,7 +99,7 @@ export function createWorkspaceUI(ctx){
     const result=await request({action:'project_detail_read',project_id:pid});
     if(epoch!==detailEpoch||projectDetailsPending.get(pid)!==token)return;
     mergeProjectDetail(result);projectNeedsDetail.delete(pid);projectDetailsLoaded.add(pid);
-   }catch(error){if(epoch===detailEpoch&&projectDetailsPending.get(pid)===token)projectDetailsErrors.set(pid,error?.message||'Could not load the project record.');}
+   }catch(error){if(epoch===detailEpoch&&projectDetailsPending.get(pid)===token)projectDetailsErrors.set(pid,{message:error?.message||'Could not load the project record.',status:error?.status});}
    finally{if(epoch===detailEpoch&&projectDetailsPending.get(pid)===token){projectDetailsPending.delete(pid);ctx.render();}}
   }
   async function loadProjectHub(reset=false){
@@ -134,10 +144,19 @@ export function createWorkspaceUI(ctx){
   const list=ctx.filtered().projects.filter(p=>!p.client_hold);
    syncProjectCaches();if(ctx.firm()&&workFirm&&workFirm!==ctx.firm())workFirm='';
    if(selected&&!projectDetailsLoaded.has(selected)&&!projectDetailsErrors.has(selected)){
-    const known=(d().projects||[]).some(x=>x.project_id===selected),needsDetail=projectNeedsDetail.has(selected)||!known||(d().tasks||[]).length>=1000;
+    const known=(d().projects||[]).some(x=>x.project_id===selected);
+    const needsDetail=projectNeedsDetail.has(selected)||!known||(d().tasks||[]).length>=1000||
+     Array.isArray(d().workspace_modules)&&!d().workspace_modules.includes('work_history');
     if(needsDetail)void ensureProjectDetail(selected);else projectDetailsLoaded.add(selected);
    }
-   const p=list.find(p=>p.project_id===selected)||d().projects.find(p=>p.project_id===selected),detailReady=!selected||projectDetailsLoaded.has(selected),s=p&&schedule(p.project_id),carryoverCount=p?ctx.filtered().tasks.filter(t=>t.project_id===p.project_id&&!['Completed','Cancelled'].includes(t.status)).length:0,periods=(d().work_periods||[]).filter(w=>list.some(p=>p.project_id===w.project_id));
+   const p=list.find(p=>p.project_id===selected)||d().projects.find(p=>p.project_id===selected);
+   if(selected&&!p){
+    const error=projectDetailsErrors.get(selected);
+    const exit='<button type="button" data-view="projects">Back to projects</button>';
+    if([403,404].includes(error?.status))return `<section class="card"><h2>Project workspace unavailable</h2><p>This project is unavailable to your account.</p>${exit}</section>`;
+    return `<section class="card"><h2>${error?'Could not load project':'Loading project…'}</h2>${projectDetailStatus(selected)}${exit}</section>`;
+   }
+   const detailReady=!selected||projectDetailsLoaded.has(selected),s=p&&schedule(p.project_id),carryoverCount=p?ctx.filtered().tasks.filter(t=>t.project_id===p.project_id&&!['Completed','Cancelled'].includes(t.status)).length:0,periods=(d().work_periods||[]).filter(w=>list.some(p=>p.project_id===w.project_id));
    const current=periods.filter(w=>w.project_id===selected);if(selectedPeriod&&projectDetailsLoaded.has(selected)&&!current.some(w=>w.work_period_id===selectedPeriod))selectedPeriod='';
    const periodsForTask=new Map((d().work_period_tasks||[]).map(l=>[l.task_id,l.work_period_id]));
    const tasks=ctx.filtered().tasks.filter(t=>{
@@ -150,7 +169,7 @@ export function createWorkspaceUI(ctx){
     return taskFilter==='All'||taskFilter==='Overdue'&&!!t.due_at&&new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi'}).format(new Date(t.due_at))<today()||taskFilter==='My tasks'&&t.assigned_to===d().me.staff_id||taskFilter==='Catch-up uploads'&&t.template_key==='catchup-upload'||taskFilter==='Weekly'&&t.template_key?.startsWith('weekly-')||taskFilter==='Monthly'&&t.template_key?.startsWith('monthly-')||taskFilter==='Annually'&&t.template_key?.startsWith('annual-')||taskFilter===w?.stage;
    });
    const now=today(),years=[...new Set([...periods.map(w=>w.starts_on.slice(0,4)),now.slice(0,4),...(workYear?[workYear]:[])])].sort().reverse(),year=workYear||now.slice(0,4);
-   const hubKey=JSON.stringify({firm:ctx.firm()||workFirm||'',search:workSearch.trim(),show:workShow,year});if(workHub.key!==hubKey)void loadProjectHub(true);
+   const hubKey=JSON.stringify({firm:ctx.firm()||workFirm||'',search:workSearch.trim(),show:workShow,year});if(!selected&&workHub.key!==hubKey)void loadProjectHub(true);
    const monthName=v=>new Intl.DateTimeFormat('en-GB',{month:'short',timeZone:'UTC'}).format(new Date(v.slice(0,10)+'T00:00:00Z'));
    const chipLabel=w=>w.period_kind==='Monthly'?monthName(w.starts_on):w.period_kind==='Weekly'?'Wk '+shortDate(w.starts_on):w.period_kind==='Quarterly'?'Q'+(Math.floor(Number(w.starts_on.slice(5,7))/3)+1):w.period_kind==='Annually'?'Annual':'Once-off';
    const boardRows=(workHub.items||[]).map(item=>{const ps=(item.periods||[]).slice().sort((a,b)=>a.starts_on.localeCompare(b.starts_on)||a.period_kind.localeCompare(b.period_kind)),open=Number(item.open_count||0),overdue=Number(item.overdue_count||0);return {p:item,ps,open,overdue};});
@@ -176,7 +195,7 @@ export function createWorkspaceUI(ctx){
   if(selected!==tabProject){tabProject=selected;projectTab='Tasks';}
   const projectTabs=['Tasks','Schedule',...(d().me.category_code!=='INTERN'?['Imports','Accounting & tax']:[]),'Reports & team',...(d().me.category_code!=='INTERN'?['Client notes & access']:[])];if(!projectTabs.includes(projectTab))projectTab='Tasks';
   const tabBar=p?`<div class="project-tabs" role="tablist">${projectTabs.map(t=>`<button type="button" role="tab" class="ptab${projectTab===t?' on':''}" aria-selected="${projectTab===t}" data-v6="project-tab" data-tab="${esc(t)}">${esc(t)}</button>`).join('')}</div>`:'';
-  const tabPanel=({'Schedule':`<div class="project-panel">${secSchedule}${scheduleHelp}</div>`,'Imports':`<div class="project-panel">${secImports}</div>`,'Accounting & tax':`<div class="project-panel">${secAccounting}</div>`,'Reports & team':`<div class="project-panel">${secReports}</div>`,'Client notes & access':`<div class="project-panel" id="wnPanel">${wn.pid===p?.project_id&&wn.data?wnPanelHtml(wn.data,{esc,canEdit:true}):'<p class="muted">Loading…</p>'}</div>`})[projectTab]||'';
+  const tabPanel=({'Schedule':`<div class="project-panel">${secSchedule}${scheduleHelp}</div>`,'Imports':`<div class="project-panel">${secImports}</div>`,'Accounting & tax':`<div class="project-panel">${secAccounting}</div>`,'Reports & team':`<div class="project-panel">${secReports}</div>`,'Client notes & access':`<div class="project-panel" id="wnPanel">${wn.pid===p?.project_id&&wn.data?wnPanelHtml(wn.data,{esc,canEdit:true}):wn.failed===p?.project_id?'<button type="button" data-v6="wn-retry">Retry client notes</button>':'<p class="muted">Loading…</p>'}</div>`})[projectTab]||'';
   
 const workCards=`<div class="work-board">
     <div class="work-board-tools"><label>Client<input name="workSearch" type="search" placeholder="Search client name" value="${esc(workSearch)}"></label>${select('workFirm','Firm',firmChoices,workFirm,'All firms')}${select('workShow','Show',[['open','With open work'],['overdue','Overdue only'],['all','All engagements']],workShow)}${select('workYear','Year',years.map(y=>[y,y]),year)}</div>
@@ -380,12 +399,49 @@ const workCards=`<div class="work-board">
   const row=(label,x)=>`<tr><td>${label}<small>${shortDate(x.from)}${x.from===x.to?'':' to '+shortDate(x.to)}</small></td><td>${h2(x.expected_hours)}<small>${x.working_days} working day${x.working_days===1?'':'s'}${x.leave_days?`, ${x.leave_days} on leave`:''}</small></td>${tk?`<td>${h2(x.task_expected_hours)}${x.tasks_without_hours?`<small>${x.tasks_without_hours} with no hours</small>`:''}</td>`:''}<td>${h2(x.logged_hours)}<small>${h2(x.approved_hours)} approved</small></td><td>${h2(x.attended_hours)}</td><td>${x.variance_hours>0?'+':''}${h2(x.variance_hours)}${x.percent_of_expected==null?'':`<small>${x.percent_of_expected}% of expected</small>`}</td></tr>`;
   modal('Expected against actual time',`<p class="info">Expected hours are ${r.expected_daily_hours} a day and ${r.expected_weekly_hours} a week, on working days that are not public holidays or approved leave. Logged hours are the time recorded, not counting rejected entries. Attended hours come from clocking in and out.</p><div class="scroll"><table><thead><tr><th>Period</th><th>Expected at work</th>${tk?'<th>Expected on tasks due</th>':''}<th>Logged</th><th>Attended</th><th>Logged less expected</th></tr></thead><tbody>${row('Today',r.day)}${row('This week',r.week)}${row('This month',r.month)}</tbody></table></div>`);}
 
- function time(){
-  week=week||dates();const end=new Date(Date.parse(week+'T00:00:00Z')+6*86400000).toISOString().slice(0,10),pids=new Set(ctx.filtered().projects.map(p=>p.project_id));
-  const rows=d().timesheets.filter(t=>(!ctx.firm()||pids.has(t.project_id))&&(timeFilter==='Team approvals'?t.status==='Submitted'&&t.staff_id!==d().me.staff_id:t.staff_id===d().me.staff_id&&t.work_date.slice(0,10)>=week&&t.work_date.slice(0,10)<=end));
-  return `<section class="card"><div class="section-head"><h2>My time</h2><div class="actions"><button data-v6="time">+ Log time</button><button class="secondary" data-v6="time-summary">Expected against actual</button>${seesHours()?'<button class="secondary" data-v6="hours-review">Task hours & overruns</button><button class="secondary" data-v6="hours-standards">Standard hours</button>':''}${leader()?'<button data-view="staff">Staff roster & access</button>':''}</div></div><p class="muted">Record time against your assigned tasks. Submitted time goes to a Manager; approved entries are locked. Leave, attendance, credentials and fieldwork scheduling are below. Financial reports are in Finance.</p><div class="filters">${field('week','Week beginning',week,'date')}${select('timeFilter','View',leader()?['My time','Team approvals',...(d().me.category_code==='PARTNER'?['Partner time']:[])]:['My time'],timeFilter)}</div>${timeFilter==='Partner time'&&d().me.category_code==='PARTNER'?partnerTimeShell():''}<div class="week-grid"${timeFilter==='Partner time'?' hidden':''}>${Array.from({length:7},(_,i)=>{let date=new Date(Date.parse(week+'T00:00:00Z')+i*86400000).toISOString().slice(0,10);return `<div><small>${shortDate(date)}</small><b>${rows.filter(r=>r.work_date.slice(0,10)===date).reduce((s,r)=>s+Number(r.hours),0).toFixed(2)}h</b></div>`;}).join('')}</div><div class="scroll"><table data-views="Status"><thead><tr><th>Date / staff</th><th>Project / work</th><th>Hours</th><th>Status</th><th>Action</th></tr></thead><tbody>${rows.map(t=>`<tr><td>${shortDate(t.work_date)}<small>${esc(staffName(t.staff_id))}</small></td><td>${esc(projectName(t.project_id))}<small>${esc(t.description)}</small>${t.review_note?`<small>${esc(t.review_note)}</small>`:''}</td><td>${Number(t.hours).toFixed(2)}<small>${t.billable?'Billable':'Non-billable'}</small></td><td>${badge(t.status)}${t.is_auto_approved?'<small>Auto-approved (Partner policy)</small>':''}</td><td>${t.staff_id===d().me.staff_id&&['Draft','Rejected'].includes(t.status)?`<button data-v6="time" data-id="${t.timesheet_id}">Edit / submit</button>`:leader()&&t.staff_id!==d().me.staff_id&&t.status==='Submitted'?`<button data-v6="review-time" data-id="${t.timesheet_id}">Review</button>`:leader()&&t.staff_id!==d().me.staff_id&&t.status==='Approved'&&!t.reverses_id&&!d().timesheets.some(r=>r.reverses_id===t.timesheet_id)?`<button data-v6="reverse-time" data-id="${t.timesheet_id}">Reverse</button>`:'—'}</td></tr>`).join('')}</tbody></table></div>${rows.length?'':empty('No time entries for this view.')}</section>`;
+ let timesheetPage=null;
+ function invalidateTimesheetPage(){
+  if(timesheetPage)timesheetPage={...timesheetPage,result:null,pending:false,error:''};
  }
- function editTime(id,taskId,suggest){const t=d().timesheets.find(t=>t.timesheet_id===id)||{},tasks=d().tasks.filter(t=>t.assigned_to===d().me.staff_id),sec=suggest?.seconds??t.timer_seconds,say=sec!=null?`${Math.floor(sec/3600)} h ${Math.floor(sec%3600/60)} min`:'';
+ function timesheetState(){
+  const snapshot=d(),firm=ctx.firm()||null,approvals=timeFilter==='Team approvals';
+  if(timesheetPage?.snapshot!==snapshot||timesheetPage.firm!==firm||timesheetPage.week!==week||timesheetPage.approvals!==approvals){
+   timesheetPage={snapshot,firm,week,approvals,page:0,result:null,pending:false,error:''};
+  }
+  return timesheetPage;
+ }
+ function findTimeEntry(id){
+  return (timesheetPage?.snapshot===d()?timesheetPage.result?.rows.find(row=>row.timesheet_id===id):null)
+   ||d().timesheets.find(row=>row.timesheet_id===id);
+ }
+ async function loadTimesheetPage(state){
+  if(state.pending||state.result||state.error)return;
+  state.pending=true;
+  try{
+   const result=await ctx.readTimesheetPage({page:state.page,week:state.week,firmId:state.firm,approvals:state.approvals});
+   if(timesheetPage===state)state.result=result;
+  }catch(error){if(timesheetPage===state)state.error=error.message;}
+  finally{
+   state.pending=false;
+   if(timesheetPage===state&&d()===state.snapshot&&$('#timesheetPage'))ctx.render();
+  }
+ }
+ function prepareTimesheetPage(){
+  week=week||dates();
+  const state=ctx.readTimesheetPage&&Array.isArray(d().workspace_sections)&&timeFilter!=='Partner time'?timesheetState():null;
+  if(state)void loadTimesheetPage(state);
+  return state;
+ }
+ function time(){
+  const state=prepareTimesheetPage(),paged=ctx.readTimesheetPage&&Array.isArray(d().workspace_sections);
+  const end=new Date(Date.parse(week+'T00:00:00Z')+6*86400000).toISOString().slice(0,10),pids=paged?null:new Set(ctx.filtered().projects.map(p=>p.project_id));
+  const rows=paged?state?.result?.rows||[]:d().timesheets.filter(t=>(!ctx.firm()||pids.has(t.project_id))&&(timeFilter==='Team approvals'?t.status==='Submitted'&&t.staff_id!==d().me.staff_id:t.staff_id===d().me.staff_id&&t.work_date.slice(0,10)>=week&&t.work_date.slice(0,10)<=end));
+  const pagination=state?.result?`<nav class="actions" aria-label="Timesheet pages"><button type="button" data-v6="timesheet-page" data-id="${state.page-1}" ${state.page===0?'disabled':''}>Previous page</button>
+   <span>${rows.length?state.page*25+1:0}–${rows.length?state.page*25+rows.length:0} of ${state.result.total} time entries</span>
+   <button type="button" data-v6="timesheet-page" data-id="${state.page+1}" ${state.result.has_more?'':'disabled'}>Next page</button></nav>`:'';
+  return `<section class="card" ${state?'id="timesheetPage"':''}><div class="section-head"><h2>My time</h2><div class="actions"><button data-v6="time">+ Log time</button><button class="secondary" data-v6="time-summary">Expected against actual</button>${seesHours()?'<button class="secondary" data-v6="hours-review">Task hours & overruns</button><button class="secondary" data-v6="hours-standards">Standard hours</button>':''}${leader()?'<button data-view="staff">Staff roster & access</button>':''}</div></div><p class="muted">Record time against your assigned tasks. Submitted time goes to a Manager; approved entries are locked. Leave, attendance, credentials and fieldwork scheduling are below. Financial reports are in Finance.</p><div class="filters">${field('week','Week beginning',week,'date')}${select('timeFilter','View',leader()?['My time','Team approvals',...(d().me.category_code==='PARTNER'?['Partner time']:[])]:['My time'],timeFilter)}</div>${timeFilter==='Partner time'&&d().me.category_code==='PARTNER'?partnerTimeShell():''}<div class="week-grid"${timeFilter==='Partner time'?' hidden':''}>${Array.from({length:7},(_,i)=>{let date=new Date(Date.parse(week+'T00:00:00Z')+i*86400000).toISOString().slice(0,10);return `<div><small>${shortDate(date)}</small><b>${(state?Number(state.result?.hours_by_day[date]||0):rows.filter(r=>r.work_date.slice(0,10)===date).reduce((s,r)=>s+Number(r.hours),0)).toFixed(2)}h</b></div>`;}).join('')}</div><div class="scroll"><table data-views="Status"><thead><tr><th>Date / staff</th><th>Project / work</th><th>Hours</th><th>Status</th><th>Action</th></tr></thead><tbody>${rows.map(t=>`<tr><td>${shortDate(t.work_date)}<small>${esc(staffName(t.staff_id))}</small></td><td>${esc(projectName(t.project_id))}<small>${esc(t.description)}</small>${t.review_note?`<small>${esc(t.review_note)}</small>`:''}</td><td>${Number(t.hours).toFixed(2)}<small>${t.billable?'Billable':'Non-billable'}</small></td><td>${badge(t.status)}${t.is_auto_approved?'<small>Auto-approved (Partner policy)</small>':''}</td><td>${t.staff_id===d().me.staff_id&&['Draft','Rejected'].includes(t.status)?`<button data-v6="time" data-id="${t.timesheet_id}">Edit / submit</button>`:leader()&&t.staff_id!==d().me.staff_id&&t.status==='Submitted'?`<button data-v6="review-time" data-id="${t.timesheet_id}">Review</button>`:leader()&&t.staff_id!==d().me.staff_id&&t.status==='Approved'&&!t.reverses_id&&!d().timesheets.some(r=>r.reverses_id===t.timesheet_id)?`<button data-v6="reverse-time" data-id="${t.timesheet_id}">Reverse</button>`:'—'}</td></tr>`).join('')}</tbody></table></div>${state?.error?`<p role="alert">${esc(state.error)}</p><button type="button" data-v6="timesheet-retry">Retry</button>`:state&&!state.result?'<p role="status">Loading time entries…</p>':rows.length||timeFilter==='Partner time'?'':empty('No time entries for this view.')}${pagination}</section>`;
+ }
+ function editTime(id,taskId,suggest){const t=findTimeEntry(id)||{},tasks=d().tasks.filter(t=>t.assigned_to===d().me.staff_id),sec=suggest?.seconds??t.timer_seconds,say=sec!=null?`${Math.floor(sec/3600)} h ${Math.floor(sec%3600/60)} min`:'';
   const startTask=t.task_id||suggest?.task_id||taskId,startDate=t.work_date?.slice(0,10)||suggest?.work_date||today(),startHours=t.hours||(suggest?Math.max(0.01,Math.round(Number(suggest.seconds||0)/36)/100):'');
   modal(id?'Edit time entry':'Log time',form((say?`<p class="info full" role="status">The timer suggested <b>${say}</b>. Type the hours you actually worked. <b>The hours you key in are what is recorded</b>, not the timer.</p>`:'')+(suggest&&!id?`<input type="hidden" name="timer_seconds" value="${Number(suggest.seconds)}">`:'')+select('task_id','Your assigned task *',tasks.map(t=>[t.task_id,t.task_name+' · '+projectName(t.project_id)]),startTask)+field('work_date','Work date *',startDate,'date',`required max="${today()}"`)+field('hours','Hours worked *',startHours,'number','required min="0.01" max="24" step="0.01"')+(partnerExempt()?'<p class="info full" role="status">Under the Partner Time Policy your time is approved and locked when you save it. A second Partner can see it and is the only person who can correct it.</p><input type="hidden" name="status" value="Submitted">':select('status','Save as',['Draft','Submitted'],t.status==='Rejected'?'Draft':t.status||'Draft'))+`<label class="full">Work description *<textarea name="description" required maxlength="2000">${esc(t.description||'')}</textarea></label><label><input type="checkbox" name="billable" ${t.billable!==false?'checked':''}>Billable work</label>`),f=>request({...Object.fromEntries(f),action:'timesheet_save',timesheet_id:id,revision:t.revision,task_id:t.task_id||f.get('task_id'),billable:f.has('billable')}),undefined,{draft:timeDraft(id,t,startTask,suggest)});if(id)$('#editForm').elements.task_id.disabled=true;
  }
@@ -393,7 +449,7 @@ const workCards=`<div class="work-board">
  const timeDraft=(id,t,taskId,suggest)=>({kind:'time_entry',key:`time:${id||'new-'+(taskId||'any')}`,title:form=>`Time entry · ${form.elements.work_date?.value||''} · ${form.elements.hours?.value||'0'} h`,
   meta:{timesheet_id:id||'',task_id:taskId||'',revision:t.revision??null,timer_seconds:suggest&&!id?Number(suggest.seconds):null}});
  function resumeTimeDraft(dr){
-  const m=dr.payload?.meta||{},id=m.timesheet_id||'',t=id?d().timesheets.find(x=>x.timesheet_id===id):null;
+  const m=dr.payload?.meta||{},id=m.timesheet_id||'',t=id?findTimeEntry(id):null;
   if(id&&!t){notice('That time entry is no longer in your list, so the draft cannot be used. It is kept; discard it from Home when you no longer need it.',true);return;}
   if(t&&!['Draft','Rejected'].includes(t.status)){notice(`That time entry is now ${t.status} and cannot be changed, so the draft cannot be used. It is kept; discard it from Home when you no longer need it.`,true);return;}
   editTime(id||null,m.task_id||undefined,m.timer_seconds?{seconds:m.timer_seconds,task_id:m.task_id,work_date:dr.payload?.fields?.work_date}:undefined);
@@ -474,6 +530,7 @@ const workCards=`<div class="work-board">
  async function imported(id,offset=0){return accounting.imported(id,{offset});}
 
  function bind(){
+  if($('#wnPanel')&&projectTab==='Client notes & access')void loadWn();
   const projectPicker=$('#content [name=project]');
   if(projectPicker)projectPicker.onchange=async()=>{
    if(ctx.openProject){
@@ -508,7 +565,8 @@ const workCards=`<div class="work-board">
    if(b.dataset.v6==='project-detail-retry'){projectDetailsErrors.delete(selected);await ensureProjectDetail(selected);}
   if(b.dataset.v6==='schedule-view'){showSchedules=!showSchedules;selected='';selectedPeriod='';ctx.render();}
   if(b.dataset.v6==='task')newTask();
-  if(b.dataset.v6==='project-tab'){projectTab=b.dataset.tab||'Tasks';ctx.render();if(projectTab==='Client notes & access')loadWn();}
+  if(b.dataset.v6==='project-tab'){if(ctx.openProjectTab)await ctx.openProjectTab(b.dataset.tab||'Tasks');else{projectTab=b.dataset.tab||'Tasks';ctx.render();}}
+  if(b.dataset.v6==='wn-retry'){wn.failed='';void loadWn();}
   if(b.dataset.v6==='wn-edit')wnEdit();
   if(b.dataset.v6==='wn-access')wnAccess(b.dataset.portal);
   if(b.dataset.v6==='task-filter'){taskFilter=b.dataset.filter||'All';ctx.render();}
@@ -521,16 +579,24 @@ const workCards=`<div class="work-board">
   if(b.dataset.v6==='handover')await handover(id);
   if(b.dataset.v6==='reallocate')await reallocate(id);
   if(b.dataset.v6==='handover-decide')await decideHandover(id);
+  if(b.dataset.v6==='timesheet-page'||b.dataset.v6==='timesheet-retry'){
+   const state=timesheetState();
+   if(b.dataset.v6==='timesheet-page'){
+    const page=Number(id);if(!Number.isInteger(page)||page<0||page>10000)return;
+    state.page=page;
+   }
+   invalidateTimesheetPage();ctx.render();return;
+  }
   if(b.dataset.v6==='time')editTime(id,b.dataset.taskId);
   if(b.dataset.v6==='generate'){const r=await request({action:'generate_tasks',project_id:id});await load();notice(`${r.generated} new tasks generated. Existing tasks were kept.`);}
   if(b.dataset.v6==='preview')await preview(id);
   if(b.dataset.v6==='report')await report(id);
   if(b.dataset.v6==='import')await importWorkbook(id);
   if(b.dataset.v6==='rows'){if($('#editor').open)$('#editor').close();await imported(id);}
-  if(b.dataset.v6==='review-time'){const t=d().timesheets.find(t=>t.timesheet_id===id);modal('Review submitted time',form(`<p class="full">${esc(staffName(t.staff_id))} · ${t.hours} hours<br>${esc(t.description)}</p>${hoursNote(t.task_id)}`+select('status','Decision',['Approved','Rejected'],'Approved')+`<label class="full">Review note * (at least 10 characters)<textarea name="review_note" required minlength="10" maxlength="2000"></textarea></label>`),f=>request({...Object.fromEntries(f),action:'timesheet_review',timesheet_id:id,revision:t.revision}));}
+  if(b.dataset.v6==='review-time'){const t=findTimeEntry(id);if(!t)throw Error('Reopen this time entry to review it.');modal('Review submitted time',form(`<p class="full">${esc(staffName(t.staff_id))} · ${t.hours} hours<br>${esc(t.description)}</p>${hoursNote(t.task_id)}`+select('status','Decision',['Approved','Rejected'],'Approved')+`<label class="full">Review note * (at least 10 characters)<textarea name="review_note" required minlength="10" maxlength="2000"></textarea></label>`),f=>request({...Object.fromEntries(f),action:'timesheet_review',timesheet_id:id,revision:t.revision}));}
   if(b.dataset.v6==='reverse-time')modal('Reverse approved time',form(`<p class="info full">The approved entry remains locked. This adds an equal negative entry for an auditable correction.</p>`+field('reason','Reason *','','text','required maxlength="2000"')),f=>request({...Object.fromEntries(f),action:'timesheet_reverse',timesheet_id:id}));
   if(b.dataset.v6==='sector')modal('Add primary sector',form(field('name','Sector name *','','text','required maxlength="100"')+select('parent_id','Parent category',d().sectors.map(s=>[s.sector_id,s.name]))),f=>request({...Object.fromEntries(f),action:'sector_save'}));
  }catch(err){notice(err.message,true);}finally{b.disabled=false;}});
- return {projects,time,bind,answerEscalation,paintHandovers,paintPartnerEscalations,paintTaskHandovers,editProject,newTask,editTime,importWorkbook,openCatalog:(code,options)=>accounting.catalog(code,options),openLedger:id=>ledger.open(id),openOpeningImport:(id,settings)=>ledger.openOpeningImport(id,settings),openOpeningJournal:(id,periodId,journalId)=>ledger.openOpeningJournal(id,periodId,journalId),openJournal:(id,periodId,journalId)=>ledger.openOpeningJournal(id,periodId,journalId),resumeJournalDraft:d=>ledger.resumeDraft(d),resumeOpeningDraft:d=>ledger.resumeOpeningDraft(d),resumeMappingDraft:d=>accounting.resumeMappingDraft(d),resumePriorPeriodDraft:d=>accounting.resumePriorPeriodDraft(d),resumeTimeDraft,openPurchases:id=>imported(id),openPeriodImports:id=>periodImports.open(id),selectProject(id){if(selected!==id){selectedPeriod='';taskFilter='All';}selected=id;},selectPeriod(id){selectedPeriod=id;},getState:()=>({selected,selectedPeriod,taskFilter,projectTab,tabProject,workSearch,workFirm,workShow,workYear,showSchedules}),setState(s){if(!s||typeof s!=='object')return;if(typeof s.selected==='string')selected=s.selected;if(typeof s.selectedPeriod==='string')selectedPeriod=s.selectedPeriod;if(typeof s.taskFilter==='string')taskFilter=s.taskFilter;if(typeof s.projectTab==='string')projectTab=s.projectTab;if(typeof s.tabProject==='string')tabProject=s.tabProject;if(typeof s.workSearch==='string')workSearch=s.workSearch;if(typeof s.workFirm==='string')workFirm=s.workFirm;if(typeof s.workShow==='string')workShow=s.workShow;if(typeof s.workYear==='string')workYear=s.workYear;showSchedules=!!s.showSchedules;}};
+ return {projects,time,prepareTimesheetPage,invalidateTimesheetPage,bind,answerEscalation,paintHandovers,paintPartnerEscalations,paintTaskHandovers,editProject,newTask,editTime,importWorkbook,openCatalog:(code,options)=>accounting.catalog(code,options),openLedger:id=>ledger.open(id),openOpeningImport:(id,settings)=>ledger.openOpeningImport(id,settings),openOpeningJournal:(id,periodId,journalId)=>ledger.openOpeningJournal(id,periodId,journalId),openJournal:(id,periodId,journalId)=>ledger.openOpeningJournal(id,periodId,journalId),resumeJournalDraft:d=>ledger.resumeDraft(d),resumeOpeningDraft:d=>ledger.resumeOpeningDraft(d),resumeMappingDraft:d=>accounting.resumeMappingDraft(d),resumePriorPeriodDraft:d=>accounting.resumePriorPeriodDraft(d),resumeTimeDraft,openPurchases:id=>imported(id),openPeriodImports:id=>periodImports.open(id),selectProject(id){if(selected!==id){selectedPeriod='';taskFilter='All';}selected=id;},selectPeriod(id){selectedPeriod=id;},getState:()=>({selected,selectedPeriod,taskFilter,projectTab,tabProject,workSearch,workFirm,workShow,workYear,showSchedules}),setState(s){if(!s||typeof s!=='object')return;if(typeof s.selected==='string')selected=s.selected;if(typeof s.selectedPeriod==='string')selectedPeriod=s.selectedPeriod;if(typeof s.taskFilter==='string')taskFilter=s.taskFilter;if(typeof s.projectTab==='string')projectTab=s.projectTab;if(typeof s.tabProject==='string')tabProject=s.tabProject;if(typeof s.workSearch==='string')workSearch=s.workSearch;if(typeof s.workFirm==='string')workFirm=s.workFirm;if(typeof s.workShow==='string')workShow=s.workShow;if(typeof s.workYear==='string')workYear=s.workYear;showSchedules=!!s.showSchedules;}};
 }
 

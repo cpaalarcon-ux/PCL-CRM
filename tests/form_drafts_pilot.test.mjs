@@ -37,6 +37,9 @@ test('a draft form shows its status line, saves and returns to the queue, asks b
  const save=calls.filter(c=>c.action==='form_draft_save').pop();
  assert.ok(save,'the draft was sent to the server');assert.equal(save.form_kind,'client_edit');assert.equal(save.subject_key,'client:new');assert.equal(save.explicit,true);assert.equal(save.payload.fields.company_name,'Fictional Draft Trading Ltd');
  assert.equal(JSON.stringify(save.payload).match(/password|token|secret/i),null,'no secret in what was sent');
+ const switchArea=document.querySelector('dialog.leave-dialog [data-leave=switch]');
+ assert.ok(switchArea,'returning to Home prompts after the draft was saved');
+ switchArea.click();await pause(80);
  assert.equal(editor().open,false,'the form closed');assert.equal(document.querySelector('#greeting').textContent,'My workspace','back on Home, where the queue is');
  // 2. closing with unsaved changes asks first
  await click('[data-view="clients"]');await click('[data-new="client"]');
@@ -50,7 +53,8 @@ test('a draft form shows its status line, saves and returns to the queue, asks b
  // 3. a draft in the work queue can be resumed and discarded
  readDraft={draft_id:'d1',form_kind:'client_edit',form_label:'Client set-up form',subject_key:'client:new',title:'Client set-up form · new client',client_id:null,project_id:null,saved_at:'2026-11-19T07:45:00Z',revision:'1',payload:{meta:{client_id:''},fields:{company_name:'Fictional Resumed Co Ltd'}}};
  queueItems=[{key:'draft:d1',kind:'draft',id:'d1',group:'To do',client_id:'',client_name:'',project_id:'',period_id:'',title:'Unfinished Client set-up form · new client',stage:'Saved draft: resume where you stopped',amount:null,revision:'1',at:'2026-11-19T07:45:00Z',can:[],own:true}];
- await click('[data-view="home"]');await pause(120);
+ await click('[data-view="home"]');
+ document.querySelector('dialog.leave-dialog [data-leave=switch]')?.click();await pause(120);
  const row=document.querySelector('[data-wq-row="draft:d1"]');assert.ok(row,'the saved draft is in the work queue under To do');
  assert.match(row.textContent,/Unfinished Client set-up form/);
  row.querySelector('[data-draft-resume]').click();await pause(120);

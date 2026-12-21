@@ -1,3 +1,4 @@
+import {sectionForSuiteAction} from './staff-section-data.mjs';
 import {createFollowupsUI} from './staff-communication-followups.mjs?v=3';
 import {AREA_NAMES as NAV_NAMES} from './staff-nav.mjs?v=20261211-people-v1&codes=1';
 import {workspaceRecordMatches} from './staff-workspace-navigation.mjs?v=20261125-v1&tax=1';
@@ -33,7 +34,6 @@ import {createOwnerMatrixUI} from './staff-owner-matrix.mjs?v=20261117-actions-v
 import {createMyApprovalsUI} from './staff-my-approvals.mjs?v=20261118-approval-board-v1&tax=20261125-v1&rev=20261119-nav&bf=20261210-starter-proposals&review=20261122-v1&bulk=20261122-v1';
 import {createResourcesUI} from './staff-resources.mjs?v=20261214-codes-v1&item-search=1';
 import {createInternalCodesUI} from './staff-internal-codes.mjs?v=20261214-v1';
-import {createTaxAreaUI} from './staff-tax-area.mjs?v=20261217-taxarea-v9';
 import {SELF_APPROVAL_WARNING} from './staff-self-approval.mjs?v=20261215-v1';
 import {createDueBacklogUI} from './staff-due-backlog.mjs?v=20261112-resources-v1';
 import {createCreditUI,snapshotsView} from './staff-credits.mjs?v=20261116-whtvat-v1';
@@ -62,9 +62,46 @@ const suitePermissions={
  'priordoc-print':'prior_billing_pdf','priordoc-email':'prior_billing_pdf','priordoc-whatsapp':'prior_billing_pdf','priordoc-share':'prior_billing_pdf','internal-code':'internal_code_list','tax-payment-link':'tax_payment_link','tax-penalty-create':'ledger_tax_penalty_create',
 };
 const financeSections=[['Invoices','invoice.view'],['Credit notes','creditnote.view'],['Payments','receipt.view'],['Recurring fees','fee.view'],['Statements','statement.view'],['Petty cash','pettycash.view'],['Budgets & WIP','wip.view']];
+const financeRecordActions={
+ 'invoice-edit':'invoice','invoice-submit':'invoice','invoice-check':'invoice','invoice-return':'invoice','invoice-post':'invoice',
+ 'invoice-void':'invoice','invoice-reset':'invoice','invoice-writeoff':'invoice','etims-record':'invoice','invoice-print':'invoice',
+ 'invoice-email':'invoice','invoice-whatsapp':'invoice','invoice-share':'invoice','payment-new':'invoice','credit-new':'invoice','advance-apply':'invoice',
+ 'credit-edit':'creditnote','credit-submit':'creditnote','credit-issue':'creditnote','credit-return':'creditnote','credit-void':'creditnote',
+ 'credit-etims':'creditnote','credit-print':'creditnote','credit-email':'creditnote','credit-whatsapp':'creditnote','credit-share':'creditnote',
+ 'payment-reverse':'receipt','payment-print':'receipt','payment-pdf':'receipt','payment-email':'receipt','payment-whatsapp':'receipt','payment-share':'receipt',
+ 'advance-refund':'advance','advance-transfer':'advance','fee-pause':'fee','fee-resume':'fee','fee-cancel':'fee','fee-generate':'fee',
+};
+const standaloneFinanceActions=new Set(['invoice-new','invoice-pdf','credit-pdf','advance-new','fee-new']);
+const pagedFinanceWrites=new Set(['invoice_submit','invoice_check','invoice_write_off','invoice_reset_to_draft','invoice_post','invoice_void',
+ 'invoice_etims_record','advance_receive','advance_apply','advance_refund','advance_transfer','payment_add','payment_reverse','fee_schedule_state',
+ 'fee_schedule_add','credit_note_submit','credit_note_return','credit_note_void','credit_note_etims_record','credit_note_issue','budget_add']);
 export function createSuiteUI(ctx){
  const {$,esc,field,select,form,modal,request,load,notice,shortDate,badge,clientName,projectName,staffName,firmName,today,empty}=ctx;
- const d=()=>ctx.data(),s=()=>d().suite,financeWrite=()=>d().me.finance_enabled??d().me.category_code==='PARTNER',leader=()=>['PARTNER','MANAGER'].includes(d().me.category_code),partner=()=>d().me.category_code==='PARTNER',editor=()=>['PARTNER','MANAGER','SUPERVISOR'].includes(d().me.category_code);
+ let exactInvoice=null,exactRegister=null;
+ const d=()=>ctx.data();
+ const s=()=>{
+  const snapshot=d(),suite=snapshot.suite;
+  const invoice=exactInvoice?.snapshot===snapshot?exactInvoice:null;
+  const entry=exactRegister?.snapshot===snapshot?exactRegister:null;
+  if(!invoice&&!entry)return suite;
+  const combine=(key,id)=>{
+   const rows=new Map((suite[key]||[]).map(row=>[row[id],row]));
+   for(const row of [...(invoice?.related?.[key]||[]),...(entry?.related?.[key]||[])])rows.set(row[id],row);
+   if(invoice&&key==='invoices')rows.set(invoice.record.invoice_id,invoice.record);
+   if(entry?.key===key)rows.set(entry.record[id],entry.record);
+   return [...rows.values()];
+  };
+  return {...suite,invoices:combine('invoices','invoice_id'),payments:combine('payments','payment_id'),
+   credit_notes:combine('credit_notes','credit_note_id'),advances:combine('advances','advance_id'),
+   recurring_fees:combine('recurring_fees','fee_schedule_id')};
+ };
+ const financeRecordKeys={creditnote:'credit_notes',receipt:'payments',advance:'advances',fee:'recurring_fees'};
+ function adoptFinanceRecord(kind,record,related){
+  const snapshot=d();
+  exactInvoice=kind==='invoice'?{snapshot,record,related}:null;
+  exactRegister=kind==='invoice'?null:{snapshot,key:financeRecordKeys[kind],record,related};
+ }
+ const financeWrite=()=>d().me.finance_enabled??d().me.category_code==='PARTNER',leader=()=>['PARTNER','MANAGER'].includes(d().me.category_code),partner=()=>d().me.category_code==='PARTNER',editor=()=>['PARTNER','MANAGER','SUPERVISOR'].includes(d().me.category_code);
  const suiteAllowed=action=>{
   const right=suitePermissions[action];
   return !right||canUseAction(d().me.restricted_rights,typeof right==='string'?{action:right}:right);
@@ -72,7 +109,15 @@ export function createSuiteUI(ctx){
  const money=n=>new Intl.NumberFormat('en-KE',{style:'currency',currency:'KES'}).format(Number(n||0)),date=v=>v?.slice(0,10)||'',button=(action,label,id='',extra='')=>suiteAllowed(action)?`<button type="button" data-suite="${action}" data-id="${esc(id)}" ${extra}>${esc(label)}</button>`:'',table=(heads,rows,group)=>`<div class="scroll"><table${group===undefined?'':` data-views="${esc(group)}"`}><thead><tr>${heads.map(h=>`<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map(c=>`<td>${c??''}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
  const area=(name,label,value='',required=false)=>`<label class="full">${esc(label)}<textarea name="${name}" ${required?'required':''}>${esc(value)}</textarea></label>`,check=(name,label,yes=false)=>`<label class="full"><input type="checkbox" name="${name}" ${yes?'checked':''}>${esc(label)}</label>`;
  const val=f=>Object.fromEntries(f),submit=action=>f=>request({action,...val(f)}),holdLabel=p=>p.client_hold==='Inactive'?' (client Inactive)':p.client_hold==='Dormant'?' (client Dormant)':p.client_hold==='Archived'?' (left archived)':'',projectOptions=()=>ctx.filtered().projects.map(p=>[p.project_id,`${clientName(p.client_id)}${holdLabel(p)} · ${p.project_name} · ${firmName(p.handling_firm_id)}`]),clientOptions=()=>ctx.filtered().clients.map(c=>[c.client_id,c.company_name]);
- const actionForm=(title,body,action,extra={},label='Save',onBack)=>modal(title,form(body,label),f=>request({action,...extra,...val(f)}),onBack,{onBack});
+ function financeForm(title,html,submit,afterSave,options={}){
+  const paged=Array.isArray(d().workspace_sections)&&!!$('[data-invoice-register]');
+  if(!paged){modal(title,html,submit,afterSave,options);return;}
+  modal(title,html,submit,result=>{ctx.render();return afterSave?.(result);},{...options,refreshWorkspace:false});
+ }
+ function actionForm(title,body,action,extra={},label='Save',onBack){
+  const open=pagedFinanceWrites.has(action)?financeForm:modal;
+  open(title,form(body,label),f=>request({action,...extra,...val(f)}),onBack,{onBack});
+ }
  const chat=createDiscussionUI(ctx);
  const taxConfig=createTaxConfigUI({...ctx,table,button,area,check});
  const aup=createAupUI({...ctx,button,area,check});
@@ -114,12 +159,31 @@ export function createSuiteUI(ctx){
  const internalCodes=createInternalCodesUI({request,esc,modal});
  // Tax & Returns working area, step 1 (17 Dec 2026): compliance calendar and the iTax-style client tax area (read only).
  // "Prepare this return" opens the existing New tax period form, filled in for the chosen client, obligation and period.
- const taxArea=createTaxAreaUI({request,esc,button,clientOptions,canPrepare:()=>d().me.category_code!=='INTERN',canAmend:()=>leader(),canLink:()=>!['INTERN','ADMIN'].includes(d().me.category_code)&&suiteAllowed('tax-payment-link'),canPenalty:()=>!['INTERN','ADMIN'].includes(d().me.category_code)&&suiteAllowed('tax-penalty-create'),prepare:async x=>{
-  await act('tax-new');const f=$('#editForm');if(!f)return;
-  const mine=ctx.filtered().projects.filter(p=>p.client_id===x.client_id),pick=mine.find(p=>p.service_code==='TAX-COMP')||mine[0];
-  if(pick&&[...f.elements.project_id.options].some(o=>o.value===pick.project_id))f.elements.project_id.value=pick.project_id;
-  if([...f.elements.kind.options].some(o=>o.value===x.kind))f.elements.kind.value=x.kind;
-  f.elements.kind.dispatchEvent(new Event('change'));f.elements.starts_on.value=x.starts_on;f.elements.ends_on.value=x.ends_on;f.elements.ends_on.dispatchEvent(new Event('change'));}});
+ let taxArea=null,taxAreaLoad=null;
+ function prepareTaxArea(){
+  if(taxArea)return Promise.resolve(taxArea);
+  taxAreaLoad??=import('./staff-tax-area.mjs?v=20261217-taxarea-v9').then(({createTaxAreaUI})=>{
+   taxArea=createTaxAreaUI({
+    request,esc,button,clientOptions,firm:ctx.firm,onRouteChange:ctx.saveTaxLocation,
+    canPrepare:()=>d().me.category_code!=='INTERN',canAmend:leader,
+    canLink:()=>!['INTERN','ADMIN'].includes(d().me.category_code)&&suiteAllowed('tax-payment-link'),
+    canPenalty:()=>!['INTERN','ADMIN'].includes(d().me.category_code)&&suiteAllowed('tax-penalty-create'),
+    prepare:async period=>{
+     await act('tax-new');
+     const form=$('#editForm');if(!form)return;
+     const matches=ctx.filtered().projects.filter(project=>project.client_id===period.client_id);
+     const project=matches.find(row=>row.service_code==='TAX-COMP')||matches[0];
+     if(project&&[...form.elements.project_id.options].some(option=>option.value===project.project_id))form.elements.project_id.value=project.project_id;
+     if([...form.elements.kind.options].some(option=>option.value===period.kind))form.elements.kind.value=period.kind;
+     form.elements.kind.dispatchEvent(new Event('change'));
+     form.elements.starts_on.value=period.starts_on;form.elements.ends_on.value=period.ends_on;
+     form.elements.ends_on.dispatchEvent(new Event('change'));
+    },
+   });
+   return taxArea;
+  }).finally(()=>{taxAreaLoad=null;});
+  return taxAreaLoad;
+ }
  const docReview=createDocumentReviewUI({...ctx,button,area,check});
  const clientSupport=createClientSupportUI({...ctx,button,area,check});
  const credits=createCreditUI({...ctx,button,area,check,openTax:id=>taxOpen(id)});
@@ -129,10 +193,10 @@ export function createSuiteUI(ctx){
  // Finance & Billing (build: finance records). One list per record type, each record opens a detail view with
  // Print, Download PDF, Email and WhatsApp. Workflow buttons and rights are unchanged: they moved from the list rows
  // into the detail view, the way Communications and Projects open a record before acting on it.
- const invBalance=i=>round(Number(i.total_amount)-Number(i.paid_amount||0)-Number(i.credited_amount||0));
+ const invBalance=i=>round(Math.max(0,Number(i.total_amount)-Number(i.paid_amount||0)-Number(i.credited_amount||0)-Number(i.written_off_amount||0)));
  const reviewNote=i=>i.status!=='Draft'?'':i.review_stage==='Submitted'?`<small>Submitted by ${esc(staffName(i.submitted_by))}</small>`:i.review_stage==='Checked'?`<small>Checked by ${esc(staffName(i.checked_by))}${i.review_override_reason?' (Partner override recorded)':''}</small>`:i.return_note?`<small class="error">Returned: ${esc(i.return_note)}</small>`:'';
  const managerCanIssue=(c,inv)=>d().me.category_code==='MANAGER'&&c.status==='Submitted'&&c.reason_code==='Fee agreed down'&&c.prepared_by!==d().me.staff_id&&String(c.reason||'').trim().length>=10&&Number(c.net_amount)<=round(Number(inv.net_amount||0)*Number(d().firms.find(f=>f.firm_id===c.firm_id)?.manager_discount_limit_pct??5)/100);
- const canReset=i=>financeWrite()&&partner()&&i.status==='Posted'&&!i.etims&&Number(i.paid_amount)===0&&!Number(i.credited_amount||0)&&!(s().credit_notes||[]).some(c=>c.invoice_id===i.invoice_id&&c.status!=='Void')&&!!d().firms.find(f=>f.firm_id===i.firm_id)?.allow_invoice_reset_to_draft;
+ const canReset=i=>financeWrite()&&partner()&&i.status==='Posted'&&!i.etims&&Number(i.paid_amount)===0&&!Number(i.credited_amount||0)&&!i.has_active_credit_note&&!(s().credit_notes||[]).some(c=>c.invoice_id===i.invoice_id&&c.status!=='Void')&&!!d().firms.find(f=>f.firm_id===i.firm_id)?.allow_invoice_reset_to_draft;
  const invoiceStage=i=>i.status==='Draft'&&i.review_stage&&i.review_stage!=='Draft'?i.review_stage:i.status;
  const invoiceActions=i=>(financeWrite()&&i.status==='Draft'&&(i.review_stage||'Draft')==='Draft'?button('invoice-edit','Edit draft',i.invoice_id)+button('invoice-submit','Submit for check',i.invoice_id):'')+(financeWrite()&&i.status==='Draft'&&i.review_stage==='Submitted'?button('invoice-check','Check / return',i.invoice_id):'')+(financeWrite()&&i.status==='Draft'&&i.review_stage==='Checked'?button('invoice-post','Post',i.invoice_id)+button('invoice-return','Return to draft',i.invoice_id):'')+(financeWrite()&&i.status==='Posted'&&invBalance(i)>0?button('payment-new','Record payment',i.invoice_id):'')+(financeWrite()&&i.status==='Posted'&&invBalance(i)>0?button('credit-new','Credit note',i.invoice_id):'')+(financeWrite()&&i.status==='Posted'&&invBalance(i)>0&&creditTotal(i)>0?button('advance-apply',`Apply advance (${money(creditTotal(i))})`,i.invoice_id):'')+(financeWrite()&&i.status==='Posted'&&!i.etims?button('etims-record','Record eTIMS number',i.invoice_id):'')+((canReset(i)?button('invoice-reset','Reset to draft',i.invoice_id):'')+(partner()&&financeWrite()&&i.status==='Posted'&&invBalance(i)>0?button('invoice-writeoff','Write off balance',i.invoice_id):''))+(financeWrite()&&i.status!=='Void'?button('invoice-void','Void',i.invoice_id,'class="danger"'):'');
  const creditActions=(c,inv)=>(financeWrite()&&c.status==='Draft'?button('credit-edit','Edit draft',c.credit_note_id)+button('credit-submit','Submit',c.credit_note_id):'')+(partner()&&c.status==='Submitted'?button('credit-issue','Issue',c.credit_note_id)+button('credit-return','Return to draft',c.credit_note_id):managerCanIssue(c,inv)?button('credit-issue','Issue (discount within your limit)',c.credit_note_id):'')+(financeWrite()&&c.status==='Issued'&&!c.etims_credit_note_no?button('credit-etims','Record eTIMS number',c.credit_note_id):'')+(partner()&&['Draft','Submitted'].includes(c.status)||partner()&&c.status==='Issued'&&!c.etims_credit_note_no?button('credit-void','Void',c.credit_note_id,'class="danger"'):'');
@@ -144,19 +208,126 @@ export function createSuiteUI(ctx){
  const searchable=(...parts)=>parts.filter(Boolean).join(' ').toLowerCase();
  const listTable=(heads,rows,emptyText)=>rows.length?`<div class="scroll"><table data-views="Status" data-finance-list aria-label="${esc(heads[0])} list"><thead><tr>${heads.map(h=>`<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr data-search="${esc(r.search)}">${r.cells.map(c=>`<td>${c??''}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`:empty(emptyText);
  const fromPrior='<small>Previous system</small>';
- function financeKpis(invoices,payments,creditNotes,prior){
-  const k=financeSummary({invoices,payments,creditNotes,today:today()});
+ function financeKpis(invoices,payments,creditNotes,prior,serverSummary){
+  const k=serverSummary||financeSummary({invoices,payments,creditNotes,today:today()});
   const priorOpen=prior.filter(x=>Number(x.outstanding||0)>0),priorOver=priorOpen.filter(x=>x.due_date&&String(x.due_date).slice(0,10)<today());
-  const add=(a,b)=>round(a+b),month=today().slice(0,7),priorReceived=(priorList?.receipts||[]).filter(r=>String(r.payment_date).slice(0,7)===month).reduce((t,r)=>t+Number(r.amount||0),0);
+  const add=(a,b)=>round(a+b),month=today().slice(0,7),priorReceived=(serverSummary?[]:priorList?.receipts||[]).filter(r=>String(r.payment_date).slice(0,7)===month).reduce((t,r)=>t+Number(r.amount||0),0);
   const tile=(label,value,note)=>`<div><small>${esc(label)}</small><strong>${value}</strong>${note?`<small class="muted">${esc(note)}</small>`:''}</div>`;
   return `<div class="finance-kpis" aria-label="Finance summary">${tile('Owed by clients',money(add(k.outstanding,priorOpen.reduce((t,x)=>t+Number(x.outstanding),0))),`${k.openCount+priorOpen.length} open invoice(s)`)}${tile('Overdue',money(add(k.overdue,priorOver.reduce((t,x)=>t+Number(x.outstanding),0))),`${k.overdueCount+priorOver.length} past the due date`)}${tile('Received this month',money(add(k.received,priorReceived)),'')}${tile('Waiting for a check',String(k.awaitingCheck),`${k.drafts} draft invoice(s)`)}</div>`;
  }
+ const financeRegisterKeys={Invoices:'invoices','Credit notes':'credit_notes','Recurring fees':'recurring_fees','Budgets & WIP':'project_budgets'};
+ const paymentTabs={'Receipts':'receipts','Advances received':'advances','Refunds and transfers':'advance_movements'};
+ let paymentTab='Receipts',financeScope=null;
+ const financeRegisterKey=()=>financeTab==='Payments'?paymentTabs[paymentTab]:financeRegisterKeys[financeTab];
+ let invoiceRegister=null,priorDetail=null,legacyFinanceLoading=null;
+ function invoiceRegisterState(){
+  const snapshot=d(),firm=ctx.firm()||null,register=financeRegisterKey(),scope=financeScope;
+  const scopeKey=scope?`${scope.kind}.${scope.id}`:'';
+  if(invoiceRegister?.snapshot!==snapshot||invoiceRegister.firm!==firm||invoiceRegister.register!==register||invoiceRegister.scopeKey!==scopeKey)invoiceRegister={snapshot,firm,register,scope,scopeKey,page:0,query:'',result:null,pending:false,error:''};
+  return invoiceRegister;
+ }
+ function invalidateInvoicePage(){
+  if(invoiceRegister)invoiceRegister={...invoiceRegister,result:null,pending:false,error:''};
+  priorDetail=null;priorList=null;exactInvoice=null;exactRegister=null;
+ }
+ function invoiceRegisterHtml(tabsAllowed){
+  const state=invoiceRegisterState(),page=state.result;
+  const primary=!state.scope&&financeWrite()?button('invoice-new','+ New invoice','','class="primary"'):'';
+  const rows=(page?.rows||[]).map(row=>({search:'',cells:[
+   `<b>${esc(row.reference||'Draft')}</b>${row.historical?fromPrior:row.etims_number?`<small>eTIMS ${esc(row.etims_number)}</small>`:row.status==='Posted'?'<small class="error">eTIMS number not recorded</small>':''}`,
+   `${esc(row.company_name)}<small>${esc(row.firm_code||'Firm not given')}</small>`,
+   `${shortDate(row.record_date)}<small>Due ${shortDate(row.due_date)}</small>`,
+   money(row.total_amount),row.status==='Posted'?money(row.balance):'—',
+   badge(row.historical&&Number(row.balance)<=0?'Paid':invoiceStage(row)),
+   button(row.historical?'prior-invoice-page-open':'invoice-view','Open',row.id)
+  ]}));
+  const range=page?.rows.length?`${page.page*page.page_size+1}–${page.page*page.page_size+page.rows.length}`:'0';
+  return `<section class="card finance-area" data-invoice-register><div class="section-head"><div><h2>${esc(NAV_NAMES.finance)}</h2><p class="muted">KES · ${state.firm?esc(firmName(state.firm)):'All firms you can see'}</p></div>${primary}</div>
+   ${page?financeKpis([],[],[],[],page.summary):''}${tabs('finance-tab',tabsAllowed,financeTab)}
+   <form class="filters" data-invoice-register-search><label>Search invoices<input type="search" name="query" value="${esc(state.query)}" maxlength="150" placeholder="Invoice number, client or reference"></label><button type="submit">Search</button></form>
+   ${state.error?`<p role="alert">${esc(state.error)}</p>${button('invoice-register-retry','Retry')}`:page?listTable(['Invoice','Client / firm','Date','Total','Balance','Status',''],rows,'No matching invoices.')
+    +`<div class="actions" aria-label="Invoice pages"><span>${range} of ${page.total} invoices</span>${button('invoice-register-page','Previous page',page.page-1,page.page===0?'disabled':'')}${button('invoice-register-page','Next page',page.page+1,page.has_more?'':'disabled')}</div>`:'<p role="status">Loading invoices…</p>'}</section>`;
+ }
+ function otherFinanceRegisterHtml(tabsAllowed){
+  const state=invoiceRegisterState(),page=state.result;
+  const firmNameOrCode=row=>esc(row.firm_code||firmName(row.firm_id)||'Firm not given');
+  const party=row=>`${esc(row.company_name||'') }<small>${firmNameOrCode(row)}</small>`;
+  const open=(row,action)=>button(row.origin==='erp'?action:'prior-invoice-page-open','Open',row.id);
+  const layouts=new Map([
+   ['credit_notes',{heads:['Credit note','Client / firm','Date','Reason','Amount','Status',''],cells:r=>[
+    `<b>${esc(r.reference||'Draft credit note')}</b><small>Against ${esc(r.related_reference||'—')}</small>${r.origin==='erp'?'':fromPrior}`,
+    party(r),shortDate(r.record_date),esc(r.description),money(r.amount),badge(r.status),open(r,'credit-open')
+   ]}],
+   ['receipts',{heads:['Receipt','Client / firm','Invoice','Date / method','Amount','Status',''],cells:r=>[
+    `<b>${esc(r.reference)}</b>${r.origin==='erp'?'':fromPrior}`,party(r),esc(r.related_reference||''),
+    `${shortDate(r.record_date)}<small>${esc(r.description||'')}${r.extra?' · '+esc(r.extra):''}</small>`,money(r.amount),badge(r.status),open(r,'payment-open')
+   ]}],
+   ['advances',{heads:['Receipt','Client / firm','Project','Received','Reference','Amount','Applied','Refunded / moved','Credit left','Action'],cells:r=>[
+    esc(r.reference),party(r),esc(r.related_reference||'Any project'),`${shortDate(r.record_date)}<small>${esc(r.description)}</small>`,
+    esc(r.extra),money(r.amount),money(r.applied),money(r.moved),money(r.balance),
+    leader()&&Number(r.balance)>0?button('advance-refund','Refund',r.id)+button('advance-transfer','Move to another firm',r.id):''
+   ]}],
+   ['advance_movements',{heads:['Voucher','Date','Type','From advance','Amount','Reference','Reason'],cells:r=>[
+    esc(r.reference),shortDate(r.record_date),`${esc(r.status)}<small>${esc(r.method||'')}</small>`,
+    `${esc(r.related_reference||'')}<small>${firmNameOrCode(r)}</small>`,money(r.amount),esc(r.extra),
+    esc(r.description)+(r.destination_receipt?`<small>To ${esc(r.destination_receipt)} · ${esc(firmName(r.destination_firm))}</small>`:'')
+   ]}],
+   ['project_budgets',{heads:['Project','Effective date','Agreed fee','Budget hours','Budget cost','Billing'],cells:r=>[
+    esc(r.related_reference),shortDate(r.record_date),money(r.amount),esc(r.budgeted_hours),money(r.budgeted_cost),button('task-billing','Billed by task',r.project_id)
+   ]}],
+   ['recurring_fees',{heads:['Project / invoice description','Fee before VAT','VAT rate','Frequency / dates','Status','Actions'],cells:r=>[
+    `${esc(r.related_reference)}<small>${esc(r.description)}</small>`,money(r.amount),`${Number(r.vat_rate)}%`,
+    `${esc(r.extra)}<small>${shortDate(r.record_date)} – ${r.ends_on?shortDate(r.ends_on):'No end date'}</small>`,
+    badge(r.status)+(r.invoice_count==null?'':`<small>${r.invoice_count} invoice draft(s) created</small>`),
+    (leader()&&r.status==='Active'?button('fee-generate','Create due drafts',r.id)+button('fee-pause','Pause',r.id):'')
+    +(leader()&&r.status==='Paused'?button('fee-resume','Resume',r.id):'')
+    +(leader()&&['Active','Paused'].includes(r.status)?button('fee-cancel','Cancel future fees',r.id):'')
+   ]}]
+  ]);
+  const {heads,cells}=layouts.get(state.register);
+  const primary=!state.scope&&state.register==='recurring_fees'&&partner()?button('fee-new','+ Set up recurring fee','','class="primary"')
+   :!state.scope&&financeTab==='Payments'&&financeWrite()?button('advance-new','+ Record advance','','class="primary"')
+   :!state.scope&&state.register==='project_budgets'?button('wip','Open profitability report')+(partner()?button('budget','+ Add fee / budget version','','class="primary"'):''):'';
+  const range=page?.rows.length?`${page.page*page.page_size+1}–${page.page*page.page_size+page.rows.length}`:'0';
+  return `<section class="card finance-area" data-invoice-register data-finance-register="${esc(state.register)}">
+   <div class="section-head"><div><h2>${esc(NAV_NAMES.finance)}</h2><p class="muted">KES · ${state.firm?esc(firmName(state.firm)):'All firms you can see'}</p></div>${primary}</div>
+   ${tabs('finance-tab',tabsAllowed,financeTab)}${financeTab==='Payments'?tabs('finance-payment-tab',Object.keys(paymentTabs),paymentTab):''}
+   <form class="filters" data-invoice-register-search><label>Search ${esc(financeTab.toLowerCase())}<input type="search" name="query" value="${esc(state.query)}" maxlength="150"></label><button type="submit">Search</button></form>
+   ${state.error?`<p role="alert">${esc(state.error)}</p>${button('invoice-register-retry','Retry')}`:page?
+   listTable(heads,page.rows.map(row=>({search:'',cells:cells(row)})),'No matching records.')
+    +`<div class="actions" aria-label="Finance register pages"><span>${range} of ${page.total} records</span>${button('invoice-register-page','Previous page',page.page-1,page.page===0?'disabled':'')}${button('invoice-register-page','Next page',page.page+1,page.has_more?'':'disabled')}</div>`:
+   '<p role="status">Loading finance register…</p>'}</section>`;
+ }
+ async function paintFinance(){
+  if($('[data-invoice-register]')){
+   const state=invoiceRegisterState();
+   if(state.pending||state.result||state.error)return;
+   state.pending=true;
+   try{const result=await ctx.readFinanceInvoicePage({page:state.page,query:state.query,firmId:state.firm,register:state.register,scope:state.scope});
+    if(invoiceRegister===state)state.result=result;
+   }catch(error){if(invoiceRegister===state)state.error=error.message;}
+   finally{state.pending=false;if(invoiceRegister===state&&$('[data-invoice-register]')&&d()===state.snapshot)ctx.render();}
+   return;
+  }
+  const host=$('[data-finance-register-loading]'),snapshot=d();
+  if(!host||legacyFinanceLoading===snapshot)return;
+  legacyFinanceLoading=snapshot;
+  try{await ctx.ensureWorkspaceSection('finance_registers');if(d()===snapshot&&$('[data-finance-register-loading]'))ctx.render();}
+  catch(error){if(d()===snapshot&&host.isConnected){host.setAttribute('role','alert');host.textContent=error.message;}}
+  finally{if(legacyFinanceLoading===snapshot)legacyFinanceLoading=null;}
+ }
  function finance(scope=null){
+  financeScope=scope;
   const inScope=record=>workspaceRecordMatches(record,scope,d());
   const tabsAllowed=financeSections.filter(([label,right])=>!(scope&&label==='Statements')&&!d().me.restricted_rights?.includes(right)).map(([label])=>label);
   if(!tabsAllowed.length)return '<section class="card"><h2>Finance &amp; Reports</h2><p>No finance sections are available to this account.</p></section>';
   if(!tabsAllowed.includes(financeTab))financeTab=tabsAllowed[0];
-  loadPrior();
+  if(financeRegisterKey()&&ctx.readFinanceInvoicePage&&Array.isArray(d().workspace_sections))return financeTab==='Invoices'?invoiceRegisterHtml(tabsAllowed):otherFinanceRegisterHtml(tabsAllowed);
+  const hasFinancialRecords=['Invoices','Credit notes','Payments','Recurring fees'].includes(financeTab);
+  if(hasFinancialRecords&&Array.isArray(d().workspace_sections)&&!d().workspace_sections.includes('finance_registers')){
+   return `<section class="card finance-area"><h2>${esc(NAV_NAMES.finance)}</h2>${tabs('finance-tab',tabsAllowed,financeTab)}<p data-finance-register-loading role="status">Loading finance register…</p></section>`;
+  }
+  if(['Invoices','Credit notes','Payments'].includes(financeTab))loadPrior();
   const firm=ctx.firm(),invoices=s().invoices.filter(i=>(!firm||i.firm_id===firm)&&inScope(i));
   const invoiceIds=scope?new Set(invoices.map(i=>i.invoice_id)):null;
   const payments=s().payments.filter(p=>(!firm||p.firm_id===firm)&&(!invoiceIds||invoiceIds.has(p.invoice_id)));
@@ -197,8 +368,46 @@ export function createSuiteUI(ctx){
   const kpis=['Invoices','Credit notes','Payments'].includes(financeTab)&&tabsAllowed.includes('Invoices')?financeKpis(invoices,payments,creditNotes,priorInvoices):'';
   return `<section class="card finance-area"><div class="section-head"><div><h2>${esc(NAV_NAMES.finance)}</h2><p class="muted">KES · ${firm?esc(firmName(firm)):'All firms you can see'}${priorLoading?' · loading previous-system billing…':''}</p></div><div class="actions">${primary}</div></div>${kpis}${tabs('finance-tab',tabsAllowed,financeTab)}${body}</section>`;
  }
- const followups=createFollowupsUI({esc,request,firm:ctx.firm,today,openTask:ctx.openTask,openMessage:ctx.openMessage,
+ const followups=createFollowupsUI({esc,request,firm:ctx.firm,scope:()=>d().access_context||d(),today,openTask:ctx.openTask,openMessage:ctx.openMessage,
   openCorrespondence:openReference,openTicket:clientSupport.openTicket,createFromMessage:ctx.createFromMessage});
+ function prepareCommunications(tab){
+  if((tab||commsTab)==='My Follow-ups'&&!['INTERN','ADMIN'].includes(d().me.category_code)&&
+   canUseAction(d().me.restricted_rights,{action:'communication_followup_list'}))followups.prepare();
+ }
+ const communicationRegisterKeys={'Client Correspondence':'correspondence','Letters':'letters','Staff Support':'support'};
+ let communicationPage=null;
+ function getCommunicationPage(){
+  const snapshot=d(),firm=ctx.firm()||null,register=communicationRegisterKeys[commsTab];
+  if(communicationPage?.snapshot!==snapshot||communicationPage.firm!==firm||communicationPage.register!==register){
+   communicationPage={snapshot,firm,register,page:0,query:'',result:null,error:'',pending:false};
+  }
+  return communicationPage;
+ }
+ function invalidateCommunicationPage(){
+  if(communicationPage)communicationPage={...communicationPage,result:null,error:'',pending:false};
+ }
+ async function paintCommunications(){
+  if(!$('[data-paged-communications]'))return;
+  const state=getCommunicationPage();
+  if(state.pending||state.result||state.error)return;
+  state.pending=true;
+  try{
+   const result=await ctx.readCommunicationPage({register:state.register,page:state.page,query:state.query,firmId:state.firm});
+   if(communicationPage===state)state.result=result;
+  }catch(e){if(communicationPage===state)state.error=e.message;}
+  finally{state.pending=false;if(communicationPage===state&&d()===state.snapshot&&$('[data-paged-communications]'))ctx.render();}
+ }
+ function communicationRecord(id){
+  const page=communicationPage?.snapshot===d()&&communicationPage.register!=='support'?communicationPage.result?.rows:[];
+  return page?.find(row=>row.communication_id===id)||s().communications.find(row=>row.communication_id===id);
+ }
+ const communicationPager=state=>{
+  const list=state.result;
+  if(!list)return '';
+  const range=list.rows.length?`${list.page*list.page_size+1}–${list.page*list.page_size+list.rows.length}`:'0';
+  return `<div class="actions" aria-label="Communications pages"><span>${range} of ${list.total} records</span>${button('communications-page','Previous page',list.page-1,list.page===0?'disabled':'')}${button('communications-page','Next page',list.page+1,list.has_more?'':'disabled')}</div>`;
+ };
+ const communicationSearch=state=>`<form class="filters" data-communications-page-search><label>Search ${esc(commsTab.toLowerCase())}<input type="search" name="query" value="${esc(state.query)}" maxlength="150"></label><button type="submit">Search</button></form>`;
  function communications(){
   const role=d().me.category_code,intern=role==='INTERN';
   const allowed=canUseAction(d().me.restricted_rights,{action:'communication_followup_list'});
@@ -211,55 +420,197 @@ export function createSuiteUI(ctx){
   if(commsTab==='My Follow-ups')return `<section class="card">${header}${followups.view()}</section>`;
   if(commsTab==='Client Inbox')return `<section class="card">${header}<div class="info"><b>Client Inbox</b><p>WhatsApp, Facebook and Instagram client messages are handled separately from internal staff chats. Access is granted by account and staff member. Open the inbox to read or reply on accounts assigned to you.</p></div><div class="actions">${button('client-inbox-open','Open Client Inbox','','class="primary"')}</div><p class="muted">Google Workspace / Gmail will be connected later. X direct messages remain unavailable until the firm authorizes an X developer connection.</p></section>`;
   if(commsTab==='Client Requests')return `<section class="card">${header}${clientSupport.view()}</section>`;
-  if(commsTab==='Staff Support')return `<section class="card">${header}${support()}</section>`;
-  const list=s().communications.filter(c=>(!ctx.firm()||c.firm_id===ctx.firm())&&(!letters||c.channel==='Letter'));
-  return `<section class="card">${header}<p class="muted">${letters?'Create and print client letters here. The ERP keeps a separate staff-only QR in the letter preview; it requires staff sign-in and is not printed on the client copy.':'Record calls, emails, meetings and visits. Logging a communication does not send an email. Open a record to review its details.'}</p>${!letters&&editor()?button('incoming-timeline-pick','Client timeline'):''}${table(['Date / reference','Client / firm','Subject / purpose','Follow-up','Status','Action'],list.map(c=>[`${shortDate(c.communication_date)}<small>${esc(c.reference)}${c.channel!=='Letter'?' · '+esc(c.channel)+(c.direction?' ('+esc(c.direction.toLowerCase())+')':''):''}</small>`,`${esc(clientName(c.client_id))}<small>${esc(firmName(c.firm_id))}</small>`,`${esc(c.subject)}<small>${esc(c.purpose)}</small>`,shortDate(c.followup_date),badge(c.status),button(c.channel==='Letter'?'communication-qr':'communication-view',c.channel==='Letter'?'Open letter & staff QR':'Open record',c.communication_id)+button('communication-edit',c.channel==='Letter'?'Edit letter':'Edit',c.communication_id)]),'Status')}${!list.length?empty(letters?'No letters yet. Select Create letter to prepare one.':'No communications yet. Log a client call, email or meeting.'):''}</section>`;
+  const state=ctx.readCommunicationPage&&Array.isArray(d().workspace_sections)?getCommunicationPage():null;
+  const paged=state?'data-paged-communications':'';
+  const search=state?communicationSearch(state):'';
+  const pagination=state?communicationPager(state):'';
+  if(state?.error||state&&!state.result)return `<section class="card" ${paged}>${header}${search}${state.error?
+   `<p role="alert">${esc(state.error)}</p>${button('communications-retry','Retry')}`:'<p role="status">Loading communications…</p>'}</section>`;
+  if(commsTab==='Staff Support')return `<section class="card" ${paged}>${header}${search}${support(state?.result.rows)}${pagination}</section>`;
+  const list=state?.result.rows||s().communications.filter(c=>(!ctx.firm()||c.firm_id===ctx.firm())&&(!letters||c.channel==='Letter'));
+  return `<section class="card" ${paged}>${header}${search}<p class="muted">${letters?'Create and print client letters here. The ERP keeps a separate staff-only QR in the letter preview; it requires staff sign-in and is not printed on the client copy.':'Record calls, emails, meetings and visits. Logging a communication does not send an email. Open a record to review its details.'}</p>${!letters&&editor()?button('incoming-timeline-pick','Client timeline'):''}${table(['Date / reference','Client / firm','Subject / purpose','Follow-up','Status','Action'],list.map(c=>[`${shortDate(c.communication_date)}<small>${esc(c.reference)}${c.channel!=='Letter'?' · '+esc(c.channel)+(c.direction?' ('+esc(c.direction.toLowerCase())+')':''):''}</small>`,`${esc(clientName(c.client_id))}<small>${esc(firmName(c.firm_id))}</small>`,`${esc(c.subject)}<small>${esc(c.purpose)}</small>`,shortDate(c.followup_date),badge(c.status),button(c.channel==='Letter'?'communication-qr':'communication-view',c.channel==='Letter'?'Open letter & staff QR':'Open record',c.communication_id)+button('communication-edit',c.channel==='Letter'?'Edit letter':'Edit',c.communication_id)]),'Status')}${!list.length?empty(letters?'No letters yet. Select Create letter to prepare one.':'No communications yet. Log a client call, email or meeting.'):''}${pagination}</section>`;
  }
- function support(){return `<div class="section-head"><p>Raise an internal support request and track its first-response deadline. Notifications remain inside the ERP.</p>${button('ticket-new','+ New ticket')}</div>${table(['Ticket','Subject','Assigned to','Priority / response due','Status','Action'],s().tickets.map(t=>[esc('ALC-'+t.ticket_number),esc(t.subject),esc(staffName(t.assigned_to)),`${badge(t.priority)}<small>${new Date(t.sla_due_at).toLocaleString('en-GB',{timeZone:'Africa/Nairobi'})}</small>${!t.first_response_at&&new Date(t.sla_due_at)<new Date()?'<span class="missing">Response overdue</span>':''}`,badge(t.status),button('ticket','Open',t.ticket_id)]))}`;}
+ function support(rows=s().tickets){return `<div class="section-head"><p>Raise an internal support request and track its first-response deadline. Notifications remain inside the ERP.</p>${button('ticket-new','+ New ticket')}</div>${table(['Ticket','Subject','Assigned to','Priority / response due','Status','Action'],rows.map(t=>[esc('ALC-'+t.ticket_number),esc(t.subject),esc(staffName(t.assigned_to)),`${badge(t.priority)}<small>${new Date(t.sla_due_at).toLocaleString('en-GB',{timeZone:'Africa/Nairobi'})}</small>${!t.first_response_at&&new Date(t.sla_due_at)<new Date()?'<span class="missing">Response overdue</span>':''}`,badge(t.status),button('ticket','Open',t.ticket_id)]))}`;}
  function adminSettings(){return `<section class="card"><div class="section-head"><h2>System settings</h2></div><p class="muted">A System Administrator keeps the application lists and reference material up to date. You do not see or change client records, and you cannot approve anything. Tax rules, chart of accounts changes and release decisions stay with Managers and Partners.</p><div class="actions"><button type="button" data-v6="sector">+ Add sector</button>${button('references','Private reference documents')}${button('release-read','Go-live readiness (read only)')}</div></section><section class="card section-space"><h3>Sectors</h3>${(d().sectors||[]).map(x=>`<span class="badge">${esc(x.name)}</span>`).join(' ')||empty('No sectors yet.')}</section>`;}
  // Build 2849: cards that used to sit above and below every tab are passed in by tab (extra.access, extra.firm) so each is shown once.
- function settings(extra={}){if(d().me.category_code==='ADMIN')return adminSettings()+Object.values(extra).join('');
+ function settings(extra={}){if(d().me.category_code==='ADMIN')return adminSettings()+Object.values(extra).map(card=>typeof card==='function'?card():card).join('');
   if(frame.open())return frame.bar()+frame.page();
   // Navigation step 4: My approvals moved to Home and the Owner Matrix to Staff & Access > Approvals, so approvals have one home.
-  const pieces={overviewFeedsCard:frame.card(),settingsHub:settingsHub.card(),referenceCard:settingsCard({id:'referenceCard',title:'Reference documents & change control',purpose:'Review the consolidated Word specifications and retain each approved version inside the ERP.',audience:'Managers and Partners',actions:button('references','Open')}),chartCard:settingsCard({id:'chartCard',title:'Chart of accounts',purpose:'Attached account master, controlled additions and separate tax rules. Every staff member can search the chart under Documents, Resources.',audience:'Managers and Partners',actions:'<button type="button" data-accounting="catalog">Browse chart of accounts</button>'+button('resources-open','Resources')}),appsChannelsCard:partner()?settingsCard({id:'appsChannelsCard',title:'Apps & Channels',purpose:'Connect firm accounts and choose exactly which staff may read or reply on each client communication account.',audience:'Partner only',actions:button('social-apps','Manage Apps & Channels','','class="primary"')}):'',deadlineCard:deadlines.card(),taxRoleCard:taxRoles.card(),dueBacklogCard:dueBacklog.card(),taxRatesCard:taxConfig.rates(),starterConfirmCard:starterConfirm.card(),templateLibraryCard:templateLibrary.card(),exportProfilesCard:exportProfiles.card(),eligibilityCard:eligibility.card(),toolsCard:tools.card(),
-   staffRatesCard:partner()?`<section class="card section-space"><div class="section-head"><h2>Staff cost & billing rates</h2>${button('staff-rate','+ Add rate period')}</div>${table(['Staff','Effective dates','Cost / hour','Billable / hour'],s().staff_rates.map(r=>[esc(staffName(r.staff_id)),`${shortDate(r.effective_from)} – ${shortDate(r.effective_to)}`,money(r.cost_rate),money(r.billable_rate)]))}</section>`:'',handlingFirmsCard:partner()?`<section class="card section-space"><div class="section-head"><h2>Handling firms</h2><button data-new="firm">+ Add firm</button></div>${table(['Firm','Registered name','Invoice prefix','Action'],d().firms.map(f=>[esc(f.firm_code),esc(f.legal_name),esc(f.invoice_prefix||'INV/'+f.firm_code),button('firm','Edit details',f.firm_id)]))}</section>`:''};
-  const panels={};for(const t of SETTINGS_TABS)panels[t.code]='';
-  for(const [id,html] of Object.entries(pieces)){const tab=tabForCard(id);panels[tab]+=FOLD_TABS.includes(tab)?fold(id,html,{tab}):html;}
-  panels.access+=rightsView({me:d().me.category_code});
-  for(const [code,html] of Object.entries(extra))if(code in panels)panels[code]+=html;
+  const pieces={overviewFeedsCard:()=>frame.card(),settingsHub:()=>settingsHub.card(),referenceCard:()=>settingsCard({id:'referenceCard',title:'Reference documents & change control',purpose:'Review the consolidated Word specifications and retain each approved version inside the ERP.',audience:'Managers and Partners',actions:button('references','Open')}),chartCard:()=>settingsCard({id:'chartCard',title:'Chart of accounts',purpose:'Attached account master, controlled additions and separate tax rules. Every staff member can search the chart under Documents, Resources.',audience:'Managers and Partners',actions:'<button type="button" data-accounting="catalog">Browse chart of accounts</button>'+button('resources-open','Resources')}),appsChannelsCard:()=>partner()?settingsCard({id:'appsChannelsCard',title:'Apps & Channels',purpose:'Connect firm accounts and choose exactly which staff may read or reply on each client communication account.',audience:'Partner only',actions:button('social-apps','Manage Apps & Channels','','class="primary"')}):'',deadlineCard:()=>deadlines.card(),taxRoleCard:()=>taxRoles.card(),dueBacklogCard:()=>dueBacklog.card(),taxRatesCard:()=>taxConfig.rates(),starterConfirmCard:()=>starterConfirm.card(),templateLibraryCard:()=>templateLibrary.card(),exportProfilesCard:()=>exportProfiles.card(),eligibilityCard:()=>eligibility.card(),toolsCard:()=>tools.card(),
+   staffRatesCard:()=>partner()?`<section class="card section-space"><div class="section-head"><h2>Staff cost & billing rates</h2>${button('staff-rate','+ Add rate period')}</div>${table(['Staff','Effective dates','Cost / hour','Billable / hour'],s().staff_rates.map(r=>[esc(staffName(r.staff_id)),`${shortDate(r.effective_from)} – ${shortDate(r.effective_to)}`,money(r.cost_rate),money(r.billable_rate)]))}</section>`:'',handlingFirmsCard:()=>partner()?`<section class="card section-space"><div class="section-head"><h2>Handling firms</h2><button data-new="firm">+ Add firm</button></div>${table(['Firm','Registered name','Invoice prefix','Action'],d().firms.map(f=>[esc(f.firm_code),esc(f.legal_name),esc(f.invoice_prefix||'INV/'+f.firm_code),button('firm','Edit details',f.firm_id)]))}</section>`:''};
+  const active=SETTINGS_TABS.some(tab=>tab.code===settingsTab)?settingsTab:'overview';
+  let panel='';
+  for(const [id,makeCard] of Object.entries(pieces)){
+   if(tabForCard(id)!==active)continue;
+   const html=makeCard();
+   panel+=FOLD_TABS.includes(active)?fold(id,html,{tab:active}):html;
+  }
+  if(active==='access')panel+=rightsView({me:d().me.category_code});
+  const extraCard=extra[active];
+  if(extraCard)panel+=typeof extraCard==='function'?extraCard():extraCard;
+  const panels={[active]:panel};
   return frame.bar()+layoutView({active:settingsTab,panels,button});}
+ const peopleTabs={'My HR':{'Leave':'own_leave','Attendance':'own_attendance'},'Leave approvals':{'Leave approvals':'leave_approvals'},
+  'Team planner':{'Assignments':'roster','Attendance':'team_attendance'},'Credentials':{'Credentials':'credentials'}};
+ let peoplePage=null,peopleTab='';
+ function getPeoplePage(){
+  const snapshot=d(),tabs=peopleTabs[timeTab];
+  if(!Object.hasOwn(tabs,peopleTab))peopleTab=Object.keys(tabs)[0];
+  const register=tabs[peopleTab];
+  if(peoplePage?.snapshot!==snapshot||peoplePage.register!==register)peoplePage={snapshot,register,page:0,result:null,error:'',pending:false};
+  return peoplePage;
+ }
+ function invalidatePeoplePage(){
+  if(peoplePage)peoplePage={...peoplePage,result:null,error:'',pending:false};
+ }
+ async function paintPeople(prefetch=false){
+  if(!prefetch&&!$('[data-people-page]'))return;
+  const state=getPeoplePage();
+  if(state.result||state.pending||state.error)return;
+  state.pending=true;
+  try{const result=await ctx.readPeoplePage({page:state.page,register:state.register});
+   if(peoplePage===state)state.result=result;
+  }catch(e){if(peoplePage===state)state.error=e.message;}
+  finally{state.pending=false;if(peoplePage===state&&d()===state.snapshot&&$('[data-people-page]'))ctx.render();}
+ }
+ function findPeopleRow(register,field,id){
+  return (peoplePage?.snapshot===d()?peoplePage.result?.rows.find(row=>row[field]===id):null)||s()[register].find(row=>row[field]===id);
+ }
+ function pagedHR(){
+  const me=d().me.staff_id,leaderTabs=leader()?['My HR','Leave approvals','Team planner','Credentials']:['My HR','Credentials'];
+  if(!leaderTabs.includes(timeTab))timeTab='My HR';
+  const state=getPeoplePage(),page=state.result,detailTabs=Object.keys(peopleTabs[timeTab]),open=page?.clock;
+  const actions=timeTab==='My HR'?`<div class="actions">${page?(!open?button('clock-in','Clock in'):open.clock_in&&!open.clock_out?button('clock-out','Clock out'):badge(open.status+' · '+(open.clock_out?'Clocked out':'Today'))):''}${button('leave-new','+ Request leave')}${button('credential-new','+ Add credential / CPD')}</div>`
+   :timeTab==='Team planner'?`<div class="actions">${button('roster','Schedule assignment')}${button('performance','Record engagement feedback')}</div>`:timeTab==='Credentials'?button('credential-new','+ Add credential / CPD'):'';
+  let body='';
+  if(page){
+   const rows=page.rows;
+   if(state.register==='own_leave')body=table(['Dates','Type','Working days','Status','Review'],rows.map(l=>[
+    `${shortDate(l.starts_on)} – ${shortDate(l.ends_on)}`,esc(l.leave_type),l.working_days,badge(l.status),esc(l.review_note||'')
+   ]));
+   if(state.register==='leave_approvals')body=table(['Staff','Dates','Type / busy season','Status','Action'],rows.map(l=>[
+    esc(staffName(l.staff_id)),`${shortDate(l.starts_on)} – ${shortDate(l.ends_on)}`,esc(l.leave_type)+(l.busy_season?'<small>Partner approval required</small>':''),
+    badge(l.status),l.status==='Pending'&&l.staff_id!==me?button('leave-review','Review',l.leave_id):''
+   ]));
+   if(state.register.endsWith('_attendance'))body=attendanceRows(rows);
+   if(state.register==='roster')body=table(['Staff','Project','Dates','Allocation'],rows.map(a=>[
+    esc(staffName(a.staff_id)),`${esc(projectName(a.project_id))}<small>${esc(firmName(a.handling_firm_id))}</small>`,
+    `${shortDate(a.start_date)} – ${shortDate(a.end_date)}`,esc(a.allocation_percentage)+'%'
+   ]));
+   if(state.register==='credentials')body=table(['Staff','Credential','Status','Hours / expiry','Verification'],rows.map(c=>[
+    esc(staffName(c.staff_id)),`${esc(c.credential_type)}<small>${esc(c.description)}</small>`,badge(c.status),
+    `${esc(c.cpd_hours)} CPD hours<small>${shortDate(c.expiry_date)}</small>`,
+    c.verified_by?esc(staffName(c.verified_by)):leader()&&c.staff_id!==me?button('credential-verify','Verify',c.credential_id):'Awaiting verification'
+   ]));
+  }
+  const range=page?.rows.length?`${page.page*page.page_size+1}–${page.page*page.page_size+page.rows.length}`:'0';
+  return `<section class="card section-space" data-people-page><h2>HR &amp; attendance</h2>${tabs('hr-tab',leaderTabs,timeTab)}
+   ${detailTabs.length>1?tabs('hr-register',detailTabs,peopleTab):''}${actions}
+   ${state.error?`<p role="alert">${esc(state.error)}</p>${button('people-retry','Retry')}`:page?body
+    +`<div class="actions" aria-label="HR register pages"><span>${range} of ${page.total} records</span>${button('people-page','Previous page',page.page-1,page.page===0?'disabled':'')}${button('people-page','Next page',page.page+1,page.has_more?'':'disabled')}</div>`
+    :'<p role="status">Loading HR records…</p>'}</section>`;
+ }
  function hr(){
+  if(ctx.readPeoplePage&&Array.isArray(d().workspace_sections))return pagedHR();
   const me=d().me.staff_id,open=s().attendance.find(x=>x.staff_id===me&&date(x.work_date)===today()),mine=s().leave.filter(l=>l.staff_id===me),team=leader();
   return `<section class="card section-space"><h2>HR & attendance</h2>${tabs('hr-tab',team?['My HR','Leave approvals','Team planner','Credentials']:['My HR','Credentials'],timeTab)}${timeTab==='My HR'?`<div class="actions">${!open?button('clock-in','Clock in'):open.clock_in&&!open.clock_out?button('clock-out','Clock out'):badge(open.status+' · '+(open.clock_out?'Clocked out':'Today'))}${button('leave-new','+ Request leave')}${button('credential-new','+ Add credential / CPD')}</div><h3 class="section-space">My leave</h3>${table(['Dates','Type','Working days','Status','Review'],mine.map(l=>[`${shortDate(l.starts_on)} – ${shortDate(l.ends_on)}`,esc(l.leave_type),l.working_days,badge(l.status),esc(l.review_note||'')]))}<h3 class="section-space">My attendance</h3>${attendanceRows(s().attendance.filter(t=>t.staff_id===me))}`:timeTab==='Leave approvals'?table(['Staff','Dates','Type / busy season','Status','Action'],s().leave.map(l=>[esc(staffName(l.staff_id)),`${shortDate(l.starts_on)} – ${shortDate(l.ends_on)}`,esc(l.leave_type)+(l.busy_season?'<small>Partner approval required</small>':''),badge(l.status),l.status==='Pending'&&l.staff_id!==me?button('leave-review','Review',l.leave_id):''])):timeTab==='Team planner'?`<div class="actions">${button('roster','Schedule assignment')}${button('performance','Record engagement feedback')}</div>${table(['Staff','Project / firm','Dates','Allocation'],d().assignments.filter(a=>a.start_date).map(a=>[esc(staffName(a.staff_id)),`${esc(projectName(a.project_id))}<small>${esc(firmName(d().projects.find(p=>p.project_id===a.project_id)?.handling_firm_id))}</small>`,`${shortDate(a.start_date)} – ${shortDate(a.end_date)}`,esc(a.allocation_percentage)+'%']))}<h3 class="section-space">Team attendance</h3>${attendanceRows(s().attendance)}`:`${button('credential-new','+ Add credential / CPD')}${table(['Staff','Credential','Status','Hours / expiry','Verification'],s().credentials.map(c=>[esc(staffName(c.staff_id)),`${esc(c.credential_type)}<small>${esc(c.description)}</small>`,badge(c.status),`${esc(c.cpd_hours)} CPD hours<small>${shortDate(c.expiry_date)}</small>`,c.verified_by?esc(staffName(c.verified_by)):team&&c.staff_id!==me?button('credential-verify','Verify',c.credential_id):'Awaiting verification']))}`}</section>`;
  }
  const attendanceRows=rows=>table(['Staff / date','Location','Clock in / out','Status','Action'],rows.slice(0,60).map(t=>[`${esc(staffName(t.staff_id))}<small>${shortDate(t.work_date)}</small>`,esc(t.location),`${t.clock_in?new Date(t.clock_in).toLocaleTimeString('en-GB',{timeZone:'Africa/Nairobi'}):'—'} / ${t.clock_out?new Date(t.clock_out).toLocaleTimeString('en-GB',{timeZone:'Africa/Nairobi'}):'—'}`,badge(t.status)+(t.review_required?'<small class="missing">Estimated attendance — review required</small>':''),leader()&&t.staff_id!==d().me.staff_id&&t.clock_in?button('attendance-correct','Correct with reason',t.attendance_id):'']),'Status');
  // Navigation step 6: the open tab of each page, so the page address can carry it.
- const tabOf=v=>v==='firms'?[settingsTab,'overview']:v==='finance'?[financeTab,'Invoices']:v==='communications'?[commsTab,'My Follow-ups']:v==='time'?[timeTab,'My HR']:null;
- function setTab(v,t){if(v==='firms')settingsTab=t;else if(v==='finance')financeTab=t;else if(v==='communications')commsTab=t;else if(v==='time')timeTab=t;}
- function taxList(){modal('Tax preparation & filing packs',taxCasesHtml());}
+ const tabOf=v=>v==='firms'?[settingsTab,'overview']:v==='finance'?[financeTab==='Payments'&&paymentTab!=='Receipts'?`Payments / ${paymentTab}`:financeTab,'Invoices']:v==='communications'?[commsTab,'My Follow-ups']:v==='time'?[peopleTab&&peopleTab!==Object.keys(peopleTabs[timeTab]||{})[0]?`${timeTab} / ${peopleTab}`:timeTab,'My HR']:null;
+ function setTab(v,t){if(v==='firms')settingsTab=t;else if(v==='finance'){const [section,payment]=t.split(' / ');financeTab=section;paymentTab=Object.hasOwn(paymentTabs,payment)?payment:'Receipts';}else if(v==='communications')commsTab=t;else if(v==='time'){const [tab,register]=t.split(' / ');timeTab=Object.hasOwn(peopleTabs,tab)?tab:'My HR';peopleTab=register||'';}}
+ function taxList(scope=null){
+  if(!ctx.readTaxCasePage){modal('Tax preparation & filing packs',taxCasesHtml(scope));return;}
+  taxListScope=scope;
+  modal('Tax preparation & filing packs','<section id="taxCaseModalPage" data-tax-case-page></section>');
+  taxCaseState(scope).open=true;
+  void paintTaxCasePage();
+ }
  // Navigation step 2 (11 Dec 2026): the same list is shown on the Tax & Returns page, so it is built once here.
  function taxCasesHtml(scope=null){const inScope=c=>!scope||(scope.kind==='project'?c.project_id===scope.id:d().projects.some(p=>p.project_id===c.project_id&&p.client_id===scope.id));const cases=s().tax_cases.filter(c=>ctx.filtered().projects.some(p=>p.project_id===c.project_id)&&inScope(c));return `${d().me.category_code!=='INTERN'?button('tax-new','+ New tax period'):''}<p class="muted section-space">Prepare and review each obligation for the client’s reporting period. The download is a staff filing pack with reconciliations and return-entry schedules. Staff still complete the current official KRA return and retain its acknowledgment and payment reference in the linked task. The ERP does not submit returns to KRA.</p>${cases.length?table(['Project','Obligation / period','ERP status','Action'],cases.map(c=>[esc(projectName(c.project_id)),`${esc(c.kind)}${c.amendment_no?` · <b>Amendment ${c.amendment_no}</b>`:''}<small>${shortDate(c.starts_on)} – ${shortDate(c.ends_on)}</small>`,badge(c.status),button('tax-open','Open filing pack',c.case_id)+(c.status==='Filed'&&d().me.category_code!=='INTERN'&&['PARTNER','MANAGER'].includes(d().me.category_code)&&!s().tax_cases.some(x=>x.project_id===c.project_id&&x.kind===c.kind&&x.starts_on===c.starts_on&&x.ends_on===c.ends_on&&(x.amendment_no||0)>(c.amendment_no||0))?button('tax-amend','Amend this filed return',c.case_id):'')])):'<div class="info section-space"><b>No tax periods yet</b><p>Create a period after confirming the client reporting dates and required source data. Until the inputs and reviews are complete, the tax position will be shown as Not ready.</p></div>'}`;}
  // Tax & Returns page (navigation step 2). Tax periods, KRA notices and the month's statutory due dates in one place.
  // Nothing here is new data: the periods are the same records as the filing-pack list, and the due dates come from the calendar.
- const TAX_DUE_KINDS=['kra','kra_suggested','return','payment'];let taxScope=null;
- const scopeClientName=()=>{if(!taxScope)return '';const cid=taxScope.kind==='client'?taxScope.id:d().projects.find(p=>p.project_id===taxScope.id)?.client_id;return d().clients.find(c=>c.client_id===cid)?.company_name||'';};
- function taxReturns(scope=null){const role=d().me.category_code,lead=['PARTNER','MANAGER'].includes(role);taxScope=scope;taxArea.refresh();const areaClient=scope?.kind==='client'?scope.id:scope?.kind==='project'?(d().projects.find(p=>p.project_id===scope.id)?.client_id||''):'';
+ let taxCaseRegister=null,taxListScope=null;
+ function taxCaseScopeKey(scope){return scope?`${scope.kind}.${scope.id}`:'';}
+ function taxCaseHost(){return $('#editor[open] #taxCaseModalPage')||$('#taxPeriodsCard[data-tax-case-page]');}
+ function taxCaseFilter(){return taxCaseHost()?.id==='taxCaseModalPage'?taxListScope:taxScope;}
+ function taxCaseState(filter=taxCaseFilter()){
+  const snapshot=d(),firm=ctx.firm()||null,scope=taxCaseScopeKey(filter);
+  if(taxCaseRegister?.snapshot!==snapshot||taxCaseRegister.firm!==firm||taxCaseRegister.scope!==scope){
+   taxCaseRegister={snapshot,firm,scope,open:false,page:0,query:'',data:null,pending:false,error:''};
+  }
+  return taxCaseRegister;
+ }
+ function invalidateTaxCasePage(){
+  if(taxCaseRegister)taxCaseRegister={...taxCaseRegister,data:null,pending:false,error:''};
+  taxArea?.refresh();
+ }
+ function taxCasePageHtml(filter){
+  const state=taxCaseState(filter),page=state.data;
+  if(!state.open)return `<h2>Tax periods and filing packs</h2>${button('tax-case-page-show','Show filing packs')}`;
+  const rows=(page?.rows||[]).map(record=>[
+   esc(record.project_name),`${esc(record.kind)}${record.amendment_no?` · Amendment ${record.amendment_no}`:''}<small>${shortDate(record.starts_on)} – ${shortDate(record.ends_on)}</small>`,
+   badge(record.status),`<a href="#taxcase=${esc(record.case_id)}" data-workspace-record>Open filing pack</a>`
+    +(record.status==='Filed'&&record.is_latest&&leader()?button('tax-amend','Amend this filed return',record.case_id):'')
+  ]);
+  const range=page?.rows.length?`${page.page*page.page_size+1}–${page.page*page.page_size+page.rows.length}`:'0';
+  return `<h2>Tax periods and filing packs</h2>
+   <form class="filters" data-tax-case-search><label>Search filing packs<input type="search" name="query" value="${esc(state.query)}" maxlength="150" placeholder="Client, project, period or status"></label><button type="submit">Search</button></form>
+   ${state.error?`<p role="alert">${esc(state.error)}</p>${button('tax-case-page-retry','Retry')}`:page?(rows.length?`<details open><summary>Filing pack records</summary>${table(['Project','Obligation / period','ERP status','Action'],rows)}</details>`:'<p>No matching filing packs.</p>')
+    +`<div class="actions" aria-label="Filing pack pages"><span>${range} of ${page.total} filing packs</span>${button('tax-case-page','Previous page',page.page-1,page.page===0?'disabled':'')}${button('tax-case-page','Next page',page.page+1,page.has_more?'':'disabled')}</div>`:'<p role="status">Loading filing packs…</p>'}`;
+ }
+ async function paintTaxCasePage(){
+  const host=taxCaseHost(),scope=taxCaseFilter();
+  if(!host)return;
+  const state=taxCaseState(scope);host.innerHTML=taxCasePageHtml(scope);
+  if(!state.open||state.pending||state.data||state.error)return;
+  state.pending=true;
+  try{
+   const result=await ctx.readTaxCasePage({page:state.page,query:state.query,firmId:state.firm,scope});
+   if(taxCaseRegister===state)state.data=result;
+  }catch(e){if(taxCaseRegister===state)state.error=e.message;}
+  finally{
+   state.pending=false;
+   const current=taxCaseHost();
+   if(current&&taxCaseScopeKey(taxCaseFilter())===state.scope&&taxCaseRegister===state&&d()===state.snapshot)current.innerHTML=taxCasePageHtml(scope);
+  }
+ }
+ const TAX_DUE_KINDS=['kra','kra_suggested','return','payment'];let taxScope=null,taxSnapshot=null,taxDuePage=0,taxDueRequest=null;
+ const scopeClientId=()=>taxScope?.kind==='client'?taxScope.id:taxScope?.kind==='project'?d().projects.find(p=>p.project_id===taxScope.id)?.client_id||null:null;
+ function taxReturns(scope=null){const role=d().me.category_code,lead=['PARTNER','MANAGER'].includes(role);if(taxSnapshot!==d()||taxCaseScopeKey(taxScope)!==taxCaseScopeKey(scope)){taxSnapshot=d();taxDuePage=0;taxArea?.refresh();}
+  taxScope=scope;const areaClient=scope?.kind==='client'?scope.id:scope?.kind==='project'?(d().projects.find(p=>p.project_id===scope.id)?.client_id||''):'';
   return `<section class="card" id="taxReturnsPage"><div class="section-head"><div><span class="eyebrow">WORK</span><h2>${esc(NAV_NAMES.tax)}</h2></div><div class="actions">${role!=='INTERN'?button('tax-new','+ New tax period'):''}${['PARTNER','MANAGER','SUPERVISOR','ASSISTANT'].includes(role)?button('kra-open','KRA notices')+button('internal-codes-open','Internal codes (iTax)'):''}${lead?button('duebacklog-open','Periods waiting for a KRA due date'):''}</div></div><p class="muted">Every tax period the firm is preparing, the KRA notices it has received, and what falls due with KRA this month. The ERP prepares filing packs; staff still file on iTax and keep the acknowledgment in the linked task.</p></section>
-  ${taxArea.shell(areaClient)}
+  ${taxArea?.shell(areaClient,ctx.readTaxLocation?.())||'<section class="card" id="taxAreaCard"><p role="status">Loading the tax working area…</p></section>'}
   <section class="card section-space" id="taxDueMonth" aria-live="polite"><h2>Due with KRA this month</h2><p class="muted">Loading this month's due dates…</p></section>
-  <section class="card section-space" id="taxPeriodsCard"><h2>Tax periods and filing packs</h2>${taxCasesHtml(scope)}</section>
+  <section class="card section-space" id="taxPeriodsCard" ${ctx.readTaxCasePage?'data-tax-case-page':''}>${ctx.readTaxCasePage?taxCasePageHtml(scope):`<h2>Tax periods and filing packs</h2>${taxCasesHtml(scope)}`}</section>
   <section class="card section-space"><h2>Payroll returns</h2><p class="muted">PAYE, P9 forms and the statutory payroll files are prepared from each client's payroll register, under the client's payroll work in ${esc(NAV_NAMES.projects)}.</p></section>`;}
- async function paintTaxDue(){void taxArea.paint();const box=$('#taxDueMonth');if(!box)return;
-  try{const r=await request({action:'calendar_read'});if(!$('#taxDueMonth'))return;
-   const days=(r.days||[]).map(x=>({date:x.date,items:(x.items||[]).filter(i=>TAX_DUE_KINDS.includes(i.kind)&&(!scopeClientName()||i.client===scopeClientName()))})).filter(x=>x.items.length),n=days.reduce((t,x)=>t+x.items.length,0),late=days.reduce((t,x)=>t+x.items.filter(i=>i.overdue).length,0);
-   box.innerHTML=`<h2>Due with KRA this month</h2><p class="muted">${n} item${n===1?'':'s'} in ${esc(r.month)}${late?`, <b>${late} overdue</b>`:''}. KRA dates marked "Not confirmed on iTax" are suggestions until someone checks them on iTax.</p>`+(n?calendarDays(days,esc):'<p class="muted">Nothing falls due with KRA this month.</p>');}
-  catch(e){const b=$('#taxDueMonth');if(b)b.innerHTML=`<h2>Due with KRA this month</h2><p class="error" role="alert">${esc(e.message)}</p>`;}}
+ async function paintTaxDue(){
+  if(taxArea)void taxArea.paint();void paintTaxCasePage();void paintTaxDeadlinePage();
+ }
+ async function paintTaxDeadlinePage(){
+  const element=$('#taxDueMonth');if(!element)return;
+  const pending={element,page:taxDuePage};taxDueRequest=pending;
+  try{
+   const r=await request({action:'calendar_read',kind:'tax',page:taxDuePage,client_id:scopeClientId(),firm_id:ctx.firm()||null});
+   if(taxDueRequest!==pending||$('#taxDueMonth')!==element)return;
+   const days=(r.days||[]).map(day=>({date:day.date,items:(day.items||[]).filter(item=>TAX_DUE_KINDS.includes(item.kind))})).filter(day=>day.items.length);
+   const visible=days.reduce((count,day)=>count+day.items.length,0);
+   const total=r.page===pending.page?r.count:visible;
+   const overdue=r.page===pending.page?r.overdue:days.reduce((count,day)=>count+day.items.filter(item=>item.overdue).length,0);
+   element.innerHTML=`<h2>Due with KRA this month</h2><p class="muted">${total} item${total===1?'':'s'} in ${esc(r.month)}${overdue?`, <b>${overdue} overdue</b>`:''}. KRA dates marked "Not confirmed on iTax" are suggestions until someone checks them on iTax.</p>`
+    +(visible?calendarDays(days,esc):'<p class="muted">No due dates on this page.</p>')
+    +(Number.isInteger(r.page)?`<div class="actions" aria-label="Tax deadline pages">${button('tax-deadline-page','Previous page',r.page-1,r.page===0?'disabled':'')}${button('tax-deadline-page','Next page',r.page+1,r.has_more?'':'disabled')}</div>`:'');
+  }catch(e){
+   if(taxDueRequest===pending&&$('#taxDueMonth')===element)element.innerHTML=`<h2>Due with KRA this month</h2><p class="error" role="alert">${esc(e.message)}</p>`;
+  }
+ }
+
  const bandInputs=(b={})=>`<div data-band-row class="filters"><label>Upper limit<input data-upper type="number" min="0" step="0.01" value="${b.upper??''}"></label><label>Rate %<input data-rate type="number" min="0" max="100" step="0.001" required value="${b.rate??''}"></label>${button('remove-band','Remove band')}</div>`;
  function editRate(id){const r=s().rates.find(x=>x.rate_id===id)||{},params=r.parameters||{};
   modal(id?'Edit draft rate':'Add dated tax rate',form(field('rate_key','Rate code *',r.rate_key||'','text','required')+field('label','Description / application *',r.label||'','text','required')+select('tax_type','Tax type *',['VAT','PAYE','Corporation tax','Individual income tax','Withholding tax','Levy'],r.tax_type||'VAT')+field('effective_from','Effective from *',date(r.effective_from)||today(),'date','required')+field('effective_to','Effective to *',date(r.effective_to)||today().slice(0,4)+'-12-31','date','required')+`<div id="rateValues" class="full"></div>`+field('source_url','Official source URL *',r.source_url||'','url','required')+area('source_note','Legal basis / applicability *',r.source_note||'',true)),f=>{const v=val(f),bands=[...document.querySelectorAll('[data-band-row]')].map(row=>({upper:row.querySelector('[data-upper]').value===''?null:Number(row.querySelector('[data-upper]').value),rate:Number(row.querySelector('[data-rate]').value)}));return request({action:'rate_save',...v,rate_id:id,revision:r.revision,parameters:['PAYE','Individual income tax'].includes(v.tax_type)?{bands,personal_relief:Number(v.personal_relief)}:{rate:Number(v.rate)}});});
   const renderValues=()=>{const kind=$('#editForm').elements.tax_type.value;$('#rateValues').innerHTML=['PAYE','Individual income tax'].includes(kind)?`<p>Enter cumulative upper limits in KES. Leave the last upper limit blank for the unlimited band. Use monthly values for PAYE and annual values for individual income tax.</p><div id="bands">${(params.bands||[{upper:null,rate:''}]).map(bandInputs).join('')}</div>${button('add-band','+ Add band')}${field('personal_relief','Personal relief per period',params.personal_relief??'','number','min="0" step="0.01" required')}`:field('rate','Rate % *',params.rate??'','number','required min="0" max="100" step="0.001"');};$('#editForm').elements.tax_type.onchange=renderValues;renderValues();
  }
- function editCommunication(id,letterMode=false){const c=s().communications.find(x=>x.communication_id===id)||{},isLetter=letterMode||c.channel==='Letter',requestId=crypto.randomUUID();
+ function editCommunication(id,letterMode=false){const c=communicationRecord(id)||{},isLetter=letterMode||c.channel==='Letter',requestId=crypto.randomUUID();
   modal(isLetter?(id?'Edit letter':'Create letter'):(id?'Edit communication':'Log communication'),form(
    `<p class="info full">${id?'Reference: '+esc(c.reference)+'. The client, firm and project remain linked to this record.':'A unique firm reference is generated when you save. Choose the client first so the firm, project and contact stay linked correctly.'}</p>`+
    select('client_id','Client *',clientOptions(),c.client_id)+select('firm_id','Handling firm *',[],c.firm_id)+select('project_id','Project (optional)',[],c.project_id)+select('contact_id','Recipient / client contact (optional)',[],c.contact_id)+
@@ -268,7 +619,11 @@ export function createSuiteUI(ctx){
    (!isLetter?field('meeting_link','Google Meet / Teams / Zoom link',c.meeting_link||'','url'):'')+select('status','Status',['Open','Waiting','Closed'],c.status||'Open')+area('details',isLetter?'Letter text *':'Details / meeting minutes *',c.details||'',true)+
    `<p class="muted full">${isLetter?'Saving opens the client letter and its private staff QR preview. The QR is not included in the printed client letter and does not apply an electronic signature.':'For a virtual meeting, paste its provider link. This records the communication without sending an invitation.'}</p>`,isLetter?'Save letter':'Save communication'),
    f=>request({action:'communication_save',...val(f),communication_id:id,revision:c.revision,request_id:requestId}),
-   async result=>{if(!isLetter)return;const savedId=id||result.communication_id,saved=s().communications.find(x=>x.communication_id===savedId);if(!saved)throw Error('The letter was saved. Refresh Letters and open it to view the staff QR.');commsTab='Letters';ctx.render();await request({action:'communication_qr',communication_id:savedId});showCommunication(saved);});
+   async result=>{
+    if(!isLetter)return;
+    const qr=await request({action:'communication_qr',communication_id:id||result.communication_id});
+    commsTab='Letters';ctx.render();await openReference(qr.opaque_reference);
+   });
   const frm=$('#editForm'),el=n=>frm.elements[n];
   for(const k of ['client_id','firm_id','signatory_id','channel','status'])el(k).required=true;
   el('details').maxLength=8000;
@@ -347,7 +702,9 @@ export function createSuiteUI(ctx){
   return `<div class="record-share" role="group" aria-label="Send and share">${button(kind+'-print','Print',id)}${button(kind==='invoice'?'invoice-pdf':kind==='credit'?'credit-pdf':kind==='priordoc'?'prior-print':kind+'-pdf',kind==='invoice'?'Download invoice PDF':'Download PDF',id)}${send?button(kind+'-email','Email',id)+button(kind+'-whatsapp','WhatsApp',id)+share:''}${extra}</div>${!send&&why?`<p class="muted">${esc(why)}</p>`:''}`;
  };
  const workflow=html=>html?`<h3 class="section-space">Actions</h3><div class="actions record-actions">${html}</div>`:'';
- function invoice(id){const i=s().invoices.find(i=>i.invoice_id===id);if(!i)throw Error('Refresh Finance & Billing and open the invoice again.');const f=d().firms.find(f=>f.firm_id===i.firm_id)||{},client=d().clients.find(c=>c.client_id===i.client_id),balance=round(Math.max(0,Number(i.total_amount)-Number(i.paid_amount||0)-Number(i.credited_amount||0)-Number(i.written_off_amount||0))),period=i.service_from?`${formatDay(String(i.service_from).slice(0,10))} to ${formatDay(String(i.service_to).slice(0,10))}${i.service_months?` · ${i.service_months} month${i.service_months===1?'':'s'}`:''}`:'Not set';
+ function invoice(id,record,related){
+  if(record)adoptFinanceRecord('invoice',record,related);
+  const i=s().invoices.find(i=>i.invoice_id===id);if(!i)throw Error('Refresh Finance & Billing and open the invoice again.');const f=d().firms.find(f=>f.firm_id===i.firm_id)||{},client=d().clients.find(c=>c.client_id===i.client_id),balance=invBalance(i),period=i.service_from?`${formatDay(String(i.service_from).slice(0,10))} to ${formatDay(String(i.service_to).slice(0,10))}${i.service_months?` · ${i.service_months} month${i.service_months===1?'':'s'}`:''}`:'Not set';
   const pays=s().payments.filter(p=>p.invoice_id===id),credits=(s().credit_notes||[]).filter(c=>c.invoice_id===id);
   const linked=[...pays.map(p=>[shortDate(p.payment_date),'Payment',`${esc(p.receipt_number)}<small>${esc(p.method)}${p.reference?' · '+esc(p.reference):''}</small>`,money(p.amount),button('payment-open','Open',p.payment_id)]),...credits.map(c=>[shortDate(c.credit_date),'Credit note',`${esc(c.credit_note_number||'Draft credit note')}<small>${esc(c.status)}</small>`,money(c.total_amount),button('credit-open','Open',c.credit_note_id)])];
   const send=i.status==='Posted';
@@ -368,20 +725,35 @@ export function createSuiteUI(ctx){
    +`<div class="record-facts">${fact('Date received',shortDate(p.payment_date))}${fact('Amount',money(p.amount))}${fact('Method',esc(p.method))}${fact('Reference',esc(p.reference||'—'))}${fact('Invoice',esc(inv.invoice_number||'—'))}${fact('Invoice balance',inv.invoice_id?money(invBalance(inv)):'—')}</div>`
    +shareBar('payment',id,{send:!p.reverses_id&&!reversed,why:'A reversed receipt is not sent to the client.'})
    +workflow((financeWrite()&&!p.reverses_id&&!reversed?button('payment-reverse','Reverse',p.payment_id,'class="danger"'):'')+(inv.invoice_id?button('invoice-view','Open invoice',inv.invoice_id):'')));}
- function priorOpen(id){const x=(priorList?.documents||[]).find(y=>y.doc_id===id);if(!x)throw Error('Refresh Finance & Billing and open the record again.');const left=Number(x.outstanding||0),pdf=x.kind!=='Payment'&&x.firm_id;
-  const receipts=(priorList?.receipts||[]).filter(r=>r.doc_id===id).map(r=>[shortDate(r.payment_date),`${esc(r.receipt_number)}<small>${esc(r.method)} · ${esc(r.reference)}</small>`,money(r.amount),button('prior-receipt-open','Open',r.receipt_id)]);
-  const receiptButton=x.kind==='Invoice'&&left>0&&priorList?.can_receipt&&x.firm_id?`<button type="button" class="primary" data-suite="prior-receipt" data-id="${esc(x.doc_id)}" data-client="${esc(x.client_id)}" data-ref="${esc(x.reference)}" data-left="${left}">Record receipt</button>`:'';
+ const priorDocuments=()=>[...(priorDetail?.snapshot===d()?priorDetail.documents:[]),...(priorList?.documents||[])];
+ const priorReceipts=()=>[...(priorDetail?.snapshot===d()?priorDetail.receipts:[]),...(priorList?.receipts||[])].filter((record,index,all)=>all.findIndex(r=>r.receipt_id===record.receipt_id)===index);
+ async function openPriorInvoicePageRecord(id){
+  const state=invoiceRegisterState();
+  const row=state.result?.rows.find(record=>(record.historical||record.origin==='historical'||record.origin==='historical_receipt')&&record.id===id);
+  if(!row)throw Error('Refresh the invoice register and reopen the invoice.');
+  const docId=row.source_id||id;
+  const result=await request({action:'prior_billing_client',client_id:row.client_id,doc_id:docId});
+  if(invoiceRegister!==state||d()!==state.snapshot||!$('[data-invoice-register]'))return;
+  const document=result.documents?.find(record=>record.doc_id===docId);
+  if(!document)throw Error('This invoice is unavailable.');
+  const identity={client_id:row.client_id,company_name:row.company_name};
+  priorDetail={snapshot:state.snapshot,documents:[{...document,...identity}],receipts:result.receipts.map(record=>({...record,...identity})),can_receipt:result.can_receipt};
+  if(row.origin==='historical_receipt')priorReceiptOpen(id);else priorOpen(id);
+ }
+ function priorOpen(id){const x=priorDocuments().find(y=>y.doc_id===id);if(!x)throw Error('Refresh Finance & Billing and open the record again.');const left=Number(x.outstanding||0),pdf=x.kind!=='Payment'&&x.firm_id;
+  const receipts=priorReceipts().filter(r=>r.doc_id===id).map(r=>[shortDate(r.payment_date),`${esc(r.receipt_number)}<small>${esc(r.method)} · ${esc(r.reference)}</small>`,money(r.amount),button('prior-receipt-open','Open',r.receipt_id)]);
+  const receiptButton=x.kind==='Invoice'&&left>0&&(priorDetail?.can_receipt??priorList?.can_receipt)&&x.firm_id?`<button type="button" class="primary" data-suite="prior-receipt" data-id="${esc(x.doc_id)}" data-client="${esc(x.client_id)}" data-ref="${esc(x.reference)}" data-left="${left}">Record receipt</button>`:'';
   modal(`${x.kind} ${x.reference}`,recordHead(`${esc(x.company_name)} · ${esc(x.firm_code||'Firm not given')} · from the previous system`,x.kind==='Invoice'?(left>0?'Posted':'Paid'):x.kind==='Credit note'?'Issued':'Received')
    +`<div class="record-facts">${fact('Date',shortDate(x.doc_date))}${x.due_date?fact('Due date',shortDate(x.due_date)):''}${fact('Total',money(x.total_amount))}${x.kind==='Invoice'?fact('Still owed',money(left)):''}${x.reverses_reference?fact('Against',esc(x.reverses_reference)):''}${x.method?fact('Method',esc(x.method)):''}</div>`
    +`<p class="muted">Brought over from the previous system. It keeps its original number and is part of the client's statement and balance. Invoice PDFs show current and earlier outstanding balances separately. It is never sent to KRA or counted in VAT here.</p>`
    +(pdf?shareBar('priordoc',id,{send:true}):'<p class="muted">The previous system gave no document for this payment; it is listed for the running balance.</p>')
    +workflow(receiptButton+button('prior-client','All previous-system billing for this client',x.client_id))
    +(receipts.length?`<h3 class="section-space">Receipts recorded here</h3>${table(['Date','Receipt','Amount',''],receipts)}`:''));}
- function priorReceiptOpen(id){const r=(priorList?.receipts||[]).find(y=>y.receipt_id===id);if(!r)throw Error('Refresh Finance & Billing and open the receipt again.');
+ function priorReceiptOpen(id){const r=priorReceipts().find(y=>y.receipt_id===id);if(!r)throw Error('Refresh Finance & Billing and open the receipt again.');
   modal(`Receipt ${r.receipt_number}`,recordHead(`${esc(r.company_name)} · ${esc(firmName(r.firm_id))}`,r.reverses_id?'Reversal':r.reversed?'Reversed':'Received')
    +`<div class="record-facts">${fact('Date received',shortDate(r.payment_date))}${fact('Amount',money(r.amount))}${fact('Method',esc(r.method))}${fact('Reference',esc(r.reference||'—'))}${fact('Previous-system invoice',esc(r.invoice_reference))}</div>`
    +shareBar('priorreceipt',id,{send:!r.reverses_id&&!r.reversed,why:'A reversed receipt is not sent to the client.'})
-   +workflow((!r.reverses_id&&!r.reversed&&priorList?.can_receipt?`<button type="button" class="danger" data-suite="prior-receipt-reverse" data-id="${esc(r.receipt_id)}" data-client="${esc(r.client_id)}" data-ref="${esc(r.receipt_number)}">Reverse</button>`:'')+button('prior-open','Open invoice',r.doc_id)));}
+   +workflow((!r.reverses_id&&!r.reversed&&(priorDetail?.can_receipt??priorList?.can_receipt)?`<button type="button" class="danger" data-suite="prior-receipt-reverse" data-id="${esc(r.receipt_id)}" data-client="${esc(r.client_id)}" data-ref="${esc(r.receipt_number)}">Reverse</button>`:'')+button('prior-open','Open invoice',r.doc_id)));}
  // What each kind of record needs to be printed, downloaded or sent.
  function shareRecord(kind,id){
   if(kind==='invoice'){const i=s().invoices.find(x=>x.invoice_id===id);if(!i)throw Error('Refresh Finance & Billing and open the invoice again.');const f=d().firms.find(x=>x.firm_id===i.firm_id)||{};
@@ -394,12 +766,12 @@ export function createSuiteUI(ctx){
     warn:c.status==='Issued'&&!c.etims_credit_note_no?'No eTIMS number is recorded on this credit note, so its PDF is marked not recorded on eTIMS. Record the eTIMS number first unless the client has agreed to receive it as it is.':'',
     text:{number:c.credit_note_number,clientName:clientName(c.client_id),firmName:d().firms.find(x=>x.firm_id===c.firm_id)?.legal_name||firmName(c.firm_id),amount:c.total_amount,invoiceNumber:inv.invoice_number},
     pdf:async()=>pdfFromBase64(await request({action:'credit_note_pdf',credit_note_id:id}))};}
-  if(kind==='payment'||kind==='priorreceipt'){const prior=kind==='priorreceipt',p=prior?(priorList?.receipts||[]).find(x=>x.receipt_id===id):s().payments.find(x=>x.payment_id===id);if(!p)throw Error('Refresh Finance & Billing and open the receipt again.');
+  if(kind==='payment'||kind==='priorreceipt'){const prior=kind==='priorreceipt',p=prior?priorReceipts().find(x=>x.receipt_id===id):s().payments.find(x=>x.payment_id===id);if(!p)throw Error('Refresh Finance & Billing and open the receipt again.');
    const inv=prior?{client_id:p.client_id,invoice_number:p.invoice_reference}:s().invoices.find(i=>i.invoice_id===p.invoice_id)||{},f=d().firms.find(x=>x.firm_id===p.firm_id)||{},cname=prior?p.company_name:clientName(inv.client_id);
    return {client_id:inv.client_id,firm_id:p.firm_id,project_id:inv.project_id,label:'receipt',number:p.receipt_number,warn:'',
     text:{number:p.receipt_number,clientName:cname,firmName:f.legal_name||firmName(p.firm_id),amount:p.amount,date:formatDay(String(p.payment_date).slice(0,10)),invoiceNumber:inv.invoice_number,method:p.method,reference:p.reference},
     pdf:async()=>pdfFromBase64(await request({action:prior?'prior_billing_pdf':'receipt_pdf',...(prior?{receipt_id:id}:{payment_id:id})}))};}
-  const x=(priorList?.documents||[]).find(y=>y.doc_id===id);if(!x)throw Error('Refresh Finance & Billing and open the record again.');
+  const x=priorDocuments().find(y=>y.doc_id===id);if(!x)throw Error('Refresh Finance & Billing and open the record again.');
   return {client_id:x.client_id,firm_id:x.firm_id,label:x.kind.toLowerCase(),number:x.reference,warn:'',
    text:{number:x.reference,clientName:x.company_name,firmName:d().firms.find(f=>f.firm_id===x.firm_id)?.legal_name||x.firm_code||'',amount:x.total_amount,dueDate:x.due_date?formatDay(String(x.due_date).slice(0,10)):'',balance:x.kind==='Invoice'?Number(x.outstanding||0):x.total_amount,invoiceNumber:x.reverses_reference,paymentInstructions:d().firms.find(f=>f.firm_id===x.firm_id)?.payment_instructions},
    messageKind:x.kind==='Credit note'?'credit':'invoice',
@@ -408,8 +780,8 @@ export function createSuiteUI(ctx){
  const messageKind=(kind,r)=>r.messageKind||(kind==='invoice'?'invoice':kind==='credit'?'credit':'receipt');
  // Email and WhatsApp: the ERP prepares the message and the PDF and opens the staff member's own app. Once they
  // confirm it went, the send is recorded in Communications (outgoing, closed) so it shows on the client timeline.
- function sendRecord(kind,id,channel){
-  const r=shareRecord(kind,id),people=clientRecipients(s().contacts,r.client_id).filter(c=>channel==='Email'?c.email_address:c.phone_number);
+ function sendRecord(kind,id,channel,contacts=s().contacts){
+  const r=shareRecord(kind,id),people=clientRecipients(contacts,r.client_id).filter(c=>channel==='Email'?c.email_address:c.phone_number);
   const first=people[0],msg=shareMessage(messageKind(kind,r),{...r.text,contactName:first?.full_name,money});
   const label=channel==='Email'?'email':'WhatsApp';
   modal(`Send ${r.label} ${r.number} by ${label}`,form(
@@ -439,7 +811,7 @@ export function createSuiteUI(ctx){
   $('#financeSentNo').onclick=()=>$('#editor').close();
   const yes=$('#financeSentYes');if(yes)yes.onclick=async e=>{e.currentTarget.disabled=true;try{await request({action:'communication_save',client_id:r.client_id,firm_id:r.firm_id,project_id:r.project_id||'',contact_id:sent.contact_id||'',channel,direction:'Outgoing',communication_date:today(),subject:`${r.label[0].toUpperCase()+r.label.slice(1)} ${r.number} sent`.slice(0,200),purpose:`${r.label[0].toUpperCase()+r.label.slice(1)} sent to the client by ${channel==='Email'?'email':'WhatsApp'} (${sent.to}).`.slice(0,1000),details:sent.text.slice(0,8000),status:'Closed',signatory_id:d().me.staff_id,request_id:crypto.randomUUID()});$('#editor').close();await load();notice(`Recorded in Communications: ${r.label} ${r.number} sent by ${channel==='Email'?'email':'WhatsApp'}.`);}catch(error){$('#editorNotice').textContent=error.message;e.currentTarget.disabled=false;}};
  }
- function invoiceNew(existing=null){modal(existing?'Edit draft invoice':'New draft invoice',form(`<p class="info full">Client and issuing firm are inherited from the selected project. Review the signed fee terms, current billing milestone and due date before posting. Fees carry VAT at 16%; disbursements are not VATable. Posting assigns the permanent invoice number.</p>`+select('project_id','Project / client / handling firm *',projectOptions())+`<p class="info full" id="invoiceClient"></p>`+field('description','Narration (printed on the invoice) *','','text','required')+field('service_from','Service period from','','date')+field('service_to','Service period to','','date')+field('invoice_date','Invoice date *',today(),'date','required')+field('due_date','Due date *',today(),'date','required')+field('external_reference','Previous-system reference (optional)')+(existing?'':field('inactive_client_reason','Reason, only if the client is Inactive or Dormant (Manager or Partner)','','text','minlength="10" maxlength="1000"'))+`<label class="full"><input type="checkbox" name="confirm_not_duplicate"> Not a duplicate: tick only if the system warns that this period is already invoiced and this is a different charge.</label>`+`<div class="full"><div id="invoiceLines">${lineInputs()}</div>${button('add-line','+ Add line')+button('add-unbilled-costs','+ Add unbilled costs for this client')}<p class="info" id="invoiceTotals"></p></div>`),f=>request({...val(f),...(existing?{action:'invoice_edit',invoice_id:existing.invoice_id,revision:existing.revision}:{action:'invoice_save'}),confirm_not_duplicate:f.has('confirm_not_duplicate'),request_id:crypto.randomUUID(),lines:[...document.querySelectorAll('[data-invoice-line]')].map(row=>Object.fromEntries([...row.querySelectorAll('[data-line]')].map(i=>[i.dataset.line,i.type==='checkbox'?String(i.checked):i.value])))}));const f=$('#editForm'),project=f.elements.project_id;
+ function invoiceNew(existing=null){financeForm(existing?'Edit draft invoice':'New draft invoice',form(`<p class="info full">Client and issuing firm are inherited from the selected project. Review the signed fee terms, current billing milestone and due date before posting. Fees carry VAT at 16%; disbursements are not VATable. Posting assigns the permanent invoice number.</p>`+select('project_id','Project / client / handling firm *',projectOptions())+`<p class="info full" id="invoiceClient"></p>`+field('description','Narration (printed on the invoice) *','','text','required')+field('service_from','Service period from','','date')+field('service_to','Service period to','','date')+field('invoice_date','Invoice date *',today(),'date','required')+field('due_date','Due date *',today(),'date','required')+field('external_reference','Previous-system reference (optional)')+(existing?'':field('inactive_client_reason','Reason, only if the client is Inactive or Dormant (Manager or Partner)','','text','minlength="10" maxlength="1000"'))+`<label class="full"><input type="checkbox" name="confirm_not_duplicate"> Not a duplicate: tick only if the system warns that this period is already invoiced and this is a different charge.</label>`+`<div class="full"><div id="invoiceLines">${lineInputs()}</div>${button('add-line','+ Add line')+button('add-unbilled-costs','+ Add unbilled costs for this client')}<p class="info" id="invoiceTotals"></p></div>`),f=>request({...val(f),...(existing?{action:'invoice_edit',invoice_id:existing.invoice_id,revision:existing.revision}:{action:'invoice_save'}),confirm_not_duplicate:f.has('confirm_not_duplicate'),request_id:crypto.randomUUID(),lines:[...document.querySelectorAll('[data-invoice-line]')].map(row=>Object.fromEntries([...row.querySelectorAll('[data-line]')].map(i=>[i.dataset.line,i.type==='checkbox'?String(i.checked):i.value])))}));const f=$('#editForm'),project=f.elements.project_id;
   if(existing){
    if(!Array.from(project.options).some(o=>o.value===existing.project_id))project.add(new project.ownerDocument.defaultView.Option(projectName(existing.project_id),existing.project_id));
    project.value=existing.project_id;project.disabled=true;
@@ -561,10 +933,16 @@ export function createSuiteUI(ctx){
   // A rejected upload that staged no rows still blocks the period. This lists it with a one-step removal (the same removal as the Documents list; file, rows and history stay in Archived sources).
   const rejectedUploadsPanel=(list,c)=>{if(!list?.length||!['Draft','Returned'].includes(c.status))return '';return `<section class="info section-space"><h3>Rejected uploads holding no rows</h3><p>Every row of these uploads was rejected, so nothing was staged from them. They still count as rejected rows and block this period. Remove one if a corrected file replaced it. The file and its history stay in Archived sources.</p>${table(['File','Sheet','Rejected rows','Action'],list.map(x=>[esc(x.file_name),esc(x.sheet_name||x.dataset||''),String(x.rejected_count),button('tax-remove-rejected','Remove this upload',x.document_id)]))}</section>`;};
   async function taxOpen(id){
-   const r=await request({action:'tax_read',case_id:id}),c=r.case,annual=['Company','Individual','Partnership'].includes(c.kind),sa=r.source_application,kraReturn=c.kind==='Company'?'IT2C · Company income tax return':c.kind==='Partnership'?'IT2P · Partnership income tax return':c.kind==='Individual'?(r.profile?.residency==='Non-resident'?'ITNR · Individual non-resident return':'IT1 · Individual resident return'):c.kind==='VAT'?'VAT3 · VAT return':c.kind==='PAYE'?'PAYE return':`${c.kind} · applicable KRA workflow`;
+   const snapshot=d(),address=ctx.currentHash?.();
+   const r=await request({action:'tax_read',case_id:id,source_page:taxPage}),c=r.case,annual=['Company','Individual','Partnership'].includes(c.kind),sa=r.source_application,kraReturn=c.kind==='Company'?'IT2C · Company income tax return':c.kind==='Partnership'?'IT2P · Partnership income tax return':c.kind==='Individual'?(r.profile?.residency==='Non-resident'?'ITNR · Individual non-resident return':'IT1 · Individual resident return'):c.kind==='VAT'?'VAT3 · VAT return':c.kind==='PAYE'?'PAYE return':`${c.kind} · applicable KRA workflow`;
    const saPanel=annual&&sa?`<section class="info section-space"><h3>Annual Source & Application of Funds</h3><p>Calculated from posted annual opening balances and journals. This supports the tax review and trial-balance check; it does not approve a tax claim or prove source completeness.</p><p><b>${sa.balanced?'Balanced to the annual trial balance':'Review required'}</b> · Sources ${money(sa.source_total)} · Applications ${money(sa.application_total)} · Difference ${money(sa.difference)} · Closing TB difference ${money(sa.trial_balance_difference)} · Opening TB difference ${money(sa.opening_trial_balance_difference)} · Tie-out ${money(sa.tie_out_difference)}</p>${table(['Side','Schedule line','KES'],[...sa.sources.map(x=>['Source',esc(x.label),money(x.amount)]),...sa.applications.map(x=>['Application',esc(x.label),money(x.amount)]),...(sa.memo||[]).map(x=>['Memo',esc(x.label),money(x.amount)]),['Control','Total sources',money(sa.source_total)],['Control','Total applications',money(sa.application_total)],['Control','Sources less applications',money(sa.difference)],['Control','Closing trial-balance difference',money(sa.trial_balance_difference)],['Control','Opening trial-balance difference',money(sa.opening_trial_balance_difference)],['Control','Source / application tie-out',money(sa.tie_out_difference)]])}<h4>Supporting documents checklist</h4>${table(['Document','ERP applicability','Status','Evidence'],(sa.requirements||[]).map(x=>[esc(x.label),x.required?'Required by ledger activity':'No matching ledger activity recorded',esc(x.status||'Check applicability'),esc(x.file_name||'')]))}<details><summary>Account-level trace</summary>${table(['Side / line','Code','Account','Opening KES','Closing KES','Debit movement','Credit movement','Schedule amount'],[...sa.sources,...sa.applications,...(sa.memo||[])].flatMap(x=>x.accounts.map(a=>[esc(x.section+' · '+x.label),esc(a.code),esc(a.name),money(a.opening),money(a.closing),money(a.movement_debit),money(a.movement_credit),money(a.amount)])))}</details><p class="muted">${esc(sa.basis)}</p></section>`:annual?'<section class="info section-space"><h3>Annual Source & Application of Funds</h3><p><b>Not ready</b> — set up the exact client financial-year ledger and post the opening balances and journals before calculating this schedule.</p></section>':'';
    const creditPanel=await credits.panel(c,r.credits_claimed);
-   modal(`${c.kind} review · ${projectName(c.project_id)}`,`${r.result.testing_only||c.result.testing_only?'<p class="info"><b>TESTING — NOT FOR FILING</b><br>This calculation uses provisional testing rates.</p>':''}${c.amendment_no?`<p class="info"><b>Amendment ${c.amendment_no}</b> of the filed return. Reason: ${esc(c.amendment_reason||'')}</p>`:''}<p>${shortDate(c.starts_on)} – ${shortDate(c.ends_on)} · ${badge(c.status)}${r.self_approval?` <span class="badge warn">Partner self-approval</span><small>Locked by ${esc(r.self_approval.partner_name||'')} without an independent reviewer. Reason: ${esc(r.self_approval.reason||'')}</small>`:''}</p><p><b>Suggested KRA return:</b> ${esc(kraReturn)}. Confirm the official version for this tax period.</p>${sourceChecklistPanel(r.source_checklist,{esc})}${rejectedUploadsPanel(r.rejected_uploads,c)}<div class="info"><b>Next step:</b> ${r.result.testing_only||c.result.testing_only?'Testing data only — do not file.':c.status==='Filed'?'ERP filing status is recorded. Confirm the KRA acknowledgment and PRN are saved in the linked task.':c.status==='Locked'?'Manager-reviewed pack. Complete the current KRA return separately, validate it, then save its acknowledgment and PRN in the linked task.':'Complete the preparation and independent review before filing.'} The ERP download is a working pack, not an official KRA return or receipt.</div><div class="actions">${['Draft','Returned'].includes(c.status)&&c.prepared_by===d().me.staff_id?button('tax-edit','Edit computation',id)+button('tax-submit','Submit for review',id):''}${c.status==='Submitted'&&editor()&&c.prepared_by!==d().me.staff_id?button('tax-approve','Review / lock',id):''}${c.status==='Submitted'&&r.self_approval_available?button('tax-approve','Lock as Partner self-approval',id):''}${c.status==='Locked'&&editor()?button('tax-workflow','Open task filing workflow',id):''}${button('tax-finding','+ Add finding',id)}${(()=>{const cid=d().projects.find(x=>x.project_id===c.project_id)?.client_id;return cid?button('internal-code','Internal Code',cid):'';})()}${button('tax-export','Download filing pack',id)}${c.kind==='VAT'&&['Locked','Filed'].includes(c.status)?button('tax-vat3','Download VAT3 schedules',id):''}${c.kind==='TOT'&&['Locked','Filed'].includes(c.status)?button('tax-tot3','Download TOT3 workings',id):''}</div>${r.issues.length?`<div class="info"><b>Not ready — resolve these inputs and controls before treating any amount as tax due</b><ul>${r.issues.map(i=>`<li>${esc(i)}</li>`).join('')}</ul></div>`:'<p class="badge good">Control checks complete</p>'}${saPanel}${creditPanel}${snapshotsView({snapshots:r.snapshots,staffName})}<h3 class="section-space">Applicable client / tax rules</h3><p>${r.profile?esc(r.profile.entity_type+' · '+r.profile.residency+' · '+r.profile.regime):'Client tax profile needs verification.'}</p>${table(['Rule','Dates','Parameters'],(r.applied_rates||[]).map(x=>[esc(x.rate_key),`${shortDate(x.effective_from)} – ${shortDate(x.effective_to)}`,esc(JSON.stringify(x.parameters))]))}<h3 class="section-space">Calculated position</h3>${r.issues.length?'<p class="info"><b>Not ready</b> — required source inputs, posted ledger balances or review controls are incomplete. No tax due should be inferred from a zero or partial preview.</p>':table(['Metric','Value'],Object.entries(c.status==='Locked'||c.status==='Filed'?c.result:r.result).filter(([k,v])=>!Array.isArray(v)).map(([k,v])=>[esc(k.replaceAll('_',' ')),typeof v==='number'?money(v):esc(v)]))}${!r.issues.length&&r.result.employees?table(['Employee','Taxable','PAYE','Source PAYE','Difference'],r.result.employees.map(e=>[esc(e.name),money(e.taxable),money(e.paye),money(e.source_paye),money(e.variance)])):''}<h3 class="section-space">Source-row review (${r.rows.length})</h3>${leader()&&r.rows.some(x=>x.dataset==='Non-eTIMS')?`<p>${button('tax-legal-bases','Non-eTIMS legal bases',id)}</p>`:''}${['Draft','Returned'].includes(c.status)&&editor()?`<div class="actions import-bulk-actions"><label><input type="checkbox" id="taxPickAll"> Select rows on this page</label><span id="taxPickCount" role="status">0 selected</span>${button('tax-bulk','Confirm decision',id,'id="taxConfirmDecision" disabled')}</div>`:''}${table(['','Dataset / row','Invoice date / client VAT month','Reference / description','VAT','Decision','Action'],r.rows.slice(taxPage*100,(taxPage+1)*100).map(x=>[['Draft','Returned'].includes(c.status)&&editor()&&!x.is_split_parent&&x.dataset!=='POS'?`<input type="checkbox" data-tax-pick="${esc(x.row_id)}" aria-label="Select source row ${esc(x.source_row)}">`:'',`${esc(x.dataset)} · ${x.source_row}`,`${shortDate(x.normalized.date)}<small>Client VAT month ${shortDate(x.normalized.return_month||x.normalized.date)}</small>`,`${esc(x.normalized.invoice||x.normalized.reference||'')}<small>${esc(x.normalized.description||x.normalized.party||'')}</small>`,money(x.normalized.vat),esc(x.decision||'Unreviewed')+(x.source_revision!==x.revision?'<small>Review required</small>':'')+(x.prior_period_credit?(x.credit_check_current?'<small>Prior-period credit · Supervisor check recorded</small>':'<small>Prior-period credit · Supervisor check needed</small>'):''),['Draft','Returned'].includes(c.status)&&editor()?button('tax-row','Review',x.row_id):'']))}<div class="actions">${taxPage>0?button('tax-prev','Previous rows',id):''}${(taxPage+1)*100<r.rows.length?button('tax-next','Next rows',id):''}</div><p class="muted">Page ${taxPage+1}. All rows are included in control totals and export.</p><h3>Findings</h3>${table(['Finding','Status','Action'],r.findings.map(f=>[esc(f.summary),badge(f.status),f.status==='Open'&&editor()?button('finding-resolve','Resolve',f.finding_id):esc(f.resolution||'')]))}`,null,null,{onBack:taxList});
+   if(d()!==snapshot||ctx.currentHash?.()!==address)return;
+   const sourceRows=r.source_page?r.rows:r.rows.slice(taxPage*25,(taxPage+1)*25);
+   const sourceTotal=r.source_page?.total??r.rows.length;
+   const hasNonEtims=r.source_page?.has_non_etims??r.rows.some(x=>x.dataset==='Non-eTIMS');
+   const moreRows=r.source_page?.has_more??(taxPage+1)*25<sourceTotal;
+   modal(`${c.kind} review · ${projectName(c.project_id)}`,`${r.result.testing_only||c.result.testing_only?'<p class="info"><b>TESTING — NOT FOR FILING</b><br>This calculation uses provisional testing rates.</p>':''}${c.amendment_no?`<p class="info"><b>Amendment ${c.amendment_no}</b> of the filed return. Reason: ${esc(c.amendment_reason||'')}</p>`:''}<p>${shortDate(c.starts_on)} – ${shortDate(c.ends_on)} · ${badge(c.status)}${r.self_approval?` <span class="badge warn">Partner self-approval</span><small>Locked by ${esc(r.self_approval.partner_name||'')} without an independent reviewer. Reason: ${esc(r.self_approval.reason||'')}</small>`:''}</p><p><b>Suggested KRA return:</b> ${esc(kraReturn)}. Confirm the official version for this tax period.</p>${sourceChecklistPanel(r.source_checklist,{esc})}${rejectedUploadsPanel(r.rejected_uploads,c)}<div class="info"><b>Next step:</b> ${r.result.testing_only||c.result.testing_only?'Testing data only — do not file.':c.status==='Filed'?'ERP filing status is recorded. Confirm the KRA acknowledgment and PRN are saved in the linked task.':c.status==='Locked'?'Manager-reviewed pack. Complete the current KRA return separately, validate it, then save its acknowledgment and PRN in the linked task.':'Complete the preparation and independent review before filing.'} The ERP download is a working pack, not an official KRA return or receipt.</div><div class="actions">${['Draft','Returned'].includes(c.status)&&c.prepared_by===d().me.staff_id?button('tax-edit','Edit computation',id)+button('tax-submit','Submit for review',id):''}${c.status==='Submitted'&&editor()&&c.prepared_by!==d().me.staff_id?button('tax-approve','Review / lock',id):''}${c.status==='Submitted'&&r.self_approval_available?button('tax-approve','Lock as Partner self-approval',id):''}${c.status==='Locked'&&editor()?button('tax-workflow','Open task filing workflow',id):''}${button('tax-finding','+ Add finding',id)}${(()=>{const cid=d().projects.find(x=>x.project_id===c.project_id)?.client_id;return cid?button('internal-code','Internal Code',cid):'';})()}${button('tax-export','Download filing pack',id)}${c.kind==='VAT'&&['Locked','Filed'].includes(c.status)?button('tax-vat3','Download VAT3 schedules',id):''}${c.kind==='TOT'&&['Locked','Filed'].includes(c.status)?button('tax-tot3','Download TOT3 workings',id):''}</div>${r.issues.length?`<div class="info"><b>Not ready — resolve these inputs and controls before treating any amount as tax due</b><ul>${r.issues.map(i=>`<li>${esc(i)}</li>`).join('')}</ul></div>`:'<p class="badge good">Control checks complete</p>'}${saPanel}${creditPanel}${snapshotsView({snapshots:r.snapshots,staffName})}<h3 class="section-space">Applicable client / tax rules</h3><p>${r.profile?esc(r.profile.entity_type+' · '+r.profile.residency+' · '+r.profile.regime):'Client tax profile needs verification.'}</p>${table(['Rule','Dates','Parameters'],(r.applied_rates||[]).map(x=>[esc(x.rate_key),`${shortDate(x.effective_from)} – ${shortDate(x.effective_to)}`,esc(JSON.stringify(x.parameters))]))}<h3 class="section-space">Calculated position</h3>${r.issues.length?'<p class="info"><b>Not ready</b> — required source inputs, posted ledger balances or review controls are incomplete. No tax due should be inferred from a zero or partial preview.</p>':table(['Metric','Value'],Object.entries(c.status==='Locked'||c.status==='Filed'?c.result:r.result).filter(([k,v])=>!Array.isArray(v)).map(([k,v])=>[esc(k.replaceAll('_',' ')),typeof v==='number'?money(v):esc(v)]))}${!r.issues.length&&r.result.employees?table(['Employee','Taxable','PAYE','Source PAYE','Difference'],r.result.employees.map(e=>[esc(e.name),money(e.taxable),money(e.paye),money(e.source_paye),money(e.variance)])):''}<h3 class="section-space">Source-row review (${sourceTotal})</h3>${leader()&&hasNonEtims?`<p>${button('tax-legal-bases','Non-eTIMS legal bases',id)}</p>`:''}${['Draft','Returned'].includes(c.status)&&editor()?`<div class="actions import-bulk-actions"><label><input type="checkbox" id="taxPickAll"> Select rows on this page</label><span id="taxPickCount" role="status">0 selected</span>${button('tax-bulk','Confirm decision',id,'id="taxConfirmDecision" disabled')}</div>`:''}${table(['','Dataset / row','Invoice date / client VAT month','Reference / description','VAT','Decision','Action'],sourceRows.map(x=>[['Draft','Returned'].includes(c.status)&&editor()&&!x.is_split_parent&&x.dataset!=='POS'?`<input type="checkbox" data-tax-pick="${esc(x.row_id)}" aria-label="Select source row ${esc(x.source_row)}">`:'',`${esc(x.dataset)} · ${x.source_row}`,`${shortDate(x.normalized.date)}<small>Client VAT month ${shortDate(x.normalized.return_month||x.normalized.date)}</small>`,`${esc(x.normalized.invoice||x.normalized.reference||'')}<small>${esc(x.normalized.description||x.normalized.party||'')}</small>`,money(x.normalized.vat),esc(x.decision||'Unreviewed')+(x.source_revision!==x.revision?'<small>Review required</small>':'')+(x.prior_period_credit?(x.credit_check_current?'<small>Prior-period credit · Supervisor check recorded</small>':'<small>Prior-period credit · Supervisor check needed</small>'):''),['Draft','Returned'].includes(c.status)&&editor()?button('tax-row','Review',x.row_id):'']))}<div class="actions">${taxPage>0?button('tax-prev','Previous rows',id):''}${moreRows?button('tax-next','Next rows',id):''}</div><p class="muted">Page ${taxPage+1}. All rows are included in control totals and export.</p><h3>Findings</h3>${table(['Finding','Status','Action'],r.findings.map(f=>[esc(f.summary),badge(f.status),f.status==='Open'&&editor()?button('finding-resolve','Resolve',f.finding_id):esc(f.resolution||'')]))}`,null,null,{onBack:()=>taxList({kind:'project',id:c.project_id})});
   $('#editorBody')._tax=r;
   const all=$('#taxPickAll');
   if(all){
@@ -593,6 +971,54 @@ export function createSuiteUI(ctx){
  const employeeInputs=(e={})=>`<fieldset data-employee class="full"><legend>Employee</legend><div class="form-grid">${[['name','Employee name','text'],['gross','Cash gross salary KES','number'],['taxable_benefits','Taxable benefits KES','number'],['other_pension','Other registered pension contribution','number'],['mortgage_interest','Qualifying mortgage interest','number'],['postretirement_medical','Registered post-retirement medical contribution','number'],['insurance_premium','Qualifying insurance premium','number'],['approved_exemption','Approved exemption amount','number'],['source_paye','P10 PAYE','number'],['evidence_reference','Relief / exemption evidence','text']].map(([k,l,t])=>`<label>${l}<input data-value="${k}" type="${t}" value="${esc(e[k]??(t==='number'?0:''))}" ${t==='number'?'min="0" step="0.01" required':k==='name'?'required':''}></label>`).join('')}<label><input data-value="resident" type="checkbox" ${e.resident!==false?'checked':''}>Resident personal relief applies</label><details class="full"><summary>Different statutory contribution bases</summary><p>Leave blank to use cash gross salary. Explain any different base.</p>${[['pensionable_pay','NSSF pensionable pay'],['shif_base','SHIF gross base'],['housing_levy_base','Housing levy gross base']].map(([k,l])=>`<label>${l}<input data-value="${k}" type="number" min="0" step="0.01" value="${e[k]??''}"></label>`).join('')}<label>Basis explanation<input data-value="base_reason" value="${esc(e.base_reason||'')}"></label></details></div></fieldset>`;
  const partnerInputs=(e={})=>`<div data-partner class="filters"><label>Partner name<input data-name value="${esc(e.name||'')}" required></label><label>Profit share %<input data-share type="number" min="0" max="100" step="0.0001" value="${e.share??100}" required></label></div>`;
  async function act(action,id,b){
+  if(action==='invoice-register-page'||action==='invoice-register-retry'){
+   const state=invoiceRegisterState();
+   if(action==='invoice-register-page'){const page=Number(id);if(!Number.isInteger(page)||page<0||page>10000)return;state.page=page;}
+   invalidateInvoicePage();ctx.render();return;
+  }
+  if(action==='tax-deadline-page'){
+   const page=Number(id);if(Number.isInteger(page)&&page>=0&&page<=10000){taxDuePage=page;await paintTaxDeadlinePage();}
+   return;
+  }
+  if(['tax-case-page-show','tax-case-page','tax-case-page-retry'].includes(action)){
+   const state=taxCaseState();state.open=true;
+   if(action==='tax-case-page'){const page=Number(id);if(!Number.isInteger(page)||page<0||page>10000)return;state.page=page;}
+   invalidateTaxCasePage();await paintTaxCasePage();return;
+  }
+  if(action==='prior-invoice-page-open'){await openPriorInvoicePageRecord(id);return;}
+  if(action==='finance-payment-tab'){if(Object.hasOwn(paymentTabs,id)){paymentTab=id;ctx.render();}return;}
+  if((action==='credit-open'||action==='payment-open')&&ctx.openRecordLink){
+   await ctx.openRecordLink(action==='credit-open'?'creditnote':'receipt',id);return;
+  }
+  const pagedFinance=ctx.readExactFinanceRecord&&Array.isArray(d().workspace_sections);
+  const exactKind=pagedFinance&&Object.hasOwn(financeRecordActions,action)?financeRecordActions[action]:null;
+  let recipients;
+  if(exactKind){
+   const includeContacts=/-(?:email|whatsapp)$/.test(action);
+   const result=await ctx.readExactFinanceRecord(exactKind,id,{includeContacts});
+   adoptFinanceRecord(exactKind,result.record,result.related);
+   if(includeContacts)recipients=result.related?.contacts||[];
+  }
+  if(action==='hr-register'){
+   if(Object.hasOwn(peopleTabs[timeTab],id)){peopleTab=id;ctx.render();}
+   return;
+  }
+  if(action==='people-page'||action==='people-retry'){
+   const state=getPeoplePage();
+   if(action==='people-page'){const page=Number(id);if(!Number.isInteger(page)||page<0||page>10000)return;state.page=page;}
+   invalidatePeoplePage();ctx.render();return;
+  }
+  if(action==='communications-page'||action==='communications-retry'){
+   const state=getCommunicationPage();
+   if(action==='communications-page'){const page=Number(id);if(!Number.isInteger(page)||page<0||page>10000)return;state.page=page;}
+   invalidateCommunicationPage();ctx.render();return;
+  }
+  const pagedCommunication=Boolean(id&&action.startsWith('communication-')&&communicationRecord(id));
+  if((action==='communication-new'||action==='letter-new'||action==='communication-edit'&&pagedCommunication)&&ctx.ensureWorkspaceSection)await ctx.ensureWorkspaceSection('contact_register');
+  const registerGroup=exactKind||(pagedFinance&&standaloneFinanceActions.has(action))||pagedCommunication||(action==='invoice-view'&&ctx.openRecordLink)||action==='tax-amend'||['communication-new','letter-new'].includes(action)||($('[data-people-page]')&&/^(leave-|attendance-|credential-|clock-)/.test(action))?null:sectionForSuiteAction(action);
+  if(registerGroup&&ctx.ensureWorkspaceSection)await ctx.ensureWorkspaceSection(registerGroup,{persistForView:true});
+  if(ctx.ensureWorkspaceSection&&registerGroup==='kyc_detail_register')await Promise.all(['client_status_register','document_register'].map(section=>ctx.ensureWorkspaceSection(section,{persistForView:true})));
+  if(ctx.ensureWorkspaceSection&&(registerGroup==='communications_registers'||/^share-/.test(String(action))))await ctx.ensureWorkspaceSection('contact_register',{persistForView:true});
   if(await taxConfig.handle(action,id))return;
   if(await aup.handle(action,id))return;
   if(await kra.handle(action,id))return;
@@ -623,7 +1049,7 @@ export function createSuiteUI(ctx){
   if(await resources.handle(action))return;
   if(await internalCodes.handle(action,id))return;
   if(await credits.handle(action,id))return;
-  if(await frame.handle(action,id))return;if(await settingsHub.handle(action,id))return;if(await myApprovals.handle(action,id)){if(action==='ap-approve-selected'&&myApprovals.approved()){frame.refresh();ctx.render();}return;}if(await ownerMatrix.handle(action,id))return;if(await stmtReview.handle(action,id))return;if(action==='settings-tab'){settingsTab=id;if(id==='overview'){frame.refresh();myApprovals.refresh();}ctx.render();return;}if(action==='finance-tab'){financeTab=id;ctx.render();return;}if(action==='comms-tab'){commsTab=id;ctx.render();return;}if(action==='hr-tab'){timeTab=id;ctx.render();return;}
+  if(await frame.handle(action,id))return;if(await settingsHub.handle(action,id))return;if(await myApprovals.handle(action,id)){if(action==='ap-approve-selected'&&myApprovals.approved()){frame.refresh();ctx.render();}return;}if(await ownerMatrix.handle(action,id))return;if(await stmtReview.handle(action,id))return;if(action==='settings-tab'){settingsTab=id;if(id==='overview')frame.refresh();ctx.render();return;}if(action==='finance-tab'){financeTab=id;paymentTab='Receipts';ctx.render();return;}if(action==='comms-tab'){commsTab=id;ctx.render();return;}if(action==='hr-tab'&&Object.hasOwn(peopleTabs,id)){timeTab=id;peopleTab='';ctx.render();return;}
   if(action==='remove-invoice-line'){if($('#invoiceLines').children.length>1)b.closest('[data-invoice-line]').remove();invoiceTotals();return;}
   if(action==='add-unbilled-costs'){
    const pid=currentProject(),project=(d().projects||[]).find(x=>x.project_id===pid);if(!project){notice('Choose the project first.');return;}
@@ -652,7 +1078,7 @@ export function createSuiteUI(ctx){
    const existing=action==='invoice-edit'?s().invoices.find(i=>i.invoice_id===id):null;
    if(action==='invoice-edit'&&existing?.status!=='Draft')throw Error('Open a current draft invoice to edit.');
    invoiceNew(existing);return;
-  }if(action==='invoice-view'){invoice(id);return;}
+  }if(action==='invoice-view'){if(ctx.openRecordLink)await ctx.openRecordLink('invoice',id);else invoice(id);return;}
   if(action==='invoice-pdf'){savePdf(await request({action:'invoice_pdf',invoice_id:id}));return;}
   if(action==='firm-logo'){firmLogo(id);return;}
   if(action==='fee-new'){recurringFeeNew();return;}
@@ -679,13 +1105,13 @@ export function createSuiteUI(ctx){
    const remain=n=>{let net=Number(lines[n].net);for(const o of s().credit_notes||[])if(o.invoice_id===i.invoice_id&&o.status!=='Void'&&(!c||o.credit_note_id!==c.credit_note_id))for(const l of o.lines||[])if(l.line_no===n)net-=Number(l.net);return round(net);};
    const mine=n=>(c?.lines||[]).find(l=>l.line_no===n)?.net||'';
    const rows=lines.map((l,n)=>field('net_'+n,`Line ${n+1} · ${clean(l.description)} (up to ${money(remain(n))} before VAT)`,mine(n),'number',remain(n)>0?`min="0" max="${remain(n)}" step="0.01"`:'disabled')).join('');
-   modal(edit?'Edit credit note':'Credit note · '+i.invoice_number,form(`<p class="info full">Invoice ${esc(i.invoice_number)} · ${esc(clientName(i.client_id))} · total ${money(i.total_amount)} · client still owes ${money(invBalance(i))}. The credit note cannot be issued for more than the client still owes; reverse a payment first if the invoice has been paid. VAT follows each credited line.</p>`+select('reason_code','Reason *',['Billing error','Service not delivered','Fee agreed down','Duplicate invoice','Other'].map(x=>[x,x]),c?.reason_code||'Billing error')+area('reason','Explain the reason *',c?.reason||'',true)+field('credit_date','Credit note date',c?String(c.credit_date).slice(0,10):today(),'date',`required min="${String(i.invoice_date).slice(0,10)}" max="${today()}"`)+select('scope','What to credit',[['whole','The whole uncredited invoice'],['lines','Only the amounts entered below']],c?'lines':'whole')+rows,'Save credit note'),f=>{
+   financeForm(edit?'Edit credit note':'Credit note · '+i.invoice_number,form(`<p class="info full">Invoice ${esc(i.invoice_number)} · ${esc(clientName(i.client_id))} · total ${money(i.total_amount)} · client still owes ${money(invBalance(i))}. The credit note cannot be issued for more than the client still owes; reverse a payment first if the invoice has been paid. VAT follows each credited line.</p>`+select('reason_code','Reason *',['Billing error','Service not delivered','Fee agreed down','Duplicate invoice','Other'].map(x=>[x,x]),c?.reason_code||'Billing error')+area('reason','Explain the reason *',c?.reason||'',true)+field('credit_date','Credit note date',c?String(c.credit_date).slice(0,10):today(),'date',`required min="${String(i.invoice_date).slice(0,10)}" max="${today()}"`)+select('scope','What to credit',[['whole','The whole uncredited invoice'],['lines','Only the amounts entered below']],c?'lines':'whole')+rows,'Save credit note'),f=>{
     const v=val(f),open=lines.map((l,n)=>({line_no:n,net:Number(v['net_'+n]||0),rem:remain(n)})).filter(x=>x.rem>0),body=v.scope==='whole'?open.map(x=>({line_no:x.line_no,full:true})):open.filter(x=>x.net>0).map(x=>({line_no:x.line_no,net:x.net}));
     return request({action:'credit_note_save',...(edit?{credit_note_id:id,revision:c.revision}:{invoice_id:id,request_id:crypto.randomUUID()}),reason_code:v.reason_code,reason:v.reason,credit_date:v.credit_date,lines:body});});return;}
   if(action==='credit-pdf'){savePdf(await request({action:'credit_note_pdf',credit_note_id:id}));return;}
   if(action==='credit-open'){creditOpen(id);return;}if(action==='payment-open'){paymentOpen(id);return;}if(action==='prior-open'){priorOpen(id);return;}if(action==='prior-receipt-open'){priorReceiptOpen(id);return;}
   {const share=/^(invoice|credit|payment|priorreceipt|priordoc)-(print|pdf|email|whatsapp|share)$/.exec(action);if(share){const [,kind,op]=share;
-   if(op==='email'||op==='whatsapp'){sendRecord(kind,id,op==='email'?'Email':'WhatsApp');return;}
+   if(op==='email'||op==='whatsapp'){sendRecord(kind,id,op==='email'?'Email':'WhatsApp',recipients);return;}
    const r=shareRecord(kind,id),file=await r.pdf();
    if(op==='print'){printBlob(file.blob);return;}if(op==='pdf'){downloadBlob(file.blob,file.fileName);return;}
    const m=shareMessage(messageKind(kind,r),{...r.text,money});try{await sharePdf(file.blob,file.fileName,{title:m.subject,text:m.body});}catch(error){if(error?.name!=='AbortError')throw Error('This device could not share the PDF. Use Email or WhatsApp instead.');}return;}}
@@ -723,11 +1149,11 @@ export function createSuiteUI(ctx){
   if(action==='prior-receipt-reverse'){modal('Reverse receipt '+(b.dataset.ref||''),form('<label class="full">Reason *<textarea name="reason" required minlength="10" maxlength="500"></textarea></label>','Reverse receipt'),f=>request({action:'prior_receipt_reverse',receipt_id:id,reason:f.get('reason'),request_id:crypto.randomUUID()}),()=>{priorList=null;setTimeout(()=>priorClient(b.dataset.client),20);});return;}
   if(action==='letter-new'){editCommunication(null,true);return;}
   if(action==='communication-new'||action==='communication-edit'){editCommunication(id||null);return;}
-  if(action==='communication-view'||action==='communication-qr'){const c=s().communications.find(x=>x.communication_id===id);if(!c)throw Error('Refresh the workspace and reopen this communication.');if(c.channel==='Letter')await request({action:'communication_qr',communication_id:id});showCommunication(c);return;}
-  if(action==='letter-issue'){const c=s().communications.find(x=>x.communication_id===id);if(!c)return;modal('Issue letter '+c.reference,form(`<p class="full">Issuing places the letter on the ${esc(firmName(c.firm_id))} letterhead with the letter-details QR, records you as issuer and <b>locks the subject, purpose, body, date, addressee and signatory</b>. Check them first; a change after issue needs a new letter.</p><label class="full"><input type="checkbox" name="confirm" required> I have checked the letter and it is final.</label>`,'Issue and download PDF'),async()=>{const x=await request({action:'communication_issue',communication_id:c.communication_id,revision:c.revision});savePdf(x);return x;});return;}
+  if(action==='communication-view'||action==='communication-qr'){const c=communicationRecord(id);if(!c)throw Error('Refresh the workspace and reopen this communication.');if(c.channel==='Letter')await request({action:'communication_qr',communication_id:id});showCommunication(c);return;}
+  if(action==='letter-issue'){const c=communicationRecord(id);if(!c)return;modal('Issue letter '+c.reference,form(`<p class="full">Issuing places the letter on the ${esc(firmName(c.firm_id))} letterhead with the letter-details QR, records you as issuer and <b>locks the subject, purpose, body, date, addressee and signatory</b>. Check them first; a change after issue needs a new letter.</p><label class="full"><input type="checkbox" name="confirm" required> I have checked the letter and it is final.</label>`,'Issue and download PDF'),async()=>{const x=await request({action:'communication_issue',communication_id:c.communication_id,revision:c.revision});savePdf(x);return x;});return;}
   if(action==='letter-pdf'){const x=await request({action:'communication_letter_pdf',communication_id:id});savePdf(x);return;}
-  if(action==='qr-letter-download'){const c=s().communications.find(x=>x.communication_id===id);if(!c||c.channel!=='Letter')throw Error('Letter QR codes are available for letters only.');const q=letterDetailsQr(letterText(c)),url=URL.createObjectURL(new Blob([q.svg],{type:'image/svg+xml'})),a=document.createElement('a');a.href=url;a.download=c.reference.replaceAll('/','_')+'_LETTER_QR.svg';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);return;}
-  if(action==='qr-download'){const c=s().communications.find(x=>x.communication_id===id);if(!c||c.channel!=='Letter')throw Error('Staff QR codes are available for letters only.');await request({action:'communication_qr',communication_id:id});const q=communicationQr(c.opaque_reference,location.origin),url=URL.createObjectURL(new Blob([q.svg],{type:'image/svg+xml'})),a=document.createElement('a');a.href=url;a.download=c.reference.replaceAll('/','_')+'_STAFF_QR.svg';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);return;}
+  if(action==='qr-letter-download'){const c=communicationRecord(id);if(!c||c.channel!=='Letter')throw Error('Letter QR codes are available for letters only.');const q=letterDetailsQr(letterText(c)),url=URL.createObjectURL(new Blob([q.svg],{type:'image/svg+xml'})),a=document.createElement('a');a.href=url;a.download=c.reference.replaceAll('/','_')+'_LETTER_QR.svg';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);return;}
+  if(action==='qr-download'){const c=communicationRecord(id);if(!c||c.channel!=='Letter')throw Error('Staff QR codes are available for letters only.');await request({action:'communication_qr',communication_id:id});const q=communicationQr(c.opaque_reference,location.origin),url=URL.createObjectURL(new Blob([q.svg],{type:'image/svg+xml'})),a=document.createElement('a');a.href=url;a.download=c.reference.replaceAll('/','_')+'_STAFF_QR.svg';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);return;}
   if(action==='qr-copy'){const input=$('#editorBody .qr-actions input[readonly]');if(!input)throw Error('Open the letter preview before copying its staff link.');try{await navigator.clipboard.writeText(input.value);notice('Staff-only ERP link copied. Sign-in and record permission are still required.');}catch{input.focus();input.select();notice('Select and copy the staff-only ERP link. Sign-in and record permission are still required.',true);}return;}
   if(action==='import-clients'||action==='import-staff'){await master(action==='import-clients'?'Clients':'Staff');return;}
   if(action==='compliance'){compliance(id);return;}if(action==='kyc-upload'){ctx.upload({client_id:id,category:'Permanent File'});return;}if(action==='engagement'){await engagement(id);return;}if(action==='project-team'){await projectTeam(id);return;}if(action==='project-team-add'||action==='project-team-remove'){await projectTeamChange(action,id,b);return;}if(action==='engagement-upload'){const p=d().projects.find(x=>x.project_id===id);ctx.upload({client_id:p.client_id,firm_id:p.handling_firm_id,project_id:id,category:'Signed Engagement Letters'});return;}
@@ -760,10 +1186,10 @@ export function createSuiteUI(ctx){
   if(action==='clock-in'){const r=await request({action:'presence_heartbeat'}),clock=r.server_time?new Intl.DateTimeFormat('en-GB',{timeZone:'Africa/Nairobi',dateStyle:'medium',timeStyle:'medium'}).format(new Date(r.server_time))+' EAT':'Recorded by the server when you confirm';actionForm('Clock in now','<p class="info full">Clock-in time is set automatically by the server when you confirm. You do not enter a time.</p><p class="full"><b>Current system time:</b> '+esc(clock)+'</p>'+select('location','Work location',['Nairobi office','Bungoma office','Kisii office','Client site','Remote'],'Nairobi office')+area('reason','Reason if late / location note'),'clock',{operation:'in'},'Clock in now');return;}
   if(action==='clock-out'){actionForm('Clock out now','<p class="info full">Clock-out uses the current server time automatically. Break minutes come from Take break / Resume work. Manager corrections remain a separate audited action.</p>','clock',{operation:'out'},'Clock out now');return;}
   if(action==='leave-new'){actionForm('Request leave',select('leave_type','Leave type',['Annual','Sick','Study','Maternity / Paternity'],'Annual')+field('starts_on','First day',today(),'date','required')+field('ends_on','Last day',today(),'date','required')+area('reason','Reason *','',true)+'<p class="info full">Any overlap with 15 January–30 April requires Partner review. Working-day counts exclude weekends; public holidays and leave entitlement must be checked by the reviewer.</p>','leave_request');return;}
-  if(action==='leave-review'){const l=s().leave.find(x=>x.leave_id===id);modal('Review leave',form(`<p>${esc(staffName(l.staff_id))} · ${shortDate(l.starts_on)} – ${shortDate(l.ends_on)}</p>`+select('status','Decision',['Approved','Rejected'],'Approved')+area('review_note','Review / cover arrangements * (at least 10 characters)','',true)+check('capacity_acknowledged','I have checked fieldwork assignments and arranged cover')),f=>request({action:'leave_review',...val(f),leave_id:id,revision:l.revision,capacity_acknowledged:f.has('capacity_acknowledged')}));return;}
-  if(action==='attendance-correct'){const t=s().attendance.find(x=>x.attendance_id===id);actionForm('Approve attendance correction',field('clock_out','Correct clock-out · include +03:00 offset *',date(t.work_date)+'T17:00:00+03:00','text','required')+area('reason','Correction reason *','',true),'attendance_correct',{attendance_id:id,revision:t.revision});return;}
+  if(action==='leave-review'){const l=findPeopleRow('leave','leave_id',id);if(!l)throw Error('Reopen the leave entry to review it.');modal('Review leave',form(`<p>${esc(staffName(l.staff_id))} · ${shortDate(l.starts_on)} – ${shortDate(l.ends_on)}</p>`+select('status','Decision',['Approved','Rejected'],'Approved')+area('review_note','Review / cover arrangements * (at least 10 characters)','',true)+check('capacity_acknowledged','I have checked fieldwork assignments and arranged cover')),f=>request({action:'leave_review',...val(f),leave_id:id,revision:l.revision,capacity_acknowledged:f.has('capacity_acknowledged')}));return;}
+  if(action==='attendance-correct'){const t=findPeopleRow('attendance','attendance_id',id);if(!t)throw Error('Reopen the attendance entry to correct it.');actionForm('Approve attendance correction',field('clock_out','Correct clock-out · include +03:00 offset *',date(t.work_date)+'T17:00:00+03:00','text','required')+area('reason','Correction reason *','',true),'attendance_correct',{attendance_id:id,revision:t.revision});return;}
   if(action==='credential-new'){actionForm('Add credential / CPD',select('credential_type','Type',['CPA paper','ICPAK membership','CPD','Degree','Induction'],'CPD')+field('description','Description *','','text','required')+select('status','Status',['In progress','Passed','Expired'],'Passed')+field('issue_date','Earned / issued',today(),'date','required')+field('expiry_date','Expiry (if applicable)','','date')+field('cpd_hours','CPD hours',0,'number','min="0" step="0.25"')+field('evidence_reference','Certificate / evidence reference *','','text','required'),'credential_add');return;}
-  if(action==='credential-verify'){const c=s().credentials.find(x=>x.credential_id===id);actionForm('Verify credential',`<p>${esc(c.description)} · ${esc(c.evidence_reference)}</p>`,'credential_verify',{credential_id:id,revision:c.revision},'Confirm verified');return;}
+  if(action==='credential-verify'){const c=findPeopleRow('credentials','credential_id',id);if(!c)throw Error('Reopen the credential to verify it.');actionForm('Verify credential',`<p>${esc(c.description)} · ${esc(c.evidence_reference)}</p>`,'credential_verify',{credential_id:id,revision:c.revision},'Confirm verified');return;}
   if(action==='roster'||action==='performance'){const opts=d().assignments.map(a=>[a.project_id+'|'+a.staff_id,projectName(a.project_id)+' · '+staffName(a.staff_id)]);modal(action==='roster'?'Schedule fieldwork':'Engagement feedback',form(select('assignment','Project team member',opts)+(action==='roster'?field('starts_on','From',today(),'date','required')+field('ends_on','Through',today(),'date','required')+field('allocation_percentage','Allocation %',100,'number','required min="1" max="100"'):field('technical_score','Technical knowledge · 1–5',3,'number','required min="1" max="5"')+field('punctuality_score','Punctuality · 1–5',3,'number','required min="1" max="5"')+field('workpaper_score','Working paper quality · 1–5',3,'number','required min="1" max="5"')+area('comments','Feedback *','',true))),f=>{const [project_id,staff_id]=String(f.get('assignment')).split('|');return request({action:action==='roster'?'roster_save':'performance_add',...val(f),project_id,staff_id});});return;}
   if(action==='ticket-new'){actionForm('New support ticket',field('subject','Subject *','','text','required')+select('category','Category',['IT','Audit software','Tax','Billing','Client documents','Attendance'],'IT')+select('priority','Priority',['Low','Medium','High','Critical'],'Medium')+select('project_id','Related project',projectOptions())+select('assigned_to','Support reviewer',[...new Map(d().candidates.filter(x=>['PARTNER','MANAGER','SUPERVISOR'].includes(x.category_code)).map(x=>[x.staff_id,x.full_name])).entries()])+area('description','Issue and assistance needed *','',true),'ticket_add');return;}
   if(action==='ticket'){const r=await request({action:'ticket_read',ticket_id:id}),t=r.ticket;actionForm('Ticket ALC-'+t.ticket_number,`<p><b>${esc(t.subject)}</b></p><p>${esc(t.description)}</p><div class="full">${r.replies.map(x=>`<p><b>${esc(staffName(x.staff_id))}</b>: ${esc(x.message)}</p>`).join('')}</div>`+select('status','Status',['Open','In progress','Pending requester','Resolved','Closed'],t.status)+area('message','Reply *','',true),'ticket_reply',{ticket_id:id,revision:t.revision});return;}
@@ -778,9 +1204,15 @@ export function createSuiteUI(ctx){
   if(action==='tax-open'){taxPage=0;await taxOpen(id);return;}if(action==='tax-next'||action==='tax-prev'){taxPage+=action==='tax-next'?1:-1;await taxOpen(id);return;}
   if(action==='tax-remove-rejected'){const t=$('#editorBody')._tax,up=(t?.rejected_uploads||[]).find(x=>x.document_id===id),caseId=t?.case?.case_id;if(!up||!caseId){notice('That upload is no longer listed. Refresh and try again.',true);return;}
    modal('Remove rejected upload',form(`<p class="info full"><b>${esc(up.file_name)}</b><br>All ${esc(String(up.rejected_count))} row(s) were rejected and nothing was staged from it. This removes it from the active list and from this period's rejected-row count. The file and its history remain in Archived sources.</p><label class="full">Why is this upload being removed? *<textarea name="reason" required minlength="3" maxlength="1000" placeholder="For example, replaced by the corrected file"></textarea></label><label class="full"><input name="confirm_remove" type="checkbox" required> I confirm a corrected file replaces this upload, or it is not needed.</label>`,'Remove this upload'),f=>request({action:'document_archive',document_id:id,reason:f.get('reason'),confirmed:f.has('confirm_remove')}),async()=>{notice('Removed from the active list. It stays in Archived sources.');await taxOpen(caseId);});return;}
-  if(action==='tax-edit'){taxEdit(id,$('#editorBody')._tax||await request({action:'tax_read',case_id:id}));return;}
+  if(action==='tax-edit'){
+   const [computation]=await Promise.all([
+    $('#editorBody')._tax||request({action:'tax_read',case_id:id}),
+    ctx.ensureWorkspaceSection?.('document_register')
+   ]);
+   taxEdit(id,computation);return;
+  }
   if(action==='tax-submit'||action==='tax-approve'||action==='tax-file'){const r=await request({action:'tax_read',case_id:id}),c=r.case;actionForm(action==='tax-submit'?'Submit tax case':action==='tax-file'?'Record actual filing date':'Review tax case',action==='tax-submit'?'<p>Submit the complete computation and source review for Supervisor / Manager review.</p>'+area('return_note','Return note for the reviewer * (at least 10 characters: what the return covers, anything to look at)','',true):action==='tax-file'?field('filing_date','Actual filing date *',today(),'date','required'):(c.return_note?`<p class="info full"><b>Preparer’s return note:</b> ${esc(c.return_note)}</p>`:'')+(c.prepared_by===d().me.staff_id?`<p class="info full">${esc(SELF_APPROVAL_WARNING)} The firm’s Sole Practitioner Exemption is on and you are its only active Partner, so you may lock this return yourself. You cannot return it to yourself.</p>`+select('status','Decision',['Locked'],'Locked')+area('review_note','Review conclusion *','',true)+area('self_approval_reason','Partner override: why no other Manager or Partner can review this return (20+ characters) *','',true):select('status','Decision',['Locked','Returned'],'Locked')+area('review_note','Review conclusion / return reason *','',true)),action==='tax-approve'?'tax_review':action.replace('-','_'),{case_id:id,revision:c.revision});return;}
-  if(action==='tax-amend'){const c=s().tax_cases.find(x=>x.case_id===id);actionForm('Amend a filed return',`<p class="info full">The filed return and its source rows (eTIMS uploads, bank statements) are never reopened or edited. This starts a new, numbered amendment draft linked to it that holds adjustments only. It needs its own review, written client approval and filing record (iTax acknowledgment or an approved exception).</p>`+area('reason','What is being corrected, and why? *','',true),'tax_amend',{case_id:id},'Start amendment');return;}
+  if(action==='tax-amend'){actionForm('Amend a filed return',`<p class="info full">The filed return and its source rows (eTIMS uploads, bank statements) are never reopened or edited. This starts a new, numbered amendment draft linked to it that holds adjustments only. It needs its own review, written client approval and filing record (iTax acknowledgment or an approved exception).</p>`+area('reason','What is being corrected, and why? *','',true),'tax_amend',{case_id:id},'Start amendment');return;}
   if(action==='tax-legal-bases'&&leader()){await taxConfig.openLegalBases(()=>taxOpen(id));return;}
   if(action==='tax-bulk'){
    const rows=$('#editorBody')._tax.rows;
@@ -830,7 +1262,27 @@ export function createSuiteUI(ctx){
   if(b.dataset.suite==='reference-download'){const blob=await request({action:'reference_download',reference_id:b.dataset.id},{blob:true}),u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=b.dataset.name||'Reference_document';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);}
  }catch(error){notice(error.message,true);}});
  document.addEventListener('click',async e=>{const b=e.target.closest('[data-suite]');if(!b||b.dataset.suite==='master-preview')return;try{b.disabled=true;await act(b.dataset.suite,b.dataset.id,b);}catch(err){if($('#editor').open)$('#editorNotice').textContent=err.message;else notice(err.message,true);}finally{b.disabled=false;}});
+ document.addEventListener('submit',e=>{
+  if(e.target.matches?.('[data-communications-page-search]')){
+   e.preventDefault();const state=getCommunicationPage();state.query=String(new FormData(e.target).get('query')||'').trim();state.page=0;
+   invalidateCommunicationPage();ctx.render();return;
+  }
+  if(e.target.matches?.('[data-tax-case-search]')){
+   e.preventDefault();const state=taxCaseState();state.query=String(new FormData(e.target).get('query')||'').trim();state.page=0;
+   invalidateTaxCasePage();void paintTaxCasePage();return;
+  }
+  if(!e.target.matches?.('[data-invoice-register-search]'))return;
+  e.preventDefault();const state=invoiceRegisterState();
+  state.query=String(new FormData(e.target).get('query')||'').trim();state.page=0;
+  invoiceRegister={...state,result:null,pending:false,error:''};ctx.render();
+ });
  // Finance & Billing search: narrows the open list by number, client, firm or reference without reloading.
  document.addEventListener('input',e=>{const box=e.target.closest?.('[data-finance-search]');if(!box)return;const q=box.value.trim().toLowerCase(),list=box.closest('.finance-area')?.querySelector('[data-finance-list]');if(!list)return;for(const tr of list.tBodies[0].rows)tr.hidden=!!q&&!String(tr.dataset.search||'').includes(q);});
- return {docReview,chat,finance,communications,settings,hr,button,taxList,taxReturns,paintTaxDue,myApprovalsCard:()=>myApprovals.card(),ownerMatrixCard:()=>ownerMatrix.card(),tabOf,setTab,reviewImportRows,openReference,kra,incoming,forensic,deadlines};
+ function openTaxReference(id){taxPage=0;return taxOpen(id);}
+ function openFinanceReference(kind,id,record,related){
+  adoptFinanceRecord(kind,record,related);
+  return kind==='creditnote'?creditOpen(id):paymentOpen(id);
+ }
+ return {docReview,chat,finance,paintFinance,invalidateInvoicePage,communications,prepareCommunications,paintCommunications,invalidateCommunicationPage,settings,hr,paintPeople,invalidatePeoplePage,button,taxList,taxReturns,prepareTaxArea,paintTaxDue,invalidateTaxCasePage,openTaxReference,myApprovalsCard:()=>myApprovals.card(),ownerMatrixCard:()=>ownerMatrix.card(),tabOf,setTab,reviewImportRows,openFinanceReference,openReference,openInvoiceReference:invoice,kra,incoming,forensic,deadlines};
 }
+

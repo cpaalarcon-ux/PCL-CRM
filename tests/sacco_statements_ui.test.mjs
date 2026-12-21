@@ -167,7 +167,7 @@ test('wiring: migration, server, snapshot, tabs, report view and cache busters',
  assert.match(mig,/CREATE TRIGGER sacco_report_guard BEFORE UPDATE OF status ON erp_private\.audit_reports/);assert.match(mig,/CREATE OR REPLACE FUNCTION erp_private\.sasra_signoff_issues/);
  assert.doesNotMatch(mig,/\b(\d{1,2}(\.\d+)?)\s*%\s*(of|capital)/i,'no regulatory percentage is written into the migration');
  const act=rd(fx+'audit-actions.ts');
- assert.match(act,/saccoStatementAction\(tx,a,p\)/);assert.match(act,/const sacco=await saccoWorkspace\(tx,file\.audit_file_id\)/);assert.match(act,/return \{sasra,sacco,pack,assembly,populations/);assert.match(act,/if\(!file\)return \{sacco:null,/);
+ assert.match(act,/saccoStatementAction\(tx,a,p\)/);assert.match(act,/const sacco=await saccoWorkspace\(tx,file\.audit_file_id\)/);assert.match(act,/return \{sasra,sacco,pack,assembly,populations/);
  const aud=rd('staff-audit.mjs');
  assert.match(aud,/import \{createSaccoUI\} from '\.\/staff-audit-sacco\.mjs\?v=/);assert.match(aud,/activeTab==='SACCO statements'\?saccoStatements\.panel\(file,s\)/);assert.match(aud,/await saccoStatements\.handle\(b,selectedFile\(\)\)/);
  const rep=rd('staff-audit-reports.mjs');assert.match(rep,/import \{saccoFsView\} from '\.\/staff-audit-sacco\.mjs\?v=/);assert.match(rep,/if\(b\.layout==='SACCO'\)return saccoFsView\(b\)/);

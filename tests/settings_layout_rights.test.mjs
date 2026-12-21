@@ -5,7 +5,7 @@ const L=await import('../staff-settings-layout.mjs');
 const button=(a,l,id='',x='')=>`<button type="button" data-su="${a}" data-id="${id}" ${x}>${l}</button>`;
 
 test('every Settings card sits on exactly one tab and none is dropped',()=>{
- const suite=rd('staff-suite.mjs'),m=suite.match(/const pieces=\{([\s\S]*?)\};\n  const panels/)[1];
+ const suite=rd('staff-suite.mjs'),m=suite.match(/const pieces=\{([\s\S]*?)\};\n  const active/)[1];
  const keys=[...m.matchAll(/(?:^|[,\n ])([a-zA-Z]+Card|settingsHub):/g)].map(x=>x[1]);
  assert.equal(new Set(keys).size,keys.length);assert.ok(keys.length>=15,'all cards kept: '+keys.length);
  const tabs=new Set(L.SETTINGS_TABS.map(t=>t.code));
@@ -49,5 +49,5 @@ test('tabs with nothing to configure say so; every tab has a breadcrumb',()=>{
  assert.match(html,/Payroll components .* are not configured here yet/);assert.match(html,/does not file on the KRA or eTIMS portals/);
  assert.equal((html.match(/class="muted settings-crumb"/g)||[]).length,L.SETTINGS_TABS.length);
  assert.match(html,/Settings → Upload &amp; Export Templates/);
- const suite=rd('staff-suite.mjs');assert.match(suite,/panels\.access\+=rightsView/);
+ const suite=rd('staff-suite.mjs');assert.match(suite,/if\(active==='access'\)panel\+=rightsView/);
 });

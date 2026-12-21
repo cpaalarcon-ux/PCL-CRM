@@ -10,7 +10,7 @@ name: Staging backend deploy
 #   - on demand from the Actions tab.
 # Checks registered for branch protection (exact names):
 #   Staging backend verification  – migrations applied, function deployed, smoke test passed
-#   Staging hosted UAT             – pull requests only: hosted checks against the branch preview and the staging server
+#   Staging hosted UAT             – pull requests and isolated releases on main
 # Required repository secrets:
 #   SUPABASE_ACCESS_TOKEN  – personal access token of a staging project admin
 #   SUPABASE_DB_PASSWORD   – staging database password
@@ -47,6 +47,9 @@ jobs:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    outputs:
+      isolated: ${{ steps.target.outputs.isolated }}
+      commit: ${{ steps.identity.outputs.commit }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -78,10 +81,20 @@ jobs:
           npm install -g supabase@2
           supabase --version
 
+      - name: Select the staging target
+        id: target
+        run: node scripts/pr627-staging.mjs --deploy
+
       - name: Link the staging project
-        run: supabase link --project-ref "$PROJECT_REF" --password "$SUPABASE_DB_PASSWORD"
+        run: |
+          if [ "$PCL_ISOLATED_STAGING" = 'true' ]; then
+            env -u SUPABASE_DB_PASSWORD supabase link --project-ref "$PROJECT_REF" --yes
+          else
+            supabase link --project-ref "$PROJECT_REF" --password "$SUPABASE_DB_PASSWORD"
+          fi
 
       - name: Check pending migrations (dry run)
+        if: env.PCL_ISOLATED_STAGING != 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -102,7 +115,29 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          supabase db push --linked --include-all --password "$SUPABASE_DB_PASSWORD"
+          if [ "$PCL_ISOLATED_STAGING" = 'true' ]; then
+            env -u SUPABASE_DB_PASSWORD supabase db push --linked --dry-run --include-all 2>&1 | tee dry-run.txt
+            env -u SUPABASE_DB_PASSWORD supabase db push --linked --include-all --yes
+          else
+            supabase db push --linked --include-all --password "$SUPABASE_DB_PASSWORD"
+          fi
+
+      - name: Prepare fictional accounts on isolated staging
+        if: env.PCL_ISOLATED_STAGING == 'true'
+        env:
+          UAT_ASSISTANT_LOGIN: ${{ secrets.UAT_ASSISTANT_LOGIN }}
+          UAT_ASSISTANT_PASSWORD: ${{ secrets.UAT_ASSISTANT_PASSWORD }}
+          UAT_MANAGER_LOGIN: ${{ secrets.UAT_MANAGER_LOGIN }}
+          UAT_MANAGER_PASSWORD: ${{ secrets.UAT_MANAGER_PASSWORD }}
+          UAT_SUPERVISOR_LOGIN: ${{ secrets.UAT_SUPERVISOR_LOGIN }}
+          UAT_SUPERVISOR_PASSWORD: ${{ secrets.UAT_SUPERVISOR_PASSWORD }}
+          UAT_INTERN_LOGIN: ${{ secrets.UAT_INTERN_LOGIN }}
+          UAT_INTERN_PASSWORD: ${{ secrets.UAT_INTERN_PASSWORD }}
+          UAT_PARTNER_LOGIN: ${{ secrets.UAT_PARTNER_LOGIN }}
+          UAT_PARTNER_PASSWORD: ${{ secrets.UAT_PARTNER_PASSWORD }}
+        run: |
+          node scripts/seed-pr627-staging.mjs
+          supabase secrets set PCL_SITE_ORIGIN=http://127.0.0.1:4180 PCL_ALLOWED_ORIGINS=http://127.0.0.1:4180 --project-ref "$PROJECT_REF"
 
       - name: Set the Messenger push keys once
         # Makes a staging-only VAPID key pair the first time and stores it as Edge Function secrets.
@@ -136,7 +171,10 @@ jobs:
           rm -f secret-names.txt
 
       - name: Stamp the exact release identity
-        run: node scripts/release-identity.mjs staging
+        id: identity
+        run: |
+          node scripts/release-identity.mjs staging
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Deploy staff-workspace-v12
         # Gateway JWT verification stays off: login/setup routes are called before a session exists,
@@ -157,11 +195,13 @@ jobs:
 
       - name: Smoke test – protected action refuses an anonymous call
         run: |
+          staging_origin=https://backend-staging-foundation.pcl-crm.pages.dev
+          if [ "$PCL_ISOLATED_STAGING" = 'true' ]; then staging_origin=http://127.0.0.1:4180; fi
           code=$(curl -s -o body.txt -w '%{http_code}' -X POST \
             "https://$PROJECT_REF.supabase.co/functions/v1/staff-workspace-v12" \
             -H 'Content-Type: application/json' \
-            -H 'Origin: https://backend-staging-foundation.pcl-crm.pages.dev' \
-            -H 'apikey: sb_publishable_ibWMisivJ2reyfJl1eHP9A_HFuFY3Hc' \
+            -H "Origin: $staging_origin" \
+            -H "apikey: ${PCL_STAGING_PUBLIC_KEY:-sb_publishable_ibWMisivJ2reyfJl1eHP9A_HFuFY3Hc}" \
             -d '{"action":"workspace"}')
           echo "HTTP $code"; cat body.txt; echo
           case "$code" in 401|403) echo "Protected action correctly refused";; *) echo "::error::Expected 401/403, got $code"; exit 1;; esac
@@ -169,17 +209,29 @@ jobs:
   hosted:
     name: Staging hosted UAT
     needs: deploy
-    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
+    # Keep the isolated backend and its hosted run under the same workflow lock.
+    if: >-
+      (github.event_name == 'pull_request' && !github.event.pull_request.draft) ||
+      (github.ref == 'refs/heads/main' && needs.deploy.outputs.isolated == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.deploy.outputs.commit }}
+          fetch-depth: 2
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: npm
       - run: npm ci
       - run: npx playwright install --with-deps chromium
+      - name: Select the staging target
+        env:
+          EXPECTED_ISOLATED: ${{ needs.deploy.outputs.isolated }}
+        run: |
+          node scripts/pr627-staging.mjs
+          grep -Fx "PCL_ISOLATED_STAGING=$EXPECTED_ISOLATED" "$GITHUB_ENV"
       - name: Work out which staging page to test
         # Default: the shared staging site, against the staging server that now runs this pull request.
         # With STAGING_PREVIEW_UAT=true: this branch's own Cloudflare preview, published at

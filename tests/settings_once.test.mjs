@@ -7,9 +7,10 @@ const button=(a,l,c,x='')=>`<button data-v3="${a}" data-id="${c}" ${x}>${l}</but
 
 test('the extra cards go on one tab each, so they are no longer repeated on all nine',()=>{
  const suite=rd('staff-suite.mjs'),pilot=rd('staff-pilot.mjs');
- assert.match(suite,/function settings\(extra=\{\}\)\{if\(d\(\)\.me\.category_code==='ADMIN'\)return adminSettings\(\)\+Object\.values\(extra\)\.join\(''\)/);
- assert.match(suite,/for\(const \[code,html\] of Object\.entries\(extra\)\)if\(code in panels\)panels\[code\]\+=html;/);
- assert.match(pilot,/suite\.settings\(\{access:policyCard\(/);assert.match(pilot,/firm:holidaysUI\.render\(\)\}\)/);
+ assert.match(suite,/const extraCard=extra\[active\]/);
+ assert.match(suite,/if\(tabForCard\(id\)!==active\)continue;\s*const html=makeCard\(\)/);
+ assert.match(pilot,/suite\.settings\(\{access:\(\)=>policyCard\(/);
+ assert.match(pilot,/firm:\(\)=>holidayCard\(\)/);
  assert.doesNotMatch(pilot,/goLiveCard\(data,esc\)\+suite\.settings\(\)/,'nothing is added above the tab bar any more');
  assert.doesNotMatch(pilot,/suite\.settings\(\)\+holidaysUI/,'nor below the panels');
  const panels=Object.fromEntries(SETTINGS_TABS.map(t=>[t.code,'']));panels.access='<div id="policyCard">P</div>';panels.firm='<div id="holidaysCard">H</div>';
@@ -31,7 +32,7 @@ test('Accounting & Tax Rules starts closed, and the cards keep their links and o
  assert.doesNotMatch(a+b,/\sopen(?:\s|>)/);assert.match(b,/<summary>Tax rates and rules<\/summary>/);assert.match(b,/id="taxRatesCard"/);
  assert.equal(fold('x',''),'','an empty card makes no empty fold');assert.match(fold('someNewCard','z'),/<summary>some New<\/summary>/);
  assert.match(fold('a','<b>',{tab:'x"y'}),/name="settings-fold-x&quot;y"/);
- assert.match(rd('staff-suite.mjs'),/panels\[tab\]\+=FOLD_TABS\.includes\(tab\)\?fold\(id,html,\{tab\}\):html/);
+ assert.match(rd('staff-suite.mjs'),/panel\+=FOLD_TABS\.includes\(active\)\?fold\(id,html,\{tab:active\}\):html/);
 });
 
 test('every card that was on the tab is still on it, and other tabs are not folded',()=>{

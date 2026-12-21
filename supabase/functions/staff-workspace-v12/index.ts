@@ -1,3 +1,7 @@
+import {clientProfileRegisterRights,readClientProfilePage} from './client-profile-pages.ts';
+import {peoplePageRights,readPeoplePage} from './people-pages.ts';
+import {financeRegisterRights,readFinanceRegisterPage} from './finance-register-page.ts';
+import {readFinanceInvoicePage} from './finance-invoice-page.ts';
 import {yearEndMonth,yearEndDayFor,YEAR_END_MESSAGE} from './year-end-rules.mjs';
 import JSZip from 'jszip';
 import release from './release.json' with {type:'json'};
@@ -16,6 +20,7 @@ import {discussionAction} from './discussion-actions.ts';
 import {pushAction,pushConfig} from './push-actions.ts';
 import {dispatchPushes} from './push-dispatch.mjs';
 import {socialAction} from './social-actions.ts';
+import {socialUnreadBadge} from './workspace-messenger-badge.mjs';
 import {META_WEBHOOK_PATH,handleMetaWebhook,socialStore,socialNotify} from './social-webhook.mjs';
 import {requestBucket,REQUEST_LIMIT_MESSAGE} from './request-limit-rules.mjs';
 import {offlineDraftAction} from './offline-draft-actions.ts';
@@ -50,8 +55,10 @@ import {accountingAction} from './accounting-actions.ts';
 import {ledgerAction} from './ledger-actions.ts';
 import {purchaseLedgerAction} from './purchase-ledger-actions.ts';
 import {taxConfigAction} from './tax-config-actions.ts';
-import {readWorkspace,readWorkspaceLanding} from './workspace-read.ts';
+import {readClientActivityPage,readTimesheetPage,readCommunicationPage,readWorkspace,readWorkspaceLanding,readWorkspaceHistory,readWorkspaceCoreSection,readWorkspaceDocumentPage,readWorkspaceLeadPage,readWorkspaceTaxCasePage,readSupervisorLeadClientIds,readPagedWorkspaceProjects} from './workspace-read.ts';
+import {readWorkspaceAccessContext} from './workspace-access-context.ts';
 import {workspaceModules,measureWorkspaceRead} from './workspace-read-performance.mjs';
+import {workspaceSections,workspaceReadSection,workspaceReadBatch,sectionAllowed,financeSectionPayload,sectionSuitePayload,HISTORY_DATA,CORE_DATA} from './workspace-section-data.mjs';
 import {setupLinkState,setupLinkMessages} from './setup-link-rules.mjs';
 import {managerResetTargets} from './manager-reset-targets.mjs';
 import {leadAction} from './lead-actions.ts';
@@ -628,28 +635,286 @@ async function action(id:any,p:any){
   await admin.auth.admin.signOut(id.jwt,'local');return {ok:true};
  }
  return scoped(id,async(tx,a)=>{
-  if(p.action==='workspace_landing')return readWorkspaceLanding(tx,a,typeof p.firm_id==='string'?p.firm_id:undefined);
+  if(p.action==='workspace_landing'){
+   const {landing:landingData,...access}=await measureWorkspaceRead(a.category_code,'landing_context',()=>readWorkspaceAccessContext(tx,a,true));
+   const landing=await readWorkspaceLanding(tx,a,typeof p.firm_id==='string'?p.firm_id:undefined,landingData,p.defer_my_work===true);
+   return {...landing,access_context:{...access,commit:release.commit,build:release.build}};
+  }
+  if(p.action==='workspace_record'){
+   const kind=p.kind,recordId=uuid(p.record_id),access=await readWorkspaceAccessContext(tx,a),areas=access.allowed_areas,off=access.restricted_rights;
+   let record,related;
+   if(kind==='invoice'){
+    if(!sectionAllowed('finance_registers',a.category_code,areas,off)||off.includes('invoice.view'))deny();
+    [record]=await tx`select i.*,coalesce((select sum(p.amount) from erp_private.payments p where p.invoice_id=i.invoice_id),0) paid_amount,erp_private.invoice_credited(i.invoice_id) credited_amount,erp_private.invoice_written_off(i.invoice_id) written_off_amount,(select to_jsonb(e)-'project_id'-'firm_id' from erp_private.invoice_etims e where e.invoice_id=i.invoice_id) etims from erp_private.invoices i where i.invoice_id=${recordId} and i.deleted_at is null and erp_private.finance_allowed(i.project_id,false)`;
+    if(record){
+     const invoices=await tx`select exists(select 1 from erp_private.invoice_credit_notes c where c.invoice_id=${recordId} and c.deleted_at is null and c.status<>'Void') as has_credit`;
+     record.has_active_credit_note=invoices[0]?.has_credit===true;
+     const payments=off.includes('receipt.view')?[]:await tx`select * from erp_private.payments where invoice_id=${recordId} order by payment_date desc,payment_id`;
+     const credit_notes=off.includes('creditnote.view')?[]:await tx`select * from erp_private.invoice_credit_notes where invoice_id=${recordId} and deleted_at is null order by credit_date desc,credit_note_id`;
+     const advances=off.includes('receipt.view')?[]:await tx`select ad.*,erp_private.advance_balance(ad.advance_id) as balance from erp_private.client_advances ad
+      where ad.client_id=${record.client_id} and ad.firm_id=${record.firm_id}
+      and (ad.project_id is null or ad.project_id=${record.project_id})
+      and erp_private.advance_balance(ad.advance_id)>0 order by ad.received_date desc,ad.advance_id`;
+     related={payments,credit_notes,advances};
+    }
+   }else if(['creditnote','receipt','advance','fee'].includes(kind)){
+    const financeRecordRights:Record<string,string>={creditnote:'creditnote.view',receipt:'receipt.view',advance:'receipt.view',fee:'fee.view'};
+    const right=financeRecordRights[kind];
+    if(!sectionAllowed('finance_registers',a.category_code,areas,off)||off.includes(right))deny();
+    if(kind==='creditnote')[record]=await tx`select * from erp_private.invoice_credit_notes where credit_note_id=${recordId} and deleted_at is null`;
+    if(kind==='receipt')[record]=await tx`select * from erp_private.payments where payment_id=${recordId}`;
+    if(kind==='advance')[record]=await tx`select ad.*,erp_private.advance_balance(ad.advance_id) as balance from erp_private.client_advances ad where ad.advance_id=${recordId}`;
+    if(kind==='fee')[record]=await tx`select * from erp_private.recurring_fee_schedules where fee_schedule_id=${recordId}`;
+    if(record?.invoice_id&&!off.includes('invoice.view')){
+     const invoices=await tx`select i.*,coalesce((select sum(p.amount) from erp_private.payments p where p.invoice_id=i.invoice_id),0) paid_amount,
+      erp_private.invoice_credited(i.invoice_id) credited_amount,erp_private.invoice_written_off(i.invoice_id) written_off_amount
+      from erp_private.invoices i where i.invoice_id=${record.invoice_id} and i.deleted_at is null`;
+     related={invoices};
+    }
+    if(record&&kind==='creditnote'){
+     const credit_notes=await tx`select c.* from erp_private.invoice_credit_notes c where c.invoice_id=${record.invoice_id} and c.deleted_at is null`;
+     related={...related,credit_notes};
+    }
+    if(record&&kind==='receipt'){
+     const reversals=await tx`select * from erp_private.payments where reverses_id=${recordId}`;
+     related={...related,payments:reversals};
+    }
+   }else if(kind==='document'){
+    if(!sectionAllowed('document_register',a.category_code,areas,off)||off.includes('files.view'))deny();
+    const core=await readWorkspaceDocumentPage(tx,a,areas,off,0,'Evidence',null,recordId);
+    record=core.documents?.[0];
+   }else fail(400,'Invalid workspace record type.');
+   if(!record)deny();
+   if(p.include_contacts===true&&['invoice','creditnote','receipt'].includes(kind)&&areas.includes('clients')&&
+      !off.includes('client.view')&&!off.includes('contacts.view')){
+    const client=record.client_id??related?.invoices?.[0]?.client_id;
+    if(client){
+     const contacts=await tx`select contact_id,client_id,full_name,role_in_decision,email_address,phone_number from erp_private.client_contacts
+      where client_id=${client} and deleted_at is null and erp_private.client_allowed(client_id)
+       and (nullif(email_address,'') is not null or nullif(phone_number,'') is not null)
+      order by lower(full_name),contact_id`;
+     related={...related,contacts};
+    }
+   }
+   return {kind,record,...(related?{related}:{}),...access,commit:release.commit,build:release.build};
+  }
+  if(p.action==='workspace_section'||p.action==='workspace_context'){
+   const contextOnly=p.action==='workspace_context';
+   let sections:string[]=[];try{
+    if(!contextOnly){
+     if(p.sections!==undefined){
+      if(p.section!==undefined||p.page!==undefined||p.kind!==undefined||p.firm_id!==undefined)throw Error('Invalid batch parameters.');
+      sections=workspaceReadBatch(p.sections);
+     }else sections=[workspaceReadSection(p.section)];
+    }
+   }catch{fail(400,'Invalid workspace section.');}
+   const section=sections[0];
+   const access=await readWorkspaceAccessContext(tx,a),off=access.restricted_rights,areas=access.allowed_areas;
+   if(sections.some(key=>!sectionAllowed(key,a.category_code,areas,off)))deny();
+   const context={section,...access,commit:release.commit,build:release.build};
+   if(contextOnly)return context;
+   if(p.sections!==undefined){
+    // Reuse the invoker's access context and narrow role reference once.
+    // Preserve each group's authorization and filtering; never merge the
+    // raw unscoped result into a response.
+    const suiteKeys=sections.filter(key=>['lead_registers','people_registers','communications_registers','tax_registers','client_status_register','contact_register','kyc_detail_register'].includes(key));
+    let reference:Promise<any>|null=null;
+    const ref=()=>reference??=(['PARTNER','MANAGER'].includes(a.category_code)?Promise.resolve({}):readWorkspaceHistory(tx,a,'scope_only'));
+    const scoped=(raw:any)=>filterActionWorkspace(scopeWorkspaceRecords(filterWorkspaceAccess({me:{},suite:{},...raw},areas),a.category_code,a.staff_id),off);
+    const suitePromise=suiteKeys.length?(async()=>{
+     const suite=await measureWorkspaceRead(a.category_code,'section_batch_suite',()=>suiteRead(tx,areas,off,{financeRegisters:false,sectionBatch:suiteKeys}));
+     return scoped({...await ref(),suite}).suite;
+    })():null;
+    const results=await Promise.all(sections.map(async key=>{
+     const part={...access,commit:release.commit,build:release.build,section:key};
+     if(suiteKeys.includes(key))return {...part,suite:sectionSuitePayload(key,await suitePromise)};
+     if(key==='finance_registers'){
+      const suite=await measureWorkspaceRead(a.category_code,key,()=>suiteRead(tx,areas,off,{financeRegisters:true,financeOnly:true}));
+      return {...part,suite:financeSectionPayload(filterActionWorkspace({suite},off).suite)};
+     }
+     if(Object.hasOwn(CORE_DATA,key)){
+      const core=await measureWorkspaceRead(a.category_code,key,()=>readWorkspaceCoreSection(tx,key,areas,off));
+      const safe=scoped({...await ref(),...core});
+      return {...part,core:Object.fromEntries(CORE_DATA[key].map((field:string)=>[field,safe[field]||[]]))};
+     }
+     if(Object.hasOwn(HISTORY_DATA,key)){
+      const raw=await measureWorkspaceRead(a.category_code,key,()=>readWorkspaceHistory(tx,a,key));
+      const safe=scoped(raw);
+      return {...part,history:Object.fromEntries(HISTORY_DATA[key].map(field=>[field,safe[field]||[]]))};
+     }
+     const proposals=await measureWorkspaceRead(a.category_code,'proposals',()=>proposalsRead(tx));
+     return {...part,proposals};
+    }));
+    return {...access,commit:release.commit,build:release.build,sections:results};
+   }
+   if(section==='finance_registers'&&p.kind==='invoice_page'){
+    const page=p.page,query=p.query??'',firm=p.firm_id==null?null:uuid(p.firm_id);
+    const client=p.client_id==null?null:uuid(p.client_id),project=p.project_id==null?null:uuid(p.project_id);
+    if(client&&project||!Number.isInteger(page)||page<0||page>10000||typeof query!=='string'||query.length>150)fail(400,'Invalid invoice page or search.');
+    if(off.includes('invoice.view')||firm&&!access.firm_ids.includes(firm))deny();
+    const prior=!off.includes('priorbilling.view')&&(await tx`select erp_private.prior_billing_reader() ok`)[0]?.ok===true;
+    const result=await measureWorkspaceRead(a.category_code,'finance_invoice_page',()=>readFinanceInvoicePage(tx,{page,query,firm,client,project,prior,receipts:!off.includes('receipt.view'),credits:!off.includes('creditnote.view'),clientNames:areas.includes('clients')&&!off.includes('client.view')}));
+    return {...context,invoice_page:{...result,firm_id:firm,client_id:client,project_id:project,query}};
+   }
+   if(section==='finance_registers'&&p.kind==='finance_page'){
+    const page=p.page,query=p.query??'',firm=p.firm_id==null?null:uuid(p.firm_id),register=p.register;
+    const client=p.client_id==null?null:uuid(p.client_id),project=p.project_id==null?null:uuid(p.project_id);
+    if(client&&project||typeof register!=='string'||!Object.hasOwn(financeRegisterRights,register)||!Number.isInteger(page)||page<0||page>10000||typeof query!=='string'||query.length>150)fail(400,'Invalid Finance register page or search.');
+    if(off.includes(financeRegisterRights[register])||firm&&!access.firm_ids.includes(firm))deny();
+    const previous=['receipts','credit_notes'].includes(register)&&!off.includes('priorbilling.view')&&(await tx`select erp_private.prior_billing_reader() ok`)[0]?.ok===true;
+    const names=areas.includes('clients')&&!off.includes('client.view');
+    const result=await measureWorkspaceRead(a.category_code,'finance_register_page',()=>readFinanceRegisterPage(tx,{page,query,firm,client,project,register,previous,names,invoiceReferences:!off.includes('invoice.view')}));
+    return {...context,finance_page:{...result,firm_id:firm,client_id:client,project_id:project,query,register}};
+   }
+   if(section==='finance_registers'){
+    const suite=await measureWorkspaceRead(a.category_code,'finance_registers',()=>suiteRead(tx,areas,off,{financeRegisters:true,financeOnly:true}));
+    return {...context,suite:financeSectionPayload(filterActionWorkspace({suite},off).suite)};
+   }
+   if(section==='lead_registers'&&p.page!==undefined){
+    const page=p.page,stage=p.stage??'Inbox',query=p.query??'',firmId=p.firm_id==null?null:uuid(p.firm_id);
+    if(!Number.isInteger(page)||page<0||page>10000||!['Inbox','All','Contacted','Scoping & KYC','Proposal Sent','Negotiation','Accepted','Lost','Converted','Archived'].includes(stage)||typeof query!=='string'||query.length>150)fail(400,'Invalid lead page, filter or search.');
+    if(firmId&&!access.firm_ids.includes(firmId)||off.includes('lead.view'))deny();
+    const leader=['PARTNER','MANAGER'].includes(a.category_code);
+    let clientIds:string[]|null=null;
+    if(!leader){
+     if(!areas.includes('projects'))clientIds=[];
+     else if(a.category_code==='SUPERVISOR')clientIds=await readSupervisorLeadClientIds(tx);
+     else{
+      const ref=await readWorkspaceHistory(tx,a,'scope_only');
+      const visible=scopeWorkspaceRecords(filterWorkspaceAccess({me:{},suite:{},...ref},areas),a.category_code,a.staff_id);
+      clientIds=[...new Set<string>((visible.projects||[]).map((p:any)=>p.client_id))];
+     }
+    }
+    const result=await measureWorkspaceRead(a.category_code,'lead_page',()=>readWorkspaceLeadPage(tx,{page,stage,query,firmId,clientIds}));
+    return {...context,suite:{leads:result.leads},lead_page:{page,page_size:25,stage,query,firm_id:firmId,total:result.total,counts:result.counts,has_more:result.has_more}};
+   }
+   if(p.kind==='client_profile_page'&&['contact_register','document_register','kyc_detail_register'].includes(section)){
+    const page=p.page,client=uuid(p.client_id),register=p.register,query=p.query??'';
+    const leader=['PARTNER','MANAGER'].includes(a.category_code);
+    const registerSection={contacts:'contact_register',owners:'kyc_detail_register',evidence:'kyc_detail_register',
+     permanent_files:'document_register',other_files:'document_register'} as Record<string,string>;
+    if(typeof register!=='string'||registerSection[register]!==section||!Number.isInteger(page)||page<0||page>10000||
+       typeof query!=='string'||query.length>150)fail(400,'Invalid client file register or page.');
+    if(!areas.includes('clients')||off.includes('client.view')||off.includes(clientProfileRegisterRights[register]))deny();
+    if(!leader&&(!areas.includes('projects')||!(await readPagedWorkspaceProjects(tx,a,{client})).length))deny();
+    const fileAccess=areas.includes('documents')&&!off.includes('files.view');
+    const result=await measureWorkspaceRead(a.category_code,'client_profile_page',()=>readClientProfilePage(tx,{
+     client,register,page,query,fileAccess,kycAccess:!off.includes('kycfile.view'),options:leader&&p.options===true
+    }));
+    return {...context,client_profile_page:{...result,client_id:client,register,query}};
+   }
+   if(section==='people_registers'&&p.kind==='people_page'){
+    const page=p.page,register=p.register;
+    const leader=['PARTNER','MANAGER'].includes(a.category_code);
+    if(typeof register!=='string'||!Object.hasOwn(peoplePageRights,register)||!Number.isInteger(page)||page<0||page>10000)fail(400,'Invalid People register or page.');
+    if(off.includes(peoplePageRights[register])||(!leader&&['leave_approvals','team_attendance','roster'].includes(register)))deny();
+    const includeClock=!off.includes('attendance.view')&&['own_leave','own_attendance'].includes(register);
+    const result=await measureWorkspaceRead(a.category_code,'people_page',()=>readPeoplePage(tx,a,{register,page,leader,includeClock}));
+    return {...context,people_page:{...result,register}};
+   }
+   if(section==='timesheet_register'&&p.kind==='timesheet_page'){
+    const page=p.page,week=date(p.week),firm=p.firm_id==null?null:uuid(p.firm_id),approvals=p.approvals===true;
+    const leader=['PARTNER','MANAGER'].includes(a.category_code);
+    if(!Number.isInteger(page)||page<0||page>10000||typeof p.approvals!=='boolean')fail(400,'Invalid timesheet page or view.');
+    if(off.includes('timesheet.view')||firm&&!access.firm_ids.includes(firm)||approvals&&!leader)deny();
+    let projects:string[]|null=null;
+    if(!leader){
+     const visible=areas.includes('projects')?await readPagedWorkspaceProjects(tx,a,{firm}):[];
+     projects=visible.map((record:any)=>record.project_id);
+    }
+    const result=await measureWorkspaceRead(a.category_code,'timesheet_page',()=>readTimesheetPage(tx,a,{page,week,firm,approvals,projects}));
+    return {...context,timesheet_page:{...result,firm_id:firm,week,approvals}};
+   }
+   if(section==='communications_registers'&&p.kind==='client_activity_page'){
+    const page=p.page,client=uuid(p.client_id);
+    if(!Number.isInteger(page)||page<0||page>10000)fail(400,'Invalid client activity page.');
+    if(!areas.includes('clients')||off.includes('client.view'))deny();
+    const [target]=await tx`select client_id,comm_access_level from erp_private.clients
+     where client_id=${client} and deleted_at is null and erp_private.client_allowed(client_id)`;
+    if(!target)deny();
+    const leader=['PARTNER','MANAGER'].includes(a.category_code);
+    if(!leader&&(!areas.includes('projects')||!(await readPagedWorkspaceProjects(tx,a,{client})).length))deny();
+    const external=leader||a.category_code==='SUPERVISOR'&&target.comm_access_level!=='MANAGERS_AND_PARTNERS';
+    const result=await measureWorkspaceRead(a.category_code,'client_activity_page',()=>readClientActivityPage(tx,{client,page,external,
+     communications:!off.includes('letters.view'),kyc:!off.includes('kycfile.view')}));
+    return {...context,client_activity_page:{...result,client_id:client}};
+   }
+   if(section==='communications_registers'&&p.kind==='communication_page'){
+    const page=p.page,query=p.query??'',firm=p.firm_id==null?null:uuid(p.firm_id),register=p.register;
+    if(!['letters','correspondence','support'].includes(register)||!Number.isInteger(page)||page<0||page>10000||typeof query!=='string'||query.length>150)fail(400,'Invalid communications page or search.');
+    const right=register==='support'?'support.view':'letters.view';
+    if(off.includes(right)||firm&&!access.firm_ids.includes(firm)||['ADMIN','INTERN'].includes(a.category_code)&&register!=='support')deny();
+    let projects:string[]|null=null;
+    if(!['PARTNER','MANAGER','SUPERVISOR'].includes(a.category_code)){
+     const visible=areas.includes('projects')?await readPagedWorkspaceProjects(tx,a):[];
+     projects=visible.map((record:any)=>record.project_id);
+    }
+    const result=await measureWorkspaceRead(a.category_code,'communication_page',()=>readCommunicationPage(tx,{page,query,firm,register,projects,names:areas.includes('clients')&&!off.includes('client.view')}));
+    return {...context,communication_page:{...result,firm_id:firm,query,register}};
+   }
+   if(section==='tax_registers'&&p.kind==='tax_case_page'){
+    const page=p.page,query=p.query??'',firm=p.firm_id==null?null:uuid(p.firm_id);
+    const client=p.client_id==null?null:uuid(p.client_id),project=p.project_id==null?null:uuid(p.project_id);
+    if(!Number.isInteger(page)||page<0||page>10000||typeof query!=='string'||query.length>150||client&&project)fail(400,'Invalid filing pack page or search.');
+    if(off.includes('taxwork.view')||firm&&!access.firm_ids.includes(firm))deny();
+    let projects:string[]|null=null;
+    if(!['PARTNER','MANAGER','SUPERVISOR'].includes(a.category_code)){
+     const visible=areas.includes('projects')?await readPagedWorkspaceProjects(tx,a,{client,firm,project}):[];
+     projects=visible.map((record:any)=>record.project_id);
+    }
+    const result=await measureWorkspaceRead(a.category_code,'tax_case_page',()=>readWorkspaceTaxCasePage(tx,{page,query,firm,client,project,projects}));
+    return {...context,tax_case_page:{...result,firm_id:firm,client_id:client,project_id:project,query}};
+   }
+   if(['lead_registers','people_registers','communications_registers','tax_registers','client_status_register','contact_register','kyc_detail_register'].includes(section)){
+    const suite=await measureWorkspaceRead(a.category_code,section,()=>suiteRead(tx,areas,off,{financeRegisters:false,sectionOnly:section}));
+    const ref=['PARTNER','MANAGER'].includes(a.category_code)?{}:await readWorkspaceHistory(tx,a,'scope_only');
+    const safe=filterActionWorkspace(scopeWorkspaceRecords(filterWorkspaceAccess({me:{},...ref,suite},areas),a.category_code,a.staff_id),off);
+    return {...context,suite:sectionSuitePayload(section,safe.suite)};
+   }
+   if(section==='document_register'&&p.page!==undefined){
+    const page=p.page,kind=p.kind??'Evidence',firmId=p.firm_id==null?null:uuid(p.firm_id),query=p.query??'';
+    const client=p.client_id==null?null:uuid(p.client_id),project=p.project_id==null?null:uuid(p.project_id);
+    if(!Number.isInteger(page)||page<0||page>10000||!['Evidence','Import Sources','Archived sources'].includes(kind)||
+     typeof query!=='string'||query.length>150||client&&project)fail(400,'Invalid document page, category or search.');
+    if(firmId&&!access.firm_ids.includes(firmId))deny();
+    const result=await measureWorkspaceRead(a.category_code,'document_page',()=>readWorkspaceDocumentPage(tx,a,areas,off,page,kind,firmId,null,{query,client,project}));
+    return {...context,core:{documents:result.documents},document_page:{page,page_size:25,kind,firm_id:firmId,client_id:client,project_id:project,query,total:result.total,has_more:result.has_more}};
+   }
+   if(Object.hasOwn(CORE_DATA,section)){
+    const core=await measureWorkspaceRead(a.category_code,section,()=>readWorkspaceCoreSection(tx,section,areas,off));
+    const ref=['PARTNER','MANAGER'].includes(a.category_code)?{}:await readWorkspaceHistory(tx,a,'scope_only');
+    const safe=filterActionWorkspace(scopeWorkspaceRecords(filterWorkspaceAccess({me:{},...ref,...core,suite:{}},areas),a.category_code,a.staff_id),off);
+    return {...context,core:Object.fromEntries(CORE_DATA[section].map((key:string)=>[key,safe[key]||[]]))};
+   }
+   if(section==='work_history'||section==='document_history'){
+    const raw=await measureWorkspaceRead(a.category_code,section,()=>readWorkspaceHistory(tx,a,section));
+    const safe=filterActionWorkspace(scopeWorkspaceRecords(filterWorkspaceAccess({me:{},suite:{},...raw},areas),a.category_code,a.staff_id),off);
+    return {...context,history:Object.fromEntries(HISTORY_DATA[section].map(key=>[key,safe[key]||[]]))};
+   }
+   const proposals=await measureWorkspaceRead(a.category_code,'proposals',()=>proposalsRead(tx));
+   return {...context,proposals};
+  }
   if(p.action==='workspace'){
-   let modules;try{modules=workspaceModules(p.workspace_modules);}catch{fail(400,'Invalid workspace module selection.');}
+   let modules,sections;try{modules=workspaceModules(p.workspace_modules);sections=workspaceSections(p.workspace_sections);}catch{fail(400,'Invalid workspace module or section selection.');}
    const measure=(phase:string,read:()=>Promise<any>)=>measureWorkspaceRead(a.category_code,phase,read);
    return measure('total',async()=>{
-   const {denied,off}=await measure('permissions',async()=>({denied:await restrictedAreas(tx,a.staff_id),off:await restrictedRights(tx,a.staff_id)}));
-   const areas=effectiveStaffAreas(a.category_code,denied);
-   const w=await measure('core_snapshot',()=>readWorkspace(tx,a,modules,areas,off));
+   const access=await measure('permissions',()=>readWorkspaceAccessContext(tx,a));const off=access.restricted_rights,areas=access.allowed_areas;
+   const w=await measure('core_snapshot',()=>readWorkspace(tx,a,modules,areas,off,sections));
    const visibleStaff=Array.isArray(w.staff)?w.staff:[],staffIds=visibleStaff.map((s:any)=>s.staff_id);
    if(staffIds.length)await measure('staff_restrictions',async()=>{
-    const rows=await tx`select staff_id,area_code from erp_private.staff_area_restrictions where staff_id=any(${staffIds}::uuid[])`;
-    const byStaff=new Map<string,string[]>();for(const row of rows){const list=byStaff.get(row.staff_id)||[];list.push(row.area_code);byStaff.set(row.staff_id,list);}
-    const rightRows=await tx`select staff_id,right_code from erp_private.staff_right_restrictions where staff_id=any(${staffIds}::uuid[])`,rightsByStaff=new Map<string,string[]>();for(const row of rightRows){const list=rightsByStaff.get(row.staff_id)||[];list.push(row.right_code);rightsByStaff.set(row.staff_id,list);}
+    const rows=await tx`select staff_id,area_code code,'area' kind from erp_private.staff_area_restrictions where staff_id=any(${staffIds}::uuid[])
+       union all select staff_id,right_code code,'right' kind from erp_private.staff_right_restrictions where staff_id=any(${staffIds}::uuid[])`;
+    const byStaff=new Map<string,string[]>(),rightsByStaff=new Map<string,string[]>();
+    for(const row of rows){const target=row.kind==='area'?byStaff:rightsByStaff;const list=target.get(row.staff_id)||[];list.push(row.code);target.set(row.staff_id,list);}
     w.staff=visibleStaff.map((s:any)=>({...s,restricted_areas:byStaff.get(s.staff_id)||[],restricted_rights:rightsByStaff.get(s.staff_id)||[]}));
    });
-   w.suite=await measure('suite_snapshot',()=>suiteRead(tx,areas,off));
+   w.suite=await measure('suite_snapshot',()=>suiteRead(tx,areas,off,{includeBudgetRegister:sections===null,financeRegisters:sections===null||sections.has('finance_registers')&&sectionAllowed('finance_registers',a.category_code,areas,off),leadRegisters:sections===null||sections.has('lead_registers')&&sectionAllowed('lead_registers',a.category_code,areas,off),peopleRegisters:sections===null||sections.has('people_registers')&&sectionAllowed('people_registers',a.category_code,areas,off),communicationRegisters:sections===null||sections.has('communications_registers')&&sectionAllowed('communications_registers',a.category_code,areas,off),taxRegisters:sections===null||sections.has('tax_registers')&&sectionAllowed('tax_registers',a.category_code,areas,off),clientStatusRegisters:sections===null||sections.has('client_status_register')&&sectionAllowed('client_status_register',a.category_code,areas,off),contactRegisters:sections===null||sections.has('contact_register')&&sectionAllowed('contact_register',a.category_code,areas,off),kycDetailRegisters:sections===null||sections.has('kyc_detail_register')&&sectionAllowed('kyc_detail_register',a.category_code,areas,off)}));
    await measure('policies',async()=>{w.policies=await policiesRead(tx);});
-   w.proposals=areas.includes('clients')&&['ASSISTANT','SUPERVISOR','MANAGER','PARTNER'].includes(a.category_code)?await measure('proposals',()=>proposalsRead(tx)):[];
+   w.proposals=areas.includes('clients')&&['ASSISTANT','SUPERVISOR','MANAGER','PARTNER'].includes(a.category_code)&&(sections===null||sections.has('client_proposals')&&sectionAllowed('client_proposals',a.category_code,areas,off))?await measure('proposals',()=>proposalsRead(tx)):[];
    const [finance]=areas.includes('billing_wip')?await measure('finance_capability',()=>tx`select erp_private.has_capability('FINANCE') enabled`):[null];
    w.me={...w.me,restricted_rights:off,finance_enabled:!!finance?.enabled};
    w.client_vault_access=await measure('vault_access',()=>clientVaultAccess(tx,a.staff_id,areas,off));
-   return {...filterActionWorkspace(scopeWorkspaceRecords(filterWorkspaceAccess(w,areas),a.category_code,a.staff_id),off),release:'v12-uat-individual-area-access-v2',workspace_modules:modules===null?['work_history','document_history']:[...modules]};
+   return {...filterActionWorkspace(scopeWorkspaceRecords(filterWorkspaceAccess(w,areas),a.category_code,a.staff_id),off),release:'v12-uat-individual-area-access-v2',access_context:{...access,commit:release.commit,build:release.build},workspace_modules:modules===null?['work_history','document_history']:[...modules],...(sections===null?{}:{workspace_sections:[...sections]})};
    });
   }
   // Step 1 of the ERP speed plan: a Partner can measure which lists make the workspace load slow.
@@ -658,7 +923,7 @@ async function action(id:any,p:any){
    if(a.category_code!=='PARTNER')fail(403,'Only a Partner can measure the workspace load.');
    const denied=await restrictedAreas(tx,a.staff_id),off=await restrictedRights(tx,a.staff_id),areas=effectiveStaffAreas(a.category_code,denied);
    if(!areas.includes('settings'))fail(403,'Only a Partner with Settings access can measure the workspace load.');
-   const started=performance.now(),core=await readWorkspace(tx,a,workspaceModules(['work_history']),areas,off,{explain:true});
+   const started=performance.now(),core=await readWorkspace(tx,a,workspaceModules(['work_history']),areas,off,null,{explain:true});
    const suite=await suiteRead(tx,areas,off,{explain:true});
    const proposalsStarted=performance.now();if(areas.includes('clients'))await proposalsRead(tx);const proposalsMs=Math.round(performance.now()-proposalsStarted);
    const profile={measured_at:new Date().toISOString(),elapsed_ms:Math.round(performance.now()-started),core,suite,proposals_ms:proposalsMs};
@@ -702,6 +967,7 @@ async function action(id:any,p:any){
   const reference=await referenceAction(tx,a,p);if(reference!==undefined)return reference;
   if(p.action==='discussion_attachment_discard')return discardAttachment(tx,a,p,admin.storage.from(BUCKET));
   const push=await pushAction(tx,a,p,PUSH);if(push!==undefined)return push;
+  if(p.action==='social_badge')return socialUnreadBadge(tx);
   const social=await socialAction(tx,a,p);if(social!==undefined)return social;
   let discussionAreas:Promise<string[]>|undefined;
   const discussion=await discussionAction(tx,a,p,async area=>{
@@ -804,7 +1070,14 @@ async function action(id:any,p:any){
   const lifecycle=await clientLifecycleAction(tx,a,p);if(lifecycle!==undefined)return lifecycle;
   const kycOptions=await kycProposalAction(tx,a,p);if(kycOptions!==undefined)return kycOptions;
   const viewStaff=await viewStaffAction(tx,a,p);if(viewStaff!==undefined)return viewStaff;
-  const register=await clientRegisterAction(tx,a,p);if(register!==undefined)return register;
+  const register=await clientRegisterAction(tx,a,p);
+  if(register!==undefined){
+   if(p.action==='client_register_page'&&p.include_access_context===true){
+    const access=await readWorkspaceAccessContext(tx,a);
+    return {...register,access_context:{...access,commit:release.commit,build:release.build}};
+   }
+   return register;
+  }
   const docRequest=await documentRequestAction(tx,a,p);if(docRequest!==undefined)return docRequest;
   const holidays=await holidayAction(tx,a,p);if(holidays!==undefined)return holidays;
   const metrics=await metricsAction(tx,a,p);if(metrics!==undefined)return metrics;
@@ -1076,4 +1349,5 @@ Deno.serve(async(req:Request)=>{
   return new Response(JSON.stringify({error:message,...(status<500&&e.approval_item?{approval_item:e.approval_item}:{})}),{status,headers});
  }
 });
+
 
