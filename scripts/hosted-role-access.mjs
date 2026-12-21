@@ -134,12 +134,19 @@ try {
     const context=await browser.newContext({serviceWorkers:'block'});
     const page=await context.newPage();
     let injectScopeMismatch=false,stage='sign-in',errors=0,landingAttempts=0,logins=0,injectLandingFailure=false,workspaceReads=0,sectionReads=0,chatLists=0,chatBadges=0,publicReleaseReads=0;
-    let fullDocumentReads=0,documentPages=0,lastDocument=null,lastInvoice=null;const statusChecks={login:null,landing:null,workspace:null,section:null,context:null,release:null};
+    let fullDocumentReads=0,documentPages=0,lastDocument=null,lastInvoice=null,financeFirstPages=0,financeRequestedAt=0,workspaceRespondedAt=0;const statusChecks={login:null,landing:null,workspace:null,section:null,context:null,release:null};
     page.on('response',async r=>{
       if(r.url()!==api||r.request().method()!=='POST')return;
       try{const p=r.request().postDataJSON();const actionKey={login:'login',workspace_landing:'landing',workspace:'workspace',workspace_section:'section',workspace_context:'context',release_info:'release'}[p?.action];
       if(actionKey)statusChecks[actionKey]=r.status();
       if(!r.ok())return;
+      if(p?.action==='workspace')workspaceRespondedAt=performance.now();
+      if(stage==='cold authorized section finance'&&(p?.action==='workspace'||p?.action==='workspace_section'&&p.kind==='invoice_page')){
+        const details=(await r.allHeaders())['server-timing']||'';
+        // Only fixed phase names and numeric durations enter CI timing output.
+        const phases=details.split(',').map(x=>x.trim()).filter(x=>/^(?:rate_limit|auth_user|session_touch|scoped_connection|scoped_claims|scoped_actor|core_snapshot|suite_snapshot|section_context|prior_billing_access|finance_invoice_page|response_serialization|action_total);dur=[0-9]+$/.test(x));
+        if(phases.length)console.log('PERF DETAIL '+role+' cold Finance '+(p.action==='workspace'?'workspace':'invoice page')+' '+phases.join(', '));
+      }
       if(p?.action==='workspace_section'&&p.section==='document_register'&&Number.isInteger(p.page)){
         const result=await r.json();if(result.core?.documents?.length)lastDocument=result.core.documents[0];
       }
@@ -167,6 +174,7 @@ try {
           if(action==='workspace_section'){
             if(payload.sections?.includes('document_register')||payload.section==='document_register'&&payload.page===undefined)fullDocumentReads++;
             if(payload.section==='document_register'&&Number.isInteger(payload.page))documentPages++;
+            if(payload.section==='finance_registers'&&payload.kind==='invoice_page'&&payload.page===0&&!payload.query&&!payload.client_id&&!payload.project_id){financeFirstPages++;financeRequestedAt=performance.now();}
           }
           if(action==='login')logins++;
           if(action==='release_info'&&!route.request().headers().authorization)publicReleaseReads++;
@@ -261,7 +269,7 @@ try {
         stage='cold authorized section '+view;
         areaImports.clear();await goHome('cold-'+view);
         if(areaImports.size)throw Error('Business module eagerly imported at login');
-        const before=workspaceReads,pagesBefore=documentPages;
+        const before=workspaceReads,pagesBefore=documentPages,financeBefore=financeFirstPages;
         const area=page.locator('#sideNav [data-open-workspace][href="#view='+view+'"]');
         const started=performance.now();
         const full=page.waitForResponse(r=>r.ok()&&r.url()===api&&r.request().method()==='POST'&&r.request().postDataJSON()?.action==='workspace',{timeout:60000});
@@ -291,6 +299,9 @@ try {
         if(['audit','leads','tax','team'].includes(view)&&!areaImports.has(view))throw Error('Missing independent business chunk');
         if(workspaceReads!==before+1)throw Error('Unexpected second full workspace load');
         if(view==='documents'&&documentPages!==pagesBefore+1)throw Error('Cold Documents did not read exactly one bounded page');
+        if(view==='finance'&&!wd.me.restricted_rights?.includes('invoice.view')&&await page.locator('[data-invoice-register]').count()){
+          if(financeFirstPages!==financeBefore+1||financeRequestedAt<started||financeRequestedAt>=workspaceRespondedAt)throw Error('Cold Finance must start exactly one bounded default invoice page before workspace response');
+        }
         timing(role,'cold',view,Math.round(performance.now()-started));
         stage='saved main area '+view;await page.reload();await loaded(view);await requireBrowserIdentity(page);if(logins!==1)throw Error('Saved main-area link lost session');
         if(publicReleaseReads!==signedOutReleaseReads)throw Error('Saved session used the anonymous release endpoint');

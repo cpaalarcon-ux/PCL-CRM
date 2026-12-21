@@ -22,6 +22,13 @@ export function usesIsolatedStaging(event,env=process.env){
    if(pr.base.sha!==followupBase)throw Error('The #627 follow-up must be rebased and reverified against the current main.');
    return true;
   }
+  // #630 technical acceptance must not mutate shared staging. This explicit
+  // draft candidate uses the existing isolated branch and verified main base.
+  // Post-merge and shared staging release identity checks remain unchanged.
+  if(trusted&&pr.number===630){
+   if(pr.head.ref!=='claude/project-thread-579nfw'||pr.base.sha!=='fd60019fb713a7558c96663025657c89ab70561d')throw Error('The #630 isolated candidate must be rebased and reverified.');
+   return true;
+  }
   return trusted&&isolatedReleases.has(pr.number);
  }
  if((event.workflow_run?.head_branch||env.GITHUB_REF_NAME)!=='main')return false;

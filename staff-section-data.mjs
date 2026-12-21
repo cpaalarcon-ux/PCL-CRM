@@ -11,6 +11,16 @@ export const HISTORY_DATA=Object.freeze({
  work_history:Object.freeze(['work_periods','work_period_tasks','task_events']),
  document_history:Object.freeze(['workbook_batches'])
 });
+// Prepare only the default unscoped invoice page after authenticated landing.
+// This is a read-plan hint; the server must independently authorize it, and
+// the response cannot be adopted until the current workspace scope matches.
+export function initialFinancePagePlan({previous,financeAccess,route,tab,firmId}){
+ if(previous||financeAccess!==true||route?.view!=='finance'||route.scope||route.scoped||route.record||tab!=='Invoices')return null;
+ return {page:0,query:'',firmId:firmId||null,register:'invoices',scope:null};
+}
+export function financePageRequestKey({page,query,firmId,register='invoices',scope=null}){
+ return JSON.stringify([page,query,firmId??null,register,scope?.kind==='client'?scope.id:null,scope?.kind==='project'?scope.id:null]);
+}
 export function sectionsForView(view){
  const result=[];
  if(view==='finance')result.push('finance_registers');

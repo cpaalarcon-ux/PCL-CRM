@@ -173,7 +173,7 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
   const previousHash=location.hash;
   if(previousHash!==hash)history.pushState(null,'',hash);
   try{
-   await openFullWorkspace({firmId:data.firm_id||'',signOut,openMessenger,roleHint:data.me.category_code,backendRelease:data.access_context,leadAccess:data.me.allowed_areas.includes('leads')&&!data.me.restricted_rights?.includes('lead.view')});
+   await openFullWorkspace({firmId:data.firm_id||'',signOut,openMessenger,roleHint:data.me.category_code,backendRelease:data.access_context,leadAccess:data.me.allowed_areas.includes('leads')&&!data.me.restricted_rights?.includes('lead.view'),financeAccess:data.me.allowed_areas.includes('billing_wip')&&!data.me.restricted_rights?.includes('invoice.view')});
    if(!signOut)recordAreaOpening({started:sectionStarted,role:data.me.category_code,area});
    if(!events.signal.aborted)dispose();
   }catch(error){
