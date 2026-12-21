@@ -41,6 +41,29 @@ test('wiring: tax_review records the override for the preparer, never for Return
  const suite=rd('staff-suite.mjs');assert.match(suite,/Lock as Partner self-approval/);assert.match(suite,/self_approval_reason/);
 });
 
+test('paged saved filing packs do not return the full locked source snapshot',async()=>{
+ const {taxAction}=await import('../supabase/functions/staff-workspace-v12/tax-review-actions.ts');
+ const id=crypto.randomUUID(),project_id=crypto.randomUUID(),source=Array.from({length:52},(_,i)=>({row_id:String(i),dataset:i===50?'Non-eTIMS':'Sales'}));
+ const c={case_id:id,project_id,status:'Locked',review_snapshot:{rows:source,result:{payable:8400}}};
+ let allowed=true;
+ const tx=async(parts)=>{
+  const sql=parts.join('?');
+  assert.doesNotMatch(sql,/for update|pg_advisory_xact_lock/i);
+  if(sql.includes('from erp_private.tax_cases'))return [c];
+  if(sql.includes('from erp_private.projects'))return allowed?[{project_id}]:[];
+  return [];
+ };
+ const a={staff_id:crypto.randomUUID(),category_code:'ASSISTANT'};
+ const read=page=>taxAction(tx,a,{action:'tax_read',case_id:id,source_page:page});
+ const first=await read(0),second=await read(1),last=await read(2);
+ assert.deepEqual(first.source_page,{page:0,page_size:25,total:52,has_more:true,has_non_etims:true});
+ assert.deepEqual(last.source_page,{page:2,page_size:25,total:52,has_more:false,has_non_etims:true});
+ assert.deepEqual([...first.rows,...second.rows,...last.rows].map(row=>row.row_id),source.map(row=>row.row_id));
+ assert.equal(first.result.payable,8400);assert.equal(last.result.payable,8400);
+ assert.equal(Object.hasOwn(first.case,'review_snapshot'),false);
+ allowed=false;await assert.rejects(read(0),/outside your assigned work/);
+});
+
 test('database: a sole Partner locks their own return only with the policy on and a recorded override',async t=>{
  const {PGlite}=require(require.resolve('@electric-sql/pglite',{paths:[process.env.PCL_TEST_MODULES||process.cwd()]}));
  const db=new PGlite(),id=()=>crypto.randomUUID(),F=id(),C=id(),P=id(),actors={};t.after(()=>db.close());

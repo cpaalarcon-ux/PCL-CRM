@@ -283,7 +283,16 @@ export function createSocial({esc, request, notice, data, onBack, onInbound = ()
    notice('Client Inbox access saved.');return loadAccess(state.accessAccount);
   } catch (e) {state.error = e.message;paint();}
  }
- const unread = () => state.list.reduce((n, c) => n + Number(c.unread || 0), 0);
+ let badgeUnread=0,badgeEpoch=0,badgePending=null;
+ const unread = () => state.loaded?state.list.reduce((n, c) => n + Number(c.unread || 0), 0):badgeUnread;
+ async function refreshBadge(){
+  if(!socialAllowed(me().category_code)||badgePending)return badgePending;
+  const actor=me().staff_id,epoch=badgeEpoch;
+  const pending=(async()=>{
+   try{const r=await request({action:'social_badge'});if(actor===me().staff_id&&epoch===badgeEpoch&&Number.isInteger(r?.unread)&&r.unread>=0){badgeUnread=r.unread;onChange();}}catch{/* Denied rights or transport failure must not open the Inbox. */}
+  })().finally(()=>{if(badgePending===pending)badgePending=null;});
+  badgePending=pending;return pending;
+ }
  function bind(doc = document) {
   doc.addEventListener('click', e => {
    const b = e.target.closest?.('[data-social]');
@@ -310,7 +319,8 @@ export function createSocial({esc, request, notice, data, onBack, onInbound = ()
   });
   doc.addEventListener('keydown', e => {if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.target.matches?.('#socialSend textarea')) {e.preventDefault();e.target.form.requestSubmit();}});
  }
- function reset() {Object.assign(state, {view: 'list', list: [], selected: null, thread: null, filter: 'All', query: '', accounts: null, editing: null, access: null, accessAccount: null, accessStaff: null, setup: null, hasAccess: false, canManage: false, sending: false, savingAccount: false, error: '', loaded: false});layoutRef = null;}
- return {paint, refresh, open, openInbox, openAccounts: showAccounts, bind, reset, unread, allowed: () => socialAllowed(me().category_code), state};
+ function reset() {badgeEpoch++;badgePending=null;badgeUnread=0;Object.assign(state, {view: 'list', list: [], selected: null, thread: null, filter: 'All', query: '', accounts: null, editing: null, access: null, accessAccount: null, accessStaff: null, setup: null, hasAccess: false, canManage: false, sending: false, savingAccount: false, error: '', loaded: false});layoutRef = null;}
+ return {paint, refresh, refreshBadge, open, openInbox, openAccounts: showAccounts, bind, reset, unread, allowed: () => socialAllowed(me().category_code), state};
 }
+
 

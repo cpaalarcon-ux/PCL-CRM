@@ -108,11 +108,11 @@ export async function priorBillingAction(tx:any,a:any,p:any):Promise<any>{
   return {documents,receipts,can_receipt:(await tx`select erp_private.has_capability('FINANCE') ok`)[0].ok===true};
  }
  if(p.action==='prior_billing_client'){
-  await reader(tx);const cid=uuid(p.client_id);one(await tx`select client_id from erp_private.clients where client_id=${cid}`);
+  await reader(tx);const cid=uuid(p.client_id),doc=p.doc_id==null?null:uuid(p.doc_id);one(await tx`select client_id from erp_private.clients where client_id=${cid}`);
   const documents=await tx`select d.doc_id,d.source,d.kind,d.reference,d.firm_id,f.firm_code,d.doc_date,d.due_date,d.net_amount,d.vat_amount,d.total_amount,d.amount_due,d.prior_status,d.reverses_reference,d.method,d.source_detail,
-   (case when d.kind='Invoice' then erp_private.prior_billing_outstanding(d.doc_id) end) outstanding from erp_private.prior_billing_documents d left join erp_private.firms f using(firm_id) where d.client_id=${cid} order by d.doc_date desc,d.reference desc limit 3000`;
-  const receipts=await tx`select r.receipt_id,r.doc_id,d.reference invoice_reference,r.receipt_number,r.payment_date,r.method,r.reference,r.amount,r.reverses_id,r.reason,s.full_name created_by_name,r.created_at,
-   exists(select 1 from erp_private.prior_billing_receipts x where x.reverses_id=r.receipt_id) reversed from erp_private.prior_billing_receipts r join erp_private.prior_billing_documents d using(doc_id) left join erp_private.staff_members s on s.staff_id=r.created_by where r.client_id=${cid} order by r.created_at desc limit 1000`;
+   (case when d.kind='Invoice' then erp_private.prior_billing_outstanding(d.doc_id) end) outstanding from erp_private.prior_billing_documents d left join erp_private.firms f using(firm_id) where d.client_id=${cid} and (${doc}::uuid is null or d.doc_id=${doc}::uuid) order by d.doc_date desc,d.reference desc limit 3000`;
+  const receipts=await tx`select r.receipt_id,r.doc_id,r.client_id,r.firm_id,d.reference invoice_reference,r.receipt_number,r.payment_date,r.method,r.reference,r.amount,r.reverses_id,r.reason,s.full_name created_by_name,r.created_at,
+   exists(select 1 from erp_private.prior_billing_receipts x where x.reverses_id=r.receipt_id) reversed from erp_private.prior_billing_receipts r join erp_private.prior_billing_documents d using(doc_id) left join erp_private.staff_members s on s.staff_id=r.created_by where r.client_id=${cid} and (${doc}::uuid is null or r.doc_id=${doc}::uuid) order by r.created_at desc limit 1000`;
   const t=(k:string,f='total_amount')=>round(documents.filter((d:any)=>d.kind===k).reduce((s:number,d:any)=>s+Number(d[f]||0),0));
   return {documents,receipts,can_receipt:(await tx`select erp_private.has_capability('FINANCE') ok`)[0].ok===true,
    totals:{invoiced:t('Invoice'),credited:t('Credit note'),paid_before:t('Payment'),received_here:round(receipts.reduce((s:number,r:any)=>s+Number(r.amount),0)),outstanding:t('Invoice','outstanding')}};

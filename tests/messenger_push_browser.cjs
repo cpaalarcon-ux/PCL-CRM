@@ -36,7 +36,12 @@ const fixture=`<!doctype html><title>PCL Nexus</title><link rel="stylesheet" hre
  const request=async p=>{
   window.sent.push(p);
   if(p.action==='discussion_push_config')return {enabled:true,public_key:'${PUBLIC_KEY}',subscriptions:0};
-  if(p.action==='discussion_list')return {channels:[channel]};
+  if(p.action==='discussion_badge')return {unread:7};
+   if(p.action==='discussion_list'){
+    const rows=[channel,...Array.from({length:24},(_,i)=>({...channel,channel_id:'fixture-'+i,display_title:'Fictional chat '+i})),{...channel,channel_id:'fixture-last',display_title:'Final fictional conversation',unread:7}];
+    const matches=rows.filter(c=>!p.q||c.display_title.toLowerCase().includes(p.q.toLowerCase())),offset=(p.page||0)*25;
+    return {channels:matches.slice(offset,offset+25),page:p.page||0,page_size:25,has_more:matches.length>offset+25,unread:7};
+   }
   if(p.action==='discussion_group_overview')return {groups:[]};
   if(p.action==='discussion_messages'){window.opened.push(p.channel_id);return {channel,messages:[{sequence:1,message_id:'m1',author_id:'grace',body:'Please review the KRA notice',created_at:'2026-12-11T10:00:00Z'}],has_older:false};}
   return {ok:true};
@@ -71,10 +76,24 @@ async function main(){
   await cdp.send('ServiceWorker.enable');
   await page.goto(origin+'/staff');
   assert.equal(await page.evaluate(()=>Notification.permission),'granted','Chromium must honor the test context notification permission');
-  await page.waitForFunction(()=>window.sent.some(p=>p.action==='discussion_list'));
+  await page.waitForFunction(()=>window.sent.some(p=>p.action==='discussion_badge'));
+   assert.equal(await page.evaluate(()=>window.sent.some(p=>p.action==='discussion_list')),false,'Home loads only the unread badge');
 
   // 1. Turn on desktop notifications from the Messenger's sound settings.
   await page.getByRole('button',{name:/PCL Messenger/}).click();
+   await page.waitForFunction(()=>window.sent.some(p=>p.action==='discussion_list'));
+   await page.locator('[data-msgr="chat-page"][data-id="next"]').waitFor();
+   assert.equal(await page.locator('#messengerBadge').textContent(),'7','unread badge includes all pages');
+   assert.equal(await page.locator('#messengerBody [data-msgr="open"]').count(),25,'first conversation page has 25 rows');
+   await page.locator('[data-msgr="chat-page"][data-id="next"]').click();
+   await page.getByText('Final fictional conversation',{exact:true}).waitFor();
+   assert.equal(await page.locator('#messengerBody [data-msgr="open"]').count(),1);
+   assert.equal(await page.locator('#messengerBadge').textContent(),'7','paging does not change global unread count');
+   await page.locator('#messengerSearch').fill('Final fictional');
+   await page.waitForFunction(()=>window.sent.some(p=>p.action==='discussion_list'&&p.q==='Final fictional'&&p.page===0));
+   await page.getByText('Final fictional conversation',{exact:true}).waitFor();
+   await page.locator('#messengerSearch').fill('');
+   await page.locator('[data-msgr="chat-page"][data-id="next"]:enabled').waitFor();
   await page.getByRole('button',{name:/Sounds and alerts/}).click();
   const toggle=page.locator('[data-msgr="desktop"]');
   assert.match(await toggle.textContent(),/also when the ERP is closed/);

@@ -24,7 +24,7 @@
     element.className = error ? 'error' : '';
   }
 
-  async function send(payload, { headers: extra = {}, timeoutMs = 0 } = {}) {
+  async function send(payload, { headers: extra = {}, timeoutMs = 0, blob = false } = {}) {
     const headers = { apikey: KEY, 'x-region': 'ap-south-1', 'Content-Type': 'application/json', ...extra };
     const controller = timeoutMs ? new AbortController() : null;
     let timer;
@@ -36,17 +36,17 @@
         referrerPolicy: 'no-referrer', signal: controller?.signal
       });
     } catch (error) {
-      if (controller && error?.name === 'AbortError') throw Error('The sign-in service did not respond in time. Check your connection and try again.');
-      if (controller && error instanceof TypeError) throw Error('Could not reach the sign-in service. Check your connection and reload the page.');
+      if (controller && error?.name === 'AbortError') throw Object.assign(Error('The sign-in service did not respond in time. Check your connection and try again.'),{code:'REQUEST_TIMEOUT',cause:error});
+      if (controller && error instanceof TypeError) throw Object.assign(Error('Could not reach the sign-in service. Check your connection and reload the page.'),{code:'NETWORK_UNAVAILABLE',cause:error});
       throw error;
     } finally {
       if (timer) window.clearTimeout(timer);
     }
     if (!response.ok) {
       const result = await response.json().catch(() => ({}));
-      throw Object.assign(Error(result.error || 'The request failed.'), { status: response.status });
+      throw Object.assign(Error(result.error || 'The request failed.'), { status: response.status, retryAfter: response.headers.get('Retry-After') });
     }
-    return response.json();
+    return blob ? response.blob() : response.json();
   }
 
   function readSavedSession() {
@@ -91,7 +91,7 @@
     const cause=error?.cause || error;
     const kind=['TypeError','SyntaxError','ReferenceError','RangeError','AbortError'].includes(cause?.name)?cause.name:'Error';
     const stage=['release-check','module-import','workspace-activation','landing'].includes(error?.phase)?error.phase:phase||'landing';
-    const code=error?.code==='RELEASE_MISMATCH'?'RELEASE_MISMATCH':error?.code==='RELEASE_UNAVAILABLE'?'RELEASE_UNAVAILABLE':stage.toUpperCase().replaceAll('-','_')+'_'+kind.toUpperCase();
+    const code=['REQUEST_TIMEOUT','NETWORK_UNAVAILABLE'].includes(error?.code||cause?.code)?stage.toUpperCase().replaceAll('-','_')+'_'+(error?.code||cause?.code):error?.code==='RELEASE_MISMATCH'?'RELEASE_MISMATCH':error?.code==='RELEASE_UNAVAILABLE'?'RELEASE_UNAVAILABLE':stage.toUpperCase().replaceAll('-','_')+'_'+kind.toUpperCase();
     const event={code,stage,kind,role:roles.has(role)?role:'unknown',area:areas.has(area)?area:'home',release:validCommit(pageCommit)?pageCommit:'unstamped',status:Number.isInteger(cause?.status)&&cause.status>=400&&cause.status<=599?cause.status:null,at:new Date().toISOString()};
     console.error('PCL_WORKSPACE_LOAD',event);
     try { const previous=JSON.parse(sessionStorage.getItem('pcl-workspace-diagnostics')||'[]'); sessionStorage.setItem('pcl-workspace-diagnostics',JSON.stringify([...(Array.isArray(previous)?previous:[]).slice(-9),event])); } catch {}
@@ -100,20 +100,50 @@
   function releaseError(code,cause) {
     return Object.assign(new Error(code,{cause}),{code,phase:'release-check'});
   }
-  // Blocks only a confirmed mixed release (RELEASE_MISMATCH). When the check itself cannot finish (slow link, timeout,
-  // rate limit), it records RELEASE_UNAVAILABLE and lets the workspace open: the check protects version consistency,
-  // not access, and every protected action is still authorised by the server. Both lookups run at the same time.
-  async function ensureCurrentRelease() {
+  async function readReleaseWithRetry(read) {
+    try { return await read(5000); }
+    catch (error) {
+      const transient = [408, 429, 500, 502, 503, 504].includes(error?.status) ||
+        ['REQUEST_TIMEOUT', 'NETWORK_UNAVAILABLE'].includes(error?.code) ||
+        error instanceof TypeError || ['TimeoutError', 'AbortError'].includes(error?.name);
+      if (!transient) throw error;
+      // Throttling is not a release mismatch, but never activate a workspace
+      // without verified identity. Respect a short Retry-After or ask the
+      // signed-in user to retry later. Do not repeatedly hit the anonymous quota.
+      if(error?.status===429){
+        const header=String(error.retryAfter||'').trim();
+        const wait=header===''?1000:/^\d+$/.test(header)?Number(header)*1000:Date.parse(header)-Date.now();
+        if(Number.isFinite(wait)&&wait>5000)throw error;
+        await new Promise(resolve=>window.setTimeout(resolve,Math.max(250,Number.isFinite(wait)?wait:1000)));
+      }
+      return read(10000);
+    }
+  }
+  let pendingBackendRelease;
+  function readBackendRelease() {
+    pendingBackendRelease ??= readReleaseWithRetry(timeoutMs =>
+      send({ action: 'release_info' }, { timeoutMs })
+    ).finally(() => { pendingBackendRelease = null; });
+    return pendingBackendRelease;
+  }
+  function readFrontendRelease() {
+    return readReleaseWithRetry(async timeoutMs => {
+      const response = await fetch('/release-info.json',{
+        cache:'no-store',signal:AbortSignal.timeout(timeoutMs),credentials:'same-origin'
+      });
+      if (!response.ok) throw Object.assign(Error('Release manifest unavailable'),{status:response.status,retryAfter:response.headers.get('Retry-After')});
+      return response.json();
+    });
+  }
+  async function ensureCurrentRelease(backendRelease, { frontendOnly = false } = {}) {
     if(!validCommit(pageCommit))return; // raw source/staging compatibility
-    let live,backend;
     try {
-      [live,backend]=await Promise.all([
-        fetch('/release-info.json',{cache:'no-store',signal:AbortSignal.timeout(20000),credentials:'same-origin'})
-          .then(response=>{if(!response.ok)throw Object.assign(Error('release-info.json'),{status:response.status});return response.json();}),
-        send({action:'release_info'},{timeoutMs:20000}),
+      const [live,backend]=await Promise.all([
+        readFrontendRelease(),frontendOnly?null:(backendRelease||readBackendRelease())
       ]);
-    }catch(error){reportWorkspaceError(releaseError('RELEASE_UNAVAILABLE',error),{phase:'release-check'});return;}
-    if(live?.commit!==pageCommit||backend?.commit!==pageCommit||live?.build!==document.documentElement.dataset.build||backend?.build!==live?.build)throw releaseError('RELEASE_MISMATCH');
+      if(live.commit!==pageCommit||live.build!==document.documentElement.dataset.build||
+        (!frontendOnly&&(backend.commit!==pageCommit||backend.build!==live.build)))throw releaseError('RELEASE_MISMATCH');
+    }catch(error){throw error?.phase==='release-check'?error:releaseError('RELEASE_UNAVAILABLE',error);}
   }
   function showReleaseWarning() {
     const element=$('#releaseCheck');
@@ -121,13 +151,19 @@
   }
 
   async function openFullWorkspace(options) {
-    await ensureCurrentRelease();
+    // The signed-in landing response already identifies the backend. Using it
+    // here leaves the shared anonymous quota available for sign-in.
+    const backendRelease=options?.backendRelease;
+    await ensureCurrentRelease(backendRelease);
     try {
     fullWorkspace ??= await import('./staff-pilot.mjs?v=20261114-setupguide-v1&rev=20261119-2906&comms=20261215-v1&upd=20261124-v1&swap=20261124-v1&reset=20261122-v1&vault=20261122-v1&create-client=20261122-v1&review=20261122-v1&bulk=20261122-v1&starter=20261210-v1&screen=20261211-v1&routing=20261124-mumbai-v1&landing=20261125-v2&fold=20261125-v1&single=20261125-v1&ownerbatch=20261125-v1&register=20261125-v2&hours=20261126-v2&agora=1&lead=20261127-v1&followups=1&status=20261127-v1&subopt=20261127-v1&clientqueue=20261130-v2&subopt=20261130-v2&prior=20261127-v1&listtransfer=2&monthwork=2&transaction-import=1&setupassignments=1&retention=2&ownerpin=1&ownerpin=1&credit-claim=1&prior-period=5&credit-note-review=1&intake=1&activity-review=1&lead-archive=1&toast=1&sounds=1&push=3&readiness=1&lead-qualification=1&lead-documents=1&monthly-tax=1&invoice-summary=20261217-v1&taxarea=9');
     } catch(cause) { throw Object.assign(new Error('Workspace module failed',{cause}),{phase:'module-import'}); }
-    await ensureCurrentRelease();
+    await ensureCurrentRelease(backendRelease);
     try { await fullWorkspace.activateStaffWorkspace(options); }
-    catch(cause) { throw Object.assign(new Error('Workspace activation failed',{cause}),{phase:'workspace-activation'}); }
+    catch(cause) {
+      if(cause?.code==='RELEASE_MISMATCH')throw releaseError('RELEASE_MISMATCH',cause);
+      throw Object.assign(new Error('Workspace activation failed',{cause}),{phase:'workspace-activation'});
+    }
     landing=null;
   }
 
@@ -151,7 +187,11 @@
     try {
       const {mountStaffLanding}=await import('./staff-pilot-landing.mjs?v=20261125-v2&fold=20261125-v1&register=20261125-v2&followups=1&home=1');
       try{
-        landing=await mountStaffLanding({send,notice,openFullWorkspace,reportWorkspaceError,sessionEnded,started,mode});
+        landing=await mountStaffLanding({send,notice,openFullWorkspace,reportWorkspaceError,sessionEnded,started,mode,
+          uploadFile:async(form,headers,options)=>{
+            const {postMessengerFile}=await import('./staff-messenger-upload.mjs');
+            return postMessengerFile(API,{...headers,apikey:KEY,'x-region':'ap-south-1','x-erp-upload-kind':'messenger'},form,options);
+          }});
       }catch(error){
         // The frontend can deploy before the backend adds the landing action.
         if(![403,404].includes(error.status))throw error;
@@ -331,7 +371,7 @@
   // Release identity: warn (without blocking sign-in) when the page and the ERP server builds differ.
   async function checkRelease() {
     try {
-      const result = await send({ action: 'release_info' }, { timeoutMs: 10000 });
+      const result = await readBackendRelease();
       if (recoveryButton) recoveryButton.hidden = result?.partner_email_recovery !== true;
       const pageBuild = document.documentElement.dataset.build || '';
       document.documentElement.dataset.serverBuild = result?.build || '';
@@ -346,13 +386,15 @@
   }
 
   // An already-open full workspace is warned, never force-reloaded (unsaved work may exist).
-  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&validCommit(pageCommit))void ensureCurrentRelease().catch(error=>{if(error.code==='RELEASE_MISMATCH')showReleaseWarning();});});
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&validCommit(pageCommit))void ensureCurrentRelease(null,{frontendOnly:true}).catch(error=>{if(error.code==='RELEASE_MISMATCH')showReleaseWarning();});});
   window.addEventListener('hashchange', captureSetupLink);
   document.documentElement.dataset.staffPilotReady = 'true';
   document.documentElement.dataset.staffPilotAuthBoot = 'true';
   document.dispatchEvent(new Event('pcl-staff-pilot-ready'));
   if (hasSession) void openWorkspace();
-  void checkRelease();
+  else void checkRelease();
 })();
+
+
 
 

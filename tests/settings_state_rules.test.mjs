@@ -111,9 +111,9 @@ test('Configure this setting: statutory blockers name the setting, and the retur
  const bar=F.returnBar({label:'the statutory file',where:'Settings → Upload & Export Templates'});assert.match(bar,/id="configureReturn"/);assert.match(bar,/data-suite="configure-return"/);assert.match(bar,/Return to the statutory file/);assert.equal(F.returnBar(null),'');
  assert.match(rd(fx+'statutory-file-rules.mjs'),/Settings, Upload & Export Templates/);
  const suite=rd('staff-suite.mjs'),pilot=rd('staff-pilot.mjs');
- assert.match(suite,/createSettingsFrameUI\(\{\.\.\.ctx,setSettingsTab/);assert.match(suite,/if\(frame\.open\(\)\)return frame\.bar\(\)\+frame\.page\(\)/);assert.match(suite,/await frame\.handle\(action,id\)/);assert.match(suite,/overviewFeedsCard:frame\.card\(\)/);
+ assert.match(suite,/createSettingsFrameUI\(\{\.\.\.ctx,setSettingsTab/);assert.match(suite,/if\(frame\.open\(\)\)return frame\.bar\(\)\+frame\.page\(\)/);assert.match(suite,/await frame\.handle\(action,id\)/);assert.match(suite,/overviewFeedsCard:\(\)=>frame\.card\(\)/);
  assert.match(pilot,/navigate:next=>navigateWorkspace\(next\)/);assert.match(pilot,/goHash:h=>/);assert.match(pilot,/currentHash:\(\)=>location\.hash/);
- assert.match(rd('staff-settings-frame.mjs'),/ctx\.goHash\(h\|\|'#view=home'\)/);assert.match(rd('staff-settings-frame.mjs'),/document\.getElementById\('editor'\)\?\.close/);
+ assert.match(rd('staff-settings-frame.mjs'),/ctx\.goHash\(h\|\|'#view=home'\)/);assert.match(rd('staff-settings-frame.mjs'),/await ctx\.navigate\('firms'\)/);
 });
 
 test('server wiring: read-only actions for Managers and Partners; no write in the database functions',()=>{

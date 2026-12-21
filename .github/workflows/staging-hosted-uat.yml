@@ -22,16 +22,15 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: staging-hosted-check
-  cancel-in-progress: true
-
 jobs:
   hosted:
     # After a staging deployment, only when it succeeded and came from a push (pull requests check themselves).
     if: >-
       github.event_name != 'workflow_run' ||
       (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    concurrency:
+      group: staging-hosted-check-${{ github.event.workflow_run.head_sha || github.sha }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -39,13 +38,21 @@ jobs:
         with:
           # The deployed commit after a staging deployment; otherwise the commit that started this run.
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 2
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: npm
       - run: npm ci
       - run: npx playwright install --with-deps chromium
+      - name: Select the staging target
+        id: target
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: node scripts/pr627-staging.mjs
       - name: Hosted staging check
+        # Isolated releases run this job inside the deployment workflow's lock.
+        if: steps.target.outputs.isolated != 'true'
         env:
           UAT_ASSISTANT_LOGIN: ${{ secrets.UAT_ASSISTANT_LOGIN }}
           UAT_ASSISTANT_PASSWORD: ${{ secrets.UAT_ASSISTANT_PASSWORD }}

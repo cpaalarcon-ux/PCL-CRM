@@ -15,9 +15,23 @@ export function followupQueues(items,today){
  };
 }
 
-export function createFollowupsUI({esc,request,firm,today,openTask,openMessage,openCorrespondence,openTicket,createFromMessage}){
+export function createFollowupsUI({esc,request,firm,scope=()=>null,today,openTask,openMessage,openCorrespondence,openTicket,createFromMessage}){
  let selected='today';
  const itemsByPanel=new WeakMap();
+ let prepared=null,inFlight=null;
+ const matches=entry=>entry&&entry.firmId===(firm()||null)&&entry.scope===scope();
+ function startRead(){
+  if(matches(inFlight))return inFlight;
+  const entry={firmId:firm()||null,scope:scope(),result:null};
+  entry.result=Promise.resolve().then(()=>request({action:'communication_followup_list',firm_id:entry.firmId}))
+   .finally(()=>{if(inFlight===entry)inFlight=null;});
+  inFlight=entry;
+  return entry;
+ }
+ function prepare(){
+  prepared=startRead();
+  void prepared.result.catch(()=>{});
+ }
  function paint(root,rows){
   const groups=followupQueues(rows,today()),items=groups[selected].slice().sort((a,b)=>
    Number(!!b.overdue)-Number(!!a.overdue)||(a.due_on||'9999').localeCompare(b.due_on||'9999')||a.title.localeCompare(b.title));
@@ -34,26 +48,33 @@ export function createFollowupsUI({esc,request,firm,today,openTask,openMessage,o
     ${source(item)?control('source','Open source',item.id):''}
    </div></li>`).join('');
  }
- async function refresh(root){
+ async function refresh(root,usePrepared=false){
   if(!root||root.dataset.loading==='yes')return;
   root.dataset.loading='yes';
+  root.dataset.followupState='loading';
   root.setAttribute('aria-busy','true');
   root.querySelector('[data-followup-status]').textContent='Loading follow-ups…';
   try{
-   const result=await request({action:'communication_followup_list',firm_id:firm()||null});
-   if(!root.isConnected)return;
+   const entry=usePrepared&&matches(prepared)?prepared:startRead();
+   prepared=null;
+   const result=await entry.result;
+   if(!root.isConnected||!matches(entry))return;
    const items=result.items||[];
    itemsByPanel.set(root,items);
    paint(root,items);
+   root.dataset.followupState='ready';
   }catch(error){
-   if(root.isConnected)root.querySelector('[data-followup-status]').textContent=error.message||'Follow-ups could not be loaded.';
+   if(root.isConnected){
+    root.dataset.followupState='error';
+    root.querySelector('[data-followup-status]').textContent=error.message||'Follow-ups could not be loaded.';
+   }
   }finally{
    root.dataset.loading='no';
    root.setAttribute('aria-busy','false');
   }
  }
  function view(){
-  queueMicrotask(()=>void refresh(document.querySelector('#communicationFollowups')));
+  queueMicrotask(()=>void refresh(document.querySelector('#communicationFollowups'),true));
   return `<section id="communicationFollowups" aria-labelledby="followupHeading">
    <div class="section-head"><h3 id="followupHeading">My Follow-ups</h3><button type="button" data-followup-action="refresh">Refresh</button></div>
    <div class="actions followup-filters" role="group" aria-label="Follow-up views" data-followup-filters></div>
@@ -79,7 +100,7 @@ export function createFollowupsUI({esc,request,firm,today,openTask,openMessage,o
    else if(item.kind==='request_ticket')await openTicket(id);
   }catch(error){root.querySelector('[data-followup-status]').textContent=error.message||'The source is unavailable.';}
  });
- return {view};
+ return {view,prepare};
 }
 
 export async function openFollowupForm({esc,request,channelId,messageId,followupId,openTask,onSaved,isCurrent=()=>true}){
