@@ -8,7 +8,7 @@ const initialLeadPages=new WeakMap();
 const pagedDocuments=route=>route.view==='documents';
 // Role hint is only a read-plan hint from the authenticated landing response.
 // Every actual query and access decision still uses the server-side actor.
-const routeSections=route=>(route.view==='clientfile'?clientProfileReadPlan(route.profileTab).groups:sectionsForView(route.view)).filter(key=>{
+const routeSections=route=>(route.view==='clientfile'?clientProfileReadPlan(route.profileTab,data?.me?.category_code||landingRoleHint).groups:sectionsForView(route.view)).filter(key=>{
  if(pagedDocuments(route)&&key==='document_register')return false;
  if(route.view==='finance'&&key==='finance_registers')return false;
  if(route.view==='tax'&&key==='tax_registers')return false;

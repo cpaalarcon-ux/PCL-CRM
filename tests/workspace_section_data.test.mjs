@@ -143,3 +143,12 @@ test('profile tab reads defer unrelated communications, tax cases and history',(
  for(const tab of ['setup','tax'])assert.equal(clientProfileReadPlan(tab).workHistory,false);
  for(const tab of ['tax','setup','projects'])assert.ok(clientProfileReadPlan(tab).groups.includes('tax_registers'));
 });
+
+
+test('non-leader client overview uses scoped identity and on-demand glance, not the role-wide status register',()=>{
+ for(const role of ['SUPERVISOR','ASSISTANT','INTERN'])for(const tab of ['overview','glance'])
+  assert.deepEqual(clientProfileReadPlan(tab,role),{groups:[],workHistory:false});
+ for(const role of ['PARTNER','MANAGER',null])assert.deepEqual(clientProfileReadPlan('overview',role).groups,['client_status_register']);
+ for(const tab of ['tax','setup','contacts','documents','activity','projects'])
+  assert.deepEqual(clientProfileReadPlan(tab,'SUPERVISOR'),clientProfileReadPlan(tab),'unrelated tab plan unchanged');
+});

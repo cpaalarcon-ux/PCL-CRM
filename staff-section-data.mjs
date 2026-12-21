@@ -28,7 +28,11 @@ export function sectionsForView(view){
 }
 // The client identity and summary are in the core snapshot. Detail registers
 // follow the selected tab so a saved tab URL has the same read plan as a click.
-export function clientProfileReadPlan(tab='overview'){
+export function clientProfileReadPlan(tab='overview',categoryCode=null){
+ // The identity, projects and tasks are already scoped in the core snapshot.
+ // Only Partner/Manager overview cards use the role-wide client-status register.
+ // Other staff load the selected client's independent glance, not every client's status.
+ if(['overview','glance'].includes(tab)&&['SUPERVISOR','ASSISTANT','INTERN'].includes(categoryCode))return {groups:[],workHistory:false};
  const groups={
   overview:['client_status_register'],
   glance:['client_status_register'],
