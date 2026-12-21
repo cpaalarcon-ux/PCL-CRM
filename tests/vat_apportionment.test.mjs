@@ -18,6 +18,13 @@ test('statutory date selection: current proportions without a firm override, his
  const prior={startsOn:'2024-11-01',endsOn:'2024-11-30'};
  assert.deepEqual([0.05,0.1,0.5,0.9,0.95].map(r=>appliedRatio(r,current).ratio_applied),[0.05,0.1,0.5,0.9,0.95]);
  assert.deepEqual([0.05,0.1,0.5,0.9,0.95].map(r=>appliedRatio(r,prior).ratio_applied),[0,0.1,0.5,0.9,1]);
+ // Use exact supply amounts to decide a historical threshold even when the
+ // four-decimal report ratio rounds onto 10% or 90%.
+ for(const [taxable,exempt,expected] of [[90004,9996,1],[90000,10000,0.9],[89996,10004,0.9],[10004,89996,0.1],[10000,90000,0.1],[9996,90004,0]]){
+  const amounts=supplyRatio([sale('S1',taxable,0,'KE_VAT_STANDARD'),sale('S2',exempt,0,'KE_VAT_EXEMPT')]);
+  assert.equal(appliedRatio(amounts.ratio,{...prior,supplyAmounts:amounts}).ratio_applied,expected,'historical exact cut-off '+taxable);
+  assert.equal(appliedRatio(amounts.ratio,{...current,supplyAmounts:amounts}).ratio_applied,amounts.ratio,'current proportional claim '+taxable);
+ }
  assert.equal(appliedRatio(0.95,{deMinimis:true}).ratio_applied,0.95,'no dates cannot invoke historical thresholds');
  assert.equal(vatApportionmentPeriodRule('2024-12-01','2024-12-26'),'Historical');
  assert.equal(vatApportionmentPeriodRule('2024-12-27','2024-12-31'),'Current');

@@ -63,18 +63,25 @@ export function supplyRatio(salesRows,include=r=>r.decision==='Confirmed'){
 
 // The actual ratio applies to periods from 27 Dec 2024. For entirely earlier periods apply the then-statutory threshold.
 // The crossing period is blocked for mixed purchases until its verified transitional treatment is supported.
-export function appliedRatio(computed,{startsOn=null,endsOn=null,override=null}={}){
+export function appliedRatio(computed,{startsOn=null,endsOn=null,override=null,supplyAmounts=null}={}){
  const period_rule=vatApportionmentPeriodRule(startsOn,endsOn);
- let ratio=computed,method='Actual ratio for the period';
+ let ratio=computed,thresholdRatio=computed,method='Actual ratio for the period';
  if(period_rule==='Transitional')return {ratio_applied:null,method:'Transitional period requires statutory review',de_minimis:'Transitional — not applied',period_rule};
  if(ratio==null&&override&&override.ratio!=null&&override.ratio!==''){
   const r=Number(override.ratio);
-  if(Number.isFinite(r)&&r>=0&&r<=100){ratio=Math.round(r*100)/10000;method='Recorded on the return (no sales in the period)';}
+  if(Number.isFinite(r)&&r>=0&&r<=100){ratio=Math.round(r*100)/10000;thresholdRatio=r/100;method='Recorded on the return (no sales in the period)';}
  }
  if(ratio==null)return {ratio_applied:null,method:'Not available',de_minimis:period_rule==='Historical'?'Historical rule — no ratio':'Repealed',period_rule};
  if(period_rule!=='Historical')return {ratio_applied:ratio,method,de_minimis:'Repealed from 27 December 2024',period_rule};
- if(ratio>0.9)return {ratio_applied:1,method,de_minimis:'Historical: taxable above 90% — full claim',period_rule};
- if(ratio<0.1)return {ratio_applied:0,method,de_minimis:'Historical: taxable below 10% — no claim',period_rule};
+ // Test the historical strict thresholds against unrounded period amounts,
+ // not the four-decimal reporting/ledger ratio. Cross-multiplication in cents
+ // prevents rounding a value just above 90% or below 10% onto the boundary.
+ const taxable=cents(supplyAmounts?.taxable_supplies),total=cents(supplyAmounts?.total_supplies);
+ const exact=computed!=null&&Number.isSafeInteger(taxable)&&Number.isSafeInteger(total)&&total>0&&taxable>=0&&taxable<=total;
+ const above=exact?BigInt(taxable)*10n>BigInt(total)*9n:thresholdRatio>0.9;
+ const below=exact?BigInt(taxable)*10n<BigInt(total):thresholdRatio<0.1;
+ if(above)return {ratio_applied:1,method,de_minimis:'Historical: taxable above 90% — full claim',period_rule};
+ if(below)return {ratio_applied:0,method,de_minimis:'Historical: taxable below 10% — no claim',period_rule};
  return {ratio_applied:ratio,method,de_minimis:'Historical: ratio applies from 10% to 90%',period_rule};
 }
 
