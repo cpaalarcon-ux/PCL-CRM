@@ -1,5 +1,5 @@
 # PCL Nexus Development, Testing and Release Control Framework
-Version 1.0 — adopted by the Engagement Partner on 21 December 2026.
+Version 1.1 — governance adopted on 21 December 2026; technical controls subject to protected release.
 This is the standing development and release policy. It complements the
 technical pipeline in [RELEASE_PIPELINE.md](../RELEASE_PIPELINE.md); where a
 previous instruction permits a weaker control, this policy takes precedence.
@@ -58,6 +58,13 @@ be treated as optional or passed by a skipped run.
   UAT. Hosted browser checks on shared staging use the actual published assets.
   A test that fulfills frontend requests from local files is isolated-build
   evidence only, not published preview acceptance.
+- Before modifying shared staging, CI must confirm that the live source/merge ref,
+  dedicated preview ref, published HTML and frontend manifest already match the
+  checkout. If the preview is not built, stop before linking or applying migrations;
+  wait for the exact build and rerun the full affected workflow on the same commit.
+  Required PR and main hosted UAT runs within the backend deployment workflow's
+  concurrency lock, with final published identity verification after all hosted tests.
+  Diagnostic hosted jobs share this lock but cannot substitute for release evidence.
 - Only one candidate may own shared staging at a time, including deployment,
   authenticated tests and read-back. Keep other candidates in draft until
   authorised. Confirm exact main again after changes and reconcile shared
@@ -69,7 +76,10 @@ be treated as optional or passed by a skipped run.
   must be clearly labelled; it does not prove the shared published preview.
 - Migration history is authoritative: forward-only corrections, no retrospective
   changes to applied migration contents, no ledger rewrites, no destructive
-  repair, no production data changes to pass UAT. Dry-run failures stop release.
+  repair, no production data changes to pass UAT. Source integrity checks compare
+  the baseline migration paths, modes and blob identities against the exact checkout,
+  rejecting deletions, edits, duplicate versions or backdated additions. This complements,
+  not replaces, linked database history/dry-run validation. Dry-run failures stop release.
 - Maintain least-privilege secrets, role scope and environment separation.
   Never request, record, publish or print credentials. Public CI/logs and this
   repository may contain only sanitised fictional examples and test status, never
@@ -159,7 +169,9 @@ successful backend deployment using the configured deployment mechanism; if the
 hook is missing, refuse to begin automated production. If main advances or release
 identity diverges, stop rather than trigger an unintended frontend. Record the
 partial state and follow an approved forward-recovery or safe rollback plan;
-never assume code rollback restores database changes.
+never assume code rollback restores database changes. Follow the
+[release incident and recovery runbook](release-incident-and-recovery-runbook.md)
+for severity, containment, diagnosis, approved recovery, reconciliation and closure.
 
 A release can be technically deployed but remains **acceptance pending** until
 authorised live access and relevant business checks are independently verified.
@@ -183,5 +195,9 @@ changes must go through the same framework. The implementation candidate is
 draft until its turn, preserving any current shared-staging candidate and all
 fictional fixtures. Reconcile it with verified main by normal merge/rebase
 without discarding concurrent changes, then run all exact candidate gates.
+On a new merge to main, wait for an available shared-staging slot and advance only
+its dedicated candidate preview with an expected-head guard. An early automatic
+main staging run fails closed if the published preview is not ready; rerun the exact
+main workflow after the correct deployment, with no approval bypass.
 No change to branch protection, production environment, production data,
 thresholds or migration history is authorised by policy adoption alone.

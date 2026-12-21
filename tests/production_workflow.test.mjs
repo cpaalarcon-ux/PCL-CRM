@@ -63,7 +63,7 @@ test('production requires green staging checks, migration safety and the same fu
 
 test('both required staging checks can be dispatched on the exact main release commit', () => {
   assert.match(prod, /--commit "\$\(git rev-parse HEAD\)"/);
-  for (const workflow of [hosted, browser]) {
+  for (const workflow of [staging, browser]) {
     assert.match(workflow, /^  workflow_dispatch:\s*$/m);
   }
 });
@@ -154,7 +154,7 @@ test('the migration verifier uses the linked Postgres connection read-only', () 
 });
 
 test('both required staging checks run on every push to main', () => {
-  for (const workflow of [hosted, browser]) {
+  for (const workflow of [staging, browser]) {
     const push = workflow.split(/^  [a-z_]+:\s*$/m)[1] || '';
     assert.match(workflow, /^  push:\s*$/m);
     assert.match(push, /^      - main\s*$/m);
@@ -183,4 +183,16 @@ test('the hosted check runs again after a successful staging deployment, on the 
   assert.match(hosted, /workflow_run:\s*\n\s*workflows: \['Staging backend deploy'\]/);
   assert.match(hosted, /github\.event\.workflow_run\.conclusion == 'success'/);
   assert.match(hosted, /ref: \$\{\{ github\.event\.workflow_run\.head_sha \|\| github\.sha \}\}/);
+});
+
+test('shared staging verifies immutable source and exact preview admission before mutations, then holds the lock through hosted UAT',()=>{
+  const source=staging.indexOf('Verify candidate and immutable migration history');
+  const admission=staging.indexOf('Require exact shared-staging admission before mutation');
+  assert.ok(source>=0&&source<admission&&admission<staging.indexOf('Link the staging project'));
+  assert.match(staging,/group: staging-backend-deploy/);
+  assert.match(hosted,/group: staging-backend-deploy/);
+  assert.match(staging,/github\.ref == 'refs\/heads\/main'\n    runs-on/);
+  assert.match(staging,/node scripts\/staging-admission\.mjs --page/);
+  assert.ok(!hosted.match(/^      - main$/m),'required main hosted UAT belongs to backend deployment lock');
+  assert.ok(staging.indexOf('Verify final published staging identity')>staging.indexOf('Hosted staging check'));
 });

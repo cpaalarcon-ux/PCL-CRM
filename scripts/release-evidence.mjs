@@ -4,24 +4,25 @@ import {pathToFileURL} from 'node:url';
 
 export function requirements(isolated = false) {
   const backend = {'Staging backend verification': [
-    'Select the staging target', 'Link the staging project',
+    'Verify candidate and immutable migration history', 'Select the staging target',
+    ...(!isolated ? ['Require exact shared-staging admission before mutation'] : []), 'Link the staging project',
     ...(isolated ? ['Prepare fictional accounts on isolated staging'] : ['Check pending migrations (dry run)']),
     'Apply pending migrations', 'Stamp the exact release identity',
     'Deploy staff-workspace-v12', 'Record deployed version',
     'Smoke test – protected action refuses an anonymous call'
   ]};
-  if (isolated) backend['Staging hosted UAT'] = ['Select the staging target', 'Hosted staging check'];
+  backend['Staging hosted UAT'] = ['Select the staging target', 'Select the approved staging page', 'Hosted staging check',
+    ...(!isolated ? ['Verify final published staging identity'] : [])];
   return {
     'staging-browser-uat.yml': {
       'Automated regression tests': ['Run automated regression suite'],
       'Staging browser UAT': ['Run browser UAT']
     },
     'release-checks.yml': {
-      'Security checks': ['Credential scan and workflow hygiene', 'Critical dependency vulnerabilities'],
+      'Security checks': ['Verify candidate and immutable migration history', 'Credential scan and workflow hygiene', 'Critical dependency vulnerabilities'],
       'Release risk assessment': ['Assess the change']
     },
-    'staging-backend-deploy.yml': backend,
-    ...(!isolated ? {'staging-hosted-uat.yml': {'hosted': ['Select the staging target', 'Hosted staging check']}} : {})
+    'staging-backend-deploy.yml': backend
   };
 }
 

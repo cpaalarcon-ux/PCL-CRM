@@ -2,14 +2,28 @@ import {execFileSync} from 'node:child_process';
 
 // Shared staging must serve the candidate from the published origin, not a locally fulfilled route.
 // Isolated local builds have their own identity proof and are not evidence of a published deployment.
-export function publishedMatches(html, manifest, backend, release) {
+export function publishedFrontendMatches(html, manifest, release) {
   const tag = typeof html === 'string' ? html.match(/<html\b[^>]*>/i)?.[0] || '' : '';
   const page = {
     build: tag.match(/\sdata-build="([^"]+)"/)?.[1],
     commit: tag.match(/\sdata-release-commit="([a-f0-9]{40})"/)?.[1]
   };
   return /^[0-9a-f]{40}$/.test(release?.commit || '') && typeof release?.build === 'string' &&
-    [page, manifest, backend].every(identity => identity?.commit === release.commit && identity?.build === release.build);
+    [page, manifest].every(identity => identity?.commit === release.commit && identity?.build === release.build);
+}
+
+export function publishedMatches(html, manifest, backend, release) {
+  return publishedFrontendMatches(html,manifest,release) && backend?.commit===release.commit && backend?.build===release.build;
+}
+
+export async function requirePublishedFrontendIdentity({page,release,fetchImpl=fetch}) {
+  const origin=new URL(page).origin;
+  if(!origin.startsWith('https://')) throw Error('Published staging requires an HTTPS origin');
+  const common={cache:'no-store',redirect:'error'};
+  try {
+    const [html,manifest]=await Promise.all([page,origin+'/release-info.json'].map(url=>fetchImpl(url,{...common,signal:AbortSignal.timeout(15000)})));
+    if(![html,manifest].every(r=>r.ok&&r.status===200)||!publishedFrontendMatches(await html.text(),await manifest.json(),release))throw Error('Identity mismatch');
+  } catch { throw Error('Exact published staging frontend is not ready; shared deployment refused'); }
 }
 
 export async function requirePublishedStagingIdentity({page,api,key,release,fetchImpl=fetch}) {

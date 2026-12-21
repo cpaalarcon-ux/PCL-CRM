@@ -12,12 +12,15 @@ No checkbox is pre-approved.
 | Scope; add / amend / remove / preserve | |
 | Risk classification and reasons | |
 | PR head / base / synthetic merge SHA (full) | |
-| Current staging target and preview ref / successful deployment | |
+| Current staging owner/target, source and preview ref, expected-head lease / successful deployment | |
+| Pre-mutation exact source, preview, HTML and manifest check | |
 | Actual published HTML + manifest / backend commit | |
 | Fictional case reference and independent review reference | |
 | Expected and actual result / defect reference | |
 | Latest exact run, attempt and job/step outcome | |
+| Baseline migration tree and exact candidate immutable-history/dry-run evidence | |
 | Migration inventory, compatibility / recovery plan | |
+| Incident severity, cause, safe recovery / review record (if applicable) | |
 | Final main SHA; exact main CI | |
 | Protected approval reference and date | |
 | Previous verified production release / actual live release | |
@@ -33,7 +36,8 @@ scenarios only). Mandatory missing evidence is BLOCKED, never PASS.
 - [ ] Source review and risk/impact assessment
 - [ ] Security and dependency scan
 - [ ] Unit / calculation / boundary / negative tests
-- [ ] Migration dry run and RLS / permission checks
+- [ ] Exact source and immutable migration history; linked migration dry run and RLS / permission checks
+- [ ] Shared staging admission proof before any shared-staging mutation; final identity after all hosted tests
 - [ ] Full regression and automated browser tests
 - [ ] Exact candidate staging identity before and after tests
 - [ ] Five-role hosted authenticated access and scope

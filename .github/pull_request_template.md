@@ -3,12 +3,13 @@
 - Add, amend, remove, preserve:
 - Risk (routine / high, with reasons):
 - Migration / permissions / statutory / financial impact:
-- Recovery plan:
+- Recovery plan / incident reference if applicable:
 
 ## Exact-candidate acceptance
 - PR head / base / merge SHA (full):
 - Required CI run and latest attempt:
-- Published staging match / isolated proof (clearly distinguish):
+- Exact source and immutable migration history / linked dry run:
+- Pre-mutation preview admission and final published staging match / isolated proof (clearly distinguish):
 - Five-role authenticated access and performance evidence:
 - Changed-module fictional scenario and independent review:
 - Current statutory template / reconciliation if applicable:

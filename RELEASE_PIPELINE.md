@@ -33,12 +33,22 @@ not direct release evidence. A failed-only rerun without all required jobs in
 its latest attempt requires an entire workflow rerun on the same commit.
 No new branch-protection check names are needed for this gate.
 
-Shared staging requires successful backend verification and the direct hosted
-check. An authorised isolated target uses the hosted job within the deployment
-workflow's lock. The test must actually execute; a skipped standalone hosted
-check alone is not evidence. Isolated local builds cannot substitute for
-published shared preview proof. Shared role tests must open real published
-assets and verify HTML, manifest and backend commit before and after.
+The security and staging deployment workflows verify the exact source checkout
+and append-only migration history with `scripts/candidate-integrity.mjs`.
+Before shared staging mutations, `scripts/staging-admission.mjs` verifies the
+current source or synthetic merge ref, exact approved preview branch, published
+HTML and manifest. A missing or mismatched preview stops deployment before
+database linking and migration. An automatic main staging run may need a normal
+full workflow rerun after the operator advances the dedicated preview with the
+expected-head guard and verifies the published build.
+
+Both shared and isolated releases require the actual `Staging hosted UAT` job
+inside the deployment workflow's concurrency lock. Shared UAT uses the dedicated
+candidate preview for PR/main, real published assets, and final published identity
+verification after every hosted test. Isolated local builds cannot substitute
+for published shared preview proof. The standalone hosted workflow is diagnostic,
+uses the same lock, and does not constitute exact-main release evidence. Do not
+queue competing candidates or diagnostics while a candidate owns staging.
 
 ## Risk and approval
 
@@ -86,3 +96,5 @@ Use the [release acceptance record](docs/release-acceptance-record.md).
 Automated deployment success is not authenticated live acceptance or approval
 of actual accounting/tax outcomes. Preserve evidence of all attempts and stop
 on unresolved defects, version mismatch or mandatory missing results.
+
+Follow the [release incident and recovery runbook](docs/release-incident-and-recovery-runbook.md) for failed gates, containment and approved recovery.

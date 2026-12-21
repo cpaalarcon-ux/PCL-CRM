@@ -19,7 +19,6 @@ function fixture(isolated = false, required = requirements(isolated)) {
 const verdict = (snapshots, isolated = false) => evaluateEvidence({sha,isolated,snapshots});
 const browser = 'staging-browser-uat.yml';
 const backend = 'staging-backend-deploy.yml';
-const hosted = 'staging-hosted-uat.yml';
 
 test('all exact successful jobs and steps are accepted for shared and isolated staging',()=>{
   assert.equal(verdict(fixture()).status,'passed');
@@ -55,7 +54,7 @@ test('latest rerun must have complete exact-attempt evidence, not earlier jobs',
 });
 test('job skipped or a mandatory step skipped is not accepted even in a green workflow',()=>{
   for(const conclusion of ['skipped','cancelled','failure','neutral']){
-    const f=fixture();f[hosted].jobs[0].steps[1].conclusion=conclusion;
+    const f=fixture();f[backend].jobs[1].steps.find(s=>s.name==='Hosted staging check').conclusion=conclusion;
     assert.equal(verdict(f).status,'failed');
     const g=fixture();g[browser].jobs[0].conclusion=conclusion;
     assert.equal(verdict(g).status,'failed');
@@ -73,8 +72,12 @@ test('shared staging requires backend dry run and real hosted step',()=>{
   const f=fixture();
   f[backend].jobs[0].steps.find(s=>s.name==='Check pending migrations (dry run)').conclusion='skipped';
   assert.equal(verdict(f).status,'failed');
-  const g=fixture();delete g[hosted];
-  assert.equal(verdict(g).status,'waiting');
+  const g=fixture();g[backend].jobs.pop();
+  assert.equal(verdict(g).status,'failed');
+  const h=fixture();h[backend].jobs[0].steps.find(s=>s.name==='Require exact shared-staging admission before mutation').conclusion='skipped';
+  assert.equal(verdict(h).status,'failed');
+  const i=fixture();i['release-checks.yml'].jobs[0].steps.find(s=>s.name==='Verify candidate and immutable migration history').conclusion='skipped';
+  assert.equal(verdict(i).status,'failed');
 });
 test('isolated staging requires actual hosted UAT and fixture provisioning',()=>{
   const f=fixture(true);f[backend].jobs[1].conclusion='skipped';

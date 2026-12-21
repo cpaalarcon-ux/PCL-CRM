@@ -21,6 +21,9 @@ test('release risk: migrations, tax, payroll, finance, access and release machin
     ['environments/production.json', 'release or deployment machinery'],
     ['docs/development-testing-release-framework.md', 'release control policy'],
     ['scripts/release-evidence.mjs', 'release or deployment machinery'],
+    ['scripts/candidate-integrity.mjs', 'release or deployment machinery'],
+    ['scripts/staging-admission.mjs', 'release or deployment machinery'],
+    ['docs/release-incident-and-recovery-runbook.md', 'release control policy'],
     ['staff-workspace-read-policy.mjs', 'workspace architecture and performance'],
     ['staff-kyc-grid.mjs', 'governance, audit and compliance'],
   ];

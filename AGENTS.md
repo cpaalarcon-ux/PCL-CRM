@@ -13,6 +13,9 @@ for every change. It is the standing policy for humans and coding agents.
 - Keep shared staging candidates serialized. Do not move shared foundation or
   the dedicated preview during another candidate's tests. Use an expected-head
   guard when advancing the dedicated ref to the verified exact commit.
+- Before shared-staging mutation verify live source and dedicated preview refs,
+  published frontend identity and complete migration history. Hold the deployment
+  lock through required hosted checks; diagnostics are not acceptance evidence.
 - Applied migrations are immutable; corrections are forward-only. Fail closed
   on schema drift, missing migration, mixed release, incomplete evidence or
   permission denial. Never change production settings or test limits to pass.
@@ -24,3 +27,6 @@ for every change. It is the standing policy for humans and coding agents.
   live HTML, manifest, backend identity and authorised access before closure.
 - Use the private release acceptance record for internal evidence and share
   only sanitised references in this public repository.
+
+- Follow the [incident and recovery runbook](docs/release-incident-and-recovery-runbook.md)
+  when any release gate or live access fails. Do not substitute retries for diagnosis.
