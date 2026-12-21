@@ -50,31 +50,44 @@ export function attributionOf(row){const a=row?.input_attribution;return ATTRIBU
 // B, C and B / C from the period's confirmed sales. salesRows: rows with dataset 'Sales', a vat_rate_key and normalized.amount.
 // include(row) decides which sales count (the tax case passes its own "reviewed and current" test). Ratio is held to 4 decimal places.
 export function supplyRatio(salesRows,include=r=>r.decision==='Confirmed'){
- let taxable=0,exempt=0,outside=0,unclassified=0;
+ let taxable=0,exempt=0,outside=0,unclassified=0,hasExempt=false,hasDomesticActivity=false;
  for(const r of salesRows||[]){
   if(r.dataset!=='Sales'||!include(r))continue;
   const t=treatmentOf(r.vat_rate_key),amt=cents(r.normalized?.amount);
-  if(TAXABLE.has(t))taxable+=amt;else if(t==='Exempt')exempt+=amt;else if(t==='Outside scope')outside+=amt;else unclassified+=amt;
+  if(TAXABLE.has(t)){taxable+=amt;hasDomesticActivity||=amt!==0;}
+  else if(t==='Exempt'){exempt+=amt;hasExempt||=amt!==0;hasDomesticActivity||=amt!==0;}
+  else if(t==='Outside scope')outside+=amt;else unclassified+=amt;
  }
  const total=taxable+exempt;
  const ratio=total>0&&taxable>=0&&exempt>=0?Math.round(taxable/total*10000)/10000:null;
- return {taxable_supplies:kes(taxable),exempt_supplies:kes(exempt),total_supplies:kes(total),outside_scope_supplies:kes(outside),unclassified_supplies:kes(unclassified),ratio,has_exempt:exempt!==0};
+ return {taxable_supplies:kes(taxable),exempt_supplies:kes(exempt),total_supplies:kes(total),outside_scope_supplies:kes(outside),unclassified_supplies:kes(unclassified),ratio,has_exempt:hasExempt,has_domestic_activity:hasDomesticActivity};
 }
 
 // The actual ratio applies to periods from 27 Dec 2024. For entirely earlier periods apply the then-statutory threshold.
 // The crossing period is blocked for mixed purchases until its verified transitional treatment is supported.
-export function appliedRatio(computed,{startsOn=null,endsOn=null,override=null}={}){
+export function appliedRatio(computed,{startsOn=null,endsOn=null,override=null,supplyAmounts=null}={}){
  const period_rule=vatApportionmentPeriodRule(startsOn,endsOn);
- let ratio=computed,method='Actual ratio for the period';
+ let ratio=computed,thresholdRatio=computed,method='Actual ratio for the period';
  if(period_rule==='Transitional')return {ratio_applied:null,method:'Transitional period requires statutory review',de_minimis:'Transitional — not applied',period_rule};
+ // A zero/negative net balance from actual invoices or credits is not a no-sales period.
+ // Do not allow the nil-turnover override to replace an invalid actual ratio.
+ const actualActivity=Boolean(supplyAmounts?.has_domestic_activity)||cents(supplyAmounts?.taxable_supplies)!==0||cents(supplyAmounts?.exempt_supplies)!==0;
+ if(ratio==null&&actualActivity)return {ratio_applied:null,method:'Net-zero or negative turnover requires statutory review',de_minimis:period_rule==='Historical'?'Historical rule — no valid ratio':'Repealed',period_rule};
  if(ratio==null&&override&&override.ratio!=null&&override.ratio!==''){
   const r=Number(override.ratio);
-  if(Number.isFinite(r)&&r>=0&&r<=100){ratio=Math.round(r*100)/10000;method='Recorded on the return (no sales in the period)';}
+  if(Number.isFinite(r)&&r>=0&&r<=100){ratio=Math.round(r*100)/10000;thresholdRatio=r/100;method='Recorded on the return (no sales in the period)';}
  }
  if(ratio==null)return {ratio_applied:null,method:'Not available',de_minimis:period_rule==='Historical'?'Historical rule — no ratio':'Repealed',period_rule};
  if(period_rule!=='Historical')return {ratio_applied:ratio,method,de_minimis:'Repealed from 27 December 2024',period_rule};
- if(ratio>0.9)return {ratio_applied:1,method,de_minimis:'Historical: taxable above 90% — full claim',period_rule};
- if(ratio<0.1)return {ratio_applied:0,method,de_minimis:'Historical: taxable below 10% — no claim',period_rule};
+ // Test the historical strict thresholds against unrounded period amounts,
+ // not the four-decimal reporting/ledger ratio. Cross-multiplication in cents
+ // prevents rounding a value just above 90% or below 10% onto the boundary.
+ const taxable=cents(supplyAmounts?.taxable_supplies),total=cents(supplyAmounts?.total_supplies);
+ const exact=computed!=null&&Number.isSafeInteger(taxable)&&Number.isSafeInteger(total)&&total>0&&taxable>=0&&taxable<=total;
+ const above=exact?BigInt(taxable)*10n>BigInt(total)*9n:thresholdRatio>0.9;
+ const below=exact?BigInt(taxable)*10n<BigInt(total):thresholdRatio<0.1;
+ if(above)return {ratio_applied:1,method,de_minimis:'Historical: taxable above 90% — full claim',period_rule};
+ if(below)return {ratio_applied:0,method,de_minimis:'Historical: taxable below 10% — no claim',period_rule};
  return {ratio_applied:ratio,method,de_minimis:'Historical: ratio applies from 10% to 90%',period_rule};
 }
 
@@ -101,8 +114,17 @@ export function apportionClaims(rows,ratio){
 export function claimCents(vatCents,deductiblePercentage,attribution,ratio){
  const vat=Number(vatCents)||0,pct=Number(deductiblePercentage??0);
  if(attribution==='Exempt')return 0;
- if(attribution==='Mixed')return ratio==null||ratio===''?null:Math.round(vat*pct/100*Number(ratio));
- return Math.round(vat*pct/100);
+ if(attribution==='Mixed'&&(ratio==null||ratio===''))return null;
+ // Match PostgreSQL round(numeric,2), including negative half-cent credits.
+ // The persisted deduction percentage has four decimal places (numeric(7,4))
+ // and the applied fraction is held to four decimal places. Multiply the
+ // stored scaled integers, then round the absolute result once, away from zero.
+ const r=attribution==='Mixed'?Number(ratio):1;
+ if(!Number.isSafeInteger(vat)||!Number.isFinite(pct)||pct<0||pct>100||!Number.isFinite(r)||r<0||r>1)return NaN;
+ const numerator=BigInt(Math.abs(vat))*BigInt(Math.round(pct*10000))*BigInt(Math.round(r*10000));
+ const denominator=10000000000n;
+ const rounded=(numerator+denominator/2n)/denominator;
+ return vat<0&&rounded!==0n?-Number(rounded):Number(rounded);
 }
 // Claimed input VAT on a reviewed source row (decision, deductible_percentage, input_attribution, apportionment_ratio), in cents.
 export function rowClaimCents(row,vatCents){return row?.decision==='Eligible'?claimCents(vatCents,row.deductible_percentage,attributionOf(row),row.apportionment_ratio):0;}
@@ -115,7 +137,7 @@ export function apportionmentSummary(ratioInfo,applied,claimInfo){
 // Blockers the tax case raises. salesHaveExempt: the period's sales include exempt supplies.
 export function apportionmentIssues({ratioInfo,applied,claimInfo,purchaseRows,overrideBasis}){
  const issues=[];
- if(claimInfo.missing_ratio)issues.push(applied.period_rule==='Transitional'?'The VAT period crosses the 27 December 2024 repeal of the former section 17(7). Refer mixed purchases to the Tax Lead for verified transitional treatment; do not submit this return or post the apportioned purchases.':'Purchases marked as used for both taxable and exempt supplies need an apportionment ratio, but this period has no sales to work it out from. Record the ratio and its basis on the return.');
+ if(claimInfo.missing_ratio)issues.push(applied.period_rule==='Transitional'?'The VAT period crosses the 27 December 2024 repeal of the former section 17(7). Refer mixed purchases to the Tax Lead for verified transitional treatment; do not submit this return or post the apportioned purchases.':applied.method==='Net-zero or negative turnover requires statutory review'?'The period contains taxable or exempt invoices or credits but the net turnover does not yield a valid apportionment ratio. Refer to the Tax Lead; do not replace the actual turnover with a no-sales override or post mixed purchases.':'Purchases marked as used for both taxable and exempt supplies need an apportionment ratio, but this period has no sales to work it out from. Record the ratio and its basis on the return.');
  if(applied.method.startsWith('Recorded')&&!String(overrideBasis||'').trim())issues.push('Explain the basis of the apportionment ratio recorded on the return.');
  if(ratioInfo.has_exempt){
   const open=(purchaseRows||[]).filter(r=>PURCHASE_DATASETS.includes(r.dataset)&&r.dataset!=='Non-eTIMS'&&r.decision==='Eligible'&&Number(r.normalized?.vat||0)!==0&&!ATTRIBUTIONS.includes(r.input_attribution)).length;

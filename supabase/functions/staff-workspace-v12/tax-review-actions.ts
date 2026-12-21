@@ -129,7 +129,7 @@ export async function taxSummary(tx:any,c:any){
   if(previous){const next=new Date(Date.parse(dateText(previous.ends_on))+86400000).toISOString().slice(0,10);if(next!==dateText(c.starts_on))issues.push('The preceding VAT period is not contiguous. Complete the intervening period first.');}
   else if(opening&&!c.inputs.opening_credit_basis)issues.push('Provide evidence for the opening VAT credit.');
   const ratioInfo=supplyRatio(rows,(r:any)=>r.approved_for_return===true&&r.decision==='Confirmed');
-  const applied=appliedRatio(ratioInfo.ratio,{startsOn:dateText(c.starts_on),endsOn:dateText(c.ends_on),override:{ratio:c.inputs.apportionment_ratio}});
+  const applied=appliedRatio(ratioInfo.ratio,{startsOn:dateText(c.starts_on),endsOn:dateText(c.ends_on),supplyAmounts:ratioInfo,override:{ratio:c.inputs.apportionment_ratio}});
   const claimInfo=apportionClaims(claimable.map((r:any)=>({key:r.row_id,vat:r.normalized.vat,deductible_percentage:r.deductible_percentage,input_attribution:r.input_attribution})),applied.ratio_applied);
   for(const r of claimable)r.claimed_vat=claimInfo.claims.get(r.row_id)??0;
   input=claimInfo.claimed;
