@@ -5,13 +5,41 @@
 //  B = value of all taxable supplies made in the period (16%, 8% and zero-rated),
 //  C = value of all supplies made in Kenya in the period (B plus exempt supplies).
 // Assumptions (see the plan doc and the pull request): supplies outside the scope of VAT are left out of B and C; the ratio is the
-// actual ratio of the same tax period; the 90% / 10% de minimis rule is a firm setting, off until the Tax Lead confirms it.
+// actual ratio of the same tax period. The former s.17(7) threshold was repealed on 27 Dec 2024 (Act No. 12 of 2024, s.19(b)).
 // The per-row deductible percentage (cars, entertainment and other disallowed inputs) still applies first; apportionment is on top.
 import {treatmentOf} from './vat3-rules.mjs';
 
 export const ATTRIBUTIONS=Object.freeze(['Taxable','Exempt','Mixed']);
 export const ATTRIBUTION_LABELS=Object.freeze({Taxable:'Taxable supplies only (full claim)',Exempt:'Exempt supplies only (no claim)',Mixed:'Both taxable and exempt supplies (apportion)'});
-export const DE_MINIMIS_SETTING='VAT_APPORTIONMENT_DE_MINIMIS';
+export const DE_MINIMIS_REPEAL_DATE='2024-12-27';
+export const VAT_2026_EFFECTIVE_DATE='2026-07-01';
+const validDay=d=>/^\d{4}-\d{2}-\d{2}$/.test(String(d||''));
+// A missing period never enables a repealed threshold. A period straddling commencement is not resolved by a guess.
+export function vatApportionmentPeriodRule(startsOn,endsOn){
+ if(!validDay(startsOn)||!validDay(endsOn)||startsOn>endsOn)return 'Current';
+ if(endsOn<DE_MINIMIS_REPEAL_DATE)return 'Historical';
+ if(startsOn<DE_MINIMIS_REPEAL_DATE)return 'Transitional';
+ return 'Current';
+}
+// The declaration is stored in the existing adjustment evidence field, which is also permitted on amendments.
+const STATUTORY_REVIEW=/^VAT statutory review: (NONE|STOCK17A|AGENCY|BOTH)(?:\r?\n|$)/;
+export function parseVatStatutoryReview(value){
+ const text=String(value||''),match=text.match(STATUTORY_REVIEW);
+ return {review:match?.[1]||'',evidence:match?text.slice(match[0].length).trim():text.trim()};
+}
+export function vatStatutoryReviewIssues({endsOn,inputs={},sourceDocumentId=null}){
+ const {review,evidence}=parseVatStatutoryReview(inputs.adjustment_basis);
+ if(!validDay(endsOn)||endsOn<VAT_2026_EFFECTIVE_DATE)return [];
+ const issues=[];
+ if(!review)issues.push('Confirm the Finance Act 2026 statutory review: whether qualifying security-agency supplies or a section 17A unsold-stock adjustment applies.');
+ if(review==='AGENCY'||review==='BOTH')issues.push('Refer the qualifying security-agency supplies under VAT Act sections 17(7)–(8) to the Tax Lead. This return cannot be submitted using the ordinary apportionment calculation.');
+ if(review==='STOCK17A'||review==='BOTH'){
+  const adjustment=Number(inputs.adjustments);
+  if(!Number.isFinite(adjustment)||adjustment<=0)issues.push('Record a positive supported section 17A input VAT reversal in the signed tax adjustments. Refer cases with netting or other complex adjustments to the Tax Lead.');
+  if(!sourceDocumentId||evidence.length<10)issues.push('Link the reviewed section 17A stock schedule and explain the original input VAT deduction, unsold units, effective exemption date, and reversal amount.');
+ }
+ return issues;
+}
 export const PURCHASE_DATASETS=Object.freeze(['Purchases','Expenditure','Non-eTIMS']);
 const TAXABLE=new Set(['Standard','Reduced 8%','Zero-rated']);
 const cents=v=>Math.round((Number(v)||0)*100);
@@ -33,19 +61,21 @@ export function supplyRatio(salesRows,include=r=>r.decision==='Confirmed'){
  return {taxable_supplies:kes(taxable),exempt_supplies:kes(exempt),total_supplies:kes(total),outside_scope_supplies:kes(outside),unclassified_supplies:kes(unclassified),ratio,has_exempt:exempt!==0};
 }
 
-// The ratio that is used. De minimis (when the firm has turned it on): above 90% taxable, all mixed input is claimed; below 10%, none.
-// override: {ratio, basis} recorded on the case, used only when the period has no sales to work the ratio out from.
-export function appliedRatio(computed,{deMinimis=false,override=null}={}){
+// The actual ratio applies to periods from 27 Dec 2024. For entirely earlier periods apply the then-statutory threshold.
+// The crossing period is blocked for mixed purchases until its verified transitional treatment is supported.
+export function appliedRatio(computed,{startsOn=null,endsOn=null,override=null}={}){
+ const period_rule=vatApportionmentPeriodRule(startsOn,endsOn);
  let ratio=computed,method='Actual ratio for the period';
+ if(period_rule==='Transitional')return {ratio_applied:null,method:'Transitional period requires statutory review',de_minimis:'Transitional — not applied',period_rule};
  if(ratio==null&&override&&override.ratio!=null&&override.ratio!==''){
   const r=Number(override.ratio);
   if(Number.isFinite(r)&&r>=0&&r<=100){ratio=Math.round(r*100)/10000;method='Recorded on the return (no sales in the period)';}
  }
- if(ratio==null)return {ratio_applied:null,method:'Not available',de_minimis:'Off'};
- if(!deMinimis)return {ratio_applied:ratio,method,de_minimis:'Off'};
- if(ratio>0.9)return {ratio_applied:1,method,de_minimis:'Taxable above 90%: full claim'};
- if(ratio<0.1)return {ratio_applied:0,method,de_minimis:'Taxable below 10%: no claim'};
- return {ratio_applied:ratio,method,de_minimis:'Between 10% and 90%: ratio applies'};
+ if(ratio==null)return {ratio_applied:null,method:'Not available',de_minimis:period_rule==='Historical'?'Historical rule — no ratio':'Repealed',period_rule};
+ if(period_rule!=='Historical')return {ratio_applied:ratio,method,de_minimis:'Repealed from 27 December 2024',period_rule};
+ if(ratio>0.9)return {ratio_applied:1,method,de_minimis:'Historical: taxable above 90% — full claim',period_rule};
+ if(ratio<0.1)return {ratio_applied:0,method,de_minimis:'Historical: taxable below 10% — no claim',period_rule};
+ return {ratio_applied:ratio,method,de_minimis:'Historical: ratio applies from 10% to 90%',period_rule};
 }
 
 // Claims per purchase row. rows: [{key, vat, deductible_percentage, input_attribution}], only the rows that are claimed (reviewed Eligible).
@@ -85,7 +115,7 @@ export function apportionmentSummary(ratioInfo,applied,claimInfo){
 // Blockers the tax case raises. salesHaveExempt: the period's sales include exempt supplies.
 export function apportionmentIssues({ratioInfo,applied,claimInfo,purchaseRows,overrideBasis}){
  const issues=[];
- if(claimInfo.missing_ratio)issues.push('Purchases marked as used for both taxable and exempt supplies need an apportionment ratio, but this period has no sales to work it out from. Record the ratio and its basis on the return.');
+ if(claimInfo.missing_ratio)issues.push(applied.period_rule==='Transitional'?'The VAT period crosses the 27 December 2024 repeal of the former section 17(7). Refer mixed purchases to the Tax Lead for verified transitional treatment; do not submit this return or post the apportioned purchases.':'Purchases marked as used for both taxable and exempt supplies need an apportionment ratio, but this period has no sales to work it out from. Record the ratio and its basis on the return.');
  if(applied.method.startsWith('Recorded')&&!String(overrideBasis||'').trim())issues.push('Explain the basis of the apportionment ratio recorded on the return.');
  if(ratioInfo.has_exempt){
   const open=(purchaseRows||[]).filter(r=>PURCHASE_DATASETS.includes(r.dataset)&&r.dataset!=='Non-eTIMS'&&r.decision==='Eligible'&&Number(r.normalized?.vat||0)!==0&&!ATTRIBUTIONS.includes(r.input_attribution)).length;

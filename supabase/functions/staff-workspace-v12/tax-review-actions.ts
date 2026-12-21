@@ -8,7 +8,7 @@ import {taxKinds,pickRate,profileIssues,keys,testRate,payrollFromRules,simpleTax
 import {fail,text,uuid,choice,revision,date} from './validation.mjs';
 import {range,day,number,amount,round,filingKinds,vatCalculation,incomeCalculation,payrollCalculation} from './suite-rules.mjs';
 import {pendingVatCredit} from './vat3-rules.mjs';
-import {supplyRatio,appliedRatio,apportionClaims,apportionmentSummary,apportionmentIssues,ATTRIBUTIONS,DE_MINIMIS_SETTING} from './vat-apportionment-rules.mjs';
+import {supplyRatio,appliedRatio,apportionClaims,apportionmentSummary,apportionmentIssues,ATTRIBUTIONS,parseVatStatutoryReview,vatStatutoryReviewIssues} from './vat-apportionment-rules.mjs';
 import {one,leader,today} from './suite-actions.ts';
 import {assertSupportedPeriod} from './supported-period.ts';
 import {annualTaxLedgerControl} from './ledger-actions.ts';
@@ -129,15 +129,21 @@ export async function taxSummary(tx:any,c:any){
   if(previous){const next=new Date(Date.parse(dateText(previous.ends_on))+86400000).toISOString().slice(0,10);if(next!==dateText(c.starts_on))issues.push('The preceding VAT period is not contiguous. Complete the intervening period first.');}
   else if(opening&&!c.inputs.opening_credit_basis)issues.push('Provide evidence for the opening VAT credit.');
   const ratioInfo=supplyRatio(rows,(r:any)=>r.approved_for_return===true&&r.decision==='Confirmed');
-  const deMinimis=String((await tx`select value from erp_private.system_settings where key=${DE_MINIMIS_SETTING}`)[0]?.value||'false')==='true';
-  const applied=appliedRatio(ratioInfo.ratio,{deMinimis,override:{ratio:c.inputs.apportionment_ratio}});
+  const applied=appliedRatio(ratioInfo.ratio,{startsOn:dateText(c.starts_on),endsOn:dateText(c.ends_on),override:{ratio:c.inputs.apportionment_ratio}});
   const claimInfo=apportionClaims(claimable.map((r:any)=>({key:r.row_id,vat:r.normalized.vat,deductible_percentage:r.deductible_percentage,input_attribution:r.input_attribution})),applied.ratio_applied);
   for(const r of claimable)r.claimed_vat=claimInfo.claims.get(r.row_id)??0;
   input=claimInfo.claimed;
   issues.push(...apportionmentIssues({ratioInfo,applied,claimInfo,purchaseRows:rows.filter((r:any)=>r.approved_for_return),overrideBasis:c.inputs.apportionment_basis}));
   result=vatCalculation({output:round(output),eligible_input:round(input),opening_credit:opening,withholding_credit:c.inputs.withholding_credit||0,reverse_charge:c.inputs.reverse_charge||0,adjustments:c.inputs.adjustments||0});
   result.apportionment=apportionmentSummary(ratioInfo,applied,claimInfo);
-  if((result.withholding_credit||result.reverse_charge||result.adjustments)&&!c.inputs.adjustment_basis)issues.push('Explain withholding certificates, reverse charge and adjustments with evidence references.');
+  const statutoryReview=parseVatStatutoryReview(c.inputs.adjustment_basis);
+  issues.push(...vatStatutoryReviewIssues({endsOn:dateText(c.ends_on),inputs:c.inputs,sourceDocumentId:c.source_document_id}));
+  if(['STOCK17A','BOTH'].includes(statutoryReview.review)&&c.source_document_id){
+   const evidence=await tx`select document_id from erp_private.documents where document_id=${c.source_document_id} and project_id=${c.project_id} and archived_at is null and deleted_at is null`;
+   if(!evidence.length)issues.push('The section 17A stock schedule is unavailable or belongs to another project.');
+  }
+  result.statutory_review=statutoryReview.review||null;
+  if((result.withholding_credit||result.reverse_charge||result.adjustments)&&!statutoryReview.evidence)issues.push('Explain withholding certificates, reverse charge and adjustments with evidence references.');
  }else if(c.kind==='PAYE'){
   if(c.inputs.period_import_id){const imp=(await tx`select status,payload from erp_private.period_imports where import_id=${uuid(c.inputs.period_import_id)} and project_id=${c.project_id} and kind='Payroll' and starts_on=${c.starts_on} and ends_on=${c.ends_on}`)[0];if(!imp||!['Submitted','Confirmed'].includes(imp.status))issues.push('The linked payroll import is unavailable or superseded. Refresh the case from the current confirmed payroll.');}
   if(!c.inputs.employees?.length)issues.push('Add the payroll rows before submitting.');

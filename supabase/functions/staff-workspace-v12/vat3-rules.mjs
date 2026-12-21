@@ -60,12 +60,12 @@ export function vat3Schedules({rows,result,inputs}){
    ['Legal basis','VAT Act section 17(6): input tax on purchases used for both taxable and exempt supplies is deducted as A x B / C'],
    ['B  Taxable supplies (sections B, C and D1), KES',A.taxable_supplies],['Exempt supplies (section E), KES',A.exempt_supplies],['C  Total supplies (B plus exempt), KES',A.total_supplies],
    ['Outside the scope of VAT (left out of B and C), KES',A.outside_scope_supplies??0],
-   ['B / C',A.ratio==null?'Not available':`${kes(A.ratio*10000)}%`],['How the ratio was set',A.method],['90% / 10% de minimis',A.de_minimis],
+   ['B / C',A.ratio==null?'Not available':`${kes(A.ratio*10000)}%`],['How the ratio was set',A.method],['Statutory period rule',A.de_minimis],
    ['Ratio applied',A.ratio_applied==null?'Not available':`${kes(A.ratio_applied*10000)}%`],
    ['Input VAT on purchases for taxable supplies only, KES',A.taxable_input],['Input VAT on purchases for exempt supplies only (not claimed), KES',A.exempt_input],
    ['A  Input VAT on purchases used for both, KES',A.mixed_input],['Claimed on purchases used for both (A x ratio), KES',A.mixed_claimed],['Not claimed on purchases used for both, KES',A.mixed_not_claimed],
    ['Purchase lines apportioned',mixed.length],
-   ['Note','A, taxable and exempt input are after each line’s deductible share (disallowed items such as cars and entertainment). Confirm against the current KRA VAT3 whether apportionment is keyed in its own box or only through input VAT claimed.']]]);
+   ['Note','A, taxable and exempt input are after each line’s deductible share (disallowed items such as cars and entertainment). These internal schedules already show net input VAT claimed. In iTax choose either reduced purchase claims or the common / exempt input VAT fields in O_VAT Due; never reduce the same input VAT twice. Confirm the live VAT3 template and reconcile its payable/credit to this working before filing.']]]);
  }
  sheets.push(['M-O Summary',['Line','KES'],[
   ['Output VAT (sections B to E)',kes(standardSales)],['Output VAT per tax case',R.output??''],['Difference',outputDiff],

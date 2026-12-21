@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {supplyRatio,appliedRatio,apportionClaims,apportionmentIssues,apportionmentSummary,claimCents,rowClaimCents} from '../supabase/functions/staff-workspace-v12/vat-apportionment-rules.mjs';
+import {supplyRatio,appliedRatio,apportionClaims,apportionmentIssues,apportionmentSummary,claimCents,rowClaimCents,vatApportionmentPeriodRule,parseVatStatutoryReview,vatStatutoryReviewIssues} from '../supabase/functions/staff-workspace-v12/vat-apportionment-rules.mjs';
 import {vat3Schedules,APPORTIONMENT_SHEET} from '../supabase/functions/staff-workspace-v12/vat3-rules.mjs';
 import {vatReturnForm} from '../supabase/functions/staff-workspace-v12/tax-return-form-rules.mjs';
 import {costJournal} from '../supabase/functions/staff-workspace-v12/ledger-rules.mjs';
@@ -13,12 +13,32 @@ test('B / C: 16%, 8% and zero-rated sales are taxable; exempt adds to C; outside
  assert.equal(supplyRatio([]).ratio,null,'no sales, no ratio');
 });
 
-test('de minimis is off by default; when on, above 90% claims all and below 10% claims nothing',()=>{
- assert.equal(appliedRatio(0.95).ratio_applied,0.95);
- assert.deepEqual([appliedRatio(0.95,{deMinimis:true}).ratio_applied,appliedRatio(0.05,{deMinimis:true}).ratio_applied,appliedRatio(0.5,{deMinimis:true}).ratio_applied],[1,0,0.5]);
+test('statutory date selection: current proportions without a firm override, historical 90/10 and a blocked transitional period',()=>{
+ const current={startsOn:'2026-09-01',endsOn:'2026-09-30',deMinimis:true};
+ const prior={startsOn:'2024-11-01',endsOn:'2024-11-30'};
+ assert.deepEqual([0.05,0.1,0.5,0.9,0.95].map(r=>appliedRatio(r,current).ratio_applied),[0.05,0.1,0.5,0.9,0.95]);
+ assert.deepEqual([0.05,0.1,0.5,0.9,0.95].map(r=>appliedRatio(r,prior).ratio_applied),[0,0.1,0.5,0.9,1]);
+ assert.equal(appliedRatio(0.95,{deMinimis:true}).ratio_applied,0.95,'no dates cannot invoke historical thresholds');
+ assert.equal(vatApportionmentPeriodRule('2024-12-01','2024-12-26'),'Historical');
+ assert.equal(vatApportionmentPeriodRule('2024-12-27','2024-12-31'),'Current');
+ const crossing=appliedRatio(0.95,{startsOn:'2024-12-01',endsOn:'2024-12-31',override:{ratio:100}});
+ assert.equal(crossing.ratio_applied,null);assert.equal(crossing.period_rule,'Transitional');
+ assert.match(apportionmentIssues({ratioInfo:{has_exempt:true},applied:crossing,claimInfo:apportionClaims([{key:'x',vat:100,input_attribution:'Mixed'}],null),purchaseRows:[]})[0],/27 December 2024/);
  assert.equal(appliedRatio(null).ratio_applied,null);
  const o=appliedRatio(null,{override:{ratio:'72.5'}});assert.equal(o.ratio_applied,0.725);assert.match(o.method,/Recorded/);
  assert.equal(appliedRatio(0.8,{override:{ratio:'10'}}).ratio_applied,0.8,'a recorded ratio is used only when the period has no sales');
+});
+
+test('Finance Act 2026 review: ordinary cases confirm, section 17A needs positive adjustment and evidence, agency cases fail closed',()=>{
+ const assess=(inputs={},sourceDocumentId=null,endsOn='2026-07-31')=>vatStatutoryReviewIssues({endsOn,inputs,sourceDocumentId});
+ assert.deepEqual(assess({},null,'2026-06-30'),[]);
+ assert.match(assess()[0],/statutory review/);
+ assert.deepEqual(assess({adjustment_basis:'VAT statutory review: NONE'}),[]);
+ assert.deepEqual(parseVatStatutoryReview('VAT statutory review: NONE\nOther evidence'),{review:'NONE',evidence:'Other evidence'});
+ assert.match(assess({adjustment_basis:'VAT statutory review: AGENCY'})[0],/Tax Lead/);
+ assert.equal(assess({adjustment_basis:'VAT statutory review: STOCK17A',adjustments:0}).length,2);
+ assert.equal(assess({adjustment_basis:'VAT statutory review: STOCK17A\nReviewed reversal schedule and exemption date',adjustments:120},'fictional-doc').length,0);
+ assert.match(assess({adjustment_basis:'VAT statutory review: BOTH\nReviewed reversal schedule and exemption date',adjustments:120},'fictional-doc')[0],/Tax Lead/);
 });
 
 test('claims: taxable in full, exempt nil, mixed at the ratio after the deductible share; rows add up to the return',()=>{
