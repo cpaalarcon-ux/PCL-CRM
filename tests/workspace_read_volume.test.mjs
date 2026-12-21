@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import {PGlite} from '@electric-sql/pglite';
 import {readWorkspace,readWorkspaceHistory,readWorkspaceCoreSection,readWorkspaceDocumentPage,readSupervisorLeadClientIds,readPagedWorkspaceProjects} from '../supabase/functions/staff-workspace-v12/workspace-read.ts';
 import {readWorkspaceAccessContext} from '../supabase/functions/staff-workspace-v12/workspace-access-context.ts';
-import {scopeWorkspaceRecords,defaultStaffAreas,filterWorkspaceAccess} from '../supabase/functions/staff-workspace-v12/staff-access-control.mjs';
+import {scopeWorkspaceRecords,defaultStaffAreas,filterWorkspaceAccess,effectiveStaffAreas} from '../supabase/functions/staff-workspace-v12/staff-access-control.mjs';
 const fixture=`
 create schema erp_private;
 create function erp_private.uat_scope_enabled() returns boolean language sql as $$ select true $$;
@@ -260,5 +260,65 @@ test('a Partner can time each list of the same workspace read under the same acc
   // The normal read is unchanged by the option.
   const normal=await readWorkspace(tx,actor,new Set(['work_history']));
   assert.ok(Array.isArray(normal.clients)&&normal.clients.length>0);
+ }finally{await db.close();}
+});
+
+// Compare the complete fingerprint and landing payload with the pre-optimization
+// query, under the same invoker role and stable statement date.
+async function legacyWorkspaceAccessContext(tx,a,includeLanding=false){
+ const [g]=await tx`select
+  array(select area_code from erp_private.staff_area_restrictions where staff_id=${a.staff_id} order by area_code) denied_areas,
+  array(select right_code from erp_private.staff_right_restrictions where staff_id=${a.staff_id} order by right_code) denied_rights,
+  array(select firm_id from erp_private.firms where deleted_at is null order by firm_id) firm_ids,
+  case when ${includeLanding}::boolean then coalesce((select jsonb_agg(f order by f.firm_code)
+   from (select firm_id,firm_code,legal_name from erp_private.firms where deleted_at is null) f),'[]'::jsonb) end landing_firms,
+  case when ${includeLanding}::boolean then erp_private.uat_scope_enabled() end landing_uat_scope,
+  md5(jsonb_build_array(
+   (now() at time zone 'Africa/Nairobi')::date,
+   erp_private.uat_scope_enabled(),
+   (select coalesce(jsonb_agg(jsonb_build_array(firm_id,scope) order by firm_id,scope),'[]'::jsonb) from erp_private.staff_firm_access where staff_id=${a.staff_id} and deleted_at is null),
+   (select coalesce(jsonb_agg(client_id order by client_id),'[]'::jsonb) from erp_private.clients where deleted_at is null),
+   (select coalesce(jsonb_agg(jsonb_build_array(project_id,client_id,handling_firm_id) order by project_id),'[]'::jsonb) from erp_private.projects where deleted_at is null),
+   (select coalesce(jsonb_agg(jsonb_build_array(project_id,start_date,end_date) order by project_id,start_date,end_date),'[]'::jsonb) from erp_private.project_assignments where staff_id=${a.staff_id} and deleted_at is null),
+   (select coalesce(jsonb_agg(jsonb_build_array(task_id,project_id) order by task_id),'[]'::jsonb) from erp_private.tasks where assigned_to=${a.staff_id} and deleted_at is null),
+   (select coalesce(jsonb_agg(jsonb_build_array(task_id,project_id,prepared_by) order by task_id),'[]'::jsonb) from erp_private.task_procedures where reviewer_id=${a.staff_id}),
+   (select coalesce(jsonb_agg(project_id order by project_id),'[]'::jsonb) from erp_private.project_schedules where reviewer_id=${a.staff_id} and deleted_at is null),
+   (select coalesce(jsonb_agg(jsonb_build_array(task_id,project_id) order by task_id),'[]'::jsonb) from erp_private.tasks where deleted_at is null and status='In Review' and exists(select 1 from erp_private.project_schedules ps where ps.project_id=erp_private.tasks.project_id and ps.reviewer_id=${a.staff_id} and ps.deleted_at is null))
+  )::text) scope_stamp`;
+ return {staff_id:a.staff_id,category_code:a.category_code,allowed_areas:effectiveStaffAreas(a.category_code,g.denied_areas),restricted_rights:g.denied_rights,firm_ids:g.firm_ids,scope_stamp:g.scope_stamp,...(includeLanding?{landing:{denied_areas:g.denied_areas,denied_rights:g.denied_rights,firms:g.landing_firms,uat_client_scope:g.landing_uat_scope}}:{})};
+}
+
+test('access-context deduplication preserves exact scope fingerprints and landing data for all five roles',async()=>{
+ const db=new PGlite();try{
+  await db.exec(fixture);
+  await db.exec(`insert into erp_private.project_schedules(project_id,reviewer_id,deleted_at)
+   select p,'S'||i,null from generate_series(1,5) i cross join (values('P3'),('P3'),('P1')) x(p);
+   insert into erp_private.project_schedules values ('P6','S1',now());
+   update erp_private.tasks set status='In Review' where project_id in ('P3','P1');
+   insert into erp_private.staff_firm_access values ('S1','F1','Full',null),('S2','F2','Limited',null);
+   insert into erp_private.staff_area_restrictions values ('S2','finance');
+   insert into erp_private.staff_right_restrictions values ('S3','files.view');
+   alter table erp_private.project_schedules enable row level security;
+   create policy schedule_scope on erp_private.project_schedules for select using(exists(select 1 from erp_private.projects p where p.project_id=project_schedules.project_id));
+  `);
+  const tx=async(strings,...parameters)=>(await db.query(strings.reduce((q,part,i)=>q+(i?'$'+i:'')+part,''),parameters)).rows;
+  for(const [i,role] of ['PARTNER','MANAGER','SUPERVISOR','ASSISTANT','INTERN'].entries()){
+   const staffId='S'+(i+1),firm=role==='PARTNER'?'ALL':'F1',actor={staff_id:staffId,category_code:role};
+   await db.exec(`reset role; select set_config('pcl.test_firm','${firm}',false); select set_config('pcl.test_staff','${staffId}',false); select set_config('pcl.test_role','${role}',false); set role workspace_volume_reader; begin;`);
+   for(const landing of [false,true]){
+    const before=await legacyWorkspaceAccessContext(tx,actor,landing);
+    const after=await readWorkspaceAccessContext(tx,actor,landing);
+    assert.deepEqual(after,before,role+' exact payload and fingerprint');
+    if(landing)assert.equal(after.landing.firms.length,role==='PARTNER'?3:1);
+   }
+   const before=await readWorkspaceAccessContext(tx,actor);
+   await db.exec('savepoint change_schedule; reset role');
+   await tx`delete from erp_private.project_schedules where reviewer_id=${staffId} and project_id='P3'`;
+   await db.exec('set role workspace_volume_reader');
+   const changed=await readWorkspaceAccessContext(tx,actor);
+   assert.notEqual(changed.scope_stamp,before.scope_stamp,role+' schedule removal invalidates fingerprint');
+   assert.deepEqual(changed,await legacyWorkspaceAccessContext(tx,actor));
+   await db.exec('rollback to savepoint change_schedule; release savepoint change_schedule; commit');
+  }
  }finally{await db.close();}
 });
