@@ -45,6 +45,25 @@ let failed=false;
 const permittedFictionalRecords={task:null,project:null,document:null};
 const limits={home:4000,cold:6000,warm:1500,search:3000,profile:3000,save:3000};
 function timing(role,kind,view,ms){const pass=ms<limits[kind];console.log((pass?'PERF PASS ':'PERF FAIL ')+role+' '+kind+' '+view+' '+ms+'ms (limit '+limits[kind]+'ms)');if(!pass)failed=true;}
+// Staging-only failure evidence. Keep headers, bodies, identities and URLs out of logs.
+// Fixed labels, numeric timing fields and random diagnostic trace IDs only.
+const traceActions=new Set(['login','workspace_landing','workspace','workspace_section','workspace_context','discussion_badge','discussion_list','presence_heartbeat','release_info','ledger_periods']);
+const tracePhases=/^(?:rate_limit|auth_user|session_touch|scoped_connection|scoped_claims|scoped_actor|permissions|landing_context|landing_tasks|core_snapshot|suite_snapshot|policies|vault_access|section_context|prior_billing_access|finance_invoice_page|response_serialization|action_total|total);dur=[0-9]+$/;
+const diagnosticId=v=>typeof v==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(v)?v:undefined;
+const timingNumber=v=>Number.isFinite(v)&&v>=0?Math.round(v):undefined;
+function safeRequestTiming(action,status,headers,t){
+ if(!traceActions.has(action))return null;
+ const phases=String(headers['server-timing']||'').split(',').map(x=>x.trim()).filter(x=>tracePhases.test(x)).slice(0,25);
+ return {action,status,started:timingNumber(t.startTime),response_ms:timingNumber(t.responseStart),
+  request_start_ms:timingNumber(t.requestStart),response_end_ms:timingNumber(t.responseEnd),
+  trace:diagnosticId(headers['x-pcl-uat-trace']),edge_request:diagnosticId(headers['sb-request-id']),phases};
+}
+function failedColdTrace(role,view,ms,started,entries){
+ const records=entries.filter(x=>x.started!=null&&x.started>=started-10000).slice(-40)
+  .map(({started:at,...record})=>({...record,offset_ms:at-started}));
+ console.log('PERF FAILED PATH '+JSON.stringify({role,view,ms,limit:limits.cold,started_utc:new Date(started).toISOString(),records}));
+}
+
 // The authorised 2029 write already exists (owner authorisation, 20 December 2026, after PR 630
 // changed ledger-actions.ts). All subsequent year checks are read-only and must reject any attempt
 // to create another year.
@@ -135,9 +154,14 @@ try {
     const page=await context.newPage();
     let injectScopeMismatch=false,stage='sign-in',errors=0,landingAttempts=0,logins=0,injectLandingFailure=false,workspaceReads=0,sectionReads=0,chatLists=0,chatBadges=0,publicReleaseReads=0;
     let fullDocumentReads=0,documentPages=0,lastDocument=null,lastInvoice=null,financeFirstPages=0,financeRequestedAt=0,workspaceRespondedAt=0;const statusChecks={login:null,landing:null,workspace:null,section:null,context:null,release:null};
+    const requestTimings=[];
     page.on('response',async r=>{
       if(r.url()!==api||r.request().method()!=='POST')return;
-      try{const p=r.request().postDataJSON();const actionKey={login:'login',workspace_landing:'landing',workspace:'workspace',workspace_section:'section',workspace_context:'context',release_info:'release'}[p?.action];
+      try{const p=r.request().postDataJSON();
+      // Trace headers are emitted only on the staging function; log only failed paths.
+      try{const detail=safeRequestTiming(p?.action,r.status(),r.headers(),r.request().timing());
+      if(detail){requestTimings.push(detail);if(requestTimings.length>80)requestTimings.shift();}}catch{/* diagnostics must never alter acceptance checks */}
+      const actionKey={login:'login',workspace_landing:'landing',workspace:'workspace',workspace_section:'section',workspace_context:'context',release_info:'release'}[p?.action];
       if(actionKey)statusChecks[actionKey]=r.status();
       if(!r.ok())return;
       if(p?.action==='workspace')workspaceRespondedAt=performance.now();
@@ -271,7 +295,7 @@ try {
         if(areaImports.size)throw Error('Business module eagerly imported at login');
         const before=workspaceReads,pagesBefore=documentPages,financeBefore=financeFirstPages;
         const area=page.locator('#sideNav [data-open-workspace][href="#view='+view+'"]');
-        const started=performance.now();
+        const started=performance.now(),wallStarted=Date.now();
         const full=page.waitForResponse(r=>r.ok()&&r.url()===api&&r.request().method()==='POST'&&r.request().postDataJSON()?.action==='workspace',{timeout:60000});
         await area.click();wd=await (await full).json();seen.set(view,wd);
         if(wd.me?.category_code!==role||!wd.access_context?.scope_stamp||!Array.isArray(wd.workspace_sections)||firms(ld)!==firms(wd))throw Error('Scope or section contract differs');
@@ -302,7 +326,9 @@ try {
         if(view==='finance'&&!wd.me.restricted_rights?.includes('invoice.view')&&await page.locator('[data-invoice-register]').count()){
           if(financeFirstPages!==financeBefore+1||financeRequestedAt<started||financeRequestedAt>=workspaceRespondedAt)throw Error('Cold Finance must start exactly one bounded default invoice page before workspace response');
         }
-        timing(role,'cold',view,Math.round(performance.now()-started));
+        const coldMs=Math.round(performance.now()-started);
+        timing(role,'cold',view,coldMs);
+        if(coldMs>=limits.cold)failedColdTrace(role,view,coldMs,wallStarted,requestTimings);
         stage='saved main area '+view;await page.reload();await loaded(view);await requireBrowserIdentity(page);if(logins!==1)throw Error('Saved main-area link lost session');
         if(publicReleaseReads!==signedOutReleaseReads)throw Error('Saved session used the anonymous release endpoint');
         if(role==='SUPERVISOR'&&view==='leads')console.log('PASS SUPERVISOR: saved Leads link rendered after reload without another login.');
