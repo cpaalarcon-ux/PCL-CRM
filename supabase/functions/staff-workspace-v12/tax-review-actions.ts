@@ -130,7 +130,7 @@ export async function taxSummary(tx:any,c:any){
   else if(opening&&!c.inputs.opening_credit_basis)issues.push('Provide evidence for the opening VAT credit.');
   const ratioInfo=supplyRatio(rows,(r:any)=>r.approved_for_return===true&&r.decision==='Confirmed');
   const applied=appliedRatio(ratioInfo.ratio,{startsOn:dateText(c.starts_on),endsOn:dateText(c.ends_on),supplyAmounts:ratioInfo,override:{ratio:c.inputs.apportionment_ratio}});
-  const claimInfo=apportionClaims(claimable.map((r:any)=>({key:r.row_id,vat:r.normalized.vat,deductible_percentage:r.deductible_percentage,input_attribution:r.input_attribution})),applied.ratio_applied);
+  const claimInfo=apportionClaims(claimable.map((r:any)=>({key:r.row_id,vat:r.normalized.vat,deductible_percentage:r.deductible_percentage,input_attribution:r.input_attribution})),applied.ratio_fraction??applied.ratio_applied);
   for(const r of claimable)r.claimed_vat=claimInfo.claims.get(r.row_id)??0;
   input=claimInfo.claimed;
   issues.push(...apportionmentIssues({ratioInfo,applied,claimInfo,purchaseRows:rows.filter((r:any)=>r.approved_for_return),overrideBasis:c.inputs.apportionment_basis}));
