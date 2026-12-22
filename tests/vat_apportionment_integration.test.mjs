@@ -45,8 +45,8 @@ test('mixed-supply client: VAT3, purchase journals, TB and purchase ledger agree
   buys.push({...r,decision:'Eligible',deductible_percentage:100,input_attribution:attr,vat_rate_key:'KE_VAT_STANDARD',approved_for_return:true});
  }
  // The VAT case result, worked out exactly as the tax case does it.
- const ratioInfo=supplyRatio(sales,r=>r.approved_for_return&&r.decision==='Confirmed'),applied=appliedRatio(ratioInfo.ratio,{startsOn:'2026-09-01',endsOn:'2026-09-30'});
- const claimInfo=apportionClaims(buys.map(r=>({key:r.row_id,vat:r.normalized.vat,deductible_percentage:100,input_attribution:r.input_attribution})),applied.ratio_applied);
+ const ratioInfo=supplyRatio(sales,r=>r.approved_for_return&&r.decision==='Confirmed'),applied=appliedRatio(ratioInfo.ratio,{startsOn:'2026-09-01',endsOn:'2026-09-30',supplyAmounts:ratioInfo});
+ const claimInfo=apportionClaims(buys.map(r=>({key:r.row_id,vat:r.normalized.vat,deductible_percentage:100,input_attribution:r.input_attribution})),applied.ratio_fraction??applied.ratio_applied);
  assert.equal(applied.ratio_applied,0.8);assert.equal(claimInfo.claimed,4160.02,'1,600 + 0 + 3,200.03 x 80% (2,560.02)');
  assert.deepEqual([claimInfo.input_vat_in_source,claimInfo.not_claimed,claimInfo.mixed_claimed],[5600.03,1440.01,2560.02]);
  assert.deepEqual(apportionmentIssues({ratioInfo,applied,claimInfo,purchaseRows:buys}),[]);
@@ -84,6 +84,13 @@ test('mixed-supply client: VAT3, purchase journals, TB and purchase ledger agree
  const manual={apportionment:{ratio_applied:0.5,method:'Recorded on the return (no sales in the period)'}};
  await tx`insert into erp_private.tax_cases(project_id,kind,starts_on,ends_on,status,prepared_by,result) values(${P},'VAT','2026-10-01','2026-10-31','Submitted',${actors.ASSISTANT.staff_id},${tx.json(manual)})`;
  assert.equal((await tx`select erp_private.vat_apportionment_ratio(${P},'2026-10-15') r`)[0].r,null,'manual ratio awaiting approval is unavailable for postings');
+ assert.equal((await tx`select erp_private.vat_apportionment_claim(${P},'2026-10-15',160,100) r`)[0].r,null,'manual ratio awaiting approval is unavailable from the SQL claim path');
  await tx`insert into erp_private.tax_cases(project_id,kind,starts_on,ends_on,status,prepared_by,reviewed_by,review_snapshot,result) values(${P},'VAT','2026-11-01','2026-11-30','Locked',${actors.ASSISTANT.staff_id},${actors.MANAGER.staff_id},${tx.json({result:manual})},${tx.json(manual)})`;
  assert.equal(Number((await tx`select erp_private.vat_apportionment_ratio(${P},'2026-11-15') r`)[0].r),0.5,'independently locked manual ratio is available');
+ // A non-terminating ratio must produce exactly the same cent claim in SQL as in the JS case.
+ const exact={apportionment:{ratio_applied:0.6667,ratio_fraction:{numerator:'200',denominator:'300'},method:'Actual ratio for the period'}};
+ await tx`insert into erp_private.tax_cases(project_id,kind,starts_on,ends_on,status,prepared_by,result) values(${P},'VAT','2026-12-01','2026-12-31','Draft',${actors.ASSISTANT.staff_id},${tx.json(exact)})`;
+ assert.deepEqual((await tx`select erp_private.vat_apportionment_fraction(${P},'2026-12-15') f`)[0].f,exact.apportionment.ratio_fraction);
+ assert.equal(Number((await tx`select erp_private.vat_apportionment_claim(${P},'2026-12-15',1000000,100) r`)[0].r),666666.67);
+ assert.equal(Number((await tx`select erp_private.vat_apportionment_claim(${P},'2026-12-15',-1000000,100) r`)[0].r),-666666.67);
 });
