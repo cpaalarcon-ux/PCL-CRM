@@ -101,6 +101,7 @@ test('Assistants and explicitly assigned Interns hold tasks; Supervisors see and
  assert.equal((await rows('INTERN','select client_id from erp_private.clients')).length,0);
  assert.deepEqual((await rows('INTERN','select document_id from erp_private.documents')).map(r=>r.document_id),[D]);
  assert.equal((await as('INTERN',()=>tx`select erp_private.document_allowed(${C},${F},${P},${IT},'Working Papers',true) allowed`))[0].allowed,false);
+ assert.equal((await as('INTERN',()=>tx`update erp_private.documents set is_locked=true where document_id=${D} returning document_id`)).length,0,'Intern cannot lock or update assigned evidence');
  const own=scopeWorkspaceRecords({...ws,tasks:[...ws.tasks,{task_id:IT,project_id:P,assigned_to:I}],documents:[{document_id:D,task_id:IT,project_id:P,category:'Working Papers'},{document_id:id(),task_id:T1,project_id:P,category:'Working Papers'},{document_id:id(),project_id:P,category:'Working Papers'}]},'INTERN',I);
  assert.deepEqual(own.tasks.map(r=>r.task_id),[IT]);assert.deepEqual(own.documents.map(r=>r.document_id),[D]);assert.deepEqual(own.projects,[]);assert.deepEqual(own.clients,[]);
  await tx`update erp_private.project_assignments set start_date=current_date-2,end_date=current_date-1 where project_id=${P} and staff_id=${I}`;

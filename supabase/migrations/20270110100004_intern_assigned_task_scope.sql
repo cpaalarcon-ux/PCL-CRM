@@ -91,3 +91,10 @@ END $function$;
 REVOKE EXECUTE ON FUNCTION erp_private.intern_task_review_guard() FROM PUBLIC;
 CREATE TRIGGER intern_task_review_guard BEFORE UPDATE ON erp_private.tasks
  FOR EACH ROW EXECUTE FUNCTION erp_private.intern_task_review_guard();
+
+-- Evidence-lock policies must not turn an assigned document into a writable
+-- document for Interns. The existing read and confidentiality policies remain.
+CREATE POLICY intern_assigned_documents_read_only ON erp_private.documents
+ AS RESTRICTIVE FOR UPDATE TO erp_api
+ USING ((erp_private.actor()).category_code IS DISTINCT FROM 'INTERN')
+ WITH CHECK ((erp_private.actor()).category_code IS DISTINCT FROM 'INTERN');
