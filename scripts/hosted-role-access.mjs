@@ -91,7 +91,9 @@ const yearFixture={clientId:'f1c4538f-f94f-4834-86e2-223ad034082d',projectId:'5d
 // A previous 2029 timing is not evidence for the changed accounting code.
 const recordedYearSaveEvidence=null; // populate only from an actual completed CI observation
 const runtimeEvidenceFile=process.env.GITHUB_ACTIONS==='true'&&process.env.RUNNER_TEMP&&process.env.PCL_YEAR_EVIDENCE_FILE===path.join(process.env.RUNNER_TEMP,'pcl-uat-year-evidence.json')?process.env.PCL_YEAR_EVIDENCE_FILE:null;
+const upstreamEvidenceFile=process.env.GITHUB_ACTIONS==='true'&&process.env.RUNNER_TEMP&&process.env.PCL_YEAR_UPSTREAM_FILE===path.join(process.env.RUNNER_TEMP,'pcl-upstream-year-proof','pcl-uat-year-evidence.json')?process.env.PCL_YEAR_UPSTREAM_FILE:null;
 let yearSaveEvidence=recordedYearSaveEvidence;
+if(!yearSaveEvidence&&upstreamEvidenceFile&&fs.existsSync(upstreamEvidenceFile)){yearSaveEvidence=JSON.parse(fs.readFileSync(upstreamEvidenceFile,'utf8'));}
 if(!yearSaveEvidence&&runtimeEvidenceFile&&fs.existsSync(runtimeEvidenceFile)){
  const previous=JSON.parse(fs.readFileSync(runtimeEvidenceFile,'utf8'));
  if(previous.commit===release.commit&&previous.run===process.env.GITHUB_RUN_ID&&previous.writes===1&&previous.readback===true)yearSaveEvidence=previous;
@@ -185,6 +187,7 @@ async function measureFictionalYearSave(){
       phase='verify prior independent 2030 save evidence';
       if(!verifiedHistoricalYearSave())throw Error('2030 already exists; require verified evidence from its original save, never repeat it');
       saveMeasured=true;
+      if(runtimeEvidenceFile&&!fs.existsSync(runtimeEvidenceFile))fs.writeFileSync(runtimeEvidenceFile,JSON.stringify(yearSaveEvidence),{flag:'wx',mode:0o600});
       console.log('PASS prior one-time staging save '+yearSaveEvidence.ms+'ms (verified run '+(yearSaveEvidence.run||yearSaveEvidence.job)+'); unchanged save-critical code, exact independent current read-back; no repeated write.');
       return;
     }

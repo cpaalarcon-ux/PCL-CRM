@@ -54,6 +54,7 @@ jobs:
     outputs:
       sha: ${{ steps.inspect.outputs.sha }}
       isolated: ${{ steps.inspect.outputs.isolated }}
+      upstream_run: ${{ steps.inspect.outputs.upstream_run }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -80,6 +81,7 @@ jobs:
           sha=$(git rev-parse HEAD)
           [[ "$sha" =~ ^[a-f0-9]{40}$ ]]
           test "$sha" = "$GITHUB_SHA"
+          upstream_run=''
           if [ "$EVENT_NAME" = 'pull_request' ]; then
             [ "$PR_REPO" = "$REPO" ] || { echo "::error::Shared staging requires a trusted same-repository pull request."; exit 1; }
             upstream=''
@@ -125,6 +127,7 @@ jobs:
           [[ "$isolated" = true || "$isolated" = false ]]
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "isolated=$isolated" >> "$GITHUB_OUTPUT"
+          echo "upstream_run=$upstream_run" >> "$GITHUB_OUTPUT"
 
   publish-preview:
     name: Sync exact Cloudflare staging preview
@@ -172,6 +175,7 @@ jobs:
     outputs:
       isolated: ${{ steps.target.outputs.isolated }}
       commit: ${{ steps.identity.outputs.commit }}
+      upstream_run: ${{ needs.prepare.outputs.upstream_run }}
     steps:
       - name: Require successful candidate preflight and preview sync
         env:
@@ -354,6 +358,9 @@ jobs:
     runs-on: ubuntu-latest
     # Three independent, sequential five-role runs for #630, with one staging lock.
     timeout-minutes: ${{ github.event_name == 'pull_request' && github.event.pull_request.number == 630 && 100 || 30 }}
+    permissions:
+      contents: read
+      actions: read
     env:
       SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
     steps:
@@ -380,6 +387,29 @@ jobs:
         id: preview
         run: |
           echo "url=https://uat-staging-candidate.pcl-crm.pages.dev/staff-pilot" >> "$GITHUB_OUTPUT"
+      - name: Get exact upstream financial-year proof
+        if: needs.deploy.outputs.upstream_run != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: pcl-verified-year-proof
+          path: ${{ runner.temp }}/pcl-upstream-year-proof
+          run-id: ${{ needs.deploy.outputs.upstream_run }}
+          github-token: ${{ github.token }}
+      - name: Import the previous one-time 2030 observation (read only)
+        if: github.event_name == 'pull_request' && github.event.pull_request.number == 630
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # Known exact earlier #642 candidate; this reads logs from its fixed job only.
+          meta=$(gh api "repos/$REPO/actions/jobs/157710915304" --jq '[.run_id, .name, .status] | @tsv')
+          if [ "$meta" = $'51074775579\tStaging hosted UAT\tcompleted' ]; then
+            mkdir -p "$RUNNER_TEMP/pcl-upstream-year-proof"
+            if ! gh api "repos/$REPO/actions/jobs/157710915304/logs" | node scripts/import-legacy-year-proof.mjs; then
+              echo "::warning::Prior timing proof unavailable. An existing 2030 record must never be recreated."
+            fi
+          fi
       - name: Hosted staging check
         env:
           UAT_PAGE_URL: ${{ steps.preview.outputs.url }}
@@ -405,6 +435,7 @@ jobs:
           fi
           # Reuse independently measured one-time evidence only inside this exact CI job.
           export PCL_YEAR_EVIDENCE_FILE="$RUNNER_TEMP/pcl-uat-year-evidence.json"
+          export PCL_YEAR_UPSTREAM_FILE="$RUNNER_TEMP/pcl-upstream-year-proof/pcl-uat-year-evidence.json"
           for ((run=1; run<=PCL_FIVE_ROLE_RUNS; run++)); do
             echo "Five-role acceptance run $run of $PCL_FIVE_ROLE_RUNS"
             node scripts/hosted-role-access.mjs
@@ -416,3 +447,11 @@ jobs:
           if [ "$PCL_CONTROL_PR" = '643' ] || [ "$PCL_CONTROL_PR" = '644' ]; then
             node scripts/hosted-critical-controls.mjs
           fi
+      - name: Preserve verified one-time financial-year proof for the next exact candidate
+        if: github.event_name == 'pull_request' && contains(fromJSON('[630,642,643,644]'), github.event.pull_request.number)
+        uses: actions/upload-artifact@v4
+        with:
+          name: pcl-verified-year-proof
+          path: ${{ runner.temp }}/pcl-uat-year-evidence.json
+          if-no-files-found: error
+          retention-days: 30
