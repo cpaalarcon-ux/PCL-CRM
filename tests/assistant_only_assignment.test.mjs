@@ -9,7 +9,7 @@ async function as(role,fn){const a=actors[role];await db.exec('begin');try{await
 const act=(role,p)=>as(role,a=>workspaceAction(tx,a,p));
 const queue=(role,p)=>as(role,a=>teamQueueAction(tx,a,p));
 const rows=(role,sql)=>as(role,()=>db.query(sql).then(r=>r.rows));
-test('tasks are assigned to Assistants only; Supervisors see and review everything in their firm; the team queue lists it',async t=>{
+test('Assistants and explicitly assigned Interns hold tasks; Supervisors see and review their firm; the team queue lists it',async t=>{
  t.after(()=>db.close());
  await db.exec(`create role anon;create role authenticated;create role service_role;create schema auth;create table auth.users(id uuid primary key);create table auth.sessions(id uuid primary key,user_id uuid references auth.users);create function auth.jwt() returns jsonb language sql stable as $$ select coalesce(nullif(current_setting('request.jwt.claims',true),'')::jsonb,'{}'::jsonb) $$;create function auth.uid() returns uuid language sql stable as $$ select nullif(auth.jwt()->>'sub','')::uuid $$;`);
  for(const f of fs.readdirSync(root+'/supabase/migrations').sort()){const q=fs.readFileSync(root+'/supabase/migrations/'+f,'utf8').replace('CREATE EXTENSION IF NOT EXISTS pg_cron;','').replace(/SELECT cron.schedule[^\n]+/g,'');await db.exec(q);}
@@ -87,4 +87,24 @@ test('tasks are assigned to Assistants only; Supervisors see and review everythi
  const sup=scopeWorkspaceRecords(ws,'SUPERVISOR',S);
  assert.equal(sup.projects.length,2);assert.equal(sup.tasks.length,2);assert.equal(sup.suite.leave.length,1);
  const asst=scopeWorkspaceRecords(ws,'ASSISTANT',A);assert.equal(asst.projects.length,1,'an Assistant still sees only the project of their own task');assert.equal(asst.tasks.length,1);
+
+ // 7. Manual Intern assignment is a narrow exception, not an extension of client/project scope.
+ const I=actors.INTERN.staff_id,IT=id(),D=id();
+ await assert.rejects(()=>as('SUPERVISOR',()=>add(I)),/Assistants only/);
+ await assert.rejects(()=>as('MANAGER',()=>add(I,P2)),/Assistants only/); // no active allocation
+ await assert.rejects(()=>as('MANAGER',()=>tx`update erp_private.tasks set assigned_to=${I} where task_id=${T1}`),/Assistants only/);
+ await as('MANAGER',()=>tx`insert into erp_private.tasks(task_id,project_id,assigned_to,task_name,due_at) values(${IT},${P},${I},'Fictional Intern task',now()+interval '1 day')`);
+ await tx`insert into erp_private.documents(document_id,client_id,handling_firm_id,project_id,task_id,category,file_name,object_key,file_size_bytes,sha256,mime_type,uploaded_by) values(${D},${C},${F},${P},${IT},'Working Papers','fictional-intern.txt',${'fixture/'+D},5,${'a'.repeat(64)},'text/plain',${M})`;
+ assert.deepEqual((await rows('INTERN','select task_id from erp_private.tasks')).map(r=>r.task_id),[IT]);
+ await assert.rejects(()=>as('INTERN',()=>tx`update erp_private.tasks set status='Completed' where task_id=${IT}`),/independent review|permission denied|violates/);
+ assert.equal((await rows('INTERN','select project_id from erp_private.projects')).length,0);
+ assert.equal((await rows('INTERN','select client_id from erp_private.clients')).length,0);
+ assert.deepEqual((await rows('INTERN','select document_id from erp_private.documents')).map(r=>r.document_id),[D]);
+ assert.equal((await as('INTERN',()=>tx`select erp_private.document_allowed(${C},${F},${P},${IT},'Working Papers',true) allowed`))[0].allowed,false);
+ const own=scopeWorkspaceRecords({...ws,tasks:[...ws.tasks,{task_id:IT,project_id:P,assigned_to:I}],documents:[{document_id:D,task_id:IT,project_id:P,category:'Working Papers'},{document_id:id(),task_id:T1,project_id:P,category:'Working Papers'},{document_id:id(),project_id:P,category:'Working Papers'}]},'INTERN',I);
+ assert.deepEqual(own.tasks.map(r=>r.task_id),[IT]);assert.deepEqual(own.documents.map(r=>r.document_id),[D]);assert.deepEqual(own.projects,[]);assert.deepEqual(own.clients,[]);
+ await tx`update erp_private.project_assignments set start_date=current_date-2,end_date=current_date-1 where project_id=${P} and staff_id=${I}`;
+ assert.equal((await rows('INTERN','select task_id from erp_private.tasks')).length,0,'expired allocations immediately remove access');
+ assert.equal((await rows('INTERN','select document_id from erp_private.documents')).length,0);
+ await assert.rejects(()=>as('MANAGER',()=>add(I)),/Assistants only/);
 });

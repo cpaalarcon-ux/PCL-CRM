@@ -24,6 +24,7 @@ on:
   pull_request:
     branches:
       - main
+      - claude/project-thread-579nfw
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
@@ -41,12 +42,13 @@ env:
 jobs:
   prepare:
     name: Inspect staging candidate
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft || (github.event.pull_request.number == 642 && github.event.pull_request.base.ref == 'claude/project-thread-579nfw' && github.event.pull_request.head.ref == 'codex/staging-coordination-vat-workpapers' && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 50
     permissions:
       contents: read
       pull-requests: read
+      actions: read
     outputs:
       sha: ${{ steps.inspect.outputs.sha }}
       isolated: ${{ steps.inspect.outputs.isolated }}
@@ -64,6 +66,9 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           PR_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_BASE: ${{ github.event.pull_request.base.ref }}
+          PR_HEAD: ${{ github.event.pull_request.head.ref }}
+          PR_SHA: ${{ github.event.pull_request.head.sha }}
           REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -74,6 +79,21 @@ jobs:
           test "$sha" = "$GITHUB_SHA"
           if [ "$EVENT_NAME" = 'pull_request' ]; then
             [ "$PR_REPO" = "$REPO" ] || { echo "::error::Shared staging requires a trusted same-repository pull request."; exit 1; }
+            if [ "$PR_BASE" != main ]; then
+              [ "$PR_NUMBER" = 642 ] && [ "$PR_BASE" = claude/project-thread-579nfw ] && [ "$PR_HEAD" = codex/staging-coordination-vat-workpapers ] || { echo "::error::Unapproved stacked staging candidate."; exit 1; }
+              # Never mutate staging for a stacked candidate with failed or incomplete regression.
+              [[ "$PR_SHA" =~ ^[a-f0-9]{40}$ ]]
+              passed=false
+              for attempt in $(seq 1 90); do
+                run=$(gh api "repos/$REPO/actions/workflows/staging-browser-uat.yml/runs?head_sha=$PR_SHA&event=pull_request" --jq '[.workflow_runs[] | select(any(.pull_requests[]?; .number == 642))] | sort_by(.created_at) | last | [.status,.conclusion] | @tsv')
+                case "$run" in
+                  $'completed\tsuccess') passed=true; break ;;
+                  completed*) echo "::error::Regression/browser acceptance failed for the stacked candidate."; exit 1 ;;
+                esac
+                sleep 30
+              done
+              [ "$passed" = true ] || { echo "::error::Timed out waiting for exact candidate regression and browser tests."; exit 1; }
+            fi
             current=$(gh api "repos/$REPO/pulls/$PR_NUMBER" --jq '.merge_commit_sha')
             [ "$current" = "$sha" ] || { echo "::error::This pull request merge candidate is superseded. Run checks on the latest revision."; exit 1; }
           else
@@ -124,7 +144,7 @@ jobs:
     name: Staging backend verification
     needs: [prepare, publish-preview]
     # Required job fails closed if preparation or shared preview synchronization failed.
-    if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft || (github.event.pull_request.number == 642 && github.event.pull_request.base.ref == 'claude/project-thread-579nfw' && github.event.pull_request.head.ref == 'codex/staging-coordination-vat-workpapers' && github.event.pull_request.head.repo.full_name == github.repository))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -215,6 +235,13 @@ jobs:
           else
             supabase db push --linked --include-all --password "$SUPABASE_DB_PASSWORD"
           fi
+
+      - name: Prepare the approved shared staging-only Intern task and evidence
+        if: github.event_name == 'pull_request' && github.event.pull_request.number == 642 && env.PCL_ISOLATED_STAGING != 'true'
+        env:
+          UAT_INTERN_LOGIN: ${{ secrets.UAT_INTERN_LOGIN }}
+          UAT_MANAGER_LOGIN: ${{ secrets.UAT_MANAGER_LOGIN }}
+        run: node scripts/seed-pr642-intern-staging.mjs
 
       - name: Prepare fictional accounts on isolated staging
         if: env.PCL_ISOLATED_STAGING == 'true'

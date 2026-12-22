@@ -64,11 +64,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          node --test --test-shard=${{ matrix.shard }}/4 tests/*.test.mjs tests/*.test.cjs | tee regression.tap
+          node --test --test-reporter=tap --test-shard=${{ matrix.shard }}/4 tests/*.test.mjs tests/*.test.cjs | tee regression.tap
           count=$(awk '/^# tests [0-9]+$/{n=$3} END{print n}' regression.tap)
           skipped=$(awk '/^# skipped [0-9]+$/{n=$3} END{print n}' regression.tap)
           todo=$(awk '/^# todo [0-9]+$/{n=$3} END{print n}' regression.tap)
-          [[ "$count" =~ ^[1-9][0-9]*$ && "$skipped" == 0 && "$todo" == 0 ]]
+          cancelled=$(awk '/^# cancelled [0-9]+$/{n=$3} END{print n}' regression.tap)
+          failed=$(awk '/^# fail [0-9]+$/{n=$3} END{print n}' regression.tap)
+          [[ "$count" =~ ^[1-9][0-9]*$ && "$skipped" == 0 && "$todo" == 0 && "$cancelled" == 0 && "$failed" == 0 ]]
           echo "Shard ${{ matrix.shard }}/4: $count tests; no skips or todos." >> "$GITHUB_STEP_SUMMARY"
 
   regression:

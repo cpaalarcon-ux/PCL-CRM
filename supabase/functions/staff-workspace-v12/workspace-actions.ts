@@ -278,7 +278,8 @@ export async function workspaceAction(tx:any,a:any,p:any,{draftOnly=false}={}):P
   editor(a);if(p.unassigned===true||!p.assigned_to)fail(400,'Assign this task to an Assistant. Tasks are not left unassigned.');
   const pid=uuid(p.project_id),sid=uuid(p.assigned_to),due=date(p.due_date);
   const assignee=one(await tx`select category_code,access_status from erp_private.staff_members where staff_id=${sid} and deleted_at is null`);
-  if(assignee.category_code!=='ASSISTANT'||assignee.access_status!=='Active')fail(400,'Tasks are assigned to active Assistants only. Supervisors, Managers and Partners review, edit and reassign tasks.');
+  const internAssignment=assignee.category_code==='INTERN'&&['PARTNER','MANAGER'].includes(a.category_code);
+  if((assignee.category_code!=='ASSISTANT'&&!internAssignment)||assignee.access_status!=='Active')fail(400,'Tasks are assigned to active Assistants only, except explicitly assigned Intern tasks by a Manager or Partner.');
   if(!due)fail(400,'Choose a due date.');const project=one(await tx`select client_id,handling_firm_id,status from erp_private.projects where project_id=${pid}`);
   if(project.status==='Archived')fail(400,'Choose an open project.');
   // Every task has an expected time. The creator chooses a task type, which carries standard hours they are not shown.

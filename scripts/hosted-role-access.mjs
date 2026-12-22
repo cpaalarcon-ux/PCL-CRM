@@ -142,6 +142,7 @@ async function measureFictionalYearSave(){
     if(await tab.getAttribute('aria-selected')!=='true')await tab.click();
     phase='check all existing client accounting years';
     const periods=page.waitForResponse(r=>isAction(r,'ledger_periods'),{timeout:60000});
+    const ledgerRead=page.waitForResponse(r=>isAction(r,'ledger_read'),{timeout:60000});
     await page.locator('[data-ledger="open"][data-id="'+fixture.projectId+'"]').click();
     const before=await (await periods).json();
     if(!Array.isArray(before.periods)||!before.periods.length||before.periods.some(p=>p.client_id!==fixture.clientId||p.project_id!==fixture.projectId))throw Error('Unexpected financial-year scope');
@@ -154,10 +155,14 @@ async function measureFictionalYearSave(){
     if(chronological.some((p,i)=>i>0&&String(p.starts_on).slice(0,10)<=String(chronological[i-1].ends_on).slice(0,10)))throw Error('Overlapping accounting years');
     console.log('PASS fictional 2026/2027/2028/2029 financial years read back exactly once with zero overlaps.');
     phase='verify automatically suggested future year';
+    await ledgerRead;
+    await page.locator('#editor[open] [data-ledger="new-period"]').waitFor({timeout:60000});
     await page.locator('#editor[open] [data-ledger="new-period"]').click({timeout:60000});
+    await page.locator('#editor[open] #editForm [name="starts_on"]').waitFor({timeout:60000});
+    await page.locator('#editor[open] #editForm [name="ends_on"]').waitFor({timeout:60000});
     const next=Number(fixture.ends.slice(0,4))+1;
-    if(await page.locator('#editForm [name="starts_on"]').inputValue()!==next+'-01-01'||
-       await page.locator('#editForm [name="ends_on"]').inputValue()!==next+'-12-31'||writes)throw Error('Automatic next financial year suggestion is incorrect');
+    const suggestedStart=await page.locator('#editForm [name="starts_on"]').inputValue(),suggestedEnd=await page.locator('#editForm [name="ends_on"]').inputValue();
+    if(suggestedStart!==next+'-01-01'||suggestedEnd!==next+'-12-31'||writes){console.error('YEAR SUGGESTION expected '+next+'-01-01 to '+next+'-12-31; observed '+suggestedStart+' to '+suggestedEnd+'; writes '+writes);throw Error('Automatic next financial year suggestion is incorrect');}
     console.log('PASS next financial year automatically suggested as '+next+'; no write made.');
     if(!verifiedHistoricalYearSave())throw Error('One-time save evidence cannot be reused after save-critical source changes');
     saveMeasured=true;
@@ -172,7 +177,7 @@ try {
     const context=await browser.newContext({serviceWorkers:'block'});
     const page=await context.newPage();
     let injectScopeMismatch=false,stage='sign-in',errors=0,landingAttempts=0,logins=0,injectLandingFailure=false,workspaceReads=0,sectionReads=0,chatLists=0,chatBadges=0,publicReleaseReads=0;
-    let timeFirstReads=[],fullDocumentReads=0,documentPages=0,lastDocument=null,lastInvoice=null,financeFirstPages=0,financeRequestedAt=0,workspaceRespondedAt=0;const statusChecks={login:null,landing:null,workspace:null,section:null,context:null,release:null};
+    let timeFirstReads=[],fullDocumentReads=0,documentPages=0,lastDocument=null,foreignDocument=null,lastInvoice=null,financeFirstPages=0,financeRequestedAt=0,workspaceRespondedAt=0;const statusChecks={login:null,landing:null,workspace:null,section:null,context:null,release:null};
     const requestTimings=[];
     page.on('response',async r=>{
       if(r.url()!==api||r.request().method()!=='POST')return;
@@ -191,7 +196,7 @@ try {
         if(phases.length)console.log('PERF DETAIL '+role+' cold Finance '+(p.action==='workspace'?'workspace':'invoice page')+' '+phases.join(', '));
       }
       if(p?.action==='workspace_section'&&p.section==='document_register'&&Number.isInteger(p.page)){
-        const result=await r.json();if(result.core?.documents?.length)lastDocument=result.core.documents[0];
+        const result=await r.json();if(result.core?.documents?.length){lastDocument=result.core.documents[0];foreignDocument ||= result.core.documents.find(d=>d.document_id!=='64200000-0000-4000-8000-000000000021')?.document_id||null;}
       }
       if(p?.action==='workspace_section'&&p.kind==='invoice_page'&&p.page===0&&!p.query){
         const result=await r.json();const invoice=result.invoice_page?.rows?.find(row=>!row.historical);
@@ -460,7 +465,7 @@ try {
       const project=projectRows.find(row=>row.project_id===yearFixture.projectId)||projectRows[0],task=(seen.get('projects')||wd)?.tasks?.[0];
       // The approved new policy requires positive Intern evidence as well as denial.
       // Do not bypass database policy or fabricate a role assignment to pass UAT.
-      if(role==='PARTNER')Object.assign(permittedFictionalRecords,{task:task?.task_id||null,project:project?.project_id||null,document:lastDocument?.document_id||null});
+      if(role==='PARTNER')Object.assign(permittedFictionalRecords,{task:((seen.get('projects')||wd)?.tasks||[]).find(t=>t.task_id!=='64200000-0000-4000-8000-000000000020')?.task_id||null,project:project?.project_id||null,document:foreignDocument});
       if(role==='INTERN'){
         if(!project&&!task&&lastDocument)throw Error('Unallocated Intern received a document');
         stage='Intern foreign direct links';
