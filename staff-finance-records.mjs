@@ -34,7 +34,7 @@ export function clientRecipients(contacts,clientId){
   .sort((a,b)=>(order[a.role_in_decision]??4)-(order[b.role_in_decision]??4)||String(a.full_name).localeCompare(String(b.full_name)));
 }
 
-export const invoiceBalance=i=>round(Number(i.total_amount)-Number(i.paid_amount||0)-Number(i.credited_amount||0));
+export const invoiceBalance=i=>round(Number(i.total_amount)-Number(i.paid_amount||0)-Number(i.credited_amount||0)-Number(i.written_off_amount||0));
 
 // Figures shown above the lists. Only posted invoices count towards what clients owe.
 export function financeSummary({invoices=[],payments=[],creditNotes=[],today}){

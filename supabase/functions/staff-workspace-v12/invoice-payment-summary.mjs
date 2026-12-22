@@ -13,7 +13,7 @@ export async function invoicePreviousOutstanding(tx,{client_id,firm_id,invoice_d
  const date=invoice_date instanceof Date?invoice_date.toISOString().slice(0,10):String(invoice_date).slice(0,10);
  const reference=normalizeRef(invoice_number);
  const [r]=await tx`with nexus as (
-  select x.invoice_number as reference,greatest(x.total_amount-coalesce((select sum(p.amount) from erp_private.payments p where p.invoice_id=x.invoice_id),0)-erp_private.invoice_credited(x.invoice_id)-erp_private.invoice_written_off(x.invoice_id),0) as outstanding
+  select x.invoice_number as reference,greatest(x.total_amount-coalesce((select sum(p.amount) from erp_private.payments p where p.invoice_id=x.invoice_id),0)-erp_private.invoice_credited(x.invoice_id),0) as outstanding
   from erp_private.invoices x where x.client_id=${client_id} and x.firm_id=${firm_id} and x.status='Posted' and x.deleted_at is null and x.invoice_date<${date}::date and erp_private.finance_allowed(x.project_id,false)
  ), history as (
   select d.reference,greatest(erp_private.prior_billing_outstanding(d.doc_id),0) as outstanding
