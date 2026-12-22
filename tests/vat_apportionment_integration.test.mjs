@@ -80,4 +80,10 @@ test('mixed-supply client: VAT3, purchase journals, TB and purchase ledger agree
  // Purchase ledger: recoverable VAT per row equals the claim per row.
  const pl=await tx`select row_id,recoverable_vat,input_attribution,apportionment_ratio from erp_private.purchase_ledger_items where project_id=${P}`;
  for(const r of buys)assert.equal(Number(pl.find(x=>x.row_id===r.row_id).recoverable_vat),r.claimed_vat,r.row_key);
+ // A genuine no-sales manual ratio is not released to journals, accounting previews or the ledger before independent lock.
+ const manual={apportionment:{ratio_applied:0.5,method:'Recorded on the return (no sales in the period)'}};
+ await tx`insert into erp_private.tax_cases(project_id,kind,starts_on,ends_on,status,prepared_by,result) values(${P},'VAT','2026-10-01','2026-10-31','Submitted',${actors.ASSISTANT.staff_id},${tx.json(manual)})`;
+ assert.equal((await tx`select erp_private.vat_apportionment_ratio(${P},'2026-10-15') r`)[0].r,null,'manual ratio awaiting approval is unavailable for postings');
+ await tx`insert into erp_private.tax_cases(project_id,kind,starts_on,ends_on,status,prepared_by,reviewed_by,review_snapshot,result) values(${P},'VAT','2026-11-01','2026-11-30','Locked',${actors.ASSISTANT.staff_id},${actors.MANAGER.staff_id},${tx.json({result:manual})},${tx.json(manual)})`;
+ assert.equal(Number((await tx`select erp_private.vat_apportionment_ratio(${P},'2026-11-15') r`)[0].r),0.5,'independently locked manual ratio is available');
 });
