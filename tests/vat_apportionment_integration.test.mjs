@@ -52,7 +52,11 @@ test('mixed-supply client: VAT3, purchase journals, TB and purchase ledger agree
  await tx`insert into erp_private.tax_cases(project_id,kind,starts_on,ends_on,status,prepared_by,result) values(${P},'VAT','2026-09-01','2026-09-30','Submitted',${actors.ASSISTANT.staff_id},${tx.json(result)})`;
  assert.equal(Number((await tx`select erp_private.vat_apportionment_ratio(${P},'2026-09-15') r`)[0].r),0.8);
  for(const r of buys)r.claimed_vat=claimInfo.claims.get(r.row_id);
- const v3=vat3Schedules({rows:[...sales,...buys],result,inputs:{}});assert.deepEqual(v3.issues,[]);assert.equal(v3.tie_out.input_difference,0);
+ const v3=vat3Schedules({rows:[...sales,...buys],result,inputs:{}});assert.deepEqual(v3.issues,[]);assert.equal(v3.tie_out.input_difference,0);assert.equal(v3.tie_out.section_difference,0);
+ // The KRA workbook figures: full input in section F, exempt-only on O line 16, common on O line 17. Its arithmetic gives the claim.
+ const S=v3.sheets.find(s=>s[0]==='M-O Summary')[2],line=l=>S.find(x=>x[0].startsWith(l))[1];
+ assert.equal(line('Input VAT entered in sections F to I'),5600.03);assert.equal(line('O line 16'),800);assert.equal(line('O line 17'),3200.03);
+ assert.equal(Math.round((5600.03-800-(3200.03-Math.round(3200.03*0.8*100)/100))*100)/100,claimInfo.claimed,'VAT3 deductible input 4,160.02');
  // Purchase journals from the reviewed rows, posted, then the TB.
  await readyForLedger(tx,C);
  const period=await ledger('MANAGER',{action:'ledger_period_create',project_id:P,starts_on:'2026-01-01',ends_on:'2026-12-31'}),base={project_id:P,period_id:period.period_id};

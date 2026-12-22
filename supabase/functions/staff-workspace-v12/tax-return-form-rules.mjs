@@ -48,12 +48,13 @@ export function vatReturnForm({rows,result,inputs}){
  const R=result||{};
  const sheet=prefix=>v.sheets.find(s=>s[0].startsWith(prefix+' '));
  const section=(letter,label,isPurchase)=>{const s=sheet(letter),lines=s?s[2].slice(0,-1):[],tot=s?s[2].at(-1):[];
-  return {section:letter,label,lines:lines.length,taxable:kes(tot[5]),vat:kes(tot[6]),...(isPurchase?{claimed:kes(tot[8])}:{}),comes_from:COMES_FROM[SECTION_SOURCE[letter]]};};
+  return {section:letter,label,lines:lines.length,taxable:kes(tot[5]),vat:kes(tot[6]),...(isPurchase?{input:kes(tot[8]),claimed:kes(tot[11])}:{}),comes_from:COMES_FROM[SECTION_SOURCE[letter]]};};
  const sections=[...SALES_SCHEDULES.map(([l,,label])=>section(l,label,false)),...PURCHASE_SCHEDULES.map(([l,,label])=>section(l,label,true)),
   {section:'J',label:'Imported services (reverse charge)',lines:0,vat:kes(R.reverse_charge??inputs?.reverse_charge),comes_from:COMES_FROM.case},
   {section:'L',label:'VAT withheld (credit)',lines:0,vat:kes(R.withholding_credit??inputs?.withholding_credit),comes_from:COMES_FROM.credits}];
  const outside=v.sheets.find(s=>s[0]===OUTSIDE_SCOPE_SHEET)?.[2]||[];
  const summary=[['Output VAT',R.output],['Input VAT claimed',R.eligible_input],
+  ...(R.apportionment?.template_projection?[['O line 16 · input for exempt supplies only',R.apportionment.template_projection.line16_exempt],['O line 17 · input for both',R.apportionment.template_projection.line17_common]]:[]),
   ...(R.apportionment?[['Input VAT not claimed under apportionment',kes(R.apportionment.exempt_input)+kes(R.apportionment.mixed_not_claimed)]]:[]),
  ['Reverse charge',R.reverse_charge??0],['Credit brought forward',R.opening_credit??0],
   ['VAT withheld credit',R.withholding_credit??0],['Adjustments',R.adjustments??0],['Net VAT',R.net],['VAT payable',R.payable],['Credit carried forward',R.carry_forward]]
@@ -61,6 +62,7 @@ export function vatReturnForm({rows,result,inputs}){
  const checks=[
   {label:'Output VAT on the sections equals the return',ok:v.tie_out.output_difference===0,detail:v.tie_out.output_difference?`Difference KES ${v.tie_out.output_difference}`:'Agrees'},
   {label:'Input VAT on the sections equals the return',ok:v.tie_out.input_difference===0,detail:v.tie_out.input_difference?`Difference KES ${v.tie_out.input_difference}`:'Agrees'},
+  {label:'Input VAT on sections F to I equals the input apportioned in section O',ok:!v.tie_out.section_difference,detail:v.tie_out.section_difference?`Difference KES ${v.tie_out.section_difference}`:'Agrees'},
   {label:'Every line has a VAT treatment',ok:v.tie_out.unclassified===0,detail:v.tie_out.unclassified?`${v.tie_out.unclassified} line(s) without a VAT rule`:'All classified'},
  ];
  // Apportionment (section 17(6)): the ratio on the return must agree to the taxable and exempt sales on sections B to E.

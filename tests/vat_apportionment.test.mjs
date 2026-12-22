@@ -76,7 +76,7 @@ test('blockers: unconfirmed purchases when the period has exempt sales, no ratio
  assert.deepEqual(apportionmentIssues({ratioInfo:pure,applied:appliedRatio(pure.ratio),claimInfo:apportionClaims([],1),purchaseRows:rows}),[],'a fully taxable client is never asked');
 });
 
-test('VAT3: claimed VAT per row from the case, a Used for column, an apportionment sheet and a summary line that ties out',()=>{
+test('VAT3: sections F to I carry input before apportionment for the KRA workbook, O lines 16 and 17 carry the exempt and common input, and the ledger claim ties out',()=>{
  const sales=[sale('S1',8000,1280,'KE_VAT_STANDARD'),sale('S2',2000,0,'KE_VAT_EXEMPT')];
  const purchases=[buy('P1',160,'Taxable'),buy('P2',320,'Exempt'),buy('P3',480,'Mixed')];
  const ratioInfo=supplyRatio(sales),applied=appliedRatio(ratioInfo.ratio),claimInfo=apportionClaims(purchases.map(r=>({key:r.row_id,vat:r.normalized.vat,deductible_percentage:100,input_attribution:r.input_attribution})),applied.ratio_applied);
@@ -85,13 +85,21 @@ test('VAT3: claimed VAT per row from the case, a Used for column, an apportionme
  assert.equal(claimInfo.claimed,544,'160 + 0 + 480 x 80%');
  const v=vat3Schedules({rows:[...sales,...purchases],result,inputs:{}});
  assert.deepEqual(v.issues,[]);
- const F=v.sheets.find(s=>s[0].startsWith('F '));assert.equal(F[1].at(-1),'Used for');assert.deepEqual(F[2].slice(0,3).map(l=>[l[7],l[8],l[10]]),[[100,160,'Taxable supplies'],[0,0,'Exempt supplies'],[80,384,'Both (apportioned)']]);
- assert.equal(F[2].at(-1)[8],544);assert.equal(F[2].at(-1).length,F[1].length);
+ const F=v.sheets.find(s=>s[0].startsWith('F '));assert.equal(F[1][10],'Used for');assert.equal(F[1].at(-1),'Claimed after apportionment (KES)');
+ assert.deepEqual(F[2].slice(0,3).map(l=>[l[7],l[8],l[10],l[11]]),[[100,160,'Taxable supplies',160],[100,320,'Exempt supplies',0],[100,480,'Both (apportioned)',384]],'full VAT in the section, the apportioned claim beside it');
+ assert.equal(F[2].at(-1)[8],960,'section F total before apportionment');assert.equal(F[2].at(-1)[11],544,'ledger claim after apportionment');assert.equal(F[2].at(-1).length,F[1].length);
  const A=v.sheets.find(s=>s[0]===APPORTIONMENT_SHEET)[2];assert.equal(A.find(x=>x[0]==='B / C')[1],'80%');assert.equal(A.find(x=>x[0].startsWith('A '))[1],480);
  assert.equal(v.sheets.find(s=>s[0]==='M-O Summary')[2].find(x=>x[0].startsWith('Input VAT not claimed'))[1],416,'320 exempt + 96 apportioned out');
+ const S=v.sheets.find(s=>s[0]==='M-O Summary')[2],line=l=>S.find(x=>x[0].startsWith(l))[1];
+ assert.equal(line('Input VAT entered in sections F to I'),960);assert.equal(line('O line 16'),320);assert.equal(line('O line 17'),480);assert.equal(line('Input VAT claimed after apportionment'),544);
+ assert.equal(v.tie_out.section_difference,0);assert.equal(960-320-(480-Math.round(480*0.8*100)/100),544,'KRA section O arithmetic gives the ledger claim');
+ const short=vat3Schedules({rows:[...sales,...purchases.slice(0,2)],result,inputs:{}});assert.ok(short.issues.some(x=>/sections F to I differs from the input the case apportioned by KES -480/.test(x)));
  const form=vatReturnForm({rows:[...sales,...purchases],result,inputs:{}});
  assert.ok(form.checks.find(c=>c.label.startsWith('Apportionment')).ok);assert.equal(form.apportionment.ratio,0.8);
  assert.equal(form.summary.find(x=>x.label.startsWith('Input VAT not claimed')).value,416);
+ assert.equal(form.sections.find(s=>s.section==='F').input,960);assert.equal(form.sections.find(s=>s.section==='F').claimed,544);
+ assert.equal(form.summary.find(x=>x.label.startsWith('O line 16')).value,320);assert.equal(form.summary.find(x=>x.label.startsWith('O line 17')).value,480);
+ assert.ok(form.checks.find(c=>c.label.startsWith('Input VAT on sections F to I')).ok);
 });
 
 test('VAT3: a return locked before apportionment keeps its figures and has no apportionment sheet',()=>{
