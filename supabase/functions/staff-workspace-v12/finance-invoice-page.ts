@@ -1,8 +1,8 @@
 // The register page is separate from invoice details and workflow data.
 // Historical documents and ERP invoices share the same sort, search and page.
 export async function readFinanceInvoicePage(tx:any, {
- page, query, firm, prior, receipts, credits, clientNames=true, client=null, project=null
-}:{page:number,query:string,firm:string|null,prior:boolean,receipts:boolean,credits:boolean,clientNames?:boolean,client?:string|null,project?:string|null}) {
+ page, query, firm, prior, receipts, credits, clientNames=true, client=null, project=null, summaryOnly=false
+}:{page:number,query:string,firm:string|null,prior:boolean,receipts:boolean,credits:boolean,clientNames?:boolean,client?:string|null,project?:string|null,summaryOnly?:boolean}) {
  const limit=25;
  const [result]=await tx`
   with visible as materialized (
@@ -22,7 +22,7 @@ export async function readFinanceInvoicePage(tx:any, {
    select * from visible
    where ${query}='' or position(lower(${query}) in lower(concat_ws(' ',reference,company_name,firm_code,legal_name,etims_number,status,review_stage)))>0
   ), requested as materialized (
-   select * from filtered order by record_date desc,id,historical limit ${limit} offset ${page*limit}
+   select * from filtered where not ${summaryOnly} order by record_date desc,id,historical limit ${limit} offset ${page*limit}
   ), posted as materialized (
    select id,historical,
     case when historical then erp_private.prior_billing_outstanding(id)
@@ -32,6 +32,7 @@ export async function readFinanceInvoicePage(tx:any, {
   ), clock as (select (now() at time zone 'Africa/Nairobi')::date today),
   summary as (
    select
+    (select coalesce(sum(total_amount),0) from visible where status='Posted')::numeric "postedGross",
     coalesce(sum(balance) filter (where balance>0),0) outstanding,count(*) filter (where balance>0)::int "openCount",
     coalesce(sum(balance) filter (where balance>0 and due_date<today),0) overdue,count(*) filter (where balance>0 and due_date<today)::int "overdueCount",
     (select count(*)::int from visible where status='Draft' and review_stage='Draft') drafts,

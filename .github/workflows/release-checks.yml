@@ -10,6 +10,8 @@ on:
     branches:
       - main
       - claude/project-thread-579nfw
+      - codex/staging-coordination-vat-workpapers
+      - codex/critical-system-reliability
     types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches:

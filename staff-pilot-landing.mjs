@@ -1,3 +1,4 @@
+import {homeFinanceHtml,homeFinanceAllowed,homeFinanceRequest} from './staff-home-finance.mjs';
 import {createWorkspaceAccessMonitor,clearOwnedWorkspaceCaches,showAccessReload,sameAccessContext} from './staff-workspace-access-monitor.mjs';
 import {retryWorkspaceRead,WORKSPACE_READ_TIMEOUTS} from './staff-workspace-read-policy.mjs';
 import {createStaffSession,watchStaffActivity} from './staff-session.mjs?v=20261103-idle-timeout-v1';
@@ -38,7 +39,7 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
  const events=new AbortController();
  const hiddenUntilOpen=[$('.workspace-search')];
  let messengerModule,messengerContext,messenger;
- let data,workRead,stopWatching,accessTimer,heartbeatTimer,attendance=null,changingFirm=0,opening=false,accessBlocked=false;
+ let data,workRead,financeRead,financeSummary=null,financeFailed=false,stopWatching,accessTimer,heartbeatTimer,attendance=null,changingFirm=0,opening=false,accessBlocked=false;
  const session=createStaffSession({storage:localStorage,send,onEnd:message=>{
   clearWorkspaceTiming();
   messengerModule?.releaseGlobalMessenger(messengerContext);
@@ -126,7 +127,21 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
   if(!opening&&session.active)try{attendance=(await request({action:'presence_heartbeat'})).attendance;}catch{/* Presence can recover on the next heartbeat. */}
  }
  function paintWorkSummary(failed=false){
-  $('#content').innerHTML=paintWork(data.my_work,{pending:!failed&&data.my_work_pending,failed});
+  $('#content').innerHTML=paintWork(data.my_work,{pending:!failed&&data.my_work_pending,failed})+(homeFinanceAllowed(data.me)?`<section class="card" id="landingFinance"><h2>Finance register summary</h2>${homeFinanceHtml(financeSummary,financeFailed)}${link('#view=finance','Open Finance &amp; Billing','link')}</section>`:'');
+ }
+ async function loadFinanceSummary(){
+  if(!homeFinanceAllowed(data.me)||opening||events.signal.aborted||accessBlocked||financeRead)return;
+  const read={firm:data.firm_id,sequence:changingFirm};financeRead=read;financeFailed=false;
+  const paintFinance=()=>{const box=$('#landingFinance');if(box&&!opening)box.innerHTML='<h2>Finance register summary</h2>'+homeFinanceHtml(financeSummary,financeFailed)+link('#view=finance','Open Finance &amp; Billing','link');};
+  paintFinance();
+  try{
+   const result=await request(homeFinanceRequest(read.firm));
+   if(financeRead!==read||read.sequence!==changingFirm||events.signal.aborted||accessBlocked||opening)return;
+   if(data.access_context&&!result.scope_stamp){financeFailed=true;paintFinance();return;}
+   if(data.access_context&&!sameAccessContext(data.access_context,result)){lockLandingAccess();return;}
+   financeSummary=result.invoice_page?.summary||null;financeFailed=!financeSummary;paintFinance();
+  }catch{if(financeRead===read&&read.sequence===changingFirm&&!events.signal.aborted&&!accessBlocked&&!opening){financeFailed=true;paintFinance();}}
+  finally{if(financeRead===read)financeRead=null;}
  }
  async function loadWorkSummary(){
   const before=data;
@@ -190,6 +205,7 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
    void startMessenger();
    if(data.my_work&&!$('#landingMyWork'))paintWorkSummary();
    void loadWorkSummary();
+   void loadFinanceSummary();
    const needsRefresh=error?.phase==='module-import'||error?.code==='RELEASE_MISMATCH';
    notice((error?.code==='RELEASE_MISMATCH'?'A PCL Nexus update is available. Refresh to open your workspace.':openMessenger?'PCL Messenger could not load. You can stay on Home or retry.':'This workspace area could not load. You can stay on Home or retry.')+' Support code: '+code,true);
    const retry=document.createElement('button');
@@ -214,13 +230,14 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
  notice('');
  const options={capture:true,signal:events.signal};
  document.addEventListener('click',event=>{
-  const control=event.target.closest?.('[data-open-workspace],[data-landing-signout],[data-landing-messenger],[data-landing-work-retry],#navToggle,#navBackdrop,#areasHome,#sideNav a[aria-current]');
+  const control=event.target.closest?.('[data-open-workspace],[data-landing-signout],[data-landing-messenger],[data-landing-work-retry],[data-landing-finance-retry],#navToggle,#navBackdrop,#areasHome,#sideNav a[aria-current]');
   if(!control||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
   event.preventDefault();
   event.stopImmediatePropagation();
   if(control.id==='navToggle'){setNav(!document.body.classList.contains('nav-open'));return;}
   if(control.id==='navBackdrop'){setNav(false);return;}
   if(control.hasAttribute('data-landing-messenger')){void startMessenger(true);return;}
+  if(control.hasAttribute('data-landing-finance-retry')){void loadFinanceSummary();return;}
   if(control.hasAttribute('data-landing-work-retry')){void loadWorkSummary();return;}
   if(control.id==='areasHome'||control.matches('#sideNav a[aria-current]')){setNav(false);$('#areasLauncher').scrollIntoView?.();return;}
   if(control.hasAttribute('data-landing-signout')){
@@ -242,11 +259,12 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
    const next=await request({action:'workspace_landing',firm_id:event.target.value,defer_my_work:true});
    if(sequence!==changingFirm||events.signal.aborted||accessBlocked)return;
    if(data.access_context&&!sameAccessContext(data.access_context,next.access_context)){lockLandingAccess();return;}
-   data=next;
+   data=next;financeRead=null;financeSummary=null;financeFailed=false;
    if(!next.me.can_open_messenger)messengerModule?.releaseGlobalMessenger(messengerContext);
    paint();
    void startMessenger();
    void loadWorkSummary();
+   void loadFinanceSummary();
    notice('');
   }catch(error){
    if(sequence!==changingFirm||events.signal.aborted)return;
@@ -266,7 +284,7 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
  // An explicit saved link must not depend on animation frames: they may
  // be suspended in a background tab. Home still activates no sections
  // unless the address explicitly requests one.
- queueMicrotask(()=>{openRequestedArea();void loadWorkSummary();});
+ queueMicrotask(()=>{openRequestedArea();void loadWorkSummary();void loadFinanceSummary();});
  return {end:()=>{if(!events.signal.aborted)session.end();}};
 }
 

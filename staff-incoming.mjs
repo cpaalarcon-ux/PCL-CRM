@@ -4,7 +4,7 @@
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const day=v=>v?String(v).slice(0,10):'';
 export const SOURCES=['WhatsApp','Email','Hand delivered','Post or courier'];
-export const INCOMING_NOTE='Who may accept a file, how identity (KYC) files are routed, who may handle Restricted files and how long archived files are kept are defaults. A Partner has not yet confirmed them. Nothing is ever deleted: a rejected file is archived with a reason. The live WhatsApp and mailbox connections are not set up; log each received file by hand.';
+export const INCOMING_NOTE='Who may accept a file, how identity (KYC) files are routed, who may handle Restricted files and how long archived files are kept are defaults. A Partner has not yet confirmed them. Nothing is ever deleted: a rejected file is archived with a reason. WhatsApp attachments appear in the pending retrieval queue for authorised reviewers. Email, hand-delivered and posted files are still logged manually.';
 export const STATUS_TONE={Received:'info','Needs Review':'warn','Accepted and Linked':'ok',Archived:'muted'};
 export const MATCH_TONE={'One match':'ok','No match':'warn','Several matches':'warn','Chosen by staff':'info'};
 const ROLE_WORDS={SUPERVISOR:'Supervisor and above',MANAGER:'Manager and above',PARTNER:'Partner only',LEADERS_ONLY:'Managers and Partners only',SAME_QUEUE:'Same queue (a Supervisor accepts into KYC Pending)'};
@@ -47,7 +47,8 @@ export function queueView({r,me,button,archived}){
  let html=`<p class="info full">${esc(INCOMING_NOTE)}</p>`;
  html+=`<div class="actions full">${button('incoming-log','+ Log a received file','','class="primary"')} ${button('incoming-open','Waiting',archived?'':'',!archived?'class="primary"':'')} ${button('incoming-archived','Filed and archived','',archived?'class="primary"':'')} ${button('incoming-settings','Settings')}</div>`;
  if(!archived)html+=`<p class="muted full">${esc(bannerText(r.counts))}.</p>`;
- if(!items.length)return html+`<p class="muted full">${archived?'Nothing has been filed or archived yet.':'No incoming files are waiting.'}</p>`;
+ if(!archived&&r.whatsapp?.length)html+=`<section class="card full"><h3>WhatsApp attachments awaiting retrieval</h3><p>These messages are recorded; the file must be retrieved before it can be reviewed or filed. Link and confirm the receiving client first. A Manager or Partner retrieves unclassified files; shared-client cases require manual handling.</p>${r.whatsapp.map(j=>`<div class="home-exception-row"><div><b>${esc(j.file_name||'WhatsApp attachment')}</b><small>${esc(j.client_name||'Client not confirmed')} · ${esc(day(j.created_at))}</small></div>${leader?button('incoming-whatsapp-import','Retrieve for review',j.message_id):''}</div>`).join('')}</section>`;
+ if(!items.length)return html+`<p class="muted full">${archived?'Nothing has been filed or archived yet.':r.whatsapp?.length?'No other incoming files are waiting.':'No incoming files are waiting.'}</p>`;
  html+=`<div class="scroll full"><table id="incomingQueue"><thead><tr><th>Received</th><th>File</th><th>Sender</th><th>Client</th><th>Status</th><th></th></tr></thead><tbody>${items.map(i=>{
   const flags=[i.is_kyc?badge('Identity / KYC','warn'):'',i.confidentiality==='Restricted'?badge('Restricted','bad'):'',duplicateText(i).length?badge('Duplicate','warn'):''].filter(Boolean).join(' ');
   return `<tr><td>${esc(day(i.received_at))}<br><small>${esc(i.source_type)}</small></td><td><b>${esc(i.subject)}</b><br><small>${esc(i.file_name)}${sizeText(i.file_size_bytes)?' · '+esc(sizeText(i.file_size_bytes)):''}</small></td>`
@@ -196,6 +197,7 @@ export function createIncomingUI(ctx){
   if(action==='incoming-open'){await showQueue(false);return true;}
   if(action==='incoming-archived'){await showQueue(true);return true;}
   if(action==='incoming-log'){logForm();return true;}
+  if(action==='incoming-whatsapp-import'){await request({action:'incoming_whatsapp_import',message_id:id});notice('WhatsApp file retrieved as restricted incoming evidence. Review before filing.');await showQueue(false);return true;}
   if(action==='incoming-item'){await showItem(id);return true;}
   if(action==='incoming-file'){
    const blob=await request({action:'incoming_download',item_id:id},{blob:true}),typed=new Blob([blob],{type:cur?.mime_type||'application/octet-stream'}),u=URL.createObjectURL(typed);

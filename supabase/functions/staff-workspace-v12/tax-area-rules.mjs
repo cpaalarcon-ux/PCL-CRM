@@ -190,12 +190,12 @@ export function complianceCalendar({month,clients,cases,filings,dues,declaration
   const mineCases=cases.filter(x=>x.client_id===c.client_id),mineFilings=filings.filter(x=>x.client_id===c.client_id),mineDues=dues.filter(x=>x.client_id===c.client_id),
    mineDecl=(declarations||[]).filter(x=>x.client_id===c.client_id),items=[];
   for(const code of Object.keys(OBLIGATION_RULES)){
-   const ob=c.obligations.find(o=>o.obligation_code===code&&holds(o));if(!ob)continue;
-   if(isMonthly(code)&&inForce(ob,prevStart,prevEnd))items.push(periodRow({code,starts_on:prevStart,ends_on:prevEnd,cases:mineCases,filings:mineFilings,dues:mineDues,declarations:mineDecl,today}));
+   const eligible=c.obligations.filter(o=>o.obligation_code===code&&holds(o));if(!eligible.length)continue;
+   if(isMonthly(code)&&eligible.some(o=>inForce(o,prevStart,prevEnd)))items.push(periodRow({code,starts_on:prevStart,ends_on:prevEnd,cases:mineCases,filings:mineFilings,dues:mineDues,declarations:mineDecl,today}));
    if(isAnnual(code))for(const endYear of [y-1,y]){
     const fy=financialYear({yearEndMonth:c.year_end_month,yearEndDay:c.year_end_day,ledgerYears:c.ledgerYears||[],endYear});
     const row=periodRow({code,starts_on:fy.starts_on,ends_on:fy.ends_on,cases:mineCases,filings:mineFilings,dues:mineDues,declarations:mineDecl,today});
-    if(row.due_on&&row.due_on>=first&&row.due_on<=last&&inForce(ob,fy.starts_on,fy.ends_on))items.push(row);
+    if(row.due_on&&row.due_on>=first&&row.due_on<=last&&eligible.some(o=>inForce(o,fy.starts_on,fy.ends_on)))items.push(row);
    }
   }
   if(items.length)rows.push({client_id:c.client_id,company_name:c.company_name,kra_pin:c.kra_pin||null,items:items.map(i=>({...i,tone:STATE_TONE[i.state]}))});
