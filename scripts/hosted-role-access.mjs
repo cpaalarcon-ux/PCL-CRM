@@ -67,7 +67,7 @@ const limits={home:4000,cold:6000,warm:1500,search:3000,profile:3000,save:3000};
 function timing(role,kind,view,ms){const pass=ms<limits[kind];console.log((pass?'PERF PASS ':'PERF FAIL ')+role+' '+kind+' '+view+' '+ms+'ms (limit '+limits[kind]+'ms)');if(!pass)failed=true;}
 // Staging-only failure evidence. Keep headers, bodies, identities and URLs out of logs.
 // Fixed labels, numeric timing fields and random diagnostic trace IDs only.
-const traceActions=new Set(['tax_calendar_read','login','workspace_landing','workspace','workspace_section','workspace_context','discussion_badge','discussion_list','presence_heartbeat','release_info','ledger_periods']);
+const traceActions=new Set(['tax_calendar_read','login','workspace_landing','workspace','workspace_section','workspace_context','discussion_badge','discussion_list','presence_heartbeat','release_info','ledger_periods','ledger_read']);
 const tracePhases=/^(?:rate_limit|auth_user|session_touch|scoped_connection|scoped_claims|scoped_actor|permissions|landing_context|landing_tasks|core_snapshot|suite_snapshot|policies|vault_access|section_context|prior_billing_access|finance_invoice_page|response_serialization|action_total|total);dur=[0-9]+$/;
 const diagnosticId=v=>typeof v==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(v)?v:undefined;
 const timingNumber=v=>Number.isFinite(v)&&v>=0?Math.round(v):undefined;
@@ -117,6 +117,19 @@ async function measureFictionalYearSave(){
   let phase='staging identity',writes=0,writeAuthorized=false;
   const isAction=(r,action)=>r.ok()&&r.url()===api&&r.request().method()==='POST'&&r.request().postDataJSON()?.action===action;
   const overlaps=p=>String(p.starts_on).slice(0,10)<=fixture.ends&&String(p.ends_on).slice(0,10)>=fixture.starts;
+  // Failure evidence only: action names, timings, status and diagnostic IDs. A request
+  // with no answer is listed as pending, so a slow server and an unsent request differ.
+  const gateRequests=new Map();
+  page.on('request',r=>{try{
+    if(r.url()!==api||r.method()!=='POST')return;
+    const action=r.postDataJSON()?.action;if(!traceActions.has(action))return;
+    gateRequests.set(r,{action,sent:Date.now()});if(gateRequests.size>40)gateRequests.delete(gateRequests.keys().next().value);
+  }catch{/* diagnostics must never alter acceptance checks */}});
+  page.on('response',r=>{try{
+    const x=gateRequests.get(r.request());if(!x)return;
+    const d=safeRequestTiming(x.action,r.status(),r.headers(),r.request().timing());
+    Object.assign(x,{status:r.status(),answered_ms:Date.now()-x.sent,response_ms:d?.response_ms,edge_request:d?.edge_request,trace:d?.trace,phases:d?.phases});
+  }catch{/* diagnostics must never alter acceptance checks */}});
   try{
     if(isolated) await context.route(origin+'/**',async route=>{
       const url=new URL(route.request().url());let file=path.resolve(out,'.'+decodeURIComponent(url.pathname));
@@ -225,8 +238,10 @@ async function measureFictionalYearSave(){
     timing('PARTNER','save','fictional client financial year',ms);
     saveMeasured=ms<limits.save;
     if(saveMeasured&&runtimeEvidenceFile)fs.writeFileSync(runtimeEvidenceFile,JSON.stringify(evidence),{flag:'wx',mode:0o600});
-  }catch{
-    failed=true;console.error('FAIL fictional client-year read-back: '+phase+'; permitted writes '+writes+'; no further write attempted.');
+  }catch(e){
+    failed=true;const failedAt=Date.now();
+    console.error('FAIL fictional client-year read-back: '+phase+'; permitted writes '+writes+'; no further write attempted; reason '+JSON.stringify(safeFailureReason(e)));
+    console.log('YEAR GATE FAILED PATH '+JSON.stringify({phase,records:[...gateRequests.values()].filter(x=>x.sent>=failedAt-120000).map(({sent,...x})=>({...x,pending:x.status==null,offset_ms:sent-failedAt}))}));
   }finally{await context.close();}
 }
 try {
