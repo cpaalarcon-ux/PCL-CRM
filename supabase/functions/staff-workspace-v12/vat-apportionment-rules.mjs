@@ -194,6 +194,12 @@ export function apportionmentSummary(ratioInfo,applied,claimInfo){
  return {...summary,template_projection:vat3TemplateProjection(summary)};
 }
 
+// Manual no-turnover ratios are exceptional and need a currently assigned, independent Manager or Partner.
+// The server checks the assignment before locking; an approved case remains readable after an assignment ends.
+export function manualVatRatioReviewAllowed({role,assigned,own}){
+ return ['MANAGER','PARTNER'].includes(role)&&assigned===true&&own===false;
+}
+
 // Blockers the tax case raises. salesHaveExempt: the period's sales include exempt supplies.
 export function apportionmentIssues({ratioInfo,applied,claimInfo,purchaseRows,overrideBasis}){
  const issues=[];
