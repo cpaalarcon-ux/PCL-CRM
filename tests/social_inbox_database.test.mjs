@@ -45,6 +45,7 @@ test('Social inbox: webhook stores messages, firm staff reply inside 24 hours, t
  const fbSaved=await act('PARTNER',{action:'social_account_save',firm_id:F,channel:'Facebook',external_id:'5550001112',display_name:'PCL Page',access_token:'EAAP'+'p'.repeat(50)});
 
  // Webhook (database owner): a WhatsApp message and a Facebook message create conversations; a repeat delivery is ignored.
+ tx.begin=async work=>{await db.exec('begin');try{const result=await work(tx);await db.exec('commit');return result;}catch(error){await db.exec('rollback');throw error;}};
  const store=socialStore(tx);
  const wa={object:'whatsapp_business_account',entry:[{id:'2233445566',changes:[{field:'messages',value:{messaging_product:'whatsapp',metadata:{phone_number_id:'1098765432'},
   contacts:[{wa_id:'254712345678',profile:{name:'Fictional Caller'}}],messages:[{from:'254712345678',id:'wamid.IN1',timestamp:String(Math.floor(Date.now()/1000)),type:'text',text:{body:'Hello, is my VAT return filed?'}}]}}]}]};
@@ -139,6 +140,30 @@ test('Social inbox: webhook stores messages, firm staff reply inside 24 hours, t
  const acc=(await act('PARTNER',{action:'social_accounts_read'})).accounts.find(a=>a.account_id===saved.account_id);
  await assert.rejects(()=>act('PARTNER',{action:'social_account_save',account_id:acc.account_id,revision:acc.revision,firm_id:F,channel:'WhatsApp',external_id:'1098765499',display_name:'PCL WhatsApp'}),/Paste the access token again/);
  await assert.rejects(()=>act('PARTNER',{action:'social_account_save',account_id:acc.account_id,revision:acc.revision,firm_id:F,channel:'WhatsApp',external_id:'1098765499',display_name:'PCL WhatsApp',access_token:'EAAG'+'q'.repeat(40)}),/already has conversations/);
+ // Signed document receipt queues exactly one attachment and never grants
+ // account access to other roles. A real actor retrieves the restricted item.
+ const mediaEvent={type:'message',channel:'WhatsApp',account:'1098765432',contact:'254712345678',
+  name:'Fictional Director',meta_id:'wamid.FILE1',kind:'document',body:'Fictional evidence',at:new Date().toISOString(),
+  media:{id:'1234567890',filename:'fictional.pdf',mime:'application/pdf',sha256:'a'.repeat(64)}};
+ const received=await store(mediaEvent);assert.ok(received);
+ assert.equal(await store(mediaEvent),null);
+ const [queued]=await tx`select count(*)::int n from erp_private.social_attachment_jobs where message_id=${received}`;
+ assert.equal(queued.n,1);
+ for(const role of ['ASSISTANT','INTERN','OUTSIDER','ADMIN']){
+  assert.equal((await as(role,()=>tx`select message_id from erp_private.social_attachment_jobs`)).length,0);
+  await assert.rejects(()=>as(role,()=>tx`select erp_private.social_attachment_for_import(${received}::uuid)`),/must retrieve|unavailable/);
+ }
+ await assert.rejects(()=>as('PARTNER',()=>tx`select media_id from erp_private.social_attachment_jobs`),/permission denied/);
+ const item=id();
+ await as('PARTNER',async()=>{
+  const [job]=await tx`select erp_private.social_attachment_for_import(${received}::uuid) r`;
+  assert.equal(job.r.client_id,C);assert.equal(job.r.media_id,'1234567890');
+  await tx`select erp_private.incoming_register(${item},'WhatsApp','Fictional Director','+254712345678',now(),'WhatsApp attachment','Fictional evidence','fictional.pdf',${'incoming/'+item+'.pdf'},20,${'a'.repeat(64)},'application/pdf',false,${C})`;
+  await tx`select erp_private.incoming_set_handling(${item}::uuid,'Restricted',false)`;
+  await tx`select erp_private.social_attachment_finish(${received}::uuid,${item}::uuid)`;
+ });
+ const [done]=await as('PARTNER',()=>tx`select erp_private.social_attachment_for_import(${received}::uuid) r`);
+ assert.equal(done.r.imported_item_id,item);
  // Switching the account off stops replies and drops new messages for it.
  await act('PARTNER',{action:'social_account_save',account_id:acc.account_id,revision:acc.revision,firm_id:F,channel:'WhatsApp',external_id:'1098765432',display_name:'PCL WhatsApp',is_active:false});
  await tx`update erp_private.social_conversations set last_inbound_at=now() where conversation_id=${waConv.conversation_id}`;

@@ -676,7 +676,7 @@ async function action(id:any,p:any){
    let record,related;
    if(kind==='invoice'){
     if(!sectionAllowed('finance_registers',a.category_code,areas,off)||off.includes('invoice.view'))deny();
-    [record]=await tx`select i.*,coalesce((select sum(p.amount) from erp_private.payments p where p.invoice_id=i.invoice_id),0) paid_amount,erp_private.invoice_credited(i.invoice_id) credited_amount,erp_private.invoice_written_off(i.invoice_id) written_off_amount,(select to_jsonb(e)-'project_id'-'firm_id' from erp_private.invoice_etims e where e.invoice_id=i.invoice_id) etims from erp_private.invoices i where i.invoice_id=${recordId} and i.deleted_at is null and erp_private.finance_allowed(i.project_id,false)`;
+    [record]=await tx`select i.*,coalesce((select sum(p.amount) from erp_private.payments p where p.invoice_id=i.invoice_id),0) paid_amount,(erp_private.invoice_credited(i.invoice_id)-erp_private.invoice_written_off(i.invoice_id)) credited_amount,erp_private.invoice_written_off(i.invoice_id) written_off_amount,(select to_jsonb(e)-'project_id'-'firm_id' from erp_private.invoice_etims e where e.invoice_id=i.invoice_id) etims from erp_private.invoices i where i.invoice_id=${recordId} and i.deleted_at is null and erp_private.finance_allowed(i.project_id,false)`;
     if(record){
      const invoices=await tx`select exists(select 1 from erp_private.invoice_credit_notes c where c.invoice_id=${recordId} and c.deleted_at is null and c.status<>'Void') as has_credit`;
      record.has_active_credit_note=invoices[0]?.has_credit===true;
@@ -698,7 +698,7 @@ async function action(id:any,p:any){
     if(kind==='fee')[record]=await tx`select * from erp_private.recurring_fee_schedules where fee_schedule_id=${recordId}`;
     if(record?.invoice_id&&!off.includes('invoice.view')){
      const invoices=await tx`select i.*,coalesce((select sum(p.amount) from erp_private.payments p where p.invoice_id=i.invoice_id),0) paid_amount,
-      erp_private.invoice_credited(i.invoice_id) credited_amount,erp_private.invoice_written_off(i.invoice_id) written_off_amount
+      (erp_private.invoice_credited(i.invoice_id)-erp_private.invoice_written_off(i.invoice_id)) credited_amount,erp_private.invoice_written_off(i.invoice_id) written_off_amount
       from erp_private.invoices i where i.invoice_id=${record.invoice_id} and i.deleted_at is null`;
      related={invoices};
     }

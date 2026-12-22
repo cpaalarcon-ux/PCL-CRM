@@ -14,8 +14,9 @@ test('Home finance uses Finance summary; missing data is unavailable rather than
  assert.deepEqual(homeFinanceRequest('fictional'),{action:'workspace_section',section:'finance_registers',kind:'invoice_page',page:0,query:'',firm_id:'fictional',summary_only:true});
  assert.match(homeFinanceHtml(null),/Loading/);
  assert.match(homeFinanceHtml({outstanding:0}),/unavailable/i);
- assert.match(homeFinanceHtml({postedGross:'58000',outstanding:'38000',overdue:'38000',overdueCount:1}),/38,000/);
- assert.match(homeFinanceHtml({postedGross:0,outstanding:0,overdue:0,overdueCount:0}),/0.00/);
+ assert.match(homeFinanceHtml({postedGross:'58000',billedNetYtd:'50000',outstanding:'38000',overdue:'38000',overdueCount:1}),/38,000/);
+ assert.match(homeFinanceHtml({postedGross:0,billedNetYtd:0,outstanding:0,overdue:0,overdueCount:0}),/0.00/);
+ assert.match(homeFinanceHtml({postedGross:58000,billedNetYtd:null,outstanding:38000,overdue:0,overdueCount:0}),/Unavailable/);
 });
 
 test('Calendar chooses an effective newer obligation rather than an expired record',()=>{
@@ -44,4 +45,12 @@ test('WhatsApp retrieval binds phone ID, rejects untrusted redirects, checks con
  await assert.rejects(retrieveWhatsAppMedia(row,{token:'fictional-token',env:()=>undefined,fetchImpl:async()=>{count++;return Response.json({...meta,url:'https://evil.invalid/media'});}}),/not trusted/);
  assert.equal(count,1);
  await assert.rejects(retrieveWhatsAppMedia({...row,expected_sha256:'0'.repeat(64)},{token:'fictional-token',env:()=>undefined,fetchImpl:async()=>Response.json(meta)}),/integrity reference/);
+});
+
+import {invoiceBalance} from '../staff-finance-records.mjs';
+import {invoicePaymentSummary} from '../supabase/functions/staff-workspace-v12/invoice-payment-summary.mjs';
+test('invoice detail and PDF deduct each separate credit note and write-off once',()=>{
+ const invoice={total_amount:58000,net_amount:50000,vat_amount:8000,paid_amount:20000,credited_amount:8000,written_off_amount:3000};
+ assert.equal(invoiceBalance(invoice),27000);
+ assert.equal(invoicePaymentSummary(invoice).currentDue,27000);
 });

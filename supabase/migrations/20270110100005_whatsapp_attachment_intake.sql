@@ -28,7 +28,7 @@ CREATE FUNCTION erp_private.social_attachment_for_import(p_message uuid) RETURNS
 LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
 DECLARE j erp_private.social_attachment_jobs; a erp_private.social_accounts; c erp_private.social_conversations; m erp_private.social_messages;
 BEGIN
- IF erp_private.incoming_my_rank()<2 THEN RAISE EXCEPTION 'A Manager or Partner must retrieve an unclassified WhatsApp file.' USING ERRCODE='42501'; END IF;
+ IF erp_private.incoming_my_rank()<2 OR EXISTS(select 1 from erp_private.staff_area_restrictions x where x.staff_id=(erp_private.actor()).staff_id and x.area_code in ('communications','documents')) OR EXISTS(select 1 from erp_private.staff_right_restrictions x where x.staff_id=(erp_private.actor()).staff_id and x.right_code='social.view') THEN RAISE EXCEPTION 'A Manager or Partner must retrieve an unclassified WhatsApp file.' USING ERRCODE='42501'; END IF;
  SELECT * INTO j FROM erp_private.social_attachment_jobs WHERE message_id=p_message FOR UPDATE;
  IF NOT FOUND OR NOT erp_private.social_account_allowed(j.account_id,false) THEN RAISE EXCEPTION 'This attachment is unavailable.' USING ERRCODE='42501'; END IF;
  IF j.imported_item_id IS NOT NULL THEN RETURN jsonb_build_object('imported_item_id',j.imported_item_id); END IF;
@@ -53,7 +53,7 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
 DECLARE j erp_private.social_attachment_jobs;
 BEGIN
  SELECT * INTO j FROM erp_private.social_attachment_jobs WHERE message_id=p_message FOR UPDATE;
- IF NOT FOUND OR erp_private.incoming_my_rank()<2 OR NOT erp_private.social_account_allowed(j.account_id,false) OR j.imported_item_id IS NOT NULL THEN
+ IF NOT FOUND OR erp_private.incoming_my_rank()<2 OR EXISTS(select 1 from erp_private.staff_area_restrictions x where x.staff_id=(erp_private.actor()).staff_id and x.area_code in ('communications','documents')) OR EXISTS(select 1 from erp_private.staff_right_restrictions x where x.staff_id=(erp_private.actor()).staff_id and x.right_code='social.view') OR NOT erp_private.social_account_allowed(j.account_id,false) OR j.imported_item_id IS NOT NULL THEN
   RAISE EXCEPTION 'This attachment is unavailable or already retrieved.' USING ERRCODE='42501'; END IF;
  IF NOT EXISTS(select 1 from erp_private.incoming_items i join erp_private.social_messages m on m.message_id=j.message_id
   join erp_private.social_conversations c on c.conversation_id=m.conversation_id and c.account_id=j.account_id

@@ -7,14 +7,14 @@ export async function readFinanceInvoicePage(tx:any, {
  const [result]=await tx`
   with visible as materialized (
    select i.invoice_id id,i.invoice_date record_date,i.invoice_number reference,i.due_date,
-    i.total_amount,i.client_id,i.firm_id,i.status,coalesce(i.review_stage,'Draft') review_stage,
+    i.total_amount,i.net_amount,i.client_id,i.firm_id,i.status,coalesce(i.review_stage,'Draft') review_stage,
     false historical,case when ${clientNames} then c.company_name else null end company_name,f.firm_code,f.legal_name,
     (select e.etims_invoice_no from erp_private.invoice_etims e where e.invoice_id=i.invoice_id) etims_number
    from erp_private.invoices i left join erp_private.clients c using(client_id) join erp_private.firms f on f.firm_id=i.firm_id
    where i.deleted_at is null and (${firm}::uuid is null or i.firm_id=${firm}::uuid)
     and (${client}::uuid is null or i.client_id=${client}::uuid) and (${project}::uuid is null or i.project_id=${project}::uuid)
    union all
-   select d.doc_id,d.doc_date,d.reference,d.due_date,d.total_amount,d.client_id,d.firm_id,'Posted','',true,c.company_name,f.firm_code,f.legal_name,null
+   select d.doc_id,d.doc_date,d.reference,d.due_date,d.total_amount,d.net_amount,d.client_id,d.firm_id,'Posted','',true,c.company_name,f.firm_code,f.legal_name,null
    from erp_private.prior_billing_documents d join erp_private.clients c using(client_id) left join erp_private.firms f on f.firm_id=d.firm_id
    where ${prior} and d.kind='Invoice' and (${firm}::uuid is null or d.firm_id=${firm}::uuid)
     and (${client}::uuid is null or d.client_id=${client}::uuid) and ${project===null}
@@ -33,6 +33,8 @@ export async function readFinanceInvoicePage(tx:any, {
   summary as (
    select
     (select coalesce(sum(total_amount),0) from visible where status='Posted')::numeric "postedGross",
+    (select case when count(*) filter(where net_amount is null)>0 then null else coalesce(sum(net_amount),0) end from visible
+     where status='Posted' and record_date between date_trunc('year',today)::date and today) "billedNetYtd",
     coalesce(sum(balance) filter (where balance>0),0) outstanding,count(*) filter (where balance>0)::int "openCount",
     coalesce(sum(balance) filter (where balance>0 and due_date<today),0) overdue,count(*) filter (where balance>0 and due_date<today)::int "overdueCount",
     (select count(*)::int from visible where status='Draft' and review_stage='Draft') drafts,
