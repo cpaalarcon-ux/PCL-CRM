@@ -235,7 +235,7 @@ const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURICom
  await page.fill('#editForm [name=evidence]','Fictional sample computations under review.');
  const workspaceReads=calls.filter(x=>x.action==='workspace').length;
  await page.locator('#editorSave').click();
- await page.locator('#editorNotice').filter({hasText:'Saved: Sample computations signed off'}).waitFor();
+ await page.locator('#releaseSaved').filter({hasText:'Saved: Sample computations signed off'}).waitFor();
  assert.match(await page.locator('#editorBody').innerText(),/In progress[\s\S]*Fictional sample computations under review\.[\s\S]*Last reviewed 22 Dec 2026 by Example Partner/);
  assert.equal(calls.filter(x=>x.action==='workspace').length,workspaceReads,'saving a check does not reload the whole workspace');
  await page.screenshot({path:path.join(out,'release-checklist.png')});

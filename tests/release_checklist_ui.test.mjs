@@ -66,10 +66,11 @@ test('a status or evidence change is saved, then the checklist reopens with a co
   await edit.afterSave();
   assert.equal(sent.at(-1).action, 'release_read');
   assert.equal(modals.at(-1).title, 'Testing & go-live readiness');
-  assert.equal($('#editorNotice').textContent, 'Saved: Sample computations signed off');
+  assert.equal($('#releaseSaved').textContent, 'Saved: Sample computations signed off');
   assert.equal(edit.options.refreshWorkspace, false);
   await edit.options.onBack();
   assert.equal(modals.at(-1).title, 'Testing & go-live readiness');
+  assert.equal($('#releaseSaved'), null, 'going back is not reported as a save');
 });
 
 test('a failed reopen says that the entry was saved', async () => {
