@@ -46,6 +46,8 @@ test('System Administrator settings rights and Partner-granted additional rights
   assert.equal(saved.status,'Passed');
   assert.equal(saved.evidence,evidence);
   assert.equal(saved.reviewed_by,actors.PARTNER.staff_id);
+  const [{full_name}]=await tx`select full_name from erp_private.staff_members where staff_id=${actors.PARTNER.staff_id}`;
+  assert.equal(saved.reviewed_by_name,full_name);assert.ok(saved.reviewed_at);
  });
  await t.test('Administrator still has no client data or tax rule rights',async()=>{
   await assert.rejects(()=>rel('ADM',{action:'rate_save',rate_key:'X',tax_type:'VAT',label:'x',effective_from:'2026-01-01',effective_to:'2026-12-31',parameters:{}}),/Partner or Manager/);

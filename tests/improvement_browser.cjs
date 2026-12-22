@@ -24,6 +24,7 @@ const rows=[['TR-INV-001','Example supplier A',100000,16000],['TR-INV-002','Exam
 let workflow={task_id:tid,project_id:pid,profile:'Supporting task',stage:'Pending preparer',details:{},revision:1};
 const assert=require('node:assert/strict'),calls=[],activity={activity_id:id(80),client_id:cid,pack_code:'Wholesale',activity_name:'Training wholesale',income_stream:'Business',effective_from:'2026-01-01',evidence:'Training source'},policy={policy_id:id(81),activity_id:id(80),inventory_method:'Periodic',effective_from:'2026-01-01',count_frequency:'Monthly',variance_threshold:100,valuation_basis:'Training count basis'};
 let identityRequested,finishIdentity;
+const releaseCheck={check_code:'TAX',title:'Sample computations signed off',owner_position:'Engagement Partner',status:'Not tested',evidence:'',reviewed_at:null,reviewed_by_name:null,revision:1};
 const identitySaving=new Promise(resolve=>{identityRequested=resolve;});
 const permitIdentitySave=new Promise(resolve=>{finishIdentity=resolve;});
 const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURIComponent(req.url.split('?')[0]));if(!path.extname(f))f+='.html';if(!f.startsWith(siteRoot)||!fs.existsSync(f)){res.writeHead(404);res.end();return;}res.setHeader('Content-Type',f.endsWith('.mjs')?'application/javascript':f.endsWith('.css')?'text/css':f.endsWith('.html')?'text/html':'application/octet-stream');res.end(fs.readFileSync(f));});
@@ -33,6 +34,8 @@ const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURICom
  if(a==='login')r={access_token:'fictional-training-token',refresh_token:'fictional-refresh',expires_at:Date.now()/1000+3600,session_id:'training'};
  if(a==='workspace_landing')r={me:{...data.me,can_open_messenger:true,allowed_areas:['clients','projects','time_hr','documents','communications','audit','leads','staff_access','settings','billing_wip']},firms:data.firms,firm_id:null,my_work:{open_count:0,overdue_count:0,tasks:[]}};
  if(a==='discussion_badge'||a==='social_badge')r={unread:0};
+ if(a==='release_read')r={environment:'TEST',automatic_checks:{},checks:[releaseCheck],limits:[]};
+ if(a==='release_check_save')Object.assign(releaseCheck,{status:body.status,evidence:body.evidence,reviewed_at:'2026-12-22T09:00:00Z',reviewed_by_name:'Example Partner',revision:releaseCheck.revision+1});
  if(a==='discussion_list')r={channels:[]};
  if(a==='discussion_call_pending')r={call:null};
  if(a==='communication_followup_list')r={items:[{kind:'correspondence',id:'test-follow-up',title:'Chase the requested information',company_name:'Example Trading Limited',status:'Waiting',owner:'Fictional Partner',due_on:'2026-10-25',waiting:true,overdue:true,opaque_reference:id(91)}]};
@@ -218,6 +221,27 @@ const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURICom
  await page.evaluate(id=>{location.hash='client='+id;},savedLinkClient.client_id);
  await page.getByRole('heading',{name:'Saved-link volume client',exact:true}).waitFor();
  assert.ok(calls.some(c=>c.action==='client_register_page'&&c.client_id===savedLinkClient.client_id));
+ await page.click('#sideNav [data-view=home]');await page.getByRole('button',{name:'Switch area',exact:true}).click();await page.waitForSelector('#sideNav [data-view=home][aria-current]');
+ // Go-live checklist: an unchanged entry is explained, a saved one returns to the checklist.
+ await page.evaluate(()=>{location.hash='view=firms&tab=accounting';});
+ await page.locator('[data-suite=release-read]').first().waitFor({state:'attached'});
+ await page.locator('details').filter({has:page.locator('[data-suite=release-read]')}).evaluateAll(all=>all.forEach(d=>{d.open=true;}));
+ await page.locator('[data-suite=release-read]:visible').first().click();
+ await page.locator('[data-suite=release-edit]').click();
+ await page.locator('#editorSave').click();
+ await page.locator('#editForm .field-error').filter({hasText:'Nothing was changed, so nothing was saved.'}).waitFor();
+ assert.equal(calls.some(x=>x.action==='release_check_save'),false,'an unchanged entry is not sent');
+ await page.selectOption('#editForm [name=status]','In progress');
+ await page.fill('#editForm [name=evidence]','Fictional sample computations under review.');
+ const workspaceReads=calls.filter(x=>x.action==='workspace').length;
+ await page.locator('#editorSave').click();
+ await page.locator('#editorNotice').filter({hasText:'Saved: Sample computations signed off'}).waitFor();
+ assert.match(await page.locator('#editorBody').innerText(),/In progress[\s\S]*Fictional sample computations under review\.[\s\S]*Last reviewed 22 Dec 2026 by Example Partner/);
+ assert.equal(calls.filter(x=>x.action==='workspace').length,workspaceReads,'saving a check does not reload the whole workspace');
+ await page.screenshot({path:path.join(out,'release-checklist.png')});
+ await page.locator('[data-suite=release-edit]').click();await page.locator('#closeEditor').click();
+ await page.getByRole('heading',{name:'Testing & go-live readiness'}).waitFor();
+ await page.locator('#closeEditor').click();
  await page.click('#sideNav [data-view=home]');await page.getByRole('button',{name:'Switch area',exact:true}).click();await page.waitForSelector('#sideNav [data-view=home][aria-current]');await page.click('#sideNav [data-view=time]');
  await page.locator('#openTimingLog').click();
  const log=await page.locator('#editorBody').textContent();
