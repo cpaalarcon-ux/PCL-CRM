@@ -78,6 +78,7 @@ function safeRequestTiming(action,status,headers,t){
   request_start_ms:timingNumber(t.requestStart),response_end_ms:timingNumber(t.responseEnd),
   trace:diagnosticId(headers['x-pcl-uat-trace']),edge_request:diagnosticId(headers['sb-request-id']),phases};
 }
+const sameEndpoint=u=>{try{const x=new URL(u);return x.origin+x.pathname===api;}catch{return false;}};
 const safeFailureReason=failureReasonFor(fs.readFileSync(new URL(import.meta.url),'utf8'));
 function failedColdTrace(role,view,ms,started,entries){
  const records=entries.filter(x=>x.started!=null&&x.started>=started-10000).slice(-40)
@@ -121,7 +122,7 @@ async function measureFictionalYearSave(){
   // with no answer is listed as pending, so a slow server and an unsent request differ.
   const gateRequests=new Map();
   page.on('request',r=>{try{
-    if(r.url()!==api||r.method()!=='POST')return;
+    if(!sameEndpoint(r.url())||r.method()!=='POST')return;
     const action=r.postDataJSON()?.action;if(!traceActions.has(action))return;
     gateRequests.set(r,{action,sent:Date.now()});if(gateRequests.size>40)gateRequests.delete(gateRequests.keys().next().value);
   }catch{/* diagnostics must never alter acceptance checks */}});
@@ -168,7 +169,8 @@ async function measureFictionalYearSave(){
     if(await tab.getAttribute('aria-selected')!=='true')await tab.click();
     phase='check all existing client accounting years';
     const periods=page.waitForResponse(r=>isAction(r,'ledger_periods'),{timeout:60000});
-    const ledgerRead=page.waitForResponse(r=>r.url()===api&&r.request().method()==='POST'&&r.request().postDataJSON()?.action==='ledger_read',{timeout:60000});
+    // Leaders send ledger_read to the same function with ?forceFunctionRegion=ap-south-1 (staff-read-routing.mjs).
+    const ledgerRead=page.waitForResponse(r=>sameEndpoint(r.url())&&r.request().method()==='POST'&&r.request().postDataJSON()?.action==='ledger_read',{timeout:60000});
     ledgerRead.catch(()=>{});
     await page.locator('[data-ledger="open"][data-id="'+fixture.projectId+'"]').click();
     const before=await (await periods).json();
