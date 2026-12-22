@@ -458,9 +458,8 @@ try {
       const client=(seen.get('clients')||wd)?.clients?.find(c=>c.details_visible&&c.company_name);
       const projectRows=(seen.get('projects')||wd)?.projects||[];
       const project=projectRows.find(row=>row.project_id===yearFixture.projectId)||projectRows[0],task=(seen.get('projects')||wd)?.tasks?.[0];
-      // Current production/staging assignment policy explicitly permits
-      // new tasks only for Assistants. Do not fabricate an impossible
-      // Intern assignment or broaden a role just to exercise a record link.
+      // The approved new policy requires positive Intern evidence as well as denial.
+      // Do not bypass database policy or fabricate a role assignment to pass UAT.
       if(role==='PARTNER')Object.assign(permittedFictionalRecords,{task:task?.task_id||null,project:project?.project_id||null,document:lastDocument?.document_id||null});
       if(role==='INTERN'&&!project&&!task){
         if(lastDocument)throw Error('Unallocated Intern received a document');
@@ -472,7 +471,8 @@ try {
           await page.locator('#content').getByRole('heading',{name:/workspace unavailable/i}).waitFor({timeout:60000});
           if(await page.locator('#taskWorkspaceTitle').count())throw Error('Out-of-scope task rendered');
         }
-        console.log('PASS INTERN: no allocated fictional records; known foreign task/project links denied under existing assignment policy.');
+        console.log('PASS INTERN: known foreign task/project links denied.');
+        failed=true;console.error('FIXTURE GAP INTERN: no assigned fictional task/document; positive Intern acceptance is mandatory.');
       }
       if(views.includes('clients')&&client){
         stage='client search and profile timing';
@@ -705,7 +705,13 @@ try {
         }
         await page.locator('#closeEditor').click();console.log('PASS '+role+': exact '+kind+' link and refresh');
       }
-      if((views.includes('finance')&&!invoice)||(views.includes('documents')&&!doc&&role!=='INTERN')){failed=true;console.error('FIXTURE GAP '+role+': missing authorized fictional invoice or document for exact record link.');}
+      if(role==='INTERN'){
+        const ownedTasks=(seen.get('projects')||wd)?.tasks||[];
+        if(!task||task.assigned_to!==wd.me.staff_id||!doc||doc.category!=='Working Papers'||!ownedTasks.some(t=>t.task_id===doc.task_id&&t.assigned_to===wd.me.staff_id)){
+          failed=true;console.error('FIXTURE GAP INTERN: positive assigned task and linked Working Papers document are mandatory.');
+        }else console.log('PASS INTERN: assigned fictional task and linked Working Papers document visible.');
+      }
+      if((views.includes('finance')&&!invoice)||(views.includes('documents')&&!doc)){failed=true;console.error('FIXTURE GAP '+role+': missing authorized fictional invoice or document for exact record link.');}
       stage='authenticated grouped read contract';
       const grouped=await page.evaluate(async ({api,key})=>{
         const session=JSON.parse(localStorage.getItem('pcl-staff-session-v2')||'null');
