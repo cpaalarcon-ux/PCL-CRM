@@ -4,7 +4,7 @@ name: Staging backend deploy
 # staff-workspace-v12 Edge Function for Supabase project pcl-erp-staging.
 # It never targets production. It runs automatically:
 #   - on every pull request into main that is ready for review (pre-merge staging deployment of the
-#     pull request's merge result, then the hosted UAT against the Cloudflare preview of its branch);
+#     pull request's merge result, automatically synchronize the dedicated Cloudflare preview, then hosted UAT);
 #   - when a commit from backend/staging-foundation is pushed to the deploy/staging-backend branch:
 #       git push origin <commit>:refs/heads/deploy/staging-backend
 #   - on demand from the Actions tab.
@@ -37,23 +37,117 @@ concurrency:
 env:
   PROJECT_REF: yfjiculexbzpkvtapudk   # pcl-erp-staging – hard-coded, never production
   LAST_APPLIED_MIGRATION: '20261201100000'   # keep equal to the last line of supabase/staging-migration-history.txt
-  SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-  SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
 
 jobs:
-  deploy:
-    name: Staging backend verification
-    # Draft pull requests wait until they are marked ready for review.
+  prepare:
+    name: Inspect staging candidate
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
-      isolated: ${{ steps.target.outputs.isolated }}
-      commit: ${{ steps.identity.outputs.commit }}
+      sha: ${{ steps.inspect.outputs.sha }}
+      isolated: ${{ steps.inspect.outputs.isolated }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate exact eligible candidate
+        id: inspect
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha=$(git rev-parse HEAD)
+          [[ "$sha" =~ ^[a-f0-9]{40}$ ]]
+          test "$sha" = "$GITHUB_SHA"
+          if [ "$EVENT_NAME" = 'pull_request' ]; then
+            [ "$PR_REPO" = "$REPO" ] || { echo "::error::Shared staging requires a trusted same-repository pull request."; exit 1; }
+            current=$(gh api "repos/$REPO/pulls/$PR_NUMBER" --jq '.merge_commit_sha')
+            [ "$current" = "$sha" ] || { echo "::error::This pull request merge candidate is superseded. Run checks on the latest revision."; exit 1; }
+          else
+            git fetch --no-tags origin backend/staging-foundation main
+            git merge-base --is-ancestor HEAD origin/backend/staging-foundation \
+              || git merge-base --is-ancestor HEAD origin/main \
+              || { echo "::error::Commit is not on the approved staging foundation or main."; exit 1; }
+          fi
+          isolated=$(node --input-type=module -e "import fs from 'node:fs'; import {usesIsolatedStaging} from './scripts/pr627-staging.mjs'; console.log(usesIsolatedStaging(JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH,'utf8'))))")
+          [[ "$isolated" = true || "$isolated" = false ]]
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "isolated=$isolated" >> "$GITHUB_OUTPUT"
+
+  publish-preview:
+    name: Sync exact Cloudflare staging preview
+    needs: prepare
+    if: needs.prepare.outputs.isolated == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          fetch-depth: 1
+      # This is the only write-capable step/job. Never execute checked-out scripts with this token.
+      # The dedicated staging pointer can follow different merge commits; no other ref is changed.
+      - name: Advance restricted preview ref with a lease
+        env:
+          EXPECTED_SHA: ${{ needs.prepare.outputs.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          ref=refs/heads/uat/staging-candidate
+          [[ "$EXPECTED_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [ "$(git rev-parse HEAD)" = "$EXPECTED_SHA" ]
+          old=$(git ls-remote --exit-code origin "$ref" | awk '{print $1}')
+          [[ "$old" =~ ^[a-f0-9]{40}$ ]] || { echo "::error::The configured staging pointer is missing or ambiguous."; exit 1; }
+          if [ "$old" != "$EXPECTED_SHA" ]; then
+            git push --force-with-lease="$ref:$old" origin "$EXPECTED_SHA:$ref"
+          fi
+          actual=$(git ls-remote --exit-code origin "$ref" | awk '{print $1}')
+          [ "$actual" = "$EXPECTED_SHA" ] || { echo "::error::Staging pointer changed unexpectedly."; exit 1; }
+          echo "Preview ref now identifies the exact candidate: $EXPECTED_SHA"
+
+  deploy:
+    name: Staging backend verification
+    needs: [prepare, publish-preview]
+    # Required job fails closed if preparation or shared preview synchronization failed.
+    if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+    outputs:
+      isolated: ${{ steps.target.outputs.isolated }}
+      commit: ${{ steps.identity.outputs.commit }}
+    steps:
+      - name: Require successful candidate preflight and preview sync
+        env:
+          PREPARE: ${{ needs.prepare.result }}
+          PREVIEW: ${{ needs.publish-preview.result }}
+          ISOLATED: ${{ needs.prepare.outputs.isolated }}
+        run: |
+          set -euo pipefail
+          [ "$PREPARE" = success ]
+          if [ "$ISOLATED" = true ]; then [ "$PREVIEW" = skipped ]; else [ "$PREVIEW" = success ]; fi
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
 
       - name: Refuse commits that are not on the staging branch or a pull request into main
         env:
@@ -209,13 +303,13 @@ jobs:
   hosted:
     name: Staging hosted UAT
     needs: deploy
-    # Keep the isolated backend and its hosted run under the same workflow lock.
-    if: >-
-      (github.event_name == 'pull_request' && !github.event.pull_request.draft) ||
-      (github.ref == 'refs/heads/main' && needs.deploy.outputs.isolated == 'true')
+    # All successful deployments are tested once under the same staging lock.
+    if: needs.deploy.result == 'success'
     runs-on: ubuntu-latest
     # Three independent, sequential five-role runs for #630, with one staging lock.
     timeout-minutes: ${{ github.event_name == 'pull_request' && github.event.pull_request.number == 630 && 100 || 30 }}
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
     steps:
       - uses: actions/checkout@v4
         with:

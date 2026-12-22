@@ -5,7 +5,7 @@ import {execFileSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
 import {build,loadEnvironment} from './build-site.mjs';
 import {releaseIdentity} from './release-identity.mjs';
-import {requirePublishedFrontendIdentity,requireStagingPreviewRef} from './published-staging-identity.mjs';
+import {waitForPublishedFrontendIdentity,requireStagingPreviewRef} from './published-staging-identity.mjs';
 
 export const sharedRef='yfjiculexbzpkvtapudk';
 export const branchRef='hvtgweqbkhkqfzcujvfe';
@@ -83,14 +83,12 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  // Fail before linking or migrating shared staging if its dedicated preview
  // is not already the exact checkout. Hosted tests subsequently require the
  // live backend identity too; never accept the foundation or a local build.
- if(publishedYearReadbackCandidate(event)&&process.argv.includes('--deploy')){
-  if(isolated||process.env.PROJECT_REF!==sharedRef)throw Error('Unexpected #630 staging target');
+ if(!isolated&&process.argv.includes('--deploy')){
+  if(process.env.PROJECT_REF!==sharedRef)throw Error('Unexpected shared staging target');
   const page='https://uat-staging-candidate.pcl-crm.pages.dev/staff-pilot';
   const release=releaseIdentity({environment:'staging'});
   const opts={page,release,candidateRequired:true};
-  requireStagingPreviewRef(opts);
-  await requirePublishedFrontendIdentity(opts);
-  requireStagingPreviewRef(opts);
+  await waitForPublishedFrontendIdentity({...opts,checkRef:()=>requireStagingPreviewRef(opts)});
   console.log('Exact shared staging preview verified before database link.');
  }
  fs.appendFileSync(process.env.GITHUB_ENV,`PCL_ISOLATED_STAGING=${isolated}\n`);

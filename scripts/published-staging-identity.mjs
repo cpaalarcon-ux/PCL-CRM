@@ -26,6 +26,19 @@ export async function requirePublishedFrontendIdentity({page,release,fetchImpl=f
   } catch { throw Error('Exact published staging frontend is not ready; shared deployment refused'); }
 }
 
+// Cloudflare builds are asynchronous. Wait for the actual HTTPS HTML and manifest, never a cached label.
+export async function waitForPublishedFrontendIdentity({page,release,fetchImpl=fetch,attempts=30,intervalMs=10000,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms)),checkRef=()=>{}}){
+ if(!Number.isInteger(attempts)||attempts<1||attempts>60)throw Error('Invalid staging preview wait limit');
+ for(let attempt=1;attempt<=attempts;attempt++){
+  checkRef();
+  let ready=false;
+  try {await requirePublishedFrontendIdentity({page,release,fetchImpl});ready=true;} catch {/* published candidate not ready yet */}
+  if(ready){checkRef();return;}
+  if(attempt<attempts)await sleep(intervalMs);
+ }
+ throw Error('Cloudflare staging preview did not publish the exact candidate within the allowed time; no backend deployment was made.');
+}
+
 export async function requirePublishedStagingIdentity({page,api,key,release,fetchImpl=fetch}) {
   const origin = new URL(page).origin;
   if (!origin.startsWith('https://')) throw Error('Published staging requires an HTTPS origin');
