@@ -777,13 +777,13 @@ async function action(id:any,p:any){
     }));
     return {...access,commit:release.commit,build:release.build,sections:results};
    }
-   if(section==='finance_registers'&&p.kind==='invoice_page'){
+   if(section==='finance_registers'&&['invoice_page','invoice_summary'].includes(p.kind)){
     const page=p.page,query=p.query??'',firm=p.firm_id==null?null:uuid(p.firm_id);
     const client=p.client_id==null?null:uuid(p.client_id),project=p.project_id==null?null:uuid(p.project_id);
     if(client&&project||!Number.isInteger(page)||page<0||page>10000||typeof query!=='string'||query.length>150)fail(400,'Invalid invoice page or search.');
     if(off.includes('invoice.view')||firm&&!access.firm_ids.includes(firm))deny();
     const prior=!off.includes('priorbilling.view')&&(await measureWorkspaceRead(a.category_code,'prior_billing_access',()=>tx`select erp_private.prior_billing_reader() ok`,{trace:id.trace}))[0]?.ok===true;
-    const result=await measureWorkspaceRead(a.category_code,'finance_invoice_page',()=>readFinanceInvoicePage(tx,{page,query,firm,client,project,prior,receipts:!off.includes('receipt.view'),credits:!off.includes('creditnote.view'),clientNames:areas.includes('clients')&&!off.includes('client.view'),summaryOnly:p.summary_only===true}),{trace:id.trace});
+    const result=await measureWorkspaceRead(a.category_code,'finance_invoice_page',()=>readFinanceInvoicePage(tx,{page,query,firm,client,project,prior,receipts:!off.includes('receipt.view'),credits:!off.includes('creditnote.view'),clientNames:areas.includes('clients')&&!off.includes('client.view'),summaryOnly:p.kind==='invoice_summary'}),{trace:id.trace});
     return {...context,invoice_page:{...result,firm_id:firm,client_id:client,project_id:project,query}};
    }
    if(section==='finance_registers'&&p.kind==='finance_page'){

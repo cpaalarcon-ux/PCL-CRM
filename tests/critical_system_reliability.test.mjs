@@ -11,7 +11,7 @@ test('Home finance uses Finance summary; missing data is unavailable rather than
  assert.equal(homeFinanceAllowed(me),true);
  assert.equal(homeFinanceAllowed({...me,category_code:'ASSISTANT'}),false);
  assert.equal(homeFinanceAllowed({...me,restricted_rights:['invoice.view']}),false);
- assert.deepEqual(homeFinanceRequest('fictional'),{action:'workspace_section',section:'finance_registers',kind:'invoice_page',page:0,query:'',firm_id:'fictional',summary_only:true});
+ assert.deepEqual(homeFinanceRequest('fictional'),{action:'workspace_section',section:'finance_registers',kind:'invoice_summary',page:0,query:'',firm_id:'fictional'});
  assert.match(homeFinanceHtml(null),/Loading/);
  assert.match(homeFinanceHtml({outstanding:0}),/unavailable/i);
  assert.match(homeFinanceHtml({postedGross:'58000',billedNetYtd:'50000',outstanding:'38000',overdue:'38000',overdueCount:1}),/38,000/);

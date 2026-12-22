@@ -185,7 +185,7 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
    notice('This workspace area is not available to your account.',true);return;
   }
   opening=true;
-  changingFirm++;
+  changingFirm++;financeRead=null;
   pauseActivity();
   setNav(false);
   notice(openMessenger?'Opening PCL Messenger…':'Opening workspace area…');
@@ -204,8 +204,7 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
    watchActivity();
    void startMessenger();
    if(data.my_work&&!$('#landingMyWork'))paintWorkSummary();
-   void loadWorkSummary();
-   void loadFinanceSummary();
+   void loadWorkSummary().finally(()=>loadFinanceSummary());
    const needsRefresh=error?.phase==='module-import'||error?.code==='RELEASE_MISMATCH';
    notice((error?.code==='RELEASE_MISMATCH'?'A PCL Nexus update is available. Refresh to open your workspace.':openMessenger?'PCL Messenger could not load. You can stay on Home or retry.':'This workspace area could not load. You can stay on Home or retry.')+' Support code: '+code,true);
    const retry=document.createElement('button');
@@ -284,7 +283,7 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
  // An explicit saved link must not depend on animation frames: they may
  // be suspended in a background tab. Home still activates no sections
  // unless the address explicitly requests one.
- queueMicrotask(()=>{openRequestedArea();void loadWorkSummary();void loadFinanceSummary();});
+ queueMicrotask(()=>{openRequestedArea();void loadWorkSummary().finally(()=>loadFinanceSummary());});
  return {end:()=>{if(!events.signal.aborted)session.end();}};
 }
 

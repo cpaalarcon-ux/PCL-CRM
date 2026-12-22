@@ -16,4 +16,4 @@ export function homeFinanceHtml(summary,failed=false){
 export function homeFinanceAllowed(me){
  return ['PARTNER','MANAGER'].includes(me?.category_code)&&me.allowed_areas?.includes('billing_wip')&&!me.restricted_rights?.includes('invoice.view');
 }
-export const homeFinanceRequest=firm=>({action:'workspace_section',section:'finance_registers',kind:'invoice_page',page:0,query:'',firm_id:firm||null,summary_only:true});
+export const homeFinanceRequest=firm=>({action:'workspace_section',section:'finance_registers',kind:'invoice_summary',page:0,query:'',firm_id:firm||null});

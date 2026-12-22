@@ -10,3 +10,5 @@ This stacked change must not replace the PR 642 candidate in shared staging. No 
 Release gates: automated regression, browser and security checks; isolated hosted five-role acceptance on the exact release; account scope/permissions and storage checks; independent production approval. Underlying earlier VAT filing-template validation gate remains unchanged.
 
 The database `invoice_credited` aggregates issued credit notes and recorded write-offs. Keep that aggregate in the register and outstanding SQL. API detail/PDF records split credit notes and write-offs explicitly so the latter cannot be subtracted twice. The write-off test remains a release requirement.
+
+Home uses the dedicated `invoice_summary` read of the same register calculation, after the personal work summary. It does not request actual invoice rows, and cannot be counted as the cold Finance register page.
