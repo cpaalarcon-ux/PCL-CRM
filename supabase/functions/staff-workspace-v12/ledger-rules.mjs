@@ -72,7 +72,7 @@ export function costJournal(row){
  if(row.normalized.vat==null)fail(400,'Confirm the source VAT amount, including an explicit zero where applicable, before posting.');
  const net=cashAmount(row.normalized.amount),vat=cashAmount(row.normalized.vat),claim=rowClaimCents(row,vat);
  // Apportioned purchases (section 17(6)) claim VAT x deductible % x the period's ratio, which is known once the VAT return for the period is calculated.
- if(claim===null)fail(400,'This purchase is used for both taxable and exempt supplies. Calculate the VAT return for its period first, so its apportionment ratio is known.');
+ if(claim===null)fail(400,'This purchase is used for both taxable and exempt supplies. Calculate the VAT return for its period first, and obtain independent assigned Manager or Partner approval if the ratio is manually recorded.');
  if(!Number.isFinite(claim)||Math.abs(claim)>Math.abs(vat)||claim&&Math.sign(claim)!==Math.sign(vat))fail(400,'VAT recovery exceeds the source amount.');
  const signed=(code,value)=>({account_code:code,debit:Math.max(value,0)/100,credit:Math.max(-value,0)/100,source_status:'Confirmed',source_reference:row.row_id,description:row.narration||row.normalized.description||''});
  return [{...signed(row.account_code,net+vat-claim),activity_id:row.review_details?.activity_id||null},...(claim?[signed('10160',claim)]:[]),signed('20000',-net-vat)];
