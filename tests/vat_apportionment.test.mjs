@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {supplyRatio,appliedRatio,apportionClaims,apportionmentIssues,apportionmentSummary,claimCents,rowClaimCents,vatApportionmentPeriodRule,parseVatStatutoryReview,vatStatutoryReviewIssues,vat3Reconciliation,readVat3Review,VAT3_REVIEW_PREFIX} from '../supabase/functions/staff-workspace-v12/vat-apportionment-rules.mjs';
+import {supplyRatio,appliedRatio,apportionClaims,apportionmentIssues,apportionmentSummary,claimCents,rowClaimCents,vatApportionmentPeriodRule,parseVatStatutoryReview,vatStatutoryReviewIssues,vat3Reconciliation,readVat3Review,VAT3_REVIEW_PREFIX,manualVatRatioReviewAllowed} from '../supabase/functions/staff-workspace-v12/vat-apportionment-rules.mjs';
 import {vat3Schedules,APPORTIONMENT_SHEET,vatAccountingReconciliationIssues} from '../supabase/functions/staff-workspace-v12/vat3-rules.mjs';
 import {vatReturnForm,returnForm} from '../supabase/functions/staff-workspace-v12/tax-return-form-rules.mjs';
 import {costJournal} from '../supabase/functions/staff-workspace-v12/ledger-rules.mjs';
@@ -219,4 +219,13 @@ test('current template estimate refuses unsupported automatic ratio treatment; l
  assert.deepEqual(vat3Reconciliation({eligible_input:80,apportionment:{claimed:80}},{}),{record:null,issues:[]});
  const pure=apportionmentSummary({ratio:1,has_exempt:false},appliedRatio(1),apportionClaims([{key:'T',vat:100,input_attribution:'Taxable',deductible_percentage:100}],1));
  assert.equal(pure.template_projection,null);
+});
+
+test('manual no-sales ratio lock requires an active assigned Manager or Partner, independent of preparer',()=>{
+ for(const role of ['MANAGER','PARTNER']){
+  assert.equal(manualVatRatioReviewAllowed({role,assigned:true,own:false}),true);
+  assert.equal(manualVatRatioReviewAllowed({role,assigned:false,own:false}),false);
+  assert.equal(manualVatRatioReviewAllowed({role,assigned:true,own:true}),false);
+ }
+ for(const role of ['SUPERVISOR','ASSISTANT','INTERN'])assert.equal(manualVatRatioReviewAllowed({role,assigned:true,own:false}),false);
 });
