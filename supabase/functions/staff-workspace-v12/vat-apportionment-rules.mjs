@@ -48,7 +48,7 @@ const kes=c=>Math.round(c)/100;
 export function attributionOf(row){const a=row?.input_attribution;return ATTRIBUTIONS.includes(a)?a:'Taxable';}
 
 // B, C and B / C from the period's confirmed sales. salesRows: rows with dataset 'Sales', a vat_rate_key and normalized.amount.
-// include(row) decides which sales count (the tax case passes its own "reviewed and current" test). Ratio is held to 4 decimal places.
+// include(row) decides which sales count (the tax case passes its own "reviewed and current" test). Ratio is displayed to 4 decimal places; the exact fraction is applied in claims.
 export function supplyRatio(salesRows,include=r=>r.decision==='Confirmed'){
  let taxable=0,exempt=0,outside=0,unclassified=0,hasExempt=false,hasDomesticActivity=false;
  for(const r of salesRows||[]){
@@ -78,17 +78,20 @@ export function appliedRatio(computed,{startsOn=null,endsOn=null,override=null,s
   if(Number.isFinite(r)&&r>=0&&r<=100){ratio=Math.round(r*100)/10000;thresholdRatio=r/100;method='Recorded on the return (no sales in the period)';}
  }
  if(ratio==null)return {ratio_applied:null,method:'Not available',de_minimis:period_rule==='Historical'?'Historical rule — no ratio':'Repealed',period_rule};
- if(period_rule!=='Historical')return {ratio_applied:ratio,method,de_minimis:'Repealed from 27 December 2024',period_rule};
- // Test the historical strict thresholds against unrounded period amounts,
- // not the four-decimal reporting/ledger ratio. Cross-multiplication in cents
- // prevents rounding a value just above 90% or below 10% onto the boundary.
+ // Preserve the exact statutory numerator and denominator in cents, while retaining a rounded display ratio.
+ // Unavailable/legacy amounts and a manually recorded ratio retain the existing numeric contract.
  const taxable=cents(supplyAmounts?.taxable_supplies),total=cents(supplyAmounts?.total_supplies);
  const exact=computed!=null&&Number.isSafeInteger(taxable)&&Number.isSafeInteger(total)&&total>0&&taxable>=0&&taxable<=total;
+ const fraction=exact?{ratio_fraction:{numerator:String(taxable),denominator:String(total)}}:{};
+ if(period_rule!=='Historical')return {ratio_applied:ratio,...fraction,method,de_minimis:'Repealed from 27 December 2024',period_rule};
+ // Test the historical strict thresholds against unrounded period amounts,
+ // not the four-decimal reporting ratio. Cross-multiplication in cents
+ // prevents rounding a value just above 90% or below 10% onto the boundary.
  const above=exact?BigInt(taxable)*10n>BigInt(total)*9n:thresholdRatio>0.9;
  const below=exact?BigInt(taxable)*10n<BigInt(total):thresholdRatio<0.1;
  if(above)return {ratio_applied:1,method,de_minimis:'Historical: taxable above 90% — full claim',period_rule};
  if(below)return {ratio_applied:0,method,de_minimis:'Historical: taxable below 10% — no claim',period_rule};
- return {ratio_applied:ratio,method,de_minimis:'Historical: ratio applies from 10% to 90%',period_rule};
+ return {ratio_applied:ratio,...fraction,method,de_minimis:'Historical: ratio applies from 10% to 90%',period_rule};
 }
 
 // Claims per purchase row. rows: [{key, vat, deductible_percentage, input_attribution}], only the rows that are claimed (reviewed Eligible).
@@ -108,26 +111,40 @@ export function apportionClaims(rows,ratio){
   mixed_claimed:kes(mixedClaim),mixed_not_claimed:kes(mixedInput-mixedClaim),claimed:kes(claimed),not_claimed:kes(source-claimed)};
 }
 
-// Claimed input VAT on one row, in cents. vatCents: the row's VAT in cents; ratio: the period's applied ratio (a fraction) or null.
+// Convert the saved exact fraction into bounded positive integer parts. Legacy results use their saved numeric ratio.
+function fractionParts(value){
+ if(!value||typeof value!=='object'||Array.isArray(value))return null;
+ const n=String(value.numerator??''),d=String(value.denominator??'');
+ if(!/^\d{1,16}$/.test(n)||!/^\d{1,16}$/.test(d))return null;
+ const numerator=BigInt(n),denominator=BigInt(d);
+ return denominator>0n&&numerator<=denominator?{numerator,denominator}:null;
+}
+// Claimed input VAT on one row, in cents. vatCents: VAT in cents; ratio: exact {numerator,denominator}, legacy numeric fraction, or null.
 // Returns null when the row is apportioned and no ratio is known yet. The VAT case, the purchase journal, stock cost and the purchase
 // ledger all use this one rounding, so they agree to the cent.
 export function claimCents(vatCents,deductiblePercentage,attribution,ratio){
  const vat=Number(vatCents)||0,pct=Number(deductiblePercentage??0);
  if(attribution==='Exempt')return 0;
  if(attribution==='Mixed'&&(ratio==null||ratio===''))return null;
- // Match PostgreSQL round(numeric,2), including negative half-cent credits.
- // The persisted deduction percentage has four decimal places (numeric(7,4))
- // and the applied fraction is held to four decimal places. Multiply the
- // stored scaled integers, then round the absolute result once, away from zero.
- const r=attribution==='Mixed'?Number(ratio):1;
- if(!Number.isSafeInteger(vat)||!Number.isFinite(pct)||pct<0||pct>100||!Number.isFinite(r)||r<0||r>1)return NaN;
- const numerator=BigInt(Math.abs(vat))*BigInt(Math.round(pct*10000))*BigInt(Math.round(r*10000));
- const denominator=10000000000n;
+ // The persisted deductible percentage has four decimal places (numeric(7,4)).
+ // Multiply the exact sales fraction before rounding the absolute result once, away from zero.
+ // Legacy and explicitly recorded no-sales ratios retain their saved four-decimal contract.
+ if(!Number.isSafeInteger(vat)||!Number.isFinite(pct)||pct<0||pct>100)return NaN;
+ let fraction;
+ if(attribution==='Mixed'&&typeof ratio==='object'){
+  fraction=fractionParts(ratio);if(!fraction)return NaN;
+ }else{
+  const r=attribution==='Mixed'?Number(ratio):1;
+  if(!Number.isFinite(r)||r<0||r>1)return NaN;
+  fraction={numerator:BigInt(Math.round(r*10000)),denominator:10000n};
+ }
+ const numerator=BigInt(Math.abs(vat))*BigInt(Math.round(pct*10000))*fraction.numerator;
+ const denominator=1000000n*fraction.denominator;
  const rounded=(numerator+denominator/2n)/denominator;
  return vat<0&&rounded!==0n?-Number(rounded):Number(rounded);
 }
 // Claimed input VAT on a reviewed source row (decision, deductible_percentage, input_attribution, apportionment_ratio), in cents.
-export function rowClaimCents(row,vatCents){return row?.decision==='Eligible'?claimCents(vatCents,row.deductible_percentage,attributionOf(row),row.apportionment_ratio):0;}
+export function rowClaimCents(row,vatCents){return row?.decision==='Eligible'?claimCents(vatCents,row.deductible_percentage,attributionOf(row),row.apportionment_fraction??row.apportionment_ratio):0;}
 
 // The apportionment block saved on the case result and shown on the VAT3 working.
 export const VAT3_REVIEW_PREFIX='VAT3 reconciliation: ';
@@ -140,7 +157,11 @@ export function vat3TemplateProjection(A){
  const direct=cents(A.exempt_input),mixed=cents(A.mixed_input),base=cents(A.taxable_input)+direct+mixed;
  const current=A.period_rule==='Current'&&A.method==='Actual ratio for the period'&&A.ratio_applied!=null;
  const allowed=!A.mixed_rows||current;
- const disallowed=allowed?(A.mixed_rows?claimCents(mixed,100,'Mixed',1-A.ratio_applied):0):null;
+ // Estimate the printed O-line statutory formula using the exact period fraction.
+ // This is still not execution of the external workbook, whose actual rounding must be checked separately.
+ const f=fractionParts(A.ratio_fraction);
+ const complement=f?{numerator:String(f.denominator-f.numerator),denominator:String(f.denominator)}:1-A.ratio_applied;
+ const disallowed=allowed?(A.mixed_rows?claimCents(mixed,100,'Mixed',complement):0):null;
  const expected=disallowed==null?null:base-direct-disallowed;
  return {required:false,applicable,reference_version:'15.0.14',before_apportionment:kes(base),
   pre_apportionment_disallowed:kes(cents(A.input_vat_in_source)-base),
