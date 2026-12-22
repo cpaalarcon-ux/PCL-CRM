@@ -33,6 +33,25 @@ for(let elapsed=0;elapsed<=600;elapsed+=15){
 }
 if(!matched)throw Error('Staging identity is not the exact CI checkout; role verification cannot pass.');
 console.log(isolated?'Exact isolated backend checked; local build is not published Pages evidence.':'PASS published staging HTML, frontend manifest and backend match the exact candidate.');
+// Check every UAT login before the long browser suite. No record mutation and
+// no credentials, identities or response bodies are written to CI logs.
+for(const role of roles){
+ const post=async(payload,token)=>{
+  const headers={'Content-Type':'application/json',apikey:key,Origin:origin};
+  if(token){headers.Authorization='Bearer '+token;headers['x-erp-activity-age-ms']='0';}
+  const response=await fetch(api,{method:'POST',headers,body:JSON.stringify(payload),signal:AbortSignal.timeout(20000)});
+  if(!response.ok)throw Error('UAT account health check failed');
+  return response.json();
+ };
+ try{
+  const login=await post({action:'login',login_id:process.env['UAT_'+role+'_LOGIN'],password:process.env['UAT_'+role+'_PASSWORD']});
+  if(!login.access_token)throw Error('UAT login token missing');
+  const landing=await post({action:'workspace_landing',defer_my_work:true},login.access_token);
+  if(landing.me?.category_code!==role||landing.uat_client_scope!==true||!landing.access_context?.scope_stamp||!landing.me.allowed_areas?.length)
+   throw Error('UAT role or scope mismatch');
+  console.log('UAT ACCOUNT HEALTH PASS '+role);
+ }catch{throw Error('UAT account health check failed: '+role);}
+}
 const out=isolated?build({env:'staging',file,out:'dist-hosted-role-uat'}).out:null;
 const browser=await chromium.launch();
 const contentType=file=>({'.html':'text/html','.mjs':'text/javascript','.js':'text/javascript','.css':'text/css','.json':'application/json','.png':'image/png','.webp':'image/webp','.svg':'image/svg+xml'}[path.extname(file)]||'application/octet-stream');
@@ -153,7 +172,7 @@ try {
     const context=await browser.newContext({serviceWorkers:'block'});
     const page=await context.newPage();
     let injectScopeMismatch=false,stage='sign-in',errors=0,landingAttempts=0,logins=0,injectLandingFailure=false,workspaceReads=0,sectionReads=0,chatLists=0,chatBadges=0,publicReleaseReads=0;
-    let fullDocumentReads=0,documentPages=0,lastDocument=null,lastInvoice=null,financeFirstPages=0,financeRequestedAt=0,workspaceRespondedAt=0;const statusChecks={login:null,landing:null,workspace:null,section:null,context:null,release:null};
+    let timeFirstReads=[],fullDocumentReads=0,documentPages=0,lastDocument=null,lastInvoice=null,financeFirstPages=0,financeRequestedAt=0,workspaceRespondedAt=0;const statusChecks={login:null,landing:null,workspace:null,section:null,context:null,release:null};
     const requestTimings=[];
     page.on('response',async r=>{
       if(r.url()!==api||r.request().method()!=='POST')return;
@@ -196,6 +215,8 @@ try {
         if(route.request().method()==='POST'){
           const payload=route.request().postDataJSON(),action=payload?.action;
           if(action==='workspace_section'){
+            if(role==='ASSISTANT'&&payload.page===0&&((payload.kind==='timesheet_page'&&payload.approvals===false)||(payload.kind==='people_page'&&payload.register==='own_leave')))
+             timeFirstReads.push({kind:payload.kind,at:performance.now()});
             if(payload.sections?.includes('document_register')||payload.section==='document_register'&&payload.page===undefined)fullDocumentReads++;
             if(payload.section==='document_register'&&Number.isInteger(payload.page))documentPages++;
             if(payload.section==='finance_registers'&&payload.kind==='invoice_page'&&payload.page===0&&!payload.query&&!payload.client_id&&!payload.project_id){financeFirstPages++;financeRequestedAt=performance.now();}
@@ -293,7 +314,7 @@ try {
         stage='cold authorized section '+view;
         areaImports.clear();await goHome('cold-'+view);
         if(areaImports.size)throw Error('Business module eagerly imported at login');
-        const before=workspaceReads,pagesBefore=documentPages,financeBefore=financeFirstPages;
+        const before=workspaceReads,pagesBefore=documentPages,financeBefore=financeFirstPages,timeBefore=timeFirstReads.length;
         const area=page.locator('#sideNav [data-open-workspace][href="#view='+view+'"]');
         const started=performance.now(),wallStarted=Date.now();
         const full=page.waitForResponse(r=>r.ok()&&r.url()===api&&r.request().method()==='POST'&&r.request().postDataJSON()?.action==='workspace',{timeout:60000});
@@ -325,6 +346,11 @@ try {
         if(view==='documents'&&documentPages!==pagesBefore+1)throw Error('Cold Documents did not read exactly one bounded page');
         if(view==='finance'&&!wd.me.restricted_rights?.includes('invoice.view')&&await page.locator('[data-invoice-register]').count()){
           if(financeFirstPages!==financeBefore+1||financeRequestedAt<started||financeRequestedAt>=workspaceRespondedAt)throw Error('Cold Finance must start exactly one bounded default invoice page before workspace response');
+        }
+        if(view==='time'&&role==='ASSISTANT'&&!wd.me.restricted_rights?.includes('timesheet.view')){
+          const reads=timeFirstReads.slice(timeBefore);
+          if(reads.length!==2||new Set(reads.map(r=>r.kind)).size!==2||reads.some(r=>r.at<started||r.at>=workspaceRespondedAt))
+           throw Error('Cold Assistant Time must start two exact bounded default page reads before workspace response');
         }
         const coldMs=Math.round(performance.now()-started);
         timing(role,'cold',view,coldMs);

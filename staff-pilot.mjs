@@ -1,10 +1,11 @@
+import {initialTimePageRequests,timePageRequestKey} from './staff-time-initial-pages.mjs';
 import {sameAccessContext,sameAccessIdentity,createWorkspaceAccessMonitor,clearOwnedWorkspaceCaches,showAccessReload} from './staff-workspace-access-monitor.mjs';
 import {sectionsForView,clientProfileReadPlan,mergeSectionData,applySectionData,applySectionBatch,HISTORY_DATA,CORE_AREAS,sameSectionAccess,sameWorkspaceRelease,sectionFresh,sectionsAffectedByMutation,initialFinancePagePlan,financePageRequestKey} from './staff-section-data.mjs';
 import {modulesForView,mergeWorkspaceModules,retryWorkspaceRead,workspaceReadTransportError,WORKSPACE_READ_TIMEOUTS} from './staff-workspace-read-policy.mjs';
 import {retentionNote} from './document-retention-view.mjs';
 import {clearWorkspaceTiming,recordAreaOpening,recordWorkspaceTiming,summarizeWorkspaceTiming,timingRows} from './staff-workspace-timing.mjs?v=20261125-v2';
 let documentKind='Evidence',documentPage=null,documentPageIndex=0,documentQuery='',documentScopeKey='',landingRoleHint=null,landingLeadAccess=false,landingFinanceAccess=false;
-const initialLeadPages=new WeakMap(),initialFinancePages=new WeakMap();
+const initialLeadPages=new WeakMap(),initialFinancePages=new WeakMap(),initialTimePages=new WeakMap();
 const pagedDocuments=route=>route.view==='documents';
 // Role hint is only a read-plan hint from the authenticated landing response.
 // Every actual query and access decision still uses the server-side actor.
@@ -223,6 +224,11 @@ async function loadNow({waitForPresence=false,workspaceModules=[],backendRelease
   ?startClientPage():null;
  const financePlan=initialFinancePagePlan({previous,financeAccess:landingFinanceAccess,route,tab:requestedTab||suite.tabOf('finance')[0],firmId:firm});
  const initialFinance=financePlan?startFinanceInvoicePage(financePlan):null;
+ const timeRequests=initialTimePageRequests({previous,role:landingRoleHint,route,tab:requestedTab,defaultTab:suite.tabOf('time')[0],firmId:firm,today:today()});
+ const timeReads=new Map(timeRequests.map(payload=>{
+  const read=request(payload);void read.catch(()=>{});
+  return [timePageRequestKey(payload),read];
+ }));
  const next=await request({action:'workspace',workspace_modules:wanted,workspace_sections:wantedSections},requestOptions);
  if(backendRelease&&!sameWorkspaceRelease(next.access_context,document.documentElement.dataset.releaseCommit,document.documentElement.dataset.build))
   throw Object.assign(Error('Refresh to open the current workspace release.'),{code:'RELEASE_MISMATCH'});
@@ -234,6 +240,7 @@ async function loadNow({waitForPresence=false,workspaceModules=[],backendRelease
  if(reference)writeWorkspaceAddress('#view=communications',true,0);
  if(initialLead&&data.access_context&&canOpenWorkspace('leads'))initialLeadPages.set(data,initialLead);
  if(initialFinance&&data.access_context&&canOpenWorkspace('finance')&&!data.me.restricted_rights?.includes('invoice.view'))initialFinancePages.set(data,initialFinance);
+ if(timeReads.size&&data.access_context&&data.me.category_code==='ASSISTANT'&&canArea('time_hr'))initialTimePages.set(data,timeReads);
  if(canOpenWorkspace(route.view))await prepareAreaCode(route.view,requestedTab);
  applyWorkspaceRoute();
  if(initialDocuments&&Array.isArray(data.workspace_sections)&&pagedDocuments(currentRoute()))getDocumentPage(initialDocuments);
@@ -358,10 +365,15 @@ async function readCommunicationPage({page,query,firmId,register}){
     typeof list.has_more!=='boolean'||!Array.isArray(list.rows)||list.rows.length>25)throw Error('The communications register did not load. Retry the page.');
  return list;
 }
+function readInitialTimePage(snapshot,payload){
+ const pending=initialTimePages.get(snapshot),key=timePageRequestKey(payload),read=pending?.get(key);
+ pending?.delete(key);
+ return read||request(payload);
+}
 async function readTimesheetPage({page,week,firmId,approvals}){
  const before=data;
  if(!before||accessBlocked||!canArea('time_hr'))throw Error('The timesheet register is unavailable.');
- const result=await request({action:'workspace_section',section:'timesheet_register',kind:'timesheet_page',page,week,firm_id:firmId,approvals});
+ const result=await readInitialTimePage(before,{action:'workspace_section',section:'timesheet_register',kind:'timesheet_page',page,week,firm_id:firmId,approvals});
  if(data!==before||accessBlocked)throw Error('The workspace changed while loading time entries.');
  if(!sameSectionAccess(before,result)||!sameWorkspaceRelease(result,document.documentElement.dataset.releaseCommit,document.documentElement.dataset.build)){
   lockWorkspaceAccess();throw Error('Workspace access changed.');
@@ -375,7 +387,7 @@ async function readTimesheetPage({page,week,firmId,approvals}){
 async function readPeoplePage({page,register}){
  const before=data;
  if(!before||accessBlocked||!canArea('time_hr'))throw Error('The HR register is unavailable.');
- const result=await request({action:'workspace_section',section:'people_registers',kind:'people_page',page,register});
+ const result=await readInitialTimePage(before,{action:'workspace_section',section:'people_registers',kind:'people_page',page,register});
  if(data!==before||accessBlocked)throw Error('The workspace changed while loading HR records.');
  if(!sameSectionAccess(before,result)||!sameWorkspaceRelease(result,document.documentElement.dataset.releaseCommit,document.documentElement.dataset.build)){
   lockWorkspaceAccess();throw Error('Workspace access changed.');

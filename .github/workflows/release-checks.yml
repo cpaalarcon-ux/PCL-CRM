@@ -9,6 +9,7 @@ on:
   pull_request:
     branches:
       - main
+      - claude/project-thread-579nfw
     types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches:
