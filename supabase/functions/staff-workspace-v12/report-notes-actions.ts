@@ -31,7 +31,7 @@ export async function registerPack(tx:any,a:any,l:any,x:{pack_kind:string,report
 }
 
 async function packsOf(tx:any,l:any){
- const rows=await tx`select k.pack_id,k.pack_kind,k.report_kind,k.as_of,k.file_format,k.file_name,k.status_word,k.fingerprint,k.is_final,k.review_id,k.lock_id,k.generated_by,k.generated_at,erp_private.staff_name(k.generated_by) generated_name from erp_private.ledger_report_packs k where k.period_id=${l.period_id} order by k.generated_at desc limit 200`;
+ const rows=await tx`select k.pack_id,k.pack_kind,k.report_kind,k.as_of,k.file_format,k.file_name,k.status_word,k.fingerprint,k.is_final,k.review_id,k.lock_id,k.generated_by,k.generated_at,erp_private.staff_name(k.generated_by) generated_name from erp_private.ledger_report_packs k where k.period_id=${l.period_id} and k.pack_kind<>'Client tax report' order by k.generated_at desc limit 200`;
  const ids=rows.map((r:any)=>r.pack_id),events=ids.length?await tx`select e.pack_id,e.event,e.actor_id,e.occurred_at,e.filed_on,e.reference,e.note,e.sole_partner_approval,erp_private.staff_name(e.actor_id) actor_name from erp_private.ledger_report_pack_events e where e.pack_id=any(${tx.array(ids)}::uuid[])`:[];
  const reviewers=rows.filter((r:any)=>r.review_id).length?await tx`select review_id,erp_private.staff_name(reviewed_by) n,reviewed_at from erp_private.ledger_report_reviews where review_id=any(${tx.array(rows.filter((r:any)=>r.review_id).map((r:any)=>r.review_id))}::uuid[])`:[];
  const locks=rows.filter((r:any)=>r.lock_id).length?await tx`select lock_id,erp_private.staff_name(locked_by) n,locked_at from erp_private.period_audit_locks where lock_id=any(${tx.array(rows.filter((r:any)=>r.lock_id).map((r:any)=>r.lock_id))}::uuid[])`:[];

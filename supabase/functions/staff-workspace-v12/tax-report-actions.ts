@@ -14,7 +14,7 @@ export async function taxReportAction(tx:any,a:any,p:any):Promise<any>{
  if(p.action!=='tax_report_read')return undefined;
  const cid=uuid(p.client_id),today=nairobiToday(),basis=String(p.basis||'month');
  const c=one(await tx`select client_id,company_name,kra_pin,year_end_month,year_end_day from erp_private.clients where client_id=${cid} and deleted_at is null and erp_private.client_allowed(client_id)`);
- const ledgerYears=(await tx`select starts_on::text starts_on,ends_on::text ends_on from erp_private.ledger_periods where client_id=${cid} order by starts_on desc`);
+ const ledgerYears=(await tx`select period_id,project_id,starts_on::text starts_on,ends_on::text ends_on,erp_private.project_allowed(project_id) allowed from erp_private.ledger_periods where client_id=${cid} order by starts_on desc`);
  const anchor=basis==='custom'?String(p.to||''):String(p.on||today);
  if(!/^\d{4}-\d{2}-\d{2}$/.test(anchor))fail(400,basis==='custom'?'Enter the start and end dates.':'Choose a date for the report.');
  const fy=financialYear({yearEndMonth:c.year_end_month,yearEndDay:c.year_end_day,ledgerYears,onDate:anchor});
@@ -31,7 +31,8 @@ export async function taxReportAction(tx:any,a:any,p:any):Promise<any>{
  const ids=cases.map((x:any)=>x.case_id);
  const paidRows=ids.length?await tx`select case_id,sum(amount)::float8 paid from erp_private.tax_payment_links where case_id=any(${ids}::uuid[]) and removed_at is null group by case_id`:[];
  const paid=Object.fromEntries(paidRows.map((r:any)=>[r.case_id,r.paid]));
- return {client:{client_id:c.client_id,company_name:c.company_name,kra_pin:c.kra_pin},financial_year:fy,window:{...w,basis_label:BASIS_LABEL[basis]},today,
+ const ledger=ledgerYears.find((y:any)=>y.allowed&&y.starts_on===fy.starts_on&&y.ends_on===fy.ends_on)||null;
+ return {ledger:ledger&&{project_id:ledger.project_id,period_id:ledger.period_id},client:{client_id:c.client_id,company_name:c.company_name,kra_pin:c.kra_pin},financial_year:fy,window:{...w,basis_label:BASIS_LABEL[basis]},today,
   tax_heads:taxHeadReport(lines,w),returns:returnsReport(cases,paid,w,today),
   note:'Two columns only: This period and Year to date from the start of the client’s own financial year. Figures come from posted ledger lines on tax accounts and the returns and payments recorded in the ERP.'};
 }
