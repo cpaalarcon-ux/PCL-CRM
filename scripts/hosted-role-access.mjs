@@ -406,6 +406,9 @@ try {
         if(view!=='leads'&&wd.workspace_sections.includes('lead_registers'))throw Error('Unrelated lead data loaded');
         if(!['time','team'].includes(view)&&wd.workspace_sections.includes('people_registers'))throw Error('Unrelated HR data loaded');
         const expected=new Set(sectionsForView(view));
+        // Supervisor, Assistant and Intern record scope depends on task procedures, so
+        // the shared read keeps them for those roles (task_detail_register is Partner/Manager only).
+        if(!['PARTNER','MANAGER'].includes(role))expected.add('task_detail_register');
         const deferred=view==='clients'
           ?['document_register','contact_register',...(['PARTNER','MANAGER'].includes(role)?[]:['client_status_register'])]
           :view==='projects'?['document_register','timesheet_register','tax_registers']:view==='finance'?['finance_registers']:view==='tax'?['tax_registers']:view==='communications'?['communications_registers','contact_register']:view==='time'?['timesheet_register','people_registers']:[];
