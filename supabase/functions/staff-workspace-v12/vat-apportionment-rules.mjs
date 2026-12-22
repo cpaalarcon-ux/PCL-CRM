@@ -135,14 +135,14 @@ export const VAT3_REVIEW_PREFIX='VAT3 reconciliation: ';
 // 19 (deductible). The worksheet aggregates; the accounting records round individual signed rows.
 // This estimate is a bridge, not a claim that we executed the official workbook or that a filing is ready.
 export function vat3TemplateProjection(A){
- const required=Boolean(A.has_exempt||A.mixed_rows||Number(A.exempt_input));
- if(!required)return null;
+ const applicable=Boolean(A.has_exempt||A.mixed_rows||Number(A.exempt_input));
+ if(!applicable)return null;
  const direct=cents(A.exempt_input),mixed=cents(A.mixed_input),base=cents(A.taxable_input)+direct+mixed;
  const current=A.period_rule==='Current'&&A.method==='Actual ratio for the period'&&A.ratio_applied!=null;
  const allowed=!A.mixed_rows||current;
  const disallowed=allowed?(A.mixed_rows?claimCents(mixed,100,'Mixed',1-A.ratio_applied):0):null;
  const expected=disallowed==null?null:base-direct-disallowed;
- return {required,reference_version:'15.0.14',before_apportionment:kes(base),
+ return {required:false,applicable,reference_version:'15.0.14',before_apportionment:kes(base),
   pre_apportionment_disallowed:kes(cents(A.input_vat_in_source)-base),
   line16_exempt:kes(direct),line17_common:kes(mixed),
   taxable_percent:current?Math.round(A.ratio_applied*10000)/100:null,
@@ -166,13 +166,16 @@ export function readVat3Review(value){
   return Object.fromEntries(['version','method','document_id','line16','line17','line19','payable','carry_forward'].map(k=>[k,typeof r[k]==='string'?r[k].trim():typeof r[k]==='number'?String(r[k]):'']));
  }catch{return null;}
 }
-// An actual validated, linked worksheet is required for apportioned cases before submission and lock.
-// The same source numbers are independently reviewed through the existing maker-checker lock.
+// Nexus reconciles reviewed KRA source data for accounting, not filing. The external VAT3
+// comparison is optional; if supplied it must still be complete, project-linked and exact.
+// This does not change statutory reviews, internal reconciliation or the maker-checker lock.
 export function vat3Reconciliation(result,inputs={}){
  const projection=result.apportionment?.template_projection;
- if(!projection?.required)return {record:null,issues:[]};
+ if(!projection)return {record:null,issues:[]};
+ const supplied=String(inputs.adjustment_basis||'').split(/\r?\n/).some(l=>l.startsWith(VAT3_REVIEW_PREFIX));
+ if(!supplied)return {record:null,issues:[]};
  const record=readVat3Review(inputs.adjustment_basis),issues=[];
- if(!record)return {record:null,issues:['Record the actual VAT3 worksheet version, reconciliation method, figures and project evidence before submission. Do not use estimated template values as a filing.']};
+ if(!record)return {record:null,issues:['Correct or remove the incomplete optional external VAT3 comparison. Do not use estimated template values as a filing.']};
  if(!/^\d+(?:\.\d+){1,3}$/.test(record.version)||!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(record.document_id))
   issues.push('Record the applicable VAT3 template version and link the reviewed worksheet in this project.');
  if(!['O_FIELDS','INVOICE_CLAIMS'].includes(record.method))issues.push('Choose exactly one VAT3 method: full eligible inputs with O lines 16 and 17, or invoice-level reduced claims with both O fields zero.');

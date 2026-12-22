@@ -1,7 +1,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {supplyRatio,appliedRatio,apportionClaims,apportionmentIssues,apportionmentSummary,claimCents,rowClaimCents,vatApportionmentPeriodRule,parseVatStatutoryReview,vatStatutoryReviewIssues,vat3Reconciliation,readVat3Review,VAT3_REVIEW_PREFIX} from '../supabase/functions/staff-workspace-v12/vat-apportionment-rules.mjs';
-import {vat3Schedules,APPORTIONMENT_SHEET} from '../supabase/functions/staff-workspace-v12/vat3-rules.mjs';
-import {vatReturnForm} from '../supabase/functions/staff-workspace-v12/tax-return-form-rules.mjs';
+import {vat3Schedules,APPORTIONMENT_SHEET,vatAccountingReconciliationIssues} from '../supabase/functions/staff-workspace-v12/vat3-rules.mjs';
+import {vatReturnForm,returnForm} from '../supabase/functions/staff-workspace-v12/tax-return-form-rules.mjs';
 import {costJournal} from '../supabase/functions/staff-workspace-v12/ledger-rules.mjs';
 const sale=(inv,amt,vat,key,decision='Confirmed')=>({dataset:'Sales',decision,vat_rate_key:key,normalized:{invoice:inv,date:'2026-09-05',party:'Fictional Duka Ltd',amount:amt,vat}});
 const buy=(id,vat,attr,pct=100,decision='Eligible',dataset='Purchases')=>({row_id:id,dataset,decision,vat_rate_key:'KE_VAT_STANDARD',deductible_percentage:pct,input_attribution:attr,normalized:{invoice:id,date:'2026-09-07',party:'Fictional Supplier',amount:vat/0.16,vat}});
@@ -176,14 +176,40 @@ test('VAT3 actual full-input O-fields route reconciles exact direct, common, ded
  assert.deepEqual(vat3Reconciliation(result,reviewInput(reviewed)).issues,[]);
  for(const patch of [{line16:'79.99'},{line17:'0'},{line19:'543.99'},{payable:''},{carry_forward:'528.01'},{line19:'544.000'},{version:''},{document_id:'other'},{method:'BOTH'}])
   assert.ok(vat3Reconciliation(result,reviewInput({...reviewed,...patch})).issues.length,JSON.stringify(patch));
- assert.ok(vat3Reconciliation(result,{}).issues.length);
+ assert.deepEqual(vat3Reconciliation(result,{}),{record:null,issues:[]},'no external workbook is required for internal accounting');
+ assert.equal(p.required,false);
  assert.equal(readVat3Review(reviewInput(reviewed).adjustment_basis+'\n'+VAT3_REVIEW_PREFIX+JSON.stringify(reviewed)),null);
+ assert.ok(vat3Reconciliation(result,{adjustment_basis:reviewInput(reviewed).adjustment_basis+'\n'+VAT3_REVIEW_PREFIX+JSON.stringify(reviewed)}).issues.length,'duplicate supplied comparison still rejected');
+ assert.ok(vat3Reconciliation(result,{adjustment_basis:VAT3_REVIEW_PREFIX+'not JSON'}).issues.length,'malformed supplied comparison still rejected');
  const stock={adjustments:50,adjustment_basis:'VAT statutory review: STOCK17A\n'+VAT3_REVIEW_PREFIX+JSON.stringify(reviewed)};
  assert.ok(vatStatutoryReviewIssues({endsOn:'2026-09-30',inputs:stock,sourceDocumentId:testDoc}).some(x=>x.includes('stock schedule')),'worksheet metadata cannot substitute for stock evidence');
  result.apportionment.template_review=reviewed;
  const schedules=vat3Schedules({rows:[],result:{...result,output:0,eligible_input:0},inputs:{}});
  const sheet=schedules.sheets.find(s=>s[0]==='VAT3 template reconciliation');
  assert.equal(sheet[2].find(x=>x[0]==='Actual O line 19')[1],'544');
+});
+test('revised Nexus scope: exact KRA-source internal reconciliation without an external workbook, and differences still block',()=>{
+ const sales=[sale('CONTROL-S1',80000,12800,'KE_VAT_STANDARD'),sale('CONTROL-S2',20000,0,'KE_VAT_EXEMPT')];
+ const purchases=[buy('CONTROL-P1',1600,'Taxable'),buy('CONTROL-P2',800,'Exempt'),buy('CONTROL-P3',3200,'Mixed')];
+ const ratio=supplyRatio(sales),applied=appliedRatio(ratio.ratio,{startsOn:'2026-09-01',endsOn:'2026-09-30',supplyAmounts:ratio});
+ const claims=apportionClaims(purchases.map(r=>({key:r.row_id,vat:r.normalized.vat,input_attribution:r.input_attribution,deductible_percentage:100})),applied.ratio_applied);
+ const rows=[...sales,...purchases].map(r=>({...r,approved_for_return:true,claimed_vat:claims.claims.get(r.row_id)}));
+ const result={output:12800,eligible_input:claims.claimed,net:8640,payable:8640,carry_forward:0,apportionment:apportionmentSummary(ratio,applied,claims)};
+ const inputs={return_tied:true,adjustment_basis:'VAT statutory review: NONE'};
+ assert.deepEqual([ratio.ratio,claims.input_vat_in_source,claims.claimed,claims.not_claimed],[0.8,5600,4160,1440]);
+ assert.deepEqual(vat3Reconciliation(result,inputs),{record:null,issues:[]});
+ assert.deepEqual(vatAccountingReconciliationIssues({rows,result,inputs}),[]);
+ assert.equal(returnForm({kind:'VAT',rows,result,inputs,issues:[],status:'Draft'}).can_submit,true);
+ assert.ok(vatAccountingReconciliationIssues({rows,result:{...result,eligible_input:4159.99},inputs}).some(x=>x.includes('Input VAT')));
+ assert.ok(vatAccountingReconciliationIssues({rows,result:{...result,output:12799.99},inputs}).some(x=>x.includes('Output VAT')));
+ assert.ok(vatAccountingReconciliationIssues({rows:rows.map(r=>({...r,approved_for_return:r.row_id!=='CONTROL-P3'})),result,inputs}).length,'unapproved source cannot contribute input VAT');
+ assert.ok(vatAccountingReconciliationIssues({rows:rows.map(r=>r.row_id==='CONTROL-P3'?{...r,vat_rate_key:null}:r),result,inputs}).some(x=>x.includes('recognised VAT rule')));
+ assert.deepEqual(vatAccountingReconciliationIssues({rows:[...rows,{dataset:'Non-eTIMS',approved_for_return:true,decision:'Eligible',normalized:{vat:800}}],result,inputs}),[],'non-eTIMS expense does not add VAT');
+ assert.equal(returnForm({kind:'VAT',rows,result,inputs,issues:['Complete independent monthly sales and bank reconciliation before tax submission.'],status:'Draft'}).can_submit,false);
+ const journals=purchases.flatMap(r=>costJournal({...r,revision:1,source_revision:1,income_treatment:'Allowable',account_code:'61000',route:2,apportionment_ratio:0.8}));
+ const total=(code,side)=>journals.filter(j=>j.account_code===code).reduce((s,j)=>s+j[side],0);
+ assert.deepEqual([total('10160','debit'),total('61000','debit'),total('20000','credit')],[4160,36440,40600]);
+ assert.equal(journals.reduce((s,j)=>s+j.debit-j.credit,0),0);
 });
 test('current template estimate refuses unsupported automatic ratio treatment; legacy locked snapshots remain untouched',()=>{
  const {result}=exampleReconciliation();

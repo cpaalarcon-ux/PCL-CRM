@@ -3,8 +3,8 @@
 // Also checks the retired firm de minimis switch cannot be turned on. All names and figures are fictional.
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';import {createRequire} from 'node:module';
 import {mapAllAccounts,readyForLedger,checkJournal} from './helpers/client-mappings.mjs';
-import {supplyRatio,appliedRatio,apportionClaims,apportionmentSummary,apportionmentIssues,vatStatutoryReviewIssues} from '../supabase/functions/staff-workspace-v12/vat-apportionment-rules.mjs';
-import {vat3Schedules} from '../supabase/functions/staff-workspace-v12/vat3-rules.mjs';
+import {supplyRatio,appliedRatio,apportionClaims,apportionmentSummary,apportionmentIssues,vatStatutoryReviewIssues,vat3Reconciliation} from '../supabase/functions/staff-workspace-v12/vat-apportionment-rules.mjs';
+import {vat3Schedules,vatAccountingReconciliationIssues} from '../supabase/functions/staff-workspace-v12/vat3-rules.mjs';
 const require=createRequire(import.meta.url),{PGlite}=require(require.resolve('@electric-sql/pglite',{paths:[process.env.PCL_TEST_MODULES||process.cwd()]}));
 const {ledgerAction}=await import('../supabase/functions/staff-workspace-v12/ledger-actions.ts');
 const root=path.resolve(import.meta.dirname,'..'),db=new PGlite(),id=()=>crypto.randomUUID(),F=id(),C=id(),P=id(),D=id(),B=id(),BS=id(),T=id(),actors={};
@@ -57,6 +57,8 @@ test('mixed-supply client: VAT3, purchase journals, TB and purchase ledger agree
  const S=v3.sheets.find(s=>s[0]==='M-O Summary')[2],line=l=>S.find(x=>x[0].startsWith(l))[1];
  assert.equal(line('Input VAT entered in sections F to I'),5600.03);assert.equal(line('O line 16'),800);assert.equal(line('O line 17'),3200.03);
  assert.equal(Math.round((5600.03-800-(3200.03-Math.round(3200.03*0.8*100)/100))*100)/100,claimInfo.claimed,'VAT3 deductible input 4,160.02');
+ assert.deepEqual(vat3Reconciliation(result,{adjustment_basis:'VAT statutory review: NONE'}),{record:null,issues:[]});
+ assert.deepEqual(vatAccountingReconciliationIssues({rows:[...sales,...buys],result,inputs:{}}),[]);
  // Purchase journals from the reviewed rows, posted, then the TB.
  await readyForLedger(tx,C);
  const period=await ledger('MANAGER',{action:'ledger_period_create',project_id:P,starts_on:'2026-01-01',ends_on:'2026-12-31'}),base={project_id:P,period_id:period.period_id};

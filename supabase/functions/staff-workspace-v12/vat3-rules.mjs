@@ -1,6 +1,6 @@
 // VAT3 schedules from a locked VAT case. Pure functions: rows in, schedule sheets and a tie-out to the case result out.
-// Column order follows the KRA VAT annex layout for sales and purchase invoices. The ERP prepares the schedules; staff
-// still confirm the schedule letters and column order against the current KRA return before upload.
+// Column order references the KRA VAT annex for internal reconciliations only. Nexus does not
+// generate a filing-ready KRA workbook or execute, validate or submit an official return.
 import {claimCents} from './vat-apportionment-rules.mjs';
 const cents=v=>Math.round((Number(v)||0)*100),kes=c=>Math.round(c)/100;
 const dateText=v=>String(v||'').slice(0,10);
@@ -71,7 +71,7 @@ export function vat3Schedules({rows,result,inputs}){
    ['Input VAT on purchases for taxable supplies only, KES',A.taxable_input],['Input VAT on purchases for exempt supplies only (not claimed), KES',A.exempt_input],
    ['A  Input VAT on purchases used for both, KES',A.mixed_input],['Claimed on purchases used for both (A x ratio), KES',A.mixed_claimed],['Not claimed on purchases used for both, KES',A.mixed_not_claimed],
    ['Purchase lines apportioned',mixed.length],
-   ['Note','A, taxable and exempt input are after each line’s deductible share (restricted items). These are internal schedules, not upload-ready KRA sheets. Sections F to I show input VAT before apportionment, because the official workbook calculates F/G VAT from the taxable value and apportions in section O: enter the exempt-only input on O line 16 and the common input on O line 17. Never change source invoice values to hide a difference. Choose full eligible input with O lines 16 and 17 OR reduced invoice claims with both fields zero; never both.']]]); 
+   ['Note','A, taxable and exempt input are after each line’s deductible share (restricted items). These are internal schedules, not upload-ready KRA sheets. Sections F to I show input before apportionment; section O lines 16 and 17 identify the exempt-only and common portions. Never change source invoice values to hide a difference or apply apportionment twice. Official validation and filing remain outside Nexus.']]]);
   const E=A.template_review;
   if(T)sheets.push(['VAT3 template reconciliation',['Worksheet / control','KES or reference'],[
    ['Reference inspected','KRA VAT3 v'+T.reference_version+' (December 2026); confirm the version applicable to the period'],
@@ -83,7 +83,7 @@ export function vat3Schedules({rows,result,inputs}){
    ['Actual reviewed worksheet version',E?.version||'Not recorded'],['Reconciliation method',E?.method||'Not recorded'],
    ['Actual O line 16',E?.line16??'Not recorded'],['Actual O line 17',E?.line17??'Not recorded'],['Actual O line 19',E?.line19??'Not recorded'],
    ['Actual final payable',E?.payable??'Not recorded'],['Actual credit carried forward',E?.carry_forward??'Not recorded'],
-   ['Control','An estimate is not acceptance. The validated applicable workbook and ledger must agree exactly; the linked evidence is independently reviewed.']]]);
+   ['Control','Internal source-to-case and ledger reconciliation and independent review remain required. An external VAT3 comparison is optional; if recorded, it must agree exactly. This estimate is not a validated or filing-ready return.']]]);
  }
  sheets.push(['M-O Summary',['Line','KES'],[
   ['Output VAT (sections B to E)',kes(standardSales)],['Output VAT per tax case',R.output??''],['Difference',outputDiff],
@@ -100,6 +100,14 @@ export function vat3Schedules({rows,result,inputs}){
  if(sectionDiff!==0)issues.push(`Input VAT in sections F to I differs from the input the case apportioned by KES ${sectionDiff}.`);
  if(inputDiff!==0)issues.push(`Input VAT on the schedules differs from the tax case by KES ${inputDiff}.`);
  return {sheets,issues,tie_out:{output_difference:outputDiff,input_difference:inputDiff,section_difference:sectionDiff,unclassified},counts:{sales:sales.length,purchases:purchases.length,skipped}};
+}
+
+// Enforce the internal source-to-case schedule tie-out at the actual submission
+// and independent lock. Stale/unreviewed rows already block in taxSummary; do
+// not count them or non-eTIMS expense rows as recoverable VAT here.
+export function vatAccountingReconciliationIssues({rows,result,inputs}){
+ const reviewed=(rows||[]).filter(r=>r.approved_for_return===true&&['Sales','Purchases','Expenditure'].includes(r.dataset));
+ return vat3Schedules({rows:reviewed,result,inputs}).issues.map(issue=>'Internal VAT reconciliation: '+issue);
 }
 
 // A Submitted return's carry-forward, shown as pending only while no Locked or Filed return exists to supply the opening credit. It never enters the calculation.
