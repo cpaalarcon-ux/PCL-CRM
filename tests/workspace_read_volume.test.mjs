@@ -187,6 +187,11 @@ test('five fictional roles retain RLS, bounded data shapes, and on-demand histor
    if(['SUPERVISOR','ASSISTANT','INTERN'].includes(role)){
     const pagedScope=await readPagedWorkspaceProjects(tx,actor);
     assert.deepEqual(pagedScope.map(p=>p.project_id).sort(),allScoped.projects.map(p=>p.project_id).sort(),role+' page scope matches uncapped assignment scope');
+    if(role==='INTERN'){
+     assert.deepEqual(pagedScope,[],'an assigned task never grants parent-project visibility');
+     const noQuery=()=>{throw Error('Intern parent-project query must not execute');};
+     assert.deepEqual(await readPagedWorkspaceProjects(noQuery,actor,{project:'P102',client:'C102',firm}),[]);
+    }
     if(pagedScope.length){
      const {project_id,client_id}=pagedScope[0];
      assert.deepEqual(await readPagedWorkspaceProjects(tx,actor,{project:project_id,client:client_id,firm}),[{project_id,client_id}]);

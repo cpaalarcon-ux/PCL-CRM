@@ -98,6 +98,8 @@ test('Assistants and explicitly assigned Interns hold tasks; Supervisors see and
  assert.deepEqual((await rows('INTERN','select task_id from erp_private.tasks')).map(r=>r.task_id),[IT]);
  await assert.rejects(()=>as('INTERN',()=>tx`update erp_private.tasks set status='Completed' where task_id=${IT}`),/independent review|permission denied|violates/);
  assert.equal((await rows('INTERN','select project_id from erp_private.projects')).length,0);
+ for(const project_id of [P,P2])await assert.rejects(()=>act('INTERN',{action:'project_detail_read',project_id}),e=>e.status===403&&/Project workspaces are unavailable/.test(e.message));
+ await assert.rejects(()=>act('INTERN',{action:'project_hub_page',page_size:25}),e=>e.status===403&&/Project registers are unavailable/.test(e.message));
  assert.equal((await rows('INTERN','select client_id from erp_private.clients')).length,0);
  assert.deepEqual((await rows('INTERN','select document_id from erp_private.documents')).map(r=>r.document_id),[D]);
  assert.equal((await as('INTERN',()=>tx`select erp_private.document_allowed(${C},${F},${P},${IT},'Working Papers',true) allowed`))[0].allowed,false);

@@ -93,6 +93,7 @@ export function createWorkspaceUI(ctx){
   }
   const projectDetailStatus=pid=>{const error=projectDetailsErrors.get(pid);return error?`<p class='info'>${esc(error.message)} <button type='button' data-v6='project-detail-retry'>Retry</button></p>`:`<p class='muted'>Loading all authorised project tasks…</p>`;};
   async function ensureProjectDetail(pid){
+   if(d().me.category_code==='INTERN')return;
    if(!pid||projectDetailsLoaded.has(pid)||projectDetailsPending.has(pid))return;
    const epoch=detailEpoch,token={};projectDetailsPending.set(pid,token);projectDetailsErrors.delete(pid);
    try{
@@ -103,6 +104,7 @@ export function createWorkspaceUI(ctx){
    finally{if(epoch===detailEpoch&&projectDetailsPending.get(pid)===token){projectDetailsPending.delete(pid);ctx.render();}}
   }
   async function loadProjectHub(reset=false){
+   if(d().me.category_code==='INTERN')return;
    const selectedFirm=ctx.firm()||workFirm||'',year=workYear||today().slice(0,4),key=JSON.stringify({firm:selectedFirm,search:workSearch.trim(),show:workShow,year});
    if(reset||workHub.key!==key){workHub={key,items:[],snapshot_at:'',cursor:null,has_more:false,loaded:false,busy:false,error:'',serial:workHub.serial+1};}
    if(workHub.busy||(!reset&&workHub.loaded&&!workHub.has_more))return;
@@ -571,7 +573,7 @@ const workCards=`<div class="work-board">
    if(b.dataset.v6==='project-detail-retry'){projectDetailsErrors.delete(selected);await ensureProjectDetail(selected);}
   if(b.dataset.v6==='schedule-view'){showSchedules=!showSchedules;selected='';selectedPeriod='';ctx.render();}
   if(b.dataset.v6==='task')newTask();
-  if(b.dataset.v6==='project-tab'){if(ctx.openProjectTab)await ctx.openProjectTab(b.dataset.tab||'Tasks');else{projectTab=b.dataset.tab||'Tasks';ctx.render();}}
+  if(b.dataset.v6==='project-tab'&&d().me.category_code!=='INTERN'){if(ctx.openProjectTab)await ctx.openProjectTab(b.dataset.tab||'Tasks');else{projectTab=b.dataset.tab||'Tasks';ctx.render();}}
   if(b.dataset.v6==='wn-retry'){wn.failed='';void loadWn();}
   if(b.dataset.v6==='wn-edit')wnEdit();
   if(b.dataset.v6==='wn-access')wnAccess(b.dataset.portal);

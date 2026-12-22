@@ -286,6 +286,9 @@ export async function readWorkspaceDocumentPage(tx:any,a:any,areas:string[],off:
 // document register. A page or exact client lookup must not inherit the old
 // workspace snapshot's project and task limits.
 export async function readPagedWorkspaceProjects(tx:any,a:any,{client=null,firm=null,project=null}:{client?:string|null,firm?:string|null,project?:string|null}={}){
+ // Ownership of an Intern task never grants its parent project or client.
+ // Refuse the project register before querying, even if an upstream RLS policy changes.
+ if(a.category_code==='INTERN')return [];
  const staffId=a.staff_id,supervisor=a.category_code==='SUPERVISOR',intern=a.category_code==='INTERN';
  return tx`select p.project_id,p.client_id from erp_private.projects p
   join erp_private.clients c on c.client_id=p.client_id and c.deleted_at is null
