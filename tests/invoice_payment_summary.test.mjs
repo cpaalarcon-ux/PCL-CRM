@@ -37,7 +37,7 @@ test('shared read calculation binds client, issuing firm and date; duplicates an
  assert.deepEqual(await invoicePreviousOutstanding(mock({can_read_history:true,balance:'1000.00',duplicate_reference:false}),i),{amount:1000,reason:''});
  assert.deepEqual(captured.params,['fictional-client','fictional-firm','2026-12-01','fictional-client','fictional-firm','2026-12-01','INV/QA/00001','INV/QA/00001']);
  assert.match(captured.sql,/x\.invoice_date<\?::date/);assert.match(captured.sql,/d\.doc_date<\?::date/);
- assert.match(captured.sql,/invoice_credited\(x\.invoice_id\)/);assert.match(captured.sql,/invoice_written_off\(x\.invoice_id\)/);
+ assert.match(captured.sql,/invoice_credited\(x\.invoice_id\)/);assert.doesNotMatch(captured.sql,/invoice_written_off\(x\.invoice_id\)/,'invoice_credited includes recorded write-offs; never deduct a write-off twice');
  assert.match(captured.sql,/prior_billing_outstanding\(d\.doc_id\)/);assert.match(captured.sql,/x\.status='Posted'/);
  assert.equal((await invoicePreviousOutstanding(mock({can_read_history:false,balance:'1200',duplicate_reference:false}),i)).amount,null);
  assert.match((await invoicePreviousOutstanding(mock({can_read_history:true,balance:'1200',duplicate_reference:true}),i)).reason,/duplicate/);

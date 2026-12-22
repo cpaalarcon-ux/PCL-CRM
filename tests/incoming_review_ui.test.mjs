@@ -18,7 +18,7 @@ test('wording helpers',()=>{
  assert.match(matchText(item({match_result:'No match',client_id:null})),/No client contact has this number or email/);assert.match(matchText(item({match_result:'Chosen by staff'})),/Client chosen by staff: UAT/);
  assert.deepEqual(duplicateText(item()),[]);assert.equal(duplicateText(item({duplicate_document_id:'d',duplicate_item_id:'j'})).length,2);
  assert.equal(bannerText({incoming_waiting:0}),'No incoming files are waiting');assert.equal(bannerText({incoming_waiting:1,incoming_needs_review:0}),'1 incoming file waiting');assert.equal(bannerText({incoming_waiting:4,incoming_needs_review:1}),'4 incoming files waiting, 1 needs a closer look');assert.equal(bannerText({incoming_waiting:4,incoming_needs_review:2}),'4 incoming files waiting, 2 need a closer look');
- assert.match(INCOMING_NOTE,/A Partner has not yet confirmed them/);assert.match(INCOMING_NOTE,/Nothing is ever deleted/);assert.match(INCOMING_NOTE,/not set up/);
+ assert.match(INCOMING_NOTE,/A Partner has not yet confirmed them/);assert.match(INCOMING_NOTE,/Nothing is ever deleted/);assert.match(INCOMING_NOTE,/WhatsApp attachments appear in the pending retrieval queue for authorised reviewers/);assert.match(INCOMING_NOTE,/Email, hand-delivered and posted files are still logged manually/);
  assert.deepEqual(SOURCES,['WhatsApp','Email','Hand delivered','Post or courier']);assert.equal(STATUS_TONE['Needs Review'],'warn');assert.equal(MATCH_TONE['One match'],'ok');
 });
 
