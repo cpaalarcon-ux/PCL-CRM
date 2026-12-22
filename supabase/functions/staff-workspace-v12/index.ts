@@ -1349,11 +1349,17 @@ Deno.serve(async(req:Request)=>{
    if(p.action==='operational_control_read'){
     const out=await scoped(id,async(tx,a)=>{
      leader(a);
-     if(p.kind==='rates'){await requireStaffArea(tx,a,'settings');await requireActionRight(tx,a,{action:'settings_hub_read'});}
+     await requireStaffArea(tx,a,'projects');
+     if(p.kind==='rates'){await requireStaffArea(tx,a,'settings');await requireActionRight(tx,a,{action:'settings_hub_read'});await requireActionRight(tx,a,{action:'rate_list'});}
      else{
-      await requireStaffArea(tx,a,'projects');await requireActionRight(tx,a,{action:p.kind==='work'?'task_workload_list':'tax_calendar_read'});
+      await requireActionRight(tx,a,{action:p.kind==='work'?'task_workload_list':'tax_calendar_read'});
       if(p.kind==='work')await requireActionRight(tx,a,{action:'project_team'});
-      else await requireActionRight(tx,a,{action:'tax_case_read'});
+      else{
+       await requireActionRight(tx,a,{action:'tax_read'});
+       if(p.kind==='profiles'){
+        await requireStaffArea(tx,a,'clients');await requireActionRight(tx,a,{action:'client_setup_read'});await requireActionRight(tx,a,{action:'client_read'});
+       }
+      }
      }
      return operationalControlRead(tx,p);
     });return new Response(JSON.stringify(out),{headers});

@@ -10,6 +10,9 @@ test('Operational Control Centre is leader-only, source-specific, scoped and laz
  assert.equal(sources.find(x=>x.id==='finance').request.firm_id,'fictional-firm');
  assert.equal(sources.find(x=>x.id==='messages').request.firm_id,undefined);
  assert.ok(!controlSources({...me,restricted_rights:['invoice.view']},null,months).some(x=>x.id==='finance'));
+ assert.ok(!controlSources({...me,restricted_rights:['clientsetup.view']},null,months).some(x=>x.id==='profiles'));
+ assert.ok(!controlSources({...me,allowed_areas:['settings']},null,months).some(x=>x.id==='rates'));
+ assert.ok(!controlSources({...me,restricted_rights:['taxsetting.view']},null,months).some(x=>x.id==='rates'));
  assert.match(controlPanel(sources,{},months,false),/Open control centre/);
  assert.doesNotMatch(controlPanel(sources,{},months,false),/Loading/);
 });
