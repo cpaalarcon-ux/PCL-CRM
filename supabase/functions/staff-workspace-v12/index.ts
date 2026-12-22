@@ -744,7 +744,7 @@ async function action(id:any,p:any){
       return {...part,suite:financeSectionPayload(filterActionWorkspace({suite},off).suite)};
      }
      if(Object.hasOwn(CORE_DATA,key)){
-      const core=await measureWorkspaceRead(a.category_code,key,()=>readWorkspaceCoreSection(tx,key,areas,off));
+      const core=await measureWorkspaceRead(a.category_code,key,()=>readWorkspaceCoreSection(tx,key,areas,off,null,a));
       const safe=scoped({...await ref(),...core});
       return {...part,core:Object.fromEntries(CORE_DATA[key].map((field:string)=>[field,safe[field]||[]]))};
      }
@@ -892,7 +892,7 @@ async function action(id:any,p:any){
     return {...context,core:{documents:result.documents},document_page:{page,page_size:25,kind,firm_id:firmId,client_id:client,project_id:project,query,total:result.total,has_more:result.has_more}};
    }
    if(Object.hasOwn(CORE_DATA,section)){
-    const core=await measureWorkspaceRead(a.category_code,section,()=>readWorkspaceCoreSection(tx,section,areas,off));
+    const core=await measureWorkspaceRead(a.category_code,section,()=>readWorkspaceCoreSection(tx,section,areas,off,null,a));
     const ref=['PARTNER','MANAGER'].includes(a.category_code)?{}:await readWorkspaceHistory(tx,a,'scope_only');
     const safe=filterActionWorkspace(scopeWorkspaceRecords(filterWorkspaceAccess({me:{},...ref,...core,suite:{}},areas),a.category_code,a.staff_id),off);
     return {...context,core:Object.fromEntries(CORE_DATA[section].map((key:string)=>[key,safe[key]||[]]))};
@@ -1111,6 +1111,7 @@ async function action(id:any,p:any){
   const workbook=await workbookAction(tx,a,p,admin.storage.from(BUCKET));if(workbook!==undefined)return workbook;
   if(p.action==='task_status'){
    const task=uuid(p.task_id),status=choice(p.status,statuses),reason=text(p.blocked_reason||'',1000,false);
+   if(a.category_code==='INTERN'&&(['Completed','Cancelled'].includes(status)||p.filing_date))fail(403,'Intern work requires independent review; submit for review instead.');
    if(status==='Blocked'&&!reason)fail(400,'Enter the reason the task is blocked.');
    if(['Waiting on client','Paused'].includes(status)&&reason.length<3)fail(400,status==='Paused'?'Say why the task is paused.':'Say what you are waiting for from the client.');
    const rev=revision(p.revision),filed=p.filing_date?date(p.filing_date):null;

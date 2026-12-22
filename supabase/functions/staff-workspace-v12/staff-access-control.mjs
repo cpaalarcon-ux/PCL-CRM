@@ -123,11 +123,11 @@ export function scopeWorkspaceRecords(workspace,role,staffId){
   const reviewScheduleTaskIds=new Set(tasks.filter(t=>reviewProjects.has(t.project_id)&&t.status==='In Review').map(t=>t.task_id));
   const taskAccessIds=new Set([...ownedTaskIds,...reviewTaskIds,...reviewScheduleTaskIds]);
   const visibleProjectIds=new Set([...allocatedProjectIds,...tasks.filter(t=>taskAccessIds.has(t.task_id)).map(t=>t.project_id)]);
-  const visibleProjects=projects.filter(p=>visibleProjectIds.has(p.project_id));
+  const visibleProjects=intern?[]:projects.filter(p=>visibleProjectIds.has(p.project_id));
   const visibleClientIds=new Set(visibleProjects.map(p=>p.client_id));
-  const visibleTasks=tasks.filter(t=>visibleProjectIds.has(t.project_id)&&(allocatedProjectIds.has(t.project_id)||taskAccessIds.has(t.task_id)));
+  const visibleTasks=tasks.filter(t=>intern?ownedTaskIds.has(t.task_id):visibleProjectIds.has(t.project_id)&&(allocatedProjectIds.has(t.project_id)||taskAccessIds.has(t.task_id)));
   const visibleTaskIds=new Set(visibleTasks.map(t=>t.task_id));
-  const visiblePeriods=(workspace.work_periods||[]).filter(w=>visibleProjectIds.has(w.project_id));
+  const visiblePeriods=intern?[]:(workspace.work_periods||[]).filter(w=>visibleProjectIds.has(w.project_id));
   const visiblePeriodIds=new Set(visiblePeriods.map(w=>w.work_period_id));
   const scoped={...workspace,
     projects:visibleProjects,
@@ -141,7 +141,7 @@ export function scopeWorkspaceRecords(workspace,role,staffId){
     sales_reviews:(workspace.sales_reviews||[]).filter(x=>visibleProjectIds.has(x.project_id)),
     task_events:(workspace.task_events||[]).filter(x=>visibleTaskIds.has(x.task_id)),
     workbook_batches:(workspace.workbook_batches||[]).filter(x=>visibleProjectIds.has(x.project_id)),
-    documents:(workspace.documents||[]).filter(x=>(x.project_id&&visibleProjectIds.has(x.project_id))||(x.task_id&&visibleTaskIds.has(x.task_id))||(!x.project_id&&!x.task_id&&visibleClientIds.has(x.client_id))),
+    documents:(workspace.documents||[]).filter(x=>intern?(x.category==='Working Papers'&&visibleTaskIds.has(x.task_id)&&visibleTasks.some(t=>t.task_id===x.task_id&&t.project_id===x.project_id)):((x.project_id&&visibleProjectIds.has(x.project_id))||(x.task_id&&visibleTaskIds.has(x.task_id))||(!x.project_id&&!x.task_id&&visibleClientIds.has(x.client_id)))),
     timesheets:(workspace.timesheets||[]).filter(x=>visibleProjectIds.has(x.project_id)&&x.staff_id===staffId),
     notifications:(workspace.notifications||[]).filter(x=>!x.task_id||visibleTaskIds.has(x.task_id)),
     suite:{...(workspace.suite||{})}
@@ -152,6 +152,6 @@ export function scopeWorkspaceRecords(workspace,role,staffId){
     else if(value.some(row=>row&&Object.prototype.hasOwnProperty.call(row,'client_id')))scoped.suite[key]=value.filter(row=>!row?.client_id||visibleClientIds.has(row.client_id));
   }
   if(!fullAccess)for(const key of ['leave','attendance','credentials','reviews'])if(Array.isArray(scoped.suite[key]))scoped.suite[key]=scoped.suite[key].filter(row=>row.staff_id===staffId);
-  if(intern){scoped.assignments=[];scoped.schedules=scoped.schedules.filter(s=>visibleTaskIds.size>0&&visibleProjectIds.has(s.project_id));}
+  if(intern){scoped.assignments=[];scoped.schedules=[];scoped.task_procedures=[];scoped.sales_reviews=[];scoped.workbook_batches=[];scoped.timesheets=scoped.timesheets.filter(t=>visibleTaskIds.has(t.task_id));for(const [key,value] of Object.entries(scoped.suite))if(Array.isArray(value))scoped.suite[key]=value.filter(row=>!row?.project_id&&!row?.client_id);}
   return scoped;
 }

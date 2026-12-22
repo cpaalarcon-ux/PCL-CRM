@@ -71,7 +71,8 @@ const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURICom
  await page.keyboard.press('Enter');
  assert.equal(await page.getByRole('button',{name:/Overdue 1/}).getAttribute('aria-pressed'),'true');
  await page.locator('#sideNav [data-view=home]').click();await page.getByRole('button',{name:'Switch area',exact:true}).click();
- await page.locator('#sideNav [data-view=clients]').click();await page.waitForSelector('#logout');
+ await page.locator('#sideNav [data-view=clients]').click();
+ await page.locator('#clientRegister').waitFor({state:'visible'});
  assert.match(await page.locator('#content').innerText(),/Clients/);
  const register=page.locator('#clientRegister');
  const clientRow=register.locator('.client-card').first();

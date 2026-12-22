@@ -15,7 +15,7 @@ test('the approved exact #630 candidate uses the original shared year fixture, n
 });
 test('the #630 shared deployment requires the exact preview before linking and repeats complete role tests',()=>{
  const selector=fs.readFileSync(new URL('../scripts/pr627-staging.mjs',import.meta.url),'utf8');
- assert.match(selector,/requireStagingPreviewRef\(opts\);\s*await requirePublishedFrontendIdentity\(opts\);\s*requireStagingPreviewRef\(opts\);/);
+ assert.match(selector,/waitForPublishedFrontendIdentity\(\{\.\.\.opts,checkRef:\(\)=>requireStagingPreviewRef\(opts\)\}\)/);
  const workflow=fs.readFileSync(new URL('../.github/workflows/staging-backend-deploy.yml',import.meta.url),'utf8');
  assert.match(workflow,/PCL_FIVE_ROLE_RUNS:.*github.event.pull_request.number == 630.*'3'/);
  assert.match(workflow,/set -euo pipefail\s+if \[ "\$PCL_FIVE_ROLE_RUNS" = '3' \]; then\s+test "\$PCL_ISOLATED_STAGING" = 'false'/);

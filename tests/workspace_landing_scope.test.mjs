@@ -45,6 +45,12 @@ test('My Work bounded distinct parent lookups preserve five-role invoker-visible
   `);
   const read=legacy=>async(parts,...values)=>{
    const sql=parts.reduce((q,part,i)=>q+(i?'$'+i:'')+part,'');
+   if(values[0]==='INTERN'){
+    assert.equal(values.length,1,'Intern landing uses only authenticated staff identity');
+    assert.match(sql,/from erp_private\.tasks where assigned_to=\$1/);
+    assert.doesNotMatch(sql,/erp_private\.(clients|projects)/);
+    return (await db.query(sql,values)).rows;
+   }
    assert.match(sql,/project_ids as materialized/);
    assert.match(sql,/client_ids as materialized/);
    assert.match(sql,/p\.project_id=x\.project_id[\s\S]*?offset 0/);

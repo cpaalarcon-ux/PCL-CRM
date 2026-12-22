@@ -68,9 +68,7 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           sha=$(git rev-parse HEAD)
-          hosted_workflow="Staging hosted check"
-          isolated=$(node --input-type=module -e "import {usesIsolatedStaging} from './scripts/pr627-staging.mjs'; console.log(usesIsolatedStaging({}))")
-          if [ "$isolated" = "true" ]; then hosted_workflow="Staging backend deploy"; fi
+          hosted_workflow="Staging backend deploy"
           for attempt in $(seq 1 90); do
             waiting=0
             for wf in "Staging browser UAT" "$hosted_workflow" "Release checks"; do
@@ -79,8 +77,8 @@ jobs:
               if [ "$wf" = "Staging backend deploy" ]; then
                 # A successful workflow with a skipped hosted job is not release evidence.
                 for id in $(jq -r '.[]|select(.conclusion=="success")|.databaseId' <<<"$runs"); do
-                  hosted=$(gh api "repos/$REPO/actions/runs/$id/jobs" --jq '[.jobs[]|select(.name=="Staging hosted UAT" and .conclusion=="success")]|length')
-                  if [ "$hosted" -lt 1 ]; then
+                  hosted=$(gh api "repos/$REPO/actions/runs/$id/jobs" --jq '[.jobs[]|select((.name=="Staging hosted UAT" or .name=="Staging backend verification") and .conclusion=="success")]|length')
+                  if [ "$hosted" -lt 2 ]; then
                     runs=$(jq --argjson id "$id" 'map(if .databaseId==$id then .conclusion="failure" else . end)' <<<"$runs")
                   fi
                 done

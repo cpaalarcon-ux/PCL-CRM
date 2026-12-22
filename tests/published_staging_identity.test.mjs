@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import {publishedMatches, requirePublishedStagingIdentity, stagingPreviewRef, requireStagingPreviewRef} from '../scripts/published-staging-identity.mjs';
+import {publishedMatches, requirePublishedStagingIdentity, waitForPublishedFrontendIdentity, stagingPreviewRef, requireStagingPreviewRef} from '../scripts/published-staging-identity.mjs';
 
 const release={commit:'a'.repeat(40),build:'fictional.1'};
 const html='<html data-build="'+release.build+'" data-release-commit="'+release.commit+'"><body>Fictional</body></html>';
@@ -62,4 +62,18 @@ test('shared candidate preview ref must match the exact SHA, and foundation is n
   requireStagingPreviewRef({...input,readRef:r=>{assert.equal(r,ref);return release.commit+'\t'+ref+'\n';}});
   assert.throws(()=>requireStagingPreviewRef({...input,readRef:()=>different.commit+'\t'+ref}),/not the exact candidate/);
   assert.throws(()=>requireStagingPreviewRef({...input,readRef:()=>{throw Error('private details');}}),/not the exact candidate/);
+});
+
+test('preview waits for exact HTML and manifest only and stops on a changed pointer',async()=>{
+ const page='https://staging.example.test/staff',stale={...release,commit:'b'.repeat(40)};
+ let round=0,sleeps=0,refs=0;
+ const fetchImpl=async url=>{
+  const identity=round<2?stale:release;
+  const body=url===page?html.replace(release.commit,identity.commit):JSON.stringify(identity);
+  return new Response(body,{status:200});
+ };
+ await waitForPublishedFrontendIdentity({page,release,fetchImpl,attempts:4,sleep:async()=>{sleeps++;round++;},checkRef:()=>{refs++;}});
+ assert.equal(sleeps,2);assert.equal(refs,4);
+ await assert.rejects(waitForPublishedFrontendIdentity({page,release,fetchImpl:async()=>new Response('not ready',{status:404}),attempts:2,sleep:async()=>{}}),/did not publish/);
+ await assert.rejects(waitForPublishedFrontendIdentity({page,release,fetchImpl,checkRef:()=>{throw Error('changed pointer');}}),/changed pointer/);
 });

@@ -103,10 +103,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha=$(git rev-parse HEAD)
-          for wf in "Staging browser UAT" "Staging hosted check" "Release checks"; do
+          for wf in "Staging browser UAT" "Staging backend deploy" "Release checks"; do
             # Runs started by another workflow carry main's commit without testing it, so they do not count.
-            c=$(gh run list --repo "${{ github.repository }}" --workflow "$wf" --commit "$sha" --json conclusion,event --jq '[.[]|select(.conclusion=="success" and .event!="workflow_run")]|length')
-            [ "${c:-0}" -ge 1 ] || { echo "::error::'$wf' has no successful run on $sha."; exit 1; }
+            runs=$(gh run list --repo "${{ github.repository }}" --workflow "$wf" --commit "$sha" --json databaseId,conclusion,event --jq '[.[]|select(.conclusion=="success" and .event!="workflow_run")]')
+            if [ "$wf" = "Staging backend deploy" ]; then
+              c=0
+              for id in $(jq -r '.[].databaseId' <<<"$runs"); do
+                jobs=$(gh api "repos/${{ github.repository }}/actions/runs/$id/jobs" --jq '[.jobs[]|select((.name=="Staging backend verification" or .name=="Staging hosted UAT") and .conclusion=="success")]|length')
+                if [ "$jobs" -eq 2 ]; then c=1; break; fi
+              done
+            else
+              c=$(jq length <<<"$runs")
+            fi
+            [ "$c" -ge 1 ] || { echo "::error::'$wf' has no successful complete run on $sha."; exit 1; }
           done
 
       - uses: actions/setup-node@v4
