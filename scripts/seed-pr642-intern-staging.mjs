@@ -11,7 +11,8 @@ const login=process.env.UAT_INTERN_LOGIN,manager=process.env.UAT_MANAGER_LOGIN;
 if(!/^[a-z0-9._-]+$/i.test(login||'')||login.toLowerCase()!=='ep020'||!/^[a-z0-9._-]+$/i.test(manager||'')||manager.toLowerCase()!=='ep002')throw Error('Expected approved UAT logins');
 const task='64200000-0000-4000-8000-000000000020',doc='64200000-0000-4000-8000-000000000021';
 const project='f93f79f0-99a4-42f9-860e-2bd7611223dd',client='32438d58-4e19-4dd1-bee2-ac92cf3ed288';
-const key='uat642/fictional-intern-evidence.txt',body='PCL Nexus fictional staging-only Intern assignment evidence. No client information.\n';
+const file='fictional-intern-evidence.csv',mime='text/csv',key='uat642/'+file;
+const body='reference,note\nUAT642,Fictional staging-only Intern assignment evidence\n';
 const sha=createHash('sha256').update(body).digest('hex');
 async function query(sql){
  const r=await fetch('https://api.supabase.com/v1/projects/'+ref+'/database/query',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({query:sql})});
@@ -32,12 +33,14 @@ const scope=`from erp_private.projects p join erp_private.clients c using(client
  and erp_private.uat_scope_enabled()`;
 let verified=await query('select count(*)::int n '+scope);
 if(verified[0]?.n!==1)throw Error('Fictional scope or active UAT assignment preflight failed');
+const storage=await query(`select count(*)::int n from storage.buckets where id='staff-pilot-private' and public=false and '${mime}'=any(allowed_mime_types) and (file_size_limit is null or file_size_limit>=${Buffer.byteLength(body)})`);
+if(storage[0]?.n!==1)throw Error('Fictional evidence is not permitted by the existing private bucket policy');
 const keysR=await fetch('https://api.supabase.com/v1/projects/'+ref+'/api-keys?reveal=true',{headers:{Authorization:'Bearer '+token}});
 if(!keysR.ok)throw Error('Staging storage credential unavailable');
 const keys=await keysR.json(),admin=keys.find(k=>k.name==='service_role')?.api_key||keys.find(k=>k.type==='secret'&&k.api_key?.startsWith('sb_secret_'))?.api_key;
 if(!admin)throw Error('Staging-only storage credential unavailable');
 console.log('::add-mask::'+admin);
-const uploaded=await fetch('https://'+ref+'.supabase.co/storage/v1/object/staff-pilot-private/'+key,{method:'POST',headers:{Authorization:'Bearer '+admin,apikey:admin,'Content-Type':'text/plain','x-upsert':'true'},body});
+const uploaded=await fetch('https://'+ref+'.supabase.co/storage/v1/object/staff-pilot-private/'+key,{method:'POST',headers:{Authorization:'Bearer '+admin,apikey:admin,'Content-Type':mime,'x-upsert':'true'},body});
 if(!uploaded.ok)throw Error('Fictional evidence storage failed HTTP '+uploaded.status);
 await query(`begin;
 create temporary table uat642_scope on commit drop as select p.project_id,p.client_id,p.handling_firm_id,s.staff_id,m.staff_id manager_id ${scope};
@@ -48,13 +51,13 @@ insert into erp_private.tasks(task_id,project_id,assigned_to,task_name,due_at)
  select '${task}',project_id,staff_id,'UAT642 fictional Intern task',now()+interval '7 days' from uat642_scope
  where not exists(select 1 from erp_private.tasks where task_id='${task}');
 insert into erp_private.documents(document_id,client_id,handling_firm_id,project_id,task_id,category,file_name,object_key,file_size_bytes,sha256,mime_type,uploaded_by)
- select '${doc}',client_id,handling_firm_id,project_id,'${task}','Working Papers','fictional-intern-evidence.txt','${key}',${Buffer.byteLength(body)},'${sha}','text/plain',manager_id from uat642_scope
+ select '${doc}',client_id,handling_firm_id,project_id,'${task}','Working Papers','${file}','${key}',${Buffer.byteLength(body)},'${sha}','${mime}',manager_id from uat642_scope
  where not exists(select 1 from erp_private.documents where document_id='${doc}');
 do $$ begin
  if not exists(select 1 from uat642_scope s join erp_private.tasks t on t.project_id=s.project_id and t.assigned_to=s.staff_id
   join erp_private.documents d on d.task_id=t.task_id and d.project_id=s.project_id and d.client_id=s.client_id
   where t.task_id='${task}' and t.deleted_at is null and d.document_id='${doc}' and d.deleted_at is null
-  and d.category='Working Papers' and d.object_key='${key}' and d.sha256='${sha}')
+  and d.category='Working Papers' and d.file_name='${file}' and d.mime_type='${mime}' and d.object_key='${key}' and d.sha256='${sha}')
  then raise exception 'Fictional task/evidence read-back failed'; end if;
 end $$;
 commit;`);
