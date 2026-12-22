@@ -1,3 +1,4 @@
+import {controlAllowed,controlMonths,controlSources,controlPanel,loadControlSources} from './staff-operational-control.mjs';
 import {homeFinanceHtml,homeFinanceAllowed,homeFinanceRequest} from './staff-home-finance.mjs';
 import {createWorkspaceAccessMonitor,clearOwnedWorkspaceCaches,showAccessReload,sameAccessContext} from './staff-workspace-access-monitor.mjs';
 import {retryWorkspaceRead,WORKSPACE_READ_TIMEOUTS} from './staff-workspace-read-policy.mjs';
@@ -39,6 +40,7 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
  const events=new AbortController();
  const hiddenUntilOpen=[$('.workspace-search')];
  let messengerModule,messengerContext,messenger;
+ let controlOpened=false,controlState={},controlEpoch=0,months=controlMonths();
  let data,workRead,financeRead,financeSummary=null,financeFailed=false,stopWatching,accessTimer,heartbeatTimer,attendance=null,changingFirm=0,opening=false,accessBlocked=false;
  const session=createStaffSession({storage:localStorage,send,onEnd:message=>{
   clearWorkspaceTiming();
@@ -127,7 +129,17 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
   if(!opening&&session.active)try{attendance=(await request({action:'presence_heartbeat'})).attendance;}catch{/* Presence can recover on the next heartbeat. */}
  }
  function paintWorkSummary(failed=false){
-  $('#content').innerHTML=paintWork(data.my_work,{pending:!failed&&data.my_work_pending,failed})+(homeFinanceAllowed(data.me)?`<section class="card" id="landingFinance"><h2>Finance register summary</h2>${homeFinanceHtml(financeSummary,financeFailed)}${link('#view=finance','Open Finance &amp; Billing','link')}</section>`:'');
+  $('#content').innerHTML=paintWork(data.my_work,{pending:!failed&&data.my_work_pending,failed})+(homeFinanceAllowed(data.me)?`<section class="card" id="landingFinance"><h2>Finance register summary</h2>${homeFinanceHtml(financeSummary,financeFailed)}${link('#view=finance','Open Finance &amp; Billing','link')}</section>`:'')+(controlAllowed(data.me)?controlPanel(controlSources(data.me,data.firm_id,months),controlState,months,controlOpened):'');
+ }
+ function paintControl(){
+  const box=$('#landingControl');if(!box||opening)return;
+  box.outerHTML=controlPanel(controlSources(data.me,data.firm_id,months),controlState,months,controlOpened);
+ }
+ async function loadControl(){
+  if(!controlAllowed(data.me)||opening||accessBlocked||events.signal.aborted)return;
+  const epoch=++controlEpoch,sequence=changingFirm;controlOpened=true;controlState={};paintControl();
+  const current=()=>epoch===controlEpoch&&sequence===changingFirm&&!opening&&!accessBlocked&&!events.signal.aborted;
+  await loadControlSources(controlSources(data.me,data.firm_id,months),request,(id,state)=>{controlState={...controlState,[id]:state};paintControl();},current);
  }
  async function loadFinanceSummary(){
   if(!homeFinanceAllowed(data.me)||opening||events.signal.aborted||accessBlocked||financeRead)return;
@@ -230,13 +242,14 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
  notice('');
  const options={capture:true,signal:events.signal};
  document.addEventListener('click',event=>{
-  const control=event.target.closest?.('[data-open-workspace],[data-landing-signout],[data-landing-messenger],[data-landing-work-retry],[data-landing-finance-retry],#navToggle,#navBackdrop,#areasHome,#sideNav a[aria-current]');
+  const control=event.target.closest?.('[data-open-workspace],[data-landing-signout],[data-landing-messenger],[data-landing-work-retry],[data-landing-finance-retry],[data-landing-control-load],#navToggle,#navBackdrop,#areasHome,#sideNav a[aria-current]');
   if(!control||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
   event.preventDefault();
   event.stopImmediatePropagation();
   if(control.id==='navToggle'){setNav(!document.body.classList.contains('nav-open'));return;}
   if(control.id==='navBackdrop'){setNav(false);return;}
   if(control.hasAttribute('data-landing-messenger')){void startMessenger(true);return;}
+  if(control.hasAttribute('data-landing-control-load')){void loadControl();return;}
   if(control.hasAttribute('data-landing-finance-retry')){void loadFinanceSummary();return;}
   if(control.hasAttribute('data-landing-work-retry')){void loadWorkSummary();return;}
   if(control.id==='areasHome'||control.matches('#sideNav a[aria-current]')){setNav(false);$('#areasLauncher').scrollIntoView?.();return;}
@@ -251,6 +264,7 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
   if(event.key==='Escape'&&document.body.classList.contains('nav-open')){setNav(false);$('#navToggle').focus();}
  },options);
  document.addEventListener('change',async event=>{
+  if(event.target.matches?.('[data-control-month]')){const key=event.target.dataset.controlMonth;if(['calendar','work'].includes(key)&&/^\d{4}-(0[1-9]|1[0-2])$/.test(event.target.value)){months={...months,[key]:event.target.value};void loadControl();}return;}
   if(event.target!==$('#firmFilter'))return;
   event.stopImmediatePropagation();
   const sequence=++changingFirm;
@@ -259,12 +273,13 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
    const next=await request({action:'workspace_landing',firm_id:event.target.value,defer_my_work:true});
    if(sequence!==changingFirm||events.signal.aborted||accessBlocked)return;
    if(data.access_context&&!sameAccessContext(data.access_context,next.access_context)){lockLandingAccess();return;}
-   data=next;financeRead=null;financeSummary=null;financeFailed=false;
+   data=next;financeRead=null;financeSummary=null;financeFailed=false;controlEpoch++;controlState={};
    if(!next.me.can_open_messenger)messengerModule?.releaseGlobalMessenger(messengerContext);
    paint();
    void startMessenger();
    void loadWorkSummary();
    void loadFinanceSummary();
+   if(controlOpened)void loadControl();
    notice('');
   }catch(error){
    if(sequence!==changingFirm||events.signal.aborted)return;
