@@ -229,3 +229,24 @@ test('manual no-sales ratio lock requires an active assigned Manager or Partner,
  }
  for(const role of ['SUPERVISOR','ASSISTANT','INTERN'])assert.equal(manualVatRatioReviewAllowed({role,assigned:true,own:false}),false);
 });
+
+test('exact period fraction prevents early-ratio rounding from changing currency claims',()=>{
+ const amounts=supplyRatio([sale('S1',200,32,'KE_VAT_STANDARD'),sale('S2',100,0,'KE_VAT_EXEMPT')]);
+ const applied=appliedRatio(amounts.ratio,{startsOn:'2026-09-01',endsOn:'2026-09-30',supplyAmounts:amounts});
+ assert.equal(applied.ratio_applied,0.6667,'display remains four decimals');
+ assert.deepEqual(applied.ratio_fraction,{numerator:'20000',denominator:'30000'});
+ const claims=apportionClaims([{key:'M',vat:1000000,input_attribution:'Mixed',deductible_percentage:100}],applied.ratio_fraction);
+ assert.equal(claims.claimed,666666.67);
+ assert.equal(claims.not_claimed,333333.33);
+ assert.equal(apportionmentSummary(amounts,applied,claims).template_projection.line19_estimated,666666.67);
+ const exactHalf={numerator:'5',denominator:'6'};
+ assert.equal(claimCents(3,100,'Mixed',exactHalf),3);
+ assert.equal(claimCents(-3,100,'Mixed',exactHalf),-3);
+ assert.equal(rowClaimCents({decision:'Eligible',deductible_percentage:100,input_attribution:'Mixed',apportionment_ratio:'0.6667',apportionment_fraction:applied.ratio_fraction},100000000),66666667);
+});
+test('non-recoverable VAT is posted to the mapped inventory or PPE account, not a generic expense',()=>{
+ for(const [account_code,route,income_treatment] of [['10190',1,'Inventory'],['15003',3,'Capital']]){
+  const row={row_id:'mapped',revision:1,source_revision:1,decision:'Eligible',income_treatment,account_code,route,dataset:'Purchases',deductible_percentage:100,input_attribution:'Mixed',apportionment_ratio:'0.75',apportionment_fraction:{numerator:'3',denominator:'4'},normalized:{amount:1000,vat:160}};
+  assert.deepEqual(costJournal(row).map(l=>[l.account_code,l.debit,l.credit]),[[account_code,1040,0],['10160',120,0],['20000',0,1160]]);
+ }
+});
