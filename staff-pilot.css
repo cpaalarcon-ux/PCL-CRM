@@ -969,3 +969,12 @@ html{scroll-padding-top:calc(var(--detail-bar-h,0px) + .5rem)}
 @media (max-width:760px){.tax-two-pane{grid-template-columns:1fr}.tax-pane-list{border-right:0;max-height:none}}
 .tax-return-form{margin-top:14px}.tax-return-form td small,.tax-return-form th small{display:block;color:#5b6470;font-weight:400}
 .tax-checks{list-style:none;padding:0}.tax-checks li{margin:4px 0}.tax-blockers{border:1px solid #f3b8b2;background:#fdf3f2;border-radius:8px;padding:8px 12px;margin-top:10px}
+
+/* Two-step sign-in */
+.second-factor-steps{padding-left:20px}
+.second-factor-qr{width:200px;max-width:100%;margin:12px auto;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:#fff}
+.second-factor-qr svg{display:block;width:100%;height:auto}
+.second-factor-key{overflow-wrap:anywhere}
+.second-factor-codes{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:4px 24px;padding-left:28px}
+.second-factor-check{margin:14px 0}
+#secondFactor button.wide{margin-top:8px}
