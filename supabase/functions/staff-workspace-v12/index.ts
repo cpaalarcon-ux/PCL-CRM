@@ -1,6 +1,7 @@
 import {clientProfileRegisterRights,readClientProfilePage} from './client-profile-pages.ts';
 import {peoplePageRights,readPeoplePage} from './people-pages.ts';
 import {financeRegisterRights,readFinanceRegisterPage} from './finance-register-page.ts';
+import {operationalControlRead} from './operational-control-actions.ts';
 import {retrieveWhatsAppMedia} from './whatsapp-media.mjs';
 import {readFinanceInvoicePage} from './finance-invoice-page.ts';
 import {yearEndMonth,yearEndDayFor,YEAR_END_MESSAGE} from './year-end-rules.mjs';
@@ -1345,6 +1346,24 @@ Deno.serve(async(req:Request)=>{
   else if(p.action==='refresh_session')result=await refreshSession(req,p);
   else{
    const id=await identity(req,trace);
+   if(p.action==='operational_control_read'){
+    const out=await scoped(id,async(tx,a)=>{
+     leader(a);
+     await requireStaffArea(tx,a,'projects');
+     if(p.kind==='rates'){await requireStaffArea(tx,a,'settings');await requireActionRight(tx,a,{action:'settings_hub_read'});await requireActionRight(tx,a,{action:'rate_impact'});}
+     else{
+      await requireActionRight(tx,a,{action:p.kind==='work'?'task_workload_list':'tax_calendar_read'});
+      if(p.kind==='work')await requireActionRight(tx,a,{action:'project_team'});
+      else{
+       await requireActionRight(tx,a,{action:'tax_read'});
+       if(p.kind==='profiles'){
+        await requireStaffArea(tx,a,'clients');await requireActionRight(tx,a,{action:'client_setup_read'});await requireActionRight(tx,a,{action:'client_register_page'});
+       }
+      }
+     }
+     return operationalControlRead(tx,p);
+    });return new Response(JSON.stringify(out),{headers});
+   }
    if(p.action==='incoming_whatsapp_import'){
     const out=await incomingWhatsAppImport(id,p);return new Response(JSON.stringify(out),{headers});
    }
