@@ -249,6 +249,7 @@ try {
       console.log('PERF DETAIL '+role+' sign-in '+Math.round(signedInAt-homeStart)+'ms, landing '+Math.round(homeStart+homeMs-signedInAt)+'ms');
       const signedOutReleaseReads=publicReleaseReads;
       const views=await page.locator('#sideNav [data-open-workspace]').evaluateAll(elements=>elements.map(e=>new URLSearchParams(e.hash.slice(1)).get('view')).filter(Boolean));
+      if(role==='INTERN'&&views.includes('tax'))throw Error('Intern must not be offered the Tax workspace');
       const waitHome=()=>page.locator('#workspace:not([hidden]) #sideNav [data-open-workspace]').first().waitFor({timeout:45000});
       const loaded=async view=>{
         await page.locator('#sideNav button[data-view="'+view+'"][aria-current="page"]').first().waitFor({timeout:60000});
@@ -722,6 +723,7 @@ try {
         const session=JSON.parse(localStorage.getItem('pcl-staff-session-v2')||'null');if(!session?.access_token)return [];
         const payloads=[{action:'workspace_record',kind:'document',record_id:'00000000-0000-4000-8000-000000000000'}];
         if(outsideInvoice)payloads.push({action:'workspace_record',kind:'invoice',record_id:outsideInvoice});
+        if(role==='INTERN')payloads.push({action:'tax_calendar_read',month:'2026-12'});
         if(role==='INTERN'&&knownForeignDocument)payloads.push({action:'workspace_record',kind:'document',record_id:knownForeignDocument});
         if(role==='INTERN'&&outsideInvoice)payloads.push({action:'tax_read',case_id:'62700000-0000-4000-8000-000000000035',source_page:0});
         if(role==='INTERN'&&outsideInvoice)payloads.push({action:'audit_workspace',project_id:'62700000-0000-4000-8000-000000000045',register_page:0});

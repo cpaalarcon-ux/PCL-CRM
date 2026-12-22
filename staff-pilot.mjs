@@ -66,7 +66,7 @@ import {ask,createDraftUI,applyFields,TAX_ASIDE_PREFIX} from './staff-drafts.mjs
 import {watchStickyBar} from './staff-sticky-bar.mjs?v=20261119-sticky-v1';
 import {uploadChoices} from './staff-pilot-upload.mjs';
 import {incomingCardHtml} from './staff-incoming.mjs?v=20261110-taxrole-v3';
-import {moduleLinks,GROUP_ENGAGEMENTS,GROUP_COMPLIANCE,readOpen,writeOpen,openForView,badgeView,badgeHtml,rollupBadge,WORKSPACE_AREAS,WORKSPACE_ROLES as roles,AREA_NAMES,SIDEBAR_SECTIONS} from './staff-nav.mjs?v=20261211-people-v1&codes=1';
+import {moduleLinks,GROUP_ENGAGEMENTS,GROUP_COMPLIANCE,readOpen,writeOpen,openForView,badgeView,badgeHtml,rollupBadge,WORKSPACE_AREAS,roleCanOpenAreaView,WORKSPACE_ROLES as roles,AREA_NAMES,SIDEBAR_SECTIONS} from './staff-nav.mjs?v=20261211-people-v1&codes=1';
 import {statusPolicyCard} from './staff-work-ready.mjs?v=20261118-ready-v1';
 import {clientProgress,nextStep,clientStatus,cardStatus,stateCounts,clientCard,chipRow} from './staff-client-cards.mjs?v=20261119-tabs-v1&rev=20261119-nav&register=20261125-v1&status=20261127-v1';
 import {structureRows,legalStructureFields,bindLegalStructure,structureLabel,structureFilter,unclassified,classifyTable,bindClassifyTable,classifyItems} from './staff-legal-structure.mjs?v=20261110-taxrole-v3&subopt=20261130-v2';
@@ -507,7 +507,7 @@ async function refreshForensicMenu(force=false){
  finally{forensicMenuBusy=false;}
 }
 function setNavDrawer(open){document.body.classList.toggle('nav-open',!!open);$('#navToggle')?.setAttribute('aria-expanded',String(!!open));}
-function nav(){const catalog=WORKSPACE_AREAS,cards=catalog.filter(item=>canArea(item.area)).map(item=>`<button class="workspace-area-card tone-${item.tone}" type="button" data-view="${item.view}" data-area="${item.area}"><span class="workspace-area-icon" aria-hidden="true">${item.icon}</span><b>${esc(item.title)}</b><small>${esc(item.desc)}</small></button>`).join('');const by=v=>catalog.find(item=>item.view===v&&canArea(item.area)),leaf=(v,title,icon)=>{const it=by(v);return it?{view:v,title,icon:icon||it.icon}:null;},
+function nav(){const catalog=WORKSPACE_AREAS,cards=catalog.filter(item=>canArea(item.area)&&roleCanOpenAreaView(data.me.category_code,item.view)).map(item=>`<button class="workspace-area-card tone-${item.tone}" type="button" data-view="${item.view}" data-area="${item.area}"><span class="workspace-area-icon" aria-hidden="true">${item.icon}</span><b>${esc(item.title)}</b><small>${esc(item.desc)}</small></button>`).join('');const by=v=>catalog.find(item=>item.view===v&&canArea(item.area)&&roleCanOpenAreaView(data.me.category_code,item.view)),leaf=(v,title,icon)=>{const it=by(v);return it?{view:v,title,icon:icon||it.icon}:null;},
   team=['PARTNER','MANAGER','SUPERVISOR'].includes(data.me.category_code)&&canArea('time_hr')?{view:'team',title:AREA_NAMES.team,icon:'♙'}:null,
   lead=leaf('leads',AREA_NAMES.leads,'＋'),audit=leaf('audit',AREA_NAMES.audit,'✓'),staffLeaf=leaf('staff',AREA_NAMES.staff,'♙'),settingsLeaf=leaf('firms',AREA_NAMES.firms,'⚙'),
   modLinks=v=>moduleLinks(data.me,v,canArea,navFlags),
@@ -951,7 +951,7 @@ const workspaceAreas={clientfile:'clients',task:'projects',tax:'projects',time:'
 function canOpenWorkspace(target){
  if(target==='home')return true;
  if(!Object.hasOwn(workspaceAreas,target)&&!Object.hasOwn(crumbLabels,target))return false;
- return canArea(workspaceAreas[target]||target)&&(target!=='team'||['PARTNER','MANAGER','SUPERVISOR'].includes(data.me.category_code));
+ return roleCanOpenAreaView(data.me.category_code,target)&&canArea(workspaceAreas[target]||target)&&(target!=='team'||['PARTNER','MANAGER','SUPERVISOR'].includes(data.me.category_code));
 }
 function workspaceUnavailable(){
  return '<section class="card"><h2>Workspace unavailable</h2><p>This client or project is not available to your account.</p><button type="button" data-view="home">Back to Home</button></section>';
