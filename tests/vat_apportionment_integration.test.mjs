@@ -36,8 +36,10 @@ test('mixed-supply client: VAT3, purchase journals, TB and purchase ledger agree
   sales.push({...r,decision:'Confirmed',vat_rate_key:key,approved_for_return:true});
  }
  // Purchases: one for taxable use only, one for exempt use only, one used for both (apportioned at 80%).
+ // Use a cent-rounded standard-rated source fixture: 20,000.19 × 16% = 3,200.0304, or 3,200.03 VAT.
  const cat=(await tx`select category_code from erp_private.account_catalog where code='61010'`)[0].category_code;
- const buys=[];for(const [k,inv,amt,vat,attr] of [[2,'FP-T',10000,1600,'Taxable'],[3,'FP-E',5000,800,'Exempt'],[4,'FP-M',20000,3200.03,'Mixed']]){
+ const buys=[];for(const [k,inv,amt,vat,attr] of [[2,'FP-T',10000,1600,'Taxable'],[3,'FP-E',5000,800,'Exempt'],[4,'FP-M',20000.19,3200.03,'Mixed']]){
+  assert.equal(Math.round(amt*16)/100,vat,'fixture VAT agrees to the standard rate on '+inv);
   const r=(await tx`insert into erp_private.workbook_rows(batch_id,project_id,client_id,dataset,source_row,row_key,raw_values,normalized,route,account_code,category_code,narration) values(${B},${P},${C},'Purchases',${k},${inv},'{}',${tx.json({date:'2026-09-15',invoice:inv,party:'Fictional supplier',amount:amt,vat,description:'Fictional '+inv})},2,'61010',${cat},${'Fictional '+inv}) returning *`)[0];
   await tx`insert into erp_private.tax_row_reviews(row_id,project_id,source_revision,decision,deductible_percentage,income_treatment,reason,reviewed_by,vat_rate_key,input_attribution) values(${r.row_id},${P},${r.revision},'Eligible',100,'Allowable','Fictional independent VAT use review',${actors.SUPERVISOR.staff_id},'KE_VAT_STANDARD',${attr})`;
   buys.push({...r,decision:'Eligible',deductible_percentage:100,input_attribution:attr,vat_rate_key:'KE_VAT_STANDARD',approved_for_return:true});
@@ -46,9 +48,11 @@ test('mixed-supply client: VAT3, purchase journals, TB and purchase ledger agree
  const ratioInfo=supplyRatio(sales,r=>r.approved_for_return&&r.decision==='Confirmed'),applied=appliedRatio(ratioInfo.ratio,{startsOn:'2026-09-01',endsOn:'2026-09-30'});
  const claimInfo=apportionClaims(buys.map(r=>({key:r.row_id,vat:r.normalized.vat,deductible_percentage:100,input_attribution:r.input_attribution})),applied.ratio_applied);
  assert.equal(applied.ratio_applied,0.8);assert.equal(claimInfo.claimed,4160.02,'1,600 + 0 + 3,200.03 x 80% (2,560.02)');
+ assert.deepEqual([claimInfo.input_vat_in_source,claimInfo.not_claimed,claimInfo.mixed_claimed],[5600.03,1440.01,2560.02]);
  assert.deepEqual(apportionmentIssues({ratioInfo,applied,claimInfo,purchaseRows:buys}),[]);
  assert.deepEqual(vatStatutoryReviewIssues({endsOn:'2026-09-30',inputs:{adjustment_basis:'VAT statutory review: NONE'}}),[],'Finance Act 2026 review recorded');
  const result={output:12800,eligible_input:claimInfo.claimed,net:12800-claimInfo.claimed,payable:Math.round((12800-claimInfo.claimed)*100)/100,carry_forward:0,apportionment:apportionmentSummary(ratioInfo,applied,claimInfo)};
+ assert.equal(result.payable,8639.98,'payable agrees to the fictional VAT3 control');
  await tx`insert into erp_private.tax_cases(project_id,kind,starts_on,ends_on,status,prepared_by,result) values(${P},'VAT','2026-09-01','2026-09-30','Submitted',${actors.ASSISTANT.staff_id},${tx.json(result)})`;
  assert.equal(Number((await tx`select erp_private.vat_apportionment_ratio(${P},'2026-09-15') r`)[0].r),0.8);
  for(const r of buys)r.claimed_vat=claimInfo.claims.get(r.row_id);
@@ -70,7 +74,8 @@ test('mixed-supply client: VAT3, purchase journals, TB and purchase ledger agree
  for(const jid of [j.journal_id,...(j.journal_ids||[])].filter((x,i,a)=>x&&a.indexOf(x)===i))await postJ(jid);
  const tb=(await ledger('ASSISTANT',{...base,action:'ledger_read'})).tb,net=code=>Math.round(tb.filter(x=>x.code===code).reduce((n,x)=>n+Number(x.net),0)*100)/100;
  assert.equal(net('10160'),4160.02,'input VAT in the TB equals the claim on the return');
- assert.equal(net('61010'),35000+800+640.01,'cost carries the exempt VAT and the unclaimed 20% of mixed VAT');
+ assert.equal(net('61010'),36440.20,'net 35,000.19 plus exempt VAT and the unclaimed 20% of mixed VAT');
+ assert.equal(net('20000'),-40600.22,'trade creditors reconcile to the rounded source invoices');
  assert.equal(Math.round(tb.reduce((n,x)=>n+Number(x.net),0)*100),0,'TB balances');
  // Purchase ledger: recoverable VAT per row equals the claim per row.
  const pl=await tx`select row_id,recoverable_vat,input_attribution,apportionment_ratio from erp_private.purchase_ledger_items where project_id=${P}`;
