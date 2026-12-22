@@ -8,7 +8,7 @@ import {taxKinds,pickRate,profileIssues,keys,testRate,payrollFromRules,simpleTax
 import {fail,text,uuid,choice,revision,date} from './validation.mjs';
 import {range,day,number,amount,round,filingKinds,vatCalculation,incomeCalculation,payrollCalculation} from './suite-rules.mjs';
 import {pendingVatCredit,vatAccountingReconciliationIssues} from './vat3-rules.mjs';
-import {supplyRatio,appliedRatio,apportionClaims,apportionmentSummary,apportionmentIssues,ATTRIBUTIONS,parseVatStatutoryReview,vatStatutoryReviewIssues,vat3Reconciliation} from './vat-apportionment-rules.mjs';
+import {supplyRatio,appliedRatio,apportionClaims,apportionmentSummary,apportionmentIssues,ATTRIBUTIONS,parseVatStatutoryReview,vatStatutoryReviewIssues,vat3Reconciliation,manualVatRatioReviewAllowed} from './vat-apportionment-rules.mjs';
 import {one,leader,today} from './suite-actions.ts';
 import {assertSupportedPeriod} from './supported-period.ts';
 import {annualTaxLedgerControl} from './ledger-actions.ts';
@@ -408,7 +408,17 @@ export async function taxAction(tx:any,a:any,p:any):Promise<any>{
   const own=c.prepared_by===a.staff_id,selfReason=overrideRequested(p);
   if(own&&(!selfReason||status!=='Locked'))fail(403,(await selfReturnAvailable(tx))?'You prepared this return. To lock it yourself, give the Partner self-approval reason (at least 20 characters). It is recorded as a self-approval, not an independent review.':'Another reviewer must approve your computation.');
   const s=await taxSummary(tx,c);if(status==='Locked'&&s.issues.length)fail(400,s.issues.join(' '));
-  if(status==='Locked'&&c.kind==='VAT'){const issues=vatAccountingReconciliationIssues({rows:s.rows,result:s.result,inputs:c.inputs});if(issues.length)fail(400,issues.join(' '));}
+  if(status==='Locked'&&c.kind==='VAT'){
+   // A manual ratio in a genuine no-sales period requires approval by an active project assignment.
+   // Do not allow Supervisor approval or the sole-Partner self-approval exemption for this exception.
+   if(String(s.result.apportionment?.method||'').startsWith('Recorded')){
+    const assigned=(await tx`select 1 from erp_private.project_assignments pa where pa.project_id=${c.project_id} and pa.staff_id=${a.staff_id} and pa.deleted_at is null
+     and (pa.start_date is null or pa.start_date<=${today()}::date) and (pa.end_date is null or pa.end_date>=${today()}::date) limit 1`).length>0;
+    if(!manualVatRatioReviewAllowed({role:a.category_code,assigned,own}))fail(403,'A documented no-sales VAT apportionment ratio must be approved by an assigned Manager or Partner independent of the preparer.');
+    if(note.trim().length<20)fail(400,'Explain your independent approval of the manual ratio and its documented basis (at least 20 characters).');
+   }
+   const issues=vatAccountingReconciliationIssues({rows:s.rows,result:s.result,inputs:c.inputs});if(issues.length)fail(400,issues.join(' '));
+  }
   const snapshot={result:s.result,rate:s.rate,applied_rates:s.applied_rates,profile:s.profile,reconciliation:s.reconciliation,source_application:s.source_application,rows:s.rows.map((r:any)=>({row_id:r.row_id,source_row:r.source_row,revision:r.revision,batch_id:r.batch_id,dataset:r.dataset,normalized:r.normalized,raw_values:r.raw_values,account_code:r.account_code,account_name:r.account_name,catalog_version:r.catalog_version,parent_row_id:r.parent_row_id,decision:r.decision,deductible_percentage:r.deductible_percentage,input_attribution:r.input_attribution??null,claimed_vat:r.claimed_vat??null,reviewed_by:r.reviewed_by,vat_rate_key:r.vat_rate_key,vat_difference_reason:r.vat_difference_reason,income_treatment:r.income_treatment,applied_rate:r.applied_rate,credit_claim_evidence:r.credit_claim_evidence})),batches:s.batches,findings:s.findings,inputs:c.inputs,reviewed_by:a.staff_id,reviewed_at:new Date().toISOString()};
   let confirmed=0;
   if(status==='Locked'){
