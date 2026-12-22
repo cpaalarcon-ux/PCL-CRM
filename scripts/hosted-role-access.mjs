@@ -6,6 +6,7 @@ import {build} from './build-site.mjs';
 import {releaseIdentity} from './release-identity.mjs';
 import {sectionsForView,CORE_DATA,SUITE_SECTION_KEYS} from '../staff-section-data.mjs';
 import {stagingTarget} from './pr627-staging.mjs';
+import {failureReasonFor} from './safe-failure-reason.mjs';
 import {requirePublishedStagingIdentity,requireStagingPreviewRef} from './published-staging-identity.mjs';
 
 const roles=['PARTNER','MANAGER','SUPERVISOR','ASSISTANT','INTERN'];
@@ -66,7 +67,7 @@ const limits={home:4000,cold:6000,warm:1500,search:3000,profile:3000,save:3000};
 function timing(role,kind,view,ms){const pass=ms<limits[kind];console.log((pass?'PERF PASS ':'PERF FAIL ')+role+' '+kind+' '+view+' '+ms+'ms (limit '+limits[kind]+'ms)');if(!pass)failed=true;}
 // Staging-only failure evidence. Keep headers, bodies, identities and URLs out of logs.
 // Fixed labels, numeric timing fields and random diagnostic trace IDs only.
-const traceActions=new Set(['login','workspace_landing','workspace','workspace_section','workspace_context','discussion_badge','discussion_list','presence_heartbeat','release_info','ledger_periods']);
+const traceActions=new Set(['tax_calendar_read','login','workspace_landing','workspace','workspace_section','workspace_context','discussion_badge','discussion_list','presence_heartbeat','release_info','ledger_periods']);
 const tracePhases=/^(?:rate_limit|auth_user|session_touch|scoped_connection|scoped_claims|scoped_actor|permissions|landing_context|landing_tasks|core_snapshot|suite_snapshot|policies|vault_access|section_context|prior_billing_access|finance_invoice_page|response_serialization|action_total|total);dur=[0-9]+$/;
 const diagnosticId=v=>typeof v==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(v)?v:undefined;
 const timingNumber=v=>Number.isFinite(v)&&v>=0?Math.round(v):undefined;
@@ -77,6 +78,7 @@ function safeRequestTiming(action,status,headers,t){
   request_start_ms:timingNumber(t.requestStart),response_end_ms:timingNumber(t.responseEnd),
   trace:diagnosticId(headers['x-pcl-uat-trace']),edge_request:diagnosticId(headers['sb-request-id']),phases};
 }
+const safeFailureReason=failureReasonFor(fs.readFileSync(new URL(import.meta.url),'utf8'));
 function failedColdTrace(role,view,ms,started,entries){
  const records=entries.filter(x=>x.started!=null&&x.started>=started-10000).slice(-40)
   .map(({started:at,...record})=>({...record,offset_ms:at-started}));
@@ -914,11 +916,12 @@ UAT627,Fictional Messenger attachment
         failed=true;console.error('FIXTURE GAP '+role+': missing authorized fictional client/project/task; record-link verification incomplete.');
       }
       console.log('CHECKED '+role+': '+views.length+' authorized main sections, firm scope, saved session and available record links.');
-    }catch {
+    }catch(e){
       // Do not print Playwright error objects: they may contain login or response details.
-      failed=true;
+      failed=true;const reason=safeFailureReason(e),failedAt=Date.now();
       const safeDiagnostics=await page.evaluate(()=>({landing:!!document.querySelector('#landingMyWork'),active:document.querySelector('#sideNav button[aria-current="page"]')?.dataset.view||'',requested:new URLSearchParams(location.hash.slice(1)).get('view')||'',supportCode:(document.querySelector('#notice')?.textContent||'').match(/Support code: ([A-Z_]+)/)?.[1]||''})).catch(()=>({}));
-      console.error('FAIL '+role+': '+stage+'; endpoint HTTP statuses '+JSON.stringify(statusChecks)+'; browser runtime errors '+errors+'; navigation '+JSON.stringify(safeDiagnostics));
+      console.error('FAIL '+role+': '+stage+'; endpoint HTTP statuses '+JSON.stringify(statusChecks)+'; browser runtime errors '+errors+'; navigation '+JSON.stringify(safeDiagnostics)+'; reason '+JSON.stringify(reason));
+      console.log('FAILED PATH '+JSON.stringify({role,stage,records:requestTimings.filter(x=>x.started!=null&&x.started>=failedAt-60000).slice(-40).map(({started:at,...r})=>({...r,offset_ms:Math.round(at-failedAt)}))}));
     }finally{await context.close();}
   }
 } finally {await browser.close();if(out)fs.rmSync(out,{recursive:true,force:true});}
