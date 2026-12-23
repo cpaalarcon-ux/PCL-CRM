@@ -20,6 +20,7 @@ const isAction=(r,action)=>{try{return sameApi(r.url())&&r.request().method()===
 const blocked=new Map();
 await verify();
 const browser=await chromium.launch();
+let stage='browser setup';
 try{
  const context=await browser.newContext({serviceWorkers:'block'});
  await context.routeWebSocket('**/*',socket=>socket.close());
@@ -31,11 +32,13 @@ try{
   return route.continue();
  });
  const page=await context.newPage();
+ stage='open staging page';
  await page.goto(target.page,{waitUntil:'domcontentloaded',timeout:45000});
  const html=await page.evaluate(()=>({commit:document.documentElement.dataset.releaseCommit,build:document.documentElement.dataset.build}));
  if(html.commit!==expected||html.build!==release.build)throw Error('Browser identity mismatch');
  await page.locator('[name="login_id"]').fill(login);
  await page.locator('#loginForm [name="password"]').fill(password);
+ stage='fictional Manager login and landing';
  const landing=page.waitForResponse(r=>r.ok()&&isAction(r,'workspace_landing'),{timeout:45000});
  await page.locator('#loginForm button[type="submit"]').click();
  const ld=await (await landing).json();
@@ -43,11 +46,13 @@ try{
  await page.locator('#workspace:not([hidden]) #sideNav [data-open-workspace]').first().waitFor({timeout:45000});
  let failed=false;
  for(let i=1;i<=5;i++){
+  stage='cold sample '+i+' home';
   const url=new URL(target.page);url.searchParams.set('uat_case','manager-staff-readonly-'+i);url.hash='view=home';
   await page.goto(url.toString(),{waitUntil:'domcontentloaded',timeout:45000});
   await page.locator('#workspace:not([hidden]) #sideNav [data-open-workspace]').first().waitFor({timeout:45000});
   const area=page.locator('#sideNav [data-open-workspace][href="#view=staff"]');
   if(await area.count()!==1)throw Error('Authorized Staff link missing');
+  stage='cold sample '+i+' Staff';
   const start=performance.now();
   const full=page.waitForResponse(r=>r.ok()&&isAction(r,'workspace'),{timeout:60000});
   await area.click();const wd=await (await full).json();
@@ -62,5 +67,5 @@ try{
  console.log('Blocked background requests: '+JSON.stringify(Object.fromEntries(blocked)));
  console.log('Diagnostic only: blocked background activity changes workload; full acceptance remains required.');
  if(failed)process.exitCode=1;
-}catch{console.error('Diagnostic did not complete safely; no response bodies or credentials printed.');process.exitCode=1;}
+}catch(e){console.error('Diagnostic stopped at '+stage+' ('+(e?.name==='TimeoutError'?'timeout':'check failed')+'); blocked request counts: '+JSON.stringify(Object.fromEntries(blocked))+'. No response bodies or credentials printed.');process.exitCode=1;}
 finally{await browser.close();}
