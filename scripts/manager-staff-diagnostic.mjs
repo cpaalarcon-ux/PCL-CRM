@@ -28,7 +28,7 @@ try{
   const req=route.request();let action='other';
   try{action=req.postDataJSON()?.action||'other';}catch{}
   const allowed=permittedRequest({url:req.url(),method:req.method(),body:req.postData()});
-  if(!allowed){const label=['presence_heartbeat','discussion_badge','workspace_section'].includes(action)?action:'other';blocked.set(label,(blocked.get(label)||0)+1);return route.abort('blockedbyclient');}
+  if(!allowed){const label=['presence_heartbeat','discussion_badge','workspace_section','refresh_session'].includes(action)?action:(sameApi(req.url())?'other_api':'other_resource');blocked.set(label,(blocked.get(label)||0)+1);return route.abort('blockedbyclient');}
   return route.continue();
  });
  const page=await context.newPage();
@@ -57,7 +57,9 @@ try{
   const full=page.waitForResponse(r=>r.ok()&&isAction(r,'workspace'),{timeout:60000});
   await area.click();const wd=await (await full).json();
   if(wd.me?.category_code!=='MANAGER'||!wd.access_context?.scope_stamp)throw Error('Workspace scope mismatch');
+  stage='cold sample '+i+' navigation';
   await page.locator('#sideNav button[data-view="staff"][aria-current="page"]').first().waitFor({timeout:60000});
+  stage='cold sample '+i+' rendering';
   await page.waitForFunction(()=>!document.querySelector('#landingMyWork')&&document.querySelector('#content')?.textContent.trim()&&document.querySelector('#notice')?.className!=='error',null,{timeout:30000});
   const ms=Math.round(performance.now()-start);if(ms>=6000)failed=true;
   console.log(`SAMPLE ${i}: ${ms} ms ${ms<6000?'PASS':'FAIL'} (<6000 ms)`);
