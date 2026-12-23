@@ -52,7 +52,9 @@ test('production uses its own secrets and staging never does', () => {
 
 test('production requires green staging checks, migration safety and the same function settings as staging', () => {
   assert.match(prod, /Staging browser UAT/);
-  assert.match(prod, /Staging hosted check/);
+  assert.match(prod, /Staging backend deploy/);
+  assert.match(prod, /Staging hosted UAT/);
+  assert.match(prod, /Staging backend verification/);
   assert.match(prod, /"Release checks"/);
   assert.match(prod, /select\(\.conclusion=="success" and \.event!="workflow_run"\)/, 'runs started by another workflow do not count');
   assert.match(prod, /db push --linked --dry-run/);
@@ -63,7 +65,7 @@ test('production requires green staging checks, migration safety and the same fu
 
 test('both required staging checks can be dispatched on the exact main release commit', () => {
   assert.match(prod, /--commit "\$sha"/);
-  for (const workflow of [hosted, browser]) {
+  for (const workflow of [staging, browser]) {
     assert.match(workflow, /^  workflow_dispatch:\s*$/m);
   }
 });
@@ -154,7 +156,7 @@ test('the migration verifier uses the linked Postgres connection read-only', () 
 });
 
 test('both required staging checks run on every push to main', () => {
-  for (const workflow of [hosted, browser]) {
+  for (const workflow of [staging, browser]) {
     const push = workflow.split(/^  [a-z_]+:\s*$/m)[1] || '';
     assert.match(workflow, /^  push:\s*$/m);
     assert.match(push, /^      - main\s*$/m);
@@ -179,8 +181,18 @@ test('staging deploys automatically but only from the staging branch, main or a 
   assert.ok(!/pull_request_target/.test(staging), 'fork pull requests never receive staging secrets');
 });
 
-test('the hosted check runs again after a successful staging deployment, on the deployed commit', () => {
-  assert.match(hosted, /workflow_run:\s*\n\s*workflows: \['Staging backend deploy'\]/);
-  assert.match(hosted, /github\.event\.workflow_run\.conclusion == 'success'/);
-  assert.match(hosted, /ref: \$\{\{ github\.event\.workflow_run\.head_sha \|\| github\.sha \}\}/);
+test('the coordinated workflow publishes the exact candidate and runs hosted checks once behind the backend', () => {
+  assert.match(staging, /group: staging-backend-deploy/);
+  assert.match(staging, /git push --force-with-lease/);
+  const writer=staging.slice(staging.indexOf('  publish-preview:'),staging.indexOf('  deploy:'));
+  assert.match(writer,/contents: write/);
+  assert.doesNotMatch(writer,/secrets\.|SUPABASE_|node scripts\//);
+  assert.doesNotMatch(staging.slice(0,staging.indexOf('jobs:')),/secrets\./);
+  assert.match(staging, /ref=refs\/heads\/uat\/staging-candidate/);
+  assert.match(staging, /needs: \[prepare, publish-preview\]/);
+  assert.match(staging, /needs: deploy/);
+  assert.match(staging, /if: needs\.deploy\.result == 'success'/);
+  assert.match(hosted, /workflow_dispatch:/);
+  assert.doesNotMatch(hosted, /^  (workflow_run|push):/m);
+  assert.match(hosted, /group: staging-backend-deploy/);
 });

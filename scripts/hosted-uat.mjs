@@ -1,5 +1,5 @@
 // Hosted staging check for the PCL Nexus. Fictional accounts and a fictional client only.
-// 1. Release identity: the live page, the live server and this commit carry the same build label.
+// 1. Release identity: the published HTML, manifest and live server match the exact Git commit and build.
 // 2. Sign-in: the page loads in Chromium with sign-in enabled and no release warning.
 // 3. Optional role checks (secrets UAT_<ROLE>_LOGIN / _PASSWORD): each account signs in with its role.
 // 4. Optional workflow checks (variables UAT_CLIENT_ID, UAT_PROJECT_ID, UAT_PERIOD_ID): mapping reviewed at
@@ -8,11 +8,13 @@
 import fs from 'node:fs';
 import {chromium} from 'playwright';
 import {serveIsolatedBuild,stagingTarget} from './pr627-staging.mjs';
+import {releaseIdentity} from './release-identity.mjs';
+import {pageRelease,matchesRelease} from './hosted-release-gate.mjs';
 
 const target=stagingTarget();
 const {page:PAGE,key:KEY}=target,API=target.isolated?target.api:process.env.UAT_API_URL||target.api,ORIGIN=new URL(PAGE).origin;
 const isolatedSite=target.isolated?await serveIsolatedBuild():null;
-const expected=JSON.parse(fs.readFileSync(new URL('../supabase/functions/staff-workspace-v12/release.json',import.meta.url),'utf8')).build;
+const expectedRelease=releaseIdentity({environment:'staging'}),expected=expectedRelease.build;
 const waitSeconds=Number(process.env.UAT_WAIT_SECONDS||600),stamp=new Date().toISOString().replace(/\D/g,'').slice(0,14);
 const results=[];let failed=false;
 const record=(name,ok,detail='')=>{results.push({name,ok,detail});if(!ok)failed=true;console.log(`${ok?'PASS':'FAIL'} ${name}${detail?' — '+detail:''}`);};
@@ -26,19 +28,24 @@ async function ok(payload,token){const r=await call(payload,token);if(r.status!=
 async function refused(name,payload,token,pattern){const r=await call(payload,token);record(name,r.status>=400&&r.status<500&&pattern.test(r.body.error||''),`HTTP ${r.status} ${r.body.error||''}`);}
 
 async function identity(){
- let build=null,followups=false;
+ let live={},followups=false,pageOK=false;
  for(let waited=0;waited<=waitSeconds;waited+=20){
   const r=await fetch(PAGE,{cache:'no-store'}),html=await r.text();
-  build=html.match(/data-build="([^"]+)"/)?.[1]||null;
+  live=pageRelease(html);
+  pageOK=r.ok&&matchesRelease(live,expectedRelease);
   followups=/src="staff-pilot-auth\.js\?(?:release=[0-9a-f]{40}|[^"]*&amp;followups=1(?:&amp;[^"]*)?)"/.test(html);
-  if(build===expected&&followups)break;
-  console.log(`Waiting for Pages: live page is ${build}, expected ${expected} with Home Messenger`);
+  if(pageOK&&followups)break;
+  console.log('Waiting for the exact staging Pages release with Home Messenger');
   if(waited<waitSeconds)await sleep(20000);
  }
- record('Live page build matches this commit',build===expected,`page ${build}, expected ${expected}`);
+ record('Live page exactly matches this commit',pageOK);
  record('Live page includes the Home Messenger update',followups);
+ const manifestResponse=await fetch(new URL('/release-info.json',PAGE),{cache:'no-store'});
+ const manifest=await manifestResponse.json().catch(()=>null);
+ record('Published frontend manifest matches this commit',manifestResponse.ok&&matchesRelease(manifest,expectedRelease));
  const server=await call({action:'release_info'});
- record('Live server build matches this commit',server.status===200&&server.body.build===expected,server.status===200?`server ${server.body.build||'unknown'}${server.body.commit?' · commit '+server.body.commit.slice(0,7):''}, expected ${expected}`:`HTTP ${server.status} — the server may predate release_info; deploy staff-workspace-v12`);
+ record('Live server exactly matches this commit',server.status===200&&matchesRelease(server.body,expectedRelease));
+ if(failed)throw Error('Staging frontend and backend must match the exact checkout before sign-in or workflow writes.');
  for(const slug of ['staff-workspace-v6','staff-workspace-v7','staff-workspace-v8','staff-workspace-v9','staff-workspace-v10','staff-pilot']){
   const r=await fetch(API.replace(/staff-workspace-v12$/,slug),{method:'POST',headers:{'Content-Type':'application/json',apikey:KEY,Origin:ORIGIN},body:'{"action":"login"}'});
   record(`Retired endpoint ${slug} answers 410`,r.status===410,`HTTP ${r.status}`);
@@ -53,6 +60,8 @@ async function browserCheck(){
   const page=await browser.newPage(),errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.goto(PAGE,{waitUntil:'networkidle'});
   await page.waitForFunction(()=>document.documentElement.dataset.staffPilotReady==='true',null,{timeout:20000});
+  const rendered=await page.evaluate(()=>({build:document.documentElement.dataset.build,commit:document.documentElement.dataset.releaseCommit}));
+  record('Chromium rendered the exact staging release',matchesRelease(rendered,expectedRelease));
   const enabled=!(await page.locator('#loginForm button[type="submit"]').isDisabled());
   await page.waitForFunction(()=>'serverBuild' in document.documentElement.dataset,null,{timeout:15000}).catch(()=>{});
   const warning=await page.locator('#releaseCheck').isVisible();
@@ -127,6 +136,7 @@ async function depreciationFlow(base,period,rates){
 try{
  await identity();
  await browserCheck();
+ if(failed)throw Error('Hosted staging identity or Chromium readiness failed; no workflow writes performed.');
  if(await signIn()){
   for(const role of Object.keys(ROLES)){
    const response=await call({action:'communication_followup_list'},as(role));

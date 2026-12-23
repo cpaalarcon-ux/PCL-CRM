@@ -46,11 +46,13 @@ test('only explicit section data merges; wrong actor, changed grants or scope an
  assert.deepEqual(s.workspace_modules,['work_history']);assert.equal(s.workbook_batches,undefined);
 });
 test('route requests are explicit, and only safe reads retry',async()=>{
- assert.deepEqual(sectionsForView('home'),['tax_registers','document_register','timesheet_register','client_status_register']);
+ assert.deepEqual(sectionsForView('home'),['tax_registers','document_register','timesheet_register','task_detail_register','client_status_register']);
  assert.deepEqual(sectionsForView('clients'),['document_register','client_status_register','contact_register']);
  assert.deepEqual(sectionsForView('finance'),['finance_registers']);
- assert.deepEqual(sectionsForView('tax'),['tax_registers']);
- assert.deepEqual(sectionsForView('time'),['people_registers','timesheet_register']);
+ assert.deepEqual(sectionsForView('tax'),['tax_registers','task_detail_register']);
+ assert.deepEqual(sectionsForView('time'),['people_registers','timesheet_register','task_detail_register']);
+ assert.deepEqual(sectionsForView('communications').includes('task_detail_register'),false,'Communications does not wait for task procedures');
+ assert.deepEqual(sectionsForView('audit').includes('task_detail_register'),false);
  assert.deepEqual(sectionsForView('leads'),['lead_registers']);
  assert.deepEqual(mergeSectionData(['client_proposals'],['finance_registers']),['finance_registers','client_proposals']);
  assert.ok(needsFinanceData('invoice-edit'));
@@ -111,6 +113,9 @@ test('confirmed record writes invalidate dependent register freshness, not unrel
  }
  assert.deepEqual(sectionsAffectedByMutation('ledger_period_create'),['work_history','tax_registers','client_status_register']);
  assert.ok(sectionsAffectedByMutation('staff_access_save').includes('kyc_detail_register'));
+ assert.ok(sectionsAffectedByMutation('task_status_set').includes('task_detail_register'));
+ assert.ok(sectionsAffectedByMutation('procedure_submit').includes('task_detail_register'));
+ assert.ok(sectionsAffectedByMutation('timesheet_save').includes('task_detail_register'),'logged hours follow timesheets');
  for(const action of ['workspace','workspace_context','client_register_page','discussion_badge','presence_heartbeat'])assert.deepEqual(sectionsAffectedByMutation(action),[]);
 });
 
@@ -142,4 +147,23 @@ test('profile tab reads defer unrelated communications, tax cases and history',(
  const activity=clientProfileReadPlan('activity');assert.ok(activity.groups.includes('communications_registers'));assert.equal(activity.workHistory,false);assert.equal(clientProfileReadPlan('projects').workHistory,true);
  for(const tab of ['setup','tax'])assert.equal(clientProfileReadPlan(tab).workHistory,false);
  for(const tab of ['tax','setup','projects'])assert.ok(clientProfileReadPlan(tab).groups.includes('tax_registers'));
+});
+
+
+test('non-leader client overview uses scoped identity and on-demand glance, not the role-wide status register',()=>{
+ for(const role of ['SUPERVISOR','ASSISTANT','INTERN'])for(const tab of ['overview','glance'])
+  assert.deepEqual(clientProfileReadPlan(tab,role),{groups:[],workHistory:false});
+ for(const role of ['PARTNER','MANAGER',null])assert.deepEqual(clientProfileReadPlan('overview',role).groups,['client_status_register']);
+ for(const tab of ['tax','setup','contacts','documents','activity','projects'])
+  assert.deepEqual(clientProfileReadPlan(tab,'SUPERVISOR'),clientProfileReadPlan(tab),'unrelated tab plan unchanged');
+});
+test('only Partner and Manager may defer task procedures and logged hours',async()=>{
+ const server=await import('../supabase/functions/staff-workspace-v12/workspace-section-data.mjs');
+ const areas=['projects','clients'];
+ for(const role of ['PARTNER','MANAGER'])assert.equal(server.sectionAllowed('task_detail_register',role,areas,[]),true,role);
+ for(const role of ['SUPERVISOR','ASSISTANT','INTERN'])assert.equal(server.sectionAllowed('task_detail_register',role,areas,[]),false,role+' scope depends on procedures');
+ assert.equal(server.sectionAllowed('task_detail_register','MANAGER',['clients'],[]),false,'needs Projects');
+ assert.equal(server.sectionAllowed('task_detail_register','MANAGER',areas,['task.view']),false,'needs task.view');
+ assert.deepEqual(server.SECTION_DATA,(await import('../staff-section-data.mjs')).SECTION_DATA,'browser and server lists match');
+ assert.deepEqual(server.CORE_DATA.task_detail_register,['task_procedures','task_hours']);
 });
