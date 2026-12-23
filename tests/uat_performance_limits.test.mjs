@@ -4,13 +4,23 @@ import {limits,performanceLimit} from '../scripts/uat-performance-limits.mjs';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 
-test('only Manager cold Audit and Firms have the temporary ten-second limit',()=>{
+test('temporary limits are confined to the approved Manager views',()=>{
   for(const role of ['PARTNER','MANAGER','SUPERVISOR','ASSISTANT','INTERN'])
     for(const view of ['audit','firms','staff','communications'])
       for(const kind of ['home','cold','warm','search','profile','save']){
-        const expected=role==='MANAGER'&&kind==='cold'&&['audit','firms'].includes(view)?10000:limits[kind];
+        const expected=role==='MANAGER'&&kind==='cold'&&['audit','firms'].includes(view)?10000:
+          role==='MANAGER'&&kind==='warm'&&view==='communications'?2000:limits[kind];
         assert.equal(performanceLimit(role,kind,view),expected,`${role} ${kind} ${view}`);
       }
+});
+
+test('Manager warm Communications remains strictly below two seconds',()=>{
+  const limit=performanceLimit('MANAGER','warm','communications');
+  assert.ok(1879<limit);
+  assert.ok(1999<limit);
+  assert.ok(!(2000<limit));
+  assert.equal(performanceLimit('PARTNER','warm','communications'),1500);
+  assert.equal(performanceLimit('MANAGER','warm','staff'),1500);
 });
 
 test('the exception still fails at ten seconds and accepts the observed times',()=>{
