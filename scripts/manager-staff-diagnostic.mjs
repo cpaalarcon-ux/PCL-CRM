@@ -1,0 +1,66 @@
+import {chromium} from 'playwright';
+import {releaseIdentity} from './release-identity.mjs';
+import {stagingTarget} from './pr627-staging.mjs';
+import {requirePublishedStagingIdentity,requireStagingPreviewRef} from './published-staging-identity.mjs';
+import {permittedRequest,stagingOrigin,apiUrl} from './manager-probe-policy.mjs';
+
+const expected='2699c9c5c29b958ebec5792bd3c2a0fdde1cd59f';
+const login=process.env.UAT_MANAGER_LOGIN, password=process.env.UAT_MANAGER_PASSWORD;
+if(typeof login!=='string'||login.toLowerCase()!=='ep002'||!password) throw Error('Fictional Manager credentials unavailable');
+const target=stagingTarget({...process.env,PCL_ISOLATED_STAGING:'false',UAT_PAGE_URL:stagingOrigin+'/staff-pilot'});
+if(target.api!==apiUrl||target.page!==stagingOrigin+'/staff-pilot')throw Error('Unexpected staging target');
+const release=releaseIdentity({environment:'staging',commit:expected});
+const verify=async()=>{
+  requireStagingPreviewRef({page:target.page,release,candidateRequired:true});
+  await requirePublishedStagingIdentity({page:target.page,api:target.api,key:target.key,release});
+  requireStagingPreviewRef({page:target.page,release,candidateRequired:true});
+};
+const sameApi=u=>{try{const v=new URL(u);return v.origin+v.pathname===apiUrl;}catch{return false;}};
+const isAction=(r,action)=>{try{return sameApi(r.url())&&r.request().method()==='POST'&&r.request().postDataJSON()?.action===action;}catch{return false;}};
+const blocked=new Map();
+await verify();
+const browser=await chromium.launch();
+try{
+ const context=await browser.newContext({serviceWorkers:'block'});
+ await context.routeWebSocket('**/*',socket=>socket.close());
+ await context.route('**/*',async route=>{
+  const req=route.request();let action='other';
+  try{action=req.postDataJSON()?.action||'other';}catch{}
+  const allowed=permittedRequest({url:req.url(),method:req.method(),body:req.postData()});
+  if(!allowed){const label=['presence_heartbeat','discussion_badge','workspace_section'].includes(action)?action:'other';blocked.set(label,(blocked.get(label)||0)+1);return route.abort('blockedbyclient');}
+  return route.continue();
+ });
+ const page=await context.newPage();
+ await page.goto(target.page,{waitUntil:'domcontentloaded',timeout:45000});
+ const html=await page.evaluate(()=>({commit:document.documentElement.dataset.releaseCommit,build:document.documentElement.dataset.build}));
+ if(html.commit!==expected||html.build!==release.build)throw Error('Browser identity mismatch');
+ await page.locator('[name="login_id"]').fill(login);
+ await page.locator('#loginForm [name="password"]').fill(password);
+ const landing=page.waitForResponse(r=>r.ok()&&isAction(r,'workspace_landing'),{timeout:45000});
+ await page.locator('#loginForm button[type="submit"]').click();
+ const ld=await (await landing).json();
+ if(ld.me?.category_code!=='MANAGER'||ld.uat_client_scope!==true||!ld.access_context?.scope_stamp)throw Error('Manager or fictional scope mismatch');
+ await page.locator('#workspace:not([hidden]) #sideNav [data-open-workspace]').first().waitFor({timeout:45000});
+ let failed=false;
+ for(let i=1;i<=5;i++){
+  const url=new URL(target.page);url.searchParams.set('uat_case','manager-staff-readonly-'+i);url.hash='view=home';
+  await page.goto(url.toString(),{waitUntil:'domcontentloaded',timeout:45000});
+  await page.locator('#workspace:not([hidden]) #sideNav [data-open-workspace]').first().waitFor({timeout:45000});
+  const area=page.locator('#sideNav [data-open-workspace][href="#view=staff"]');
+  if(await area.count()!==1)throw Error('Authorized Staff link missing');
+  const start=performance.now();
+  const full=page.waitForResponse(r=>r.ok()&&isAction(r,'workspace'),{timeout:60000});
+  await area.click();const wd=await (await full).json();
+  if(wd.me?.category_code!=='MANAGER'||!wd.access_context?.scope_stamp)throw Error('Workspace scope mismatch');
+  await page.locator('#sideNav button[data-view="staff"][aria-current="page"]').first().waitFor({timeout:60000});
+  await page.waitForFunction(()=>!document.querySelector('#landingMyWork')&&document.querySelector('#content')?.textContent.trim()&&document.querySelector('#notice')?.className!=='error',null,{timeout:30000});
+  const ms=Math.round(performance.now()-start);if(ms>=6000)failed=true;
+  console.log(`SAMPLE ${i}: ${ms} ms ${ms<6000?'PASS':'FAIL'} (<6000 ms)`);
+  if(i<5)await new Promise(r=>setTimeout(r,5000));
+ }
+ await verify();
+ console.log('Blocked background requests: '+JSON.stringify(Object.fromEntries(blocked)));
+ console.log('Diagnostic only: blocked background activity changes workload; full acceptance remains required.');
+ if(failed)process.exitCode=1;
+}catch{console.error('Diagnostic did not complete safely; no response bodies or credentials printed.');process.exitCode=1;}
+finally{await browser.close();}
