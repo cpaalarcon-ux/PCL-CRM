@@ -8,7 +8,7 @@ import {taxKinds,pickRate,profileIssues,keys,testRate,payrollFromRules,simpleTax
 import {fail,text,uuid,choice,revision,date} from './validation.mjs';
 import {range,day,number,amount,round,filingKinds,vatCalculation,incomeCalculation,payrollCalculation} from './suite-rules.mjs';
 import {pendingVatCredit,vatAccountingReconciliationIssues} from './vat3-rules.mjs';
-import {supplyRatio,appliedRatio,apportionClaims,apportionmentSummary,apportionmentIssues,ATTRIBUTIONS,parseVatStatutoryReview,vatStatutoryReviewIssues,vat3Reconciliation,manualVatRatioReviewAllowed} from './vat-apportionment-rules.mjs';
+import {supplyRatio,appliedRatio,apportionClaims,apportionmentSummary,apportionmentIssues,ATTRIBUTIONS,parseVatStatutoryReview,vatStatutoryReviewIssues,vat3Reconciliation,manualVatRatioReviewAllowed,apportionmentNeedsIndependentApproval} from './vat-apportionment-rules.mjs';
 import {one,leader,today} from './suite-actions.ts';
 import {assertSupportedPeriod} from './supported-period.ts';
 import {annualTaxLedgerControl} from './ledger-actions.ts';
@@ -355,7 +355,7 @@ export async function taxAction(tx:any,a:any,p:any):Promise<any>{
   const total=summary.rows.length,rows=sourcePage===undefined?summary.rows:summary.rows.slice(sourcePage*limit,(sourcePage+1)*limit);
   const paging=sourcePage===undefined?{}:{source_page:{page:sourcePage,page_size:limit,total,has_more:(sourcePage+1)*limit<total,
    has_non_etims:summary.rows.some((row:any)=>row.dataset==='Non-eTIMS')}};
-  return {self_approval_available,...paging,self_approval,case:sourcePage===undefined?c:record,credits_claimed:await tx`select * from erp_private.tax_credit_claimed(${c.case_id}::uuid)`,snapshots:await tx`select snapshot_id,snapshot_no,stage,taken_by,taken_at,rules_status,source_totals,source_row_count,source_hash,credits_claimed from erp_private.tax_computation_snapshots where case_id=${c.case_id} order by snapshot_no`,...summary,...(frozen?{result:frozen.result||c.result,source_application:frozen.source_application||summary.source_application,applied_rates:frozen.applied_rates||summary.applied_rates,profile:frozen.profile||summary.profile,reconciliation:frozen.reconciliation||summary.reconciliation}:{}),rows:rows.map((r:any)=>({row_id:r.row_id,revision:r.revision,dataset:r.dataset,source_row:r.source_row,normalized:r.normalized,route:r.route,category_code:r.category_code,account_code:r.account_code,account_name:r.account_name,catalog_version:r.catalog_version,parent_row_id:r.parent_row_id,first_use_date:r.first_use_date,first_use_status:r.first_use_status,decision:r.decision,deductible_percentage:r.deductible_percentage,input_attribution:r.input_attribution??null,claimed_vat:r.claimed_vat??null,reviewed_by:r.reviewed_by,source_revision:r.source_revision,vat_rate_key:r.vat_rate_key,vat_difference_reason:r.vat_difference_reason,income_treatment:r.income_treatment,applied_rate:r.applied_rate,prior_period_credit:r.prior_period_credit,credit_check_current:r.credit_check_current,credit_claim_evidence:r.credit_claim_evidence}))};
+  return {self_approval_available,...paging,self_approval,case:sourcePage===undefined?c:record,credits_claimed:await tx`select * from erp_private.tax_credit_claimed(${c.case_id}::uuid)`,snapshots:await tx`select snapshot_id,snapshot_no,stage,taken_by,taken_at,rules_status,source_totals,source_row_count,source_hash,credits_claimed from erp_private.tax_computation_snapshots where case_id=${c.case_id} order by snapshot_no`,...summary,...(frozen?{result:frozen.result||c.result,source_application:frozen.source_application||summary.source_application,applied_rates:frozen.applied_rates||summary.applied_rates,profile:frozen.profile||summary.profile,reconciliation:frozen.reconciliation||summary.reconciliation}:{}),rows:rows.map((r:any)=>({row_id:r.row_id,revision:r.revision,dataset:r.dataset,source_row:r.source_row,normalized:r.normalized,route:r.route,category_code:r.category_code,account_code:r.account_code,account_name:r.account_name,catalog_version:r.catalog_version,parent_row_id:r.parent_row_id,first_use_date:r.first_use_date,first_use_status:r.first_use_status,decision:r.decision,deductible_percentage:r.deductible_percentage,input_attribution:r.input_attribution??null,claimed_vat:r.claimed_vat??null,approved_for_return:r.approved_for_return===true,reviewed_by:r.reviewed_by,source_revision:r.source_revision,vat_rate_key:r.vat_rate_key,vat_difference_reason:r.vat_difference_reason,income_treatment:r.income_treatment,applied_rate:r.applied_rate,prior_period_credit:r.prior_period_credit,credit_check_current:r.credit_check_current,credit_claim_evidence:r.credit_claim_evidence}))};
  }
  const c=one(await tx`select * from erp_private.tax_cases where case_id=${caseId} and deleted_at is null for update`);
  await tx`select pg_advisory_xact_lock(hashtextextended(${c.project_id+':tax'},0))`;
@@ -409,13 +409,13 @@ export async function taxAction(tx:any,a:any,p:any):Promise<any>{
   if(own&&(!selfReason||status!=='Locked'))fail(403,(await selfReturnAvailable(tx))?'You prepared this return. To lock it yourself, give the Partner self-approval reason (at least 20 characters). It is recorded as a self-approval, not an independent review.':'Another reviewer must approve your computation.');
   const s=await taxSummary(tx,c);if(status==='Locked'&&s.issues.length)fail(400,s.issues.join(' '));
   if(status==='Locked'&&c.kind==='VAT'){
-   // A manual ratio in a genuine no-sales period requires approval by an active project assignment.
-   // Do not allow Supervisor approval or the sole-Partner self-approval exemption for this exception.
-   if(String(s.result.apportionment?.method||'').startsWith('Recorded')){
+   // Apportioned/exempt input VAT requires an independent assigned Manager or Partner.
+   // A Supervisor may return a case but may not lock it, and no self-approval override applies.
+   if(apportionmentNeedsIndependentApproval(s.result.apportionment)){
     const assigned=(await tx`select 1 from erp_private.project_assignments pa where pa.project_id=${c.project_id} and pa.staff_id=${a.staff_id} and pa.deleted_at is null
      and (pa.start_date is null or pa.start_date<=${today()}::date) and (pa.end_date is null or pa.end_date>=${today()}::date) limit 1`).length>0;
-    if(!manualVatRatioReviewAllowed({role:a.category_code,assigned,own}))fail(403,'A documented no-sales VAT apportionment ratio must be approved by an assigned Manager or Partner independent of the preparer.');
-    if(note.trim().length<20)fail(400,'Explain your independent approval of the manual ratio and its documented basis (at least 20 characters).');
+    if(!manualVatRatioReviewAllowed({role:a.category_code,assigned,own}))fail(403,'VAT apportionment must be approved by an assigned Manager or Partner independent of the preparer.');
+    if(note.trim().length<20)fail(400,'Explain your independent approval of the VAT apportionment and its documented basis (at least 20 characters).');
    }
    const issues=vatAccountingReconciliationIssues({rows:s.rows,result:s.result,inputs:c.inputs});if(issues.length)fail(400,issues.join(' '));
   }

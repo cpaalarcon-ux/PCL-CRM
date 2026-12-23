@@ -217,6 +217,9 @@ export function apportionmentSummary(ratioInfo,applied,claimInfo){
 
 // Manual no-turnover ratios are exceptional and need a currently assigned, independent Manager or Partner.
 // The server checks the assignment before locking; an approved case remains readable after an assignment ends.
+export function apportionmentNeedsIndependentApproval(a){
+ return !!a&&(a.has_exempt===true||Number(a.mixed_rows)>0||Number(a.exempt_input||0)!==0||String(a.method||'').startsWith('Recorded'));
+}
 export function manualVatRatioReviewAllowed({role,assigned,own}){
  return ['MANAGER','PARTNER'].includes(role)&&assigned===true&&own===false;
 }
