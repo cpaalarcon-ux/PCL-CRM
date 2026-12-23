@@ -62,10 +62,12 @@ try{
  for(let i=1;i<=5;i++){
   stage='warm sample '+i+' switch away';
   await page.locator('#sideNav button[data-view="staff"]').first().click();
+  await page.getByRole('button',{name:'Switch area',exact:true}).click({timeout:15000});
   await page.locator('#sideNav button[data-view="staff"][aria-current="page"]').first().waitFor({timeout:30000});
   stage='warm sample '+i+' Communications';
   const t=performance.now();
   await page.locator('#sideNav button[data-view="communications"]').first().click();
+  await page.getByRole('button',{name:'Switch area',exact:true}).click({timeout:15000});
   await waitReady();
   const ms=Math.round(performance.now()-t);if(ms>=1500)failed=true;
   console.log(`SAMPLE ${i}: ${ms} ms ${ms<1500?'PASS':'FAIL'} (<1500 ms)`);
