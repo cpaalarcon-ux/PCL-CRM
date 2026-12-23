@@ -8,6 +8,7 @@ import {sectionsForView,CORE_DATA,SUITE_SECTION_KEYS} from '../staff-section-dat
 import {stagingTarget} from './pr627-staging.mjs';
 import {failureReasonFor} from './safe-failure-reason.mjs';
 import {requirePublishedStagingIdentity,requireStagingPreviewRef} from './published-staging-identity.mjs';
+import {limits,performanceLimit} from './uat-performance-limits.mjs';
 
 const roles=['PARTNER','MANAGER','SUPERVISOR','ASSISTANT','INTERN'];
 const {page:pageURL,api,key,file,isolated}=stagingTarget();
@@ -63,8 +64,7 @@ async function requireBrowserIdentity(page){
 }
 let failed=false;
 const permittedFictionalRecords={task:null,project:null,document:null};
-const limits={home:4000,cold:6000,warm:1500,search:3000,profile:3000,save:3000};
-function timing(role,kind,view,ms){const pass=ms<limits[kind];console.log((pass?'PERF PASS ':'PERF FAIL ')+role+' '+kind+' '+view+' '+ms+'ms (limit '+limits[kind]+'ms)');if(!pass)failed=true;}
+function timing(role,kind,view,ms){const limit=performanceLimit(role,kind,view),pass=ms<limit;console.log((pass?'PERF PASS ':'PERF FAIL ')+role+' '+kind+' '+view+' '+ms+'ms (limit '+limit+'ms)');if(!pass)failed=true;}
 // Staging-only failure evidence. Keep headers, bodies, identities and URLs out of logs.
 // Fixed labels, numeric timing fields and random diagnostic trace IDs only.
 const traceActions=new Set(['tax_calendar_read','login','workspace_landing','workspace','workspace_section','workspace_context','discussion_badge','discussion_list','presence_heartbeat','release_info','ledger_periods','ledger_read']);
@@ -83,7 +83,7 @@ const safeFailureReason=failureReasonFor(fs.readFileSync(new URL(import.meta.url
 function failedColdTrace(role,view,ms,started,entries){
  const records=entries.filter(x=>x.started!=null&&x.started>=started-10000).slice(-40)
   .map(({started:at,...record})=>({...record,offset_ms:at-started}));
- console.log('PERF FAILED PATH '+JSON.stringify({role,view,ms,limit:limits.cold,started_utc:new Date(started).toISOString(),records}));
+ console.log('PERF FAILED PATH '+JSON.stringify({role,view,ms,limit:performanceLimit(role,'cold',view),started_utc:new Date(started).toISOString(),records}));
 }
 
 // The authorised 2029 write already exists. On 22 December 2026 the owner authorised
@@ -440,7 +440,7 @@ try {
         }
         const coldMs=Math.round(performance.now()-started);
         timing(role,'cold',view,coldMs);
-        if(coldMs>=limits.cold)failedColdTrace(role,view,coldMs,wallStarted,requestTimings);
+        if(coldMs>=performanceLimit(role,'cold',view))failedColdTrace(role,view,coldMs,wallStarted,requestTimings);
         stage='saved main area '+view;await page.reload();await loaded(view);await requireBrowserIdentity(page);if(logins!==1)throw Error('Saved main-area link lost session');
         if(publicReleaseReads!==signedOutReleaseReads)throw Error('Saved session used the anonymous release endpoint');
         if(role==='SUPERVISOR'&&view==='leads')console.log('PASS SUPERVISOR: saved Leads link rendered after reload without another login.');
@@ -958,5 +958,6 @@ if(!failed){
  console.log('RELEASE GATE PASSED: all five roles, saved links, permissions and timings passed on '+release.commit+'.');
 }
 if(failed)process.exitCode=1;
+
 
 
