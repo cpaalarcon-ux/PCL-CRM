@@ -1,0 +1,21 @@
+name: Paired access-change checks
+on:
+  pull_request:
+    branches: [diagnostics/paired-access-base-20261223]
+permissions:
+  contents: read
+jobs:
+  fictional-database:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'diagnostics/paired-access-test-20261223'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts
+      - name: Compare access policies on fictional data
+        run: node --test tests/access_check_single_lookup.test.mjs tests/document_upload_access_single_lookup.test.mjs
