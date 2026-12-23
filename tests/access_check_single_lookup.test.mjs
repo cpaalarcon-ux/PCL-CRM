@@ -127,13 +127,14 @@ test('the single-lookup access helpers answer exactly as before for every role, 
  }finally{await db.close();}
 });
 
-test('the migration keeps helper ownership rules: definer, fixed search path, API-only execution',()=>{
+test('the migration keeps helper ownership rules and the new helper private',()=>{
  for(const fn of ['firm_allowed_as','firm_allowed','client_onboarding_allocated','project_allowed','client_allowed','task_scope','task_allowed']){
   const body=block(next,next.match(new RegExp('create or replace function erp_private\\.'+fn+'\\([^)]*\\)','i'))[0]);
   assert.match(body,/stable security definer set search_path to ''/i,fn);
  }
- assert.match(next,/revoke all on function erp_private\.firm_allowed_as\(uuid,text,uuid\) from public,anon,authenticated,service_role;/);
- assert.match(next,/grant execute on function erp_private\.firm_allowed_as\(uuid,text,uuid\) to erp_api;/);
+ assert.match(next,/revoke all on function erp_private\.firm_allowed_as\(uuid,text,uuid\) from public,anon,authenticated,service_role,erp_api;/);
+ assert.doesNotMatch(next,/grant execute on function erp_private\.firm_allowed_as\(uuid,text,uuid\) to erp_api;/);
  assert.doesNotMatch(next,/function erp_private\.actor\(/i,'actor() itself is not changed');
  assert.doesNotMatch(next,/\b(drop|disable|grant select|grant all|bypassrls)\b/i);
 });
+

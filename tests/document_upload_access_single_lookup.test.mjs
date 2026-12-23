@@ -238,14 +238,14 @@ test('step 2 helpers: no arguments, definer with fixed search path, API-only, ex
  assert.match(next,/^revoke execute on function erp_private\.firm_allowed_as\(uuid,text,uuid\) from erp_api;$/m);
 });
 
-test('firm_allowed_as: erp_api cannot call it directly after 20270110100007, and rules still use it',async()=>{
+test('firm_allowed_as: erp_api cannot call it before or after 20270110100007, and rules still use it',async()=>{
  const db=new PGlite();try{
   await db.exec(schema);await db.exec(previous);await db.exec(single);
   await db.exec(documentSchema);await db.exec(documentPrevious);await db.exec(data);await db.exec(documentData);
-  // Signed in as an Assistant, ask which firms the Partner may open: 20270110100006 alone allows it.
+  // Neither migration may expose arbitrary staff/category checks to erp_api.
   const ask=`select erp_private.firm_allowed_as('00000002-0000-4000-8000-000000000001','PARTNER','00000001-0000-4000-8000-000000000003') ok`;
-  await db.exec(signIn(5));assert.equal((await db.query(ask)).rows[0].ok,true);await db.exec('reset role');
-  assert.equal((await db.query(`select has_function_privilege('erp_api','erp_private.firm_allowed_as(uuid,text,uuid)','EXECUTE') x`)).rows[0].x,true);
+  await db.exec(signIn(5));await assert.rejects(db.query(ask),/permission denied/);await db.exec('reset role');
+  assert.equal((await db.query(`select has_function_privilege('erp_api','erp_private.firm_allowed_as(uuid,text,uuid)','EXECUTE') x`)).rows[0].x,false);
   await db.exec(next);
   assert.equal((await db.query(`select has_function_privilege('erp_api','erp_private.firm_allowed_as(uuid,text,uuid)','EXECUTE') x`)).rows[0].x,false);
   await db.exec(signIn(5));
@@ -256,3 +256,4 @@ test('firm_allowed_as: erp_api cannot call it directly after 20270110100007, and
   await db.exec('reset role');
  }finally{await db.close();}
 });
+

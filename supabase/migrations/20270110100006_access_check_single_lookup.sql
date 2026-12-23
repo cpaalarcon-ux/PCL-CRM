@@ -15,7 +15,7 @@
 --     wrapping them in a scalar subquery (the pattern Supabase documents for RLS performance):
 --     tasks_read: is_leader(); assignments_read: actor().staff_id.
 --
--- Nothing else changes: same tables, same conditions, same owners, search_path, grants and policy roles.
+-- Existing policies and helper grants stay unchanged; the new helper is private to definer helpers.
 -- tests/access_check_single_lookup.test.mjs compares every helper and both rules, old against new, for every
 -- role and row of a generated dataset.
 
@@ -25,8 +25,7 @@ returns boolean language sql stable security definer set search_path to '' as $f
   select 1 from erp_private.staff_firm_access a join erp_private.firms f0 on f0.firm_id=a.firm_id
   where a.staff_id=me_staff and a.firm_id=f and a.deleted_at is null and f0.deleted_at is null and f0.is_active)
 $function$;
-revoke all on function erp_private.firm_allowed_as(uuid,text,uuid) from public,anon,authenticated,service_role;
-grant execute on function erp_private.firm_allowed_as(uuid,text,uuid) to erp_api;
+revoke all on function erp_private.firm_allowed_as(uuid,text,uuid) from public,anon,authenticated,service_role,erp_api;
 
 create or replace function erp_private.firm_allowed(f uuid)
 returns boolean language sql stable security definer set search_path to '' as $function$
@@ -113,3 +112,4 @@ $function$;
 
 ALTER POLICY tasks_read ON erp_private.tasks USING(deleted_at IS NULL AND erp_private.task_scope(project_id,assigned_to) AND ((SELECT erp_private.is_leader()) OR NOT erp_private.task_is_archived(task_id)));
 ALTER POLICY assignments_read ON erp_private.project_assignments USING(deleted_at IS NULL AND (staff_id=(SELECT (erp_private.actor()).staff_id) OR erp_private.project_allowed(project_id)));
+
