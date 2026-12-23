@@ -1,0 +1,47 @@
+name: Fictional Manager Staff diagnostic
+on:
+  pull_request:
+    branches: [diagnostics/manager-staff-base-20261223]
+    paths:
+      - '.github/workflows/manager-staff-diagnostic.yml'
+      - 'scripts/manager-probe-policy.mjs'
+      - 'scripts/manager-probe-policy.test.mjs'
+      - 'scripts/manager-staff-diagnostic.mjs'
+permissions:
+  contents: read
+jobs:
+  diagnostic:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'diagnostics/manager-staff-test-20261223'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: diagnostic
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 2699c9c5c29b958ebec5792bd3c2a0fdde1cd59f
+          path: candidate
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node --test diagnostic/scripts/manager-probe-policy.test.mjs
+      - name: Install test tools without package scripts
+        working-directory: candidate
+        run: npm ci --ignore-scripts
+      - name: Install Chromium
+        working-directory: candidate
+        run: npx playwright install --with-deps chromium
+      - name: Run five fictional Manager Staff timings
+        working-directory: candidate
+        env:
+          UAT_MANAGER_LOGIN: ${{ secrets.UAT_MANAGER_LOGIN }}
+          UAT_MANAGER_PASSWORD: ${{ secrets.UAT_MANAGER_PASSWORD }}
+        run: |
+          cp ../diagnostic/scripts/manager-probe-policy.mjs scripts/
+          cp ../diagnostic/scripts/manager-staff-diagnostic.mjs scripts/
+          node scripts/manager-staff-diagnostic.mjs
