@@ -9,6 +9,9 @@ on:
       - 'scripts/manager-probe-policy.test.mjs'
 permissions:
   contents: read
+concurrency:
+  group: staging-backend-deploy
+  cancel-in-progress: false
 jobs:
   diagnostic:
     if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'diagnostics/manager-communications-20261223'
@@ -22,7 +25,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 968164f6faf5bffc20bf0e6236cb9bfeeac46549
+          ref: 5b34111600fc1f56d1ada369f125bae540b8e63c
           path: candidate
           fetch-depth: 1
           persist-credentials: false

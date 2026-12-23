@@ -4,7 +4,7 @@ import {stagingTarget} from './pr627-staging.mjs';
 import {requirePublishedStagingIdentity,requireStagingPreviewRef} from './published-staging-identity.mjs';
 import {permittedRequest,stagingOrigin,apiUrl} from './manager-probe-policy.mjs';
 
-const expected='968164f6faf5bffc20bf0e6236cb9bfeeac46549';
+const expected='5b34111600fc1f56d1ada369f125bae540b8e63c';
 const login=process.env.UAT_MANAGER_LOGIN, password=process.env.UAT_MANAGER_PASSWORD;
 if(typeof login!=='string'||login.toLowerCase()!=='ep002'||!password) throw Error('Fictional Manager credentials unavailable');
 const target=stagingTarget({...process.env,PCL_ISOLATED_STAGING:'false',UAT_PAGE_URL:stagingOrigin+'/staff-pilot'});
@@ -35,6 +35,9 @@ try{
   return route.continue();
  });
  const page=await context.newPage();
+ const starts=new WeakMap(), reads=[];
+ page.on('request',r=>{try{if(sameApi(r.url())&&r.method()==='POST'&&r.postDataJSON()?.action==='communication_followup_list')starts.set(r,performance.now());}catch{}});
+ page.on('response',r=>{const started=starts.get(r.request());if(started!==undefined)reads.push({started,headers:performance.now(),status:r.status()});});
  stage='open staging page';
  await page.goto(target.page,{waitUntil:'domcontentloaded',timeout:45000});
  const html=await page.evaluate(()=>({commit:document.documentElement.dataset.releaseCommit,build:document.documentElement.dataset.build}));
@@ -61,16 +64,23 @@ try{
  await waitReady();
  for(let i=1;i<=5;i++){
   stage='warm sample '+i+' switch away';
-  await page.locator('#sideNav button[data-view="staff"]').first().click();
-  await page.getByRole('button',{name:'Switch area',exact:true}).click({timeout:15000});
-  await page.locator('#sideNav button[data-view="staff"][aria-current="page"]').first().waitFor({timeout:30000});
+  await page.locator('#sideNav button[data-view="clients"]').first().click();
+  const switchButton=page.getByRole('button',{name:'Switch area',exact:true});
+  const selected=page.locator('#sideNav button[data-view="clients"][aria-current="page"]').first();
+  await Promise.race([switchButton.waitFor({state:'visible',timeout:15000}),selected.waitFor({timeout:15000})]);
+  if(await switchButton.isVisible())await switchButton.click();
+  await selected.waitFor({timeout:30000});
   stage='warm sample '+i+' Communications';
   const t=performance.now();
   await page.locator('#sideNav button[data-view="communications"]').first().click();
-  await page.getByRole('button',{name:'Switch area',exact:true}).click({timeout:15000});
+  const target=page.locator('#sideNav button[data-view="communications"][aria-current="page"]').first();
+  await Promise.race([switchButton.waitFor({state:'visible',timeout:15000}),target.waitFor({timeout:15000})]);
+  if(await switchButton.isVisible())await switchButton.click();
   await waitReady();
   const ms=Math.round(performance.now()-t);if(ms>=1500)failed=true;
   console.log(`SAMPLE ${i}: ${ms} ms ${ms<1500?'PASS':'FAIL'} (<1500 ms)`);
+  const sample=reads.filter(r=>r.started>=t);
+  console.log(`SAMPLE ${i} follow-up requests: ${sample.length}; headers elapsed ms: ${sample.map(r=>Math.round(r.headers-r.started)).join(',')||'none'}; HTTP: ${sample.map(r=>r.status).join(',')||'none'}`);
  }
  await verify();
  console.log('Blocked background requests: '+JSON.stringify(Object.fromEntries(blocked)));
