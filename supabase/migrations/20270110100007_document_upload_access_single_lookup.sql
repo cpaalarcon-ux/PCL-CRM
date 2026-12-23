@@ -1,10 +1,13 @@
--- Faster document and upload reads, same rules (ERP speed plan step 2; stacked on 20270110100006).
+-- Faster document reads, same rules (ERP speed plan step 2; stacked on 20270110100006).
 -- DRAFT: independent security review before any hosted database.
 --
--- A timed production read (19 Dec 2026, Partner) spent 3.1 s on the documents list and 1.2 s on the upload
--- batches, for about 470 documents and 640 batches. documents_read calls document_allowed() for every row, and
--- that helper looks up the signed-in staff member (actor()) up to six times and runs client_allowed(),
--- project_allowed() or task_allowed() for that row. batch_read runs project_allowed() for every row.
+-- A timed production read (19 Dec 2026, Partner) spent 3.1 s on the documents list for about 470 documents.
+-- documents_read calls document_allowed() for every row, and that helper looks up the signed-in staff member
+-- (actor()) up to six times and runs client_allowed(), project_allowed() or task_allowed() for that row.
+--
+-- batch_read (upload batches) is deliberately left as project_allowed(project_id). The import_period_guard trigger
+-- looks up one upload batch for every workbook row inserted or updated, so a list built per statement would be
+-- rebuilt for every row: in review, updating 200 rows went from 1-3 s to 20-83 s.
 --
 -- This migration does not change any helper. It adds read-only helpers with NO arguments that return the signed-in
 -- staff member's own allowed ids, each built by running the EXISTING helper over every candidate row:
@@ -87,4 +90,7 @@ ALTER POLICY documents_read ON erp_private.documents USING(deleted_at IS NULL
  )
  AND (confidentiality='Normal' OR (SELECT erp_private.incoming_restricted_ok())));
 
-ALTER POLICY batch_read ON erp_private.workbook_batches USING(project_id=ANY((SELECT erp_private.my_allowed_project_ids())::uuid[]));
+-- Security review (23 Dec 2026): erp_api does not need to run firm_allowed_as() (added by 20270110100006) itself.
+-- Only SECURITY DEFINER helpers call it, and they run as their owner. Called directly it would tell any signed-in
+-- user which firms another staff member can open.
+revoke execute on function erp_private.firm_allowed_as(uuid,text,uuid) from erp_api;
