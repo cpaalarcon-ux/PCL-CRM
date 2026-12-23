@@ -2,7 +2,7 @@
 // Authentication and authenticated requests still write session metadata.
 export const stagingOrigin = 'https://uat-staging-candidate.pcl-crm.pages.dev';
 export const apiUrl = 'https://yfjiculexbzpkvtapudk.supabase.co/functions/v1/staff-workspace-v12';
-const readActions = new Set(['release_info', 'workspace_landing', 'workspace_context', 'workspace', 'discussion_badge']);
+const readActions = new Set(['release_info', 'workspace_landing', 'workspace_context', 'workspace', 'discussion_badge', 'session_activity']);
 
 export function permittedRequest({url, method, body}) {
   let parsed;

@@ -18,6 +18,7 @@ const verify=async()=>{
 const sameApi=u=>{try{const v=new URL(u);return v.origin+v.pathname===apiUrl;}catch{return false;}};
 const isAction=(r,action)=>{try{return sameApi(r.url())&&r.request().method()==='POST'&&r.request().postDataJSON()?.action===action;}catch{return false;}};
 const blocked=new Map();
+const knownBlocked=new Set(['presence_heartbeat','discussion_badge','workspace_section','refresh_session','session_activity','social_badge','discussion_list','workspace_record','staff_access_read','manager_password_reset_targets','client_register_page','work_queue','tax_calendar_read','ledger_read']);
 await verify();
 const browser=await chromium.launch();
 let stage='browser setup';
@@ -28,7 +29,7 @@ try{
   const req=route.request();let action='other';
   try{action=req.postDataJSON()?.action||'other';}catch{}
   const allowed=permittedRequest({url:req.url(),method:req.method(),body:req.postData()});
-  if(!allowed){const label=['presence_heartbeat','discussion_badge','workspace_section','refresh_session'].includes(action)?action:(sameApi(req.url())?'other_api':'other_resource');blocked.set(label,(blocked.get(label)||0)+1);return route.abort('blockedbyclient');}
+  if(!allowed){const label=knownBlocked.has(action)?action:(sameApi(req.url())?'other_api':'other_resource');blocked.set(label,(blocked.get(label)||0)+1);return route.abort('blockedbyclient');}
   return route.continue();
  });
  const page=await context.newPage();
@@ -60,14 +61,19 @@ try{
   stage='cold sample '+i+' navigation';
   await page.locator('#sideNav button[data-view="staff"][aria-current="page"]').first().waitFor({timeout:60000});
   stage='cold sample '+i+' rendering';
-  await page.waitForFunction(()=>!document.querySelector('#landingMyWork')&&document.querySelector('#content')?.textContent.trim()&&document.querySelector('#notice')?.className!=='error',null,{timeout:30000});
+  const allowPresenceNotice=(blocked.get('presence_heartbeat')||0)>0;
+  await page.waitForFunction(({allowPresenceNotice})=>{
+   const notice=document.querySelector('#notice');
+   const expectedBlockedPresence=allowPresenceNotice&&notice?.textContent==='Presence could not refresh. Your login is unchanged.';
+   return !document.querySelector('#landingMyWork')&&!!document.querySelector('#content')?.textContent.trim()&&(notice?.className!=='error'||expectedBlockedPresence);
+  },{allowPresenceNotice},{timeout:30000});
   const ms=Math.round(performance.now()-start);if(ms>=6000)failed=true;
   console.log(`SAMPLE ${i}: ${ms} ms ${ms<6000?'PASS':'FAIL'} (<6000 ms)`);
   if(i<5)await new Promise(r=>setTimeout(r,5000));
  }
  await verify();
  console.log('Blocked background requests: '+JSON.stringify(Object.fromEntries(blocked)));
- console.log('Diagnostic only: blocked background activity changes workload; full acceptance remains required.');
+ console.log('Diagnostic only: blocked presence and its exact expected warning change the workload and rendering check; full acceptance remains required.');
  if(failed)process.exitCode=1;
 }catch(e){console.error('Diagnostic stopped at '+stage+' ('+(e?.name==='TimeoutError'?'timeout':'check failed')+'); blocked request counts: '+JSON.stringify(Object.fromEntries(blocked))+'. No response bodies or credentials printed.');process.exitCode=1;}
 finally{await browser.close();}

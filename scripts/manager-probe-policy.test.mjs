@@ -5,7 +5,7 @@ const post = payload => ({url:apiUrl, method:'POST', body:JSON.stringify(payload
 test('permits only Manager sign-in and selected reads on the exact staging API', () => {
   assert.equal(permittedRequest(post({action:'login',login_id:'EP002'})),true);
   assert.equal(permittedRequest(post({action:'login',login_id:'EP001'})),false);
-  for (const action of ['release_info','workspace_landing','workspace_context','workspace','discussion_badge']) assert.equal(permittedRequest(post({action})),true);
+  for (const action of ['release_info','workspace_landing','workspace_context','workspace','discussion_badge','session_activity']) assert.equal(permittedRequest(post({action})),true);
   assert.equal(permittedRequest(post({action:'workspace_section',section:'staff_firm_register'})),true);
   assert.equal(permittedRequest(post({action:'workspace_section',section:'documents'})),false);
   assert.equal(permittedRequest(post({action:'workspace_section',sections:['staff_firm_register']})),false);
