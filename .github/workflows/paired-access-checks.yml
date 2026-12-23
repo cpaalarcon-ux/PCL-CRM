@@ -1,0 +1,51 @@
+name: Paired access-change checks
+on:
+  pull_request:
+    branches: [diagnostics/paired-access-base-20261223]
+permissions:
+  contents: read
+jobs:
+  fictional-database:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'diagnostics/paired-access-test-20261223'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --ignore-scripts
+      - name: Compare access policies on fictional data
+        run: node --test tests/access_check_single_lookup.test.mjs tests/document_upload_access_single_lookup.test.mjs
+  full-regression:
+    name: Full regression shard ${{ matrix.shard }} of 4
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'diagnostics/paired-access-test-20261223'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci
+      - run: npm ci --prefix supabase/functions/staff-workspace-v6
+      - run: sudo apt-get update && sudo apt-get install --yes poppler-utils
+      - name: Run regression without skips
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --test --test-reporter=tap --test-shard=${{ matrix.shard }}/4 tests/*.test.mjs tests/*.test.cjs | tee regression.tap
+          count=$(awk '/^# tests [0-9]+$/{n=$3} END{print n}' regression.tap)
+          skipped=$(awk '/^# skipped [0-9]+$/{n=$3} END{print n}' regression.tap)
+          todo=$(awk '/^# todo [0-9]+$/{n=$3} END{print n}' regression.tap)
+          cancelled=$(awk '/^# cancelled [0-9]+$/{n=$3} END{print n}' regression.tap)
+          failed=$(awk '/^# fail [0-9]+$/{n=$3} END{print n}' regression.tap)
+          [[ "$count" =~ ^[1-9][0-9]*$ && "$skipped" == 0 && "$todo" == 0 && "$cancelled" == 0 && "$failed" == 0 ]]
