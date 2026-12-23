@@ -18,7 +18,9 @@ const verify=async()=>{
 const sameApi=u=>{try{const v=new URL(u);return v.origin+v.pathname===apiUrl;}catch{return false;}};
 const isAction=(r,action)=>{try{return sameApi(r.url())&&r.request().method()==='POST'&&r.request().postDataJSON()?.action===action;}catch{return false;}};
 const blocked=new Map();
-const knownBlocked=new Set(['presence_heartbeat','discussion_badge','workspace_section','refresh_session','session_activity','social_badge','discussion_list','workspace_record','staff_access_read','manager_password_reset_targets','client_register_page','work_queue','tax_calendar_read','ledger_read']);
+// Only fixed action names from the checked-out application may appear in logs.
+// Unknown values are grouped; request bodies and identities are never printed.
+const knownBlocked=new Set(['presence_heartbeat','presence_clock_out','presence_state','presence_team','presence_report','timer_start','timer_stop','discussion_badge','discussion_list','discussion_read','workspace_section','workspace_record','workspace_read_profile','refresh_session','session_activity','social_badge','social_list','incoming_badge','sar_menu','forensic_menu','v3_review_queue','view_staff_options','staff_access_read','staff_rights_read','manager_password_reset_targets','client_register_page','notification_read','work_queue','tax_calendar_read','ledger_read']);
 await verify();
 const browser=await chromium.launch();
 let stage='browser setup';
