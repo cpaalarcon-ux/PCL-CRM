@@ -25,6 +25,8 @@ on:
     branches:
       - main
       - claude/project-thread-579nfw
+      - codex/staging-coordination-vat-workpapers
+      - codex/critical-system-reliability
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
@@ -43,6 +45,7 @@ jobs:
   prepare:
     name: Inspect staging candidate
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft || (github.event.pull_request.number == 642 && github.event.pull_request.base.ref == 'claude/project-thread-579nfw' && github.event.pull_request.head.ref == 'codex/staging-coordination-vat-workpapers' && github.event.pull_request.head.repo.full_name == github.repository)
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft || (((github.event.pull_request.number == 642 && github.event.pull_request.base.ref == 'claude/project-thread-579nfw' && github.event.pull_request.head.ref == 'codex/staging-coordination-vat-workpapers') || (github.event.pull_request.number == 643 && github.event.pull_request.base.ref == 'codex/staging-coordination-vat-workpapers' && github.event.pull_request.head.ref == 'codex/critical-system-reliability') || (github.event.pull_request.number == 644 && github.event.pull_request.base.ref == 'codex/critical-system-reliability' && github.event.pull_request.head.ref == 'codex/operational-control-centre')) && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 50
     permissions:
@@ -52,6 +55,7 @@ jobs:
     outputs:
       sha: ${{ steps.inspect.outputs.sha }}
       isolated: ${{ steps.inspect.outputs.isolated }}
+      upstream_run: ${{ steps.inspect.outputs.upstream_run }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -67,6 +71,7 @@ jobs:
           PR_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_BASE: ${{ github.event.pull_request.base.ref }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD: ${{ github.event.pull_request.head.ref }}
           PR_SHA: ${{ github.event.pull_request.head.sha }}
           REPO: ${{ github.repository }}
@@ -89,6 +94,35 @@ jobs:
                 case "$run" in
                   $'completed\tsuccess') passed=true; break ;;
                   completed*) echo "::error::Regression/browser acceptance failed for the stacked candidate."; exit 1 ;;
+          upstream_run=''
+          if [ "$EVENT_NAME" = 'pull_request' ]; then
+            [ "$PR_REPO" = "$REPO" ] || { echo "::error::Shared staging requires a trusted same-repository pull request."; exit 1; }
+            upstream=''
+            if [ "$PR_BASE" != main ]; then
+              case "$PR_NUMBER:$PR_BASE:$PR_HEAD" in
+                642:claude/project-thread-579nfw:codex/staging-coordination-vat-workpapers) upstream=630 ;;
+                643:codex/staging-coordination-vat-workpapers:codex/critical-system-reliability) upstream=642 ;;
+                644:codex/critical-system-reliability:codex/operational-control-centre) upstream=643 ;;
+                *) echo "::error::Unapproved stacked staging candidate."; exit 1 ;;
+              esac
+              [[ "$PR_BASE_SHA" =~ ^[a-f0-9]{40}$ ]]
+              actual_upstream=$(gh api "repos/$REPO/pulls/$upstream" --jq '.head.sha')
+              [ "$actual_upstream" = "$PR_BASE_SHA" ] || { echo "::error::Upstream candidate changed; rebase before staging."; exit 1; }
+              upstream_run=$(gh api "repos/$REPO/actions/workflows/staging-backend-deploy.yml/runs?head_sha=$PR_BASE_SHA&event=pull_request" --jq "[.workflow_runs[] | select(any(.pull_requests[]?; .number == $upstream))] | sort_by(.created_at) | last | select(.status == \"completed\" and .conclusion == \"success\") | .id")
+              [[ "$upstream_run" =~ ^[0-9]+$ ]] || { echo "::error::The exact upstream PR must pass hosted staging before the next stacked release."; exit 1; }
+              upstream_jobs=$(gh api "repos/$REPO/actions/runs/$upstream_run/jobs" --jq '[.jobs[] | select((.name=="Staging hosted UAT" or .name=="Staging backend verification") and .conclusion=="success")] | length')
+              [ "$upstream_jobs" = 2 ] || { echo "::error::Upstream deployment and actual hosted acceptance are mandatory."; exit 1; }
+            fi
+            if [ "$PR_NUMBER" = 630 ] || [ -n "$upstream" ]; then
+              # Never mutate staging for an incomplete or failed exact regression.
+              [[ "$PR_NUMBER" =~ ^(630|642|643|644)$ ]]
+              [[ "$PR_SHA" =~ ^[a-f0-9]{40}$ ]]
+              passed=false
+              for attempt in $(seq 1 90); do
+                run=$(gh api "repos/$REPO/actions/workflows/staging-browser-uat.yml/runs?head_sha=$PR_SHA&event=pull_request" --jq "[.workflow_runs[] | select(any(.pull_requests[]?; .number == $PR_NUMBER))] | sort_by(.created_at) | last | [.status,.conclusion] | @tsv")
+                case "$run" in
+                  $'completed\tsuccess') passed=true; break ;;
+                  completed*) echo "::error::Regression/browser acceptance failed for this candidate."; exit 1 ;;
                 esac
                 sleep 30
               done
@@ -106,6 +140,7 @@ jobs:
           [[ "$isolated" = true || "$isolated" = false ]]
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "isolated=$isolated" >> "$GITHUB_OUTPUT"
+          echo "upstream_run=$upstream_run" >> "$GITHUB_OUTPUT"
 
   publish-preview:
     name: Sync exact Cloudflare staging preview
@@ -145,6 +180,7 @@ jobs:
     needs: [prepare, publish-preview]
     # Required job fails closed if preparation or shared preview synchronization failed.
     if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft || (github.event.pull_request.number == 642 && github.event.pull_request.base.ref == 'claude/project-thread-579nfw' && github.event.pull_request.head.ref == 'codex/staging-coordination-vat-workpapers' && github.event.pull_request.head.repo.full_name == github.repository))
+    if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft || (((github.event.pull_request.number == 642 && github.event.pull_request.base.ref == 'claude/project-thread-579nfw' && github.event.pull_request.head.ref == 'codex/staging-coordination-vat-workpapers') || (github.event.pull_request.number == 643 && github.event.pull_request.base.ref == 'codex/staging-coordination-vat-workpapers' && github.event.pull_request.head.ref == 'codex/critical-system-reliability') || (github.event.pull_request.number == 644 && github.event.pull_request.base.ref == 'codex/critical-system-reliability' && github.event.pull_request.head.ref == 'codex/operational-control-centre')) && github.event.pull_request.head.repo.full_name == github.repository))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -153,6 +189,7 @@ jobs:
     outputs:
       isolated: ${{ steps.target.outputs.isolated }}
       commit: ${{ steps.identity.outputs.commit }}
+      upstream_run: ${{ needs.prepare.outputs.upstream_run }}
     steps:
       - name: Require successful candidate preflight and preview sync
         env:
@@ -238,6 +275,7 @@ jobs:
 
       - name: Prepare the approved shared staging-only Intern task and evidence
         if: github.event_name == 'pull_request' && github.event.pull_request.number == 642 && env.PCL_ISOLATED_STAGING != 'true'
+        if: github.event_name == 'pull_request' && contains(fromJSON('[630,642,643,644]'), github.event.pull_request.number) && env.PCL_ISOLATED_STAGING != 'true'
         env:
           UAT_INTERN_LOGIN: ${{ secrets.UAT_INTERN_LOGIN }}
           UAT_MANAGER_LOGIN: ${{ secrets.UAT_MANAGER_LOGIN }}
@@ -335,6 +373,9 @@ jobs:
     runs-on: ubuntu-latest
     # Three independent, sequential five-role runs for #630, with one staging lock.
     timeout-minutes: ${{ github.event_name == 'pull_request' && github.event.pull_request.number == 630 && 100 || 30 }}
+    permissions:
+      contents: read
+      actions: read
     env:
       SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
     steps:
@@ -361,9 +402,33 @@ jobs:
         id: preview
         run: |
           echo "url=https://uat-staging-candidate.pcl-crm.pages.dev/staff-pilot" >> "$GITHUB_OUTPUT"
+      - name: Get exact upstream financial-year proof
+        if: needs.deploy.outputs.upstream_run != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: pcl-verified-year-proof
+          path: ${{ runner.temp }}/pcl-upstream-year-proof
+          run-id: ${{ needs.deploy.outputs.upstream_run }}
+          github-token: ${{ github.token }}
+      - name: Import the previous one-time 2030 observation (read only)
+        if: github.event_name == 'pull_request' && github.event.pull_request.number == 630
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # Known exact earlier #642 candidate; this reads logs from its fixed job only.
+          meta=$(gh api "repos/$REPO/actions/jobs/157710915304" --jq '[.run_id, .name, .status] | @tsv')
+          if [ "$meta" = $'51074775579\tStaging hosted UAT\tcompleted' ]; then
+            mkdir -p "$RUNNER_TEMP/pcl-upstream-year-proof"
+            if ! gh api "repos/$REPO/actions/jobs/157710915304/logs" | node scripts/import-legacy-year-proof.mjs; then
+              echo "::warning::Prior timing proof unavailable. An existing 2030 record must never be recreated."
+            fi
+          fi
       - name: Hosted staging check
         env:
           UAT_PAGE_URL: ${{ steps.preview.outputs.url }}
+          PCL_CONTROL_PR: ${{ github.event.pull_request.number || 0 }}
           PCL_FIVE_ROLE_RUNS: ${{ github.event_name == 'pull_request' && github.event.pull_request.number == 630 && '3' || '1' }}
           UAT_ASSISTANT_LOGIN: ${{ secrets.UAT_ASSISTANT_LOGIN }}
           UAT_ASSISTANT_PASSWORD: ${{ secrets.UAT_ASSISTANT_PASSWORD }}
@@ -383,6 +448,9 @@ jobs:
           if [ "$PCL_FIVE_ROLE_RUNS" = '3' ]; then
             test "$PCL_ISOLATED_STAGING" = 'false'
           fi
+          # Reuse independently measured one-time evidence only inside this exact CI job.
+          export PCL_YEAR_EVIDENCE_FILE="$RUNNER_TEMP/pcl-uat-year-evidence.json"
+          export PCL_YEAR_UPSTREAM_FILE="$RUNNER_TEMP/pcl-upstream-year-proof/pcl-uat-year-evidence.json"
           for ((run=1; run<=PCL_FIVE_ROLE_RUNS; run++)); do
             echo "Five-role acceptance run $run of $PCL_FIVE_ROLE_RUNS"
             node scripts/hosted-role-access.mjs
@@ -391,3 +459,14 @@ jobs:
           # Run the existing workflow checks once, rather than repeating
           # their fictional journal/KYC/asset exercises for each role run.
           node scripts/hosted-uat.mjs
+          if [ "$PCL_CONTROL_PR" = '643' ] || [ "$PCL_CONTROL_PR" = '644' ]; then
+            node scripts/hosted-critical-controls.mjs
+          fi
+      - name: Preserve verified one-time financial-year proof for the next exact candidate
+        if: github.event_name == 'pull_request' && contains(fromJSON('[630,642,643,644]'), github.event.pull_request.number)
+        uses: actions/upload-artifact@v4
+        with:
+          name: pcl-verified-year-proof
+          path: ${{ runner.temp }}/pcl-uat-year-evidence.json
+          if-no-files-found: error
+          retention-days: 30

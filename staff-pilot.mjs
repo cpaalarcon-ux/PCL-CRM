@@ -11,6 +11,8 @@ const pagedDocuments=route=>route.view==='documents';
 // Every actual query and access decision still uses the server-side actor.
 const routeSections=route=>(route.view==='clientfile'?clientProfileReadPlan(route.profileTab,data?.me?.category_code||landingRoleHint).groups:sectionsForView(route.view)).filter(key=>{
  if(pagedDocuments(route)&&key==='document_register')return false;
+ // Other roles keep task procedures and hours in the shared read, because their record scope depends on them.
+ if(key==='task_detail_register'&&!['PARTNER','MANAGER'].includes(data?.me?.category_code||landingRoleHint))return false;
  if(route.view==='finance'&&key==='finance_registers')return false;
  if(route.view==='tax'&&key==='tax_registers')return false;
  if(route.view==='communications'&&['communications_registers','contact_register'].includes(key))return false;

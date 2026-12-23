@@ -6,6 +6,7 @@ import {build} from './build-site.mjs';
 import {releaseIdentity} from './release-identity.mjs';
 import {sectionsForView,CORE_DATA,SUITE_SECTION_KEYS} from '../staff-section-data.mjs';
 import {stagingTarget} from './pr627-staging.mjs';
+import {failureReasonFor} from './safe-failure-reason.mjs';
 import {requirePublishedStagingIdentity,requireStagingPreviewRef} from './published-staging-identity.mjs';
 
 const roles=['PARTNER','MANAGER','SUPERVISOR','ASSISTANT','INTERN'];
@@ -66,7 +67,7 @@ const limits={home:4000,cold:6000,warm:1500,search:3000,profile:3000,save:3000};
 function timing(role,kind,view,ms){const pass=ms<limits[kind];console.log((pass?'PERF PASS ':'PERF FAIL ')+role+' '+kind+' '+view+' '+ms+'ms (limit '+limits[kind]+'ms)');if(!pass)failed=true;}
 // Staging-only failure evidence. Keep headers, bodies, identities and URLs out of logs.
 // Fixed labels, numeric timing fields and random diagnostic trace IDs only.
-const traceActions=new Set(['login','workspace_landing','workspace','workspace_section','workspace_context','discussion_badge','discussion_list','presence_heartbeat','release_info','ledger_periods']);
+const traceActions=new Set(['tax_calendar_read','login','workspace_landing','workspace','workspace_section','workspace_context','discussion_badge','discussion_list','presence_heartbeat','release_info','ledger_periods','ledger_read']);
 const tracePhases=/^(?:rate_limit|auth_user|session_touch|scoped_connection|scoped_claims|scoped_actor|permissions|landing_context|landing_tasks|core_snapshot|suite_snapshot|policies|vault_access|section_context|prior_billing_access|finance_invoice_page|response_serialization|action_total|total);dur=[0-9]+$/;
 const diagnosticId=v=>typeof v==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(v)?v:undefined;
 const timingNumber=v=>Number.isFinite(v)&&v>=0?Math.round(v):undefined;
@@ -77,6 +78,8 @@ function safeRequestTiming(action,status,headers,t){
   request_start_ms:timingNumber(t.requestStart),response_end_ms:timingNumber(t.responseEnd),
   trace:diagnosticId(headers['x-pcl-uat-trace']),edge_request:diagnosticId(headers['sb-request-id']),phases};
 }
+const sameEndpoint=u=>{try{const x=new URL(u);return x.origin+x.pathname===api;}catch{return false;}};
+const safeFailureReason=failureReasonFor(fs.readFileSync(new URL(import.meta.url),'utf8'));
 function failedColdTrace(role,view,ms,started,entries){
  const records=entries.filter(x=>x.started!=null&&x.started>=started-10000).slice(-40)
   .map(({started:at,...record})=>({...record,offset_ms:at-started}));
@@ -90,6 +93,17 @@ const yearFixture={clientId:'f1c4538f-f94f-4834-86e2-223ad034082d',projectId:'5d
 // Populate only from the actual, independently verified 2030 staging browser save.
 // A previous 2029 timing is not evidence for the changed accounting code.
 const yearSaveEvidence=null;
+// The authorised one-time 2030 save, observed in CI run 51124875046 (job 157885407211, 594 ms,
+// one write, independent read-back). Source hashes are checked again on every run.
+const recordedYearSaveEvidence={"ms":594,"commit":"b5e6547ecca0e254ff09c391335b7f231e4127e8","writes":1,"readback":true,"run":"51124875046","blobs":{"staff-client-year-save-flow.mjs":"8a60727eaf1f9ad2dea1fe3358de5489b5792715","staff-ledger.mjs":"ef3c7ab080af191a50a00cff9f134f4ef76c9e31","supabase/functions/staff-workspace-v12/ledger-actions.ts":"19a22632919d1b07dc199db905e0b6550fde2260"},"modalSha256":"eff8b481e869ea4bc7b79f987c906b79c3043ab0d60c4ed0d78f0c90276cfd9f","job":157885407211}; // populate only from an actual completed CI observation
+const runtimeEvidenceFile=process.env.GITHUB_ACTIONS==='true'&&process.env.RUNNER_TEMP&&process.env.PCL_YEAR_EVIDENCE_FILE===path.join(process.env.RUNNER_TEMP,'pcl-uat-year-evidence.json')?process.env.PCL_YEAR_EVIDENCE_FILE:null;
+const upstreamEvidenceFile=process.env.GITHUB_ACTIONS==='true'&&process.env.RUNNER_TEMP&&process.env.PCL_YEAR_UPSTREAM_FILE===path.join(process.env.RUNNER_TEMP,'pcl-upstream-year-proof','pcl-uat-year-evidence.json')?process.env.PCL_YEAR_UPSTREAM_FILE:null;
+let yearSaveEvidence=recordedYearSaveEvidence;
+if(!yearSaveEvidence&&upstreamEvidenceFile&&fs.existsSync(upstreamEvidenceFile)){yearSaveEvidence=JSON.parse(fs.readFileSync(upstreamEvidenceFile,'utf8'));}
+if(!yearSaveEvidence&&runtimeEvidenceFile&&fs.existsSync(runtimeEvidenceFile)){
+ const previous=JSON.parse(fs.readFileSync(runtimeEvidenceFile,'utf8'));
+ if(previous.commit===release.commit&&previous.run===process.env.GITHUB_RUN_ID&&previous.writes===1&&previous.readback===true)yearSaveEvidence=previous;
+}
 function saveCriticalIdentity(){
  const files=['staff-client-year-save-flow.mjs','staff-ledger.mjs','supabase/functions/staff-workspace-v12/ledger-actions.ts'];
  const blobs=Object.fromEntries(files.map(file=>{const bytes=fs.readFileSync(file);return [file,createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex')];}));
@@ -99,6 +113,7 @@ function saveCriticalIdentity(){
 function verifiedHistoricalYearSave(){
  const actual=saveCriticalIdentity();
  return !!yearSaveEvidence&&yearSaveEvidence.ms<limits.save&&!!actual.modalSha256&&yearSaveEvidence.modalSha256===actual.modalSha256&&Object.entries(yearSaveEvidence.blobs).every(([file,hash])=>actual.blobs[file]===hash);
+ return !!yearSaveEvidence&&Number.isFinite(yearSaveEvidence.ms)&&yearSaveEvidence.ms>=0&&yearSaveEvidence.ms<limits.save&&yearSaveEvidence.writes===1&&yearSaveEvidence.readback===true&&/^[a-f0-9]{40}$/.test(yearSaveEvidence.commit||'')&&!!actual.modalSha256&&yearSaveEvidence.modalSha256===actual.modalSha256&&Object.entries(actual.blobs).every(([file,hash])=>yearSaveEvidence.blobs?.[file]===hash);
 }
 let saveMeasured=false;
 async function measureFictionalYearSave(){
@@ -107,6 +122,19 @@ async function measureFictionalYearSave(){
   let phase='staging identity',writes=0,writeAuthorized=false;
   const isAction=(r,action)=>r.ok()&&r.url()===api&&r.request().method()==='POST'&&r.request().postDataJSON()?.action===action;
   const overlaps=p=>String(p.starts_on).slice(0,10)<=fixture.ends&&String(p.ends_on).slice(0,10)>=fixture.starts;
+  // Failure evidence only: action names, timings, status and diagnostic IDs. A request
+  // with no answer is listed as pending, so a slow server and an unsent request differ.
+  const gateRequests=new Map();
+  page.on('request',r=>{try{
+    if(!sameEndpoint(r.url())||r.method()!=='POST')return;
+    const action=r.postDataJSON()?.action;if(!traceActions.has(action))return;
+    gateRequests.set(r,{action,sent:Date.now()});if(gateRequests.size>40)gateRequests.delete(gateRequests.keys().next().value);
+  }catch{/* diagnostics must never alter acceptance checks */}});
+  page.on('response',r=>{try{
+    const x=gateRequests.get(r.request());if(!x)return;
+    const d=safeRequestTiming(x.action,r.status(),r.headers(),r.request().timing());
+    Object.assign(x,{status:r.status(),answered_ms:Date.now()-x.sent,response_ms:d?.response_ms,edge_request:d?.edge_request,trace:d?.trace,phases:d?.phases});
+  }catch{/* diagnostics must never alter acceptance checks */}});
   try{
     if(isolated) await context.route(origin+'/**',async route=>{
       const url=new URL(route.request().url());let file=path.resolve(out,'.'+decodeURIComponent(url.pathname));
@@ -146,6 +174,8 @@ async function measureFictionalYearSave(){
     phase='check all existing client accounting years';
     const periods=page.waitForResponse(r=>isAction(r,'ledger_periods'),{timeout:60000});
     const ledgerRead=page.waitForResponse(r=>r.url()===api&&r.request().method()==='POST'&&r.request().postDataJSON()?.action==='ledger_read',{timeout:60000});
+    // Leaders send ledger_read to the same function with ?forceFunctionRegion=ap-south-1 (staff-read-routing.mjs).
+    const ledgerRead=page.waitForResponse(r=>sameEndpoint(r.url())&&r.request().method()==='POST'&&r.request().postDataJSON()?.action==='ledger_read',{timeout:60000});
     ledgerRead.catch(()=>{});
     await page.locator('[data-ledger="open"][data-id="'+fixture.projectId+'"]').click();
     const before=await (await periods).json();
@@ -180,6 +210,8 @@ async function measureFictionalYearSave(){
       if(!verifiedHistoricalYearSave())throw Error('2030 already exists; require verified evidence from its original save, never repeat it');
       saveMeasured=true;
       console.log('PASS prior one-time staging save '+yearSaveEvidence.ms+'ms (job '+yearSaveEvidence.job+'); unchanged save-critical code, exact independent current read-back; no repeated write.');
+      if(runtimeEvidenceFile&&!fs.existsSync(runtimeEvidenceFile))fs.writeFileSync(runtimeEvidenceFile,JSON.stringify(yearSaveEvidence),{flag:'wx',mode:0o600});
+      console.log('PASS prior one-time staging save '+yearSaveEvidence.ms+'ms (verified run '+(yearSaveEvidence.run||yearSaveEvidence.job)+'); unchanged save-critical code, exact independent current read-back; no repeated write.');
       return;
     }
     phase='one-time authorised 2030 save';
@@ -214,6 +246,15 @@ async function measureFictionalYearSave(){
     saveMeasured=ms<limits.save;
   }catch{
     failed=true;console.error('FAIL fictional client-year read-back: '+phase+'; permitted writes '+writes+'; no further write attempted.');
+    const evidence={ms,commit:release.commit,writes,readback:true,run:process.env.GITHUB_RUN_ID,...saveCriticalIdentity()};
+    console.log('UAT YEAR SAVE EVIDENCE '+JSON.stringify(evidence));
+    timing('PARTNER','save','fictional client financial year',ms);
+    saveMeasured=ms<limits.save;
+    if(saveMeasured&&runtimeEvidenceFile)fs.writeFileSync(runtimeEvidenceFile,JSON.stringify(evidence),{flag:'wx',mode:0o600});
+  }catch(e){
+    failed=true;const failedAt=Date.now();
+    console.error('FAIL fictional client-year read-back: '+phase+'; permitted writes '+writes+'; no further write attempted; reason '+JSON.stringify(safeFailureReason(e)));
+    console.log('YEAR GATE FAILED PATH '+JSON.stringify({phase,records:[...gateRequests.values()].filter(x=>x.sent>=failedAt-120000).map(({sent,...x})=>({...x,pending:x.status==null,offset_ms:sent-failedAt}))}));
   }finally{await context.close();}
 }
 try {
@@ -378,6 +419,9 @@ try {
         if(view!=='leads'&&wd.workspace_sections.includes('lead_registers'))throw Error('Unrelated lead data loaded');
         if(!['time','team'].includes(view)&&wd.workspace_sections.includes('people_registers'))throw Error('Unrelated HR data loaded');
         const expected=new Set(sectionsForView(view));
+        // Supervisor, Assistant and Intern record scope depends on task procedures, so
+        // the shared read keeps them for those roles (task_detail_register is Partner/Manager only).
+        if(!['PARTNER','MANAGER'].includes(role))expected.add('task_detail_register');
         const deferred=view==='clients'
           ?['document_register','contact_register',...(['PARTNER','MANAGER'].includes(role)?[]:['client_status_register'])]
           :view==='projects'?['document_register','timesheet_register','tax_registers']:view==='finance'?['finance_registers']:view==='tax'?['tax_registers']:view==='communications'?['communications_registers','contact_register']:view==='time'?['timesheet_register','people_registers']:[];
@@ -903,11 +947,12 @@ UAT627,Fictional Messenger attachment
         failed=true;console.error('FIXTURE GAP '+role+': missing authorized fictional client/project/task; record-link verification incomplete.');
       }
       console.log('CHECKED '+role+': '+views.length+' authorized main sections, firm scope, saved session and available record links.');
-    }catch {
+    }catch(e){
       // Do not print Playwright error objects: they may contain login or response details.
-      failed=true;
+      failed=true;const reason=safeFailureReason(e),failedAt=Date.now();
       const safeDiagnostics=await page.evaluate(()=>({landing:!!document.querySelector('#landingMyWork'),active:document.querySelector('#sideNav button[aria-current="page"]')?.dataset.view||'',requested:new URLSearchParams(location.hash.slice(1)).get('view')||'',supportCode:(document.querySelector('#notice')?.textContent||'').match(/Support code: ([A-Z_]+)/)?.[1]||''})).catch(()=>({}));
-      console.error('FAIL '+role+': '+stage+'; endpoint HTTP statuses '+JSON.stringify(statusChecks)+'; browser runtime errors '+errors+'; navigation '+JSON.stringify(safeDiagnostics));
+      console.error('FAIL '+role+': '+stage+'; endpoint HTTP statuses '+JSON.stringify(statusChecks)+'; browser runtime errors '+errors+'; navigation '+JSON.stringify(safeDiagnostics)+'; reason '+JSON.stringify(reason));
+      console.log('FAILED PATH '+JSON.stringify({role,stage,records:requestTimings.filter(x=>x.started!=null&&x.started>=failedAt-60000).slice(-40).map(({started:at,...r})=>({...r,offset_ms:Math.round(at-failedAt)}))}));
     }finally{await context.close();}
   }
 } finally {await browser.close();if(out)fs.rmSync(out,{recursive:true,force:true});}

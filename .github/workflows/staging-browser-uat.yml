@@ -17,6 +17,8 @@ on:
       - backend/staging-foundation
       # Permit secret-free CI on the current stacked VAT follow-up before its base merges.
       - claude/project-thread-579nfw
+      - codex/staging-coordination-vat-workpapers
+      - codex/critical-system-reliability
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
