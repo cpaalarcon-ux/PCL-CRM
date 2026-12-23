@@ -1,10 +1,6 @@
 // One idempotent, non-client-data fixture, shared staging only, after migration verification.
 import fs from 'node:fs';
 import {createHash} from 'node:crypto';
-const ref='yfjiculexbzpkvtapudk',repo='cpaalarcon-ux/PCL-CRM';
-const event=JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH,'utf8')),pr=event.pull_request;
-if(process.env.PROJECT_REF!==ref||process.env.PCL_ISOLATED_STAGING==='true'||fs.readFileSync('supabase/.temp/project-ref','utf8').trim()!==ref||
- pr?.number!==642||pr.base.ref!=='claude/project-thread-579nfw'||pr.head.ref!=='codex/staging-coordination-vat-workpapers'||pr.base.repo.full_name!==repo||pr.head.repo.full_name!==repo)
 import {publishedYearReadbackCandidate,approvedStackedCandidate} from './pr627-staging.mjs';
 const ref='yfjiculexbzpkvtapudk';
 const event=JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH,'utf8')),pr=event.pull_request;

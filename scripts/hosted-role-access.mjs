@@ -92,7 +92,6 @@ function failedColdTrace(role,view,ms,started,entries){
 const yearFixture={clientId:'f1c4538f-f94f-4834-86e2-223ad034082d',projectId:'5de54ecc-7972-40d4-8ab9-1de0b5b950f1',name:'UAT Fictional Mlima Hardware Limited',starts:'2030-01-01',ends:'2030-12-31'};
 // Populate only from the actual, independently verified 2030 staging browser save.
 // A previous 2029 timing is not evidence for the changed accounting code.
-const yearSaveEvidence=null;
 // The authorised one-time 2030 save, observed in CI run 51124875046 (job 157885407211, 594 ms,
 // one write, independent read-back). Source hashes are checked again on every run.
 const recordedYearSaveEvidence={"ms":594,"commit":"b5e6547ecca0e254ff09c391335b7f231e4127e8","writes":1,"readback":true,"run":"51124875046","blobs":{"staff-client-year-save-flow.mjs":"8a60727eaf1f9ad2dea1fe3358de5489b5792715","staff-ledger.mjs":"ef3c7ab080af191a50a00cff9f134f4ef76c9e31","supabase/functions/staff-workspace-v12/ledger-actions.ts":"19a22632919d1b07dc199db905e0b6550fde2260"},"modalSha256":"eff8b481e869ea4bc7b79f987c906b79c3043ab0d60c4ed0d78f0c90276cfd9f","job":157885407211}; // populate only from an actual completed CI observation
@@ -112,7 +111,6 @@ function saveCriticalIdentity(){
 }
 function verifiedHistoricalYearSave(){
  const actual=saveCriticalIdentity();
- return !!yearSaveEvidence&&yearSaveEvidence.ms<limits.save&&!!actual.modalSha256&&yearSaveEvidence.modalSha256===actual.modalSha256&&Object.entries(yearSaveEvidence.blobs).every(([file,hash])=>actual.blobs[file]===hash);
  return !!yearSaveEvidence&&Number.isFinite(yearSaveEvidence.ms)&&yearSaveEvidence.ms>=0&&yearSaveEvidence.ms<limits.save&&yearSaveEvidence.writes===1&&yearSaveEvidence.readback===true&&/^[a-f0-9]{40}$/.test(yearSaveEvidence.commit||'')&&!!actual.modalSha256&&yearSaveEvidence.modalSha256===actual.modalSha256&&Object.entries(actual.blobs).every(([file,hash])=>yearSaveEvidence.blobs?.[file]===hash);
 }
 let saveMeasured=false;
@@ -173,7 +171,6 @@ async function measureFictionalYearSave(){
     if(await tab.getAttribute('aria-selected')!=='true')await tab.click();
     phase='check all existing client accounting years';
     const periods=page.waitForResponse(r=>isAction(r,'ledger_periods'),{timeout:60000});
-    const ledgerRead=page.waitForResponse(r=>r.url()===api&&r.request().method()==='POST'&&r.request().postDataJSON()?.action==='ledger_read',{timeout:60000});
     // Leaders send ledger_read to the same function with ?forceFunctionRegion=ap-south-1 (staff-read-routing.mjs).
     const ledgerRead=page.waitForResponse(r=>sameEndpoint(r.url())&&r.request().method()==='POST'&&r.request().postDataJSON()?.action==='ledger_read',{timeout:60000});
     ledgerRead.catch(()=>{});
@@ -209,7 +206,6 @@ async function measureFictionalYearSave(){
       phase='verify prior independent 2030 save evidence';
       if(!verifiedHistoricalYearSave())throw Error('2030 already exists; require verified evidence from its original save, never repeat it');
       saveMeasured=true;
-      console.log('PASS prior one-time staging save '+yearSaveEvidence.ms+'ms (job '+yearSaveEvidence.job+'); unchanged save-critical code, exact independent current read-back; no repeated write.');
       if(runtimeEvidenceFile&&!fs.existsSync(runtimeEvidenceFile))fs.writeFileSync(runtimeEvidenceFile,JSON.stringify(yearSaveEvidence),{flag:'wx',mode:0o600});
       console.log('PASS prior one-time staging save '+yearSaveEvidence.ms+'ms (verified run '+(yearSaveEvidence.run||yearSaveEvidence.job)+'); unchanged save-critical code, exact independent current read-back; no repeated write.');
       return;
@@ -241,11 +237,6 @@ async function measureFictionalYearSave(){
       return {status:res.status,exact:overlap.length===1&&overlap[0].client_id===fixture.clientId&&overlap[0].project_id===fixture.projectId&&String(overlap[0].starts_on).slice(0,10)===fixture.starts&&String(overlap[0].ends_on).slice(0,10)===fixture.ends,periodId:overlap[0]?.period_id,nonOverlapping:!sorted.some((p,i)=>i>0&&String(p.starts_on).slice(0,10)<=String(sorted[i-1].ends_on).slice(0,10)),latest:String(data.client?.latest_client_period_end).slice(0,10)===fixture.ends};
     },{api,key,fixture});
     if(!verified?.exact||!verified.nonOverlapping||!verified.latest||verified.periodId!==savedPeriod.period_id||writes!==1)throw Error('Independent year read-back did not match the saved record');
-    console.log('UAT YEAR SAVE EVIDENCE '+JSON.stringify({ms,commit:release.commit,writes,readback:true,...saveCriticalIdentity()}));
-    timing('PARTNER','save','fictional client financial year',ms);
-    saveMeasured=ms<limits.save;
-  }catch{
-    failed=true;console.error('FAIL fictional client-year read-back: '+phase+'; permitted writes '+writes+'; no further write attempted.');
     const evidence={ms,commit:release.commit,writes,readback:true,run:process.env.GITHUB_RUN_ID,...saveCriticalIdentity()};
     console.log('UAT YEAR SAVE EVIDENCE '+JSON.stringify(evidence));
     timing('PARTNER','save','fictional client financial year',ms);
