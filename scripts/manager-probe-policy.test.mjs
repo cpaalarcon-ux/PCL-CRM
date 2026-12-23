@@ -23,3 +23,14 @@ test('allows follow-up reads and denies state-changing actions',()=>{
  assert.equal(permittedRequest(post({action:'communication_followup_list'})),true);
  for(const action of ['communication_followup_create','communication_followup_complete','communication_followup_deadline','presence_heartbeat','session_activity']) assert.equal(permittedRequest(post({action})),false);
 });
+
+test('allows only the scoped client-status section needed for navigation',()=>{
+ assert.equal(permittedRequest(post({action:'workspace_section',section:'client_status_register'})),true);
+ assert.equal(permittedRequest(post({action:'workspace_section',sections:['client_status_register']})),true);
+ for(const payload of [
+  {action:'workspace_section',sections:['client_status_register','contact_register']},
+  {action:'workspace_section',sections:['client_status_register'],kind:'client_profile_page'},
+  {action:'workspace_section',section:'client_status_register',page:1},
+  {action:'workspace_section',sections:[]},
+ ]) assert.equal(permittedRequest(post(payload)),false);
+});

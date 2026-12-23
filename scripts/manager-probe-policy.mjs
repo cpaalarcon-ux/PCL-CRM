@@ -15,6 +15,11 @@ export function permittedRequest({url, method, body}) {
   try { payload = JSON.parse(body); } catch { return false; }
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return false;
   if (payload.action === 'login') return typeof payload.login_id === 'string' && payload.login_id.toLowerCase() === 'ep002';
-  if (payload.action === 'workspace_section') return payload.section === 'staff_firm_register' && payload.sections === undefined;
+  if (payload.action === 'workspace_section') {
+    // Navigation to the Manager's Clients view needs this scoped read.
+    if (payload.section === 'staff_firm_register' && payload.sections === undefined) return true;
+    if (payload.section === 'client_status_register' && payload.sections === undefined && payload.kind === undefined && payload.page === undefined) return true;
+    return payload.section === undefined && Array.isArray(payload.sections) && payload.sections.length === 1 && payload.sections[0] === 'client_status_register' && payload.kind === undefined && payload.page === undefined && payload.firm_id === undefined;
+  }
   return readActions.has(payload.action);
 }

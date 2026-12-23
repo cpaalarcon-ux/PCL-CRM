@@ -31,7 +31,13 @@ try{
   const req=route.request();let action='other';
   try{action=req.postDataJSON()?.action||'other';}catch{}
   const allowed=permittedRequest({url:req.url(),method:req.method(),body:req.postData()});
-  if(!allowed){const label=knownBlocked.has(action)?action:(sameApi(req.url())?'other_api':'other_resource');blocked.set(label,(blocked.get(label)||0)+1);return route.abort('blockedbyclient');}
+  if(!allowed){let label=knownBlocked.has(action)?action:(sameApi(req.url())?'other_api':'other_resource');
+   if(action==='workspace_section'){
+    try{const p=req.postDataJSON(),safe=new Set(['client_status_register','staff_firm_register','contact_register','document_register','communications_registers']);
+     const sections=p.sections??[p.section];if(Array.isArray(sections)&&sections.length&&sections.every(x=>safe.has(x)))label='workspace_section:'+sections.slice().sort().join('+');
+    }catch{}
+   }
+   blocked.set(label,(blocked.get(label)||0)+1);return route.abort('blockedbyclient');}
   return route.continue();
  });
  const page=await context.newPage();
@@ -65,10 +71,12 @@ try{
  for(let i=1;i<=5;i++){
   stage='warm sample '+i+' switch away';
   await page.locator('#sideNav button[data-view="clients"]').first().click();
+  stage='warm sample '+i+' switch-away confirmation';
   const switchButton=page.getByRole('button',{name:'Switch area',exact:true});
   const selected=page.locator('#sideNav button[data-view="clients"][aria-current="page"]').first();
   await Promise.race([switchButton.waitFor({state:'visible',timeout:15000}),selected.waitFor({timeout:15000})]);
   if(await switchButton.isVisible())await switchButton.click();
+  stage='warm sample '+i+' switch-away ready';
   await selected.waitFor({timeout:30000});
   stage='warm sample '+i+' Communications';
   const t=performance.now();
