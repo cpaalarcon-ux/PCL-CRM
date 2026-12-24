@@ -117,8 +117,13 @@ async function kycFlow(){
  record('KYC: withdrawal reopens review and is verified again',back.status===200,back.status===200?'':`HTTP ${back.status} ${back.body.error||''}`);
 }
 
+function matchingComputerRates(period,rates){
+ const start=String(period?.starts_on||'').slice(0,10),end=String(period?.ends_on||'').slice(0,10);
+ if(!start||!end||!Array.isArray(rates))return [];
+ return rates.filter(r=>r.class_code==='COMPUTER'&&String(r.effective_from||'').slice(0,10)<=start&&String(r.covered_to||r.effective_to||'').slice(0,10)>=end);
+}
 async function depreciationFlow(base,period,rates){
- const computer=rates.find(x=>x.class_code==='COMPUTER');if(!computer){record('Depreciation: COMPUTER class rate available',false);return;}
+ const matches=matchingComputerRates(period,rates);if(matches.length!==1){record('Depreciation: exactly one COMPUTER rate covers the financial year',false,`matching rates: ${matches.length}`);return;}const computer=matches[0];
  const start=period.starts_on.slice(0,10);
  const asset=await ok({...base,action:'ledger_asset_save',asset_name:'Hosted UAT computer '+stamp,asset_account:'15006',rate_id:computer.rate_id,first_use_date:start,cost:1000,business_percentage:100,noncommercial_vehicle:false,evidence:'Fictional hosted UAT invoice and first-use evidence'},as('ASSISTANT'));
  let a=await ok({...base,action:'ledger_asset_read',asset_id:asset.asset_id},as('ASSISTANT'));
@@ -143,6 +148,14 @@ try{
    if(failed)throw Error('Fixture preflight: account roles must match before checking the fixture.');
    const check=await checkHostedFixture({clientId:process.env.UAT_CLIENT_ID,projectId:process.env.UAT_PROJECT_ID,periodId:process.env.UAT_PERIOD_ID,readLedger:payload=>call(payload,as('ASSISTANT'))});
    record('Fictional ledger fixture preflight',check.ok,check.detail);
+   if(check.ok){
+    const ledger=await ok({action:'ledger_periods',project_id:process.env.UAT_PROJECT_ID},as('ASSISTANT'));
+    const period=ledger.periods?.find(p=>p.period_id===process.env.UAT_PERIOD_ID);
+    const matches=matchingComputerRates(period,ledger.rates);
+    record('Fictional fixture: exactly one COMPUTER rate covers its year',matches.length===1,`matching rates: ${matches.length}`);
+    const profile=(sessions.MANAGER.workspace.suite?.compliance||[]).find(x=>x.client_id===process.env.UAT_CLIENT_ID);
+    record('Fictional fixture: PEP status is recorded',!!profile?.pep_status,profile?.pep_status?'':'Check the fictional client KYC profile before acceptance.');
+   }
   }else{
   for(const role of Object.keys(ROLES)){
    const response=await call({action:'communication_followup_list'},as(role));
