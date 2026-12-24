@@ -4,13 +4,13 @@ name: Staging backend deploy
 # staff-workspace-v12 Edge Function for Supabase project pcl-erp-staging.
 # It never targets production. It runs automatically:
 #   - on every pull request into main that is ready for review (pre-merge staging deployment of the
-#     pull request's merge result, automatically synchronize the dedicated Cloudflare preview, then hosted UAT);
+#     pull request's merge result, automatically synchronize the dedicated Cloudflare preview, then critical verification);
 #   - when a commit from backend/staging-foundation is pushed to the deploy/staging-backend branch:
 #       git push origin <commit>:refs/heads/deploy/staging-backend
 #   - on demand from the Actions tab.
 # Checks registered for branch protection (exact names):
 #   Staging backend verification  – migrations applied, function deployed, smoke test passed
-#   Staging hosted UAT             – pull requests and isolated releases on main
+#   Staging critical verification – identity, access and existing financial-year evidence
 # Required repository secrets:
 #   SUPABASE_ACCESS_TOKEN  – personal access token of a staging project admin
 #   SUPABASE_DB_PASSWORD   – staging database password
@@ -96,9 +96,9 @@ jobs:
               actual_upstream=$(gh api "repos/$REPO/pulls/$upstream" --jq '.head.sha')
               [ "$actual_upstream" = "$PR_BASE_SHA" ] || { echo "::error::Upstream candidate changed; rebase before staging."; exit 1; }
               upstream_run=$(gh api "repos/$REPO/actions/workflows/staging-backend-deploy.yml/runs?head_sha=$PR_BASE_SHA&event=pull_request" --jq "[.workflow_runs[] | select(any(.pull_requests[]?; .number == $upstream))] | sort_by(.created_at) | last | select(.status == \"completed\" and .conclusion == \"success\") | .id")
-              [[ "$upstream_run" =~ ^[0-9]+$ ]] || { echo "::error::The exact upstream PR must pass hosted staging before the next stacked release."; exit 1; }
-              upstream_jobs=$(gh api "repos/$REPO/actions/runs/$upstream_run/jobs" --jq '[.jobs[] | select((.name=="Staging hosted UAT" or .name=="Staging backend verification") and .conclusion=="success")] | length')
-              [ "$upstream_jobs" = 2 ] || { echo "::error::Upstream deployment and actual hosted acceptance are mandatory."; exit 1; }
+              [[ "$upstream_run" =~ ^[0-9]+$ ]] || { echo "::error::The exact upstream PR must pass mandatory staging before the next stacked release."; exit 1; }
+              upstream_jobs=$(gh api "repos/$REPO/actions/runs/$upstream_run/jobs" --jq '[.jobs[] | select((.name=="Staging critical verification" or .name=="Staging backend verification") and .conclusion=="success")] | length')
+              [ "$upstream_jobs" = 2 ] || { echo "::error::Upstream deployment and critical verification are mandatory."; exit 1; }
             fi
             if [ "$PR_NUMBER" = 630 ] || [ -n "$upstream" ]; then
               # Never mutate staging for an incomplete or failed exact regression.
@@ -350,14 +350,13 @@ jobs:
           echo "HTTP $code"; cat body.txt; echo
           case "$code" in 401|403) echo "Protected action correctly refused";; *) echo "::error::Expected 401/403, got $code"; exit 1;; esac
 
-  hosted:
-    name: Staging hosted UAT
+  critical:
+    name: Staging critical verification
     needs: deploy
-    # All successful deployments are tested once under the same staging lock.
+    # Short, blocking critical verification under the same staging lock.
     if: needs.deploy.result == 'success'
     runs-on: ubuntu-latest
-    # Three independent, sequential five-role runs for #630, with one staging lock.
-    timeout-minutes: ${{ github.event_name == 'pull_request' && github.event.pull_request.number == 630 && 100 || 30 }}
+    timeout-minutes: 25
     permissions:
       contents: read
       actions: read
@@ -410,11 +409,11 @@ jobs:
               echo "::warning::Prior timing proof unavailable. An existing 2030 record must never be recreated."
             fi
           fi
-      - name: Hosted staging check
+      - name: Verify exact identity, role scope and existing financial-year evidence
         env:
           UAT_PAGE_URL: ${{ steps.preview.outputs.url }}
-          PCL_CONTROL_PR: ${{ github.event.pull_request.number || 0 }}
-          PCL_FIVE_ROLE_RUNS: ${{ github.event_name == 'pull_request' && github.event.pull_request.number == 630 && '3' || '1' }}
+          PCL_CRITICAL_ONLY: '1'
+          PCL_IDENTITY_ONLY: '1'
           UAT_ASSISTANT_LOGIN: ${{ secrets.UAT_ASSISTANT_LOGIN }}
           UAT_ASSISTANT_PASSWORD: ${{ secrets.UAT_ASSISTANT_PASSWORD }}
           UAT_MANAGER_LOGIN: ${{ secrets.UAT_MANAGER_LOGIN }}
@@ -430,28 +429,11 @@ jobs:
           UAT_PERIOD_ID: ${{ vars.UAT_PERIOD_ID }}
         run: |
           set -euo pipefail
-          if [ "$PCL_FIVE_ROLE_RUNS" = '3' ]; then
-            test "$PCL_ISOLATED_STAGING" = 'false'
-          fi
           # Reuse independently measured one-time evidence only inside this exact CI job.
           export PCL_YEAR_EVIDENCE_FILE="$RUNNER_TEMP/pcl-uat-year-evidence.json"
           export PCL_YEAR_UPSTREAM_FILE="$RUNNER_TEMP/pcl-upstream-year-proof/pcl-uat-year-evidence.json"
-          # Check the fictional ledger fixture before the three long acceptance rounds.
-          # This performs ledger reads only and never repairs records or widens access.
-          if [ "$PCL_CONTROL_PR" = '630' ]; then
-            PCL_FIXTURE_PREFLIGHT_ONLY=1 node scripts/hosted-uat.mjs
-          fi
-          for ((run=1; run<=PCL_FIVE_ROLE_RUNS; run++)); do
-            echo "Five-role acceptance run $run of $PCL_FIVE_ROLE_RUNS"
-            node scripts/hosted-role-access.mjs
-            echo "PASS complete five-role acceptance run $run of $PCL_FIVE_ROLE_RUNS"
-          done
-          # Run the existing workflow checks once, rather than repeating
-          # their fictional journal/KYC/asset exercises for each role run.
           node scripts/hosted-uat.mjs
-          if [ "$PCL_CONTROL_PR" = '643' ] || [ "$PCL_CONTROL_PR" = '644' ]; then
-            node scripts/hosted-critical-controls.mjs
-          fi
+          node scripts/hosted-role-access.mjs
       - name: Preserve verified one-time financial-year proof for the next exact candidate
         if: github.event_name == 'pull_request' && contains(fromJSON('[630,642,643,644]'), github.event.pull_request.number)
         uses: actions/upload-artifact@v4

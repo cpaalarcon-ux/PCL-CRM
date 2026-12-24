@@ -53,7 +53,7 @@ test('production uses its own secrets and staging never does', () => {
 test('production requires green staging checks, migration safety and the same function settings as staging', () => {
   assert.match(prod, /Staging browser UAT/);
   assert.match(prod, /Staging backend deploy/);
-  assert.match(prod, /Staging hosted UAT/);
+  assert.match(prod, /Staging critical verification/);
   assert.match(prod, /Staging backend verification/);
   assert.match(prod, /"Release checks"/);
   assert.match(prod, /select\(\.conclusion=="success" and \.event!="workflow_run"\)/, 'runs started by another workflow do not count');
@@ -170,7 +170,7 @@ test('staging checks also run before merging: pull requests into main', () => {
   assert.match(browser, /name: Automated regression tests/);
   assert.match(browser, /name: Staging browser UAT/);
   assert.match(staging, /name: Staging backend verification/);
-  assert.match(staging, /name: Staging hosted UAT/);
+  assert.match(staging, /name: Staging critical verification/);
 });
 
 test('staging deploys automatically but only from the staging branch, main or a pull request into main', () => {
@@ -181,7 +181,7 @@ test('staging deploys automatically but only from the staging branch, main or a 
   assert.ok(!/pull_request_target/.test(staging), 'fork pull requests never receive staging secrets');
 });
 
-test('the coordinated workflow publishes the exact candidate and runs hosted checks once behind the backend', () => {
+test('the coordinated workflow publishes the exact candidate and runs critical checks behind the backend', () => {
   assert.match(staging, /group: staging-backend-deploy/);
   assert.match(staging, /git push --force-with-lease/);
   const writer=staging.slice(staging.indexOf('  publish-preview:'),staging.indexOf('  deploy:'));

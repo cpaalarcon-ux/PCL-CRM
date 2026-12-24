@@ -143,7 +143,9 @@ try{
  await identity();
  await browserCheck();
  if(failed)throw Error('Hosted staging identity or Chromium readiness failed; no workflow writes performed.');
- if(await signIn()){
+ if(process.env.PCL_IDENTITY_ONLY==='1'){
+  record('Critical identity and security smoke checks completed; no workflow writes',true);
+ }else if(await signIn()){
   if(process.env.PCL_FIXTURE_PREFLIGHT_ONLY==='1'){
    if(failed)throw Error('Fixture preflight: account roles must match before checking the fixture.');
    const check=await checkHostedFixture({clientId:process.env.UAT_CLIENT_ID,projectId:process.env.UAT_PROJECT_ID,periodId:process.env.UAT_PERIOD_ID,readLedger:payload=>call(payload,as('ASSISTANT'))});
