@@ -10,6 +10,7 @@ import {failureReasonFor} from './safe-failure-reason.mjs';
 import {requirePublishedStagingIdentity,requireStagingPreviewRef} from './published-staging-identity.mjs';
 import {limits,performanceLimit} from './uat-performance-limits.mjs';
 
+const criticalOnly=process.env.PCL_CRITICAL_ONLY==='1';
 const roles=['PARTNER','MANAGER','SUPERVISOR','ASSISTANT','INTERN'];
 const {page:pageURL,api,key,file,isolated}=stagingTarget();
 const origin=new URL(pageURL).origin;
@@ -51,6 +52,27 @@ for(const role of roles){
   const landing=await post({action:'workspace_landing',defer_my_work:true},login.access_token);
   if(landing.me?.category_code!==role||landing.uat_client_scope!==true||!landing.access_context?.scope_stamp||!landing.me.allowed_areas?.length)
    throw Error('UAT role or scope mismatch');
+  if(criticalOnly){
+   const denied=[{action:'workspace_record',kind:'document',record_id:'00000000-0000-4000-8000-000000000000'}];
+   if(role==='INTERN')denied.push({action:'tax_calendar_read',month:'2026-12'});
+   if(!['PARTNER','MANAGER'].includes(role))denied.push({action:'workspace_section',section:'finance_registers'},{action:'workspace_section',sections:['timesheet_register','finance_registers']},{action:'workspace_section',section:'finance_registers',kind:'invoice_page',page:0});
+   for(const payload of denied){
+    const r=await fetch(api,{method:'POST',headers:{'Content-Type':'application/json',apikey:key,Origin:origin,Authorization:'Bearer '+login.access_token,'x-erp-activity-age-ms':'0'},body:JSON.stringify(payload),signal:AbortSignal.timeout(20000)});
+    if(![403,404].includes(r.status))throw Error('Restricted read did not fail closed');
+   }
+   if(['ASSISTANT','MANAGER','PARTNER'].includes(role)){
+    const followups=await post({action:'communication_followup_list'},login.access_token);
+    if(!Array.isArray(followups.items))throw Error('Follow-up list response invalid');
+    if(!isolated){
+     const projectId=process.env.UAT_PROJECT_ID,clientId=process.env.UAT_CLIENT_ID;
+     if(!projectId||!clientId)throw Error('Fictional ledger fixture not configured');
+     const ledger=await post({action:'ledger_periods',project_id:projectId},login.access_token);
+     if(!Array.isArray(ledger.periods)||!ledger.periods.length||ledger.periods.some(p=>p.project_id!==projectId||p.client_id!==clientId))throw Error('Fictional ledger scope invalid');
+    }
+   }
+   console.log('PASS critical restricted reads '+role);
+  }
+  if(criticalOnly)await post({action:'logout'},login.access_token);
   console.log('UAT ACCOUNT HEALTH PASS '+role);
  }catch{throw Error('UAT account health check failed: '+role);}
 }
@@ -126,7 +148,7 @@ let saveMeasured=false;
 async function measureFictionalYearSave(){
   const context=await browser.newContext({serviceWorkers:'block'}),page=await context.newPage();
   const fixture=yearFixture;
-  let phase='staging identity',writes=0,writeAuthorized=false;
+  let phase='staging identity',writes=0;
   const isAction=(r,action)=>r.ok()&&r.url()===api&&r.request().method()==='POST'&&r.request().postDataJSON()?.action===action;
   const overlaps=p=>String(p.starts_on).slice(0,10)<=fixture.ends&&String(p.ends_on).slice(0,10)>=fixture.starts;
   // Failure evidence only: action names, timings, status and diagnostic IDs. A request
@@ -153,10 +175,7 @@ async function measureFictionalYearSave(){
       if(route.request().method()==='POST'){
         const p=route.request().postDataJSON();
         if(p?.action==='ledger_period_create'){
-          if(!writeAuthorized||writes!==0||p.project_id!==fixture.projectId||p.starts_on!==fixture.starts||p.ends_on!==fixture.ends){
-            console.error('UAT year guard refused unexpected write');return route.abort('blockedbyclient');
-          }
-          writes++;writeAuthorized=false;
+          console.error('UAT year guard refused financial-year write');return route.abort('blockedbyclient');
         }
       }
       return route.continue();
@@ -219,38 +238,7 @@ async function measureFictionalYearSave(){
       console.log('PASS prior one-time staging save '+yearSaveEvidence.ms+'ms (verified run '+(yearSaveEvidence.run||yearSaveEvidence.job)+'); unchanged save-critical code, exact independent current read-back; no repeated write.');
       return;
     }
-    phase='one-time authorised 2030 save';
-    if(isolated||!candidateRequired||process.env.GITHUB_ACTIONS!=='true')throw Error('New year write requires the exact published CI staging candidate');
-    await requirePublishedCandidate();
-    await requireBrowserIdentity(page);
-    const savedResponse=page.waitForResponse(r=>r.url()===api&&r.request().method()==='POST'&&r.request().postDataJSON()?.action==='ledger_period_create',{timeout:30000});
-    savedResponse.catch(()=>{});
-    writeAuthorized=true;
-    const started=performance.now();
-    await page.locator('#editorSave').click({timeout:10000});
-    const saved=await savedResponse;
-    console.log('UAT fictional year create HTTP '+saved.status());
-    if(!saved.ok()||writes!==1)throw Error('Authorised year create did not succeed exactly once');
-    const savedPeriod=await saved.json();
-    await page.locator('#editor[open] #editorTitle').filter({hasText:/^Client year created$/}).waitFor({timeout:30000});
-    const ms=Math.round(performance.now()-started);
-    phase='independent read-back of the one-time save';
-    const verified=await page.evaluate(async ({api,key,fixture})=>{
-      const session=JSON.parse(localStorage.getItem('pcl-staff-session-v2')||'null');
-      if(!session?.access_token)return null;
-      const res=await fetch(api,{method:'POST',headers:{'Content-Type':'application/json',apikey:key,Authorization:'Bearer '+session.access_token,'x-erp-activity-age-ms':'0'},body:JSON.stringify({action:'ledger_periods',project_id:fixture.projectId})});
-      if(!res.ok)return {status:res.status};
-      const data=await res.json(),periods=data.periods||[];
-      const overlap=periods.filter(p=>String(p.starts_on).slice(0,10)<=fixture.ends&&String(p.ends_on).slice(0,10)>=fixture.starts);
-      const sorted=periods.slice().sort((a,b)=>String(a.starts_on).localeCompare(String(b.starts_on)));
-      return {status:res.status,exact:overlap.length===1&&overlap[0].client_id===fixture.clientId&&overlap[0].project_id===fixture.projectId&&String(overlap[0].starts_on).slice(0,10)===fixture.starts&&String(overlap[0].ends_on).slice(0,10)===fixture.ends,periodId:overlap[0]?.period_id,nonOverlapping:!sorted.some((p,i)=>i>0&&String(p.starts_on).slice(0,10)<=String(sorted[i-1].ends_on).slice(0,10)),latest:String(data.client?.latest_client_period_end).slice(0,10)===fixture.ends};
-    },{api,key,fixture});
-    if(!verified?.exact||!verified.nonOverlapping||!verified.latest||verified.periodId!==savedPeriod.period_id||writes!==1)throw Error('Independent year read-back did not match the saved record');
-    const evidence={ms,commit:release.commit,writes,readback:true,run:process.env.GITHUB_RUN_ID,...saveCriticalIdentity()};
-    console.log('UAT YEAR SAVE EVIDENCE '+JSON.stringify(evidence));
-    timing('PARTNER','save','fictional client financial year',ms);
-    saveMeasured=ms<limits.save;
-    if(saveMeasured&&runtimeEvidenceFile)fs.writeFileSync(runtimeEvidenceFile,JSON.stringify(evidence),{flag:'wx',mode:0o600});
+    throw Error('Existing 2030 record missing; this check is read-only and must not recreate it');
   }catch(e){
     failed=true;const failedAt=Date.now();
     console.error('FAIL fictional client-year read-back: '+phase+'; permitted writes '+writes+'; no further write attempted; reason '+JSON.stringify(safeFailureReason(e)));
@@ -259,7 +247,7 @@ async function measureFictionalYearSave(){
 }
 try {
   await measureFictionalYearSave();
-  for(const role of roles){
+  for(const role of (criticalOnly?[]:roles)){
     const context=await browser.newContext({serviceWorkers:'block'});
     const page=await context.newPage();
     let injectScopeMismatch=false,stage='sign-in',errors=0,landingAttempts=0,logins=0,injectLandingFailure=false,workspaceReads=0,sectionReads=0,chatLists=0,chatBadges=0,publicReleaseReads=0;
@@ -956,7 +944,7 @@ UAT627,Fictional Messenger attachment
     }finally{await context.close();}
   }
 } finally {await browser.close();if(out)fs.rmSync(out,{recursive:true,force:true});}
-if(!isolated){await requirePublishedCandidate();console.log('PASS exact published staging identity rechecked after five-role testing.');}
+if(!isolated){await requirePublishedCandidate();console.log(criticalOnly?'PASS exact published staging identity rechecked after critical verification.':'PASS exact published staging identity rechecked after five-role testing.');}
 if(!saveMeasured){console.error('RELEASE BLOCKED: authorised fictional year save/read-back latency not verified; do not repeat a created year.');failed=true;}
 // The temporary waiver does not change role, link, permission or financial-year save gates.
 // Any failure keeps the release blocked; the owner approved release once they all pass (19 Dec 2026).
@@ -964,7 +952,7 @@ if(!failed){
  const response=await fetch(api,{method:'POST',headers:{'Content-Type':'application/json',apikey:key,Origin:origin},body:JSON.stringify({action:'release_info'}),signal:AbortSignal.timeout(15000)});
  const info=await response.json();
  if(!response.ok||info.commit!==release.commit||info.build!==release.build)throw Error('Staging backend changed during the role run.');
- console.log('RELEASE GATE PASSED: five roles, saved links, permissions and financial-year save passed on '+release.commit+'; waived performance overruns: '+waivedPerformanceCount+'.');
+ console.log((criticalOnly?'CRITICAL VERIFICATION PASSED: five role identities, restricted reads and historical financial-year proof on ':'HOSTED DIAGNOSTIC PASSED: five roles, saved links, permissions and financial-year save on ')+release.commit+'; waived performance overruns: '+waivedPerformanceCount+'.');
 }
 if(failed)process.exitCode=1;
 
