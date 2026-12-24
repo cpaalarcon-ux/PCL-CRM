@@ -436,6 +436,11 @@ jobs:
           # Reuse independently measured one-time evidence only inside this exact CI job.
           export PCL_YEAR_EVIDENCE_FILE="$RUNNER_TEMP/pcl-uat-year-evidence.json"
           export PCL_YEAR_UPSTREAM_FILE="$RUNNER_TEMP/pcl-upstream-year-proof/pcl-uat-year-evidence.json"
+          # Check the fictional ledger fixture before the three long acceptance rounds.
+          # This performs ledger reads only and never repairs records or widens access.
+          if [ "$PCL_CONTROL_PR" = '630' ]; then
+            PCL_FIXTURE_PREFLIGHT_ONLY=1 node scripts/hosted-uat.mjs
+          fi
           for ((run=1; run<=PCL_FIVE_ROLE_RUNS; run++)); do
             echo "Five-role acceptance run $run of $PCL_FIVE_ROLE_RUNS"
             node scripts/hosted-role-access.mjs
