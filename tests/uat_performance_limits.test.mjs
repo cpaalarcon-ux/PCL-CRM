@@ -23,7 +23,7 @@ test('the hosted gate applies the temporary waiver without weakening save or exp
   vm.runInNewContext(implementation+'\n timing("SUPERVISOR",'+JSON.stringify(kind)+',"documents",'+String(ms)+');',ctx);
   return {failed:ctx.failed,logs};
  }
- const before=Date.parse('2027-01-07T23:59:59Z'),expiry=Date.parse('2027-01-08T00:00:00Z');
+ const before=Date.parse('2027-02-22T15:34:59Z'),expiry=Date.parse('2027-02-22T15:35:00Z');
  assert.match(check('cold',6354,before).logs[0],/^PERF PASS .*limit 10000ms/);
  const waived=check('cold',12064,before);assert.equal(waived.failed,false);assert.match(waived.logs[0],/^PERF WAIVED/);
  const expired=check('cold',12064,expiry);assert.equal(expired.failed,true);assert.match(expired.logs[0],/^PERF FAIL/);

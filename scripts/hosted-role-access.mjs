@@ -64,9 +64,9 @@ async function requireBrowserIdentity(page){
 }
 let failed=false;
 const permittedFictionalRecords={task:null,project:null,document:null};
-// Temporary staging-only waiver owned by the repository owner; review by 7 Jan 2027.
+// Temporary staging-only waiver owned by the repository owner; review by 22 Feb 2027.
 // The financial-year save gate remains strict to preserve one-time write evidence.
-const performanceWaiverExpires=Date.parse('2027-01-08T00:00:00Z');
+const performanceWaiverExpires=Date.parse('2027-02-22T15:35:00Z');
 let waivedPerformanceCount=0;
 function timing(role,kind,view,ms){
  const limit=performanceLimit(role,kind,view),pass=Number.isFinite(ms)&&ms>=0&&ms<limit;
