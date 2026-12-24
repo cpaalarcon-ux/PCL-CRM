@@ -1,0 +1,53 @@
+name: Check fictional UAT Assistant fixture
+on:
+  pull_request:
+    branches: [claude/project-thread-579nfw]
+    types: [opened, synchronize, reopened]
+permissions: {}
+jobs:
+  fixture-check:
+    if: github.event.pull_request.number == 662 && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    env:
+      UAT_ASSISTANT_LOGIN: ${{ secrets.UAT_ASSISTANT_LOGIN }}
+      UAT_ASSISTANT_PASSWORD: ${{ secrets.UAT_ASSISTANT_PASSWORD }}
+      UAT_PROJECT_ID: ${{ vars.UAT_PROJECT_ID }}
+    steps:
+      - name: Verify fictional account and read access
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          const api='https://yfjiculexbzpkvtapudk.supabase.co/functions/v1/staff-workspace-v12';
+          const headers={'Content-Type':'application/json',Origin:'https://uat-staging-candidate.pcl-crm.pages.dev',apikey:'sb_publishable_ibWMisivJ2reyfJl1eHP9A_HFuFY3Hc'};
+          async function request(body,token) {
+            const r=await fetch(api,{method:'POST',headers:{...headers,...(token?{Authorization:'Bearer '+token}:{})},body:JSON.stringify(body),signal:AbortSignal.timeout(20000)});
+            return {status:r.status,body:await r.json().catch(()=>({}))};
+          }
+          let token;
+          try {
+            if(!process.env.UAT_ASSISTANT_LOGIN||!process.env.UAT_ASSISTANT_PASSWORD) throw Error('Fictional Assistant credentials are unavailable.');
+            if(process.env.UAT_PROJECT_ID!=='5de54ecc-7972-40d4-8ab9-1de0b5b950f1') throw Error('Configured project changed; stop and reconcile.');
+            const login=await request({action:'login',login_id:process.env.UAT_ASSISTANT_LOGIN,password:process.env.UAT_ASSISTANT_PASSWORD});
+            if(login.status!==200||!login.body.access_token) throw Error('Fictional Assistant sign-in failed.');
+            token=login.body.access_token;
+            const actor=await request({action:'workspace_context'},token);
+            if(actor.status!==200||actor.body.category_code!=='ASSISTANT') throw Error('Could not verify an active Assistant account.');
+            const ep018=actor.body.staff_id==='d58c013b-5d9c-4c62-a5d0-44352483d2a9';
+            const ep013=actor.body.staff_id==='f041fc13-0fe5-4acc-84c6-8b47a785a6d2';
+            console.log('Fictional Assistant is EP018:',ep018);
+            console.log('Fictional Assistant is EP013:',ep013);
+            if(!ep018&&!ep013) {console.log('Account did not match either identified fictional Assistant; investigation must stop.'); process.exitCode=1;}
+            else {
+              const ledger=await request({action:'ledger_periods',project_id:process.env.UAT_PROJECT_ID},token);
+              console.log('Fictional project ledger read HTTP status:',ledger.status);
+              if(ledger.status!==200) process.exitCode=1;
+            }
+          } catch(e) {
+            console.log('Diagnostic failed:', e.message);
+            process.exitCode=1;
+          } finally {
+            if(token) await request({action:'logout'},token).catch(()=>{console.log('Diagnostic logout failed.');process.exitCode=1;});
+          }
+          NODE
