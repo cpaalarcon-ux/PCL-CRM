@@ -81,8 +81,9 @@ test('KRA case progress: stages, submission rules, contact log, timeline, Partne
  await assert.rejects(ka('ASSISTANT',{...submit,revision:await rv(),submitted_at:'tomorrow morning'}),/Enter the date and time/);
  await assert.rejects(ka('ASSISTANT',{...submit,revision:await rv(),submitted_at:'2999-01-01T09:30'}),/cannot be in the future|between the date received and today/);
  await assert.rejects(q('ASSISTANT',`update erp_private.kra_cases set status='Responded',responded_on=$2 where case_id=$1`,[c1,D(0)]),/Record the submission date and time/,'no details, no submission');
- const today=T0;
- await ka('ASSISTANT',{...submit,revision:await rv(),submitted_at:`${today}T00:05`});
+ // Midnight Nairobi is never in the future, including runs just after midnight.
+ const today=T0, todayAtMidnight=`${today}T00:00`;
+ await ka('ASSISTANT',{...submit,revision:await rv(),submitted_at:todayAtMidnight});
  let r1=await rd('MANAGER',c1);
  assert.deepEqual([r1.case.status,r1.progress.stage,r1.progress.submission_channel,r1.progress.submission_reference],['Responded','Submitted to KRA','iTax portal','ITAX-ACK-99887']);
  assert.equal((await row(c1)).responded_on,today);
@@ -102,7 +103,7 @@ test('KRA case progress: stages, submission rules, contact log, timeline, Partne
  await q('MANAGER',`update erp_private.kra_case_progress set submission_reference='ITAX-ACK-99887-A' where case_id=$1`,[c1]);
  // ---- 6. the contact log --------------------------------------------------------------------------------------------------------------------------------
  const ev={action:'kra_event_add',case_id:c1,kind:'Call',participants:'KRA officer, Ms Fictional',summary:'Asked when the review of the response will finish.'};
- await ka('ASSISTANT',{...ev,revision:1,happened_at:`${today}T00:10`});
+ await ka('ASSISTANT',{...ev,revision:1,happened_at:todayAtMidnight});
  const last=(await evs(c1)).find(e=>e.kind==='Call');assert.deepEqual([last.kind,last.recorded_by],['Call',AST]);
  await assert.rejects(ka('ASSISTANT',{...ev,revision:1,kind:'Stage'}),/Choose a valid option/);
  await assert.rejects(q('ASSISTANT',`insert into erp_private.kra_case_events(case_id,kind,summary) values($1,'Stage','Pretend')`,[c1]),/Staff add emails, calls/);
@@ -117,7 +118,7 @@ test('KRA case progress: stages, submission rules, contact log, timeline, Partne
  // ---- 7. return to open, then close ----------------------------------------------------------------------------------------------------------------
  await ka('MANAGER',{action:'kra_return',case_id:c1,revision:await rv2(),note:'KRA wants a corrected schedule before it will review.'});
  assert.equal(await stageOf(c1),'In progress');assert.match((await evs(c1)).at(-1).summary,/^Returned to open: KRA wants a corrected schedule/);
- await ka('ASSISTANT',{...submit,revision:await rv2(),submission_reference:'ITAX-ACK-99999',submitted_at:`${today}T00:20`});
+ await ka('ASSISTANT',{...submit,revision:await rv2(),submission_reference:'ITAX-ACK-99999',submitted_at:todayAtMidnight});
  await ka('PARTNER',{action:'kra_close',case_id:c1,revision:await rv2()});
  assert.equal(await stageOf(c1),'Resolved');assert.equal((await evs(c1)).at(-1).summary,'Approved and closed by a Partner');
  await assert.rejects(ka('ASSISTANT',{...ev,revision:1}),/is closed|can no longer change/);
@@ -126,7 +127,7 @@ test('KRA case progress: stages, submission rules, contact log, timeline, Partne
  const cOver=await log('MANAGER',A,{dl:D(-2),rc:D(-5),nd:D(-6),ref:'KRA/DASH/OVER'}),cSoon=await log('MANAGER',A,{dl:D(3),ref:'KRA/DASH/SOON'}),cLater=await log('MANAGER',A,{dl:D(40),ref:'KRA/DASH/LATER'});
  await ka('MANAGER',{action:'kra_request_add',case_id:cSoon,revision:(await rd('MANAGER',cSoon)).case.revision,description:'Bank statements for 2025'});
  const cWait=await log('MANAGER',A,{dl:D(25),ref:'KRA/DASH/WAIT'});
- await ka('MANAGER',{...submit,case_id:cWait,revision:(await rd('MANAGER',cWait)).case.revision,submission_reference:'ITAX-ACK-00001',submitted_at:`${today}T00:15`});
+ await ka('MANAGER',{...submit,case_id:cWait,revision:(await rd('MANAGER',cWait)).case.revision,submission_reference:'ITAX-ACK-00001',submitted_at:todayAtMidnight});
  const cNoOwner=await log('MANAGER',E,{dl:D(4),ref:'KRA/DASH/NOOWNER'});
  assert.match((await tx`select detail from erp_private.kra_compliance_flags where case_id=${cNoOwner} and flag_code='E'`)[0].detail,/No one is assigned to it\./,'a case with no task owner says so');
  const dash=(await ka('MANAGER',{action:'kra_dashboard'})).dashboard;
@@ -138,3 +139,4 @@ test('KRA case progress: stages, submission rules, contact log, timeline, Partne
  assert.ok(!cols.some(c=>/rate|penalt|interest|days_allowed/i.test(c)),'no tax rate, penalty or statutory day count is stored');
  assert.equal((await ka('MANAGER',{action:'kra_settings_read'})).settings.find(s=>s.setting_key==='escalation_days').rule_status,'Suggested' ? 'Suggested':'x');
 });
+

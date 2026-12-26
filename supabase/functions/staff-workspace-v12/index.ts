@@ -57,7 +57,7 @@ import {purchaseLedgerAction} from './purchase-ledger-actions.ts';
 import {taxConfigAction} from './tax-config-actions.ts';
 import {readClientActivityPage,readTimesheetPage,readCommunicationPage,readWorkspace,readWorkspaceLanding,readWorkspaceHistory,readWorkspaceCoreSection,readWorkspaceDocumentPage,readWorkspaceLeadPage,readWorkspaceTaxCasePage,readSupervisorLeadClientIds,readPagedWorkspaceProjects} from './workspace-read.ts';
 import {readWorkspaceAccessContext} from './workspace-access-context.ts';
-import {workspaceModules,measureWorkspaceRead} from './workspace-read-performance.mjs';
+import {workspaceModules,measureWorkspaceRead,workspaceTraceAction,createWorkspaceReadTrace} from './workspace-read-performance.mjs';
 import {workspaceSections,workspaceReadSection,workspaceReadBatch,sectionAllowed,financeSectionPayload,sectionSuitePayload,HISTORY_DATA,CORE_DATA} from './workspace-section-data.mjs';
 import {setupLinkState,setupLinkMessages} from './setup-link-rules.mjs';
 import {managerResetTargets} from './manager-reset-targets.mjs';
@@ -144,7 +144,7 @@ import {masterImport} from './master-import.ts';
 import {applyLegalStructure,requireRightChart,classifyClientsAction} from './legal-structure-actions.ts';
 import { createClient } from 'supabase';
 import postgres from 'postgres';
-import { HttpError,fail,text,uuid,choice,date,password,login,revision,staffInput,fileType,allowedOrigin,sectors,statuses,documentObjectKey,assertDocumentLinks } from './validation.mjs';
+import { HttpError,fail,text,uuid,choice,date,password,login,revision,staffInput,fileType,allowedOrigin,workspaceOrigins,sectors,statuses,documentObjectKey,assertDocumentLinks } from './validation.mjs';
 import {clientFilingPrefix} from './engagement-setup-rules.mjs';
 import {amlReportAction} from './aml-report-actions.ts';
 import {clientScopeAction} from './client-scope-actions.ts';
@@ -191,11 +191,13 @@ function sendQueuedPushes(){
 // Where this environment's web app lives. Staging keeps its address as the default; any other project must set PCL_SITE_ORIGIN
 // (and PCL_ALLOWED_ORIGINS), otherwise setup links are refused and no browser origin is allowed.
 const IS_STAGING_PROJECT=url==='https://yfjiculexbzpkvtapudk.supabase.co';
+// No request tracing on production. The second exact URL is the existing isolated UAT branch.
+const WORKSPACE_TRACE_STAGING=IS_STAGING_PROJECT||url==='https://hvtgweqbkhkqfzcujvfe.supabase.co';
 const SITE_ORIGIN=(Deno.env.get('PCL_SITE_ORIGIN')||(IS_STAGING_PROJECT?'https://backend-staging-foundation.pcl-crm.pages.dev':'')).replace(/\/+$/,'');
 const SETUP_BASE=SITE_ORIGIN?SITE_ORIGIN+(IS_STAGING_PROJECT?'/staff-pilot.html':'/staff'):'';
 const PARTNER_RECOVERY=partnerRecoveryConfig(name=>Deno.env.get(name),SITE_ORIGIN,IS_STAGING_PROJECT);
 const ORIGINS=(Deno.env.get('PCL_ALLOWED_ORIGINS')||'').split(',').map(x=>x.trim()).filter(Boolean);
-const ORIGIN_LIST:string[]|null=ORIGINS.length?ORIGINS:(IS_STAGING_PROJECT?null:[]);
+const ORIGIN_LIST:string[]=workspaceOrigins(ORIGINS,IS_STAGING_PROJECT);
 const sha=async(s:string|Uint8Array)=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',typeof s==='string'?new TextEncoder().encode(s).buffer:new Uint8Array(s).buffer))).map(x=>x.toString(16).padStart(2,'0')).join('');
 const nonce=()=>Array.from(crypto.getRandomValues(new Uint8Array(32))).map(x=>x.toString(16).padStart(2,'0')).join('');
 const decode=(jwt:string)=>JSON.parse(atob(jwt.split('.')[1].replace(/-/g,'+').replace(/_/g,'/')));
@@ -227,23 +229,32 @@ async function refreshSession(req:Request,p:any){
  if(!rows.length){await admin.auth.admin.signOut(session.access_token,'local');fail(401,'Your session is inactive or expired. Please sign in again.');}
  return sessionReply(session);
 }
-async function identity(req:Request){
+async function identity(req:Request,trace:any=null){
  const jwt=(req.headers.get('authorization')||'').replace(/^Bearer /,'');
  if(!jwt||jwt.length>5000)fail(401,'Sign in to continue.');
- const {data,error}=await admin.auth.getUser(jwt);
+ const getUser=()=>admin.auth.getUser(jwt);
+ const {data,error}=await (trace?trace.measure('auth_user',getUser):getUser());
  if(error||!data.user)fail(401,'Your session has expired. Sign in again.');
  const claims=decode(jwt);
  if(claims.sub!==data.user.id||!claims.session_id)fail(401,'Invalid session.');
- const rows=await sql`select * from erp_private.touch_session(${claims.session_id}::uuid,${data.user.id}::uuid,${activityAge(req)}::integer)`;
+ const touch=()=>sql`select * from erp_private.touch_session(${claims.session_id}::uuid,${data.user.id}::uuid,${activityAge(req)}::integer)`;
+ const rows=await (trace?trace.measure('session_touch',touch):touch());
  if(!rows.length)fail(401,'Your session is inactive or expired. Sign in again.');
- return {jwt,claims,activity_age_ms:activityAge(req)};
+ return {jwt,claims,activity_age_ms:activityAge(req),trace};
 }
 async function scoped(id:any,work:(tx:any,a:any)=>Promise<any>){
+ const trace=id.trace,queued=performance.now();
  return await sql.begin(async tx=>{
-  await tx`set local role erp_api`;
-  await tx`select set_config('request.jwt.claims',${JSON.stringify(id.claims)},true)`;
-  const [a]=await tx`select (erp_private.actor()).*`;
+  trace?.record('scoped_connection',performance.now()-queued,true);
+  const claims=async()=>{
+   await tx`set local role erp_api`;
+   await tx`select set_config('request.jwt.claims',${JSON.stringify(id.claims)},true)`;
+  };
+  await (trace?trace.measure('scoped_claims',claims):claims());
+  const actor=()=>tx`select (erp_private.actor()).*`;
+  const [a]=await (trace?trace.measure('scoped_actor',actor):actor());
   if(!a?.staff_id)fail(401,'Your account is not active.');
+  trace?.setRole(a.category_code);
   return work(tx,a);
  });
 }
@@ -636,7 +647,7 @@ async function action(id:any,p:any){
  }
  return scoped(id,async(tx,a)=>{
   if(p.action==='workspace_landing'){
-   const {landing:landingData,...access}=await measureWorkspaceRead(a.category_code,'landing_context',()=>readWorkspaceAccessContext(tx,a,true));
+   const {landing:landingData,...access}=await measureWorkspaceRead(a.category_code,'landing_context',()=>readWorkspaceAccessContext(tx,a,true),{trace:id.trace});
    const landing=await readWorkspaceLanding(tx,a,typeof p.firm_id==='string'?p.firm_id:undefined,landingData,p.defer_my_work===true);
    return {...landing,access_context:{...access,commit:release.commit,build:release.build}};
   }
@@ -709,7 +720,7 @@ async function action(id:any,p:any){
     }
    }catch{fail(400,'Invalid workspace section.');}
    const section=sections[0];
-   const access=await readWorkspaceAccessContext(tx,a),off=access.restricted_rights,areas=access.allowed_areas;
+   const access=await measureWorkspaceRead(a.category_code,'section_context',()=>readWorkspaceAccessContext(tx,a),{trace:id.trace}),off=access.restricted_rights,areas=access.allowed_areas;
    if(sections.some(key=>!sectionAllowed(key,a.category_code,areas,off)))deny();
    const context={section,...access,commit:release.commit,build:release.build};
    if(contextOnly)return context;
@@ -733,7 +744,7 @@ async function action(id:any,p:any){
       return {...part,suite:financeSectionPayload(filterActionWorkspace({suite},off).suite)};
      }
      if(Object.hasOwn(CORE_DATA,key)){
-      const core=await measureWorkspaceRead(a.category_code,key,()=>readWorkspaceCoreSection(tx,key,areas,off));
+      const core=await measureWorkspaceRead(a.category_code,key,()=>readWorkspaceCoreSection(tx,key,areas,off,null,a));
       const safe=scoped({...await ref(),...core});
       return {...part,core:Object.fromEntries(CORE_DATA[key].map((field:string)=>[field,safe[field]||[]]))};
      }
@@ -752,8 +763,8 @@ async function action(id:any,p:any){
     const client=p.client_id==null?null:uuid(p.client_id),project=p.project_id==null?null:uuid(p.project_id);
     if(client&&project||!Number.isInteger(page)||page<0||page>10000||typeof query!=='string'||query.length>150)fail(400,'Invalid invoice page or search.');
     if(off.includes('invoice.view')||firm&&!access.firm_ids.includes(firm))deny();
-    const prior=!off.includes('priorbilling.view')&&(await tx`select erp_private.prior_billing_reader() ok`)[0]?.ok===true;
-    const result=await measureWorkspaceRead(a.category_code,'finance_invoice_page',()=>readFinanceInvoicePage(tx,{page,query,firm,client,project,prior,receipts:!off.includes('receipt.view'),credits:!off.includes('creditnote.view'),clientNames:areas.includes('clients')&&!off.includes('client.view')}));
+    const prior=!off.includes('priorbilling.view')&&(await measureWorkspaceRead(a.category_code,'prior_billing_access',()=>tx`select erp_private.prior_billing_reader() ok`,{trace:id.trace}))[0]?.ok===true;
+    const result=await measureWorkspaceRead(a.category_code,'finance_invoice_page',()=>readFinanceInvoicePage(tx,{page,query,firm,client,project,prior,receipts:!off.includes('receipt.view'),credits:!off.includes('creditnote.view'),clientNames:areas.includes('clients')&&!off.includes('client.view')}),{trace:id.trace});
     return {...context,invoice_page:{...result,firm_id:firm,client_id:client,project_id:project,query}};
    }
    if(section==='finance_registers'&&p.kind==='finance_page'){
@@ -761,9 +772,9 @@ async function action(id:any,p:any){
     const client=p.client_id==null?null:uuid(p.client_id),project=p.project_id==null?null:uuid(p.project_id);
     if(client&&project||typeof register!=='string'||!Object.hasOwn(financeRegisterRights,register)||!Number.isInteger(page)||page<0||page>10000||typeof query!=='string'||query.length>150)fail(400,'Invalid Finance register page or search.');
     if(off.includes(financeRegisterRights[register])||firm&&!access.firm_ids.includes(firm))deny();
-    const previous=['receipts','credit_notes'].includes(register)&&!off.includes('priorbilling.view')&&(await tx`select erp_private.prior_billing_reader() ok`)[0]?.ok===true;
+    const previous=['receipts','credit_notes'].includes(register)&&!off.includes('priorbilling.view')&&(await measureWorkspaceRead(a.category_code,'prior_billing_access',()=>tx`select erp_private.prior_billing_reader() ok`,{trace:id.trace}))[0]?.ok===true;
     const names=areas.includes('clients')&&!off.includes('client.view');
-    const result=await measureWorkspaceRead(a.category_code,'finance_register_page',()=>readFinanceRegisterPage(tx,{page,query,firm,client,project,register,previous,names,invoiceReferences:!off.includes('invoice.view')}));
+    const result=await measureWorkspaceRead(a.category_code,'finance_register_page',()=>readFinanceRegisterPage(tx,{page,query,firm,client,project,register,previous,names,invoiceReferences:!off.includes('invoice.view')}),{trace:id.trace});
     return {...context,finance_page:{...result,firm_id:firm,client_id:client,project_id:project,query,register}};
    }
    if(section==='finance_registers'){
@@ -881,7 +892,7 @@ async function action(id:any,p:any){
     return {...context,core:{documents:result.documents},document_page:{page,page_size:25,kind,firm_id:firmId,client_id:client,project_id:project,query,total:result.total,has_more:result.has_more}};
    }
    if(Object.hasOwn(CORE_DATA,section)){
-    const core=await measureWorkspaceRead(a.category_code,section,()=>readWorkspaceCoreSection(tx,section,areas,off));
+    const core=await measureWorkspaceRead(a.category_code,section,()=>readWorkspaceCoreSection(tx,section,areas,off,null,a));
     const ref=['PARTNER','MANAGER'].includes(a.category_code)?{}:await readWorkspaceHistory(tx,a,'scope_only');
     const safe=filterActionWorkspace(scopeWorkspaceRecords(filterWorkspaceAccess({me:{},...ref,...core,suite:{}},areas),a.category_code,a.staff_id),off);
     return {...context,core:Object.fromEntries(CORE_DATA[section].map((key:string)=>[key,safe[key]||[]]))};
@@ -896,7 +907,7 @@ async function action(id:any,p:any){
   }
   if(p.action==='workspace'){
    let modules,sections;try{modules=workspaceModules(p.workspace_modules);sections=workspaceSections(p.workspace_sections);}catch{fail(400,'Invalid workspace module or section selection.');}
-   const measure=(phase:string,read:()=>Promise<any>)=>measureWorkspaceRead(a.category_code,phase,read);
+   const measure=(phase:string,read:()=>Promise<any>)=>measureWorkspaceRead(a.category_code,phase,read,{trace:id.trace});
    return measure('total',async()=>{
    const access=await measure('permissions',()=>readWorkspaceAccessContext(tx,a));const off=access.restricted_rights,areas=access.allowed_areas;
    const w=await measure('core_snapshot',()=>readWorkspace(tx,a,modules,areas,off,sections));
@@ -1100,6 +1111,7 @@ async function action(id:any,p:any){
   const workbook=await workbookAction(tx,a,p,admin.storage.from(BUCKET));if(workbook!==undefined)return workbook;
   if(p.action==='task_status'){
    const task=uuid(p.task_id),status=choice(p.status,statuses),reason=text(p.blocked_reason||'',1000,false);
+   if(a.category_code==='INTERN'&&(['Completed','Cancelled'].includes(status)||p.filing_date))fail(403,'Intern work requires independent review; submit for review instead.');
    if(status==='Blocked'&&!reason)fail(400,'Enter the reason the task is blocked.');
    if(['Waiting on client','Paused'].includes(status)&&reason.length<3)fail(400,status==='Paused'?'Say why the task is paused.':'Say what you are waiting for from the client.');
    const rev=revision(p.revision),filed=p.filing_date?date(p.filing_date):null;
@@ -1254,10 +1266,11 @@ Deno.serve(async(req:Request)=>{
  }
  if(req.method==='OPTIONS')return new Response(null,{status:204,headers});
  if(req.method!=='POST')return new Response(JSON.stringify({error:'Use POST.'}),{status:405,headers});
+ const requestStarted=performance.now();let trace:any=null,rateMs=0;
  try{
   if(Number(req.headers.get('content-length')||0)>11*1024*1024)fail(413,'The request is too large.');
   // One bucket per signed-in person (or per network address without a sign-in), not one bucket shared by the whole firm.
-  const rate=requestBucket(req.headers);await limit(rate.key,rate.max,sql,REQUEST_LIMIT_MESSAGE);
+  const rateStarted=performance.now(),rate=requestBucket(req.headers);await limit(rate.key,rate.max,sql,REQUEST_LIMIT_MESSAGE);rateMs=performance.now()-rateStarted;
   if(req.headers.get('content-type')?.startsWith('multipart/form-data')){
    const id=await identity(req);
    if(req.headers.get('x-erp-upload-kind')==='lead_document'){const form=await req.formData(),stored:string[]=[];await bucket();try{const result=await scoped(id,async(tx,a)=>{await requireStaffArea(tx,a,'leads');await requireActionRight(tx,a,{action:'lead_document_upload'});return leadDocumentUpload(tx,a,form,admin.storage.from(BUCKET),sha,stored);});return new Response(JSON.stringify(result),{headers});}catch(e){if(stored.length)await admin.storage.from(BUCKET).remove(stored);throw e;}}
@@ -1298,6 +1311,10 @@ Deno.serve(async(req:Request)=>{
   const body=await req.text();if(body.length>60000)fail(413,'The request is too large.');
   let p;try{p=JSON.parse(body);}catch{fail(400,'Invalid request.');}if(!p||typeof p!=='object')fail(400,'Invalid request.');
   if(body.length>30000&&p.action!=='settings_approval_batch_approve')fail(413,'The request is too large.');
+  if(WORKSPACE_TRACE_STAGING){
+   const traceAction=workspaceTraceAction(p);
+   try{if(traceAction){trace=createWorkspaceReadTrace(traceAction,{started:requestStarted});trace.record('rate_limit',rateMs,true);headers['X-PCL-UAT-Trace']=trace.id;}}catch{/* diagnostics only */}
+  }
   let result;
   // Public release identity: lets the website and checks confirm the server matches the page build.
   // When deployed from a pinned GitHub commit, the module URL carries that commit.
@@ -1308,7 +1325,7 @@ Deno.serve(async(req:Request)=>{
   else if(p.action==='request_partner_recovery')result=requestPartnerRecovery(p);
   else if(p.action==='refresh_session')result=await refreshSession(req,p);
   else{
-   const id=await identity(req);
+   const id=await identity(req,trace);
    if(p.action==='discussion_attachment_sweep'||p.action==='discussion_attachment_extend'||p.action==='discussion_attachment_keep'){
     const out=await scoped(id,async(tx,a)=>{
      await requireStaffArea(tx,a,'communications');
@@ -1332,11 +1349,18 @@ Deno.serve(async(req:Request)=>{
     const file=p.action==='lead_document_download'?await leadDocumentDownload(id,p):p.action==='reference_download'?await referenceDownload(id,p):p.action==='incoming_download'?await incomingDownload(id,p):p.action==='forensic_evidence_download'?await forensicDownload(id,p):await download(id,p);const h={...headers,'Content-Type':'application/octet-stream','Content-Disposition':`attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`};
     return new Response(file.blob,{headers:h});
    }
-   result=await action(id,p);
+   result=await (trace?trace.measure('action_total',()=>action(id,p)):action(id,p));
    if(['discussion_send','discussion_request_review'].includes(p.action)&&!result?.duplicate)sendQueuedPushes();
   }
-  return new Response(JSON.stringify(result),{headers});
+  const serializationStarted=performance.now(),responseBody=JSON.stringify(result);
+  trace?.record('response_serialization',performance.now()-serializationStarted,true);
+  const requestTrace=trace?.finish(true);
+  // Staging-only fixed phase durations, suitable for a redacted browser timing
+  // check. Do not include the opaque correlation ID, user or record metadata.
+  if(requestTrace)headers['Server-Timing']=requestTrace.phases.map((phase:any)=>phase.phase+';dur='+phase.elapsed_ms).join(', ');
+  return new Response(responseBody,{headers});
  }catch(e:any){
+  trace?.finish(false);
   let status=e instanceof HttpError?e.status:500,message=e instanceof HttpError?e.message:'The request could not be completed. Try again or ask your Manager.';
   if(e.code==='42501'){status=403;message='This record or action is not available to your account.';}
   if(e.code==='40001'){status=409;message='This record changed. Refresh before trying again.';}

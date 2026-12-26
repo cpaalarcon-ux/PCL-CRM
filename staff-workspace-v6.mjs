@@ -93,6 +93,7 @@ export function createWorkspaceUI(ctx){
   }
   const projectDetailStatus=pid=>{const error=projectDetailsErrors.get(pid);return error?`<p class='info'>${esc(error.message)} <button type='button' data-v6='project-detail-retry'>Retry</button></p>`:`<p class='muted'>Loading all authorised project tasks…</p>`;};
   async function ensureProjectDetail(pid){
+   if(d().me.category_code==='INTERN')return;
    if(!pid||projectDetailsLoaded.has(pid)||projectDetailsPending.has(pid))return;
    const epoch=detailEpoch,token={};projectDetailsPending.set(pid,token);projectDetailsErrors.delete(pid);
    try{
@@ -103,6 +104,7 @@ export function createWorkspaceUI(ctx){
    finally{if(epoch===detailEpoch&&projectDetailsPending.get(pid)===token){projectDetailsPending.delete(pid);ctx.render();}}
   }
   async function loadProjectHub(reset=false){
+   if(d().me.category_code==='INTERN')return;
    const selectedFirm=ctx.firm()||workFirm||'',year=workYear||today().slice(0,4),key=JSON.stringify({firm:selectedFirm,search:workSearch.trim(),show:workShow,year});
    if(reset||workHub.key!==key){workHub={key,items:[],snapshot_at:'',cursor:null,has_more:false,loaded:false,busy:false,error:'',serial:workHub.serial+1};}
    if(workHub.busy||(!reset&&workHub.loaded&&!workHub.has_more))return;
@@ -140,6 +142,11 @@ export function createWorkspaceUI(ctx){
   return kanban(groupColumns(tasks,stageOf,['Not started','Pending client documents','In progress','Pending supervisor review','Awaiting client approval','Ready to file','Filed - pending payment'],false),card,esc);
  }
  function projects(){
+  if(d().me.category_code==='INTERN'){
+   if(selected)return `<section class="card"><h2>Project workspace unavailable</h2><p>This project is unavailable to your account.</p><button type="button" data-view="projects">Back to assigned tasks</button></section>`;
+   const own=(d().tasks||[]).filter(t=>t.assigned_to===d().me.staff_id);
+   return `<section class="card"><h2>My assigned tasks</h2><p class="muted">Only tasks assigned to you are available; project, client and approval access is restricted.</p>${own.length?own.map(t=>`<div class="task" data-task-row="${esc(t.task_id)}"><button type="button" data-task="${esc(t.task_id)}">${esc(t.task_name)}</button> <span>${esc(t.status)}</span></div>`).join(''):'<p>No assigned tasks.</p>'}</section>`;
+  }
   // Projects of a client that is not Active are on hold: they are left out here and read from the client's own page.
   const list=ctx.filtered().projects.filter(p=>!p.client_hold);
    syncProjectCaches();if(ctx.firm()&&workFirm&&workFirm!==ctx.firm())workFirm='';
@@ -297,8 +304,9 @@ const workCards=`<div class="work-board">
   for(const n of ['client_id','firm_id','service_code','frequency','pack','assigned_to','reviewer_id'])el(n).required=true;
  }
  function newTask(defaults={}){
-  modal('Create task',form(select('project_id','Project *',d().projects.filter(p=>p.status!=='Archived'&&!p.client_hold).map(p=>[p.project_id,p.project_name]),defaults.project_id||selected)+field('task_name','Task name *',defaults.task_name||'','text','required maxlength="200"')+select('assigned_to','Assign to an Assistant *',[])+`<label>Task type *<select name="task_type_id" data-task-types><option value="">Loading…</option></select></label>`+(seesHours()?field('expected_hours','Expected hours (leave blank to use the task type)','','number','min="0.25" max="2000" step="0.25"'):'')+field('due_date','Due date · 5:00 PM EAT *',today(),'date','required')+`<label class="full">Instructions<textarea name="description" maxlength="2000">${esc(defaults.description||'')}</textarea></label><label><input type="checkbox" name="requires_document">Requires a document upload</label>`),f=>request({...Object.fromEntries(f),action:'task_create',requires_document:f.has('requires_document')}));
-  const f=$('#editForm');f.elements.project_id.required=true;f.elements.assigned_to.required=true;const saveBtn=f.querySelector('button[type="submit"]'),syncSave=()=>{if(saveBtn)saveBtn.disabled=!f.elements.assigned_to.value;};f.elements.assigned_to.addEventListener('change',syncSave);f.elements.project_id.onchange=()=>{const p=d().projects.find(p=>p.project_id===f.elements.project_id.value);f.elements.assigned_to.innerHTML=opts(candidates(p?.handling_firm_id).filter(s=>s.category_code==='ASSISTANT').map(s=>[s.staff_id,s.full_name]),'');syncSave();};f.elements.project_id.onchange();fillTaskTypes(f);
+  const internAllowed=['PARTNER','MANAGER'].includes(d().me.category_code);
+  modal('Create task',form(select('project_id','Project *',d().projects.filter(p=>p.status!=='Archived'&&!p.client_hold).map(p=>[p.project_id,p.project_name]),defaults.project_id||selected)+field('task_name','Task name *',defaults.task_name||'','text','required maxlength="200"')+select('assigned_to',internAllowed?'Assign to an Assistant or Intern *':'Assign to an Assistant *',[])+`<label>Task type *<select name="task_type_id" data-task-types><option value="">Loading…</option></select></label>`+(seesHours()?field('expected_hours','Expected hours (leave blank to use the task type)','','number','min="0.25" max="2000" step="0.25"'):'')+field('due_date','Due date · 5:00 PM EAT *',today(),'date','required')+`<label class="full">Instructions<textarea name="description" maxlength="2000">${esc(defaults.description||'')}</textarea></label><label><input type="checkbox" name="requires_document">Requires a document upload</label>`),f=>request({...Object.fromEntries(f),action:'task_create',requires_document:f.has('requires_document')}));
+  const f=$('#editForm');f.elements.project_id.required=true;f.elements.assigned_to.required=true;const saveBtn=f.querySelector('button[type="submit"]'),syncSave=()=>{if(saveBtn)saveBtn.disabled=!f.elements.assigned_to.value;};f.elements.assigned_to.addEventListener('change',syncSave);f.elements.project_id.onchange=()=>{const p=d().projects.find(p=>p.project_id===f.elements.project_id.value);f.elements.assigned_to.innerHTML=opts(candidates(p?.handling_firm_id).filter(s=>s.category_code==='ASSISTANT'||internAllowed&&s.category_code==='INTERN').map(s=>[s.staff_id,s.full_name]),'');syncSave();};f.elements.project_id.onchange();fillTaskTypes(f);
  }
  async function escalate(id){
   const t=d().tasks.find(t=>t.task_id===id),r=await request({action:'task_recipients',task_id:id});
@@ -565,7 +573,7 @@ const workCards=`<div class="work-board">
    if(b.dataset.v6==='project-detail-retry'){projectDetailsErrors.delete(selected);await ensureProjectDetail(selected);}
   if(b.dataset.v6==='schedule-view'){showSchedules=!showSchedules;selected='';selectedPeriod='';ctx.render();}
   if(b.dataset.v6==='task')newTask();
-  if(b.dataset.v6==='project-tab'){if(ctx.openProjectTab)await ctx.openProjectTab(b.dataset.tab||'Tasks');else{projectTab=b.dataset.tab||'Tasks';ctx.render();}}
+  if(b.dataset.v6==='project-tab'&&d().me.category_code!=='INTERN'){if(ctx.openProjectTab)await ctx.openProjectTab(b.dataset.tab||'Tasks');else{projectTab=b.dataset.tab||'Tasks';ctx.render();}}
   if(b.dataset.v6==='wn-retry'){wn.failed='';void loadWn();}
   if(b.dataset.v6==='wn-edit')wnEdit();
   if(b.dataset.v6==='wn-access')wnAccess(b.dataset.portal);

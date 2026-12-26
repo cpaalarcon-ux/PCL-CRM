@@ -16,7 +16,7 @@ test('page and server agree on the internal build and the public version',()=>{
 test('server exposes release_info before authentication and the page checks it without blocking sign-in',()=>{
  assert.match(server,/import release from '\.\/release\.json' with \{type:'json'\}/);
  assert.match(server,/if\(p\.action==='release_info'\)result=\{function:'staff-workspace-v12',build:release\.build,commit:/);
- assert.ok(server.indexOf("p.action==='release_info'")<server.indexOf('const id=await identity(req)',server.indexOf('JSON.parse(body)')),'release_info is answered before identity checks');
+ assert.ok(server.indexOf("p.action==='release_info'")<server.indexOf('const id=await identity(req',server.indexOf('JSON.parse(body)')),'release_info is answered before identity checks');
  assert.match(auth,/send\(\{ action: 'release_info' \}/);
  assert.match(auth,/The release check never blocks sign-in/);
 });
