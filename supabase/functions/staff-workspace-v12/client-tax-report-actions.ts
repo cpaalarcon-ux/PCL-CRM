@@ -63,7 +63,8 @@ async function factsFor(tx:any,l:any,w:any){
 }
 type Gate=(tx:any,l:any,kind:string,asOf:string)=>Promise<any>;
 async function build(tx:any,l:any,w:any,gateFor:Gate){
- const f=await factsFor(tx,l,w),gate=await gateFor(tx,l,'Year to date',w.as_of);
+ // Both halves only read, so they are sent together on the same transaction instead of one after the other.
+ const [f,gate]=await Promise.all([factsFor(tx,l,w),gateFor(tx,l,'Year to date',w.as_of)]);
  const model=buildModel({...f,window:w,checks:(gate.gate.checks||[]).filter((x:any)=>x.code!=='SIGN_OFF')}),page=layout(model);
  // The fingerprint covers what the page says and what the checks say, so a confirmation belongs to exactly these figures.
  return {model,page,pin:f.client.pin,fingerprint:await digestOf({version:model.version,page,open_checks:model.open_checks,provisional:model.provisional})};
@@ -99,7 +100,12 @@ export async function clientTaxReportAction(tx:any,a:any,l:any,p:any,deps:{gateF
   return {...parse((await tx`select erp_private.tax_status_lookup(${ref}) r`)[0].r),note:'Names and staff IDs are for staff only. The printed report shows only the reference, the fingerprint and whether it was confirmed.'};
  }
  if(p.action==='ledger_ctr_read'){
-  const w=windowFrom(l,p),built=await build(tx,l,w,deps.gateFor),register=await registerOf(tx,l,a);
+  // Timing only: statement text prefixes and milliseconds, no values or results, so slow reads can be traced in the logs.
+  const started=Date.now(),timed:[string,number][]=[];
+  const ttx=new Proxy(tx,{apply(target:any,self:any,args:any[]){const t0=Date.now(),q=target.apply(self,args);
+   if(Array.isArray(args[0])&&args[0].raw)q.then(()=>timed.push([String(args[0][0]).replace(/\s+/g,' ').trim().slice(0,60),Date.now()-t0]),()=>{});return q;}});
+  const w=windowFrom(l,p),built=await build(ttx,l,w,deps.gateFor),register=await registerOf(tx,l,a);
+  console.info('PCL_CTR_TIMING',JSON.stringify({role:a.category_code,total_ms:Date.now()-started,statements:timed.length,slowest:[...timed].sort((x,y)=>y[1]-x[1]).slice(0,15),sum_ms:timed.reduce((n,x)=>n+x[1],0)}));
   const current=register.find((r:any)=>sameWindow(r.window,w)&&r.fingerprint===built.fingerprint)||null;
   return {window:w,page:built.page,mark:markOf(built.model,!!current?.confirmed),provisional:built.model.provisional,provisional_reasons:built.model.provisional_reasons,open_checks:built.model.open_checks,
    fingerprint:built.fingerprint,current,register,can_generate:canWrite(a),send_needs_confirmation:SEND_NEEDS_CONFIRMATION,client_id:l.client_id,firm_id:l.handling_firm_id,project_id:l.project_id};
