@@ -126,7 +126,25 @@ export async function taxAreaAction(tx:any,a:any,p:any):Promise<any>{
     last=clients[clients.length-1];
    }
   }
-  return {...await complianceCalendarPage({month,today,page,loadBatches}),query,today,states:PERIOD_STATES};
+  // Separate coverage from return totals: a missing profile must never be
+  // interpreted as no tax liability or a filed return. Search and firm scope
+  // are identical to the calendar; every row remains under invoker RLS.
+  const [coverage]=await tx`with visible as materialized (
+   select c.client_id,c.company_name,
+    case when not exists(select 1 from erp_private.client_tax_profiles p where p.client_id=c.client_id and p.deleted_at is null and p.status='Verified'
+      and p.effective_from < ${month+'-01'}::date and p.effective_to>=${month+'-01'}::date-interval '1 month')
+     then 'No verified profile for the preceding month'
+     when not exists(select 1 from erp_private.client_tax_obligations o where o.client_id=c.client_id and o.is_selected
+      and o.effective_from < ${month+'-01'}::date and o.effective_to>=${month+'-01'}::date-interval '1 month')
+     then 'No effective structured obligation records'
+     else null end reason
+    from erp_private.clients c where c.deleted_at is null and erp_private.client_allowed(c.client_id)
+    and (${firm}::uuid is null or exists(select 1 from erp_private.client_firm_links l where l.client_id=c.client_id and l.firm_id=${firm} and l.deleted_at is null))
+    and (${query}='' or position(lower(${query}) in lower(concat_ws(' ',c.company_name,c.trading_name,c.kra_pin)))>0)
+  ), gaps as (select * from visible where reason is not null)
+  select count(*)::int total,coalesce((select jsonb_agg(g order by g.company_name,g.client_id) from
+   (select * from gaps order by company_name,client_id limit 25) g),'[]'::jsonb) rows from gaps`;
+  return {...await complianceCalendarPage({month,today,page,loadBatches}),coverage,query,today,states:PERIOD_STATES};
  }
  return undefined;
 }

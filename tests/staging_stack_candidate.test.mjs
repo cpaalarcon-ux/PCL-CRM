@@ -11,6 +11,8 @@ test('only trusted exact stacked PR and branch pairs may use the published stagi
   assert.throws(()=>approvedStackedCandidate({...ev,pull_request:{...ev.pull_request,head:{ref:h,repo:{full_name:'fork/repo'}}}}),/reverified/);
  }
  assert.equal(approvedStackedCandidate(make(645,'main','other')),false);
+ assert.equal(approvedStackedCandidate(make(643,'main','codex/critical-system-reliability')),false);
+ assert.equal(usesIsolatedStaging(make(643,'main','codex/critical-system-reliability')),false);
 });
 test('sequential acceptance gates exact upstream backend and critical results before a follow-on stage',()=>{
  const w=fs.readFileSync(new URL('../.github/workflows/staging-backend-deploy.yml',import.meta.url),'utf8');
