@@ -36,10 +36,10 @@ test('the Home launcher lists integrated areas and filters by server-provided ac
     assert.ok(navigation.includes(key + ":'" + label + "'"), 'name list includes ' + label);
     assert.ok(navigation.includes("title:AREA_NAMES." + key), 'launcher catalog uses the name list for ' + label);
   }
-  assert.match(app, /catalog\.filter\(item=>canArea\(item\.area\)\)/);
+  assert.match(app, /catalog\.filter\(item=>canArea\(item\.area\)&&roleCanOpenAreaView\(data\.me\.category_code,item\.view\)\)/);
   assert.match(app, /const canArea=area=>!!data&&/);
   assert.match(app, /function canOpenWorkspace\(target\)\{\s*if\(target==='home'\)return true;/);
-  assert.match(app, /return canArea\(workspaceAreas\[target\]\|\|target\)/);
+  assert.match(app, /return roleCanOpenAreaView\(data\.me\.category_code,target\)&&canArea\(workspaceAreas\[target\]\|\|target\)/);
   assert.doesNotMatch(dashboard, /home-areas|erp-module|ERP areas/);
   assert.match(app, /staff-dashboard\.mjs\?v=20261119-queue-v1/);
 });
@@ -88,7 +88,7 @@ test('the sidebar keeps the original dark-green identity through named colour to
 });
 
 test('the sidebar is built from the same permission-filtered catalog as the launcher', () => {
-  assert.match(app, /by=v=>catalog\.find\(item=>item\.view===v&&canArea\(item\.area\)\)/);
+  assert.match(app, /by=v=>catalog\.find\(item=>item\.view===v&&canArea\(item\.area\)&&roleCanOpenAreaView\(data\.me\.category_code,item\.view\)\)/);
   assert.match(app, /sideItems=\[\{view:'home',title:AREA_NAMES\.home,icon:'⌂',subs:\[\]\}/);
   assert.match(app, /\$\('#sideNav'\)\.innerHTML=groupHtml\(sideItems\[0\]\)\+sections\.map/);
   assert.match(app, /const links=sideItems\.filter\(item=>keys\.includes\(itemKey\(item\)\)\)/);

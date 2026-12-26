@@ -6,6 +6,7 @@ const dom=new JSDOM('<main id="content"></main><dialog id="editor"><h2 id="title
 globalThis.document=dom.window.document;globalThis.FormData=dom.window.FormData;
 dom.window.HTMLDialogElement.prototype.showModal=function(){this.open=true;};dom.window.HTMLDialogElement.prototype.close=function(){this.open=false;};
 const {createWorkspaceUI}=await import('../staff-workspace-v6.mjs');
+const {taskWorkspace}=await import('../staff-task-workspace.mjs');
 const $=s=>document.querySelector(s),esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const todayStr=new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi'}).format(new Date());
 const plus=n=>new Date(Date.parse(todayStr+'T00:00:00Z')+n*86400000).toISOString().slice(0,10);
@@ -17,6 +18,7 @@ function mount(role,{initialProject,request}={}){
   schedules:[{project_id:'p1',frequency:'Monthly',enabled:true,starts_on:'2026-01-01',ends_on:'2026-12-31'}],work_periods:[],work_period_tasks:[],
   task_procedures:[{task_id:'t-done',project_id:'p1',profile:'Tax filing',stage:'Closed',prepared_by:'s-prep',reviewer_id:'s-rev',closed_by:'s-mgr',closed_at:'2026-11-06T10:00:00Z'}],
   tasks:[mk('t-late','Turnover tax · 2026-10-01','In Progress',plus(-2)),mk('t-week','VAT · 2026-10-01','In Review',plus(3)),mk('t-future','PAYE · 2026-11-01','Pending',plus(20)),mk('t-done','PAYE · 2026-10-01','Completed',plus(-10)),mk('t-done2','VAT · 2026-09-01','Completed',plus(-40),{period_start:'2026-09-01',period_end:'2026-09-30'})]};
+ if(role==='INTERN')data.tasks.push(mk('t-intern','Fictional assigned task','Pending',plus(5),{assigned_to:data.me.staff_id,template_key:null}));
  const names={'s-prep':'A. Otieno','s-rev':'S. Kamau','s-mgr':'J. Mwangi'},calls=[];
  const ctx={$,esc,field:(n,l,v='')=>`<label>${l}<input name="${n}" value="${esc(v)}"></label>`,select:(n,l,items,v)=>`<label>${l}<select name="${n}">${items.map(x=>`<option>${Array.isArray(x)?x[1]:x}</option>`).join('')}</select></label>`,form:b=>`<form id="editForm">${b}</form>`,modal:(t,h)=>{$('#title').textContent=t;$('#editorBody').innerHTML=h;},request:async p=>{calls.push(p);return request?request(p):{};},load:async()=>{},notice(){},shortDate:v=>String(v||'').slice(0,10),
   badge:v=>`<span class="badge">${esc(v)}</span>`,taskRows:l=>l.map(t=>`<div class="task-row">${esc(t.task_name)}</div>`).join(''),projectName:id=>id,staffName:id=>names[id]||'',clientName:id=>'UAT Fictional Test Ltd',firmName:()=>'PCL Kenya',today:()=>todayStr,empty:()=>'',data:()=>data,filtered:()=>data,firm:()=>'',
@@ -24,11 +26,11 @@ function mount(role,{initialProject,request}={}){
  const ui=createWorkspaceUI(ctx);
  if(initialProject)ui.selectProject(initialProject);
  ctx.render();
- if(!initialProject){const sel=$('#content [name=project]');sel.innerHTML='<option value="p1">x</option>';sel.value='p1';sel.onchange({target:sel});}
+ if(!initialProject&&role!=='INTERN'){const sel=$('#content [name=project]');sel.innerHTML='<option value="p1">x</option>';sel.value='p1';sel.onchange({target:sel});}
  return {ui,ctx,calls,data};
 }
 test('an unavailable saved project link shows a scoped denial without loading the project register',async()=>{
- const {calls}=mount('INTERN',{initialProject:'out-of-scope',request(){throw Object.assign(new Error('Denied'),{status:403});}});
+ const {calls}=mount('ASSISTANT',{initialProject:'out-of-scope',request(){throw Object.assign(new Error('Denied'),{status:403});}});
  assert.equal($('#content h2').textContent,'Loading project…');
  await new Promise(resolve=>setImmediate(resolve));
  assert.equal($('#content h2').textContent,'Project workspace unavailable');
@@ -82,9 +84,51 @@ test('tabs: Tasks opens first; each other tab shows only its own group of button
  open('Tasks');assert.ok(document.querySelector('[data-filter="Completed"]'));
  assert.match($('#content').innerHTML,/class="project-stats"/,'the cards stay above the tabs on every tab');
 });
-test('an Intern gets only Tasks, Schedule and Reports; Supervisors and Managers see all six',()=>{
- mount('INTERN');assert.deepEqual([...document.querySelectorAll('[data-v6="project-tab"]')].map(b=>b.dataset.tab),['Tasks','Schedule','Reports & team']);
+test('Interns see their own task list but no project tabs, including bookmarked tabs; Supervisors retain all six',()=>{
+ const m=mount('INTERN');
+ assert.equal($('#content h2').textContent,'My assigned tasks');
+ assert.deepEqual([...document.querySelectorAll('[data-task-row]')].map(b=>b.dataset.taskRow),['t-intern']);
+ assert.ok(document.querySelector('[data-task="t-intern"]'));
+ assert.equal(document.querySelectorAll('[data-v6="project-tab"]').length,0);
+ assert.doesNotMatch($('#content').textContent,/UAT Fictional Test Ltd|Turnover tax|VAT ·|PAYE ·/);
+ assert.deepEqual(m.calls,[],'task-only view must not request a parent project');
+ for(const tab of ['Tasks','Schedule','Imports','Accounting & tax','Reports & team','Client notes & access']){
+  m.ui.setState({selected:'p1',tabProject:'p1',projectTab:tab});
+  m.ctx.render();
+  assert.equal($('#content h2').textContent,'Project workspace unavailable');
+  assert.equal(document.querySelectorAll('[data-v6="project-tab"]').length,0);
+  assert.doesNotMatch($('#content').textContent,/UAT Fictional Test Ltd|Turnover tax/);
+ }
+ assert.deepEqual(m.calls,[],'bookmarked project tabs must not request project records');
+ m.ui.selectProject('');m.ctx.render();
+ assert.equal($('#content h2').textContent,'My assigned tasks');
  mount('SUPERVISOR');assert.equal(document.querySelectorAll('[data-v6="project-tab"]').length,6);
+});
+test('Intern direct project links are denied immediately for both known and foreign IDs',async()=>{
+ for(const id of ['p1','out-of-scope']){
+  const {calls}=mount('INTERN',{initialProject:id,request(){throw Error('No project request is allowed');}});
+  assert.equal($('#content h2').textContent,'Project workspace unavailable');
+  assert.equal($('#content [data-view="projects"]').textContent,'Back to assigned tasks');
+  assert.equal($('#content [name=project]'),null);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(calls,[]);
+ }
+});
+test('Intern task detail ignores stale parent projects and foreign task/document rows',()=>{
+ const {data,ctx}=mount('INTERN');
+ data.documents=[
+  {document_id:'own',task_id:'t-intern',project_id:'p1',category:'Working Papers',file_name:'Fictional own evidence.txt',version:1},
+  {document_id:'other',task_id:'t-late',project_id:'p1',category:'Working Papers',file_name:'Foreign evidence.txt',version:1},
+  {document_id:'restricted',task_id:'t-intern',project_id:'p1',category:'Import Sources',file_name:'Restricted source.csv',version:1}
+ ];
+ data.timesheets=[];data.task_events=[];data.suite={};
+ const detail=taskWorkspace({...ctx,data,taskId:'t-intern'});
+ assert.match(detail,/Fictional assigned task/);
+ assert.match(detail,/Fictional own evidence.txt/);
+ assert.doesNotMatch(detail,/Foreign evidence.txt|Restricted source.csv|data-open-project|UAT Fictional Test Ltd|Project working papers/);
+ const foreign=taskWorkspace({...ctx,data,taskId:'t-late'});
+ assert.match(foreign,/Task workspace unavailable/);
+ assert.doesNotMatch(foreign,/Turnover tax/);
 });
 test('switching to another project goes back to the Tasks tab (state is kept in the page module, reset per project)',()=>{
  const src=fs.readFileSync(new URL('../staff-workspace-v6.mjs',import.meta.url),'utf8');

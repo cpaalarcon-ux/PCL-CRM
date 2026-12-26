@@ -11,6 +11,8 @@ test('transfer lines: input VAT and VAT withheld into 21020, balanced; amendment
  const t=vatTransferLines({result:{eligible_input:300,withholding_credit:50},reference:'R'});
  assert.deepEqual(t.lines.map(l=>[l.account_code,l.debit,l.credit]),[['21020',300,0],['10160',0,300],['21020',50,0],['10170',0,50]]);
  assert.equal(t.balanced,true);assert.equal(t.total,350);
+ const credit=vatTransferLines({result:{eligible_input:-12.34,withholding_credit:0},reference:'CN'});
+ assert.deepEqual(credit.lines.map(l=>[l.account_code,l.debit,l.credit]),[['10160',12.34,0],['21020',0,12.34]]);assert.equal(credit.balanced,true);assert.equal(credit.total,12.34);
  assert.equal(vatTransferLines({result:{eligible_input:0,withholding_credit:0},reference:'R'}).empty,true);
  const a=vatTransferLines({result:{eligible_input:400},reference:'R-A1',previous:[{account_code:'21020',debit:300,credit:0},{account_code:'10160',debit:0,credit:300}]});
  assert.deepEqual(a.lines.map(l=>[l.account_code,l.debit,l.credit]),[['21020',0,300],['10160',300,0],['21020',400,0],['10160',0,400]]);assert.equal(a.balanced,true);

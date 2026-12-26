@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import {createHash} from 'node:crypto';
-import {branchRef,stagingTarget} from './pr627-staging.mjs';
+import {branchRef,stagingTarget,usesIsolatedStaging} from './pr627-staging.mjs';
 
 const target=stagingTarget();
 if(!target.isolated)throw Error('Fictional role seeding requires the isolated branch');
@@ -26,7 +26,14 @@ async function query(sql,vars={}){
  return result[0]?String(Object.values(result[0])[0]):'';
 }
 if(await query(`select count(*) from erp_private.clients where not is_uat_fixture;`) !== '0')throw Error('Isolated staging unexpectedly contains non-fixture clients');
-if(await query(`select count(*) from supabase_migrations.schema_migrations where version>'20270108100000';`) !== '0')throw Error('Isolated staging includes a migration outside PR 627');
+// Keep the original PR #627 boundary for all other events. Only the exact
+// trusted #630 PR may use the verified, complete three-migration suffix.
+// Fail closed for missing, extra or unexpected versions, before any writes.
+const event=process.env.GITHUB_EVENT_PATH?JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH,'utf8')):{};
+const expectedSuffix=event.pull_request?.number===630&&usesIsolatedStaging(event)
+ ?'20270109100000,20270110100000,20270110100001':'';
+const actualSuffix=await query(`select coalesce(string_agg(version, ',' order by version),'') from supabase_migrations.schema_migrations where version>'20270108100000';`);
+if(actualSuffix!==expectedSuffix)throw Error('Isolated staging migration suffix does not match the authorized candidate');
 const headers={Authorization:`Bearer ${admin}`,apikey:admin,'Content-Type':'application/json'};
 const rows=[];
 for(const [i,role] of roles.entries()){

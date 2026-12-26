@@ -224,5 +224,24 @@ test('Client ledger: source integrity, maker/checker, entity profit and shared P
  // Snapshot totals are period filtered; no hidden future entries leak into an as-of account view.
  const early=await ledger('ASSISTANT',{...base,action:'ledger_account_read',account_code:'61180',as_of:'2026-09-30'});assert.equal(early.lines.length,1);
  assert.equal((await tx`select count(*)::integer as n from erp_private.document_access_events where document_id=${D} and actor_auth_id=${actors.ASSISTANT.auth_user_id} and action='DOWNLOAD'`)[0].n,6,'Each successful workbook preview/import access is logged');
+ // Regression for the failed hosted Gate B depreciation scenario, using only this local PGlite fixture.
+ const gateAsset=await ledger('ASSISTANT',{...base,action:'ledger_asset_save',asset_name:'Fictional Gate B computer',asset_account:'15006',rate_id:computer.rate_id,first_use_date:'2026-01-01',cost:1000,business_percentage:100,noncommercial_vehicle:false,evidence:'Fictional invoice and first-use evidence'});
+ const gateRead=()=>ledger('ASSISTANT',{...base,action:'ledger_asset_read',asset_id:gateAsset.asset_id});
+ await ledger('ASSISTANT',{...base,action:'ledger_asset_submit',asset_id:gateAsset.asset_id,revision:(await gateRead()).asset.revision});
+ const gateCharge=await ledger('ASSISTANT',{...base,action:'ledger_depreciation_create',asset_id:gateAsset.asset_id,starts_on:'2026-01-01',ends_on:'2026-01-01',reference:'GATE-B-DEP',evidence:'Fictional one-day charge'});
+ await ledger('ASSISTANT',{...base,action:'ledger_journal_submit',journal_id:gateCharge.journal_id,revision:(await jr(gateCharge.journal_id)).journal.revision});
+ const gateReview=async role=>ledger(role,{...base,action:'ledger_journal_review',journal_id:gateCharge.journal_id,revision:(await jr(gateCharge.journal_id)).journal.revision,status:'Posted',review_note:'Independent fictional classification and class rate review'});
+ await assert.rejects(()=>gateReview('PARTNER'),/must check it before/);
+ await ledger('MANAGER',{...base,action:'ledger_journal_check',journal_id:gateCharge.journal_id,revision:(await jr(gateCharge.journal_id)).journal.revision,outcome:'Checked',check_note:'Fictional classification and rate checked'});
+ await assert.rejects(()=>gateReview('MANAGER'),/You checked this entry/);
+ await gateReview('PARTNER');
+ const gateJournal=(await jr(gateCharge.journal_id)).journal,approvedGateAsset=(await gateRead()).asset;
+ assert.equal(gateJournal.status,'Posted');
+ assert.equal(gateJournal.checked_by,actors.MANAGER.staff_id);
+ assert.equal(gateJournal.reviewed_by,actors.PARTNER.staff_id);
+ assert.equal(approvedGateAsset.status,'Approved');
+ // Current Gate B implementation records the posting reviewer, not the checker.
+ assert.equal(approvedGateAsset.reviewed_by,actors.PARTNER.staff_id);
+ await assert.rejects(()=>ledger('ASSISTANT',{...base,action:'ledger_depreciation_create',asset_id:gateAsset.asset_id,starts_on:'2026-01-01',ends_on:'2026-01-01',reference:'GATE-B-DUP',evidence:'Fictional duplicate attempt'}),/already covers/);
  const newTables=await db.query(`select relname,relrowsecurity,relforcerowsecurity from pg_class where relname in ('ledger_periods','ledger_journals','ledger_lines','ledger_sources','ledger_assets','ledger_asset_charges','asset_class_rates')`);assert.equal(newTables.rows.length,7);assert.ok(newTables.rows.every(x=>x.relrowsecurity&&x.relforcerowsecurity));
 });

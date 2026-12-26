@@ -51,7 +51,7 @@ const PREFIX_AREAS=[
   [/^setup_import_/, 'clients'],
   [/^letter_ref_/, 'clients'],
   [/^(?:staff_save|staff_disable|staff_access_|staff_right_|staff_rights_|account_link|manager_password_reset_targets|master_staff_)/,'staff_access'],
-  [/^(?:firm_save|firm_details|practice_|firm_logo|sector_save|settings_hub_|settings_overview_|settings_record_|settings_owners_|settings_approval(?:s)?_|settings_starter_|bank_starter_confirm_|reference_|holiday_|deadline_|go_live_|policy_(?:sign|revoke)|rate_(?:save|approve|impact|test|legal_confirm)|tax_manager_|tax_role_|annual_due_rule_|release_(?:check_save|read))/, 'settings'],
+  [/^(?:firm_save|firm_details|practice_|firm_logo|sector_save|settings_hub_|settings_overview_|settings_record_|settings_owners_|settings_approval(?:s)?_|settings_starter_|bank_starter_confirm_|reference_|holiday_|deadline_|go_live_|policy_(?:sign|revoke)|vat_apportionment_policy_(?:read|save)$|rate_(?:save|approve|impact|test|legal_confirm)|tax_manager_|tax_role_|annual_due_rule_|release_(?:check_save|read))/, 'settings'],
   [/^(?:client_save|onboarding_batch_|onboarding_template_|client_lifecycle|client_status_set|client_held_work|client_routing_|client_vault_|client_master_|aml_|client_setup_|bulk_setup_|client_year_rollover_|client_holder_|client_template_|client_comm_|client_scope_|client_onboarding_alloc_|client_team_|client_batch_|owner_batch_|client_understanding_|client_pf_|client_register_|client_card_flags$|client_work_ready$|client_status_policy_|kyc_proposal_|client_proposal_|client_classify_|compliance_|edd_approve|owner_add|owner_share_amend|party_add|party_end|group_profile_save|licence_add|licence_end|contact_save|tax_profile_|v3_client_|v3_identity_|v3_activity_|v3_activities_|v3_stock_|v3_books_pack_|v3_vat_|v3_category_|v3_bank_|v3_opening_balance|v3_partners_add|owner_pin_amend)/,'clients'],
   [/^(?:working_notes_|record_comment_|access_status_save$|month_work_|team_queue_|search_all$|search_status$|calendar_read$|payroll_access_|target_measure_|bank_totals_|routing_map_|purchase_accounts_|payroll_register_|payroll_review_|payroll_confirmation_|statutory_file_|wording_library_|export_profile_|kra_csv_|eligibility_|whtvat_|template_library_|record_reopen_|delete_redo_|period_pack_|obligation_|service_template_|service_category_|task_|partner_escalation_|project_|schedule_|excise_schedule_|generate_tasks|engagement_|aup_|kra_|procedure_|accounting_|ledger_|purchase_ledger_|non_etims_|workbook_|period_import_|wht_|tax_|due_date_|work_|form_draft_|sales_|v3_mapping_|v3_project_|v3_review_|v3_export_|v3_period_add|v3_suggestions|suite_export)/,'projects'],
   [/^(?:audit_|forensic_)/, 'audit'],
@@ -123,11 +123,11 @@ export function scopeWorkspaceRecords(workspace,role,staffId){
   const reviewScheduleTaskIds=new Set(tasks.filter(t=>reviewProjects.has(t.project_id)&&t.status==='In Review').map(t=>t.task_id));
   const taskAccessIds=new Set([...ownedTaskIds,...reviewTaskIds,...reviewScheduleTaskIds]);
   const visibleProjectIds=new Set([...allocatedProjectIds,...tasks.filter(t=>taskAccessIds.has(t.task_id)).map(t=>t.project_id)]);
-  const visibleProjects=projects.filter(p=>visibleProjectIds.has(p.project_id));
+  const visibleProjects=intern?[]:projects.filter(p=>visibleProjectIds.has(p.project_id));
   const visibleClientIds=new Set(visibleProjects.map(p=>p.client_id));
-  const visibleTasks=tasks.filter(t=>visibleProjectIds.has(t.project_id)&&(allocatedProjectIds.has(t.project_id)||taskAccessIds.has(t.task_id)));
+  const visibleTasks=tasks.filter(t=>intern?ownedTaskIds.has(t.task_id):visibleProjectIds.has(t.project_id)&&(allocatedProjectIds.has(t.project_id)||taskAccessIds.has(t.task_id)));
   const visibleTaskIds=new Set(visibleTasks.map(t=>t.task_id));
-  const visiblePeriods=(workspace.work_periods||[]).filter(w=>visibleProjectIds.has(w.project_id));
+  const visiblePeriods=intern?[]:(workspace.work_periods||[]).filter(w=>visibleProjectIds.has(w.project_id));
   const visiblePeriodIds=new Set(visiblePeriods.map(w=>w.work_period_id));
   const scoped={...workspace,
     projects:visibleProjects,
@@ -141,7 +141,7 @@ export function scopeWorkspaceRecords(workspace,role,staffId){
     sales_reviews:(workspace.sales_reviews||[]).filter(x=>visibleProjectIds.has(x.project_id)),
     task_events:(workspace.task_events||[]).filter(x=>visibleTaskIds.has(x.task_id)),
     workbook_batches:(workspace.workbook_batches||[]).filter(x=>visibleProjectIds.has(x.project_id)),
-    documents:(workspace.documents||[]).filter(x=>(x.project_id&&visibleProjectIds.has(x.project_id))||(x.task_id&&visibleTaskIds.has(x.task_id))||(!x.project_id&&!x.task_id&&visibleClientIds.has(x.client_id))),
+    documents:(workspace.documents||[]).filter(x=>intern?(x.category==='Working Papers'&&visibleTaskIds.has(x.task_id)&&visibleTasks.some(t=>t.task_id===x.task_id&&t.project_id===x.project_id)):((x.project_id&&visibleProjectIds.has(x.project_id))||(x.task_id&&visibleTaskIds.has(x.task_id))||(!x.project_id&&!x.task_id&&visibleClientIds.has(x.client_id)))),
     timesheets:(workspace.timesheets||[]).filter(x=>visibleProjectIds.has(x.project_id)&&x.staff_id===staffId),
     notifications:(workspace.notifications||[]).filter(x=>!x.task_id||visibleTaskIds.has(x.task_id)),
     suite:{...(workspace.suite||{})}
@@ -152,6 +152,6 @@ export function scopeWorkspaceRecords(workspace,role,staffId){
     else if(value.some(row=>row&&Object.prototype.hasOwnProperty.call(row,'client_id')))scoped.suite[key]=value.filter(row=>!row?.client_id||visibleClientIds.has(row.client_id));
   }
   if(!fullAccess)for(const key of ['leave','attendance','credentials','reviews'])if(Array.isArray(scoped.suite[key]))scoped.suite[key]=scoped.suite[key].filter(row=>row.staff_id===staffId);
-  if(intern){scoped.assignments=[];scoped.schedules=scoped.schedules.filter(s=>visibleTaskIds.size>0&&visibleProjectIds.has(s.project_id));}
+  if(intern){scoped.assignments=[];scoped.schedules=[];scoped.task_procedures=[];scoped.sales_reviews=[];scoped.workbook_batches=[];scoped.timesheets=scoped.timesheets.filter(t=>visibleTaskIds.has(t.task_id));for(const [key,value] of Object.entries(scoped.suite))if(Array.isArray(value))scoped.suite[key]=value.filter(row=>!row?.project_id&&!row?.client_id);}
   return scoped;
 }
