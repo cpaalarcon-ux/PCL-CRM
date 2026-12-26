@@ -61,6 +61,12 @@ export function createStaffSession({storage,send,now=Date.now,onEnd=()=>{},onWar
   const fresh={...session,last_activity:now()};if(!valid(fresh))throw Error('The login response is incomplete. Please sign in again.');
   generation++;state=fresh;lastEndMessage='';refreshing=null;pulsing=null;lastReported=state.last_activity;lastPulse=0;save();onWarning(null);
  }
+ // The same session with new tokens, for example after two-step sign-in is confirmed.
+ function renew(tokens){
+  required();const fresh={...tokens,last_activity:state.last_activity};
+  if(!valid(fresh)||fresh.session_id!==state.session_id)throw Error('Your session could not be renewed. Please sign in again.');
+  state=fresh;save();
+ }
  function activity(){
   // Trusted activity updates the client-side idle clock; the server checks it too.
   if(!check())return false;
@@ -72,7 +78,7 @@ export function createStaffSession({storage,send,now=Date.now,onEnd=()=>{},onWar
   const work=(async()=>{let ctx;try{ctx=await beforeRequest();await send({action:'session_activity'},{headers:ctx.headers});accept(ctx);}catch(error){if(ctx)reject(ctx,error);}})();
   pulsing=work;try{await work;}finally{if(pulsing===work)pulsing=null;}
  }
- return {get active(){return !!state;},start,end,check,activity,pulse,beforeRequest,accept,reject,isCurrent};
+ return {get active(){return !!state;},start,renew,end,check,activity,pulse,beforeRequest,accept,reject,isCurrent};
 }
 
 export function watchStaffActivity(session,{document:doc=document,window:win=window,now=Date.now}={}){
