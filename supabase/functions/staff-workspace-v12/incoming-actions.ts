@@ -25,7 +25,11 @@ export async function incomingAction(tx:any,a:any,p:any):Promise<any>{
   const archived=p.archived===true;
   const items=await tx`select * from erp_private.incoming_list(${archived})`;
   const counts=await tx`select erp_private.incoming_counts() c`;
-  return {items,counts:counts[0].c,settings:await tx`select setting_key,label,int_value,text_value,rule_status,source_note,confirmed_at,revision from erp_private.incoming_settings order by setting_key`};
+  const whatsapp=archived?[]:await tx`select j.message_id,j.file_name,j.mime_type,j.created_at,c.contact_name,cl.company_name client_name
+   from erp_private.social_attachment_jobs j join erp_private.social_messages m using(message_id)
+   join erp_private.social_conversations c using(conversation_id) left join erp_private.clients cl on cl.client_id=c.client_id and erp_private.client_allowed(cl.client_id)
+   where j.imported_item_id is null order by j.created_at,j.message_id limit 100`;
+  return {items,whatsapp,counts:counts[0].c,settings:await tx`select setting_key,label,int_value,text_value,rule_status,source_note,confirmed_at,revision from erp_private.incoming_settings order by setting_key`};
  }
  if(p.action==='incoming_badge'){
   // The menu count. The database applies the same visibility and role rules as the queue; a role that may not review gets zero.

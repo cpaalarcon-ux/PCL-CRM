@@ -1,6 +1,7 @@
 import {clientProfileRegisterRights,readClientProfilePage} from './client-profile-pages.ts';
 import {peoplePageRights,readPeoplePage} from './people-pages.ts';
 import {financeRegisterRights,readFinanceRegisterPage} from './finance-register-page.ts';
+import {retrieveWhatsAppMedia} from './whatsapp-media.mjs';
 import {readFinanceInvoicePage} from './finance-invoice-page.ts';
 import {yearEndMonth,yearEndDayFor,YEAR_END_MESSAGE} from './year-end-rules.mjs';
 import JSZip from 'jszip';
@@ -479,6 +480,24 @@ async function incomingUpload(req:Request,id:any){
   return {ok:true,...r[0].r};
  });}catch(e){if(uploaded)await admin.storage.from(BUCKET).remove([key]);throw e;}
 }
+async function incomingWhatsAppImport(id:any,p:any){
+ const message=uuid(p.message_id);let uploaded:string|null=null;
+ try{return await scoped(id,async(tx,a)=>{
+  await requireStaffArea(tx,a,'documents');await requireActionRight(tx,a,{action:'incoming_upload'});
+  await requireStaffArea(tx,a,'communications');await requireActionRight(tx,a,{action:'social_messages'});
+  leader(a);
+  const [r]=await tx`select erp_private.social_attachment_for_import(${message}::uuid) r`;
+  const row=r.r;if(row.imported_item_id)return {item_id:row.imported_item_id,duplicate:true};
+  const file=await retrieveWhatsAppMedia(row);
+  const item=crypto.randomUUID(),key='incoming/'+item+'.'+file.ext;
+  await tx`select erp_private.incoming_register(${item},'WhatsApp',${row.contact_name||null},${'+'+row.contact_id},${row.received_at},'WhatsApp attachment',${row.body||''},${file.name},${key},${file.bytes.length},${file.sha},${file.mime},false,${row.client_id})`;
+  await tx`select erp_private.incoming_set_handling(${item}::uuid,'Restricted',false)`;
+  await bucket();const stored=await admin.storage.from(BUCKET).upload(key,file.bytes,{contentType:file.mime,upsert:false});
+  if(stored.error)fail(502,'The WhatsApp file could not be stored. Retry the pending item.');
+  uploaded=key;await tx`select erp_private.social_attachment_finish(${message}::uuid,${item}::uuid)`;
+  return {item_id:item,duplicate:false};
+ });}catch(error){if(uploaded)await admin.storage.from(BUCKET).remove([uploaded]);throw error;}
+}
 async function incomingDownload(id:any,p:any){
  return await scoped(id,async(tx,a)=>{
   await requireStaffArea(tx,a,'documents');
@@ -656,7 +675,7 @@ async function action(id:any,p:any){
    let record,related;
    if(kind==='invoice'){
     if(!sectionAllowed('finance_registers',a.category_code,areas,off)||off.includes('invoice.view'))deny();
-    [record]=await tx`select i.*,coalesce((select sum(p.amount) from erp_private.payments p where p.invoice_id=i.invoice_id),0) paid_amount,erp_private.invoice_credited(i.invoice_id) credited_amount,erp_private.invoice_written_off(i.invoice_id) written_off_amount,(select to_jsonb(e)-'project_id'-'firm_id' from erp_private.invoice_etims e where e.invoice_id=i.invoice_id) etims from erp_private.invoices i where i.invoice_id=${recordId} and i.deleted_at is null and erp_private.finance_allowed(i.project_id,false)`;
+    [record]=await tx`select i.*,coalesce((select sum(p.amount) from erp_private.payments p where p.invoice_id=i.invoice_id),0) paid_amount,(erp_private.invoice_credited(i.invoice_id)-erp_private.invoice_written_off(i.invoice_id)) credited_amount,erp_private.invoice_written_off(i.invoice_id) written_off_amount,(select to_jsonb(e)-'project_id'-'firm_id' from erp_private.invoice_etims e where e.invoice_id=i.invoice_id) etims from erp_private.invoices i where i.invoice_id=${recordId} and i.deleted_at is null and erp_private.finance_allowed(i.project_id,false)`;
     if(record){
      const invoices=await tx`select exists(select 1 from erp_private.invoice_credit_notes c where c.invoice_id=${recordId} and c.deleted_at is null and c.status<>'Void') as has_credit`;
      record.has_active_credit_note=invoices[0]?.has_credit===true;
@@ -678,7 +697,7 @@ async function action(id:any,p:any){
     if(kind==='fee')[record]=await tx`select * from erp_private.recurring_fee_schedules where fee_schedule_id=${recordId}`;
     if(record?.invoice_id&&!off.includes('invoice.view')){
      const invoices=await tx`select i.*,coalesce((select sum(p.amount) from erp_private.payments p where p.invoice_id=i.invoice_id),0) paid_amount,
-      erp_private.invoice_credited(i.invoice_id) credited_amount,erp_private.invoice_written_off(i.invoice_id) written_off_amount
+      (erp_private.invoice_credited(i.invoice_id)-erp_private.invoice_written_off(i.invoice_id)) credited_amount,erp_private.invoice_written_off(i.invoice_id) written_off_amount
       from erp_private.invoices i where i.invoice_id=${record.invoice_id} and i.deleted_at is null`;
      related={invoices};
     }
@@ -758,13 +777,13 @@ async function action(id:any,p:any){
     }));
     return {...access,commit:release.commit,build:release.build,sections:results};
    }
-   if(section==='finance_registers'&&p.kind==='invoice_page'){
+   if(section==='finance_registers'&&['invoice_page','invoice_summary'].includes(p.kind)){
     const page=p.page,query=p.query??'',firm=p.firm_id==null?null:uuid(p.firm_id);
     const client=p.client_id==null?null:uuid(p.client_id),project=p.project_id==null?null:uuid(p.project_id);
     if(client&&project||!Number.isInteger(page)||page<0||page>10000||typeof query!=='string'||query.length>150)fail(400,'Invalid invoice page or search.');
     if(off.includes('invoice.view')||firm&&!access.firm_ids.includes(firm))deny();
     const prior=!off.includes('priorbilling.view')&&(await measureWorkspaceRead(a.category_code,'prior_billing_access',()=>tx`select erp_private.prior_billing_reader() ok`,{trace:id.trace}))[0]?.ok===true;
-    const result=await measureWorkspaceRead(a.category_code,'finance_invoice_page',()=>readFinanceInvoicePage(tx,{page,query,firm,client,project,prior,receipts:!off.includes('receipt.view'),credits:!off.includes('creditnote.view'),clientNames:areas.includes('clients')&&!off.includes('client.view')}),{trace:id.trace});
+    const result=await measureWorkspaceRead(a.category_code,'finance_invoice_page',()=>readFinanceInvoicePage(tx,{page,query,firm,client,project,prior,receipts:!off.includes('receipt.view'),credits:!off.includes('creditnote.view'),clientNames:areas.includes('clients')&&!off.includes('client.view'),summaryOnly:p.kind==='invoice_summary'}),{trace:id.trace});
     return {...context,invoice_page:{...result,firm_id:firm,client_id:client,project_id:project,query}};
    }
    if(section==='finance_registers'&&p.kind==='finance_page'){
@@ -1326,6 +1345,9 @@ Deno.serve(async(req:Request)=>{
   else if(p.action==='refresh_session')result=await refreshSession(req,p);
   else{
    const id=await identity(req,trace);
+   if(p.action==='incoming_whatsapp_import'){
+    const out=await incomingWhatsAppImport(id,p);return new Response(JSON.stringify(out),{headers});
+   }
    if(p.action==='discussion_attachment_sweep'||p.action==='discussion_attachment_extend'||p.action==='discussion_attachment_keep'){
     const out=await scoped(id,async(tx,a)=>{
      await requireStaffArea(tx,a,'communications');
