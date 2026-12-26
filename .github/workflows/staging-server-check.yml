@@ -1,6 +1,6 @@
-name: Staging file check
+name: Staging server check
 
-# Uploads, opens and deletes made-up files on shared staging with fictional accounts. It deploys nothing and never uses production.
+# Checks files and staff logins on shared staging with fictional accounts. It deploys nothing and never uses production.
 # Run it from the Actions tab after a change to the server's keys or file storage. It also runs when a pull request changes the check itself.
 on:
   workflow_dispatch:
@@ -8,8 +8,8 @@ on:
     branches:
       - main
     paths:
-      - scripts/staging-file-check.mjs
-      - .github/workflows/staging-file-check.yml
+      - scripts/staging-server-check.mjs
+      - .github/workflows/staging-server-check.yml
 
 permissions:
   contents: read
@@ -20,8 +20,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  files:
-    name: Staging file check
+  server:
+    name: Staging server check
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -32,7 +32,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Upload, open and delete made-up files on staging
+      - name: Check files and staff logins on staging
         env:
           UAT_PARTNER_LOGIN: ${{ secrets.UAT_PARTNER_LOGIN }}
           UAT_PARTNER_PASSWORD: ${{ secrets.UAT_PARTNER_PASSWORD }}
@@ -40,4 +40,4 @@ jobs:
           UAT_SUPERVISOR_PASSWORD: ${{ secrets.UAT_SUPERVISOR_PASSWORD }}
           UAT_MANAGER_LOGIN: ${{ secrets.UAT_MANAGER_LOGIN }}
           UAT_MANAGER_PASSWORD: ${{ secrets.UAT_MANAGER_PASSWORD }}
-        run: node scripts/staging-file-check.mjs
+        run: node scripts/staging-server-check.mjs
