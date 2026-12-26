@@ -125,6 +125,13 @@ jobs:
           fi
           isolated=$(node --input-type=module -e "import fs from 'node:fs'; import {usesIsolatedStaging} from './scripts/pr627-staging.mjs'; console.log(usesIsolatedStaging(JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH,'utf8'))))")
           [[ "$isolated" = true || "$isolated" = false ]]
+          {
+            echo '## Staging candidate'
+            echo "- Tested merge commit: \`$sha\`"
+            echo "- Pull request head: \`${PR_SHA:-not-applicable}\`"
+            echo "- Isolated staging: \`$isolated\`"
+            echo '- This workflow uses the staging-backend-deploy concurrency group; do not run other deployment workflows against the same shared target concurrently.'
+          } >> "$GITHUB_STEP_SUMMARY"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "isolated=$isolated" >> "$GITHUB_OUTPUT"
           echo "upstream_run=$upstream_run" >> "$GITHUB_OUTPUT"
@@ -238,7 +245,19 @@ jobs:
           # Always query the linked staging database. A failed CLI command must stop here,
           # not be hidden by tee and reported as "Pending: none".
           supabase migration list --linked --password "$SUPABASE_DB_PASSWORD" | tee migration-list.txt
-          supabase db push --linked --dry-run --include-all --password "$SUPABASE_DB_PASSWORD" 2>&1 | tee dry-run.txt
+          if supabase db push --linked --dry-run --include-all --password "$SUPABASE_DB_PASSWORD" > dry-run.txt 2>&1; then
+            cat dry-run.txt
+          else
+            if grep -Fq 'Remote migration versions not found in local migrations directory' dry-run.txt; then
+              echo '::error::Staging records migrations missing from this candidate. Stop and align the branch with the accepted base; compare the listed local and remote migration versions before retrying. Do not repair migration history or pull a schema over this branch without a reviewed reconciliation.'
+              echo '### Migration history mismatch' >> "$GITHUB_STEP_SUMMARY"
+              echo 'The staging database records migrations absent from this candidate. Align the branch with the accepted base and review the local and remote migration lists before retrying. Do not repair migration history to make this check pass.' >> "$GITHUB_STEP_SUMMARY"
+            else
+              cat dry-run.txt
+              echo '::error::The staging migration dry run failed; inspect the output above and resolve the cause before retrying.'
+            fi
+            exit 1
+          fi
           pending=$(grep -oE '[0-9]{14}_[A-Za-z0-9_]+\.sql' dry-run.txt | sort -u || true)
           echo "Pending: ${pending:-none}"
           for f in $pending; do
@@ -442,3 +461,4 @@ jobs:
           path: ${{ runner.temp }}/pcl-uat-year-evidence.json
           if-no-files-found: error
           retention-days: 30
+

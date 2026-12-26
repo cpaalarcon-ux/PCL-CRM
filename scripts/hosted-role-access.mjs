@@ -98,7 +98,7 @@ function timing(role,kind,view,ms){
 }
 // Staging-only failure evidence. Keep headers, bodies, identities and URLs out of logs.
 // Fixed labels, numeric timing fields and random diagnostic trace IDs only.
-const traceActions=new Set(['tax_calendar_read','login','workspace_landing','workspace','workspace_section','workspace_context','discussion_badge','discussion_list','presence_heartbeat','release_info','ledger_periods','ledger_read']);
+const traceActions=new Set(['tax_calendar_read','login','workspace_landing','workspace','workspace_section','workspace_context','discussion_badge','discussion_list','presence_heartbeat','release_info','ledger_periods','ledger_read','communication_followup_list']);
 const tracePhases=/^(?:rate_limit|auth_user|session_touch|scoped_connection|scoped_claims|scoped_actor|permissions|landing_context|landing_tasks|core_snapshot|suite_snapshot|policies|vault_access|section_context|prior_billing_access|finance_invoice_page|response_serialization|action_total|total);dur=[0-9]+$/;
 const diagnosticId=v=>typeof v==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(v)?v:undefined;
 const timingNumber=v=>Number.isFinite(v)&&v>=0?Math.round(v):undefined;
@@ -447,10 +447,27 @@ try {
         stage='warm authorized section '+view;
         const target=page.locator('#sideNav button[data-view="'+view+'"]');
         if(!await target.count())throw Error('Authorized navigation section missing');
-        const start=performance.now(),registerReadsBefore=fullDocumentReads;
+        const start=performance.now(),wallStart=Date.now(),registerReadsBefore=fullDocumentReads;
         await openSection(view);await loaded(view);
         if(pass&&view==='audit'&&fullDocumentReads!==registerReadsBefore)throw Error('Warm Audit unnecessarily reloaded the document register');
-        if(pass)timing(role,'warm',view,Math.round(performance.now()-start));
+        if(pass){
+          const ms=Math.round(performance.now()-start);
+          timing(role,'warm',view,ms);
+          if(role==='MANAGER'&&view==='communications'&&ms>=limits.warm){
+            const records=requestTimings.filter(x=>x.started!=null&&x.started>=wallStart-10000).slice(-40)
+              .map(({started:at,...record})=>({...record,offset_ms:Math.round(at-wallStart)}));
+            console.log('PERF WARM FAILURE EVIDENCE '+JSON.stringify({role,view,ms,limit:limits.warm,records}));
+            // Evidence only: a later fast sample never clears the original failure.
+            const alternate=views.find(candidate=>candidate!==view);
+            if(alternate)for(let sample=2;sample<=3;sample++){
+              try{
+                await openSection(alternate);await loaded(alternate);
+                const started=performance.now();await openSection(view);await loaded(view);
+                console.log('PERF WARM FOLLOW-UP '+JSON.stringify({role,view,sample,ms:Math.round(performance.now()-started),limit:limits.warm}));
+              }catch{console.log('PERF WARM FOLLOW-UP '+JSON.stringify({role,view,sample,result:'unavailable'}));break;}
+            }
+          }
+        }
       }
       if(views.length>1){
         stage='main-area Back and Forward';const [first,second]=views;

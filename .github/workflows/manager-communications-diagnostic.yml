@@ -1,0 +1,62 @@
+name: Fictional Manager Communications diagnostic
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_sha:
+        description: Exact published shared staging candidate commit
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: staging-backend-deploy
+  cancel-in-progress: false
+jobs:
+  diagnostic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Verify the published candidate pointer
+        id: identity
+        env:
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE_SHA" =~ ^[a-f0-9]{40}$ ]] || { echo '::error::Provide a full lowercase commit SHA.'; exit 1; }
+          current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/uat/staging-candidate" --jq '.object.sha')
+          [ "$current" = "$CANDIDATE_SHA" ] || { echo '::error::The staging candidate pointer changed; inspect the active candidate before trying again.'; exit 1; }
+          echo "sha=$CANDIDATE_SHA" >> "$GITHUB_OUTPUT"
+          echo "Testing shared staging candidate: $CANDIDATE_SHA"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: diagnostic
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.identity.outputs.sha }}
+          path: candidate
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node --test diagnostic/scripts/manager-probe-policy.test.mjs
+      - name: Install test tools without package scripts
+        working-directory: candidate
+        run: npm ci --ignore-scripts
+      - name: Install Chromium
+        working-directory: candidate
+        run: npx playwright install --with-deps chromium
+      - name: Run five fictional Manager Communications timings
+        working-directory: candidate
+        env:
+          PCL_DIAGNOSTIC_COMMIT: ${{ steps.identity.outputs.sha }}
+          UAT_MANAGER_LOGIN: ${{ secrets.UAT_MANAGER_LOGIN }}
+          UAT_MANAGER_PASSWORD: ${{ secrets.UAT_MANAGER_PASSWORD }}
+        run: |
+          cp ../diagnostic/scripts/manager-probe-policy.mjs scripts/
+          cp ../diagnostic/scripts/manager-communications-diagnostic.mjs scripts/
+          node scripts/manager-communications-diagnostic.mjs
