@@ -1,7 +1,7 @@
 import {createWorkspaceAccessMonitor,clearOwnedWorkspaceCaches,showAccessReload,sameAccessContext} from './staff-workspace-access-monitor.mjs';
 import {retryWorkspaceRead,WORKSPACE_READ_TIMEOUTS} from './staff-workspace-read-policy.mjs';
 import {createStaffSession,watchStaffActivity} from './staff-session.mjs?v=20261103-idle-timeout-v1';
-import {WORKSPACE_AREAS,WORKSPACE_ROLES} from './staff-nav.mjs?v=20261211-people-v1&codes=1';
+import {WORKSPACE_AREAS,roleCanOpenAreaView,WORKSPACE_ROLES} from './staff-nav.mjs?v=20261211-people-v1&codes=1';
 import {clearWorkspaceTiming,recordAreaOpening,recordWorkspaceTiming} from './staff-workspace-timing.mjs?v=20261125-v2';
 
 const $=selector=>document.querySelector(selector);
@@ -144,7 +144,7 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
   }finally{if(workRead===before)workRead=null;}
  }
  function paint(){
-  const {me,firms,firm_id,uat_client_scope}=data,areas=WORKSPACE_AREAS.filter(item=>me.allowed_areas.includes(item.area));
+  const {me,firms,firm_id,uat_client_scope}=data,areas=WORKSPACE_AREAS.filter(item=>me.allowed_areas.includes(item.area)&&roleCanOpenAreaView(me.category_code,item.view));
   $('#roleLabel').textContent=`${WORKSPACE_ROLES[me.category_code]} · ${me.login_id}`;
   $('#greeting').textContent='My workspace';
   $('#account').innerHTML=`<span>${esc(me.full_name)}</span><button type="button" data-landing-signout>Sign out</button>`;
@@ -165,6 +165,10 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
   const sectionStarted=performance.now();
   const route=new URLSearchParams(hash.slice(1));
   const area=WORKSPACE_AREAS.find(item=>item.view===route.get('view'))?.view||landingRecordWorkspace(route)||'home';
+  if(!roleCanOpenAreaView(data.me.category_code,area)){
+   history.replaceState(null,'','#view=home');
+   notice('This workspace area is not available to your account.',true);return;
+  }
   opening=true;
   changingFirm++;
   pauseActivity();
@@ -173,7 +177,7 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
   const previousHash=location.hash;
   if(previousHash!==hash)history.pushState(null,'',hash);
   try{
-   await openFullWorkspace({firmId:data.firm_id||'',signOut,openMessenger,roleHint:data.me.category_code,backendRelease:data.access_context,leadAccess:data.me.allowed_areas.includes('leads')&&!data.me.restricted_rights?.includes('lead.view')});
+   await openFullWorkspace({firmId:data.firm_id||'',signOut,openMessenger,roleHint:data.me.category_code,backendRelease:data.access_context,leadAccess:data.me.allowed_areas.includes('leads')&&!data.me.restricted_rights?.includes('lead.view'),financeAccess:data.me.allowed_areas.includes('billing_wip')&&!data.me.restricted_rights?.includes('invoice.view')});
    if(!signOut)recordAreaOpening({started:sectionStarted,role:data.me.category_code,area});
    if(!events.signal.aborted)dispose();
   }catch(error){

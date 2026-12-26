@@ -147,6 +147,7 @@ test('workspace data: a category sees client and tax detail only in the sections
  assert.deepEqual(assistant.tasks.map(t=>t.task_id),['t1']);
  const intern=scopeWorkspaceRecords(filterWorkspaceAccess(workspace(),defaultStaffAreas('INTERN')),'INTERN','s1');
  assert.deepEqual(intern.tasks.map(t=>t.task_id),['t1']);
+ assert.deepEqual(intern.projects,[]);assert.deepEqual(intern.clients,[]);
  assert.deepEqual(intern.suite.tax_profiles,[]);
  const manager=scopeWorkspaceRecords(filterWorkspaceAccess(workspace(),defaultStaffAreas('MANAGER')),'MANAGER','s1');
  assert.deepEqual(manager.tasks.map(t=>t.task_id).sort(),['t1','t2']);

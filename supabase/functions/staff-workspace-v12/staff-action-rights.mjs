@@ -177,7 +177,7 @@ export function filterActionWorkspace(workspace,restricted){
  hide('attendance.view',suite,['attendance']);
  hide('hr.view',suite,['credentials','reviews']);
  hide('timesheet.view',out,['timesheets']);
- hide('task.view',out,['tasks','task_events','task_procedures','work_period_tasks']);
+ hide('task.view',out,['tasks','task_events','task_procedures','task_hours','work_period_tasks']);
  hide('files.view',out,['documents']);
  hide('staff.view',out,['staff','staff_firms']);
  if(restricted.includes('client.view'))out.clients=(out.clients||[]).map(c=>({client_id:c.client_id,company_name:c.company_name,details_visible:false}));

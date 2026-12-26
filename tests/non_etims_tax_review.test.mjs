@@ -37,5 +37,5 @@ test('the review screens say there is no VAT on non-eTIMS rows and do not ask fo
  const rd=f=>fs.readFileSync(path.join(root,f),'utf8'),su=rd('staff-suite.mjs'),ac=rd('staff-accounting.mjs'),ta=rd('supabase/functions/staff-workspace-v12/tax-review-actions.ts');
  assert.match(su,/No VAT applies to non-eTIMS expenditure/);assert.match(su,/x\.dataset!=='Bank'&&x\.dataset!=='Non-eTIMS'\?select\(/);assert.match(su,/!list\.every\(x=>x\.dataset==='Non-eTIMS'\)/);
  assert.match(ac,/No VAT · non-eTIMS/);
- assert.match(ta,/if\(r\.dataset==='Non-eTIMS'\)\{\/\* no VAT \*\/\}/);assert.match(ta,/\['Purchases','Expenditure'\]\.includes\(r\.dataset\)&&approved&&r\.decision==='Eligible'\)input\+=/);
+ assert.match(ta,/if\(r\.dataset==='Non-eTIMS'\)\{\/\* no VAT \*\/\}/);assert.match(ta,/\['Purchases','Expenditure'\]\.includes\(r\.dataset\)&&approved&&r\.decision==='Eligible'\)claimable\.push\(r\)/);
 });

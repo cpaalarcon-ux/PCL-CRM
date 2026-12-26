@@ -4,13 +4,13 @@ name: Staging backend deploy
 # staff-workspace-v12 Edge Function for Supabase project pcl-erp-staging.
 # It never targets production. It runs automatically:
 #   - on every pull request into main that is ready for review (pre-merge staging deployment of the
-#     pull request's merge result, then the hosted UAT against the Cloudflare preview of its branch);
+#     pull request's merge result, automatically synchronize the dedicated Cloudflare preview, then critical verification);
 #   - when a commit from backend/staging-foundation is pushed to the deploy/staging-backend branch:
 #       git push origin <commit>:refs/heads/deploy/staging-backend
 #   - on demand from the Actions tab.
 # Checks registered for branch protection (exact names):
 #   Staging backend verification  – migrations applied, function deployed, smoke test passed
-#   Staging hosted UAT             – pull requests and isolated releases on main
+#   Staging critical verification – identity, access and existing financial-year evidence
 # Required repository secrets:
 #   SUPABASE_ACCESS_TOKEN  – personal access token of a staging project admin
 #   SUPABASE_DB_PASSWORD   – staging database password
@@ -24,6 +24,9 @@ on:
   pull_request:
     branches:
       - main
+      - claude/project-thread-579nfw
+      - codex/staging-coordination-vat-workpapers
+      - codex/critical-system-reliability
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
@@ -37,23 +40,157 @@ concurrency:
 env:
   PROJECT_REF: yfjiculexbzpkvtapudk   # pcl-erp-staging – hard-coded, never production
   LAST_APPLIED_MIGRATION: '20261201100000'   # keep equal to the last line of supabase/staging-migration-history.txt
-  SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-  SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
 
 jobs:
-  deploy:
-    name: Staging backend verification
-    # Draft pull requests wait until they are marked ready for review.
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+  prepare:
+    name: Inspect staging candidate
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft || (((github.event.pull_request.number == 642 && github.event.pull_request.base.ref == 'claude/project-thread-579nfw' && github.event.pull_request.head.ref == 'codex/staging-coordination-vat-workpapers') || (github.event.pull_request.number == 643 && github.event.pull_request.base.ref == 'codex/staging-coordination-vat-workpapers' && github.event.pull_request.head.ref == 'codex/critical-system-reliability') || (github.event.pull_request.number == 644 && github.event.pull_request.base.ref == 'codex/critical-system-reliability' && github.event.pull_request.head.ref == 'codex/operational-control-centre')) && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 50
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
     outputs:
-      isolated: ${{ steps.target.outputs.isolated }}
-      commit: ${{ steps.identity.outputs.commit }}
+      sha: ${{ steps.inspect.outputs.sha }}
+      isolated: ${{ steps.inspect.outputs.isolated }}
+      upstream_run: ${{ steps.inspect.outputs.upstream_run }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Validate exact eligible candidate
+        id: inspect
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_BASE: ${{ github.event.pull_request.base.ref }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.ref }}
+          PR_SHA: ${{ github.event.pull_request.head.sha }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha=$(git rev-parse HEAD)
+          [[ "$sha" =~ ^[a-f0-9]{40}$ ]]
+          test "$sha" = "$GITHUB_SHA"
+          upstream_run=''
+          if [ "$EVENT_NAME" = 'pull_request' ]; then
+            [ "$PR_REPO" = "$REPO" ] || { echo "::error::Shared staging requires a trusted same-repository pull request."; exit 1; }
+            upstream=''
+            if [ "$PR_BASE" != main ]; then
+              case "$PR_NUMBER:$PR_BASE:$PR_HEAD" in
+                642:claude/project-thread-579nfw:codex/staging-coordination-vat-workpapers) upstream=630 ;;
+                643:codex/staging-coordination-vat-workpapers:codex/critical-system-reliability) upstream=642 ;;
+                644:codex/critical-system-reliability:codex/operational-control-centre) upstream=643 ;;
+                *) echo "::error::Unapproved stacked staging candidate."; exit 1 ;;
+              esac
+              [[ "$PR_BASE_SHA" =~ ^[a-f0-9]{40}$ ]]
+              actual_upstream=$(gh api "repos/$REPO/pulls/$upstream" --jq '.head.sha')
+              [ "$actual_upstream" = "$PR_BASE_SHA" ] || { echo "::error::Upstream candidate changed; rebase before staging."; exit 1; }
+              upstream_run=$(gh api "repos/$REPO/actions/workflows/staging-backend-deploy.yml/runs?head_sha=$PR_BASE_SHA&event=pull_request" --jq "[.workflow_runs[] | select(any(.pull_requests[]?; .number == $upstream))] | sort_by(.created_at) | last | select(.status == \"completed\" and .conclusion == \"success\") | .id")
+              [[ "$upstream_run" =~ ^[0-9]+$ ]] || { echo "::error::The exact upstream PR must pass mandatory staging before the next stacked release."; exit 1; }
+              upstream_jobs=$(gh api "repos/$REPO/actions/runs/$upstream_run/jobs" --jq '[.jobs[] | select((.name=="Staging critical verification" or .name=="Staging backend verification") and .conclusion=="success")] | length')
+              [ "$upstream_jobs" = 2 ] || { echo "::error::Upstream deployment and critical verification are mandatory."; exit 1; }
+            fi
+            if [ "$PR_NUMBER" = 630 ] || [ -n "$upstream" ]; then
+              # Never mutate staging for an incomplete or failed exact regression.
+              [[ "$PR_NUMBER" =~ ^(630|642|643|644)$ ]]
+              [[ "$PR_SHA" =~ ^[a-f0-9]{40}$ ]]
+              passed=false
+              for attempt in $(seq 1 90); do
+                run=$(gh api "repos/$REPO/actions/workflows/staging-browser-uat.yml/runs?head_sha=$PR_SHA&event=pull_request" --jq "[.workflow_runs[] | select(any(.pull_requests[]?; .number == $PR_NUMBER))] | sort_by(.created_at) | last | [.status,.conclusion] | @tsv")
+                case "$run" in
+                  $'completed\tsuccess') passed=true; break ;;
+                  completed*) echo "::error::Regression/browser acceptance failed for this candidate."; exit 1 ;;
+                esac
+                sleep 30
+              done
+              [ "$passed" = true ] || { echo "::error::Timed out waiting for exact candidate regression and browser tests."; exit 1; }
+            fi
+            current=$(gh api "repos/$REPO/pulls/$PR_NUMBER" --jq '.merge_commit_sha')
+            [ "$current" = "$sha" ] || { echo "::error::This pull request merge candidate is superseded. Run checks on the latest revision."; exit 1; }
+          else
+            git fetch --no-tags origin backend/staging-foundation main
+            git merge-base --is-ancestor HEAD origin/backend/staging-foundation \
+              || git merge-base --is-ancestor HEAD origin/main \
+              || { echo "::error::Commit is not on the approved staging foundation or main."; exit 1; }
+          fi
+          isolated=$(node --input-type=module -e "import fs from 'node:fs'; import {usesIsolatedStaging} from './scripts/pr627-staging.mjs'; console.log(usesIsolatedStaging(JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH,'utf8'))))")
+          [[ "$isolated" = true || "$isolated" = false ]]
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "isolated=$isolated" >> "$GITHUB_OUTPUT"
+          echo "upstream_run=$upstream_run" >> "$GITHUB_OUTPUT"
+
+  publish-preview:
+    name: Sync exact Cloudflare staging preview
+    needs: prepare
+    if: needs.prepare.outputs.isolated == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          fetch-depth: 1
+      # This is the only write-capable step/job. Never execute checked-out scripts with this token.
+      # The dedicated staging pointer can follow different merge commits; no other ref is changed.
+      - name: Advance restricted preview ref with a lease
+        env:
+          EXPECTED_SHA: ${{ needs.prepare.outputs.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          ref=refs/heads/uat/staging-candidate
+          [[ "$EXPECTED_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [ "$(git rev-parse HEAD)" = "$EXPECTED_SHA" ]
+          old=$(git ls-remote --exit-code origin "$ref" | awk '{print $1}')
+          [[ "$old" =~ ^[a-f0-9]{40}$ ]] || { echo "::error::The configured staging pointer is missing or ambiguous."; exit 1; }
+          if [ "$old" != "$EXPECTED_SHA" ]; then
+            git push --force-with-lease="$ref:$old" origin "$EXPECTED_SHA:$ref"
+          fi
+          actual=$(git ls-remote --exit-code origin "$ref" | awk '{print $1}')
+          [ "$actual" = "$EXPECTED_SHA" ] || { echo "::error::Staging pointer changed unexpectedly."; exit 1; }
+          echo "Preview ref now identifies the exact candidate: $EXPECTED_SHA"
+
+  deploy:
+    name: Staging backend verification
+    needs: [prepare, publish-preview]
+    # Required job fails closed if preparation or shared preview synchronization failed.
+    if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft || (((github.event.pull_request.number == 642 && github.event.pull_request.base.ref == 'claude/project-thread-579nfw' && github.event.pull_request.head.ref == 'codex/staging-coordination-vat-workpapers') || (github.event.pull_request.number == 643 && github.event.pull_request.base.ref == 'codex/staging-coordination-vat-workpapers' && github.event.pull_request.head.ref == 'codex/critical-system-reliability') || (github.event.pull_request.number == 644 && github.event.pull_request.base.ref == 'codex/critical-system-reliability' && github.event.pull_request.head.ref == 'codex/operational-control-centre')) && github.event.pull_request.head.repo.full_name == github.repository))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+    outputs:
+      isolated: ${{ steps.target.outputs.isolated }}
+      commit: ${{ steps.identity.outputs.commit }}
+      upstream_run: ${{ needs.prepare.outputs.upstream_run }}
+    steps:
+      - name: Require successful candidate preflight and preview sync
+        env:
+          PREPARE: ${{ needs.prepare.result }}
+          PREVIEW: ${{ needs.publish-preview.result }}
+          ISOLATED: ${{ needs.prepare.outputs.isolated }}
+        run: |
+          set -euo pipefail
+          [ "$PREPARE" = success ]
+          if [ "$ISOLATED" = true ]; then [ "$PREVIEW" = skipped ]; else [ "$PREVIEW" = success ]; fi
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
 
       - name: Refuse commits that are not on the staging branch or a pull request into main
         env:
@@ -121,6 +258,13 @@ jobs:
           else
             supabase db push --linked --include-all --password "$SUPABASE_DB_PASSWORD"
           fi
+
+      - name: Prepare the approved shared staging-only Intern task and evidence
+        if: github.event_name == 'pull_request' && contains(fromJSON('[630,642,643,644]'), github.event.pull_request.number) && env.PCL_ISOLATED_STAGING != 'true'
+        env:
+          UAT_INTERN_LOGIN: ${{ secrets.UAT_INTERN_LOGIN }}
+          UAT_MANAGER_LOGIN: ${{ secrets.UAT_MANAGER_LOGIN }}
+        run: node scripts/seed-pr642-intern-staging.mjs
 
       - name: Prepare fictional accounts on isolated staging
         if: env.PCL_ISOLATED_STAGING == 'true'
@@ -206,15 +350,18 @@ jobs:
           echo "HTTP $code"; cat body.txt; echo
           case "$code" in 401|403) echo "Protected action correctly refused";; *) echo "::error::Expected 401/403, got $code"; exit 1;; esac
 
-  hosted:
-    name: Staging hosted UAT
+  critical:
+    name: Staging critical verification
     needs: deploy
-    # Keep the isolated backend and its hosted run under the same workflow lock.
-    if: >-
-      (github.event_name == 'pull_request' && !github.event.pull_request.draft) ||
-      (github.ref == 'refs/heads/main' && needs.deploy.outputs.isolated == 'true')
+    # Short, blocking critical verification under the same staging lock.
+    if: needs.deploy.result == 'success'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -232,29 +379,41 @@ jobs:
         run: |
           node scripts/pr627-staging.mjs
           grep -Fx "PCL_ISOLATED_STAGING=$EXPECTED_ISOLATED" "$GITHUB_ENV"
-      - name: Work out which staging page to test
-        # Default: the shared staging site, against the staging server that now runs this pull request.
-        # With STAGING_PREVIEW_UAT=true: this branch's own Cloudflare preview, published at
-        # <alias>.<STAGING_PAGES_HOST>: the branch name in lower case, every other character replaced by "-",
-        # cut to 28 characters. Turn it on only after the staging Pages project builds previews for all branches
-        # and the staging function's PCL_ALLOWED_ORIGINS accepts those preview addresses.
+      - name: Select the published staging candidate
+        # The restricted preview branch is pinned to the exact tested merge commit.
+        # A stale or absent preview must fail identity verification, not fall back to the foundation page.
+        # Isolated staging continues to serve its checkout locally.
         id: preview
-        env:
-          HEAD_REF: ${{ github.head_ref }}
-          PREVIEW: ${{ vars.STAGING_PREVIEW_UAT }}
-          PAGES_HOST: ${{ vars.STAGING_PAGES_HOST || 'pcl-crm.pages.dev' }}
         run: |
-          if [ "$PREVIEW" = "true" ]; then
-            alias=$(printf '%s' "$HEAD_REF" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g' | cut -c1-28 | sed -E 's/^-+|-+$//g')
-            url="https://$alias.$PAGES_HOST/staff-pilot"
-          else
-            url="https://backend-staging-foundation.pcl-crm.pages.dev/staff-pilot"
+          echo "url=https://uat-staging-candidate.pcl-crm.pages.dev/staff-pilot" >> "$GITHUB_OUTPUT"
+      - name: Get exact upstream financial-year proof
+        if: needs.deploy.outputs.upstream_run != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: pcl-verified-year-proof
+          path: ${{ runner.temp }}/pcl-upstream-year-proof
+          run-id: ${{ needs.deploy.outputs.upstream_run }}
+          github-token: ${{ github.token }}
+      - name: Import the previous one-time 2030 observation (read only)
+        if: github.event_name == 'pull_request' && github.event.pull_request.number == 630
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # Known exact earlier #642 candidate; this reads logs from its fixed job only.
+          meta=$(gh api "repos/$REPO/actions/jobs/157710915304" --jq '[.run_id, .name, .status] | @tsv')
+          if [ "$meta" = $'51074775579\tStaging hosted UAT\tcompleted' ]; then
+            mkdir -p "$RUNNER_TEMP/pcl-upstream-year-proof"
+            if ! gh api "repos/$REPO/actions/jobs/157710915304/logs" | node scripts/import-legacy-year-proof.mjs; then
+              echo "::warning::Prior timing proof unavailable. An existing 2030 record must never be recreated."
+            fi
           fi
-          echo "url=$url" >> "$GITHUB_OUTPUT"
-          echo "Staging page under test: $url"
-      - name: Hosted staging check
+      - name: Verify exact identity, role scope and existing financial-year evidence
         env:
           UAT_PAGE_URL: ${{ steps.preview.outputs.url }}
+          PCL_CRITICAL_ONLY: '1'
+          PCL_IDENTITY_ONLY: '1'
           UAT_ASSISTANT_LOGIN: ${{ secrets.UAT_ASSISTANT_LOGIN }}
           UAT_ASSISTANT_PASSWORD: ${{ secrets.UAT_ASSISTANT_PASSWORD }}
           UAT_MANAGER_LOGIN: ${{ secrets.UAT_MANAGER_LOGIN }}
@@ -269,5 +428,17 @@ jobs:
           UAT_PROJECT_ID: ${{ vars.UAT_PROJECT_ID }}
           UAT_PERIOD_ID: ${{ vars.UAT_PERIOD_ID }}
         run: |
-          node scripts/hosted-role-access.mjs
+          set -euo pipefail
+          # Reuse independently measured one-time evidence only inside this exact CI job.
+          export PCL_YEAR_EVIDENCE_FILE="$RUNNER_TEMP/pcl-uat-year-evidence.json"
+          export PCL_YEAR_UPSTREAM_FILE="$RUNNER_TEMP/pcl-upstream-year-proof/pcl-uat-year-evidence.json"
           node scripts/hosted-uat.mjs
+          node scripts/hosted-role-access.mjs
+      - name: Preserve verified one-time financial-year proof for the next exact candidate
+        if: github.event_name == 'pull_request' && contains(fromJSON('[630,642,643,644]'), github.event.pull_request.number)
+        uses: actions/upload-artifact@v4
+        with:
+          name: pcl-verified-year-proof
+          path: ${{ runner.temp }}/pcl-uat-year-evidence.json
+          if-no-files-found: error
+          retention-days: 30
