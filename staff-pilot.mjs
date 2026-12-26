@@ -11,6 +11,8 @@ const pagedDocuments=route=>route.view==='documents';
 // Every actual query and access decision still uses the server-side actor.
 const routeSections=route=>(route.view==='clientfile'?clientProfileReadPlan(route.profileTab,data?.me?.category_code||landingRoleHint).groups:sectionsForView(route.view)).filter(key=>{
  if(pagedDocuments(route)&&key==='document_register')return false;
+ // Other roles keep task procedures and hours in the shared read, because their record scope depends on them.
+ if(key==='task_detail_register'&&!['PARTNER','MANAGER'].includes(data?.me?.category_code||landingRoleHint))return false;
  if(route.view==='finance'&&key==='finance_registers')return false;
  if(route.view==='tax'&&key==='tax_registers')return false;
  if(route.view==='communications'&&['communications_registers','contact_register'].includes(key))return false;
@@ -53,6 +55,7 @@ import {createLoadQueue} from './staff-load-queue.mjs?v=20261205-load-queue';
 import {createAreaLoader} from './staff-area-loader.mjs';
 import {DEFAULT as VS_DEFAULT,hasPicker,pickerOptions,targetOf,attendanceTitle,teamTitle,narrowTasks,attendanceCards} from './staff-view-staff.mjs?v=20261109-vs-v1';
 import {createBell} from './staff-bell.mjs?v=20261109-hol-v1&dg=1';
+import {completeSecondFactor,mountSecondFactorPanel,secondFactorHost} from './staff-second-factor.mjs';
 import {createStaffSession,watchStaffActivity} from './staff-session.mjs?v=20261103-idle-timeout-v1';
 import {pendingTaxMonthsHtml} from './staff-obligation-check.mjs?v=20261214-monthly-tax';
 import {staffReadRequestUrl} from './staff-read-routing.mjs?v=20261124-mumbai-v1';
@@ -880,13 +883,14 @@ function staff(){
  const tabs=tabsFor(role),active=STAFF_TABS.find(t=>t.code===staffTab);
  const headerButtons=`<button class="primary" data-new="staff">+ Add staff</button>${suite.button('import-staff','Import staff from Excel')}${managerReset?'<button type="button" data-manager-password-reset>Reset a manager’s password</button>':''}`;
  const extra=role==='PARTNER'?'<button data-extra-rights>Additional rights</button>':'';
- const pane=staffTab==='people'?staffPeoplePane():staffTab==='allocations'?'<div id="allocHost"><p class="muted">Loading allocations…</p></div>':staffTab==='access'?accessPaneHtml({me,staff:data.staff,roles,areaLabel:code=>STAFF_ACCESS_AREAS.find(x=>x.code===code)?.label||code,esc,extraButtons:extra}):approvalsPaneHtml({esc})+suite.ownerMatrixCard();
+ const pane=staffTab==='people'?staffPeoplePane():staffTab==='allocations'?'<div id="allocHost"><p class="muted">Loading allocations…</p></div>':staffTab==='access'?accessPaneHtml({me,staff:data.staff,roles,areaLabel:code=>STAFF_ACCESS_AREAS.find(x=>x.code===code)?.label||code,esc,extraButtons:extra,secondFactor:secondFactorHost(role)}):approvalsPaneHtml({esc})+suite.ownerMatrixCard();
  return `<div class="card staff-screen"><div class="section-head"><div><h2>${esc(AREA_NAMES.staff)}</h2><p class="muted">${esc(active.about)}</p></div>${staffTab==='people'?`<div class="actions">${headerButtons}</div>`:''}</div>${tabBarHtml(tabs,staffTab,esc,{counts:{people:data.staff.length}})}<div id="staffpane" role="tabpanel" aria-labelledby="stafftab-${esc(staffTab)}" tabindex="0">${pane}</div></div>`;
 }
 // After the page is drawn: wire the tab keys, the roster filter, and mount the inline allocation screen.
 function afterStaffRender(){
  const root=$('#content');bindTabKeys(root);
  if(staffTab==='people')bindStaffFilter(root);
+ if(staffTab==='access'){const host=$('#secondFactorHost');if(host)void mountSecondFactorPanel(host,{request,renewSession:tokens=>session.renew(tokens)});}
  if(staffTab==='allocations'){const host=$('#allocHost');if(host)void improvements.mountAllocations(host).catch(e=>{host.innerHTML=`<p class="error" role="alert">${esc(e.message||'Allocations could not be loaded.')}</p>`;});}
 }
 function documentPageParameters(route=currentRoute(),applyScope=true){
@@ -1553,7 +1557,7 @@ procedures=createProcedureUI({$,esc,field,select,form,modal,request,notice,today
 const bootedByLightweightAuth=document.documentElement.dataset.staffPilotAuthBoot==='true';
 let setupWatcher={hasSetup:false};
 if(!bootedByLightweightAuth){
- $('#loginForm').onsubmit=async e=>{e.preventDefault();const b=e.target.querySelector('button');let signedIn=false;b.disabled=true;b.textContent='Signing in…';b.setAttribute('aria-busy','true');notice('Checking your staff login…');try{const p=Object.fromEntries(new FormData(e.target)),r=await request({...p,action:'login'},{auth:false,timeoutMs:20000});session.start(r);signedIn=true;e.target.reset();await load({timeoutMs:20000});notice('Signed in to the shared staff workspace.');}catch(err){notice(signedIn?'Your sign-in succeeded, but the workspace did not load. Refresh the page to continue.':err.message,true);}finally{b.disabled=false;b.textContent='Sign in';b.removeAttribute('aria-busy');}};
+ $('#loginForm').onsubmit=async e=>{e.preventDefault();const b=e.target.querySelector('button');let signedIn=false;b.disabled=true;b.textContent='Signing in…';b.setAttribute('aria-busy','true');notice('Checking your staff login…');try{const p=Object.fromEntries(new FormData(e.target)),{second_factor:secondFactor,...signedInAs}=await request({...p,action:'login'},{auth:false,timeoutMs:20000}),r=secondFactor?await completeSecondFactor({host:$('#secondFactor'),session:signedInAs,step:secondFactor.step,send,notice}):signedInAs;if(!r)return;session.start(r);signedIn=true;e.target.reset();await load({timeoutMs:20000});notice('Signed in to the shared staff workspace.');}catch(err){notice(signedIn?'Your sign-in succeeded, but the workspace did not load. Refresh the page to continue.':err.message,true);}finally{b.disabled=false;b.textContent='Sign in';b.removeAttribute('aria-busy');}};
  async function checkSetupLink(){
   const current=setupToken,b=$('#setupForm button[type=submit]');b.disabled=true;
   if(!current){$('#setupState').textContent='Open the complete setup link copied by your Manager.';return;}

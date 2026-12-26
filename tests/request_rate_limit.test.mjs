@@ -1,6 +1,6 @@
 // The server's request limit: one bucket per signed-in person, not one bucket shared by the whole firm.
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';
-import {requestBucket,REQUEST_LIMIT_PER_PERSON,REQUEST_LIMIT_ANONYMOUS,REQUEST_LIMIT_MESSAGE} from '../supabase/functions/staff-workspace-v12/request-limit-rules.mjs';
+import {requestBucket,REQUEST_LIMIT_PER_PERSON,REQUEST_LIMIT_ANONYMOUS,REQUEST_LIMIT_MESSAGE,networkAddress,beforeSignInBucket,SIGN_IN_LIMIT_PER_ADDRESS,SIGN_IN_LIMIT_PER_LOGIN} from '../supabase/functions/staff-workspace-v12/request-limit-rules.mjs';
 const jwt=sub=>'h.'+Buffer.from(JSON.stringify({sub})).toString('base64url')+'.s';
 const H=o=>new Headers(o);
 
@@ -22,7 +22,7 @@ test('the shared firm-wide bucket is gone and the message no longer reads like a
  const index=fs.readFileSync(new URL('../supabase/functions/staff-workspace-v12/index.ts',import.meta.url),'utf8');
  assert.doesNotMatch(index,/request-global/);
  assert.match(index,/[ ,]rate=requestBucket\(req\.headers\);await limit\(rate\.key,rate\.max,sql,REQUEST_LIMIT_MESSAGE\)/);
- assert.match(index,/await limit\('login:'\+user,12\)/,'sign-in keeps its strict limit');
+ assert.match(index,/await limit\('login:'\+user\+'@'\+address,SIGN_IN_LIMIT_PER_ADDRESS\);\s*await limit\('login:'\+user,SIGN_IN_LIMIT_PER_LOGIN\)/,'sign-in keeps its strict limit');
  assert.doesNotMatch(REQUEST_LIMIT_MESSAGE,/attempts/i);
 });
 
@@ -52,4 +52,25 @@ test('load: ten staff chatting for 15 minutes are never refused; one runaway bro
  assert.equal(stopped,50);
  const colleague=requestBucket(H({authorization:'Bearer '+jwt(staff[0])}));
  assert.equal(await hit(colleague.key,colleague.max),true);
+});
+
+test('actions that work before sign-in always count against the network address',()=>{
+ const h=H({authorization:'Bearer '+jwt('11111111-2222-4333-8444-555555555555'),'cf-connecting-ip':'41.90.1.2'}),counted=requestBucket(h).key;
+ for(const action of ['login','setup','setup_status','request_partner_recovery','refresh_session'])
+  assert.deepEqual(beforeSignInBucket(action,h,counted),{key:'request-ip:41.90.1.2',max:REQUEST_LIMIT_ANONYMOUS},action);
+ assert.equal(beforeSignInBucket('workspace_landing',h,counted),null,'signed-in work is not counted twice');
+ const anonymous=H({'cf-connecting-ip':'41.90.1.2'});
+ assert.equal(beforeSignInBucket('login',anonymous,requestBucket(anonymous).key),null,'an anonymous request is counted once');
+ const index=fs.readFileSync(new URL('../supabase/functions/staff-workspace-v12/index.ts',import.meta.url),'utf8');
+ assert.ok(index.indexOf('beforeSignInBucket(p.action')<index.indexOf("p.action==='login')result="),'the check runs before any sign-in work');
+});
+
+test('one address cannot use up a colleague\'s sign-in attempts, and one IPv6 network counts as one address',()=>{
+ assert.ok(SIGN_IN_LIMIT_PER_ADDRESS<=12);assert.ok(SIGN_IN_LIMIT_PER_LOGIN>=5*SIGN_IN_LIMIT_PER_ADDRESS&&SIGN_IN_LIMIT_PER_LOGIN<=100);
+ const at=ip=>networkAddress(H({'cf-connecting-ip':ip}));
+ assert.equal(at('2C0F:FE38:0001:0002:aaaa::1'),'2c0f:fe38:1:2::/64');
+ assert.equal(at('2c0f:fe38:1:2:3:4:5:6'),at('2c0f:fe38:1:2::9'));
+ assert.notEqual(at('2c0f:fe38:1:3::9'),at('2c0f:fe38:1:2::9'));
+ assert.equal(at('2c0f::1'),'2c0f:0:0:0::/64');
+ assert.equal(at('::ffff:41.90.1.2'),'::ffff:41.90.1.2');
 });

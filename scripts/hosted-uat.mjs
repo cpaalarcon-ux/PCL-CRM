@@ -10,6 +10,7 @@ import {chromium} from 'playwright';
 import {serveIsolatedBuild,stagingTarget} from './pr627-staging.mjs';
 import {releaseIdentity} from './release-identity.mjs';
 import {pageRelease,matchesRelease} from './hosted-release-gate.mjs';
+import {checkHostedFixture} from './hosted-fixture-preflight.mjs';
 
 const target=stagingTarget();
 const {page:PAGE,key:KEY}=target,API=target.isolated?target.api:process.env.UAT_API_URL||target.api,ORIGIN=new URL(PAGE).origin;
@@ -116,8 +117,13 @@ async function kycFlow(){
  record('KYC: withdrawal reopens review and is verified again',back.status===200,back.status===200?'':`HTTP ${back.status} ${back.body.error||''}`);
 }
 
+function matchingComputerRates(period,rates){
+ const start=String(period?.starts_on||'').slice(0,10),end=String(period?.ends_on||'').slice(0,10);
+ if(!start||!end||!Array.isArray(rates))return [];
+ return rates.filter(r=>r.class_code==='COMPUTER'&&String(r.effective_from||'').slice(0,10)<=start&&String(r.covered_to||r.effective_to||'').slice(0,10)>=end);
+}
 async function depreciationFlow(base,period,rates){
- const computer=rates.find(x=>x.class_code==='COMPUTER');if(!computer){record('Depreciation: COMPUTER class rate available',false);return;}
+ const matches=matchingComputerRates(period,rates);if(matches.length!==1){record('Depreciation: exactly one COMPUTER rate covers the financial year',false,`matching rates: ${matches.length}`);return;}const computer=matches[0];
  const start=period.starts_on.slice(0,10);
  const asset=await ok({...base,action:'ledger_asset_save',asset_name:'Hosted UAT computer '+stamp,asset_account:'15006',rate_id:computer.rate_id,first_use_date:start,cost:1000,business_percentage:100,noncommercial_vehicle:false,evidence:'Fictional hosted UAT invoice and first-use evidence'},as('ASSISTANT'));
  let a=await ok({...base,action:'ledger_asset_read',asset_id:asset.asset_id},as('ASSISTANT'));
@@ -137,7 +143,22 @@ try{
  await identity();
  await browserCheck();
  if(failed)throw Error('Hosted staging identity or Chromium readiness failed; no workflow writes performed.');
- if(await signIn()){
+ if(process.env.PCL_IDENTITY_ONLY==='1'){
+  record('Critical identity and security smoke checks completed; no workflow writes',true);
+ }else if(await signIn()){
+  if(process.env.PCL_FIXTURE_PREFLIGHT_ONLY==='1'){
+   if(failed)throw Error('Fixture preflight: account roles must match before checking the fixture.');
+   const check=await checkHostedFixture({clientId:process.env.UAT_CLIENT_ID,projectId:process.env.UAT_PROJECT_ID,periodId:process.env.UAT_PERIOD_ID,readLedger:payload=>call(payload,as('ASSISTANT'))});
+   record('Fictional ledger fixture preflight',check.ok,check.detail);
+   if(check.ok){
+    const ledger=await ok({action:'ledger_periods',project_id:process.env.UAT_PROJECT_ID},as('ASSISTANT'));
+    const period=ledger.periods?.find(p=>p.period_id===process.env.UAT_PERIOD_ID);
+    const matches=matchingComputerRates(period,ledger.rates);
+    record('Fictional fixture: exactly one COMPUTER rate covers its year',matches.length===1,`matching rates: ${matches.length}`);
+    const profile=(sessions.MANAGER.workspace.suite?.compliance||[]).find(x=>x.client_id===process.env.UAT_CLIENT_ID);
+    record('Fictional fixture: PEP status is recorded',!!profile?.pep_status,profile?.pep_status?'':'Check the fictional client KYC profile before acceptance.');
+   }
+  }else{
   for(const role of Object.keys(ROLES)){
    const response=await call({action:'communication_followup_list'},as(role));
    record(`${role} can load My Follow-ups`,response.status===200&&Array.isArray(response.body.items),`HTTP ${response.status}`);
@@ -148,6 +169,9 @@ try{
    if(!period||period.status!=='Open')record('Fictional client year is open',false,period?period.status:'period not found');
    else for(const [name,run] of [['Mapping at Gate B',()=>mappingFlow(base,period)],['KYC evidence',kycFlow],['Depreciation at Gate B',()=>depreciationFlow(base,period,ledger.rates)]]){try{await run();}catch(e){record(name,false,e.message);}}
   }else console.log('Workflow checks skipped: set UAT_CLIENT_ID, UAT_PROJECT_ID and UAT_PERIOD_ID repository variables.');
+  }
+ }else if(process.env.PCL_FIXTURE_PREFLIGHT_ONLY==='1'){
+  record('Fictional ledger fixture preflight',false,'Fictional Assistant, Manager and Partner sign-ins are required.');
  }else console.log('Role checks skipped: set UAT_ASSISTANT/MANAGER/PARTNER _LOGIN and _PASSWORD secrets.');
 }catch(e){record('Hosted UAT run',false,e.message);}
 finally{
