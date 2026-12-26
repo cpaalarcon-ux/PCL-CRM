@@ -1,6 +1,6 @@
 -- One-page client tax report. It replaces the Tax planning status report: new reports are registered as pack kind 'Client tax report' with a
 -- printed reference (CTR-<PIN>-<yyyymmdd>-<nn>) and the dates they cover. A Manager or Partner who did not generate the report confirms it;
--- a sole Partner in a firm with no active Manager may confirm their own, with a written reason that stays on record. Email and WhatsApp open only after that confirmation.
+-- nobody confirms their own report, whatever their role. Email and WhatsApp open only after that confirmation.
 -- Tax planning status reports already issued stay in the register with their references and confirmations. Nothing here posts a journal,
 -- changes a figure or edits an existing row.
 
@@ -22,17 +22,7 @@ ALTER TABLE erp_private.ledger_report_packs ADD CONSTRAINT ledger_report_packs_c
 ALTER TABLE erp_private.ledger_report_pack_events DROP CONSTRAINT ledger_report_pack_events_event_check;
 ALTER TABLE erp_private.ledger_report_pack_events ADD CONSTRAINT ledger_report_pack_events_event_check CHECK (event = ANY (ARRAY['Signed','Filed','TaxLeadConfirmed','Confirmed']));
 ALTER TABLE erp_private.ledger_report_pack_events DROP CONSTRAINT ledger_report_pack_events_check1;
-ALTER TABLE erp_private.ledger_report_pack_events ADD CONSTRAINT ledger_report_pack_events_check1 CHECK (event IN ('Signed','Confirmed') OR NOT sole_partner_approval);
-
--- True only when nobody else can confirm: the actor is the firm's only active Partner and the project's firm has no active Manager.
-CREATE FUNCTION erp_private.sole_report_confirmer(p_project_id uuid) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $$
- SELECT erp_private.sole_active_partner() AND NOT EXISTS(
-  SELECT 1 FROM erp_private.projects p JOIN erp_private.staff_firm_access f ON f.firm_id=p.handling_firm_id AND f.deleted_at IS NULL
-  JOIN erp_private.staff_members m ON m.staff_id=f.staff_id AND m.category_code='MANAGER' AND m.access_status='Active' AND m.deleted_at IS NULL
-  WHERE p.project_id=p_project_id)
-$$;
-REVOKE ALL ON FUNCTION erp_private.sole_report_confirmer(uuid) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION erp_private.sole_report_confirmer(uuid) TO erp_api;
+ALTER TABLE erp_private.ledger_report_pack_events ADD CONSTRAINT ledger_report_pack_events_check1 CHECK (event = 'Signed' OR NOT sole_partner_approval);
 
 CREATE OR REPLACE FUNCTION erp_private.ledger_report_pack_event_guard() RETURNS trigger LANGUAGE plpgsql SET search_path TO '' AS $$
 DECLARE k erp_private.ledger_report_packs;DECLARE actor_cat text:=(erp_private.actor()).category_code;
@@ -50,11 +40,9 @@ BEGIN
  IF NEW.event='Confirmed' THEN
   IF k.pack_kind<>'Client tax report' THEN RAISE EXCEPTION 'Only a client tax report takes this confirmation.' USING ERRCODE='23514'; END IF;
   IF actor_cat NOT IN('PARTNER','MANAGER') THEN RAISE EXCEPTION 'A Manager or Partner confirms the client tax report.' USING ERRCODE='23514'; END IF;
-  IF NEW.actor_id=k.generated_by THEN
-   IF actor_cat<>'PARTNER' OR NOT NEW.sole_partner_approval OR NOT erp_private.sole_report_confirmer(k.project_id) THEN RAISE EXCEPTION 'Someone else confirms a report you generated, unless you are the only Partner and the firm has no active Manager.' USING ERRCODE='23514'; END IF;
-   IF char_length(btrim(coalesce(NEW.note,'')))<10 THEN RAISE EXCEPTION 'Write the reason for confirming your own report (at least 10 characters).' USING ERRCODE='23514'; END IF;
-  ELSIF NEW.sole_partner_approval THEN RAISE EXCEPTION 'That flag is set only when a sole Partner confirms what they generated.' USING ERRCODE='23514';
-  END IF;
+  -- Always an independent confirmation: there is no sole-Partner exception for this report.
+  IF NEW.actor_id=k.generated_by THEN RAISE EXCEPTION 'Someone else confirms a report you generated.' USING ERRCODE='23514'; END IF;
+  IF NEW.sole_partner_approval THEN RAISE EXCEPTION 'A client tax report has no sole-Partner confirmation.' USING ERRCODE='23514'; END IF;
   IF NEW.filed_on IS NOT NULL OR NEW.reference IS NOT NULL THEN RAISE EXCEPTION 'A confirmation carries no filing details.' USING ERRCODE='23514'; END IF;
   RETURN NEW;
  END IF;

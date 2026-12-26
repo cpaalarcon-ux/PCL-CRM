@@ -18,7 +18,7 @@ export const COMPANY_TAX_ESTIMATE_RATE=0.30;    // Used only when no income tax 
 
 export const CATEGORIES=['16%','8%','0%','Exempt'];
 const CATEGORY_HEAD={'16%':'16%','8%':'8%','0%':'Zero-rated','Exempt':'Exempt'};
-export const PAYROLL_KINDS=[['PAYE','PAYE','21600'],['Housing levy','Housing levy','21602'],['NITA','NITA','21604'],['NSSF','NSSF','21603'],['SHIF','SHA','21601']];
+export const PAYROLL_KINDS=[['PAYE','PAYE','21600'],['Housing levy','Housing levy','21602'],['NITA','NITA','21604'],['NSSF','NSSF','21603'],['SHIF','SHIF','21601']];
 export const REPORT_KIND={week:'Week',month:'Month',quarter:'Quarter',year:'Year end',custom:'Custom'};
 export const PERIOD_WORD={week:'week',month:'month',quarter:'quarter',year:'year',custom:'period'};
 const BASIS_WORD={week:'Weekly',month:'Monthly',quarter:'Quarterly',year:'Yearly',custom:'Custom'};
@@ -125,6 +125,10 @@ export function periodFigures(facts,from,to){
  }
  // The loop stops early once cost is unsupported; the other figures must still cover every month.
  if(cost===null)return {...periodFigures({...facts,noStock:true},from,to),...unsupportedStock(facts,from,to)};
+ // A stock business needs a counted closing stock for the last whole month covered; purchases alone are not cost of sales.
+ const lastWhole=months.at(-1);
+ if(!facts.noStock&&lastWhole.whole&&!lines.some(l=>l.base_kind==='Stock'&&within(l,lastWhole.from,lastWhole.to)))
+  return {...periodFigures({...facts,noStock:true},from,to),...unsupportedStock(facts,from,to)};
  const columns={};let split=facts.sells.length>0;
  for(const c of CATEGORIES){
   if(!facts.sells.includes(c)){columns[c]=facts.sells.length&&!sales[c]?{opening:0,purchases:0,cost:0,closing:0,sales:0,gross:0}:{opening:null,purchases:null,cost:null,closing:null,sales:kes(sales[c]),gross:null};continue;}
@@ -143,7 +147,6 @@ export function periodFigures(facts,from,to){
  }else{opening=inventoryBefore(facts,from);closing=inventoryAt(facts,to);}
  if(!facts.noStock&&!split)notes.add('Stock is not split by VAT category for these dates, so only totals are shown.');
  if(split&&Math.abs(cents(add(facts.sells.map(c=>columns[c].closing)))-cents(closing))>100)notes.add('Closing stock by VAT category does not agree with the ledger total.');
- if(!facts.noStock&&!part.length&&!lines.some(l=>l.base_kind==='Stock'&&within(l,from,to)))notes.add('No closing stock entry is posted for these dates, so purchases are counted as cost of sales.');
  columns.Total={opening,closing,cost:totalCost,purchases:opening===null||closing===null?null:add([totalCost,closing,-opening]),sales:totalSales,gross:minus(totalSales,totalCost)};
  return {columns,gross:columns.Total.gross,other_income:kes(otherIncome),expenses:kes(expenses),posted_tax:kes(postedTax),gaps,notes:[...notes],part:part.length>0};
 }
@@ -198,17 +201,24 @@ export function vatMonths(facts,from,to){
   let input=sum(on('10160',m,['Purchases']),l=>Number(l.debit)-Number(l.credit));
   let withheld=sum(on('10170',m,['Sales','Purchases','Adjustment']).filter(l=>!l.transfer&&Number(l.debit)>0),l=>l.debit);
   let net=kes(cents(output)-cents(input)-cents(withheld)),other=0;
+  const ledgerNet=net;
   const o=obligation(facts,'VAT',m,kes(Math.max(0,cents(net)-credit)));
   if(o.from_return){const R=o.result;output=Number(R.output)||0;input=Number(R.eligible_input)||0;withheld=Number(R.withholding_credit)||0;other=kes(cents(R.reverse_charge)+cents(R.adjustments));
    net=kes(cents(output)-cents(input)-cents(withheld)+cents(other));credit=cents(R.carry_forward);}
   else credit=Math.max(0,credit-cents(net));
   // Reviewed sales whose VAT is not in the ledger yet, so the ledger balance can be read together with them.
-  return {...o,unposted:posted.length?0:reviewed.vat,output:kes(cents(output)),input:kes(cents(input)),withheld:kes(cents(withheld)),net,other};
+  // Filed return against the ledger, to the cent: a difference is shown, never absorbed.
+  const variance=o.from_return?kes(cents(net)-cents(ledgerNet)):0;
+  return {...o,unposted:posted.length?0:reviewed.vat,output:kes(cents(output)),input:kes(cents(input)),withheld:kes(cents(withheld)),net,other,ledger_net:ledgerNet,variance};
  });
 }
 export function payrollMonths(facts,from,to){
- return monthsIn(from,to).map(({month:m})=>PAYROLL_KINDS.map(([kind,label,account])=>({label,...obligation(facts,kind,m,
-  sum(facts.lines.filter(l=>l.account_code===account&&l.base_kind==='Payroll'&&l.kind!=='Opening'&&l.journal_date>=m&&l.journal_date<=monthEnd(m)),l=>Number(l.credit)-Number(l.debit)))})));
+ return monthsIn(from,to).map(({month:m})=>PAYROLL_KINDS.map(([kind,label,account])=>{
+  const posted=sum(facts.lines.filter(l=>l.account_code===account&&l.base_kind==='Payroll'&&l.kind!=='Opening'&&l.journal_date>=m&&l.journal_date<=monthEnd(m)),l=>Number(l.credit)-Number(l.debit));
+  const o=obligation(facts,kind,m,posted);
+  // Filed return against the posted payroll, to the cent.
+  return {label,...o,posted,variance:o.from_return?kes(cents(o.amount)-cents(posted)):0};
+ }));
 }
 
 // window: {basis,starts_on,ends_on,as_of,ytd_starts_on,fy_ends_on}. as_of is the last day covered (the period end, or an earlier day while it is still running).
@@ -229,10 +239,15 @@ export function buildModel({client,firm,window:w,facts,checks=[]}){
  if(uncovered.length)reasons.push(`No reviewed sales for ${uncovered.join(', ')}.`);
  if(facts.waiting)reasons.push(`${facts.waiting} purchase or expense invoice(s) are not posted yet, so costs and input VAT may be incomplete.`);
  if(open.length)reasons.push('Some report checks are open.');
+ if(now.gross===null||ytd.gross===null)reasons.push('Stock is not counted at the end of the dates, so gross profit, profit and tax are not available.');
+ const money=n=>Number(n).toLocaleString('en-KE',{minimumFractionDigits:2,maximumFractionDigits:2});
+ const differences=[...vat.filter(v=>cents(v.variance)!==0).map(v=>`VAT ${showMonth(v.month)}: filed return ${money(v.net)}, ledger ${money(v.ledger_net)}, difference ${money(v.variance)}.`),
+  ...payroll.flat().filter(r=>cents(r.variance)!==0).map(r=>`${r.label} ${showMonth(r.month)}: filed return ${money(r.amount)}, posted ${money(r.posted)}, difference ${money(r.variance)}.`)];
+ if(differences.length)reasons.push('Filed returns differ from the ledger. '+differences.join(' '));
  return {version:CTR_VERSION,client:{name:client.name,pin:client.pin||null,legal_form:client.legal_form||null},firm:firm||'',window:w,
   now,ytd,previous:prev,tax_basis,profit:{now:profitColumn(now,{basis:tax_basis}),previous:prev&&profitColumn(prev,{basis:tax_basis}),ytd:profitColumn(ytd,{basis:tax_basis})},
   vat,payroll,vat_ledger:kes(cents(balance(['21000','21020','10160','10170']))+vat.reduce((n,v)=>n+cents(v.unposted),0)),vat_unposted:vat.some(v=>cents(v.unposted)!==0),unposted_months:unposted,waiting:Number(facts.waiting||0),wht_held:balance(['21606']),
-  uncovered,open_checks:open,provisional:reasons.length>0,provisional_reasons:reasons,
+  uncovered,open_checks:open,provisional:reasons.length>0,provisional_reasons:reasons,differences,
   notes:[...new Set([...now.notes,...ytd.notes.map(n=>now.notes.includes(n)?n:'Year to date: '+n)])]};
 }
 export const markOf=(m,confirmed)=>[confirmed?'':'DRAFT',m.provisional?'PROVISIONAL':''].filter(Boolean).join(' - ');
@@ -269,6 +284,7 @@ export function layout(m){
   ...m.unposted_months.length?[`Sales for ${m.unposted_months.join(', ')} are reviewed but not posted, so profit does not include them.`]:[],
   ...m.waiting?['Some purchase or expense invoices are not posted yet, so costs and input VAT may be incomplete.']:[],
   ...V.some(x=>cents(x.other))?['Net VAT includes reverse charge and adjustments shown on the return.']:[],...m.notes,
+  ...m.differences.length?['Filed returns differ from the ledger: '+m.differences.join(' ')]:[],
   'Figures in parentheses are credits, losses or decreases. n.a. means not available or not applicable.'];
  return {title:m.client.name,subtitle:'Tax position report',firm:m.firm,
   facts:[['KRA PIN',m.client.pin||'Not recorded'],['Period covered',`${BASIS_WORD[w.basis]}, ${showDate(w.starts_on)} to ${showDate(w.as_of)}${full}`],['Financial year',`FY ${w.fy_ends_on.slice(0,4)}, ${showDate(w.ytd_starts_on)} to ${showDate(w.fy_ends_on)}`]],

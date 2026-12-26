@@ -1,6 +1,6 @@
 // One-page client tax report: preview, generate (PDF with a printed reference and a register entry), confirm, and the file for sending.
 // It reads the ledger, reviewed weekly sales, approved stock rolls, returns and payments, and never posts or changes a figure.
-// Confirmation: any Manager or Partner other than the person who generated it. A sole Partner in a firm with no active Manager may confirm their own, with a written reason on record.
+// Confirmation: any Manager or Partner other than the person who generated it. Nobody confirms their own report, whatever their role.
 // Email and WhatsApp: the PDF for sending is given only for a confirmed report whose figures have not moved since.
 import {fail,uuid} from './validation.mjs';
 import {digestOf} from './statement-version-rules.mjs';
@@ -75,12 +75,12 @@ async function registerOf(tx:any,l:any,a:any){
    e.occurred_at confirmed_at,erp_private.staff_name(e.actor_id) confirmed_name,e.sole_partner_approval,e.note confirm_reason
   from erp_private.ledger_report_packs k left join erp_private.ledger_report_pack_events e on e.pack_id=k.pack_id and e.event='Confirmed'
   where k.period_id=${l.period_id} and k.pack_kind=${CTR_KIND} order by k.generated_at desc,k.report_reference desc limit 50`;
- const sole=a.category_code==='PARTNER'&&(await tx`select erp_private.sole_report_confirmer(${l.project_id}::uuid) s`)[0].s===true,manager=['PARTNER','MANAGER'].includes(a.category_code);
+ const manager=['PARTNER','MANAGER'].includes(a.category_code);
  return rows.map((r:any)=>{const done=!!r.confirmed_at,own=r.generated_by===a.staff_id,window=parse(r.report_window);
   return {pack_id:r.pack_id,reference:r.report_reference,report_kind:r.report_kind,window,as_of:day(r.as_of),fingerprint:r.fingerprint,is_final:r.is_final,generated_name:r.generated_name,generated_at:r.generated_at,
    confirmed:done,confirmed_name:r.confirmed_name,confirmed_at:r.confirmed_at,sole_partner_approval:r.sole_partner_approval===true,confirm_reason:r.confirm_reason||'',
-   can_confirm:manager&&!done&&(!own||sole),needs_sole_partner:own&&sole&&!done,
-   confirm_blocked:done?'Confirmed already.':!manager?'A Manager or Partner confirms.':own&&!sole?'Someone else confirms a report you generated.':''};});
+   can_confirm:manager&&!done&&!own,
+   confirm_blocked:done?'Confirmed already.':!manager?'A Manager or Partner confirms.':own?'Someone else confirms a report you generated.':''};});
 }
 const sameWindow=(x:any,w:any)=>['basis','starts_on','ends_on','as_of'].every(k=>x?.[k]===w[k]);
 const base64=(bytes:Uint8Array)=>{let s='';for(let i=0;i<bytes.length;i+=16384)s+=String.fromCharCode(...bytes.subarray(i,i+16384));return btoa(s);};
@@ -125,14 +125,12 @@ export async function clientTaxReportAction(tx:any,a:any,l:any,p:any,deps:{gateF
  if(p.action==='ledger_ctr_send'&&SEND_NEEDS_CONFIRMATION&&!row.confirmed)fail(403,'A Manager or Partner confirms the report before it is sent to the client.');
  if(p.action==='ledger_ctr_confirm'){
   if(!row.can_confirm)fail(row.confirmed?409:403,row.confirm_blocked||'You cannot confirm this report.');
-  if(row.needs_sole_partner&&p.sole_partner_approval!==true)fail(403,'Someone else confirms a report you generated. A sole Partner may do so only when the firm has no active Manager, with a written reason.');
+  if(p.sole_partner_approval===true)fail(403,'Someone else confirms a report you generated.');
  }
- const reason=row.needs_sole_partner&&p.action==='ledger_ctr_confirm'?String(p.reason||'').trim():'';
- if(row.needs_sole_partner&&p.action==='ledger_ctr_confirm'&&(reason.length<10||reason.length>500))fail(400,'Write the reason for confirming your own report, in 10 to 500 characters.');
  const built=await build(tx,l,row.window,deps.gateFor);
  if(built.fingerprint!==row.fingerprint)fail(409,'The figures changed after this report was generated. Generate it again and have the new one confirmed.');
  if(p.action==='ledger_ctr_confirm'){
-  await tx`insert into erp_private.ledger_report_pack_events(pack_id,project_id,event,actor_id,sole_partner_approval,note) values(${id},${l.project_id},'Confirmed',${a.staff_id},${row.needs_sole_partner===true},${reason||null})`;
+  await tx`insert into erp_private.ledger_report_pack_events(pack_id,project_id,event,actor_id,sole_partner_approval,note) values(${id},${l.project_id},'Confirmed',${a.staff_id},false,null)`;
   return {confirmed:true,reference:row.reference};
  }
  return await fileFor(row,built);

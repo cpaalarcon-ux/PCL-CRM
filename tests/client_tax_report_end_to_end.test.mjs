@@ -68,12 +68,17 @@ test('client tax report: created once with a reference, confirmed by someone els
  const gp=await ctr('PARTNER','generate',{basis:'quarter',on:'2026-03-31'});
  const claim={pack_id:gp.pack_id,sole_partner_approval:true,reason:'No other leader is in post.'};
  await assert.rejects(()=>ctr('PARTNER','confirm',claim),/Someone else confirms/);await assert.rejects(()=>own('PARTNER',gp.pack_id,true,'A written fictional reason'),/Someone else confirms/);
- // With no active Manager the only Partner may, and must write why.
+ // There is no sole-Partner exception: even with no active Manager the only Partner cannot confirm their own report.
  await tx`update erp_private.staff_members set access_status='Inactive' where staff_id=${actors.MANAGER.staff_id}`;
- await assert.rejects(()=>ctr('PARTNER','confirm',{pack_id:gp.pack_id}),/Someone else confirms/);await assert.rejects(()=>ctr('PARTNER','confirm',{...claim,reason:' '}),/Write the reason/);await assert.rejects(()=>own('PARTNER',gp.pack_id,true,null),/Write the reason/);
- const before=await events();assert.equal((await ctr('PARTNER','confirm',claim)).confirmed,true);assert.equal(await events(),before+1);
- const mine=(await ctr('PARTNER','read',{basis:'quarter',on:'2026-03-31'})).current;assert.equal(mine.sole_partner_approval,true);assert.equal(mine.confirm_reason,claim.reason);
+ const before=await events();
+ await assert.rejects(()=>ctr('PARTNER','confirm',{pack_id:gp.pack_id}),/Someone else confirms/);await assert.rejects(()=>ctr('PARTNER','confirm',claim),/Someone else confirms/);
+ await assert.rejects(()=>own('PARTNER',gp.pack_id,true,'A written fictional reason'),/Someone else confirms/);await assert.rejects(()=>own('PARTNER',gp.pack_id,false,null),/Someone else confirms/);
+ assert.equal(await events(),before);
+ const mine=(await ctr('PARTNER','read',{basis:'quarter',on:'2026-03-31'})).current;assert.equal(mine.can_confirm,false);assert.equal(mine.confirmed,false);
+ // A different Manager or Partner can; the record never carries a sole-Partner flag.
  await tx`update erp_private.staff_members set access_status='Active' where staff_id=${actors.MANAGER.staff_id}`;
+ await assert.rejects(()=>own('MANAGER',gp.pack_id,true,'A written fictional reason'),/no sole-Partner/);
+ assert.equal((await ctr('MANAGER','confirm',{pack_id:gp.pack_id})).confirmed,true);
  // A confirmation belongs to the exact figures: after another posting the old report cannot be sent.
  const more=await ledger('ASSISTANT',{...base,action:'ledger_journal_save',kind:'Adjustment',reference:'SALES-JAN-2',journal_date:'2026-01-31',evidence:'Fictional late invoice',lines:[line('10000',100,0),line('40000',0,100,W)]});await post(more.journal_id);
  await assert.rejects(()=>ctr('ASSISTANT','send',{pack_id:g1.pack_id}),/figures changed/);

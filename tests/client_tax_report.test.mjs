@@ -118,12 +118,34 @@ test('screen: nothing to print or send before the report is created, and the gen
  const s=screen();await tick();assert.ok(s.button('generate'));assert.equal(s.button('print'),null);assert.equal(s.button('email'),null);
  const g=screen({current:{...current,can_confirm:false,confirm_blocked:'Someone else confirms a report you generated.'}});await tick();assert.equal(g.button('confirm'),null);assert.match(g.host.textContent,/Someone else confirms/);
 });
-test('screen: a sole Partner confirms their own report only with a written reason',async()=>{
- const s=screen({current:{...current,needs_sole_partner:true}});await tick();assert.equal(s.button('confirm'),null);
- const f=s.host.querySelector('[data-ctr-sole]');assert.equal(f.elements.reason.required,true);f.elements.reason.value='No Manager is in post this month.';
- f.querySelector('button').click();await tick();const c=s.calls.find(x=>x.action==='ledger_ctr_confirm');assert.equal(c.sole_partner_approval,true);assert.equal(c.reason,'No Manager is in post this month.');
+test('screen: nobody is offered a way to confirm their own report, not even a sole Partner',async()=>{
+ const s=screen({current:{...current,can_confirm:false,needs_sole_partner:true,confirm_blocked:'Someone else confirms a report you generated.'}});await tick();
+ assert.equal(s.button('confirm'),null);assert.equal(s.host.querySelector('[data-ctr-sole]'),null);assert.match(s.host.textContent,/Someone else confirms/);
 });
 test('the message to the client names the report and dates, and says when figures are provisional',()=>{
  const x={number:'CTR-1',clientName:'Fictional Traders',firmName:'Fictional Practice',period:'Monthly, 01 Jan 2026 to 31 Jan 2026'};
  const m=shareMessage('taxreport',x);assert.match(m.body,/CTR-1/);assert.match(m.body,/31 Jan 2026/);assert.doesNotMatch(m.body,/provisional|undefined/);assert.match(shareMessage('taxreport',{...x,provisional:true}).body,/provisional/);
+});
+test('a whole month with no counted closing stock shows no gross profit, profit or tax, and is Provisional',()=>{
+ const noCount=january().filter(l=>l.base_kind!=='Stock'),w=win('month','2026-01-01','2026-01-31');
+ const m=build(facts({lines:noCount}),w),p=layout(m);
+ assert.equal(m.profit.now.gross,null);assert.equal(m.profit.now.before_tax,null);assert.equal(m.profit.now.tax,null);
+ assert.equal(cells(p,'03','Profit before tax')[1],'Not available');assert.equal(m.provisional,true);assert.match(m.provisional_reasons.join(' '),/Stock is not counted/);
+ // A year to date that ends on an uncounted month is not available either; a counted month is.
+ assert.equal(build(facts({lines:noCount}),win('year','2026-01-01','2026-12-31','2026-01-31')).profit.ytd.gross,null);
+ assert.equal(build(facts({lines:january()}),w).profit.now.gross,1400);
+ // A service business with no stock keeps its profit.
+ assert.equal(build(facts({lines:noCount,noStock:true,sells:[]}),w).profit.now.gross!==null,true);
+});
+test('a filed return that differs from the ledger is shown to the cent and makes the report Provisional',()=>{
+ const lines=[line('2026-01-31','Sales','21020',-12800),line('2026-01-31','Purchases','10160',1600),line('2026-01-31','Payroll','21600',-1200),line('2026-01-31','Payroll','21601',-500)];
+ const vat={case_id:'v1',kind:'VAT',starts_on:'2026-01-01',ends_on:'2026-01-31',amendment_no:0,status:'Filed',filed_on:'2026-02-18',result:{output:12800,eligible_input:4160.02,net:8639.98,payable:8639.98,carry_forward:0}};
+ const paye={case_id:'p1',kind:'PAYE',starts_on:'2026-01-01',ends_on:'2026-01-31',amendment_no:0,status:'Filed',filed_on:'2026-02-09',result:{payable:1300,due:1300}};
+ const m=build(facts({lines,cases:[vat,paye]}),win('month','2026-01-01','2026-01-31'));
+ assert.equal(m.vat[0].variance,-2560.02);assert.equal(m.vat[0].ledger_net,11200);
+ assert.equal(m.provisional,true);assert.match(m.provisional_reasons.join(' '),/VAT Jan 2026: filed return 8,639.98, ledger 11,200.00, difference -2,560.02/);
+ assert.match(layout(m).notes.join(' '),/Filed returns differ from the ledger/);
+ assert.ok(m.payroll.flat().some(r=>r.label==='SHIF'),'SHIF is labelled SHIF');assert.equal(m.payroll.flat().find(r=>r.label==='PAYE').variance,100);assert.match(m.provisional_reasons.join(' '),/PAYE Jan 2026: filed return 1,300.00, posted 1,200.00, difference 100.00/);
+ const same=build(facts({lines:[line('2026-01-31','Sales','21020',-12800),line('2026-01-31','Purchases','10160',4160.02),line('2026-01-31','Stock','10190',0)],cases:[vat]}),win('month','2026-01-01','2026-01-31'));
+ assert.equal(same.vat[0].variance,0);assert.doesNotMatch(same.provisional_reasons.join(' '),/differ/);
 });

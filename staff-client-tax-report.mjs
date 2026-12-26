@@ -15,13 +15,12 @@ export function reportCardHtml(x,{esc=defaultEsc,canShare=false,canSend=true}={}
  if(!x)return '<p class="muted">Preparing the one-page report…</p>';
  if(x.error)return `<p class="info">${esc(x.error)}</p>`;
  const c=x.current,wait=!c?'Create the report first.':x.send_needs_confirmation&&!c.confirmed?'A Manager or Partner confirms the report first.':'';
- const state=!c?'<span class="badge warn">Not created yet</span>':c.confirmed?`<span class="badge good">Confirmed</span> <small class="muted">${esc(c.confirmed_name||'')} · ${esc(day(c.confirmed_at))}${c.sole_partner_approval?' · sole Partner: '+esc(c.confirm_reason||''):''}</small>`:'<span class="badge warn">Waiting for a Manager or Partner</span>';
+ const state=!c?'<span class="badge warn">Not created yet</span>':c.confirmed?`<span class="badge good">Confirmed</span> <small class="muted">${esc(c.confirmed_name||'')} · ${esc(day(c.confirmed_at))}</small>`:'<span class="badge warn">Waiting for a Manager or Partner</span>';
  const main=!c?(x.can_generate?btn(esc,'generate','Create report','','primary'):'<span class="muted">Staff who prepare reports create it.</span>')
-  :!c.confirmed&&c.can_confirm&&!c.needs_sole_partner?btn(esc,'confirm','Confirm report',c.pack_id,'primary'):'';
+  :!c.confirmed&&c.can_confirm?btn(esc,'confirm','Confirm report',c.pack_id,'primary'):'';
  const outputs=c?btn(esc,'print','Print',c.pack_id)+btn(esc,'pdf','Download PDF',c.pack_id)+(canSend?btn(esc,'email','Email',c.pack_id,'',wait)+btn(esc,'whatsapp','WhatsApp',c.pack_id,'',wait)+(canShare?btn(esc,'share','Share PDF…',c.pack_id,'',wait):''):''):'';
  const earlier=x.register.filter(r=>r.pack_id!==c?.pack_id);
  return `<div class="section-head"><div><h4>One-page client tax report</h4><p>${c?`<b>${esc(c.reference)}</b> `:''}${state}${x.provisional?' <span class="badge warn">Provisional</span>':''}</p></div><div class="actions">${main}${outputs}</div></div>
-  ${c&&!c.confirmed&&c.can_confirm&&c.needs_sole_partner?`<form class="ctr-own" data-ctr-sole data-id="${esc(c.pack_id)}"><p class="info">You created this report, and your firm has no other active Partner or Manager to confirm it. You may confirm it yourself with a written reason, which stays on record.</p><label>Reason<textarea name="reason" required minlength="10" maxlength="500" rows="2"></textarea></label><button type="submit" class="primary">Confirm my own report</button></form>`:''}
   ${c&&!c.confirmed&&!c.can_confirm&&c.confirm_blocked?`<p class="muted">${esc(c.confirm_blocked)}</p>`:''}${c&&wait&&canSend?`<p class="muted">Email and WhatsApp open once a Manager or Partner confirms the report. Printed copies are marked Draft until then.</p>`:''}
   ${x.provisional_reasons.length?`<details class="section-space"${c&&!c.confirmed&&c.can_confirm?' open':''}><summary>Why it is provisional</summary><ul>${x.provisional_reasons.map(r=>`<li>${esc(r)}</li>`).join('')}</ul>${x.open_checks.length?`<p><b>Open checks (staff only)</b></p><ul>${x.open_checks.map(r=>`<li>${esc(r)}</li>`).join('')}</ul>`:''}</details>`:''}
   ${pageHtml(x.page,x.mark,{esc})}
@@ -69,10 +68,6 @@ export function createClientTaxReportUI({request,esc=defaultEsc,outputs=null,con
   finally{busy=false;if(b.isConnected)b.disabled=false;}
  }
  async function onSubmit(e){
-  const own=e.target.closest?.('[data-ctr-sole]');
-  if(own){e.preventDefault();if(busy)return;busy=true;const b=own.querySelector('button');b.disabled=true;
-   try{await request({action:'ledger_ctr_confirm',project_id:params.project_id,period_id:params.period_id,pack_id:own.dataset.id,sole_partner_approval:true,reason:own.elements.reason.value});await load();}
-   catch(error){if(b.isConnected)b.disabled=false;problem(error);}finally{busy=false;}return;}
   const f=e.target.closest?.('[data-ctr-lookup]');if(!f)return;e.preventDefault();const out=host.querySelector('[data-ctr-found]');
   try{out.innerHTML=lookupHtml(await request({action:'ledger_ctr_lookup',project_id:params.project_id,period_id:params.period_id,reference:f.elements.reference.value}),{esc});}catch(error){out.innerHTML=`<p class="info">${esc(error?.message||'Report reference not found.')}</p>`;}
  }
