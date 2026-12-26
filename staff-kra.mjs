@@ -73,9 +73,9 @@ export function caseView({r,me,button}){
  html+=`<div class="full" id="kraFlags">${openFlags.length?openFlags.map(f=>`<div class="home-exception-row"><div><b>${badge('Flag '+f.flag_code+' · '+f.severity,SEVERITY_TONE[f.severity]||'')} ${esc(FLAG_NAMES[f.flag_code]||'')}</b><small>${esc(f.detail)}</small><span class="preserve-lines"><b>To clear it:</b> ${esc(f.action_needed)}</span></div></div>`).join(''):'<p class="ok">No open non-compliance flags.</p>'}</div>`;
  // The verification task.
  if(task){
-  html+=`<p class="full" id="kraTask"><b>Verification task:</b> ${esc(task.task_name)}${c.task_urgent?' '+badge('URGENT','bad'):''}<br>Assigned to ${esc(task.assignee_name||'nobody')} · ${esc(task.status)} · due ${esc(day(task.due_at))}<br><small class="muted">Default owner rule (${esc(c.task_basis||'')}) is not yet confirmed by the Tax Lead. The task can be reassigned like any other.</small></p>`;
+  html+=`<p class="full" id="kraTask"><b>Verification task:</b> ${esc(task.task_name)}${c.task_urgent?' '+badge('URGENT','bad'):''}<br>Assigned to ${esc(task.assignee_name||'nobody')} · ${esc(task.status)} · due ${esc(day(task.due_at))}<br>Overseen by ${esc(c.task_owner_name||'nobody')} (${esc(c.task_basis||'')})<br><small class="muted">This default is not yet confirmed by the Tax Lead. The task can be reassigned to another Assistant.</small></p>`;
  }else if(open){
-  html+=`<p class="warn full" id="kraNoTask">No verification task yet. A task needs a project to sit on: link the project below (or create it from the KRA template first). The Partners have been told.</p>`;
+  html+=`<p class="warn full" id="kraNoTask">No verification task yet. A task needs a project to sit on: link the project below (or create it from the KRA template first). It also needs an active Assistant on that project and a client that is not on hold. The Partners have been told what is missing.</p>`;
  }
  // The project.
  if(open){
