@@ -25,14 +25,7 @@ test('the shared deployment runs only targeted critical checks; optional hosted 
  assert.match(workflow,/PCL_IDENTITY_ONLY: '1'/);
  assert.match(manual,/workflow_dispatch:/);
  assert.match(manual,/refs\/heads\/uat\/staging-candidate/);
- // The owner authorised one 2031 save for pull request 645. It is allowed once, only on the
- // published CI candidate, only while 2031 is absent, and never without a fresh identity check.
- assert.equal(role.match(/writeAuthorized=true/g).length,1);
- assert.equal(role.match(/#editorSave'\)\.click/g).length,1);
- assert.match(role,/starts:'2031-01-01',ends:'2031-12-31'/);
- const saved=role.indexOf('if(existing.length){'),write=role.indexOf('writeAuthorized=true');
- assert.ok(saved>0&&saved<write);
- assert.match(role.slice(saved,write),/no repeated write[\s\S]*return;[\s\S]*if\(isolated\|\|!candidateRequired\|\|process\.env\.GITHUB_ACTIONS!=='true'\)throw[\s\S]*await requirePublishedCandidate\(\);/);
- assert.match(role,/if\(!writeAuthorized\|\|writes!==0\|\|p\.project_id!==fixture\.projectId\|\|p\.starts_on!==fixture\.starts\|\|p\.ends_on!==fixture\.ends\)/);
+ assert.doesNotMatch(role,/writeAuthorized=true|editorSave.*click/);
+ assert.match(role,/Existing 2031 record missing; this check is read-only/);
  assert.match(role,/verifiedHistoricalYearSave\(\)/);
 });

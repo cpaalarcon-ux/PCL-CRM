@@ -126,14 +126,14 @@ function failedColdTrace(role,view,ms,started,entries){
  console.log('PERF FAILED PATH '+JSON.stringify({role,view,ms,limit:performanceLimit(role,'cold',view),started_utc:new Date(started).toISOString(),records}));
 }
 
-// The authorised 2030 write already exists. On 22 December 2026 the owner authorised
-// exactly one additional fictional year for pull request 645, because it changes save-critical
-// files. That is 2031 on this dedicated fictional staging client. Never retry a write
-// automatically or create any other year. Once saved, future runs are read-only.
+// The authorised 2031 write already exists. On 22 December 2026 the owner authorised
+// exactly one additional fictional year for pull request 645 on this dedicated fictional
+// staging client. This check is read-only: never create that year again or any other year.
 const yearFixture={clientId:'f1c4538f-f94f-4834-86e2-223ad034082d',projectId:'5de54ecc-7972-40d4-8ab9-1de0b5b950f1',name:'UAT Fictional Mlima Hardware Limited',starts:'2031-01-01',ends:'2031-12-31'};
-// Populate only from the actual, independently verified 2031 staging browser save.
-// The 2030 timing is not evidence for the changed accounting code.
-const recordedYearSaveEvidence=null; // populate only from an actual completed CI observation
+// Populate only from an actual, independently verified staging browser save.
+// The authorised one-time 2031 save, observed in CI run 51980502569 (job 160716265974, 563 ms,
+// one write, independent read-back). Source hashes are checked again on every run.
+const recordedYearSaveEvidence={"ms":563,"commit":"0dba4aa80e4ffc9c6b880d3b2fa14ab721a639fd","writes":1,"readback":true,"run":"51980502569","blobs":{"staff-client-year-save-flow.mjs":"8a60727eaf1f9ad2dea1fe3358de5489b5792715","staff-ledger.mjs":"5bdb9498fda656dcb2282e49adc570db25dd0a22","supabase/functions/staff-workspace-v12/ledger-actions.ts":"e65f60ce27cbfc7861c387a852340418ebee763b"},"modalSha256":"eff8b481e869ea4bc7b79f987c906b79c3043ab0d60c4ed0d78f0c90276cfd9f","job":160716265974}; // populate only from an actual completed CI observation
 const runtimeEvidenceFile=process.env.GITHUB_ACTIONS==='true'&&process.env.RUNNER_TEMP&&process.env.PCL_YEAR_EVIDENCE_FILE===path.join(process.env.RUNNER_TEMP,'pcl-uat-year-evidence.json')?process.env.PCL_YEAR_EVIDENCE_FILE:null;
 const upstreamEvidenceFile=process.env.GITHUB_ACTIONS==='true'&&process.env.RUNNER_TEMP&&process.env.PCL_YEAR_UPSTREAM_FILE===path.join(process.env.RUNNER_TEMP,'pcl-upstream-year-proof','pcl-uat-year-evidence.json')?process.env.PCL_YEAR_UPSTREAM_FILE:null;
 let yearSaveEvidence=recordedYearSaveEvidence;
@@ -156,7 +156,7 @@ let saveMeasured=false;
 async function measureFictionalYearSave(){
   const context=await browser.newContext({serviceWorkers:'block'}),page=await context.newPage();
   const fixture=yearFixture;
-  let phase='staging identity',writes=0,writeAuthorized=false;
+  let phase='staging identity',writes=0;
   const isAction=(r,action)=>r.ok()&&r.url()===api&&r.request().method()==='POST'&&r.request().postDataJSON()?.action===action;
   const overlaps=p=>String(p.starts_on).slice(0,10)<=fixture.ends&&String(p.ends_on).slice(0,10)>=fixture.starts;
   // Failure evidence only: action names, timings, status and diagnostic IDs. A request
@@ -183,10 +183,7 @@ async function measureFictionalYearSave(){
       if(route.request().method()==='POST'){
         const p=route.request().postDataJSON();
         if(p?.action==='ledger_period_create'){
-          if(!writeAuthorized||writes!==0||p.project_id!==fixture.projectId||p.starts_on!==fixture.starts||p.ends_on!==fixture.ends){
-            console.error('UAT year guard refused unexpected write');return route.abort('blockedbyclient');
-          }
-          writes++;writeAuthorized=false;
+          console.error('UAT year guard refused financial-year write');return route.abort('blockedbyclient');
         }
       }
       return route.continue();
@@ -249,38 +246,7 @@ async function measureFictionalYearSave(){
       console.log('PASS prior one-time staging save '+yearSaveEvidence.ms+'ms (verified run '+(yearSaveEvidence.run||yearSaveEvidence.job)+'); unchanged save-critical code, exact independent current read-back; no repeated write.');
       return;
     }
-    phase='one-time authorised 2031 save';
-    if(isolated||!candidateRequired||process.env.GITHUB_ACTIONS!=='true')throw Error('New year write requires the exact published CI staging candidate');
-    await requirePublishedCandidate();
-    await requireBrowserIdentity(page);
-    const savedResponse=page.waitForResponse(r=>r.url()===api&&r.request().method()==='POST'&&r.request().postDataJSON()?.action==='ledger_period_create',{timeout:30000});
-    savedResponse.catch(()=>{});
-    writeAuthorized=true;
-    const started=performance.now();
-    await page.locator('#editorSave').click({timeout:10000});
-    const saved=await savedResponse;
-    console.log('UAT fictional year create HTTP '+saved.status());
-    if(!saved.ok()||writes!==1)throw Error('Authorised year create did not succeed exactly once');
-    const savedPeriod=await saved.json();
-    await page.locator('#editor[open] #editorTitle').filter({hasText:/^Client year created$/}).waitFor({timeout:30000});
-    const ms=Math.round(performance.now()-started);
-    phase='independent read-back of the one-time save';
-    const verified=await page.evaluate(async ({api,key,fixture})=>{
-      const session=JSON.parse(localStorage.getItem('pcl-staff-session-v2')||'null');
-      if(!session?.access_token)return null;
-      const res=await fetch(api,{method:'POST',headers:{'Content-Type':'application/json',apikey:key,Authorization:'Bearer '+session.access_token,'x-erp-activity-age-ms':'0'},body:JSON.stringify({action:'ledger_periods',project_id:fixture.projectId})});
-      if(!res.ok)return {status:res.status};
-      const data=await res.json(),periods=data.periods||[];
-      const overlap=periods.filter(p=>String(p.starts_on).slice(0,10)<=fixture.ends&&String(p.ends_on).slice(0,10)>=fixture.starts);
-      const sorted=periods.slice().sort((a,b)=>String(a.starts_on).localeCompare(String(b.starts_on)));
-      return {status:res.status,exact:overlap.length===1&&overlap[0].client_id===fixture.clientId&&overlap[0].project_id===fixture.projectId&&String(overlap[0].starts_on).slice(0,10)===fixture.starts&&String(overlap[0].ends_on).slice(0,10)===fixture.ends,periodId:overlap[0]?.period_id,nonOverlapping:!sorted.some((p,i)=>i>0&&String(p.starts_on).slice(0,10)<=String(sorted[i-1].ends_on).slice(0,10)),latest:String(data.client?.latest_client_period_end).slice(0,10)===fixture.ends};
-    },{api,key,fixture});
-    if(!verified?.exact||!verified.nonOverlapping||!verified.latest||verified.periodId!==savedPeriod.period_id||writes!==1)throw Error('Independent year read-back did not match the saved record');
-    const evidence={ms,commit:release.commit,writes,readback:true,run:process.env.GITHUB_RUN_ID,...saveCriticalIdentity()};
-    console.log('UAT YEAR SAVE EVIDENCE '+JSON.stringify(evidence));
-    timing('PARTNER','save','fictional client financial year',ms);
-    saveMeasured=ms<limits.save;
-    if(saveMeasured&&runtimeEvidenceFile)fs.writeFileSync(runtimeEvidenceFile,JSON.stringify(evidence),{flag:'wx',mode:0o600});
+    throw Error('Existing 2031 record missing; this check is read-only and must not recreate it');
   }catch(e){
     failed=true;const failedAt=Date.now();
     console.error('FAIL fictional client-year read-back: '+phase+'; permitted writes '+writes+'; no further write attempted; reason '+JSON.stringify(safeFailureReason(e)));
