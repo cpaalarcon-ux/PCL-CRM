@@ -62,6 +62,8 @@ insert into erp_private.clients(client_id,firm_id,company_name,record_status,ser
 insert into erp_private.projects(project_id,client_id,handling_firm_id,project_name,status,created_at,revision) select 'P'||n,'C'||n,'F'||(1+n%3),'Fictional project '||n,'Active',now()-n*interval '1 second',1 from generate_series(1,126) n;
 insert into erp_private.tasks(task_id,project_id,assigned_to,task_name,status,due_at,revision) select 'T'||n,'P'||(1+n%126),'S'||(1+n%5),'Fictional task '||n,'Pending',now()+n*interval '1 minute',1 from generate_series(1,1800) n;
 insert into erp_private.task_expected_hours(task_id,expected_hours) select task_id,8 from erp_private.tasks where right(task_id,1) in ('2','5','8');
+-- Procedures on some tasks, so deferring them for Partner/Manager is checked against real rows.
+insert into erp_private.task_procedures(task_id,project_id,profile,stage,revision) select task_id,project_id,'Return','Preparation',1 from erp_private.tasks where right(task_id,1)='7';
 -- Include varied running, stopped, future-start, null-start and removed tasks.
 update erp_private.tasks set work_seconds=length(task_id)*137,status=case when right(task_id,1) in ('1','3','5') then 'In Progress' when right(task_id,1)='9' then 'Completed' else 'Pending' end,
  work_started_at=case when right(task_id,1)='1' then now()-interval '3 days' when right(task_id,1)='3' then now()+interval '1 hour' else null end;
@@ -164,6 +166,29 @@ test('five fictional roles retain RLS, bounded data shapes, and on-demand histor
     const visible=scopeWorkspaceRecords(filterWorkspaceAccess({me:{},suite:{},...ref},areas),role,staffId);
     const baselineClientIds=[...new Set(visible.projects.map(p=>p.client_id))].sort();
     assert.deepEqual((await readSupervisorLeadClientIds(tx)).sort(),baselineClientIds,'fast lead scope matches the workspace project scope');
+   }
+   // Task procedures and logged hours: Partner/Manager defer them to task_detail_register; other roles never do.
+   {
+    const legacyFull=await readWorkspace(tx,actor,new Set(),areas,[]),lean=await readWorkspace(tx,actor,new Set(),areas,[],new Set());
+    if(['PARTNER','MANAGER'].includes(role)){
+     assert.ok(legacyFull.task_procedures.length>0&&legacyFull.tasks.some(t=>t.logged_hours!==null),role+' fixture has procedures and hours');
+     assert.deepEqual(lean.task_procedures,[],role+' procedures deferred');
+     assert.ok(lean.tasks.every(t=>t.logged_hours===null),role+' logged hours deferred');
+     const withDetail=await readWorkspace(tx,actor,new Set(),areas,[],new Set(['task_detail_register']));
+     assert.deepEqual(withDetail.tasks,legacyFull.tasks,role+' requested detail keeps tasks identical');
+     assert.deepEqual(stable(withDetail.task_procedures),stable(legacyFull.task_procedures),role+' requested detail keeps procedures identical');
+     const detail=await readWorkspaceCoreSection(tx,'task_detail_register',areas,[]);
+     assert.deepEqual(stable(detail.task_procedures),stable(legacyFull.task_procedures),role+' independent procedures');
+     const {applySectionData}=await import('../staff-section-data.mjs');
+     const snap={me:{staff_id:staffId,category_code:role,allowed_areas:areas,restricted_rights:[]},firms:[],tasks:lean.tasks,task_procedures:[],workspace_sections:[]};
+     applySectionData(snap,{section:'task_detail_register',staff_id:staffId,category_code:role,allowed_areas:areas,restricted_rights:[],firm_ids:[],core:detail},'task_detail_register');
+     assert.deepEqual(snap.tasks.map(t=>Number(t.logged_hours||0)),legacyFull.tasks.map(t=>Number(t.logged_hours||0)),role+' hours applied onto the same tasks');
+     assert.deepEqual(stable(snap.task_procedures),stable(legacyFull.task_procedures));
+     assert.ok(lean.tasks.every(t=>t.logged_hours===null),'applying never edits the original task objects');
+    }else{
+     assert.deepEqual(lean.task_procedures,legacyFull.task_procedures,role+' keeps procedures in the shared read');
+     assert.deepEqual(lean.tasks,legacyFull.tasks,role+' keeps tasks unchanged');
+    }
    }
    for(const [section,key] of [['document_register','documents'],['timesheet_register','timesheets'],['staff_firm_register','staff_firms']]){
     const core=await readWorkspaceCoreSection(tx,section,areas,[]);

@@ -25,13 +25,24 @@ export function publishedYearReadbackCandidate(event){
   throw Error('The #630 published year-readback candidate must be reverified.');
  return true;
 }
+const validatedStackedBranches=new Map([
+ [642,['claude/project-thread-579nfw','codex/staging-coordination-vat-workpapers']],
+ [643,['codex/staging-coordination-vat-workpapers','codex/critical-system-reliability']],
+ [644,['codex/critical-system-reliability','codex/operational-control-centre']]
+]);
+export function approvedStackedCandidate(event){
+ const pr=event.pull_request,expected=validatedStackedBranches.get(pr?.number);
+ if(!expected)return false;
+ if(pr.base.ref!==expected[0]||pr.head.ref!==expected[1]||pr.base.repo?.full_name!=='cpaalarcon-ux/PCL-CRM'||pr.head.repo?.full_name!==pr.base.repo.full_name||!(/^[a-f0-9]{40}$/.test(pr.base.sha)))throw Error('The stacked published staging candidate must be reverified.');
+ return true;
+}
 export function usesIsolatedStaging(event,env=process.env){
  if(event.pull_request){
   const pr=event.pull_request;
   // The approved 2029 save belongs to the original shared fictional fixture.
   // #630 final acceptance must read that actual record, not seed a replacement
   // on the isolated branch. Require the exact trusted PR and original base.
-  if(publishedYearReadbackCandidate(event))return false;
+  if(publishedYearReadbackCandidate(event)||approvedStackedCandidate(event))return false;
   const trusted=pr.base.ref==='main'&&pr.head.repo?.full_name===pr.base.repo.full_name;
   if(trusted&&pr.head.ref===followupBranch){
    if(pr.base.sha!==followupBase)throw Error('The #627 follow-up must be rebased and reverified against the current main.');
