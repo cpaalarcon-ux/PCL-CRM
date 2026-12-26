@@ -35,14 +35,14 @@ async function factsFor(tx:any,l:any,w:any){
   where j.period_id=${l.period_id} and j.status='Posted' and coalesce(o.kind,j.kind)<>'Year close' and j.journal_date<=${to}::date and x.account_code is not null
   order by j.journal_date,j.journal_id,x.line_no`;
  const imports=(await tx`select i.starts_on::text starts_on,i.ends_on::text ends_on,i.payload->'groups' groups from erp_private.period_imports i join erp_private.projects pr on pr.project_id=i.project_id
-  where pr.client_id=${cid} and erp_private.project_allowed(i.project_id) and i.kind='Sales' and i.status='Confirmed' and coalesce(i.source_type,'ETIMS')='ETIMS' and i.starts_on>=${from}::date and i.ends_on<=${to}::date order by i.starts_on,i.ends_on,i.import_id`)
+  where pr.client_id=${cid} and erp_private.project_allowed(pr.project_id) and i.kind='Sales' and i.status='Confirmed' and coalesce(i.source_type,'ETIMS')='ETIMS' and i.starts_on>=${from}::date and i.ends_on<=${to}::date order by i.starts_on,i.ends_on,i.import_id`)
   .map((i:any)=>({...i,groups:parse(i.groups)||[]}));
  const rolls=(await tx`select c.activity_id,c.vat_category,c.starts_on::text starts_on,c.ends_on::text ends_on,c.snapshot->'result' snap,c.result from erp_private.stock_controls c join erp_private.projects pr on pr.project_id=c.project_id
-  where pr.client_id=${cid} and erp_private.project_allowed(c.project_id) and c.status='Approved' and c.vat_category is not null and c.starts_on>=${from}::date and c.ends_on<=${to}::date order by c.starts_on,c.ends_on,c.control_id`)
+  where pr.client_id=${cid} and erp_private.project_allowed(pr.project_id) and c.status='Approved' and c.vat_category is not null and c.starts_on>=${from}::date and c.ends_on<=${to}::date order by c.starts_on,c.ends_on,c.control_id`)
   .map((r:any)=>{const x=parse(r.snap)||parse(r.result)||{},v=(k:string)=>x[k]===null||x[k]===undefined?null:Number(x[k]);return {activity_id:r.activity_id,vat_category:r.vat_category,starts_on:r.starts_on,ends_on:r.ends_on,opening:v('opening_value'),closing:v('closing_value'),cost:v('cost_of_sales'),provisional:!!x.provisional};});
  const cases=(await tx`select tc.case_id,tc.kind,tc.starts_on::text starts_on,tc.ends_on::text ends_on,tc.status,tc.amendment_no,case when tc.status in ('Locked','Filed') then coalesce(tc.review_snapshot->'result',tc.result) else tc.result end result,f.filed_on::text filed_on
   from erp_private.tax_cases tc join erp_private.projects pr on pr.project_id=tc.project_id left join erp_private.tax_filings f on f.case_id=tc.case_id
-  where pr.client_id=${cid} and tc.deleted_at is null and erp_private.project_allowed(tc.project_id) and tc.kind in ('VAT','PAYE','Housing levy','NITA','NSSF','SHIF') and tc.starts_on>=${from}::date and tc.ends_on<=${month}::date order by tc.starts_on,tc.kind,tc.amendment_no`)
+  where pr.client_id=${cid} and tc.deleted_at is null and erp_private.project_allowed(pr.project_id) and tc.kind in ('VAT','PAYE','Housing levy','NITA','NSSF','SHIF') and tc.starts_on>=${from}::date and tc.ends_on<=${month}::date order by tc.starts_on,tc.kind,tc.amendment_no`)
   .map((c:any)=>({...c,result:parse(c.result)}));
  const ids=cases.map((c:any)=>c.case_id);
  const payments=ids.length?await tx`select k.case_id,k.amount::float8 amount,coalesce(nullif(w.normalized->>'date',''),b.period_end::text) paid_on from erp_private.tax_payment_links k
@@ -53,7 +53,7 @@ async function factsFor(tx:any,l:any,w:any){
  const activities=await tx`select pack_code,effective_from,effective_to from erp_private.client_activities where client_id=${cid}`;
  // Purchases, expenses and other invoices still outside the ledger, such as those waiting for the VAT apportionment ratio.
  const waiting=(await tx`select count(*)::int n from erp_private.workbook_rows r join erp_private.workbook_batches b on b.batch_id=r.batch_id join erp_private.projects pr on pr.project_id=r.project_id
-  where pr.client_id=${cid} and erp_private.project_allowed(r.project_id) and b.archived_at is null and not r.is_split_parent and r.dataset in ('Purchases','Expenditure','Non-eTIMS')
+  where pr.client_id=${cid} and erp_private.project_allowed(pr.project_id) and b.archived_at is null and not r.is_split_parent and r.dataset in ('Purchases','Expenditure','Non-eTIMS')
    and coalesce(nullif(r.normalized->>'date',''),b.period_start::text)>=${from} and coalesce(nullif(r.normalized->>'date',''),b.period_end::text)<=${to}
    and not exists(select 1 from erp_private.ledger_sources s join erp_private.ledger_journals j on j.journal_id=s.journal_id where s.source_kind='Workbook row' and s.source_key=r.row_id::text and j.status='Posted')`)[0].n;
  const c=(await tx`select company_name,kra_pin,legal_entity_type,vat_categories_sold from erp_private.clients where client_id=${cid}`)[0]||{};
