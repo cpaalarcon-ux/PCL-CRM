@@ -227,10 +227,11 @@ export function buildModel({client,firm,window:w,facts,checks=[]}){
  if(w.as_of<w.ends_on)reasons.push('The period has not ended.');
  if(now.part)reasons.push('It covers part of a month, so sales come from reviewed weekly updates that are not yet in the ledger.');
  if(uncovered.length)reasons.push(`No reviewed sales for ${uncovered.join(', ')}.`);
+ if(facts.waiting)reasons.push(`${facts.waiting} purchase or expense invoice(s) are not posted yet, so costs and input VAT may be incomplete.`);
  if(open.length)reasons.push('Some report checks are open.');
  return {version:CTR_VERSION,client:{name:client.name,pin:client.pin||null,legal_form:client.legal_form||null},firm:firm||'',window:w,
   now,ytd,previous:prev,tax_basis,profit:{now:profitColumn(now,{basis:tax_basis}),previous:prev&&profitColumn(prev,{basis:tax_basis}),ytd:profitColumn(ytd,{basis:tax_basis})},
-  vat,payroll,vat_ledger:kes(cents(balance(['21000','21020','10160','10170']))+vat.reduce((n,v)=>n+cents(v.unposted),0)),vat_unposted:vat.some(v=>cents(v.unposted)!==0),unposted_months:unposted,wht_held:balance(['21606']),
+  vat,payroll,vat_ledger:kes(cents(balance(['21000','21020','10160','10170']))+vat.reduce((n,v)=>n+cents(v.unposted),0)),vat_unposted:vat.some(v=>cents(v.unposted)!==0),unposted_months:unposted,waiting:Number(facts.waiting||0),wht_held:balance(['21606']),
   uncovered,open_checks:open,provisional:reasons.length>0,provisional_reasons:reasons,
   notes:[...new Set([...now.notes,...ytd.notes.map(n=>now.notes.includes(n)?n:'Year to date: '+n)])]};
 }
@@ -266,6 +267,7 @@ export function layout(m){
   'VAT and payroll cover whole calendar months. Amounts come from submitted or approved returns, otherwise from posted entries.',
   ...m.uncovered.length?[`Sales are not included for ${m.uncovered.join(', ')}.`]:[],
   ...m.unposted_months.length?[`Sales for ${m.unposted_months.join(', ')} are reviewed but not posted, so profit does not include them.`]:[],
+  ...m.waiting?['Some purchase or expense invoices are not posted yet, so costs and input VAT may be incomplete.']:[],
   ...V.some(x=>cents(x.other))?['Net VAT includes reverse charge and adjustments shown on the return.']:[],...m.notes,
   'Figures in parentheses are credits, losses or decreases. n.a. means not available or not applicable.'];
  return {title:m.client.name,subtitle:'Tax position report',firm:m.firm,

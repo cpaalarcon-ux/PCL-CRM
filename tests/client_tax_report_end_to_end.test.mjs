@@ -44,6 +44,13 @@ test('client tax report: created once with a reference, confirmed by someone els
  // A week reads the reviewed weekly update and the approved stock roll.
  const wk=await ctr('ASSISTANT','read',{basis:'week',on:'2026-02-04'});assert.deepEqual([wk.window.starts_on,wk.window.as_of],['2026-02-02','2026-02-08']);
  assert.deepEqual(cells(wk,'01','Add purchases'),['200','0','0','0','200']);assert.equal(cells(wk,'01','Gross profit')[4],'300');assert.equal(wk.provisional,true);
+ // An invoice that is not in the ledger yet makes the report Provisional and says so.
+ assert.doesNotMatch(wk.provisional_reasons.join(' '),/not posted yet/);
+ const B=id(),RW=id();await db.exec('set session_replication_role=replica');
+ await tx`insert into erp_private.workbook_batches(batch_id,project_id,document_id,sheet_name,header_row,dataset,period_start,period_end,column_map,source_count,new_count,duplicate_count,rejected_count,uploaded_by) values(${B},${P},${D},'Purchases',1,'Purchases','2026-01-01','2026-01-31','{}',1,1,0,0,${actors.ASSISTANT.staff_id})`;
+ await tx`insert into erp_private.workbook_rows(row_id,batch_id,project_id,client_id,dataset,source_row,row_key,raw_values,normalized) values(${RW},${B},${P},${C},'Purchases',2,'FP-1','{}',${tx.json({date:'2026-01-15',invoice:'FP-1',party:'Fictional supplier',amount:100,vat:16})})`;
+ await db.exec('set session_replication_role=origin');
+ assert.match((await ctr('ASSISTANT','read',jan)).provisional_reasons.join(' '),/1 purchase or expense invoice\(s\) are not posted yet/);
  // Created once: the same figures give the same reference.
  const g1=await ctr('ASSISTANT','generate',jan);assert.match(g1.reference,/^CTR-[A-Z0-9]{6,20}-20260131-01$/);assert.ok(Buffer.from(g1.base64,'base64').toString('latin1').startsWith('%PDF'));assert.match(g1.file_name,/-DRAFT\.pdf$/);
  assert.equal((await ctr('ASSISTANT','generate',jan)).pack_id,g1.pack_id);

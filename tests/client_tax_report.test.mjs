@@ -72,6 +72,15 @@ test('VAT: an opening credit is used up month by month, and a submitted or locke
  assert.equal(locked.amount,110);assert.equal(locked.balance,50);assert.equal(locked.filed,'18 Mar 2026');assert.equal(locked.paid_text,'Part paid');
  assert.equal(vatMonths(facts({lines,cases:[{...c,status:'Draft'}]}),'2026-01-01','2026-02-28')[1].amount,100,'a draft return is not used');
 });
+test('VAT apportionment: input VAT and VAT to pay follow the apportioned claim on the return, not the full input VAT',()=>{
+ // Fictional mixed-supply client: 80,000 taxable and 20,000 exempt sales, input VAT 5,600.03 in the source, 4,160.02 claimable at 80%.
+ const lines=[line('2026-01-31','Sales','21020',-12800),line('2026-01-31','Purchases','10160',1600)],result={output:12800,eligible_input:4160.02,net:8639.98,payable:8639.98,carry_forward:0,apportionment:{ratio_applied:0.8,before_apportionment:5600.03}};
+ const c={case_id:'c1',kind:'VAT',starts_on:'2026-01-01',ends_on:'2026-01-31',amendment_no:0,result};
+ for(const status of ['Submitted','Locked']){const v=vatMonths(facts({lines,cases:[{...c,status}]}),'2026-01-01','2026-01-31')[0];assert.deepEqual([v.input,v.net,v.amount],[4160.02,8639.98,8639.98],status);}
+ // Before the return is submitted only posted entries count: purchases waiting for the ratio are not in the ledger yet.
+ const draft=vatMonths(facts({lines,cases:[{...c,status:'Draft'}]}),'2026-01-01','2026-01-31')[0];assert.equal(draft.input,1600);
+ const m=build(facts({lines,waiting:2}),win('month','2026-01-01','2026-01-31'));assert.equal(m.provisional,true);assert.match(m.provisional_reasons.join(' '),/2 purchase or expense invoice\(s\) are not posted/);assert.match(layout(m).notes.join(' '),/input VAT may be incomplete/);
+});
 test('references are clean and unique per date',()=>{
  assert.equal(referenceFor({pin:'p000000000x',asOf:'2026-01-31',seq:1}),'CTR-P000000000X-20260131-01');
  assert.match(referenceFor({pin:'',clientId:'0a1b2c3d-0000-4000-8000-000000000000',asOf:'2026-01-31',seq:112}),CTR_REFERENCE);

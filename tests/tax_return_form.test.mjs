@@ -13,7 +13,7 @@ test('VAT3 return form: sections B to L with where each comes from, summary and 
  const f=vatReturnForm({rows,result,inputs:{}});
  assert.deepEqual(f.sections.map(s=>s.section),['B','C','D1','E','F','G','H','I','J','L']);
  const by=k=>f.sections.find(s=>s.section===k);
- assert.equal(by('B').vat,160);assert.equal(by('C').vat,80);assert.equal(by('D1').lines,1);assert.equal(by('F').claimed,160);assert.equal(by('L').vat,20);
+ assert.equal(by('B').vat,160);assert.equal(by('C').vat,80);assert.equal(by('D1').lines,1);assert.equal(by('F').input,160);assert.equal(by('F').claimed,160);assert.equal(by('L').vat,20);
  assert.equal(by('B').comes_from,COMES_FROM.sales);assert.equal(by('F').comes_from,COMES_FROM.purchases);assert.equal(by('L').comes_from,COMES_FROM.credits);
  assert.ok(f.checks.every(c=>c.ok),JSON.stringify(f.checks));assert.equal(f.nil,false);
  assert.equal(f.summary.find(x=>x.label==='VAT payable').value,60);
