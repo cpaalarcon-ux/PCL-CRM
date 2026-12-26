@@ -32,7 +32,8 @@ const validatedStackedBranches=new Map([
 ]);
 export function approvedStackedCandidate(event){
  const pr=event.pull_request,expected=validatedStackedBranches.get(pr?.number);
- if(!expected)return false;
+ // Once a stacked PR is retargeted to main it is an ordinary main candidate.
+ if(!expected||pr.base.ref==='main')return false;
  if(pr.base.ref!==expected[0]||pr.head.ref!==expected[1]||pr.base.repo?.full_name!=='cpaalarcon-ux/PCL-CRM'||pr.head.repo?.full_name!==pr.base.repo.full_name||!(/^[a-f0-9]{40}$/.test(pr.base.sha)))throw Error('The stacked published staging candidate must be reverified.');
  return true;
 }
