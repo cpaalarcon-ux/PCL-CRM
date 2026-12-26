@@ -22,7 +22,7 @@ import {dispatchPushes} from './push-dispatch.mjs';
 import {socialAction} from './social-actions.ts';
 import {socialUnreadBadge} from './workspace-messenger-badge.mjs';
 import {META_WEBHOOK_PATH,handleMetaWebhook,socialStore,socialNotify} from './social-webhook.mjs';
-import {requestBucket,REQUEST_LIMIT_MESSAGE} from './request-limit-rules.mjs';
+import {requestBucket,beforeSignInBucket,networkAddress,REQUEST_LIMIT_MESSAGE,SIGN_IN_LIMIT_PER_ADDRESS,SIGN_IN_LIMIT_PER_LOGIN} from './request-limit-rules.mjs';
 import {offlineDraftAction} from './offline-draft-actions.ts';
 import {communicationFollowupAction} from './communication-followup-actions.ts';
 import {discardAttachment,downloadAttachment,readAttachmentUpload,storeAttachment,sweepAttachments,extendAttachment,keepAttachment} from './messenger-attachments.ts';
@@ -61,6 +61,7 @@ import {workspaceModules,measureWorkspaceRead,workspaceTraceAction,createWorkspa
 import {workspaceSections,workspaceReadSection,workspaceReadBatch,sectionAllowed,financeSectionPayload,sectionSuitePayload,HISTORY_DATA,CORE_DATA} from './workspace-section-data.mjs';
 import {setupLinkState,setupLinkMessages} from './setup-link-rules.mjs';
 import {managerResetTargets} from './manager-reset-targets.mjs';
+import {authFactors,createSecondFactor} from './second-factor.mjs';
 import {leadAction} from './lead-actions.ts';
 import {leadDocumentUpload,leadDocumentFile} from './lead-document-actions.ts';
 import {setupFlagsAction} from './setup-flags-actions.ts';
@@ -253,7 +254,7 @@ async function scoped(id:any,work:(tx:any,a:any)=>Promise<any>){
   await (trace?trace.measure('scoped_claims',claims):claims());
   const actor=()=>tx`select (erp_private.actor()).*`;
   const [a]=await (trace?trace.measure('scoped_actor',actor):actor());
-  if(!a?.staff_id)fail(401,'Your account is not active.');
+  if(!a?.staff_id)fail(401,'Sign in again. Your account may be inactive, or two-step sign-in may not be finished.');
   trace?.setRole(a.category_code);
   return work(tx,a);
  });
@@ -350,6 +351,7 @@ async function setup(p:any){
  });
  return {ok:true,message:'Password saved. Sign in with your staff login ID.'};
 }
+const secondFactor=createSecondFactor({sql,auth:authFactors({url,publicKey,admin}),limit,logAdmin,sha,decode,sessionReply});
 async function emailPartnerRecovery(loginId:string,config:NonNullable<typeof PARTNER_RECOVERY>){
  const raw=nonce(),hash=await sha(raw);
  const issued=await sql.begin(async tx=>{
@@ -383,21 +385,24 @@ function requestPartnerRecovery(p:any){
  }
  return {ok:true};
 }
-async function signIn(p:any){
+async function signIn(p:any,address:string){
  const user=login(p.login_id);text(p.password,128);
- await limit('login:'+user,12);
- const [s]=await sql`select staff_id,auth_user_id from erp_private.staff_members where lower(login_id)=${user} and deleted_at is null and access_status='Active'
+ await limit('login:'+user+'@'+address,SIGN_IN_LIMIT_PER_ADDRESS);
+ await limit('login:'+user,SIGN_IN_LIMIT_PER_LOGIN);
+ const [s]=await sql`select staff_id,auth_user_id,category_code from erp_private.staff_members where lower(login_id)=${user} and deleted_at is null and access_status='Active'
  and (contract_end_date is null or contract_end_date>=(now() at time zone 'Africa/Nairobi')::date)`;
  const auth=createClient(url,publicKey,{auth:{persistSession:false,autoRefreshToken:false}});
  const result=await auth.auth.signInWithPassword({email:`${s?.staff_id||'00000000-0000-4000-8000-000000000000'}@staff.pcl.invalid`,password:p.password});
  if(result.error||!result.data.session||!s||result.data.user.id!==s.auth_user_id)fail(401,'The login ID or password is incorrect, or the account is inactive.');
  const claims=decode(result.data.session.access_token);
- const created=await sql`insert into erp_private.pilot_sessions(session_id,staff_id,expires_at)
- select ${claims.session_id}::uuid,s.staff_id,to_timestamp(${claims.exp}) from erp_private.staff_members s
+ // A session that still needs its second step is stored as Pending: actor() refuses it until the code is checked.
+ const step=await secondFactor.stepFor(s);
+ const created=await sql`insert into erp_private.pilot_sessions(session_id,staff_id,expires_at,second_factor)
+ select ${claims.session_id}::uuid,s.staff_id,to_timestamp(${claims.exp}),${step?'Pending':'Not needed'} from erp_private.staff_members s
  where s.staff_id=${s.staff_id} and s.access_status='Active' and s.deleted_at is null
  and (s.contract_end_date is null or s.contract_end_date>=(now() at time zone 'Africa/Nairobi')::date) returning session_id`;
  if(!created.length)fail(401,'This account is inactive.');
- return sessionReply(result.data.session);
+ return {...sessionReply(result.data.session),...(step?{second_factor:{step}}:{})};
 }
 async function accountLink(id:any,p:any){
  if(!SETUP_BASE)fail(503,'The site address for setup links is not configured for this environment.');
@@ -591,6 +596,15 @@ async function download(id:any,p:any){
 }
 async function action(id:any,p:any){
  if(p.action==='session_activity')return {ok:true,idle_timeout_seconds:1800,logout_policy:'30-minute inactivity or manual sign-out'};
+ if(p.action==='second_factor_start')return secondFactor.start(id);
+ if(p.action==='second_factor_verify')return secondFactor.verify(id,p);
+ if(p.action==='second_factor_recover')return secondFactor.recover(id,p);
+ if(p.action==='second_factor_status')return secondFactor.status(id);
+ if(p.action==='second_factor_codes')return secondFactor.newCodes(id);
+ if(p.action==='second_factor_policy'||p.action==='second_factor_reset'){
+  const authorise=async(tx:any,a:any)=>{await requireStaffArea(tx,a,'staff_access');await requireActionRight(tx,a,p);};
+  return p.action==='second_factor_policy'?secondFactor.setPolicy(id,p,authorise):secondFactor.reset(id,p,authorise);
+ }
  if(p.action==='document_cleanup_run')return scoped(id,async(tx,a)=>{
   // Temporary import files: queue the files whose mapping is finished and whose return is Locked or Filed, then remove the stored copies that are due. Records, fingerprints and mapped rows stay.
   await requireStaffArea(tx,a,'documents');
@@ -1315,11 +1329,12 @@ Deno.serve(async(req:Request)=>{
    const traceAction=workspaceTraceAction(p);
    try{if(traceAction){trace=createWorkspaceReadTrace(traceAction,{started:requestStarted});trace.record('rate_limit',rateMs,true);headers['X-PCL-UAT-Trace']=trace.id;}}catch{/* diagnostics only */}
   }
+  const early=beforeSignInBucket(p.action,req.headers,rate.key);if(early)await limit(early.key,early.max,sql,REQUEST_LIMIT_MESSAGE);
   let result;
   // Public release identity: lets the website and checks confirm the server matches the page build.
   // When deployed from a pinned GitHub commit, the module URL carries that commit.
   if(p.action==='release_info')result={function:'staff-workspace-v12',build:release.build,commit:release.commit||(import.meta.url.match(/\/([0-9a-f]{40})\//)||[])[1]||null,partner_email_recovery:!!PARTNER_RECOVERY};
-  else if(p.action==='login')result=await signIn(p);
+  else if(p.action==='login')result=await signIn(p,networkAddress(req.headers));
   else if(p.action==='setup')result=await setup(p);
   else if(p.action==='setup_status')result=await setupStatus(p);
   else if(p.action==='request_partner_recovery')result=requestPartnerRecovery(p);
