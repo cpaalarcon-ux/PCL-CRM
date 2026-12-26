@@ -43,9 +43,8 @@ Only routine releases may use `production-routine`, and only when the repository
 
 1. **General → Pull Requests**: Allow merge commits on, Allow squash merging on, Allow rebase merging unchanged,
    Allow auto-merge on, Automatically delete head branches on.
-2. **Actions → General**: Actions enabled; Allowed actions = GitHub-owned and specified actions, with
-   `slsa-framework/slsa-github-generator/*` listed (used by the SLSA workflow); Workflow permissions = Read
-   repository contents; "Allow GitHub Actions to create and approve pull requests" off.
+2. **Actions → General**: Actions enabled; Allowed actions = GitHub-owned actions only (no workflow uses
+   any other); Workflow permissions = Read repository contents; "Allow GitHub Actions to create and approve pull requests" off.
 3. **Branches → main** (classic protection; the existing ruleset already blocks deletion and force pushes):
    require a pull request (0 approvals, keep as now), require status checks, require branches to be up to date,
    require conversation resolution, do not allow bypass. Add required checks **only after each has run green on a
