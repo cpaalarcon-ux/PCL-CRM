@@ -41,7 +41,7 @@ import {packAssembleAction,packAssembleModel} from './annual-pack-export-actions
 import {reportNotesAction,snapshotNotesFor,registerPack} from './report-notes-actions.ts';
 import {printable,packKindForReport} from './report-notes-rules.mjs';
 import {pdfLib} from './suite-actions.ts';
-import {taxStatusAction,tpsFingerprint} from './tax-status-actions.ts';
+import {clientTaxReportAction} from './client-tax-report-actions.ts';
 import {ppeAction} from './ppe-actions.ts';
 import {stockRollsRead,stockJournalPlan} from './stock-journal.ts';
 import {money} from './accounting-rules.mjs';
@@ -441,8 +441,8 @@ export async function ledgerAction(tx:any,a:any,p:any,storage:any){
   return {...await annualWorkbook({client:ann.st.client,st:ann.st,mark:ann.gate.ready&&final?'FINAL':'DRAFT',banner:annualBanner(ann.gate)||(final?'':'DRAFT — every check has passed; request the final release to issue it.'),signedOff,asOf}),gate:ann.gate};
  }
  if(p.action==='ledger_pack_assemble_read'||p.action==='ledger_pack_assemble')return await packAssembleAction(tx,a,l,p,{annualGateFor,storage,pdfLib,ExcelJS});
- {const ts=await taxStatusAction(tx,a,l,p,{gateFor:reportGateFor,pdfLib});if(ts!==undefined)return ts;}
- {const rn=await reportNotesAction(tx,a,l,p,{current:async(pack:any)=>pack.pack_kind==='Tax planning status'?await tpsFingerprint(tx,l,pack.as_of,reportGateFor):pack.pack_kind==='Annual filing pack'?(await packAssembleModel(tx,l,await annualGateFor(tx,l,pack.as_of),storage,pack.as_of)).fingerprint:await digest((await reportSnapshot(tx,l,pack.report_kind,pack.as_of)).snapshot)});if(rn!==undefined)return rn;}
+ {const ct=await clientTaxReportAction(tx,a,l,p,{gateFor:reportGateFor,pdfLib});if(ct!==undefined)return ct;}
+ {const rn=await reportNotesAction(tx,a,l,p,{current:async(pack:any)=>pack.pack_kind==='Tax planning status'?fail(409,'The Tax planning status report was replaced by the client tax report. Issued copies stay on record and can be looked up, but not signed or filed.'):pack.pack_kind==='Annual filing pack'?(await packAssembleModel(tx,l,await annualGateFor(tx,l,pack.as_of),storage,pack.as_of)).fingerprint:await digest((await reportSnapshot(tx,l,pack.report_kind,pack.as_of)).snapshot)});if(rn!==undefined)return rn;}
  if(p.action==='ledger_pack_readiness'){
   const asOf=p.as_of?date(p.as_of):day(l.ends_on),ann=await annualGateFor(tx,l,asOf),base=ann.st.readiness,seen=new Set((base.checks||[]).map((c:any)=>c.code));
   // The pack checks keep their own rows; the report-gate checks (sources, journals, totals, sign-off, statements) are added beside them.
