@@ -10,9 +10,8 @@ test('Step 7: KRA notice log, verification task and flags',async t=>{
  t.after(()=>db.close());
  await db.exec(`create role anon;create role authenticated;create role service_role;create schema auth;create table auth.users(id uuid primary key);create table auth.sessions(id uuid primary key,user_id uuid references auth.users);create function auth.jwt() returns jsonb language sql stable as $$ select coalesce(nullif(current_setting('request.jwt.claims',true),'')::jsonb,'{}'::jsonb) $$;create function auth.uid() returns uuid language sql stable as $$ select (auth.jwt()->>'sub')::uuid $$;`);
  for(const f of fs.readdirSync(root+'/supabase/migrations').sort()){const q=fs.readFileSync(root+'/supabase/migrations/'+f,'utf8').replace('CREATE EXTENSION IF NOT EXISTS pg_cron;','').replace(/SELECT cron.schedule[^\n]+/g,'');await db.exec(q);}
- await db.exec('alter table erp_private.tasks disable trigger task_assignee_guard;alter table erp_private.project_schedules disable trigger schedule_assignee_guard;'); // fixture: this suite is not about who holds tasks; the assignment rule is tested in assistant_only_assignment.test.mjs
  await tx`insert into erp_private.firms(firm_id,firm_code,legal_name) values(${F},'AUDB','Fictional audit assembly firm')`;
- for(const role of ['PARTNER','PARTNER2','MANAGER','MANAGER2','SUPERVISOR','ASSISTANT','INTERN']){const a=actors[role]={staff_id:id(),auth_user_id:id(),session:id(),category_code:role.replace(/\d/,'')};await tx`insert into auth.users(id) values(${a.auth_user_id})`;await tx`insert into auth.sessions(id,user_id) values(${a.session},${a.auth_user_id})`;await tx`insert into erp_private.staff_members(staff_id,auth_user_id,staff_identifier,login_id,full_name,category_code,employment_type,contract_end_date,access_status,sessions_invalid_before) values(${a.staff_id},${a.auth_user_id},${role},${role.toLowerCase()},${'Fictional '+role},${a.category_code},'Permanent','2027-12-31','Active',now()-interval '1 day')`;await tx`insert into erp_private.pilot_sessions(session_id,staff_id,expires_at) values(${a.session},${a.staff_id},now()+interval '1 hour')`;await tx`insert into erp_private.staff_firm_access(staff_id,firm_id,scope) values(${a.staff_id},${F},'Assigned')`;}
+ for(const role of ['PARTNER','PARTNER2','MANAGER','MANAGER2','SUPERVISOR','ASSISTANT','ASSISTANT2','INTERN']){const a=actors[role]={staff_id:id(),auth_user_id:id(),session:id(),category_code:role.replace(/\d/,'')};await tx`insert into auth.users(id) values(${a.auth_user_id})`;await tx`insert into auth.sessions(id,user_id) values(${a.session},${a.auth_user_id})`;await tx`insert into erp_private.staff_members(staff_id,auth_user_id,staff_identifier,login_id,full_name,category_code,employment_type,contract_end_date,access_status,sessions_invalid_before) values(${a.staff_id},${a.auth_user_id},${role},${role.toLowerCase()},${'Fictional '+role},${a.category_code},'Permanent','2027-12-31','Active',now()-interval '1 day')`;await tx`insert into erp_private.pilot_sessions(session_id,staff_id,expires_at) values(${a.session},${a.staff_id},now()+interval '1 hour')`;await tx`insert into erp_private.staff_firm_access(staff_id,firm_id,scope) values(${a.staff_id},${F},'Assigned')`;}
  const M=actors.MANAGER.staff_id,M2=actors.MANAGER2.staff_id,PT=actors.PARTNER.staff_id,AST=actors.ASSISTANT.staff_id;
  const q=(role,sqlText,v=[])=>as(role,()=>db.query(sqlText,v).then(r=>r.rows));
  const mk=async(name,pin,owner=M)=>{const c=id();await tx`insert into erp_private.clients(client_id,company_name,kra_pin,primary_sector,branch_location,client_category,legal_structure,legal_subtype,legal_entity_type,owner_staff_id) values(${c},${name},${pin},'Energy','Nairobi','Corporate','Limited Company','Private Limited Company','Limited company',${owner})`;await tx`insert into erp_private.client_firm_links(client_id,firm_id) values(${c},${F})`;await tx`insert into erp_private.client_onboarding_allocations(client_id,staff_id,allocated_by) values(${c},${actors.SUPERVISOR.staff_id},${actors.MANAGER.staff_id})`;return c;};
@@ -58,7 +57,7 @@ test('Step 7: KRA notice log, verification task and flags',async t=>{
  assert.deepEqual(await plan('2026-11-09','2026-11-10','2026-11-09'),{due_on:'2026-11-09',urgent:true,days_given:1},'a due date is never in the past');
  assert.deepEqual(await plan('2026-11-01','2026-11-05','2026-11-09'),{due_on:'2026-11-09',urgent:true,days_given:4},'an overdue notice is due today');
 
- // ---- 3. Logging a notice creates the task for the Manager who owns the client's tax project ----------------------------------------------------
+ // ---- 3. Logging a notice gives the task to the Assistant and names the Manager as responsible ----------------------------------------------------
  const master=await proj(A,'TAX-COMP','Active',M,true);
  await tx`insert into erp_private.project_work_periods(project_id,period_kind,starts_on,ends_on,status) values(${master},'Annually','2025-01-01','2025-12-31','Open')`;
  await tx`insert into erp_private.project_assignments(project_id,staff_id,handling_firm_id,role_on_job) values(${master},${AST},${F},'ASSISTANT')`;
@@ -67,8 +66,8 @@ test('Step 7: KRA notice log, verification task and flags',async t=>{
  assert.equal(r1.status,'Open');assert.ok(r1.verification_task_id,'the task exists');
  assert.equal(r1.task_owner_id,M);assert.equal(r1.task_basis,"Manager who owns the client's tax project");assert.equal(r1.task_due_on,D(23));assert.equal(r1.task_urgent,false);
  const tk=j((await tx`select project_id,assigned_to,task_name,status,(due_at at time zone 'Africa/Nairobi')::date::text due from erp_private.tasks where task_id=${r1.verification_task_id}`)[0]);
- assert.deepEqual(tk,{project_id:master,assigned_to:M,task_name:`Verify KRA notice ${r1.notice_reference} and tell the client`,status:'Pending',due:D(23)});
- assert.equal((await tx`select count(*)::int n from erp_private.notifications where task_id=${r1.verification_task_id} and recipient_id=${M}`)[0].n,1,'the owner is told about the new task');
+ assert.deepEqual(tk,{project_id:master,assigned_to:AST,task_name:`Verify KRA notice ${r1.notice_reference} and tell the client`,status:'Pending',due:D(23)});
+ for(const [who,label] of [[AST,'the Assistant'],[M,'the Manager who oversees it']])assert.equal((await tx`select count(*)::int n from erp_private.notifications where task_id=${r1.verification_task_id} and recipient_id=${who}`)[0].n,1,label+' is told about the new task');
  assert.equal(await open(c1),'','a tax work period covers 2025, so flag A is not raised');
  assert.equal((await tx`select count(*)::int n from erp_private.projects where client_id=${A}`)[0].n,1,'the system never creates the KRA project');
 
@@ -106,11 +105,35 @@ test('Step 7: KRA notice log, verification task and flags',async t=>{
  const kp=await proj(B,'TAX-KRA','Draft',M2);
  await assert.rejects(q('MANAGER',`update erp_private.kra_cases set project_id=$2 where case_id=$1`,[c3,await proj(A,'TAX-KRA','Draft')]),/project of this client/);
  await q('MANAGER',`update erp_private.kra_cases set project_id=$2 where case_id=$1`,[c3,kp]);r3=await row(c3);
+ assert.equal(r3.verification_task_id,null,'no Assistant on the project yet: the link is saved without a task');
+ assert.ok((await tx`select 1 from erp_private.notifications where event_key like ${'kra-notask:'+c3+':noassistant:%'} and message like '%no active Assistant%'`).length>=2,'the Partners are told an Assistant is missing');
+ await tx`insert into erp_private.project_assignments(project_id,staff_id,handling_firm_id,role_on_job) values(${kp},${AST},${F},'ASSISTANT')`;
+ assert.equal(j((await tx`select erp_private.kra_run_checks() r`)[0].r).tasks_created,1,'the nightly check creates the task once an Assistant is assigned');
+ r3=await row(c3);
  assert.equal(await open(c3),'','linking the project clears flag A');
  const fl=await flags(c3,'Resolved');assert.equal(fl.length,1);assert.deepEqual([fl[0].flag_code,fl[0].resolved_how,fl[0].resolved_by],['A','Action taken',M]);
  assert.ok(r3.verification_task_id,'and creates the task');assert.equal(r3.task_owner_id,M,'no tax project: the client owner');assert.equal(r3.task_basis,'Client owner');
  assert.equal((await tx`select project_id from erp_private.tasks where task_id=${r3.verification_task_id}`)[0].project_id,kp,'the task goes on the linked project');
  assert.equal((await tx`select count(*)::int n from erp_private.tasks where project_id=${kp}`)[0].n,1);
+
+ // A client on hold cannot take new tasks. The notice is still logged and the nightly check still reaches the other notices.
+ const H=await mk('UAT Fictional Held Ltd','A477000001Z');const hp=await proj(H,'TAX-COMP','Active',M,true);
+ await tx`insert into erp_private.project_assignments(project_id,staff_id,handling_firm_id,role_on_job) values(${hp},${AST},${F},'ASSISTANT')`;
+ const hold=async v=>{await db.exec('set session_replication_role=replica');try{await tx`update erp_private.projects set client_hold=${v} where project_id=${hp}`;}finally{await db.exec('set session_replication_role=origin');}};
+ await hold('Dormant');
+ const cH=await log('ASSISTANT',H,{dl:D(30),ref:'KRA/HELD/1'});assert.equal((await row(cH)).verification_task_id,null);
+ assert.ok((await tx`select 1 from erp_private.notifications where event_key like ${'kra-notask:'+cH+':held:%'}`).length>=2,'the Partners are told the client is on hold');
+ assert.ok(j((await tx`select erp_private.kra_run_checks() r`)[0].r).cases_checked>=3,'the check completes');
+ await hold(null);await tx`select erp_private.kra_run_checks()`;
+ const rH=await row(cH);assert.equal((await tx`select assigned_to from erp_private.tasks where task_id=${rH.verification_task_id}`)[0].assigned_to,AST,'the task follows once the hold ends');
+ // The Assistant on the schedule comes before another Assistant on the project; one who has left is passed over.
+ const S=await mk('UAT Fictional Scheduled Ltd','A477000002Z');const sched=await proj(S,'TAX-COMP','Active',M,true),A2=actors.ASSISTANT2.staff_id;
+ for(const [who,role] of [[AST,'ASSISTANT'],[A2,'ASSISTANT'],[M,'MANAGER']])await tx`insert into erp_private.project_assignments(project_id,staff_id,handling_firm_id,role_on_job,created_at) values(${sched},${who},${F},${role},${who===AST?'2026-01-01':'2026-02-01'})`;
+ await tx`insert into erp_private.project_schedules(project_id,frequency,pack,starts_on,ends_on,effective_from,obligations,assigned_to,reviewer_id) values(${sched},'Monthly','Tax Compilation',${D(0)},${D(300)},${D(0)},'{}',${A2},${M})`;
+ const holder=async c=>(await tx`select t.assigned_to from erp_private.kra_cases k join erp_private.tasks t on t.task_id=k.verification_task_id where k.case_id=${c}`)[0]?.assigned_to;
+ assert.equal(await holder(await log('MANAGER',S,{ref:'KRA/SCHED/1'})),A2,'the scheduled Assistant');
+ await tx`update erp_private.staff_members set access_status='Inactive' where staff_id=${A2}`;
+ assert.equal(await holder(await log('MANAGER',S,{ref:'KRA/SCHED/2'})),AST,'an inactive Assistant is passed over');
 
  // ---- 5. Flag B: an open case with the deadline within 3 days; responding clears it -----------------------------------------------------------------
  const c4=await log('MANAGER',A,{dl:D(3),ref:'KRA/B/1'});
@@ -236,7 +259,7 @@ test('Step 7: KRA notice log, verification task and flags',async t=>{
  assert.deepEqual(await q('INTERN',`select * from erp_private.kra_client_documents($1)`,[A]),[]);
 
  // ---- 9b. Client card (build 2690): open notices inside the warning window, seen only by people who may see the client ------------------------------
- const G=await mk('UAT Fictional Card Client Ltd','A400000009Z');
+ const G=await mk('UAT Fictional Card Client Ltd','A400000091Z');
  const cardRows=(role,ids)=>q(role,`select client_id,kra_open,kra_days from erp_private.client_card_flags($1::uuid[])`,[ids]);
  assert.deepEqual(await cardRows('MANAGER',[G]),[{client_id:G,kra_open:0,kra_days:null}],'no notice, no warning');
  await log('MANAGER',G,{dl:D(10)});
