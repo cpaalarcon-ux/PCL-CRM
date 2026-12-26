@@ -23,6 +23,6 @@ test('sequential acceptance gates exact upstream backend and critical results be
 test('one-time year proof is tied to actual source, one write and read-back across repeated same-job acceptance',()=>{
  const s=fs.readFileSync(new URL('../scripts/hosted-role-access.mjs',import.meta.url),'utf8');
  assert.match(s,/previous.commit===release.commit&&previous.run===process.env.GITHUB_RUN_ID&&previous.writes===1&&previous.readback===true/);
- assert.match(s,/flag:'wx'/);assert.match(s,/UAT year guard refused financial-year write/);
- assert.match(s,/2030 already exists; require verified evidence from its original save, never repeat it/);
+ assert.match(s,/flag:'wx'/);assert.match(s,/UAT year guard refused unexpected write/);
+ assert.match(s,/2031 already exists; require verified evidence from its original save, never repeat it/);
 });
