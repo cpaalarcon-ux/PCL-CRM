@@ -40,10 +40,10 @@ console.log(isolated?'Exact isolated backend checked; local build is not publish
 // no credentials, identities or response bodies are written to CI logs.
 let reportRead=null;
 for(const role of roles){
- const post=async(payload,token)=>{
+ const post=async(payload,token,ms=20000)=>{
   const headers={'Content-Type':'application/json',apikey:key,Origin:origin};
   if(token){headers.Authorization='Bearer '+token;headers['x-erp-activity-age-ms']='0';}
-  const response=await fetch(api,{method:'POST',headers,body:JSON.stringify(payload),signal:AbortSignal.timeout(20000)});
+  const response=await fetch(api,{method:'POST',headers,body:JSON.stringify(payload),signal:AbortSignal.timeout(ms)});
   if(!response.ok)throw Error('UAT account health check failed');
   return response.json();
  };
@@ -73,9 +73,10 @@ for(const role of roles){
      const today=new Date().toISOString().slice(0,10),started=ledger.periods.filter(p=>String(p.starts_on).slice(0,10)<=today).sort((a,b)=>String(b.starts_on).localeCompare(String(a.starts_on)))[0];
      if(!started)throw Error('No started fictional ledger year');
      reportRead={action:'ledger_ctr_read',project_id:projectId,period_id:started.period_id,basis:'month'};
-     const report=await post(reportRead,login.access_token);
+     // The preview builds the whole year's ledger and report checks, so it gets longer than a list read.
+     const reportStarted=Date.now(),report=await post(reportRead,login.access_token,90000);
      if(report.page?.sections?.length!==6||report.client_id!==clientId||report.send_needs_confirmation!==true)throw Error('Client tax report preview invalid');
-     console.log('PASS client tax report preview '+role);
+     console.log('PASS client tax report preview '+role+' in '+(Date.now()-reportStarted)+' ms');
     }
    }
    console.log('PASS critical restricted reads '+role);
