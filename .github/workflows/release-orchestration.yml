@@ -1,7 +1,7 @@
 name: Release orchestration
 
 # One approved change, one complete release. After every merge into main this workflow:
-#   1. Release authorization   – waits for Staging browser UAT, Staging hosted check and Release checks to pass
+#   1. Release authorization   – waits for Staging browser UAT, Staging backend deploy and Release checks to pass
 #                                 on the merged commit, then assesses the risk of everything not yet in production.
 #   2. Production backend      – calls Production backend deploy. High-risk releases (financial calculations, tax,
 #                                 payroll, database migrations, authentication and access, release machinery) and,
@@ -68,19 +68,17 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           sha=$(git rev-parse HEAD)
-          hosted_workflow="Staging hosted check"
-          isolated=$(node --input-type=module -e "import {usesIsolatedStaging} from './scripts/pr627-staging.mjs'; console.log(usesIsolatedStaging({}))")
-          if [ "$isolated" = "true" ]; then hosted_workflow="Staging backend deploy"; fi
+          staging_workflow="Staging backend deploy"
           for attempt in $(seq 1 90); do
             waiting=0
-            for wf in "Staging browser UAT" "$hosted_workflow" "Release checks"; do
+            for wf in "Staging browser UAT" "$staging_workflow" "Release checks"; do
               runs=$(gh run list --repo "$REPO" --workflow "$wf" --commit "$sha" --json databaseId,status,conclusion,event \
                 --jq '[.[]|select(.conclusion!="skipped" and .conclusion!="cancelled")]')
               if [ "$wf" = "Staging backend deploy" ]; then
-                # A successful workflow with a skipped hosted job is not release evidence.
+                # A successful workflow with a skipped critical job is not release evidence.
                 for id in $(jq -r '.[]|select(.conclusion=="success")|.databaseId' <<<"$runs"); do
-                  hosted=$(gh api "repos/$REPO/actions/runs/$id/jobs" --jq '[.jobs[]|select(.name=="Staging hosted UAT" and .conclusion=="success")]|length')
-                  if [ "$hosted" -lt 1 ]; then
+                  critical=$(gh api "repos/$REPO/actions/runs/$id/jobs" --jq '[.jobs[]|select((.name=="Staging critical verification" or .name=="Staging backend verification") and .conclusion=="success")]|length')
+                  if [ "$critical" -lt 2 ]; then
                     runs=$(jq --argjson id "$id" 'map(if .databaseId==$id then .conclusion="failure" else . end)' <<<"$runs")
                   fi
                 done

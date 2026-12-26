@@ -55,6 +55,14 @@ async function clientTurnover(tx:any,clientId:string,start:string,end:string){
 }
 const releaseChecks=(tx:any)=>tx`select r.*,s.full_name as reviewed_by_name from erp_private.release_checks r left join erp_private.staff_members s on s.staff_id=r.reviewed_by order by r.check_code`;
 export async function taxConfigAction(tx:any,a:any,p:any):Promise<any>{
+ // Application of VAT apportionment follows the tax period, not a firm override. Former s.17(7) was repealed 27 Dec 2024.
+ if(p.action==='vat_apportionment_policy_read'){
+  leader(a);return {value:'false',mode:'statutory_period',note:'Act No. 12 of 2024, section 19(b), effective 27 December 2024. The former 90%/10% restriction is historical only.'};
+ }
+ if(p.action==='vat_apportionment_policy_save'){
+  if(a.category_code!=='PARTNER')fail(403,'A Partner must access tax-rule controls.');
+  fail(400,'The former VAT apportionment threshold is statutory history, not a configurable firm setting.');
+ }
  if(p.action==='rate_save'){
   leader(a);const type=choice(p.tax_type,taxTypes),key=text(p.rate_key,60).toUpperCase();if(!/^[A-Z0-9_-]+$/.test(key))fail(400,'Use a stable code with letters, numbers, underscore or hyphen.');
   const [from,to]=range(p.effective_from,p.effective_to),rawUrl=text(p.source_url||'',1000,false),url=rawUrl?safeUrl(rawUrl):'',note=text(p.source_note||'',4000,false);

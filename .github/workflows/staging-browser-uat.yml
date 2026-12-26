@@ -15,6 +15,10 @@ on:
     branches:
       - main
       - backend/staging-foundation
+      # Permit secret-free CI on the current stacked VAT follow-up before its base merges.
+      - claude/project-thread-579nfw
+      - codex/staging-coordination-vat-workpapers
+      - codex/critical-system-reliability
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
@@ -26,8 +30,12 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  regression:
-    name: Automated regression tests
+  regression-shard:
+    name: Regression shard ${{ matrix.shard }} of 4
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -54,8 +62,31 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes poppler-utils
 
-      - name: Run automated regression suite
-        run: npm test
+      - name: Run full regression shard and reject skipped tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --test --test-reporter=tap --test-shard=${{ matrix.shard }}/4 tests/*.test.mjs tests/*.test.cjs | tee regression.tap
+          count=$(awk '/^# tests [0-9]+$/{n=$3} END{print n}' regression.tap)
+          skipped=$(awk '/^# skipped [0-9]+$/{n=$3} END{print n}' regression.tap)
+          todo=$(awk '/^# todo [0-9]+$/{n=$3} END{print n}' regression.tap)
+          cancelled=$(awk '/^# cancelled [0-9]+$/{n=$3} END{print n}' regression.tap)
+          failed=$(awk '/^# fail [0-9]+$/{n=$3} END{print n}' regression.tap)
+          [[ "$count" =~ ^[1-9][0-9]*$ && "$skipped" == 0 && "$todo" == 0 && "$cancelled" == 0 && "$failed" == 0 ]]
+          echo "Shard ${{ matrix.shard }}/4: $count tests; no skips or todos." >> "$GITHUB_STEP_SUMMARY"
+
+  regression:
+    # Preserve the exact required branch-protection check. Every shard must succeed.
+    name: Automated regression tests
+    needs: regression-shard
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require all four regression shards
+        env:
+          RESULT: ${{ needs.regression-shard.result }}
+        run: test "$RESULT" = success
 
   browser-uat:
     name: Staging browser UAT

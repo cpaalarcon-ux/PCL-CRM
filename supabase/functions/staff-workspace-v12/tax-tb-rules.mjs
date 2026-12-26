@@ -13,6 +13,7 @@ export function vatTransferLines({result,reference,previous=[]}){
  const line=(code,dr,cr,description)=>({account_code:code,debit:kes(dr),credit:kes(cr),source_status:'Confirmed',source_reference:reference,description});
  for(const p of previous)out.push(line(p.account_code,cents(p.credit),cents(p.debit),`Reverse earlier transfer ${p.source_reference||''}`.trim()));
  if(input>0){out.push(line('21020',input,0,'Input VAT claimed on the return'),line('10160',0,input,'Input VAT claimed on the return'));}
+ if(input<0){out.push(line('10160',-input,0,'Net input VAT credit notes on the return'),line('21020',0,-input,'Net input VAT credit notes on the return'));}
  if(withheld>0){out.push(line('21020',withheld,0,'VAT withheld by customers claimed on the return'),line('10170',0,withheld,'VAT withheld by customers claimed on the return'));}
  const dr=out.reduce((t,x)=>t+cents(x.debit),0),cr=out.reduce((t,x)=>t+cents(x.credit),0);
  return {lines:out,balanced:dr===cr,total:kes(dr),empty:!out.length};
