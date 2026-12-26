@@ -1,0 +1,57 @@
+name: One-time fictional staging KYC setup
+on:
+  pull_request:
+    types: [opened]
+    branches: [claude/project-thread-579nfw]
+permissions:
+  contents: read
+concurrency:
+  group: staging-backend-deploy
+  cancel-in-progress: false
+jobs:
+  setup:
+    if: github.event.pull_request.head.ref == 'fix/mlima-fictional-pep-20261224' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Record the approved fictional PEP scenario
+        env:
+          UAT_MANAGER_LOGIN: ${{ secrets.UAT_MANAGER_LOGIN }}
+          UAT_MANAGER_PASSWORD: ${{ secrets.UAT_MANAGER_PASSWORD }}
+        run: |
+          node --input-type=module <<'NODE'
+          import {stagingTarget} from './scripts/pr627-staging.mjs';
+          const target=stagingTarget();
+          if(target.isolated || !target.api.startsWith('https://yfjiculexbzpkvtapudk.supabase.co/') || !target.page.startsWith('https://backend-staging-foundation.pcl-crm.pages.dev/')) throw Error('Unexpected staging target');
+          const cid='f1c4538f-f94f-4834-86e2-223ad034082d';
+          const origin=new URL(target.page).origin;
+          async function call(payload,token){
+            const response=await fetch(target.api,{method:'POST',headers:{'Content-Type':'application/json',apikey:target.key,Origin:origin,...(token?{Authorization:'Bearer '+token}:{})},body:JSON.stringify(payload)});
+            const body=await response.json().catch(()=>({}));
+            if(!response.ok) throw Error(payload.action+' failed with HTTP '+response.status);
+            return body;
+          }
+          if(!process.env.UAT_MANAGER_LOGIN||!process.env.UAT_MANAGER_PASSWORD)throw Error('Fictional Manager credentials unavailable');
+          const login=await call({action:'login',login_id:process.env.UAT_MANAGER_LOGIN,password:process.env.UAT_MANAGER_PASSWORD});
+          const token=login.access_token;
+          try{
+            const w=await call({action:'workspace'},token);
+            if(w.me?.category_code!=='MANAGER')throw Error('Expected staging Manager role');
+            const client=(w.clients||[]).find(x=>x.client_id===cid&&x.company_name==='UAT Fictional Mlima Hardware Limited');
+            const profile=(w.suite?.compliance||[]).find(x=>x.client_id===cid);
+            if(!client||!profile||profile.pep_status!=null||profile.is_pep!==true||Number(profile.revision)!==22)throw Error('Fictional fixture state changed or cannot be verified');
+            for(const key of ['is_pie','sme_audit_exempt','audit_requested'])if(typeof client[key]!=='boolean')throw Error('Cannot safely preserve client field '+key);
+            const cleanDate=x=>x?String(x).slice(0,10):null;
+            const result=await call({action:'compliance_save',client_id:cid,revision:profile.revision,entity_type:profile.entity_type,risk_rating:profile.risk_rating,pep_status:'Family member or close associate of a PEP',pep_note:'Fictional test scenario: client owner is a family member of a fictional politically exposed person.',sanctions_date:cleanDate(profile.sanctions_date),sanctions_result:profile.sanctions_result||'',conflict_checked:profile.conflict_checked===true,review_due:cleanDate(profile.review_due),notes:profile.notes||'',incorporation_date:cleanDate(client.incorporation_date),is_pie:client.is_pie,sme_audit_exempt:client.sme_audit_exempt,audit_requested:client.audit_requested,change_reason:'Owner-authorized fictional staging test scenario'},token);
+            const after=await call({action:'workspace'},token);
+            const updated=(after.suite?.compliance||[]).find(x=>x.client_id===cid);
+            if(updated?.pep_status!=='Family member or close associate of a PEP'||!result.ok)throw Error('Saved state could not be verified');
+            console.log('PASS fictional PEP family-member scenario saved via the staging Manager workflow. Independent verification and EDD remain unchanged.');
+          }finally{await call({action:'logout'},token).catch(()=>{});}
+          NODE
