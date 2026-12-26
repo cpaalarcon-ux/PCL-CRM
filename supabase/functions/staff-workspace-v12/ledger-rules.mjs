@@ -1,5 +1,6 @@
 import {fail} from './validation.mjs';
 import {cents,money} from './accounting-rules.mjs';
+import {rowClaimCents} from './vat-apportionment-rules.mjs';
 
 export const ledgerKinds=['Opening','Purchases','Sales','Stock','Payroll','Depreciation','Adjustment','Reversal','Year close'];
 export const entityTypes=['Limited company','Sole proprietor','Partnership','Non-profit organisation','Foreign branch'];
@@ -69,7 +70,9 @@ export function costJournal(row){
  if(row.source_revision!==row.revision||!['Eligible','Excluded'].includes(row.decision)||!row.income_treatment||row.income_treatment==='Review')fail(400,'Each source needs current independent VAT and income-tax review.');
  if(row.dataset==='Non-eTIMS'&&(!specificExpense(row.account_code)||row.route!==2||!row.review_details?.legal_basis||!row.review_details?.evidence))fail(400,'Specific non-eTIMS expenditure needs an operating/finance expense category, supported basis and receipt. Stock, PPE and payroll use their own schedules.');
  if(row.normalized.vat==null)fail(400,'Confirm the source VAT amount, including an explicit zero where applicable, before posting.');
- const net=cashAmount(row.normalized.amount),vat=cashAmount(row.normalized.vat),claim=row.decision==='Eligible'?Math.round(vat*Number(row.deductible_percentage)/100):0;
+ const net=cashAmount(row.normalized.amount),vat=cashAmount(row.normalized.vat),claim=rowClaimCents(row,vat);
+ // Apportioned purchases (section 17(6)) claim VAT x deductible % x the period's ratio, which is known once the VAT return for the period is calculated.
+ if(claim===null)fail(400,'This purchase is used for both taxable and exempt supplies. Calculate the VAT return for its period first, and obtain independent assigned Manager or Partner approval if the ratio is manually recorded.');
  if(!Number.isFinite(claim)||Math.abs(claim)>Math.abs(vat)||claim&&Math.sign(claim)!==Math.sign(vat))fail(400,'VAT recovery exceeds the source amount.');
  const signed=(code,value)=>({account_code:code,debit:Math.max(value,0)/100,credit:Math.max(-value,0)/100,source_status:'Confirmed',source_reference:row.row_id,description:row.narration||row.normalized.description||''});
  return [{...signed(row.account_code,net+vat-claim),activity_id:row.review_details?.activity_id||null},...(claim?[signed('10160',claim)]:[]),signed('20000',-net-vat)];

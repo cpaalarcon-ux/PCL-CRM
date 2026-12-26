@@ -20,6 +20,24 @@ export function requestBucket(headers){
  const get=name=>headers.get(name)||'';
  const sub=decodeSub(get('authorization').replace(/^Bearer\s+/i,''));
  if(sub)return {key:'request-user:'+sub,max:REQUEST_LIMIT_PER_PERSON};
- const ip=(get('cf-connecting-ip')||get('x-real-ip')||get('x-forwarded-for').split(',')[0]||'unknown').trim().slice(0,64);
- return {key:'request-ip:'+ip,max:REQUEST_LIMIT_ANONYMOUS};
+ return addressBucket(headers);
 }
+// The caller's network address. An IPv6 caller counts as its /64 network, because one connection can use any address inside it.
+export function networkAddress(headers){
+ const get=name=>headers.get(name)||'';
+ const ip=(get('cf-connecting-ip')||get('x-real-ip')||get('x-forwarded-for').split(',')[0]||'unknown').trim().toLowerCase().slice(0,64);
+ if(!ip.includes(':')||/^::ffff:\d+\./.test(ip))return ip;
+ const [head,tail]=ip.split('::'),left=head?head.split(':'):[],right=tail?tail.split(':'):[];
+ const groups=ip.includes('::')?[...left,...Array(Math.max(0,8-left.length-right.length)).fill('0'),...right]:left;
+ return groups.slice(0,4).map(g=>g.replace(/^0+(?=.)/,'')).join(':')+'::/64';
+}
+export const addressBucket=headers=>({key:'request-ip:'+networkAddress(headers),max:REQUEST_LIMIT_ANONYMOUS});
+// These actions work before sign-in, so they always count against the network address, whatever token the request carries.
+const BEFORE_SIGN_IN=new Set(['login','setup','setup_status','request_partner_recovery','refresh_session']);
+export function beforeSignInBucket(action,headers,counted){
+ const bucket=addressBucket(headers);
+ return BEFORE_SIGN_IN.has(action)&&counted!==bucket.key?bucket:null;
+}
+// Sign-in attempts per 15 minutes: a strict limit for one login from one network address, and a wider one for that login everywhere.
+export const SIGN_IN_LIMIT_PER_ADDRESS=12;
+export const SIGN_IN_LIMIT_PER_LOGIN=60;

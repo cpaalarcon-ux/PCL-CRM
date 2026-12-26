@@ -25,9 +25,10 @@ export function rulesStatus(applied,result){
  return applied.every(r=>r.status==='Approved'&&r.legal_review_status!=='Pending')?'CONFIRMED':'UNCONFIRMED';
 }
 
-// What is fingerprinted: each source row with its figures and the reviewer's decisions, in a fixed order.
+// What is fingerprinted: each source row with its figures and the reviewer's decisions, in a fixed order. The input-VAT attribution
+// (apportionment) is added only when recorded, so fingerprints of rows reviewed before it existed do not change.
 export function rowFingerprint(rows){
- return (rows||[]).map(r=>({id:r.row_id||null,rev:r.revision??null,ds:r.dataset||null,n:r.normalized||null,d:r.decision||null,p:r.deductible_percentage??null,v:r.vat_rate_key||null,i:r.income_treatment||null}))
+ return (rows||[]).map(r=>({id:r.row_id||null,rev:r.revision??null,ds:r.dataset||null,n:r.normalized||null,d:r.decision||null,p:r.deductible_percentage??null,v:r.vat_rate_key||null,i:r.income_treatment||null,...(r.input_attribution?{a:r.input_attribution}:{})}))
   .sort((x,y)=>String(x.id).localeCompare(String(y.id)));
 }
 

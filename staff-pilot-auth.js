@@ -239,6 +239,7 @@
     landing?.end();
     landing = null;
     clearSavedSession();
+    $('#secondFactor [data-second-factor-cancel]')?.click();
     loginForm.hidden = true;
     setupForm.hidden = false;
     setupForm.reset();
@@ -255,6 +256,18 @@
     return true;
   }
 
+  // Partners and Managers: the session is saved only after the code from their phone is accepted.
+  async function runSecondFactor(session, step) {
+    const host = $('#secondFactor');
+    const { completeSecondFactor } = await import('./staff-second-factor.mjs');
+    loginForm.hidden = true;
+    try {
+      return await completeSecondFactor({ host, session, step, send, notice });
+    } finally {
+      if (setupForm.hidden) loginForm.hidden = false;
+    }
+  }
+
   loginForm.addEventListener('submit', async event => {
     event.preventDefault();
     loginButton.disabled = true;
@@ -264,9 +277,14 @@
     const started=performance.now();
     try {
       const credentials = Object.fromEntries(new FormData(loginForm));
-      const result = await send({ ...credentials, action: 'login' }, { timeoutMs: 20000 });
-      saveSession(result);
+      const { second_factor: secondFactor, ...signedIn } = await send({ ...credentials, action: 'login' }, { timeoutMs: 20000 });
       loginForm.reset();
+      const result = secondFactor ? await runSecondFactor(signedIn, secondFactor.step) : signedIn;
+      if (!result) {
+        loginButton.disabled = false;
+        return;
+      }
+      saveSession(result);
       loginButton.textContent = 'Sign in';
       await openWorkspace({started,mode:'New sign-in'});
     } catch (error) {

@@ -34,7 +34,7 @@ export function createTaxStatusUI(ctx,{payload,show,defaults}){
  }
  async function confirm(id){await request({...payload('ledger_tps_confirm'),pack_id:id,as_of:asOf});notice('Tax positions confirmed.');await reopen();}
  function lookup(){
-  show('Look up a report',form(`<label class="full">Reference<input name="reference" required maxlength="40" placeholder="TPS-P051509092S-20261031-01" autocomplete="off"></label>
+  show('Look up a report',form(`<label class="full">Reference<input name="reference" required maxlength="40" placeholder="TPS-P051234567A-20261031-01" autocomplete="off"></label>
    <p class="info full">For signed-in staff only. Enter the reference printed in the footer of the report.</p>`,'Look up'),
    f=>request({...payload('ledger_tps_lookup'),reference:f.get('reference')}),r=>{
    const ev=(r.events||[]).map(e=>`<li>${esc(e.event==='TaxLeadConfirmed'?'Tax Lead confirmed':e.event)} by ${esc(e.by||'')} (${esc(e.staff_id||'')}) on ${esc(day(e.at))}${e.filed_on?` · filed ${esc(day(e.filed_on))}`:''}${e.reference?` · ${esc(e.reference)}`:''}</li>`).join('');

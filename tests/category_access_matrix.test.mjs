@@ -10,7 +10,7 @@ import {actionsForCategory} from '../staff-access-guide.mjs';
 const CATEGORIES=['PARTNER','MANAGER','SUPERVISOR','ASSISTANT','INTERN','ADMIN'];
 const AREAS=STAFF_ACCESS_AREAS.map(a=>a.code);
 const dir=new URL('../supabase/functions/staff-workspace-v12/',import.meta.url);
-const sharedActions=new Set(['release_info','login','refresh_session','setup','setup_status','request_partner_recovery','session_activity','workspace','workspace_landing','workspace_context','workspace_section','workspace_record','logout']);
+const sharedActions=new Set(['release_info','login','refresh_session','setup','setup_status','request_partner_recovery','second_factor_start','second_factor_verify','second_factor_recover','second_factor_status','second_factor_codes','session_activity','workspace','workspace_landing','workspace_context','workspace_section','workspace_record','logout']);
 const actions=(()=>{
  const found=new Set();
  for(const name of fs.readdirSync(dir).filter(x=>/\.(?:ts|mjs)$/.test(x))){
@@ -147,6 +147,7 @@ test('workspace data: a category sees client and tax detail only in the sections
  assert.deepEqual(assistant.tasks.map(t=>t.task_id),['t1']);
  const intern=scopeWorkspaceRecords(filterWorkspaceAccess(workspace(),defaultStaffAreas('INTERN')),'INTERN','s1');
  assert.deepEqual(intern.tasks.map(t=>t.task_id),['t1']);
+ assert.deepEqual(intern.projects,[]);assert.deepEqual(intern.clients,[]);
  assert.deepEqual(intern.suite.tax_profiles,[]);
  const manager=scopeWorkspaceRecords(filterWorkspaceAccess(workspace(),defaultStaffAreas('MANAGER')),'MANAGER','s1');
  assert.deepEqual(manager.tasks.map(t=>t.task_id).sort(),['t1','t2']);

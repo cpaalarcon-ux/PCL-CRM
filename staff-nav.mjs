@@ -22,6 +22,9 @@ export const SIDEBAR_SECTIONS=Object.freeze([
  ['Firm',['finance','time','compliance']],
  ['Administration',['staff','firms']]
 ]);
+// Tax uses the Projects navigation area, but the server's tax actions exclude Interns.
+// Keep the UI in agreement with those action rights without removing Projects & Tasks.
+export const roleCanOpenAreaView=(role,view)=>view!=='tax'||role!=='INTERN';
 export const WORKSPACE_AREAS=[
  {view:'clients',title:AREA_NAMES.clients,area:'clients',icon:'▦',tone:'green',desc:'Client onboarding and records'},
  {view:'projects',title:AREA_NAMES.projects,area:'projects',icon:'▣',tone:'blue',desc:'Engagements, workpapers and tasks'},
