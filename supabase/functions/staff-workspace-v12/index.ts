@@ -143,6 +143,7 @@ import {auditAction} from './audit-actions.ts';
 import {suiteExport} from './suite-export.ts';
 import {masterImport} from './master-import.ts';
 import {applyLegalStructure,requireRightChart,classifyClientsAction} from './legal-structure-actions.ts';
+import {serverKeys} from './server-keys.mjs';
 import { createClient } from 'supabase';
 import postgres from 'postgres';
 import { HttpError,fail,text,uuid,choice,date,password,login,revision,staffInput,fileType,allowedOrigin,workspaceOrigins,sectors,statuses,documentObjectKey,assertDocumentLinks } from './validation.mjs';
@@ -172,8 +173,7 @@ import {handlingFirmIds,readClientEntry} from './client-entry.ts';
 import {policiesRead,policyAction,requireAssistantEntryAuthorised} from './policy-actions.ts';
 
 const url=Deno.env.get('SUPABASE_URL')!;
-const secret=Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')||JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS')||'{}').default;
-const publicKey=Deno.env.get('SUPABASE_ANON_KEY')||JSON.parse(Deno.env.get('SUPABASE_PUBLISHABLE_KEYS')||'{}').default;
+const {secret,publicKey}=serverKeys((name:string)=>Deno.env.get(name));
 const admin=createClient(url,secret,{auth:{persistSession:false,autoRefreshToken:false}});
 const sql=postgres(Deno.env.get('SUPABASE_DB_URL')!,{prepare:false,max:2,idle_timeout:10,connect_timeout:10});
 const BUCKET='staff-pilot-private';
@@ -317,6 +317,11 @@ async function setupStatus(p:any){
  const state=await credentialLinkState(sql,row);
  return {state,message:setupLinkMessages[state],expires_at:state==='ready'?row.expires_at:null};
 }
+// Supabase Auth refuses passwords known from data leaks. The setup link stays usable, so the person can choose another.
+function setupFailed(error:any):never{
+ if(error?.code==='weak_password')fail(400,'That password is too weak or has appeared in a data leak elsewhere. Choose a different one.');
+ throw new Error('Account setup failed');
+}
 async function setup(p:any){
  const token=text(p.token,64),pass=password(p.password);
  if(!/^[a-f0-9]{64}$/.test(token))fail(400,setupLinkMessages.unavailable);
@@ -338,10 +343,10 @@ async function setup(p:any){
   let userId=s.auth_user_id;
   // Recover a previously created Auth identity if the database commit failed.
   if(!userId){const existing=await tx`select id from auth.users where email=${s.staff_id+'@staff.pcl.invalid'}`;userId=existing[0]?.id;}
-  if(userId){const result=await admin.auth.admin.updateUserById(userId,{password:pass,email_confirm:true});if(result.error)throw new Error('Account setup failed');}
+  if(userId){const result=await admin.auth.admin.updateUserById(userId,{password:pass,email_confirm:true});if(result.error)setupFailed(result.error);}
   else{
    const result=await admin.auth.admin.createUser({email:`${s.staff_id}@staff.pcl.invalid`,password:pass,email_confirm:true});
-   if(result.error||!result.data.user)throw new Error('Account setup failed');userId=result.data.user.id;
+   if(result.error||!result.data.user)setupFailed(result.error);userId=result.data.user.id;
   }
   await tx`update erp_private.staff_members set auth_user_id=${userId},access_status='Active',sessions_invalid_before=now() where staff_id=${s.staff_id}`;
   await tx`update erp_private.setup_tokens set consumed_at=now() where token_hash=${hash}`;
