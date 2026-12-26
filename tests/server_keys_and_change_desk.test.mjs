@@ -17,7 +17,7 @@ test('the server uses its own named key when there is one, and the built-in key 
 });
 
 test('retiring Change Desk removes only its own objects, and does nothing where they never existed',async t=>{
- const sql=read('supabase/migrations/20270112110000_retire_change_desk.sql');
+ const sql=read('supabase/migrations/20270114110000_retire_change_desk.sql');
  const empty=new PGlite();t.after(()=>empty.close());await empty.exec(sql);await empty.exec(sql);
  const db=new PGlite();t.after(()=>db.close());
  await db.exec(`create role authenticated;create type public.app_role as enum('erp_approver','erp_editor');
