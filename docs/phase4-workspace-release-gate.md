@@ -282,3 +282,7 @@ assignment expiry and stale-scope locks. The only failing step was the fixed "st
 owner asked to lift. The hosted gate now fails only when a real check fails. The owner approved merging and
 deploying once all checks pass on the exact commit. Items listed above as outstanding that are not covered by
 the hosted run (for example removing the remaining shared core reads) continue after release.
+
+## 20 December 2026: authorised 2029 fictional year save (PR 630)
+
+PR 630 (input VAT apportionment) changed `supabase/functions/staff-workspace-v12/ledger-actions.ts`, one of the save-critical files, so the 2028 observation could no longer be reused. The owner authorised exactly one new fictional 2029 staging year. Hosted run [50580545304 / job 156072785798](https://github.com/cpaalarcon-ux/PCL-CRM/actions/runs/50580545304/job/156072785798), commit `ec021c3094676b6ed1d9baf02a0107a54ec81af7`, read back 2026–2028 once each, confirmed the form suggested 2029, made one write and confirmed the save in **466 ms** (limit 3,000 ms) with no workspace reload or report computation, then read the new year back independently. The check is read-only again and now expects 2026–2029 and a suggested 2030. No production client or year was changed.

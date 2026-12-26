@@ -38,6 +38,11 @@ export function fileType(name,bytes){
 export const DEFAULT_ORIGINS=['https://backend-staging-foundation.pcl-crm.pages.dev','https://pcl-crm.pages.dev','https://pcl.phamalarcon.com'];
 // configured: null uses the built-in list (staging); an array is the only list allowed (empty = no browser origin is allowed).
 export function allowedOrigin(origin,configured=null){return (configured??DEFAULT_ORIGINS).includes(origin);}
+// Only shared staging accepts the fixed, commit-pinned candidate preview. Other projects keep their explicit list.
+export const STAGING_CANDIDATE_ORIGIN='https://uat-staging-candidate.pcl-crm.pages.dev';
+export function workspaceOrigins(configured,isSharedStaging){
+ return isSharedStaging?[...new Set([...(configured.length?configured:DEFAULT_ORIGINS),STAGING_CANDIDATE_ORIGIN])]:configured;
+}
 export function documentObjectKey(clientId,firmId,documentId,mime,prefix=null){
  const extensions={'application/pdf':'pdf','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':'xlsx','image/png':'png','image/jpeg':'jpg','text/csv':'csv','application/zip':'zip','application/vnd.openxmlformats-officedocument.wordprocessingml.document':'docx'};
  const extension=extensions[choice(mime,Object.keys(extensions))];

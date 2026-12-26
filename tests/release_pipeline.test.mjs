@@ -67,7 +67,7 @@ test('pre-merge checks carry the exact names used for branch protection', () => 
 
 test('release orchestration: staging green first, then backend, then frontend, then live verification and a report', () => {
   assert.match(orchestration, /^  push:\s*\n\s*branches:\s*\n\s*- main\s*$/m);
-  for (const wfName of ['Staging browser UAT', 'Staging hosted check', 'Release checks']) assert.ok(orchestration.includes(`"${wfName}"`), wfName);
+  for (const wfName of ['Staging browser UAT', 'Staging backend deploy', 'Release checks']) assert.ok(orchestration.includes(`"${wfName}"`), wfName);
   assert.match(orchestration, /uses: \.\/\.github\/workflows\/production-backend-deploy\.yml/);
   assert.match(orchestration, /environment: \$\{\{ needs\.authorize\.outputs\.environment \}\}/);
   assert.match(orchestration, /frontend:\s*\n\s*name: Frontend deployment\s*\n\s*needs: backend/);

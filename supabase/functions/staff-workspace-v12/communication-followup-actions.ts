@@ -21,6 +21,9 @@ export async function communicationFollowupAction(tx:any,a:any,p:any,run:(p:any)
   const firm=p.firm_id?uuid(p.firm_id):null;
   const staff=a.staff_id;
   const lead=['PARTNER','MANAGER'].includes(a.category_code);
+  // Start with invoker-visible follow-ups and resolve their indexed keys. Prevent
+  // the planner from scanning the entire RLS-protected task register for an empty
+  // or small queue. Preserve all original predicates, role checks and row shape.
   const [tasks,requests,correspondence,tickets]=await Promise.all([
    canViewTasks?tx`
     select 'task' kind,t.task_id id,t.task_name title,c.company_name,t.status,s.full_name owner,
@@ -30,9 +33,12 @@ export async function communicationFollowupAction(tx:any,a:any,p:any,run:(p:any)
      review.awaiting_review,
      case when ${canDiscuss} and erp_private.discussion_allowed(f.channel_id) then f.message_id end message_id,
      case when ${canDiscuss} and erp_private.discussion_allowed(f.channel_id) then f.channel_id end channel_id
-    from erp_private.communication_followups f join erp_private.tasks t using(task_id)
-    join erp_private.projects j on j.project_id=t.project_id join erp_private.clients c using(client_id)
-    left join erp_private.task_procedures w using(task_id) left join erp_private.staff_members s on s.staff_id=t.assigned_to
+    from erp_private.communication_followups f
+    cross join lateral (select t.* from erp_private.tasks t where t.task_id=f.task_id offset 0) t
+    cross join lateral (select j.* from erp_private.projects j where j.project_id=t.project_id offset 0) j
+    cross join lateral (select c.* from erp_private.clients c where c.client_id=j.client_id offset 0) c
+    left join lateral (select w.* from erp_private.task_procedures w where w.task_id=t.task_id offset 0) w on true
+    left join lateral (select s.* from erp_private.staff_members s where s.staff_id=t.assigned_to offset 0) s on true
     cross join lateral (select coalesce(${projectEditor(a)} and (
      (w.stage='Pending supervisor review' and w.prepared_by<>${staff} and (w.reviewer_id=${staff} or ${lead}))
      or (t.status='In Review' and t.assigned_to<>${staff} and exists (

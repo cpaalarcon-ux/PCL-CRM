@@ -34,6 +34,8 @@ export async function clientRecords(tx:any,ids:string[],from:string,to:string){
 }
 
 export async function taxAreaAction(tx:any,a:any,p:any):Promise<any>{
+ // Assigned Intern tasks do not authorise access to the tax register or iTax records.
+ if(['tax_area_read','tax_calendar_read'].includes(p.action)&&!['PARTNER','MANAGER','SUPERVISOR','ASSISTANT'].includes(a.category_code))fail(403,'Tax registers require an authorised staff preparer.');
  if(p.action==='tax_area_read'){
   const cid=uuid(p.client_id),today=nairobiToday();
   const pane=p.pane==null?null:choice(p.pane,ITAX_TABS);
