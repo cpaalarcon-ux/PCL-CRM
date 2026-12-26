@@ -36,7 +36,7 @@ export async function taxStatusAction(tx:any,a:any,l:any,p:any,deps:{gateFor:any
  if(['INTERN','ADMIN'].includes(a.category_code))fail(403,'The tax planning status is for staff who prepare or review reports.');
  if(p.action==='ledger_tps_lookup'){
   const ref=text(p.reference,40).toUpperCase().trim();
-  if(!REFERENCE_RE.test(ref))fail(400,'A reference looks like TPS-P051509092S-20261031-01.');
+  if(!REFERENCE_RE.test(ref))fail(400,'A reference looks like TPS-P051234567A-20261031-01.');
   const r=(await tx`select erp_private.tax_status_lookup(${ref}) r`)[0].r;
   return {...parse(r),note:'Names and staff IDs are for staff only. The printed report shows only the reference, the fingerprint and whether the Tax Lead confirmed.'};
  }

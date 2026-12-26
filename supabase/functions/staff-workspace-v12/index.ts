@@ -22,7 +22,7 @@ import {dispatchPushes} from './push-dispatch.mjs';
 import {socialAction} from './social-actions.ts';
 import {socialUnreadBadge} from './workspace-messenger-badge.mjs';
 import {META_WEBHOOK_PATH,handleMetaWebhook,socialStore,socialNotify} from './social-webhook.mjs';
-import {requestBucket,REQUEST_LIMIT_MESSAGE} from './request-limit-rules.mjs';
+import {requestBucket,beforeSignInBucket,networkAddress,REQUEST_LIMIT_MESSAGE,SIGN_IN_LIMIT_PER_ADDRESS,SIGN_IN_LIMIT_PER_LOGIN} from './request-limit-rules.mjs';
 import {offlineDraftAction} from './offline-draft-actions.ts';
 import {communicationFollowupAction} from './communication-followup-actions.ts';
 import {discardAttachment,downloadAttachment,readAttachmentUpload,storeAttachment,sweepAttachments,extendAttachment,keepAttachment} from './messenger-attachments.ts';
@@ -383,9 +383,10 @@ function requestPartnerRecovery(p:any){
  }
  return {ok:true};
 }
-async function signIn(p:any){
+async function signIn(p:any,address:string){
  const user=login(p.login_id);text(p.password,128);
- await limit('login:'+user,12);
+ await limit('login:'+user+'@'+address,SIGN_IN_LIMIT_PER_ADDRESS);
+ await limit('login:'+user,SIGN_IN_LIMIT_PER_LOGIN);
  const [s]=await sql`select staff_id,auth_user_id from erp_private.staff_members where lower(login_id)=${user} and deleted_at is null and access_status='Active'
  and (contract_end_date is null or contract_end_date>=(now() at time zone 'Africa/Nairobi')::date)`;
  const auth=createClient(url,publicKey,{auth:{persistSession:false,autoRefreshToken:false}});
@@ -1315,11 +1316,12 @@ Deno.serve(async(req:Request)=>{
    const traceAction=workspaceTraceAction(p);
    try{if(traceAction){trace=createWorkspaceReadTrace(traceAction,{started:requestStarted});trace.record('rate_limit',rateMs,true);headers['X-PCL-UAT-Trace']=trace.id;}}catch{/* diagnostics only */}
   }
+  const early=beforeSignInBucket(p.action,req.headers,rate.key);if(early)await limit(early.key,early.max,sql,REQUEST_LIMIT_MESSAGE);
   let result;
   // Public release identity: lets the website and checks confirm the server matches the page build.
   // When deployed from a pinned GitHub commit, the module URL carries that commit.
   if(p.action==='release_info')result={function:'staff-workspace-v12',build:release.build,commit:release.commit||(import.meta.url.match(/\/([0-9a-f]{40})\//)||[])[1]||null,partner_email_recovery:!!PARTNER_RECOVERY};
-  else if(p.action==='login')result=await signIn(p);
+  else if(p.action==='login')result=await signIn(p,networkAddress(req.headers));
   else if(p.action==='setup')result=await setup(p);
   else if(p.action==='setup_status')result=await setupStatus(p);
   else if(p.action==='request_partner_recovery')result=requestPartnerRecovery(p);
