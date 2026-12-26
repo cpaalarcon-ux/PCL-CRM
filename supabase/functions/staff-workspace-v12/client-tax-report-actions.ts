@@ -95,7 +95,7 @@ export async function clientTaxReportAction(tx:any,a:any,l:any,p:any,deps:{gateF
  };
  if(p.action==='ledger_ctr_lookup'){
   const ref=String(p.reference||'').toUpperCase().trim();
-  if(!REFERENCE.test(ref))fail(400,'A reference looks like CTR-P051509092S-20261031-01. Older reports start with TPS.');
+  if(!REFERENCE.test(ref))fail(400,'A reference looks like CTR-P051234567A-20261031-01. Older reports start with TPS.');
   return {...parse((await tx`select erp_private.tax_status_lookup(${ref}) r`)[0].r),note:'Names and staff IDs are for staff only. The printed report shows only the reference, the fingerprint and whether it was confirmed.'};
  }
  if(p.action==='ledger_ctr_read'){
