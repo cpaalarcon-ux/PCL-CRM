@@ -3,6 +3,7 @@
 // two-pane view: the client's periods for its own financial year on the left, the chosen period on the right.
 // Everything here is read only. Preparing, reviewing, filing and amending still use the existing tax period screens and their
 // maker-checker rules, and data still comes in through the existing intake screens (Excel import, direct entry, credit register).
+import {createClientTaxReportUI} from './staff-client-tax-report.mjs?v=20261222-ctr-v1';
 const defaultEsc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export const AREA_TABS=Object.freeze(['Compliance calendar','Client tax area','Alerts']);
 export const ITAX_TABS=Object.freeze(['Profile & obligations','Returns','Payments','Ledger','Certificates','Notices','Reports']);
@@ -284,7 +285,8 @@ export function instalmentHtml(x,{esc=defaultEsc,estimate=''}={}){
   <p class="muted">${esc(x.note||'Payments are the posted debits to the instalment tax account (10140) in the year.')}</p>`;
 }
 
-export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOptions=()=>[],firm=()=>'',canPrepare=()=>false,canAmend=()=>false,canLink=()=>false,canPenalty=()=>false,prepare=async()=>{},onRouteChange=()=>{},doc=globalThis.document}={}){
+export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOptions=()=>[],firm=()=>'',canPrepare=()=>false,canAmend=()=>false,canLink=()=>false,canPenalty=()=>false,prepare=async()=>{},onRouteChange=()=>{},reportOutputs=null,doc=globalThis.document}={}){
+ const clientReport=createClientTaxReportUI({request,esc,outputs:reportOutputs});
  const nowMonth=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi'}).format(new Date()).slice(0,7);
  let tab=AREA_TABS[0],itab='Returns',clientId='',year='',month=nowMonth(),selected='',area=null,calendar=null;const forms=new Map();let pay=null,linkRow='',unlinkId='';let rep=null,rq={basis:'month',on:'',from:'',to:''};let alerts=null,sent=null,penaltyOpen=false;let inst=null,estimate='';
  let entryPage=0,calendarPage=0,calendarQuery='',calendarKey='',calendarPending=null,areaPending=null,bankPage=0,paymentReturnPage=0;
@@ -323,7 +325,7 @@ export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOpti
   else if(itab==='Payments'){const key=paymentKey();body=paymentsTabHtml(pay?.key===key?pay.data:null,{esc,canLink:canLink(),linkRow,unlink:unlinkId});
    if(pay?.key!==key)void loadPayments(key);
    const ik=`${clientId}|${area.financial_year.ends_on}|${estimate}`;body+=instalmentHtml(inst&&inst.key===ik?inst.data:null,{esc,estimate});if(!inst||inst.key!==ik)void loadInstalments();}
-  else if(itab==='Reports'){const key=`${clientId}|${JSON.stringify(rq)}`;body=reportHtml(rep&&rep.key===key?rep.data:null,{esc,...rq});if(!rep||rep.key!==key)void loadReport();}
+  else if(itab==='Reports'){const key=`${clientId}|${JSON.stringify(rq)}`;body=reportHtml(rep&&rep.key===key?rep.data:null,{esc,...rq})+'<section class="card section-space" data-client-tax-report></section>';if(!rep||rep.key!==key)void loadReport();}
   else if(itab==='Ledger')body=ledgerHtml(area,{esc,canPenalty:canPenalty(),penaltyOpen});
   else if(itab==='Certificates')body=certificatesHtml(area,{esc});
   else body=noticesHtml(area,{esc,button});
@@ -337,6 +339,7 @@ export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOpti
   const h=host();if(!h)return;
   const body=tab===AREA_TABS[0]?(calendar?calendarHtml(calendar,{esc}):'<p class="muted">Loading the compliance calendar…</p>'):tab===AREA_TABS[2]?alertsHtml(alerts,{esc,sent}):clientBody();
   h.innerHTML=`<div class="section-head"><div><h2>Tax working area</h2><p class="muted">The firm’s compliance calendar and each client’s tax area, laid out like iTax. Read only: returns are prepared, reviewed, filed and amended in their filing packs.</p></div></div>${tabBar('tab',AREA_TABS,tab)}${body}`;
+  mountClientReport(h);
   h.querySelector('[data-taxarea-calendar-search]')?.addEventListener('submit',e=>{e.preventDefault();calendarQuery=String(new FormData(e.target).get('query')||'').trim();calendarPage=0;void paint();});
   h.querySelector('[data-taxarea-client]')?.addEventListener('change',e=>{clientId=e.target.value;year='';entryPage=0;area=null;selected='';clearPaymentPages();saveRoute();void paint();});
   h.querySelector('[data-taxarea-linkform]')?.addEventListener('submit',async e=>{e.preventDefault();const f=e.target,v=Object.fromEntries(new FormData(f));
@@ -352,6 +355,14 @@ export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOpti
   h.querySelector('[data-taxarea-reportform]')?.addEventListener('submit',e=>{e.preventDefault();const v=Object.fromEntries(new FormData(e.target));rq={basis:v.basis||'month',on:v.on||'',from:v.from||'',to:v.to||''};rep=null;render();});
   h.querySelector('[data-taxarea-instform]')?.addEventListener('submit',e=>{e.preventDefault();estimate=String(new FormData(e.target).get('estimate')||'');render();});
   h.querySelector('[data-taxarea-year]')?.addEventListener('change',e=>{year=e.target.value;entryPage=0;area=null;selected='';clearPaymentPages();saveRoute();void paint();});
+ }
+ // The one-page client tax report sits under the period tables and follows the same dates.
+ function mountClientReport(h){
+  const el=h.querySelector('[data-client-tax-report]');if(!el)return;
+  const key=`${clientId}|${JSON.stringify(rq)}`,r=rep?.key===key?rep.data:null;
+  if(!r||r.error){el.hidden=true;return;}
+  if(!r.ledger){el.innerHTML='<h4>One-page client tax report</h4><p class="info">Open this client’s ledger for the financial year first. The report is read from it.</p>';return;}
+  clientReport.mount(el,{...r.ledger,basis:rq.basis,...(rq.basis==='custom'?{from:rq.from,to:rq.to}:rq.on?{on:rq.on}:{})});
  }
  async function loadPayments(key){
   const pending={key,data:null};pay=pending;
@@ -446,6 +457,6 @@ export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOpti
  }
  doc?.addEventListener?.('click',async e=>{const b=e.target.closest?.('[data-taxarea]');if(!b||!host()?.contains(b))return;try{await handle(b.dataset.taxarea,b.dataset.id);}catch(err){fail(err);}});
  // A saved change elsewhere (a new period, a review) makes the cached view stale.
- const refresh=()=>{area=null;areaPending=null;calendar=null;calendarPending=null;forms.clear();pay=null;rep=null;alerts=null;sent=null;inst=null;};
+ const refresh=()=>{area=null;areaPending=null;calendar=null;calendarPending=null;forms.clear();pay=null;rep=null;alerts=null;sent=null;inst=null;clientReport.refresh();};
  return {shell,paint,handle,refresh,loadForm,state:()=>({tab,itab,clientId,year,month,selected})};
 }

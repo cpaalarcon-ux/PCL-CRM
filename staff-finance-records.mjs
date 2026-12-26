@@ -50,7 +50,7 @@ export function financeSummary({invoices=[],payments=[],creditNotes=[],today}){
 }
 
 // What the client sees in the email body or WhatsApp message. The PDF itself is attached or shared separately.
-export function shareMessage(kind,{number,clientName,contactName,firmName,amount,dueDate,balance,invoiceNumber,date,method,reference,paymentInstructions,money}){
+export function shareMessage(kind,{number,clientName,contactName,firmName,amount,dueDate,balance,invoiceNumber,date,method,reference,paymentInstructions,period,provisional,money}){
  const greeting=`Dear ${contactName||clientName||'Client'},`;
  const sign=`\n\nKind regards,\n${firmName||''}`.trimEnd();
  if(kind==='invoice'){
@@ -61,6 +61,10 @@ export function shareMessage(kind,{number,clientName,contactName,firmName,amount
  if(kind==='credit'){
   const subject=`Credit note ${number} from ${firmName}`;
   return {subject,body:`${greeting}\n\nPlease find attached credit note ${number} for ${money(amount)}${invoiceNumber?`, which reduces invoice ${invoiceNumber}`:''}.${sign}`};
+ }
+ if(kind==='taxreport'){
+  const subject=`Tax position report from ${firmName}`;
+  return {subject,body:`${greeting}\n\nPlease find attached your tax position report ${number}. Period covered: ${period}.${provisional?' The figures are provisional and may change when the period is completed.':''} It shows your stock and profit, VAT, payroll taxes and what is still to be filed or paid.${sign}`};
  }
  const subject=`Payment receipt ${number} from ${firmName}`;
  return {subject,body:`${greeting}\n\nThank you for your payment of ${money(amount)}${date?` received on ${date}`:''}${invoiceNumber?` against invoice ${invoiceNumber}`:''}${method?` by ${method}`:''}${reference?` (reference ${reference})`:''}. Your receipt ${number} is attached.${sign}`};
