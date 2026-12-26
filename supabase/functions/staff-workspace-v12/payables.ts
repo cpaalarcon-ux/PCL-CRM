@@ -5,13 +5,16 @@ const PIN=/^[A-Z][0-9]{9}[A-Z]$/;
 
 // The supplier ledger is rebuilt from the posted lines on the Trade payables control account (20000), so it can never drift
 // from the general ledger. Suppliers are matched through the party on the source row; nothing is posted from here.
-// The source row is found by its id, so each line reads one row instead of checking access on every row of the client.
 export async function payablesReport(tx:any,l:any,asOf:string){
  const suppliers=await tx`select supplier_id,name,kra_pin,aliases,currency,status,note,revision from erp_private.suppliers where client_id=${l.client_id} order by name`;
- const lines=await tx`select x.line_id,x.debit,x.credit,j.journal_date as date,j.kind,r.normalized->>'party' as party,r.normalized->>'party_pin' as pin
-  from erp_private.ledger_lines x join erp_private.ledger_journals j using(journal_id)
-  left join erp_private.workbook_rows r on r.row_id=(case when x.source_reference ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then x.source_reference::uuid end) and r.project_id=x.project_id
-  where x.project_id=${l.project_id} and j.period_id=${l.period_id} and x.account_code=${PAYABLES_ACCOUNT} and j.status='Posted' and j.journal_date<=${asOf}`;
+ // Lines first, then each line's source row by its id. In one join the access rules stop the id lookup from using
+ // the index, so every row of the client was checked once per line (over a minute for an Assistant on staging).
+ const lines=await tx`with l as materialized (select x.line_id,x.debit,x.credit,j.journal_date as date,j.kind,x.project_id,
+   case when x.source_reference ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then x.source_reference::uuid end ref
+   from erp_private.ledger_lines x join erp_private.ledger_journals j using(journal_id)
+   where x.project_id=${l.project_id} and j.period_id=${l.period_id} and x.account_code=${PAYABLES_ACCOUNT} and j.status='Posted' and j.journal_date<=${asOf})
+  select l.line_id,l.debit,l.credit,l.date,l.kind,r.normalized->>'party' as party,r.normalized->>'party_pin' as pin
+  from l left join erp_private.workbook_rows r on r.row_id=l.ref and r.project_id=l.project_id`;
  const rep=buildPayables({lines:lines.map((x:any)=>({...x,date:day(x.date),debit:Number(x.debit),credit:Number(x.credit)})),suppliers,asOf});
  const registerInUse=suppliers.some((s:any)=>s.status==='Active');
  return {...rep,register:suppliers,register_in_use:registerInUse,checks:payablesChecks(rep,{registerInUse})};
