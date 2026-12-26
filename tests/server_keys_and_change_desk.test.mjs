@@ -35,3 +35,12 @@ test('retiring Change Desk removes only its own objects, and does nothing where 
  const {rows}=await db.query("select relname n from pg_class where relnamespace='public'::regnamespace and relkind='r' union all select proname from pg_proc where pronamespace='public'::regnamespace union all select typname from pg_type where typnamespace='public'::regnamespace and typtype='e' order by 1");
  assert.deepEqual(rows.map(r=>r.n),['keep_fn','keep_me']);
 });
+
+test('a password refused as leaked gets a clear message instead of a general failure',()=>{
+ const index=read('supabase/functions/staff-workspace-v12/index.ts');
+ const source=index.match(/function setupFailed\(error:any\):never\{([\s\S]*?)\n\}/)?.[1];assert.ok(source);
+ const run=error=>new Function('fail','error',source)((status,message)=>{throw Object.assign(new Error(message),{status});},error);
+ assert.throws(()=>run({code:'weak_password'}),error=>error.status===400&&/data leak/.test(error.message));
+ assert.throws(()=>run({code:'unexpected_failure'}),/Account setup failed/);assert.throws(()=>run(null),/Account setup failed/);
+ assert.equal(index.match(/setupFailed\(result\.error\)/g).length,2);
+});
