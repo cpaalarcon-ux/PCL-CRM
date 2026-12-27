@@ -15,9 +15,9 @@ import {digest} from './improvement-actions.ts';
 import {declarationAction} from './declaration-actions.ts';
 import {annualGate,annualBanner} from './annual-gate-rules.mjs';
 import {holdsNoStock} from './no-stock-rules.mjs';
-import {sourceChecks,monthsBetween,totalsTie,signOffCheck,reportGate,draftBanner,STOCK_WARNING} from './report-gate-rules.mjs';
+import {sourceChecks,monthsBetween,totalsTie,signOffCheck,reportGate,draftBanner,pnlValue,NOT_AVAILABLE,STOCK_MISSING} from './report-gate-rules.mjs';
 import {chosenReviewer,mustBeAskedReviewer,reviewCandidates,notifyReviewers,notifyOutcome} from './review-queue.ts';
-import {overrideRequested,recordSelfApproval,selfApprovalHint} from './self-approval.ts';
+import {overrideRequested,recordSelfApproval,selfApprovalHint,solePractice} from './self-approval.ts';
 import {readWorkbookSheet} from './workbook-reader.mjs';
 import {checkWorkbookZip} from './workspace-rules.mjs';
 import {loadCrosswalk,revenueAccount} from './sales-crosswalk.ts';
@@ -108,10 +108,10 @@ async function activateJournalMappings(tx:any,a:any,clientId:string,j:any,l:any,
 // Gate B: one reviewer action approves and posts the journal and, in the same transaction, confirms the
 // submitted source it was built from (a sales/payroll period import, or a fixed asset's classification and
 // class rate for a depreciation journal). No separate review is needed for items posted through a journal.
-async function confirmJournalSources(tx:any,a:any,project:any,j:any,l:any,note:any){
+async function confirmJournalSources(tx:any,a:any,project:any,j:any,l:any,note:any,selfReason=''){
  if(j.source_snapshot?.kind==='Period import'){
   const source=one(await tx`select * from erp_private.period_imports where import_id=${j.source_snapshot.import_id} and project_id=${j.project_id} for update`);
-  if(source.status==='Submitted'){if(source.prepared_by===a.staff_id)fail(403,'You prepared the source summary for this journal. A different Manager or Partner must approve and post it.');await confirmPeriodImport(tx,a,project,source,note);}
+  if(source.status==='Submitted'){if(source.prepared_by===a.staff_id&&!selfReason)fail(403,'You prepared the source summary for this journal. A different Manager or Partner must approve and post it.');await confirmPeriodImport(tx,a,project,source,note,{selfReason});}
  }
  if(j.kind==='Depreciation'){
   if((await tx`select x.asset_id from erp_private.ledger_assets x join erp_private.ledger_asset_charges c using(asset_id) where c.journal_id=${j.journal_id} and x.status not in ('Submitted','Approved')`).length)fail(409,'The asset for this depreciation was returned or reopened. Return this journal and recreate it after the asset is resubmitted.');
@@ -256,26 +256,26 @@ function reportWindow(l:any,kind:string,asOf:string){
 const PNL_LINES:[string,string][]=[['sales','Sales'],['cost_of_sales','Cost of sales'],['gross_profit','Gross profit'],['other_income','Other income'],['payroll','Staff costs'],['operating_expenses','Operating expenses'],['finance','Finance costs'],['depreciation','Depreciation'],['profit_before_tax','Profit before tax'],['income_tax','Income tax'],['profit_after_tax','Profit after tax']];
 async function reportWorkbook({client,l,full,snapshot,mark='FINAL',banner='',signedOff=''}:any){
  // Build 2815: a report that has not passed every readiness check is a Draft on every sheet, in the header, and in the file name.
- const book=new ExcelJS.Workbook(),money='#,##0.00;(#,##0.00);-',draft=mark!=='FINAL';
+ const book=new ExcelJS.Workbook(),money='#,##0.00;(#,##0.00);-',draft=mark!=='FINAL',shown=(x:any,k:string)=>pnlValue(x,k,full.stock_missing)??NOT_AVAILABLE;
  const head=(sheet:any,title:string,sub:string)=>{
   if(draft){const b=sheet.addRow([banner||'DRAFT — NOT FOR RELEASE']);b.font={name:'Arial',size:10,bold:true,color:{argb:'FFC00000'}};sheet.properties.tabColor={argb:'FFC00000'};sheet.headerFooter.oddHeader='&C&B&K00C00000DRAFT — NOT FOR RELEASE';}
   else if(signedOff){sheet.addRow([signedOff]).font={name:'Arial',size:9,bold:true};}
   sheet.addRow([client.company_name+' · '+title]).font={name:'Arial',size:12,bold:true};sheet.addRow([sub]).font={name:'Arial',size:9,italic:true};sheet.addRow([]);};
  const style=(sheet:any,from:number)=>{from+=(draft||signedOff)?1:0;sheet.eachRow((r:any,n:number)=>{if(n<from)return;r.eachCell((c:any)=>{c.font={name:'Arial',size:9,bold:n===from};if(typeof c.value==='number')c.numFmt=money;});});sheet.columns.forEach((c:any,i:number)=>c.width=i===0?34:18);};
  const cur=book.addWorksheet('Current period');head(cur,`${snapshot.report_kind} ${snapshot.starts_on} to ${snapshot.as_of}`,`${reportPeriodLine(snapshot.starts_on,snapshot.as_of,new Date().toLocaleDateString('en-CA',{timeZone:'Africa/Nairobi'}))} Posted entries only. Data cut-off: periods ending ${DATA_CUTOFF} onwards.`);
- cur.addRow(['Line','This report (KES)','Year to date (KES)']);for(const [k,label] of PNL_LINES)cur.addRow([label,Number(snapshot.profit[k]||0),Number(full.profit[k]||0)]);style(cur,4);
+ cur.addRow(['Line','This report (KES)','Year to date (KES)']);for(const [k,label] of PNL_LINES)cur.addRow([label,shown(snapshot.profit,k),shown(full.profit,k)]);style(cur,4);
  // Build 2890: the two client notes print on the report ("None" when blank). The internal notes are never read here.
  const nt=book.addWorksheet('Notes');head(nt,'Notes for the client',`${snapshot.report_kind} ${snapshot.starts_on} to ${snapshot.as_of}`);
  const pn=printable(snapshot.notes);nt.addRow(['Client highlights']);nt.addRow([pn.client_highlights]);nt.addRow([]);nt.addRow(['Information required']);nt.addRow([pn.information_required]);
  const nf=(draft||signedOff)?5:4;nt.eachRow((r:any,n:number)=>{if(n<nf)return;r.eachCell((c:any)=>{c.font={name:'Arial',size:10,bold:n===nf||n===nf+3};c.alignment={wrapText:true,vertical:'top'};});});nt.columns.forEach((c:any)=>c.width=110);
  const act=book.addWorksheet('Profit by activity');head(act,'Profit and loss by business activity',`${snapshot.starts_on} to ${snapshot.as_of}. Unallocated = income and expense lines without an activity.`);
  const cols=snapshot.profit_by_activity.activities;act.addRow(['Line',...cols.map((c:any)=>`${c.activity_name} (${c.pack_code})`),'Unallocated','Total']);
- for(const [k,label] of PNL_LINES)act.addRow([label,...cols.map((c:any)=>Number(c[k]||0)),Number(snapshot.profit_by_activity.unallocated[k]||0),Number(snapshot.profit_by_activity.total[k]||0)]);style(act,4);
+ for(const [k,label] of PNL_LINES)act.addRow([label,...cols.map((c:any)=>shown(c,k)),shown(snapshot.profit_by_activity.unallocated,k),shown(snapshot.profit_by_activity.total,k)]);style(act,4);
  const tb=book.addWorksheet('Trial balance');head(tb,`Trial balance as at ${snapshot.as_of}`,'Opening balances plus posted movements.');
  tb.addRow(['Code','Account','Opening','Debits','Credits','Closing debit','Closing credit']);for(const r of full.tb.filter((x:any)=>Number(x.opening)||Number(x.movement_debit)||Number(x.movement_credit)))tb.addRow([r.code,r.name,Number(r.opening),Number(r.movement_debit),Number(r.movement_credit),Number(r.debit),Number(r.credit)]);
  tb.addRow(['','Total','','','',full.tb.reduce((n:number,x:any)=>n+Number(x.debit||0),0),full.tb.reduce((n:number,x:any)=>n+Number(x.credit||0),0)]);style(tb,4);
  const prior=book.addWorksheet('Prior year');head(prior,'Prior year',full.prior_year.label);
- if(full.prior_year.profit){prior.addRow(['Line','Prior year (KES)','Current year to date (KES)']);for(const [k,label] of PNL_LINES)prior.addRow([label,Number(full.prior_year.profit[k]||0),Number(full.profit[k]||0)]);}
+ if(full.prior_year.profit){prior.addRow(['Line','Prior year (KES)','Current year to date (KES)']);for(const [k,label] of PNL_LINES)prior.addRow([label,Number(full.prior_year.profit[k]||0),shown(full.profit,k)]);}
  else{prior.addRow(['Code','Account','Opening balance (KES)']);for(const r of full.tb.filter((x:any)=>Number(x.opening)))prior.addRow([r.code,r.name,Number(r.opening)]);}
  style(prior,4);
  const rv=book.addWorksheet('Reviews');head(rv,'Report reviews','Submitted reports with preparer and reviewer notes.');rv.addRow(['Report','From','As of','Status','Preparer note','Reviewed at','Review note']);
@@ -296,14 +296,15 @@ async function reportGateFor(tx:any,l:any,kind:string,asOf:string,pre?:any){
  const journals=full.journals||[],posted=journals.filter((j:any)=>j.status==='Posted'&&j.kind!=='Opening'),drafts=journals.filter((j:any)=>j.status!=='Posted');
  const yearClosed=journals.some((j:any)=>j.kind==='Year close'&&j.status==='Posted');
  const tie=totalsTie({tb:full.tb,reportedProfit:full.profit?.profit_after_tax,yearClosed});
- const review=(await tx`select review_id,status,prepared_by,reviewed_by,reviewed_at,review_note,snapshot_digest from erp_private.ledger_report_reviews where period_id=${l.period_id} and report_kind=${kind} and as_of=${asOf} order by created_at desc limit 1`)[0]||null;
+ const review=(await tx`select review_id,status,prepared_by,reviewed_by,reviewed_at,review_note,snapshot_digest,self_approval_override_id from erp_private.ledger_report_reviews where period_id=${l.period_id} and report_kind=${kind} and as_of=${asOf} order by created_at desc limit 1`)[0]||null;
  const digestOk=review?.status==='Approved'?(await digest(snapshot))===review.snapshot_digest:false;
  // Problems already shown as their own check are not repeated under open exceptions.
  const issues=(full.issues||[]).filter((x:string)=>!/not mapped to an account|await preparation or review|trial balance is not balanced|unconfirmed VAT|are Pending information and excluded/.test(x));
- const gate=reportGate({sources,unmapped:full.unmapped,purchases:full.purchase_check,postedJournals:posted.length,draftJournals:drafts.length,tbTotals:snapshot.trial_balance_totals,reportedTotals:snapshot.profit,tie,issues,signOff:signOffCheck({review,digestOk}),warnings:(full.warnings||[]).map((w:string)=>(w===STOCK_WARNING?{code:'STOCK',label:'Stock and cost of sales',detail:w}:{code:'PURCHASE_TEXT',label:'Purchase descriptions',detail:w}))});
+ const closeGaps=(await tx`select erp_private.month_close_gaps(${l.project_id},${snapshot.starts_on}::date,${asOf}::date) g`)[0]?.g||[];
+ const gate=reportGate({sources,unmapped:full.unmapped,purchases:full.purchase_check,postedJournals:posted.length,draftJournals:drafts.length,tbTotals:snapshot.trial_balance_totals,reportedTotals:snapshot.profit,tie,issues,signOff:signOffCheck({review,digestOk}),stock:{missing:full.stock_missing},closeGaps,warnings:(full.warnings||[]).filter((w:string)=>w!==STOCK_MISSING).map((w:string)=>({code:'PURCHASE_TEXT',label:'Purchase descriptions',detail:w}))});
  return {gate,review,sources:sources.rows,tie};
 }
-// Build 2817: the annual statements gate. The year-end report gate plus the checks only an annual pack has; stock stays a warning.
+// Build 2817: the annual statements gate. The year-end report gate plus the checks only an annual pack has.
 async function annualGateFor(tx:any,l:any,asOf:string){
  const pre=await reportSnapshot(tx,l,'Year end',asOf),g=await reportGateFor(tx,l,'Year end',asOf,pre),st=await statementsFrom(tx,l,pre.full);
  return {st,review:g.review,sources:g.sources,gate:annualGate({gate:g.gate,pack:st.readiness,statementProblems:st.statements?.problems??null})};
@@ -345,7 +346,7 @@ async function reportSnapshot(tx:any,l:any,kind:string,asOf:string){
  const closing=new Set(full.journals.filter((j:any)=>j.kind==='Year close').map((j:any)=>j.journal_id)),lines=inWindow.filter((r:any)=>r.kind!=='Opening'&&r.kind!=='Year close'&&!closing.has(r.reversal_of));
  const tbTotals={debit:full.tb.reduce((n:number,a:any)=>n+Number(a.debit||0),0),credit:full.tb.reduce((n:number,a:any)=>n+Number(a.credit||0),0)};
  const notes=await snapshotNotesFor(tx,l,kind,asOf);
- return {full,snapshot:{report_kind:kind,starts_on:starts,as_of:asOf,profit:profitReport(lines),profit_by_activity:profitByActivity(lines,full.activities),year_to_date_profit:full.profit,trial_balance_totals:tbTotals,open_issues:full.issues,...(notes?{notes}:{})}};
+ return {full,snapshot:{report_kind:kind,starts_on:starts,as_of:asOf,profit:profitReport(lines),profit_by_activity:profitByActivity(lines,full.activities),year_to_date_profit:full.profit,trial_balance_totals:tbTotals,open_issues:full.issues,...(full.stock_missing?{stock_missing:true}:{}),...(notes?{notes}:{})}};
 }
 async function report(tx:any,l:any,to:string){
  if(to<day(l.starts_on)||to>day(l.ends_on))fail(400,'Choose an as-of date inside the financial year.');
@@ -356,7 +357,7 @@ async function report(tx:any,l:any,to:string){
  const activities=await tx`select activity_id,activity_name,pack_code,is_primary,effective_from,effective_to from erp_private.client_activities where client_id=${l.client_id} order by is_primary desc,activity_name`;
  const profit_by_activity=profitByActivity(profitLines,activities),week=isoWeek(new Date().toISOString().slice(0,10));
  const current_week={...week,as_of:week.ends_on<day(l.starts_on)?null:week.ends_on>day(l.ends_on)?day(l.ends_on):week.ends_on};
- const prior_year=await priorYear(tx,l),report_reviews=await tx`select review_id,report_kind,starts_on,as_of,prepared_note,status,prepared_by,reviewed_by,reviewed_at,review_note,created_at,revision,requested_reviewer_id,erp_private.reviewer_label(requested_reviewer_id) requested_reviewer_name from erp_private.ledger_report_reviews where period_id=${l.period_id} order by created_at desc limit 100`;
+ const prior_year=await priorYear(tx,l),report_reviews=await tx`select review_id,report_kind,starts_on,as_of,prepared_note,status,prepared_by,reviewed_by,reviewed_at,review_note,created_at,revision,self_approval_override_id,requested_reviewer_id,erp_private.reviewer_label(requested_reviewer_id) requested_reviewer_name from erp_private.ledger_report_reviews where period_id=${l.period_id} order by created_at desc limit 100`;
  const pending=await tx`select r.row_id,r.source_row,r.dataset,r.account_code,r.normalized,r.revision,v.source_revision,v.decision,j.journal_id,j.status as journal_status from erp_private.workbook_rows r join erp_private.workbook_batches b using(batch_id) left join erp_private.tax_row_reviews v using(row_id) left join erp_private.ledger_sources s on s.source_kind='Workbook row' and s.source_key=r.row_id::text left join erp_private.ledger_journals j on j.journal_id=s.journal_id
  where r.project_id=${l.project_id} and b.archived_at is null and not r.is_split_parent and r.dataset in ('Sales','Purchases','Expenditure','Non-eTIMS') and coalesce(nullif(r.normalized->>'date',''),b.period_start::text)>=${day(l.starts_on)} and coalesce(nullif(r.normalized->>'date',''),b.period_end::text)<=${to} and (j.status is distinct from 'Posted') order by r.created_at,r.source_row limit 2001`;
  const assets=await tx`select * from erp_private.ledger_assets where period_id=${l.period_id} order by created_at`,charges=await tx`select c.*,j.status as journal_status from erp_private.ledger_asset_charges c join erp_private.ledger_journals j using(journal_id) where c.project_id=${l.project_id} and c.starts_on>=${day(l.starts_on)} and c.ends_on<=${to}`;
@@ -384,10 +385,11 @@ async function report(tx:any,l:any,to:string){
  if(pending.length)issues.push((pending.length>2000?'More than 2,000':pending.length)+' imported row(s) are not posted.');
  if(assets.some((x:any)=>x.status!=='Approved'))issues.push('Asset classifications or rate evidence still await approval.');
  if(ppe_sources.length)issues.push(ppe_sources.length+' PPE source(s) still need an asset and shared-rate record.');
- // Stock and cost of sales are confirmed separately. A service client that holds no stock on the report date gets no stock warning (11 Dec 2026). This is a warning, never a blocker: it does not stop a report being prepared or finalised, including for a client with no stock.
- const warnings:string[]=[];if(!holdsNoStock(activities,to)&&!journals.some((j:any)=>j.kind==='Stock'&&j.status==='Posted'))warnings.push(STOCK_WARNING);warnings.push(...purchase_check.warnings);
+ // A client that holds stock needs a posted stock count dated in the month the report ends in (27 Dec 2026). A service client that holds no stock is never asked.
+ const stock_missing=!holdsNoStock(activities,to)&&!(await tx`select 1 from erp_private.ledger_journals where period_id=${l.period_id} and kind='Stock' and status='Posted' and journal_date between date_trunc('month',${to}::date)::date and ${to}::date and not exists(select 1 from erp_private.ledger_journals v where v.reversal_of=ledger_journals.journal_id and v.status='Posted') limit 1`).length;
+ const warnings:string[]=[];if(stock_missing)warnings.push(STOCK_MISSING);warnings.push(...purchase_check.warnings);
  const balance=money(tb.reduce((sum:any,r:any)=>sum+r.net,0));if(balance!==0)issues.push('The trial balance is not balanced.');
- return {period:l,pending_information,purchase_check,unmapped,as_of:to,accounts,tb,profit,profit_by_activity,activities,current_week,prior_year,report_reviews,reviewers:await reviewCandidates(tx,(await tx`select client_id from erp_private.projects where project_id=${l.project_id}`)[0].client_id),data_cutoff:DATA_CUTOFF,journals,warnings,pending_sources:pending.slice(0,2000),pending_truncated:pending.length>2000,ppe_sources,assets,charges,issues,close_checks:[...bankClose.checks,...payables.checks],payables_summary:{register_in_use:payables.register_in_use,totals:payables.totals,unassigned:payables.unassigned},close_explanations:closeExplanations,bank_register,bank_status:bankClose.banks,ready_to_close:false,disclosure:'Client working papers. Only independently posted entries feed profit. Stock completeness, tax adjustments and annual return readiness require separate review; year closure and KRA filing export are not enabled here.'};
+ return {period:l,pending_information,purchase_check,stock_missing,unmapped,as_of:to,accounts,tb,profit,profit_by_activity,activities,current_week,prior_year,report_reviews,reviewers:await reviewCandidates(tx,(await tx`select client_id from erp_private.projects where project_id=${l.project_id}`)[0].client_id),data_cutoff:DATA_CUTOFF,journals,warnings,pending_sources:pending.slice(0,2000),pending_truncated:pending.length>2000,ppe_sources,assets,charges,issues,close_checks:[...bankClose.checks,...payables.checks],payables_summary:{register_in_use:payables.register_in_use,totals:payables.totals,unassigned:payables.unassigned},close_explanations:closeExplanations,bank_register,bank_status:bankClose.banks,ready_to_close:false,disclosure:'Client working papers. Only independently posted entries feed profit. Stock completeness, tax adjustments and annual return readiness require separate review; year closure and KRA filing export are not enabled here.'};
 }
 
 export async function annualTaxLedgerControl(tx:any,projectId:string,start:string,end:string){
@@ -423,7 +425,7 @@ export async function ledgerAction(tx:any,a:any,p:any,storage:any){
  }
  const l=await period(tx,uuid(p.period_id),pid);
  {const dec=await declarationAction(tx,a,p,l);if(dec!==undefined)return dec;}
- if(p.action==='ledger_read')return {...await report(tx,l,p.as_of?date(p.as_of):day(l.ends_on)),rates};
+ if(p.action==='ledger_read')return {sole_practice:await solePractice(tx,l.project_id),...await report(tx,l,p.as_of?date(p.as_of):day(l.ends_on)),rates};
  if(isFsverAction(p.action))return await statementVersionAction(tx,a,p,l,async(asOf:string)=>{const ann=await annualGateFor(tx,l,asOf);return {client:ann.st.client,reporting:ann.st.reporting,statements:ann.st.statements,gate_status:ann.gate.status,ready:ann.gate.ready===true&&ann.st.statements?.complete===true,problems:[...(ann.gate.checks||[]).filter((c:any)=>!c.ok).map((c:any)=>`${c.label}: ${c.detail}`)]};});
  if(p.action==='ledger_reporting_read')return await reportingRead(tx,l);
  if(p.action==='ledger_reporting_save')return await reportingSave(tx,a,l,p);
@@ -478,10 +480,13 @@ export async function ledgerAction(tx:any,a:any,p:any,storage:any){
  }
  if(p.action==='ledger_report_review'){
   leader(a);const r=one(await tx`select * from erp_private.ledger_report_reviews where review_id=${uuid(p.review_id)} and period_id=${l.period_id} for update`);rev(r,p);
-  if(r.status!=='Submitted')fail(400,'Only a submitted report can be approved or returned.');if(r.prepared_by===a.staff_id)fail(403,'A different Manager or Partner must review this report.');await mustBeAskedReviewer(tx,a,r.requested_reviewer_id);
+  if(r.status!=='Submitted')fail(400,'Only a submitted report can be approved or returned.');const selfReason=overrideRequested(p),own=r.prepared_by===a.staff_id,selfAllowed=own&&await solePractice(tx,l.project_id);
+  if(own&&!(selfAllowed&&selfReason&&p.status==='Approved'))fail(403,selfAllowed?selfApprovalHint(a,'report'):'A different Manager or Partner must review this report.');
+  if(!own&&selfReason)fail(400,'You did not prepare this report, so approve it through the ordinary review without an override reason.');if(!own)await mustBeAskedReviewer(tx,a,r.requested_reviewer_id);
   const status=choice(p.status,['Approved','Returned']),note=text(p.review_note,2000);if(note.length<10)fail(400,'Enter a review note of at least 10 characters.');
   if(status==='Approved'){const {snapshot}=await reportSnapshot(tx,l,r.report_kind,day(r.as_of));if(await digest(snapshot)!==r.snapshot_digest)fail(409,'The posted figures or the client notes changed after this report was submitted. Return it so the preparer submits the current figures.');}
-  await tx`update erp_private.ledger_report_reviews set status=${status},reviewed_by=${a.staff_id},reviewed_at=now(),review_note=${note} where review_id=${r.review_id}`;await notifyOutcome(tx,r.prepared_by,l.client_id,`${r.report_kind} report`,status,note,'outcome:report:'+r.review_id+':'+status);return {ok:true,status};
+  const selfOverride:string|null=own?await recordSelfApproval(tx,a,'ledger_report_reviews',r.review_id,selfReason):null;
+  await tx`update erp_private.ledger_report_reviews set status=${status},reviewed_by=${a.staff_id},reviewed_at=now(),review_note=${note},self_approval_override_id=${selfOverride} where review_id=${r.review_id}`;await notifyOutcome(tx,r.prepared_by,l.client_id,`${r.report_kind} report`,status,note,'outcome:report:'+r.review_id+':'+status);return {ok:true,status};
  }
  if(p.action==='ledger_report_gate'){
   const asOf=date(p.as_of)||day(l.ends_on),kind=choice(p.report_kind||'Year to date',['Month','Quarter','Year to date','Year end']),g=await reportGateFor(tx,l,kind,asOf);
@@ -493,7 +498,7 @@ export async function ledgerAction(tx:any,a:any,p:any,storage:any){
   const g=await reportGateFor(tx,l,kind,asOf,pre);
   // The final export is refused unless every check passes; a draft preview is always available and says so.
   if(final&&!g.gate.ready)fail(400,'The final report is blocked. '+g.gate.checks.filter((c:any)=>!c.ok).map((c:any)=>`${c.label}: ${c.detail}`).join(' ')+' Download the draft preview instead.');
-  let signedOff='';if(final&&g.review){const who=(await tx`select erp_private.reviewer_label(${g.review.reviewed_by}) n`)[0]?.n;signedOff=`FINAL — signed off by ${who||'the reviewer'} on ${String(g.review.reviewed_at).slice(0,10)}`;}
+  let signedOff='';if(final&&g.review){const who=(await tx`select erp_private.reviewer_label(${g.review.reviewed_by}) n`)[0]?.n;signedOff=`FINAL — signed off by ${who||'the reviewer'} on ${String(g.review.reviewed_at).slice(0,10)}${g.review.self_approval_override_id?', sole practitioner (prepared and approved by the same Partner)':''}`;}
   const out=await reportWorkbook({client,l,full,snapshot,mark:g.gate.ready&&final?'FINAL':'DRAFT',banner:draftBanner(g.gate)||(final?'':'DRAFT PREVIEW — every check has passed; request the final export to release it.'),signedOff});
   // Build 2890: every file produced is registered by the fingerprint of what it holds (a repeat download of the same content adds nothing).
   const pack_id=await registerPack(tx,a,l,{pack_kind:packKindForReport(kind),report_kind:kind,as_of:asOf,file_format:'xlsx',file_name:out.file_name,status_word:out.mark,fingerprint:await digest(snapshot),is_final:out.mark==='FINAL',review:g.review});
@@ -756,13 +761,14 @@ export async function ledgerAction(tx:any,a:any,p:any,storage:any){
   const j=one(await tx`select * from erp_private.ledger_journals where journal_id=${uuid(p.journal_id)} and period_id=${l.period_id} for update`);rev(j,p);
   if(p.action==='ledger_journal_submit'){edit(j,a);const currentLines=await lines(tx,j.journal_id),issues=journalIssues(currentLines,await chartCatalogue(tx,await catalogue(tx),l.client_id,day(j.journal_date||l.starts_on)),{kind:j.kind,entityType:l.entity_type,sourceSnapshot:j.source_snapshot});if(j.kind==='Opening')for(const line of currentLines.filter((x:any)=>x.account_code)){const ok=await openingAccountApproved(tx,a,project.client_id,String(line.account_code),day(l.starts_on));if(!ok.ok)issues.push(`Line ${line.line_no}: ${openingAccountMessage(String(line.account_code),day(l.starts_on),ok)}`);}if(issues.length)fail(400,issues.join(' '));await sourceCheck(tx,j);await tx`update erp_private.ledger_journals set status='Submitted',last_prepared_by=${a.staff_id},updated_at=now() where journal_id=${j.journal_id}`;await notifyReviewers(tx,l.client_id,`${j.kind==='Opening'?'opening balances':j.kind.toLowerCase()+' journal'} ${j.reference}`,'review:journal:'+j.journal_id+':'+Date.now());}
   else{leader(a);
-   // Partner self-approval override: only an Opening TB, only to post it, only by a Partner who prepared it, with a recorded reason.
-   const selfReason=overrideRequested(p),own=isPreparationParticipant(a.staff_id,j.prepared_by,j.last_prepared_by);
-   if(j.status!=='Submitted'||(own&&!(selfReason&&j.kind==='Opening'&&p.status==='Posted')))fail(403,own&&j.status==='Submitted'&&j.kind==='Opening'&&a.category_code==='PARTNER'?selfApprovalHint(a,'opening TB'):'A different Manager or Partner must review the submitted journal.');
+   // Partner self-approval override: only to post, only by a Partner who prepared it, with a recorded reason. An opening TB in any firm that is not a declared
+   // partnership; any other journal only in a declared sole practice.
+   const selfReason=overrideRequested(p),own=isPreparationParticipant(a.staff_id,j.prepared_by,j.last_prepared_by),selfAllowed=own&&(j.kind==='Opening'||await solePractice(tx,l.project_id));
+   if(j.status!=='Submitted'||(own&&!(selfReason&&selfAllowed&&p.status==='Posted')))fail(403,own&&j.status==='Submitted'&&selfAllowed&&a.category_code==='PARTNER'?selfApprovalHint(a,j.kind==='Opening'?'opening TB':'journal'):'A different Manager or Partner must review the submitted journal.');
    if(!own&&selfReason)fail(400,'You did not prepare this entry, so approve it through the ordinary review without an override reason.');
    const status=choice(p.status,['Posted','Returned']);let activated:string[]=[];
    if(status==='Posted'&&j.source_snapshot?.kind===TRANSFER_SOURCE){const tc=(await tx`select status from erp_private.tax_cases where case_id=${j.source_snapshot.case_id}`)[0];if(tc?.status!=='Filed')fail(409,'Post the VAT transfer once its return is filed on iTax and the filing is recorded.');}
-   const selfOverride:string|null=own?await recordSelfApproval(tx,a,'ledger_journals',j.journal_id,selfReason):null;if(status==='Posted'){const jr=(await tx`select erp_private.is_junior_preparer(${j.prepared_by}) a,erp_private.is_junior_preparer(${j.last_prepared_by}) b`)[0];if(jr.a||jr.b){if(!j.checked_by)fail(409,'This entry was prepared by an Assistant. A Supervisor, Manager or Partner must check it before it can be approved and posted.');if(j.checked_by===a.staff_id)fail(403,'You checked this entry. A different Manager or Partner must approve and post it.');}}if(status==='Posted'){await requireOpeningTb(tx,l.client_id,l.project_id,l.period_id,j.kind);const chart=await approvedChart(tx,l.client_id,day(j.journal_date||l.starts_on)),outside=chart?(await lines(tx,j.journal_id)).filter((x:any)=>x.account_code&&(Number(x.debit)||Number(x.credit))&&!chart.codes.has(x.account_code)):[];if(outside.length)fail(400,`Return this journal: ${[...new Set(outside.map((x:any)=>x.account_code))].map((c:any)=>chartMessage(c)).join(' ')}`);await sourceCheck(tx,j);await confirmJournalSources(tx,a,project,j,l,p.review_note);activated=await activateJournalMappings(tx,a,project.client_id,j,l,await lines(tx,j.journal_id),selfOverride);}await tx`update erp_private.ledger_journals set status=${status},reviewed_by=${a.staff_id},review_note=${text(p.review_note,5000)},self_approval_override_id=${selfOverride} where journal_id=${j.journal_id}`;if(!selfOverride)await notifyOutcome(tx,j.last_prepared_by||j.prepared_by,l.client_id,`${j.kind==='Opening'?'opening balances':j.kind.toLowerCase()+' journal'} ${j.reference}`,status,text(p.review_note,5000),'outcome:journal:'+j.journal_id+':'+Date.now());return {ok:true,journal_id:j.journal_id,activated_mapping_count:activated.length};}
+   const selfOverride:string|null=own?await recordSelfApproval(tx,a,'ledger_journals',j.journal_id,selfReason):null;if(status==='Posted'){const jr=(await tx`select erp_private.is_junior_preparer(${j.prepared_by}) a,erp_private.is_junior_preparer(${j.last_prepared_by}) b`)[0];if(jr.a||jr.b){if(!j.checked_by)fail(409,'This entry was prepared by an Assistant. A Supervisor, Manager or Partner must check it before it can be approved and posted.');if(j.checked_by===a.staff_id)fail(403,'You checked this entry. A different Manager or Partner must approve and post it.');}}if(status==='Posted'){await requireOpeningTb(tx,l.client_id,l.project_id,l.period_id,j.kind);const chart=await approvedChart(tx,l.client_id,day(j.journal_date||l.starts_on)),outside=chart?(await lines(tx,j.journal_id)).filter((x:any)=>x.account_code&&(Number(x.debit)||Number(x.credit))&&!chart.codes.has(x.account_code)):[];if(outside.length)fail(400,`Return this journal: ${[...new Set(outside.map((x:any)=>x.account_code))].map((c:any)=>chartMessage(c)).join(' ')}`);await sourceCheck(tx,j);await confirmJournalSources(tx,a,project,j,l,p.review_note,selfReason);activated=await activateJournalMappings(tx,a,project.client_id,j,l,await lines(tx,j.journal_id),selfOverride);}await tx`update erp_private.ledger_journals set status=${status},reviewed_by=${a.staff_id},review_note=${text(p.review_note,5000)},self_approval_override_id=${selfOverride} where journal_id=${j.journal_id}`;if(!selfOverride)await notifyOutcome(tx,j.last_prepared_by||j.prepared_by,l.client_id,`${j.kind==='Opening'?'opening balances':j.kind.toLowerCase()+' journal'} ${j.reference}`,status,text(p.review_note,5000),'outcome:journal:'+j.journal_id+':'+Date.now());return {ok:true,journal_id:j.journal_id,activated_mapping_count:activated.length};}
   return {ok:true,journal_id:j.journal_id};
  }
  if(p.action==='ledger_reverse'){

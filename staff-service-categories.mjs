@@ -54,7 +54,7 @@ export function categoriesHtml(res,{esc=e0}={}){
   <fieldset id="scVersion"><legend>New version of the ticked approved categories</legend>
    <p class="muted">The same changes are made to each ticked category wherever the task exists. A category without the task is left alone and the result says so. A new version is a draft: a different Partner or Manager approves it, and the version it replaces is retired only then.</p>
    <div class="grid"><label class="full">Tasks to remove (task keys, separated by commas)<input id="scDrop" placeholder="for example send_reminder"></label>
-   <label class="full">Due days (key=days, 0 to 366)<input id="scDue" placeholder="for example file_return=7, review=3"></label>
+   <label class="full">Due days for quarterly, annual and once-only tasks (key=days, 0 to 366). Monthly tasks are always due on the 15th of the next month, payroll on the 9th.<input id="scDue" placeholder="for example file_return=7, review=3"></label>
    <label class="full">Required or optional (key=required or key=optional)<input id="scRequired" placeholder="for example review_pack=optional"></label>
    <label>Add to the name<input id="scSuffix" maxlength="60" placeholder="for example (2027)"></label></div>
    <div id="scKeys" class="muted"></div>

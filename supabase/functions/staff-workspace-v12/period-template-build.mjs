@@ -1,7 +1,7 @@
 // The sales and purchases upload templates, built here so the blank files under /templates and the ones downloaded for a client are the same thing.
 // For a client, the first row names the client, the KRA PIN and the period; the importer refuses the file for any other client.
-const YELLOW='FFFFF2CC',GREEN='FF0B3D2E',GREY='FFF1F5F4';
-const fill=argb=>({type:'pattern',pattern:'solid',fgColor:{argb}});
+export const YELLOW='FFFFF2CC',GREEN='FF0B3D2E',GREY='FFF1F5F4';
+export const fill=argb=>({type:'pattern',pattern:'solid',fgColor:{argb}});
 const MONTHS=['JANUARY','FEBRUARY','MARCH','APRIL','MAY','JUNE','JULY','AUGUST','SEPTEMBER','OCTOBER','NOVEMBER','DECEMBER'];
 export const TEMPLATE_KINDS=['sales_net','sales_totals','purchases'];
 export const TEMPLATE_VERSION='2027.1';
@@ -12,10 +12,10 @@ export function templateMonths(start,end){
  return out;
 }
 export const monthLabel=ym=>`${MONTHS[Number(ym.slice(5,7))-1]} ${ym.slice(0,4)}`;
-const periodLabel=months=>months.length===1?monthLabel(months[0]):`${monthLabel(months[0])} TO ${monthLabel(months.at(-1))}`;
+export const periodLabel=months=>months.length===1?monthLabel(months[0]):`${monthLabel(months[0])} TO ${monthLabel(months.at(-1))}`;
 const clientLine=(client,months)=>`${client.name} · PIN ${client.pin||'not recorded'} · ${periodLabel(months)} · template ${TEMPLATE_VERSION}`;
-const heading=c=>{c.font={name:'Arial',size:10,bold:true,color:{argb:'FFFFFFFF'}};c.fill=fill(GREEN);c.alignment={vertical:'middle',wrapText:true};};
-function readFirst(book,title,rows){
+export const heading=c=>{c.font={name:'Arial',size:10,bold:true,color:{argb:'FFFFFFFF'}};c.fill=fill(GREEN);c.alignment={vertical:'middle',wrapText:true};};
+export function readFirst(book,title,rows){
  const s=book.addWorksheet('Read first');s.columns=[{width:26},{width:110}];
  s.addRow([title]).getCell(1).font={name:'Arial',size:13,bold:true};s.addRow([]);
  for(const r of rows){const row=s.addRow(r);row.getCell(1).font={name:'Arial',size:10,bold:true};row.getCell(2).font={name:'Arial',size:10};row.getCell(2).alignment={wrapText:true,vertical:'top'};row.getCell(1).alignment={vertical:'top'};}

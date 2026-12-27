@@ -16,6 +16,9 @@ export async function recordSelfApproval(tx:any,a:any,table:string,key:string,re
  return (await tx`select erp_private.record_self_approval_override(${table},${key}::uuid,${reason}) id`)[0].id;
 }
 
+// Journals, source summaries and reports (27 Dec 2026): only the Partner of a firm that declared one practitioner. The database checks the same again.
+export async function solePractice(tx:any,projectId:string):Promise<boolean>{return (await tx`select erp_private.sole_practice_project(${projectId}::uuid) ok`)[0]?.ok===true;}
+
 // The message a preparer sees when they try to approve their own work without the override.
 export function selfApprovalHint(a:any,what:string){
  return a.category_code==='PARTNER'

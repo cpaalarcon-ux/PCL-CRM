@@ -7,7 +7,7 @@ import {statementBank,bankRegister} from './bank-accounts.ts';
 import {applyBankRules} from './bank-lines.ts';
 import {reconcileStatement} from './bank-statement.mjs';
 import {detectImportProfile,profilePurchase} from './import-profiles.mjs';
-import {assertTemplateClient,purchaseUploadProfile,purchaseUploadRows,purchaseUploadHeaders,purchaseUploadRates,purchaseDisplayValues,purchasePendingMatch,purchaseUploadId,purchaseReference,purchaseLineRate,purchaseDifferentRate,purchaseSamePeriod,purchaseMonthOf,validatedPurchaseRows,purchaseUploadSummary,importRowRange} from './purchase-upload.mjs';
+import {assertTemplateClient,assertReadFirstClient,purchaseUploadProfile,purchaseUploadRows,purchaseUploadHeaders,purchaseUploadRates,purchaseDisplayValues,purchasePendingMatch,purchaseUploadId,purchaseReference,purchaseLineRate,purchaseDifferentRate,purchaseSamePeriod,purchaseMonthOf,validatedPurchaseRows,purchaseUploadSummary,importRowRange} from './purchase-upload.mjs';
 import {pendingPurchases} from './purchase-pending.ts';
 import {compareEtimsPurchases,etimsReviewAction} from './etims-comparison.ts';
 import {creditNoteReviewAction} from './credit-note-review.ts';
@@ -177,6 +177,7 @@ export async function workbookAction(tx:any,a:any,p:any,storage:any):Promise<any
  const standard=purchaseUploadProfile(sheet,p.upload_format===purchaseUploadId),standardData=standard?purchaseUploadRows(sheet,standard):null;
  const purchaseAccounts=await tx`select code,name,route,category_code,status,is_legacy from erp_private.account_catalog order by code`,purchaseClientMappings=standard?await tx`select erp_account_code,effective_from,effective_to,status from erp_private.client_account_mappings where client_id=${project.client_id} and status in ('Active','Draft') order by erp_account_code,effective_from`:[],purchaseRoutingMap=standard?await tx`select module,routing_code,item_code,erp_account_code,effective_from,effective_to,status from erp_private.client_routing_map where client_id=${project.client_id} and module='Purchases' and status='Active'`:[];
  if(standard?.source_layout)assertTemplateClient(sheet,standard.header_row,project.kra_pin);
+ else await assertReadFirstClient(sheets,async(name:string)=>(await readSourceSheet(bytes,d.file_name,name)).sheet,project.kra_pin);
  const template=standard?null:detectTemplate(sheet),profile=standard||detectImportProfile(sheet);
  const rates=standard?.rates||purchaseUploadRates;
  const amounts=standard?.amounts||standardData?.derive_vat||false;
@@ -284,7 +285,13 @@ export async function workbookAction(tx:any,a:any,p:any,storage:any):Promise<any
   if(!priorByInvoice.has(id))priorByInvoice.set(id,[]);
   priorByInvoice.get(id)!.push(row);
  }
+ // A control unit invoice number belongs to one supplier invoice, in this upload and in every earlier one of the client.
+ const priorByCu=new Map<string,any>(),cuNumbers=isCost?[...new Set(parsed.map(n=>n.row.cu_invoice).filter(Boolean))]:[];
+ for(let i=0;i<cuNumbers.length;i+=500)for(const r of await tx`select w.normalized,b.period_start from erp_private.workbook_rows w join erp_private.workbook_batches b using(batch_id) where w.client_id=${project.client_id} and b.archived_at is null and w.parent_row_id is null and w.normalized->>'cu_invoice'=any(${tx.array(cuNumbers.slice(i,i+500))}::text[]) order by b.period_start,w.source_row`)
+  if(!priorByCu.has(r.normalized.cu_invoice))priorByCu.set(r.normalized.cu_invoice,{...r.normalized,_period_start:r.period_start});
  for(const n of parsed){
+  const sameCu=n.row.cu_invoice&&priorByCu.get(n.row.cu_invoice);
+  if(sameCu&&invoiceIdentity(sameCu)!==invoiceIdentity(n.row)){rejected.push({row:n.source_row,raw:n.raw,reason:`CU invoice number ${n.row.cu_invoice} is already used by invoice ${sameCu.invoice||'(no number)'} from ${sameCu.party||sameCu.party_pin||'another supplier'}, imported for ${purchaseMonthOf(sameCu._period_start)}. Check the number on both invoices before importing this one.`});continue;}
   if(globalConflicts.has(n.source_row)){rejected.push({row:n.source_row,raw:n.raw,reason:'This supplier and invoice reference already exist elsewhere in Nexus or have an unreversed posting. Resolve the duplicate before importing.'});continue;}
   if(cross.has(refParty(n.row))||n.row.party_pin&&cross.has(invoiceIdentity(n.row))){rejected.push({row:n.source_row,raw:n.raw,reason:'This supplier reference already exists in another cost dataset. Review the existing entry to avoid counting expenditure twice.'});continue;}
   const id=invoiceIdentity(n.row),line=String(n.row.line_id||'').trim();

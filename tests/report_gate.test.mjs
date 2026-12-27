@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';
-const {monthsBetween,sourceChecks,totalsTie,signOffCheck,reportGate,draftBanner,STOCK_WARNING}=await import('../supabase/functions/staff-workspace-v12/report-gate-rules.mjs');
+const {monthsBetween,sourceChecks,totalsTie,signOffCheck,reportGate,draftBanner,STOCK_MISSING,pnlValue}=await import('../supabase/functions/staff-workspace-v12/report-gate-rules.mjs');
 const {gateHtml,finalAvailable,declarationsHtml}=await import('../staff-report-gate.mjs');
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const read=f=>fs.readFileSync(new URL('../'+f,import.meta.url),'utf8');
@@ -84,17 +84,19 @@ test('a nothing-to-report declaration satisfies a month where nothing arrived, a
  assert.equal(packStatus({month:'2026-03',facts:{imports:[],batches:[],earlier:{payroll:true},declarations:[decl('payroll','2026-03')]},tasks:[],cases:[],now:'2026-04-05T00:00:00Z'}).exceptions.length,0);
  assert.equal(packStatus({month:'2026-03',facts:{imports:[],batches:[],earlier:{payroll:true}},tasks:[],cases:[],now:'2026-04-05T00:00:00Z'}).exceptions.length,1);
 });
-test('stock is a warning that never blocks the report; the checklist shows it as a warning',()=>{
- const g=reportGate({...base(),warnings:[{code:'STOCK',label:'Stock and cost of sales',detail:STOCK_WARNING}]});
- assert.equal(g.ready,true);assert.equal(g.mark,'FINAL');assert.equal(g.checks.length,8);assert.deepEqual(g.warnings.map(w=>w.code),['STOCK']);assert.equal(draftBanner(g),'');
- assert.match(STOCK_WARNING,/does not stop the report/);
- const html=gateHtml({gate:g,sources:[{declared:true}]},esc);assert.match(html,/All checks passed/);assert.match(html,/Warning, not a blocker/);assert.match(html,/does not file or acknowledge any return/);
- // Warnings do not rescue a failing report either.
- assert.equal(reportGate({...base(),unmapped:{count:2},warnings:[{code:'STOCK',label:'x',detail:'y'}]}).ready,false);
- const srv=read('supabase/functions/staff-workspace-v12/ledger-actions.ts');
- assert.match(srv,/warnings\.push\(STOCK_WARNING\)/);assert.doesNotMatch(srv,/issues\.push\('Confirm stock/);
- // The declaration never touches filing: its actions write only to the declarations table.
+test('stock and the month-end close hold the final report; a draft stays available (27 Dec 2026)',()=>{
+ const none=reportGate({...base(),stock:{missing:true},closeGaps:[]});assert.deepEqual(none.failing,['STOCK']);assert.equal(none.mark,'DRAFT');assert.match(none.checks.find(c=>c.code==='STOCK').detail,/Post the stock count/);
+ const open=reportGate({...base(),stock:{missing:false},closeGaps:['January 2027: not closed']});assert.deepEqual(open.failing,['MONTH_CLOSE']);assert.match(draftBanner(open),/Month-end close approved/);
+ const g=reportGate({...base(),stock:{missing:false},closeGaps:[]});assert.equal(g.ready,true);assert.equal(g.mark,'FINAL');assert.equal(draftBanner(g),'');
+ const p={sales:100,cost_of_sales:40,gross_profit:60,profit_before_tax:50,profit_after_tax:50,payroll:10};
+ assert.equal(pnlValue(p,'gross_profit',true),null);assert.equal(pnlValue(p,'sales',true),100);assert.equal(pnlValue(p,'gross_profit',false),60);
+ const srv=fs.readFileSync(new URL('../supabase/functions/staff-workspace-v12/ledger-actions.ts',import.meta.url),'utf8');
+ const noted=reportGate({...base(),warnings:[{code:'PURCHASE_TEXT',label:'Purchase descriptions',detail:'x'}]});assert.equal(noted.ready,true);
+ const html=gateHtml({gate:noted,sources:[{declared:true}]},esc);assert.match(html,/All checks passed/);assert.match(html,/Warning, not a blocker/);assert.match(html,/does not file or acknowledge any return/);
+ // Warnings do not rescue a failing report, and the declaration never touches filing: its actions write only to the declarations table.
+ assert.equal(reportGate({...base(),unmapped:{count:2},warnings:[{code:'PURCHASE_TEXT',label:'x',detail:'y'}]}).ready,false);
  const act=read('supabase/functions/staff-workspace-v12/declaration-actions.ts');assert.doesNotMatch(act,/tax_cases|insert into erp_private\.filing|update erp_private\.(tax_|project)/);
+ assert.match(srv,/stock:\{missing:full\.stock_missing\},closeGaps/);assert.match(srv,/!holdsNoStock\(activities,to\)/);
 });
 test('the declarations screen lists declarations and explains that nothing is filed',()=>{
  const html=declarationsHtml({declarations:[{declaration_id:'d1',month:'2026-03',source_label:'Payroll',obligation_code:'PAYE',declarant_name:'A <b>Director</b>',declared_on:'2026-04-02',reason:'No staff were paid',status:'Active'},{declaration_id:'d2',month:'2026-02',source_label:'Sales',obligation_code:'VAT',declarant_name:'B',declared_on:'2026-03-02',reason:'Closed for renovation',status:'Ended',ended_reason:'Sales came in'}]},esc);

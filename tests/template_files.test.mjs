@@ -6,6 +6,11 @@ import {detectImportProfile,payrollRows} from '../supabase/functions/staff-works
 import {purchaseUploadProfile} from '../supabase/functions/staff-workspace-v12/purchase-upload.mjs';
 import {detectTemplate} from '../supabase/functions/staff-workspace-v12/workbook-templates.mjs';
 import {readBankInputs,computeBankTotals} from '../supabase/functions/staff-workspace-v12/bank-totals-rules.mjs';
+import {buildFormTemplate,CLIENT_FORM_KINDS} from '../supabase/functions/staff-workspace-v12/form-template-build.mjs';
+import {TEMPLATE_VERSION} from '../supabase/functions/staff-workspace-v12/period-template-build.mjs';
+import {assertReadFirstClient} from '../supabase/functions/staff-workspace-v12/purchase-upload.mjs';
+import {headKey,COLUMNS} from '../supabase/functions/staff-workspace-v12/kyc-evidence-batch-rules.mjs';
+import {sectorForActivity} from '../supabase/functions/staff-workspace-v12/activity-sectors.ts';
 import {TEMPLATES} from '../staff-resources.mjs';
 import JSZip from '../supabase/functions/staff-workspace-v6/node_modules/jszip/lib/index.js';
 const root=path.resolve(import.meta.dirname,'..'),bytes=async f=>new Uint8Array(await fs.readFile(path.join(root,f)));
@@ -43,16 +48,36 @@ test('payroll template: the ERP reads its source and statutory columns, and PIN-
  assert.equal(p.id,'PAYROLL-BREAKDOWN-v1');for(const k of ['taxable','paye','employee_nssf','employer_nssf','shif','employee_ahl','employer_ahl','employer_nita','resident','employment_type','phone','date_paid'])assert.ok(p.column_map[k],k);
  assert.equal(payrollRows(s,p).rows.length,0,'a blank template has no employees');
 });
-test('bank templates: the five-bank workbook is blank, keeps its reconciliation sheet, and reads as BANK INPUTS',async()=>{
- const b=await bytes(byLabel('Five-bank monthly totals and adjustments'));
- assert.deepEqual(await sheetNames(b),['BANK INPUTS','BANK RECONCILIATION']);
+test('bank templates: the monthly totals workbook is blank, adds itself up, and reads as BANK INPUTS',async()=>{
+ const b=await bytes(byLabel('Bank monthly totals and adjustments'));
+ assert.deepEqual(await sheetNames(b),['BANK INPUTS','BANK RECONCILIATION','Read first','Lists']);
  const s=(await readWorkbookSheet(b,'BANK INPUTS')).sheet,r=readBankInputs(s);assert.equal(r.recognised,true);assert.deepEqual(r.issues,[]);
  assert.equal(r.adjustments.length,0);assert.equal(r.year,null,'the financial year is entered by the user');
  assert.equal(r.banks.length,5);assert.ok(r.banks.every(x=>x.code&&!x.name));
- const out=computeBankTotals(r,{year:2026});assert.match(out.issues.join(' '),/enter the bank name/i);
+ assert.match(computeBankTotals(r,{year:2026}).issues.join(' '),/No monthly bank totals/i);
+ // Only an account with figures needs a name, and a sixth account may be added.
+ const filled=structuredClone(r);filled.months[0].credits=1000;filled.months[0].raw[0]='1000';
+ assert.deepEqual(computeBankTotals(filled,{year:2026}).issues,[`Bank register row ${filled.banks[0].row}: enter the bank name for BANK1.`]);
+ filled.banks[0].name='Fictional Bank';filled.banks.push({row:14,code:'BANK6',name:'Sixth Bank',last4:'',active:true});filled.months.push({...filled.months[0],row:82,bank:'BANK6'});
+ const out=computeBankTotals(filled,{year:2026});assert.deepEqual(out.issues,[]);assert.equal(out.totals.credits,2000);
 });
-test('client import template keeps every heading and none of the sample clients',async()=>{
- const wb=new ExcelJS.Workbook();await wb.xlsx.load(await bytes(byLabel('Client import')));const names=wb.worksheets.map(w=>w.name);
- for(const n of ['Client Import','Client Details','KYC Reviews','Contacts','Tax Obligations','Engagements'])assert.ok(names.includes(n),n);
- for(const n of names.filter(x=>!['Start Here','CRM Lists','Industry & Activities'].includes(x))){let filled=0;wb.getWorksheet(n).eachRow((row,i)=>{if(i>1)row.eachCell(c=>{if(c.value!==null&&c.value!==''&&c.value!==undefined)filled++;});});assert.equal(filled,0,n+' holds sample data');}
+test('client import template: only the sheets the ERP loads, with their headings, and no client in any of them',async()=>{
+ const wb=new ExcelJS.Workbook();await wb.xlsx.load(await bytes(byLabel('Client import')));
+ assert.deepEqual(wb.worksheets.map(w=>w.name),['Read first','Client Import','Client Details','Contacts','Branches','Industry & Activities','Beneficial Owners','KYC Evidence','Lists']);
+ for(const w of wb.worksheets.slice(1,-1)){let filled=0;w.eachRow((row,i)=>{if(i>1)row.eachCell(c=>{if(c.value!==null&&c.value!==''&&c.value!==undefined)filled++;});});assert.equal(filled,0,w.name+' holds data');}
+ const heads=n=>wb.getWorksheet(n).getRow(1).values.slice(1);
+ for(const h of ['company_name','kra_pin','primary_sector','client_category'])assert.ok(heads('Client Import').includes(h),h);
+ for(const h of ['trading_name','legal_entity_type','year_end_month','year_end_day'])assert.ok(heads('Client Details').includes(h),h);
+ assert.deepEqual(heads('KYC Evidence').map(headKey),COLUMNS);
+ // Every activity offered is one the ERP knows.
+ const codes=wb.getWorksheet('Lists').getColumn(2).values.filter(Boolean);assert.deepEqual([...codes].sort(),Object.keys(sectorForActivity).sort());
+});
+test('every template carries its version, and a client copy is refused for another client',async()=>{
+ for(const t of [...TEMPLATES,{file:'/Purchase_Upload_Template.xlsx'}]){
+  const g=(await readWorkbookSheet(await bytes(t.file),'Read first')).sheet;let version='';for(let r=1;r<=g.rowCount;r++)if(g.getRow(r).getCell(1).value==='Version')version=String(g.getRow(r).getCell(2).value);assert.equal(version,TEMPLATE_VERSION,t.file);
+ }
+ for(const kind of CLIENT_FORM_KINDS){
+  const b=await buildFormTemplate(ExcelJS,kind,{client:{name:'Fictional Mlima Hardware',pin:'P000000001A'},months:['2027-01']}),list=(await readWorkbookSheet(b,'Read first')).sheets,read=async n=>(await readWorkbookSheet(b,n)).sheet;
+  await assertReadFirstClient(list,read,'P000000001A');await assert.rejects(assertReadFirstClient(list,read,'P000000002B'),/made for the client with PIN P000000001A/,kind);
+ }
 });

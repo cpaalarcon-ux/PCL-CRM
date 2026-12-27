@@ -58,7 +58,7 @@ test('client choices: chosen payroll returns and approved tax rule exceptions, t
  const made=await cc('MANAGER',prop);assert.equal(made.proposed,true);
  await assert.rejects(cc('MANAGER',prop),/already waiting/);
  const x0=await cc('MANAGER',{action:'client_setup_exceptions_read',client_id:C}),e0=x0.exceptions[0];
- assert.equal(e0.status,'Draft');assert.equal(e0.mine,true);assert.equal(x0.can_approve,true,'every Manager is a Tax Lead by default; the proposer still cannot approve their own');
+ assert.equal(e0.status,'Draft');assert.equal(e0.mine,true);assert.equal(x0.can_approve,false,'a Manager who is not named as a Tax Lead does not approve exceptions');
  const dec=(role,extra={})=>cc(role,{action:'client_setup_exception_decide',client_id:C,exception_id:made.exception_id,revision:e0.revision,outcome:'Approve',...extra});
  // the queue shows it; own proposal does not need the proposer's action
  const q1=await tasks('MANAGER');assert.equal(q1.tasks.find(t=>t.kind==='exception_review').blocked_mine,1);assert.equal(q1.tasks.find(t=>t.kind==='exception_review').needs_me,false);

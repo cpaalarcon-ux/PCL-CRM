@@ -276,6 +276,15 @@ test('Period imports: summary-only storage, overlap replacement, independent rev
   await assert.rejects(()=>as('MANAGER',a=>taxAction(tx,a,{action:'tax_row_review',row_id:row.row_id,revision:saved.revision,decision:'Unresolved',reason:'Fictional independent review'})),/Another reviewer/);
   await tx`update erp_private.workbook_batches set archived_at=now(),archived_by=${actors.MANAGER.staff_id},archive_reason='Isolate VAT correction fixture' where document_id in (${old},${source})`;
  });
+ await t.test('a CU invoice number used by an earlier upload is held with a reason',async()=>{
+  const head='TYPE OF PURCHASE,PIN OF SUPPLIER,NAME OF SUPPLIER,INVOICE DATE,INVOICE NO.,DESCRIPTION OF GDS/SRVS,TAXABLE VALUE,VAT AMOUNT,CU INVOICE NUMBER',line=(no,cu,net=100)=>`Local,P000000003C,Fictional CU supplier,2026-10-08,${no},Cement,${net},${net*.16},${cu}`;
+  const run=document_id=>as('ASSISTANT',a=>workbookAction(tx,a,{action:'workbook_commit',document_id,vat_category:'16%',period_start:'2026-10-01',period_end:'2026-10-31',confirmed_client_id:C},storage));
+  const one=await doc('cu-one.csv',[head,line('CU-INV-1','KRA/0001')].join('\n')),two=await doc('cu-two.csv',[head,line('CU-INV-2','KRA/0001',300),line('CU-INV-3','KRA/0003',400)].join('\n'));
+  assert.equal((await run(one)).new_count,1);
+  const out=await run(two);assert.deepEqual([out.new_count,out.duplicate_count,out.rejected_count],[1,0,1]);
+  assert.match((await tx`select reason from erp_private.workbook_rejections where batch_id=${out.batch_id}`)[0].reason,/^CU invoice number KRA\/0001 is already used by invoice CU-INV-1 from Fictional CU supplier, imported for 2026-10/i);
+  await tx`update erp_private.workbook_batches set archived_at=now(),archived_by=${actors.MANAGER.staff_id},archive_reason='Isolate CU number fixture' where document_id in (${one},${two})`;
+ });
  await t.test('a credit for a period before the opening balances is recorded once as a prior-period adjustment and never mapped',async()=>{
   const lineOf=(code,debit,credit)=>({account_code:code,debit,credit,source_status:'Confirmed',source_reference:'Fictional source'});
   const doc2=(name,csv)=>doc(name,csv);

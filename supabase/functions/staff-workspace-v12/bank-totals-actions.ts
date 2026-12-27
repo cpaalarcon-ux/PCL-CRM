@@ -1,6 +1,7 @@
 import {templateInForce} from './template-library-actions.ts';
 import {fail,text,uuid,revision} from './validation.mjs';
 import {readSourceSheet} from './source-reader.mjs';
+import {assertReadFirstClient} from './purchase-upload.mjs';
 import {readBankInputs,computeBankTotals,reviewProblem} from './bank-totals-rules.mjs';
 
 // Monthly bank totals and adjustments (build 2799), read from the firm's five-bank workbook. A review working per client and financial year.
@@ -27,6 +28,7 @@ async function parse(tx:any,cid:string,documentId:string,sheetName:string|null,s
  }
  if(!found)fail(400,'The workbook has no BANK INPUTS sheet. Use the five-bank reconciliation workbook as it is.');
  if(found.read.issues.length)fail(400,found.read.issues.join(' '));
+ await assertReadFirstClient(first.sheets,async(name:string)=>(await readSourceSheet(bytes,doc.file_name,name)).sheet,(await tx`select kra_pin from erp_private.clients where client_id=${cid}`)[0]?.kra_pin);
  const read=found.read,year=read.year||null;
  if(!year)fail(400,'Enter the financial year (for example 2026) in the BANK INPUTS sheet, next to "Financial year".');
  const result=computeBankTotals(read,{year});

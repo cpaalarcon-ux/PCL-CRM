@@ -113,7 +113,7 @@ test('database and actions: due date, return task, eTIMS sales and the Tax Lead-
  const R=await rule('KE_EXCISE_APPROVAL_CHECK');await tx`update erp_private.tax_rates set legal_review_status='Pending',legal_review_note='Pending the Tax Lead review',legal_citation='Fictional Excise Act s1' where rate_id=${R}`;
  const rev=async()=>(await tx`select revision from erp_private.tax_rates where rate_id=${R}`)[0].revision;
  const approveSql=(role)=>as(role,()=>db.query(`update erp_private.tax_rates set status='Approved',approved_by=$2,approved_at=now(),partner_source_verified_on=current_date where rate_id=$1`,[R,actors[role].staff_id]));
- assert.equal((await as('ASSISTANT',()=>db.query('select erp_private.tax_rules_approver() ok'))).rows[0].ok,false,'below a Manager nobody can approve an excise rule (database)');assert.equal((await as('MANAGER2',()=>db.query('select erp_private.tax_rules_approver() ok'))).rows[0].ok,true,'every Manager is a Tax Lead by default');
+ assert.equal((await as('ASSISTANT',()=>db.query('select erp_private.tax_rules_approver() ok'))).rows[0].ok,false,'below a Manager nobody can approve an excise rule (database)');assert.equal((await as('MANAGER2',()=>db.query('select erp_private.tax_rules_approver() ok'))).rows[0].ok,false,'a Manager who is not named is not a Tax Lead');
  await assert.rejects(cfg('ASSISTANT',{action:'rate_approve',rate_id:R,revision:await rev(),confirm_legal_basis:true}),/./,'nor through the screen action');
  await assert.rejects(cfg('ASSISTANT',{action:'rate_legal_confirm',rate_id:R,revision:await rev(),lead_name:'Fictional Lead',reference:'Memo fictional 2035',legal_citation:'Fictional Act s1',confirmed:true}),/./);
  // a Partner holds the authority by rank: a rule prepared by someone else is approved by a Partner
@@ -141,7 +141,7 @@ test('wiring: routed, no figures seeded, release label, no forensic words', ()=>
  const sql=rd('supabase/migrations/20261112040000_excise_lead_and_return_task.sql');
  assert.doesNotMatch(sql,/INSERT INTO erp_private\.tax_rates/i);
  for(const f of ['supabase/migrations/20261112040000_excise_lead_and_return_task.sql',fx+'excise-schedule-actions.ts',fx+'excise-schedule-rules.mjs','staff-excise-schedule.mjs'])assert.doesNotMatch(rd(f),/forensic|ISRS 4000/i);
- assert.match(rd(fx+'tax-config-actions.ts'),/Only an Engagement Partner or the designated Tax Manager can confirm and approve tax rules/);
+ assert.match(rd(fx+'tax-config-actions.ts'),/Only a Partner, or a Manager named as a Tax Lead for this tax, can confirm and approve tax rules/);
  assert.match(rd(fx+'staff-access-control.mjs'),/excise_schedule_/);
  assert.equal(JSON.parse(rd(fx+'release.json')).build,'2026-11-19.2906');
 });

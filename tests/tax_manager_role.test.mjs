@@ -32,51 +32,43 @@ test('Tax Manager role gate and annual due_month_offset rules',async t=>{
  const R=await vat('KE_FICT_ROLE1');
  // 1. Out of the box nobody can approve: the permission is OFF and nobody is assigned
  const base=await tm('PARTNER',{action:'tax_manager_read'});
- assert.deepEqual([base.permission.allowed,base.assignments.length,base.i_can_approve_tax_rules],[false,0,true]);
- assert.equal(base.rules.length,3);assert.equal(base.candidates.length,2,'a Partner can pick from the active Managers');
+ assert.deepEqual([base.assignments.length,base.i_can_approve_tax_rules],[0,true]);
+ assert.equal(base.rules.length,3);assert.ok(base.candidates.length>=3,'a Partner can pick from the active Partners and Managers');
  assert.equal(await lead('PARTNER'),true,'a Partner holds it by rank');
- for(const role of ['MANAGER','MANAGER2'])assert.equal(await lead(role),true,'every Manager is a Tax Lead by default (Partner decision of 2 Dec 2026)');
+ for(const role of ['MANAGER','MANAGER2'])assert.equal(await lead(role),false,'a Manager who is not named is not a Tax Lead (Partner decision of 27 Dec 2026)');
  for(const role of ['SUPERVISOR','ASSISTANT','INTERN'])assert.equal(await lead(role),false,'below a Manager there is still no approval');
  // 2. Only a Partner assigns; only to an active Manager; the same person once per scope; with a reason
  const assign=(role,project,staff,reason='Designated Tax Manager for this engagement')=>tm(role,{action:'tax_manager_assign',project_id:project,staff_id:staff,reason});
- await assert.rejects(assign('MANAGER',PJ,M2),/Only an Engagement Partner/);
- await assert.rejects(assign('PARTNER',PJ,SUP),/The Tax Manager is a Manager/,'a Supervisor cannot hold the role');
- await assert.rejects(assign('PARTNER',PJ,actors.ASSISTANT.staff_id),/The Tax Manager is a Manager/);
+ await assert.rejects(assign('MANAGER',PJ,M2),/Only a/);
+ await assert.rejects(assign('PARTNER',PJ,SUP),/A Tax Lead is a Partner or a Manager/,'a Supervisor cannot hold the role');
+ await assert.rejects(assign('PARTNER',PJ,actors.ASSISTANT.staff_id),/A Tax Lead is a Partner or a Manager/);
  await assert.rejects(assign('PARTNER',PJ,M2,'short'),/at least 10/);
  const a1=(await assign('PARTNER',PJ,M2)).assignment_id;
- await assert.rejects(assign('PARTNER',PJ,M2),/already a Tax Manager for this scope/);
- // 3. Assigned but the permission is still OFF: still cannot approve
- assert.equal(await lead('MANAGER2'),true,'a Manager is a Tax Lead whether or not assigned');
- // 4. Only a Partner switches the permission, with a written source; then the assigned Tax Manager (and only they) can approve
- const rev=async()=>(await tx`select revision from erp_private.tax_role_permissions`)[0].revision;
- await assert.rejects(tm('MANAGER2',{action:'tax_role_permission_set',allowed:true,revision:await rev(),source_note:'Partner decision of 10 Nov 2026'}),/Only an Engagement Partner/);
- await assert.rejects(tm('PARTNER',{action:'tax_role_permission_set',allowed:true,revision:await rev(),source_note:'short'}),/at least 10/);
- await tm('PARTNER',{action:'tax_role_permission_set',allowed:true,revision:await rev(),source_note:'Partner decision of 10 Nov 2026 20:16'});
- assert.equal(await lead('MANAGER2'),true,'assigned Tax Manager with the permission on');
- assert.equal(await lead('MANAGER'),true,'another Manager, not assigned, is a Tax Lead by default');
- assert.equal(await lead('PARTNER'),true,'a Partner holds it by rank, not by assignment');
- assert.equal(await lead('SUPERVISOR'),false);assert.equal(await lead('ASSISTANT'),false);
- await approve('MANAGER2',R);
- assert.equal((await tx`select status,approved_by from erp_private.tax_rates where rate_id=${R}`)[0].approved_by,M2,'approved by the assigned Tax Manager');
- // the Tax Manager cannot approve a rule they prepared
- const R2=await vat('KE_FICT_ROLE2',M2);
- await assert.rejects(approve('MANAGER2',R2),/cannot confirm or approve/);
- // 5. Ending the assignment, switching the permission off, or a deleted engagement removes the ability
+ await assert.rejects(assign('PARTNER',PJ,M2),/already a Tax Lead for this scope/);
+ // 3. A lead for one client does not approve rules, because a rule applies to every client.
+ assert.equal(await lead('MANAGER2'),false);
+ await tm('PARTNER',{action:'tax_manager_end',assignment_id:a1,reason:'Fictional: moving to all clients'});
+ // 4. A firm-wide lead approves only the taxes and dates named, and never a rule they prepared.
+ const wide=(o={})=>tm('PARTNER',{action:'tax_manager_assign',project_id:'ALL',staff_id:M2,reason:'Designated Tax Lead for all clients',...o});
+ await assert.rejects(wide({tax_types:['Made up tax']}),/from the list/);await assert.rejects(wide({starts_on:'2027-02-01',ends_on:'2027-01-01'}),/cannot be before/);
+ const paye=(await wide({tax_types:['PAYE']})).assignment_id;assert.equal(await lead('MANAGER2'),true,'a lead for some taxes');
+ await assert.rejects(approve('MANAGER2',R),/Tax Lead/,'not for VAT');
+ await tm('PARTNER',{action:'tax_manager_end',assignment_id:paye,reason:'Fictional: taxes changed'});
+ const later=(await wide({starts_on:'2099-01-01'})).assignment_id;assert.equal(await lead('MANAGER2'),false,'the dates have not started');
+ await tm('PARTNER',{action:'tax_manager_end',assignment_id:later,reason:'Fictional: dates changed'});
+ const vatLead=(await wide({tax_types:['VAT']})).assignment_id;
+ await approve('MANAGER2',R);assert.equal((await tx`select approved_by from erp_private.tax_rates where rate_id=${R}`)[0].approved_by,M2,'approved by the named Tax Lead');
+ const R2=await vat('KE_FICT_ROLE2',M2);await assert.rejects(approve('MANAGER2',R2),/cannot confirm or approve/);
+ assert.equal(await lead('MANAGER'),false,'another Manager is still not a lead');assert.equal(await lead('SUPERVISOR'),false);
+ // 5. Ending the entry removes the ability.
  const R3=await vat('KE_FICT_ROLE3');
- await tm('PARTNER',{action:'tax_manager_end',assignment_id:a1,reason:'Fictional: Tax Manager changed'});
- assert.equal(await lead('MANAGER2'),true,'ending the assignment does not remove the default Manager right');
- const a2=(await assign('PARTNER',PJ2,M2)).assignment_id;assert.equal(await lead('MANAGER2'),true,'any current engagement assignment counts');
- await tm('PARTNER',{action:'tax_role_permission_set',allowed:false,revision:await rev(),source_note:'Partner decision to switch off'});
- assert.equal(await lead('MANAGER2'),true,'permission off: still a Tax Lead by default');
- await tm('PARTNER',{action:'tax_role_permission_set',allowed:true,revision:await rev(),source_note:'Partner decision to switch on again'});
- assert.equal(await lead('MANAGER2'),true);
+ await tm('PARTNER',{action:'tax_manager_end',assignment_id:vatLead,reason:'Fictional: Tax Lead changed'});assert.equal(await lead('MANAGER2'),false);
  // 6. One firm-wide Tax Manager covers every client (build 2772)
- await tm('PARTNER',{action:'tax_manager_end',assignment_id:a2,reason:'Fictional: moving to a firm-wide Tax Manager'});
- assert.equal(await lead('MANAGER2'),true,'Manager default Tax Lead');
- await assert.rejects(tm('MANAGER',{action:'tax_manager_assign',project_id:'ALL',staff_id:M2,reason:'Handles all clients of the firm'}),/Only an Engagement Partner/);
+ assert.equal(await lead('MANAGER2'),false);
+ await assert.rejects(tm('MANAGER',{action:'tax_manager_assign',project_id:'ALL',staff_id:M2,reason:'Handles all clients of the firm'}),/Only a Partner/);
  const fw=(await tm('PARTNER',{action:'tax_manager_assign',project_id:'ALL',staff_id:M2,reason:'Handles all clients of the firm'})).assignment_id;
  assert.equal(await lead('MANAGER2'),true,'a firm-wide assignment counts for every client');
- await assert.rejects(tm('PARTNER',{action:'tax_manager_assign',project_id:'',staff_id:M2,reason:'The same person twice firm-wide'}),/already a Tax Manager for this scope/);
+ await assert.rejects(tm('PARTNER',{action:'tax_manager_assign',project_id:'',staff_id:M2,reason:'The same person twice firm-wide'}),/already a Tax Lead for this scope/);
  const fread=await tm('PARTNER',{action:'tax_manager_read'});
  assert.equal(fread.assignments.filter(x=>!x.ended_at&&x.project_id===null).length,1,'the firm-wide row is read back without an engagement');
  // a firm may have as many Tax Managers as it needs: a second firm-wide Manager and a second Manager on the same engagement
@@ -85,20 +77,20 @@ test('Tax Manager role gate and annual due_month_offset rules',async t=>{
  assert.equal((await tm('PARTNER',{action:'tax_manager_read'})).assignments.filter(x=>!x.ended_at).length,4,'two firm-wide and two on one engagement');
  assert.equal(await lead('MANAGER'),true,'the second firm-wide Manager can approve too');
  for(const id of [fw2,pj2,pj3])await tm('PARTNER',{action:'tax_manager_end',assignment_id:id,reason:'Fictional: end of the many-Tax-Managers test'});
- assert.equal(await lead('MANAGER'),true,'Manager default Tax Lead');
+ assert.equal(await lead('MANAGER'),false,'no longer named');
  assert.equal((await tm('MANAGER',{action:'tax_manager_read'})).assignments.filter(x=>x.project_id===null).length,1,'a Manager can see it');
  await assert.rejects(assign('PARTNER','00000000-0000-4000-8000-000000000000',M),/unavailable|violates foreign key|Choose/,'a made-up engagement is still refused');
  await tm('PARTNER',{action:'tax_manager_end',assignment_id:fw,reason:'Fictional: end of the firm-wide test'});
- assert.equal(await lead('MANAGER2'),true,'Manager default Tax Lead');
+ assert.equal(await lead('MANAGER2'),false);
  await tm('PARTNER',{action:'tax_manager_assign',project_id:'ALL',staff_id:M2,reason:'Firm-wide again for the rest of the test'});
  assert.equal(await lead('MANAGER2'),true);
  // the individual named-person right still works beside the role
  await q('PARTNER',`select erp_private.staff_right_grant('${M}'::uuid,'APPROVE_TAX_RULES','Named Tax Manager formally assigned','${new Date(Date.now()+100*86400000).toISOString().slice(0,10)}'::date)`);
  assert.equal(await lead('MANAGER'),true,'a named person with the individual right');
  // read model for Managers: visible, but no candidates and no write
- const mread=await tm('MANAGER',{action:'tax_manager_read'});assert.deepEqual([mread.candidates.length,mread.permission.allowed],[0,true]);
+ const mread=await tm('MANAGER',{action:'tax_manager_read'});assert.equal(mread.candidates.length,0);
  await assert.rejects(tm('SUPERVISOR',{action:'tax_manager_read'}),/Managers and Partners/);
- await assert.rejects(tm('MANAGER',{action:'tax_manager_end',assignment_id:a2,reason:'Fictional ending attempt'}),/Only an Engagement Partner/);
+ await assert.rejects(tm('MANAGER',{action:'tax_manager_end',assignment_id:fw,reason:'Fictional ending attempt'}),/Only a/);
  // tables are read-only from the application role
  await assert.rejects(q('PARTNER',`update erp_private.tax_role_permissions set allowed=true`),/permission denied|row-level/i);
  await assert.rejects(q('PARTNER',`insert into erp_private.engagement_tax_managers(project_id,staff_id,assigned_by,reason) values('${PJ}','${M}','${PT}','Fictional direct insert attempt')`),/permission denied|row-level/i);
@@ -148,7 +140,7 @@ test('Tax Manager role gate and annual due_month_offset rules',async t=>{
  // the Partner's rules are seeded as Suggested, never as confirmed
  assert.deepEqual((await tx`select tax_kind,rule_status from erp_private.annual_due_rules order by tax_kind`).map(r=>r.tax_kind+':'+r.rule_status),['Company:Suggested','Individual:Suggested','Partnership:Suggested']);
  // closed doors
- const priv=(await tx`select has_function_privilege('anon','erp_private.tax_manager_assign(uuid,uuid,text)','execute') a,has_function_privilege('authenticated','erp_private.annual_due_rule_confirm(uuid,text)','execute') b,has_function_privilege('erp_api','erp_private.annual_due_rule_confirm(uuid,text)','execute') c`)[0];
+ const priv=(await tx`select has_function_privilege('anon','erp_private.tax_manager_assign(uuid,uuid,text,text[],date,date)','execute') a,has_function_privilege('authenticated','erp_private.annual_due_rule_confirm(uuid,text)','execute') b,has_function_privilege('erp_api','erp_private.annual_due_rule_confirm(uuid,text)','execute') c`)[0];
  assert.deepEqual([priv.a,priv.b,priv.c],[false,false,true]);
  assert.equal((await tx`select count(*)::int n from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='erp_private' and p.proname in('tax_manager_assign','tax_manager_end','tax_role_permission_set','rule_date','annual_due_rule_row','period_due_suggest_kind','period_due_internal_kind','period_due_rule_text','annual_due_rule_set','annual_due_rule_confirm','tax_rules_approver') and exists(select 1 from unnest(coalesce(p.proconfig,'{}')) c where c like 'search_path=%')`)[0].n,11);
 });

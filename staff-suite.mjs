@@ -17,7 +17,7 @@ import {createKraUI} from './staff-kra.mjs?v=20261111-kraprog-v1&review=20261122
 import {createIncomingUI} from './staff-incoming.mjs?v=20261110-taxrole-v3';
 import {createComplianceUI} from './staff-compliance.mjs?v=20261121-comply-v1';
 import {createDeadlineUI} from './staff-deadlines.mjs?v=20261112-resources-v1';
-import {createSettingsHubUI} from './staff-settings-hub.mjs?v=20261117-actions-v1&review=20261122-v1';
+import {createSettingsHubUI} from './staff-settings-hub.mjs?v=20261117-actions-v1&review=20261227-v1';
 import {createStarterConfirmUI} from './staff-starter-confirm.mjs?v=20261112-resources-v1';
 import {createRoutingMapUI} from './staff-routing-map.mjs?v=20261119-alias-v1';
 import {createTemplateLibraryUI} from './staff-template-library.mjs?v=20261116-library-v1';
@@ -25,14 +25,14 @@ import {createExportProfilesUI} from './staff-export-profiles.mjs?v=20261116-pro
 import {createEligibilityUI} from './staff-eligibility.mjs?v=20261116-elig-v1';
 import {createToolsUI,calendarDays} from './staff-tools.mjs?v=20261116-tools-v1&srch=2';
 import {createRolloverUI} from './staff-rollover.mjs?v=20261116-roll-v1';
-import {createTaxRolesUI} from './staff-tax-roles.mjs?v=20261112-resources-v1';
+import {createTaxRolesUI} from './staff-tax-roles.mjs?v=20261227-leads-v1';
 import {settingsCard} from './staff-settings-cards.mjs?v=20261112-resources-v1';
-import {SETTINGS_TABS,tabForCard,layoutView,rightsView,FOLD_TABS,fold} from './staff-settings-layout.mjs?v=20261119-settings-v1&fold=20261125-v1&approvals=1&comms=20261215-v1';
+import {SETTINGS_TABS,tabForCard,layoutView,rightsView,FOLD_TABS,fold} from './staff-settings-layout.mjs?v=20261119-settings-v1&fold=20261125-v1&approvals=1&comms=20261215-v1&leads=1';
 import {createSettingsFrameUI} from './staff-settings-frame.mjs?v=20261118-approval-board-v1';
 import {createStatementReviewUI} from './staff-statement-review.mjs?v=20261118-approval-board-v1&bulk=20261122-v1';
 import {createOwnerMatrixUI} from './staff-owner-matrix.mjs?v=20261117-actions-v1';
 import {createMyApprovalsUI} from './staff-my-approvals.mjs?v=20261118-approval-board-v1&tax=20261125-v1&rev=20261119-nav&bf=20261210-starter-proposals&review=20261122-v1&bulk=20261122-v1';
-import {createResourcesUI} from './staff-resources.mjs?v=20261214-codes-v1&item-search=1&template=1';
+import {createResourcesUI} from './staff-resources.mjs?v=20261214-codes-v1&item-search=1&template=2';
 import {createInternalCodesUI} from './staff-internal-codes.mjs?v=20261214-v1';
 import {SELF_APPROVAL_WARNING} from './staff-self-approval.mjs?v=20261215-v1';
 import {createDueBacklogUI} from './staff-due-backlog.mjs?v=20261112-resources-v1';

@@ -1,23 +1,21 @@
-// Tax Manager role and annual due-date rules (Settings). The rules live in the database (20261110280000_tax_manager_role_annual_rules.sql); this file draws the screen.
-// A Partner assigns Managers as Tax Managers of all clients (or of a single engagement) and switches the role's APPROVE_TAX_RULES permission on (it starts off). Managers can read.
+// Tax Leads and annual due-date rules (Settings). The rules live in the database (20270126100000_sole_practice_and_tax_leads.sql); this file draws the screen.
+// A Partner names Partners or Managers as Tax Leads, each with their taxes and dates. Managers can read.
 // Nothing on this screen approves a tax rule; approval stays on the tax rules screen, where the database checks this role again.
 import {settingsCard} from './staff-settings-cards.mjs?v=20261112-resources-v1';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const day=v=>v?String(v).slice(0,10):'';
-export const ROLE_NOTE='Tax Managers are Managers a Partner assigns once for all clients, or to a single client engagement. A firm may have as many as it needs. An Engagement Partner can confirm and approve any tax rule by rank (not the one they prepared themselves). Every Manager is a Tax Lead by default (Partner decision of 2 Dec 2026) and can do so too, except for a rule they prepared themselves; assigning a Tax Manager only names the lead for an engagement. No other staff member can approve one.';
+export const ROLE_NOTE='Any Partner can approve a tax rule. A Manager can approve one only while a Partner has named them here as a Tax Lead for all clients, for the taxes and dates shown. Nobody approves a rule they prepared themselves. A lead named for a single client looks after that client but does not approve tax rules, because a rule applies to every client.';
 export const RULES_NOTE='Annual KRA due dates are suggested from these rules: the months after the period end and the day of the month (blank means the last day of the month; a fixed day is capped at the last day if the month is shorter). The Tax Team still confirms each annual period\'s date by hand. A rule shows "Suggested" until a Partner records its confirmation.';
 const KIND_LABEL={Individual:'Individual (resident)',Company:'Company',Partnership:'Partnership'};
-export const permissionStatus=p=>p?.allowed?'On':'Off (default: not yet switched on by a Partner)';
+export const leadState=(x,today)=>x.starts_on>today?`Starts ${x.starts_on}`:x.ends_on&&x.ends_on<today?`Ended ${x.ends_on}`:'In force';
 export const ruleStatus=r=>r.rule_status==='Confirmed'?`Confirmed${r.confirmed_at?' on '+day(r.confirmed_at):''}`:'Suggested - not yet confirmed';
 
 export function roleView({data,partner,button}){
- const p=data.permission,live=(data.assignments||[]).filter(x=>!x.ended_at),past=(data.assignments||[]).filter(x=>x.ended_at).slice(0,10);
- const rows=live.map(x=>`<tr><td>${x.project_id?esc(x.company_name)+'<br><small>'+esc(x.project_name)+'</small>':'<b>All clients and engagements</b><br><small>firm-wide</small>'}</td><td>${esc(x.staff_name)}</td><td>${esc(day(x.assigned_at))}</td><td>${partner?button('taxrole-end','End',x.assignment_id):''}</td></tr>`).join('');
+ const live=(data.assignments||[]).filter(x=>!x.ended_at),past=(data.assignments||[]).filter(x=>x.ended_at).slice(0,10);
+ const rows=live.map(x=>`<tr><td>${esc(x.staff_name)}<br><small>${x.category_code==='PARTNER'?'Partner':'Manager'}</small></td><td>${x.project_id?esc(x.company_name)+'<br><small>'+esc(x.project_name)+'</small>':'<b>All clients</b>'}</td><td>${x.tax_types?.length?esc(x.tax_types.join(', ')):'All taxes'}</td><td>${esc(day(x.starts_on))} to ${x.ends_on?esc(day(x.ends_on)):'no end date'}<br><small>${esc(leadState(x,data.today||''))}</small></td><td>${partner?button('taxrole-end','End',x.assignment_id):''}</td></tr>`).join('');
  return `<p class="info full">${esc(ROLE_NOTE)}</p>
- <div class="section-head"><h3>Permission for the Tax Manager role</h3></div>
- <p><b>APPROVE_TAX_RULES: ${esc(permissionStatus(p))}</b>${p?.changed_at?'<br><small>Last changed '+esc(day(p.changed_at))+'. '+esc(p.source_note||'')+'</small>':''}${partner?'<br>'+button('taxrole-permission',p?.allowed?'Switch off':'Switch on'):''}</p>
- <div class="section-head"><h3>Tax Managers</h3>${partner?button('taxrole-assign','+ Assign a Tax Manager'):''}</div>
- ${live.length?`<div class="scroll"><table id="taxManagerTable"><thead><tr><th>Engagement</th><th>Tax Manager</th><th>Since</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p class="muted">No Tax Manager has been assigned yet.</p>'}
+ <div class="section-head"><h3>Tax Leads</h3>${partner?button('taxrole-assign','+ Name a Tax Lead'):''}</div>
+ ${live.length?`<div class="scroll"><table id="taxManagerTable"><thead><tr><th>Tax Lead</th><th>Clients</th><th>Taxes</th><th>Dates</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p class="muted">No Tax Lead has been named yet, so only Partners approve tax rules.</p>'}
  ${past.length?`<p class="muted">Ended: ${past.map(x=>esc(x.staff_name)+' · '+esc(x.project_id?x.company_name:'all clients')).join('; ')}</p>`:''}
  <p class="muted ${data.i_can_approve_tax_rules?'ok':''}">${data.i_can_approve_tax_rules?'You can approve tax rules.':'You cannot approve tax rules.'}</p>`;
 }
@@ -32,30 +30,25 @@ export function createTaxRolesUI(ctx){
  const leaderRole=me=>['PARTNER','MANAGER'].includes(me?.category_code);
  function card(){
   if(!leaderRole(d().me))return '';
-  return settingsCard({id:'taxRoleCard',title:'Tax Manager role and annual due dates',purpose:'Who may approve tax rules, and how the annual KRA due dates are suggested.',audience:'Managers and Partners (only a Partner assigns the role)',actions:button('taxrole-open','Open')});
+  return settingsCard({id:'taxRoleCard',title:'Tax Leads and annual due dates',purpose:'Who may approve tax rules, and how the annual KRA due dates are suggested.',audience:'Managers and Partners (only a Partner names a Tax Lead)',actions:button('taxrole-open','Open')});
  }
  async function open(){
   const data=await request({action:'tax_manager_read'}),partner=d().me?.category_code==='PARTNER';
   cur=data;
-  modal('Tax Manager role and annual due dates',roleView({data,partner,button})+'<h3>Annual due-date rules</h3>'+rulesView({data,partner,button}));
+  modal('Tax Leads and annual due dates',roleView({data,partner,button})+'<h3>Annual due-date rules</h3>'+rulesView({data,partner,button}));
  }
  async function handle(action,id){
   if(!action.startsWith('taxrole-'))return false;
   if(action==='taxrole-open'){await open();return true;}
-  if(action==='taxrole-permission'){
-   const p=cur?.permission;if(!p)return true;
-   modal((p.allowed?'Switch off':'Switch on')+' · APPROVE_TAX_RULES for the Tax Manager role',form(`<p class="info full">${p.allowed?'The Tax Manager will no longer be able to approve tax rules.':'The assigned Tax Manager will be able to confirm and approve tax rules, including VAT and credit rules.'} Record who decided this and where it is written.</p>`+area('source_note','Who decided this, and where it is written *','',true),p.allowed?'Switch off':'Switch on'),
-    f=>request({action:'tax_role_permission_set',allowed:!p.allowed,revision:p.revision,source_note:f.get('source_note')}),open);
-   return true;
-  }
   if(action==='taxrole-assign'){
-   const projects=ctx.filtered().projects.map(p=>[p.project_id,`${(d().clients.find(c=>c.client_id===p.client_id)||{}).company_name||''} · ${p.project_name}`]),managers=(cur?.candidates||[]).map(m=>[m.staff_id,m.full_name]);
-   modal('Assign a Tax Manager',form(select('project_id','Covers *',[['ALL','All clients and engagements (firm-wide)'],...projects],'ALL')+select('staff_id','Manager *',managers)+area('reason','Why this Manager is the Tax Manager *','',true),'Assign'),
-    f=>request({action:'tax_manager_assign',project_id:f.get('project_id'),staff_id:f.get('staff_id'),reason:f.get('reason')}),open);
+   const projects=ctx.filtered().projects.map(p=>[p.project_id,`${(d().clients.find(c=>c.client_id===p.client_id)||{}).company_name||''} · ${p.project_name}`]),people=(cur?.candidates||[]).map(m=>[m.staff_id,`${m.full_name} (${m.category_code==='PARTNER'?'Partner':'Manager'})`]);
+   const taxes=(cur?.tax_types||[]).map(t=>`<label class="check"><input type="checkbox" name="tax_types" value="${esc(t)}"> ${esc(t)}</label>`).join(' ');
+   modal('Name a Tax Lead',form(select('staff_id','Partner or Manager *',people)+select('project_id','Clients *',[['ALL','All clients (can approve tax rules)'],...projects],'ALL')+`<fieldset class="full"><legend>Taxes (leave all blank for every tax)</legend>${taxes}</fieldset>`+field('starts_on','From *',cur?.today||'','date','required')+field('ends_on','To (blank = no end date)','','date')+area('reason','Why this person is the Tax Lead *','',true),'Save'),
+    f=>request({action:'tax_manager_assign',project_id:f.get('project_id'),staff_id:f.get('staff_id'),tax_types:f.getAll('tax_types'),starts_on:f.get('starts_on'),ends_on:f.get('ends_on')||null,reason:f.get('reason')}),open);
    return true;
   }
   if(action==='taxrole-end'){
-   modal('End the Tax Manager assignment',form(area('reason','Why the assignment ends *','',true),'End assignment'),f=>request({action:'tax_manager_end',assignment_id:id,reason:f.get('reason')}),open);
+   modal('End this Tax Lead entry',form(area('reason','Why it ends *','',true),'End'),f=>request({action:'tax_manager_end',assignment_id:id,reason:f.get('reason')}),open);
    return true;
   }
   if(action==='taxrole-rule-set'){

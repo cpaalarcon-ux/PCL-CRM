@@ -43,9 +43,12 @@ export function readBankInputs(sheet){
 }
 
 const cents=v=>Math.round(Number(v||0)*100),kes=c=>c/100;
+const hasFigures=m=>(m.raw||[]).some(v=>clean(v)!=='');
 export function computeBankTotals(input,{year=null}={}){
  const issues=[],warnings=[],bankCodes=new Set(),seen=new Set();
- for(const b of input.banks){if(bankCodes.has(b.code))issues.push(`Bank register row ${b.row}: ${b.code} is listed twice.`);bankCodes.add(b.code);if(!b.name)issues.push(`Bank register row ${b.row}: enter the bank name for ${b.code}.`);if(b.last4&&!/^[A-Za-z0-9]{1,4}$/.test(b.last4))issues.push(`Bank register row ${b.row}: keep only the last four characters of the account reference.`);if(b.currency!=='KES')warnings.push(`${b.code} is in ${b.currency}. Totals are taken as KES amounts; convert before relying on them.`);}
+ // A ready code with no name and no figures is simply an account the client does not have.
+ const used=new Set([...input.months.filter(hasFigures),...input.adjustments].map(x=>x.bank));
+ for(const b of input.banks){if(bankCodes.has(b.code))issues.push(`Bank register row ${b.row}: ${b.code} is listed twice.`);bankCodes.add(b.code);if(!b.name&&used.has(b.code))issues.push(`Bank register row ${b.row}: enter the bank name for ${b.code}.`);if(b.last4&&!/^[A-Za-z0-9]{1,4}$/.test(b.last4))issues.push(`Bank register row ${b.row}: keep only the last four characters of the account reference.`);if(b.currency!=='KES')warnings.push(`${b.code} is in ${b.currency}. Totals are taken as KES amounts; convert before relying on them.`);}
  const adjByKey=new Map(),kinds={};
  for(const a of input.adjustments){
   const at=`Adjustment row ${a.row}`;let bad=false;
@@ -69,6 +72,7 @@ export function computeBankTotals(input,{year=null}={}){
  const rows=[];
  for(const m of input.months){
   const at=`Monthly totals row ${m.row}`,key=m.month+'|'+m.bank;let bad=false;
+  if(!m.bank&&!hasFigures(m))continue;
   if(!bankCodes.has(m.bank)){issues.push(`${at}: account code ${m.bank||'(blank)'} is not in the bank register.`);continue;}
   if(seen.has(key)){issues.push(`${at}: ${m.bank} appears twice for ${m.month}.`);continue;}seen.add(key);
   for(const [k,label,col] of [['credits','statement credits','D'],['charges','bank charges','E'],['loan_interest','loan interest','F'],['excise','excise on bank fees','G'],['other_finance','other finance costs','H'],['debit_total','statement debit total','I']]){
@@ -88,7 +92,7 @@ export function computeBankTotals(input,{year=null}={}){
  for(const k of adjByKey.keys()){const [month,bank]=k.split('|');if(!input.months.some(m=>m.month===month&&m.bank===bank))issues.push(`${bank} ${month} has adjustments but no row in the monthly totals.`);}
  const live=rows.filter(r=>!r.empty);
  if(!live.length)issues.push('No monthly bank totals were found. Enter at least one month.');
- if(input.months.length>60)issues.push('The monthly totals block has more than 60 rows.');
+ if(input.months.length>120)issues.push('The monthly totals block has more than 120 rows.');
  const by=MONTHS.map(month=>{const r=live.filter(x=>x.month===month);const s=k=>kes(r.reduce((n,x)=>n+cents(x[k]),0));return {month,credits:s('credits'),non_trade:s('non_trade'),bounced:s('bounced'),correction:s('correction'),adjusted_trade:s('adjusted_trade'),finance_costs:s('finance_costs')};}).filter(x=>live.some(r=>r.month===x.month));
  const sum=k=>kes(by.reduce((n,x)=>n+cents(x[k]),0));
  return {issues,warnings,rows:live,by_month:by,by_kind:Object.fromEntries(Object.entries(kinds).map(([k,v])=>[k,kes(v)])),totals:{credits:sum('credits'),non_trade:sum('non_trade'),bounced:sum('bounced'),correction:sum('correction'),adjusted_trade:sum('adjusted_trade'),finance_costs:sum('finance_costs')}};

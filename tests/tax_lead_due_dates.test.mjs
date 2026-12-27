@@ -32,7 +32,7 @@ test('Tax Lead right, confirmed KRA due dates, adjustments-only amendments',asyn
  const R1=await vat('KE_VAT_STANDARD','2030-01-01','2030-12-31');
  await tx`update erp_private.tax_rates set legal_review_status='Pending',legal_review_note='Pending the Tax Lead review of the provision',legal_citation='VAT Act, section 5' where rate_id=${R1}`;
  const approve=(role,rate)=>as(role,()=>db.query(`update erp_private.tax_rates set status='Approved',approved_by=$2,approved_at=now(),partner_source_verified_on=current_date where rate_id=$1`,[rate,actors[role].staff_id]));
- assert.equal((await as('SUPERVISOR',()=>db.query('select erp_private.tax_rules_approver() ok'))).rows[0].ok,false,'below a Manager nobody can approve a VAT rule');assert.equal((await as('MANAGER2',()=>db.query('select erp_private.tax_rules_approver() ok'))).rows[0].ok,true,'every Manager is a Tax Lead by default (Partner decision of 2 Dec 2026)');
+ assert.equal((await as('SUPERVISOR',()=>db.query('select erp_private.tax_rules_approver() ok'))).rows[0].ok,false,'below a Manager nobody can approve a VAT rule');assert.equal((await as('MANAGER2',()=>db.query('select erp_private.tax_rules_approver() ok'))).rows[0].ok,false,'a Manager who is not named is not a Tax Lead');
  await assert.rejects(cfg('SUPERVISOR',{action:'rate_approve',rate_id:R1,revision:1,confirm_legal_basis:true}),/./,'the action refuses too');
  await assert.rejects(cfg('SUPERVISOR',{action:'rate_legal_confirm',rate_id:R1,revision:1,lead_name:'Fictional Lead',reference:'Memo fictional 2030',legal_citation:'Fictional Act s1',confirmed:true}),/./);
  // a Partner holds the authority by rank: a rule prepared by someone else is approved by a Partner without any grant
@@ -51,7 +51,7 @@ test('Tax Lead right, confirmed KRA due dates, adjustments-only amendments',asyn
  assert.equal((await tx`select count(*)::int n from erp_private.staff_capabilities where capability='APPROVE_TAX_RULES' and staff_id=${M3}`)[0].n,1);
  assert.equal((await q('MANAGER2',`select erp_private.tax_rules_approver() ok`))[0].ok,true);
  assert.equal((await q('PARTNER',`select erp_private.tax_rules_approver() ok`))[0].ok,true,'a Partner holds it by rank');
- assert.equal((await q('MANAGER',`select erp_private.tax_rules_approver() ok`))[0].ok,true,'every Manager is a Tax Lead by default');
+ assert.equal((await q('MANAGER',`select erp_private.tax_rules_approver() ok`))[0].ok,false,'a Manager who is not named is not a Tax Lead');
  // the Tax Lead acts: confirm the legal basis (action path), then approve (database path)
  await assert.rejects(approve('MANAGER2',await vat('KE_FICT_SELF','2031-01-01','2031-12-31','VAT',M3)),/cannot confirm or approve/,'the Tax Lead cannot approve a rule they prepared');
  await cfg('MANAGER2',{action:'rate_legal_confirm',rate_id:R1,revision:(await tx`select revision from erp_private.tax_rates where rate_id=${R1}`)[0].revision,lead_name:'Fictional Tax Lead',reference:'Memo 2026-11-10 fictional',legal_citation:'VAT Act, section 5',confirmed:true});
@@ -67,7 +67,7 @@ test('Tax Lead right, confirmed KRA due dates, adjustments-only amendments',asyn
  // revoked or expired: the right stops working
  const grantRow=(await tx`select grant_id from erp_private.staff_capabilities where staff_id=${M3} and capability='APPROVE_TAX_RULES'`)[0].grant_id;
  await rights('PARTNER',{action:'staff_right_revoke',grant_id:grantRow,reason:'Fictional: Tax Lead changed'});
- assert.equal((await q('MANAGER2',`select erp_private.tax_rules_approver() ok`))[0].ok,true,'revoking the individual right leaves the default Manager right');
+ assert.equal((await q('MANAGER2',`select erp_private.tax_rules_approver() ok`))[0].ok,false,'revoking the right removes it');
  // ============================ B. KRA due dates ===========================================================================================================================
  const sug=async(c,e)=>(await tx`select erp_private.period_due_suggest(${c},${e}::date) d`)[0].d;
  const day=d=>d instanceof Date?d.toISOString().slice(0,10):d;

@@ -1,39 +1,33 @@
-import {fail,uuid,text} from './validation.mjs';
+import {fail,uuid,text,date} from './validation.mjs';
+import {taxTypes} from './tax-registry.mjs';
 
-// The Tax Manager role and the annual due-date rules (Settings). The rules live in the database (20261110280000_tax_manager_role_annual_rules.sql):
-// a Partner assigns an active Manager as the Tax Manager of an engagement, a Partner switches the TAX_MANAGER role's APPROVE_TAX_RULES permission on (it starts off),
-// and a Partner changes and confirms the annual due-date rules. Managers can read; only a Partner changes anything. Nothing here approves a tax rule.
-const ACTIONS=['tax_manager_read','tax_manager_assign','tax_manager_end','tax_role_permission_set','annual_due_rule_set','annual_due_rule_confirm'];
-const leader=(a:any)=>{if(!['PARTNER','MANAGER'].includes(a.category_code))fail(403,'The Tax Manager role is shown to Managers and Partners.');};
+// Tax Leads and the annual due-date rules (Settings). The rules live in the database (20270126100000_sole_practice_and_tax_leads.sql):
+// any Partner approves tax rules; a Manager only while a Partner has named them as a Tax Lead for all clients, for the taxes and dates named.
+// Managers can read; only a Partner changes anything. Nothing here approves a tax rule.
+const ACTIONS=['tax_manager_read','tax_manager_assign','tax_manager_end','annual_due_rule_set','annual_due_rule_confirm'];
+const leader=(a:any)=>{if(!['PARTNER','MANAGER'].includes(a.category_code))fail(403,'Tax Leads are shown to Managers and Partners.');};
 const partner=(a:any,m:string)=>{if(a.category_code!=='PARTNER')fail(403,m);};
-const yes=(v:any)=>v===true||v==='on'||v==='true';
 const num=(v:any,m:string)=>{const n=Number(v);if(v===''||v===null||v===undefined||!Number.isInteger(n))fail(400,m);return n;};
 export async function taxManagerAction(tx:any,a:any,p:any):Promise<any>{
  if(!ACTIONS.includes(p.action))return undefined;
  if(p.action==='tax_manager_read'){
   leader(a);
-  const [permission]=await tx`select permission_key,role_code,allowed,source_note,changed_at,revision from erp_private.tax_role_permissions where permission_key='APPROVE_TAX_RULES' and role_code='TAX_MANAGER'`;
-  const assignments=await tx`select e.assignment_id,e.project_id,e.staff_id,s.full_name as staff_name,pr.project_name,c.company_name,e.assigned_at,e.reason,e.ended_at,e.end_reason from erp_private.engagement_tax_managers e join erp_private.staff_members s on s.staff_id=e.staff_id left join erp_private.projects pr on pr.project_id=e.project_id left join erp_private.clients c on c.client_id=pr.client_id order by (e.ended_at is null) desc,e.assigned_at desc limit 200`;
+  const assignments=await tx`select e.assignment_id,e.project_id,e.staff_id,s.full_name as staff_name,pr.project_name,c.company_name,e.assigned_at,e.tax_types,e.starts_on::text,e.ends_on::text,s.category_code,e.reason,e.ended_at,e.end_reason from erp_private.engagement_tax_managers e join erp_private.staff_members s on s.staff_id=e.staff_id left join erp_private.projects pr on pr.project_id=e.project_id left join erp_private.clients c on c.client_id=pr.client_id order by (e.ended_at is null) desc,e.assigned_at desc limit 200`;
   const rules=await tx`select rule_id,tax_kind,due_month_offset,external_deadline_day,internal_month_offset,internal_deadline_day,applies_from_period_end,rule_status,source_note,confirmed_at,revision from erp_private.annual_due_rules order by tax_kind,applies_from_period_end nulls first`;
-  const candidates=a.category_code==='PARTNER'?await tx`select staff_id,full_name from erp_private.staff_members where category_code='MANAGER' and access_status='Active' and deleted_at is null order by full_name`:[];
-  const [me]=await tx`select erp_private.tax_rules_approver() as ok`;
-  return {permission,assignments,rules,candidates,i_can_approve_tax_rules:!!me?.ok};
+  const candidates=a.category_code==='PARTNER'?await tx`select staff_id,full_name,category_code from erp_private.staff_members where category_code in('PARTNER','MANAGER') and access_status='Active' and deleted_at is null order by full_name`:[];
+  const [me]=await tx`select erp_private.tax_rules_approver() as ok,(now() at time zone 'Africa/Nairobi')::date::text as today`;
+  return {assignments,rules,candidates,tax_types:taxTypes,today:me.today,i_can_approve_tax_rules:!!me?.ok};
  }
  if(p.action==='tax_manager_assign'){
-  partner(a,'Only an Engagement Partner assigns the Tax Manager.');
+  partner(a,'Only a Partner names a Tax Lead.');
   const firmWide=!p.project_id||p.project_id==='ALL';
-  const [r]=await tx`select erp_private.tax_manager_assign(${firmWide?null:uuid(p.project_id)}::uuid,${uuid(p.staff_id)}::uuid,${text(p.reason||'',500,false)}) as id`;
+  const taxes=[...new Set((Array.isArray(p.tax_types)?p.tax_types:[]).map(String))];if(taxes.some(t=>!taxTypes.includes(t)))fail(400,'Choose the taxes from the list.');
+  const [r]=await tx`select erp_private.tax_manager_assign(${firmWide?null:uuid(p.project_id)}::uuid,${uuid(p.staff_id)}::uuid,${text(p.reason||'',500,false)},${tx.array(taxes)}::text[],${p.starts_on?date(p.starts_on):null}::date,${p.ends_on?date(p.ends_on):null}::date) as id`;
   return {ok:true,assignment_id:r.id};
  }
  if(p.action==='tax_manager_end'){
-  partner(a,'Only an Engagement Partner ends a Tax Manager assignment.');
+  partner(a,'Only a Partner ends a Tax Lead entry.');
   await tx`select erp_private.tax_manager_end(${uuid(p.assignment_id)}::uuid,${text(p.reason||'',500,false)})`;
-  return {ok:true};
- }
- if(p.action==='tax_role_permission_set'){
-  partner(a,'Only an Engagement Partner changes what the Tax Manager role may do.');
-  if(String(p.revision)!==String((await tx`select revision from erp_private.tax_role_permissions where permission_key='APPROVE_TAX_RULES' and role_code='TAX_MANAGER'`)[0]?.revision))fail(409,'This setting changed. Refresh first.');
-  await tx`select erp_private.tax_role_permission_set(${yes(p.allowed)},${text(p.source_note||'',500,false)})`;
   return {ok:true};
  }
  const row=(await tx`select rule_id,revision from erp_private.annual_due_rules where rule_id=${uuid(p.rule_id)}`)[0];
