@@ -56,7 +56,7 @@ for(const role of roles){
    throw Error('UAT role or scope mismatch');
   if(criticalOnly){
    const denied=[{action:'workspace_record',kind:'document',record_id:'00000000-0000-4000-8000-000000000000'}];
-   if(role==='INTERN')denied.push({action:'tax_calendar_read',month:'2026-12'},...(reportRead?[reportRead]:[]));
+   if(role==='INTERN')denied.push({action:'tax_calendar_read',month:'2026-12'},{action:'vat_recon_firm'},...(reportRead?[reportRead]:[]));
    if(!['PARTNER','MANAGER'].includes(role))denied.push({action:'workspace_section',section:'finance_registers'},{action:'workspace_section',sections:['timesheet_register','finance_registers']},{action:'workspace_section',section:'finance_registers',kind:'invoice_page',page:0});
    for(const payload of denied){
     const r=await fetch(api,{method:'POST',headers:{'Content-Type':'application/json',apikey:key,Origin:origin,Authorization:'Bearer '+login.access_token,'x-erp-activity-age-ms':'0'},body:JSON.stringify(payload),signal:AbortSignal.timeout(20000)});
@@ -65,11 +65,17 @@ for(const role of roles){
    if(['ASSISTANT','MANAGER','PARTNER'].includes(role)){
     const followups=await post({action:'communication_followup_list'},login.access_token);
     if(!Array.isArray(followups.items))throw Error('Follow-up list response invalid');
+    // VAT reconciliation after filing: reads only. Nothing is recorded, decided or exported.
+    const vatFirm=await post({action:'vat_recon_firm'},login.access_token);
+    if(!Array.isArray(vatFirm.rows)||vatFirm.months!==12)throw Error('VAT reconciliation list response invalid');
     if(!isolated){
      const projectId=process.env.UAT_PROJECT_ID,clientId=process.env.UAT_CLIENT_ID;
      if(!projectId||!clientId)throw Error('Fictional ledger fixture not configured');
      const ledger=await post({action:'ledger_periods',project_id:projectId},login.access_token);
      if(!Array.isArray(ledger.periods)||!ledger.periods.length||ledger.periods.some(p=>p.project_id!==projectId||p.client_id!==clientId))throw Error('Fictional ledger scope invalid');
+     const vat=await post({action:'vat_recon_read',client_id:clientId,year:new Date().getUTCFullYear()},login.access_token);
+     if(vat.client?.client_id!==clientId||!Array.isArray(vat.findings)||vat.months.some(m=>m.covered&&!m.filed)||(!vat.rule_approved&&vat.totals.available!==0))throw Error('VAT reconciliation response invalid');
+     console.log('PASS '+role+': VAT reconciliation read on staging ('+vat.months.length+' months, '+vat.finding_count+' findings).');
      // The client tax report preview is read only: it registers nothing and posts nothing.
      const today=new Date().toISOString().slice(0,10),started=ledger.periods.filter(p=>String(p.starts_on).slice(0,10)<=today).sort((a,b)=>String(b.starts_on).localeCompare(String(a.starts_on)))[0];
      if(!started)throw Error('No started fictional ledger year');

@@ -131,6 +131,7 @@ import {statutoryFileAction} from './statutory-file-actions.ts';
 import {p9Action} from './p9-actions.ts';
 import {wordingLibraryAction} from './wording-actions.ts';
 import {kraCsvAction} from './kra-csv-actions.ts';
+import {vatReconAction} from './vat-recon-actions.ts';
 import {eligibilityAction} from './eligibility-actions.ts';
 import {searchCalendarAction} from './search-calendar-actions.ts';
 import {targetMeasureAction} from './target-measure-actions.ts';
@@ -1112,6 +1113,7 @@ async function action(id:any,p:any){
   const statutoryFile=await statutoryFileAction(tx,a,p);if(statutoryFile!==undefined)return statutoryFile;
   const p9=await p9Action(tx,a,p);if(p9!==undefined)return p9;
  const wl=await wordingLibraryAction(tx,a,p);if(wl!==undefined)return wl;
+  const vatRecon=await vatReconAction(tx,a,p);if(vatRecon!==undefined)return vatRecon;
   const kraCsv=await kraCsvAction(tx,a,p);if(kraCsv!==undefined)return kraCsv;
   const eligibility=await eligibilityAction(tx,a,p);if(eligibility!==undefined)return eligibility;
   const searchCal=await searchCalendarAction(tx,a,p);if(searchCal!==undefined)return searchCal;
