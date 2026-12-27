@@ -1,6 +1,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import {JSDOM} from 'jsdom';
-import {classify,coverage,lineIdentity,pairIdentity,readLine,suppliersToChoose,templateLines} from '../supabase/functions/staff-workspace-v12/etims-week-rules.mjs';
+import {annualWarnings,classify,coverage,lineIdentity,oldVat,pairIdentity,readLine,suppliersToChoose,templateLines} from '../supabase/functions/staff-workspace-v12/etims-week-rules.mjs';
 import {choicesFor,coverageLine,createEtimsWeekUI} from '../staff-etims-week.mjs';
+import {isEtimsTask} from '../staff-task-workspace.mjs';
 const {areaForStaffAction}=await import('../supabase/functions/staff-workspace-v12/staff-access-control.mjs');
 const rd=f=>fs.readFileSync(new URL('../'+f,import.meta.url),'utf8');
 const PIN='P051234567A',OTHER='P051234567B';
@@ -70,4 +71,27 @@ test('upload, compare, choose, download, upload the filled file: each step sends
  $('#ewTemplate').onclick({target:$('#ewTemplate')});await tick();assert.deepEqual(calls.at(-1).choices,{[PIN]:'Exempt'});
  $('[data-ew-decide] select').value='Ignore';$('[data-ew-decide] input').value='Same invoice, typed late';await submit('[data-ew-decide]');assert.ok(calls.some(c=>c.action==='etims_week_resolve'&&c.row_id==='r1'&&c.decision==='Ignore'));
  file('#ewFilled [type=file]','t.xlsx');await submit('#ewFilled');assert.ok(calls.some(c=>c.action==='etims_week_filled'&&c.run_id==='run'));assert.deepEqual(opened[0][1],{selected_dataset:'Purchases',period_kind:'Week',week_start:'2027-02-15'});
+});
+
+const M=(i,x={})=>({start:`2026-${String(i).padStart(2,'0')}-01`,end:`2026-${String(i).padStart(2,'0')}-28`,open:false,label:`M${i}`,state:'VAT filed',vat:'Filed',duties:['VAT','PAYE'],cost:4,unmapped:0,vat_open:0,sales:'In',payroll:'In',bank:'In',none:[],...x});
+const Y=(dec={},x={})=>({profile:true,holds_stock:true,stock_approved:true,assets_waiting:0,matches_waiting:0,year_end:'2026-12-31',last_month:true,months:[...Array.from({length:11},(_,i)=>M(i+1)),M(12,dec)],...x});
+test('annual return: only what is really open is a warning',()=>{
+ assert.deepEqual(annualWarnings(Y()),[]);const keys=y=>annualWarnings(y).map(x=>x.key);
+ assert.deepEqual(annualWarnings(Y({vat:null,vat_open:1})).map(x=>x.text),['VAT return not filed or locked in Nexus: Dec 2026.','1 line with VAT not confirmed.']);
+ assert.deepEqual(keys(Y({vat:null,payroll:null,duties:[]},{holds_stock:false,stock_approved:false})),[]);assert.deepEqual(keys(Y({sales:null,bank:null,none:['sales','bank']})),[]);
+ assert.deepEqual(keys(Y({sales:'Waiting',cost:0},{stock_approved:false,assets_waiting:2,matches_waiting:1})),['sales_waiting','purchases','matches','stock','assets']);
+ const l=classify({lines:[line({date:'10/07/2026'}),line({invoice:'2',date:'10/06/2026'}),line({invoice:'3',date:'10/06/2026',vat:0})],recorded:[],window:{start:'2027-01-01',end:'2027-01-31',month_start:'2026-01-01'}});assert.equal(oldVat(l,'2027-01-01'),1);
+});
+test('the update opens from weeks, month ends, VAT months and annual tax tasks only',()=>{
+ const T=(task_name,period_start,period_end,template_key)=>isEtimsTask({task_name,period_start,period_end,template_key});
+ assert.ok(T('Week 2 compliance (8 to 14 Jan)'));assert.ok(T('VAT December 2026','2026-12-01','2026-12-31'));assert.ok(T('x','2027-02-01','2027-02-28','monthly-vat'));assert.ok(T('Annual Income Tax 2026','2026-01-01','2026-12-31'));
+ assert.ok(!T('VAT December 2026'));assert.ok(!T('VAT quarter','2026-10-01','2026-12-31'));assert.ok(!T('Income tax instalment','2026-12-01','2026-12-31'));assert.ok(!T('File PAYE','2026-12-01','2026-12-31'));
+});
+test('the VAT and annual screens',()=>{
+ const esc=s=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;'),u=createEtimsWeekUI({esc,openMonth(){}})._test,base={client_name:'Fictional',open:true,run:null,waiting:[],events:[],warnings:[],starts:'2026-12-01',ends:'2026-12-31',record_month:'2026-12'};
+ u.set({read:{...base,kind:'VAT',year:Y()}});assert.match(u.html(),/final month of the 2026 financial year/);assert.doesNotMatch(u.html(),/ewBack|Record the missing/);
+ const y=Y({vat:null,open:true,state:'Nothing recorded'});u.set({read:{...base,kind:'Income tax',starts:'2026-01-01',year:y,warnings:annualWarnings(y)}});assert.match(u.html(),/do not stop the return/);assert.match(u.html(),/<option value="2026-12" selected>M12<\/option><\/select>/);assert.equal(u.html().match(/<option/g).length,1);
+ u.set({read:{...base,kind:'Income tax',open:false,why:'Every month is filed.',year:Y()}});assert.match(u.html(),/Every month is filed\./);assert.match(u.html(),/Compare with Nexus/);assert.doesNotMatch(u.html(),/Download the template|Nexus has for the year<\/h3><\/section>/);
+ const wk=(label,status)=>({label,status,in_file:1}),c={file_from:'2026-01-01',file_to:'2026-06-30',to_import:{lines:1},weeks:[wk('Jan','VAT filed'),wk('Feb','VAT locked'),wk('Mar','Nothing recorded'),wk('Apr','VAT filed')]};
+ assert.match(coverageLine(c,'VAT'),/^VAT filed or locked for Jan to Feb, Apr\. .* will be added\.$/);assert.match(coverageLine(c,'Income tax',false),/need an amended return\.$/);
 });

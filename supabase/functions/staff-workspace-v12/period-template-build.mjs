@@ -62,7 +62,7 @@ function purchaseBook(book,months,client,accounts,filled=null){
   s.views=[{state:'frozen',ySplit:2}];
  }
  readFirst(book,'Purchases, four-sheet layout',[
-  ...(filled?[['This file','Made by Nexus from the eTIMS export. It holds only the invoices Nexus did not have for this client. Fill the yellow ROUTING CODE and T.B CODE cells, correct the description where it helps, and upload the file in the same week. Do not paste other weeks into it.']]:[]),
+  ...(filled?[['This file','Made by Nexus from the eTIMS export. It holds only the invoices Nexus did not have for this client. Fill the yellow ROUTING CODE and T.B CODE cells, correct the description where it helps, and upload the file in the same task. Do not paste other lines into it.']]:[]),
   ['Use','One sheet for each VAT category: 16%, 8%, 0% and Exempt. Fill the sheets that have purchases and leave the others empty. The ERP takes the VAT category from the sheet name.'],
   ['Rows 1 and 2','Row 1 names the client and the period. Row 2 holds the headings: do not change them. Purchases start on row 3.'],
   ['Description','Say what was bought, for example cement or office rent. "eTIMS purchases" says only where the invoice came from.'],

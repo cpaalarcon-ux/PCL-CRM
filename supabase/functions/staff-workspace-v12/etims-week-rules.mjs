@@ -103,3 +103,32 @@ export function templateLines(list,choices={},includeEarlier=false){
  for(const rows of Object.values(sheets))rows.sort((a,b)=>a['INVOICE DATE'].localeCompare(b['INVOICE DATE'])||a['NAME OF SUPPLIER'].localeCompare(b['NAME OF SUPPLIER']));
  return {sheets,missing:[...missing],lines:Object.values(sheets).reduce((n,r)=>n+r.length,0)};
 }
+const MONTHS=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+export const shortMonth=v=>`${MONTHS[Number(String(v).slice(5,7))-1]} ${String(v).slice(0,4)}`;
+const DONE=['Filed','Locked'];
+// How far one month has got, for the coverage table of a VAT or income tax task.
+export const monthState=m=>DONE.includes(m.vat)?`VAT ${m.vat.toLowerCase()}`:m.vat==='Submitted'?'VAT return waiting for review':m.vat?'VAT return in progress':m.cost?'Recorded, VAT not filed':'Nothing recorded';
+const listed=ms=>ms.map(m=>shortMonth(m.start)).join(', '),lines=n=>`${n} line${n===1?'':'s'}`;
+// What is still open before an annual return, from the records. Each one is a warning: a return is never held here, because the filing date is set by law.
+// A client that is not registered for VAT, has no employees or holds no stock is not asked for those records.
+const due=(m,duty)=>(m.duties||[]).includes(duty);
+export function annualWarnings(y){
+ const out=[],add=(key,text)=>out.push({key,text}),gap=(key,label,test,none=key)=>{const ms=y.months.filter(m=>test(m)&&!(m.none||[]).includes(none));if(ms.length)add(key,`${label}: ${listed(ms)}.`);},total=k=>y.months.reduce((n,m)=>n+Number(m[k]||0),0);
+ if(!y.profile)add('profile','The client has no verified tax profile, so VAT and payroll months were not checked.');
+ gap('vat','VAT return not filed or locked in Nexus',m=>due(m,'VAT')&&!DONE.includes(m.vat),'');
+ gap('sales','No sales recorded',m=>!m.sales);gap('sales_waiting','Sales waiting for approval',m=>m.sales==='Waiting','');
+ gap('purchases','No purchases or expenses recorded',m=>!m.cost);
+ gap('payroll','No payroll recorded',m=>due(m,'PAYE')&&!m.payroll);gap('payroll_waiting','Payroll waiting for approval',m=>due(m,'PAYE')&&m.payroll==='Waiting','');
+ gap('bank','No bank statement recorded',m=>!m.bank);
+ if(total('unmapped'))add('mapping',`${lines(total('unmapped'))} not mapped to an account.`);
+ if(total('vat_open'))add('vat_open',`${lines(total('vat_open'))} with VAT not confirmed.`);
+ if(y.matches_waiting)add('matches',`${y.matches_waiting} eTIMS match${y.matches_waiting===1?'':'es'} waiting for a reviewer.`);
+ if(y.holds_stock&&!y.stock_approved)add('stock','No approved stock count at the year end.');
+ if(y.assets_waiting)add('assets',`${y.assets_waiting} asset record${y.assets_waiting===1?'':'s'} not approved in the asset register.`);
+ return out;
+}
+// Lines with VAT dated more than six months before the month they would be recorded in. The preparer checks whether the VAT can still be claimed.
+export function oldVat(list,monthStart,includeEarlier=false){
+ const d=new Date(String(monthStart).slice(0,7)+'-01T00:00:00Z');d.setUTCMonth(d.getUTCMonth()-6);const limit=d.toISOString().slice(0,10);
+ return list.filter(l=>goesIn(l,includeEarlier)&&l.vat>0&&l.date<limit).length;
+}

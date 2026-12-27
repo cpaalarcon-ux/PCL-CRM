@@ -1,7 +1,7 @@
 // Weekly eTIMS update (27 Dec 2026), end to end on the real migrations and server actions with fictional data: export in, missing invoices out as a template, template through the normal upload.
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';import {createRequire} from 'node:module';import ExcelJS from 'exceljs';
 const require=createRequire(import.meta.url),{PGlite}=require(require.resolve('@electric-sql/pglite',{paths:[process.env.PCL_TEST_MODULES||process.cwd()]}));
-const {etimsWeekAction}=await import('../supabase/functions/staff-workspace-v12/etims-week-actions.ts');
+const {annualReturnWarnings,etimsWeekAction}=await import('../supabase/functions/staff-workspace-v12/etims-week-actions.ts');
 const {workbookAction}=await import('../supabase/functions/staff-workspace-v12/workbook-actions.ts');
 const root=path.resolve(import.meta.dirname,'..'),db=new PGlite(),id=()=>crypto.randomUUID(),F=id(),C=id(),C2=id(),P=id(),P2=id(),actors={},files=new Map();
 const tx=async(parts,...v)=>(await db.query(parts.reduce((s,p,i)=>s+p+(i<v.length?'$'+(i+1):''),''),v)).rows;tx.json=x=>JSON.stringify(x);tx.array=x=>'{'+x.map(v=>JSON.stringify(String(v))).join(',')+'}';
@@ -100,4 +100,41 @@ test('weekly eTIMS update: compare, decide, template, normal upload',async t=>{
  const names=new Set((await call('ASSISTANT',{action:'etims_week_read',task_id:w2})).events.map(x=>x.event));
  for(const n of ['RAW_ETIMS_UPLOADED','COVERAGE_COMPARED','DUPLICATE_FLAGGED','DUPLICATE_CORRECTED','DUPLICATE_KEPT','DUPLICATE_DELETED','UNUPDATED_TEMPLATE_DOWNLOADED'])assert.ok(names.has(n),n);
  assert.ok((await tx`select 1 from erp_private.etims_week_events where event='FILLED_TEMPLATE_UPLOADED'`).length);
+
+ // Step 2: the same update in a VAT task and in the annual income tax task. This client's year ends on 30 June, has no VAT registration at first and holds no stock.
+ const C3=id(),P3=id(),PA=actors.PARTNER.staff_id,M=actors.MANAGER.staff_id;
+ await tx`insert into erp_private.clients(client_id,company_name,kra_pin,owner_staff_id,legal_entity_type,entity_evidence,year_end_month,year_end_day,opening_balance_status,opening_balance_note,opening_balance_confirmed_by,opening_balance_confirmed_at) values(${C3},'Ziwa Fictional','P333333333C',${A},'Limited company','Certificate of incorporation sighted',6,30,'No opening balances','New company, no opening balances',${PA},now())`;await tx`insert into erp_private.client_firm_links(client_id,firm_id) values(${C3},${F})`;
+ await tx`insert into erp_private.projects(project_id,client_id,handling_firm_id,project_name,service_code,owner_staff_id,status) values(${P3},${C3},${F},'Ziwa engagement','TAX-COMP',${M},'Draft')`;await force(`update erp_private.projects set status='Active' where project_id=$1`,P3);
+ for(const r of ['SUPERVISOR','ASSISTANT'])await tx`insert into erp_private.project_assignments(project_id,staff_id,handling_firm_id,role_on_job) values(${P3},${actors[r].staff_id},${F},${r})`;
+ const task=async(name,from,to,key=null)=>{const k=id();await force(`insert into erp_private.tasks(task_id,project_id,assigned_to,task_name,period_start,period_end,template_key) values($1,$2,$3,$4,$5,$6,$7)`,k,P3,A,name,from,to,key);return k;};
+ const vatTask=await task('File VAT return · 20 Jan 2027','2026-12-01','2026-12-31','monthly-vat'),june=await task('VAT June 2027','2027-06-01','2027-06-30'),annual=await task('Prepare annual tax schedules · 31 Dec 2027','2026-07-01','2027-06-30','annual-compile'),plain=await task('Call the client','2026-12-01','2026-12-31');
+ const read=(k,role='ASSISTANT')=>call(role,{action:'etims_week_read',task_id:k}),check3=(k,d,x={})=>call('ASSISTANT',{action:'etims_week_check',task_id:k,document_id:d,confirmed_client_id:C3,...x}),put3=(name,bytes,k)=>put(name,bytes,{task:k,project:P3,client:C3});
+ await assert.rejects(()=>read(plain),/not a week, a month-end close, a VAT month or an annual tax task/);await assert.rejects(()=>read(vatTask,'INTERN'),/unavailable/);
+ let v=await read(vatTask);assert.deepEqual([v.kind,v.open,v.record_month,v.year.starts,v.year.year_end,v.year.last_month,v.year.months.length],['VAT',true,'2026-12','2026-07-01','2027-06-30',false,6]);assert.equal((await read(june)).year.last_month,true,'the last month is the client\'s own, not December');
+ const list=[[1,'Z-1','05/12/2026',1000,160],[2,'Z-2','12/08/2026',500,80],[3,'Z-3','05/01/2027',700,112],[4,'Z-4','10/03/2026',900,144]],vd=await put3('december.csv',csv(list),vatTask);
+ r=await check3(vatTask,vd);assert.deepEqual(['NEW','LATER','EARLIER_MONTH'].map(k=>r.coverage.counts[k]),[1,1,2]);assert.deepEqual([r.coverage.weeks.length,r.coverage.weeks[0].label,r.old_vat],[6,'Jul 2026',1]);
+ const load3=async(x,k,month,end)=>{const d=await put3(x.file_name,Uint8Array.from(atob(x.base64),c=>c.charCodeAt(0)),k);return as('ASSISTANT',a=>workbookAction(tx,a,{action:'workbook_commit',document_id:d,sheet_name:'16%',upload_format:'PCL-PURCHASES-1',header_row:1,vat_category:'16%',period_start:month+'-01',period_end:end,confirmed_client_id:C3},storage));};
+ const vt=await make(vd,vatTask);assert.deepEqual([vt.lines,/_2026-12_VAT\.xlsx$/.test(vt.file_name)],[1,true]);assert.equal((await load3(vt,vatTask,'2026-12','2026-12-31')).new_count,1);
+ // The annual task compares the whole year against every month, and puts what is missing in the month the preparer chose.
+ const ad=await put3('year.csv',csv(list),annual);r=await check3(annual,ad,{record_month:'2027-02'});
+ assert.deepEqual(['EXISTING','LATE','EARLIER_MONTH'].map(k=>r.coverage.counts[k]),[1,2,1]);assert.equal(r.coverage.weeks.length,12);assert.equal(r.record_month,'2027-02');
+ await assert.rejects(()=>check3(annual,ad,{record_month:'2026-06'}),/Choose a month whose return is not submitted/);
+ const at=await make(ad,annual,{record_month:'2027-02',include_earlier:true});assert.equal(at.lines,2,'a line dated before the financial year never goes in');assert.equal((await load3(at,annual,'2027-02','2027-02-28')).new_count,2);
+ // Warnings follow what the client is registered for. VAT from January 2027 only; a declared month without a bank statement is not asked for again.
+ const keys=async()=>(await read(annual)).warnings.map(x=>x.key);assert.ok((await keys()).includes('profile'));assert.ok(!(await keys()).includes('vat'));
+ await force(`insert into erp_private.client_tax_profiles(client_id,entity_type,residency,regime,obligations,effective_from,effective_to,notes,status,created_by,verified_by,verified_at) values($1,'Company','Resident','Standard','{VAT}','2027-01-01','2027-12-31','Fictional','Verified',$2,$3,now())`,C3,A,M);
+ let w=await read(annual);assert.match(w.warnings.find(x=>x.key==='vat').text,/: Jan 2027, Feb 2027, Mar 2027, Apr 2027, May 2027, Jun 2027\.$/);assert.ok(!w.warnings.some(x=>['payroll','profile'].includes(x.key)));assert.match(w.warnings.find(x=>x.key==='mapping').text,/^3 lines/);
+ await force(`insert into erp_private.source_declarations(client_id,project_id,source_key,obligation_code,period_month,declarant_name,declared_on,reason,status,recorded_by) values($1,$2,'bank','VAT','2026-07-01','Fictional director','2027-01-05','Cash only that month','Active',$3)`,C3,P3,A);
+ assert.doesNotMatch((await read(annual)).warnings.find(x=>x.key==='bank').text,/Jul 2026/);
+ // A submitted month is not offered. With the whole year closed the export is still compared, but nothing can be added.
+ const shut=(kind,from,to,status='Submitted')=>force(`insert into erp_private.tax_cases(project_id,kind,starts_on,ends_on,status,prepared_by) values($1,$2,$3,$4,$5,$6)`,P3,kind,from,to,status,A);
+ await shut('VAT','2027-02-01','2027-02-28');await assert.rejects(()=>check3(annual,ad,{record_month:'2027-02'}),/Choose a month whose return is not submitted/);assert.equal((await read(annual)).year.months[7].state,'VAT return waiting for review');
+ const cid=id();await force(`insert into erp_private.tax_cases(case_id,project_id,kind,starts_on,ends_on,status,prepared_by) values($1,$2,'Company','2026-07-01','2027-06-30','Submitted',$3)`,cid,P3,A);
+ const late=await put3('year-2.csv',csv([...list,[5,'Z-5','06/12/2026',50,8]]),annual);w=await read(annual);assert.equal(w.open,false);r=await check3(annual,late);assert.deepEqual(r.missing.map(x=>x.invoice),['Z-5']);
+ await assert.rejects(()=>make(late,annual),/needs an amendment/);
+ // The same warnings go with the annual return, are written down when it is submitted, and other returns have none.
+ const kase={case_id:cid,project_id:P3,kind:'Company',starts_on:'2026-07-01',ends_on:'2027-06-30'};
+ assert.ok((await as('ASSISTANT',()=>annualReturnWarnings(tx,kase,true))).length>3);assert.deepEqual([await annualReturnWarnings(tx,{...kase,kind:'VAT'}),await annualReturnWarnings(tx,{...kase,starts_on:'2025-12-01'})],[[],[]]);
+ const [log]=await tx`select after_values v from erp_private.audit_events where action='ANNUAL_GATE_CHECKED' and record_key=${cid}`;assert.deepEqual([log.v.period_type,log.v.actor_id,log.v.open.length>3],['ANNUAL_INCOME_TAX',A,true]);
+ const kinds=Object.fromEntries((await tx`select e.details->>'period_type' k,count(*)::int n,bool_or(e.event='ANNUAL_GATE_CHECKED') g from erp_private.etims_week_events e group by 1`).map(x=>[x.k,x.g]));assert.deepEqual(kinds,{WEEKLY:false,MONTHLY_VAT:false,ANNUAL_INCOME_TAX:true});
 });

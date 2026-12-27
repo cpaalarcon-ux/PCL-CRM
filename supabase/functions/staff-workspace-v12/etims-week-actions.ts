@@ -7,19 +7,37 @@ import {purchaseUploadProfile,purchaseUploadRows} from './purchase-upload.mjs';
 import {matchingPurchases} from './workbook-actions.ts';
 import {assertSupportedPeriod} from './supported-period.ts';
 import {buildPeriodTemplate} from './period-template-build.mjs';
-import {DECISIONS,HELD,classify,coverage,goesIn,pairIdentity,readLine,sectionValues,suppliersToChoose,templateLines} from './etims-week-rules.mjs';
+import {DECISIONS,HELD,annualWarnings,classify,coverage,goesIn,monthState,oldVat,pairIdentity,readLine,sectionValues,shortMonth,suppliersToChoose,templateLines} from './etims-week-rules.mjs';
 // Weekly eTIMS update: the export goes in under the client's week, Nexus says what it already has, staff decide the matches, and a template with only the missing invoices comes out.
 // It never adds, posts or approves a purchase. The filled template goes through the normal purchase upload, with all its checks. The database functions
-// (20270202100000_etims_week_update.sql) hold the rules and re-check who is calling.
+// (20270202100000_etims_week_update.sql and 20270203100000_etims_vat_and_annual.sql) hold the rules and re-check who is calling.
 const ACTIONS=['etims_week_read','etims_week_check','etims_week_template','etims_week_filled','etims_week_resolve','etims_week_approve'];
 const SHOWN=200;
 async function windowOf(tx:any,task:string){
- const w=(await tx`select w.project_id,w.work_period_id,w.kind,w.week_no,w.starts::text,w.ends::text,w.month_start::text,w.month_end::text,w.open,w.why,w.alone,p.client_id,p.handling_firm_id,c.company_name,c.kra_pin
+ const w=(await tx`select w.project_id,w.work_period_id,w.kind,w.week_no,w.starts::text,w.ends::text,w.month_start::text,w.month_end::text,w.open,w.why,w.alone,p.client_id,p.handling_firm_id,c.company_name,c.kra_pin,c.year_end_month,c.year_end_day,(now() at time zone 'Africa/Nairobi')::date::text today
   from erp_private.etims_window(${task}::uuid) w join erp_private.projects p using(project_id) join erp_private.clients c using(client_id)`)[0];
- if(!w)fail(403,'This week is unavailable to your account.');return w;
+ if(!w)fail(403,'This task is unavailable to your account, or it is not a week, a month-end close, a VAT month or an annual tax task.');return w;
+}
+// The financial year the month belongs to, by the client's own year end. A VAT task shows it up to its own month; an annual task shows all of it.
+async function yearOf(tx:any,w:any){
+ if(!['VAT','Income tax'].includes(w.kind))return null;
+ const [f]=await tx`select erp_private.client_financial_year_start(${w.starts}::date,${w.year_end_month||12}::int,${w.year_end_day||31}::int)::text s`;
+ const start=w.kind==='VAT'?f.s:w.starts,d=new Date(start+'T00:00:00Z');d.setUTCFullYear(d.getUTCFullYear()+1);d.setUTCDate(d.getUTCDate()-1);
+ const end=w.ends,yearEnd=w.kind==='VAT'?d.toISOString().slice(0,10):w.ends;
+ const y=(await tx`select erp_private.etims_year(${w.project_id}::uuid,${start}::date,${end}::date) y`)[0].y;
+ return {...y,year_end:yearEnd,last_month:w.ends.slice(0,7)===yearEnd.slice(0,7),months:y.months.map((m:any)=>({...m,label:shortMonth(m.start),state:monthState(m)}))};
+}
+// An annual task records what is missing in one month that is still open: the one the preparer picks, otherwise the latest that has started.
+function recordIn(w:any,year:any,asked:any){
+ if(w.kind!=='Income tax')return {start:w.starts,end:w.ends,month_start:w.month_start};
+ // With every month closed the export is still compared, to show what an amended return would need. Nothing can be added.
+ if(!w.open)return {start:year.months.at(-1).start,end:year.months.at(-1).end,month_start:w.starts};
+ const open=year.months.filter((m:any)=>m.open),m=asked?open.find((x:any)=>x.start.slice(0,7)===String(asked).slice(0,7)):open.filter((x:any)=>x.start<=w.today).at(-1)||open[0];
+ if(!m)fail(400,'Choose a month whose return is not submitted, locked or filed.');
+ return {start:m.start,end:m.end,month_start:w.starts};
 }
 // Every purchase line of the export: the eTIMS or iTax export itself, or the KRA purchase sections F, G, H and I in a ZIP.
-async function readExport(bytes:Uint8Array,name:string,own:string){
+export async function readExport(bytes:Uint8Array,name:string,own:string){
  const first:any=await readSourceSheet(bytes,name,null,{preferPurchases:true}),lines:any[]=[],seen=new Set<string>();
  for(const info of first.sheets.filter((s:any)=>!s.unsupported)){
   if(seen.has(info.name))continue;seen.add(info.name);if(seen.size>30)fail(400,'This file has too many sheets. Upload the eTIMS purchase export alone.');
@@ -39,7 +57,7 @@ async function readExport(bytes:Uint8Array,name:string,own:string){
  if(own)for(const l of lines)if(l.pin===own)Object.assign(l,{band:null,problem:'The supplier PIN is this client\'s own PIN. This may be a sales export.'});
  return lines;
 }
-async function compare(tx:any,w:any,documentId:string,storage:any){
+async function compare(tx:any,w:any,documentId:string,storage:any,window:any){
  const d=(await tx`select document_id,file_name,object_key,file_removed_at from erp_private.documents where document_id=${documentId} and project_id=${w.project_id} and deleted_at is null and archived_at is null`)[0];
  if(!d)fail(403,'Upload the eTIMS export in this client\'s week first.');
  const stored=d.file_removed_at?null:await storage.download(d.object_key);if(!stored||stored.error||!stored.data)fail(404,'The stored export is unavailable. Upload it again.');
@@ -48,20 +66,21 @@ async function compare(tx:any,w:any,documentId:string,storage:any){
  const keys=lines.map((l:any,i:number)=>({source_row:i,supplier_pin:l.pin,invoice:l.invoice})).filter((k:any)=>k.supplier_pin&&k.invoice);
  for(let i=0;i<keys.length;i+=5000)for(const hit of await tx`select source_row from erp_private.purchase_reference_conflicts(${w.project_id}::uuid,${tx.json(keys.slice(i,i+5000))}::jsonb)`)others.add(Number(hit.source_row));
  const decisions=new Map<string,any>((await tx`select decision_id,pair_key,decision,status,reason from erp_private.etims_duplicate_decisions where client_id=${w.client_id} and status<>'Refused'`).map((r:any)=>[r.pair_key,r]));
- const list=classify({lines,recorded:recorded.map((r:any)=>({...r,_period_start:r._period_start instanceof Date?r._period_start.toISOString().slice(0,10):r._period_start})),others,decisions,window:{start:w.starts,end:w.ends,month_start:w.month_start}});
+ const list=classify({lines,recorded:recorded.map((r:any)=>({...r,_period_start:r._period_start instanceof Date?r._period_start.toISOString().slice(0,10):r._period_start})),others,decisions,window});
  return {document:d,list};
 }
 async function recordRun(tx:any,task:string,documentId:string,c:any){
  return (await tx`select erp_private.etims_week_record(${task}::uuid,${documentId}::uuid,${c.file_from}::date,${c.file_to}::date,${tx.json(c.counts)}::jsonb) id`)[0].id;
 }
-async function weeksOf(tx:any,w:any){
+async function weeksOf(tx:any,w:any,year:any){
+ if(year)return year.months.map((m:any)=>({label:m.label,start:m.start,end:m.end,status:m.state}));
  const weeks=(await tx`select week_no,window_start::text,window_end::text,status from erp_private.work_period_weeks where work_period_id=${w.work_period_id} order by week_no`).map((x:any)=>({label:'Week '+x.week_no,start:x.window_start,end:x.window_end,status:x.status})),last=weeks.at(-1)?.end;
  if(last&&last<w.month_end){const d=new Date(last+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+1);weeks.push({label:'Month end',start:d.toISOString().slice(0,10),end:w.month_end,status:'With the month-end close'});}
  return weeks;
 }
 const small=(l:any)=>({index:l.index,sheet:l.sheet,source_row:l.source_row,pin:l.pin,party:l.party,date:l.date,invoice:l.invoice,net:l.net==null?null:l.net/100,vat:l.vat==null?null:l.vat/100,rate:l.rate||l.band,status:l.status,reason:l.reason||null});
-async function result(tx:any,w:any,task:string,documentId:string,found:any){
- const {list,document}=found,c=coverage(list,await weeksOf(tx,w)),run=await recordRun(tx,task,documentId,c),held=list.filter((l:any)=>HELD.includes(l.status)),shown=held.slice(0,SHOWN);
+async function result(tx:any,w:any,task:string,documentId:string,found:any,window:any){
+ const year=await yearOf(tx,w),{list,document}=found,c=coverage(list,await weeksOf(tx,w,year)),run=await recordRun(tx,task,documentId,c),held=list.filter((l:any)=>HELD.includes(l.status)),shown=held.slice(0,SHOWN);
  const ids=shown.map((l:any)=>l.recorded?.row_id).filter(Boolean),states=ids.length?new Map((await tx`select x.id,erp_private.purchase_line_state(x.id) s from unnest(${tx.array(ids)}::uuid[]) x(id)`).map((r:any)=>[r.id,r.s])):new Map();
  const choose=suppliersToChoose(list,true),pins=choose.map((s:any)=>s.pin);
  // The category a colleague last confirmed for this supplier is offered, never applied by itself.
@@ -70,7 +89,19 @@ async function result(tx:any,w:any,task:string,documentId:string,found:any){
  const compared=list.filter((l:any)=>l.status!=='PROBLEM').length,elsewhere=c.counts.OTHER_CLIENT;
  return {ok:true,run_id:run,document_id:documentId,file_name:document.file_name,coverage:c,held:shown.map((l:any)=>({...small(l),recorded:l.recorded?{...l.recorded,state:states.get(l.recorded.row_id)||null}:null,decision:l.decision?{decision:l.decision.decision,status:l.decision.status,reason:l.decision.reason}:null})),held_total:held.length,
   problems:list.filter((l:any)=>l.status==='PROBLEM').slice(0,SHOWN).map(small),suppliers:choose.map((s:any)=>({...s,open:list.some((l:any)=>l.pin===s.pin&&goesIn(l)&&l.band==='No VAT'&&!l.rate),last:last.get(s.pin)||null})),
+  record_month:window.start.slice(0,7),old_vat:oldVat(list,window.start,w.kind!=='Income tax'),missing:w.open?[]:list.filter((l:any)=>goesIn(l)).slice(0,SHOWN).map(small),year,warnings:w.kind==='Income tax'?await noted(tx,run,year):[],
   wrong_client:elsewhere>=5&&elsewhere*2>compared};
+}
+async function noted(tx:any,run:string,year:any){const list=annualWarnings(year);await tx`select erp_private.etims_annual_checked(${run}::uuid,null,${tx.json(list.map((x:any)=>x.text))}::jsonb)`;return list;}
+// The same check for the annual return itself: read when it is previewed, written down when it is submitted. It never holds the return.
+export async function annualReturnWarnings(tx:any,c:any,submitted=false){
+ if(!['Company','Partnership','Individual'].includes(c.kind))return [];
+ const day=(v:any)=>v instanceof Date?v.toISOString().slice(0,10):String(v).slice(0,10),from=day(c.starts_on),to=day(c.ends_on);
+ // A first return can cover more than a year. It is never held up by a check made for one year.
+ if((Date.parse(to)-Date.parse(from))/864e5>400)return [];
+ const list=annualWarnings((await tx`select erp_private.etims_year(${c.project_id}::uuid,${from}::date,${to}::date) y`)[0].y);
+ if(submitted)await tx`select erp_private.etims_annual_checked(null,${c.case_id}::uuid,${tx.json(list.map((x:any)=>x.text))}::jsonb)`;
+ return list;
 }
 export async function etimsWeekAction(tx:any,a:any,p:any,storage:any):Promise<any>{
  if(!ACTIONS.includes(p.action))return undefined;
@@ -88,14 +119,16 @@ export async function etimsWeekAction(tx:any,a:any,p:any,storage:any):Promise<an
   const run=(await tx`select r.run_id,r.document_id,d.file_name,r.uploaded_at from erp_private.etims_week_runs r join erp_private.documents d using(document_id) where r.task_id=${task} and d.deleted_at is null and d.archived_at is null order by r.uploaded_at desc limit 1`)[0]||null;
   const waiting=await tx`select d.decision_id,d.decision,d.reason,d.line,d.recorded,d.decided_at,d.decided_by=${a.staff_id} mine,erp_private.staff_name(d.decided_by) decided_by_name from erp_private.etims_duplicate_decisions d where d.project_id=${w.project_id} and d.status='Waiting' order by d.decided_at limit 200`;
   const events=await tx`select e.event,e.details,e.reason,e.at,erp_private.staff_name(e.actor_id) actor from erp_private.etims_week_events e join erp_private.etims_week_runs r using(run_id) where r.task_id=${task} order by e.event_id desc limit 50`;
-  return {ok:true,task_id:task,project_id:w.project_id,client_id:w.client_id,firm_id:w.handling_firm_id,client_name:w.company_name,client_pin:w.kra_pin,kind:w.kind,week_no:w.week_no,starts:w.starts,ends:w.ends,month_start:w.month_start,open:w.open,why:w.why,run,waiting,events,reviewer:['PARTNER','MANAGER','SUPERVISOR'].includes(a.category_code),alone:w.alone};
+  const year=await yearOf(tx,w),window=w.open?recordIn(w,year,null):null;
+  return {ok:true,year,warnings:w.kind==='Income tax'?annualWarnings(year):[],record_month:window?.start.slice(0,7)||null,task_id:task,project_id:w.project_id,client_id:w.client_id,firm_id:w.handling_firm_id,client_name:w.company_name,client_pin:w.kra_pin,kind:w.kind,week_no:w.week_no,starts:w.starts,ends:w.ends,month_start:w.month_start,open:w.open,why:w.why,run,waiting,events,reviewer:['PARTNER','MANAGER','SUPERVISOR'].includes(a.category_code),alone:w.alone};
  }
- if(!w.open)fail(400,w.why||'This week is closed.');
- await assertSupportedPeriod(tx,w.client_id,w.starts);
- const documentId=uuid(p.document_id),found:any=await compare(tx,w,documentId,storage);
+ if(!w.open&&!(w.kind==='Income tax'&&p.action==='etims_week_check'))fail(400,w.why||'This week is closed.');
+ const window=recordIn(w,w.kind==='Income tax'?await yearOf(tx,w):null,p.record_month);
+ await assertSupportedPeriod(tx,w.client_id,window.start);
+ const documentId=uuid(p.document_id),found:any=await compare(tx,w,documentId,storage,window);
  if(p.action==='etims_week_check'){
   if(p.confirmed_client_id!==w.client_id)fail(400,'Confirm that this export belongs to this client. The file does not name the buyer.');
-  return result(tx,w,task,documentId,found);
+  return result(tx,w,task,documentId,found,window);
  }
  const run=await recordRun(tx,task,documentId,coverage(found.list,[]));
  if(p.action==='etims_week_resolve'){
@@ -104,14 +137,14 @@ export async function etimsWeekAction(tx:any,a:any,p:any,storage:any):Promise<an
   if(l.decision)fail(409,'This line is already waiting for a reviewer.');
   const {pin,party,date,invoice,net,vat,band}=l,line={pin,party,date,invoice,net:net/100,vat:vat/100,rate:l.rate||band};
   const [r]=await tx`select erp_private.etims_duplicate_decide(${run}::uuid,${uuid(p.row_id)}::uuid,${pairIdentity(l,l.recorded.row_id)},${tx.json(line)}::jsonb,${tx.json(l.recorded)}::jsonb,${decision},${text(p.reason,1000)}) s`;
-  return {...await result(tx,w,task,documentId,await compare(tx,w,documentId,storage)),decided:r.s};
+  return {...await result(tx,w,task,documentId,await compare(tx,w,documentId,storage,window),window),decided:r.s};
  }
- const early=p.include_earlier===true,given=p.choices&&typeof p.choices==='object'?p.choices:{},t=templateLines(found.list,given,early);
+ const early=p.include_earlier===true&&w.kind!=='Income tax',given=p.choices&&typeof p.choices==='object'?p.choices:{},t=templateLines(found.list,given,early);
  if(t.missing.length)fail(400,`Choose 0% or Exempt for ${t.missing.length} supplier${t.missing.length===1?'':'s'} first: ${t.missing.slice(0,5).join(', ')}${t.missing.length>5?' and others':''}.`);
- if(!t.lines)fail(400,'There is nothing to add: Nexus already has every line of this file up to the end of this week, or the rest is waiting for a decision.');
+ if(!t.lines)fail(400,'There is nothing to add: Nexus already has every line of this file up to the end of the period, or the rest is waiting for a decision.');
  const accounts=await tx`select code,name,route,category_code from erp_private.account_catalog where status='Active' and not is_legacy and route in (1,2,3) order by category_code,code`;
- const name=w.kind==='Week'?`Week_${w.week_no}`:'Month_end',bytes=await buildPeriodTemplate(ExcelJS,{kind:'purchases',months:[w.month_start.slice(0,7)],client:{name:w.company_name,pin:w.kra_pin},accounts,filled:{label:`${w.starts} TO ${w.ends}`,sheets:t.sheets}});
+ const name=w.kind==='Week'?`Week_${w.week_no}`:w.kind==='Close'?'Month_end':w.kind==='VAT'?'VAT':'Income_tax',month=window.start.slice(0,7),bytes=await buildPeriodTemplate(ExcelJS,{kind:'purchases',months:[month],client:{name:w.company_name,pin:w.kra_pin},accounts,filled:{label:w.kind==='Income tax'?`${w.starts} TO ${w.ends}, RECORDED IN ${shortMonth(window.start).toUpperCase()}`:`${w.starts} TO ${w.ends}`,sheets:t.sheets}});
  let s='';for(let i=0;i<bytes.length;i+=16384)s+=String.fromCharCode(...bytes.subarray(i,i+16384));
- await tx`select erp_private.etims_week_log(${run}::uuid,'UNUPDATED_TEMPLATE_DOWNLOADED',${tx.json({lines:t.lines,from:w.starts,to:w.ends,earlier_months:early})}::jsonb)`;
- return {ok:true,run_id:run,lines:t.lines,file_name:`${String(w.company_name).replace(/[^A-Za-z0-9]+/g,'_').replace(/^_|_$/g,'').slice(0,50)}_Purchases_to_code_${w.month_start.slice(0,7)}_${name}.xlsx`,mime_type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',base64:btoa(s)};
+ await tx`select erp_private.etims_week_log(${run}::uuid,'UNUPDATED_TEMPLATE_DOWNLOADED',${tx.json({lines:t.lines,from:w.starts,to:w.ends,earlier_months:early,recorded_in:month})}::jsonb)`;
+ return {ok:true,run_id:run,lines:t.lines,file_name:`${String(w.company_name).replace(/[^A-Za-z0-9]+/g,'_').replace(/^_|_$/g,'').slice(0,50)}_Purchases_to_code_${month}_${name}.xlsx`,mime_type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',base64:btoa(s)};
 }
