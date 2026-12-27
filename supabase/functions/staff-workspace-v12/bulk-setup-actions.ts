@@ -9,7 +9,10 @@ import {clientChartAction,outstandingFor} from './client-chart.ts';
 import {engagementAction} from './engagement-actions.ts';
 import {clientSetupReviewAction} from './client-setup-review-actions.ts';
 import {SECTION_CODES} from './setup-review-rules.mjs';
-import {assign} from './workspace-actions.ts';
+import {assign,workspaceAction} from './workspace-actions.ts';
+import {allowedObligations} from './obligation-check-actions.ts';
+import {obligations as PROJECT_OBLIGATIONS} from './workspace-rules.mjs';
+import {projectNeeds,duplicateProject} from './onboarding-match-rules.mjs';
 import {loadStages} from './onboarding-run-actions.ts';
 import {improvementAction} from './improvement-actions.ts';
 import {activityFromSetupFacts} from './onboarding-activity-rules.mjs';
@@ -84,23 +87,53 @@ async function prepareFromRecords(tx:any,a:any,common:any,row:any,stage:string|u
  });
  return result(r);
 }
+// A client's draft project for one service. Everything that stands in the way is listed at once, and a second project for the same service is never made.
+async function draftProject(tx:any,a:any,common:any,row:any,keep:boolean){
+ const cid=row.input.client_id,f:any=await firmFor(tx,row);
+ if(keep)await tx`select pg_advisory_xact_lock(hashtextextended(${cid+':'+common.service_code+':setup'},0))`;
+ const svc=(await tx`select service_name from erp_private.services where service_code=${common.service_code} and is_active`)[0];if(!svc)return {ok:false,reason:'Choose an active service.'};
+ const projects=await tx`select * from erp_private.client_service_projects(${cid}::uuid,${common.service_code})`;
+ const twice=duplicateProject(projects,svc.service_name);if(twice)return {ok:false,reason:twice};
+ const client=(await tx`select legal_structure,legal_entity_type,entity_evidence,year_end_month,year_end_day,erp_private.client_classification_pending(client_id) pending,
+  exists(select 1 from erp_private.client_chart_versions v where v.client_id=c.client_id and v.status='Approved' and v.entity_type=c.legal_entity_type) chart,
+  exists(select 1 from erp_private.client_chart_versions v where v.client_id=c.client_id and v.status='Draft') chart_waiting,
+  (select x.follow_up_on::text from erp_private.client_chart_provisional x where x.client_id=c.client_id and x.status='Open' order by x.approved_at desc limit 1) provisional
+  from erp_private.clients c where c.client_id=${cid}`)[0];
+ const needs=[...(f.problem?[String(f.problem).replace(/\.$/,'').replace(/^This client/,'the client')]:[]),...projectNeeds({client,pending:client.pending,chart:client.chart,chart_waiting:client.chart_waiting})];
+ if(needs.length)return {ok:false,reason:'Not eligible yet: '+needs.join('; ')+'.'};
+ const tax=common.service_code==='TAX-COMP';
+ // Only the taxes the client's verified profile supports for the whole period are scheduled. The others are added on the project once the profile is verified.
+ const allowed=tax?await allowedObligations(tx,cid,common.starts_on,common.ends_on):new Set<string>(),taxes=PROJECT_OBLIGATIONS.filter((o:string)=>allowed.has(o));
+ const r=await attempt(tx,keep,t=>workspaceAction(t,a,{action:'project_save',client_id:cid,firm_id:f.firm,service_code:common.service_code,frequency:common.frequency||(tax?'Monthly':'Once-off'),pack:tax?'Tax Compilation':'General',starts_on:common.starts_on,ends_on:common.ends_on,obligations:taxes,assigned_to:row.input.responsible_staff,reviewer_id:row.input.reviewer_staff,enabled:true}));
+ if(!r.ok)return r;
+ const before=await outstandingFor(tx,cid,common.starts_on),notes=[keep?'Draft project created':'Eligible',tax?(taxes.length?`tax work: ${taxes.join(', ')}`:'no tax work scheduled until the tax profile is verified'):null,client.provisional?`the chart is provisional, follow up by ${client.provisional}`:null,projects.length?'an archived project for this service is kept as it is':null,before.length?`still outstanding: ${before.map((x:any)=>x.label).join('; ')}`:null];
+ return {ok:true,out:{record_ref:String(r.out?.project_id||''),note:notes.filter(Boolean).join('. ').replace(/\. ([a-z])/g,(_:string,c:string)=>'. '+c.toUpperCase())+'.'}};
+}
 async function runRow(tx:any,a:any,common:any,row:any,keep:boolean){
  if(row.problem)return {ok:false,reason:row.problem};
  const c=(await tx`select client_id,company_name from erp_private.clients where client_id=${row.input.client_id} and deleted_at is null`)[0];
  if(!c){row.client_label='Client '+String(row.input.client_id).slice(0,8);row.client_id=null;return {ok:false,reason:'This client is unavailable to your account.'};}
  row.client_label=c.company_name;
+ if(common.operation==='PROJECT_DRAFT')return draftProject(tx,a,common,row,keep);
  if(common.operation==='ENGAGEMENT'){
   const f=await firmFor(tx,row);if((f as any).problem)return {ok:false,reason:(f as any).problem};
-  const base={client_id:c.client_id,firm_id:(f as any).firm,template_id:common.template_id,service_code:common.service_code,period_start:common.period_start,period_end:common.period_end,scope:common.scope,responsible_staff:row.input.responsible_staff,reviewer_staff:row.input.reviewer_staff,exclusions:[]};
+  // The service goes on the client's open project for it when there is one. A second project is not made.
+  if(keep)await tx`select pg_advisory_xact_lock(hashtextextended(${c.client_id+':'+common.service_code+':setup'},0))`;
+  const mine=(await tx`select * from erp_private.client_service_projects(${c.client_id}::uuid,${common.service_code})`).filter((x:any)=>x.status!=='Archived'&&x.handling_firm_id===(f as any).firm);
+  if(mine.length>1)return {ok:false,reason:`This client already has ${mine.length} open projects for this service. Set it up on the right one from the client’s own screen.`};
+  if(mine.length&&!mine[0].can_open)return {ok:false,reason:'This client already has a project for this service that your account cannot open. No second project is made.'};
+  const base={client_id:c.client_id,firm_id:(f as any).firm,template_id:common.template_id,service_code:common.service_code,period_start:common.period_start,period_end:common.period_end,scope:common.scope,project_id:mine[0]?.project_id||null,responsible_staff:row.input.responsible_staff,reviewer_staff:row.input.reviewer_staff,exclusions:[]};
+  // The client set-up and the approved chart are needed in every case, also when the service goes on a project the client already has.
+  const ready=async()=>attempt(tx,false,async t=>{await requireProjectSetup(t,c.client_id);await requireRightChart(t,c.client_id,'setting up this service');});
   if(!keep){
    // The plan is the read-only half of the same checks the apply makes again before it writes.
    const r=await attempt(tx,false,t=>serviceTemplateAction(t,a,{action:'engagement_setup_plan',...base}));
    if(!r.ok)return r;
    const plan=r.out?.plan;if(!plan||plan.problems?.length)return {ok:false,reason:plan?.problems?.[0]||'The set-up has a problem.'};
-   // The apply also makes a new project for the service; the same two checks run here so the preview does not promise what the apply would refuse.
-   const g=await attempt(tx,false,async t=>{await requireProjectSetup(t,c.client_id);await requireRightChart(t,c.client_id,'setting up this service');});if(!g.ok)return g;
-   return {ok:true,out:{note:`${plan.create.length} task${plan.create.length===1?'':'s'} would be created`+(plan.warnings?.length?`; ${plan.warnings.length} warning${plan.warnings.length===1?'':'s'}: ${plan.warnings[0]}`:'')}};
+   const g=await ready();if(!g.ok)return g;
+   return {ok:true,out:{note:(mine.length?`On the existing project “${mine[0].project_name}”. `:'')+`${plan.create.length} task${plan.create.length===1?'':'s'} would be created`+(plan.warnings?.length?`; ${plan.warnings.length} warning${plan.warnings.length===1?'':'s'}: ${plan.warnings[0]}`:'')}};
   }
+  const g=await ready();if(!g.ok)return g;
   const r=await attempt(tx,true,t=>serviceTemplateAction(t,a,{action:'engagement_setup_apply',...base,confirm:true}));
   if(!r.ok)return r;
   const o=r.out||{};return {ok:true,out:{record_ref:String(o.setup_id||''),note:o.released?`${o.tasks_created||0} task${o.tasks_created===1?'':'s'} created`:'Waiting: '+(o.waiting_reason||'the project is not ready for tasks yet')}};
@@ -193,7 +226,8 @@ export async function bulkSetupAction(tx:any,a:any,p:any):Promise<any>{
    from erp_private.clients c where c.deleted_at is null and c.service_status='Active' and c.record_status<>'Archived' order by c.company_name`;
   const templates=await tx`select t.template_id,t.template_code,t.version,t.name,(select d.effective_from::text from erp_private.service_template_dates d where d.template_id=t.template_id order by d.recorded_at desc,d.date_id desc limit 1) effective_from,(select d.last_reviewed::text from erp_private.service_template_dates d where d.template_id=t.template_id order by d.recorded_at desc,d.date_id desc limit 1) last_reviewed,coalesce((select json_agg(json_build_object('service_code',s.service_code,'service_name',v.service_name) order by s.service_code) from erp_private.service_template_services s join erp_private.services v using(service_code) where s.template_id=t.template_id),'[]'::json) services from erp_private.service_templates t where t.status='Approved' order by t.template_code`;
   const staff=await tx`select staff_id,full_name,category_code,firm_id from erp_private.assignment_candidates()`;
-  return {operations:Object.entries(OPERATIONS).map(([code,label])=>({code,label})),max_rows:MAX_ROWS,clients,templates,staff,returns:RETURN_CODES.map((c:string)=>({return_code:c,label:RETURNS[c as keyof typeof RETURNS].label})),
+  const services=await tx`select service_code,service_name from erp_private.services where is_active order by service_name`;
+  return {services,operations:Object.entries(OPERATIONS).map(([code,label])=>({code,label})),max_rows:MAX_ROWS,clients,templates,staff,returns:RETURN_CODES.map((c:string)=>({return_code:c,label:RETURNS[c as keyof typeof RETURNS].label})),
    note:'Each client is checked on its own. Clients that pass are set up through the same rules as a single client; the others are listed with the reason. Nothing is approved or posted.'};
  }
  if(p.action==='bulk_setup_runs_read'){

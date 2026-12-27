@@ -37,7 +37,7 @@ import {createSetupPipelineUI} from './staff-setup-pipeline.mjs?v=20261125-pipe-
 import {createMonthWorkUI} from './staff-month-work.mjs?v=20270204-month-v9';
 import {createMonthJournalsUI} from './staff-month-journals.mjs?v=20270204-v1';
 import {createEtimsWeekUI} from './staff-etims-week.mjs?v=20270203-v2';
-import {createImprovementUI} from './staff-improvements.mjs?v=20261119-drafts2-v1&nostock=20261211&itax=1&returns=1&addr=1&onb=20261209-onb&screen=20261211-v1&team=20261212-v2&bulk=20261126-v1&names=20261127-v1&min=20261127-v1&screen=20261127-v1&ready=20261127-v1&charts=20261128-v1&letters=20261128-v1&ops=20261128-v1&run=20261128-v3&batch=20261128-v1&accept=20261128-v1&glance=20261130-v5&setup=20261130-v2&clientqueue=20261130-v1&subopt=20261130-v2&listtransfer=2&setupassignments=1&intake=1&activity-review=1&readiness=1&monthly-tax=1&self-approval=1&provisional=1';
+import {createImprovementUI} from './staff-improvements.mjs?v=20261119-drafts2-v1&nostock=20261211&itax=1&returns=1&addr=1&onb=20261209-onb&screen=20261211-v1&team=20261212-v2&bulk=20261126-v1&names=20261127-v1&min=20261127-v1&screen=20261127-v1&ready=20261127-v1&charts=20261128-v1&letters=20261128-v1&ops=20261128-v1&run=20261128-v3&batch=20261128-v1&accept=20261128-v1&glance=20261130-v5&setup=20261130-v2&clientqueue=20261130-v1&subopt=20261130-v2&listtransfer=2&setupassignments=1&intake=1&activity-review=1&readiness=1&monthly-tax=1&self-approval=1&provisional=1&onboarding-match=1';
 import {createProcedureUI} from './staff-procedures.mjs?v=20261121-folder-v1';
 import {workspaceRoute,taskWorkspace} from './staff-task-workspace.mjs?v=20261119-nav-v1&rev=20261119-2904&single=20261125-v1&tax=1&codes=1&more=1&etims=2';
 import {workspaceContext,workspaceRecordMatches,workspaceScopeHash,switchesWorkspaceSection} from './staff-workspace-navigation.mjs?v=20261125-v1&tax=1';
@@ -707,11 +707,11 @@ function clients(){
   <summary>Client setup tools</summary>
   <div class="client-tools-grid">
    <section><h3>Import and confirm</h3><div class="actions">
-    ${leaderView?'<button type="button" data-suite="import-clients">Import clients from Excel</button><button type="button" data-setup-import>Import activities and year-ends</button><button type="button" data-setup-confirm-list>Confirm activities and year-ends</button>':''}
+    ${leaderView?'<button type="button" data-suite="import-clients">Import clients from Excel</button><button type="button" data-v3="onboarding-match">Match an onboarding workbook</button><button type="button" data-setup-import>Import activities and year-ends</button><button type="button" data-setup-confirm-list>Confirm activities and year-ends</button>':''}
     <button type="button" data-onboarding-batches>Review imported client batches</button>${leaderView?'':addClientButton(data,'tools')}
    </div></section>
    <section><h3>Review and approve</h3><div class="actions">
-    <button type="button" data-v3="setup-bulk">Send set-up for approval</button>${reviewTools}
+    <button type="button" data-v3="outstanding-items">Outstanding items</button><button type="button" data-v3="setup-bulk">Send set-up for approval</button>${reviewTools}
    </div></section>
    ${leaderView?`<section><h3>KYC and engagement letters</h3><div class="actions">${addClientButton(data,'tools')}
 
