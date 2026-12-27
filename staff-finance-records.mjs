@@ -66,6 +66,7 @@ export function shareMessage(kind,{number,clientName,contactName,firmName,amount
   const subject=`Tax position report from ${firmName}`;
   return {subject,body:`${greeting}\n\nPlease find attached your tax position report ${number}. Period covered: ${period}.${provisional?' The figures are provisional and may change when the period is completed.':''} It shows your stock and profit, VAT, payroll taxes and what is still to be filed or paid.${sign}`};
  }
+ if(kind==='statement')return {subject:`Statement of account from ${firmName}`,body:`${greeting}\n\nPlease find attached your statement of account to ${date}. If you have already paid an amount that is not shown, please send us the payment reference.${sign}`};
  const subject=`Payment receipt ${number} from ${firmName}`;
  return {subject,body:`${greeting}\n\nThank you for your payment of ${money(amount)}${date?` received on ${date}`:''}${invoiceNumber?` against invoice ${invoiceNumber}`:''}${method?` by ${method}`:''}${reference?` (reference ${reference})`:''}. Your receipt ${number} is attached.${sign}`};
 }

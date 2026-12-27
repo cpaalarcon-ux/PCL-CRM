@@ -1,6 +1,7 @@
 import {letterPdf,letterDetails} from './letter-pdf.mjs';
 import {explainTag,listTimings} from './workspace-read-profile.mjs';
 import {invoicePdf,invoiceTotals,receiptPdf,statementPdf,executiveFileName} from './invoice-pdf.mjs';
+import {XLSX,heldRows,invoiceFacts,reportFilters,workbook} from './billing-reports.ts';
 import {invoicePreviousOutstanding,invoicePaymentSummary} from './invoice-payment-summary.mjs';
 import {automaticBreakMinutes,lateClockIn} from './attendance-rules.mjs';
 import {fail,text,uuid,choice,date,revision} from './validation.mjs';
@@ -42,6 +43,24 @@ function selfReview(a:any,preparers:any[],p:any,step:string){
 async function financial(tx:any,pid:string,write=false){one(await tx`select project_id from erp_private.projects where project_id=${pid} and erp_private.finance_allowed(project_id,${write})`);}
 // Access to an invoice or a record made against it: through its project, or through its client and firm when it has none.
 export async function billing(tx:any,r:any,write=false){if(r.project_id)return financial(tx,r.project_id,write);if(!one(await tx`select erp_private.billing_allowed(null::uuid,${r.client_id}::uuid,${r.firm_id}::uuid,${write}) as ok`).ok)fail(403,'This record is not available to your account.');}
+// Only the invoices still owed on a date, or only those settled by it: the same rows as the invoice report.
+async function invoiceStatement(tx:any,p:any,view:string,client:string,firm:string|null,from:string,to:string){
+ const on=to>today()?today():to,open=view==='Open invoices',f=await reportFilters(tx,{client_id:client,firm_id:firm||undefined,as_at:on,...(open?{}:{from,to})});
+ const list=(await invoiceFacts(tx,f)).filter((r:any)=>open?r.balance>0:r.balance<=0).sort((x:any,y:any)=>x.doc_date.localeCompare(y.doc_date)||x.reference.localeCompare(y.reference)),held=round((await heldRows(tx,f)).reduce((s:number,x:any)=>s+Number(x.balance),0));
+ const total=(k:string)=>round(list.reduce((s:number,r:any)=>s+Number(r[k]),0)),rows=list.map((r:any)=>({date:r.doc_date,due_date:r.due_date,firm_id:r.firm_id,firm_code:r.firm_code,reference:r.reference,description:r.service,total:r.total,settled:round(r.total-r.balance),balance:r.balance,settlement:r.settlement,days_overdue:r.days_overdue}));
+ const result={view,as_at:on,currency:'KES',rows,invoiced:total('total'),closing:total('balance'),overdue:round(list.filter((r:any)=>r.days_overdue>0).reduce((s:number,r:any)=>s+r.balance,0)),advances_held:held,net_after_advances:round(total('balance')-held)};
+ if(!p.output)return result;
+ const c=one(await tx`select company_name,kra_pin from erp_private.clients where client_id=${client}`),span=open?[on,on]:[from,to],name=executiveFileName(open?'OPEN INVOICES':'PAID INVOICES','',c.company_name,span[0],span[1]);
+ if(p.output==='xlsx')return {file_name:name.replace(/\.pdf$/i,'')+'.xlsx',mime_type:XLSX,base64:await workbook(view,[c.company_name,open?`Balances as at ${on}`:`Invoices dated ${from} to ${to}, settled by ${on}`],
+  [{key:'firm_code',label:'Firm'},{key:'date',label:'Invoice date',type:'date'},{key:'due_date',label:'Due date',type:'date'},{key:'reference',label:'Invoice'},{key:'description',label:'Service'},{key:'total',label:'Invoice total',type:'money',sum:true},{key:'settled',label:'Settled',type:'money',sum:true},{key:'balance',label:'Balance',type:'money',sum:true},{key:'settlement',label:'Settlement'},{key:'days_overdue',label:'Days overdue',type:'number'}],rows,open?[[],['Unused credit',held],['Net amount due',result.net_after_advances]]:[])};
+ const issuers=await statementIssuers(tx,[...new Set(firm?[firm]:rows.map((r:any)=>r.firm_id))]),one_=issuers.length===1?issuers[0]:null;
+ return pdfReply(name,await statementPdf({statement:{...result,list:true,combined:issuers.length>1},firm:one_,logo:one_?.logo,issuers,client:{name:c.company_name,pin:c.kra_pin},from:span[0],to:span[1]},PDFLib));
+}
+async function statementIssuers(tx:any,ids:any[]){
+ const profiles=ids.length?await tx`select f.*,l.mime_type,l.data_base64 from erp_private.firms f left join erp_private.firm_logos l using(firm_id) where f.firm_id=any(${tx.array(ids)}::uuid[])`:[];
+ return profiles.map(({mime_type,data_base64,...f}:any)=>({...f,logo:data_base64?{mime_type,bytes:Uint8Array.from(atob(data_base64),ch=>ch.charCodeAt(0))}:null}));
+}
+const pdfReply=(file_name:string,bytes:Uint8Array)=>{let base='';for(let k=0;k<bytes.length;k+=16384)base+=String.fromCharCode(...bytes.subarray(k,k+16384));return {file_name,mime_type:'application/pdf',base64:btoa(base)};};
 export async function firmDueDays(tx:any,firm:string){return Number((await tx`select invoice_due_days as days from erp_private.firms where firm_id=${firm}`)[0]?.days??14);}
 const addDays=(iso:string,days:number)=>new Date(Date.parse(iso+'T00:00:00Z')+days*86400000).toISOString().slice(0,10);
 // Checks each line against the catalogue and the client's own projects. A line with no service takes the one of its project.
@@ -516,6 +535,8 @@ export async function suiteAction(tx:any,a:any,p:any):Promise<any>{
  }
  if(p.action==='statement'){
   leader(a);const cid=uuid(p.client_id),[from,to]=range(p.starts_on,p.ends_on),combine=p.combine===true||p.combine==='true',firm=!combine&&p.firm_id?uuid(p.firm_id):null;one(await tx`select client_id from erp_private.clients where client_id=${cid}`);
+  const view=choice(p.view||'Detailed',['Detailed','Open invoices','Paid invoices']);
+  if(view!=='Detailed')return invoiceStatement(tx,p,view,cid,firm,from,to);
   const names=new Map((await tx`select firm_id,firm_code,legal_name from erp_private.firms`).map((f:any)=>[f.firm_id,f]));
   const invoices=await tx`select invoice_date as date,invoice_number as reference,firm_id,description,total_amount as debit,0::numeric as credit from erp_private.invoices where client_id=${cid} and status='Posted' and invoice_date<=${to} and (${firm}::uuid is null or firm_id=${firm})`,payments=await tx`select p.payment_date as date,p.receipt_number as reference,p.firm_id,p.method||' / '||p.reference as description,0::numeric as debit,p.amount as credit from erp_private.payments p join erp_private.invoices i using(invoice_id) where p.client_id=${cid} and i.status='Posted' and p.payment_date<=${to} and (${firm}::uuid is null or p.firm_id=${firm})`,creditNotes=await tx`select credit_date as date,credit_note_number as reference,firm_id,'Credit note: '||reason as description,0::numeric as debit,total_amount as credit from erp_private.invoice_credit_notes where client_id=${cid} and status='Issued' and deleted_at is null and credit_date<=${to} and (${firm}::uuid is null or firm_id=${firm})`;
   const advances=(await tx`select a.advance_id,a.firm_id,a.project_id,a.receipt_number,a.received_date,a.method,a.reference,a.amount,a.purpose,round(a.amount-coalesce((select sum(p.amount) from erp_private.payments p where p.advance_id=a.advance_id and p.payment_date<=${to}),0)-coalesce((select sum(q.amount) from erp_private.prior_billing_receipts q where q.advance_id=a.advance_id and q.payment_date<=${to}),0)-coalesce((select sum(m.amount) from erp_private.advance_movements m where m.advance_id=a.advance_id and m.movement_date<=${to}),0),2) as balance from erp_private.client_advances a where a.client_id=${cid} and a.received_date<=${to} and (${firm}::uuid is null or a.firm_id=${firm}) order by a.received_date,a.receipt_number`).map((x:any)=>({...x,firm_code:names.get(x.firm_id)?.firm_code||''}));
@@ -526,23 +547,29 @@ export async function suiteAction(tx:any,a:any,p:any):Promise<any>{
   // Billing brought over from the previous system. A payment whose firm the previous system did not give appears only when no single firm is chosen.
   const prior=await tx`select d.doc_date as date,d.source||' '||d.reference as reference,d.firm_id,(case d.kind when 'Invoice' then 'Previous-system invoice' when 'Credit note' then 'Previous-system credit note'||coalesce(' for '||d.reverses_reference,'') else 'Previous-system payment'||coalesce(' / '||d.method,'') end) as description,
    (case when d.kind='Invoice' then d.total_amount else 0 end)::numeric as debit,(case when d.kind='Invoice' then 0 else d.total_amount end)::numeric as credit from erp_private.prior_billing_documents d where d.client_id=${cid} and d.doc_date<=${to} and (${firm}::uuid is null or d.firm_id=${firm})`;
+  // Approved corrections of previous-system billing, each on its own date. An invoice added or moved here was partly settled before: that part is shown too.
+  const corrections=await tx`select x.effective_date as date,x.reference,x.firm_id,'Previous-system '||lower(x.kind)||' for '||d.reference as description,greatest(x.owed_change,0)::numeric as debit,greatest(-x.owed_change,0)::numeric as credit from erp_private.prior_billing_adjustments x join erp_private.prior_billing_documents d using(doc_id) where x.client_id=${cid} and x.effective_date<=${to} and x.owed_change<>0 and (${firm}::uuid is null or x.firm_id=${firm})
+   union all select d.doc_date,d.reference,d.firm_id,'Settled in the previous system',0,d.total_amount-d.amount_due from erp_private.prior_billing_documents d where d.approval_id is not null and d.kind='Invoice' and d.total_amount>d.amount_due and d.client_id=${cid} and d.doc_date<=${to} and (${firm}::uuid is null or d.firm_id=${firm})`;
   const priorReceipts=await tx`select r.payment_date as date,r.receipt_number as reference,r.firm_id,r.method||' / '||r.reference||' (for '||d.reference||')' as description,0::numeric as debit,r.amount as credit from erp_private.prior_billing_receipts r join erp_private.prior_billing_documents d using(doc_id) where r.client_id=${cid} and r.payment_date<=${to} and (${firm}::uuid is null or r.firm_id=${firm})`;
   const iso=(d:any)=>d instanceof Date?d.toISOString().slice(0,10):String(d).slice(0,10);
-  const all=[...invoices,...payments,...creditNotes,...other,...prior,...priorReceipts].map((r:any)=>({...r,firm_code:names.get(r.firm_id)?.firm_code||''})).sort((a:any,b:any)=>String(a.date).localeCompare(String(b.date))||a.reference.localeCompare(b.reference));
+  const all=[...invoices,...payments,...creditNotes,...other,...prior,...corrections,...priorReceipts].map((r:any)=>({...r,firm_code:names.get(r.firm_id)?.firm_code||''})).sort((a:any,b:any)=>iso(a.date).localeCompare(iso(b.date))||a.reference.localeCompare(b.reference));
   const section=(list:any[])=>{let bal=round(list.filter(r=>iso(r.date)<from).reduce((s,r)=>s+Number(r.debit)-Number(r.credit),0));const opening=bal;const rows=list.filter(r=>iso(r.date)>=from).map(r=>{bal=round(bal+Number(r.debit)-Number(r.credit));return {...r,balance:bal};});return {opening,closing:bal,rows,invoiced:round(rows.reduce((s,r)=>s+Number(r.debit),0)),paid:round(rows.reduce((s,r)=>s+Number(r.credit),0))};};
   const whole=section(all),firmIds=[...new Set([...all.map((r:any)=>r.firm_id),...advances.map((x:any)=>x.firm_id)])];
   const firms=combine?firmIds.map((id:any)=>{const f=names.get(id),sec=section(all.filter((r:any)=>r.firm_id===id)),held=round(advances.filter((x:any)=>x.firm_id===id).reduce((s:number,x:any)=>s+Number(x.balance),0));return {firm_id:id,firm_code:f?.firm_code||'',legal_name:f?.legal_name||'',opening:sec.opening,invoiced:sec.invoiced,paid:sec.paid,closing:sec.closing,advances_held:held,net_after_advances:round(sec.closing-held)};}).sort((x:any,y:any)=>x.firm_code.localeCompare(y.firm_code)):[];
   const advancesHeld=round(advances.reduce((s:number,x:any)=>s+Number(x.balance),0));
   const result={opening:whole.opening,closing:whole.closing,rows:whole.rows,currency:'KES',combined:combine,firms,advances,advances_held:advancesHeld,net_after_advances:round(whole.closing-advancesHeld)};
+  if(p.output==='xlsx'){
+   const name=one(await tx`select company_name from erp_private.clients where client_id=${cid}`).company_name;
+   const columns:any[]=[{key:'date',label:'Date',type:'date'},...(firm?[]:[{key:'firm_code',label:'Firm'}]),{key:'reference',label:'Reference'},{key:'description',label:'Description'},{key:'debit',label:'Debit',type:'money',sum:true},{key:'credit',label:'Credit',type:'money',sum:true},{key:'balance',label:'Balance',type:'money'}];
+   const rows=[{date:from,reference:'B/F',description:'Opening balance',balance:result.opening},...result.rows.map((r:any)=>({...r,date:iso(r.date),debit:Number(r.debit)||null,credit:Number(r.credit)||null}))];
+   return {file_name:executiveFileName('STATEMENT','',name,from,to).replace(/\.pdf$/i,'')+'.xlsx',mime_type:XLSX,base64:await workbook('Statement of account',[name,firm?names.get(firm)?.legal_name:'All firms you can see',`${from} to ${to}`],columns,rows,[[],['Closing balance',result.closing],['Unused credit',result.advances_held],['Net amount due',result.net_after_advances]])};
+  }
   if(p.output==='pdf'){
    const client=one(await tx`select company_name,kra_pin from erp_private.clients where client_id=${cid}`);
-   const ids=[...new Set(firmIds.filter(Boolean))];
-   const profiles=ids.length?await tx`select f.*,l.mime_type,l.data_base64 from erp_private.firms f left join erp_private.firm_logos l using(firm_id) where f.firm_id=any(${tx.array(ids)}::uuid[])`:[];
-   const issuers=profiles.map(({mime_type,data_base64,...f}:any)=>({...f,logo:data_base64?{mime_type,bytes:Uint8Array.from(atob(data_base64),ch=>ch.charCodeAt(0))}:null}));
+   const issuers=await statementIssuers(tx,[...new Set(firmIds.filter(Boolean))]);
    const selected=!combine&&firm?issuers.find((x:any)=>x.firm_id===firm):!combine&&issuers.length===1?issuers[0]:null;
    const bytes=await statementPdf({statement:result,firm:selected,logo:selected?.logo,issuers,client:{name:client.company_name,pin:client.kra_pin},from,to},PDFLib);
-   let base='';for(let k=0;k<bytes.length;k+=16384)base+=String.fromCharCode(...bytes.subarray(k,k+16384));
-   return {file_name:executiveFileName('STATEMENT','',client.company_name,from,to),mime_type:'application/pdf',base64:btoa(base)};
+   return pdfReply(executiveFileName('STATEMENT','',client.company_name,from,to),bytes);
   }
   return result;
  }

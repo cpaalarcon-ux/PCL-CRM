@@ -165,6 +165,9 @@ import {clientBatchAction,clientBatchStage} from './client-batch-actions.ts';
 import {onboardingTemplateAction,onboardingTemplateStage} from './onboarding-template-actions.ts';
 import {ownerBatchAction,ownerBatchStage} from './owner-batch-actions.ts';
 import {clientAccountAction} from './client-account-actions.ts';
+import {billingReportAction} from './billing-reports.ts';
+import {billingFollowUpAction} from './billing-follow-up-actions.ts';
+import {priorReconciliationAction} from './prior-reconciliation-actions.ts';
 import {priorBillingAction,priorBillingStage} from './prior-billing-actions.ts';
 import {pettyCashAction} from './petty-cash-actions.ts';
 import {kycEvidenceBatchStage} from './kyc-evidence-batch-actions.ts';
@@ -1051,7 +1054,7 @@ async function action(id:any,p:any){
   const taxAlert=await taxAlertAction(tx,a,p);if(taxAlert!==undefined)return taxAlert;
   const taxInstalment=await taxInstalmentAction(tx,a,p);if(taxInstalment!==undefined)return taxInstalment;
   const procedure=await procedureAction(tx,a,p,taxAction);if(procedure!==undefined)return procedure;
-  const clientAccount=await clientAccountAction(tx,a,p);if(clientAccount!==undefined)return clientAccount;
+  for(const act of [clientAccountAction,billingReportAction,billingFollowUpAction,priorReconciliationAction]){const done=await act(tx,a,p);if(done!==undefined)return done;}
   const prior=await priorBillingAction(tx,a,p);if(prior!==undefined)return prior;
   const petty=await pettyCashAction(tx,a,p);if(petty!==undefined)return petty;
   const suite=await suiteAction(tx,a,p);if(suite!==undefined)return suite;

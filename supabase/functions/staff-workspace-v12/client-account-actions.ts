@@ -21,10 +21,11 @@ const invoiceRows=(tx:any,previous:boolean,client:string|null,firm:string|null)=
   round(i.total_amount-coalesce((select sum(p.amount) from erp_private.payments p where p.invoice_id=i.invoice_id),0)-erp_private.invoice_credited(i.invoice_id),2) as balance
  from erp_private.invoices i where i.status='Posted' and i.deleted_at is null and (${client}::uuid is null or i.client_id=${client}::uuid) and (${firm}::uuid is null or i.firm_id=${firm}::uuid)
  union all
- select 'previous',d.doc_id,d.client_id,d.firm_id,null::uuid,d.reference,d.doc_date,d.due_date,d.total_amount,
-  d.total_amount-erp_private.prior_billing_outstanding(d.doc_id)-w.held,w.held,0::numeric,erp_private.prior_billing_outstanding(d.doc_id)
+ select 'previous',d.doc_id,d.client_id,d.firm_id,null::uuid,d.reference,d.doc_date,d.due_date,v.total,
+  v.total-erp_private.prior_billing_outstanding(d.doc_id)-w.held-v.credited,w.held,v.credited,erp_private.prior_billing_outstanding(d.doc_id)
  from erp_private.prior_billing_documents d cross join lateral (select coalesce(sum(x.amount),0) held from erp_private.client_withholdings x where x.prior_doc_id=d.doc_id and x.status='Approved') w
- where ${previous} and d.kind='Invoice' and d.firm_id is not null and erp_private.firm_allowed(d.firm_id) and (${client}::uuid is null or d.client_id=${client}::uuid) and (${firm}::uuid is null or d.firm_id=${firm}::uuid)`;
+  cross join lateral (select erp_private.prior_billing_total(d.doc_id) total,coalesce((select -sum(j.owed_change) from erp_private.prior_billing_adjustments j where j.doc_id=d.doc_id and j.kind='Historical credit note'),0) credited) v
+ where v.total>0 and ${previous} and d.kind='Invoice' and d.firm_id is not null and erp_private.firm_allowed(d.firm_id) and (${client}::uuid is null or d.client_id=${client}::uuid) and (${firm}::uuid is null or d.firm_id=${firm}::uuid)`;
 const openItems=async(tx:any,client:string,firm:string|null)=>{
  const now=today(),rows=await tx`select * from (${invoiceRows(tx,await priorReader(tx),client,firm)}) x where balance>0 order by coalesce(due_date,doc_date),doc_date,reference limit 2000`;
  return rows.map((r:any)=>({...r,doc_date:day10(r.doc_date),due_date:day10(r.due_date),days_overdue:Math.max(0,Math.round((Date.parse(now)-Date.parse(day10(r.due_date)||day10(r.doc_date)||now))/86400000))}));
@@ -37,9 +38,9 @@ function position(open:any[],held:any[]){
 }
 const withholdings=(tx:any,where:any)=>tx`select w.*,w.certificate_date::text certificate_date,coalesce(i.invoice_number,d.reference) invoice_reference,c.company_name,f.firm_code,s.full_name prepared_by_name,q.full_name decided_by_name,doc.file_name evidence_file
  from erp_private.client_withholdings w left join erp_private.invoices i on i.invoice_id=w.invoice_id left join erp_private.prior_billing_documents d on d.doc_id=w.prior_doc_id join erp_private.clients c on c.client_id=w.client_id join erp_private.firms f on f.firm_id=w.firm_id
- left join erp_private.staff_members s on s.staff_id=w.prepared_by left join erp_private.staff_members q on q.staff_id=w.decided_by left join erp_private.documents doc on doc.document_id=w.evidence_document_id where ${where} order by w.created_at desc limit 200`;
+ left join lateral (select erp_private.staff_name(w.prepared_by) full_name) s on true left join lateral (select erp_private.staff_name(w.decided_by) full_name) q on true left join erp_private.documents doc on doc.document_id=w.evidence_document_id where ${where} order by w.created_at desc limit 200`;
 const approvals=(tx:any,where:any)=>tx`select x.approval_id,x.kind,x.client_id,x.firm_id,x.target_id,x.target_label,x.amount,x.details,x.reason,x.status,x.requested_by,x.requested_at,x.decided_at,x.decision_note,x.override_reason,c.company_name,f.firm_code,s.full_name requested_by_name,q.full_name decided_by_name
- from erp_private.billing_approvals x join erp_private.clients c on c.client_id=x.client_id join erp_private.firms f on f.firm_id=x.firm_id left join erp_private.staff_members s on s.staff_id=x.requested_by left join erp_private.staff_members q on q.staff_id=x.decided_by where ${where} order by x.requested_at desc limit 200`;
+ from erp_private.billing_approvals x join erp_private.clients c on c.client_id=x.client_id join erp_private.firms f on f.firm_id=x.firm_id left join lateral (select erp_private.staff_name(x.requested_by) full_name) s on true left join lateral (select erp_private.staff_name(x.decided_by) full_name) q on true where ${where} order by x.requested_at desc limit 200`;
 
 export async function clientAccountAction(tx:any,a:any,p:any):Promise<any>{
  switch(p.action){
@@ -47,7 +48,7 @@ export async function clientAccountAction(tx:any,a:any,p:any):Promise<any>{
  case 'billing_client_account':return account(tx,p);
  case 'billing_invoice_account':return invoiceAccount(tx,p);
  case 'billing_receipt_options':{
-  const client=uuid(p.client_id),firm=uuid(p.firm_id);await mayWrite(tx,client,firm);const open=await openItems(tx,client,firm),held=await credits(tx,client,firm);return {open,position:position(open,held)};
+  const client=uuid(p.client_id),firm=uuid(p.firm_id);await mayWrite(tx,client,firm);const open=await openItems(tx,client,firm),held=await credits(tx,client,firm);return {open,position:position(open,held),accounts:await tx`select account_id,label from erp_private.firm_receiving_accounts where firm_id=${firm} and is_active order by label`};
  }
  case 'billing_receipt_add':return addReceipt(tx,a,p);
  case 'billing_receipt_read':return readReceipt(tx,uuid(p.client_receipt_id));
@@ -83,7 +84,7 @@ async function account(tx:any,p:any){
  const open=await openItems(tx,client,firm),held=await credits(tx,client,firm),names=await tx`select l.firm_id,f.firm_code,f.legal_name from erp_private.client_firm_links l join erp_private.firms f using(firm_id) where l.client_id=${client} and erp_private.firm_allowed(l.firm_id) order by f.firm_code`;
  const firms=names.filter((f:any)=>!firm||f.firm_id===firm).map((f:any)=>({...f,...position(open.filter((x:any)=>x.firm_id===f.firm_id),held.filter((x:any)=>x.firm_id===f.firm_id))}));
  const receipts=await tx`select r.client_receipt_id,r.firm_id,f.firm_code,r.receipt_number,r.received_date::text received_date,r.method,r.amount,r.evidence_type,r.evidence_reference,d.file_name evidence_file,r.evidence_document_id,r.reversed_on::text reversed_on,s.full_name created_by_name
-  from erp_private.client_receipts r join erp_private.firms f using(firm_id) left join erp_private.documents d on d.document_id=r.evidence_document_id left join erp_private.staff_members s on s.staff_id=r.created_by where r.client_id=${client} and (${firm}::uuid is null or r.firm_id=${firm}::uuid) order by r.received_date desc,r.created_at desc limit 50`;
+  from erp_private.client_receipts r join erp_private.firms f using(firm_id) left join erp_private.documents d on d.document_id=r.evidence_document_id left join lateral (select erp_private.staff_name(r.created_by) full_name) s on true where r.client_id=${client} and (${firm}::uuid is null or r.firm_id=${firm}::uuid) order by r.received_date desc,r.created_at desc limit 50`;
  return {client:c,firms,position:position(open,held),open,credits:held,receipts,
   withholdings:await withholdings(tx,tx`w.client_id=${client} and (${firm}::uuid is null or w.firm_id=${firm}::uuid)`),requests:await approvals(tx,tx`x.client_id=${client} and (${firm}::uuid is null or x.firm_id=${firm}::uuid)`)};
 }
@@ -98,12 +99,17 @@ async function theInvoice(tx:any,p:any,lock=false){
 async function invoiceAccount(tx:any,p:any){
  const i=await theInvoice(tx,p);await billing(tx,i);
  const open=await openItems(tx,i.client_id,i.firm_id),held=await credits(tx,i.client_id,i.firm_id);
- const attachments=await tx`select x.attachment_id,x.document_id,x.label,d.file_name,x.created_at,s.full_name created_by_name from erp_private.invoice_attachments x left join erp_private.documents d using(document_id) left join erp_private.staff_members s on s.staff_id=x.created_by where (x.invoice_id=${i.invoice_id}::uuid or x.prior_doc_id=${i.doc_id}::uuid) order by x.created_at desc limit 100`;
+ const attachments=await tx`select x.attachment_id,x.document_id,x.label,d.file_name,x.created_at,s.full_name created_by_name from erp_private.invoice_attachments x left join erp_private.documents d using(document_id) left join lateral (select erp_private.staff_name(x.created_by) full_name) s on true where (x.invoice_id=${i.invoice_id}::uuid or x.prior_doc_id=${i.doc_id}::uuid) order by x.created_at desc limit 100`;
  const history=i.invoice_id?await tx`select * from erp_private.invoice_steps(${i.invoice_id}::uuid)`:[];
  return {position:position(open,held),other_open:open.filter((x:any)=>x.id!==i.id),credits:held,attachments,history,
   withholdings:await withholdings(tx,tx`(w.invoice_id=${i.invoice_id}::uuid or w.prior_doc_id=${i.doc_id}::uuid)`),requests:await approvals(tx,tx`x.target_id=${i.id}`)};
 }
 
+// Once a firm has listed the accounts it is paid into, every receipt says which one the money reached.
+async function receivingAccount(tx:any,firm:string,chosen:any){
+ const list=await tx`select account_id from erp_private.firm_receiving_accounts where firm_id=${firm} and is_active`;if(!list.length)return null;
+ if(!chosen)fail(400,'Choose the account that received the money.');const id=uuid(chosen);if(!list.some((x:any)=>x.account_id===id))fail(400,'Choose one of the accounts of this firm.');return id;
+}
 async function addReceipt(tx:any,a:any,p:any){
  const request=uuid(p.request_id),client=uuid(p.client_id),firm=uuid(p.firm_id);
  await tx`select pg_advisory_xact_lock(hashtextextended(${request},0))`;
@@ -127,9 +133,9 @@ async function addReceipt(tx:any,a:any,p:any){
   lines.push({...x,value:v});
  }
  const used=round(lines.reduce((s,x)=>s+x.value,0)),left=round(value-used);if(left<0)fail(400,`KES ${used.toFixed(2)} is shared out but only KES ${value.toFixed(2)} was received.`);
- const number=await nextNumber(tx,firm,'REC',when),reference=proof.reference||'Uploaded document';
- const r=one(await tx`insert into erp_private.client_receipts(request_id,client_id,firm_id,receipt_number,received_date,method,amount,evidence_type,evidence_reference,evidence_document_id,duplicate_reason,note,created_by)
-  values(${request},${client},${firm},${number},${when},${method},${value},${proof.type},${proof.reference},${proof.document_id},${seen.length?text(why,500):null},${text(p.note||'',500,false)||null},${a.staff_id}) returning client_receipt_id`);
+ const into=await receivingAccount(tx,firm,p.receiving_account_id),number=await nextNumber(tx,firm,'REC',when),reference=proof.reference||'Uploaded document';
+ const r=one(await tx`insert into erp_private.client_receipts(request_id,client_id,firm_id,receipt_number,received_date,method,amount,evidence_type,evidence_reference,evidence_document_id,duplicate_reason,note,receiving_account_id,created_by)
+  values(${request},${client},${firm},${number},${when},${method},${value},${proof.type},${proof.reference},${proof.document_id},${seen.length?text(why,500):null},${text(p.note||'',500,false)||null},${into},${a.staff_id}) returning client_receipt_id`);
  const several=lines.length+(left>0?1:0)>1;
  for(const [k,x] of lines.entries()){
   const n=several?`${number}/${k+1}`:number;
@@ -140,8 +146,8 @@ async function addReceipt(tx:any,a:any,p:any){
  return readReceipt(tx,r.client_receipt_id);
 }
 async function readReceipt(tx:any,id:string){
- const r=one(await tx`select r.*,r.received_date::text received_date,r.reversed_on::text reversed_on,c.company_name,f.firm_code,d.file_name evidence_file,s.full_name created_by_name from erp_private.client_receipts r join erp_private.clients c using(client_id) join erp_private.firms f using(firm_id)
-  left join erp_private.documents d on d.document_id=r.evidence_document_id left join erp_private.staff_members s on s.staff_id=r.created_by where r.client_receipt_id=${id}`);
+ const r=one(await tx`select r.*,r.received_date::text received_date,r.reversed_on::text reversed_on,c.company_name,f.firm_code,d.file_name evidence_file,s.full_name created_by_name,x.label receiving_account from erp_private.client_receipts r join erp_private.clients c using(client_id) join erp_private.firms f using(firm_id) left join erp_private.firm_receiving_accounts x on x.account_id=r.receiving_account_id
+  left join erp_private.documents d on d.document_id=r.evidence_document_id left join lateral (select erp_private.staff_name(r.created_by) full_name) s on true where r.client_receipt_id=${id}`);
  const lines=await tx`select 'invoice' kind,p.invoice_id id,i.invoice_number reference,p.receipt_number,p.amount from erp_private.payments p join erp_private.invoices i using(invoice_id) where p.client_receipt_id=${id} and p.reverses_id is null
   union all select 'previous',q.doc_id,d.reference,q.receipt_number,q.amount from erp_private.prior_billing_receipts q join erp_private.prior_billing_documents d using(doc_id) where q.client_receipt_id=${id} and q.reverses_id is null order by receipt_number`;
  const [credit]=await tx`select advance_id,receipt_number,amount,erp_private.advance_balance(advance_id) balance from erp_private.client_advances where client_receipt_id=${id}`;

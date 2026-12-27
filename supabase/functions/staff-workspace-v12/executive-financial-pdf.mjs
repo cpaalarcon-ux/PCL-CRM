@@ -326,16 +326,16 @@ export async function receiptPdf(d,lib){
 
 export async function statementPdf(d,lib){
  const statement=d.statement||{},firm=d.firm||null,issuers=d.issuers||[],client=d.client||{},name=client.name||client.company_name||'Client';
- const from=safeDate(d.from),to=safeDate(d.to),title='STATEMENT OF ACCOUNT';
+ const from=safeDate(d.from),to=safeDate(d.to),list=statement.list===true,title=list?String(statement.view||'').toUpperCase():'STATEMENT OF ACCOUNT';
  const issuerLabel=firm?.legal_name||(issuers.length>1?'MULTI-ISSUER STATEMENT':'');
  const {doc,font,bold}=await documentFonts(lib,title+' '+name,firm||issuers[0],d.to),logo=firm?await embedLogo(doc,d.logo):null;
- const profile=profileBase(doc,lib,{firm:firm||null,issuerLabel,logo,title,titleSize:19,meta:[['STATEMENT PERIOD',from+' - '+to],['CURRENCY','KES'],['CLIENT',name]]});
+ const profile=profileBase(doc,lib,{firm:firm||null,issuerLabel,logo,title,titleSize:19,meta:[list&&from===to?['BALANCES AS AT',to]:['STATEMENT PERIOD',from+' - '+to],['CURRENCY','KES'],['CLIENT',name]]});
  const pages=[];let page=firstPage(profile,pages),y=drawClient(page,client,profile.H-184,profile,lib)-7;
  if(issuers.length>1){
   placeText(page,'ISSUING FIRMS',profile.M,y,8.5,bold,COLORS.secondary,lib);y-=14;
   y=drawWrapped(page,issuers.map(item=>item.legal_name+' | KRA PIN: '+(item.kra_pin||'-')).join(' | '),profile.M,y,profile.CW,8.2,font,COLORS.ink,lib,10)-8;
  }
- const combined=!!statement.combined||issuers.length>1,headers=combined?['DATE','FIRM','REFERENCE','DESCRIPTION','DEBIT','CREDIT','BALANCE']:['DATE','REFERENCE','DESCRIPTION','DEBIT','CREDIT','BALANCE'];
+ const combined=!!statement.combined||issuers.length>1,words=list?['INVOICED','SETTLED','BALANCE']:['DEBIT','CREDIT','BALANCE'],headers=combined?['DATE','FIRM','REFERENCE','DESCRIPTION',...words]:['DATE','REFERENCE','DESCRIPTION',...words];
  const widths=combined?[48,65,70,150,63,63,64]:[52,91,190,65,65,60],xs=[];let x=profile.M;for(const w of widths){xs.push(x);x+=w;}
  const drawHead=()=>{
   const h=30;page.drawRectangle({x:profile.M,y:y-h,width:profile.CW,height:h,color:hexColor(lib.rgb,COLORS.tint)});
@@ -350,7 +350,7 @@ export async function statementPdf(d,lib){
  };
  drawHead();
  const opening='Opening balance';
- const rowList=[{date:'',firm_code:'',reference:'',description:opening,debit:0,credit:0,balance:statement.opening},...(statement.rows||[])];
+ const rowList=list?(statement.rows||[]).map(r=>({...r,description:(r.description||'')+(r.due_date?' | due '+safeDate(r.due_date):'')+(r.days_overdue?' | '+r.days_overdue+' days overdue':''),debit:r.total,credit:r.settled})):[{date:'',firm_code:'',reference:'',description:opening,debit:0,credit:0,balance:statement.opening},...(statement.rows||[])];
  for(const row of rowList){
   const values=combined?[row.date?safeDate(row.date):'',row.firm_code||'',row.reference||'',row.description||'',money(row.debit),money(row.credit),money(row.balance)]:[row.date?safeDate(row.date):'',row.reference||'',row.description||'',money(row.debit),money(row.credit),money(row.balance)];
   const cells=values.map((value,index)=>{
@@ -367,7 +367,7 @@ export async function statementPdf(d,lib){
   y-=rowHeight;
  }
  y-=12;
- const summaryRows=[['OPENING BALANCE',money(statement.opening)+' KES',false],['CLOSING BALANCE',money(statement.closing)+' KES',true]];
+ const summaryRows=list?[['TOTAL INVOICED',money(statement.invoiced)+' KES',false],['TOTAL OWED',money(statement.closing)+' KES',true]]:[['OPENING BALANCE',money(statement.opening)+' KES',false],['CLOSING BALANCE',money(statement.closing)+' KES',true]];
  if(Number(statement.advances_held||0)!==0){
   summaryRows.push(['ADVANCES HELD',money(statement.advances_held)+' KES',false]);
   summaryRows.push(['NET AFTER ADVANCES',money(statement.net_after_advances)+' KES',true]);
@@ -388,6 +388,13 @@ export async function statementPdf(d,lib){
  if(firm?.invoice_signatory_name && !combined){
   if(y<145){page=nextPage(profile,pages);y=profile.H-184;}
   drawWrapped(page,'Authorised signatory: '+firm.invoice_signatory_name,profile.M,y-10,profile.CW,8.5,font,COLORS.ink,lib);
+ }
+ // How to pay, on anything that shows an amount owed to one firm.
+ const pay=String(firm?.payment_instructions||'').trim();
+ if(pay&&!combined&&Number(statement.closing)>0){
+  if(y<165){page=nextPage(profile,pages);y=profile.H-184;}else if(firm?.invoice_signatory_name)y-=26;
+  placeText(page,'PAYMENT DETAILS',profile.M,y-8,8.5,bold,COLORS.secondary,lib);
+  drawWrapped(page,pay.split(/\n+/).join(' | '),profile.M,y-22,profile.CW,8.2,font,COLORS.ink,lib,10);
  }
  drawFooter(pages,profile,lib,'Thank you for your business.');
  return doc.save({useObjectStreams:false});

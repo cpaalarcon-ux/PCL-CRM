@@ -3,14 +3,15 @@ import {day,round,amount,PAYMENT_METHODS} from './suite-rules.mjs';
 import {one,leader,today,dayOf,nextNumber,holdSchedules} from './suite-actions.ts';
 // Reversing a receipt, refunding a client and cancelling a posted invoice: a Manager or Partner asks, a Partner approves, and only then does
 // the money move. A Partner acting alone does both in one step with a recorded reason. The database refuses any of the three without the approval.
-export type Ask={request_id:string,kind:'Receipt reversal'|'Refund'|'Invoice cancellation',target_id:string,label:string,amount:number,client_id:string,firm_id:string,details:any,reason:string};
+export type Ask={request_id:string,kind:'Receipt reversal'|'Refund'|'Invoice cancellation'|'Previous-system correction'|'Reconciliation'|'Reconciliation reopening',target_id:string,label:string,amount:number,client_id:string,firm_id:string,details:any,reason:string};
+const PRIOR=['Previous-system correction','Reconciliation','Reconciliation reopening'];
 const longReason=(v:any,what:string)=>{const why=String(v??'').trim();if(why.length<10)fail(400,`Give the reason for the ${what} (at least 10 characters).`);return text(why,1000);};
 
 export async function askApproval(tx:any,a:any,p:any,ask:Ask):Promise<any>{
  leader(a);
  let [row]=await tx`select * from erp_private.billing_approvals where request_id=${ask.request_id}`;
  if(row)return row.status==='Approved'?{...await recorded(tx,row),approval_id:row.approval_id}:{requested:row.status==='Requested',approval_id:row.approval_id,status:row.status};
- const [open]=await tx`select s.full_name from erp_private.billing_approvals x left join erp_private.staff_members s on s.staff_id=x.requested_by where x.kind=${ask.kind} and x.target_id=${ask.target_id} and x.status='Requested'`;
+ const [open]=await tx`select s.full_name from erp_private.billing_approvals x left join lateral (select erp_private.staff_name(x.requested_by) full_name) s on true where x.kind=${ask.kind} and x.target_id=${ask.target_id} and x.status='Requested'`;
  if(open)fail(400,`A request for this is already waiting for a Partner (sent by ${open.full_name||'a colleague'}).`);
  row=one(await tx`insert into erp_private.billing_approvals(request_id,kind,client_id,firm_id,target_id,target_label,amount,details,reason,requested_by)
   values(${ask.request_id},${ask.kind},${ask.client_id},${ask.firm_id},${ask.target_id},${ask.label},${ask.amount},${tx.json(ask.details)},${ask.reason},${a.staff_id}) returning *`);
@@ -34,7 +35,7 @@ export async function decideApproval(tx:any,a:any,p:any):Promise<any>{
   if(row.requested_by!==a.staff_id)fail(403,'Only the person who sent a request can withdraw it.');
   await tx`update erp_private.billing_approvals set status='Withdrawn',decided_by=${a.staff_id},decided_at=now(),decision_note=${note||null} where approval_id=${row.approval_id}`;return {ok:true,status:'Withdrawn'};
  }
- if(a.category_code!=='PARTNER')fail(403,'A Partner approves reversals, refunds and cancellations.');
+ if(a.category_code!=='PARTNER')fail(403,'A Partner approves this request.');
  if(decision==='Reject'){
   if(note.length<5)fail(400,'Give the reason for rejecting the request.');
   await tx`update erp_private.billing_approvals set status='Rejected',decided_by=${a.staff_id},decided_at=now(),decision_note=${note} where approval_id=${row.approval_id}`;return {ok:true,status:'Rejected'};
@@ -45,6 +46,7 @@ export async function decideApproval(tx:any,a:any,p:any):Promise<any>{
 
 // ---- What each approval does. Checked again here, because the account may have changed since the request was sent. ----
 async function carryOut(tx:any,a:any,row:any):Promise<any>{
+ if(PRIOR.includes(row.kind))return {saved:true,...one(await tx`select erp_private.prior_request_apply(${row.approval_id}::uuid) r`).r};
  if(row.kind==='Refund')return refund(tx,a,row);
  if(row.kind==='Invoice cancellation')return cancelInvoice(tx,a,row);
  return row.details.source==='client_receipt'?reverseReceipt(tx,a,row):row.details.source==='prior_receipt'?reversePrior(tx,a,row):reversePayment(tx,a,row);
