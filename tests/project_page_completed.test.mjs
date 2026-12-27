@@ -75,14 +75,14 @@ test('the server-side payload carries who closed a task, and the build label mov
 test('tabs: Tasks opens first; each other tab shows only its own group of buttons; an Intern sees no import or accounting tab',()=>{
  mount('MANAGER');const tabs=()=>[...document.querySelectorAll('[data-v6="project-tab"]')].map(b=>b.dataset.tab);
  assert.deepEqual(tabs(),['Tasks','Schedule','Imports','Accounting & tax','Reports & team','Client notes & access']);
- assert.equal(document.querySelector('.ptab.on').dataset.tab,'Tasks');assert.ok(document.querySelector('[data-filter="Completed"]'));assert.equal(document.querySelector('[data-v6="rows"]'),null);
+ assert.equal(document.querySelector('.pcl-tab.on').dataset.tab,'Tasks');assert.ok(document.querySelector('[data-filter="Completed"]'));assert.equal(document.querySelector('[data-v6="rows"]'),null);
  const open=name=>document.querySelector(`[data-v6="project-tab"][data-tab="${name}"]`).click();
  open('Imports');assert.ok(document.querySelector('[data-v6="rows"]'));assert.ok(document.querySelector('[data-period-import]'));assert.ok(document.querySelector('[data-purchase-ledger]'));assert.equal(document.querySelector('[data-ledger="open"]'),null);assert.equal(document.querySelector('[data-filter="Completed"]'),null);
  open('Accounting & tax');assert.ok(document.querySelector('[data-ledger="open"]'));assert.ok(document.querySelector('[data-accounting="reconciliations"]'));assert.equal(document.querySelector('[data-v6="rows"]'),null);
  open('Schedule');assert.ok(document.querySelector('[data-v6="project"]'));assert.ok(document.querySelector('[data-v6="preview"]'));assert.ok(document.querySelector('[data-v6="schedule-cancel"]'),'End recurrence is in the Schedule tab for a leader');assert.match($('#content').innerHTML,/How recurring work is scheduled/);
  open('Reports & team');assert.ok(document.querySelector('[data-v6="report"]'));assert.ok(document.querySelector('[data-chat-project]'));
  open('Tasks');assert.ok(document.querySelector('[data-filter="Completed"]'));
- assert.match($('#content').innerHTML,/class="project-stats"/,'the cards stay above the tabs on every tab');
+ assert.match($('#content').innerHTML,/class="project-stats"/,'the figures sit under the task list');
 });
 test('Interns see their own task list but no project tabs, including bookmarked tabs; Supervisors retain all six',()=>{
  const m=mount('INTERN');

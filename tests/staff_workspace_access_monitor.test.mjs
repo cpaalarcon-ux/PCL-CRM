@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {sameAccessContext,sameAccessIdentity,createWorkspaceAccessMonitor,clearOwnedWorkspaceCaches} from '../staff-workspace-access-monitor.mjs';
+import {sameAccessContext,sameAccessIdentity,createWorkspaceAccessMonitor,releaseOnlyChange,showReleaseBar,clearOwnedWorkspaceCaches} from '../staff-workspace-access-monitor.mjs';
 const base={staff_id:'fictional',category_code:'MANAGER',scope_stamp:'scope-1',commit:'commit-1',build:'build-1',allowed_areas:['clients','projects'],restricted_rights:[],firm_ids:['A','B']};
 test('identity, firm, rights, record scope, and release changes fail closed',()=>{
  assert.equal(sameAccessContext(base,{...base,firm_ids:['B','A']}),true);
@@ -28,4 +28,22 @@ test('browser access and presence polling timers belong to the window lifecycle'
  assert.match(landing,/accessTimer=window\.setInterval\(checkLandingAccess,30000\)/);
  assert.match(landing,/heartbeatTimer=window\.setInterval\(/);
  assert.match(landing,/window\.clearInterval\(heartbeatTimer\);window\.clearInterval\(accessTimer\)/);
+});
+
+test('a release alone never covers the page; a permission change still locks it',async()=>{
+ const next={...base,commit:'commit-2'};assert.equal(releaseOnlyChange(base,next),true);
+ for(const p of [{scope_stamp:'scope-2'},{category_code:'ASSISTANT'},{restricted_rights:['client.view']},{firm_ids:['B']}])assert.equal(releaseOnlyChange(base,{...next,...p}),false);
+ assert.equal(releaseOnlyChange(base,base),false);
+ let locks=0,told=0,reply=next;const monitor=createWorkspaceAccessMonitor({current:()=>base,read:async()=>reply,onChange:()=>locks++,onRelease:()=>told++});
+ assert.equal(await monitor.check(),true);assert.deepEqual([locks,told],[0,1]);
+ reply={...next,scope_stamp:'revoked'};assert.equal(await monitor.check(),false);assert.deepEqual([locks,told],[1,1]);
+});
+test('the update bar asks before an unsaved form is lost',async()=>{
+ const {JSDOM}=(await import('node:module')).createRequire(import.meta.url)('jsdom'),doc=new JSDOM('<main id="x"></main>').window.document;
+ let dirty=true,reloads=0;const show=()=>showReleaseBar(doc,{unsaved:()=>dirty,reload:()=>reloads++}),bar=show();show();
+ assert.equal(doc.querySelectorAll('#releaseBar').length,1);const [go,later]=bar.querySelectorAll('button');
+ go.click();assert.equal(reloads,0);assert.match(bar.textContent,/not saved/);
+ later.click();assert.equal(doc.querySelector('#releaseBar'),null);
+ show().querySelector('button').click();doc.querySelector('#releaseBar button').click();assert.equal(reloads,1);
+ dirty=false;doc.querySelector('#releaseBar').remove();show().querySelector('button').click();assert.equal(reloads,2);
 });

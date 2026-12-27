@@ -5,19 +5,17 @@ import {readFileSync} from 'node:fs';
 const rd=f=>readFileSync(new URL('../'+f,import.meta.url),'utf8');
 const v6=rd('staff-workspace-v6.mjs'),pilot=rd('staff-pilot.mjs'),css=rd('staff-pilot.css');
 
-test('the everyday buttons stay in view and the rarely used ones sit in one More menu',()=>{
- const head=v6.match(/<h2>Projects & tasks<\/h2><\/div><div class="actions">([^]*?)<\/div><\/div>/)[1];
- assert.match(head,/data-v6="project"/);assert.match(head,/data-v6="task"/);assert.match(head,/\$\{moreMenu\}/);
- assert.doesNotMatch(head,/data-svc="templates"|data-pack="project"|packs\.button\(\)/,'the header itself no longer carries the three rare buttons');
- const menu=v6.match(/const moreItems=\[([^]*?)\]\.filter/)[1];
- assert.match(menu,/packs\.button\(\)/);assert.match(menu,/data-svc="templates"/);assert.match(menu,/data-pack="project"/);
- assert.match(v6,/<details class="cc-more cc-more-wide">/);assert.match(v6,/aria-label="More project actions"/);
+test('the Work page has one main button and one More menu, with the same permission checks',()=>{
+ const work=v6.match(/function workActions\(\)\{([^]*?)\n \}/)[1];
+ assert.match(work,/primary:lead\?\{label:'New task'/);assert.match(work,/lead\?\[\{label:'New project',data:\{'data-v6':'project'\}\}/);
+ assert.match(work,/'data-svc':'templates'/);assert.match(work,/moreHtml:packs\.button\(\)/);
+ assert.match(work,/leader\(\)\?\[\{label:'Archived work'/);assert.match(work,/leader\(\)\?\[\{label:'Manage workload'/);
 });
 
-test('the permission checks on the moved buttons are unchanged',()=>{
- assert.match(v6,/editor\(\)\?'<button type="button" data-svc="templates">Service templates<\/button>':''/);
- assert.match(v6,/p\?`<button type="button" data-pack="project"/);
- assert.match(v6,/moreItems\.length\?`<details/,'the menu is not drawn when there is nothing in it');
+test('a project page keeps one main button, its other actions under More, and its tabs straight under the title',()=>{
+ assert.match(v6,/pageFrame\(\{crumbs:/);assert.match(v6,/const activate=leader\(\)&&p\.status==='Draft'/);
+ assert.match(v6,/label:'Period pack',data:\{'data-pack':'project'/);assert.match(v6,/label:'Generate due tasks'/);
+ assert.match(v6,/tone:'bad',text:`Onboarding hold since/,'a hold is always in view');
 });
 
 test('the summary says what the filter hides and offers one way to see everything',()=>{
@@ -30,7 +28,7 @@ test('the summary says what the filter hides and offers one way to see everythin
 
 test('tax periods left the Projects fold for their own Tax & Returns page; KRA notices have one home in the sidebar (navigation steps 1 and 2)',()=>{
  assert.doesNotMatch(pilot,/taxWorkFold|Tax compilation and approvals/,'the fold on Projects & Tasks is gone');
- assert.match(pilot,/projects:\(\)=>missingProject\?[^]*?:v6\.projects\(\),tax:\(\)=>suite\.taxReturns\(route\.scope\),/);
+ assert.match(pilot,/projects:\(\)=>missingProject\?[^]*?:route\.id\?v6\.projects\(\):workPage\.view\([^]*?\),tax:\(\)=>suite\.taxReturns\(route\.scope\),/);
  assert.doesNotMatch(pilot,/id="kraNoticesCard"/,'the second KRA notices entry on Projects is gone');
 });
 
