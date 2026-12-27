@@ -108,6 +108,7 @@ import {starterConfirmAction} from './starter-confirm-actions.ts';
 import {exciseScheduleAction} from './excise-schedule-actions.ts';
 import {bankTotalsAction} from './bank-totals-actions.ts';
 import {routingMapAction} from './routing-map-actions.ts';
+import {firmRoutingAction} from './firm-routing-actions.ts';
 import {purchaseAccountsAction} from './purchase-accounts-actions.ts';
 import {workQueueAction} from './work-queue-actions.ts';
 import {formDraftAction} from './form-draft-actions.ts';
@@ -1079,6 +1080,7 @@ async function action(id:any,p:any){
   const starterConfirm=await starterConfirmAction(tx,a,p);if(starterConfirm!==undefined)return starterConfirm;
   const exciseSchedule=await exciseScheduleAction(tx,a,p);if(exciseSchedule!==undefined)return exciseSchedule;
   const bankTotals=await bankTotalsAction(tx,a,p,admin.storage.from(BUCKET));if(bankTotals!==undefined)return bankTotals;
+  const firmRouting=await firmRoutingAction(tx,a,p);if(firmRouting!==undefined)return firmRouting;
   const routingMap=await routingMapAction(tx,a,p);if(routingMap!==undefined)return routingMap;
   const purchaseAccounts=await purchaseAccountsAction(tx,a,p);if(purchaseAccounts!==undefined)return purchaseAccounts;
   const payrollRegister=await payrollRegisterAction(tx,a,p);if(payrollRegister!==undefined)return payrollRegister;

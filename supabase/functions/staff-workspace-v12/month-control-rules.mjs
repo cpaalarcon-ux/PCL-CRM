@@ -1,15 +1,17 @@
 // Monthly Accounting Control Centre (release 2). Pure rules: each section's state comes from the records, never from a typed status.
-// The ten-step month-end checklist. Nine steps are ticked by the preparer; the tenth, filing and payment, is read from the return and its payment links.
+// What the records are asked. The database answers each item (20270201110000_month_ticks_from_records.sql); nobody ticks them.
+export const WEEK_ITEMS=[['sales','Sales are in'],['purchases','Purchases and expenses are in'],['bank','Bank statement is in'],['mapping','Every line has its account'],['review','Nothing waits for review'],['reporting','Everything is posted']];
+// The month-end checklist. The records answer the first eight; "figures" is the preparer's own confirmation of what no record proves. Filing and payment are read from the return.
 export const CLOSE_ITEMS=[
- ['setup','Correct client, financial year, tax obligations, chart of accounts and stock policy'],
- ['coverage','The whole calendar month is covered, including the days after the 28th'],
- ['sources','eTIMS, Z or POS reports, purchases, expenses, bank and payroll are in; nil months are declared'],
- ['exceptions','No duplicate periods, waiting credit notes, unmapped lines or unexplained differences'],
- ['balances','Bank, customer and supplier balances and payroll are reconciled'],
- ['stock_assets','Stock is counted and valued; depreciation, accruals, prepayments, other income and finance costs are checked'],
- ['journals','Every adjustment, reversal and source journal is posted and the trial balance balances'],
- ['tax','VAT after apportionment agrees with the VAT control account; payroll taxes and the income tax estimate agree'],
- ['figures','The final figures have been read through and are ready for approval']];
+ ['setup','Tax profile, financial year, opening balances and chart are in place'],
+ ['coverage','The records reach the last day of the month'],
+ ['sources','Sales, purchases, expenses, bank and payroll are in, or declared nil'],
+ ['exceptions','No unmapped line, unconfirmed VAT or waiting credit note'],
+ ['balances','Each bank account agrees with the ledger and payroll is approved'],
+ ['stock_assets','Closing stock and depreciation are posted'],
+ ['journals','Every line, summary and journal is posted'],
+ ['tax','The monthly returns are prepared'],
+ ['figures','I have read the final figures and checked what Nexus cannot prove: customer and supplier balances, accruals, prepayments, other income, finance costs, and VAT against the VAT control account']];
 export const STATES=['Not started','In progress','Blocked','Complete','Not applicable'];
 const RETURN_LABEL={VAT:'VAT return',PAYE:'PAYE return',TOT:'Turnover tax return',MRI:'Rental income tax return'};
 const plural=(n,w)=>`${n} ${w}${n===1?'':'s'}`;

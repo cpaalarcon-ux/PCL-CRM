@@ -5,7 +5,7 @@ import {loadBlocks,isBlocked,HISTORY_METHOD} from './purchase-history.ts';
 import {classifyPurchasePair,cleanCode,unmappedByCode} from './routing-map-rules.mjs';
 import {stockAccountClosed,noStockReason,NO_STOCK_CODE} from './no-stock-rules.mjs';
 // Automatic account mapping (rule kept 17 Nov 2026). A purchase row is mapped when it is imported only if its routing code (column M) AND its TB item code (column N) exactly match a mapping
-// that a Partner approved for this client and the invoice date. Nothing else is mapped automatically: a valid pair with no approved mapping is "Suggested - Awaiting Approval" (nothing is posted;
+// that a Partner approved, firm-wide or for this client, and the invoice date. The client's own mapping of a pair always wins (erp_private.client_purchase_routing). Nothing else is mapped automatically: a valid pair with no approved mapping is "Suggested - Awaiting Approval" (nothing is posted;
 // a Manager proposes it and a Partner approves it), and a row missing either code goes to the exception queue. Supplier history and uploaded codes alone never map a row.
 // The mapping classifies the row; it never approves input VAT, deductibility or posting. A Manager or Partner can remove it with a reason; a removed row is never mapped automatically again.
 // A Manager or Partner can also record a dated supplier override so the same supplier and account are not mapped automatically again.
@@ -43,7 +43,7 @@ export async function autoMapRows(tx:any,a:any,project:any,scope:{batchId?:strin
  const soldVat=(await tx`select vat_categories_sold from erp_private.clients where client_id=${project.client_id}`)[0]?.vat_categories_sold||null;
  const stamp=new Date().toISOString(),updates:any[]=[],suggested=new Map<string,{routing_code:string,tb_code:string}>();
  const blocks=await loadBlocks(tx,project.client_id),notes=new Map<string,{code:string,reason:string}>(),exceptionCodes=new Map<string,string>();
- const routingMap=await tx`select module,routing_code,item_code,erp_account_code,side,effective_from,effective_to,status,routing_id,version from erp_private.client_routing_map where client_id=${project.client_id} and module='Purchases' and status='Active'`;
+ const routingMap=await tx`select module,routing_code,item_code,erp_account_code,side,effective_from,effective_to,status,routing_id,version,scope from erp_private.client_purchase_routing(${project.client_id}::uuid)`;
  for(const r of rows){
   const note=(code:string,reason:string)=>{notes.set(r.row_id,{code,reason});};
   try{
@@ -87,7 +87,7 @@ export async function autoMapRows(tx:any,a:any,project:any,scope:{batchId?:strin
    const own=policies.filter((v:any)=>v.activity_id===chosen?.activity_id),dated=own.find((v:any)=>day(v.effective_from)<=at);
    const v=mapValue(r,{route,account_code:account.code},accounts,own.length?dated:policy,chosen);
    const details=inventoryDetails(r,{route,account_code:account.code},chosen);if(chosen)details.activity_id=chosen.activity_id;delete details.auto_map_note;
-   details.mapping_confirmation={method:ROUTING_METHOD,routing_code:viaMap?viaMap.routing_code:account.category_code,tb_item_code:account.code,chart_version:account.catalog_version??null,mapped_at:stamp,imported_by:a.staff_id,...(viaMap?{routing_map_id:viaMap.routing_id,routing_map_version:viaMap.version,awaiting_review:true}:{})};
+   details.mapping_confirmation={method:ROUTING_METHOD,routing_code:viaMap?viaMap.routing_code:account.category_code,tb_item_code:account.code,chart_version:account.catalog_version??null,mapped_at:stamp,imported_by:a.staff_id,...(viaMap?{routing_map_id:viaMap.routing_id,routing_map_version:viaMap.version,routing_map_scope:viaMap.scope,awaiting_review:true}:{})};
    updates.push({row_id:r.row_id,route:v.route,category_code:v.category_code,account_code:v.account_code,narration:v.narration,asset_details:v.asset_details,first_use_status:v.first_use_status,first_use_date:v.first_use_date,review_details:details});
   }catch(e:any){ /* Anything the manual mapping would refuse stays unmapped for staff to resolve, with the reason. */ note('MAPPING_REFUSED',String(e?.message||'The mapping rules refused this row.').slice(0,300)); }
  }

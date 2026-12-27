@@ -1,10 +1,14 @@
 import {purchaseCategoryFromSheet,purchasePeriod} from './staff-purchase-period.mjs?v=20261118-purchperiod-v1';
+import {createPurchaseMonthUpload,monthSheets} from './staff-purchase-month-upload.mjs?v=20270201-v1';
 const AUTO_REASONS={NO_CODES:'Exception queue: no routing code and no TB code',ROUTING_BLANK:'Exception queue: no routing code',TB_BLANK:'Exception queue: no TB code',CODES_INVALID:'Exception queue: the codes are not a valid pair',SUGGESTED_AWAITING_APPROVAL:'Suggested - Awaiting Approval: no approved mapping for this pair',ROUTING_UNMAPPED:'No approved mapping for this routing code',ROUTING_ITEM_UNMAPPED:'The TB code is not one of the approved accounts for this routing code',TB_CODE_UNKNOWN:'TB item code is not in the master chart',TB_CODE_LEGACY:'TB item code is a legacy account',TB_CODE_INACTIVE:'TB item code is inactive',ROUTE_DIFFERS:'Routing code differs from the master chart',CATEGORY_DIFFERS:'Routing/category code differs from the master chart',SUPPLIER_BLOCKED:'A Manager or Partner stopped automatic mapping for this supplier and account',NO_APPROVED_CHART:'No approved client chart covers the invoice date',NOT_IN_CHART:'Account is not in the approved client chart',ACTIVITY_REQUIRED:'Business activity must be chosen',VAT_CATEGORY_NOT_SOLD:'VAT category is not one the client sells',MAPPING_REFUSED:'The mapping rules refused the row (see the row)'};
 export function createStandardPurchaseImportUI(ctx){
  const {$,esc,field,select,form,modal,request,notice,today}=ctx;
  const amount=n=>Number(n||0).toLocaleString('en-KE',{minimumFractionDigits:2,maximumFractionDigits:2});
  const periodFrom=get=>{const {period_kind,...rest}=purchasePeriod({kind:get('period_kind')||'Month',month:get('reporting_month'),weekStart:get('week_start'),vat_category:get('vat_category')});return rest;};
+ const monthUpload=createPurchaseMonthUpload({...ctx,reasons:AUTO_REASONS});
  return function open(r,settings={},openSheet){
+  // A file with the four VAT sheets is checked and staged in one go. One sheet at a time stays available.
+  if(!settings.single&&monthSheets(r).length)return monthUpload(r,settings,()=>open(r,{...settings,single:true},openSheet));
   let reviewed=null,offset=r.preview.length,busy=false;
   const source=r.standard_purchase,category=source.rates.length===1?source.rates[0]:settings.vat_category||purchaseCategoryFromSheet(r.sheet_name)||'';
   const sourceHelp=source.itax?'iTax purchase export detected. Reported VAT stays as supplied, including zero. The VAT category remains open for review when it cannot be determined from the amount.':source.net_template?'Four-sheet net template detected. Missing taxable VAT is calculated from net and the worksheet rate and marked as calculated. Any supplied VAT is preserved.':source.source_layout?'Firm source layout detected. Missing taxable VAT stays open for review.':'Standard 14-column purchase template detected.';
@@ -27,7 +31,7 @@ export function createStandardPurchaseImportUI(ctx){
   if(sheetPicker)$('#purchaseSwitchSheet').onclick=async()=>{
    const sheetName=fe.namedItem('purchase_source_sheet').value;
    if(!sheetName||sheetName===r.sheet_name)return;
-   try{await openSheet(sheetName,{reporting_month:fe.namedItem('reporting_month').value,period_kind:fe.namedItem('period_kind').value,week_start:fe.namedItem('week_start').value});}catch(e){notice(e.message,true);}
+   try{await openSheet(sheetName,{single:true,reporting_month:fe.namedItem('reporting_month').value,period_kind:fe.namedItem('period_kind').value,week_start:fe.namedItem('week_start').value});}catch(e){notice(e.message,true);}
   };
   const compare=$('#compareEtimsPurchases');
   if(compare)compare.onclick=async()=>{
