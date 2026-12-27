@@ -39,7 +39,7 @@ export function resolveRouting(maps,{module,routing_code,item_code,date,requireE
  const live=(maps||[]).filter(m=>m.status==='Active'&&m.module===module&&cleanCode(m.routing_code)===code&&day(m.effective_from)<=at&&(!m.effective_to||day(m.effective_to)>=at));
  if(!live.length){
   const ever=(maps||[]).some(m=>m.module===module&&cleanCode(m.routing_code)===code&&m.status==='Active');
-  return {status:'none',code:'ROUTING_UNMAPPED',reason:ever?`Routing code ${code} has an approved mapping, but not one that covers ${at}. A Manager or Partner adds a dated mapping for this period.`:`Routing code ${code} has no approved mapping for this client. A Manager or Partner approves it once in Settings, Client routing map, and every row with this code is then mapped.`};
+  return {status:'none',code:'ROUTING_UNMAPPED',reason:ever?`Routing code ${code} has an approved mapping, but not one that covers ${at}. A Manager or Partner adds a dated mapping for this period.`:`Routing code ${code} has no approved mapping for this client. A Manager proposes it once and a Partner approves it, for every client or for this one, and every row with this code is then mapped.`};
  }
  if(item){
   const exact=live.filter(m=>m.item_code===item);
@@ -80,11 +80,13 @@ export function unmappedByCode(exceptions){
  return [...by.values()].sort((a,b)=>b.rows-a.rows||a.routing_code.localeCompare(b.routing_code));
 }
 export const ROUTING_METHOD_LABEL='Auto-mapped — approved routing map';
-// A row mapped by the routing map stays valid only while that same approved mapping still covers the invoice date and gives the same account.
+// A row mapped by the routing map stays valid only while an approved mapping of the same pair still covers the invoice date and gives the same account.
 export function routingConfirmed(confirmation,accountCode,date,maps){
  if(confirmation?.method!==ROUTING_METHOD_LABEL||!confirmation.routing_map_id)return false;
- const at=day(date),m=(maps||[]).find(x=>x.routing_id===confirmation.routing_map_id);
- return !!m&&m.status==='Active'&&String(m.erp_account_code)===String(accountCode)&&String(confirmation.tb_item_code)===String(accountCode)&&day(m.effective_from)<=at&&(!m.effective_to||day(m.effective_to)>=at);
+ const at=day(date),covers=m=>m.status==='Active'&&String(m.erp_account_code)===String(accountCode)&&day(m.effective_from)<=at&&(!m.effective_to||day(m.effective_to)>=at);
+ if(String(confirmation.tb_item_code)!==String(accountCode))return false;
+ // The same pair can move between the firm-wide list and the client's own list. The row stays confirmed when the mapping in force today is for the same pair and the same account.
+ return (maps||[]).some(m=>covers(m)&&(m.routing_id===confirmation.routing_map_id||m.item_code&&String(m.item_code)===String(accountCode)&&cleanCode(m.routing_code)===cleanCode(confirmation.routing_code)));
 }
 // Client supplier aliases (build 2899, amendment F to rule A). One fixed clean-up and an exact comparison; nothing fuzzy ever maps a row.
 // The clean-up: lower case, every run of spaces and punctuation becomes one space, trimmed. Two texts match only when they are identical after it.

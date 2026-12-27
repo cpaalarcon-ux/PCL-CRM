@@ -1,18 +1,20 @@
 import {fail,text,uuid,date} from './validation.mjs';
 import {holdsNoStock} from './no-stock-rules.mjs';
 import {amountDue,paymentState,PAYMENT_STATES} from './tax-payment-rules.mjs';
-import {CLOSE_ITEMS,controlSections,controlProgress} from './month-control-rules.mjs';
+import {CLOSE_ITEMS,WEEK_ITEMS,controlSections,controlProgress,weekMessage} from './month-control-rules.mjs';
 // Monthly work: the four week tasks and the month-end close open together on the first day, months run in parallel, and tasks can be added until the return is filed.
-// The database functions (20261214200000_monthly_work_period.sql and 20270125100000_monthly_work_and_close.sql) hold the rules and re-check who is calling.
-const ACTIONS=['month_work_read','month_work_open','month_work_new_week','month_work_submit','month_work_clear','month_work_add_task','month_work_close_submit','month_work_close_decide','month_work_control','month_work_confirm'];
+// The database functions (20261214200000_monthly_work_period.sql, 20270125100000_monthly_work_and_close.sql and 20270201110000_month_ticks_from_records.sql) hold the rules and re-check who is calling.
+const ACTIONS=['month_work_read','month_work_open','month_work_new_week','month_work_submit','month_work_clear','month_work_add_task','month_work_close_submit','month_work_close_decide','month_work_control','month_work_confirm','month_work_check','month_work_client_confirms','month_work_message','month_work_sent'];
 const monthOf=(v:any)=>/^\d{4}-(0[1-9]|1[0-2])(-\d{2})?$/.test(String(v||''))?String(v).slice(0,7)+'-01':fail(400,'Choose the month.');
+// Only explanations travel from the screen. The database works out every tick from the records.
+const explained=(given:any,items:any[])=>Object.fromEntries(items.map(([k])=>[k,text(given?.[k]||'',1000,false).trim()]).filter(([,v])=>v));
 export async function monthWorkAction(tx:any,a:any,p:any):Promise<any>{
  if(!ACTIONS.includes(p.action))return undefined;
  if(p.action==='month_work_read'){
   const [r]=await tx`select erp_private.month_overview(${p.project_id?uuid(p.project_id):null}::uuid) as o,erp_private.month_auto_gaps() as gaps,erp_private.sole_active_partner() as sole,(now() at time zone 'Africa/Nairobi')::date::text as today`;
   const months=r.o as any[];
   const exceptions=months.filter(m=>m.flag!=='On track'&&!m.closed).map(m=>({work_period_id:m.work_period_id,client_name:m.client_name,month_start:m.month_start,cleared:m.cleared,flag:m.flag}));
-  return {ok:true,months,exceptions,not_opened:p.project_id?(r.gaps as any[]).filter(g=>g.project_id===p.project_id):r.gaps,close_items:CLOSE_ITEMS,sole_partner:!!r.sole,today:r.today,me:{staff_id:a.staff_id,category_code:a.category_code}};
+  return {ok:true,months,exceptions,not_opened:p.project_id?(r.gaps as any[]).filter(g=>g.project_id===p.project_id):r.gaps,week_items:WEEK_ITEMS,close_items:CLOSE_ITEMS,sole_partner:!!r.sole,today:r.today,me:{staff_id:a.staff_id,category_code:a.category_code}};
  }
  if(p.action==='month_work_open'){
   const month=monthOf(p.month);
@@ -28,17 +30,39 @@ export async function monthWorkAction(tx:any,a:any,p:any):Promise<any>{
   return {ok:true,task_id:r.id};
  }
  if(p.action==='month_work_submit'){
-  const list:any={};for(const k of ['sales','purchases','bank','mapping','review','reporting'])list[k]=p.checklist?.[k]===true;
+  const list=explained(p.explanations,WEEK_ITEMS);
   await tx`select erp_private.month_week_submit(${uuid(p.task_id)}::uuid,${tx.json?tx.json(list):JSON.stringify(list)}::jsonb)`;
   return {ok:true};
  }
+ if(p.action==='month_work_check'){
+  const [r]=await tx`select erp_private.month_record_check(${uuid(p.work_period_id)}::uuid) as c`;
+  return {ok:true,work_period_id:p.work_period_id,...r.c};
+ }
  if(p.action==='month_work_clear'){
   const clear=p.clear===true;
-  await tx`select erp_private.month_week_clear(${uuid(p.task_id)}::uuid,${clear},${clear?null:text(p.note||'',1000,false)})`;
+  await tx`select erp_private.month_week_clear(${uuid(p.task_id)}::uuid,${clear},${text(p.note||'',1000,false)})`;
+  return {ok:true};
+ }
+ if(p.action==='month_work_client_confirms'){
+  if(typeof p.required!=='boolean')fail(400,'Choose yes or no.');
+  await tx`select erp_private.month_week_confirmation(${uuid(p.project_id)}::uuid,${p.required})`;
+  return {ok:true};
+ }
+ // The message is only prepared here. A person sends it from their own email or WhatsApp and then records it.
+ if(p.action==='month_work_message'){
+  const w=(await tx`select x.status,x.window_start::text,x.window_end::text,x.facts,c.client_id,c.company_name,f.legal_name,erp_private.comm_external_allowed(c.client_id) allowed from erp_private.work_period_weeks x join erp_private.project_work_periods k using(work_period_id) join erp_private.projects j using(project_id) join erp_private.clients c on c.client_id=j.client_id join erp_private.firms f on f.firm_id=j.handling_firm_id where x.task_id=${uuid(p.task_id)} and erp_private.project_allowed(j.project_id)`)[0];
+  if(!w)fail(403,'This week is unavailable to your account.');
+  if(w.status!=='Cleared')fail(400,'Only a cleared week can be sent to the client.');
+  if(!w.allowed)fail(403,'External client communications are locked for you on this client.');
+  const contacts=await tx`select full_name,email_address,phone_number from erp_private.client_contacts where client_id=${w.client_id} and deleted_at is null and (coalesce(email_address,'')<>'' or coalesce(phone_number,'')<>'') order by full_name`;
+  return {ok:true,task_id:p.task_id,contacts,...weekMessage(w)};
+ }
+ if(p.action==='month_work_sent'){
+  await tx`select erp_private.month_week_sent(${uuid(p.task_id)}::uuid,${text(p.channel,20)},${text(p.sent_to,200)},${text(p.message,4000)})`;
   return {ok:true};
  }
  if(p.action==='month_work_close_submit'){
-  const list:any={};for(const [k] of CLOSE_ITEMS)list[k]=p.checklist?.[k]===true;
+  const list={...explained(p.explanations,CLOSE_ITEMS),figures:p.figures===true};
   await tx`select erp_private.month_close_submit(${uuid(p.task_id)}::uuid,${tx.json?tx.json(list):JSON.stringify(list)}::jsonb,${text(p.note||'',2000,false)})`;
   return {ok:true};
  }
