@@ -46,8 +46,10 @@ test('monthly work period: all tasks from the first day, a reviewed close, late 
  await q('ASSISTANT',`select erp_private.month_week_submit($1,$2::jsonb)`,w1,all);
  // The database itself refuses a clearance by the submitter even if a screen forgot to check.
  await assert.rejects(()=>tx`update erp_private.work_period_weeks set status='Cleared',cleared_by=${A},cleared_at=now() where task_id=${w1}`,/different reviewer|cleared_by/);
- await q('SUPERVISOR',`select erp_private.month_week_clear($1,true)`,w1);
- ov=(await q('MANAGER','select erp_private.month_overview($1) o',P))[0].o[0];assert.equal(ov.cleared,1);
+ // No bank statement is a red flag: the Lead records the exception, and it stays with the week.
+ await assert.rejects(()=>q('SUPERVISOR',`select erp_private.month_week_clear($1,true)`,w1),/cleared with an exception.*no bank statement covers this week/);
+ await q('SUPERVISOR',`select erp_private.month_week_clear($1,true,'The bank sends its statement monthly')`,w1);
+ ov=(await q('MANAGER','select erp_private.month_overview($1) o',P))[0].o[0];assert.equal(ov.cleared,1);assert.equal(ov.weeks[0].lead_note,'The bank sends its statement monthly');assert.equal(ov.has_supervisor,true);
  // What was submitted is kept: proved items ticked, explained ones not ticked but explained.
  assert.deepEqual(ov.weeks[0].checklist,{sales:false,purchases:false,bank:false,mapping:true,review:true,reporting:true});assert.deepEqual(Object.keys(ov.weeks[0].explanations).sort(),['bank','purchases','sales']);
  const check=(await q('ASSISTANT','select erp_private.month_record_check($1) c',wp))[0].c;assert.deepEqual(Object.keys(check.weeks),[ov.weeks[1].task_id],'only the week that is open now');assert.equal(check.close.length,8);
@@ -55,7 +57,7 @@ test('monthly work period: all tasks from the first day, a reviewed close, late 
  // A week opens after the week before it is cleared.
  assert.deepEqual(ov.weeks.map(w=>w.locked),[false,false,true,true]);
  await assert.rejects(()=>q('ASSISTANT',`select erp_private.month_week_submit($1,$2::jsonb)`,ov.weeks[3].task_id,all),/Week 4 opens after week 3/);
- for(const wk of ov.weeks.slice(1).map(w=>w.task_id)){await q('ASSISTANT',`select erp_private.month_week_submit($1,$2::jsonb)`,wk,all);await q('MANAGER',`select erp_private.month_week_clear($1,true)`,wk);}
+ for(const wk of ov.weeks.slice(1).map(w=>w.task_id)){await q('ASSISTANT',`select erp_private.month_week_submit($1,$2::jsonb)`,wk,all);await q('MANAGER',`select erp_private.month_week_clear($1,true,'The Supervisor is on leave, bank sent monthly')`,wk);}
  ov=(await q('MANAGER','select erp_private.month_overview($1) o',P))[0].o[0];assert.equal(ov.cleared,4);
  // Extra tasks: any number, assigned to an Assistant only.
  await q('SUPERVISOR',`select erp_private.month_add_task($1,'Late sales invoices','2026-12-22',$2)`,wp,A);
@@ -67,9 +69,14 @@ test('monthly work period: all tasks from the first day, a reviewed close, late 
  const old=(await q('MANAGER','select erp_private.month_overview($1) o',P))[0].o.find(x=>x.work_period_id===wpOld);assert.match(old.flag,/Fewer than four/);
  const everything=JSON.stringify({...Object.fromEntries(['setup','coverage','sources','exceptions','balances','stock_assets','journals','tax'].map(k=>[k,'Fictional client has no records to show'])),figures:true}),closeOf=async(w,role='MANAGER')=>(await q(role,'select erp_private.month_overview($1) o',P))[0].o.find(x=>x.work_period_id===w).close;
  // The close: after the month has ended, every week cleared, every item ticked, approved by a Partner or Manager who did not prepare it.
- const cl=(await closeOf(wpOld)).task_id;assert.deepEqual((await closeOf(wpOld)).outstanding,['4 of 4 weekly tasks not cleared']);
+ const cl=(await closeOf(wpOld)).task_id;assert.match((await closeOf(wpOld)).outstanding[1],/^no bank statement is in/,'no explanation replaces the statement or the declaration');
+ await tx`insert into erp_private.source_declarations(client_id,project_id,source_key,obligation_code,period_month,declarant_name,declared_on,reason,recorded_by) values(${C},${P},'bank','VAT','2026-01-01','Fictional Director','2026-02-02','The fictional client is cash-only this month',${actors.MANAGER.staff_id})`;
+ assert.deepEqual((await closeOf(wpOld)).outstanding,['4 of 4 weekly tasks not cleared']);
  await assert.rejects(()=>q('ASSISTANT','select erp_private.month_close_submit($1,$2::jsonb,null)',cl,everything),/4 of 4 weekly/);
- for(const w of old.weeks){await q('ASSISTANT',`select erp_private.month_week_submit($1,$2::jsonb)`,w.task_id,all);await q('SUPERVISOR',`select erp_private.month_week_clear($1,true)`,w.task_id);}
+ // With a Supervisor on the engagement the week is theirs; a Manager stands in only with a reason.
+ await q('ASSISTANT',`select erp_private.month_week_submit($1,$2::jsonb)`,old.weeks[0].task_id,all);await assert.rejects(()=>q('MANAGER',`select erp_private.month_week_clear($1,true)`,old.weeks[0].task_id),/The Supervisor of this engagement clears the week/);
+ await q('SUPERVISOR',`select erp_private.month_week_clear($1,true)`,old.weeks[0].task_id);
+ for(const w of old.weeks.slice(1)){await q('ASSISTANT',`select erp_private.month_week_submit($1,$2::jsonb)`,w.task_id,all);await q('SUPERVISOR',`select erp_private.month_week_clear($1,true)`,w.task_id);}
  await assert.rejects(()=>q('ASSISTANT',`select erp_private.month_close_submit($1,'{"figures":true,"setup":true}',null)`,cl),/setup: no verified tax profile/);
  await assert.rejects(()=>q('ASSISTANT','select erp_private.month_close_submit($1,$2::jsonb,null)',cl,everything.replace('true','false')),/Read the final figures/);
  await assert.rejects(()=>q('MANAGER','select erp_private.month_close_submit($1,$2::jsonb,null)',cl,everything),/Assistant assigned/);

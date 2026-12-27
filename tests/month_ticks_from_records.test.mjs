@@ -45,7 +45,10 @@ test('ticks come from the records: a complete week needs no words, a late line s
  await assert.rejects(()=>q('SUPERVISOR','select erp_private.month_week_clear($1,true)',week),/no longer support this week: mapping: 1 purchase or expense line/);
  await q('SUPERVISOR',`select erp_private.month_week_clear($1,false,'A late line still needs its account')`,week);
  await q('ASSISTANT',`select erp_private.month_week_submit($1,'{"mapping":"The supplier has not said what was bought"}')`,week);
- await q('SUPERVISOR','select erp_private.month_week_clear($1,true)',week);assert.equal((await over()).cleared,1);
+ await assert.rejects(()=>q('SUPERVISOR','select erp_private.month_week_clear($1,true)',week),/with an exception.*1 purchase or expense line/);
+ // An engagement with no Supervisor: the Manager is the Lead and needs no reason for standing in, only the exception.
+ await db.exec('set session_replication_role=replica');await tx`update erp_private.project_assignments set deleted_at=now() where staff_id=${actors.SUPERVISOR.staff_id}`;await db.exec('reset session_replication_role');
+ await q('MANAGER',`select erp_private.month_week_clear($1,true,'Supplier replies by Friday')`,week);assert.equal((await over()).cleared,1);
  const close=Object.fromEntries((await q('ASSISTANT','select erp_private.month_record_check($1) c',wp))[0].c.close.map(x=>[x.key,x]));
  assert.equal(close.balances.detail,'Fictional Bank differs from the ledger by KES 160.00');assert.equal(close.coverage.detail,'the last sales record is 3 Oct');assert.match(close.exceptions.detail,/1 purchase or expense line/);assert.match(close.setup.detail,/no verified tax profile.*opening balances|no verified tax profile/);
  await assert.rejects(()=>q('INTERN','select erp_private.month_record_check($1)',wp),/unavailable/);

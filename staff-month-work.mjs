@@ -6,7 +6,7 @@ const MONTHS=['January','February','March','April','May','June','July','August',
 export const monthName=v=>`${MONTHS[Number(String(v).slice(5,7))-1]||''} ${String(v).slice(0,4)}`.trim();
 export const dayName=v=>v?`${Number(String(v).slice(8,10))} ${String(MONTHS[Number(String(v).slice(5,7))-1]||'').slice(0,3)} ${String(v).slice(0,4)}`:'';
 const HELP={title:'How monthly work runs',steps:['Each month opens by itself on the 1st with four week tasks and a month-end close. A new month never waits for the last one.',
- 'Nexus ticks each item of a week when the records prove it and says what is missing. The Assistant finishes the work, or explains what is missing, and submits. A Supervisor, Manager or Partner clears it, and then the next week opens.',
+ 'Nexus ticks each item of a week when the records prove it and says what is missing. The Assistant finishes the work, or explains what is missing, and submits. The Lead (the Supervisor) clears it, and then the next week opens. A Manager or Partner clears it only when the engagement has no Supervisor, or in the Supervisor\'s place with a reason. Unmapped lines, unconfirmed VAT or a missing bank statement need a written exception from the Lead.',
  'Data that comes in late is welcome until the return is filed: add a task for it. After filing it needs an amended return.',
  'After the month ends Nexus checks the close the same way, and the Assistant confirms the final figures. A Supervisor checks it and a Partner or Manager who did not prepare it approves it.'],note:'Work is due on the 15th of the next month, payroll on the 9th. Nothing here stops a return from being filed.'};
 export function createMonthWorkUI(ctx){
@@ -23,8 +23,11 @@ export function createMonthWorkUI(ctx){
  const weekRow=(w,m,r)=>{
   const open=['Open','Returned'].includes(w.status)&&!w.locked&&w.assigned_to===mine(r),decide=w.status==='Submitted'&&lead(r)&&w.submitted_by!==mine(r);
   const check=st.checks?.[m.work_period_id],live=check?.weeks?.[w.task_id],facts=w.status==='Submitted'||w.status==='Cleared'?w.facts:live;
-  const act=open?!live?btn('check',m.work_period_id,'Check the records'):btn('submit',w.task_id,'Submit for clearance','primary'):decide?`${btn('clear',w.task_id,'Clear','primary')} ${btn('ask',w.task_id,'Return')}${noteBox(w.task_id,'What must be corrected?','week-return','Return to the Assistant')}`:'';
-  return `<tr data-mw-week="${esc(w.task_id)}"><td>Week ${esc(w.week_no)}<small>${esc(dayName(w.window_start))} to ${esc(dayName(w.window_end))}</small></td><td>${w.locked?`Opens after week ${Number(w.week_no)-1}`:esc(w.status)}${w.return_note&&w.status==='Returned'?`<small>${esc(w.return_note)}</small>`:''}</td><td>${w.locked?'':facts?proof(r.week_items,facts,w.explanations,open):w.status==='Cleared'?'Cleared before records were checked':'Not checked yet'}</td><td>${act}</td></tr>`;
+  // The Supervisor is the Lead. A red flag, or a Manager or Partner standing in, needs a written reason.
+  const flags=(w.facts||[]).filter(x=>x.flag),cover=m.has_supervisor&&r.me.category_code!=='SUPERVISOR',label=flags.length?'Clear with an exception':'Clear for the Supervisor';
+  const why=[flags.length?`Why can this week be cleared with ${flags.map(x=>x.detail).join('; ')}?`:'',cover?'Why are you clearing it in place of the Supervisor?':''].filter(Boolean).join(' ');
+  const act=open?!live?btn('check',m.work_period_id,'Check the records'):btn('submit',w.task_id,'Submit for clearance','primary'):decide?`${why?btn('ask-clear',w.task_id,label,'primary'):btn('clear',w.task_id,'Clear','primary')} ${btn('ask',w.task_id,'Return')}${noteBox(w.task_id,'What must be corrected?','week-return','Return to the Assistant')}${why?noteBox(w.task_id,why,'week-clear','Clear the week'):''}`:'';
+  return `<tr data-mw-week="${esc(w.task_id)}"><td>Week ${esc(w.week_no)}<small>${esc(dayName(w.window_start))} to ${esc(dayName(w.window_end))}</small></td><td>${w.locked?`Opens after week ${Number(w.week_no)-1}`:esc(w.status)}${w.return_note&&w.status==='Returned'?`<small>${esc(w.return_note)}</small>`:''}${w.lead_note&&w.status==='Cleared'?`<small>Exception: ${esc(w.lead_note)}</small>`:''}</td><td>${w.locked?'':facts?proof(r.week_items,facts,w.explanations,open):w.status==='Cleared'?'Cleared before records were checked':'Not checked yet'}</td><td>${act}</td></tr>`;
  };
  const closeBlock=(m,r)=>{
   const c=m.close;if(!c)return '';
@@ -95,9 +98,9 @@ export function createMonthWorkUI(ctx){
   click('close-submit',(id,b)=>{const box=b.closest('[data-mw-close]');void run({action:'month_work_close_submit',task_id:id,explanations:reasons(box),figures:!!box.querySelector('[data-mw-figures]')?.checked,note:box.querySelector('[data-mw-close-note]').value},'The close was submitted.');});
   click('approve',id=>run({action:'month_work_close_decide',task_id:id,approve:true},'Saved.'));
   const show=(id,acts)=>each(`[data-mw-note="${id}"]`,f=>{f.hidden=!acts.includes(f.dataset.mwAct)||!f.hidden;if(!f.hidden)f.querySelector('textarea').focus();});
-  click('ask',id=>show(id,['week-return','close-return']));click('ask-approve',id=>show(id,['close-approve']));
+  click('ask',id=>show(id,['week-return','close-return']));click('ask-approve',id=>show(id,['close-approve']));click('ask-clear',id=>show(id,['week-clear']));
   each('[data-mw-note]',f=>f.onsubmit=e=>{e.preventDefault();const task_id=f.dataset.mwNote,note=new FormData(f).get('note'),act=f.dataset.mwAct;
-   void run(act==='week-return'?{action:'month_work_clear',task_id,clear:false,note}:{action:'month_work_close_decide',task_id,approve:act==='close-approve',note},act==='close-approve'?'The month is closed.':'Returned to the Assistant.');});
+   void run(act.startsWith('week-')?{action:'month_work_clear',task_id,clear:act==='week-clear',note}:{action:'month_work_close_decide',task_id,approve:act==='close-approve',note},act==='close-approve'?'The month is closed.':act==='week-clear'?'Week cleared. The next week is open.':'Returned to the Assistant.');});
   click('add',id=>each(`[data-mw-form="${id}"]`,f=>{f.hidden=!f.hidden;if(!f.hidden)f.querySelector('input').focus();}));
   each('[data-mw-form]',f=>f.onsubmit=e=>{e.preventDefault();const v=Object.fromEntries(new FormData(f));void run({action:'month_work_add_task',work_period_id:f.dataset.mwForm,task_name:v.task_name,due_date:v.due_date,assigned_to:v.assigned_to},'Task added.');});
   each('[data-mw-confirm]',f=>f.onsubmit=e=>{e.preventDefault();void run({action:'month_work_confirm',work_period_id:f.dataset.mwConfirm,preparer_id:new FormData(f).get('preparer_id')},'The month is confirmed.');});

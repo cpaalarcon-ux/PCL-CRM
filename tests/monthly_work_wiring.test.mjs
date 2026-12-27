@@ -40,6 +40,14 @@ test('ticks are shown, never typed: only a gap takes words, and the reviewer rea
  const seen=card(month({weeks:[week(1,{status:'Submitted',submitted_by:'a',facts:facts(WEEK_ITEMS,{bank:'no bank statement covers this week'}),explanations:{bank:'The bank sends it monthly'}})]}),read('SUPERVISOR','s'));
  assert.match(seen,/Explained: The bank sends it monthly/);assert.doesNotMatch(seen,/data-mw-why/);
 });
+test('the Lead clears a week: an exception or a stand-in needs a written reason',()=>{
+ const {card}=ui(),sent=(x={},m={})=>month({weeks:[week(1,{status:'Submitted',submitted_by:'a',facts:facts(WEEK_ITEMS),...x})],...m});
+ const flagged=facts(WEEK_ITEMS,{mapping:'3 line(s) not mapped'}).map(f=>f.key==='mapping'?{...f,flag:true}:f);
+ assert.match(card(sent(),read('SUPERVISOR','s')),/data-mw-clear="t1"/);
+ const ex=card(sent({facts:flagged}),read('SUPERVISOR','s'));assert.doesNotMatch(ex,/data-mw-clear=/);assert.match(ex,/Clear with an exception/);assert.match(ex,/cleared with 3 line\(s\) not mapped\?/);
+ assert.match(card(sent({},{has_supervisor:true}),read('MANAGER','m')),/in place of the Supervisor/);
+ assert.match(card(sent({},{has_supervisor:false}),read('MANAGER','m')),/data-mw-clear="t1"/,'without a Supervisor the Manager is the Lead');
+});
 test('control centre: every state comes from the records',()=>{
  const base={profile:true,obligations:['VAT','PAYE'],ledger:{periods:1,opening:1,posted:3,waiting:0},imports:[{kind:'Sales',status:'Confirmed',n:1},{kind:'Payroll',status:'Submitted',n:1}],rows:[{dataset:'Purchases',n:4,unmapped:1,open_vat:2},{dataset:'Bank',n:9}],declared:[],
   returns:[{kind:'VAT',status:'Filed',payment:'Not paid'},{kind:'PAYE',status:'Filed',payment:'Paid'}],stock:{holds:true},depreciation:{assets:2,uncovered:0},apportion_rows:0,ended:true,month:{cleared:4,weeks:[],close:{status:'Closed'}}};

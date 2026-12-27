@@ -40,7 +40,7 @@ export async function monthWorkAction(tx:any,a:any,p:any):Promise<any>{
  }
  if(p.action==='month_work_clear'){
   const clear=p.clear===true;
-  await tx`select erp_private.month_week_clear(${uuid(p.task_id)}::uuid,${clear},${clear?null:text(p.note||'',1000,false)})`;
+  await tx`select erp_private.month_week_clear(${uuid(p.task_id)}::uuid,${clear},${text(p.note||'',1000,false)})`;
   return {ok:true};
  }
  if(p.action==='month_work_close_submit'){

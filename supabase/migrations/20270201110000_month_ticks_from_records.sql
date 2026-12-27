@@ -1,7 +1,10 @@
 -- Weekly and month-end ticks worked out from the records (person's decision, 27 Dec 2026). Nexus ticks an item only when the records prove it and says what is missing when they do not.
 -- The preparer explains what is missing; nobody types a tick. The one personal confirmation left is that the final figures were read, with the things no record proves.
+-- The Lead clears a week: the Supervisor of the engagement, or a Manager or Partner where it has none (person's Version 2.0, 27 Dec 2026). Unmapped lines, unconfirmed VAT or a missing bank statement need a documented exception.
 -- What was submitted is kept with the week or the close. A week or close cannot be cleared when a new gap has appeared that nobody explained.
-ALTER TABLE erp_private.work_period_weeks ADD COLUMN explanations jsonb NOT NULL DEFAULT '{}' CHECK(jsonb_typeof(explanations)='object'),ADD COLUMN facts jsonb CHECK(facts IS NULL OR jsonb_typeof(facts)='array');
+ALTER TABLE erp_private.work_period_weeks ADD COLUMN explanations jsonb NOT NULL DEFAULT '{}' CHECK(jsonb_typeof(explanations)='object'),ADD COLUMN facts jsonb CHECK(facts IS NULL OR jsonb_typeof(facts)='array'),
+ ADD COLUMN lead_note text CHECK(lead_note IS NULL OR length(btrim(lead_note)) BETWEEN 10 AND 1000);
+COMMENT ON COLUMN erp_private.work_period_weeks.lead_note IS 'Why the week was cleared with unmapped lines, unconfirmed VAT or no bank statement, or by a Manager or Partner although the engagement has a Supervisor';
 ALTER TABLE erp_private.month_closes ADD COLUMN explanations jsonb NOT NULL DEFAULT '{}' CHECK(jsonb_typeof(explanations)='object'),ADD COLUMN facts jsonb CHECK(facts IS NULL OR jsonb_typeof(facts)='array');
 
 -- The counts behind every item, for one project between two dates of one month.
@@ -36,6 +39,9 @@ CREATE FUNCTION erp_private.month_item(p_key text,p_proof text,p_missing text[])
  SELECT jsonb_build_object('key',p_key,'ok',cardinality(m)=0,'detail',CASE WHEN cardinality(m)=0 THEN p_proof ELSE array_to_string(m,', ') END) FROM (SELECT array_remove(p_missing,NULL) AS m) q
 $$;
 
+-- An item of a week that also raises a red flag: unmapped lines, unconfirmed VAT or a missing bank statement.
+CREATE FUNCTION erp_private.month_flagged(p_item jsonb,p_flag boolean) RETURNS jsonb LANGUAGE sql IMMUTABLE SET search_path='' AS $$ SELECT p_item||CASE WHEN p_flag THEN '{"flag":true}'::jsonb ELSE '{}'::jsonb END $$;
+
 CREATE FUNCTION erp_private.month_week_items(p_task uuid) RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path='' AS $$
 DECLARE x erp_private.work_period_weeks; f jsonb; project uuid;
 BEGIN
@@ -47,13 +53,13 @@ BEGIN
    ARRAY[CASE WHEN (f->>'sales_rows')::int+(f->>'sales_in')::int=0 AND NOT f->'declared' ? 'sales' THEN 'no sales are in for this week' END]),
   erp_private.month_item('purchases',CASE WHEN (f->>'cost_rows')::int=0 THEN 'Declared: nothing to report' ELSE (f->>'cost_rows')||' purchase or expense line(s) in' END,
    ARRAY[CASE WHEN (f->>'cost_rows')::int=0 AND NOT f->'declared' ? 'purchases' THEN 'no purchase or expense is dated in this week' END]),
-  erp_private.month_item('bank',CASE WHEN (f->>'bank_rows')::int+(f->>'bank_statements')::int=0 THEN 'Declared: nothing to report' ELSE (f->>'bank_rows')||' statement line(s) in' END,
-   ARRAY[CASE WHEN (f->>'bank_rows')::int+(f->>'bank_statements')::int=0 AND NOT f->'declared' ? 'bank' THEN 'no bank statement covers this week' END]),
-  erp_private.month_item('mapping','Every line in has its account',
-   ARRAY[CASE WHEN (f->>'unmapped')::int>0 THEN (f->>'unmapped')||' purchase or expense line(s) not mapped' END,CASE WHEN (f->>'bank_unmapped')::int>0 THEN (f->>'bank_unmapped')||' bank line(s) not mapped' END]),
-  erp_private.month_item('review','Nothing is waiting for review or VAT confirmation',
+  erp_private.month_flagged(erp_private.month_item('bank',CASE WHEN (f->>'bank_rows')::int+(f->>'bank_statements')::int=0 THEN 'Declared: nothing to report' ELSE (f->>'bank_rows')||' statement line(s) in' END,
+   ARRAY[CASE WHEN (f->>'bank_rows')::int+(f->>'bank_statements')::int=0 AND NOT f->'declared' ? 'bank' THEN 'no bank statement covers this week' END]),(f->>'bank_rows')::int+(f->>'bank_statements')::int=0 AND NOT f->'declared' ? 'bank'),
+  erp_private.month_flagged(erp_private.month_item('mapping','Every line in has its account',
+   ARRAY[CASE WHEN (f->>'unmapped')::int>0 THEN (f->>'unmapped')||' purchase or expense line(s) not mapped' END,CASE WHEN (f->>'bank_unmapped')::int>0 THEN (f->>'bank_unmapped')||' bank line(s) not mapped' END]),(f->>'unmapped')::int+(f->>'bank_unmapped')::int>0),
+  erp_private.month_flagged(erp_private.month_item('review','Nothing is waiting for review or VAT confirmation',
    ARRAY[CASE WHEN (f->>'sales_open')::int>0 THEN (f->>'sales_open')||' sales summary(ies) not approved' END,CASE WHEN (f->>'payroll_open')::int>0 THEN (f->>'payroll_open')||' payroll(s) not approved' END,
-    CASE WHEN (f->>'vat_open')::int>0 THEN (f->>'vat_open')||' line(s) with VAT not confirmed' END]),
+    CASE WHEN (f->>'vat_open')::int>0 THEN (f->>'vat_open')||' line(s) with VAT not confirmed' END]),(f->>'vat_open')::int>0),
   erp_private.month_item('reporting','Everything in is posted, so the reports show it',
    ARRAY[CASE WHEN (f->>'cost_unposted')::int>0 THEN (f->>'cost_unposted')||' mapped line(s) not in a posted journal' END,CASE WHEN (f->>'imports_unposted')::int>0 THEN (f->>'imports_unposted')||' approved sales or payroll summary(ies) not posted' END,
     CASE WHEN (f->>'journals_waiting')::int>0 THEN (f->>'journals_waiting')||' journal(s) waiting to be posted' END]));
@@ -140,16 +146,19 @@ BEGIN
 END $$;
 
 CREATE OR REPLACE FUNCTION erp_private.month_week_clear(p_task uuid,p_clear boolean,p_note text DEFAULT NULL) RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
-DECLARE a erp_private.staff_members:=erp_private.month_lead(); x erp_private.work_period_weeks; w erp_private.project_work_periods; gaps text[];
+DECLARE a erp_private.staff_members:=erp_private.month_lead(); x erp_private.work_period_weeks; w erp_private.project_work_periods; gaps text[]; items jsonb; flags text; note text:=NULLIF(btrim(coalesce(p_note,'')),'');
 BEGIN
  SELECT * INTO x FROM erp_private.work_period_weeks WHERE task_id=p_task FOR UPDATE;
  SELECT * INTO w FROM erp_private.project_work_periods WHERE work_period_id=x.work_period_id;
  IF x.task_id IS NULL OR NOT erp_private.project_allowed(w.project_id) THEN RAISE EXCEPTION 'Choose a weekly task you can review.' USING ERRCODE='42501'; END IF;
  IF x.status<>'Submitted' THEN RAISE EXCEPTION 'The preparer has not submitted this week.' USING ERRCODE='23514'; END IF;
  IF p_clear THEN
-  gaps:=erp_private.month_unexplained(erp_private.month_week_items(p_task),x.explanations);
+  items:=erp_private.month_week_items(p_task);gaps:=erp_private.month_unexplained(items,x.explanations);
   IF cardinality(gaps)>0 THEN RAISE EXCEPTION 'The records no longer support this week: %. Return it to the preparer.',array_to_string(gaps,'; ') USING ERRCODE='23514'; END IF;
-  UPDATE erp_private.work_period_weeks SET status='Cleared',cleared_by=a.staff_id,cleared_at=now() WHERE task_id=p_task;
+  SELECT string_agg(i->>'detail','; ' ORDER BY n) INTO flags FROM jsonb_array_elements(items) WITH ORDINALITY q(i,n) WHERE (i->>'flag')::boolean;
+  IF flags IS NOT NULL AND length(coalesce(note,''))<10 THEN RAISE EXCEPTION 'Record why this week can be cleared with an exception (at least 10 characters): %.',flags USING ERRCODE='23514'; END IF;
+  IF a.category_code<>'SUPERVISOR' AND length(coalesce(note,''))<10 AND erp_private.month_has_supervisor(w.project_id) THEN RAISE EXCEPTION 'The Supervisor of this engagement clears the week. To clear it in their place, say why (at least 10 characters).' USING ERRCODE='23514'; END IF;
+  UPDATE erp_private.work_period_weeks SET status='Cleared',cleared_by=a.staff_id,cleared_at=now(),lead_note=left(note,1000) WHERE task_id=p_task;
   UPDATE erp_private.tasks SET status='Completed' WHERE task_id=p_task;
  ELSE
   IF length(btrim(coalesce(p_note,'')))<10 THEN RAISE EXCEPTION 'Say what must be corrected (at least 10 characters).' USING ERRCODE='23514'; END IF;
@@ -177,6 +186,38 @@ BEGIN
  UPDATE erp_private.month_closes SET status='Submitted',checklist=erp_private.month_ticks(items)||'{"figures":true}'::jsonb,explanations=erp_private.month_kept_answers(items,p_checklist),facts=items,prepared_note=NULLIF(btrim(coalesce(p_note,'')),''),submitted_by=a.staff_id,submitted_at=now(),return_note=NULL,checked_by=NULL,checked_at=NULL,no_check_reason=NULL,closed_by=NULL,closed_at=NULL,data_print=NULL,self_approval_reason=NULL WHERE task_id=p_task;
  UPDATE erp_private.tasks SET status='In Review' WHERE task_id=p_task AND status<>'Cancelled';
 END $$;
+
+-- What stops a close outright. A month with no bank statement needs the statement or the client's declaration; an explanation is not enough.
+CREATE OR REPLACE FUNCTION erp_private.month_outstanding(p_period uuid) RETURNS text[] LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$
+ WITH m AS (SELECT w.work_period_id,w.project_id,w.starts_on,w.ends_on FROM erp_private.project_work_periods w WHERE w.work_period_id=p_period),
+ facts AS (SELECT
+  (SELECT 4-count(*) FROM erp_private.work_period_weeks x JOIN m USING(work_period_id) WHERE x.status='Cleared') AS weeks,
+  (SELECT count(*) FROM erp_private.work_period_tasks k JOIN m USING(work_period_id) JOIN erp_private.tasks t ON t.task_id=k.task_id
+    WHERE k.task_kind='Extra' AND t.template_key IS NULL AND t.deleted_at IS NULL AND t.status NOT IN('Completed','Cancelled')) AS extras,
+  (SELECT count(*) FROM erp_private.workbook_rows r JOIN erp_private.workbook_batches b USING(batch_id),m WHERE r.project_id=m.project_id AND b.archived_at IS NULL AND NOT r.is_split_parent
+    AND r.dataset IN('Purchases','Expenditure','Non-eTIMS') AND (r.route IS NULL OR r.category_code IS NULL OR r.account_code IS NULL)
+    AND coalesce(nullif(r.normalized->>'date',''),b.period_start::text) BETWEEN m.starts_on::text AND m.ends_on::text) AS unmapped,
+  (SELECT count(*) FROM erp_private.ledger_journals j JOIN erp_private.ledger_periods l USING(period_id),m WHERE l.project_id=m.project_id AND j.kind<>'Opening' AND j.status<>'Posted'
+    AND j.journal_date BETWEEN m.starts_on AND m.ends_on) AS journals,
+  (SELECT count(*) FROM erp_private.workbook_rows r JOIN erp_private.workbook_batches b USING(batch_id) CROSS JOIN m LEFT JOIN erp_private.tax_row_reviews v ON v.row_id=r.row_id
+    WHERE r.project_id=m.project_id AND b.archived_at IS NULL AND NOT r.is_split_parent AND r.dataset='Purchases' AND r.normalized->>'vat_category'='Unconfirmed'
+    AND NOT (v.source_revision IS NOT DISTINCT FROM r.revision AND coalesce(v.decision,'') IN('Eligible','Excluded') AND coalesce(v.vat_rate_key,'')<>'')
+    AND coalesce(nullif(r.normalized->>'date',''),b.period_start::text) BETWEEN m.starts_on::text AND m.ends_on::text) AS vat,
+  (SELECT count(DISTINCT r.raw_values->'_pending_purchase'->>'key') FROM erp_private.workbook_rejections r JOIN erp_private.workbook_batches b USING(batch_id) JOIN erp_private.documents d USING(document_id),m
+    WHERE b.project_id=m.project_id AND b.archived_at IS NULL AND d.archived_at IS NULL AND r.raw_values ? '_pending_purchase' AND b.period_start<=m.ends_on AND b.period_end>=m.starts_on
+    AND NOT EXISTS(SELECT 1 FROM erp_private.workbook_rows x JOIN erp_private.workbook_batches xb USING(batch_id) WHERE xb.archived_at IS NULL AND x.project_id=m.project_id AND x.dataset='Purchases' AND x.parent_row_id IS NULL
+     AND x.row_key=r.raw_values->'_pending_purchase'->>'key' AND coalesce(x.normalized->>'original_invoice','')<>'' AND coalesce(x.normalized->>'original_invoice_date','')<>'' AND x.normalized @> (r.raw_values->'_pending_purchase'->'match'))) AS credits,
+  (SELECT count(*) FROM m WHERE NOT EXISTS(SELECT 1 FROM erp_private.workbook_batches b WHERE b.project_id=m.project_id AND b.dataset='Bank' AND b.archived_at IS NULL AND b.period_start<=m.ends_on AND b.period_end>=m.starts_on)
+    AND NOT EXISTS(SELECT 1 FROM erp_private.source_declarations d WHERE d.project_id=m.project_id AND d.source_key='bank' AND d.status='Active' AND d.period_month=date_trunc('month',m.starts_on)::date)) AS no_bank)
+ SELECT array_remove(ARRAY[
+  CASE WHEN weeks>0 THEN weeks||' of 4 weekly tasks not cleared' END,
+  CASE WHEN extras>0 THEN extras||' added task(s) not finished' END,
+  CASE WHEN unmapped>0 THEN unmapped||' purchase or expenditure line(s) not mapped' END,
+  CASE WHEN vat>0 THEN vat||' purchase line(s) with unconfirmed VAT' END,
+  CASE WHEN credits>0 THEN credits||' credit note(s) waiting for the original invoice' END,
+  CASE WHEN journals>0 THEN journals||' journal(s) not posted' END,
+  CASE WHEN no_bank>0 THEN 'no bank statement is in: import it, or record that the client has no bank transactions for the month' END],NULL) FROM facts
+$$;
 
 CREATE OR REPLACE FUNCTION erp_private.month_close_decide(p_task uuid,p_approve boolean,p_note text DEFAULT NULL) RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
 DECLARE a erp_private.staff_members:=erp_private.actor(); c erp_private.month_closes; w erp_private.project_work_periods; own boolean; unchecked boolean; gaps text[]; note text:=NULLIF(btrim(coalesce(p_note,'')),'');
@@ -224,12 +265,12 @@ END $$;
 CREATE OR REPLACE FUNCTION erp_private.month_overview(p_project uuid DEFAULT NULL) RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$
  SELECT coalesce(jsonb_agg(r ORDER BY (r->>'month_start') DESC,(r->>'client_name')),'[]'::jsonb) FROM (
   SELECT jsonb_build_object('work_period_id',b.work_period_id,'project_id',b.project_id,'client_id',b.client_id,'client_name',b.company_name,
-   'month_start',b.month_start,'month_end',b.ends_on,'due_on',b.due_on,'cleared',b.cleared,'required',4,'closed',b.filed,'opened_automatically',b.opened_by IS NULL,'needs_confirmation',b.opened_by IS NULL AND b.confirmed_at IS NULL AND NOT b.filed,'preparer_id',b.preparer_id,
+   'month_start',b.month_start,'month_end',b.ends_on,'due_on',b.due_on,'cleared',b.cleared,'required',4,'has_supervisor',erp_private.month_has_supervisor(b.project_id),'closed',b.filed,'opened_automatically',b.opened_by IS NULL,'needs_confirmation',b.opened_by IS NULL AND b.confirmed_at IS NULL AND NOT b.filed,'preparer_id',b.preparer_id,
    'flag',CASE WHEN b.filed THEN 'Closed'
      WHEN b.today>b.due_on AND b.cleared<4 THEN 'Fewer than four clearances by the due date'
      WHEN b.today>b.due_on AND b.close_state IS NOT NULL AND b.close_state<>'Closed' THEN 'Month-end close overdue'
      ELSE 'On track' END,
-   'weeks',(SELECT coalesce(jsonb_agg(jsonb_build_object('task_id',x.task_id,'week_no',x.week_no,'status',x.status,'window_start',x.window_start,'window_end',x.window_end,'locked',x.status='Open' AND x.week_no>1 AND NOT EXISTS(SELECT 1 FROM erp_private.work_period_weeks y WHERE y.work_period_id=x.work_period_id AND y.week_no=x.week_no-1 AND y.status='Cleared'),'checklist',x.checklist,'explanations',x.explanations,'facts',x.facts,'return_note',x.return_note,'assigned_to',t.assigned_to,'submitted_by',x.submitted_by) ORDER BY x.week_no),'[]'::jsonb) FROM erp_private.work_period_weeks x JOIN erp_private.tasks t USING(task_id) WHERE x.work_period_id=b.work_period_id),
+   'weeks',(SELECT coalesce(jsonb_agg(jsonb_build_object('task_id',x.task_id,'week_no',x.week_no,'status',x.status,'window_start',x.window_start,'window_end',x.window_end,'locked',x.status='Open' AND x.week_no>1 AND NOT EXISTS(SELECT 1 FROM erp_private.work_period_weeks y WHERE y.work_period_id=x.work_period_id AND y.week_no=x.week_no-1 AND y.status='Cleared'),'checklist',x.checklist,'explanations',x.explanations,'facts',x.facts,'return_note',x.return_note,'lead_note',x.lead_note,'assigned_to',t.assigned_to,'submitted_by',x.submitted_by) ORDER BY x.week_no),'[]'::jsonb) FROM erp_private.work_period_weeks x JOIN erp_private.tasks t USING(task_id) WHERE x.work_period_id=b.work_period_id),
    'close',(SELECT jsonb_build_object('task_id',c.task_id,'status',b.close_state,'checklist',c.checklist,'explanations',c.explanations,'facts',c.facts,'prepared_note',c.prepared_note,'return_note',c.return_note,'submitted_by',c.submitted_by,'checked_by',c.checked_by,'needs_check',erp_private.month_has_supervisor(b.project_id),'closed_at',c.closed_at,'reopened_reason',c.reopened_reason,'self_approved',c.self_approval_reason IS NOT NULL,'assigned_to',t.assigned_to,
      'outstanding',CASE WHEN b.close_state='Closed' OR b.filed THEN '[]'::jsonb ELSE to_jsonb(erp_private.month_outstanding(b.work_period_id)) END) FROM erp_private.month_closes c JOIN erp_private.tasks t USING(task_id) WHERE c.work_period_id=b.work_period_id),
    'extra_tasks',(SELECT count(*) FROM erp_private.work_period_tasks k JOIN erp_private.tasks t USING(task_id) WHERE k.work_period_id=b.work_period_id AND k.task_kind IN('Extra','Supplementary') AND t.template_key IS NULL),
@@ -240,5 +281,5 @@ CREATE OR REPLACE FUNCTION erp_private.month_overview(p_project uuid DEFAULT NUL
    WHERE erp_private.project_allowed(w.project_id) AND (p_project IS NULL OR w.project_id=p_project)) b) q
 $$;
 
-REVOKE ALL ON FUNCTION erp_private.month_source_facts(uuid,date,date),erp_private.month_item(text,text,text[]),erp_private.month_week_items(uuid),erp_private.month_close_items(uuid),erp_private.month_unexplained(jsonb,jsonb),erp_private.month_kept_answers(jsonb,jsonb),erp_private.month_ticks(jsonb),erp_private.month_record_check(uuid) FROM PUBLIC,anon,authenticated,service_role;
+REVOKE ALL ON FUNCTION erp_private.month_source_facts(uuid,date,date),erp_private.month_flagged(jsonb,boolean),erp_private.month_item(text,text,text[]),erp_private.month_week_items(uuid),erp_private.month_close_items(uuid),erp_private.month_unexplained(jsonb,jsonb),erp_private.month_kept_answers(jsonb,jsonb),erp_private.month_ticks(jsonb),erp_private.month_record_check(uuid) FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION erp_private.month_record_check(uuid) TO erp_api;
