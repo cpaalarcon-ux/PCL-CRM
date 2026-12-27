@@ -10,7 +10,7 @@ test('monthly work period: all tasks from the first day, a reviewed close, late 
  await db.exec(`create role anon;create role authenticated;create role service_role;create schema auth;create table auth.users(id uuid primary key);create table auth.sessions(id uuid primary key,user_id uuid references auth.users);create function auth.jwt() returns jsonb language sql stable as $$ select coalesce(nullif(current_setting('request.jwt.claims',true),'')::jsonb,'{}'::jsonb) $$;create function auth.uid() returns uuid language sql stable as $$ select (auth.jwt()->>'sub')::uuid $$;`);
  for(const f of fs.readdirSync(root+'/supabase/migrations').sort()){const s=fs.readFileSync(root+'/supabase/migrations/'+f,'utf8').replace('CREATE EXTENSION IF NOT EXISTS pg_cron;','').replace(/SELECT cron.schedule[^\n]+/g,'');await db.exec(s);}
  await tx`insert into erp_private.firms(firm_id,firm_code,legal_name) values(${F},'V3QA','Fictional firm')`;
- for(const [key,cat] of [['PARTNER','PARTNER'],['MANAGER','MANAGER'],['MANAGER2','MANAGER'],['SUPERVISOR','SUPERVISOR'],['ASSISTANT','ASSISTANT'],['INTERN','INTERN']]){const a=actors[key]={staff_id:id(),auth_user_id:id(),session:id(),category_code:cat};await tx`insert into auth.users(id) values(${a.auth_user_id})`;await tx`insert into auth.sessions(id,user_id) values(${a.session},${a.auth_user_id})`;await tx`insert into erp_private.staff_members(staff_id,auth_user_id,staff_identifier,login_id,full_name,category_code,employment_type,contract_end_date,access_status,sessions_invalid_before) values(${a.staff_id},${a.auth_user_id},${key},${key.toLowerCase()},${'Fictional '+key},${cat},'Permanent','2027-12-31','Active',now()-interval '1 day')`;await tx`insert into erp_private.pilot_sessions(session_id,staff_id,expires_at) values(${a.session},${a.staff_id},now()+interval '1 hour')`;await tx`insert into erp_private.staff_firm_access(staff_id,firm_id,scope) values(${a.staff_id},${F},'Assigned')`;}
+ for(const [key,cat] of [['PARTNER','PARTNER'],['MANAGER','MANAGER'],['MANAGER2','MANAGER'],['SUPERVISOR','SUPERVISOR'],['ASSISTANT','ASSISTANT'],['ASSISTANT2','ASSISTANT'],['INTERN','INTERN']]){const a=actors[key]={staff_id:id(),auth_user_id:id(),session:id(),category_code:cat};await tx`insert into auth.users(id) values(${a.auth_user_id})`;await tx`insert into auth.sessions(id,user_id) values(${a.session},${a.auth_user_id})`;await tx`insert into erp_private.staff_members(staff_id,auth_user_id,staff_identifier,login_id,full_name,category_code,employment_type,contract_end_date,access_status,sessions_invalid_before) values(${a.staff_id},${a.auth_user_id},${key},${key.toLowerCase()},${'Fictional '+key},${cat},'Permanent','2027-12-31','Active',now()-interval '1 day')`;await tx`insert into erp_private.pilot_sessions(session_id,staff_id,expires_at) values(${a.session},${a.staff_id},now()+interval '1 hour')`;await tx`insert into erp_private.staff_firm_access(staff_id,firm_id,scope) values(${a.staff_id},${F},'Assigned')`;}
  await tx`insert into erp_private.clients(client_id,company_name,owner_staff_id,legal_entity_type,entity_evidence,year_end_month,year_end_day,opening_balance_status,opening_balance_note,opening_balance_confirmed_by,opening_balance_confirmed_at) values(${C},'Fictional client',${actors.ASSISTANT.staff_id},'Limited company','Certificate of incorporation sighted',12,31,'No opening balances','New company, no opening balances',${actors.PARTNER.staff_id},now())`;await tx`insert into erp_private.client_firm_links(client_id,firm_id) values(${C},${F})`;
  await tx`insert into erp_private.projects(project_id,client_id,handling_firm_id,project_name,service_code,owner_staff_id,status) values(${P},${C},${F},'Fictional tax engagement','TAX-COMP',${actors.MANAGER.staff_id},'Draft')`;await activate(P);
  await tx`insert into erp_private.project_assignments(project_id,staff_id,handling_firm_id,role_on_job) values(${P},${actors.SUPERVISOR.staff_id},${F},'SUPERVISOR')`;
@@ -46,8 +46,10 @@ test('monthly work period: all tasks from the first day, a reviewed close, late 
  await assert.rejects(()=>tx`update erp_private.work_period_weeks set status='Cleared',cleared_by=${A},cleared_at=now() where task_id=${w1}`,/different reviewer|cleared_by/);
  await q('SUPERVISOR',`select erp_private.month_week_clear($1,true)`,w1);
  ov=(await q('MANAGER','select erp_private.month_overview($1) o',P))[0].o[0];assert.equal(ov.cleared,1);
- // Weeks are cleared in any order.
- for(const wk of [ov.weeks[3],ov.weeks[1],ov.weeks[2]].map(w=>w.task_id)){await q('ASSISTANT',`select erp_private.month_week_submit($1,$2::jsonb)`,wk,all);await q('MANAGER',`select erp_private.month_week_clear($1,true)`,wk);}
+ // A week opens after the week before it is cleared.
+ assert.deepEqual(ov.weeks.map(w=>w.locked),[false,false,true,true]);
+ await assert.rejects(()=>q('ASSISTANT',`select erp_private.month_week_submit($1,$2::jsonb)`,ov.weeks[3].task_id,all),/Week 4 opens after week 3/);
+ for(const wk of ov.weeks.slice(1).map(w=>w.task_id)){await q('ASSISTANT',`select erp_private.month_week_submit($1,$2::jsonb)`,wk,all);await q('MANAGER',`select erp_private.month_week_clear($1,true)`,wk);}
  ov=(await q('MANAGER','select erp_private.month_overview($1) o',P))[0].o[0];assert.equal(ov.cleared,4);
  // Extra tasks: any number, assigned to an Assistant only.
  await q('SUPERVISOR',`select erp_private.month_add_task($1,'Late sales invoices','2026-12-22',$2)`,wp,A);
@@ -57,7 +59,7 @@ test('monthly work period: all tasks from the first day, a reviewed close, late 
  // Month-end flag for a month with fewer than four clearances.
  const wpOld=(await q('MANAGER','select erp_private.month_open($1,$2,$3) w',P,'2026-01-01',A))[0].w;
  const old=(await q('MANAGER','select erp_private.month_overview($1) o',P))[0].o.find(x=>x.work_period_id===wpOld);assert.match(old.flag,/Fewer than four/);
- const everything='{"late_days":true,"bank":true,"payroll":true,"depreciation":true,"accruals":true,"stock":true,"tax":true}',closeOf=async(w,role='MANAGER')=>(await q(role,'select erp_private.month_overview($1) o',P))[0].o.find(x=>x.work_period_id===w).close;
+ const everything='{"setup":true,"coverage":true,"sources":true,"exceptions":true,"balances":true,"stock_assets":true,"journals":true,"tax":true,"figures":true}',closeOf=async(w,role='MANAGER')=>(await q(role,'select erp_private.month_overview($1) o',P))[0].o.find(x=>x.work_period_id===w).close;
  // The close: after the month has ended, every week cleared, every item ticked, approved by a Partner or Manager who did not prepare it.
  const cl=(await closeOf(wpOld)).task_id;assert.deepEqual((await closeOf(wpOld)).outstanding,['4 of 4 weekly tasks not cleared']);
  await assert.rejects(()=>q('ASSISTANT','select erp_private.month_close_submit($1,$2::jsonb,null)',cl,everything),/4 of 4 weekly/);
@@ -65,17 +67,20 @@ test('monthly work period: all tasks from the first day, a reviewed close, late 
  await assert.rejects(()=>q('ASSISTANT',`select erp_private.month_close_submit($1,'{"bank":true}',null)`,cl),/Tick every item/);
  await assert.rejects(()=>q('MANAGER','select erp_private.month_close_submit($1,$2::jsonb,null)',cl,everything),/Assistant assigned/);
  await q('ASSISTANT',`select erp_private.month_close_submit($1,$2::jsonb,'Fictional close')`,cl,everything);
- await assert.rejects(()=>q('SUPERVISOR','select erp_private.month_close_decide($1,true)',cl),/Partner or Manager/);
+ // A Supervisor checks first; a Manager may go ahead without the check only with a recorded reason.
+ await assert.rejects(()=>q('MANAGER','select erp_private.month_close_decide($1,true)',cl),/Supervisor checks this close first/);
+ await q('SUPERVISOR','select erp_private.month_close_decide($1,true)',cl);assert.equal((await closeOf(wpOld)).status,'Checked');
+ await assert.rejects(()=>q('SUPERVISOR','select erp_private.month_close_decide($1,true)',cl),/already checked/);
  await assert.rejects(()=>q('MANAGER',`select erp_private.month_close_decide($1,false,'no')`,cl),/at least 10/);
  await q('MANAGER',`select erp_private.month_close_decide($1,false,'Depreciation is missing for vehicles')`,cl);assert.equal((await closeOf(wpOld)).status,'Returned');
- await q('ASSISTANT',`select erp_private.month_close_submit($1,$2::jsonb,null)`,cl,everything);await q('MANAGER','select erp_private.month_close_decide($1,true)',cl);
+ await q('ASSISTANT',`select erp_private.month_close_submit($1,$2::jsonb,null)`,cl,everything);await q('SUPERVISOR','select erp_private.month_close_decide($1,true)',cl);await q('MANAGER','select erp_private.month_close_decide($1,true)',cl);
  assert.equal((await closeOf(wpOld)).status,'Closed');
  // Late work reopens the close; the month itself stays open until its return is filed.
  const late=(await q('ASSISTANT',`select erp_private.month_add_task($1,'eTIMS invoice found late','2027-01-20',$2) t`,wpOld,A))[0].t;
  assert.equal((await closeOf(wpOld)).status,'Reopened');assert.deepEqual((await closeOf(wpOld)).outstanding,['1 added task(s) not finished']);assert.equal((await tx`select status from erp_private.tasks where task_id=${cl}`)[0].status,'In Progress');
  await assert.rejects(()=>q('ASSISTANT',`select erp_private.month_close_submit($1,$2::jsonb,null)`,cl,everything),/added task/);
  await db.exec('set session_replication_role=replica');await tx`update erp_private.tasks set status='Completed' where task_id=${late}`;await db.exec('reset session_replication_role');
- await q('ASSISTANT',`select erp_private.month_close_submit($1,$2::jsonb,null)`,cl,everything);await q('PARTNER','select erp_private.month_close_decide($1,true)',cl);
+ await q('ASSISTANT',`select erp_private.month_close_submit($1,$2::jsonb,null)`,cl,everything);await q('PARTNER',`select erp_private.month_close_decide($1,true,'The Supervisor is on leave this week')`,cl);
  // A report needs the closes from the first automatic month on, for whole months that have ended.
  await tx`update erp_private.month_auto_start set first_month='2026-01-01'`;
  const gaps=async(f,t2)=>(await q('MANAGER','select erp_private.month_close_gaps($1,$2,$3) g',P,f,t2))[0].g;
@@ -114,9 +119,15 @@ test('monthly work period: all tasks from the first day, a reviewed close, late 
  const run=async day=>(await tx`select erp_private.month_auto_run(${day}::date) r`)[0].r;
  assert.equal((await run('2026-12-31')).opened,0,'nothing opens before the first automatic month');
  const jan=await run('2027-01-01');assert.deepEqual([jan.opened,jan.failed],[1,0]);assert.equal((await run('2027-01-02')).opened,0);
+ await run('2027-01-04');const lead1=await tx`select recipient_id,message from erp_private.notifications where event_key like 'month-opened:2027-01-01%'`;assert.ok(lead1.length>=1);assert.match(lead1[0].message,/1 month\(s\) opened automatically for January 2027/);
  const feb=await run('2027-02-01');assert.equal(feb.opened,1,'February opens although January is neither cleared nor closed');
  const after=(await q('MANAGER','select erp_private.month_overview() o'))[0].o,j=after.find(x=>x.month_start==='2027-01-01');
- assert.equal(j.opened_automatically,true);assert.equal(j.weeks.length,4);assert.equal(j.due_on,'2027-02-15');assert.equal(j.weeks[0].assigned_to,A,'the last preparer continues');
+ assert.equal(j.opened_automatically,true);assert.equal(j.needs_confirmation,true);
+ const A2=actors.ASSISTANT2.staff_id;
+ await assert.rejects(()=>q('ASSISTANT','select erp_private.month_confirm($1)',j.work_period_id),/Partner, Manager or Supervisor/);
+ await q('SUPERVISOR','select erp_private.month_confirm($1,$2)',j.work_period_id,A2);
+ const j2=(await q('MANAGER','select erp_private.month_overview() o'))[0].o.find(x=>x.month_start==='2027-01-01');assert.equal(j2.needs_confirmation,false);assert.ok(j2.weeks.every(w=>w.assigned_to===A2));
+ await q('SUPERVISOR','select erp_private.month_confirm($1,$2)',j.work_period_id,A);assert.equal(j.weeks.length,4);assert.equal(j.due_on,'2027-02-15');assert.equal(j.weeks[0].assigned_to,A,'the last preparer continues');
  // Scheduled work follows the same dates: payroll and payroll taxes on the 9th, deemed interest on the 5th, everything else on the 15th, weekly work included.
  const occ=await tx`select template_key,task_name,period_start::text s,(due_at at time zone 'Africa/Nairobi')::date::text d,(release_at at time zone 'Africa/Nairobi')::date::text r from erp_private.schedule_occurrences('Weekly + Monthly','Tax Compilation','2027-01-01','2027-02-28','2027-01-01',ARRAY['VAT','PAYE','Payroll','NSSF','MRI','Fringe benefit','Deemed interest'],'2027-03-31T00:00Z',12,31)`;
  const dueFor=k=>[...new Set(occ.filter(o=>o.template_key===k&&o.s==='2027-01-01').map(o=>o.d))];

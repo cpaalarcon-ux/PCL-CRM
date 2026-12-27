@@ -1,21 +1,27 @@
 import {fail,text,uuid,date} from './validation.mjs';
-import {CLOSE_ITEMS,controlSections} from './month-control-rules.mjs';
+import {holdsNoStock} from './no-stock-rules.mjs';
+import {amountDue,paymentState,PAYMENT_STATES} from './tax-payment-rules.mjs';
+import {CLOSE_ITEMS,controlSections,controlProgress} from './month-control-rules.mjs';
 // Monthly work: the four week tasks and the month-end close open together on the first day, months run in parallel, and tasks can be added until the return is filed.
 // The database functions (20261214200000_monthly_work_period.sql and 20270125100000_monthly_work_and_close.sql) hold the rules and re-check who is calling.
-const ACTIONS=['month_work_read','month_work_open','month_work_new_week','month_work_submit','month_work_clear','month_work_add_task','month_work_close_submit','month_work_close_decide','month_work_control'];
+const ACTIONS=['month_work_read','month_work_open','month_work_new_week','month_work_submit','month_work_clear','month_work_add_task','month_work_close_submit','month_work_close_decide','month_work_control','month_work_confirm'];
 const monthOf=(v:any)=>/^\d{4}-(0[1-9]|1[0-2])(-\d{2})?$/.test(String(v||''))?String(v).slice(0,7)+'-01':fail(400,'Choose the month.');
 export async function monthWorkAction(tx:any,a:any,p:any):Promise<any>{
  if(!ACTIONS.includes(p.action))return undefined;
  if(p.action==='month_work_read'){
-  const [r]=await tx`select erp_private.month_overview(${p.project_id?uuid(p.project_id):null}::uuid) as o,erp_private.month_auto_gaps() as gaps,erp_private.sole_active_partner() as sole`;
+  const [r]=await tx`select erp_private.month_overview(${p.project_id?uuid(p.project_id):null}::uuid) as o,erp_private.month_auto_gaps() as gaps,erp_private.sole_active_partner() as sole,(now() at time zone 'Africa/Nairobi')::date::text as today`;
   const months=r.o as any[];
   const exceptions=months.filter(m=>m.flag!=='On track'&&!m.closed).map(m=>({work_period_id:m.work_period_id,client_name:m.client_name,month_start:m.month_start,cleared:m.cleared,flag:m.flag}));
-  return {ok:true,months,exceptions,not_opened:p.project_id?(r.gaps as any[]).filter(g=>g.project_id===p.project_id):r.gaps,close_items:CLOSE_ITEMS,sole_partner:!!r.sole,me:{staff_id:a.staff_id,category_code:a.category_code}};
+  return {ok:true,months,exceptions,not_opened:p.project_id?(r.gaps as any[]).filter(g=>g.project_id===p.project_id):r.gaps,close_items:CLOSE_ITEMS,sole_partner:!!r.sole,today:r.today,me:{staff_id:a.staff_id,category_code:a.category_code}};
  }
  if(p.action==='month_work_open'){
   const month=monthOf(p.month);
   const [r]=await tx`select erp_private.month_open(${uuid(p.project_id)}::uuid,${month}::date,${uuid(p.preparer_id)}::uuid,${p.duplicate_reason?text(p.duplicate_reason,1000):null}) as id`;
   return {ok:true,work_period_id:r.id};
+ }
+ if(p.action==='month_work_confirm'){
+  await tx`select erp_private.month_confirm(${uuid(p.work_period_id)}::uuid,${p.preparer_id?uuid(p.preparer_id):null}::uuid)`;
+  return {ok:true};
  }
  if(p.action==='month_work_new_week'){
   const [r]=await tx`select erp_private.month_new_week(${uuid(p.work_period_id)}::uuid) as id`;
@@ -66,10 +72,21 @@ async function monthControl(tx:any,clientId:string,start:string){
   where r.project_id=any(${ids}::uuid[]) and b.archived_at is null and not r.is_split_parent and r.dataset in ('Sales','Purchases','Expenditure','Non-eTIMS','Bank')
    and coalesce(nullif(r.normalized->>'date',''),b.period_start::text) between ${start} and ${ends} group by r.dataset`;
  const declared=(await tx`select distinct source_key from erp_private.source_declarations where project_id=any(${ids}::uuid[]) and status='Active' and period_month=${start}::date`).map((r:any)=>r.source_key);
- const returns=await tx`select distinct on(kind) kind,status from erp_private.tax_cases where project_id=any(${ids}::uuid[]) and deleted_at is null and starts_on=${start}::date and ends_on=${ends}::date order by kind,amendment_no desc`;
+ const cases=await tx`select distinct on(c.kind) c.kind,c.status,case when c.status in ('Locked','Filed') then coalesce(c.review_snapshot->'result',c.result) else c.result end result,
+   (select coalesce(sum(k.amount),0)::float8 from erp_private.tax_payment_links k where k.case_id=c.case_id and k.removed_at is null) paid
+  from erp_private.tax_cases c where c.project_id=any(${ids}::uuid[]) and c.deleted_at is null and c.starts_on=${start}::date and c.ends_on=${ends}::date order by c.kind,c.amendment_no desc`;
+ const returns=cases.map((c:any)=>({kind:c.kind,status:c.status,payment:c.status==='Filed'?PAYMENT_STATES[paymentState(amountDue(c.kind,typeof c.result==='string'?JSON.parse(c.result):c.result),c.paid) as keyof typeof PAYMENT_STATES]||'':''}));
+ // Stock, depreciation and apportionment, each from the posted or approved record.
+ const activities=await tx`select pack_code,effective_from,effective_to from erp_private.client_activities where client_id=${clientId}`;
+ const [stock]=await tx`select exists(select 1 from erp_private.ledger_journals j join erp_private.ledger_periods l using(period_id) where l.project_id=any(${ids}::uuid[]) and j.kind='Stock' and j.status='Posted' and j.journal_date between ${start}::date and ${ends}::date) posted,
+  exists(select 1 from erp_private.stock_controls c where c.project_id=any(${ids}::uuid[]) and c.status='Approved' and c.starts_on<=${ends}::date and c.ends_on>=${ends}::date) approved`;
+ const [depreciation]=await tx`select count(*)::int assets,count(*) filter(where not exists(select 1 from erp_private.ledger_asset_charges g join erp_private.ledger_journals j using(journal_id) where g.asset_id=x.asset_id and j.status='Posted' and g.ends_on>=${ends}::date))::int uncovered
+  from erp_private.ledger_assets x join erp_private.ledger_periods l using(period_id) where l.project_id=any(${ids}::uuid[]) and l.starts_on<=${ends}::date and l.ends_on>=${start}::date and x.first_use_date<=${ends}::date`;
+ const [mixed]=await tx`select count(*)::int n from erp_private.workbook_rows r join erp_private.workbook_batches b using(batch_id) join erp_private.tax_row_reviews v on v.row_id=r.row_id
+  where r.project_id=any(${ids}::uuid[]) and b.archived_at is null and not r.is_split_parent and v.input_attribution in ('Mixed','Exempt') and coalesce(nullif(r.normalized->>'date',''),b.period_start::text) between ${start} and ${ends}`;
  const reports=await tx`select r.status from erp_private.ledger_report_reviews r join erp_private.ledger_periods l using(period_id) where l.project_id=any(${ids}::uuid[]) and r.as_of=${ends}::date order by r.created_at desc limit 1`;
  const month=((await tx`select erp_private.month_overview(null) o`)[0].o as any[]).find(m=>m.client_id===clientId&&m.month_start===start)||null;
- const facts={obligations:[...new Set(profiles.flatMap((p:any)=>p.obligations||[]))],profile:profiles.length>0,ledger,imports,rows,declared,returns,report:reports[0]?.status||null,month,ended:today>ends};
- return {client_id:clientId,client_name:client.company_name,month:start.slice(0,7),due_on:month?.due_on||null,project_id:month?.project_id||projects[0]||null,sections:controlSections(facts),
+ const facts={stock:{holds:!holdsNoStock(activities,ends),...stock},depreciation,apportion_rows:mixed.n,obligations:[...new Set(profiles.flatMap((p:any)=>p.obligations||[]))],profile:profiles.length>0,ledger,imports,rows,declared,returns,report:reports[0]?.status||null,month,ended:today>ends},sections=controlSections(facts);
+ return {client_id:clientId,client_name:client.company_name,month:start.slice(0,7),due_on:month?.due_on||null,project_id:month?.project_id||projects[0]||null,sections,progress:controlProgress(sections),month_record:month,
   note:'Worked out from the records in Nexus. Nothing here stops a return from being filed.'};
 }

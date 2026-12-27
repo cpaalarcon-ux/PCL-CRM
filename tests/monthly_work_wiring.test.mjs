@@ -1,17 +1,43 @@
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';
 const {monthWorkAction}=await import('../supabase/functions/staff-workspace-v12/month-work-actions.ts');
 const {areaForStaffAction}=await import('../supabase/functions/staff-workspace-v12/staff-access-control.mjs');
+const {CLOSE_ITEMS,controlSections,controlProgress}=await import('../supabase/functions/staff-workspace-v12/month-control-rules.mjs');
+const {createMonthWorkUI}=await import('../staff-month-work.mjs');
 const rd=f=>fs.readFileSync(new URL('../'+f,import.meta.url),'utf8');
+const ACTIONS=['month_work_read','month_work_open','month_work_new_week','month_work_submit','month_work_clear','month_work_add_task','month_work_close_submit','month_work_close_decide','month_work_control','month_work_confirm'];
 test('other actions pass through; month actions sit in the projects area; both rights copies match',async()=>{
  assert.equal(await monthWorkAction(null,{},{action:'other'}),undefined);
- for(const a of ['month_work_read','month_work_open','month_work_new_week','month_work_submit','month_work_clear','month_work_add_task'])assert.equal(areaForStaffAction(a),'projects',a);
+ for(const a of ACTIONS){assert.equal(areaForStaffAction(a),'projects',a);assert.match(rd('staff-action-rights.mjs'),new RegExp("'"+a+"'"),a);}
  assert.equal(rd('staff-action-rights.mjs'),rd('supabase/functions/staff-workspace-v12/staff-action-rights.mjs'));
  assert.match(rd('supabase/functions/staff-workspace-v12/index.ts'),/monthWorkAction\(tx,a,p\)/);
  assert.match(rd('staff-pilot.mjs'),/staff-month-work\.mjs\?v=/);
+ const sql=rd('supabase/migrations/20270125100000_monthly_work_and_close.sql');for(const [k] of CLOSE_ITEMS)assert.ok(sql.includes(`"${k}":false`),k);
 });
+const ui=()=>createMonthWorkUI({esc:s=>String(s??''),assistants:()=>[{staff_id:'a',full_name:'Assistant One'}],projectName:()=>'Job'})._test;
+const week=(n,x={})=>({task_id:'t'+n,week_no:n,status:'Open',window_start:'2027-01-01',window_end:'2027-01-07',assigned_to:'a',submitted_by:null,checklist:{},locked:n>1,...x});
+const month=(x={})=>({work_period_id:'m',client_id:'c',client_name:'Mlima Hardware',month_start:'2027-01-01',month_end:'2027-01-31',due_on:'2027-02-15',cleared:0,required:4,flag:'On track',closed:false,extra_tasks:0,can_add_extra:true,preparer_id:'a',weeks:[1,2,3,4].map(n=>week(n)),close:{task_id:'z',status:'Open',checklist:{},assigned_to:'a',outstanding:[],needs_check:true},...x});
+const read=(role,id,today='2027-02-03')=>({me:{staff_id:id,category_code:role},today,sole_partner:false,close_items:CLOSE_ITEMS});
 test('the screen only offers what the server will accept',()=>{
- const u=rd('staff-month-work.mjs');
- assert.match(u,/m\.weeks\.every\(w=>w\.status==='Cleared'\)/,'New weekly task only after the previous week is cleared');
- assert.match(u,/w\.submitted_by!==mine\(r\)/,'the submitter never sees a Clear button');
- assert.match(u,/can_add_extra/);
+ const {card}=ui();
+ const prep=card(month(),read('ASSISTANT','a'));
+ assert.equal((prep.match(/data-mw-submit=/g)||[]).length,1,'only the first open week can be submitted');assert.match(prep,/Opens after week 1/);assert.match(prep,/data-mw-close-submit/);assert.match(prep,/data-mw-add=/);
+ assert.doesNotMatch(card(month(),read('ASSISTANT','a','2027-01-20')),/data-mw-close-submit/,'the close waits for the month to end');
+ assert.doesNotMatch(card(month({close:{...month().close,outstanding:['1 journal(s) not posted']}}),read('ASSISTANT','a')),/data-mw-close-submit/);
+ const w=month({weeks:[week(1,{status:'Submitted',submitted_by:'a'})]});
+ assert.match(card(w,read('SUPERVISOR','s')),/data-mw-clear=/);assert.doesNotMatch(card(w,read('ASSISTANT','a')),/data-mw-clear=/,'the submitter never sees a Clear button');
+ const sent=month({close:{...month().close,status:'Submitted',submitted_by:'a'}});
+ assert.match(card(sent,read('SUPERVISOR','s')),/>Checked</);assert.match(card(sent,read('MANAGER','m')),/without the Supervisor check/);
+ const checkedClose=card(month({close:{...sent.close,status:'Checked'}}),read('MANAGER','m'));assert.match(checkedClose,/data-mw-approve=/);assert.doesNotMatch(checkedClose,/without the Supervisor check/);
+ const filed=card(month({closed:true,can_add_extra:false}),read('MANAGER','m'));assert.doesNotMatch(filed,/data-mw-add=|data-mw-close-submit/);
+ assert.match(card(month({needs_confirmation:true}),read('SUPERVISOR','s')),/data-mw-confirm/);assert.doesNotMatch(card(month({needs_confirmation:true}),read('ASSISTANT','a')),/data-mw-confirm/);
+});
+test('control centre: every state comes from the records',()=>{
+ const base={profile:true,obligations:['VAT','PAYE'],ledger:{periods:1,opening:1,posted:3,waiting:0},imports:[{kind:'Sales',status:'Confirmed',n:1},{kind:'Payroll',status:'Submitted',n:1}],rows:[{dataset:'Purchases',n:4,unmapped:1,open_vat:2},{dataset:'Bank',n:9}],declared:[],
+  returns:[{kind:'VAT',status:'Filed',payment:'Not paid'},{kind:'PAYE',status:'Filed',payment:'Paid'}],stock:{holds:true},depreciation:{assets:2,uncovered:0},apportion_rows:0,ended:true,month:{cleared:4,weeks:[],close:{status:'Closed'}}};
+ const of=f=>Object.fromEntries(controlSections(f).map(s=>[s.key,s]));const s=of(base);
+ assert.equal(s.sales.state,'Complete');assert.match(s.purchases.detail,/1 line not mapped, 2 lines with VAT not confirmed/);assert.equal(s.payroll.state,'In progress');
+ assert.deepEqual([s.stock.state,s.stock.detail],['Not started','Awaiting the stock count.']);assert.equal(s.depreciation.state,'Complete');assert.equal(s.apportionment.state,'Not applicable');
+ assert.equal(s['return-VAT'].state,'In progress','filed but not paid is not complete');assert.equal(s['return-PAYE'].state,'Complete');
+ assert.equal(of({...base,stock:{holds:false}}).stock.state,'Not applicable');assert.equal(of({}).setup.state,'Blocked');
+ const p=controlProgress(controlSections(base));assert.ok(p.done<p.total);assert.equal(p.percent,Math.round(p.done*100/p.total));
 });

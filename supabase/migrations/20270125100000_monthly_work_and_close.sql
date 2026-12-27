@@ -48,7 +48,9 @@ GRANT SELECT ON erp_private.month_auto_start TO erp_api;
 CREATE POLICY month_auto_start_read ON erp_private.month_auto_start FOR SELECT TO erp_api USING(true);
 
 -- A month opened by the ERP has no person as its opener.
-ALTER TABLE erp_private.month_work_meta ALTER COLUMN opened_by DROP NOT NULL;
+ALTER TABLE erp_private.month_work_meta ALTER COLUMN opened_by DROP NOT NULL,
+ ADD COLUMN confirmed_by uuid REFERENCES erp_private.staff_members, ADD COLUMN confirmed_at timestamptz;
+CREATE INDEX month_work_meta_confirmed_by_idx ON erp_private.month_work_meta(confirmed_by) WHERE confirmed_by IS NOT NULL;
 ALTER TABLE erp_private.work_period_weeks ALTER COLUMN created_by DROP NOT NULL;
 ALTER TABLE erp_private.work_period_tasks DROP CONSTRAINT work_period_tasks_task_kind_check;
 ALTER TABLE erp_private.work_period_tasks ADD CONSTRAINT work_period_tasks_task_kind_check CHECK(task_kind IN('Weekly','Extra','Supplementary','Close'));
@@ -56,17 +58,20 @@ ALTER TABLE erp_private.work_period_tasks ADD CONSTRAINT work_period_tasks_task_
 CREATE TABLE erp_private.month_closes(
  work_period_id uuid PRIMARY KEY REFERENCES erp_private.month_work_meta(work_period_id),
  task_id uuid NOT NULL UNIQUE REFERENCES erp_private.tasks,
- status text NOT NULL DEFAULT 'Open' CHECK(status IN('Open','Submitted','Returned','Closed','Reopened')),
- checklist jsonb NOT NULL DEFAULT '{"late_days":false,"bank":false,"payroll":false,"depreciation":false,"accruals":false,"stock":false,"tax":false}',
+ status text NOT NULL DEFAULT 'Open' CHECK(status IN('Open','Submitted','Checked','Returned','Closed','Reopened')),
+ checklist jsonb NOT NULL DEFAULT '{"setup":false,"coverage":false,"sources":false,"exceptions":false,"balances":false,"stock_assets":false,"journals":false,"tax":false,"figures":false}',
  prepared_note text, submitted_by uuid REFERENCES erp_private.staff_members, submitted_at timestamptz,
+ checked_by uuid REFERENCES erp_private.staff_members, checked_at timestamptz, no_check_reason text,
  closed_by uuid REFERENCES erp_private.staff_members, closed_at timestamptz, return_note text,
  self_approval_reason text, data_print text, reopened_at timestamptz, reopened_reason text,
  created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(), revision bigint NOT NULL DEFAULT 1,
- CHECK(status<>'Submitted' OR submitted_by IS NOT NULL),
+ CHECK(status NOT IN('Submitted','Checked') OR submitted_by IS NOT NULL),
+ CHECK(status<>'Checked' OR (checked_by IS NOT NULL AND checked_by<>submitted_by)),
  CHECK(status<>'Closed' OR (submitted_by IS NOT NULL AND closed_by IS NOT NULL AND closed_at IS NOT NULL AND data_print IS NOT NULL
   AND (closed_by<>submitted_by OR length(btrim(coalesce(self_approval_reason,'')))>=20)))
 );
 CREATE INDEX month_closes_submitted_by_idx ON erp_private.month_closes(submitted_by) WHERE submitted_by IS NOT NULL;
+CREATE INDEX month_closes_checked_by_idx ON erp_private.month_closes(checked_by) WHERE checked_by IS NOT NULL;
 CREATE INDEX month_closes_closed_by_idx ON erp_private.month_closes(closed_by) WHERE closed_by IS NOT NULL;
 ALTER TABLE erp_private.month_closes ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON erp_private.month_closes FROM PUBLIC,anon,authenticated,service_role;
@@ -103,14 +108,21 @@ BEGIN
  RETURN NEW;
 END $$;
 
--- The four week tasks exist from the start of the month, so the order of clearing is no longer enforced on creation.
-DO $patch$ DECLARE d text; o text; BEGIN
+-- The four week tasks exist from the start of the month. Their order still holds: a week is submitted only after the week before it is cleared.
+-- The order is inside one month. Months themselves run side by side.
+DO $patch$ DECLARE d text; o text; n text; BEGIN
  d:=pg_get_functiondef('erp_private.week_guard()'::regprocedure);
  o:=$q$  IF NEW.week_no>1 AND NOT EXISTS(SELECT 1 FROM erp_private.work_period_weeks p WHERE p.work_period_id=NEW.work_period_id AND p.week_no=NEW.week_no-1 AND p.status='Cleared') THEN
    RAISE EXCEPTION 'Week % can be created only after week % is cleared by a reviewer.',NEW.week_no,NEW.week_no-1 USING ERRCODE='23514'; END IF;
 $q$;
  IF position(o IN d)=0 THEN RAISE EXCEPTION 'week_guard changed: order rule not found'; END IF;
- EXECUTE replace(d,o,'');
+ d:=replace(d,o,'');
+ o:=$q$ IF NEW.status='Cleared' THEN$q$;
+ n:=$q$ IF NEW.status='Submitted' AND OLD.status<>'Submitted' AND NEW.week_no>1 AND NOT EXISTS(SELECT 1 FROM erp_private.work_period_weeks p WHERE p.work_period_id=NEW.work_period_id AND p.week_no=NEW.week_no-1 AND p.status='Cleared') THEN
+  RAISE EXCEPTION 'Week % opens after week % is cleared by a reviewer.',NEW.week_no,NEW.week_no-1 USING ERRCODE='23514'; END IF;
+$q$||o;
+ IF position(o IN d)=0 THEN RAISE EXCEPTION 'week_guard changed: clearance rule not found'; END IF;
+ EXECUTE replace(d,o,n);
 END $patch$;
 
 -- A task belongs to the month it covers. Work for December is due in January, so its due date alone must not tie it to January.
@@ -137,7 +149,7 @@ BEGIN
  PERFORM set_config('erp.month_task','1',true);
  INSERT INTO erp_private.tasks(project_id,assigned_to,task_name,description,due_at,period_start,period_end) VALUES(w.project_id,s.staff_id,btrim(p_name),
   CASE p_kind WHEN 'Weekly' THEN 'Weekly checklist: sales, purchases, bank, mapping, review and reporting.'
-   WHEN 'Close' THEN 'Month-end close: days after the 28th, bank, payroll, depreciation, accruals, stock and tax schedules. A Partner or Manager who did not prepare it approves it.' END,
+   WHEN 'Close' THEN 'Month-end close: the ten-step checklist for the whole calendar month, including the days after the 28th. A Supervisor checks it, then a Partner or Manager who did not prepare it approves it.' END,
   (p_due||'T17:00:00+03:00')::timestamptz,w.starts_on,w.ends_on) RETURNING task_id INTO tid;
  INSERT INTO erp_private.work_period_tasks(task_id,work_period_id,task_kind,amendment_case_id) VALUES(tid,p_period,p_kind,p_amend);
  PERFORM set_config('erp.month_task','',true);
@@ -247,6 +259,30 @@ CREATE FUNCTION erp_private.month_last_working_day(p_month date) RETURNS date LA
  WHERE extract(isodow FROM d)<6 AND NOT EXISTS(SELECT 1 FROM erp_private.public_holidays h WHERE h.holiday_date=d::date AND NOT h.is_working_day)
 $$;
 
+CREATE FUNCTION erp_private.month_first_working_day(p_month date) RETURNS date LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$
+ SELECT min(d::date) FROM generate_series(p_month::timestamp,p_month+interval '1 month -1 day',interval '1 day') d
+ WHERE extract(isodow FROM d)<6 AND NOT EXISTS(SELECT 1 FROM erp_private.public_holidays h WHERE h.holiday_date=d::date AND NOT h.is_working_day)
+$$;
+
+-- A leader confirms a month the ERP opened: its dates and its Assistant. Naming another Assistant moves the work that is still with the preparer.
+CREATE FUNCTION erp_private.month_confirm(p_period uuid,p_preparer uuid DEFAULT NULL) RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
+DECLARE a erp_private.staff_members:=erp_private.month_lead(); m erp_private.month_work_meta; w erp_private.project_work_periods; pr erp_private.projects;
+BEGIN
+ SELECT * INTO m FROM erp_private.month_work_meta WHERE work_period_id=p_period FOR UPDATE;
+ SELECT * INTO w FROM erp_private.project_work_periods WHERE work_period_id=p_period;
+ IF m.work_period_id IS NULL OR NOT erp_private.project_allowed(w.project_id) THEN RAISE EXCEPTION 'Choose a monthly work period you can manage.' USING ERRCODE='42501'; END IF;
+ IF erp_private.month_closed(p_period) THEN RAISE EXCEPTION 'This month is closed: the return is filed.' USING ERRCODE='23514'; END IF;
+ IF p_preparer IS NOT NULL AND p_preparer<>m.preparer_id THEN
+  SELECT * INTO pr FROM erp_private.projects WHERE project_id=w.project_id;
+  IF NOT EXISTS(SELECT 1 FROM erp_private.staff_members s WHERE s.staff_id=p_preparer AND s.deleted_at IS NULL AND s.access_status='Active' AND s.category_code='ASSISTANT') THEN RAISE EXCEPTION 'Choose an active Assistant.' USING ERRCODE='23514'; END IF;
+  INSERT INTO erp_private.project_assignments(project_id,staff_id,handling_firm_id,role_on_job) VALUES(w.project_id,p_preparer,pr.handling_firm_id,'ASSISTANT') ON CONFLICT(project_id,staff_id) DO UPDATE SET deleted_at=NULL;
+  UPDATE erp_private.tasks t SET assigned_to=p_preparer WHERE t.assigned_to=m.preparer_id AND t.status IN('Pending','In Progress') AND (
+   EXISTS(SELECT 1 FROM erp_private.work_period_weeks x WHERE x.task_id=t.task_id AND x.work_period_id=p_period AND x.status IN('Open','Returned'))
+   OR EXISTS(SELECT 1 FROM erp_private.month_closes c WHERE c.task_id=t.task_id AND c.work_period_id=p_period AND c.status IN('Open','Returned','Reopened')));
+ END IF;
+ UPDATE erp_private.month_work_meta SET preparer_id=coalesce(p_preparer,preparer_id),confirmed_by=a.staff_id,confirmed_at=now() WHERE work_period_id=p_period;
+END $$;
+
 -- 3. The month-end close ----------------------------------------------------------------------------------------------------------------
 -- What the records still show as open for the month. Read from the records, never typed.
 CREATE FUNCTION erp_private.month_outstanding(p_period uuid) RETURNS text[] LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$
@@ -259,11 +295,21 @@ CREATE FUNCTION erp_private.month_outstanding(p_period uuid) RETURNS text[] LANG
     AND r.dataset IN('Purchases','Expenditure','Non-eTIMS') AND (r.route IS NULL OR r.category_code IS NULL OR r.account_code IS NULL)
     AND coalesce(nullif(r.normalized->>'date',''),b.period_start::text) BETWEEN m.starts_on::text AND m.ends_on::text) AS unmapped,
   (SELECT count(*) FROM erp_private.ledger_journals j JOIN erp_private.ledger_periods l USING(period_id),m WHERE l.project_id=m.project_id AND j.kind<>'Opening' AND j.status<>'Posted'
-    AND j.journal_date BETWEEN m.starts_on AND m.ends_on) AS journals)
+    AND j.journal_date BETWEEN m.starts_on AND m.ends_on) AS journals,
+  (SELECT count(*) FROM erp_private.workbook_rows r JOIN erp_private.workbook_batches b USING(batch_id) CROSS JOIN m LEFT JOIN erp_private.tax_row_reviews v ON v.row_id=r.row_id
+    WHERE r.project_id=m.project_id AND b.archived_at IS NULL AND NOT r.is_split_parent AND r.dataset='Purchases' AND r.normalized->>'vat_category'='Unconfirmed'
+    AND NOT (v.source_revision IS NOT DISTINCT FROM r.revision AND coalesce(v.decision,'') IN('Eligible','Excluded') AND coalesce(v.vat_rate_key,'')<>'')
+    AND coalesce(nullif(r.normalized->>'date',''),b.period_start::text) BETWEEN m.starts_on::text AND m.ends_on::text) AS vat,
+  (SELECT count(DISTINCT r.raw_values->'_pending_purchase'->>'key') FROM erp_private.workbook_rejections r JOIN erp_private.workbook_batches b USING(batch_id) JOIN erp_private.documents d USING(document_id),m
+    WHERE b.project_id=m.project_id AND b.archived_at IS NULL AND d.archived_at IS NULL AND r.raw_values ? '_pending_purchase' AND b.period_start<=m.ends_on AND b.period_end>=m.starts_on
+    AND NOT EXISTS(SELECT 1 FROM erp_private.workbook_rows x JOIN erp_private.workbook_batches xb USING(batch_id) WHERE xb.archived_at IS NULL AND x.project_id=m.project_id AND x.dataset='Purchases' AND x.parent_row_id IS NULL
+     AND x.row_key=r.raw_values->'_pending_purchase'->>'key' AND coalesce(x.normalized->>'original_invoice','')<>'' AND coalesce(x.normalized->>'original_invoice_date','')<>'' AND x.normalized @> (r.raw_values->'_pending_purchase'->'match'))) AS credits)
  SELECT array_remove(ARRAY[
   CASE WHEN weeks>0 THEN weeks||' of 4 weekly tasks not cleared' END,
   CASE WHEN extras>0 THEN extras||' added task(s) not finished' END,
   CASE WHEN unmapped>0 THEN unmapped||' purchase or expenditure line(s) not mapped' END,
+  CASE WHEN vat>0 THEN vat||' purchase line(s) with unconfirmed VAT' END,
+  CASE WHEN credits>0 THEN credits||' credit note(s) waiting for the original invoice' END,
   CASE WHEN journals>0 THEN journals||' journal(s) not posted' END],NULL) FROM facts
 $$;
 -- A short print of the month's records. If it differs from the print taken at the close, data came in afterwards and the close no longer holds.
@@ -288,36 +334,49 @@ BEGIN
  SELECT * INTO w FROM erp_private.project_work_periods WHERE work_period_id=c.work_period_id;
  IF c.task_id IS NULL OR a.staff_id IS NULL OR NOT erp_private.project_allowed(w.project_id) OR (t.assigned_to<>a.staff_id AND NOT erp_private.sole_active_partner()) THEN
   RAISE EXCEPTION 'The Assistant assigned to the month-end close submits it. In a sole practice the Partner may submit it too.' USING ERRCODE='42501'; END IF;
- IF c.status='Submitted' OR (c.status='Closed' AND erp_private.month_close_state(c.work_period_id)='Closed') THEN RAISE EXCEPTION 'This month-end close is already submitted or closed.' USING ERRCODE='23514'; END IF;
+ IF c.status IN('Submitted','Checked') OR (c.status='Closed' AND erp_private.month_close_state(c.work_period_id)='Closed') THEN RAISE EXCEPTION 'This month-end close is already submitted or closed.' USING ERRCODE='23514'; END IF;
  IF (now() AT TIME ZONE 'Africa/Nairobi')::date<=w.ends_on THEN RAISE EXCEPTION 'The month has not ended yet. Submit the close from the first day of the next month.' USING ERRCODE='23514'; END IF;
  ck:=c.checklist;
  FOR k IN SELECT jsonb_object_keys(c.checklist) LOOP ck:=jsonb_set(ck,ARRAY[k],to_jsonb(coalesce(p_checklist->>k='true',false))); END LOOP;
  IF EXISTS(SELECT 1 FROM jsonb_each(ck) WHERE value<>'true'::jsonb) THEN RAISE EXCEPTION 'Tick every item, or say in the note why it does not apply and then tick it.' USING ERRCODE='23514'; END IF;
  gaps:=erp_private.month_outstanding(c.work_period_id);
  IF cardinality(gaps)>0 THEN RAISE EXCEPTION 'Finish these first: %.',array_to_string(gaps,'; ') USING ERRCODE='23514'; END IF;
- UPDATE erp_private.month_closes SET status='Submitted',checklist=ck,prepared_note=NULLIF(btrim(coalesce(p_note,'')),''),submitted_by=a.staff_id,submitted_at=now(),return_note=NULL,closed_by=NULL,closed_at=NULL,data_print=NULL,self_approval_reason=NULL WHERE task_id=p_task;
+ UPDATE erp_private.month_closes SET status='Submitted',checklist=ck,prepared_note=NULLIF(btrim(coalesce(p_note,'')),''),submitted_by=a.staff_id,submitted_at=now(),return_note=NULL,checked_by=NULL,checked_at=NULL,no_check_reason=NULL,closed_by=NULL,closed_at=NULL,data_print=NULL,self_approval_reason=NULL WHERE task_id=p_task;
  UPDATE erp_private.tasks SET status='In Review' WHERE task_id=p_task AND status<>'Cancelled';
 END $$;
 
+-- Two steps: a Supervisor who did not prepare the close checks it, then a Partner or Manager who did not prepare it approves it.
+-- Where the engagement has no Supervisor the check is not asked for; where there is one, going ahead without the check needs a recorded reason.
+CREATE FUNCTION erp_private.month_has_supervisor(p_project uuid) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$
+ SELECT EXISTS(SELECT 1 FROM erp_private.project_assignments x JOIN erp_private.staff_members s USING(staff_id) WHERE x.project_id=p_project AND x.deleted_at IS NULL AND s.deleted_at IS NULL AND s.access_status='Active' AND s.category_code='SUPERVISOR')
+$$;
 CREATE FUNCTION erp_private.month_close_decide(p_task uuid,p_approve boolean,p_note text DEFAULT NULL) RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
-DECLARE a erp_private.staff_members:=erp_private.actor(); c erp_private.month_closes; w erp_private.project_work_periods; own boolean; gaps text[]; note text:=NULLIF(btrim(coalesce(p_note,'')),'');
+DECLARE a erp_private.staff_members:=erp_private.actor(); c erp_private.month_closes; w erp_private.project_work_periods; own boolean; unchecked boolean; gaps text[]; note text:=NULLIF(btrim(coalesce(p_note,'')),'');
 BEGIN
  SELECT * INTO c FROM erp_private.month_closes WHERE task_id=p_task FOR UPDATE;
  SELECT * INTO w FROM erp_private.project_work_periods WHERE work_period_id=c.work_period_id;
- IF c.task_id IS NULL OR a.staff_id IS NULL OR a.category_code NOT IN('PARTNER','MANAGER') OR NOT erp_private.project_allowed(w.project_id) THEN RAISE EXCEPTION 'A Partner or Manager approves the month-end close.' USING ERRCODE='42501'; END IF;
- IF c.status<>'Submitted' THEN RAISE EXCEPTION 'The month-end close has not been submitted.' USING ERRCODE='23514'; END IF;
+ IF c.task_id IS NULL OR a.staff_id IS NULL OR a.category_code NOT IN('PARTNER','MANAGER','SUPERVISOR') OR NOT erp_private.project_allowed(w.project_id) THEN RAISE EXCEPTION 'A Supervisor checks the month-end close, and a Partner or Manager approves it.' USING ERRCODE='42501'; END IF;
+ IF c.status NOT IN('Submitted','Checked') THEN RAISE EXCEPTION 'The month-end close has not been submitted.' USING ERRCODE='23514'; END IF;
  own:=c.submitted_by=a.staff_id;
  IF NOT p_approve THEN
   IF note IS NULL OR length(note)<10 THEN RAISE EXCEPTION 'Say what must be corrected (at least 10 characters).' USING ERRCODE='23514'; END IF;
-  UPDATE erp_private.month_closes SET status='Returned',return_note=note WHERE task_id=p_task;
+  UPDATE erp_private.month_closes SET status='Returned',return_note=note,checked_by=NULL,checked_at=NULL WHERE task_id=p_task;
   UPDATE erp_private.tasks SET status='In Progress' WHERE task_id=p_task;
   RETURN;
  END IF;
- IF own AND NOT erp_private.sole_active_partner() THEN RAISE EXCEPTION 'A Partner or Manager who did not prepare the close approves it.' USING ERRCODE='42501'; END IF;
- IF own AND (note IS NULL OR length(note)<20) THEN RAISE EXCEPTION 'Give the reason for approving your own work (at least 20 characters).' USING ERRCODE='23514'; END IF;
  gaps:=erp_private.month_outstanding(c.work_period_id);
  IF cardinality(gaps)>0 THEN RAISE EXCEPTION 'New work has come in since this was submitted: %. Return it to the preparer.',array_to_string(gaps,'; ') USING ERRCODE='23514'; END IF;
- UPDATE erp_private.month_closes SET status='Closed',closed_by=a.staff_id,closed_at=now(),data_print=erp_private.month_print(c.work_period_id),self_approval_reason=CASE WHEN own THEN note END WHERE task_id=p_task;
+ IF a.category_code='SUPERVISOR' THEN
+  IF own THEN RAISE EXCEPTION 'A Supervisor who did not prepare the close checks it.' USING ERRCODE='42501'; END IF;
+  IF c.status='Checked' THEN RAISE EXCEPTION 'This close is already checked. A Partner or Manager approves it.' USING ERRCODE='23514'; END IF;
+  UPDATE erp_private.month_closes SET status='Checked',checked_by=a.staff_id,checked_at=now() WHERE task_id=p_task;
+  RETURN;
+ END IF;
+ IF own AND NOT (a.category_code='PARTNER' AND erp_private.sole_active_partner()) THEN RAISE EXCEPTION 'A Partner or Manager who did not prepare the close approves it.' USING ERRCODE='42501'; END IF;
+ IF own AND (note IS NULL OR length(note)<20) THEN RAISE EXCEPTION 'Give the reason for approving your own work (at least 20 characters).' USING ERRCODE='23514'; END IF;
+ unchecked:=NOT own AND c.status='Submitted' AND erp_private.month_has_supervisor(w.project_id);
+ IF unchecked AND (note IS NULL OR length(note)<20) THEN RAISE EXCEPTION 'A Supervisor checks this close first. To approve without that check, give the reason (at least 20 characters).' USING ERRCODE='23514'; END IF;
+ UPDATE erp_private.month_closes SET status='Closed',closed_by=a.staff_id,closed_at=now(),data_print=erp_private.month_print(c.work_period_id),self_approval_reason=CASE WHEN own THEN note END,no_check_reason=CASE WHEN unchecked THEN note END WHERE task_id=p_task;
  UPDATE erp_private.tasks SET status='Completed' WHERE task_id=p_task;
 END $$;
 
@@ -333,7 +392,7 @@ BEGIN
  tid:=erp_private.month_make_task(p_period,p_name,p_due,p_assignee,kind,NULL,p_amendment);
  -- Late work means the close has to be looked at again.
  SELECT * INTO c FROM erp_private.month_closes WHERE work_period_id=p_period FOR UPDATE;
- IF kind='Extra' AND c.status IN('Closed','Submitted') THEN
+ IF kind='Extra' AND c.status IN('Closed','Submitted','Checked') THEN
   UPDATE erp_private.month_closes SET status='Reopened',reopened_at=now(),reopened_reason='Task added: '||btrim(p_name) WHERE work_period_id=p_period;
   UPDATE erp_private.tasks SET status='In Progress' WHERE task_id=c.task_id;
  END IF;
@@ -343,7 +402,7 @@ END $$;
 -- Months inside a client report that still need their month-end close. Only whole months that have ended, from the first automatic month on.
 CREATE FUNCTION erp_private.month_close_gaps(p_project uuid,p_from date,p_to date) RETURNS text[] LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$
  SELECT coalesce(array_agg(to_char(g.ms,'FMMonth YYYY')||': '||g.state ORDER BY g.ms),'{}') FROM (
-  SELECT d::date AS ms,coalesce((SELECT CASE erp_private.month_close_state(m.work_period_id) WHEN 'Closed' THEN 'Closed' WHEN 'Submitted' THEN 'waiting for approval' WHEN 'Changed after close' THEN 'data changed after the close' WHEN 'Returned' THEN 'returned to the preparer' WHEN 'Reopened' THEN 'reopened for late work' ELSE 'not closed' END
+  SELECT d::date AS ms,coalesce((SELECT CASE erp_private.month_close_state(m.work_period_id) WHEN 'Closed' THEN 'Closed' WHEN 'Submitted' THEN 'waiting for the check' WHEN 'Checked' THEN 'waiting for approval' WHEN 'Changed after close' THEN 'data changed after the close' WHEN 'Returned' THEN 'returned to the preparer' WHEN 'Reopened' THEN 'reopened for late work' ELSE 'not closed' END
     FROM erp_private.month_work_meta m WHERE m.client_id=p.client_id AND m.month_start=d::date AND m.duplicate_reason IS NULL),'not opened') AS state
   FROM erp_private.projects p,erp_private.month_auto_start s,generate_series(date_trunc('month',greatest(p_from,s.first_month)::timestamp),p_to::timestamp,interval '1 month') d
   WHERE p.project_id=p_project AND erp_private.project_allowed(p_project) AND (d+interval '1 month -1 day')::date<=p_to) g WHERE g.state<>'Closed'
@@ -362,6 +421,16 @@ BEGIN
    EXCEPTION WHEN OTHERS THEN failed:=failed+1; RAISE WARNING 'Month % not opened for one client: %',ms,SQLERRM;
    END;
   END LOOP;
+ END IF;
+ -- On the first working day the leaders of each client are asked to confirm the months that opened by themselves.
+ IF today>=erp_private.month_first_working_day(ms) AND today<erp_private.month_last_working_day(ms) THEN
+  INSERT INTO erp_private.notifications(recipient_id,message,event_key)
+   SELECT s.staff_id,count(DISTINCT m.work_period_id)||' month(s) opened automatically for '||to_char(ms,'FMMonth YYYY')||'. Confirm the dates and the Assistant of each on Monthly work.','month-opened:'||ms||':'||s.staff_id
+   FROM erp_private.month_work_meta m JOIN erp_private.project_work_periods w USING(work_period_id) JOIN erp_private.projects p ON p.project_id=w.project_id AND p.deleted_at IS NULL
+   JOIN LATERAL (SELECT x.staff_id FROM erp_private.project_assignments x WHERE x.project_id=p.project_id AND x.deleted_at IS NULL UNION SELECT p.owner_staff_id) ld ON true
+   JOIN erp_private.staff_members s ON s.staff_id=ld.staff_id AND s.deleted_at IS NULL AND s.access_status='Active' AND s.category_code IN('SUPERVISOR','MANAGER','PARTNER')
+   WHERE m.month_start=ms AND m.opened_by IS NULL AND m.confirmed_at IS NULL GROUP BY s.staff_id ON CONFLICT(event_key) DO NOTHING;
+  GET DIAGNOSTICS k=ROW_COUNT;told:=told+k;
  END IF;
  IF today=erp_private.month_last_working_day(ms) THEN
   FOR r IN SELECT m.work_period_id,c.task_id,cl.company_name,m.preparer_id,
@@ -391,24 +460,24 @@ $$;
 CREATE OR REPLACE FUNCTION erp_private.month_overview(p_project uuid DEFAULT NULL) RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$
  SELECT coalesce(jsonb_agg(r ORDER BY (r->>'month_start') DESC,(r->>'client_name')),'[]'::jsonb) FROM (
   SELECT jsonb_build_object('work_period_id',b.work_period_id,'project_id',b.project_id,'client_id',b.client_id,'client_name',b.company_name,
-   'month_start',b.month_start,'month_end',b.ends_on,'due_on',b.due_on,'cleared',b.cleared,'required',4,'closed',b.filed,'opened_automatically',b.opened_by IS NULL,
+   'month_start',b.month_start,'month_end',b.ends_on,'due_on',b.due_on,'cleared',b.cleared,'required',4,'closed',b.filed,'opened_automatically',b.opened_by IS NULL,'needs_confirmation',b.opened_by IS NULL AND b.confirmed_at IS NULL AND NOT b.filed,'preparer_id',b.preparer_id,
    'flag',CASE WHEN b.filed THEN 'Closed'
      WHEN b.today>b.due_on AND b.cleared<4 THEN 'Fewer than four clearances by the due date'
      WHEN b.today>b.due_on AND b.close_state IS NOT NULL AND b.close_state<>'Closed' THEN 'Month-end close overdue'
      ELSE 'On track' END,
-   'weeks',(SELECT coalesce(jsonb_agg(jsonb_build_object('task_id',x.task_id,'week_no',x.week_no,'status',x.status,'window_start',x.window_start,'window_end',x.window_end,'checklist',x.checklist,'return_note',x.return_note,'assigned_to',t.assigned_to,'submitted_by',x.submitted_by) ORDER BY x.week_no),'[]'::jsonb) FROM erp_private.work_period_weeks x JOIN erp_private.tasks t USING(task_id) WHERE x.work_period_id=b.work_period_id),
-   'close',(SELECT jsonb_build_object('task_id',c.task_id,'status',b.close_state,'checklist',c.checklist,'prepared_note',c.prepared_note,'return_note',c.return_note,'submitted_by',c.submitted_by,'closed_at',c.closed_at,'reopened_reason',c.reopened_reason,'self_approved',c.self_approval_reason IS NOT NULL,'assigned_to',t.assigned_to,
+   'weeks',(SELECT coalesce(jsonb_agg(jsonb_build_object('task_id',x.task_id,'week_no',x.week_no,'status',x.status,'window_start',x.window_start,'window_end',x.window_end,'locked',x.status='Open' AND x.week_no>1 AND NOT EXISTS(SELECT 1 FROM erp_private.work_period_weeks y WHERE y.work_period_id=x.work_period_id AND y.week_no=x.week_no-1 AND y.status='Cleared'),'checklist',x.checklist,'return_note',x.return_note,'assigned_to',t.assigned_to,'submitted_by',x.submitted_by) ORDER BY x.week_no),'[]'::jsonb) FROM erp_private.work_period_weeks x JOIN erp_private.tasks t USING(task_id) WHERE x.work_period_id=b.work_period_id),
+   'close',(SELECT jsonb_build_object('task_id',c.task_id,'status',b.close_state,'checklist',c.checklist,'prepared_note',c.prepared_note,'return_note',c.return_note,'submitted_by',c.submitted_by,'checked_by',c.checked_by,'needs_check',erp_private.month_has_supervisor(b.project_id),'closed_at',c.closed_at,'reopened_reason',c.reopened_reason,'self_approved',c.self_approval_reason IS NOT NULL,'assigned_to',t.assigned_to,
      'outstanding',CASE WHEN b.close_state='Closed' OR b.filed THEN '[]'::jsonb ELSE to_jsonb(erp_private.month_outstanding(b.work_period_id)) END) FROM erp_private.month_closes c JOIN erp_private.tasks t USING(task_id) WHERE c.work_period_id=b.work_period_id),
    'extra_tasks',(SELECT count(*) FROM erp_private.work_period_tasks k JOIN erp_private.tasks t USING(task_id) WHERE k.work_period_id=b.work_period_id AND k.task_kind IN('Extra','Supplementary') AND t.template_key IS NULL),
    'can_add_extra',NOT b.filed) r
-  FROM (SELECT m.work_period_id,w.project_id,m.client_id,c.company_name,m.month_start,w.ends_on,m.opened_by,erp_private.monthly_due(m.month_start) AS due_on,(now() AT TIME ZONE 'Africa/Nairobi')::date AS today,
+  FROM (SELECT m.work_period_id,w.project_id,m.client_id,c.company_name,m.month_start,w.ends_on,m.opened_by,m.confirmed_at,m.preparer_id,erp_private.monthly_due(m.month_start) AS due_on,(now() AT TIME ZONE 'Africa/Nairobi')::date AS today,
     erp_private.month_cleared(m.work_period_id) AS cleared,erp_private.month_closed(m.work_period_id) AS filed,erp_private.month_close_state(m.work_period_id) AS close_state
    FROM erp_private.month_work_meta m JOIN erp_private.project_work_periods w USING(work_period_id) JOIN erp_private.clients c ON c.client_id=m.client_id
    WHERE erp_private.project_allowed(w.project_id) AND (p_project IS NULL OR w.project_id=p_project)) b) q
 $$;
 
-REVOKE ALL ON FUNCTION erp_private.month_fill(uuid,uuid),erp_private.month_build(uuid,uuid,date,uuid,uuid,text),erp_private.month_preparer(uuid,uuid),erp_private.month_auto_plan(date),erp_private.month_last_working_day(date),erp_private.month_outstanding(uuid),erp_private.month_print(uuid),erp_private.month_close_state(uuid),erp_private.month_close_submit(uuid,jsonb,text),erp_private.month_close_decide(uuid,boolean,text),erp_private.month_close_gaps(uuid,date,date),erp_private.month_auto_run(date),erp_private.month_auto_gaps() FROM PUBLIC,anon,authenticated,service_role;
-GRANT EXECUTE ON FUNCTION erp_private.month_close_submit(uuid,jsonb,text),erp_private.month_close_decide(uuid,boolean,text),erp_private.month_close_gaps(uuid,date,date),erp_private.month_auto_gaps() TO erp_api;
+REVOKE ALL ON FUNCTION erp_private.month_fill(uuid,uuid),erp_private.month_build(uuid,uuid,date,uuid,uuid,text),erp_private.month_preparer(uuid,uuid),erp_private.month_auto_plan(date),erp_private.month_first_working_day(date),erp_private.month_has_supervisor(uuid),erp_private.month_confirm(uuid,uuid),erp_private.month_last_working_day(date),erp_private.month_outstanding(uuid),erp_private.month_print(uuid),erp_private.month_close_state(uuid),erp_private.month_close_submit(uuid,jsonb,text),erp_private.month_close_decide(uuid,boolean,text),erp_private.month_close_gaps(uuid,date,date),erp_private.month_auto_run(date),erp_private.month_auto_gaps() FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION erp_private.month_confirm(uuid,uuid),erp_private.month_close_submit(uuid,jsonb,text),erp_private.month_close_decide(uuid,boolean,text),erp_private.month_close_gaps(uuid,date,date),erp_private.month_auto_gaps() TO erp_api;
 
 -- 00:05 in Nairobi, every day: a client activated during the month gets its month the next night.
 SELECT cron.schedule('pcl-month-auto','5 21 * * *','select erp_private.month_auto_run();');
