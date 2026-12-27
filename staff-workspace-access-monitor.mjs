@@ -34,11 +34,17 @@ export async function clearOwnedWorkspaceCaches(build,{storage=globalThis.localS
  if(caches)try{for(const key of await caches.keys())if(key.startsWith('pcl-nexus-cache-'))await caches.delete(key);}catch{return;}
  try{if(storage){for(let i=storage.length-1;i>=0;i--){const key=storage.key(i);if(key?.startsWith('pcl-nexus:record-cache:'))storage.removeItem(key);}storage.setItem('pcl-nexus-cache-release',build);}}catch{}
 }
+// A plain reload can be answered from a cache that still holds the previous
+// release's page (seen after a release on 27 Dec 2026: reloads kept the old page,
+// a changed query string loaded the new one). Reopen the same address, hash kept,
+// under a new query value: a new cache key, so the server's current page loads.
+export function freshPageUrl(href,stamp=Date.now().toString(36)){const url=new URL(href);url.searchParams.set('release',stamp);return url.toString();}
+export function reloadFresh(win=globalThis.window){win.location.replace(freshPageUrl(win.location.href));}
 export function showAccessReload(document,reason='Workspace access or release has changed.'){
  if(document.querySelector('#workspaceAccessLock'))return;
  const dialog=document.createElement('dialog');dialog.id='workspaceAccessLock';dialog.className='leave-dialog';
  const title=document.createElement('h2');title.textContent=reason;
  const body=document.createElement('p');body.textContent='For your security, the old workspace is hidden. Reload to open the latest authorised data. Unsaved changes may be lost; this will not delete saved drafts.';
- const reload=document.createElement('button');reload.type='button';reload.className='primary';reload.textContent='Reload workspace';reload.onclick=()=>document.defaultView.location.reload();
+ const reload=document.createElement('button');reload.type='button';reload.className='primary';reload.textContent='Reload workspace';reload.onclick=()=>reloadFresh(document.defaultView);
  dialog.append(title,body,reload);document.body.append(dialog);dialog.addEventListener('cancel',e=>e.preventDefault());dialog.showModal();
 }
