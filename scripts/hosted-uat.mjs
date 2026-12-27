@@ -136,7 +136,7 @@ async function depreciationFlow(base,period,rates){
  j=await ok({...base,action:'ledger_journal_read',journal_id:charge.journal_id},as('ASSISTANT'));
  await ok({...base,action:'ledger_journal_review',journal_id:charge.journal_id,revision:j.journal.revision,status:'Posted',review_note:'Hosted UAT review of classification, class rate and charge'},as('PARTNER'));
  a=await ok({...base,action:'ledger_asset_read',asset_id:asset.asset_id},as('ASSISTANT'));
- record('Depreciation posting approves the submitted asset',a.asset.status==='Approved'&&a.asset.reviewed_by===sessions.MANAGER.me.staff_id,`asset ${a.asset.status}`);
+ record('Depreciation posting approves the submitted asset',a.asset.status==='Approved'&&a.asset.reviewed_by===sessions.PARTNER.me.staff_id,`asset ${a.asset.status}`);
 }
 
 try{
