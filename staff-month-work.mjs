@@ -54,7 +54,7 @@ export function createMonthWorkUI(ctx){
   const canAdd=m.can_add_extra&&(lead(r)||r.me.category_code==='ASSISTANT');
   return `<section class="card" data-mw-month="${esc(m.work_period_id)}"><div class="section-head"><h3>${esc(m.client_name)}: ${esc(monthName(m.month_start))}</h3><span class="badge ${m.closed||m.flag==='On track'?'':'warn'}">${esc(m.closed?'Filed':m.flag)}</span></div>
    <p>${m.closed?'The return is filed, so this month is locked. More work needs an amendment started by a Manager.':`<strong>${esc(m.cleared)} of ${esc(m.required)}</strong> weeks cleared. Due ${esc(dayName(m.due_on))}.`}</p>${confirmForm(m,r)}
-   <div class="scroll"><table><thead><tr><th>Week</th><th>Status</th><th>What the records show</th><th></th></tr></thead><tbody>${m.weeks.map(w=>weekRow(w,m,r)).join('')}</tbody></table></div>${closeBlock(m,r)}
+   <div class="scroll mw-weeks"><table><thead><tr><th>Week</th><th>Status</th><th>What the records show</th><th></th></tr></thead><tbody>${m.weeks.map(w=>weekRow(w,m,r)).join('')}</tbody></table></div>${closeBlock(m,r)}
    <div class="actions">${btn('control',m.client_id+'|'+String(m.month_start).slice(0,7),'Open the control centre')}${lead(r)&&!m.closed&&(m.weeks.length<4||!m.close)?btn('new',m.work_period_id,'Add the missing weeks and close'):''}${lead(r)&&!m.closed?btn('confirms',m.project_id+'|'+(m.client_confirms?'no':'yes'),m.client_confirms?'Stop weekly client confirmation':'Client confirms each week'):''}${canAdd?btn('add',m.work_period_id,m.extra_tasks?`Add a task (${m.extra_tasks} added)`:'Add a task'):''}</div>${canAdd?taskForm(m,r):''}</section>`;
  };
  const tasksPane=r=>r.months.length?r.months.map(m=>card(m,r)).join(''):'<p class="muted">No month has been opened yet.</p>';
