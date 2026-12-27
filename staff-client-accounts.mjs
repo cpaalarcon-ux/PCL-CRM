@@ -3,7 +3,7 @@
 const round=n=>Math.round((Number(n)+Number.EPSILON)*100)/100;
 export const METHODS=['Cash','M-Pesa','Bank','Cheque','Card','Other'];
 export const EVIDENCE=['M-Pesa reference','Cheque number','Bank transfer reference','Cash receipt number','Upload document'];
-const EVIDENCE_FOR={'M-Pesa':'M-Pesa reference',Cheque:'Cheque number',Bank:'Bank transfer reference',Cash:'Cash receipt number'};
+export const EVIDENCE_FOR={'M-Pesa':'M-Pesa reference',Cheque:'Cheque number',Bank:'Bank transfer reference',Cash:'Cash receipt number'};
 // Oldest due first: each invoice is filled before the next one. An invoice dated after the money came in is left out.
 export function oldestFirst(open,amount,received=''){
  let left=round(Number(amount)||0);const out=new Map();
@@ -15,7 +15,7 @@ export function oldestFirst(open,amount,received=''){
 }
 export const netLabel=net=>Number(net)<0?'Credit available':'Net amount due';
 
-export function createClientAccountsUI({ctx,financeForm,button,val,money,table,area,badge,fact,recordHead,workflow,clientOptions,tabs,financeWrite,leader,partner,can,openPrevious,savePdf,print}){
+export function createClientAccountsUI({ctx,financeForm,button,val,money,table,area,badge,fact,recordHead,workflow,clientOptions,tabs,financeWrite,leader,partner,can,openPrevious,savePdf,print,newInvoice,openStatement}){
  const {$,esc,field,select,form,modal,request,notice,shortDate,today,firmName,empty}=ctx,d=()=>ctx.data(),SHOW=['All','Owing','Overdue','Credit available'];
  const reason=(label='Reason (at least 10 characters) *',name='reason')=>`<label class="full">${esc(label)}<textarea name="${name}" required minlength="10" maxlength="1000"></textarea></label>`;
  const tell=message=>setTimeout(()=>notice(message),0);
@@ -27,7 +27,7 @@ export function createClientAccountsUI({ctx,financeForm,button,val,money,table,a
  const tiles=p=>`<div class="record-facts" aria-label="Account summary">${fact('Open invoices',`${money(p.open)}<small>${p.open_count} invoice${p.open_count===1?'':'s'}</small>`)}${fact('Overdue',`${money(p.overdue)}<small>${p.overdue_count} invoice${p.overdue_count===1?'':'s'}</small>`)}${fact('Not yet due',money(p.not_yet_due))}${fact('Unused credit',money(p.unused_credit))}${fact(netLabel(p.net_due),money(Math.abs(p.net_due)))}</div>`;
  const days=x=>x.days_overdue>0?`<span class="overdue-text">${x.days_overdue} day${x.days_overdue===1?'':'s'} overdue</span>`:'Not yet due';
  const openTable=(rows,client,firms)=>table(['Invoice',...(firms?['Firm']:[]),'Date','Due','Total','Paid','Credited','Tax withheld','Balance',''],rows.map(x=>[`<b>${esc(x.reference)}</b>${x.kind==='previous'?'<small>Previous system</small>':''}`,...(firms?[esc(firmName(x.firm_id))]:[]),shortDate(x.doc_date),`${shortDate(x.due_date||x.doc_date)}<small>${days(x)}</small>`,money(x.total),money(x.paid),money(x.credited),money(x.withheld),`<b>${money(x.balance)}</b>`,
-  x.kind==='invoice'?button('invoice-view','Open',x.id):button('acct-previous','Open',x.id,`data-client="${esc(client.client_id)}" data-name="${esc(client.company_name)}"`)]));
+  x.kind==='invoice'?button('invoice-view','Open',x.id)+(financeWrite()?button('credit-new','Issue credit note',x.id):''):button('acct-previous','Open',x.id,`data-client="${esc(client.client_id)}" data-name="${esc(client.company_name)}"`)]));
 
  // ---- The list of clients ------------------------------------------------------------------------------------------------
  let state=null;
@@ -67,7 +67,10 @@ export function createClientAccountsUI({ctx,financeForm,button,val,money,table,a
   const r=await request({action:'billing_client_account',client_id,firm_id:firm_id||null}),c=r.client,several=r.firms.length>1,receipts=r.receipts;last={client_id,firm_id,...r};
   const one=several?'':r.firms[0]?.firm_id||firm_id;
   modal(`Client account · ${c.company_name}`,recordHead(`${c.kra_pin?'KRA PIN '+esc(c.kra_pin)+' · ':''}${several?'All firms you can see':esc(firmName(one))}`,'')+tiles(r.position)
-   +workflow((financeWrite()&&one!==undefined?button('acct-receive','Receive money',client_id,`class="primary" data-firm="${esc(one||'')}"`):'')+(firm_id&&(d().client_firms||[]).filter(x=>x.client_id===client_id).length>1?button('acct-open','Show all firms',client_id):''))
+   +workflow((financeWrite()&&one!==undefined?button('acct-receive','Receive money',client_id,`class="primary" data-firm="${esc(one||'')}"`):'')+(financeWrite()?button('acct-invoice-new','New invoice',client_id,`data-firm="${esc(one||'')}"`):'')
+    +(leader()&&can('statement')?button('acct-statement','Statement of account',client_id,`data-firm="${esc(one||'')}"`)+button('acct-excel','Download Excel',client_id,`data-firm="${esc(one||'')}"`):'')
+    +(financeWrite()&&r.position.overdue>0&&Number(r.position.net_due)>0&&can('billing_reminder_prepare')?several?'<small class="muted">To send a reminder, open one firm below.</small>':button('bill-remind','Send reminder',client_id,`data-client="${esc(client_id)}" data-firm="${esc(one||'')}"`):'')
+    +(firm_id&&(d().client_firms||[]).filter(x=>x.client_id===client_id).length>1?button('acct-open','Show all firms',client_id):''))
    +(several?`<h3 class="section-space">By firm</h3>${table(['Firm','Open invoices','Overdue','Not yet due','Unused credit','Net amount due',''],r.firms.map(f=>[esc(f.firm_code),money(f.open),money(f.overdue),money(f.not_yet_due),money(f.unused_credit),Number(f.net_due)<0?`${money(-f.net_due)}<small>Credit available</small>`:money(f.net_due),button('acct-open','Open',client_id,`data-firm="${esc(f.firm_id)}"`)]))}<p class="muted">Money received by one firm is never used on another firm's invoices.</p>`:'')
    +`<h3 class="section-space">Open invoices</h3>${r.open.length?openTable(r.open,c,several):empty('Nothing is owed.')}`
    +(r.credits.length?`<h3 class="section-space">Unused credit</h3>${table(['From','Date','Kept for','Received','Left',''],r.credits.map(x=>[`<b>${esc(x.receipt_number)}</b><small>${esc(x.method)}</small>`,shortDate(x.received_date),esc(x.project_name||x.purpose||'Any invoice'),money(x.amount),`<b>${money(x.balance)}</b>`,financeWrite()?(r.open.some(o=>o.firm_id===x.firm_id)&&can('billing_credit_apply')?button('acct-use-credit','Use on an invoice',x.advance_id):'')+(leader()&&can('advance_refund')?button('acct-refund','Refund',x.advance_id):''):'']))}`:'')
@@ -86,6 +89,7 @@ export function createClientAccountsUI({ctx,financeForm,button,val,money,table,a
    +field('received_date','Date received *',today(),'date',`required max="${today()}"`)+field('amount','Amount received (KES) *',amount,'number','required min="0.01" step="0.01"')
    +select('method','Payment method *',METHODS,'Bank')+select('evidence_type','Evidence *',EVIDENCE,'Bank transfer reference')
    +`<label data-evidence="text"><span id="evidenceLabel">Bank transfer reference *</span><input name="evidence_reference" type="text" maxlength="100" autocomplete="off" required></label><label data-evidence="file" hidden>Payment document *<input name="evidence_file" type="file" accept=".pdf,.png,.jpg,.jpeg" disabled></label>`
+   +'<div class="full" id="receiptAccount" hidden></div>'
    +`<div class="full" id="receiptDuplicate" hidden><p class="error" role="alert"></p><label>Why this is a separate payment (at least 10 characters) *<textarea name="duplicate_reason" minlength="10" maxlength="500" disabled></textarea></label></div>`
    +`<div class="full" id="receiptInvoices"><p class="muted">Choose the client and firm to see the open invoices.</p></div>`+field('note','Note (optional)','','text','maxlength="500"'),'Save receipt'),
    async f=>{
@@ -96,7 +100,7 @@ export function createClientAccountsUI({ctx,financeForm,button,val,money,table,a
      const file=editor().elements.evidence_file.files[0];if(!file)throw Error('Choose the payment document. The receipt is not saved without it.');
      if(uploaded?.file!==file||uploaded.at!==loaded)uploaded={file,at:loaded,id:await upload(file,v.client_id,v.firm_id)};document_id=uploaded.id;
     }
-    const r=await request({action:'billing_receipt_add',request_id,client_id:v.client_id,firm_id:v.firm_id,received_date:v.received_date,amount:v.amount,method:v.method,evidence_type:v.evidence_type,...(document_id?{evidence_document_id:document_id}:{evidence_reference:v.evidence_reference}),duplicate_reason:v.duplicate_reason||'',note:v.note,allocations:share.rows});
+    const r=await request({action:'billing_receipt_add',request_id,client_id:v.client_id,firm_id:v.firm_id,received_date:v.received_date,amount:v.amount,method:v.method,evidence_type:v.evidence_type,...(document_id?{evidence_document_id:document_id}:{evidence_reference:v.evidence_reference}),duplicate_reason:v.duplicate_reason||'',receiving_account_id:v.receiving_account_id||null,note:v.note,allocations:share.rows});
     if(r.saved===false){
      const box=$('#receiptDuplicate');box.hidden=false;box.querySelector('p').textContent='This payment evidence is already on '+r.duplicates.map(x=>`${x.receipt_number} (${shortDate(x.received_date)}, ${money(x.amount)})`).join('; ')+'. Do not record the same money twice.';
      const why=box.querySelector('textarea');why.disabled=false;why.required=true;throw Error('Check whether this money is already recorded. If it is a separate payment, give the reason and save again.');
@@ -117,10 +121,12 @@ export function createClientAccountsUI({ctx,financeForm,button,val,money,table,a
     :'<p class="info" id="receiptPreview" role="status">No invoice is open. The whole amount is kept as the client\'s credit.</p>';
    const a=box().querySelector('[data-fill]');if(a){a.onclick=()=>fill(oldestFirst(open,f.elements.amount.value,f.elements.received_date.value));box().querySelector('[data-clear]').onclick=()=>fill(new Map());preview();}
   }
+  // Asked only when a Partner has listed this firm's accounts in Billing settings.
+  function into(list){const host=$('#receiptAccount');host.hidden=!list.length;host.innerHTML=list.length?select('receiving_account_id','Account that received the money *',list.map(x=>[x.account_id,x.label]),list.length===1?list[0].account_id:''):'';if(list.length)f.elements.receiving_account_id.required=true;}
   async function loadOpen(){
-   const c=f.elements.client_id.value,x=f.elements.firm_id.value,key=c+x;loaded='';open=[];if(!c||!x){box().innerHTML='<p class="muted">Choose the client and firm to see the open invoices.</p>';return;}
+   const c=f.elements.client_id.value,x=f.elements.firm_id.value,key=c+x;loaded='';open=[];into([]);if(!c||!x){box().innerHTML='<p class="muted">Choose the client and firm to see the open invoices.</p>';return;}
    box().innerHTML='<p role="status">Loading open invoices…</p>';
-   try{const r=await request({action:'billing_receipt_options',client_id:c,firm_id:x});if(editor()!==f||f.elements.client_id.value+f.elements.firm_id.value!==key)return;open=r.open;loaded=key;draw();
+   try{const r=await request({action:'billing_receipt_options',client_id:c,firm_id:x});if(editor()!==f||f.elements.client_id.value+f.elements.firm_id.value!==key)return;open=r.open;loaded=key;into(r.accounts||[]);draw();
     if(item){const target=box().querySelector(`[data-allocate="${CSS.escape(item)}"]`);if(target&&!target.disabled){target.value=target.max;if(!f.elements.amount.value)f.elements.amount.value=target.max;}item=null;preview();}
    }catch(error){if(editor()===f)box().innerHTML=`<p class="error" role="alert">${esc(error.message)}</p>`;}
   }
@@ -143,7 +149,7 @@ export function createClientAccountsUI({ctx,financeForm,button,val,money,table,a
  function showReceipt(x){
   const r=x.receipt,live=!r.reversed_on;
   modal(`Receipt ${r.receipt_number}`,recordHead(`${esc(r.company_name)} · ${esc(r.firm_code)}`,live?'Received':'Reversed')
-   +`<div class="record-facts">${fact('Date received',shortDate(r.received_date))}${fact('Amount',money(r.amount))}${fact('Method',esc(r.method))}${fact(esc(r.evidence_type==='Upload document'?'Document':r.evidence_type),esc(r.evidence_reference||r.evidence_file||'On file'))}${fact('Recorded by',esc(r.created_by_name||''))}${live?'':fact('Reversed on',shortDate(r.reversed_on))}</div>`
+   +`<div class="record-facts">${fact('Date received',shortDate(r.received_date))}${fact('Amount',money(r.amount))}${fact('Method',esc(r.method))}${r.receiving_account?fact('Received in',esc(r.receiving_account)):''}${fact(esc(r.evidence_type==='Upload document'?'Document':r.evidence_type),esc(r.evidence_reference||r.evidence_file||'On file'))}${fact('Recorded by',esc(r.created_by_name||''))}${live?'':fact('Reversed on',shortDate(r.reversed_on))}</div>`
    +(r.duplicate_reason?`<p class="info">Same reference as another receipt. Reason given: ${esc(r.duplicate_reason)}</p>`:'')+(r.note?`<p>${esc(r.note)}</p>`:'')
    +(live?`<div class="record-share" role="group" aria-label="Receipt document">${button('acct-receipt-print','Print',r.client_receipt_id)}${button('acct-receipt-pdf','Download PDF',r.client_receipt_id)}</div>`:'')
    +`<h3 class="section-space">Where the money went</h3>${table(['Invoice','Receipt line','Amount',''],[...x.allocations.map(l=>[`<b>${esc(l.reference)}</b>${l.kind==='previous'?'<small>Previous system</small>':''}`,esc(l.receipt_number),money(l.amount),l.kind==='invoice'?button('invoice-view','Open',l.id):button('acct-previous','Open',l.id,`data-client="${esc(r.client_id)}" data-name="${esc(r.company_name)}"`)]),...(x.credit?[['<b>Client credit</b>',esc(x.credit.receipt_number),money(x.credit.amount),`<small>${money(x.credit.balance)} left</small>`]]:[])])}`
@@ -171,6 +177,9 @@ export function createClientAccountsUI({ctx,financeForm,button,val,money,table,a
   const label=b?.dataset.label||'';
   if(action==='acct-page'||action==='acct-retry'){const st=listState();if(action==='acct-page')st.page=Math.max(0,Number(id)||0);st.result=null;st.error='';ctx.render();}
   else if(action==='acct-open')await openAccount(id,b?.dataset.firm||'');
+  else if(action==='acct-invoice-new')await newInvoice({client_id:id,firm_id:b?.dataset.firm||''});
+  else if(action==='acct-statement')openStatement({client_id:id,firm_id:b?.dataset.firm||''});
+  else if(action==='acct-excel')savePdf(await request({action:'statement',view:'Detailed',client_id:id,firm_id:b?.dataset.firm||'',combine:'false',starts_on:today().slice(0,4)+'-01-01',ends_on:today(),output:'xlsx'}));
   else if(action==='acct-receive')receive({client_id:id||'',firm_id:b?.dataset.firm||''});
   else if(action==='acct-previous')await openPrevious(b.dataset.client,b.dataset.name,id);
   else if(action==='acct-receipt-open')showReceipt(await request({action:'billing_receipt_read',client_receipt_id:id}));
@@ -202,5 +211,5 @@ export function createClientAccountsUI({ctx,financeForm,button,val,money,table,a
   else if(action==='acct-wht-reverse')financeForm(`Reverse certificate ${label}`,form('<p class="full">The invoice is owed this amount again. The certificate stays on record.</p>'+reason(),'Reverse'),f=>request({action:'billing_withholding_reverse',withholding_id:id,...val(f)}),()=>tell('Reversed.'));
   return true;
  }
- return {html,paint,invalidate,handle,receive,ask,alone,reason,panel,paintPanel};
+ return {html,paint,invalidate,handle,upload,receive,ask,alone,reason,panel,paintPanel};
 }

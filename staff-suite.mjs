@@ -2,10 +2,11 @@ import {sectionForSuiteAction} from './staff-section-data.mjs';
 import {createFollowupsUI} from './staff-communication-followups.mjs?v=3';
 import {AREA_NAMES as NAV_NAMES} from './staff-nav.mjs?v=20261211-people-v1&codes=1';
 import {workspaceRecordMatches} from './staff-workspace-navigation.mjs?v=20261125-v1&tax=1';
-import {canUseAction} from './staff-action-rights.mjs?v=20261227-invoices';
+import {canUseAction} from './staff-action-rights.mjs?v=20261227-followup';
 import {formatDay} from './invoice-narration.mjs?v=20261107-annualpack-v3';
 import {createInvoiceForm} from './staff-invoice-form.mjs?v=20261227-copy';
-import {createClientAccountsUI,METHODS as PAYMENT_METHODS} from './staff-client-accounts.mjs?v=20261227-accounts';
+import {createClientAccountsUI,METHODS as PAYMENT_METHODS} from './staff-client-accounts.mjs?v=20261227-followup';
+import {createBillingOfficeUI,OFFICE_TABS} from './staff-billing-office.mjs?v=20261227-followup';
 import {exceptionsNotice} from './staff-client-choices.mjs?v=20261116-choices-v1';
 import {configureLinksHtml} from './staff-configure-links.mjs?v=20261117-links-v1';
 import {sourceChecklistPanel} from './staff-source-checklist.mjs?v=20261111-srcchk-v1';
@@ -43,7 +44,7 @@ import {createDocumentReviewUI} from './staff-document-review.mjs?v=20261110-tax
 import {createClientSupportUI} from './staff-client-support.mjs?v=20261111-physfile-v1&followups=1';
 import {licencesSection,licenceFormFields} from './staff-licences.mjs?v=20261110-taxrole-v3';
 import {createTaxConfigUI} from './staff-tax-config.mjs?v=20261119-fixes-v1&rev=20261119-legal&review=20261122-v1&starter=20261211-historical-vat&self-approval=1&sept=1&vatapp=1';
-import {financeSummary,clientRecipients,shareMessage,mailtoLink,whatsappLink,whatsappNumber,pdfFromBase64,downloadBlob,printBlob,canSharePdf,sharePdf} from './staff-finance-records.mjs?v=20261222-records-v2';
+import {financeSummary,clientRecipients,shareMessage,mailtoLink,whatsappLink,whatsappNumber,pdfFromBase64,downloadBlob,printBlob,canSharePdf,sharePdf} from './staff-finance-records.mjs?v=20261227-followup';
 import {carryFields,movementPanel,pendingNote} from './staff-credit-carry.mjs?v=1';
 import {pdfFromDefinition} from './staff-list-pdf.mjs?v=2';
 import {defaultTaxReportingPeriod,suggestedKraDueDate} from './staff-tax-period-defaults.mjs?v=20261110-taxrole-v3';
@@ -51,7 +52,8 @@ const suitePermissions={
  'invoice-view':'invoice_pdf','invoice-pdf':'invoice_pdf','invoice-new':'invoice_save','invoice-edit':'invoice_edit',
  'credit-new':'credit_note_save','credit-edit':'credit_note_save','credit-submit':'credit_note_submit','credit-issue':'credit_note_issue','credit-return':'credit_note_return','credit-void':'credit_note_void','credit-etims':'credit_note_etims_record','credit-pdf':'credit_note_pdf',
  'invoice-submit':'invoice_submit','invoice-check':'invoice_check','invoice-narration':'invoice_narration','credit-narration':'credit_note_narration','invoice-return':'invoice_check','invoice-post':'invoice_post','invoice-void':'invoice_void','invoice-reset':'invoice_reset_to_draft','invoice-writeoff':'invoice_write_off','etims-record':'invoice_etims_record',
- 'invoice-duplicate':'invoice_save','acct-open':'billing_client_account','acct-receive':'billing_receipt_add','acct-receipt-open':'billing_receipt_read','acct-receipt-pdf':'billing_receipt_pdf','acct-receipt-print':'billing_receipt_pdf','acct-receipt-reverse':'billing_receipt_reverse','acct-refund':'advance_refund','acct-use-credit':'billing_credit_apply','acct-previous':'prior_billing_client','acct-wht-new':'billing_withholding_add','acct-attach':'billing_attachment_add',
+ 'invoice-duplicate':'invoice_save','acct-open':'billing_client_account','acct-receive':'billing_receipt_add','acct-receipt-open':'billing_receipt_read','acct-receipt-pdf':'billing_receipt_pdf','acct-receipt-print':'billing_receipt_pdf','acct-receipt-reverse':'billing_receipt_reverse','acct-refund':'advance_refund','acct-use-credit':'billing_credit_apply','acct-previous':'prior_billing_client','acct-wht-new':'billing_withholding_add','acct-attach':'billing_attachment_add','acct-invoice-new':'invoice_save','acct-statement':'statement','acct-excel':'statement',
+ 'bill-report':'billing_report','bill-export':'billing_report_export','bill-export-all':'billing_report_export','bill-follow':'billing_follow_ups','bill-contact':'billing_follow_up_add','bill-assign':'billing_follow_up_add','bill-remind':'billing_reminder_prepare','bill-statement':'statement','bill-prior':'billing_prior_compare','bill-prior-fix':'billing_prior_correct','bill-prior-add':'billing_prior_correct','bill-prior-reconcile':'billing_prior_reconcile','bill-prior-reopen':'billing_prior_reopen','bill-account-new':'billing_account_add','bill-account-state':'billing_account_state',
  'payment-new':'billing_receipt_add','payment-reverse':'payment_reverse','advance-new':'advance_receive','advance-apply':'advance_apply',
  'advance-refund':'advance_refund','advance-transfer':'advance_transfer','fee-new':'fee_schedule_add','fee-generate':'fee_schedule_generate_due',
  'fee-pause':'fee_schedule_state','fee-resume':'fee_schedule_state','fee-cancel':'fee_schedule_state',
@@ -65,7 +67,7 @@ const suitePermissions={
  'prior-list':'prior_billing_list','prior-open':'prior_billing_list','prior-receipt-open':'prior_billing_list','priorreceipt-print':'prior_billing_list','priorreceipt-pdf':'prior_billing_list','priorreceipt-email':'prior_billing_list','priorreceipt-whatsapp':'prior_billing_list','priorreceipt-share':'prior_billing_list',
  'priordoc-print':'prior_billing_pdf','priordoc-email':'prior_billing_pdf','priordoc-whatsapp':'prior_billing_pdf','priordoc-share':'prior_billing_pdf','internal-code':'internal_code_list','tax-payment-link':'tax_payment_link','tax-penalty-create':'ledger_tax_penalty_create',
 };
-const financeSections=[['Invoices','invoice.view'],['Client accounts','receipt.view'],['Credit notes','creditnote.view'],['Payments','receipt.view'],['Recurring fees','fee.view'],['Statements','statement.view'],['Petty cash','pettycash.view'],['Budgets & WIP','wip.view']];
+const financeSections=[['Dashboard','billingreport.view'],['Invoices','invoice.view'],['Client accounts','receipt.view'],['Credit notes','creditnote.view'],['Payments','receipt.view'],['Recurring fees','fee.view'],['Statements','statement.view'],['Debt collection','collection.view'],['Reports','billingreport.view'],['Previous system','priorbilling.view'],['Petty cash','pettycash.view'],['Budgets & WIP','wip.view'],['Billing settings','billingsetup.view']];
 const financeRecordActions={
  'invoice-edit':'invoice','invoice-submit':'invoice','invoice-check':'invoice','invoice-return':'invoice','invoice-post':'invoice',
  'invoice-void':'invoice','invoice-reset':'invoice','invoice-narration':'invoice','credit-narration':'creditnote','invoice-writeoff':'invoice','etims-record':'invoice','invoice-print':'invoice',
@@ -114,7 +116,7 @@ export function createSuiteUI(ctx){
  const area=(name,label,value='',required=false)=>`<label class="full">${esc(label)}<textarea name="${name}" ${required?'required':''}>${esc(value)}</textarea></label>`,check=(name,label,yes=false)=>`<label class="full"><input type="checkbox" name="${name}" ${yes?'checked':''}>${esc(label)}</label>`;
  const val=f=>Object.fromEntries(f),submit=action=>f=>request({action,...val(f)}),holdLabel=p=>p.client_hold==='Inactive'?' (client Inactive)':p.client_hold==='Dormant'?' (client Dormant)':p.client_hold==='Archived'?' (left archived)':'',projectOptions=()=>ctx.filtered().projects.map(p=>[p.project_id,`${clientName(p.client_id)}${holdLabel(p)} · ${p.project_name} · ${firmName(p.handling_firm_id)}`]),clientOptions=()=>ctx.filtered().clients.map(c=>[c.client_id,c.company_name]);
  function financeForm(title,html,submit,afterSave,options={}){
-  const paged=Array.isArray(d().workspace_sections)&&!!$('[data-invoice-register],[data-client-accounts]');
+  const paged=Array.isArray(d().workspace_sections)&&!!$('[data-invoice-register],[data-client-accounts],[data-billing-office]');
   if(!paged){modal(title,html,submit,afterSave,options);return;}
   modal(title,html,submit,result=>{ctx.render();return afterSave?.(result);},{...options,refreshWorkspace:false});
  }
@@ -245,7 +247,7 @@ export function createSuiteUI(ctx){
  }
  function invalidateInvoicePage(){
   if(invoiceRegister)invoiceRegister={...invoiceRegister,result:null,pending:false,error:''};
-  priorDetail=null;priorList=null;exactInvoice=null;exactRegister=null;accounts.invalidate();
+  priorDetail=null;priorList=null;exactInvoice=null;exactRegister=null;accounts.invalidate();office.invalidate();
  }
  function invoiceRegisterHtml(tabsAllowed){
   const state=invoiceRegisterState(),page=state.result;
@@ -316,7 +318,9 @@ export function createSuiteUI(ctx){
    '<p role="status">Loading finance register…</p>'}</section>`;
  }
  async function paintFinance(){
+  const bar=$('.finance-area>.subnav'),on=bar?.querySelector('.primary');if(on&&bar.scrollWidth>bar.clientWidth)bar.scrollLeft=Math.max(0,on.offsetLeft-bar.offsetLeft-20);
   if($('[data-client-accounts]')){await accounts.paint();return;}
+  if($('[data-billing-office]')){await office.paint();return;}
   if($('[data-invoice-register]')){
    const state=invoiceRegisterState();
    if(state.pending||state.result||state.error)return;
@@ -337,9 +341,10 @@ export function createSuiteUI(ctx){
  function finance(scope=null){
   financeScope=scope;
   const inScope=record=>workspaceRecordMatches(record,scope,d());
-  const tabsAllowed=financeSections.filter(([label,right])=>!(scope&&['Statements','Client accounts'].includes(label))&&!d().me.restricted_rights?.includes(right)).map(([label])=>label);
+  const tabsAllowed=financeSections.filter(([label,right])=>!(scope&&['Statements','Client accounts',...OFFICE_TABS].includes(label))&&!d().me.restricted_rights?.includes(right)).map(([label])=>label);
   if(!tabsAllowed.length)return '<section class="card"><h2>Finance &amp; Reports</h2><p>No finance sections are available to this account.</p></section>';
   if(!tabsAllowed.includes(financeTab))financeTab=tabsAllowed[0];
+  if(OFFICE_TABS.includes(financeTab))return office.html(financeTab,tabs('finance-tab',tabsAllowed,financeTab));
   if(financeTab==='Client accounts')return accounts.html(tabs('finance-tab',tabsAllowed,financeTab));
   if(financeRegisterKey()&&ctx.readFinanceInvoicePage&&Array.isArray(d().workspace_sections))return financeTab==='Invoices'?invoiceRegisterHtml(tabsAllowed):otherFinanceRegisterHtml(tabsAllowed);
   const hasFinancialRecords=['Invoices','Credit notes','Payments','Recurring fees'].includes(financeTab);
@@ -381,7 +386,7 @@ export function createSuiteUI(ctx){
     +`<div class="section-head section-space"><div><h3>Advances received</h3><p class="muted">Money received before an invoice exists. It is a liability to the client, not income, until applied. It is held by the firm that received it and can be applied only to that firm's invoices (optionally limited to one project). An advance receipt is not a tax invoice; the VAT treatment of advances is for the Partner to review.</p></div></div>`+table(['Receipt','Client','Firm / project','Received','Reference','Amount','Applied','Refunded / moved','Credit left','Action'],advances.map(a=>{const applied=(s().payments||[]).filter(x=>x.advance_id===a.advance_id).reduce((t,x)=>t+Number(x.amount),0),moved=(s().advance_movements||[]).filter(x=>x.advance_id===a.advance_id).reduce((t,x)=>t+Number(x.amount),0);return [esc(a.receipt_number),esc(clientName(a.client_id)),`${esc(firmName(a.firm_id))}<small>${a.project_id?esc(projectName(a.project_id)):'Client level · any project'}</small>`,`${shortDate(a.received_date)}<small>${esc(a.method)}</small>`,esc(a.reference),money(a.amount),money(applied),money(moved),money(a.balance),leader()&&Number(a.balance)>0?button('advance-refund','Refund',a.advance_id)+button('advance-transfer','Move to another firm',a.advance_id):''];}))
     +`<h3 class="section-space">Advance refunds and transfers</h3><p class="muted">Refunds and transfers are recorded once and cannot be edited. A transfer creates a matching advance in the receiving firm. A Partner or Manager with finance access records them.</p>`+table(['Voucher','Date','Type','From advance','Amount','Reference','Reason'],(s().advance_movements||[]).filter(m=>(!firm||m.firm_id===firm)&&(!advanceIds||advanceIds.has(m.advance_id))).map(m=>{const from=advances.find(x=>x.advance_id===m.advance_id),to=m.to_advance_id?advances.find(x=>x.advance_id===m.to_advance_id):null;return [esc(m.voucher_number),shortDate(m.movement_date),esc(m.kind)+(m.method?`<small>${esc(m.method)}</small>`:''),`${esc(from?.receipt_number||'')}<small>${esc(firmName(m.firm_id))}</small>`,money(m.amount),esc(m.reference),esc(m.reason)+(to?`<small>To ${esc(to.receipt_number)} · ${esc(firmName(to.firm_id))}</small>`:'')];}));
   }
-  if(financeTab==='Statements')body=intro('Generate one client statement across authorised firms. Each invoice and payment retains its issuing firm; balances are calculated from posted invoices and allocated payments. Billing brought over from the previous system is included.')+`<div class="actions">${button('statement','Generate statement','','class="primary"')}${button('prior-billing','Billing from the previous system')}</div>`;
+  if(financeTab==='Statements')body=intro('One statement for a client, from one firm or all of them: every line, only what is owed, or only what is settled. Download it, print it or send it. Billing brought over from the previous system is included.')+`<div class="actions">${button('statement','Generate statement','','class="primary"')}${button('prior-billing','Billing from the previous system')}</div>`;
   if(financeTab==='Petty cash')body=intro('Petty cash floats, costs paid for clients and the firm, and top-ups. A float is a fixed amount; its balance is that amount less approved costs plus approved top-ups. A Partner approves each cost and each top-up. This is a register: nothing is posted to a ledger.')+`<div class="actions">${button('petty-cash','Open petty cash','','class="primary"')}</div>`;
   if(financeTab==='Budgets & WIP'){primary=!scope&&partner()?button('budget','+ Add fee / budget version','','class="primary"'):'';body=intro('Approved time is costed using the staff rate applicable on the work date. Missing rates are shown as incomplete. Remaining agreed fees are shown separately from costs.')+`<div class="actions">${!scope?button('wip','Open profitability report'):''}</div>`+table(['Project','Effective date','Agreed fee','Budget hours','Budget cost','Billing'],s().budgets.filter(b=>inScope(b)&&ctx.filtered().projects.some(p=>p.project_id===b.project_id)).map(b=>[esc(projectName(b.project_id)),shortDate(b.effective_from),money(b.agreed_fee),esc(b.budgeted_hours),money(b.budgeted_cost),button('task-billing','Billed by task',b.project_id)]));}
   const kpis=['Invoices','Credit notes','Payments'].includes(financeTab)&&tabsAllowed.includes('Invoices')?financeKpis(invoices,payments,creditNotes,priorInvoices):'';
@@ -720,6 +725,8 @@ export function createSuiteUI(ctx){
   const share=canSharePdf()&&send?button(kind+'-share','Share PDF…',id):'';
   return `<div class="record-share" role="group" aria-label="Send and share">${button(kind+'-print','Print',id)}${button(kind==='invoice'?'invoice-pdf':kind==='credit'?'credit-pdf':kind==='priordoc'?'prior-print':kind+'-pdf',kind==='invoice'?'Download invoice PDF':'Download PDF',id)}${send?button(kind+'-email','Email',id)+button(kind+'-whatsapp','WhatsApp',id)+share:''}${extra}</div>${!send&&why?`<p class="muted">${esc(why)}</p>`:''}`;
  };
+ // A posted invoice can be mentioned to a colleague. The words go into the message box: the person picks the conversation and presses Send.
+ const messengerShare=(ref,client,left,due)=>canUseAction(d().me.restricted_rights,{action:'discussion_list'})?`<button type="button" data-messenger-share-text="${esc(`Invoice ${ref} · ${client} · ${left>0?`${money(left)} owed${due?`, due ${shortDate(due)}`:''}`:'paid in full'}`)}" data-title="invoice ${esc(ref)}">Share in PCL Messenger</button>`:'';
  const workflow=html=>html?`<h3 class="section-space">Actions</h3><div class="actions record-actions">${html}</div>`:'';
  function invoice(id,record,related){
   if(record)adoptFinanceRecord('invoice',record,related);
@@ -729,7 +736,7 @@ export function createSuiteUI(ctx){
   const send=i.status==='Posted';
   modal(`Invoice ${i.invoice_number||'(draft)'}`,recordHead(`${esc(clientName(i.client_id))} · ${esc(firmName(i.firm_id))}`,invoiceStage(i))+reviewNote(i)
    +`<div class="record-facts">${fact('Invoice date',shortDate(i.invoice_date))}${fact('Due date',shortDate(i.due_date))}${fact('Total',money(i.total_amount))}${fact('Paid',money(i.paid_amount))}${Number(i.credited_amount||0)?fact('Credited',money(i.credited_amount)):''}${Number(i.withheld_amount||0)?fact('Tax withheld',money(i.withheld_amount)):''}${fact('Invoice balance',money(balance))}${fact('eTIMS',i.etims?esc(i.etims.etims_invoice_no):send?'<span class="error" role="status">Not recorded</span>':'—')}</div>`
-   +shareBar('invoice',id,{send,why:i.status==='Void'?'A cancelled invoice is not sent to the client.':'Email and WhatsApp open once the invoice is posted. A draft PDF carries a DRAFT watermark.'})
+   +shareBar('invoice',id,{send,extra:send?messengerShare(i.invoice_number,clientName(i.client_id),balance,i.due_date):'',why:i.status==='Void'?'A cancelled invoice is not sent to the client.':'Email and WhatsApp open once the invoice is posted. A draft PDF carries a DRAFT watermark.'})
    +workflow(invoiceActions(i))
    +`<details class="section-space" open><summary>Invoice</summary><div class="print-report"><h2>${esc(f.legal_name)}</h2><p><b>${esc(i.invoice_number||'DRAFT — NOT ISSUED')}</b> · ${esc(i.status)}</p><p><b>Bill to:</b> ${esc(clientName(i.client_id))}${client?.kra_pin?'<br>KRA PIN: '+esc(client.kra_pin):''}<br>Date: ${shortDate(i.invoice_date)} · Due: ${shortDate(i.due_date)}<br>Service period: ${esc(period)}</p>${table(['Service','Narration','Quantity','Unit price','Net','VAT','Total'],i.lines.map((l,n)=>[serviceOf(l)+lineDetail(l),esc(l.description)+narrationFix('invoice',i,n)+(l.task_id?`<small>Task: ${esc((d().tasks||[]).find(t=>t.task_id===l.task_id)?.task_name||'linked task')}${l.milestone?' · '+esc(l.milestone):''}</small>`:l.milestone?`<small>${esc(l.milestone)}</small>`:''),l.quantity,money(l.unit_price)+(l.includes_vat?'<small>incl. VAT</small>':''),money(l.net),money(l.vat),money(l.total)]))}<p class="section-space"><b>This invoice ${money(i.total_amount)}</b><br>Paid ${money(i.paid_amount)} · Balance on this invoice ${money(balance)}${i.brought_forward!=null?`<br>Previous balance recorded at posting ${money(i.brought_forward)} (historical snapshot)`:'<br><small>The posting snapshot is retained when posted.</small>'}</p></div><p class="info">The PDF shows current invoice and earlier outstanding balances separately, with the firm’s logo, details and payment instructions. ${i.status==='Draft'?'A draft carries a DRAFT watermark.':''}</p></details>`
    +(i.no_project_reason?`<p class="info"><b>No project.</b> ${esc(i.no_project_reason)}</p>`:'')
@@ -769,7 +776,7 @@ export function createSuiteUI(ctx){
   modal(`${x.kind} ${x.reference}`,recordHead(`${esc(x.company_name)} · ${esc(x.firm_code||'Firm not given')} · from the previous system`,x.kind==='Invoice'?(left>0?'Posted':'Paid'):x.kind==='Credit note'?'Issued':'Received')
    +`<div class="record-facts">${fact('Date',shortDate(x.doc_date))}${x.due_date?fact('Due date',shortDate(x.due_date)):''}${fact('Total',money(x.total_amount))}${x.kind==='Invoice'?fact('Still owed',money(left)):''}${x.reverses_reference?fact('Against',esc(x.reverses_reference)):''}${x.method?fact('Method',esc(x.method)):''}</div>`
    +`<p class="muted">Brought over from the previous system. It keeps its original number and is part of the client's statement and balance. Invoice PDFs show current and earlier outstanding balances separately. It is never sent to KRA or counted in VAT here.</p>`
-   +(pdf?shareBar('priordoc',id,{send:true}):'<p class="muted">The previous system gave no document for this payment; it is listed for the running balance.</p>')
+   +(pdf?shareBar('priordoc',id,{send:true,extra:x.kind==='Invoice'?messengerShare(x.reference,x.company_name,left,x.due_date):''}):'<p class="muted">The previous system gave no document for this payment; it is listed for the running balance.</p>')
    +workflow(receiptButton+button('prior-client','All previous-system billing for this client',x.client_id))
    +(receipts.length?`<h3 class="section-space">Receipts recorded here</h3>${table(['Date','Receipt','Amount',''],receipts)}`:'')
    +(x.kind==='Invoice'&&x.firm_id&&canUseAction(d().me.restricted_rights,{action:'billing_invoice_account'})?accounts.panel({doc_id:id},'Posted',x):''));void accounts.paintPanel();}
@@ -807,6 +814,26 @@ export function createSuiteUI(ctx){
  function sendRecord(kind,id,channel,contacts=s().contacts){
   const r=shareRecord(kind,id);sendShare({...r,messageKind:messageKind(kind,r)},channel,contacts);
  }
+ // Statement of account: every line, only what is open, or only what is paid, as a PDF, an Excel file, a print or a message to the client.
+ function statementForm({client_id='',firm_id=ctx.firm()||'',view='Detailed'}={}){
+  modal('Statement of account',form(select('client_id','Client *',clientOptions(),client_id)+select('view','Show *',[['Detailed','Detailed: every invoice, payment and credit'],['Open invoices','Only what is still owed'],['Paid invoices','Only what is settled']],view)
+   +select('firm_id','Firm',d().firms.map(f=>[f.firm_id,f.firm_code]),firm_id,'All authorised firms')+select('combine','Layout',[['false','One running balance'],['true','All firms, with a subtotal for each firm']],'false')
+   +field('starts_on','From',today().slice(0,4)+'-01-01','date','required')+field('ends_on','Balance as at',today(),'date',`required max="${today()}"`)
+   +select('deliver','What to do *',[['PDF','Download the PDF'],['Excel','Download Excel'],['Print','Print'],['Email','Email the client'],['WhatsApp','Send by WhatsApp']],'PDF')
+   +'<p class="muted full">You see only the firms you are authorised for. Money received by one firm is never used on another firm\'s invoices.</p>','Continue'),async f=>{
+    const {deliver,...v}=val(f),make=output=>request({action:'statement',...v,output});if(!v.client_id)throw Error('Choose the client.');
+    if(deliver==='Excel'){savePdf(await make('xlsx'));return null;}
+    const file=pdfFromBase64(await make('pdf'));
+    if(deliver==='PDF')downloadBlob(file.blob,file.fileName);else if(deliver==='Print')printBlob(file.blob);
+    else{const from=v.firm_id||(d().client_firms||[]).find(x=>x.client_id===v.client_id&&d().firms.some(y=>y.firm_id===x.firm_id))?.firm_id||null;await ctx.ensureWorkspaceSection?.('contact_register');return {channel:deliver,r:{messageKind:'statement',label:'statement of account',number:'to '+shortDate(v.ends_on),client_id:v.client_id,firm_id:from,text:{date:shortDate(v.ends_on),clientName:clientName(v.client_id),firmName:firmName(from)},pdf:async()=>file}};}
+    return null;
+   },x=>{if(x)setTimeout(()=>sendShare(x.r,x.channel),20);},{refreshWorkspace:false,pendingLabel:'Preparing…',pendingMessage:'Preparing the statement.',successMessage:'The statement is ready.'});
+ }
+ function openMessageApp(channel,to,subject,text){
+  if(channel==='WhatsApp'&&!whatsappNumber(to))throw Error('Enter the client’s WhatsApp number, for example 0712 345 678.');
+  const link=channel==='Email'?mailtoLink(to,subject,text):whatsappLink(to,text);
+  if(channel==='Email'){const a=document.createElement('a');a.href=link;a.hidden=true;document.body.append(a);a.click();a.remove();}else window.open(link,'_blank','noopener');
+ }
  function sendShare(r,channel,contacts=s().contacts){
   const people=clientRecipients(contacts,r.client_id).filter(c=>channel==='Email'?c.email_address:c.phone_number);
   const first=people[0],msg=shareMessage(r.messageKind,{...r.text,contactName:first?.full_name,money});
@@ -822,10 +849,8 @@ export function createSuiteUI(ctx){
    async f=>{
     if(r.warn&&f.get('send_anyway')!=='on')throw Error('Record the eTIMS number first, or tick the box to send it anyway.');
     const to=String(f.get('to')||'').trim(),text=String(f.get('message')||'');
-    if(channel==='WhatsApp'&&!whatsappNumber(to))throw Error('Enter the client’s WhatsApp number, for example 0712 345 678.');
-    const link=channel==='Email'?mailtoLink(to,String(f.get('subject')||msg.subject),text):whatsappLink(to,text);
     // Open the app first, while the click still counts as the person's own action, then fetch the PDF.
-    if(channel==='Email'){const a=document.createElement('a');a.href=link;a.hidden=true;document.body.append(a);a.click();a.remove();}else window.open(link,'_blank','noopener');
+    openMessageApp(channel,to,String(f.get('subject')||msg.subject),text);
     const file=await r.pdf();downloadBlob(file.blob,file.fileName);
     return {to,contact_id:f.get('contact_id')||'',subject:String(f.get('subject')||msg.subject),text};
    },
@@ -845,7 +870,16 @@ export function createSuiteUI(ctx){
   const snapshot=d(),result=await request({action:'prior_billing_client',client_id,doc_id}),identity={client_id,company_name};
   priorDetail={snapshot,documents:result.documents.map(x=>({...x,...identity})),receipts:result.receipts.map(x=>({...x,...identity})),can_receipt:result.can_receipt};priorOpen(doc_id);
  }
- const accounts=createClientAccountsUI({ctx,financeForm,button,val,money,table,area,badge,fact,recordHead,workflow,clientOptions,tabs,financeWrite,leader,partner,openPrevious,savePdf:r=>savePdf(r),print:r=>printBlob(pdfFromBase64(r).blob),can:action=>canUseAction(d().me.restricted_rights,{action})});
+ const accounts=createClientAccountsUI({ctx,financeForm,button,val,money,table,area,badge,fact,recordHead,workflow,clientOptions,tabs,financeWrite,leader,partner,openPrevious,savePdf:r=>savePdf(r),print:r=>printBlob(pdfFromBase64(r).blob),can:action=>canUseAction(d().me.restricted_rights,{action}),newInvoice:invoiceForClient,openStatement:statementForm});
+ const office=createBillingOfficeUI({ctx,financeForm,button,val,money,table,area,check,badge,fact,recordHead,workflow,clientOptions,financeWrite,leader,partner,saveFile:r=>savePdf(r),upload:accounts.upload,alone:accounts.alone,reason:accounts.reason,openStatement:statementForm,openTab:tab=>{financeTab=tab;ctx.render();},
+  can:action=>canUseAction(d().me.restricted_rights,{action}),sendTools:{open:openMessageApp}});
+ async function invoiceForClient({client_id,firm_id}){
+  await act('invoice-new');const f=$('#editForm'),project=f?.elements.project_id;if(!project)return;
+  const own=d().projects.filter(p=>p.client_id===client_id&&(!firm_id||p.handling_firm_id===firm_id)&&[...project.options].some(o=>o.value===p.project_id));
+  if(own.length===1){project.value=own[0].project_id;project.dispatchEvent(new Event('change'));}
+  else if(!own.length&&f.elements.client_id){project.value='none';project.dispatchEvent(new Event('change'));f.elements.client_id.value=client_id;f.elements.client_id.dispatchEvent(new Event('change'));if(firm_id){f.elements.firm_id.value=firm_id;f.elements.firm_id.dispatchEvent(new Event('change'));}}
+  else for(const o of [...project.options])if(o.value&&o.value!=='none'&&!own.some(p=>p.project_id===o.value))o.remove();
+ }
  const invoiceForm=createInvoiceForm({ctx,financeForm,button,val,projectOptions,clientOptions,leader,money}),invoiceNew=existing=>invoiceForm.open(existing);
  function recurringFeeNew(){const projects=projectOptions(),initial=projects[0]?.[0]||'';modal('Set up recurring fee',form(`<p class="info full">Enter the agreed amount before VAT. The ERP creates the draft invoice for each period automatically every morning once the period has started (you can also press Generate drafts); a Partner must review and post it. Nothing is posted automatically. This schedule does not create tasks.</p>`+select('project_id','Project *',projects,initial)+select('service_code','Service *',d().services.filter(x=>x.is_active!==false).map(x=>[x.service_code,x.service_name]))+select('frequency','Invoice frequency *',['Monthly','Quarterly','Annually'])+field('amount_ex_vat','Agreed fee per period before VAT (KES) *','','number','required min="0.01" step="0.01"')+`<p class="full vat-readout"><b>VAT Rate: 16% (Standard)</b> · fixed by firm policy, not editable.</p>`+field('starts_on','First invoice period starts *',today(),'date','required')+field('ends_on','Stop after (optional)','','date')+field('description','Narration (service wording) *','','text','required maxlength="250"')+`<p class="muted full">The narration starts from the project’s service and you can change the wording. Each invoice adds its own period automatically, for example “Tax Compilation And Compliance 1 Month 1 Nov 2026 to 30 Nov 2026”. VAT is always charged at 16% on top of the fee. The fee is entered before VAT.</p>`,'Save fee schedule'),f=>request({action:'fee_schedule_add',...val(f)}));const f=$('#editForm'),project=f.elements.project_id;for(const name of ['project_id','service_code','frequency'])f.elements[name].required=true;const svc=f.elements.service_code;function describe(e){const p=d().projects.find(x=>x.project_id===project.value);if(e?.target!==svc)svc.value=p?.service_code||'';const service=d().services.find(x=>x.service_code===svc.value);if(!f.elements.description.dataset.edited)f.elements.description.value=p?(service?.service_name||p.project_name):'';}project.onchange=svc.onchange=describe;f.elements.description.oninput=()=>{f.elements.description.dataset.edited='1';};describe();}
  async function master(dataset,settings={}){
@@ -1077,6 +1111,7 @@ export function createSuiteUI(ctx){
   if(await internalCodes.handle(action,id))return;
   if(await credits.handle(action,id))return;
   if(await accounts.handle(action,id,b))return;
+  if(await office.handle(action,id,b))return;
   if(await frame.handle(action,id))return;if(await settingsHub.handle(action,id))return;if(await myApprovals.handle(action,id)){if(action==='ap-approve-selected'&&myApprovals.approved()){frame.refresh();ctx.render();}return;}if(await ownerMatrix.handle(action,id))return;if(await stmtReview.handle(action,id))return;if(action==='settings-tab'){settingsTab=id;if(id==='overview')frame.refresh();ctx.render();return;}if(action==='finance-tab'){financeTab=id;paymentTab='Receipts';ctx.render();return;}if(action==='comms-tab'){commsTab=id;ctx.render();return;}if(action==='hr-tab'&&Object.hasOwn(peopleTabs,id)){timeTab=id;peopleTab='';ctx.render();return;}
   if(action==='remove-invoice-line'){invoiceForm.removeLine(b.closest('[data-invoice-line]'));return;}
   if(action==='add-unbilled-costs'){
@@ -1162,7 +1197,7 @@ export function createSuiteUI(ctx){
   if(action==='payment-reverse'){const p=s().payments.find(x=>x.payment_id===id);accounts.ask('Reverse payment',`<p class="full">${esc(p.receipt_number)} · ${money(p.amount)}${p.client_receipt_id?'. This is part of a receipt, so the whole receipt is reversed.':''}</p>${accounts.alone('reversal')}`+field('payment_date','Reversal date *',today(),'date',`required max="${today()}"`)+accounts.reason(),{action:'payment_reverse',payment_id:id,request_id:crypto.randomUUID()},{done:'The payment is reversed.'});return;}
   if(action==='budget'){actionForm('Add fee and budget version',select('project_id','Project *',projectOptions())+field('effective_from','Effective date *',today(),'date','required')+field('agreed_fee','Agreed fee excluding VAT KES *','','number','required min="0" step="0.01"')+field('budgeted_hours','Budgeted hours *','','number','required min="0" step="0.01"')+field('budgeted_cost','Budgeted internal cost KES *','','number','required min="0" step="0.01"')+area('reason','Signed scope / fee change reference *','',true),'budget_add');return;}
   if(action==='wip'){const r=await request({action:'wip_report'});printContent('Project profitability',table(['Project','Agreed fee','Billed excl. VAT','Remaining fee','Advances held','Approved hours','Actual cost','Cost / fee','Budget hour variance'],r.rows.filter(x=>!ctx.firm()||x.handling_firm_id===ctx.firm()).map(x=>[esc(x.project_name),x.agreed_fee==null?'Add the agreed fee (Add fee / budget version)':money(x.agreed_fee),money(x.total_billed),x.agreed_fee==null?'—':money(Number(x.agreed_fee)-Number(x.total_billed)),money(x.advance_held),x.actual_hours,x.missing_rates?`Missing staff rates: ${x.missing_rates} — add them under Staff rates`:money(x.actual_cost),x.agreed_fee>0&&x.actual_cost!==null?(Number(x.actual_cost)/Number(x.agreed_fee)*100).toFixed(1)+'%':'—',x.budgeted_hours==null?'—':round(Number(x.actual_hours)-Number(x.budgeted_hours))]))+'<p class="muted">Cost-to-fee ratio is not a realization rate. A ratio above 100% indicates a loss before other expenses. Remaining contracted fees are not earned WIP. Billed counts posted invoices only. Advances held are client credits, not income.</p>');return;}
-  if(action==='statement'){modal('Client statement',form(select('client_id','Client *',clientOptions())+select('combine','Layout',[['false','Single running balance (choose one firm or all)'],['true','One combined statement — a subtotal for each firm']],'false')+select('firm_id','Firm (ignored when combined)',d().firms.map(f=>[f.firm_id,f.firm_code]),ctx.firm(),'All authorised firms')+field('starts_on','From',today().slice(0,8)+'01','date','required')+field('ends_on','Through',today(),'date','required')+'<p class="muted full">A combined statement lists every firm\'s invoices and payments for the client with a subtotal per firm. Each firm still issues its own invoice number and VAT. You see only the firms you are authorised for.</p>','Generate'),async f=>{const pdf=pdfFromBase64(await request({action:'statement',...val(f),output:'pdf'}));downloadBlob(pdf.blob,pdf.fileName);});return;}
+  if(action==='statement'){statementForm();return;}
   if(action==='prior-billing'){await priorBilling();return;}
   if(action==='petty-cash'){await pettyCash();return;}
   if(action==='petty-float-new'){const r=pettyData||await request({action:'petty_cash_overview'});modal('Open a petty cash float',form('<p class="info full">The float is a fixed amount issued to one custodian. Record how it was funded.</p>'+select('firm_id','Firm *',r.firms.map(x=>[x.firm_id,x.firm_code]))+select('custodian_id','Custodian *',r.staff.map(x=>[x.staff_id,x.full_name]))+field('name','Float name *','Main office float','text','required minlength="3" maxlength="80"')+field('float_amount','Float amount (KES) *','','number','required min="1" step="0.01"')+field('funding_reference','Cheque or bank reference *','','text','required minlength="3" maxlength="120"'),'Open float'),f=>request({...Object.fromEntries(f),action:'petty_cash_float_open'}),()=>setTimeout(()=>pettyCash('Float opened.'),20));return;}
