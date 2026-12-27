@@ -1037,3 +1037,4 @@ body[data-page=projects] .workspace-context strong,body[data-page=clientfile] .w
 @media(max-width:760px){.finance-area>.subnav{flex-wrap:nowrap;overflow-x:auto}.finance-area>.subnav>button{flex:0 0 auto}}
 /* Weekly eTIMS update (staff-etims-week.mjs). */
 .ew-steps{padding-left:22px;display:grid;grid-template-columns:minmax(0,1fr);gap:18px}.ew-steps h3{margin:0 0 6px;font-size:15px}.ew-steps form{display:grid;gap:8px;justify-items:start}.ew-steps td form{min-width:220px}.ew-steps td label{width:100%}.ew-steps td select,.ew-steps td input{width:100%}
+.mj-missing,.mj-notes{margin:0;padding-left:18px}.mj-notes{color:var(--muted,#5b6b63)}.mj-decide{display:grid;gap:10px;margin-top:12px}.mj-decide .check{display:flex;gap:8px;align-items:center}.mj-decide .check input{width:auto}#mjPane section+section,#mjPane form+h3{margin-top:24px}
