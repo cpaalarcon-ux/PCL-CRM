@@ -1,6 +1,6 @@
 import {logPayrollRead} from './payroll-access-log.ts';
 import {fail,uuid,text,choice,date,revision} from './validation.mjs';
-import {assertTemplateClient} from './purchase-upload.mjs';
+import {assertTemplateClient,assertReadFirstClient} from './purchase-upload.mjs';
 import {periodTemplateAction} from './period-template-actions.ts';
 import {assertSupportedPeriod} from './supported-period.ts';
 import {readSourceSheet} from './source-reader.mjs';
@@ -103,6 +103,7 @@ async function prepare(tx:any,a:any,project:any,p:any,storage:any){
   else if(selection?.includes(out.sheet.name)||kind==='Sales'&&/SEC_(B|C|D|D1|E)_/i.test(out.sheet.name))fail(400,'Review the source layout for '+out.sheet.name+'. It cannot be recognised safely.');
  }
  if(!sheets.length){const candidates=available.filter(x=>x.kind===kind&&x.recognised).map(x=>x.name);fail(400,candidates.length?`No ${kind.toLowerCase()} worksheet was selected. Choose: ${candidates.join(', ')}.`:`No recognised ${kind.toLowerCase()} worksheet was found. Check that the approved template and employee worksheet were uploaded.`);}
+ if(kind==='Payroll')await assertReadFirstClient(first.sheets,async(name:string)=>(await readSourceSheet(bytes,doc.file_name,name)).sheet,(await tx`select kra_pin from erp_private.clients where client_id=${project.client_id}`)[0]?.kra_pin);
  if(kind==='Payroll'&&sheets.length!==1)fail(400,`More than one payroll worksheet was recognised (${sheets.map(s=>s.sheet.name).join(', ')}). Choose one worksheet and preview again.`);
  }
  let payload:any;

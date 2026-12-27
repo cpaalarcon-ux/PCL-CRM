@@ -166,3 +166,5 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION erp_private.tax_manager_assign(uuid,uuid,text,text[],date,date) FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION erp_private.tax_manager_assign(uuid,uuid,text,text[],date,date) TO erp_api;
+-- One control unit invoice number belongs to one supplier invoice: the import looks it up across a client's earlier uploads.
+create index if not exists workbook_rows_cu_invoice_idx on erp_private.workbook_rows(client_id,(normalized->>'cu_invoice')) where normalized->>'cu_invoice' is not null;

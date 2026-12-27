@@ -62,6 +62,16 @@ export function assertTemplateClient(sheet,headerRow,clientPin){
  const pin=templateClientPin(sheet,headerRow),own=clean(clientPin).toUpperCase();
  if(pin&&own&&pin!==own)fail(400,`This template was made for the client with PIN ${pin}, but the selected client is ${own}. Nothing was imported. Choose the right client, or download a template for this one.`);
 }
+// The templates with headings in row 1 name the client on their "Read first" sheet instead. read(name) returns that worksheet.
+export async function assertReadFirstClient(sheets,read,clientPin){
+ if(!(sheets||[]).some(s=>String(s?.name??s)==='Read first'&&!s?.unsupported))return;
+ const guide=await read('Read first');
+ for(let r=1;r<=Math.min(guide.rowCount,40);r++){
+  if(clean(excelValue(guide.getRow(r).getCell(1).value))!=='Client')continue;
+  const pin=(String(excelValue(guide.getRow(r).getCell(2).value)??'').toUpperCase().match(/PIN ([A-Z]\d{9}[A-Z])\b/)||[])[1],own=clean(clientPin).toUpperCase();
+  if(pin&&own&&pin!==own)fail(400,`This template was made for the client with PIN ${pin}, but the selected client is ${own}. Nothing was imported. Choose the right client, or download a template for this one.`);
+ }
+}
 export const purchaseUploadValues=(sheet,i,layout)=>{
  if(!layout)return Array.from({length:14},(_,j)=>excelValue(sheet.getRow(i).getCell(j+1).value));
  const at=k=>layout.cols[k]?excelValue(sheet.getRow(i).getCell(layout.cols[k]).value):'';
