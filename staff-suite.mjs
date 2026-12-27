@@ -17,7 +17,7 @@ import {createKraUI} from './staff-kra.mjs?v=20261111-kraprog-v1&review=20261122
 import {createIncomingUI} from './staff-incoming.mjs?v=20261110-taxrole-v3';
 import {createComplianceUI} from './staff-compliance.mjs?v=20261121-comply-v1';
 import {createDeadlineUI} from './staff-deadlines.mjs?v=20261112-resources-v1';
-import {createSettingsHubUI} from './staff-settings-hub.mjs?v=20261117-actions-v1&review=20261122-v1';
+import {createSettingsHubUI} from './staff-settings-hub.mjs?v=20261117-actions-v1&review=20261227-v1';
 import {createStarterConfirmUI} from './staff-starter-confirm.mjs?v=20261112-resources-v1';
 import {createRoutingMapUI} from './staff-routing-map.mjs?v=20261119-alias-v1';
 import {createTemplateLibraryUI} from './staff-template-library.mjs?v=20261116-library-v1';

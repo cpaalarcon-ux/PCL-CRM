@@ -1,6 +1,6 @@
 // Settings hub (Settings page, top card). One list of every settings section, who should own it, and how much is still a default or waiting for approval.
 // Read only: it changes nothing and links to nothing it does not name. Managers and Partners only.
-import {searchSections} from './staff-settings-hub-rules.mjs?v=20261117-actions-v1';
+import {searchSections} from './staff-settings-hub-rules.mjs?v=20261227-leads-v1';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
 const OPEN_LABEL=o=>o?.view?'Go to the area':'Open';

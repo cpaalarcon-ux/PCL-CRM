@@ -58,14 +58,14 @@ export const ROLE_COLUMNS=Object.freeze([
 const Y='Yes',N='—';
 export const RIGHTS_ROWS=Object.freeze([
  {group:'Approvals reserved to the Engagement Partner',rows:[
-  {what:'Grant additional rights, assign Tax Managers, switch the Tax Manager permission',who:[Y,N,N,N,N]},
+  {what:'Grant additional rights, name Tax Leads',who:[Y,N,N,N,N]},
   {what:'Approve and finalize an audit file, EQR clearance, archive a completed file',who:[Y,N,N,N,N]},
   {what:'Confirm a regulatory calendar rule, verify a legal reference, withdraw a confirmed rule',who:[Y,N,N,N,N]},
   {what:'Sign off a policy, set the go-live date, manage the holiday calendar',who:[Y,N,N,N,N]},
   {what:'Approve enhanced due diligence; reopen a confirmed summary; open a late change',who:[Y,N,N,N,N]},
   {what:'Decide which client services are billed; see Partner time',who:[Y,N,N,N,N]}]},
  {group:'Tax rules',rows:[
-  {what:'Confirm and approve VAT, withholding tax and excise duty rules',who:['Yes, not a rule they prepared','Only as the assigned Tax Manager, or with the Tax Lead right',N,N,N]}]},
+  {what:'Confirm and approve VAT, withholding tax and excise duty rules',who:['Yes, not a rule they prepared','Only while named as a Tax Lead for that tax, not a rule they prepared',N,N,N]}]},
  {group:'Review and approval of client work',rows:[
   {what:'Approve and post client accounting (journals, charts, mappings, set-up sections)',who:['Yes, not own work','Yes, not own work',N,N,N]},
   {what:'Check an entry before it is approved',who:[Y,Y,'Yes, not own work',N,N]},

@@ -40,7 +40,7 @@ test('Who can do what: ranked, a Partner never below a Manager, the viewer is ma
 test('the rights page says what the server enforces',()=>{
  const fx='supabase/functions/staff-workspace-v12/';
  const all=fs.readdirSync(path.join(root,fx)).filter(f=>/\.(ts|mjs)$/.test(f)).map(f=>rd(fx+f)).join('\n');
- for(const msg of ['Only an Engagement Partner can manage additional rights','Only a Partner can sign off or withdraw a policy','Only a Partner can set the go-live date','Only the Engagement Partner can approve the audit file','Only the named signatory or an Engagement Partner can issue this letter','The measurement register is kept by Supervisors, Managers and Partners','Only an Engagement Partner or the designated Tax Manager can confirm and approve tax rules'])assert.ok(all.includes(msg),msg);
+ for(const msg of ['Only an Engagement Partner can manage additional rights','Only a Partner can sign off or withdraw a policy','Only a Partner can set the go-live date','Only the Engagement Partner can approve the audit file','Only the named signatory or an Engagement Partner can issue this letter','The measurement register is kept by Supervisors, Managers and Partners','Only a Partner, or a Manager named as a Tax Lead for this tax, can confirm and approve tax rules'])assert.ok(all.includes(msg),msg);
  assert.match(rd('supabase/migrations/20261116250000_partner_rank_tax_rules.sql'),/category_code='PARTNER'/);
  assert.match(rd(fx+'release.json'),/2026-11-19\.2906/);assert.match(rd('staff-pilot.html'),/data-build="2026-11-19\.2906"/);
 });
