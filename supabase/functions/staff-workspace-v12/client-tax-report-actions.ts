@@ -52,10 +52,12 @@ async function factsFor(tx:any,l:any,w:any){
  const cross=await tx`select vat_category,revenue_account from erp_private.sales_revenue_crosswalk where status='Approved' and effective_from<=${w.as_of}::date and (effective_to is null or effective_to>=${from}::date)`;
  const activities=await tx`select pack_code,effective_from,effective_to from erp_private.client_activities where client_id=${cid}`;
  // Purchases, expenses and other invoices still outside the ledger, such as those waiting for the VAT apportionment ratio.
- const waiting=(await tx`select count(*)::int n from erp_private.workbook_rows r join erp_private.workbook_batches b on b.batch_id=r.batch_id join erp_private.projects pr on pr.project_id=r.project_id
-  where pr.client_id=${cid} and erp_private.project_allowed(pr.project_id) and b.archived_at is null and not r.is_split_parent and r.dataset in ('Purchases','Expenditure','Non-eTIMS')
-   and coalesce(nullif(r.normalized->>'date',''),b.period_start::text)>=${from} and coalesce(nullif(r.normalized->>'date',''),b.period_end::text)<=${to}
-   and not exists(select 1 from erp_private.ledger_sources s join erp_private.ledger_journals j on j.journal_id=s.journal_id where s.source_kind='Workbook row' and s.source_key=r.row_id::text and j.status='Posted')`)[0].n;
+ // Rows first (the read rules already limit them to projects this person may open), then the posted-source check on a
+ // plain text key, so it can use the ledger_sources index instead of checking every source row for every client row.
+ const waiting=(await tx`with r as materialized (select r.row_id::text k from erp_private.workbook_rows r join erp_private.workbook_batches b on b.batch_id=r.batch_id join erp_private.projects pr on pr.project_id=r.project_id
+  where pr.client_id=${cid} and b.archived_at is null and not r.is_split_parent and r.dataset in ('Purchases','Expenditure','Non-eTIMS')
+   and coalesce(nullif(r.normalized->>'date',''),b.period_start::text)>=${from} and coalesce(nullif(r.normalized->>'date',''),b.period_end::text)<=${to})
+  select count(*)::int n from r where not exists(select 1 from erp_private.ledger_sources s join erp_private.ledger_journals j on j.journal_id=s.journal_id where s.source_kind='Workbook row' and s.source_key=r.k and j.status='Posted')`)[0].n;
  const c=(await tx`select company_name,kra_pin,legal_entity_type,vat_categories_sold from erp_private.clients where client_id=${cid}`)[0]||{};
  const firm=(await tx`select legal_name from erp_private.firms where firm_id=${l.handling_firm_id}`)[0]?.legal_name||'';
  return {client:{name:c.company_name||'Client',pin:c.kra_pin,legal_form:c.legal_entity_type},firm,
@@ -63,7 +65,8 @@ async function factsFor(tx:any,l:any,w:any){
 }
 type Gate=(tx:any,l:any,kind:string,asOf:string)=>Promise<any>;
 async function build(tx:any,l:any,w:any,gateFor:Gate){
- const f=await factsFor(tx,l,w),gate=await gateFor(tx,l,'Year to date',w.as_of);
+ // Both halves only read, so they are sent together on the same transaction instead of one after the other.
+ const [f,gate]=await Promise.all([factsFor(tx,l,w),gateFor(tx,l,'Year to date',w.as_of)]);
  const model=buildModel({...f,window:w,checks:(gate.gate.checks||[]).filter((x:any)=>x.code!=='SIGN_OFF')}),page=layout(model);
  // The fingerprint covers what the page says and what the checks say, so a confirmation belongs to exactly these figures.
  return {model,page,pin:f.client.pin,fingerprint:await digestOf({version:model.version,page,open_checks:model.open_checks,provisional:model.provisional})};
@@ -99,7 +102,12 @@ export async function clientTaxReportAction(tx:any,a:any,l:any,p:any,deps:{gateF
   return {...parse((await tx`select erp_private.tax_status_lookup(${ref}) r`)[0].r),note:'Names and staff IDs are for staff only. The printed report shows only the reference, the fingerprint and whether it was confirmed.'};
  }
  if(p.action==='ledger_ctr_read'){
-  const w=windowFrom(l,p),built=await build(tx,l,w,deps.gateFor),register=await registerOf(tx,l,a);
+  // Timing only: statement text prefixes and milliseconds, no values or results, so slow reads can be traced in the logs.
+  const started=Date.now(),timed:[string,number][]=[];
+  const ttx=new Proxy(tx,{apply(target:any,self:any,args:any[]){const t0=Date.now(),q=target.apply(self,args);
+   if(Array.isArray(args[0])&&args[0].raw)q.then(()=>timed.push([String(args[0][0]).replace(/\s+/g,' ').trim().slice(0,60),Date.now()-t0]),()=>{});return q;}});
+  const w=windowFrom(l,p),built=await build(ttx,l,w,deps.gateFor),register=await registerOf(tx,l,a);
+  console.info('PCL_CTR_TIMING',JSON.stringify({role:a.category_code,total_ms:Date.now()-started,statements:timed.length,slowest:[...timed].sort((x,y)=>y[1]-x[1]).slice(0,15),sum_ms:timed.reduce((n,x)=>n+x[1],0)}));
   const current=register.find((r:any)=>sameWindow(r.window,w)&&r.fingerprint===built.fingerprint)||null;
   return {window:w,page:built.page,mark:markOf(built.model,!!current?.confirmed),provisional:built.model.provisional,provisional_reasons:built.model.provisional_reasons,open_checks:built.model.open_checks,
    fingerprint:built.fingerprint,current,register,can_generate:canWrite(a),send_needs_confirmation:SEND_NEEDS_CONFIRMATION,client_id:l.client_id,firm_id:l.handling_firm_id,project_id:l.project_id};

@@ -41,7 +41,8 @@ console.log(isolated?'Exact isolated backend checked; local build is not publish
 let reportRead=null;
 for(const role of roles){
  const post=async(payload,token,ms=20000)=>{
-  const headers={'Content-Type':'application/json',apikey:key,Origin:origin};
+  // Same region pin as the staff app (staff-pilot.mjs), so timings match what staff see instead of a far-away runner.
+  const headers={'Content-Type':'application/json',apikey:key,Origin:origin,'x-region':'ap-south-1'};
   if(token){headers.Authorization='Bearer '+token;headers['x-erp-activity-age-ms']='0';}
   const response=await fetch(api,{method:'POST',headers,body:JSON.stringify(payload),signal:AbortSignal.timeout(ms)});
   if(!response.ok)throw Error('UAT account health check failed');
