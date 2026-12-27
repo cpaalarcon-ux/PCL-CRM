@@ -62,7 +62,7 @@ test('Receipt PDF layout carries the firm, the receipt and says it is not a tax 
 
 test('Finance screen: one list per record, detail views with send actions, rights and previous-system billing wired',()=>{
  const ui=fs.readFileSync(new URL('../staff-suite.mjs',import.meta.url),'utf8');
- assert.match(ui,/\['Invoices','invoice\.view'\],\['Credit notes','creditnote\.view'\],\['Payments','receipt\.view'\]/);
+ assert.match(ui,/\['Invoices','invoice\.view'\],\['Client accounts','receipt\.view'\],\['Credit notes','creditnote\.view'\],\['Payments','receipt\.view'\]/);
  for(const a of ['invoice-email','invoice-whatsapp','invoice-print','credit-open','credit-email','prior-open','priordoc-whatsapp'])assert.match(ui,new RegExp(`'${a}':`),a);assert.match(ui,/button\('payment-open','Open'/);
  assert.match(ui,/action:'prior_billing_list'/);assert.match(ui,/channel,direction:'Outgoing'/);
  assert.match(ui,/button\('invoice-view','Open',i\.invoice_id\)/);

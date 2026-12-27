@@ -116,9 +116,10 @@ export function createInvoiceForm({ctx,financeForm,button,val,projectOptions,cli
   const linked=new Set((d().client_firms||[]).filter(x=>x.client_id===client).map(x=>x.firm_id));
   return option('','Choose the firm…',chosen)+d().firms.filter(x=>linked.has(x.firm_id)).map(x=>option(x.firm_id,firmName(x.firm_id),chosen)).join('');
  }
- function open(existing=null){
+ // copy: another invoice whose client, lines and wording start a new draft. Its dates, period, billed costs and recurring set-up are not carried over.
+ function open(existing=null,copy=null){
   const projects=[...projectOptions(),...(leader()?[['none','No project: give a reason']]:[])];
-  financeForm(existing?'Edit draft invoice':'New draft invoice',form(`<p class="info full">Fees carry VAT at 16%; disbursements are not VATable. Posting assigns the permanent invoice number.</p>`
+  financeForm(existing?'Edit draft invoice':copy?'Duplicate invoice':'New draft invoice',form(`${copy?`<p class="info full">Copied from ${esc(copy.invoice_number||'a draft')}. Set the new service period and check each narration before saving.</p>`:''}<p class="info full">Fees carry VAT at 16%; disbursements are not VATable. Posting assigns the permanent invoice number.</p>`
    +select('project_id','Project / client / handling firm *',projects)
    +(leader()?`<div class="full form-grid" id="noProject" hidden>${select('client_id','Client *',clientOptions())}${select('firm_id','Issuing firm *',[])}${field('no_project_reason','Why this invoice has no project (at least 10 characters) *','','text','minlength="10" maxlength="1000"')}</div>`:'')
    +`<p class="info full" id="invoiceClient"></p>`+field('description','Invoice title (shown in lists) *','','text','required maxlength="500"')
@@ -144,6 +145,11 @@ export function createInvoiceForm({ctx,financeForm,button,val,projectOptions,cli
     if(line.task_id)addMissing(input(row,'task_id'),line.task_id,'Existing linked task');
     for(const el of row.querySelectorAll('[data-line]')){const value=line[el.dataset.line];if(el.type==='checkbox')el.checked=!!value;else if(value!=null)el.value=value;if(value!=null&&value!=='')el.dataset.edited='1';}
    }
+  }else if(copy){
+   if(copy.project_id)addMissing(project,copy.project_id,projectName(copy.project_id));project.value=copy.project_id||(leader()?'none':'');
+   if(!copy.project_id&&client){addMissing(client,copy.client_id,clientName(copy.client_id));client.value=copy.client_id;firm.innerHTML=firmChoices(copy.client_id,copy.firm_id);f.elements.no_project_reason.value=copy.no_project_reason||'';}
+   f.elements.description.value=copy.description||'';f.elements.description.dataset.edited='1';
+   for(const l of copy.lines)addLine({service_code:l.service_code,project_id:l.project_id,description:l.description,quantity:l.quantity,unit_price:l.includes_vat?round(Number(l.net)/Number(l.quantity||1)):l.unit_price,line_type:l.line_type,milestone:l.milestone});
   }else $('#invoiceLines').insertAdjacentHTML('beforeend',lineInputs());
   project.onchange=()=>{applyHead();if(rows().length===1)suggest(rows()[0],head().project_id);};
   if(client)client.onchange=()=>{firm.innerHTML=firmChoices(client.value);if(firm.options.length===2)firm.selectedIndex=1;applyHead();};

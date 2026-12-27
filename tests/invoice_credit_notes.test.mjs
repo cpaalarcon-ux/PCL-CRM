@@ -75,11 +75,11 @@ test('Credit notes: prepared by a Manager, issued by a Partner, never beyond wha
  await run('PARTNER','credit_note_issue',c3,{override_reason:'Sole Partner available today'});
  r=await cn(c3);assert.equal(r.review_override_reason,'Sole Partner available today');
  assert.equal((await tx`select count(*)::int n from erp_private.audit_events where action='CREDIT_NOTE_SELF_REVIEW_OVERRIDE' and record_key=${c3}`)[0].n,1);
- // ---- 5. never more than the client still owes: a paid invoice must have its payment reversed first -----------------------------------------------------------
+ // ---- 5. a credit note on a part-paid invoice: what the client already paid on the credited part is held as client credit --------------------------------------
  const invC=await draft(P,{description:'Annual return',quantity:1,unit_price:10000,vat_rate:16},'2026-10-03');await post(invC);
  await act('PARTNER',{action:'payment_add',request_id:id(),invoice_id:invC,amount:8000,method:'Bank',reference:'B-2',payment_date:'2026-10-06'});
  const c4=(await sav('MANAGER',invC,[{line_no:0,full:true}])).credit_note_id;await run('MANAGER','credit_note_submit',c4);
- await assert.rejects(run('PARTNER','credit_note_issue',c4),/still owes 3600\.00/);
+ await db.exec('begin');await assert.rejects(tx`update erp_private.invoice_credit_notes set status='Issued' where credit_note_id=${c4}`,/./);await db.exec('rollback');
  await assert.rejects(run('MANAGER','credit_note_return',c4,{note:'Too large for the balance'}),/Partner/);
  await run('PARTNER','credit_note_return',c4,{note:'Too large for the balance'});r=await cn(c4);assert.deepEqual([r.status,r.return_note],['Draft','Too large for the balance']);
  await act('MANAGER',{action:'credit_note_save',credit_note_id:c4,revision:await rev(c4),reason_code:'Fee agreed down',reason:'Agreed reduction on the fee',lines:[{line_no:0,net:3000}]});
@@ -113,7 +113,7 @@ test('Credit notes: rights, Edge actions and screen',()=>{
  const edge=rd(fx+'suite-actions.ts');
  assert.match(edge,/if\(c\.status!=='Submitted'\)fail\(400,'Submit the credit note before it is issued\.'\)/);assert.match(edge,/\}else\{partner\(a\);why=selfReview\(a,\[c\.prepared_by\],p,'issue'\);\}/,'anyone but a Manager within the discount limit needs a Partner');
  assert.match(edge,/selfReview\(a,\[c\.prepared_by\],p,'issue'\)/);
- assert.match(edge,/the client still owes \$\{owed\.toFixed\(2\)\}/);
+ assert.match(edge,/'Credit note on a paid invoice'/,'the part already paid is kept as client credit');
  assert.match(edge,/erp_private\.invoice_credited\(x\.invoice_id\)/,'brought forward uses the credited amount');
  const ui=rd('staff-suite.mjs');
  assert.match(ui,/button\('credit-new','Credit note'/);assert.match(ui,/partner\(\)&&c\.status==='Submitted'\?button\('credit-issue','Issue'/);

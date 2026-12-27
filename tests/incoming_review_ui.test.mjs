@@ -109,7 +109,7 @@ test('server module: actions, areas, rules',()=>{
  assert.match(ts,/reviewer=\(a:any\)=>\{if\(!\['PARTNER','MANAGER','SUPERVISOR'\]\.includes\(a\.category_code\)\)/,'Assistants, Interns and administrators are turned away');
  assert.doesNotMatch(ts,/delete from|update erp_private\.incoming_items|insert into erp_private\.incoming_items|insert into erp_private\.documents/i,'items and documents are written only by the database functions');
  assert.match(ts,/choice\(p\.confidentiality,\['Normal','Restricted'\]\)/,'Forensic cannot be chosen at review');
- assert.match(idx,/x-erp-upload-kind'\)==='incoming'/);assert.match(idx,/p\.action==='incoming_download'/);assert.match(idx,/'Correspondence','KRA Notices'\]\);\n const importPurpose/);
+ assert.match(idx,/x-erp-upload-kind'\)==='incoming'/);assert.match(idx,/p\.action==='incoming_download'/);assert.match(idx,/'Correspondence','KRA Notices','Billing Evidence'\]\);\n const importPurpose/);
  const cfg=rd(fx+'tax-config-actions.ts');assert.match(cfg,/erp_private\.incoming_counts\(\)/);
  const su=rd(fx+'suite-actions.ts');assert.match(su,/'Letter','Email','WhatsApp','Call','Meeting','Visit','Internal note'/);assert.match(su,/Say whether the WhatsApp message was incoming or outgoing/);
  assert.match(rd(fx+'workspace-read.ts'),/d\.source_type,d\.confidentiality,d\.communication_id/);

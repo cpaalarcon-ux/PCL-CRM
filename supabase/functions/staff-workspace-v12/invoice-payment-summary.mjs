@@ -40,7 +40,8 @@ export function invoicePaymentSummary(invoice,historical=false){
  const paid=knownHistorical?positive(total-Number(invoice.outstanding_balance)):positive(invoice.paid_amount);
  const credited=knownHistorical?0:positive(invoice.credited_amount);
  const writtenOff=knownHistorical?0:positive(invoice.written_off_amount);
- const currentDue=knownHistorical?positive(invoice.outstanding_balance):positive(total-paid-credited-writtenOff);
+ const withheld=knownHistorical?0:positive(invoice.withheld_amount);
+ const currentDue=knownHistorical?positive(invoice.outstanding_balance):positive(total-paid-credited-writtenOff-withheld);
  let previous=Object.hasOwn(invoice,'previous_outstanding')?
   (invoice.previous_outstanding==null?null:positive(invoice.previous_outstanding)):
   historical?0:positive(invoice.brought_forward);
@@ -48,5 +49,5 @@ export function invoicePaymentSummary(invoice,historical=false){
  if(historical&&hasEmbeddedArrears(invoice.lines)){
   previous=null;reason='The source invoice includes carried-forward arrears. Reconcile against the client statement before combining balances.';
  }
- return {net,vat,total,paid,credited,writtenOff,currentDue,previousDue:previous,totalDue:previous==null?null:round(currentDue+previous),reason};
+ return {net,vat,total,paid,credited,writtenOff,withheld,currentDue,previousDue:previous,totalDue:previous==null?null:round(currentDue+previous),reason};
 }

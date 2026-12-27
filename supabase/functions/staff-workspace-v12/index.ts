@@ -163,6 +163,7 @@ import {createProposal,proposalAction,proposalsRead} from './proposal-actions.ts
 import {clientBatchAction,clientBatchStage} from './client-batch-actions.ts';
 import {onboardingTemplateAction,onboardingTemplateStage} from './onboarding-template-actions.ts';
 import {ownerBatchAction,ownerBatchStage} from './owner-batch-actions.ts';
+import {clientAccountAction} from './client-account-actions.ts';
 import {priorBillingAction,priorBillingStage} from './prior-billing-actions.ts';
 import {pettyCashAction} from './petty-cash-actions.ts';
 import {kycEvidenceBatchStage} from './kyc-evidence-batch-actions.ts';
@@ -565,7 +566,7 @@ async function upload(req:Request,id:any){
  const bytes=new Uint8Array(await file.arrayBuffer()),name=text(file.name,180).replace(/[\x00-\x1f/\\]/g,'_'),mime=fileType(name,bytes);
  if(mime==='application/vnd.openxmlformats-officedocument.wordprocessingml.document')fail(400,'Upload Word policies through Settings → Reference documents. Project source files use CSV, XLSX or ZIP.');
  const cid=uuid(f.get('client_id')),firm=uuid(f.get('firm_id')),pid=f.get('project_id')?uuid(f.get('project_id')):null,tid=f.get('task_id')?uuid(f.get('task_id')):null;
- const cat=choice(f.get('category'),['Permanent File','Signed Engagement Letters','Current Year Audit','Tax Returns','Working Papers','PBC Documents','BRS Receipts','Final Reports','Import Sources','KYC Pending','Correspondence','KRA Notices']);
+ const cat=choice(f.get('category'),['Permanent File','Signed Engagement Letters','Current Year Audit','Tax Returns','Working Papers','PBC Documents','BRS Receipts','Final Reports','Import Sources','KYC Pending','Correspondence','KRA Notices','Billing Evidence']);
  const importPurpose=cat==='Import Sources'?choice(f.get('import_purpose')||'General',['General','Opening TB']):'General';
  if(cat==='Import Sources'&&(!['text/csv','application/zip','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'].includes(mime)||!pid&&importPurpose!=='Opening TB'))fail(400,'Import sources require a project and a CSV, XLSX or ZIP file. Only an Opening TB workbook may be staged at client level.');
  if(importPurpose==='Opening TB'&&(pid||tid||mime!=='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'))fail(400,'Stage an opening TB as a client-level XLSX with no project or task link.');
@@ -696,7 +697,7 @@ async function action(id:any,p:any){
    let record,related;
    if(kind==='invoice'){
     if(!sectionAllowed('finance_registers',a.category_code,areas,off)||off.includes('invoice.view'))deny();
-    [record]=await tx`select i.*,coalesce((select sum(p.amount) from erp_private.payments p where p.invoice_id=i.invoice_id),0) paid_amount,(erp_private.invoice_credited(i.invoice_id)-erp_private.invoice_written_off(i.invoice_id)) credited_amount,erp_private.invoice_written_off(i.invoice_id) written_off_amount,(select to_jsonb(e)-'project_id'-'firm_id' from erp_private.invoice_etims e where e.invoice_id=i.invoice_id) etims from erp_private.invoices i where i.invoice_id=${recordId} and i.deleted_at is null and erp_private.billing_allowed(i.project_id,i.client_id,i.firm_id,false)`;
+    [record]=await tx`select i.*,coalesce((select sum(p.amount) from erp_private.payments p where p.invoice_id=i.invoice_id),0) paid_amount,(erp_private.invoice_credited(i.invoice_id)-erp_private.invoice_written_off(i.invoice_id)-erp_private.invoice_withheld(i.invoice_id)) credited_amount,erp_private.invoice_written_off(i.invoice_id) written_off_amount,erp_private.invoice_withheld(i.invoice_id) withheld_amount,(select to_jsonb(e)-'project_id'-'firm_id' from erp_private.invoice_etims e where e.invoice_id=i.invoice_id) etims from erp_private.invoices i where i.invoice_id=${recordId} and i.deleted_at is null and erp_private.billing_allowed(i.project_id,i.client_id,i.firm_id,false)`;
     if(record){
      const invoices=await tx`select exists(select 1 from erp_private.invoice_credit_notes c where c.invoice_id=${recordId} and c.deleted_at is null and c.status<>'Void') as has_credit`;
      record.has_active_credit_note=invoices[0]?.has_credit===true;
@@ -719,7 +720,7 @@ async function action(id:any,p:any){
     if(kind==='fee')[record]=await tx`select * from erp_private.recurring_fee_schedules where fee_schedule_id=${recordId}`;
     if(record?.invoice_id&&!off.includes('invoice.view')){
      const invoices=await tx`select i.*,coalesce((select sum(p.amount) from erp_private.payments p where p.invoice_id=i.invoice_id),0) paid_amount,
-      (erp_private.invoice_credited(i.invoice_id)-erp_private.invoice_written_off(i.invoice_id)) credited_amount,erp_private.invoice_written_off(i.invoice_id) written_off_amount
+      (erp_private.invoice_credited(i.invoice_id)-erp_private.invoice_written_off(i.invoice_id)-erp_private.invoice_withheld(i.invoice_id)) credited_amount,erp_private.invoice_written_off(i.invoice_id) written_off_amount,erp_private.invoice_withheld(i.invoice_id) withheld_amount
       from erp_private.invoices i where i.invoice_id=${record.invoice_id} and i.deleted_at is null`;
      related={invoices};
     }
@@ -1049,6 +1050,7 @@ async function action(id:any,p:any){
   const taxAlert=await taxAlertAction(tx,a,p);if(taxAlert!==undefined)return taxAlert;
   const taxInstalment=await taxInstalmentAction(tx,a,p);if(taxInstalment!==undefined)return taxInstalment;
   const procedure=await procedureAction(tx,a,p,taxAction);if(procedure!==undefined)return procedure;
+  const clientAccount=await clientAccountAction(tx,a,p);if(clientAccount!==undefined)return clientAccount;
   const prior=await priorBillingAction(tx,a,p);if(prior!==undefined)return prior;
   const petty=await pettyCashAction(tx,a,p);if(petty!==undefined)return petty;
   const suite=await suiteAction(tx,a,p);if(suite!==undefined)return suite;

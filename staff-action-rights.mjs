@@ -9,14 +9,15 @@ const key=(group,operation)=>group+'.'+operation;
 
 const groups=[
  ['invoice','billing_wip','Invoices',leaders,{
-  view:['invoice_pdf','billing_by_task','invoice_event_record'], create:['invoice_save','invoice_line_suggest'], edit:['invoice_edit'],
+  view:['invoice_pdf','billing_by_task','invoice_event_record','billing_invoice_account'], create:['invoice_save','invoice_line_suggest'], edit:['invoice_edit','billing_attachment_add'],
   submit:['invoice_submit'], review:['invoice_check','invoice_narration'], post:['invoice_post'], void:['invoice_void'], etims:['invoice_etims_record'], reset:['invoice_reset_to_draft'], writeoff:['invoice_write_off','invoice_write_off_reverse'],
  }, {writeoff:['PARTNER']}],
  ['creditnote','billing_wip','Credit notes on firm invoices',leaders,{
   view:['credit_note_pdf'], create:['credit_note_save'], submit:['credit_note_submit'], approve:['credit_note_issue','credit_note_return','credit_note_narration'], void:['credit_note_void'], etims:['credit_note_etims_record'],
  },{approve:['PARTNER','MANAGER'],void:['PARTNER']}],
  ['receipt','billing_wip','Receipts and advances',leaders,{
-  view:[], create:['payment_add','advance_receive'], apply:['advance_apply'], reverse:['payment_reverse'], move:['advance_refund','advance_transfer'],
+  view:['billing_client_accounts','billing_client_account','billing_receipt_read','billing_receipt_pdf','billing_requests'], create:['payment_add','advance_receive','billing_receipt_add','billing_receipt_options','billing_withholding_add'], apply:['advance_apply','billing_credit_apply'],
+  approve:['billing_request_decide','billing_withholding_decide'], reverse:['payment_reverse','billing_receipt_reverse','billing_withholding_reverse'], move:['advance_refund','advance_transfer'],
  }],
  ['fee','billing_wip','Recurring fees',leaders,{view:[],create:['fee_schedule_add'],edit:['fee_schedule_state'],generate:['fee_schedule_generate_due']},{create:partner}],
  ['wip','billing_wip','Budgets and WIP',leaders,{view:['wip_report','client_card_wip','metrics_wip','metrics_realization','metrics_summary'],create:['budget_add'],edit:['staff_rate_add']},{create:partner,edit:partner}],
@@ -148,7 +149,7 @@ export function rightsForRequest(p,area){
   const family=families.find(([,scope,,,prefixes])=>scope===area&&prefixes.some(prefix=>action.startsWith(prefix)))||otherAreas.find(([,scope])=>scope===area);
   if(family)r=byCode.get(key(family[0],operationOf(action)));
  }
- return r?[...new Set([r.view,r.code,...(['payment_add','advance_apply'].includes(action)?['invoice.view']:action==='fee_schedule_generate_due'?['invoice.view','invoice.create']:[])])]:[];
+ return r?[...new Set([r.view,r.code,...(['payment_add','advance_apply','billing_receipt_add','billing_receipt_options','billing_withholding_add'].includes(action)?['invoice.view']:action==='fee_schedule_generate_due'?['invoice.view','invoice.create']:[])])]:[];
 }
 export const canUseAction=(restricted,p,area)=>rightsForRequest(p,area).every(code=>!restricted?.includes(code));
 export const actionRightLabel=code=>{const r=byCode.get(code);return r? r.group+' · '+r.label:code;};
