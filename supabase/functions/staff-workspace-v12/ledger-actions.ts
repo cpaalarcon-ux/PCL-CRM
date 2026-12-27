@@ -15,7 +15,7 @@ import {digest} from './improvement-actions.ts';
 import {declarationAction} from './declaration-actions.ts';
 import {annualGate,annualBanner} from './annual-gate-rules.mjs';
 import {holdsNoStock} from './no-stock-rules.mjs';
-import {sourceChecks,monthsBetween,totalsTie,signOffCheck,reportGate,draftBanner,STOCK_WARNING} from './report-gate-rules.mjs';
+import {sourceChecks,monthsBetween,totalsTie,signOffCheck,reportGate,draftBanner,pnlValue,NOT_AVAILABLE,STOCK_MISSING} from './report-gate-rules.mjs';
 import {chosenReviewer,mustBeAskedReviewer,reviewCandidates,notifyReviewers,notifyOutcome} from './review-queue.ts';
 import {overrideRequested,recordSelfApproval,selfApprovalHint} from './self-approval.ts';
 import {readWorkbookSheet} from './workbook-reader.mjs';
@@ -256,26 +256,26 @@ function reportWindow(l:any,kind:string,asOf:string){
 const PNL_LINES:[string,string][]=[['sales','Sales'],['cost_of_sales','Cost of sales'],['gross_profit','Gross profit'],['other_income','Other income'],['payroll','Staff costs'],['operating_expenses','Operating expenses'],['finance','Finance costs'],['depreciation','Depreciation'],['profit_before_tax','Profit before tax'],['income_tax','Income tax'],['profit_after_tax','Profit after tax']];
 async function reportWorkbook({client,l,full,snapshot,mark='FINAL',banner='',signedOff=''}:any){
  // Build 2815: a report that has not passed every readiness check is a Draft on every sheet, in the header, and in the file name.
- const book=new ExcelJS.Workbook(),money='#,##0.00;(#,##0.00);-',draft=mark!=='FINAL';
+ const book=new ExcelJS.Workbook(),money='#,##0.00;(#,##0.00);-',draft=mark!=='FINAL',shown=(x:any,k:string)=>pnlValue(x,k,full.stock_missing)??NOT_AVAILABLE;
  const head=(sheet:any,title:string,sub:string)=>{
   if(draft){const b=sheet.addRow([banner||'DRAFT — NOT FOR RELEASE']);b.font={name:'Arial',size:10,bold:true,color:{argb:'FFC00000'}};sheet.properties.tabColor={argb:'FFC00000'};sheet.headerFooter.oddHeader='&C&B&K00C00000DRAFT — NOT FOR RELEASE';}
   else if(signedOff){sheet.addRow([signedOff]).font={name:'Arial',size:9,bold:true};}
   sheet.addRow([client.company_name+' · '+title]).font={name:'Arial',size:12,bold:true};sheet.addRow([sub]).font={name:'Arial',size:9,italic:true};sheet.addRow([]);};
  const style=(sheet:any,from:number)=>{from+=(draft||signedOff)?1:0;sheet.eachRow((r:any,n:number)=>{if(n<from)return;r.eachCell((c:any)=>{c.font={name:'Arial',size:9,bold:n===from};if(typeof c.value==='number')c.numFmt=money;});});sheet.columns.forEach((c:any,i:number)=>c.width=i===0?34:18);};
  const cur=book.addWorksheet('Current period');head(cur,`${snapshot.report_kind} ${snapshot.starts_on} to ${snapshot.as_of}`,`${reportPeriodLine(snapshot.starts_on,snapshot.as_of,new Date().toLocaleDateString('en-CA',{timeZone:'Africa/Nairobi'}))} Posted entries only. Data cut-off: periods ending ${DATA_CUTOFF} onwards.`);
- cur.addRow(['Line','This report (KES)','Year to date (KES)']);for(const [k,label] of PNL_LINES)cur.addRow([label,Number(snapshot.profit[k]||0),Number(full.profit[k]||0)]);style(cur,4);
+ cur.addRow(['Line','This report (KES)','Year to date (KES)']);for(const [k,label] of PNL_LINES)cur.addRow([label,shown(snapshot.profit,k),shown(full.profit,k)]);style(cur,4);
  // Build 2890: the two client notes print on the report ("None" when blank). The internal notes are never read here.
  const nt=book.addWorksheet('Notes');head(nt,'Notes for the client',`${snapshot.report_kind} ${snapshot.starts_on} to ${snapshot.as_of}`);
  const pn=printable(snapshot.notes);nt.addRow(['Client highlights']);nt.addRow([pn.client_highlights]);nt.addRow([]);nt.addRow(['Information required']);nt.addRow([pn.information_required]);
  const nf=(draft||signedOff)?5:4;nt.eachRow((r:any,n:number)=>{if(n<nf)return;r.eachCell((c:any)=>{c.font={name:'Arial',size:10,bold:n===nf||n===nf+3};c.alignment={wrapText:true,vertical:'top'};});});nt.columns.forEach((c:any)=>c.width=110);
  const act=book.addWorksheet('Profit by activity');head(act,'Profit and loss by business activity',`${snapshot.starts_on} to ${snapshot.as_of}. Unallocated = income and expense lines without an activity.`);
  const cols=snapshot.profit_by_activity.activities;act.addRow(['Line',...cols.map((c:any)=>`${c.activity_name} (${c.pack_code})`),'Unallocated','Total']);
- for(const [k,label] of PNL_LINES)act.addRow([label,...cols.map((c:any)=>Number(c[k]||0)),Number(snapshot.profit_by_activity.unallocated[k]||0),Number(snapshot.profit_by_activity.total[k]||0)]);style(act,4);
+ for(const [k,label] of PNL_LINES)act.addRow([label,...cols.map((c:any)=>shown(c,k)),shown(snapshot.profit_by_activity.unallocated,k),shown(snapshot.profit_by_activity.total,k)]);style(act,4);
  const tb=book.addWorksheet('Trial balance');head(tb,`Trial balance as at ${snapshot.as_of}`,'Opening balances plus posted movements.');
  tb.addRow(['Code','Account','Opening','Debits','Credits','Closing debit','Closing credit']);for(const r of full.tb.filter((x:any)=>Number(x.opening)||Number(x.movement_debit)||Number(x.movement_credit)))tb.addRow([r.code,r.name,Number(r.opening),Number(r.movement_debit),Number(r.movement_credit),Number(r.debit),Number(r.credit)]);
  tb.addRow(['','Total','','','',full.tb.reduce((n:number,x:any)=>n+Number(x.debit||0),0),full.tb.reduce((n:number,x:any)=>n+Number(x.credit||0),0)]);style(tb,4);
  const prior=book.addWorksheet('Prior year');head(prior,'Prior year',full.prior_year.label);
- if(full.prior_year.profit){prior.addRow(['Line','Prior year (KES)','Current year to date (KES)']);for(const [k,label] of PNL_LINES)prior.addRow([label,Number(full.prior_year.profit[k]||0),Number(full.profit[k]||0)]);}
+ if(full.prior_year.profit){prior.addRow(['Line','Prior year (KES)','Current year to date (KES)']);for(const [k,label] of PNL_LINES)prior.addRow([label,Number(full.prior_year.profit[k]||0),shown(full.profit,k)]);}
  else{prior.addRow(['Code','Account','Opening balance (KES)']);for(const r of full.tb.filter((x:any)=>Number(x.opening)))prior.addRow([r.code,r.name,Number(r.opening)]);}
  style(prior,4);
  const rv=book.addWorksheet('Reviews');head(rv,'Report reviews','Submitted reports with preparer and reviewer notes.');rv.addRow(['Report','From','As of','Status','Preparer note','Reviewed at','Review note']);
@@ -300,10 +300,11 @@ async function reportGateFor(tx:any,l:any,kind:string,asOf:string,pre?:any){
  const digestOk=review?.status==='Approved'?(await digest(snapshot))===review.snapshot_digest:false;
  // Problems already shown as their own check are not repeated under open exceptions.
  const issues=(full.issues||[]).filter((x:string)=>!/not mapped to an account|await preparation or review|trial balance is not balanced|unconfirmed VAT|are Pending information and excluded/.test(x));
- const gate=reportGate({sources,unmapped:full.unmapped,purchases:full.purchase_check,postedJournals:posted.length,draftJournals:drafts.length,tbTotals:snapshot.trial_balance_totals,reportedTotals:snapshot.profit,tie,issues,signOff:signOffCheck({review,digestOk}),warnings:(full.warnings||[]).map((w:string)=>(w===STOCK_WARNING?{code:'STOCK',label:'Stock and cost of sales',detail:w}:{code:'PURCHASE_TEXT',label:'Purchase descriptions',detail:w}))});
+ const closeGaps=(await tx`select erp_private.month_close_gaps(${l.project_id},${snapshot.starts_on}::date,${asOf}::date) g`)[0]?.g||[];
+ const gate=reportGate({sources,unmapped:full.unmapped,purchases:full.purchase_check,postedJournals:posted.length,draftJournals:drafts.length,tbTotals:snapshot.trial_balance_totals,reportedTotals:snapshot.profit,tie,issues,signOff:signOffCheck({review,digestOk}),stock:{missing:full.stock_missing},closeGaps,warnings:(full.warnings||[]).filter((w:string)=>w!==STOCK_MISSING).map((w:string)=>({code:'PURCHASE_TEXT',label:'Purchase descriptions',detail:w}))});
  return {gate,review,sources:sources.rows,tie};
 }
-// Build 2817: the annual statements gate. The year-end report gate plus the checks only an annual pack has; stock stays a warning.
+// Build 2817: the annual statements gate. The year-end report gate plus the checks only an annual pack has.
 async function annualGateFor(tx:any,l:any,asOf:string){
  const pre=await reportSnapshot(tx,l,'Year end',asOf),g=await reportGateFor(tx,l,'Year end',asOf,pre),st=await statementsFrom(tx,l,pre.full);
  return {st,review:g.review,sources:g.sources,gate:annualGate({gate:g.gate,pack:st.readiness,statementProblems:st.statements?.problems??null})};
@@ -345,7 +346,7 @@ async function reportSnapshot(tx:any,l:any,kind:string,asOf:string){
  const closing=new Set(full.journals.filter((j:any)=>j.kind==='Year close').map((j:any)=>j.journal_id)),lines=inWindow.filter((r:any)=>r.kind!=='Opening'&&r.kind!=='Year close'&&!closing.has(r.reversal_of));
  const tbTotals={debit:full.tb.reduce((n:number,a:any)=>n+Number(a.debit||0),0),credit:full.tb.reduce((n:number,a:any)=>n+Number(a.credit||0),0)};
  const notes=await snapshotNotesFor(tx,l,kind,asOf);
- return {full,snapshot:{report_kind:kind,starts_on:starts,as_of:asOf,profit:profitReport(lines),profit_by_activity:profitByActivity(lines,full.activities),year_to_date_profit:full.profit,trial_balance_totals:tbTotals,open_issues:full.issues,...(notes?{notes}:{})}};
+ return {full,snapshot:{report_kind:kind,starts_on:starts,as_of:asOf,profit:profitReport(lines),profit_by_activity:profitByActivity(lines,full.activities),year_to_date_profit:full.profit,trial_balance_totals:tbTotals,open_issues:full.issues,...(full.stock_missing?{stock_missing:true}:{}),...(notes?{notes}:{})}};
 }
 async function report(tx:any,l:any,to:string){
  if(to<day(l.starts_on)||to>day(l.ends_on))fail(400,'Choose an as-of date inside the financial year.');
@@ -384,10 +385,11 @@ async function report(tx:any,l:any,to:string){
  if(pending.length)issues.push((pending.length>2000?'More than 2,000':pending.length)+' imported row(s) are not posted.');
  if(assets.some((x:any)=>x.status!=='Approved'))issues.push('Asset classifications or rate evidence still await approval.');
  if(ppe_sources.length)issues.push(ppe_sources.length+' PPE source(s) still need an asset and shared-rate record.');
- // Stock and cost of sales are confirmed separately. A service client that holds no stock on the report date gets no stock warning (11 Dec 2026). This is a warning, never a blocker: it does not stop a report being prepared or finalised, including for a client with no stock.
- const warnings:string[]=[];if(!holdsNoStock(activities,to)&&!journals.some((j:any)=>j.kind==='Stock'&&j.status==='Posted'))warnings.push(STOCK_WARNING);warnings.push(...purchase_check.warnings);
+ // A client that holds stock needs a posted stock count dated in the month the report ends in (27 Dec 2026). A service client that holds no stock is never asked.
+ const stock_missing=!holdsNoStock(activities,to)&&!(await tx`select 1 from erp_private.ledger_journals where period_id=${l.period_id} and kind='Stock' and status='Posted' and journal_date between date_trunc('month',${to}::date)::date and ${to}::date and not exists(select 1 from erp_private.ledger_journals v where v.reversal_of=ledger_journals.journal_id and v.status='Posted') limit 1`).length;
+ const warnings:string[]=[];if(stock_missing)warnings.push(STOCK_MISSING);warnings.push(...purchase_check.warnings);
  const balance=money(tb.reduce((sum:any,r:any)=>sum+r.net,0));if(balance!==0)issues.push('The trial balance is not balanced.');
- return {period:l,pending_information,purchase_check,unmapped,as_of:to,accounts,tb,profit,profit_by_activity,activities,current_week,prior_year,report_reviews,reviewers:await reviewCandidates(tx,(await tx`select client_id from erp_private.projects where project_id=${l.project_id}`)[0].client_id),data_cutoff:DATA_CUTOFF,journals,warnings,pending_sources:pending.slice(0,2000),pending_truncated:pending.length>2000,ppe_sources,assets,charges,issues,close_checks:[...bankClose.checks,...payables.checks],payables_summary:{register_in_use:payables.register_in_use,totals:payables.totals,unassigned:payables.unassigned},close_explanations:closeExplanations,bank_register,bank_status:bankClose.banks,ready_to_close:false,disclosure:'Client working papers. Only independently posted entries feed profit. Stock completeness, tax adjustments and annual return readiness require separate review; year closure and KRA filing export are not enabled here.'};
+ return {period:l,pending_information,purchase_check,stock_missing,unmapped,as_of:to,accounts,tb,profit,profit_by_activity,activities,current_week,prior_year,report_reviews,reviewers:await reviewCandidates(tx,(await tx`select client_id from erp_private.projects where project_id=${l.project_id}`)[0].client_id),data_cutoff:DATA_CUTOFF,journals,warnings,pending_sources:pending.slice(0,2000),pending_truncated:pending.length>2000,ppe_sources,assets,charges,issues,close_checks:[...bankClose.checks,...payables.checks],payables_summary:{register_in_use:payables.register_in_use,totals:payables.totals,unassigned:payables.unassigned},close_explanations:closeExplanations,bank_register,bank_status:bankClose.banks,ready_to_close:false,disclosure:'Client working papers. Only independently posted entries feed profit. Stock completeness, tax adjustments and annual return readiness require separate review; year closure and KRA filing export are not enabled here.'};
 }
 
 export async function annualTaxLedgerControl(tx:any,projectId:string,start:string,end:string){

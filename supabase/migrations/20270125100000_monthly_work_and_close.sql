@@ -405,7 +405,10 @@ CREATE FUNCTION erp_private.month_close_gaps(p_project uuid,p_from date,p_to dat
   SELECT d::date AS ms,coalesce((SELECT CASE erp_private.month_close_state(m.work_period_id) WHEN 'Closed' THEN 'Closed' WHEN 'Submitted' THEN 'waiting for the check' WHEN 'Checked' THEN 'waiting for approval' WHEN 'Changed after close' THEN 'data changed after the close' WHEN 'Returned' THEN 'returned to the preparer' WHEN 'Reopened' THEN 'reopened for late work' ELSE 'not closed' END
     FROM erp_private.month_work_meta m WHERE m.client_id=p.client_id AND m.month_start=d::date AND m.duplicate_reason IS NULL),'not opened') AS state
   FROM erp_private.projects p,erp_private.month_auto_start s,generate_series(date_trunc('month',greatest(p_from,s.first_month)::timestamp),p_to::timestamp,interval '1 month') d
-  WHERE p.project_id=p_project AND erp_private.project_allowed(p_project) AND (d+interval '1 month -1 day')::date<=p_to) g WHERE g.state<>'Closed'
+  -- Only clients whose months open by themselves, or that already have a month, are asked for a close: an audit-only client has none.
+  WHERE p.project_id=p_project AND erp_private.project_allowed(p_project)
+   AND (EXISTS(SELECT 1 FROM erp_private.month_work_meta k WHERE k.client_id=p.client_id) OR EXISTS(SELECT 1 FROM erp_private.projects x WHERE x.client_id=p.client_id AND x.status='Active' AND x.deleted_at IS NULL AND (x.tax_master OR x.service_code IN('TAX-COMP','ACC-BOOK'))))
+   AND (d+interval '1 month -1 day')::date<=p_to) g WHERE g.state<>'Closed'
 $$;
 
 CREATE FUNCTION erp_private.month_auto_run(p_today date DEFAULT NULL) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$

@@ -133,13 +133,14 @@ export async function clientTaxReportAction(tx:any,a:any,l:any,p:any,deps:{gateF
  if(p.action==='ledger_ctr_send'&&SEND_NEEDS_CONFIRMATION&&!row.confirmed)fail(403,'A Manager or Partner confirms the report before it is sent to the client.');
  if(p.action==='ledger_ctr_confirm'){
   if(!row.can_confirm)fail(row.confirmed?409:403,row.confirm_blocked||'You cannot confirm this report.');
+  if(!row.is_final&&p.as_provisional!==true)fail(400,'This report is provisional, so it cannot be confirmed as final. It can be checked as provisional: it keeps the PROVISIONAL mark on every copy.');
   if(p.sole_partner_approval===true)fail(403,'Someone else confirms a report you generated.');
  }
  const built=await build(tx,l,row.window,deps.gateFor);
  if(built.fingerprint!==row.fingerprint)fail(409,'The figures changed after this report was generated. Generate it again and have the new one confirmed.');
  if(p.action==='ledger_ctr_confirm'){
   await tx`insert into erp_private.ledger_report_pack_events(pack_id,project_id,event,actor_id,sole_partner_approval,note) values(${id},${l.project_id},'Confirmed',${a.staff_id},false,null)`;
-  return {confirmed:true,reference:row.reference};
+  return {confirmed:true,provisional:!row.is_final,reference:row.reference};
  }
  return await fileFor(row,built);
 }

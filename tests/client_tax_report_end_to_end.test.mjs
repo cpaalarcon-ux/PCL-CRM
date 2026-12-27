@@ -68,7 +68,9 @@ test('client tax report: created once with a reference, confirmed by someone els
  assert.ok((await ctr('ASSISTANT','file',{pack_id:g1.pack_id})).base64,'a draft can be printed');
  await assert.rejects(()=>ctr('ASSISTANT','send',{pack_id:g1.pack_id}),/confirms the report before it is sent/);
  await assert.rejects(()=>ctr('ASSISTANT','confirm',{pack_id:g1.pack_id}),/Manager or Partner/);await assert.rejects(()=>ctr('SUPERVISOR','confirm',{pack_id:g1.pack_id}),/Manager or Partner/);
- assert.equal((await ctr('MANAGER','confirm',{pack_id:g1.pack_id})).confirmed,true);await assert.rejects(()=>ctr('PARTNER','confirm',{pack_id:g1.pack_id}),/Confirmed already/);
+ // A provisional report is never confirmed as final (27 Dec 2026): it can only be checked as provisional, and it keeps that mark.
+ await assert.rejects(()=>ctr('MANAGER','confirm',{pack_id:g1.pack_id}),/cannot be confirmed as final/);
+ const checked=await ctr('MANAGER','confirm',{pack_id:g1.pack_id,as_provisional:true});assert.deepEqual([checked.confirmed,checked.provisional],[true,true]);assert.match((await ctr('ASSISTANT','read',jan)).mark,/^PROVISIONAL$/);await assert.rejects(()=>ctr('PARTNER','confirm',{pack_id:g1.pack_id}),/Confirmed already/);
  const sent=await ctr('ASSISTANT','send',{pack_id:g1.pack_id});assert.equal(sent.confirmed,true);assert.doesNotMatch(sent.file_name,/DRAFT/);
  // Nobody confirms their own report while someone else can: not a Manager, and not the only Partner while a Manager is active.
  const gm=await ctr('MANAGER','generate',{basis:'month',on:'2026-02-28'});await assert.rejects(()=>ctr('MANAGER','confirm',{pack_id:gm.pack_id}),/Someone else confirms/);
@@ -87,7 +89,7 @@ test('client tax report: created once with a reference, confirmed by someone els
  // A different Manager or Partner can; the record never carries a sole-Partner flag.
  await tx`update erp_private.staff_members set access_status='Active' where staff_id=${actors.MANAGER.staff_id}`;
  await assert.rejects(()=>own('MANAGER',gp.pack_id,true,'A written fictional reason'),/no sole-Partner/);
- assert.equal((await ctr('MANAGER','confirm',{pack_id:gp.pack_id})).confirmed,true);
+ assert.equal((await ctr('MANAGER','confirm',{pack_id:gp.pack_id,as_provisional:true})).confirmed,true);
  // A confirmation belongs to the exact figures: after another posting the old report cannot be sent.
  const more=await ledger('ASSISTANT',{...base,action:'ledger_journal_save',kind:'Adjustment',reference:'SALES-JAN-2',journal_date:'2026-01-31',evidence:'Fictional late invoice',lines:[line('10000',100,0),line('40000',0,100,W)]});await post(more.journal_id);
  await assert.rejects(()=>ctr('ASSISTANT','send',{pack_id:g1.pack_id}),/figures changed/);

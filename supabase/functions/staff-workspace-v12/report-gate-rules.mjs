@@ -5,8 +5,12 @@ const money=n=>Math.round((Number(n)||0)*100)/100;
 const d=v=>v?String(v instanceof Date?v.toISOString():v).slice(0,10):'';
 export const SOURCE_KEYS=['sales','purchases','bank','payroll'];
 export const SOURCE_LABEL={sales:'Sales',purchases:'Purchases',bank:'Bank statements',payroll:'Payroll'};
-// Stock and cost of sales are checked separately. A warning never blocks a report, whatever the client's business.
-export const STOCK_WARNING='No stock journal is posted. If the client holds stock, confirm stock and cost of sales before relying on gross profit. This does not stop the report being prepared or finalised.';
+// Stock (27 Dec 2026): a client that holds stock needs a posted stock count for the month the report ends in. Without one the final report is blocked,
+// gross profit and everything below it show "Not available", and the draft stays available. A service client that holds no stock is never asked.
+export const STOCK_MISSING='No stock count is posted for the month the report ends in, so gross profit and profit are not available. Post the stock count, then prepare the final report. The draft stays available.';
+export const NOT_AVAILABLE='Not available';
+export const STOCK_LINES=['cost_of_sales','gross_profit','profit_before_tax','profit_after_tax'];
+export const pnlValue=(profit,key,stockMissing)=>stockMissing&&STOCK_LINES.includes(key)?null:Number(profit?.[key]||0);
 
 export function monthsBetween(start,end){
  const s=d(start),e=d(end);if(!s||!e||e<s)return [];
@@ -66,8 +70,9 @@ export function signOffCheck({review,digestOk}){
  return {ok:true,detail:''};
 }
 
-// Everything in one list. input: {sources,purchases,tbTotals,postedJournals,draftJournals,unmapped,issues,tie,signOff,reportedTotals,warnings}
-// warnings (stock, for example) are shown beside the checks and never change whether the report is ready.
+// Everything in one list. input: {sources,purchases,tbTotals,postedJournals,draftJournals,unmapped,issues,tie,signOff,reportedTotals,stock,closeGaps,warnings}
+// stock: {missing}, closeGaps: the months of the report whose month-end close is not approved. Each is checked only when the caller supplies it.
+// warnings (an unusual purchase description, for example) are shown beside the checks and never change whether the report is ready.
 export function reportGate(input){
  const i=input||{},checks=[];
  const add=(code,label,ok,detail)=>checks.push({code,label,ok:!!ok,detail:ok?'':detail});
@@ -81,6 +86,8 @@ export function reportGate(input){
  const rt=i.reportedTotals,haveTotals=rt&&['sales','profit_before_tax','profit_after_tax'].every(k=>rt[k]!==undefined&&rt[k]!==null&&Number.isFinite(Number(rt[k])));
  add('REPORT_TOTALS','Report totals present',haveTotals,'The report is missing required totals (sales, profit before tax, profit after tax).');
  add('TOTALS_TIE','Report totals tie to the trial balance',i.tie?.ok===true,i.tie?.detail||'The report has not been compared with the trial balance.');
+ if(i.stock)add('STOCK','Stock count posted',i.stock.missing===false,STOCK_MISSING);
+ if(i.closeGaps)add('MONTH_CLOSE','Month-end close approved',i.closeGaps.length===0,`${i.closeGaps.slice(0,6).join('; ')}${i.closeGaps.length>6?` and ${i.closeGaps.length-6} more`:''}.`);
  const issues=i.issues||[];
  add('EXCEPTIONS','No open exceptions',issues.length===0,issues.slice(0,5).join(' ')+(issues.length>5?` (+${issues.length-5} more)`:''));
  add('SIGN_OFF','Signed off by an independent reviewer',i.signOff?.ok===true,i.signOff?.detail||'No independent sign-off.');
