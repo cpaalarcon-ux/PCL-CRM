@@ -40,10 +40,11 @@ test('ticks are shown, never typed: only a gap takes words, and the reviewer rea
  const seen=card(month({weeks:[week(1,{status:'Submitted',submitted_by:'a',facts:facts(WEEK_ITEMS,{bank:'no bank statement covers this week'}),explanations:{bank:'The bank sends it monthly'}})]}),read('SUPERVISOR','s'));
  assert.match(seen,/Explained: The bank sends it monthly/);assert.doesNotMatch(seen,/data-mw-why/);
 });
-test('only the Lead clears a week, and sending to the client is a separate step',()=>{
+test('a Supervisor or Manager clears a week, and sending to the client is a separate step',()=>{
  const {card}=ui(),sent=(x={},m={})=>month({weeks:[week(1,{status:'Submitted',submitted_by:'a',facts:facts(WEEK_ITEMS),...x})],...m});
  assert.match(card(sent(),read('SUPERVISOR','s')),/data-mw-clear="t1"/);
- for(const role of ['MANAGER','PARTNER'])assert.doesNotMatch(card(sent(),read(role,'x')),/data-mw-clear=|data-mw-ask="t1"|week-return/,role);
+ assert.match(card(sent(),read('MANAGER','x')),/data-mw-clear="t1"/);assert.doesNotMatch(card(sent(),read('MANAGER','a')),/data-mw-clear=/,'never the preparer');
+ assert.doesNotMatch(card(sent(),read('PARTNER','x')),/data-mw-clear=|data-mw-ask="t1"|week-return/);
  assert.match(card(sent({submitted_by:'p'},{alone:true}),read('PARTNER','p')),/Why are you clearing the week yourself/);
  const held=facts(WEEK_ITEMS,{mapping:'3 line(s) not mapped'}).map(f=>f.key==='mapping'?{...f,stop:true}:f);
  assert.match(card(sent({facts:held}),read('SUPERVISOR','s')),/Cannot be cleared until resolved: 3 line/);
