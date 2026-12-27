@@ -5,7 +5,7 @@ import {clientChoicesAction} from './client-choices-actions.ts';
 import {serviceTemplateAction} from './service-template-actions.ts';
 import {requireProjectSetup} from './workspace-actions.ts';
 import {requireRightChart} from './legal-structure-actions.ts';
-import {clientChartAction} from './client-chart.ts';
+import {clientChartAction,outstandingFor} from './client-chart.ts';
 import {engagementAction} from './engagement-actions.ts';
 import {clientSetupReviewAction} from './client-setup-review-actions.ts';
 import {SECTION_CODES} from './setup-review-rules.mjs';
@@ -19,7 +19,7 @@ import {selfApprovalList} from './self-approval.ts';
 // Build 2842: bulk client set-up. One choice is applied to many clients. Every row goes through the existing single-client action inside its own savepoint, so a row that passes
 // is applied exactly as if a Manager had done it by hand, a row that fails changes nothing and is listed with its reason, and independent review is unchanged (a bulk run approves
 // nothing and posts nothing). The preview runs the same checks and writes nothing. The audit record is in bulk_setup_runs and bulk_setup_rows (20261118100000_bulk_setup.sql).
-const ACTIONS=['bulk_setup_options','bulk_setup_preview','bulk_setup_apply','bulk_setup_runs_read','bulk_setup_run_read','bulk_setup_self_approvals_read'];
+const ACTIONS=['bulk_setup_options','bulk_setup_preview','bulk_setup_apply','bulk_setup_runs_read','bulk_setup_run_read','bulk_setup_self_approvals_read','bulk_setup_provisional_read'];
 const LEADERS=['PARTNER','MANAGER'];
 class Rollback extends Error{}
 const plain=(e:any,fallback:string)=>e?.status?String(e.message):e?.code==='23505'?'A record already exists for this client and item.':e?.code==='23514'||e?.code==='42501'?String(e.message||fallback):fallback;
@@ -159,6 +159,24 @@ async function runRow(tx:any,a:any,common:any,row:any,keep:boolean){
   if(!r.ok)return r;
   return {ok:true,out:{record_ref:String(d.version_id),note:self?(keep?'Chart approved as a Partner self-approval':'Would be approved as a Partner self-approval'):(keep?'Chart approved':'Would be approved')}};
  }
+ if(common.operation==='CHART_PROVISIONAL'){
+  // The same review as above, by the same people, with this client's own outstanding requirements worked out from its records and kept with the approval.
+  const d=(await tx`select version_id,revision,prepared_by from erp_private.client_chart_versions where client_id=${c.client_id} and status='Draft' order by prepared_at desc limit 1`)[0];
+  if(!d)return {ok:false,reason:'No chart is waiting for review for this client.'};
+  const self=d.prepared_by===a.staff_id&&!!common.self_approval_reason;
+  const r=await attempt(tx,keep,t=>clientChartAction(t,a,{action:'v3_client_chart_review',version_id:d.version_id,revision:String(d.revision),status:'Approved',review_note:'Provisional approval: '+common.provisional_reason,provisional:true,provisional_reason:common.provisional_reason,follow_up_on:common.follow_up_on,books_pack_reviewed:keep?common.books_pack_reviewed:true,...(self?{self_approval_reason:common.self_approval_reason}:{})}));
+  if(!r.ok)return r;
+  return {ok:true,out:{record_ref:String(d.version_id),note:`${self?'Partner self-approval. ':''}Outstanding: ${(r.out?.outstanding||[]).map((x:any)=>x.label).join('; ')}`}};
+ }
+ if(common.operation==='CHART_FINALISE'){
+  const d=(await tx`select x.version_id,v.prepared_by from erp_private.client_chart_provisional x join erp_private.client_chart_versions v using(version_id) where x.client_id=${c.client_id} and x.status='Open' and v.status='Approved' order by v.effective_from desc,v.reviewed_at desc limit 1`)[0];
+  if(!d)return {ok:false,reason:'This client has no provisional chart.'};
+  const self=d.prepared_by===a.staff_id&&!!common.self_approval_reason;
+  const r=await attempt(tx,keep,t=>clientChartAction(t,a,{action:'v3_client_chart_finalise',version_id:d.version_id,note:common.review_note,...(self?{self_approval_reason:common.self_approval_reason}:{})}));
+  if(!r.ok)return r;
+  const extra=r.out?.not_proposed_now||[];
+  return {ok:true,out:{record_ref:String(d.version_id),note:(keep?'Chart is final':'Nothing is outstanding')+(extra.length?`. ${extra.length} account${extra.length===1?' is':'s are'} no longer proposed for this client (${extra.slice(0,4).join(', ')}); consider a new version`:'')}};
+ }
  const r=await attempt(tx,keep,t=>clientChoicesAction(t,a,{action:'client_setup_returns_choose',client_id:c.client_id,return_code:row.input.return_code,effective_from:common.effective_from,note:common.note}));
  if(!r.ok)return r;
  return {ok:true,out:{record_ref:String(r.out?.selection_id||(keep?'':'preview')),note:keep?null:'Would be chosen'}};
@@ -169,7 +187,9 @@ export async function bulkSetupAction(tx:any,a:any,p:any):Promise<any>{
  if(!LEADERS.includes(a.category_code))fail(403,'A Manager or Partner sets up several clients at once.');
 
  if(p.action==='bulk_setup_options'){
-  const clients=await tx`select c.client_id,c.company_name,coalesce((select json_agg(json_build_object('firm_id',f.firm_id,'legal_name',f.legal_name) order by f.legal_name) from erp_private.client_firm_links l join erp_private.firms f on f.firm_id=l.firm_id where l.client_id=c.client_id and l.deleted_at is null and f.deleted_at is null),'[]'::json) firms
+  const clients=await tx`select c.client_id,c.company_name,coalesce((select json_agg(json_build_object('firm_id',f.firm_id,'legal_name',f.legal_name) order by f.legal_name) from erp_private.client_firm_links l join erp_private.firms f on f.firm_id=l.firm_id where l.client_id=c.client_id and l.deleted_at is null and f.deleted_at is null),'[]'::json) firms,
+   (select json_build_object('prepared_by_me',v.prepared_by=${a.staff_id}) from erp_private.client_chart_versions v where v.client_id=c.client_id and v.status='Draft' limit 1) chart_waiting,
+   exists(select 1 from erp_private.client_chart_provisional x where x.client_id=c.client_id and x.status='Open') chart_provisional
    from erp_private.clients c where c.deleted_at is null and c.service_status='Active' and c.record_status<>'Archived' order by c.company_name`;
   const templates=await tx`select t.template_id,t.template_code,t.version,t.name,(select d.effective_from::text from erp_private.service_template_dates d where d.template_id=t.template_id order by d.recorded_at desc,d.date_id desc limit 1) effective_from,(select d.last_reviewed::text from erp_private.service_template_dates d where d.template_id=t.template_id order by d.recorded_at desc,d.date_id desc limit 1) last_reviewed,coalesce((select json_agg(json_build_object('service_code',s.service_code,'service_name',v.service_name) order by s.service_code) from erp_private.service_template_services s join erp_private.services v using(service_code) where s.template_id=t.template_id),'[]'::json) services from erp_private.service_templates t where t.status='Approved' order by t.template_code`;
   const staff=await tx`select staff_id,full_name,category_code,firm_id from erp_private.assignment_candidates()`;
@@ -182,6 +202,16 @@ export async function bulkSetupAction(tx:any,a:any,p:any):Promise<any>{
  }
  // Quality review: every Partner self-approval override (charts, tax profiles, opening TBs), newest first.
  if(p.action==='bulk_setup_self_approvals_read')return await selfApprovalList(tx,p);
+ // Follow-up list: every provisional chart approval, the open ones first, with what was outstanding then, what is outstanding now, and each step taken.
+ if(p.action==='bulk_setup_provisional_read'){
+  const list=await tx`select x.version_id,x.client_id,c.company_name,x.status,x.reason,x.outstanding,x.follow_up_on::text follow_up_on,x.approved_at,erp_private.staff_name(x.approved_by) approved_by_name,v.effective_from::text effective_from,v.prepared_by,erp_private.staff_name(v.prepared_by) prepared_by_name,v.self_approval_override_id is not null self_approved,
+    exists(select 1 from erp_private.client_chart_versions n where n.client_id=x.client_id and n.status='Approved' and n.version_id<>x.version_id and n.reviewed_at>v.reviewed_at) newer_version,
+    coalesce((select json_agg(json_build_object('event_type',e.event_type,'actor_name',erp_private.staff_name(e.actor_staff_id),'note',e.note,'own_work_reason',e.own_work_reason,'created_at',e.created_at) order by e.created_at) from erp_private.client_chart_provisional_events e where e.version_id=x.version_id),'[]'::json) events
+   from erp_private.client_chart_provisional x join erp_private.clients c using(client_id) join erp_private.client_chart_versions v using(version_id) order by (x.status='Open') desc,x.follow_up_on,c.company_name limit 500`;
+  const now=today(),rows=[];
+  for(const r of list)rows.push({...r,prepared_by_me:r.prepared_by===a.staff_id,now_outstanding:r.status==='Open'?await outstandingFor(tx,r.client_id,r.effective_from):[],overdue:r.status==='Open'&&r.follow_up_on<now});
+  return {rows,note:'A provisional chart is in use, but final client reports stay blocked until it is made final. Tax returns are never held.'};
+ }
  if(p.action==='bulk_setup_run_read'){
   const id=uuid(p.run_id);const run=(await tx`select r.*,erp_private.staff_name(r.created_by) created_by_name from erp_private.bulk_setup_runs r where r.run_id=${id}`)[0];if(!run)fail(404,'That run was not found.');
   const rows=await tx`select row_no,client_id,client_label,item,outcome,reason,record_ref from erp_private.bulk_setup_rows where run_id=${id} order by row_no`;
@@ -198,7 +228,7 @@ export async function bulkSetupAction(tx:any,a:any,p:any):Promise<any>{
  }
  // bulk_setup_apply: every row is checked again as it is applied; the preview is never trusted.
  if(p.confirm!==true)fail(400,'Check the preview and confirm before applying.');
- if(common.operation==='CHART_APPROVE'&&!common.books_pack_reviewed)fail(400,'Confirm that you reviewed the Books set-up pack (stock settings, stock categories and VAT categories) for these charts before approving.');
+ if(['CHART_APPROVE','CHART_PROVISIONAL'].includes(common.operation)&&!common.books_pack_reviewed)fail(400,'Confirm that you reviewed the Books set-up pack (stock settings, stock categories and VAT categories) for these charts before approving.');
  await tx`select pg_advisory_xact_lock(hashtextextended(${a.staff_id+':bulk-setup'},0))`;
  const results=[];
  for(const row of rows){const r=await runRow(tx,a,prepared,row,true);results.push(verdict(row,r.ok,r.ok?r.out:{reason:r.reason}));}

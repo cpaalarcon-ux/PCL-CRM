@@ -17,7 +17,7 @@ export const STAFF_RIGHTS=Object.freeze([
  {code:'kyc.edd',area:'clients',group:'KYC',label:'Approve enhanced due diligence',roles:['PARTNER'],actions:['edd_approve']},
  {code:'chart.propose',area:'clients',group:'Chart of accounts and mappings',label:'Propose the client chart of accounts',roles:['PARTNER','MANAGER','SUPERVISOR','ASSISTANT'],actions:['v3_client_chart_propose']},
  {code:'chart.check',area:'clients',group:'Chart of accounts and mappings',label:'Check the client chart of accounts',roles:['PARTNER','MANAGER','SUPERVISOR'],actions:['v3_client_chart_check']},
- {code:'chart.approve',area:'clients',group:'Chart of accounts and mappings',label:'Approve the client chart of accounts',roles:['PARTNER','MANAGER'],actions:['v3_client_chart_review']},
+ {code:'chart.approve',area:'clients',group:'Chart of accounts and mappings',label:'Approve the client chart of accounts',roles:['PARTNER','MANAGER'],actions:['v3_client_chart_review','v3_client_chart_finalise','v3_client_chart_withdraw']},
  {code:'mapping.edit',area:'clients',group:'Chart of accounts and mappings',label:'Set up or end client account mappings',roles:['PARTNER','MANAGER','SUPERVISOR','ASSISTANT'],actions:['v3_client_account_mapping_add','v3_client_account_mapping_end','v3_client_account_mapping_end_batch','v3_client_account_mapping_tb_preview','v3_client_account_mapping_tb_save']},
  {code:'mapping.approve',area:'clients',group:'Chart of accounts and mappings',label:'Approve client account mappings',roles:['PARTNER','MANAGER'],actions:['v3_client_account_mapping_approve','v3_client_account_mapping_approve_batch']},
  {code:'stock.setup',area:'clients',group:'Stock',label:'Set the stock policy for a client',roles:['PARTNER','MANAGER'],actions:['v3_stock_policy_add']},

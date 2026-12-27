@@ -24,6 +24,13 @@ export function provisionalNoteHtml(n,{esc,shortDate}){
  if(!n)return '';
  return `<div class="notice full books-provisional" role="status"><p><b>Approved with stock settings provisional:</b> ${esc(n.reason)} · by ${esc(n.by)}, ${shortDate(n.at)}</p><p class="muted">Missing when approved: ${esc((n.missing||[]).join('; '))}.${n.resolved?' The stock settings are complete now.':' Still to be resolved.'}</p></div>`;
 }
+// A chart approved provisionally: what is still outstanding, who approved it and why, and every step for this client. Read from the server; nothing is typed here.
+export function chartProvisionalHtml(p,events,{esc,shortDate,leader=false}){
+ const step={APPROVED_PROVISIONALLY:'Approved provisionally',MADE_FINAL:'Made final',WITHDRAWN:'Withdrawn'},open=p?.status==='Open',now=p?.now_outstanding||[];
+ const trail=(events||[]).length?`<details class="chart-trail"><summary>Provisional approval history · ${events.length} step${events.length===1?'':'s'}</summary><ul class="plain">${events.map(e=>`<li><b>${esc(step[e.event_type]||e.event_type)}</b> by ${esc(e.actor_name||'')} on ${shortDate(e.created_at)}: ${esc(e.note)}${e.own_work_reason?` <small>Own work: ${esc(e.own_work_reason)}</small>`:''}${(e.outstanding||[]).length?`<small>Outstanding then: ${esc(e.outstanding.map(x=>x.label).join('; '))}</small>`:''}</li>`).join('')}</ul></details>`:'';
+ if(!open)return trail;
+ return `<div class="notice warn full chart-provisional" role="status"><p><b>This chart is approved provisionally.</b> It can be used, but final client reports stay blocked until it is made final. Follow up by ${shortDate(p.follow_up_on)}.</p>${now.length?`<p>Still outstanding:</p><ul class="plain">${now.map(x=>`<li><b>${esc(x.label)}</b>: ${esc(x.detail)}</li>`).join('')}</ul>`:'<p>Nothing is outstanding now. A Manager or Partner can make it final.</p>'}${leader?`<div class="actions"><button type="button" data-v3="bulk-setup" data-op="CHART_FINALISE">${now.length?'Open provisional charts':'Make it final'}</button></div>`:''}</div>${trail}`;
+}
 export function booksPackHtml(pack,{esc,shortDate,banner=true}){
  if(!pack)return '';
  const rows=(pack.activities||[]).map(r=>{
@@ -39,7 +46,7 @@ export const BOOKS_PACK_CONFIRM='I reviewed the Books set-up pack (stock setting
 export const STOCK_REASON_MIN=10;
 // The modal shown when the approver presses Approve while stock settings are missing. Confirm Approval stays disabled until the reason is long enough.
 export function approvalModalHtml(pack,{esc}){
- return `<form id="editForm" class="form-grid"><div class="notice warn full" role="alert"><p><b>These stock settings are missing:</b></p>${list(missingItems(pack),esc)}<p>Approval is still allowed. The stock figures stay provisional and the warning is kept on the approved chart for the staff who resolve the stock data.</p></div><label class="full">Reason for approving with these stock settings missing * <small>at least ${STOCK_REASON_MIN} characters</small><textarea name="stock_gap_reason" maxlength="500" minlength="${STOCK_REASON_MIN}" required></textarea></label><button type="submit" class="primary full" id="confirmApproval" disabled>Confirm Approval</button></form>`;
+ return `<form id="editForm" class="form-grid"><div class="notice warn full" role="alert"><p><b>These stock settings are missing:</b></p>${list(missingItems(pack),esc)}<p>Approval is still allowed as a provisional approval: final client reports stay blocked until the chart is made final. The stock figures stay provisional and the warning is kept on the approved chart for the staff who resolve the stock data.</p></div><label class="full">Reason for approving with these stock settings missing * <small>at least ${STOCK_REASON_MIN} characters</small><textarea name="stock_gap_reason" maxlength="500" minlength="${STOCK_REASON_MIN}" required></textarea></label><button type="submit" class="primary full" id="confirmApproval" disabled>Confirm Approval</button></form>`;
 }
 // Keeps the button disabled until the trimmed reason has the minimum length.
 export function bindReasonGate(root,min=STOCK_REASON_MIN){

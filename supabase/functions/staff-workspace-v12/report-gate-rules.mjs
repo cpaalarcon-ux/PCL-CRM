@@ -8,6 +8,7 @@ export const SOURCE_LABEL={sales:'Sales',purchases:'Purchases',bank:'Bank statem
 // Stock (27 Dec 2026): a client that holds stock needs a posted stock count for the month the report ends in. Without one the final report is blocked,
 // gross profit and everything below it show "Not available", and the draft stays available. A service client that holds no stock is never asked.
 export const STOCK_MISSING='No stock count is posted for the month the report ends in, so gross profit and profit are not available. Post the stock count, then prepare the final report. The draft stays available.';
+export const CHART_PREFIX='CHART_PROVISIONAL:';
 export const NOT_AVAILABLE='Not available';
 export const STOCK_LINES=['cost_of_sales','gross_profit','profit_before_tax','profit_after_tax'];
 export const pnlValue=(profit,key,stockMissing)=>stockMissing&&STOCK_LINES.includes(key)?null:Number(profit?.[key]||0);
@@ -87,7 +88,10 @@ export function reportGate(input){
  add('REPORT_TOTALS','Report totals present',haveTotals,'The report is missing required totals (sales, profit before tax, profit after tax).');
  add('TOTALS_TIE','Report totals tie to the trial balance',i.tie?.ok===true,i.tie?.detail||'The report has not been compared with the trial balance.');
  if(i.stock)add('STOCK','Stock count posted',i.stock.missing===false,STOCK_MISSING);
- if(i.closeGaps)add('MONTH_CLOSE','Month-end close approved',i.closeGaps.length===0,`${i.closeGaps.slice(0,6).join('; ')}${i.closeGaps.length>6?` and ${i.closeGaps.length-6} more`:''}.`);
+ // A chart approved provisionally (27 Dec 2026) comes in the same list with its own prefix, and is a check of its own. It is listed only when it is open.
+ const chartOpen=(i.closeGaps||[]).filter(g=>String(g).startsWith(CHART_PREFIX)),gaps=(i.closeGaps||[]).filter(g=>!String(g).startsWith(CHART_PREFIX));
+ if(i.closeGaps)add('MONTH_CLOSE','Month-end close approved',gaps.length===0,`${gaps.slice(0,6).join('; ')}${gaps.length>6?` and ${gaps.length-6} more`:''}.`);
+ if(chartOpen.length)add('CHART_FINAL','Client chart of accounts is final',false,'The chart is provisional: '+chartOpen.map(g=>g.slice(CHART_PREFIX.length).trim()).join(' '));
  const issues=i.issues||[];
  add('EXCEPTIONS','No open exceptions',issues.length===0,issues.slice(0,5).join(' ')+(issues.length>5?` (+${issues.length-5} more)`:''));
  add('SIGN_OFF','Signed off by an independent reviewer',i.signOff?.ok===true,i.signOff?.detail||'No independent sign-off.');

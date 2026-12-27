@@ -10,6 +10,10 @@ import {chosenReviewer,mustBeAskedReviewer,reviewCandidates,notifyReviewers,noti
 import {overrideRequested,recordSelfApproval,selfApprovalHint} from './self-approval.ts';
 
 const one=(r:any[])=>{if(!r.length)fail(403,'Record unavailable to this account.');return r[0];};
+// Provisional approval (27 Dec 2026): what a client's set-up still needs, worked out in the database from the saved records. The same list feeds the approval, the
+// follow-up list, the finalising step and the check that keeps client reports from being final.
+export async function outstandingFor(tx:any,clientId:string,at:string):Promise<{code:string,label:string,detail:string}[]>{const o=(await tx`select erp_private.chart_outstanding(${clientId}::uuid,${at}::date) o`)[0]?.o;return typeof o==='string'?JSON.parse(o):o||[];}
+const followUpDefault=()=>new Date(Date.now()+30*86400000).toLocaleDateString('en-CA',{timeZone:'Africa/Nairobi'});
 const leader=(a:any)=>{if(!['PARTNER','MANAGER'].includes(a.category_code))fail(403,'A Partner or Manager must approve the client chart of accounts.');};
 const preparer=(a:any)=>{if(!['PARTNER','MANAGER','SUPERVISOR','ASSISTANT'].includes(a.category_code))fail(403,'Your account cannot propose a client chart of accounts.');};
 const checker=(a:any)=>{if(!['PARTNER','MANAGER','SUPERVISOR'].includes(a.category_code))fail(403,'A Supervisor, Manager or Partner must check this chart.');};
@@ -150,7 +154,7 @@ async function proposal(tx:any,clientId:string,from:string){
 }
 
 export async function clientChartAction(tx:any,a:any,p:any){
- if(!['v3_client_chart_read','v3_books_pack_read','v3_client_chart_propose','v3_client_chart_check','v3_client_chart_review'].includes(p.action))return undefined;
+ if(!['v3_client_chart_read','v3_books_pack_read','v3_client_chart_propose','v3_client_chart_check','v3_client_chart_review','v3_client_chart_finalise','v3_client_chart_withdraw'].includes(p.action))return undefined;
  if(p.action==='v3_books_pack_read'){
   const cid=uuid(p.client_id);one(await tx`select client_id from erp_private.clients where client_id=${cid} and deleted_at is null`);
   const pack=await withNote(tx,cid,date(p.effective_from)||new Date().toISOString().slice(0,10));
@@ -163,10 +167,13 @@ export async function clientChartAction(tx:any,a:any,p:any){
   const {catalog,...prop}=await proposal(tx,cid,from);
   const current=versions.find((v:any)=>v.status==='Approved');
   const stale=current?prop.packs.filter((x:string)=>!(current.packs||[]).includes(x)):[];
+  const pv=current?(await tx`select x.version_id,x.status,x.reason,x.outstanding,x.follow_up_on,x.approved_at,erp_private.reviewer_label(x.approved_by) approved_by_name from erp_private.client_chart_provisional x where x.version_id=${current.version_id}`)[0]:null;
+  const provisional=pv?{...pv,follow_up_on:day(pv.follow_up_on),own:current.prepared_by===a.staff_id,now_outstanding:pv.status==='Open'?await outstandingFor(tx,cid,day(current.effective_from)):[]}:null;
+  const provisionalEvents=await tx`select e.event_id,e.version_id,e.event_type,e.note,e.own_work_reason,e.outstanding,e.created_at,erp_private.reviewer_label(e.actor_staff_id) actor_name from erp_private.client_chart_provisional_events e where e.client_id=${cid} order by e.created_at desc limit 50`;
   const currentCodes=current?new Set<string>((await tx`select accounts from erp_private.client_chart_versions where version_id=${current.version_id}`)[0]?.accounts||[]):new Set<string>();
   const drift=current?chartDrift({approved:{codes:currentCodes,entity_type:current.entity_type,packs:current.packs||[],extras:(Array.isArray(current.extra_accounts)?current.extra_accounts:[]).map((x:any)=>x.code)},proposed:prop.accounts,catalog,entityType:prop.client.legal_entity_type||'',packs:prop.packs}):null;
   const staleStatutory=current?prop.accounts.filter((x:any)=>x.statutory_tags?.length&&!currentCodes.has(x.code)).map((x:any)=>({code:x.code,name:x.name,tags:x.statutory_tags})):[];
-  return {...prop,books_pack:await withNote(tx,cid,from),reviewers:await reviewCandidates(tx,cid),effective_from:from,versions,draft:versions.find((v:any)=>v.status==='Draft')||null,current:current||null,
+  return {...prop,books_pack:await withNote(tx,cid,from),reviewers:await reviewCandidates(tx,cid),effective_from:from,versions,draft:versions.find((v:any)=>v.status==='Draft')||null,current:current||null,provisional,provisional_events:provisionalEvents,
    status:current?(stale.length||staleStatutory.length||drift?.total?'Out of date':'Approved'):versions.some((v:any)=>v.status==='Draft')?'Pending review':'Not approved',
    stale_packs:stale,stale_statutory:staleStatutory,drift,extra_choices:catalog.filter((x:any)=>x.status==='Active'&&!x.is_legacy&&!prop.accounts.some((y:any)=>y.code===x.code)).map((x:any)=>({code:x.code,name:x.name}))};
  }
@@ -212,6 +219,24 @@ export async function clientChartAction(tx:any,a:any,p:any){
   await notifyReviewers(tx,v.client_id,`client chart of accounts effective ${day(v.effective_from)} (checked, ready to approve)`,'review:chart-checked:'+v.version_id,v.requested_reviewer_id);
   return {ok:true,status:'Checked'};
  }
+ if(p.action==='v3_client_chart_finalise'||p.action==='v3_client_chart_withdraw'){
+  leader(a);const vid=uuid(p.version_id),v=one(await tx`select version_id,client_id,effective_from,entity_type,packs,accounts,extra_accounts,status,prepared_by from erp_private.client_chart_versions where version_id=${vid}`),note=text(p.note,2000);
+  if(note.length<10)fail(400,'Write your reason or what you checked, in at least 10 characters.');
+  if(v.status!=='Approved')fail(409,'This chart version is not in use. Refresh and try again.');
+  if(p.action==='v3_client_chart_withdraw'){
+   await tx`select erp_private.chart_provisional_withdraw(${vid}::uuid,${note})`;
+   if(v.prepared_by!==a.staff_id)await notifyOutcome(tx,v.prepared_by,v.client_id,'client chart of accounts','Withdrawn',note,'outcome:chart:'+vid+':Withdrawn');
+   return {ok:true,status:'Withdrawn'};
+  }
+  const own=v.prepared_by===a.staff_id,ownReason=overrideRequested(p);
+  if(own&&(a.category_code!=='PARTNER'||ownReason.length<20))fail(403,'You prepared this chart, so a different Manager or Partner makes it final. If nobody else can, a Partner may do it with a reason of at least 20 characters.');
+  // The database checks again that nothing is outstanding. A chart the current rules have moved on from is replaced by a new version, not made final.
+  const {catalog,...prop}=await proposal(tx,v.client_id,day(v.effective_from));
+  const drift=chartDrift({approved:{codes:new Set<string>(v.accounts),entity_type:v.entity_type,packs:v.packs||[],extras:(Array.isArray(v.extra_accounts)?v.extra_accounts:[]).map((x:any)=>x.code)},proposed:prop.accounts,catalog,entityType:prop.client.legal_entity_type||'',packs:prop.packs});
+  if(drift.added.length||drift.retired.length||drift.entity_changed||drift.packs_added.length||drift.packs_ended.length)fail(409,'The client’s entity type, activities or accounts have changed since this chart was approved. Propose a new chart version; it replaces this one when approved.');
+  await tx`select erp_private.chart_provisional_finalise(${vid}::uuid,${note},${own?ownReason:null})`;
+  return {ok:true,status:'Final',not_proposed_now:drift.dropped.map((x:any)=>x.code)};
+ }
  // v3_client_chart_review
  leader(a);const v=one(await tx`select * from erp_private.client_chart_versions where version_id=${uuid(p.version_id)} for update`);
  if(String(v.revision)!==revision(p.revision))fail(409,'This chart version changed. Refresh before reviewing.');
@@ -228,6 +253,13 @@ export async function clientChartAction(tx:any,a:any,p:any){
   if(!v.checked_by)fail(409,'This chart was prepared by an Assistant. A Supervisor, Manager or Partner must check it before it can be approved.');
   if(v.checked_by===a.staff_id)fail(403,'You checked this chart. A different Manager or Partner must approve it.');
  }
+ // Provisional approval asked for by the approver: a reason, a follow-up date, and at least one requirement that is really outstanding.
+ const provisional=p.provisional===true,provisionalReason=provisional?cleanReason(p.provisional_reason):'';
+ if(provisional){
+  if(status!=='Approved')fail(400,'Only an approval can be provisional.');
+  if(provisionalReason.length<20||provisionalReason.length>1000)fail(400,'Give the reason for approving before everything is complete (20 to 1,000 characters).');
+  if(!(await outstandingFor(tx,v.client_id,day(v.effective_from))).length)fail(400,'Nothing is outstanding for this client. Approve the chart in the ordinary way.');
+ }
  let pack:any=null,stockReason='';
  if(status==='Approved'){
   // The missing list is worked out here from the saved records; a list in the request is never read.
@@ -235,7 +267,7 @@ export async function clientChartAction(tx:any,a:any,p:any){
   if(note.includes(PROVISIONAL_MARK))fail(400,'The review note cannot contain the provisional stock marker.');
   if(pack.gaps.length){
    // Never a hard block: approval goes ahead with a typed reason, and the warning stays on the record.
-   stockReason=cleanReason(p.stock_gap_reason);
+   stockReason=cleanReason(p.stock_gap_reason);if(provisional)stockReason=provisionalReason.slice(0,PROVISIONAL_MAX);
    if(stockReason.length<PROVISIONAL_MIN)fail(400,`Stock settings are incomplete: ${pack.gaps.join('; ')}. You can still approve, but give a reason of at least ${PROVISIONAL_MIN} characters for approving with the stock settings provisional.`);
    if(stockReason.length>PROVISIONAL_MAX)fail(400,`Keep the stock reason to ${PROVISIONAL_MAX} characters or fewer.`);
   }else if(pack.acknowledgement_required&&p.books_pack_reviewed!==true)fail(400,'Confirm that you reviewed the Books set-up pack (stock settings, stock categories and VAT categories shown with the chart) before approving.');
@@ -247,8 +279,14 @@ export async function clientChartAction(tx:any,a:any,p:any){
  }
  const storedNote=status==='Approved'&&pack?.gaps.length?provisionalNote(note,pack.gaps,stockReason):note;
  await tx`update erp_private.client_chart_versions set status=${status},reviewed_by=${a.staff_id},reviewed_at=now(),review_note=${storedNote},self_approval_override_id=${selfOverride} where version_id=${v.version_id}`;
+ // An approval with requirements outstanding is tracked for this client until it is made final or withdrawn, whether it was approved alone or in a bulk run.
+ let outstanding:any=null;
+ if(status==='Approved'&&(provisional||pack?.gaps.length)){
+  outstanding=(await tx`select erp_private.chart_provisional_record(${v.version_id}::uuid,${provisional?provisionalReason:stockReason},${date(p.follow_up_on)||followUpDefault()}::date) o`)[0]?.o;
+  if(typeof outstanding==='string')outstanding=JSON.parse(outstanding);
+ }
  if(pack&&pack.acknowledgement_required)await tx`insert into erp_private.audit_events(actor_auth_id,database_role,table_name,action,record_key,before_values,after_values)
   values(${a.auth_user_id},current_user,'client_chart_versions','BOOKS_PACK_REVIEWED',${v.version_id},${tx.json({})},${tx.json({as_at:pack.as_at,gaps:pack.gaps,complete:pack.complete,missing:pack.gaps,provisional:pack.gaps.length>0,provisional_stock_note:pack.gaps.length?stockReason:null,vat_categories_sold:pack.vat_categories_sold,stock:pack.activities.filter((r:any)=>r.needs_stock).map((r:any)=>({activity:r.activity_name,method:r.policy?.inventory_method||null,count_frequency:r.policy?.count_frequency||null,categories:r.categories.map((x:any)=>x.stock_class)})),reviewed_by:a.staff_id})})`;
  if(!selfOverride)await notifyOutcome(tx,v.prepared_by,v.client_id,'client chart of accounts',status,note,'outcome:chart:'+v.version_id+':'+status);
- return {ok:true,status};
+ return {ok:true,status,...(outstanding?{provisional:true,outstanding}:{})};
 }
