@@ -59,7 +59,8 @@ test('actions fall in the right areas',()=>{
 });
 test('billing: an invoice cannot be posted without a verified, current letter',()=>{
  const s=rd(fx+'suite-actions.ts');
- assert.match(s,/Activate the verified engagement before posting its invoice\.'\);if\(!\(await tx`select erp_private\.project_letter_ok\(\$\{i\.project_id\}::uuid\) as ok`\)\[0\]\.ok\)fail\(400,'Billing is locked/);
+ assert.match(s,/Activate the verified engagement before posting its invoice\.'\);if\(!\(await tx`select erp_private\.project_letter_ok\(\$\{pid\}::uuid\) as ok`\)\[0\]\.ok\)fail\(400,'Billing is locked/);
+ assert.match(s,/for\(const pid of new Set\(\[i\.project_id,\.\.\.i\.lines\.map/,'every project billed on the invoice is checked');
 });
 test('release counts',()=>{
  const t=rd(fx+'tax-config-actions.ts');
