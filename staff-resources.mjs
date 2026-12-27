@@ -1,6 +1,6 @@
 // Resources (build 2796, templates listed by area in build 2801), under Documents. The chart-of-accounts search and the two upload templates, open to every staff member who can open Documents.
 // It reads and downloads only. Changes to the chart of accounts are made by Managers and Partners in Settings. Pure view plus a small handler.
-import {roleGuidesCard} from './staff-role-guides.mjs?v=20261227-v2';
+import {roleGuidesCard} from './staff-role-guides.mjs?v=20261227-v3';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export const TEMPLATES=[
  {area:'Opening balances',file:'/Opening_TB_Upload_Template.xlsx',label:'Opening TB',about:'A new client\'s opening trial balance (six columns). Staged, then reviewed and posted by a different Manager or Partner.'},

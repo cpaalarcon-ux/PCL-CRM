@@ -46,7 +46,7 @@ test('Assistants and explicitly assigned Interns hold tasks; Supervisors see and
  await assert.rejects(()=>tx`insert into erp_private.project_schedules(project_id,frequency,pack,starts_on,ends_on,effective_from,assigned_to,reviewer_id) values(${P},'Monthly','General','2026-01-01','2026-12-31','2026-01-01',${M},${M})`,/Assistant/);
 
  // 2. The server refuses an unassigned task or a non-Assistant before it reaches the database.
- await assert.rejects(()=>act('MANAGER',{action:'task_create',project_id:P,unassigned:true,task_name:'x',due_date:'2026-12-01'}),/Assign this task to an Assistant/);
+ await assert.rejects(()=>act('MANAGER',{action:'task_create',project_id:P,task_name:'x',due_date:'2026-12-01'}),/Assign this task to an Assistant/);
  await assert.rejects(()=>act('MANAGER',{action:'task_create',project_id:P,assigned_to:M,task_name:'x',due_date:'2026-12-01'}),/Assistants only/);
  await assert.rejects(()=>act('SUPERVISOR',{action:'task_create',project_id:P,assigned_to:S,task_name:'x',due_date:'2026-12-01'}),/Assistants only/);
 

@@ -1,6 +1,6 @@
 import {controlAllowed,controlMonths,controlSources,controlPanel,loadControlSources} from './staff-operational-control.mjs';
 import {homeFinanceHtml,homeFinanceAllowed,homeFinanceRequest} from './staff-home-finance.mjs';
-import {createWorkspaceAccessMonitor,clearOwnedWorkspaceCaches,showAccessReload,sameAccessContext,reloadFresh} from './staff-workspace-access-monitor.mjs';
+import {createWorkspaceAccessMonitor,clearOwnedWorkspaceCaches,showAccessReload,sameAccessContext,reloadFresh,showReleaseBar} from './staff-workspace-access-monitor.mjs';
 import {retryWorkspaceRead,WORKSPACE_READ_TIMEOUTS} from './staff-workspace-read-policy.mjs';
 import {createStaffSession,watchStaffActivity} from './staff-session.mjs?v=20261103-idle-timeout-v1';
 import {WORKSPACE_AREAS,roleCanOpenAreaView,WORKSPACE_ROLES} from './staff-nav.mjs?v=20261211-people-v1&codes=1';
@@ -82,7 +82,7 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
   if(accessBlocked||events.signal.aborted)return;accessBlocked=true;pauseActivity();
   messengerModule?.releaseGlobalMessenger(messengerContext);$('#workspace').hidden=true;showAccessReload(document);
  }
- const monitor=createWorkspaceAccessMonitor({current:()=>events.signal.aborted||opening||accessBlocked?null:data?.access_context,read:()=>request({action:'workspace_context'}),onChange:lockLandingAccess});
+ const monitor=createWorkspaceAccessMonitor({current:()=>events.signal.aborted||opening||accessBlocked?null:data?.access_context,read:()=>request({action:'workspace_context'}),onChange:lockLandingAccess,onRelease:()=>showReleaseBar(document)});
  function checkLandingAccess(){if(!document.hidden&&!opening&&!accessBlocked)void monitor.check();}
  async function request(payload,options={}){
   if(accessBlocked)throw Error('Workspace access changed. Reload before continuing.');

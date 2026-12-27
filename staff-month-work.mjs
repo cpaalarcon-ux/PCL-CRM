@@ -1,6 +1,6 @@
 // Monthly work (screen). Two tabs: Tasks, one card per client month with its four weeks and its month-end close; and Control centre, every section of one
 // client month as not started, in progress, blocked or complete, worked out from the records. The server and the database hold every rule.
-import {pageFrame} from './staff-page-frame.mjs?v=20261227-r2';
+import {pageFrame} from './staff-page-frame.mjs?v=20261227-r3';
 const ITEMS=[['sales','Sales'],['purchases','Purchases'],['bank','Bank'],['mapping','Mapping'],['review','Review'],['reporting','Reporting']];
 const STATE_TONE={Complete:'ok','In progress':'wait',Blocked:'bad','Not started':'none','Not applicable':'none'};
 const MONTHS=['January','February','March','April','May','June','July','August','September','October','November','December'];
