@@ -1,5 +1,7 @@
 import {logPayrollRead} from './payroll-access-log.ts';
 import {fail,uuid,text,choice,date,revision} from './validation.mjs';
+import {assertTemplateClient} from './purchase-upload.mjs';
+import {periodTemplateAction} from './period-template-actions.ts';
 import {assertSupportedPeriod} from './supported-period.ts';
 import {readSourceSheet} from './source-reader.mjs';
 import {templateInForce} from './template-library-actions.ts';
@@ -104,6 +106,7 @@ async function prepare(tx:any,a:any,project:any,p:any,storage:any){
  }
  let payload:any;
  if(kind==='Sales'){
+  if(sheets.some(s=>s.profile.summary)){const pin=(await tx`select kra_pin from erp_private.clients where client_id=${project.client_id}`)[0]?.kra_pin;for(const x of sheets)if(x.profile.summary)assertTemplateClient(x.sheet,x.profile.header_row,pin);}
   payload=salesTotals(sheets,start,end);
   const recordedBasis=await recordedCreditBasis(tx,project.project_id,start,end),basisIssue=creditBasisIssue(recordedBasis,p.credit_basis);
   if(basisIssue)payload.issues.push(basisIssue);
@@ -219,6 +222,7 @@ export async function periodImportAction(tx:any,a:any,p:any,storage:any){
  if(a.category_code==='INTERN')fail(403,'Assigned accounting staff are required.');
  const pid=uuid(p.project_id),project=one(await tx`select * from erp_private.projects where project_id=${pid} and deleted_at is null`);
  if(p.action==='period_import_list')return {payroll_cap:Number((await tx`select monthly_cap_kes from erp_private.payroll_tolerance`)[0]?.monthly_cap_kes??50),activities:await tx`select activity_id,activity_name,pack_code,effective_from,effective_to from erp_private.client_activities where client_id=${project.client_id} order by activity_name`,imports:await tx`select i.import_id,i.kind,i.entry_mode,i.source_type,i.coverage_mode,i.starts_on,i.ends_on,i.status,i.prepared_by,i.reviewed_by,i.revision,i.created_at,i.activity_id,a.activity_name from erp_private.period_imports i left join erp_private.client_activities a using(activity_id) where i.project_id=${pid} order by i.created_at desc limit 500`,signed_documents:await tx`select document_id,file_name from erp_private.documents where project_id=${pid} and deleted_at is null and archived_at is null and mime_type in ('application/pdf','image/jpeg','image/png') order by uploaded_at desc limit 200`,documents:await tx`select document_id,file_name from erp_private.documents where project_id=${pid} and deleted_at is null and archived_at is null and mime_type in ('text/csv','application/zip','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') order by uploaded_at desc`,periods:await tx`select period_id,starts_on,ends_on from erp_private.ledger_periods where project_id=${pid} and status='Open'`};
+ if(p.action==='period_import_template')return await periodTemplateAction(tx,a,project,p);
  if(p.action==='period_import_tolerance'){
   if(a.category_code!=='PARTNER')fail(403,'Only a Partner can change the payroll rounding cap.');
   const cap=Number(p.monthly_cap_kes),why=text(p.reason||'',500,false).trim();

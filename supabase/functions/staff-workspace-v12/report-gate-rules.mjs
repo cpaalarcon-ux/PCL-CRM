@@ -66,7 +66,7 @@ export function signOffCheck({review,digestOk}){
  return {ok:true,detail:''};
 }
 
-// Everything in one list. input: {sources,tbTotals,postedJournals,draftJournals,unmapped,issues,tie,signOff,reportedTotals,warnings}
+// Everything in one list. input: {sources,purchases,tbTotals,postedJournals,draftJournals,unmapped,issues,tie,signOff,reportedTotals,warnings}
 // warnings (stock, for example) are shown beside the checks and never change whether the report is ready.
 export function reportGate(input){
  const i=input||{},checks=[];
@@ -74,6 +74,7 @@ export function reportGate(input){
  const src=i.sources||{rows:[],none:true},badSrc=(src.rows||[]).filter(r=>!r.ok);
  add('SOURCES','Expected sources received for every month',!src.none&&!badSrc.length,src.none?'No sales, purchase, bank or payroll source has come in for this client year.':badSrc.slice(0,6).map(r=>`${r.label} ${r.month}: ${r.state}${r.detail?' ('+r.detail+')':''}`).join('; ')+(badSrc.length>6?` and ${badSrc.length-6} more`:''));
  add('MAPPINGS','All rows mapped to accounts',Number(i.unmapped?.count)===0&&Number.isFinite(Number(i.unmapped?.count)),`${i.unmapped?.count??'Unknown'} purchase or expenditure row(s) are not mapped to an account.`);
+ if(i.purchases)add('PURCHASES','Purchase VAT confirmed and credit notes complete',i.purchases.ok===true,i.purchases.detail||'The purchase lines have not been checked.');
  add('JOURNALS','Journals posted, none waiting',Number(i.postedJournals)>0&&Number(i.draftJournals)===0,Number(i.postedJournals)>0?`${i.draftJournals} journal(s) still await preparation or review.`:'No journal has been posted for this client year.');
  const t=i.tbTotals||{},bal=Number.isFinite(Number(t.debit))&&Number.isFinite(Number(t.credit))&&(Number(t.debit)!==0||Number(t.credit)!==0)&&Math.abs(money(t.debit)-money(t.credit))<0.01;
  add('TB_BALANCED','Trial balance is balanced',bal,(Number(t.debit)===0&&Number(t.credit)===0)?'The trial balance is empty.':`Debits ${money(t.debit).toFixed(2)} and credits ${money(t.credit).toFixed(2)} differ.`);

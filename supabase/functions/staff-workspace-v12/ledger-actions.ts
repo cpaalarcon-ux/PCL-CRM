@@ -3,6 +3,7 @@ import {routingConfirmed} from './routing-map-rules.mjs';
 import {payrollTotals,buildPayrollJournal,payrollChanges,payrollExceptions} from './payroll-journal-rules.mjs';
 import ExcelJS from 'exceljs';
 import {requireRightChart} from './legal-structure-actions.ts';
+import {purchaseCheck} from './purchase-check-rules.mjs';
 import {pendingPurchases} from './purchase-pending.ts';
 import {creditDateConflicts,currentCreditCheck,priorPeriodCredit} from './purchase-credit-rules.mjs';
 import {chartCatalogue,approvedChart,chartMessage,requireChartAccount} from './client-chart.ts';
@@ -298,8 +299,8 @@ async function reportGateFor(tx:any,l:any,kind:string,asOf:string,pre?:any){
  const review=(await tx`select review_id,status,prepared_by,reviewed_by,reviewed_at,review_note,snapshot_digest from erp_private.ledger_report_reviews where period_id=${l.period_id} and report_kind=${kind} and as_of=${asOf} order by created_at desc limit 1`)[0]||null;
  const digestOk=review?.status==='Approved'?(await digest(snapshot))===review.snapshot_digest:false;
  // Problems already shown as their own check are not repeated under open exceptions.
- const issues=(full.issues||[]).filter((x:string)=>!/not mapped to an account|await preparation or review|trial balance is not balanced/.test(x));
- const gate=reportGate({sources,unmapped:full.unmapped,postedJournals:posted.length,draftJournals:drafts.length,tbTotals:snapshot.trial_balance_totals,reportedTotals:snapshot.profit,tie,issues,signOff:signOffCheck({review,digestOk}),warnings:(full.warnings||[]).map((w:string)=>({code:'STOCK',label:'Stock and cost of sales',detail:w}))});
+ const issues=(full.issues||[]).filter((x:string)=>!/not mapped to an account|await preparation or review|trial balance is not balanced|unconfirmed VAT|are Pending information and excluded/.test(x));
+ const gate=reportGate({sources,unmapped:full.unmapped,purchases:full.purchase_check,postedJournals:posted.length,draftJournals:drafts.length,tbTotals:snapshot.trial_balance_totals,reportedTotals:snapshot.profit,tie,issues,signOff:signOffCheck({review,digestOk}),warnings:(full.warnings||[]).map((w:string)=>(w===STOCK_WARNING?{code:'STOCK',label:'Stock and cost of sales',detail:w}:{code:'PURCHASE_TEXT',label:'Purchase descriptions',detail:w}))});
  return {gate,review,sources:sources.rows,tie};
 }
 // Build 2817: the annual statements gate. The year-end report gate plus the checks only an annual pack has; stock stays a warning.
@@ -369,16 +370,24 @@ async function report(tx:any,l:any,to:string){
  const bankClose=bankCloseChecks({bankRows,tb,explanations:closeExplanations,bankAccounts:bank_register.filter((b:any)=>b.status==='Active'||b.statements>0),statements});
  const payables=await payablesReport(tx,l,to);
  const unmappedRow=(await tx`select count(*)::int n,coalesce(sum(case when r.normalized->>'amount' ~ '^-?[0-9]+([.][0-9]+)?$' then (r.normalized->>'amount')::numeric else 0 end),0) value from erp_private.workbook_rows r join erp_private.workbook_batches b using(batch_id) where r.project_id=${l.project_id} and b.archived_at is null and not r.is_split_parent and r.dataset in ('Purchases','Expenditure','Non-eTIMS') and (r.route is null or r.category_code is null or r.account_code is null) and coalesce(nullif(r.normalized->>'date',''),b.period_start::text)>=${day(l.starts_on)} and coalesce(nullif(r.normalized->>'date',''),b.period_end::text)<=${to}`)[0],unmapped={count:Number(unmappedRow.n),value:money(Number(unmappedRow.value))};
+ const purchaseFacts=(await tx`select count(*) filter(where open_vat)::int unconfirmed,count(*) filter(where open_vat and no_vat)::int no_vat,count(*) filter(where generic)::int generic from (
+  select r.normalized->>'vat_category'='Unconfirmed' and not (v.source_revision is not distinct from r.revision and coalesce(v.decision,'') in ('Eligible','Excluded') and coalesce(v.vat_rate_key,'')<>'') open_vat,
+   coalesce(r.normalized->>'vat','')='' no_vat,
+   regexp_replace(upper(btrim(coalesce(nullif(btrim(r.narration),''),r.normalized->>'description',''))),'\\s+',' ','g') ~ '^(E?TIMS|E?TIMS ?/ ?E?TIMS) (PURCHASES?|SUPPLIERS?)$' generic
+  from erp_private.workbook_rows r join erp_private.workbook_batches b using(batch_id) left join erp_private.tax_row_reviews v on v.row_id=r.row_id
+  where r.project_id=${l.project_id} and b.archived_at is null and not r.is_split_parent and r.dataset='Purchases' and coalesce(nullif(r.normalized->>'date',''),b.period_start::text)>=${day(l.starts_on)} and coalesce(nullif(r.normalized->>'date',''),b.period_end::text)<=${to}) x`)[0];
+ const purchase_check=purchaseCheck({...purchaseFacts,pending:pending_information.total});
  const issues:string[]=bankClose.blocking.map((x:string)=>'Bank close – '+x);for(const c of payables.checks.filter((x:any)=>x.blocking))issues.push('Supplier ledger – '+c.label+': '+c.detail);if(pending_information.total)issues.push(pending_information.total+' credit note(s) are Pending information and excluded from posted figures. Complete original invoice details before relying on final totals.');if(pendingImports.length)issues.push(pendingImports.length+' sales/payroll summary import(s) still await independent posting.');if(!journals.some((j:any)=>j.kind==='Opening'&&j.status==='Posted'))issues.push('Opening balances are not yet independently posted.');
+ if(purchaseFacts.unconfirmed)issues.push(purchase_check.blocking[0]);
  if(unmapped.count)issues.push(unmapped.count+' purchase/expenditure row(s) worth KES '+unmapped.value.toLocaleString('en-KE',{minimumFractionDigits:2})+' are not mapped to an account. Map them before the report is submitted.');
  const drafts=journals.filter((j:any)=>j.status!=='Posted');if(drafts.length)issues.push(drafts.length+' journal(s) await preparation or review.');
  if(pending.length)issues.push((pending.length>2000?'More than 2,000':pending.length)+' imported row(s) are not posted.');
  if(assets.some((x:any)=>x.status!=='Approved'))issues.push('Asset classifications or rate evidence still await approval.');
  if(ppe_sources.length)issues.push(ppe_sources.length+' PPE source(s) still need an asset and shared-rate record.');
  // Stock and cost of sales are confirmed separately. A service client that holds no stock on the report date gets no stock warning (11 Dec 2026). This is a warning, never a blocker: it does not stop a report being prepared or finalised, including for a client with no stock.
- const warnings:string[]=[];if(!holdsNoStock(activities,to)&&!journals.some((j:any)=>j.kind==='Stock'&&j.status==='Posted'))warnings.push(STOCK_WARNING);
+ const warnings:string[]=[];if(!holdsNoStock(activities,to)&&!journals.some((j:any)=>j.kind==='Stock'&&j.status==='Posted'))warnings.push(STOCK_WARNING);warnings.push(...purchase_check.warnings);
  const balance=money(tb.reduce((sum:any,r:any)=>sum+r.net,0));if(balance!==0)issues.push('The trial balance is not balanced.');
- return {period:l,pending_information,unmapped,as_of:to,accounts,tb,profit,profit_by_activity,activities,current_week,prior_year,report_reviews,reviewers:await reviewCandidates(tx,(await tx`select client_id from erp_private.projects where project_id=${l.project_id}`)[0].client_id),data_cutoff:DATA_CUTOFF,journals,warnings,pending_sources:pending.slice(0,2000),pending_truncated:pending.length>2000,ppe_sources,assets,charges,issues,close_checks:[...bankClose.checks,...payables.checks],payables_summary:{register_in_use:payables.register_in_use,totals:payables.totals,unassigned:payables.unassigned},close_explanations:closeExplanations,bank_register,bank_status:bankClose.banks,ready_to_close:false,disclosure:'Client working papers. Only independently posted entries feed profit. Stock completeness, tax adjustments and annual return readiness require separate review; year closure and KRA filing export are not enabled here.'};
+ return {period:l,pending_information,purchase_check,unmapped,as_of:to,accounts,tb,profit,profit_by_activity,activities,current_week,prior_year,report_reviews,reviewers:await reviewCandidates(tx,(await tx`select client_id from erp_private.projects where project_id=${l.project_id}`)[0].client_id),data_cutoff:DATA_CUTOFF,journals,warnings,pending_sources:pending.slice(0,2000),pending_truncated:pending.length>2000,ppe_sources,assets,charges,issues,close_checks:[...bankClose.checks,...payables.checks],payables_summary:{register_in_use:payables.register_in_use,totals:payables.totals,unassigned:payables.unassigned},close_explanations:closeExplanations,bank_register,bank_status:bankClose.banks,ready_to_close:false,disclosure:'Client working papers. Only independently posted entries feed profit. Stock completeness, tax adjustments and annual return readiness require separate review; year closure and KRA filing export are not enabled here.'};
 }
 
 export async function annualTaxLedgerControl(tx:any,projectId:string,start:string,end:string){

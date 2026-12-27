@@ -51,6 +51,15 @@ test('client tax report: created once with a reference, confirmed by someone els
  await tx`insert into erp_private.workbook_rows(row_id,batch_id,project_id,client_id,dataset,source_row,row_key,raw_values,normalized) values(${RW},${B},${P},${C},'Purchases',2,'FP-1','{}',${tx.json({date:'2026-01-15',invoice:'FP-1',party:'Fictional supplier',amount:100,vat:16})})`;
  await db.exec('set session_replication_role=origin');
  assert.match((await ctr('ASSISTANT','read',jan)).provisional_reasons.join(' '),/1 purchase or expense invoice\(s\) are not posted yet/);
+ // The purchase check: unconfirmed VAT holds the final report until a reviewer decides it; an eTIMS-only description is a note, not a blocker.
+ const gateNow=async()=>(await ledger('ASSISTANT',{...base,action:'ledger_report_gate',as_of:'2026-01-31',report_kind:'Year to date'})).gate,setRow=x=>as('ASSISTANT',()=>1).then(()=>tx`update erp_private.workbook_rows set normalized=${tx.json({date:'2026-01-15',invoice:'FP-1',party:'Fictional supplier',amount:100,...x})} where row_id=${RW}`);
+ const purchases=g=>g.checks.find(c=>c.code==='PURCHASES');
+ assert.equal(purchases(await gateNow()).ok,true);
+ await db.exec('set session_replication_role=replica');await setRow({vat_category:'Unconfirmed',source_vat_category:'16%',description:'ETIMS/TIMS PURCHASES'});
+ let held=await gateNow();assert.equal(purchases(held).ok,false);assert.match(purchases(held).detail,/1 purchase line has unconfirmed VAT \(1 with no VAT amount/);assert.ok(held.warnings.some(w=>w.code==='PURCHASE_TEXT'));
+ await tx`insert into erp_private.tax_row_reviews(row_id,project_id,source_revision,decision,reason,reviewed_by,vat_rate_key) select row_id,project_id,revision,'Excluded','Fictional: no VAT claimed',${actors.MANAGER.staff_id},'KE_VAT_STANDARD' from erp_private.workbook_rows where row_id=${RW}`;
+ assert.equal(purchases(await gateNow()).ok,true,'a reviewed line no longer holds the report');
+ await tx`delete from erp_private.tax_row_reviews where row_id=${RW}`;await setRow({vat:16});await db.exec('set session_replication_role=origin');
  // Created once: the same figures give the same reference.
  const g1=await ctr('ASSISTANT','generate',jan);assert.match(g1.reference,/^CTR-[A-Z0-9]{6,20}-20260131-01$/);assert.ok(Buffer.from(g1.base64,'base64').toString('latin1').startsWith('%PDF'));assert.match(g1.file_name,/-DRAFT\.pdf$/);
  assert.equal((await ctr('ASSISTANT','generate',jan)).pack_id,g1.pack_id);
