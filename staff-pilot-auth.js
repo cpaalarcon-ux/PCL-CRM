@@ -136,6 +136,16 @@
         (!frontendOnly&&(backend.commit!==pageCommit||backend.build!==live.build)))throw releaseError('RELEASE_MISMATCH');
     }catch(error){throw error?.phase==='release-check'?error:releaseError('RELEASE_UNAVAILABLE',error);}
   }
+  // A plain reload can be answered from a cache that still holds the previous release's
+  // page (27 Dec 2026). When the published release is newer than this page, open the same
+  // address again under a query value naming that release: a new cache key, so the current
+  // page loads. A page still stale under that value is not reopened again (no loop).
+  function openPublishedRelease(commit) {
+    if(!validCommit(pageCommit)||!validCommit(commit)||commit===pageCommit)return false;
+    const url=new URL(location.href);
+    if(url.searchParams.get('release')===commit)return false;
+    url.searchParams.set('release',commit);location.replace(url.toString());return true;
+  }
   function showReleaseWarning() {
     const element=$('#releaseCheck');
     if(element){element.textContent='A PCL Nexus update is available. Save any open work, then refresh this page. If the warning remains, contact your ERP Manager.';element.hidden=false;}
@@ -400,6 +410,8 @@
   document.documentElement.dataset.staffPilotReady = 'true';
   document.documentElement.dataset.staffPilotAuthBoot = 'true';
   document.dispatchEvent(new Event('pcl-staff-pilot-ready'));
+  // Checked as the page opens, before any work can be typed into it.
+  if(validCommit(pageCommit))void readFrontendRelease().then(live=>openPublishedRelease(live?.commit)).catch(()=>{});
   if (hasSession) void openWorkspace();
   else void checkRelease();
 })();

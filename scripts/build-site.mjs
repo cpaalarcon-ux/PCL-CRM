@@ -106,7 +106,9 @@ export function build({env, out, file = '', commit}) {
       if (production && rel === '_headers') {
         // Reuse the staff page security headers on the new URL, and keep the old asset rules.
         const [staffHeaders] = t.split('\n\n', 1);
-        t += '\n' + staffHeaders.replace('/staff-pilot*', staffPath) + '\n';
+        // The page is also reachable as /staff.html: it must never be kept in a cache
+        // either, or a reload after a release can show the previous release's page.
+        for (const page of [staffPath, staffPath + '.html']) t += '\n' + staffHeaders.replace('/staff-pilot*', page) + '\n';
       }
       if (production && rel === 'staff-communication-qr.mjs') {
         t = t.replace("new URL('/staff-pilot',origin)", `new URL('${staffPath}',origin)`);

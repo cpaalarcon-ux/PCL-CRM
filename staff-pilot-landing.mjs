@@ -1,6 +1,6 @@
 import {controlAllowed,controlMonths,controlSources,controlPanel,loadControlSources} from './staff-operational-control.mjs';
 import {homeFinanceHtml,homeFinanceAllowed,homeFinanceRequest} from './staff-home-finance.mjs';
-import {createWorkspaceAccessMonitor,clearOwnedWorkspaceCaches,showAccessReload,sameAccessContext} from './staff-workspace-access-monitor.mjs';
+import {createWorkspaceAccessMonitor,clearOwnedWorkspaceCaches,showAccessReload,sameAccessContext,reloadFresh} from './staff-workspace-access-monitor.mjs';
 import {retryWorkspaceRead,WORKSPACE_READ_TIMEOUTS} from './staff-workspace-read-policy.mjs';
 import {createStaffSession,watchStaffActivity} from './staff-session.mjs?v=20261103-idle-timeout-v1';
 import {WORKSPACE_AREAS,roleCanOpenAreaView,WORKSPACE_ROLES} from './staff-nav.mjs?v=20261211-people-v1&codes=1';
@@ -222,7 +222,7 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
    const retry=document.createElement('button');
    retry.type='button';
    retry.textContent='Retry workspace area';
-   retry.onclick=()=>{if(needsRefresh){history.replaceState(null,'',hash);location.reload();}else void openSection(hash,signOut,openMessenger);};
+   retry.onclick=()=>{if(needsRefresh){history.replaceState(null,'',hash);reloadFresh(window);}else void openSection(hash,signOut,openMessenger);};
    $('#notice').append(' ',retry);
   }
  }
