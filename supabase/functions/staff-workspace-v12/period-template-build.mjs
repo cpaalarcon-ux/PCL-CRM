@@ -13,7 +13,7 @@ export function templateMonths(start,end){
 }
 export const monthLabel=ym=>`${MONTHS[Number(ym.slice(5,7))-1]} ${ym.slice(0,4)}`;
 export const periodLabel=months=>months.length===1?monthLabel(months[0]):`${monthLabel(months[0])} TO ${monthLabel(months.at(-1))}`;
-const clientLine=(client,months)=>`${client.name} · PIN ${client.pin||'not recorded'} · ${periodLabel(months)} · template ${TEMPLATE_VERSION}`;
+const clientLine=(client,months,label='')=>`${client.name} · PIN ${client.pin||'not recorded'} · ${label||periodLabel(months)} · template ${TEMPLATE_VERSION}`;
 export const heading=c=>{c.font={name:'Arial',size:10,bold:true,color:{argb:'FFFFFFFF'}};c.fill=fill(GREEN);c.alignment={vertical:'middle',wrapText:true};};
 export function readFirst(book,title,rows){
  const s=book.addWorksheet('Read first');s.columns=[{width:26},{width:110}];
@@ -44,21 +44,25 @@ const WIDTHS={'NAME OF SUPPLIER':34,'DESCRIPTION OF GDS/SRVS':34,'INVOICE NO.':2
 const LAST=1002,ROUTE={1:'Inventory',2:'Expense',3:'PPE'};
 const colName=n=>String.fromCharCode(64+n);
 // accounts: [{code,name,category_code,route}] of the active chart. The two code lists feed the drop-downs.
-function purchaseBook(book,months,client,accounts){
+// filled: {label,sheets:{'16%':[{heading:value}],…}} puts lines on the sheets already, with the two code columns left empty (weekly eTIMS update).
+function purchaseBook(book,months,client,accounts,filled=null){
+ const last=Math.max(LAST,...Object.values(filled?.sheets||{}).map(r=>r.length+202));
  const codes=[...accounts].filter(a=>a.category_code).sort((a,b)=>String(a.category_code).localeCompare(String(b.category_code))||String(a.code).localeCompare(String(b.code)));
  const groups=[...new Set(codes.map(a=>a.category_code))];
  for(const rate of SALES_CATEGORIES){
   const taxed=rate==='16%'||rate==='8%',heads=PURCHASE_HEADS.filter(h=>taxed||!['VAT AMOUNT','CUSTOM ENTRY NUMBER'].includes(h)),s=book.addWorksheet(rate),at=h=>colName(heads.indexOf(h)+1);
-  s.addRow([client?clientLine(client,months):'PERIOD (type the month, for example MARCH, or the week, for example WEEK 1 MARCH)']).getCell(1).font={name:'Arial',size:10,bold:true};
+  s.addRow([client?clientLine(client,months,filled?.label):'PERIOD (type the month, for example MARCH, or the week, for example WEEK 1 MARCH)']).getCell(1).font={name:'Arial',size:10,bold:true};
   s.addRow(heads).eachCell(heading);s.getRow(2).height=30;
   heads.forEach((h,i)=>{const c=s.getColumn(i+1);c.width=WIDTHS[h]||17;c.numFmt=['TAXABLE VALUE','VAT AMOUNT'].includes(h)?'#,##0.00':h.endsWith('DATE')?'dd/mm/yyyy':'@';});
-  const list=(h,formula,prompt)=>s.dataValidations.add(`${at(h)}3:${at(h)}${LAST}`,{type:'list',allowBlank:true,formulae:[formula],showErrorMessage:true,errorTitle:'Choose from the list',error:prompt});
+  const list=(h,formula,prompt)=>s.dataValidations.add(`${at(h)}3:${at(h)}${last}`,{type:'list',allowBlank:true,formulae:[formula],showErrorMessage:true,errorTitle:'Choose from the list',error:prompt});
   list('TYPE OF PURCHASE','"Local,Import"','Choose Local or Import.');
   list('ROUTING CODE','ERPRoutingCodes','Choose a routing code from the list.');
   list('T.B CODE',`INDIRECT("R_"&$${at('ROUTING CODE')}3)`,'Choose the routing code first, then a TB code from the list.');
+  for(const line of filled?.sheets?.[rate]||[]){const row=s.addRow(heads.map(h=>{const v=line[h];return v==null||v===''?null:h.endsWith('DATE')?new Date(v+'T00:00:00Z'):v;}));for(const h of ['ROUTING CODE','T.B CODE'])row.getCell(heads.indexOf(h)+1).fill=fill(YELLOW);}
   s.views=[{state:'frozen',ySplit:2}];
  }
  readFirst(book,'Purchases, four-sheet layout',[
+  ...(filled?[['This file','Made by Nexus from the eTIMS export. It holds only the invoices Nexus did not have for this client. Fill the yellow ROUTING CODE and T.B CODE cells, correct the description where it helps, and upload the file in the same week. Do not paste other weeks into it.']]:[]),
   ['Use','One sheet for each VAT category: 16%, 8%, 0% and Exempt. Fill the sheets that have purchases and leave the others empty. The ERP takes the VAT category from the sheet name.'],
   ['Rows 1 and 2','Row 1 names the client and the period. Row 2 holds the headings: do not change them. Purchases start on row 3.'],
   ['Description','Say what was bought, for example cement or office rent. "eTIMS purchases" says only where the invoice came from.'],
@@ -76,10 +80,10 @@ function purchaseBook(book,months,client,accounts){
  names.add(`'ERP account codes'!$F$2:$F$${Math.max(2,groups.length+1)}`,'ERPRoutingCodes');
  for(const g of groups){const first=codes.findIndex(a=>a.category_code===g)+2;names.add(`'ERP account codes'!$A$${first}:$A$${first+codes.filter(a=>a.category_code===g).length-1}`,'R_'+g);}
 }
-export async function buildPeriodTemplate(ExcelJS,{kind,months,client=null,accounts=[]}){
+export async function buildPeriodTemplate(ExcelJS,{kind,months,client=null,accounts=[],filled=null}){
  if(!TEMPLATE_KINDS.includes(kind)||!months?.length)throw Error('Choose a template and a period.');
  const book=new ExcelJS.Workbook();book.creator='PCL Nexus';
- if(kind==='purchases')purchaseBook(book,months,client,accounts);
+ if(kind==='purchases')purchaseBook(book,months,client,accounts,filled);
  else{const s=salesBook(book,kind,months,client);await s.protect('',{selectLockedCells:true,selectUnlockedCells:true,formatColumns:true});}
  return new Uint8Array(await book.xlsx.writeBuffer());
 }

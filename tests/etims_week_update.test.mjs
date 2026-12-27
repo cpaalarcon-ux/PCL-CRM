@@ -1,0 +1,103 @@
+// Weekly eTIMS update (27 Dec 2026), end to end on the real migrations and server actions with fictional data: export in, missing invoices out as a template, template through the normal upload.
+import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';import {createRequire} from 'node:module';import ExcelJS from 'exceljs';
+const require=createRequire(import.meta.url),{PGlite}=require(require.resolve('@electric-sql/pglite',{paths:[process.env.PCL_TEST_MODULES||process.cwd()]}));
+const {etimsWeekAction}=await import('../supabase/functions/staff-workspace-v12/etims-week-actions.ts');
+const {workbookAction}=await import('../supabase/functions/staff-workspace-v12/workbook-actions.ts');
+const root=path.resolve(import.meta.dirname,'..'),db=new PGlite(),id=()=>crypto.randomUUID(),F=id(),C=id(),C2=id(),P=id(),P2=id(),actors={},files=new Map();
+const tx=async(parts,...v)=>(await db.query(parts.reduce((s,p,i)=>s+p+(i<v.length?'$'+(i+1):''),''),v)).rows;tx.json=x=>JSON.stringify(x);tx.array=x=>'{'+x.map(v=>JSON.stringify(String(v))).join(',')+'}';
+async function as(role,fn){const a=actors[role];await db.exec('begin');try{await db.query(`select set_config('request.jwt.claims',$1,true)`,[JSON.stringify({sub:a.auth_user_id,session_id:a.session})]);await db.exec('set local role erp_api');const r=await fn(a);await db.exec('commit');return r;}catch(e){await db.exec('rollback');throw e;}}
+const storage={download:async key=>files.has(key)?{data:new Blob([files.get(key)])}:{error:true}};
+const force=async(sql,...v)=>{await db.exec('set session_replication_role=replica');const r=await db.query(sql,v);await db.exec('reset session_replication_role');return r.rows;};
+const S=n=>`P00000000${n}X`,HEAD='seller_pin,seller_name,cu_serial_no,invoice_date,invoice_no,taxable_amt,vat_amt,rel_invoice_no,rel_invoice_dt';
+const csv=rows=>[HEAD,...rows.map(([s,no,d,net,vat])=>`${S(s)},Fictional supplier ${s},KRAMW00000${s},${d},|${no},${net},${vat},,`)].join('\n');
+test('weekly eTIMS update: compare, decide, template, normal upload',async t=>{
+ t.after(()=>db.close());
+ await db.exec(`create role anon;create role authenticated;create role service_role;create schema auth;create table auth.users(id uuid primary key);create table auth.sessions(id uuid primary key,user_id uuid references auth.users);create function auth.jwt() returns jsonb language sql stable as $$ select coalesce(nullif(current_setting('request.jwt.claims',true),'')::jsonb,'{}'::jsonb) $$;create function auth.uid() returns uuid language sql stable as $$ select (auth.jwt()->>'sub')::uuid $$;`);
+ for(const f of fs.readdirSync(root+'/supabase/migrations').sort())await db.exec(fs.readFileSync(root+'/supabase/migrations/'+f,'utf8').replace('CREATE EXTENSION IF NOT EXISTS pg_cron;','').replace(/SELECT cron.schedule[^\n]+/g,''));
+ await tx`insert into erp_private.firms(firm_id,firm_code,legal_name) values(${F},'EWQA','Fictional firm')`;
+ for(const role of ['PARTNER','MANAGER','SUPERVISOR','ASSISTANT','INTERN']){const a=actors[role]={staff_id:id(),auth_user_id:id(),session:id(),category_code:role};await tx`insert into auth.users(id) values(${a.auth_user_id})`;await tx`insert into auth.sessions(id,user_id) values(${a.session},${a.auth_user_id})`;await tx`insert into erp_private.staff_members(staff_id,auth_user_id,staff_identifier,login_id,full_name,category_code,employment_type,contract_end_date,access_status,sessions_invalid_before) values(${a.staff_id},${a.auth_user_id},${role},${role.toLowerCase()},${'Fictional '+role},${role},'Permanent','2027-12-31','Active',now()-interval '1 day')`;await tx`insert into erp_private.pilot_sessions(session_id,staff_id,expires_at) values(${a.session},${a.staff_id},now()+interval '1 hour')`;await tx`insert into erp_private.staff_firm_access(staff_id,firm_id,scope) values(${a.staff_id},${F},'Assigned')`;}
+ const A=actors.ASSISTANT.staff_id;
+ for(const [c,p,n] of [[C,P,'Mlima Fictional'],[C2,P2,'Bonde Fictional']]){
+  await tx`insert into erp_private.clients(client_id,company_name,kra_pin,owner_staff_id,legal_entity_type,entity_evidence,year_end_month,year_end_day,opening_balance_status,opening_balance_note,opening_balance_confirmed_by,opening_balance_confirmed_at) values(${c},${n},${c===C?'P111111111A':'P222222222B'},${A},'Limited company','Certificate of incorporation sighted',12,31,'No opening balances','New company, no opening balances',${actors.PARTNER.staff_id},now())`;await tx`insert into erp_private.client_firm_links(client_id,firm_id) values(${c},${F})`;
+  await tx`insert into erp_private.projects(project_id,client_id,handling_firm_id,project_name,service_code,owner_staff_id,status) values(${p},${c},${F},${n+' engagement'},'TAX-COMP',${actors.MANAGER.staff_id},'Draft')`;await force(`update erp_private.projects set status='Active' where project_id=$1`,p);
+  for(const r of ['SUPERVISOR','ASSISTANT'])await tx`insert into erp_private.project_assignments(project_id,staff_id,handling_firm_id,role_on_job) values(${p},${actors[r].staff_id},${F},${r})`;}
+ await as('MANAGER',()=>tx`select erp_private.month_open(${P},'2026-10-01',${A})`);
+ const weeks=async()=>(await as('MANAGER',()=>tx`select erp_private.month_overview(${P}) o`))[0].o[0].weeks,[w1,w2]=(await weeks()).map(w=>w.task_id);
+ const put=async(name,bytes,{task=w1,project=P,client=C}={})=>{const d=id(),key='qa/'+d;files.set(key,bytes);await tx`insert into erp_private.documents(document_id,client_id,handling_firm_id,project_id,task_id,category,file_name,object_key,file_size_bytes,sha256,mime_type,uploaded_by) values(${d},${client},${F},${project},${task},'Import Sources',${name},${key},100,${d.replaceAll('-','').repeat(2)},${name.endsWith('.csv')?'text/csv':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'},${A})`;return d;};
+ const call=(role,p)=>as(role,a=>etimsWeekAction(tx,a,p,storage)),check=(d,task=w1,role='ASSISTANT')=>call(role,{action:'etims_week_check',task_id:task,document_id:d,confirmed_client_id:C});
+ const rows=()=>tx`select r.row_id,r.normalized,b.archived_at,b.batch_id from erp_private.workbook_rows r join erp_private.workbook_batches b using(batch_id) where r.client_id=${C} order by r.normalized->>'invoice'`;
+ const upload=async(x,task,week)=>{const d=await put(x.file_name,Uint8Array.from(atob(x.base64),c=>c.charCodeAt(0)),{task}),out={};for(const rate of ['16%','8%','0%','Exempt']){try{out[rate]=await as('ASSISTANT',a=>workbookAction(tx,a,{action:'workbook_commit',document_id:d,sheet_name:rate,upload_format:'PCL-PURCHASES-1',header_row:1,vat_category:rate,period_start:week,period_end:new Date(Date.parse(week)+6*864e5).toISOString().slice(0,10),confirmed_client_id:C},storage));}catch(e){if(!/No purchase transactions/.test(e.message))throw e;}}return {d,out};};
+
+ const first=[[1,'INV-1','03/10/2026',1000,160],[1,'INV-1','03/10/2026',500,0],[2,'INV-9','05/10/2026',2000,160],[3,'INV-2','10/10/2026',300,48],[4,'INV-S','28/09/2026',100,16]];
+ const a=await put('october.csv',csv(first));
+ await assert.rejects(()=>call('ASSISTANT',{action:'etims_week_check',task_id:w1,document_id:a}),/belongs to this client/);
+ await assert.rejects(()=>check(a,w1,'INTERN'),/unavailable to your account/);
+ await assert.rejects(()=>check(a,w2),/opens after week 1/);
+ let r=await check(a);
+ assert.deepEqual([r.coverage.counts.NEW,r.coverage.counts.LATER,r.coverage.counts.EARLIER_MONTH,r.held.length],[3,1,1,0]);assert.deepEqual(r.coverage.weeks.map(w=>w.label),['Week 1','Week 2','Week 3','Week 4','Month end']);
+ const make=(d,task,x={})=>call('ASSISTANT',{action:'etims_week_template',task_id:task,document_id:d,...x});
+ await assert.rejects(()=>make(a,w1),/Choose 0% or Exempt for 1 supplier/);
+ const tpl=await make(a,w1,{choices:{[S(1)]:'Exempt'}});assert.equal(tpl.lines,3);
+ const book=new ExcelJS.Workbook();await book.xlsx.load(Uint8Array.from(atob(tpl.base64),c=>c.charCodeAt(0)));
+ const sheet=book.getWorksheet('16%'),heads=sheet.getRow(2).values;assert.equal(sheet.getRow(3).getCell(heads.indexOf('INVOICE NO.')).value,'INV-1');assert.equal(sheet.getRow(3).getCell(heads.indexOf('ROUTING CODE')).value,null);
+ const up=await upload(tpl,w1,'2026-10-01');assert.deepEqual(Object.entries(up.out).map(([k,v])=>[k,v.new_count,v.rejected_count]),[['16%',1,0],['8%',1,0],['Exempt',1,0]]);
+ await call('ASSISTANT',{action:'etims_week_filled',run_id:r.run_id,document_id:up.d});
+ r=await check(a);assert.deepEqual([r.coverage.counts.EXISTING,r.coverage.counts.NEW,r.coverage.to_import.lines],[3,0,0],'the same export brings nothing the second time');
+ await assert.rejects(()=>make(a,w1),/nothing to add/);
+
+ // Week 1 is cleared. Week 2's export repeats everything and adds a late invoice, a changed one, a shared number and one that belongs to another client.
+ await force(`update erp_private.work_period_weeks set status='Cleared',submitted_by=$1,cleared_by=$2 where task_id=$3`,A,actors.SUPERVISOR.staff_id,w1);
+ await assert.rejects(()=>check(a),/This week is cleared/);
+ const B2=id(),D2=await put('other.csv','x',{task:null,project:P2,client:C2});
+ await force(`insert into erp_private.workbook_batches(batch_id,project_id,document_id,sheet_name,header_row,dataset,period_start,period_end,column_map,source_count,new_count,duplicate_count,rejected_count,uploaded_by) values($1,$2,$3,'x',1,'Purchases','2026-10-01','2026-10-31','{}',1,1,0,0,$4)`,B2,P2,D2,A);
+ await force(`insert into erp_private.workbook_rows(batch_id,project_id,client_id,dataset,source_row,row_key,raw_values,normalized) values($1,$2,$3,'Purchases',2,'O-1','{}',$4)`,B2,P2,C2,JSON.stringify({date:'2026-10-09',invoice:'INV-77',party:'Fictional supplier 6',party_pin:S(6),amount:10,vat:1.6,vat_category:'16%'}));
+ const second=[first[0],first[1],[2,'INV-9','05/10/2026',2500,200],first[3],first[4],[5,'INV-20','06/10/2026',700,112],[7,'INV-9','12/10/2026',800,128],[6,'INV-77','09/10/2026',10,1.6]];
+ const b=await put('october-2.csv',csv(second),{task:w2});r=await check(b,w2);
+ assert.deepEqual(['NEW','LATE','EXISTING','CHANGED','SAME_NUMBER','OTHER_CLIENT'].map(k=>r.coverage.counts[k]),[1,1,2,1,1,1]);
+ const held=s=>r.held.find(x=>x.status===s);assert.equal(held('OTHER_CLIENT').recorded,null);assert.doesNotMatch(JSON.stringify(r),/Bonde/,'the other client is never named');assert.equal(held('CHANGED').recorded.state,'Week confirmed');
+ const decide=(x,decision,reason='Checked against the supplier invoice',d=b)=>call('ASSISTANT',{action:'etims_week_resolve',task_id:w2,document_id:d,index:x.index,row_id:x.recorded?.row_id,decision,reason});
+ await assert.rejects(()=>decide(held('CHANGED'),'Delete earlier'),/already confirmed, so it cannot be deleted/);
+ await assert.rejects(()=>decide(held('CHANGED'),'Correct','short'),/at least 10 characters/);
+ await assert.rejects(()=>decide(held('OTHER_CLIENT'),'Ignore'),/changed since you opened it/);
+ // The same number from another supplier needs only a reason. A correction waits for a second person.
+ r=await decide(held('SAME_NUMBER'),'Not a duplicate');assert.equal(r.decided,'Done');assert.equal(r.coverage.counts.NEW,2);
+ r=await decide(held('CHANGED'),'Correct');assert.equal(r.decided,'Waiting');assert.equal(held('CHANGED').decision.status,'Waiting');
+ await assert.rejects(()=>decide(held('CHANGED'),'Ignore'),/already waiting/);
+ const wait=(await call('SUPERVISOR',{action:'etims_week_read',task_id:w2})).waiting;assert.equal(wait.length,1);
+ await assert.rejects(()=>call('ASSISTANT',{action:'etims_week_approve',decision_id:wait[0].decision_id,approve:true}),/Partner, Manager or Supervisor/);
+ assert.equal((await call('SUPERVISOR',{action:'etims_week_approve',decision_id:wait[0].decision_id,approve:true})).status,'Approved');
+ const old=(await rows()).filter(x=>x.normalized.invoice==='INV-9');assert.equal(old.length,1);assert.ok(old[0].archived_at,'the replaced line is kept, out of the active records');assert.equal(old[0].normalized.amount,2000);
+ r=await check(b,w2);assert.deepEqual([r.coverage.counts.LATE,r.coverage.counts.NEW,r.coverage.counts.CHANGED],[2,2,0]);
+ const up2=await upload(await make(b,w2),w2,'2026-10-08');assert.equal(Object.values(up2.out).reduce((n,x)=>n+x.new_count,0),4);assert.equal(Object.values(up2.out).reduce((n,x)=>n+x.rejected_count,0),0);
+ r=await check(b,w2);assert.equal(r.coverage.to_import.lines,0);assert.equal(r.coverage.counts.OTHER_CLIENT,1);
+ // The late invoice is dated in the cleared week, yet it is mapped before week 2 can be cleared.
+ const wp=(await tx`select work_period_id from erp_private.work_period_weeks where task_id=${w2}`)[0].work_period_id,items=(await as('ASSISTANT',()=>tx`select erp_private.month_record_check(${wp}) c`))[0].c.weeks[w2];
+ assert.match(JSON.stringify(items),/6 purchase or expense line/);
+
+ // An open line entered in error is deleted by the preparer; a posted line is refused; keeping both needs a reviewer and imports once.
+ const third=[...second.filter(x=>x[1]!=='INV-77'&&x[1]!=='INV-2'),[3,'INV-2','10/10/2026',330,52.8]],c=await put('october-3.csv',csv(third),{task:w2});r=await check(c,w2);
+ assert.equal(held('CHANGED').recorded.state,'Open');
+ const jr=id(),per=id(),target=held('CHANGED').recorded.row_id;
+ await force(`insert into erp_private.ledger_periods(period_id,project_id,client_id,handling_firm_id,starts_on,ends_on,entity_type,entity_evidence,created_by) values($1,$2,$3,$4,'2026-01-01','2026-12-31','Limited company','Fictional evidence',$5)`,per,P,C,F,A);
+ await force(`insert into erp_private.ledger_journals(journal_id,period_id,project_id,kind,journal_date,reference,evidence,prepared_by,last_prepared_by,status,reviewed_by,posted_at) values($1,$2,$3,'Purchases','2026-10-10','T-1','Fictional evidence',$4,$4,'Posted',$5,now())`,jr,per,P,A,actors.MANAGER.staff_id);
+ await force(`insert into erp_private.ledger_sources(source_kind,source_key,journal_id,project_id) values('Workbook row',$1,$2,$3)`,target,jr,P);
+ for(const d of ['Correct','Delete earlier'])await assert.rejects(()=>decide(held('CHANGED'),d,undefined,c),/posted line is never changed: reverse its journal first/);
+ await force(`insert into erp_private.ledger_journals(journal_id,period_id,project_id,kind,journal_date,reference,evidence,prepared_by,last_prepared_by,status,reviewed_by,posted_at,reversal_of) values($1,$2,$3,'Reversal','2026-10-11','T-2','Fictional evidence',$4,$4,'Posted',$5,now(),$6)`,id(),per,P,A,actors.MANAGER.staff_id,jr);
+ const kept=await as('ASSISTANT',async x=>{const out=await etimsWeekAction(tx,x,{action:'etims_week_resolve',task_id:w2,document_id:c,index:held('CHANGED').index,row_id:target,decision:'Not a duplicate',reason:'Two deliveries share the number'},storage);return out;});assert.equal(kept.decided,'Waiting');
+ const ask=(await call('MANAGER',{action:'etims_week_read',task_id:w2})).waiting[0];await assert.rejects(()=>call('MANAGER',{action:'etims_week_approve',decision_id:ask.decision_id,approve:false,note:''}),/Give the reason/);
+ await call('MANAGER',{action:'etims_week_approve',decision_id:ask.decision_id,approve:true});
+ const tpl3=await make(c,w2),up3=await upload(tpl3,w2,'2026-10-08');assert.deepEqual([up3.out['16%'].new_count,up3.out['16%'].rejected_count],[1,0]);assert.equal((await rows()).filter(x=>x.normalized.invoice==='INV-2').length,2);
+ const again=await upload(tpl3,w2,'2026-10-08');assert.deepEqual([again.out['16%'].new_count,again.out['16%'].duplicate_count],[0,1],'a kept line is never added twice');
+ // After the reversal the earlier line can be deleted, once, with its history.
+ const fourth=[[3,'INV-2','10/10/2026',360,57.6]],e=await put('october-4.csv',csv(fourth),{task:w2});r=await check(e,w2);const gone=[];
+ for(let i=0;i<2;i++){gone.push(held('CHANGED').recorded.row_id);r=await decide(held('CHANGED'),'Delete earlier',undefined,e);assert.equal(r.decided,'Done');}
+ assert.ok(gone.includes(target),'the line whose journal was reversed too');assert.ok((await rows()).filter(x=>gone.includes(x.row_id)).every(x=>x.archived_at));assert.deepEqual([r.held.length,r.coverage.counts.NEW],[0,1]);
+ // No other way to move a line, and nothing in the log can be changed.
+ const live=(await rows()).find(x=>!x.archived_at),dead=(await rows()).find(x=>x.archived_at);
+ await assert.rejects(()=>tx`update erp_private.workbook_rows set batch_id=${dead.batch_id} where row_id=${live.row_id}`,/immutable/);
+ await assert.rejects(()=>as('MANAGER',()=>tx`update erp_private.etims_week_events set reason='x'`),/permission denied/);
+ await assert.rejects(()=>as('MANAGER',()=>tx`select erp_private.etims_archive_line(${ask.decision_id})`),/permission denied/);
+ const names=new Set((await call('ASSISTANT',{action:'etims_week_read',task_id:w2})).events.map(x=>x.event));
+ for(const n of ['RAW_ETIMS_UPLOADED','COVERAGE_COMPARED','DUPLICATE_FLAGGED','DUPLICATE_CORRECTED','DUPLICATE_KEPT','DUPLICATE_DELETED','UNUPDATED_TEMPLATE_DOWNLOADED'])assert.ok(names.has(n),n);
+ assert.ok((await tx`select 1 from erp_private.etims_week_events where event='FILLED_TEMPLATE_UPLOADED'`).length);
+});
