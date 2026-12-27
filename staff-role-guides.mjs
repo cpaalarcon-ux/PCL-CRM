@@ -4,7 +4,7 @@ export const GUIDE_ORDER=['ASSISTANT','SUPERVISOR','MANAGER','PARTNER','INTERN',
 export const ROLE_GUIDES={
  ASSISTANT:{title:'Audit Assistant',start:'Open Home. Your assigned tasks, anything returned to you and the deadlines nearest to you come first. Clock in under Time & HR.',
   routine:[
-   ['Open the task','Projects & tasks, then the task. Read the notes and the documents attached before you start.'],
+   ['Open the task','Projects & Tasks, My work, then the task. To take work nobody has, open Unassigned and ask for it; a Supervisor, Manager or Partner approves. Read the client icon and the instructions icon on the card before you start.'],
    ['Get the source files in','Documents, Import sources. Use the template for sales, purchases, payroll or bank (Resources, Upload templates). Upload once; do not re-upload a corrected file without saying why in the task.'],
    ['Prepare, do not approve','Map, classify and enter the figures. What you prepare goes to a reviewer as a draft or a submission; you cannot check, post or approve your own work.'],
    ['Note what is missing','If evidence or a figure is missing, say so in the task and in the project chat. Do not estimate.'],
@@ -18,7 +18,7 @@ export const ROLE_GUIDES={
    ['Check the queue','Open each submission waiting for you. Compare the schedule to the source file and read the preparer\'s note.'],
    ['Return or pass','Pass what agrees. Return what does not, with the reason written so the preparer can act on it without asking.'],
    ['Check before approval','A month, summary or journal needs your check before a Manager or Partner approves it. You cannot check what you prepared.'],
-   ['Keep tasks moving','Look at tasks that are stuck or overdue and speak to the preparer. Ask a Manager to reassign work if someone is away.'],
+   ['Keep tasks moving','Projects & Tasks, Team shows who has what and what is overdue. Reassign work with a reason when someone is away, and answer requests for unassigned work under Approvals.'],
    ['Review the team\'s time','Read submitted timesheets for your team before the month ends.'],
    ['Use the project chat','Raise a question where the whole project team can see the answer.']],
   check:'You check the preparer\'s work; a Manager or Partner approves where the workflow requires it. You cannot check work you prepared.',
@@ -26,7 +26,7 @@ export const ROLE_GUIDES={
  MANAGER:{title:'Manager',start:'Open Home. Reviews waiting for you, deadlines this week and projects without a full team show first.',
   routine:[
    ['Set up the work','Create the engagement and project, then complete the Project team: at least one Assistant, Supervisor, Manager and Partner. A project cannot be activated until all four are there.'],
-   ['Allocate','Assign tasks to Assistants and check workload before adding more.'],
+   ['Allocate','Assign tasks to Assistants, or leave a task unassigned so someone can ask for it. Check workload under Team before adding more, and answer requests under Approvals.'],
    ['Review and approve','Approve or return submissions that need a Manager. The person who prepared the work cannot approve it.'],
    ['Close the month','In the Control Centre, see what each client month still needs, confirm the ten close steps and close it. A final report waits for the close and, for a client with stock, the count. A statutory return never waits for a report.'],
    ['Tax and filing','Check each return\'s reconciliations and review status before it is approved for filing. Do not approve while a material issue is open.'],
