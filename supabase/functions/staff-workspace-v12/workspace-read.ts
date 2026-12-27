@@ -108,7 +108,7 @@ export async function readWorkspace(tx:any,a:any,modules:ReadonlySet<string>|nul
  'me',jsonb_build_object('staff_id',${a.staff_id}::text,'login_id',${a.login_id}::text,'full_name',${a.full_name}::text,'category_code',${a.category_code}::text,'sees_time_budget',(select enabled from workspace_budget_access)),
  'uat_client_scope',erp_private.uat_scope_enabled(),
  'legal_structure_types',(select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select structure,subtype,engine_family,kyc_entity_type,sort_order,retired,sacco_type from erp_private.legal_structure_types order by structure,sort_order) rows),
- 'firms',(select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select firm_id,firm_code,legal_name,kra_pin,email,phone,physical_address,invoice_prefix,invoice_numbering,allow_invoice_reset_to_draft,manager_discount_limit_pct,
+ 'firms',(select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select firm_id,firm_code,legal_name,kra_pin,email,phone,physical_address,invoice_prefix,invoice_numbering,allow_invoice_reset_to_draft,manager_discount_limit_pct,invoice_due_days,
  case when ${a.category_code}::text='PARTNER' then payment_instructions end as payment_instructions,
  case when ${a.category_code}::text='PARTNER' then bank_details end as bank_details,
  case when ${a.category_code}::text='PARTNER' then payment_terms end as payment_terms,

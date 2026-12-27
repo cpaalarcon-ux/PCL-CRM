@@ -696,7 +696,7 @@ async function action(id:any,p:any){
    let record,related;
    if(kind==='invoice'){
     if(!sectionAllowed('finance_registers',a.category_code,areas,off)||off.includes('invoice.view'))deny();
-    [record]=await tx`select i.*,coalesce((select sum(p.amount) from erp_private.payments p where p.invoice_id=i.invoice_id),0) paid_amount,(erp_private.invoice_credited(i.invoice_id)-erp_private.invoice_written_off(i.invoice_id)) credited_amount,erp_private.invoice_written_off(i.invoice_id) written_off_amount,(select to_jsonb(e)-'project_id'-'firm_id' from erp_private.invoice_etims e where e.invoice_id=i.invoice_id) etims from erp_private.invoices i where i.invoice_id=${recordId} and i.deleted_at is null and erp_private.finance_allowed(i.project_id,false)`;
+    [record]=await tx`select i.*,coalesce((select sum(p.amount) from erp_private.payments p where p.invoice_id=i.invoice_id),0) paid_amount,(erp_private.invoice_credited(i.invoice_id)-erp_private.invoice_written_off(i.invoice_id)) credited_amount,erp_private.invoice_written_off(i.invoice_id) written_off_amount,(select to_jsonb(e)-'project_id'-'firm_id' from erp_private.invoice_etims e where e.invoice_id=i.invoice_id) etims from erp_private.invoices i where i.invoice_id=${recordId} and i.deleted_at is null and erp_private.billing_allowed(i.project_id,i.client_id,i.firm_id,false)`;
     if(record){
      const invoices=await tx`select exists(select 1 from erp_private.invoice_credit_notes c where c.invoice_id=${recordId} and c.deleted_at is null and c.status<>'Void') as has_credit`;
      record.has_active_credit_note=invoices[0]?.has_credit===true;
@@ -706,6 +706,7 @@ async function action(id:any,p:any){
       where ad.client_id=${record.client_id} and ad.firm_id=${record.firm_id}
       and (ad.project_id is null or ad.project_id=${record.project_id})
       and erp_private.advance_balance(ad.advance_id)>0 order by ad.received_date desc,ad.advance_id`;
+     record.events=await tx`select event_id,credit_note_id,kind,document_status,detail,created_by,created_at from erp_private.invoice_events where invoice_id=${recordId} order by created_at desc limit 50`;
      related={payments,credit_notes,advances};
     }
    }else if(['creditnote','receipt','advance','fee'].includes(kind)){

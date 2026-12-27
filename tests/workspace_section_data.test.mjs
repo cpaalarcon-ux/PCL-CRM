@@ -108,7 +108,7 @@ test('new core and suite groups merge only whitelisted records',()=>{
 
 test('confirmed record writes invalidate dependent register freshness, not unrelated data',()=>{
  assert.deepEqual(sectionsAffectedByMutation('invoice_save'),['finance_registers']);
- for(const action of ['invoice_check','invoice_reset_to_draft','invoice_void','invoice_write_off','credit_note_return','credit_note_void']){
+ for(const action of ['invoice_check','invoice_reset_to_draft','invoice_void','invoice_write_off','invoice_narration','credit_note_narration','credit_note_return','credit_note_void']){
   assert.deepEqual(sectionsAffectedByMutation(action),['finance_registers']);
  }
  assert.deepEqual(sectionsAffectedByMutation('ledger_period_create'),['work_history','tax_registers','client_status_register']);

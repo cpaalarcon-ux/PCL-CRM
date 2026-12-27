@@ -186,7 +186,7 @@ test('client status carries to projects, tasks, alerts and invoices, and comes b
   const bill=async(end)=>tx`insert into erp_private.invoices(
      request_id,project_id,client_id,firm_id,description,invoice_date,due_date,lines,net_amount,vat_amount,service_from,service_to,created_by)
     values(gen_random_uuid(),${project},${client},${F},'Earlier service',current_date,current_date+14,
-      '[{"description":"Earlier service","quantity":1,"unit_price":100,"line_type":"Fee","vat_rate":16,"net":100,"vat":16,"total":116}]',
+      '[{"description":"Earlier service","service_code":"TAX-COMP","quantity":1,"unit_price":100,"line_type":"Fee","vat_rate":16,"net":100,"vat":16,"total":116}]',
       100,16,${end}::date-1,${end}::date,${M}) returning invoice_id`;
   await assert.rejects(()=>bill(held.hold_on),/service period must end before the onboarding hold/);
   const preceding=(await tx`select (${held.hold_on}::date-1)::text as day`)[0].day;

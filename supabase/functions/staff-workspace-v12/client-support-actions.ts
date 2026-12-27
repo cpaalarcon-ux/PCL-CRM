@@ -78,12 +78,12 @@ export async function clientSupportAction(tx:any,a:any,p:any,requireInvoiceCreat
  }
  const fee=money(p.fee_amount),pid=p.project_id?uuid(p.project_id):t.project_id;
  if(!pid)fail(400,'Choose the engagement this service is billed under.');
- const pr=one(await tx`select client_id,handling_firm_id from erp_private.projects where project_id=${pid} and deleted_at is null`,'That engagement is unavailable.');
+ const pr=one(await tx`select client_id,handling_firm_id,service_code,(select invoice_due_days from erp_private.firms f where f.firm_id=handling_firm_id) due_days from erp_private.projects where project_id=${pid} and deleted_at is null`,'That engagement is unavailable.');
  if(pr.client_id!==t.client_id||pr.handling_firm_id!==t.firm_id)fail(400,'Choose an engagement of this client and firm.');
  if(!(await tx`select 1 from erp_private.projects where project_id=${pid} and erp_private.finance_allowed(project_id,true)`).length)fail(403,'Closing a billable ticket creates a draft invoice, which needs billing rights on the engagement. Mark it "Work done" and ask someone with billing rights to close it.');
  await requireInvoiceCreate?.();
- const lines=invoiceLines([{description:`${sv.service_name}: ${text(t.subject,200)}`,quantity:1,unit_price:fee}]);
- const dates=(await tx`select (now() at time zone 'Africa/Nairobi')::date issued,((now() at time zone 'Africa/Nairobi')::date+14) due`)[0];
+ const lines=invoiceLines([{description:`${sv.service_name}: ${text(t.subject,200)}`,quantity:1,unit_price:fee,service_code:pr.service_code}]);
+ const dates=(await tx`select (now() at time zone 'Africa/Nairobi')::date issued,((now() at time zone 'Africa/Nairobi')::date+${Number(pr.due_days??14)}::integer) due`)[0];
  const inv=await tx`insert into erp_private.invoices(request_id,project_id,client_id,firm_id,description,invoice_date,due_date,lines,net_amount,vat_amount,external_reference,created_by)
   values(${crypto.randomUUID()},${pid},${t.client_id},${t.firm_id},${text(`${sv.service_name}: ${t.subject}`,500)},${dates.issued},${dates.due},${tx.json(lines)},${lines[0].net},${lines[0].vat},${'CST-'+t.ticket_number},${a.staff_id}) returning invoice_id`;
  await tx`update erp_private.client_support_tickets set status='Closed',resolution=${resolution.trim()},fee_amount=${fee},project_id=${pid},invoice_id=${inv[0].invoice_id} where ticket_id=${t.ticket_id}`;

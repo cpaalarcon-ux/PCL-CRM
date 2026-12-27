@@ -9,7 +9,7 @@ const tx=async(parts,...v)=>{const sql=parts.reduce((s,p,i)=>s+p+(i<v.length?'$'
 async function as(role,fn){const a=actors[role];await db.exec('begin');try{await db.query(`select set_config('request.jwt.claims',$1,true)`,[JSON.stringify({sub:a.auth_user_id,session_id:a.session})]);await db.exec('set local role erp_api');const r=await fn(a);await db.exec('commit');return r;}catch(e){await db.exec('rollback');throw e;}}
 const act=(role,p)=>as(role,a=>suiteAction(tx,a,p)),num=x=>Number(x);
 
-test('Reset to draft: Partner only, firm setting on, nothing paid, credited or on eTIMS; the number is kept',async t=>{
+test('Reset to draft: Manager or Partner, firm setting on, nothing paid, credited or on eTIMS; the number is kept',async t=>{
  t.after(()=>db.close());
  await db.exec(`create role anon;create role authenticated;create role service_role;create schema auth;create table auth.users(id uuid primary key);create table auth.sessions(id uuid primary key,user_id uuid references auth.users);create function auth.jwt() returns jsonb language sql stable as $$ select coalesce(nullif(current_setting('request.jwt.claims',true),'')::jsonb,'{}'::jsonb) $$;create function auth.uid() returns uuid language sql stable as $$ select (auth.jwt()->>'sub')::uuid $$;`);
  for(const f of fs.readdirSync(root+'/supabase/migrations').sort()){const q=fs.readFileSync(root+'/supabase/migrations/'+f,'utf8').replace('CREATE EXTENSION IF NOT EXISTS pg_cron;','').replace(/SELECT cron.schedule[^\n]+/g,'');await db.exec(q);}
@@ -32,19 +32,20 @@ test('Reset to draft: Partner only, firm setting on, nothing paid, credited or o
  const reset=(role,i,o={})=>(async()=>act(role,{action:'invoice_reset_to_draft',invoice_id:i,revision:String((await inv(i)).revision),reason:'Fictional: wrong billing period typed',...o}))();
  const line={description:'Return filing',quantity:1,unit_price:10000,vat_rate:16};
  const A=await draft(P,line);const numA=await post(A);
- // ---- 1. off by default; only a Partner; a reason is required --------------------------------------------------------------------------------------------------
+ // ---- 1. off by default; only a Manager or Partner; a reason is required --------------------------------------------------------------------------------------------------
  assert.equal((await tx`select allow_invoice_reset_to_draft x from erp_private.firms where firm_id=${F}`)[0].x,false);
  await assert.rejects(reset('PARTNER',A),/switched off for this firm/);
- await assert.rejects(reset('MANAGER',A),/./,'a Manager cannot reset');
+ await assert.rejects(reset('MANAGER',A),/switched off for this firm/);
+ await assert.rejects(reset('ASSISTANT',A),e=>e.status===403,'an Assistant cannot reset');
  await act('PARTNER',{action:'firm_details',firm_id:F,legal_name:'Fictional firm A',vat_registered:true,allow_invoice_reset_to_draft:true});
  assert.equal((await tx`select allow_invoice_reset_to_draft x from erp_private.firms where firm_id=${F}`)[0].x,true);
  assert.equal((await tx`select count(*)::int n from erp_private.audit_events where action='FIRM_INVOICE_RESET_SETTING' and record_key=${F}`)[0].n,1);
- await assert.rejects(reset('MANAGER',A),/./,'a Manager still cannot reset when the firm allows it');
+ await assert.rejects(reset('MANAGER',A,{reason:'too short'}),/at least 10 characters/);
  await assert.rejects(reset('PARTNER',A,{reason:'too short'}),/at least 10 characters/);
  // ---- 2. a reset keeps the number, clears the review record, and leaves an audit trail ----------------------------------------------------------------------------
- await reset('PARTNER',A);
+ await reset('MANAGER',A);
  let r=await inv(A);
- assert.deepEqual([r.status,r.review_stage,r.invoice_number,r.reset_count,r.last_reset_by===actors.PARTNER.staff_id,r.submitted_by,r.checked_by],['Draft','Draft',numA,1,true,null,null]);
+ assert.deepEqual([r.status,r.review_stage,r.invoice_number,r.reset_count,r.last_reset_by===actors.MANAGER.staff_id,r.submitted_by,r.checked_by],['Draft','Draft',numA,1,true,null,null]);
  assert.match(r.last_reset_reason,/wrong billing period/);
  assert.equal((await tx`select count(*)::int n from erp_private.audit_events where action='INVOICE_RESET_TO_DRAFT' and record_key=${A}`)[0].n,1);
  await assert.rejects(reset('PARTNER',A),/Only a posted invoice/,'a draft cannot be reset again');
@@ -66,7 +67,8 @@ test('Reset to draft: Partner only, firm setting on, nothing paid, credited or o
  // ---- 4. the database repeats the rules, so a different route cannot skip them ------------------------------------------------------------------------------
  const D=await draft(P,line,'2026-10-05');await post(D);
  const raw=(role,sql)=>as(role,()=>tx`update erp_private.invoices set status='Draft',review_stage='Draft',reset_count=reset_count+1,last_reset_by=${actors[role].staff_id},last_reset_at=now(),last_reset_reason=${sql} where invoice_id=${D}`);
- await assert.rejects(raw('MANAGER','Fictional: a Manager tries it directly'),/Only an Engagement Partner/);
+ await tx`insert into erp_private.staff_capabilities(staff_id,capability) values(${actors.ASSISTANT.staff_id},'FINANCE')`;
+ await assert.rejects(raw('ASSISTANT','Fictional: an Assistant tries it directly'),/Only a Manager or Partner/);
  await assert.rejects(raw('PARTNER','short'),/at least 10 characters/);
  await assert.rejects(as('PARTNER',()=>tx`update erp_private.invoices set status='Draft',review_stage='Draft',description='Fictional tampered text',reset_count=reset_count+1,last_reset_by=${actors.PARTNER.staff_id},last_reset_reason='Fictional: change the description too' where invoice_id=${D}`),/changes only the invoice status/);
  await assert.rejects(as('PARTNER',()=>tx`update erp_private.invoices set status='Draft',review_stage='Draft',invoice_number='INV/TAMPERED',reset_count=reset_count+1,last_reset_by=${actors.PARTNER.staff_id},last_reset_reason='Fictional: change the number too' where invoice_id=${D}`),/keeps its number/);
@@ -83,11 +85,11 @@ test('Reset to draft: rights, Edge action and screen',()=>{
  const rd=f=>fs.readFileSync(path.join(root,f),'utf8'),fx='supabase/functions/staff-workspace-v12/';
  assert.equal(rd('staff-action-rights.mjs'),rd(fx+'staff-action-rights.mjs'));
  const rights=r=>defaultActionRights(r);
- assert.ok(rights('PARTNER').includes('invoice.reset'));
- for(const role of ['MANAGER','SUPERVISOR','ASSISTANT','INTERN'])assert.ok(!rights(role).includes('invoice.reset'),role+' has no reset right');
+ for(const role of ['PARTNER','MANAGER'])assert.ok(rights(role).includes('invoice.reset'),role+' may reset');
+ for(const role of ['SUPERVISOR','ASSISTANT','INTERN'])assert.ok(!rights(role).includes('invoice.reset'),role+' has no reset right');
  assert.deepEqual(rightsForRequest({action:'invoice_reset_to_draft'},'billing_wip'),['invoice.view','invoice.reset']);
  const edge=rd(fx+'suite-actions.ts');
- assert.match(edge,/if\(p\.action==='invoice_reset_to_draft'\)\{\s*partner\(a\);/);
+ assert.match(edge,/if\(p\.action==='invoice_reset_to_draft'\)\{\s*leader\(a\);/);
  assert.match(edge,/const ref=i\.invoice_number\|\|await nextNumber\(tx,i\.firm_id,'INV'/,'posting again keeps the number');
  assert.match(rd(fx+'workspace-read.ts'),/allow_invoice_reset_to_draft/);
  const ui=rd('staff-suite.mjs');
