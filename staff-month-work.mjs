@@ -9,6 +9,7 @@ export const dayName=v=>v?`${Number(String(v).slice(8,10))} ${String(MONTHS[Numb
 const HELP={title:'How monthly work runs',steps:['Each month opens by itself on the 1st with four week tasks and a month-end close. A new month never waits for the last one.',
  'Nexus ticks each item of a week when the records prove it and says what is missing. The Assistant finishes the work, or explains what is missing, and submits. A Supervisor or a Manager who did not prepare it clears it or returns it, and then the next week opens. A week with unmapped purchase lines or unconfirmed VAT cannot be cleared.',
  'Press eTIMS update to bring in the purchases of a week. Upload the whole export: Nexus leaves out what it already has, holds matches for your decision, and gives you a template with only the missing invoices.',
+ 'Press Journals and VAT to confirm the purchase VAT in batches, draft the journals of the month and approve them together.',
  'Clearing sends nothing to the client. Where the engagement needs the client to confirm each week, the Lead or a Manager presses Send to client.',
  'Data that comes in late is welcome until the return is filed: add a task for it. After filing it needs an amended return.',
  'After the month ends Nexus checks the close the same way, and the Assistant confirms the final figures. A Supervisor checks it and a Partner or Manager who did not prepare it approves it.'],note:'Work is due on the 15th of the next month, payroll on the 9th. Nothing here stops a return from being filed.'};
@@ -57,7 +58,7 @@ export function createMonthWorkUI(ctx){
   return `<section class="card" data-mw-month="${esc(m.work_period_id)}"><div class="section-head"><h3>${esc(m.client_name)}: ${esc(monthName(m.month_start))}</h3><span class="badge ${m.closed||m.flag==='On track'?'':'warn'}">${esc(m.closed?'Filed':m.flag)}</span></div>
    <p>${m.closed?'The return is filed, so this month is locked. More work needs an amendment started by a Manager.':`<strong>${esc(m.cleared)} of ${esc(m.required)}</strong> weeks cleared. Due ${esc(dayName(m.due_on))}.`}</p>${confirmForm(m,r)}
    <div class="scroll mw-weeks"><table><thead><tr><th>Week</th><th>Status</th><th>What the records show</th><th></th></tr></thead><tbody>${m.weeks.map(w=>weekRow(w,m,r)).join('')}</tbody></table></div>${closeBlock(m,r)}
-   <div class="actions">${btn('control',m.client_id+'|'+String(m.month_start).slice(0,7),'Open the control centre')}${lead(r)&&!m.closed&&(m.weeks.length<4||!m.close)?btn('new',m.work_period_id,'Add the missing weeks and close'):''}${lead(r)&&!m.closed?btn('confirms',m.project_id+'|'+(m.client_confirms?'no':'yes'),m.client_confirms?'Stop weekly client confirmation':'Client confirms each week'):''}${canAdd?btn('add',m.work_period_id,m.extra_tasks?`Add a task (${m.extra_tasks} added)`:'Add a task'):''}</div>${canAdd?taskForm(m,r):''}</section>`;
+   <div class="actions">${btn('control',m.client_id+'|'+String(m.month_start).slice(0,7),'Open the control centre')}${btn('journals',m.project_id+'|'+String(m.month_start).slice(0,7),'Journals and VAT')}${lead(r)&&!m.closed&&(m.weeks.length<4||!m.close)?btn('new',m.work_period_id,'Add the missing weeks and close'):''}${lead(r)&&!m.closed?btn('confirms',m.project_id+'|'+(m.client_confirms?'no':'yes'),m.client_confirms?'Stop weekly client confirmation':'Client confirms each week'):''}${canAdd?btn('add',m.work_period_id,m.extra_tasks?`Add a task (${m.extra_tasks} added)`:'Add a task'):''}</div>${canAdd?taskForm(m,r):''}</section>`;
  };
  const tasksPane=r=>r.months.length?r.months.map(m=>card(m,r)).join(''):'<p class="muted">No month has been opened yet.</p>';
  const controlPane=r=>{
@@ -106,6 +107,7 @@ export function createMonthWorkUI(ctx){
     async f=>request({action:'month_work_open',project_id,month:f.get('month'),preparer_id:f.get('preparer_id')}),load,{refreshWorkspace:false,successMessage:'The month is open.'});});
   click('tab',code=>{if(code==='control')return void loadControl();st.tab='tasks';paint();});
   click('etims',id=>void ctx.openEtims(id));
+  click('journals',key=>{const [project,month]=key.split('|');void ctx.openJournals(project,month);});
   click('control',key=>void loadControl(key));
   each('[data-mw-pick]',s=>s.onchange=()=>void loadControl(s.value));
   click('new',id=>run({action:'month_work_new_week',work_period_id:id},'The missing tasks were added.'));

@@ -125,6 +125,7 @@ import {clientSetupReviewAction} from './client-setup-review-actions.ts';
 import {readinessQueueAction,readinessWorkbook} from './readiness-queue-actions.ts';
 import {clientChoicesAction} from './client-choices-actions.ts';
 import {bulkSetupAction} from './bulk-setup-actions.ts';
+import {onboardingMatchAction,onboardingMatchStage} from './onboarding-match-actions.ts';
 import {practiceTemplateAction} from './practice-template-actions.ts';
 import {statutoryFileAction} from './statutory-file-actions.ts';
 import {p9Action} from './p9-actions.ts';
@@ -177,6 +178,8 @@ import {creditBatchStage} from './credit-batch-actions.ts';
 import {proposalSelectAction} from './proposal-select-actions.ts';
 import {ownerAmendStage} from './owner-amend-actions.ts';
 import {monthWorkAction} from './month-work-actions.ts';
+import {monthJournalsAction} from './month-journals-actions.ts';
+import {monthVatAction} from './month-vat-actions.ts';
 import {etimsWeekAction} from './etims-week-actions.ts';
 import {clientSetupPipelineAction} from './client-setup-pipeline-actions.ts';
 import {handlingFirmIds,readClientEntry} from './client-entry.ts';
@@ -1017,6 +1020,8 @@ async function action(id:any,p:any){
   const ownerBatch=await ownerBatchAction(tx,a,p,run);if(ownerBatch!==undefined)return ownerBatch;
   const selected=await proposalSelectAction(tx,a,p,run);if(selected!==undefined)return selected;
   const monthWork=await monthWorkAction(tx,a,p);if(monthWork!==undefined)return monthWork;
+  const monthJournals=await monthJournalsAction(tx,a,p,admin.storage.from(BUCKET));if(monthJournals!==undefined)return monthJournals;
+  const monthVat=await monthVatAction(tx,a,p,admin.storage.from(BUCKET),p.action==='month_vat_read'||p.action==='month_vat_confirm'?await loadActorRights():[]);if(monthVat!==undefined)return monthVat;
   const etimsWeek=await etimsWeekAction(tx,a,p,admin.storage.from(BUCKET));if(etimsWeek!==undefined)return etimsWeek;
   const setupPipeline=await clientSetupPipelineAction(tx,a,p);if(setupPipeline!==undefined)return setupPipeline;
   const teamQueue=await teamQueueAction(tx,a,p);if(teamQueue!==undefined)return teamQueue;
@@ -1102,6 +1107,7 @@ async function action(id:any,p:any){
   const setupReview=await clientSetupReviewAction(tx,a,p);if(setupReview!==undefined)return setupReview;
   const readinessQueue=await readinessQueueAction(tx,a,p);if(readinessQueue!==undefined)return readinessQueue;
   const clientChoices=await clientChoicesAction(tx,a,p);if(clientChoices!==undefined)return clientChoices;
+  const onboardingMatch=await onboardingMatchAction(tx,a,p);if(onboardingMatch!==undefined)return onboardingMatch;
   const bulkSetup=await bulkSetupAction(tx,a,p);if(bulkSetup!==undefined)return bulkSetup;
   const practiceTemplates=await practiceTemplateAction(tx,a,p);if(practiceTemplates!==undefined)return practiceTemplates;
   const statutoryFile=await statutoryFileAction(tx,a,p);if(statutoryFile!==undefined)return statutoryFile;
@@ -1347,6 +1353,7 @@ Deno.serve(async(req:Request)=>{
    if(req.headers.get('x-erp-upload-kind')==='credit_batch'){const form=await req.formData();const result=await scoped(id,async(tx,a)=>{await requireStaffArea(tx,a,'projects');await requireActionRight(tx,a,{action:'tax_credit_add'});return creditBatchStage(tx,a,form);});return new Response(JSON.stringify(result),{headers});}
    if(req.headers.get('x-erp-upload-kind')==='kyc_profile_batch'){const form=await req.formData();const result=await scoped(id,async(tx,a)=>{await requireStaffArea(tx,a,'clients');await requireActionRight(tx,a,{action:'compliance_save'});return kycProfileBatchStage(tx,a,form);});return new Response(JSON.stringify(result),{headers});}
    if(req.headers.get('x-erp-upload-kind')==='kyc_evidence_batch'){const form=await req.formData();const result=await scoped(id,async(tx,a)=>{await requireStaffArea(tx,a,'clients');await requireActionRight(tx,a,{action:'compliance_evidence_save'});return kycEvidenceBatchStage(tx,a,form);});return new Response(JSON.stringify(result),{headers});}
+   if(req.headers.get('x-erp-upload-kind')==='onboarding_match'){const form=await req.formData();const result=await scoped(id,async(tx,a)=>{await requireStaffArea(tx,a,'clients');await requireActionRight(tx,a,{action:form.get('mode')==='save'?'bulk_setup_match_upload':'bulk_setup_match_preview'});return onboardingMatchStage(tx,a,form);});return new Response(JSON.stringify(result),{headers});}
    if(req.headers.get('x-erp-upload-kind')==='setup_import'){const form=await req.formData();const result=await scoped(id,async(tx,a)=>{await requireStaffArea(tx,a,'clients');await requireActionRight(tx,a,{action:'setup_import_stage'});return setupImportStage(tx,a,form);});return new Response(JSON.stringify(result),{headers});}
    if(req.headers.get('x-erp-upload-kind')==='client_readiness'){
     const form=await req.formData();

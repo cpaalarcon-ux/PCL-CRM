@@ -7,9 +7,12 @@ import {selfApprovalReason} from './self-approval-rules.mjs';
 export const MAX_ROWS=200;
 export const OPERATIONS=Object.freeze({
  ENGAGEMENT:'Set up a service for several clients (from an approved service template)',
+ PROJECT_DRAFT:'Create the draft project for several clients (eligibility and duplicates are checked first)',
  PAYROLL_RETURNS:'Choose the payroll returns several clients file (NSSF, SHIF, PAYE P10)',
  CHART_PROPOSE:'Prepare the client chart of accounts for several clients',
  CHART_APPROVE:'Approve the waiting client charts of accounts (a different Manager or Partner from the preparer)',
+ CHART_PROVISIONAL:'Approve waiting client charts provisionally (requirements still outstanding are recorded for each client)',
+ CHART_FINALISE:'Make provisional client charts final (nothing may be outstanding)',
  ENGAGEMENT_ACTIVATE:'Activate the draft engagements of several clients (KYC, letter and engagement checks must pass)',
  KYC_VERIFY:'Verify the KYC files of several clients (a different Manager or Partner from the last editor)',
  SECTIONS_SEND:'Send the set-up sections of several clients for approval (the minimum must be met)',
@@ -42,6 +45,15 @@ export function expandRun(p){
   if(!isId(p.responsible_staff)||!isId(p.reviewer_staff))return {problem:'Choose the responsible person and the reviewer.'};
   common={operation:op,template_id:p.template_id,service_code:clean(p.service_code),period_start:from,period_end:to,scope,responsible_staff:p.responsible_staff,reviewer_staff:p.reviewer_staff};
   items=[clean(p.service_code)];
+ }else if(op==='PROJECT_DRAFT'){
+  const from=clean(p.starts_on),to=clean(p.ends_on),freq=clean(p.frequency);
+  if(!clean(p.service_code))return {problem:'Choose the service.'};
+  if(!validDate(from)||!validDate(to))return {problem:'Enter the first and last day of the work.'};
+  if(to<from)return {problem:'The work cannot end before it starts.'};
+  if(!isId(p.responsible_staff)||!isId(p.reviewer_staff))return {problem:'Choose the preparer and the reviewer.'};
+  if(p.responsible_staff===p.reviewer_staff)return {problem:'The reviewer must be a different person from the preparer.'};
+  common={operation:op,service_code:clean(p.service_code),starts_on:from,ends_on:to,frequency:freq||null,responsible_staff:p.responsible_staff,reviewer_staff:p.reviewer_staff};
+  items=['Draft project'];
  }else if(op==='CHART_PROPOSE'){
   const from=clean(p.effective_from),note=clean(p.note);
   if(!validDate(from))return {problem:'Choose the date the charts apply from.'};
@@ -56,6 +68,19 @@ export function expandRun(p){
   const selfReason=clean(p.self_approval_reason);
   if(selfReason){const problem=selfApprovalReason(selfReason);if(problem)return {problem};}
   common={operation:op,review_note:note,books_pack_reviewed:p.books_pack_reviewed===true,...(selfReason?{self_approval_reason:selfReason}:{})};
+  items=[CHART_ITEM];
+ }else if(op==='CHART_PROVISIONAL'){
+  const reason=clean(p.provisional_reason),due=clean(p.follow_up_on),selfReason=clean(p.self_approval_reason);
+  if(reason.length<20||reason.length>1000)return {problem:'Write why these charts are approved before everything is complete, in 20 to 1,000 characters.'};
+  if(!validDate(due))return {problem:'Choose the date to follow up the outstanding items.'};
+  if(selfReason){const problem=selfApprovalReason(selfReason);if(problem)return {problem};}
+  common={operation:op,provisional_reason:reason,follow_up_on:due,books_pack_reviewed:p.books_pack_reviewed===true,...(selfReason?{self_approval_reason:selfReason}:{})};
+  items=[CHART_ITEM];
+ }else if(op==='CHART_FINALISE'){
+  const note=clean(p.review_note),selfReason=clean(p.self_approval_reason);
+  if(note.length<10||note.length>2000)return {problem:'Write what you checked before making these charts final, in at least 10 characters.'};
+  if(selfReason){const problem=selfApprovalReason(selfReason);if(problem)return {problem};}
+  common={operation:op,review_note:note,...(selfReason?{self_approval_reason:selfReason}:{})};
   items=[CHART_ITEM];
  }else if(op==='ENGAGEMENT_ACTIVATE'||op==='KYC_VERIFY'){
   const note=clean(p.review_note);
@@ -97,7 +122,7 @@ export function expandRun(p){
    if(!isId(cid)){rows.push({...base,problem:'This row has no valid client reference.'});continue;}
    const dup=cid+'|'+item;if(seen.has(dup)){rows.push({...base,problem:'This client is listed more than once for the same item. Only the first row is used.'});continue;}
    seen.add(dup);
-   if(op==='ENGAGEMENT'){
+   if(op==='ENGAGEMENT'||op==='PROJECT_DRAFT'){
     const firm=r.firm_id==null||r.firm_id===''?null:r.firm_id;
     if(firm!==null&&!isId(firm)){rows.push({...base,problem:'The handling firm reference is not valid.'});continue;}
     const resp=r.responsible_staff||common.responsible_staff,rev=r.reviewer_staff||common.reviewer_staff;
