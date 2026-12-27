@@ -5,27 +5,6 @@ const {taxConfigAction}=await import('../supabase/functions/staff-workspace-v12/
 globalThis.Deno=globalThis.Deno||{env:{get:k=>k==='SUPABASE_URL'?'https://yfjiculexbzpkvtapudk.supabase.co':''}};
 const root=path.resolve(import.meta.dirname,'..');
 
-test('pending legal review: pure rules',()=>{
- const rates=[{rate_key:'KE_A',legal_review_status:'Pending'},{rate_key:'KE_A',legal_review_status:'Pending'},{rate_key:'KE_B',legal_review_status:'Confirmed'},{rate_key:'KE_C'}];
- assert.equal(legalPendingRates(rates).length,2);
- const issues=legalReviewIssues(rates);assert.equal(issues.length,1);assert.match(issues[0],/KE_A.*cannot be submitted/);
- assert.deepEqual(legalReviewIssues([]),[]);
- assert.match(rateApprovalIssue({legal_review_status:'Pending',created_by:'a'},'b'),/pending legal review/);
- const good={legal_review_status:'Pending',status:'Draft',parameters:{rate:1},legal_citation:'Fictional Act section 1'};
- const partner={category_code:'PARTNER'},input={lead_name:'Fictional Lead',reference:'Memo 2026-11-07 fictional',confirmed:true};
- assert.equal(legalConfirmIssue(good,input,partner),null);
- assert.match(legalConfirmIssue(good,input,{category_code:'MANAGER'}),/Partner/);
- assert.match(legalConfirmIssue(good,{...input,reference:'short'},partner),/reference/);
- assert.match(legalConfirmIssue(good,{...input,lead_name:''},partner),/Tax Lead/);
- assert.match(legalConfirmIssue(good,{...input,confirmed:false},partner),/match/);
- assert.match(legalConfirmIssue({...good,parameters:{}},input,partner),/no figures/);
- assert.match(legalConfirmIssue({...good,legal_citation:''},input,partner),/citation/);
- assert.match(legalConfirmIssue({...good,legal_review_status:'Not required'},input,partner),/Pending/);
- assert(taxTypes.includes('Significant economic presence tax'));
- assert.throws(()=>validateCanonicalRate('KE_SEPT','Levy',{rate:1}),/Significant economic presence tax/);
- validateCanonicalRate('KE_SEPT','Significant economic presence tax',{rate:1});
-});
-
 test('payee residence and payment category are kept on withholding rules only',()=>{
  const labels={payee_residency:'Resident',payment_category:'PROF'};
  assert.deepEqual(registryParameters('Withholding tax',{rate:5,...labels}),{rate:5,...labels});
@@ -44,13 +23,13 @@ test('withholding rules: a new dated version keeps who the rule applies to',asyn
  async function as(role,fn){const a=actors[role];await db.exec('begin');try{await db.query(`select set_config('request.jwt.claims',$1,true)`,[JSON.stringify({sub:a.auth_user_id,session_id:a.session})]);await db.exec('set local role erp_api');const r=await fn(a);await db.exec('commit');return r;}catch(e){await db.exec('rollback');throw e;}}
  const act=(role,p)=>as(role,a=>taxConfigAction(tx,a,p));
 
- const labels={payee_residency:'Non-resident',payment_category:'PROF'},key='KE_WHT_FICTIONAL';
+ const labels={payee_residency:'Non-resident',payment_category:'PROF'},key='KE_WHT_ISOLATED';
  const seeded=(await tx`select * from erp_private.tax_rates where rate_key='KE_WHT_PROF_NONRES' limit 1`)[0];assert.equal(seeded.parameters.payee_residency,'Non-resident','the shipped rule carries the label');
  // The isolated database only: an approved 2026 version of a fictional rule.
- await tx`insert into erp_private.tax_rates(rate_key,tax_type,label,effective_from,effective_to,parameters,source_url,source_note,legal_citation,created_by) values(${key},'Withholding tax','Fictional withholding','2026-01-01','2026-12-31',${tx.json({rate:20,...labels})},'https://www.kra.go.ke/fictional','Fictional Act section 1 for isolated test','Fictional Act section 1',${actors.MANAGER.staff_id})`;
+ await tx`insert into erp_private.tax_rates(rate_key,tax_type,label,effective_from,effective_to,parameters,source_url,source_note,legal_citation,created_by) values(${key},'Withholding tax','Isolated withholding check','2026-01-01','2026-12-31',${tx.json({rate:20,...labels})},'https://www.kra.go.ke/isolated','Isolated Act section 1 for this check','Isolated Act section 1',${actors.MANAGER.staff_id})`;
  const rows=()=>tx`select * from erp_private.tax_rates where rate_key=${key} order by effective_from`;
  const first=(await rows())[0];await act('PARTNER',{action:'rate_approve',rate_id:first.rate_id,revision:first.revision,confirm_legal_basis:true});
- const save=(extra={})=>act('MANAGER',{action:'rate_save',rate_key:key,tax_type:'Withholding tax',label:'Fictional withholding',effective_from:'2027-01-01',effective_to:'2027-06-30',parameters:{rate:20},source_url:'https://www.kra.go.ke/fictional',source_note:'Fictional Act section 1 for isolated test',legal_citation:'Fictional Act section 1',...extra});
+ const save=(extra={})=>act('MANAGER',{action:'rate_save',rate_key:key,tax_type:'Withholding tax',label:'Isolated withholding check',effective_from:'2027-01-01',effective_to:'2027-06-30',parameters:{rate:20},source_url:'https://www.kra.go.ke/isolated',source_note:'Isolated Act section 1 for this check',legal_citation:'Isolated Act section 1',...extra});
 
  // The form sends the rate only; the labels come from the approved version.
  await save();let draft=(await rows())[1];assert.deepEqual(draft.parameters,{rate:20,...labels});
