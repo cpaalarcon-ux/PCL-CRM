@@ -20,6 +20,12 @@ export function itaxPurchaseColumns(titles){
  if(![...Object.values(fields),'cu_serial_no'].every(h=>headings.filter(v=>v===h).length===1))return null;
  return Object.fromEntries(Object.entries(fields).map(([key,h])=>[key,headings.indexOf(h)+1]));
 }
+// Two optional columns of the four-sheet layout: who the invoice was made out to, and the control unit's own number for it. They are read
+// by their headings and never required, so files prepared before they existed read exactly as before.
+const extraAliases={buyer_pin:['BUYER PIN','PIN OF BUYER'],cu_invoice:['CU INVOICE NUMBER','CONTROL UNIT INVOICE NUMBER','CU INVOICE NO.','CU INVOICE NO']};
+const PIN=/^[A-Z]\d{9}[A-Z]$/;
+// A description that only repeats where the invoice came from says nothing about what was bought.
+export const genericPurchaseDescription=v=>/^(?:E?TIMS|E?TIMS\s*\/\s*E?TIMS)\s+(?:PURCHASES?|SUPPLIERS?)$/.test(norm(v));
 const optional=v=>/^(?:n\/?a|not applicable|—|-)$/i.test(clean(v))?'':v;
 export const purchaseDate=v=>excelDate(typeof v==='string'&&/^\d{5}(?:\.0+)?$/.test(v.trim())?Number(v):v);
 export const purchaseDisplayValues=values=>values.map((v,i)=>{if(![3,11].includes(i))return v;const d=purchaseDate(optional(v));return d?d.slice(8,10)+'/'+d.slice(5,7)+'/'+d.slice(0,4):optional(v);});
@@ -40,9 +46,21 @@ export function purchaseSourceLayout(sheet){
  for(let r=1;r<=Math.min(3,sheet.rowCount);r++){
   const titles=Array.from({length:Math.min(sheet.columnCount,20)},(_,j)=>norm(excelValue(sheet.getRow(r).getCell(j+1).value))),cols={};
   for(const [key,names] of Object.entries(sourceAliases)){const hits=titles.map((v,i)=>names.includes(v)?i+1:0).filter(Boolean);if(hits.length===1)cols[key]=hits[0];}
-  if(['party_pin','party','date','invoice','amount'].every(k=>cols[k]))return {header_row:r,cols};
+  if(['party_pin','party','date','invoice','amount'].every(k=>cols[k])){
+   const extra={};for(const [key,names] of Object.entries(extraAliases)){const hits=titles.map((v,i)=>names.includes(v)?i+1:0).filter(Boolean);if(hits.length===1)extra[key]=hits[0];}
+   return {header_row:r,cols,...(Object.keys(extra).length?{extra}:{})};
+  }
  }
  return null;
+}
+// A template downloaded from Nexus names its client's PIN above the headings. Returns the first PIN written there, or ''.
+export function templateClientPin(sheet,headerRow){
+ for(let r=1;r<headerRow;r++)for(let c=1;c<=Math.min(sheet.columnCount,20);c++){const hit=String(excelValue(sheet.getRow(r).getCell(c).value)??'').toUpperCase().match(/\b[A-Z]\d{9}[A-Z]\b/);if(hit)return hit[0];}
+ return '';
+}
+export function assertTemplateClient(sheet,headerRow,clientPin){
+ const pin=templateClientPin(sheet,headerRow),own=clean(clientPin).toUpperCase();
+ if(pin&&own&&pin!==own)fail(400,`This template was made for the client with PIN ${pin}, but the selected client is ${own}. Nothing was imported. Choose the right client, or download a template for this one.`);
 }
 export const purchaseUploadValues=(sheet,i,layout)=>{
  if(!layout)return Array.from({length:14},(_,j)=>excelValue(sheet.getRow(i).getCell(j+1).value));
@@ -72,7 +90,8 @@ export function purchaseUploadRows(sheet,profile){
  for(let i=(profile?.header_row||1)+1;i<=sheet.rowCount;i++){
   const values=purchaseUploadValues(sheet,i,layout);
   if(!values.slice(0,12).some(v=>clean(v))){ignored++;continue;}
-  rows.push({source_row:i,values});
+  const extra=layout?.extra?Object.fromEntries(Object.entries(layout.extra).map(([k,c])=>[k,clean(excelValue(sheet.getRow(i).getCell(c).value)).toUpperCase()]).filter(([,v])=>v&&optional(v)!=='')):null;
+  rows.push({source_row:i,values,...(extra&&Object.keys(extra).length?{extra}:{})});
  }
  if(rows.length>10000)fail(400,`This file contains ${rows.length.toLocaleString('en-US')} populated purchase rows. The limit is 10,000 per upload. Split the transactions into separate files, each keeping row 1 as the header.`);
  return {rows,ignored,derive_vat:!!layout};
@@ -155,8 +174,23 @@ export function normalizePurchaseUpload(values,rate,start,end,accounts=[],client
  const key=JSON.stringify([norm(row.invoice),norm(row.party_pin)||norm(row.party),line,purchaseLineRate(row)]);
  return {raw,row,issues,pending,key,route:null,category_code:null,narration:row.description||null};
 }
-export function validatedPurchaseRows(records,rate,start,end,accounts=[],clientMappings,amounts=false,priorInvoices=[]){
- const rows=records.map(({source_row,values})=>({source_row,...normalizePurchaseUpload(values,rate,start,end,accounts,clientMappings,amounts)}));
+// Buyer PIN: an invoice made out to someone else is not this client's purchase. CU number: one number belongs to one supplier invoice.
+function checkInvoiceIdentity(rows,clientPin){
+ const own=clean(clientPin).toUpperCase(),byCu=new Map();
+ for(const n of rows){
+  const x=n.extra;if(!x)continue;
+  for(const [k,label] of [['buyer_pin','Buyer PIN'],['cu_invoice','CU invoice number']])if(x[k]){n.row[k]=x[k];n.raw[label]=x[k];}
+  if(x.buyer_pin&&!PIN.test(x.buyer_pin))n.issues.push('Buyer PIN: enter a valid KRA PIN, or leave it blank.');
+  else if(x.buyer_pin&&own&&x.buyer_pin!==own)n.issues.push(`Buyer PIN: this invoice is made out to ${x.buyer_pin}, not to this client (${own}).`);
+  if(!x.cu_invoice)continue;
+  const invoice=norm(n.row.invoice)+'|'+n.row.party_pin,seen=byCu.get(x.cu_invoice);
+  if(seen&&seen!==invoice)n.issues.push('CU invoice number: the same number is already used by a different invoice in this file.');
+  else byCu.set(x.cu_invoice,invoice);
+ }
+}
+export function validatedPurchaseRows(records,rate,start,end,accounts=[],clientMappings,amounts=false,priorInvoices=[],clientPin=''){
+ const rows=records.map(({source_row,values,extra})=>({source_row,...(extra?{extra}:{}),...normalizePurchaseUpload(values,rate,start,end,accounts,clientMappings,amounts)}));
+ checkInvoiceIdentity(rows,clientPin);
  const checked=rows.filter(n=>!n.issues.length);
  const conflicts=creditDateConflicts(checked,[...checked.map(n=>n.row),...priorInvoices]);
  const byRow=new Map(checked.map(n=>[n.source_row,n]));
@@ -165,11 +199,11 @@ export function validatedPurchaseRows(records,rate,start,end,accounts=[],clientM
  }
  return {rows,conflicts};
 }
-export function purchaseUploadSummary(records,rate,start,end,accounts=[],clientMappings,amounts=false,routingMap=[],priorInvoices=[]){
+export function purchaseUploadSummary(records,rate,start,end,accounts=[],clientMappings,amounts=false,routingMap=[],priorInvoices=[],clientPin=''){
  const out={source_count:records.length,valid_count:0,rejected_count:0,pending_count:0,missing_vat_count:0,credit_count:0,rounded_count:0,mapping_hint_count:0,mapping_issue_count:0,mapping_issues:[],auto_map_count:0,suggested_count:0,review_count:0,review_rows:[],net:0,vat:0,gross:0,source_totals:{net:0,vat:0,gross:0,complete:true},pending_totals:{net:0,vat:0,gross:0},issues:[],pending_issues:[]};
  const figures={purchases:0,credits:0,adjusted:0};
- const {rows,conflicts}=validatedPurchaseRows(records,rate,start,end,accounts,clientMappings,amounts,priorInvoices),prior=[];
- out.unconfirmed_vat_count=0;out.calculated_vat_count=0;
+ const {rows,conflicts}=validatedPurchaseRows(records,rate,start,end,accounts,clientMappings,amounts,priorInvoices,clientPin),prior=[];
+ out.unconfirmed_vat_count=0;out.calculated_vat_count=0;out.generic_description_count=0;
  for(const n of rows){const {source_row}=n;if(n.row.amount<0)out.credit_count++;if(n.row.rounded_fields.length)out.rounded_count++;if(n.row.mapping_suggestion)out.mapping_hint_count++;if(n.row.mapping_suggestion_issue){out.mapping_issue_count++;if(out.mapping_issues.length<100)out.mapping_issues.push({row:source_row,reason:n.row.mapping_suggestion_issue});}
   for(const k of ['net','vat','gross']){const amount=n.row[k==='net'?'amount':k];if(amount===null)out.source_totals.complete=false;else out.source_totals[k]+=Math.round(amount*100);}
   if(n.issues.length){out.rejected_count++;if(out.issues.length<100)out.issues.push({row:source_row,reason:n.issues.join(' ')});continue;}
@@ -185,6 +219,7 @@ export function purchaseUploadSummary(records,rate,start,end,accounts=[],clientM
   else{out.review_count++;if(out.review_rows.length<100)out.review_rows.push({row:source_row,code:found.code,reason:found.reason});}
   if(n.pending.length){out.pending_count++;if(out.pending_issues.length<100)out.pending_issues.push({row:source_row,invoice:n.row.invoice,reason:n.pending.join(' ')});for(const k of ['net','vat','gross'])out.pending_totals[k]+=Math.round(n.row[k==='net'?'amount':k]*100);continue;}
   out.valid_count++;
+  if(genericPurchaseDescription(n.row.description))out.generic_description_count++;
   if(n.row.vat===null)out.missing_vat_count++;
   else if(n.row.vat_category==='Unconfirmed')out.unconfirmed_vat_count++;
   if(n.row.vat_basis==='Calculated from net and template VAT category')out.calculated_vat_count++;

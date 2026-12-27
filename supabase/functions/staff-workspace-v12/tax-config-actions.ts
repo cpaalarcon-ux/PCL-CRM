@@ -1,7 +1,7 @@
 import {fail,text,uuid,choice,revision} from './validation.mjs';
 import {syncClientDependencyTasks} from './dependency-tasks.ts';
 import {range,safeUrl,rateParameters,amount} from './suite-rules.mjs';
-import {taxTypes,testRate,validateProfile,registryParameters,dateString,keys,validateCanonicalRate,rateApprovalIssue,legalReviewStates,legalConfirmIssue} from './tax-registry.mjs';
+import {taxTypes,testRate,validateProfile,registryParameters,withholdingLabels,dateString,keys,validateCanonicalRate,rateApprovalIssue,legalReviewStates,legalConfirmIssue} from './tax-registry.mjs';
 import {one,leader,today} from './suite-actions.ts';
 import {taxTestingEnabled,testingAuthorizationIssue,stagingRates,preferredRates} from './testing-rates.mjs';
 import {turnoverWatch,trailingYear} from './turnover-watch.mjs';
@@ -69,7 +69,10 @@ export async function taxConfigAction(tx:any,a:any,p:any):Promise<any>{
   const old=p.rate_id?one(await tx`select * from erp_private.tax_rates where rate_id=${uuid(p.rate_id)} for update`):null;if(old){current(old,p);if(!['Draft','Testing'].includes(old.status))fail(400,'Approved versions cannot change. Create a new dated version.');if(old.legal_review_status==='Confirmed')fail(400,'The Tax Lead confirmation covers these figures. Create a new dated version to change them.');}
   const legalCitation=text(p.legal_citation||'',500,false),legalState=choice(p.legal_review_status||old?.legal_review_status||'Not required',legalReviewStates.filter(x=>x!=='Confirmed')),legalNote=text(p.legal_review_note||'',1000,false);
   if(legalState==='Pending'&&legalNote.length<10)fail(400,'Say what the Tax Lead still has to confirm (at least 10 characters).');
-  const merged={...old?.parameters,...p.parameters};const params=['PAYE','Individual income tax'].includes(type)?{...rateParameters(type,merged),period:type==='PAYE'?'Monthly':'Annual'}:registryParameters(type,merged);
+  // The form sends figures only. A withholding rule's payee residence and payment category come from its latest approved version.
+  const prior:any=type==='Withholding tax'?(await tx`select parameters from erp_private.tax_rates where rate_key=${key} and tax_type=${type} and status='Approved' and deleted_at is null order by effective_from desc limit 1`)[0]:null;
+  const labels=Object.fromEntries(withholdingLabels.filter((k:string)=>prior?.parameters?.[k]!=null).map((k:string)=>[k,prior.parameters[k]]));
+  const merged={...old?.parameters,...p.parameters,...labels};const params=['PAYE','Individual income tax'].includes(type)?{...rateParameters(type,merged),period:type==='PAYE'?'Monthly':'Annual'}:registryParameters(type,merged);
   validateCanonicalRate(key,type,params);
   if(JSON.stringify(params).length>5000)fail(400,'The rate configuration is too large.');
   if(old){const changed=await tx`update erp_private.tax_rates set rate_key=${key},tax_type=${type},label=${text(p.label,160)},effective_from=${from},effective_to=${to},parameters=${tx.json(params)},source_url=${url},source_note=${note},legal_citation=${legalCitation||null},legal_review_status=${legalState},legal_review_note=${legalState==='Pending'?legalNote:null},is_test=${p.is_test===true},status=${old.status==='Testing'?'Draft':old.status},testing_authorized_at=${old.status==='Testing'?null:old.testing_authorized_at},testing_authorization_note=${old.status==='Testing'?'':old.testing_authorization_note} where rate_id=${old.rate_id} returning rate_id`;if(!changed.length)fail(403,'This testing rule is not editable by your account.');}

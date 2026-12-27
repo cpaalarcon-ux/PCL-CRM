@@ -63,8 +63,17 @@ function monthKey(value,fallback){
  if(match){const m=Number(match[2]);return m>=1&&m<=12?`${match[1]}-${String(m).padStart(2,'0')}`:null;}
  const parsed=excelDate(raw);return parsed?parsed.slice(0,7):null;
 }
+// "Nil" says there were no sales; a blank cell says nobody has answered yet. Both used to look the same.
+const isNil=v=>/^(?:nil|none|no sales)$/i.test(clean(v));
+const salesAmount=v=>isNil(v)?0:money(v);
+// Output VAT is checked against the category rate. Totals of many invoices round, so half a percent (at least KES 1) is allowed.
+export function salesVatIssue(net,vat,rate){
+ const expected=Math.round(net*(rate==='16%'?16:rate==='8%'?8:0))/100;
+ if(Math.abs(vat-expected)<=Math.max(1,Math.abs(expected)*.005)+1e-9)return '';
+ return `output VAT ${vat.toFixed(2)} does not agree with ${rate} of net sales ${net.toFixed(2)} (expected about ${expected.toFixed(2)}). Correct the amount or the sales category.`;
+}
 export function salesTotals(sheets,start,end){
- const groups=[],issues=[],seen=new Map();let duplicates=0,source=0;
+ const groups=[],issues=[],seen=new Map(),blank=[];let duplicates=0,source=0;
  const hasSummary=sheets.some(s=>s.profile?.summary),hasDetail=sheets.some(s=>!s.profile?.summary);
  if(hasSummary&&hasDetail)return {groups,issues:['Choose category totals or detailed KRA sales sections. They cannot be added together.'],source_count:0,duplicate_count:0};
  for(const {sheet,profile} of sheets){
@@ -72,15 +81,26 @@ export function salesTotals(sheets,start,end){
   for(let i=profile.header_row+1;i<=sheet.rowCount;i++){
    const values=sheetValues(sheet,i);if(!values.some(v=>clean(v)))continue;
    const get=k=>profile.column_map[k]?values[profile.column_map[k]-1]:null,rate=profile.vat_category||rateCategory(get('vat_category'));if(profile.summary&&/^total$/i.test(clean(get('vat_category'))))continue;
-   source++;let net=money(get('amount')),vat=money(get('vat')),at=profile.summary?start:excelDate(get('date'));
+   if(profile.summary){
+    // A row with no figures at all: ignored outside the chosen period, asked about inside it.
+    const cells=['amount','vat','gross','credits','credit_net','credit_vat'].filter(k=>profile.column_map[k]).map(get);
+    if(!cells.some(v=>clean(v))){
+     const m=monthKey(get('month'),start.slice(0,7)===end.slice(0,7)?start.slice(0,7):null);
+     if(m&&(m<start.slice(0,7)||m>end.slice(0,7)))continue;
+     blank.push({month:m||'no month',rate:rate||'no category',row:i});continue;
+    }
+   }
+   const nilRow=profile.summary&&isNil(get('amount')),amount=k=>profile.summary?(nilRow&&!clean(get(k))&&profile.column_map[k]?0:salesAmount(get(k))):money(get(k));
+   source++;let net=amount('amount'),vat=amount('vat'),at=profile.summary?start:excelDate(get('date'));
    const fallbackMonth=start.slice(0,7)===end.slice(0,7)?start.slice(0,7):null,month=profile.summary?monthKey(get('month'),fallbackMonth):(at?at.slice(0,7):null);
    if(!rate||net===null||!month||month<start.slice(0,7)||month>end.slice(0,7)||(!profile.summary&&(!at||at<start||at>end))){issues.push(`${sheet.name} row ${i}: category, month, net amount or reporting date needs correction.`);continue;}
    if(profile.summary&&start.slice(0,7)!==end.slice(0,7)&&!get('month')){issues.push(`${sheet.name} row ${i}: add a Month value (YYYY-MM) for multi-month category totals.`);continue;}
    if(vat==null&&profile.derived_vat)vat=Math.round(net*(rate==='16%'?.16:rate==='8%'?.08:0)*100)/100;
    if(!profile.summary&&/credit/i.test(clean(get('document_type')))){net=-Math.abs(net);if(vat!=null)vat=-Math.abs(vat);}
-   const gross=profile.net_only?(vat==null?null:Math.round((net+vat)*100)/100):money(get('gross')),creditNet=profile.net_only?0:money(get('credit_net')),creditVat=profile.net_only?0:money(get('credit_vat')),genericCredits=profile.net_only?0:money(get('credits'));
+   const gross=profile.net_only?(vat==null?null:Math.round((net+vat)*100)/100):amount('gross'),creditNet=profile.net_only?0:amount('credit_net'),creditVat=profile.net_only?0:amount('credit_vat'),genericCredits=profile.net_only?0:amount('credits');
    if(profile.summary&&(genericCredits==null||creditNet==null||creditVat==null||Math.abs(genericCredits-creditNet-creditVat)>.01))issues.push(`${sheet.name} row ${i}: enter Credits and split it exactly between Credit notes net and Credit notes VAT.`);
    if(vat==null||profile.summary&&gross==null||['0%','Exempt'].includes(rate)&&vat!==0||net*vat<0||gross!=null&&Math.abs(gross-net-vat)>.01||creditNet!=null&&creditNet<0||creditVat!=null&&creditVat<0||['0%','Exempt'].includes(rate)&&creditVat){issues.push(`${sheet.name} row ${i}: gross, VAT or credit values are missing or inconsistent with the category.`);continue;}
+   const vatIssue=profile.summary&&!profile.net_only?salesVatIssue(net,vat,rate):'';if(vatIssue){issues.push(`${sheet.name} row ${i}: ${vatIssue}`);continue;}
    if(profile.column_map.credit_net&&creditNet==null||profile.column_map.credit_vat&&creditVat==null){issues.push(`${sheet.name} row ${i}: enter a numeric value, including 0, in both credit-note columns.`);continue;}
    const key=profile.summary?`${month}|${rate}`:JSON.stringify([clean(get('invoice')).toUpperCase(),clean(get('party_pin')).toUpperCase(),rate,month]),fingerprint=JSON.stringify([net,vat,at,gross,creditNet,creditVat]);
    if(seen.has(key)){if(profile.summary)issues.push(`${sheet.name} row ${i}: ${rate} appears more than once for ${month}. Use one category row per month.`);else if(seen.get(key)===fingerprint)duplicates++;else issues.push(`${sheet.name} row ${i}: conflicting duplicate reference.`);continue;}seen.set(key,fingerprint);
@@ -93,10 +113,12 @@ export function salesTotals(sheets,start,end){
   }
  }
  for(const g of groups){for(const k of ['net','vat','credit_net','credit_vat'])g[k]/=100;g.file_credit_net=(g.file_credit_net||0)/100;g.file_credit_vat=(g.file_credit_vat||0)/100;g.generic_credits=(g.generic_credits||0)/100;g.gross=Math.round((g.net+g.vat)*100)/100;}
- if(!source)issues.push('No sales values found.');
+ const blankMonths=[...new Set(blank.map(b=>b.month))].sort();
+ for(const m of blankMonths)issues.push(`${m}: no figures for ${blank.filter(b=>b.month===m).map(b=>`${b.rate} (row ${b.row})`).join(', ')}. Enter the amounts, or type Nil in Net sales if there were no sales.`);
+ if(!source&&!blank.length)issues.push('No sales values found.');
  if(groups.length){
   const months=[...new Set(groups.map(g=>g.month))];
-  if(hasSummary)for(const ym of months)for(const rate of rateGroups)if(!groups.some(g=>g.month===ym&&g.vat_category===rate))issues.push(`Add a ${rate} row for ${ym}; enter 0 where there were no sales.`);
+  if(hasSummary)for(const ym of months)for(const rate of rateGroups)if(!groups.some(g=>g.month===ym&&g.vat_category===rate)&&!blank.some(b=>b.month===ym&&b.rate===rate))issues.push(`Add a ${rate} row for ${ym}; enter 0 where there were no sales.`);
   // Downstream month reports and journals use one stable row per VAT category,
   // including zero categories, whether the upload is a summary or invoice detail.
   for(const ym of months)for(const rate of rateGroups)if(!groups.some(g=>g.month===ym&&g.vat_category===rate))groups.push({month:ym,vat_category:rate,net:0,vat:0,gross:0,credit_net:0,credit_vat:0,file_credit_net:0,file_credit_vat:0,generic_credits:0,source_rows:0});

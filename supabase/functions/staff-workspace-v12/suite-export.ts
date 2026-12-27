@@ -72,7 +72,7 @@ export async function suiteExport(tx:any,a:any,p:any,storage:any){
    return {name,mime,base64:base64(bytes)};
   }
   const statusText=testing?'TESTING — NOT FOR FILING':c.status==='Filed'?'ERP filing status recorded — confirm the KRA acknowledgment in the linked task':locked?'Manager-reviewed working pack — complete the current KRA return separately':c.status==='Submitted'?'Submitted for internal review':'Draft — complete the preparation and review';
-  const formName=kraForm(c.kind,profile),summary=Object.entries(calculated).filter(([,v])=>!Array.isArray(v)).map(([k,v])=>[k,clean(v)]),sheets:any[]=[
+  const formName=kraForm(c.kind,profile),movement=(calculated as any).credit_movement,summary=[...Object.entries(calculated).filter(([k,v])=>!Array.isArray(v)&&k!=='credit_movement').map(([k,v])=>[k,clean(v)]),...(movement?[['Credit brought forward',movement.opening],['Credit used this period',movement.used],['Credit added this period',movement.added],['Credit moving to the next period',movement.closing],...(movement.left_out?[['Credit left out',`${movement.left_out}: ${movement.left_out_reason}`]]:[])]:[])],sheets:any[]=[
    ['Start Here',['Read before using this pack','Instruction'],[
     ['Purpose','Staff working pack to prepare and review figures for the applicable KRA obligation.'],
     ['Important','This workbook/PDF is not an official KRA return, submission file, or filing receipt. Do not upload this pack to iTax unless KRA specifically accepts this format.'],

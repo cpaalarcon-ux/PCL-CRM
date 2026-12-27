@@ -7,7 +7,7 @@ import {statementBank,bankRegister} from './bank-accounts.ts';
 import {applyBankRules} from './bank-lines.ts';
 import {reconcileStatement} from './bank-statement.mjs';
 import {detectImportProfile,profilePurchase} from './import-profiles.mjs';
-import {purchaseUploadProfile,purchaseUploadRows,purchaseUploadHeaders,purchaseUploadRates,purchaseDisplayValues,purchasePendingMatch,purchaseUploadId,purchaseReference,purchaseLineRate,purchaseDifferentRate,purchaseSamePeriod,purchaseMonthOf,validatedPurchaseRows,purchaseUploadSummary,importRowRange} from './purchase-upload.mjs';
+import {assertTemplateClient,purchaseUploadProfile,purchaseUploadRows,purchaseUploadHeaders,purchaseUploadRates,purchaseDisplayValues,purchasePendingMatch,purchaseUploadId,purchaseReference,purchaseLineRate,purchaseDifferentRate,purchaseSamePeriod,purchaseMonthOf,validatedPurchaseRows,purchaseUploadSummary,importRowRange} from './purchase-upload.mjs';
 import {pendingPurchases} from './purchase-pending.ts';
 import {compareEtimsPurchases,etimsReviewAction} from './etims-comparison.ts';
 import {creditNoteReviewAction} from './credit-note-review.ts';
@@ -176,6 +176,7 @@ export async function workbookAction(tx:any,a:any,p:any,storage:any):Promise<any
  if(sheet.columnCount>80||sheet.rowCount>20000)fail(400,'Split the worksheet into at most 80 columns and 20,000 rows.');
  const standard=purchaseUploadProfile(sheet,p.upload_format===purchaseUploadId),standardData=standard?purchaseUploadRows(sheet,standard):null;
  const purchaseAccounts=await tx`select code,name,route,category_code,status,is_legacy from erp_private.account_catalog order by code`,purchaseClientMappings=standard?await tx`select erp_account_code,effective_from,effective_to,status from erp_private.client_account_mappings where client_id=${project.client_id} and status in ('Active','Draft') order by erp_account_code,effective_from`:[],purchaseRoutingMap=standard?await tx`select module,routing_code,item_code,erp_account_code,effective_from,effective_to,status from erp_private.client_routing_map where client_id=${project.client_id} and module='Purchases' and status='Active'`:[];
+ if(standard?.source_layout)assertTemplateClient(sheet,standard.header_row,project.kra_pin);
  const template=standard?null:detectTemplate(sheet),profile=standard||detectImportProfile(sheet);
  const rates=standard?.rates||purchaseUploadRates;
  const amounts=standard?.amounts||standardData?.derive_vat||false;
@@ -188,7 +189,7 @@ export async function workbookAction(tx:any,a:any,p:any,storage:any):Promise<any
  const previewTotal=standard?standardData.rows.length:Math.max(0,(block?.last_row||sheet.rowCount)-header),previewOffset=Math.max(0,Math.min(previewTotal,Math.trunc(Number(p.preview_offset)||0))),previewPageSize=standard?10:200;
  await tx`insert into erp_private.document_access_events(document_id,actor_auth_id,action) values(${d.document_id},${a.auth_user_id},'DOWNLOAD')`;
  if(p.action==='workbook_preview')return {client_id:project.client_id,client_name:project.company_name,client_pin:project.kra_pin,bank_accounts:(await bankRegister(tx,project.client_id)).filter((b:any)=>b.status==='Active'),document_id:d.document_id,project_id:d.project_id,sheets,sheet_name:sheet.name,header_row:header,headers:standard?purchaseUploadHeaders:block?.headers||(header===0?Array.from({length:sheet.columnCount},(_,i)=>'Column '+(i+1)):values(header)),import_profile:profile,source_inventory:sourceInfo.inventory||null,source_adapter:sourceInfo.adapter||'XLSX',template:template?{...template,selected:block}:null,
-  standard_purchase:standard?{id:purchaseUploadId,template_version:profile.version,source_layout:!!standard.source_layout,header_row:standard.header_row,rates,itax:amounts==='itax',net_template:amounts==='net-template',ignored_count:standardData.ignored,approved_client_account_count:new Set(purchaseClientMappings.map((m:any)=>m.erp_account_code)).size,summary:p.vat_category&&p.period_start&&p.period_end?purchaseUploadSummary(standardData.rows,choice(p.vat_category,rates),date(p.period_start),date(p.period_end),purchaseAccounts,purchaseClientMappings,amounts,purchaseRoutingMap,await matchingPurchases(tx,project.client_id,standardData.rows.map(n=>n.values[10]))):null}:null,
+  standard_purchase:standard?{id:purchaseUploadId,template_version:profile.version,source_layout:!!standard.source_layout,header_row:standard.header_row,rates,itax:amounts==='itax',net_template:amounts==='net-template',ignored_count:standardData.ignored,approved_client_account_count:new Set(purchaseClientMappings.map((m:any)=>m.erp_account_code)).size,summary:p.vat_category&&p.period_start&&p.period_end?purchaseUploadSummary(standardData.rows,choice(p.vat_category,rates),date(p.period_start),date(p.period_end),purchaseAccounts,purchaseClientMappings,amounts,purchaseRoutingMap,await matchingPurchases(tx,project.client_id,standardData.rows.map(n=>n.values[10])),project.kra_pin):null}:null,
   preview_total:previewTotal,preview_offset:previewOffset,preview_page_size:previewPageSize,
   preview:standard?standardData.rows.slice(previewOffset,previewOffset+previewPageSize).map(r=>({row:r.source_row,values:r.values,display_values:purchaseDisplayValues(r.values)})):Array.from({length:Math.min(previewPageSize,previewTotal-previewOffset)},(_,i)=>({row:header+previewOffset+i+1,values:values(header+previewOffset+i+1).slice(0,block?.headers.length||sheet.columnCount)})),categories:allCategories};
  if((standard||['text/csv','application/zip'].includes(d.mime_type))&&p.confirmed_client_id!==project.client_id)fail(400,'Confirm the legal client before committing this source.');
@@ -228,7 +229,7 @@ export async function workbookAction(tx:any,a:any,p:any,storage:any):Promise<any
  let source=0,added=0,duplicates=0;const rejected:any[]=[],parsed:any[]=[];
  const canonical=(r:any)=>JSON.stringify(Object.fromEntries(Object.entries(r).filter(([k])=>!template&&!standard||['date','invoice','party','party_pin','line_id','description','customs_entry','amount','vat','purchase_type','original_invoice','original_invoice_date'].includes(k)||standard&&k==='vat_category').sort(([a],[b])=>a.localeCompare(b))));
  let ignored=standard?standardData.ignored:0;
- const validated=standard?validatedPurchaseRows(standardData.rows,selectedRate,start,end,purchaseAccounts,purchaseClientMappings,amounts,await matchingPurchases(tx,project.client_id,standardData.rows.map(n=>n.values[10]))):null;
+ const validated=standard?validatedPurchaseRows(standardData.rows,selectedRate,start,end,purchaseAccounts,purchaseClientMappings,amounts,await matchingPurchases(tx,project.client_id,standardData.rows.map(n=>n.values[10])),project.kra_pin):null;
  const bySource=new Map(validated?.rows.map(n=>[n.source_row,n]));
  const sourceRows=standard?standardData.rows:Array.from({length:last-first+1},(_,offset)=>{
   const i=first+offset;return {source_row:i,values:template?templateRow(sheet,i,template,block):values(i)};

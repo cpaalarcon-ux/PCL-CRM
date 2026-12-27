@@ -62,7 +62,7 @@ test('Amendments: numbered, linked, one at a time, only from a filed return, ori
  const read=f=>fs.readFileSync(path.join(root,f),'utf8');
  const srv=read('supabase/functions/staff-workspace-v12/tax-review-actions.ts');
  assert.match(srv,/p\.action==='tax_amend'/);assert.match(srv,/target\.status!=='Filed'/);assert.match(srv,/amendment_no>\$\{target\.amendment_no\}/);assert.match(srv,/return_tied:false,eligibility_confirmed:false/,'approvals and tie-out start again');
- assert.match(srv,/order by ends_on desc, amendment_no desc/,'carry-forward uses the latest version of the previous period');
+ assert.match(srv,/erp_private\.tax_previous_credit\(/);assert.match(read('supabase/migrations/20270122100000_tax_credit_carry.sql'),/ORDER BY e\.stage,e\.ends_on DESC,e\.same_project DESC,e\.amendment_no DESC/,'carry-forward uses the latest version of the previous period');
  assert.match(read('supabase/functions/staff-workspace-v12/period-import-actions.ts'),/order by amendment_no desc/);
  assert.match(read('supabase/functions/staff-workspace-v12/suite-actions.ts'),/amendment_no,amends_case_id/);
  const ui=read('staff-suite.mjs');

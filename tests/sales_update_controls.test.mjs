@@ -17,9 +17,10 @@ test('the downloadable sales CSV is recognised by the production sales import pr
  assert.match(salesTotals([{sheet:read.sheet,profile}],'2026-11-01','2026-11-06').issues.join(' '),/No sales values found/);
 });
 
-test('the sales screen links to the same controlled file and separates source and coverage inputs',()=>{
+test('the sales screen offers the controlled fill-in templates and separates source and coverage inputs',()=>{
  const ui=fs.readFileSync(new URL('../staff-period-imports.mjs',import.meta.url),'utf8'),css=fs.readFileSync(new URL('../staff-pilot.css',import.meta.url),'utf8');
- assert.match(ui,/href="\/outputs\/sales-update-v1\/Sales_Update_Template\.csv" download/);
+ // The fixed CSV link became a template prepared for the client and months chosen (period_import_template).
+ assert.match(ui,/\['sales_net','Sales · net amounts, VAT calculated'\],\['sales_totals','Sales · net, VAT, gross and credit notes'\]/);assert.match(ui,/action:'period_import_template'/);
  assert.match(ui,/select\('source_type','Sales source \*'/);
  assert.match(ui,/Reporting period starts \*/);assert.match(ui,/Reporting period ends \*/);
  assert.match(ui,/Weekly and month-to-date updates are comparison-only/);

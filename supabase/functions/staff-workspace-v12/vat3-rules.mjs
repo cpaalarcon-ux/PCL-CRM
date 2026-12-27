@@ -109,11 +109,3 @@ export function vatAccountingReconciliationIssues({rows,result,inputs}){
  const reviewed=(rows||[]).filter(r=>r.approved_for_return===true&&['Sales','Purchases','Expenditure'].includes(r.dataset));
  return vat3Schedules({rows:reviewed,result,inputs}).issues.map(issue=>'Internal VAT reconciliation: '+issue);
 }
-
-// A Submitted return's carry-forward, shown as pending only while no Locked or Filed return exists to supply the opening credit. It never enters the calculation.
-export function pendingVatCredit(previousLockedOrFiled,submitted,dateText){
- if(previousLockedOrFiled||!submitted)return null;
- const amt=Math.round(Number(submitted.result?.carry_forward||0)*100)/100;
- if(!(amt>0))return null;
- return {amount:amt,from_ends_on:dateText(submitted.ends_on),status:'Submitted',counted:false,note:"Shown for information. It becomes this period's opening credit when the earlier return is locked or filed."};
-}
