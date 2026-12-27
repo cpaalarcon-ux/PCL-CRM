@@ -5,7 +5,7 @@ import {settingsHubAction,openOwners} from './settings-hub-actions.ts';
 import {taxConfigAction} from './tax-config-actions.ts';
 import {accountingAction} from './accounting-actions.ts';
 import {statementMapAction} from './annual-pack.ts';
-import {testRate,rateApprovalIssue,taxSourceIssue,validateCanonicalRate,registryParameters} from './tax-registry.mjs';
+import {taxTypes,testRate,rateApprovalIssue,taxSourceIssue,validateCanonicalRate,registryParameters} from './tax-registry.mjs';
 import {rateParameters} from './suite-rules.mjs';
 import {MAX_BATCH} from './statement-review-rules.mjs';
 
@@ -34,7 +34,9 @@ function taxBlock(r:any,staffId:string,approved:any[],totReady:boolean){
  }catch(error:any){if(error?.status===400)return error.message;throw error;}
  return '';
 }
-async function approvalGroups(tx:any,a:any,canTax:boolean,details=false){
+// The taxes this person may approve rules for: every tax for a Partner; the named taxes, in their dates, for a Tax Lead.
+const approverTaxes=async(tx:any)=>new Set<string>((await tx`select t from unnest(${tx.array(taxTypes)}::text[]) t where erp_private.tax_rules_approver_for(t)`).map((r:any)=>r.t));
+async function approvalGroups(tx:any,a:any,taxes:Set<string>,details=false){
  const [permissions,rates,chart,review,tot]=await Promise.all([
   tx`select right_code from erp_private.staff_right_restrictions where staff_id=${a.staff_id} and right_code=any(${tx.array(['settings.approve','acct.setup','fs.map'])}::text[])`,
   tx`select rate_id,rate_key,tax_type,label,effective_from,effective_to,parameters,source_url,source_note,legal_citation,legal_review_status,legal_review_reference,created_by,erp_private.staff_name(created_by) prepared_by,revision,status,is_test from erp_private.tax_rates where deleted_at is null and status in ('Draft','Testing') order by tax_type,rate_key,effective_from`,
@@ -61,7 +63,7 @@ async function approvalGroups(tx:any,a:any,canTax:boolean,details=false){
    const versions=approvedByKey.get(r.rate_key)||[],period=taxPeriod(r);
    const current=versions.find(x=>x.effective_from<=dateToday&&x.effective_to>=dateToday);
    const previous=versions.find(x=>x.effective_to<period.effective_from);
-   const reason=boardIssue||(!canTax?'Only a Partner, or a Manager named as a Tax Lead, can approve tax rules.':taxBlock(r,a.staff_id,versions,totReady));
+   const reason=boardIssue||(!taxes.has(r.tax_type)?(taxes.size?'You are not named as a Tax Lead for this tax.':'Only a Partner, or a Manager named as a Tax Lead, can approve tax rules.'):taxBlock(r,a.staff_id,versions,totReady));
    return {id:String(r.rate_id),revision:r.revision,label:r.label,code:r.rate_key,kind:r.tax_type,...period,parameters:r.parameters||{},
     comparison:current||previous||null,comparison_label:current?'Current approved figures':'Previous approved figures',
     source_url:r.source_url||'',source_note:r.source_note||'',source_issue:taxSourceIssue(r.source_url,r.source_note),legal_citation:r.legal_citation||'',
@@ -117,8 +119,7 @@ function itemFailure(status:number,message:string,queue_key:string,id:string){
  try{fail(status,message);}catch(error:any){throw Object.assign(error,{approval_item:{queue_key,id}});}
 }
 async function prepareBatch(tx:any,a:any,selections:any[]){
- const canTax=!!(await tx`select erp_private.tax_rules_approver() as ok`)[0]?.ok;
- const cards=await approvalGroups(tx,a,canTax,true);
+ const cards=await approvalGroups(tx,a,await approverTaxes(tx),true);
  return selections.map(selection=>{
   const card=cards.find(c=>c.key===selection.queue_key);
   const byId=new Map<string,any>(approvalItems(card).map((item:any)=>[item.id,item]));
@@ -172,8 +173,7 @@ export async function settingsOwnerAction(tx:any,a:any,p:any):Promise<any>{
  if(act==='settings_approval_items_read'){
   const keys=Array.isArray(p.queue_keys)?[...new Set(p.queue_keys.map((x:any)=>String(x)))]:[];
   if(!keys.length||keys.length>3||keys.some((k:string)=>!Object.hasOwn(BULK_TYPES,k)))fail(400,'Choose one or more supported approval groups. Refresh the dashboard.');
-  const canTax=!!(await tx`select erp_private.tax_rules_approver() as ok`)[0]?.ok;
-  const all=await approvalGroups(tx,a,canTax,true);
+  const all=await approvalGroups(tx,a,await approverTaxes(tx),true);
   return {groups:all.filter((g:any)=>keys.includes(g.key)),max_batch:MAX_BATCH};
  }
  if(act==='settings_approval_batch_approve'){
@@ -226,7 +226,7 @@ export async function settingsOwnerAction(tx:any,a:any,p:any):Promise<any>{
  }
  // settings_approvals_read: what waits, by action type and for this user. The setting's own handlers still decide the final approval.
  const hub=await settingsHubAction(tx,a,{action:'settings_hub_read'});
- const canTax=!!(await tx`select erp_private.tax_rules_approver() as ok`)[0]?.ok;
+ const taxes=await approverTaxes(tx),canTax=taxes.size>0;
  const me=(await tx`select erp_private.staff_name(${a.staff_id}) as n`)[0]?.n||null;
  const reg=(await tx`select erp_private.settings_register() as r`)[0]?.r,t=today();
  const ownerBy=new Map((await openOwners(tx)).map((o:any)=>[o.section_key,o.owner_role]));
@@ -242,7 +242,7 @@ export async function settingsOwnerAction(tx:any,a:any,p:any):Promise<any>{
  // Renewals: authorisations, policy reviews and rule periods that end within 60 days or have already lapsed, oldest first, each with its owner and the record to open.
  const renewals=buildOverview(Array.isArray(reg)?reg:[],[],t).expiring.map((e:any)=>{const key=(AREA_SECTION as any)[e.area]||null,role=key?ownerRole(key):null;return {...e,owner_label:role?roleLabel(role):''};});
  const scopes=[...new Set(records.map((r:any)=>r.scope).filter((s:string)=>s!=='Firm-wide'))].sort();
- const actionGroups=await approvalGroups(tx,a,canTax);
+ const actionGroups=await approvalGroups(tx,a,taxes);
  const otherQueues=queues.filter((q:any)=>q.needs_my_action&&!Object.hasOwn(BULK_TYPES,q.key));
  const counted=new Set([...Object.keys(BULK_TYPES),...otherQueues.map((q:any)=>q.key)]);
  const actionableTotal=actionGroups.reduce((n:number,g:any)=>n+Number(g.actionable_count||0),0)
