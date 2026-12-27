@@ -2,7 +2,7 @@ import {sectionForSuiteAction} from './staff-section-data.mjs';
 import {createFollowupsUI} from './staff-communication-followups.mjs?v=3';
 import {AREA_NAMES as NAV_NAMES} from './staff-nav.mjs?v=20261211-people-v1&codes=1';
 import {workspaceRecordMatches} from './staff-workspace-navigation.mjs?v=20261125-v1&tax=1';
-import {canUseAction} from './staff-action-rights.mjs?v=20261227-followup&vat=1';
+import {canUseAction} from './staff-action-rights.mjs?v=20261227-followup&vat=2';
 import {formatDay} from './invoice-narration.mjs?v=20261107-annualpack-v3';
 import {createInvoiceForm} from './staff-invoice-form.mjs?v=20261227-copy';
 import {createClientAccountsUI,METHODS as PAYMENT_METHODS} from './staff-client-accounts.mjs?v=20261227-followup';
@@ -168,7 +168,7 @@ export function createSuiteUI(ctx){
  let taxArea=null,taxAreaLoad=null;
  function prepareTaxArea(){
   if(taxArea)return Promise.resolve(taxArea);
-  taxAreaLoad??=import('./staff-tax-area.mjs?v=20261217-taxarea-v11').then(({createTaxAreaUI})=>{
+  taxAreaLoad??=import('./staff-tax-area.mjs?v=20261217-taxarea-v12').then(({createTaxAreaUI})=>{
    taxArea=createTaxAreaUI({
     request,esc,button,clientOptions,firm:ctx.firm,onRouteChange:ctx.saveTaxLocation,
     canPrepare:()=>d().me.category_code!=='INTERN',canAmend:leader,
