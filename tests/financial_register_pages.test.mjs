@@ -29,6 +29,10 @@ test('invoice pages merge historical records, apply RLS before counting, and kee
    insert into erp_private.invoice_credit_notes values ('Submitted','${firm}',null,'${firm}','${firm}');
    insert into erp_private.prior_billing_documents values (md5('history')::uuid,current_date,'INV%_History',current_date-1,100,'${firm}','${firm}','Invoice');
    insert into erp_private.prior_billing_receipts values (20,current_date,'${firm}','${firm}');
+   alter table erp_private.invoices add column net_amount numeric;
+   alter table erp_private.prior_billing_documents add column net_amount numeric;
+   update erp_private.invoices set net_amount=80;
+   update erp_private.prior_billing_documents set net_amount=80;
    create role test_finance_reader;
    grant usage on schema erp_private to test_finance_reader;
    grant select on all tables in schema erp_private to test_finance_reader;
@@ -48,7 +52,14 @@ test('invoice pages merge historical records, apply RLS before counting, and kee
   assert.equal(new Set([...first.rows,...next.rows].map(row=>row.id)).size,31);
   assert.ok([...first.rows,...next.rows].some(row=>row.historical));
   assert.deepEqual(next.summary,first.summary);
-  assert.deepEqual(first.summary,{outstanding:2920,openCount:31,overdue:2920,overdueCount:31,drafts:0,awaitingCheck:1,received:30});
+  assert.deepEqual(first.summary,{postedGross:3100,billedNetYtd:2480,outstanding:2920,openCount:31,overdue:2920,overdueCount:31,drafts:0,awaitingCheck:1,received:30});
+  const summaryOnly=await readFinanceInvoicePage(sql,{...options,page:0,summaryOnly:true});
+  assert.equal(summaryOnly.rows.length,0);
+  assert.deepEqual(summaryOnly.summary,first.summary,'Home and register must use the same balances');
+  await db.exec('reset role; update erp_private.prior_billing_documents set net_amount=null; set role test_finance_reader;');
+  const incomplete=await readFinanceInvoicePage(sql,{...options,page:0,summaryOnly:true});
+  assert.equal(incomplete.summary.billedNetYtd,null,'missing historical net amount must not be guessed');
+  assert.equal(incomplete.summary.outstanding,first.summary.outstanding);
   const limited=await readFinanceInvoicePage(sql,{...options,page:0,firm,query:'Foreign',prior:false,receipts:false,credits:false});
   assert.equal(limited.total,0);
   assert.equal(limited.summary.openCount,30);

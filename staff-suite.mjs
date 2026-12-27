@@ -41,7 +41,7 @@ import {createDocumentReviewUI} from './staff-document-review.mjs?v=20261110-tax
 import {createClientSupportUI} from './staff-client-support.mjs?v=20261111-physfile-v1&followups=1';
 import {licencesSection,licenceFormFields} from './staff-licences.mjs?v=20261110-taxrole-v3';
 import {createTaxConfigUI} from './staff-tax-config.mjs?v=20261119-fixes-v1&rev=20261119-legal&review=20261122-v1&starter=20261211-historical-vat&self-approval=1&sept=1&vatapp=1';
-import {financeSummary,clientRecipients,shareMessage,mailtoLink,whatsappLink,whatsappNumber,pdfFromBase64,downloadBlob,printBlob,canSharePdf,sharePdf} from './staff-finance-records.mjs?v=20261215-records-v1';
+import {financeSummary,clientRecipients,shareMessage,mailtoLink,whatsappLink,whatsappNumber,pdfFromBase64,downloadBlob,printBlob,canSharePdf,sharePdf} from './staff-finance-records.mjs?v=20261222-records-v2';
 import {pdfFromDefinition} from './staff-list-pdf.mjs?v=2';
 import {defaultTaxReportingPeriod,suggestedKraDueDate} from './staff-tax-period-defaults.mjs?v=20261110-taxrole-v3';
 const suitePermissions={
@@ -162,10 +162,14 @@ export function createSuiteUI(ctx){
  let taxArea=null,taxAreaLoad=null;
  function prepareTaxArea(){
   if(taxArea)return Promise.resolve(taxArea);
-  taxAreaLoad??=import('./staff-tax-area.mjs?v=20261217-taxarea-v9').then(({createTaxAreaUI})=>{
+  taxAreaLoad??=import('./staff-tax-area.mjs?v=20261217-taxarea-v10').then(({createTaxAreaUI})=>{
    taxArea=createTaxAreaUI({
     request,esc,button,clientOptions,firm:ctx.firm,onRouteChange:ctx.saveTaxLocation,
     canPrepare:()=>d().me.category_code!=='INTERN',canAmend:leader,
+    // The client tax report uses the same print, email, WhatsApp and Communications steps as invoices and receipts.
+    reportOutputs:{toBlob:pdfFromBase64,print:printBlob,download:downloadBlob,canShare:canSharePdf,
+     send:async(channel,r)=>{await ctx.ensureWorkspaceSection?.('contact_register');sendShare(r,channel);},
+     share:async(r,file)=>{const m=shareMessage(r.messageKind,{...r.text,money});try{await sharePdf(file.blob,file.fileName,{title:m.subject,text:m.body});}catch(error){if(error?.name!=='AbortError')throw Error('This device could not share the PDF. Use Email or WhatsApp instead.');}}},
     canLink:()=>!['INTERN','ADMIN'].includes(d().me.category_code)&&suiteAllowed('tax-payment-link'),
     canPenalty:()=>!['INTERN','ADMIN'].includes(d().me.category_code)&&suiteAllowed('tax-penalty-create'),
     prepare:async period=>{
@@ -196,7 +200,7 @@ export function createSuiteUI(ctx){
  const invBalance=i=>round(Math.max(0,Number(i.total_amount)-Number(i.paid_amount||0)-Number(i.credited_amount||0)-Number(i.written_off_amount||0)));
  const reviewNote=i=>i.status!=='Draft'?'':i.review_stage==='Submitted'?`<small>Submitted by ${esc(staffName(i.submitted_by))}</small>`:i.review_stage==='Checked'?`<small>Checked by ${esc(staffName(i.checked_by))}${i.review_override_reason?' (Partner override recorded)':''}</small>`:i.return_note?`<small class="error">Returned: ${esc(i.return_note)}</small>`:'';
  const managerCanIssue=(c,inv)=>d().me.category_code==='MANAGER'&&c.status==='Submitted'&&c.reason_code==='Fee agreed down'&&c.prepared_by!==d().me.staff_id&&String(c.reason||'').trim().length>=10&&Number(c.net_amount)<=round(Number(inv.net_amount||0)*Number(d().firms.find(f=>f.firm_id===c.firm_id)?.manager_discount_limit_pct??5)/100);
- const canReset=i=>financeWrite()&&partner()&&i.status==='Posted'&&!i.etims&&Number(i.paid_amount)===0&&!Number(i.credited_amount||0)&&!i.has_active_credit_note&&!(s().credit_notes||[]).some(c=>c.invoice_id===i.invoice_id&&c.status!=='Void')&&!!d().firms.find(f=>f.firm_id===i.firm_id)?.allow_invoice_reset_to_draft;
+ const canReset=i=>financeWrite()&&partner()&&i.status==='Posted'&&!i.etims&&Number(i.paid_amount)===0&&!Number(i.credited_amount||0)&&!Number(i.written_off_amount||0)&&!i.has_active_credit_note&&!(s().credit_notes||[]).some(c=>c.invoice_id===i.invoice_id&&c.status!=='Void')&&!!d().firms.find(f=>f.firm_id===i.firm_id)?.allow_invoice_reset_to_draft;
  const invoiceStage=i=>i.status==='Draft'&&i.review_stage&&i.review_stage!=='Draft'?i.review_stage:i.status;
  const invoiceActions=i=>(financeWrite()&&i.status==='Draft'&&(i.review_stage||'Draft')==='Draft'?button('invoice-edit','Edit draft',i.invoice_id)+button('invoice-submit','Submit for check',i.invoice_id):'')+(financeWrite()&&i.status==='Draft'&&i.review_stage==='Submitted'?button('invoice-check','Check / return',i.invoice_id):'')+(financeWrite()&&i.status==='Draft'&&i.review_stage==='Checked'?button('invoice-post','Post',i.invoice_id)+button('invoice-return','Return to draft',i.invoice_id):'')+(financeWrite()&&i.status==='Posted'&&invBalance(i)>0?button('payment-new','Record payment',i.invoice_id):'')+(financeWrite()&&i.status==='Posted'&&invBalance(i)>0?button('credit-new','Credit note',i.invoice_id):'')+(financeWrite()&&i.status==='Posted'&&invBalance(i)>0&&creditTotal(i)>0?button('advance-apply',`Apply advance (${money(creditTotal(i))})`,i.invoice_id):'')+(financeWrite()&&i.status==='Posted'&&!i.etims?button('etims-record','Record eTIMS number',i.invoice_id):'')+((canReset(i)?button('invoice-reset','Reset to draft',i.invoice_id):'')+(partner()&&financeWrite()&&i.status==='Posted'&&invBalance(i)>0?button('invoice-writeoff','Write off balance',i.invoice_id):''))+(financeWrite()&&i.status!=='Void'?button('invoice-void','Void',i.invoice_id,'class="danger"'):'');
  const creditActions=(c,inv)=>(financeWrite()&&c.status==='Draft'?button('credit-edit','Edit draft',c.credit_note_id)+button('credit-submit','Submit',c.credit_note_id):'')+(partner()&&c.status==='Submitted'?button('credit-issue','Issue',c.credit_note_id)+button('credit-return','Return to draft',c.credit_note_id):managerCanIssue(c,inv)?button('credit-issue','Issue (discount within your limit)',c.credit_note_id):'')+(financeWrite()&&c.status==='Issued'&&!c.etims_credit_note_no?button('credit-etims','Record eTIMS number',c.credit_note_id):'')+(partner()&&['Draft','Submitted'].includes(c.status)||partner()&&c.status==='Issued'&&!c.etims_credit_note_no?button('credit-void','Void',c.credit_note_id,'class="danger"'):'');
@@ -781,8 +785,11 @@ export function createSuiteUI(ctx){
  // Email and WhatsApp: the ERP prepares the message and the PDF and opens the staff member's own app. Once they
  // confirm it went, the send is recorded in Communications (outgoing, closed) so it shows on the client timeline.
  function sendRecord(kind,id,channel,contacts=s().contacts){
-  const r=shareRecord(kind,id),people=clientRecipients(contacts,r.client_id).filter(c=>channel==='Email'?c.email_address:c.phone_number);
-  const first=people[0],msg=shareMessage(messageKind(kind,r),{...r.text,contactName:first?.full_name,money});
+  const r=shareRecord(kind,id);sendShare({...r,messageKind:messageKind(kind,r)},channel,contacts);
+ }
+ function sendShare(r,channel,contacts=s().contacts){
+  const people=clientRecipients(contacts,r.client_id).filter(c=>channel==='Email'?c.email_address:c.phone_number);
+  const first=people[0],msg=shareMessage(r.messageKind,{...r.text,contactName:first?.full_name,money});
   const label=channel==='Email'?'email':'WhatsApp';
   modal(`Send ${r.label} ${r.number} by ${label}`,form(
    (r.warn?`<p class="error full" role="alert">${esc(r.warn)}</p>`:'')
@@ -802,10 +809,10 @@ export function createSuiteUI(ctx){
     const file=await r.pdf();downloadBlob(file.blob,file.fileName);
     return {to,contact_id:f.get('contact_id')||'',subject:String(f.get('subject')||msg.subject),text};
    },
-   sent=>setTimeout(()=>confirmSent(kind,id,channel,r,sent),20),{refreshWorkspace:false,pendingLabel:'Preparing…',pendingMessage:'Preparing the PDF.',successMessage:'Ready to send.'});
+   sent=>setTimeout(()=>confirmSent(channel,r,sent),20),{refreshWorkspace:false,pendingLabel:'Preparing…',pendingMessage:'Preparing the PDF.',successMessage:'Ready to send.'});
   const pick=$('#editForm')?.elements.contact_id;if(pick)pick.onchange=()=>{const c=people.find(x=>x.contact_id===pick.value);if(c)$('#editForm').elements.to.value=channel==='Email'?c.email_address:c.phone_number;};
  }
- function confirmSent(kind,id,channel,r,sent){
+ function confirmSent(channel,r,sent){
   const canLog=canUseAction(d().me.restricted_rights,{action:'communication_save'});
   modal(`Did the ${channel==='Email'?'email':'WhatsApp message'} go?`,`<p>${esc(r.label[0].toUpperCase()+r.label.slice(1))} ${esc(r.number)} to ${esc(sent.to)}.</p><p class="muted">${canLog?'Recording it adds an outgoing, closed entry under Communications › Client Correspondence and on the client timeline, so the team can see what was sent and when.':'Your access does not include logging client communications, so nothing is recorded.'}</p><div class="actions">${canLog?`<button type="button" class="primary" id="financeSentYes">Yes, record it in Communications</button>`:''}<button type="button" id="financeSentNo">${canLog?'Not sent':'Close'}</button></div>`);
   $('#financeSentNo').onclick=()=>$('#editor').close();

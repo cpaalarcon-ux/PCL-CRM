@@ -1,0 +1,14 @@
+# Critical system reliability — draft acceptance
+
+This stacked change must not replace the PR 642 candidate in shared staging. No live client records are included.
+
+- Home reads the authoritative invoice-register summary under the same firm and rights restrictions; the gross all-date posted amount and net YTD before credits are distinct from legacy practice realization; missing historical net split is unavailable. An unavailable response is never zero. Compare with Finance using the same scope, including partial payments, credit notes, write-offs and historical invoices.
+- Calendar chooses the obligation version effective in the actual tax period, presents missing verified profiles/structured obligations separately, and never creates returns or filings. Search the reported missing client in production **read-only** only after deployment approval; reconcile source eligibility before changing records.
+- Access fingerprint materializes reviewer schedule scope once. Home still renders before secondary summaries; verify cold login and five-role section timings, including disabled rights and changed access. No performance budget has been weakened.
+- Signed WhatsApp document/image events atomically create one pending attachment entry. Authorised Manager/Partner can retrieve and validate the exact media through the receiving phone number, file size, hash, permitted host, content/type and private storage, then log restricted incoming evidence as their own user. No automatic filing. Unlinked/shared-firm clients are intentionally blocked from one-click import; review and handle manually. Pending entries are not filed, and download failures remain pending. Meta phone/account tokens and live end-to-end media retrieval still need isolated staging verification. Test retries, duplicate events, cross-firm access, role revocation, expired media, malicious URLs, wrong hash, oversize/unsupported MIME, and storage failure. Verify incoming source scope and reviewer actions before promotion.
+
+Release gates: automated regression, browser and security checks; isolated hosted five-role acceptance on the exact release; account scope/permissions and storage checks; independent production approval. Underlying earlier VAT filing-template validation gate remains unchanged.
+
+The database `invoice_credited` aggregates issued credit notes and recorded write-offs. Keep that aggregate in the register and outstanding SQL. API detail/PDF records split credit notes and write-offs explicitly so the latter cannot be subtracted twice. The write-off test remains a release requirement.
+
+Home uses the dedicated `invoice_summary` read of the same register calculation, after the personal work summary. It does not request actual invoice rows, and cannot be counted as the cold Finance register page.

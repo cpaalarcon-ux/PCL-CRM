@@ -37,6 +37,8 @@ jobs:
       contents: read
       actions: read
       deployments: read
+      checks: read
+      pull-requests: read
     outputs:
       proceed: ${{ steps.gate.outputs.proceed }}
       risk: ${{ steps.risk.outputs.risk }}
@@ -122,6 +124,22 @@ jobs:
           BASE: ${{ steps.previous.outputs.sha }}
           AUTO_PRODUCTION_ROUTINE: ${{ vars.AUTO_PRODUCTION_ROUTINE }}
         run: node scripts/release-risk.mjs --base "$BASE" --head "$(git rev-parse HEAD)"
+
+      - name: Write the release approval summary
+        # Read-only summary for the approver, on the same run page as "Review deployments".
+        # A failure here never blocks the release; the approver then reads the checks directly.
+        if: steps.start.outputs.go == 'true'
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.sha }}
+          BASE_SHA: ${{ steps.previous.outputs.sha }}
+          RISK: ${{ steps.risk.outputs.risk }}
+          REASONS: ${{ steps.risk.outputs.reasons }}
+          TARGET_ENVIRONMENT: ${{ steps.risk.outputs.environment }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: node scripts/release-approval-summary.mjs
 
       - name: Confirm this is still the newest release
         id: gate

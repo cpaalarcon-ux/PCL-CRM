@@ -260,7 +260,7 @@ jobs:
           fi
 
       - name: Prepare the approved shared staging-only Intern task and evidence
-        if: github.event_name == 'pull_request' && contains(fromJSON('[630,642,643,644]'), github.event.pull_request.number) && env.PCL_ISOLATED_STAGING != 'true'
+        if: github.event_name == 'pull_request' && contains(fromJSON('[630,642,643,644]'), github.event.pull_request.number) && (github.event.pull_request.number == 630 || github.event.pull_request.base.ref != 'main') && env.PCL_ISOLATED_STAGING != 'true'
         env:
           UAT_INTERN_LOGIN: ${{ secrets.UAT_INTERN_LOGIN }}
           UAT_MANAGER_LOGIN: ${{ secrets.UAT_MANAGER_LOGIN }}
@@ -435,7 +435,7 @@ jobs:
           node scripts/hosted-uat.mjs
           node scripts/hosted-role-access.mjs
       - name: Preserve verified one-time financial-year proof for the next exact candidate
-        if: github.event_name == 'pull_request' && contains(fromJSON('[630,642,643,644]'), github.event.pull_request.number)
+        if: github.event_name == 'pull_request' && contains(fromJSON('[630,642,643,644]'), github.event.pull_request.number) && (github.event.pull_request.number == 630 || github.event.pull_request.base.ref != 'main')
         uses: actions/upload-artifact@v4
         with:
           name: pcl-verified-year-proof

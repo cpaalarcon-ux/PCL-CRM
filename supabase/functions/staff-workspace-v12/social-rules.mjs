@@ -68,7 +68,8 @@ export function parseWebhook(body) {
      : kind === 'interactive' ? clip(m.interactive?.button_reply?.title || m.interactive?.list_reply?.title, 4096)
      : kind === 'reaction' ? clip(m.reaction?.emoji, 20) : clip(m[kind]?.caption, 4096);
     out.push({type: 'message', channel: 'WhatsApp', account, contact, name: names.get(m.from) || '', meta_id: id, kind,
-     body: text || placeholder(kind), at: when(m.timestamp)});
+     body: text || placeholder(kind), at: when(m.timestamp),
+     ...(['document','image'].includes(kind)&&/^\d{5,30}$/.test(String(m[kind]?.id||''))?{media:{id:String(m[kind].id),filename:clip(m[kind].filename,180),mime:clip(m[kind].mime_type,120),sha256:clip(m[kind].sha256,100)}}:{})});
    }
    for (const s of (Array.isArray(v.statuses) ? v.statuses : []).slice(0, 100)) {
     const status = {sent: 'Sent', delivered: 'Delivered', read: 'Read', failed: 'Failed'}[s?.status];

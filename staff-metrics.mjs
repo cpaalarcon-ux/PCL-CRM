@@ -11,12 +11,12 @@ export function createMetricsUI(ctx){
   if(preset==='90')return {from:shift(t,-89),to:t};
   if(preset==='12m')return {from:shift(t,-364),to:t};
   return {from:t.slice(0,4)+'-01-01',to:t};}
- const kes=n=>'KES '+Number(n||0).toLocaleString('en-KE',{maximumFractionDigits:0});
+ const kes=n=>n==null||n===''||!Number.isFinite(Number(n))?'Unavailable':'KES '+Number(n).toLocaleString('en-KE',{maximumFractionDigits:0});
  const tile=(label,value,sub='',cls='')=>`<div class="metric-tile ${cls}"><span>${esc(label)}</span><b>${esc(value)}</b>${sub?`<small>${esc(sub)}</small>`:''}</div>`;
  function html(m){
   const real=m.realization_pct===null||m.realization_pct===undefined?'No rated hours':Number(m.realization_pct).toFixed(1)+'%';
   const ag=m.ageing||{};
-  return `<div class="metric-grid">${tile('Realization',real,`Billed ${kes(m.billed_net)} of ${kes(m.standard_value)} at standard rates`,'primary')}${tile('Net fees billed',kes(m.billed_net),'Posted invoices, excluding VAT')}${tile('Unbilled work (WIP)',kes(m.wip_unbilled),'Approximate: invoices are not tied to time lines')}${tile('Receivables',kes(m.receivables_total),'Posted invoices less payments, as at today')}</div>
+  return `<div class="metric-grid">${tile('Realization',real,`Billed ${kes(m.billed_net)} of ${kes(m.standard_value)} at standard rates`,'primary')}${tile('Net fees billed',kes(m.billed_net),'Posted invoices, excluding VAT')}${tile('Unbilled work (WIP)',kes(m.wip_unbilled),'Approximate: invoices are not tied to time lines')}${tile('Receivables',kes(m.receivables_total),'Legacy practice metric; use Finance register summary for reconciled balances')}</div>
   <h3>Cash and margin <small>(separate from realization)</small></h3><div class="metric-grid">${tile('Cash collected',kes(m.cash_collected),'Payments received in the period')}${tile('Staff cost',kes(m.staff_cost),'Approved hours at cost rate')}${tile('Gross margin',kes(m.gross_margin),'Net fees billed less staff cost')}</div>
   <details class="section-space"><summary>Receivables ageing</summary><div class="scroll"><table><thead><tr><th>Not yet due</th><th>1–30 days</th><th>31–60 days</th><th>61–90 days</th><th>Over 90 days</th></tr></thead><tbody><tr><td>${kes(ag.not_due)}</td><td>${kes(ag.d1_30)}</td><td>${kes(ag.d31_60)}</td><td>${kes(ag.d61_90)}</td><td>${kes(ag.over_90)}</td></tr></tbody></table></div></details>
   ${Number(m.hours_without_rate)>0?`<p class="info" role="status">${Number(m.hours_without_rate).toFixed(2)} approved billable hours have no standard rate for their date and are left out of realization. Add the rate in Staff rates.</p>`:''}

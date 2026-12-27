@@ -1,0 +1,5 @@
+# Operational Control Centre — first read-only increment
+
+Stacked after the critical reliability change. Manager/Partner can open it on Home, not during cold sign-in. Independent source reads preserve source permissions; unavailable/denied is not zero. Deadline and work months are separate. The selected firm applies to work, notices, tax profiles, calendar and finance; the cards explicitly identify accessible-account/AML/shared-catalogue scope. Counts are recorded evidence only. Only fictional data belongs in tests.
+
+Acceptance: Compare each card to its source register with the same scope and dates; confirm Manager restricted-right cases, Partner, Supervisor, Assistant, Intern, no cross-firm exposure, no mutations on refresh, unavailable source while another succeeds, and no launch latency increase. Verify bounded records and drilldown. Work counts only dated generated tasks, not clients whose work has never been generated. AML overview retains the MLRO permission. No automated reminders, new assignment/status workflow, statutory filings, notices closure or invoice receipts are created. Those require separately reviewed workflow stages and evidence controls.
