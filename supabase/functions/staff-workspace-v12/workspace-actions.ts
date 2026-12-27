@@ -277,9 +277,11 @@ export async function workspaceAction(tx:any,a:any,p:any,{draftOnly=false}={}):P
   return {financial_year_end:{month:client.year_end_month,day:client.year_end_day},catchup_task:s.enabled&&s.catchup_starts_on?{starts_on:s.catchup_starts_on,ends_on:s.catchup_ends_on}:null,occurrences:eligibleOccurrences(occurrences,months),pending_tax_months:months.filter((m:any)=>m.reason)};
  }
  if(p.action==='task_create'){
-  editor(a);if(p.unassigned===true||!p.assigned_to)fail(400,'Assign this task to an Assistant. Tasks are not left unassigned.');
-  const pid=uuid(p.project_id),sid=uuid(p.assigned_to),due=date(p.due_date);
-  const assignee=one(await tx`select category_code,access_status from erp_private.staff_members where staff_id=${sid} and deleted_at is null`);
+  editor(a);
+  // A Supervisor, Manager or Partner may leave a new task unassigned on purpose: it goes to the Unassigned list on the Work page. Forgetting to choose someone is still refused.
+  const open=p.unassigned===true&&!p.assigned_to;if(!open&&!p.assigned_to)fail(400,'Assign this task to an Assistant, or choose to leave it unassigned.');
+  const pid=uuid(p.project_id),sid=open?null:uuid(p.assigned_to),due=date(p.due_date);
+  const assignee=open?{category_code:'ASSISTANT',access_status:'Active'}:one(await tx`select category_code,access_status from erp_private.staff_members where staff_id=${sid} and deleted_at is null`);
   const internAssignment=assignee.category_code==='INTERN'&&['PARTNER','MANAGER'].includes(a.category_code);
   if((assignee.category_code!=='ASSISTANT'&&!internAssignment)||assignee.access_status!=='Active')fail(400,'Tasks are assigned to active Assistants only, except explicitly assigned Intern tasks by a Manager or Partner.');
   if(!due)fail(400,'Choose a due date.');const project=one(await tx`select client_id,handling_firm_id,status from erp_private.projects where project_id=${pid}`);
@@ -291,8 +293,10 @@ export async function workspaceAction(tx:any,a:any,p:any,{draftOnly=false}={}):P
   // Until the first task type is added there is nothing to choose, so work is not stopped: the task is created and listed for the selected Managers and Partners as having no expected hours.
   if(!typeId&&direct===null&&(await tx`select 1 from erp_private.task_type_names() limit 1`).length)fail(400,'Choose the task type. Every task needs one so that its expected time is set.');
   if(typeId&&!(await tx`select 1 from erp_private.task_type_names() where standard_id=${typeId}`).length)fail(400,'Choose a task type from the list.');
-  const gate=await projectTaskGate(tx,pid);if(!gate.ready)fail(400,gate.reason);await assign(tx,pid,project.handling_firm_id,sid);
-  const made=one(await tx`insert into erp_private.tasks(project_id,assigned_to,task_name,description,due_at,requires_document,task_type_id) values(${pid},${sid},${text(p.task_name,200)},${text(p.description||'',2000,false)},${due+'T17:00:00+03:00'},${p.requires_document===true},${typeId}) returning task_id`);
+  const gate=await projectTaskGate(tx,pid);if(!gate.ready)fail(400,gate.reason);if(!open)await assign(tx,pid,project.handling_firm_id,sid);
+  const taskId=crypto.randomUUID();if(open)await tx`select set_config('erp.task_release',${taskId},true)`;
+  const made=one(await tx`insert into erp_private.tasks(task_id,project_id,assigned_to,task_name,description,due_at,requires_document,task_type_id) values(${taskId},${pid},${sid},${text(p.task_name,200)},${text(p.description||'',2000,false)},${due+'T17:00:00+03:00'},${p.requires_document===true},${typeId}) returning task_id`);
+  if(open)await tx`select set_config('erp.task_release','',true)`;
   if(direct!==null)await setTaskHours(tx,a,made.task_id,direct,'Expected hours entered when the task was created.');
   return made;
  }

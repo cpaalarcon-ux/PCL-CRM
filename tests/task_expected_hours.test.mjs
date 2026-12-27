@@ -52,6 +52,7 @@ test('expected hours: hidden from the people doing the work, never a block, flag
  await db.exec(`alter table erp_private.staff_members disable trigger user`);await tx`update erp_private.staff_members set manager_id=${actors.MANAGER2.staff_id} where staff_id in(${A},${A2})`;await tx`update erp_private.staff_members set manager_id=${M} where staff_id=${actors.MANAGER2.staff_id}`;await db.exec(`alter table erp_private.staff_members enable trigger user`);
  const today=nbi(),log=(role,task,hours,extra={})=>act(role,{action:'timesheet_save',task_id:task,work_date:today,hours,description:'Fictional work done',status:'Submitted',...extra});
  const create=(role,extra={})=>act(role,{action:'task_create',project_id:P,assigned_to:A,task_name:'Fictional task '+id().slice(0,6),due_date:today,...extra});
+ const leftOpen=await create('SUPERVISOR',{assigned_to:undefined,unassigned:true});assert.equal((await tx`select assigned_to from erp_private.tasks where task_id=${leftOpen.task_id}`)[0].assigned_to,null,'a leader can create a task for the Unassigned list');await db.exec('set session_replication_role=replica');await tx`delete from erp_private.tasks where task_id=${leftOpen.task_id}`;await db.exec('set session_replication_role=origin');
  const hours=async task=>{const [r]=await tx`select expected_hours::float8 h,source from erp_private.task_expected_hours where task_id=${task}`;return r||null;};
  const noHours=o=>assert.ok(!/expected_hours|logged_hours|over_hours|percent_used|"hours"/.test(JSON.stringify(o)),'no hours in: '+JSON.stringify(o));
 

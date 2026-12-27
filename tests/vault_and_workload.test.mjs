@@ -197,9 +197,8 @@ test('full migration replay and scoped vault and workload transactions',async t 
  const reason = 'Balance the current engagement workload';
  assert.deepEqual((await wa('preparer',read)).records.map(x=>x.id),[pool.id]);
  assert.deepEqual((await wa('outsider',read)).records,[]);
- await assert.rejects(apply('outsider','claim',[pool]),/unavailable/);
- assert.equal((await apply('preparer','claim',[pool])).count,1);
- await assert.rejects(apply('preparer','claim',[pool]),/changed or was claimed/);
+ await assert.rejects(apply('outsider','claim',[pool]),/Work page|unavailable/);
+ await assert.rejects(apply('preparer','claim',[pool]),/Ask for this work on the Work page/,'taking unassigned work is a request since release 3 (27 Dec 2026)');
  const doc = id();
  await tx`insert into erp_private.documents(document_id,client_id,handling_firm_id,project_id,task_id,category,file_name,object_key,
   file_size_bytes,sha256,mime_type,uploaded_by) values(${doc},${client},${firm},${project},${one.id},'Working Papers','qa.pdf',
@@ -220,7 +219,7 @@ test('full migration replay and scoped vault and workload transactions',async t 
  assert.equal((await as('recipient',()=>tx`select document_id from erp_private.documents where document_id=${doc}`)).length,1);
  assert.equal((await tx`select revoked_by from erp_private.document_access_grants where document_id=${doc}`)[0].revoked_by,manager);
  assert.deepEqual((await tx`select distinct prepared_by from erp_private.task_procedures where task_id in(${one.id},${two.id})`).map(r=>r.prepared_by),[recipient]);
- assert.equal((await tx`select count(*)::int as n from erp_private.task_events where event_type in ('Reassigned','Claimed for preparation')`)[0].n,3);
+ assert.equal((await tx`select count(*)::int as n from erp_private.task_events where event_type in ('Reassigned','Claimed for preparation')`)[0].n,2);
  const [current] = await tx`select task_id as id,revision from erp_private.tasks where task_id=${one.id}`;
  const due = '2027-12-01';
  assert.equal((await apply('manager','due',[current],{due})).count,1);
