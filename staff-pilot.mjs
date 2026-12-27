@@ -34,7 +34,7 @@ import {applyItemViews,bindItemViews,loadViewMode,viewSwitch} from './staff-item
 import {bankRemovalHtml,isConnectionDrop,connectionDropMessage,alreadyImportedNote} from './staff-upload-retry.mjs?v=20261119-upload-v1';
 import {createOnboardingBatchUI} from './staff-onboarding-batch.mjs?v=20261214-ob-v1';
 import {createSetupPipelineUI} from './staff-setup-pipeline.mjs?v=20261125-pipe-v1';
-import {createMonthWorkUI} from './staff-month-work.mjs?v=20270202-month-v7';
+import {createMonthWorkUI} from './staff-month-work.mjs?v=20270204-month-v8';
 import {createEtimsWeekUI} from './staff-etims-week.mjs?v=20270203-v2';
 import {createImprovementUI} from './staff-improvements.mjs?v=20261119-drafts2-v1&nostock=20261211&itax=1&returns=1&addr=1&onb=20261209-onb&screen=20261211-v1&team=20261212-v2&bulk=20261126-v1&names=20261127-v1&min=20261127-v1&screen=20261127-v1&ready=20261127-v1&charts=20261128-v1&letters=20261128-v1&ops=20261128-v1&run=20261128-v3&batch=20261128-v1&accept=20261128-v1&glance=20261130-v5&setup=20261130-v2&clientqueue=20261130-v1&subopt=20261130-v2&listtransfer=2&setupassignments=1&intake=1&activity-review=1&readiness=1&monthly-tax=1&self-approval=1&provisional=1';
 import {createProcedureUI} from './staff-procedures.mjs?v=20261121-folder-v1';
