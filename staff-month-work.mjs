@@ -7,7 +7,7 @@ const MONTHS=['January','February','March','April','May','June','July','August',
 export const monthName=v=>`${MONTHS[Number(String(v).slice(5,7))-1]||''} ${String(v).slice(0,4)}`.trim();
 export const dayName=v=>v?`${Number(String(v).slice(8,10))} ${String(MONTHS[Number(String(v).slice(5,7))-1]||'').slice(0,3)} ${String(v).slice(0,4)}`:'';
 const HELP={title:'How monthly work runs',steps:['Each month opens by itself on the 1st with four week tasks and a month-end close. A new month never waits for the last one.',
- 'Nexus ticks each item of a week when the records prove it and says what is missing. The Assistant finishes the work, or explains what is missing, and submits. The Lead (a Supervisor) clears it or returns it, and then the next week opens. A week with unmapped purchase lines or unconfirmed VAT cannot be cleared.',
+ 'Nexus ticks each item of a week when the records prove it and says what is missing. The Assistant finishes the work, or explains what is missing, and submits. A Supervisor or a Manager who did not prepare it clears it or returns it, and then the next week opens. A week with unmapped purchase lines or unconfirmed VAT cannot be cleared.',
  'Press eTIMS update to bring in the purchases of a week. Upload the whole export: Nexus leaves out what it already has, holds matches for your decision, and gives you a template with only the missing invoices.',
  'Clearing sends nothing to the client. Where the engagement needs the client to confirm each week, the Lead or a Manager presses Send to client.',
  'Data that comes in late is welcome until the return is filed: add a task for it. After filing it needs an amended return.',
@@ -26,7 +26,7 @@ export function createMonthWorkUI(ctx){
  // One note box per decision, opened only when a note is needed.
  const noteBox=(id,label,action,text)=>`<form class="mw-note" data-mw-note="${esc(id)}" data-mw-act="${esc(action)}" hidden><label>${esc(label)}<textarea name="note" rows="2" maxlength="1000" required></textarea></label><button class="primary" type="submit">${esc(text)}</button></form>`;
  const weekRow=(w,m,r)=>{
-  const open=['Open','Returned'].includes(w.status)&&!w.locked&&w.assigned_to===mine(r),decide=w.status==='Submitted'&&(m.alone||r.me.category_code==='SUPERVISOR'&&w.submitted_by!==mine(r));
+  const open=['Open','Returned'].includes(w.status)&&!w.locked&&w.assigned_to===mine(r),decide=w.status==='Submitted'&&(m.alone||['SUPERVISOR','MANAGER'].includes(r.me.category_code)&&w.submitted_by!==mine(r));
   const canSend=w.status==='Cleared'&&m.client_confirms&&!w.sent_at&&(m.alone||['SUPERVISOR','MANAGER'].includes(r.me.category_code));
   const check=st.checks?.[m.work_period_id],live=check?.weeks?.[w.task_id],facts=w.status==='Submitted'||w.status==='Cleared'?w.facts:live;
   // Unmapped lines or unconfirmed VAT hold the week. The server reads them again when the Lead presses Clear.
