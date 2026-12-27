@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: check (saves nothing), month (saves the fictional month once), posting (journal and depreciation checks), pages (read only)
+        description: check (saves nothing), month (saves the fictional month once), resume (finishes the saved month), posting (journal and depreciation checks), pages (read only)
         required: true
         default: check
 
@@ -20,7 +20,7 @@ jobs:
   server:
     name: Staging full month check
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 50
     env:
       M_API: https://yfjiculexbzpkvtapudk.supabase.co/functions/v1/staff-workspace-v12
       M_ORIGIN: https://uat-staging-candidate.pcl-crm.pages.dev
@@ -54,6 +54,19 @@ jobs:
           export M_KEY="$(node -p "require('./environments/staging.json').publishable_key")"
           if [ "$MODE" = check ]; then export M_CHECK=1; fi
           node scripts/full-month/s3.mjs
+      - name: Finish the saved month
+        if: inputs.mode == 'resume'
+        env:
+          R_CID: 74c83031-0d79-4c93-9a4c-ff6aceec9dbb
+          R_PID: d7a87f8d-e0d5-4fd7-88d0-362d67ce3b90
+          R_PERIOD: de405fba-a15f-4260-8f6c-7bf58ed0f0a9
+          R_ACTIVITY: 3588fa94-d55e-40a7-8b27-34f3cdf50ec9
+          R_SALES: 97f3ddec-1db3-4167-867d-3b7ef2856ec0
+          R_PAYROLL: e9302a10-6f0f-4191-83e3-f6d135aab89e
+          R_YDOC: d64fc764-1b14-4a92-adeb-065600d24c02
+        run: |
+          export M_KEY="$(node -p "require('./environments/staging.json').publishable_key")"
+          node scripts/full-month/resume.mjs
       - name: Journal and depreciation posting checks
         if: inputs.mode == 'posting'
         run: node scripts/hosted-uat.mjs
