@@ -4,8 +4,9 @@
 // Everything here is read only. Preparing, reviewing, filing and amending still use the existing tax period screens and their
 // maker-checker rules, and data still comes in through the existing intake screens (Excel import, direct entry, credit register).
 import {createClientTaxReportUI} from './staff-client-tax-report.mjs?v=20261227-ctr-v2';
+import {createVatReconUI} from './staff-vat-recon.mjs?v=20270220-vatrecon-v1';
 const defaultEsc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-export const AREA_TABS=Object.freeze(['Compliance calendar','Client tax area','Alerts']);
+export const AREA_TABS=Object.freeze(['Compliance calendar','Client tax area','Alerts','VAT reconciliation']);
 export const ITAX_TABS=Object.freeze(['Profile & obligations','Returns','Payments','Ledger','Certificates','Notices','Reports']);
 const MONTH=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 export const monthLabel=k=>`${MONTH[Number(String(k).slice(5,7))-1]||''} ${String(k).slice(0,4)}`.trim();
@@ -286,7 +287,8 @@ export function instalmentHtml(x,{esc=defaultEsc,estimate=''}={}){
   <p class="muted">${esc(x.note||'Payments are the posted debits to the instalment tax account (10140) in the year.')}</p>`;
 }
 
-export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOptions=()=>[],firm=()=>'',canPrepare=()=>false,canAmend=()=>false,canLink=()=>false,canPenalty=()=>false,prepare=async()=>{},onRouteChange=()=>{},reportOutputs=null,doc=globalThis.document}={}){
+export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOptions=()=>[],firm=()=>'',canPrepare=()=>false,canAmend=()=>false,canLink=()=>false,canPenalty=()=>false,prepare=async()=>{},onRouteChange=()=>{},reportOutputs=null,canVat=()=>true,doc=globalThis.document}={}){
+ const vatRecon=createVatReconUI({request,esc,can:canVat});
  const clientReport=createClientTaxReportUI({request,esc,outputs:reportOutputs});
  const nowMonth=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi'}).format(new Date()).slice(0,7);
  let tab=AREA_TABS[0],itab='Returns',clientId='',year='',month=nowMonth(),selected='',area=null,calendar=null;const forms=new Map();let pay=null,linkRow='',unlinkId='';let rep=null,rq={basis:'month',on:'',from:'',to:''};let alerts=null,sent=null,penaltyOpen=false;let inst=null,estimate='';
@@ -338,9 +340,10 @@ export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOpti
  }
  function render(){
   const h=host();if(!h)return;
-  const body=tab===AREA_TABS[0]?(calendar?calendarHtml(calendar,{esc}):'<p class="muted">Loading the compliance calendar…</p>'):tab===AREA_TABS[2]?alertsHtml(alerts,{esc,sent}):clientBody();
-  h.innerHTML=`<div class="section-head"><div><h2>Tax working area</h2><p class="muted">The firm’s compliance calendar and each client’s tax area, laid out like iTax. Read only: returns are prepared, reviewed, filed and amended in their filing packs.</p></div></div>${tabBar('tab',AREA_TABS,tab)}${body}`;
+  const body=tab===AREA_TABS[0]?(calendar?calendarHtml(calendar,{esc}):'<p class="muted">Loading the compliance calendar…</p>'):tab===AREA_TABS[2]?alertsHtml(alerts,{esc,sent}):tab===AREA_TABS[3]?'<div data-vat-recon></div>':clientBody();
+  h.innerHTML=`<div class="section-head"><div><h2>Tax working area</h2><p class="muted">The firm’s compliance calendar and each client’s tax area, laid out like iTax. Returns are prepared, reviewed, filed and amended in their filing packs. VAT reconciliation compares filed returns with later KRA files.</p></div></div>${tabBar('tab',AREA_TABS,tab)}${body}`;
   mountClientReport(h);
+  const vat=tab===AREA_TABS[3]&&h.querySelector('[data-vat-recon]');if(vat)vatRecon.mount(vat);
   h.querySelector('[data-taxarea-calendar-search]')?.addEventListener('submit',e=>{e.preventDefault();calendarQuery=String(new FormData(e.target).get('query')||'').trim();calendarPage=0;void paint();});
   h.querySelector('[data-taxarea-client]')?.addEventListener('change',e=>{clientId=e.target.value;year='';entryPage=0;area=null;selected='';clearPaymentPages();saveRoute();void paint();});
   h.querySelector('[data-taxarea-linkform]')?.addEventListener('submit',async e=>{e.preventDefault();const f=e.target,v=Object.fromEntries(new FormData(f));
@@ -458,6 +461,6 @@ export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOpti
  }
  doc?.addEventListener?.('click',async e=>{const b=e.target.closest?.('[data-taxarea]');if(!b||!host()?.contains(b))return;try{await handle(b.dataset.taxarea,b.dataset.id);}catch(err){fail(err);}});
  // A saved change elsewhere (a new period, a review) makes the cached view stale.
- const refresh=()=>{area=null;areaPending=null;calendar=null;calendarPending=null;forms.clear();pay=null;rep=null;alerts=null;sent=null;inst=null;clientReport.refresh();};
+ const refresh=()=>{area=null;areaPending=null;calendar=null;calendarPending=null;forms.clear();pay=null;rep=null;alerts=null;sent=null;inst=null;clientReport.refresh();vatRecon.refresh();};
  return {shell,paint,handle,refresh,loadForm,state:()=>({tab,itab,clientId,year,month,selected})};
 }

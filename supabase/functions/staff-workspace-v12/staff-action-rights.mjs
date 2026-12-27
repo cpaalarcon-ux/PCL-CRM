@@ -61,6 +61,7 @@ const groups=[
  ['itaxcode','projects','iTax internal codes (compliance clients)',staff,{view:['internal_code_list','internal_code_reveal'],edit:['internal_code_change']}],
  ['returnsstrip','clients','Client returns strip (obligations and filings)',staff,{view:['client_returns_read']}],
  ['taxarea','projects','Client tax area and compliance calendar (read only)',staff,{view:['tax_area_read','tax_calendar_read','tax_return_form_read','tax_report_read','tax_alerts_read','tax_instalment_plan_read']}],
+ ['vatrecon','projects','VAT reconciliation after filing',staff,{view:['vat_recon_firm','vat_recon_read'],export:['vat_recon_export'],create:['vat_return_record'],review:['vat_return_decide']},{review:[...leaders,'SUPERVISOR']}],
  ['taxalert','projects','Send red tax alerts to client owners and tax leads',leaders,{create:['tax_alerts_notify']}],
  ['taxpay','projects','Tax payments linked to returns',staff,{view:['tax_payments_read'],create:['tax_payment_link'],edit:['tax_payment_unlink']}],
  ['setupimport','clients','Bulk import of set-up data',leaders,{view:['setup_import_list'],create:['setup_import_stage'],review:['setup_import_confirm']}],
@@ -116,7 +117,7 @@ const operationOf=action=>{
 };
 
 const captions={
- view:'View',create:'Create / record',edit:'Edit',submit:'Submit',review:'Check / return',post:'Post / activate',approve:'Approve',
+ view:'View',export:'Download',create:'Create / record',edit:'Edit',submit:'Submit',review:'Check / return',post:'Post / activate',approve:'Approve',
  void:'Void',etims:'Record eTIMS reference',reset:'Reset to draft',writeoff:'Write off a balance',apply:'Apply advance',reverse:'Reverse',move:'Refund / transfer',
  generate:'Generate invoice drafts',grant:'Grant / revoke',manage:'Manage groups',group:'Create and manage chat groups',setup:'Issue setup link',connect:'Connect accounts',
 };

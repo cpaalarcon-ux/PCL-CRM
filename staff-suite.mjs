@@ -2,7 +2,7 @@ import {sectionForSuiteAction} from './staff-section-data.mjs';
 import {createFollowupsUI} from './staff-communication-followups.mjs?v=3';
 import {AREA_NAMES as NAV_NAMES} from './staff-nav.mjs?v=20261211-people-v1&codes=1';
 import {workspaceRecordMatches} from './staff-workspace-navigation.mjs?v=20261125-v1&tax=1';
-import {canUseAction} from './staff-action-rights.mjs?v=20261227-followup';
+import {canUseAction} from './staff-action-rights.mjs?v=20261227-followup&vat=1';
 import {formatDay} from './invoice-narration.mjs?v=20261107-annualpack-v3';
 import {createInvoiceForm} from './staff-invoice-form.mjs?v=20261227-copy';
 import {createClientAccountsUI,METHODS as PAYMENT_METHODS} from './staff-client-accounts.mjs?v=20261227-followup';
@@ -43,7 +43,7 @@ import {createCreditUI,snapshotsView} from './staff-credits.mjs?v=20261116-whtva
 import {createDocumentReviewUI} from './staff-document-review.mjs?v=20261110-taxrole-v3&retention=2';
 import {createClientSupportUI} from './staff-client-support.mjs?v=20261111-physfile-v1&followups=1';
 import {licencesSection,licenceFormFields} from './staff-licences.mjs?v=20261110-taxrole-v3';
-import {createTaxConfigUI} from './staff-tax-config.mjs?v=20261119-fixes-v1&rev=20261119-legal&review=20261122-v1&starter=20261211-historical-vat&self-approval=1&sept=1&vatapp=1&leads=1';
+import {createTaxConfigUI} from './staff-tax-config.mjs?v=20261119-fixes-v1&rev=20261119-legal&review=20261122-v1&starter=20261211-historical-vat&self-approval=1&sept=1&vatapp=1&leads=1&limit=1';
 import {financeSummary,clientRecipients,shareMessage,mailtoLink,whatsappLink,whatsappNumber,pdfFromBase64,downloadBlob,printBlob,canSharePdf,sharePdf} from './staff-finance-records.mjs?v=20261227-followup';
 import {carryFields,movementPanel,pendingNote} from './staff-credit-carry.mjs?v=1';
 import {pdfFromDefinition} from './staff-list-pdf.mjs?v=2';
@@ -168,7 +168,7 @@ export function createSuiteUI(ctx){
  let taxArea=null,taxAreaLoad=null;
  function prepareTaxArea(){
   if(taxArea)return Promise.resolve(taxArea);
-  taxAreaLoad??=import('./staff-tax-area.mjs?v=20261217-taxarea-v10').then(({createTaxAreaUI})=>{
+  taxAreaLoad??=import('./staff-tax-area.mjs?v=20261217-taxarea-v11').then(({createTaxAreaUI})=>{
    taxArea=createTaxAreaUI({
     request,esc,button,clientOptions,firm:ctx.firm,onRouteChange:ctx.saveTaxLocation,
     canPrepare:()=>d().me.category_code!=='INTERN',canAmend:leader,
@@ -176,6 +176,7 @@ export function createSuiteUI(ctx){
     reportOutputs:{toBlob:pdfFromBase64,print:printBlob,download:downloadBlob,canShare:canSharePdf,
      send:async(channel,r)=>{await ctx.ensureWorkspaceSection?.('contact_register');sendShare(r,channel);},
      share:async(r,file)=>{const m=shareMessage(r.messageKind,{...r.text,money});try{await sharePdf(file.blob,file.fileName,{title:m.subject,text:m.body});}catch(error){if(error?.name!=='AbortError')throw Error('This device could not share the PDF. Use Email or WhatsApp instead.');}}},
+    canVat:action=>canUseAction(d().me.restricted_rights,{action}),
     canLink:()=>!['INTERN','ADMIN'].includes(d().me.category_code)&&suiteAllowed('tax-payment-link'),
     canPenalty:()=>!['INTERN','ADMIN'].includes(d().me.category_code)&&suiteAllowed('tax-penalty-create'),
     prepare:async period=>{

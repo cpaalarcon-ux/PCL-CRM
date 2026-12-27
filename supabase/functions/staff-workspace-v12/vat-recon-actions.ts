@@ -1,0 +1,131 @@
+import {fail,text,uuid,choice,date} from './validation.mjs';
+import {money} from './workspace-rules.mjs';
+import {parseCSV} from './source-reader.mjs';
+import {parseKraCsv,sectionFromName,SALES_SECTIONS,PURCHASE_SECTIONS,SECTION_LABELS,SECTION_OF_SALES,SECTION_OF_PURCHASES} from './kra-csv-rules.mjs';
+import {stagingRates,preferredRates} from './testing-rates.mjs';
+import {LIMIT_KEY,OUTCOMES,buildReturn,claimHistory,claimLedger,effectiveReturn,filedDetails,findingsCsv,looseKey,monthEnd,nextMonth,purchaseFindings,repeatedClaims,salesFindings,snapshotLines,sortFindings,totals} from './vat-recon-rules.mjs';
+// Post-filing VAT reconciliation, part 1. It reads the KRA files kept by kra-csv-actions.ts, the returns on record and the client's registers, and lists what each
+// difference needs. The only things it writes are the record of a filed return and a second person's decision on it, both through functions of
+// 20270220100000_vat_reconciliation.sql. It never files, posts, claims or changes a register, and it holds no iTax password.
+const ACTIONS=['vat_recon_firm','vat_recon_read','vat_recon_export','vat_return_record','vat_return_decide'];
+const SHOWN=300,MAX_CHARS=3_000_000,ALL_SECTIONS=[...SALES_SECTIONS,...PURCHASE_SECTIONS];
+const day=(v:any)=>v instanceof Date?v.toISOString().slice(0,10):v?String(v).slice(0,10):null;
+const nairobi=(v:Date=new Date())=>new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi'}).format(v);
+const monthOf=(v:any)=>{const m=String(v||'');if(!/^20\d{2}-(0[1-9]|1[0-2])$/.test(m))fail(400,'Choose the month.');return m;};
+const lineOut=(l:any)=>({...l,net:Number(l.net),vat:Number(l.vat),invoice_date:day(l.invoice_date)});
+const figure=(v:any,what:string)=>{const n=v===''||v==null?null:money(v);if(n===null)fail(400,`Enter ${what}.`);return n as number;};
+
+async function returnsOf(tx:any,clientId:string){
+ const recorded=await tx`select r.return_id,to_char(r.period_month,'YYYY-MM') as month,r.amendment_no,r.filed_on::text,r.itax_reference,r.output_vat::float8,r.input_vat::float8,r.claim_percentage::float8,r.sections,r.note,r.status,r.prepared_by,erp_private.staff_name(r.prepared_by) prepared_by_name,r.prepared_at,erp_private.staff_name(r.decided_by) decided_by_name,r.decided_at,r.decision_note,r.withdrawn_reason
+  from erp_private.vat_filed_returns r where r.client_id=${clientId} order by r.period_month,r.amendment_no,r.prepared_at`;
+ const live=recorded.filter((r:any)=>['Recorded','Confirmed'].includes(r.status)),ids=live.map((r:any)=>r.return_id);
+ const lines=ids.length?await tx`select return_id,section,invoice_no,original_invoice,invoice_date,party_pin,party_name,net,vat,vat_category,document_type from erp_private.vat_filed_lines where return_id=any(${tx.array(ids)}::uuid[]) order by return_id,section,line_no`:[];
+ const byReturn=new Map<string,any[]>();for(const l of lines){const k=l.return_id;if(!byReturn.has(k))byReturn.set(k,[]);byReturn.get(k)!.push(lineOut(l));}
+ const list:any[]=live.map((r:any)=>{const mine=byReturn.get(r.return_id)||[];return {...r,source:'Recorded',confirmed:r.status==='Confirmed',label:r.amendment_no?`Amendment ${r.amendment_no}`:'Original return',sales:mine.filter(l=>SALES_SECTIONS.includes(l.section)),purchases:mine.filter(l=>PURCHASE_SECTIONS.includes(l.section))};});
+ for(const r of await tx`select to_char(period_month,'YYYY-MM') as month,amendment_no,filed_on::text,itax_reference,sales,purchases from erp_private.vat_nexus_returns(${clientId}::uuid,true)`){
+  const sections:any={},add=(s:string,x:any)=>{if(!s)return;sections[s]??={net:0,vat:0,lump_net:0,lump_vat:0};sections[s].net+=Number(x.net||0);sections[s].vat+=Number(x.vat||0);};
+  for(const x of r.sales)add((SECTION_OF_SALES as any)[x.category],x);for(const x of r.purchases)add((SECTION_OF_PURCHASES as any)[x.category],x);
+  // Nexus keeps sales as category totals, so a return filed here has no sales invoice lines (sales:null). Its purchase lines are known.
+  list.push({...r,source:'Nexus',confirmed:true,status:'Filed in Nexus',label:r.amendment_no?`Amendment ${r.amendment_no}`:'Original return',claim_percentage:100,sections,sales:null,
+   purchases:r.purchases.filter((x:any)=>x.invoice).map((x:any)=>({invoice_no:x.invoice,party_pin:x.pin,party_name:x.party,invoice_date:x.date,net:Number(x.net||0),vat:Number(x.vat||0),vat_category:x.category,document_type:Number(x.net)<0?'Credit note':'Invoice',claimed:x.claimed==null?undefined:Number(x.claimed)}))});
+ }
+ const months=new Map<string,any[]>();for(const r of list)months.set(r.month,[...(months.get(r.month)||[]),r]);
+ const effective=new Map<string,any>();for(const [m,l] of [...months].sort((a,b)=>a[0].localeCompare(b[0])))effective.set(m,effectiveReturn(l));
+ return {recorded,effective};
+}
+async function kraFiles(tx:any,clientId:string,from:string,to:string){
+ const batches=await tx`select batch_id,section,to_char(period_month,'YYYY-MM') as month,version,file_name,line_count,uploaded_at from erp_private.kra_csv_batches where client_id=${clientId} and period_month between ${from+'-01'}::date and ${to+'-01'}::date order by period_month,section,version`;
+ const ids=batches.map((b:any)=>b.batch_id),lines=ids.length?await tx`select batch_id,invoice_no,original_invoice,invoice_date,party_pin,party_name,net,vat,vat_category,document_type from erp_private.kra_csv_lines where batch_id=any(${tx.array(ids)}::uuid[]) order by batch_id,line_no`:[];
+ const by=new Map<string,any[]>();for(const l of lines){if(!by.has(l.batch_id))by.set(l.batch_id,[]);by.get(l.batch_id)!.push(lineOut(l));}
+ return batches.map((b:any)=>({...b,uploaded_on:nairobi(new Date(b.uploaded_at)),lines:by.get(b.batch_id)||[]}));
+}
+async function reconcile(tx:any,client:any,year:number){
+ const cid=client.client_id,today=nairobi(),first=`${year}-01`,last=[`${year}-12`,today.slice(0,7)].sort()[0];
+ const {recorded,effective}=await returnsOf(tx,cid),files=first<=last?await kraFiles(tx,cid,first,last):[];
+ const claims=claimLedger(effective),details=filedDetails(effective);
+ const rates=stagingRates(await tx`select rate_id,rate_key,label,parameters,effective_from,effective_to,status,is_test,legal_review_status from erp_private.tax_rates where rate_key=${LIMIT_KEY} and status in('Approved','Testing') and deleted_at is null`,Deno.env.get('SUPABASE_URL')||'');
+ const ruleFor=(d:string)=>preferredRates(rates,LIMIT_KEY,d,d)[0]?.parameters||null;
+ const rows=(await tx`select r.normalized,v.decision,v.deductible_percentage::float8,v.source_revision=r.revision as current from erp_private.workbook_rows r join erp_private.workbook_batches b using(batch_id) left join erp_private.tax_row_reviews v on v.row_id=r.row_id
+   where r.client_id=${cid} and r.dataset in('Purchases','Expenditure') and b.archived_at is null and not r.is_split_parent and r.normalized->>'date' between ${first+'-01'} and ${monthEnd(last)}`).map((r:any)=>({invoice_no:r.normalized.invoice,party_pin:r.normalized.party_pin,party_name:r.normalized.party,invoice_date:r.normalized.date,net:Number(r.normalized.amount||0),vat:Number(r.normalized.vat||0),vat_category:r.normalized.vat_category,document_type:Number(r.normalized.amount)<0?'Credit note':'Invoice',decision:r.current?r.decision:null,deductible_percentage:r.deductible_percentage}));
+ const books=new Map<string,any[]>();for(const r of rows){const k=looseKey(r);books.set(k,[...(books.get(k)||[]),r]);}
+ const imports=await tx`select starts_on::text,payload from erp_private.period_imports where client_id=${cid} and kind='Sales' and source_type='ETIMS' and status='Confirmed' and starts_on<=${monthEnd(last)}::date and ends_on>=${first+'-01'}::date`;
+ const register=new Map<string,any>();for(const i of imports)for(const g of i.payload?.groups||[]){const m=g.month||i.starts_on.slice(0,7),x=register.get(m)||{};x[g.vat_category]={net:(x[g.vat_category]?.net||0)+Number(g.net||0),vat:(x[g.vat_category]?.vat||0)+Number(g.vat||0)};register.set(m,x);}
+ const histories=new Map<string,any>(),historyFor=(m:string)=>{if(!histories.has(m))histories.set(m,claimHistory(effective,m,today));return histories.get(m);};
+ const months:any[]=[],all:any[]=[],known=new Set<string>();
+ for(let m=first;m<=last;m=nextMonth(m)){
+  const mine=files.filter((f:any)=>f.month===m),seen=[...new Set(mine.map((f:any)=>f.section))] as string[],filed=effective.get(m)||null;
+  const linesOf=(list:string[])=>list.flatMap(s=>snapshotLines(mine.filter((f:any)=>f.section===s)));
+  const purchaseLines=linesOf(PURCHASE_SECTIONS);for(const l of purchaseLines)known.add(l.key);
+  const s=salesFindings({month:m,lines:linesOf(SALES_SECTIONS),filed,books:register.get(m)||null,sectionsSeen:seen});
+  const p=purchaseFindings({month:m,lines:purchaseLines,claims,books,historyFor,ruleFor,today,clientPin:client.kra_pin||'',sectionsSeen:seen,recorded:rows.filter((r:any)=>String(r.invoice_date).slice(0,7)===m)});
+  all.push(...s.findings,...p.findings);
+  const sections=ALL_SECTIONS.map(x=>{const v=mine.filter((f:any)=>f.section===x),latest=v.at(-1);return {section:x,label:SECTION_LABELS[x as keyof typeof SECTION_LABELS],versions:v.length,lines:latest?.line_count??null,uploaded_on:latest?.uploaded_on||null,after_filing:!!(latest&&filed&&latest.uploaded_on>filed.filed_on)};});
+  const after=sections.filter(x=>x.after_filing).length;
+  months.push({month:m,ended:monthEnd(m)<today,filed:filed?{source:filed.source,status:filed.status,confirmed:filed.confirmed,label:filed.label,filed_on:filed.filed_on,itax_reference:filed.itax_reference,sales_lines:filed.sales?filed.sales.length:null}:null,sections,last_file:mine.map((f:any)=>f.uploaded_on).sort().at(-1)||null,
+   coverage:!filed?'No filed return on record':!filed.confirmed?'Return waits for confirmation':!after?'No KRA file after filing':after<ALL_SECTIONS.length?`${after} of ${ALL_SECTIONS.length} sections checked after filing`:'All sections checked after filing',covered:!!filed?.confirmed&&after===ALL_SECTIONS.length,
+   matched_sales:s.matched,matched_purchases:p.matched,no_input_vat:p.none.lines});
+ }
+ all.push(...repeatedClaims(claims,known,details).filter((f:any)=>f.month>=first&&f.month<=last));
+ for(const m of months){const f=all.filter(x=>x.month===m.month);m.findings=f.length;m.totals=totals(f);}
+ return {today,months,findings:sortFindings(all),recorded,rule:rates.length>0};
+}
+async function clientOf(tx:any,v:any){
+ const c=(await tx`select client_id,company_name,kra_pin from erp_private.clients where client_id=${uuid(v)} and deleted_at is null and erp_private.client_allowed(client_id)`)[0];
+ if(!c)fail(403,'This client is unavailable to your account.');return c;
+}
+export async function vatReconAction(tx:any,a:any,p:any):Promise<any>{
+ if(!ACTIONS.includes(p.action))return undefined;
+ if(['INTERN','ADMIN'].includes(a.category_code))fail(403,'VAT reconciliation is handled by staff with client access.');
+ if(p.action==='vat_return_decide'){
+  const [r]=await tx`select erp_private.vat_return_decide(${uuid(p.return_id)}::uuid,${choice(p.decision,['Confirmed','Rejected','Withdrawn'])},${text(p.note||'',1000,false)}) s`;
+  return {ok:true,status:r.s};
+ }
+ if(p.action==='vat_recon_firm'){
+  // The firm view counts what is on record. It never says a client is clear: that needs the client's own reconciliation.
+  const page=Math.max(0,Math.min(10000,Number.isInteger(p.page)?p.page:0)),size=25,q=text(p.query||'',120,false),today=nairobi(),to=nextMonth(today.slice(0,7),-1),from=nextMonth(to,-11);
+  const list=await tx`select c.client_id,c.company_name,c.kra_pin,erp_private.staff_name(c.owner_staff_id) owner_name,count(*) over()::int total from erp_private.clients c where c.deleted_at is null and erp_private.client_allowed(c.client_id)
+    and (exists(select 1 from erp_private.client_tax_profiles t where t.client_id=c.client_id and t.deleted_at is null and 'VAT'=any(t.obligations)) or exists(select 1 from erp_private.vat_filed_returns r where r.client_id=c.client_id)) and (${q}='' or c.company_name ilike '%'||${q}||'%' or c.kra_pin ilike '%'||${q}||'%') order by c.company_name,c.client_id limit ${size} offset ${page*size}`;
+  const ids=list.map((c:any)=>c.client_id),stats=ids.length?await tx`with f as(
+     select r.client_id,r.period_month,max(r.filed_on) filed_on,bool_or(r.status='Confirmed') confirmed from erp_private.vat_filed_returns r where r.client_id=any(${tx.array(ids)}::uuid[]) and r.status in('Recorded','Confirmed') group by 1,2
+     union all select x.id,n.period_month,max(n.filed_on),true from unnest(${tx.array(ids)}::uuid[]) x(id) cross join lateral erp_private.vat_nexus_returns(x.id,false) n group by 1,2),
+    m as(select client_id,period_month,max(filed_on) filed_on,bool_or(confirmed) confirmed from f where period_month between ${from+'-01'}::date and ${to+'-01'}::date group by 1,2)
+    select x.id client_id,(select count(*)::int from m where m.client_id=x.id) returns,(select count(*)::int from m where m.client_id=x.id and m.confirmed) confirmed,
+     (select count(*)::int from m where m.client_id=x.id and m.confirmed and exists(select 1 from erp_private.kra_csv_batches b where b.client_id=x.id and b.period_month=m.period_month and (b.uploaded_at at time zone 'Africa/Nairobi')::date>m.filed_on)) checked,
+     (select max((b.uploaded_at at time zone 'Africa/Nairobi')::date)::text from erp_private.kra_csv_batches b where b.client_id=x.id) last_file from unnest(${tx.array(ids)}::uuid[]) x(id)`:[];
+  const by=new Map(stats.map((s:any)=>[s.client_id,s]));
+  return {ok:true,from,to,months:12,page,page_size:size,total:list[0]?.total||0,rows:list.map(({total:_,...c}:any)=>({...c,...(by.get(c.client_id) as any)}))};
+ }
+ const client=await clientOf(tx,p.client_id);
+ if(p.action==='vat_return_record'){
+  const month=monthOf(p.month),project=(await tx`select project_id from erp_private.projects where project_id=${uuid(p.project_id)} and client_id=${client.client_id} and deleted_at is null and status<>'Archived'`)[0];
+  if(!project)fail(403,'Choose an open engagement of this client.');
+  const amendment=Number(p.amendment_no||0);if(!Number.isInteger(amendment)||amendment<0||amendment>50)fail(400,'Enter the amendment number: 0 for the original return, 1 for the first amendment.');
+  const share=p.claim_percentage===''||p.claim_percentage==null?100:Number(p.claim_percentage);if(!(share>=0&&share<=100))fail(400,'The claimed share of input VAT is between 0 and 100.');
+  const given=Array.isArray(p.files)?p.files:[],parsed:any={},files:any[]=[];if(given.length>8)fail(400,'A return has at most eight section files.');
+  for(const f of given){
+   const name=String(f?.file_name||'').trim().slice(0,200),content=String(f?.csv_text??''),section=f?.section?choice(f.section,ALL_SECTIONS):sectionFromName(name);
+   if(!section)fail(400,`${name||'A file'}: the section could not be read from the file name. Keep the name KRA gave it, for example SEC_B.`);
+   if(parsed[section])fail(400,`Section ${section} was added twice.`);if(content.length>MAX_CHARS)fail(400,`${name} is larger than 3 MB.`);
+   let rows:string[][]=[];try{rows=parseCSV(new TextEncoder().encode(content));}catch(e){fail(400,`${name}: ${(e as Error).message||'the file could not be read.'}`);}
+   const x=parseKraCsv({rows,section,month});if(x.blocking.length)fail(400,`${name}: ${x.blocking.slice(0,3).join(' ')}`);
+   parsed[section]=x;files.push({section,file_name:name,content_text:content});}
+  const lumps:any={};for(const s of SALES_SECTIONS){const l=p.lumps?.[s];if(!l)continue;const net=l.net===''||l.net==null?0:figure(l.net,`the lump sum of section ${s}`),vat=l.vat===''||l.vat==null?0:figure(l.vat,`the lump sum VAT of section ${s}`);if(net||vat)lumps[s]={net,vat};}
+  const output_vat=figure(p.output_vat,'the output VAT shown on the return'),input_vat=figure(p.input_vat,'the input VAT claimed on the return'),built=buildReturn({parsed,lumps,output_vat,input_vat,claim_percentage:share});
+  if(built.issues.length)fail(400,built.issues.join(' '));
+  const lines=files.flatMap(f=>parsed[f.section].lines.map(({raw:_r,description:_d,vat_derived:_v,...l}:any)=>({...l,section:f.section})));
+  const head={period_month:month+'-01',amendment_no:amendment,filed_on:date(p.filed_on)||fail(400,'Enter the filing date.'),itax_reference:text(p.itax_reference,100),output_vat,input_vat,claim_percentage:share,sections:built.sections,note:text(p.note||'',1000,false)};
+  const [r]=await tx`select erp_private.vat_return_record(${project.project_id}::uuid,${tx.json(head)}::jsonb,${tx.json(files)}::jsonb,${tx.json(lines)}::jsonb) id`;
+  return {ok:true,return_id:r.id,lines:lines.length};
+ }
+ const year=Number(p.year||nairobi().slice(0,4));if(!Number.isInteger(year)||year<2020||year>2100)fail(400,'Choose the year.');
+ const month=p.month?monthOf(p.month):null,outcome=p.outcome?choice(p.outcome,OUTCOMES):null,x=await reconcile(tx,client,year);
+ const chosen=x.findings.filter((f:any)=>(!month||f.month===month)&&(!outcome||f.outcome===outcome));
+ if(p.action==='vat_recon_export'){
+  await tx`select erp_private.vat_recon_exported(${client.client_id}::uuid,${tx.json({year,month,outcome,lines:chosen.length})}::jsonb)`;
+  return {ok:true,lines:chosen.length,file_name:`${String(client.company_name).replace(/[^A-Za-z0-9]+/g,'_').slice(0,50)}_VAT_reconciliation_${month||year}.csv`,csv:findingsCsv(client,chosen)};
+ }
+ const projects=await tx`select project_id,project_name,service_code from erp_private.projects where client_id=${client.client_id} and deleted_at is null and status<>'Archived' and erp_private.project_allowed(project_id) order by (service_code='TAX-COMP') desc,project_name`;
+ const [scope]=await tx`select erp_private.vat_recon_partial(${client.client_id}::uuid) partial`;
+ return {ok:true,client,year,partial:scope.partial,today:x.today,months:x.months,totals:totals(x.findings),findings:chosen.slice(0,SHOWN),finding_count:chosen.length,month,outcome,projects,rule_approved:x.rule,limit_key:LIMIT_KEY,
+  returns:x.recorded.filter((r:any)=>r.month.startsWith(String(year))&&(!month||r.month===month)).map(({prepared_by,...r}:any)=>({...r,mine:prepared_by===a.staff_id})),reviewer:['PARTNER','MANAGER','SUPERVISOR'].includes(a.category_code),leader:['PARTNER','MANAGER'].includes(a.category_code)};
+}
