@@ -10,6 +10,8 @@ export const OPERATIONS=Object.freeze({
  PAYROLL_RETURNS:'Choose the payroll returns several clients file (NSSF, SHIF, PAYE P10)',
  CHART_PROPOSE:'Prepare the client chart of accounts for several clients',
  CHART_APPROVE:'Approve the waiting client charts of accounts (a different Manager or Partner from the preparer)',
+ CHART_PROVISIONAL:'Approve waiting client charts provisionally (requirements still outstanding are recorded for each client)',
+ CHART_FINALISE:'Make provisional client charts final (nothing may be outstanding)',
  ENGAGEMENT_ACTIVATE:'Activate the draft engagements of several clients (KYC, letter and engagement checks must pass)',
  KYC_VERIFY:'Verify the KYC files of several clients (a different Manager or Partner from the last editor)',
  SECTIONS_SEND:'Send the set-up sections of several clients for approval (the minimum must be met)',
@@ -56,6 +58,19 @@ export function expandRun(p){
   const selfReason=clean(p.self_approval_reason);
   if(selfReason){const problem=selfApprovalReason(selfReason);if(problem)return {problem};}
   common={operation:op,review_note:note,books_pack_reviewed:p.books_pack_reviewed===true,...(selfReason?{self_approval_reason:selfReason}:{})};
+  items=[CHART_ITEM];
+ }else if(op==='CHART_PROVISIONAL'){
+  const reason=clean(p.provisional_reason),due=clean(p.follow_up_on),selfReason=clean(p.self_approval_reason);
+  if(reason.length<20||reason.length>1000)return {problem:'Write why these charts are approved before everything is complete, in 20 to 1,000 characters.'};
+  if(!validDate(due))return {problem:'Choose the date to follow up the outstanding items.'};
+  if(selfReason){const problem=selfApprovalReason(selfReason);if(problem)return {problem};}
+  common={operation:op,provisional_reason:reason,follow_up_on:due,books_pack_reviewed:p.books_pack_reviewed===true,...(selfReason?{self_approval_reason:selfReason}:{})};
+  items=[CHART_ITEM];
+ }else if(op==='CHART_FINALISE'){
+  const note=clean(p.review_note),selfReason=clean(p.self_approval_reason);
+  if(note.length<10||note.length>2000)return {problem:'Write what you checked before making these charts final, in at least 10 characters.'};
+  if(selfReason){const problem=selfApprovalReason(selfReason);if(problem)return {problem};}
+  common={operation:op,review_note:note,...(selfReason?{self_approval_reason:selfReason}:{})};
   items=[CHART_ITEM];
  }else if(op==='ENGAGEMENT_ACTIVATE'||op==='KYC_VERIFY'){
   const note=clean(p.review_note);
