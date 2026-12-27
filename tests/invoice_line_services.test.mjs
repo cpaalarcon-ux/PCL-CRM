@@ -46,7 +46,7 @@ test('Invoice lines: service, billing type, project, narration correction and re
  await refuse(save('ASSISTANT',{lines:[line({service_code:'NOPE'})]}),/Line 1: choose a service from the list/);
  await refuse(save('ASSISTANT',{lines:[line(),line({project_id:P2})]}),/Line 2: choose a project of this client and firm/);
  await refuse(save('ASSISTANT',{lines:[line({project_id:P4})]}),/is closed/);
- await refuse(save('ASSISTANT',{lines:[line({description:' '})]}),/./,'a narration is required');
+ await refuse(save('ASSISTANT',{lines:[line({description:' '})]}),/Line 1: write the narration/);
  const sug=await act('ASSISTANT',{action:'invoice_line_suggest',project_id:P3});
  assert.deepEqual([sug.service_code,sug.agreed_fee,sug.invoiced],['TAX-KRA',null,3000],'a line linked to another project counts to that project');
  await tx`insert into erp_private.project_budgets(project_id,agreed_fee,budgeted_hours,budgeted_cost,effective_from,reason,created_by) values(${P3},20000,1,1,'2026-01-01','Fictional',${actors.PARTNER.staff_id})`;

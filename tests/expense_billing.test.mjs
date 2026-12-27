@@ -54,7 +54,7 @@ test('invoice lines carry expense_id only on Disbursement lines, and the invoice
  const e=id(),l=invoiceLines([{description:'Cost',line_type:'Disbursement',quantity:1,unit_price:500,expense_id:e}]);
  assert.equal(l[0].expense_id,e);assert.equal(l[0].vat,0);
  assert.throws(()=>invoiceLines([{description:'Fee',line_type:'Fee',quantity:1,unit_price:500,expense_id:e}]),/Disbursement/);
- const suite=fs.readFileSync(path.join(root,'staff-suite.mjs'),'utf8');
+ const suite=['staff-suite.mjs','staff-invoice-form.mjs'].map(f=>fs.readFileSync(path.join(root,f),'utf8')).join('\n');
  assert.match(suite,/button\('add-unbilled-costs'/);assert.match(suite,/action:'invoice_unbilled_costs'/);assert.match(suite,/data-line="expense_id"/);
  assert.match(fs.readFileSync(path.join(root,'staff-pilot.mjs'),'utf8'),/staff-suite\.mjs\?[^'"]*&costs=1/);
 });
