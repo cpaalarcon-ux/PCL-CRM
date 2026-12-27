@@ -615,7 +615,7 @@ try {
         timing(role,'profile','clientfile',Math.round(performance.now()-opened));
       }
       if(views.includes('clients')&&client)links.push(['client',client.client_id,'#clientProfileTitle']);
-      if(views.includes('projects')&&project)links.push(['project',project.project_id,'.project-tabs']);
+      if(views.includes('projects')&&project)links.push(['project',project.project_id,'.project-page .pcl-tabs']);
       if(views.includes('projects')&&task)links.push(['task',task.task_id,'#taskWorkspaceTitle']);
       for(const [key,id,selector] of links){
         stage='direct '+key+' link navigation';
