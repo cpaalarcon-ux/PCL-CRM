@@ -14,9 +14,9 @@ export async function readFinanceInvoicePage(tx:any, {
    where i.deleted_at is null and (${firm}::uuid is null or i.firm_id=${firm}::uuid)
     and (${client}::uuid is null or i.client_id=${client}::uuid) and (${project}::uuid is null or i.project_id=${project}::uuid)
    union all
-   select d.doc_id,d.doc_date,d.reference,d.due_date,d.total_amount,d.net_amount,d.client_id,d.firm_id,'Posted','',true,c.company_name,f.firm_code,f.legal_name,null
+   select d.doc_id,d.doc_date,d.reference,d.due_date,erp_private.prior_billing_total(d.doc_id),d.net_amount,d.client_id,d.firm_id,'Posted','',true,c.company_name,f.firm_code,f.legal_name,null
    from erp_private.prior_billing_documents d join erp_private.clients c using(client_id) left join erp_private.firms f on f.firm_id=d.firm_id
-   where ${prior} and d.kind='Invoice' and (${firm}::uuid is null or d.firm_id=${firm}::uuid)
+   where ${prior} and d.kind='Invoice' and erp_private.prior_billing_total(d.doc_id)>0 and (${firm}::uuid is null or d.firm_id=${firm}::uuid)
     and (${client}::uuid is null or d.client_id=${client}::uuid) and ${project===null}
   ), filtered as materialized (
    select * from visible

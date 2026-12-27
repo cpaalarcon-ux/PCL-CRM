@@ -18,6 +18,7 @@ test('invoice pages merge historical records, apply RLS before counting, and kee
    create table erp_private.prior_billing_documents(doc_id uuid,doc_date date,reference text,due_date date,total_amount numeric,client_id uuid,firm_id uuid,kind text);
    create table erp_private.prior_billing_receipts(amount numeric,payment_date date,firm_id uuid,client_id uuid);
    create function erp_private.prior_billing_outstanding(uuid) returns numeric language sql immutable as $$ select 80::numeric $$;
+   create function erp_private.prior_billing_total(uuid) returns numeric language sql stable as $$ select total_amount from erp_private.prior_billing_documents where doc_id=$1 $$;
    create function erp_private.invoice_credited(uuid) returns numeric language sql immutable as $$ select 5::numeric $$;
    insert into erp_private.firms values ('${firm}','FIC','Fictional Firm'),('${foreign}','OTHER','Other Firm');
    insert into erp_private.clients values ('${firm}','Fictional Client');

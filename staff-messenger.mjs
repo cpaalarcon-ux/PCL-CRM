@@ -399,7 +399,8 @@ export function createMessenger(ctx){
    if(state.thread.read_only){report('Choose a conversation that is open for messages.');return;}
    const draft=getDraft();
    if(draft.sending){report('Wait for the current message to finish sending, then choose this conversation again.');return;}
-   draft.shared=pendingShare;pendingShare=null;paintComposer();report('');
+   if(pendingShare.kind==='text'){draft.text=[draft.text,pendingShare.text].filter(Boolean).join('\n');const box=currentComposer()?.elements.body;if(box)box.value=draft.text;}else draft.shared=pendingShare;
+   pendingShare=null;paintComposer();report('');
   }
   if(state.open&&state.selected===id){
    await live(id);
@@ -774,6 +775,9 @@ export function createMessenger(ctx){
   const record=kind==='task'?d().tasks.find(t=>t.task_id===id):ctx.findDocument?.(id)||d().documents?.find(f=>f.document_id===id);
   if(!record)return;
   pendingShare={kind,id,title:kind==='task'?record.task_name:record.file_name};
+  chooseConversation();
+ }
+ function chooseConversation(){
   if(!state.open)toggle(true);
   void showList('chats');
   report(`Choose a conversation to share ${pendingShare.title}.`);
@@ -788,6 +792,8 @@ export function createMessenger(ctx){
   const task=e.target.closest('[data-messenger-share-task]'),doc=e.target.closest('[data-messenger-share-document]');
   if(task)shareRecord('task',task.dataset.messengerShareTask);
   if(doc)shareRecord('document',doc.dataset.messengerShareDocument);
+  const words=e.target.closest('[data-messenger-share-text]');
+  if(words){pendingShare={kind:'text',text:words.dataset.messengerShareText,title:words.dataset.title};document.querySelector('#editor')?.close?.();chooseConversation();}
  });
  function dropZone(e){return e.target.closest?.('.messenger-detail')&&!!currentComposer();}
  document.addEventListener('dragenter',e=>{
