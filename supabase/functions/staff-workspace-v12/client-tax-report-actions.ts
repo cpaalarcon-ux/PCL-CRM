@@ -52,10 +52,12 @@ async function factsFor(tx:any,l:any,w:any){
  const cross=await tx`select vat_category,revenue_account from erp_private.sales_revenue_crosswalk where status='Approved' and effective_from<=${w.as_of}::date and (effective_to is null or effective_to>=${from}::date)`;
  const activities=await tx`select pack_code,effective_from,effective_to from erp_private.client_activities where client_id=${cid}`;
  // Purchases, expenses and other invoices still outside the ledger, such as those waiting for the VAT apportionment ratio.
- const waiting=(await tx`select count(*)::int n from erp_private.workbook_rows r join erp_private.workbook_batches b on b.batch_id=r.batch_id join erp_private.projects pr on pr.project_id=r.project_id
-  where pr.client_id=${cid} and erp_private.project_allowed(pr.project_id) and b.archived_at is null and not r.is_split_parent and r.dataset in ('Purchases','Expenditure','Non-eTIMS')
-   and coalesce(nullif(r.normalized->>'date',''),b.period_start::text)>=${from} and coalesce(nullif(r.normalized->>'date',''),b.period_end::text)<=${to}
-   and not exists(select 1 from erp_private.ledger_sources s join erp_private.ledger_journals j on j.journal_id=s.journal_id where s.source_kind='Workbook row' and s.source_key=r.row_id::text and j.status='Posted')`)[0].n;
+ // Rows first (the read rules already limit them to projects this person may open), then the posted-source check on a
+ // plain text key, so it can use the ledger_sources index instead of checking every source row for every client row.
+ const waiting=(await tx`with r as materialized (select r.row_id::text k from erp_private.workbook_rows r join erp_private.workbook_batches b on b.batch_id=r.batch_id join erp_private.projects pr on pr.project_id=r.project_id
+  where pr.client_id=${cid} and b.archived_at is null and not r.is_split_parent and r.dataset in ('Purchases','Expenditure','Non-eTIMS')
+   and coalesce(nullif(r.normalized->>'date',''),b.period_start::text)>=${from} and coalesce(nullif(r.normalized->>'date',''),b.period_end::text)<=${to})
+  select count(*)::int n from r where not exists(select 1 from erp_private.ledger_sources s join erp_private.ledger_journals j on j.journal_id=s.journal_id where s.source_kind='Workbook row' and s.source_key=r.k and j.status='Posted')`)[0].n;
  const c=(await tx`select company_name,kra_pin,legal_entity_type,vat_categories_sold from erp_private.clients where client_id=${cid}`)[0]||{};
  const firm=(await tx`select legal_name from erp_private.firms where firm_id=${l.handling_firm_id}`)[0]?.legal_name||'';
  return {client:{name:c.company_name||'Client',pin:c.kra_pin,legal_form:c.legal_entity_type},firm,

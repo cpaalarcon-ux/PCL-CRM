@@ -162,6 +162,31 @@ declare p erp_private.workbook_rows;
 begin select * into p from erp_private.workbook_rows where row_id=NEW.row_id;
  if p.row_id is null then raise exception 'row not visible'; end if; return null; end $$;
 create trigger test_row_guard after update on erp_private.workbook_rows for each row execute function erp_private.test_row_guard();`;
+// The ledger tables the client tax report reads, with their read and add rules as 20261026084027 left them, and a
+// stand-in for ledger_row_guard, which reads the journal of every inserted line.
+const ledgerRule="erp_private.project_allowed(project_id) AND (erp_private.actor()).category_code<>'INTERN'";
+const ledger=`
+create table erp_private.ledger_periods(period_id uuid primary key,project_id uuid);
+create table erp_private.ledger_journals(journal_id uuid primary key,period_id uuid,project_id uuid);
+create table erp_private.ledger_lines(line_id uuid primary key default gen_random_uuid(),journal_id uuid,project_id uuid,debit numeric);
+create table erp_private.ledger_sources(source_id uuid primary key,journal_id uuid,project_id uuid,source_key text);
+create table erp_private.ledger_assets(asset_id uuid primary key,period_id uuid,project_id uuid);
+grant select on all tables in schema erp_private to erp_api;grant insert on erp_private.ledger_lines to erp_api;
+${['ledger_periods','ledger_journals','ledger_lines','ledger_sources','ledger_assets'].map(t=>`alter table erp_private.${t} enable row level security;
+create policy ledger_read on erp_private.${t} for select to erp_api using(${ledgerRule});
+create policy ledger_add on erp_private.${t} for insert to erp_api with check(${ledgerRule});`).join('\n')}
+create function erp_private.test_line_guard() returns trigger language plpgsql as $$
+declare j erp_private.ledger_journals; p erp_private.ledger_periods;
+begin select * into j from erp_private.ledger_journals where journal_id=NEW.journal_id;
+ select * into p from erp_private.ledger_periods where period_id=j.period_id;
+ if j.project_id is distinct from NEW.project_id or p.period_id is null then raise exception 'Only open draft journal lines can change'; end if; return NEW; end $$;
+create trigger test_line_guard before insert on erp_private.ledger_lines for each row execute function erp_private.test_line_guard();
+insert into erp_private.ledger_periods select pg_temp.u(15,n),pg_temp.u(6,n) from generate_series(1,120) n;
+insert into erp_private.ledger_journals select pg_temp.u(16,n),pg_temp.u(15,1+n%120),pg_temp.u(6,1+n%120) from generate_series(1,600) n;
+insert into erp_private.ledger_lines(line_id,journal_id,project_id,debit) select pg_temp.u(17,n),pg_temp.u(16,1+n%600),pg_temp.u(6,1+(1+n%600)%120),n from generate_series(1,2400) n;
+insert into erp_private.ledger_sources select pg_temp.u(18,n),pg_temp.u(16,1+n%600),case when n%41=0 then null else pg_temp.u(6,1+(1+n%600)%120) end,'k'||n from generate_series(1,900) n;
+insert into erp_private.ledger_assets select pg_temp.u(19,n),pg_temp.u(15,1+n%120),pg_temp.u(6,1+n%120) from generate_series(1,200) n;`;
+const ledgerTables=['ledger_periods','ledger_journals','ledger_lines','ledger_sources','ledger_assets'];
 // Extra rows: no project, a deleted project, an unknown project.
 const extraRows=`
 insert into erp_private.workbook_rows select pg_temp.u(14,n),null,case n%3 when 0 then null when 1 then pg_temp.u(6,23) else pg_temp.u(6,999) end,'edge '||n from generate_series(1,30) n;`;
@@ -178,8 +203,9 @@ async function rowSnapshot(db){
    const rows=(await db.query('select row_id from erp_private.workbook_rows order by 1')).rows.map(x=>x.row_id);
    const batches=(await db.query('select batch_id from erp_private.workbook_batches order by 1')).rows.map(x=>x.batch_id);
    const documents=(await db.query('select document_id from erp_private.documents order by 1')).rows.map(x=>x.document_id);
+   const led={};for(const t of ledgerTables)led[t]=(await db.query(`select ${t==='ledger_lines'?'line_id':t.replace('ledger_','').replace(/s$/,'')+'_id'} id from erp_private.${t} order by 1`)).rows.map(x=>x.id);
    await db.exec('reset role');
-   out[`${uatOn?'uat':'all'}:${n}`]={allowed,list,rows,batches,documents};
+   out[`${uatOn?'uat':'all'}:${n}`]={allowed,list,rows,batches,documents,...led};
   }
  }
  return out;
@@ -195,11 +221,24 @@ async function bulkUpdate(db){
  }
  return out;
 }
+// One 300-line journal insert per role (each line's guard reads its journal and period), rolled back.
+async function journalInsert(db){
+ const out={};await db.exec('reset role; update erp_private.workspace_features set enabled=false');
+ for(const n of [1,2,5]){
+  await db.exec('reset role');
+  const j=(await db.query(`select set_config('request.jwt.claims','${JSON.stringify({sub:`00000003-0000-4000-8000-${n.toString(16).padStart(12,'0')}`,session_id:`00000004-0000-4000-8000-${n.toString(16).padStart(12,'0')}`})}',false), (select journal_id||'/'||project_id from erp_private.ledger_journals where erp_private.project_allowed(project_id) order by journal_id limit 1) j`)).rows[0].j.split('/');
+  await db.exec('set role erp_api');await db.exec('begin');
+  const t=performance.now();const r=await db.query(`insert into erp_private.ledger_lines(journal_id,project_id,debit) select $1,$2,g from generate_series(1,300) g`,j);
+  out[n]={rows:r.affectedRows,ms:Math.round(performance.now()-t)};
+  await db.exec('rollback');await db.exec('reset role');
+ }
+ return out;
+}
 async function fullRead(db){
  const out={};await db.exec('reset role; update erp_private.workspace_features set enabled=false');
  for(const n of [1,2,4,5]){
   await db.exec(signIn(n));const t=performance.now();
-  for(let k=0;k<5;k++)await db.query('select count(*) from erp_private.workbook_rows');
+  for(let k=0;k<5;k++)await db.query('select (select count(*) from erp_private.workbook_rows)+(select count(*) from erp_private.ledger_lines)');
   out[n]=Math.round((performance.now()-t)/5);await db.exec('reset role');
  }
  return out;
@@ -209,17 +248,18 @@ test('client rows: every role reads exactly the same rows, and the project list 
  const db=new PGlite();try{
   await db.exec(schema);await db.exec(previous);await db.exec(single);
   await db.exec(documentSchema);await db.exec(documentPrevious);await db.exec(data);await db.exec(documentData);
-  await db.exec(next);await db.exec(extraRows);await db.exec(rowGuard);
+  await db.exec(next);await db.exec(extraRows);await db.exec(rowGuard);await db.exec(ledger);
   const before=await rowSnapshot(db);
-  const bulkBefore=await bulkUpdate(db),readBefore=await fullRead(db);
+  const bulkBefore=await bulkUpdate(db),readBefore=await fullRead(db),journalBefore=await journalInsert(db);
   const counts=key=>Object.values(before).map(r=>r[key].length);
-  for(const key of ['allowed','rows'])assert.ok(Math.max(...counts(key))>0&&new Set(counts(key)).size>3,key+' differ by role');
+  for(const key of ['allowed','rows','batches',...ledgerTables])assert.ok(Math.max(...counts(key))>0&&new Set(counts(key)).size>3,key+' differ by role');
   assert.deepEqual(before['all:8'].rows,[],'signed out reads nothing');
   assert.deepEqual(before['all:7'].rows,[],'Intern reads no client rows');
   for(const n of [5,6])assert.ok(before['all:'+n].rows.length>0,'Assistant branch reached for staff '+n);
   await db.exec(latest);
   const after=await rowSnapshot(db);
-  const bulkAfter=await bulkUpdate(db),readAfter=await fullRead(db);
+  const bulkAfter=await bulkUpdate(db),readAfter=await fullRead(db),journalAfter=await journalInsert(db);
+  console.log(`LEDGER_JOURNAL_INSERT 300 lines (staff: rows, ms): before ${JSON.stringify(journalBefore)}; after ${JSON.stringify(journalAfter)}`);
   console.log(`WORKBOOK_ROWS_BULK_UPDATE 200+ rows, 2 per-row lookups (staff: rows, ms): before ${JSON.stringify(bulkBefore)}; after ${JSON.stringify(bulkAfter)}`);
   console.log(`WORKBOOK_ROWS_FULL_READ avg ms by staff: before ${JSON.stringify(readBefore)}; after ${JSON.stringify(readAfter)}`);
   for(const key of Object.keys(before)){
@@ -231,18 +271,32 @@ test('client rows: every role reads exactly the same rows, and the project list 
    assert.equal(bulkAfter[n].rows,bulkBefore[n].rows,'same rows updated for staff '+n);
    assert.ok(bulkAfter[n].ms<=bulkBefore[n].ms*2+300,`bulk row update not slower for staff ${n}: ${bulkBefore[n].ms}ms -> ${bulkAfter[n].ms}ms`);
   }
-  const rule=(await db.query(`select qual from pg_policies where policyname='rows_read'`)).rows[0].qual;
-  assert.match(rule,/SELECT erp_private\.my_allowed_project_ids\(\)/);
-  assert.doesNotMatch(rule,/project_allowed/);
+  for(const n of [1,2,5]){
+   assert.equal(journalAfter[n].rows,300,'journal lines inserted for staff '+n);
+   assert.ok(journalAfter[n].ms<=journalBefore[n].ms*2+300,`journal insert not slower for staff ${n}: ${journalBefore[n].ms}ms -> ${journalAfter[n].ms}ms`);
+  }
+  const rules=(await db.query(`select tablename,policyname,qual from pg_policies where policyname in ('rows_read','batch_read','ledger_read')`)).rows;
+  assert.equal(rules.length,7);
+  for(const r of rules){
+   assert.match(r.qual,/SELECT erp_private\.my_allowed_project_ids\(\)/,r.tablename);
+   assert.doesNotMatch(r.qual,/project_allowed|actor\(\)/,r.tablename);
+   if(r.policyname==='ledger_read')assert.match(r.qual,/SELECT erp_private\.my_category\(\).*<> 'INTERN'/,r.tablename);
+  }
+  // Insert rules are untouched.
+  const adds=(await db.query(`select with_check from pg_policies where policyname='ledger_add'`)).rows;
+  for(const a of adds)assert.match(a.with_check,/project_allowed\(project_id\)/);
  }finally{await db.close();}
 });
 
-test('20270121100000 only rewrites the project list and rows_read',()=>{
+test('20270121100000 only rewrites the project list and seven read rules',()=>{
  assert.match(latest,/create or replace function erp_private\.my_allowed_project_ids\(\)\s*returns uuid\[\] language sql stable security definer set search_path to ''/i);
  assert.match(latest,/revoke all on function erp_private\.my_allowed_project_ids\(\) from public,anon,authenticated,service_role;/);
  assert.match(latest,/grant execute on function erp_private\.my_allowed_project_ids\(\) to erp_api;/);
  assert.equal((latest.match(/create or replace function/gi)||[]).length,1);
- assert.equal((latest.match(/ALTER POLICY/gi)||[]).length,1);
+ assert.equal((latest.match(/ALTER POLICY/gi)||[]).length,7);
  assert.match(latest,/ALTER POLICY rows_read ON erp_private\.workbook_rows/);
+ assert.match(latest,/ALTER POLICY batch_read ON erp_private\.workbook_batches/);
+ for(const t of ['ledger_journals','ledger_lines','ledger_sources','ledger_assets','ledger_periods'])assert.match(latest,new RegExp(`ALTER POLICY ledger_read ON erp_private\\.${t}\\n`));
+ assert.doesNotMatch(latest,/ALTER POLICY (ledger_add|ledger_update|rows_update|rows_insert|batch_insert)/);
  assert.doesNotMatch(latest,/\b(drop|disable|grant select|grant all|bypassrls|create trigger|alter table)\b/i);
 });
