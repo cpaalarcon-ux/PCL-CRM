@@ -6,6 +6,7 @@ const e0=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&g
 export function buildPayload(state){
  const rows=(state.selected||[]).map(c=>({client_id:c.client_id,client_label:c.client_label||null,...(c.firm_id?{firm_id:c.firm_id}:{})}));
  if(state.operation==='ENGAGEMENT')return {operation:'ENGAGEMENT',template_id:state.template_id,service_code:state.service_code,period_start:state.period_start,period_end:state.period_end,scope:state.scope,responsible_staff:state.responsible_staff,reviewer_staff:state.reviewer_staff,rows};
+ if(state.operation==='PROJECT_DRAFT')return {operation:'PROJECT_DRAFT',service_code:state.service_code||'',starts_on:state.starts_on||'',ends_on:state.ends_on||'',frequency:state.frequency||'',responsible_staff:state.responsible_staff||'',reviewer_staff:state.reviewer_staff||'',rows};
  if(state.operation==='ENGAGEMENT_ACTIVATE'||state.operation==='KYC_VERIFY')return {operation:state.operation,review_note:state.review_note||'',rows};
  if(state.operation==='ONBOARD_RUN')return {operation:'ONBOARD_RUN',source_kind:state.source_kind||'',source_note:state.source_note||'',effective_from:state.effective_from||'',note:state.note||'',rows,...(state.rule_based?{rule_based:true}:{})};
  if(state.operation==='SECTIONS_SEND')return {operation:'SECTIONS_SEND',source_kind:state.source_kind||'',source_note:state.source_note||'',rows};
@@ -41,6 +42,15 @@ export function optionsHtml(opts,{esc=e0}={}){
    ${sel('reviewer_staff','Reviewer (a different person)',staff.filter(s=>['PARTNER','MANAGER','SUPERVISOR'].includes(s.category_code)).map(s=>[s.staff_id,`${s.full_name} (${String(s.category_code).toLowerCase()})`]),'Choose')}
    <label class="full">Scope<textarea name="scope" required minlength="10" maxlength="2000"></textarea></label>
    <p class="muted full">The template and the client’s confirmed profile decide which tasks are made. A client without an approved chart of accounts, or already set up for an overlapping period, is listed below with the reason.</p>
+  </fieldset>
+  <fieldset class="full" data-op="PROJECT_DRAFT" hidden><legend>Draft project for one service</legend>
+   <div class="info full"><p><b>What this does.</b> It makes one draft project for each ticked client that is ready. A draft releases no tasks until a Manager or Partner activates it.</p><p><b>What the preview shows.</b> Everything a client still needs, all at once. A client that already has an open project for the service is left out, so none is made twice.</p></div>
+   ${sel('service_code','Service',(opts.services||[]).map(s=>[s.service_code,s.service_name]),'Choose')}
+   <label>How often<select name="frequency"><option value="">Usual for the service (monthly for tax, once for others)</option>${['Once-off','Weekly','Monthly','Weekly + Monthly','Weekly + Monthly + Annually','Quarterly','Annually'].map(f=>`<option>${f}</option>`).join('')}</select></label>
+   <label>Work starts (first day of a month)<input type="date" name="starts_on" required></label><label>Work runs through<input type="date" name="ends_on" required></label>
+   ${sel('responsible_staff','Assistant (task owner)',staff.filter(s=>s.category_code==='ASSISTANT').map(s=>[s.staff_id,`${s.full_name} (${String(s.category_code).toLowerCase()})`]),'Choose')}
+   ${sel('reviewer_staff','Reviewer (a different person)',staff.filter(s=>['PARTNER','MANAGER','SUPERVISOR'].includes(s.category_code)).map(s=>[s.staff_id,`${s.full_name} (${String(s.category_code).toLowerCase()})`]),'Choose')}
+   <p class="muted full">For tax work, only the taxes in the client’s verified tax profile are scheduled. The others are added on the project once the profile is verified. A provisional chart is enough for a draft project.</p>
   </fieldset>
   <fieldset class="full" data-op="PAYROLL_RETURNS" hidden><legend>Payroll returns</legend>
    <div class="full">${(opts.returns||[]).map(r=>`<label class="check"><input type="checkbox" name="return_codes" value="${esc(r.return_code)}"> ${esc(r.label)}</label>`).join(' ')}</div>
@@ -162,13 +172,13 @@ export function createBulkSetupUI(ctx){
  const picked=()=>[...host().querySelectorAll('[data-bulk-pick]:checked')].map(x=>{const id=x.dataset.bulkPick,c=opts.clients.find(y=>y.client_id===id),firm=host().querySelector(`[data-bulk-firm="${id}"]`)?.value||'';return {client_id:id,client_label:c?.company_name||null,firm_id:firm||(c?.firms?.length===1?c.firms[0].firm_id:'')};});
  function state(){
   const f=new FormData(host().querySelector('#bulkForm')),o=f.get('operation')||'';
-  return {operation:o,template_id:f.get('template_id')||'',service_code:f.get('service_code')||'',period_start:f.get('period_start')||'',period_end:f.get('period_end')||'',scope:f.get('scope')||'',responsible_staff:f.get('responsible_staff')||'',reviewer_staff:f.get('reviewer_staff')||'',return_codes:f.getAll('return_codes'),effective_from:f.get('effective_from')||'',note:f.get('note')||'',review_note:f.get('review_note')||'',books_pack_reviewed:f.get('books_pack_reviewed')==='on',self_approval_reason:f.get('self_approval_reason')||'',provisional_reason:f.get('provisional_reason')||'',follow_up_on:f.get('follow_up_on')||'',rule_based:f.get('rule_based')==='on',source_kind:f.get('source_kind')||'',source_note:f.get('source_note')||'',team_staff:f.get('team_staff')||'',selected:picked()};
+  return {operation:o,template_id:f.get('template_id')||'',service_code:f.get('service_code')||'',period_start:f.get('period_start')||'',period_end:f.get('period_end')||'',starts_on:f.get('starts_on')||'',ends_on:f.get('ends_on')||'',frequency:f.get('frequency')||'',scope:f.get('scope')||'',responsible_staff:f.get('responsible_staff')||'',reviewer_staff:f.get('reviewer_staff')||'',return_codes:f.getAll('return_codes'),effective_from:f.get('effective_from')||'',note:f.get('note')||'',review_note:f.get('review_note')||'',books_pack_reviewed:f.get('books_pack_reviewed')==='on',self_approval_reason:f.get('self_approval_reason')||'',provisional_reason:f.get('provisional_reason')||'',follow_up_on:f.get('follow_up_on')||'',rule_based:f.get('rule_based')==='on',source_kind:f.get('source_kind')||'',source_note:f.get('source_note')||'',team_staff:f.get('team_staff')||'',selected:picked()};
  }
  let shownFor='';
  const sync=()=>{const h=host(),o=h.querySelector('[name=operation]').value;
   if(shownFor!==o){shownFor=o;h.querySelector('#bulkClients').innerHTML=clientRows(clientsFor(opts.clients,o),{esc,search:h.querySelector('#bulkSearch').value});}
   for(const fs of h.querySelectorAll('fieldset[data-op]')){const on=fs.dataset.op===o;fs.hidden=!on;for(const i of fs.querySelectorAll('input,select,textarea'))i.disabled=!on;}
-  const t=opts.templates.find(x=>x.template_id===h.querySelector('[name=template_id]').value),sv=h.querySelector('[name=service_code]');
+  const t=opts.templates.find(x=>x.template_id===h.querySelector('[name=template_id]').value),sv=h.querySelector('[data-op="ENGAGEMENT"] [name=service_code]');
   if(o==='ENGAGEMENT'&&sv&&sv.dataset.for!==(t?.template_id||'')){sv.dataset.for=t?.template_id||'';sv.innerHTML=t?(t.services.length===1?'':'<option value="">Choose</option>')+t.services.map(s=>`<option value="${esc(s.service_code)}">${esc(s.service_name)}</option>`).join(''):'<option value="">Choose the template first</option>';}
   h.querySelector('#bulkCount').textContent=picked().length+' ticked';
   const apply=h.querySelector('[data-bulk="apply"]');if(apply){const ok=previewed&&previewed.key===payloadKey(buildPayload(state()))&&previewed.ready>0;apply.disabled=!ok;const box=h.querySelector('#bulkConfirm');if(box){box.disabled=!ok;if(!ok)box.checked=false;}}
