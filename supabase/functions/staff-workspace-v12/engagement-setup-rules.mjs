@@ -20,6 +20,11 @@ export function occurrences(recurrence,start,end){
  return out;
 }
 export const dueOn=(basis,days,occ)=>addDays(basis==='Start'?occ.start:occ.end,Number(days)||0);
+// Firm rule of 27 Dec 2026: every monthly task is due on the 15th of the month after the one it covers, and payroll work on the 9th. The template's own days
+// still set the dates of quarterly, annual and once-only tasks. The database holds the same rule for scheduled tasks (erp_private.monthly_due).
+export const isPayrollTask=(code,t)=>/payroll/i.test(String(code||''))||/paye|payroll/i.test(String(t?.task_key||''))||['PAYE','Payroll'].includes(t?.requires_obligation);
+export const monthlyDue=(on,payroll)=>addMonths(String(on).slice(0,8)+'01',1).slice(0,8)+(payroll?'09':'15');
+export const taskDue=(code,t,occ)=>t.recurrence==='Monthly'?monthlyDue(occ.start,isPayrollTask(code,t)):dueOn(t.due_basis,t.due_days,occ);
 export const taskKey=(code,version,key,occStart)=>`tpl:${code}:v${version}:${key}:${occStart}`;
 export const fullAnnualPeriod=(start,end)=>addDays(addMonths(start,12),-1)===end;
 
@@ -33,7 +38,7 @@ export function periodProblem(start,end){
 
 // facts: {obligations:Set of confirmed tax obligations covering the period, licences:Set of current licence types, clientTemplate:code|null}
 // exclusions: [{task_key,reason}] chosen by the team. A mandatory task can be dropped only by a Manager or Partner, with a reason.
-export function planTasks({tasks,period,facts,exclusions,actorCategory}){
+export function planTasks({code,tasks,period,facts,exclusions,actorCategory}){
  const create=[],skipped=[],problems=[];
  const ex=new Map((exclusions||[]).map(e=>[e.task_key,String(e.reason||'').trim()]));
  for(const key of ex.keys())if(!(tasks||[]).some(t=>t.task_key===key))problems.push('There is no task "'+key+'" in this template.');
@@ -56,7 +61,7 @@ export function planTasks({tasks,period,facts,exclusions,actorCategory}){
     const reason=facts.monthlyTax.has(key)?facts.monthlyTax.get(key):'The engagement must cover the complete reporting month.';
     if(reason){skipped.push({task_key:t.task_key,task_name:t.task_name,kind:'Pending tax verification',reason,period_start:occ.start,period_end:occ.end});continue;}
    }
-   create.push({task_key:t.task_key,task_name:t.task_name,description:t.description||'',stage:t.stage,owner_role:t.owner_role,requires_document:!!t.requires_document,period_start:occ.start,period_end:occ.end,due_on:dueOn(t.due_basis,t.due_days,occ),mandatory:!!t.mandatory,recurrence:t.recurrence});
+   create.push({task_key:t.task_key,task_name:t.task_name,description:t.description||'',stage:t.stage,owner_role:t.owner_role,requires_document:!!t.requires_document,period_start:occ.start,period_end:occ.end,due_on:taskDue(code,t,occ),mandatory:!!t.mandatory,recurrence:t.recurrence});
   }
  }
  if(create.length>MAX_TASKS)problems.push('This would create '+create.length+' tasks. Shorten the period or split it (limit '+MAX_TASKS+').');

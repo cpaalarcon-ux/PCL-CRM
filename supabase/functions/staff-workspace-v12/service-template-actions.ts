@@ -92,7 +92,7 @@ async function buildPlan(tx:any,a:any,i:any){
  if(!client.template)warnings.push('This client\'s legal structure has no client-type template. Tasks that depend on the type of client are not created.');
  else if(client.checklist&&!client.checklist.ready)warnings.push('The client file is not fully confirmed yet ('+client.checklist.exceptions.length+' item'+(client.checklist.exceptions.length===1?'':'s')+' open). Tasks that need a confirmed registration are not created until it is.');
  const facts=await profileFacts(tx,a,i.client_id,i.period_start,i.period_end,clientTemplate,i.firm_id);
- const tasks=planTasks({tasks:tpl.tasks,period:{start:i.period_start,end:i.period_end},facts,exclusions:i.exclusions,actorCategory:a.category_code});
+ const tasks=planTasks({code:tpl.template_code,tasks:tpl.tasks,period:{start:i.period_start,end:i.period_end},facts,exclusions:i.exclusions,actorCategory:a.category_code});
  problems.push(...tasks.problems);
  // Build 2864: the engagement scope. A period before the scope start (or after its end) needs a Partner's approved override. No scope recorded means no gate.
  let scope:any=null;
@@ -335,7 +335,7 @@ async function release(tx:any,a:any,setupId:string,taxPeriod:{start:string,end:s
  const tpl=await templateWithItems(tx,e.template_id);
  const ct=await loadClientTemplate(tx,a,e.client_id,await tx`select * from erp_private.client_field_facts where client_id=${e.client_id}`,null);
  const facts=await profileFacts(tx,a,e.client_id,checkedPeriod.start,checkedPeriod.end,ct?.template?.template_code||null,project.handling_firm_id,!!taxPeriod);
- const plan=planTasks({tasks:tpl.tasks,period:fullPeriod,facts,exclusions:e.exclusions,actorCategory:'MANAGER'});
+ const plan=planTasks({code:tpl.template_code,tasks:tpl.tasks,period:fullPeriod,facts,exclusions:e.exclusions,actorCategory:'MANAGER'});
  const taxKeys=new Set(tpl.tasks.filter((t:any)=>t.requires_obligation).map((t:any)=>t.task_key));
  // Keep the original template periods and keys, even when releasing only part of an engagement.
  const selected=taxPeriod?plan.create.filter(t=>taxKeys.has(t.task_key)&&t.period_start>=taxPeriod.start&&t.period_end<=taxPeriod.end):plan.create;

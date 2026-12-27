@@ -107,7 +107,7 @@ test('templates: client type decides the file, never the service; services are c
   select client_id,profile_id,'VAT','2026-01-01','2026-12-31','YES','YES','ACTIVE','Fictional iTax evidence',${tx.array([F])}::uuid[] from erp_private.client_tax_profiles where client_id=${C}`;
  const a1=await plan('MANAGER');assert.equal(a1.plan.create.length,12);assert.deepEqual([...new Set(a1.plan.create.map(c=>c.task_key))].sort(),['purchases','sales','vat_review','vat_working']);
  assert.ok(a1.plan.skipped.some(s=>s.task_key==='paye_working'));assert.equal(a1.plan.create.find(c=>c.task_key==='vat_review').owner_role,'REVIEWER');
- const vat=a1.plan.create.filter(c=>c.task_key==='vat_working');assert.deepEqual(vat.map(c=>c.due_on),['2026-02-10','2026-03-10','2026-04-10']);
+ const vat=a1.plan.create.filter(c=>c.task_key==='vat_working');assert.deepEqual(vat.map(c=>c.due_on),['2026-02-15','2026-03-15','2026-04-15']);
  // Applying: needs confirmation. The project is a draft, so the set-up waits and creates nothing yet.
  await assert.rejects(()=>st('MANAGER',{...base,template_id:T2,action:'engagement_setup_apply'}),/Confirm the plan/);
  const ap1=await st('MANAGER',{...base,template_id:T2,action:'engagement_setup_apply',confirm:true});
