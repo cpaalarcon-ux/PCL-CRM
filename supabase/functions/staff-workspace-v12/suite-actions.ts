@@ -4,7 +4,7 @@ import {invoicePdf,invoiceTotals,receiptPdf,statementPdf,executiveFileName} from
 import {invoicePreviousOutstanding,invoicePaymentSummary} from './invoice-payment-summary.mjs';
 import {automaticBreakMinutes,lateClockIn} from './attendance-rules.mjs';
 import {fail,text,uuid,choice,date,revision} from './validation.mjs';
-import {number,amount,day,range,safeUrl,rateParameters,invoiceLines,FIRM_VAT_RATE,VAT_POLICY,busySeason,weekdays,round,recurringFeePeriods,servicePeriod,serviceNarration,formatDay,creditNoteLines,CREDIT_REASONS} from './suite-rules.mjs';
+import {number,amount,day,range,safeUrl,rateParameters,invoiceLines,FIRM_VAT_RATE,VAT_POLICY,busySeason,weekdays,round,recurringFeePeriods,servicePeriod,serviceNarration,formatDay,creditNoteLines,CREDIT_REASONS,correctNarration,addMonthsAnchored} from './suite-rules.mjs';
 // pdf-lib is supplied by index.ts so modules loaded in tests do not need it.
 let PDFLib:any=null;export function setPdfLib(lib:any){PDFLib=lib;}export const pdfLib=()=>PDFLib;
 const roleLabels:any={PARTNER:'Engagement Partner',MANAGER:'Manager',SUPERVISOR:'Supervisor',ASSISTANT:'Assistant',INTERN:'Intern'};
@@ -38,6 +38,61 @@ function selfReview(a:any,preparers:any[],p:any,step:string){
  fail(403,base+(a.category_code==='PARTNER'?' A Partner may continue by giving a reason of at least 10 characters.':''));
 }
 async function financial(tx:any,pid:string,write=false){one(await tx`select project_id from erp_private.projects where project_id=${pid} and erp_private.finance_allowed(project_id,${write})`);}
+// Access to an invoice or a record made against it: through its project, or through its client and firm when it has none.
+async function billing(tx:any,r:any,write=false){if(r.project_id)return financial(tx,r.project_id,write);if(!one(await tx`select erp_private.billing_allowed(null::uuid,${r.client_id}::uuid,${r.firm_id}::uuid,${write}) as ok`).ok)fail(403,'This record is not available to your account.');}
+export async function firmDueDays(tx:any,firm:string){return Number((await tx`select invoice_due_days as days from erp_private.firms where firm_id=${firm}`)[0]?.days??14);}
+const addDays=(iso:string,days:number)=>new Date(Date.parse(iso+'T00:00:00Z')+days*86400000).toISOString().slice(0,10);
+// Checks each line against the catalogue and the client's own projects. A line with no service takes the one of its project.
+async function billingLines(tx:any,sent:any,head:{project_id:string|null,client_id:string,firm_id:string,invoice_date:string}){
+ const lines=invoiceLines(sent),ids=[...new Set([head.project_id,...lines.map((l:any)=>l.project_id)].filter(Boolean))] as string[];
+ const projects=new Map<string,any>(ids.length?(await tx`select project_id,client_id,handling_firm_id,service_code,status,project_name from erp_private.projects where project_id=any(${tx.array(ids)}::uuid[]) and deleted_at is null`).map((p:any)=>[p.project_id,p]):[]);
+ const active=new Set((await tx`select service_code from erp_private.services where is_active`).map((s:any)=>s.service_code));
+ const seen=new Set<string>();
+ for(const [i,l] of lines.entries()){const at=`Line ${i+1}: `;
+  if(l.project_id&&l.project_id!==head.project_id){
+   const p=projects.get(l.project_id);
+   if(!p||p.client_id!==head.client_id||p.handling_firm_id!==head.firm_id)fail(400,at+'choose a project of this client and firm.');
+   if(p.status==='Archived')fail(400,at+`${p.project_name} is closed. Choose an open project.`);
+   await financial(tx,l.project_id,true);
+  }
+  const project=l.project_id||head.project_id;
+  if(!l.service_code){l.service_code=projects.get(project)?.service_code;if(!l.service_code)fail(400,at+'choose a service.');}
+  else if(!active.has(l.service_code)&&projects.get(project)?.service_code!==l.service_code)fail(400,at+'choose a service from the list.');
+  if(l.billing_type!=='Recurring')continue;
+  if(!project)fail(400,at+'a recurring fee needs a project, because its schedule belongs to one. Link the line to a project.');
+  if(l.next_billing_date<=head.invoice_date)fail(400,at+'the next billing date must be after the invoice date.');
+  const key=project+l.service_code;if(seen.has(key))fail(400,at+'this service is already recurring on another line for the same project. Combine them, or make one of them once-off.');seen.add(key);
+ }
+ return lines;
+}
+const lineGaps=async(tx:any,lines:any)=>{const gaps=one(await tx`select erp_private.invoice_line_gaps(${tx.json(lines)}) as gaps`).gaps;if(gaps)fail(400,'Complete the lines first. '+gaps);};
+// Each line's service is printed as its work heading.
+async function withServiceNames(tx:any,lines:any[]){
+ const names=new Map((await tx`select service_code,service_name from erp_private.services`).map((s:any)=>[s.service_code,s.service_name]));
+ return (Array.isArray(lines)?lines:[]).map((l:any)=>({...l,workstream:l.workstream||names.get(l.service_code)||undefined}));
+}
+export const INVOICE_EVENTS=['PDF prepared','Printed','Sent by email','Sent by WhatsApp','Shared'];
+const recordEvent=(tx:any,a:any,e:{invoice_id:string,credit_note_id?:string,kind:string,status:string,detail?:string})=>tx`insert into erp_private.invoice_events(invoice_id,credit_note_id,kind,document_status,detail,created_by) values(${e.invoice_id},${e.credit_note_id||null},${choice(e.kind,INVOICE_EVENTS)},${e.status},${e.detail||null},${a.staff_id})`;
+// Posting a recurring line starts its schedule, or joins the one already running for that project and service. An invoice that a
+// schedule drafted never starts that schedule again, so each period still has one draft.
+async function startSchedules(tx:any,a:any,i:any){
+ const own=i.recurring_fee_schedule_id?one(await tx`select project_id,service_code from erp_private.recurring_fee_schedules where fee_schedule_id=${i.recurring_fee_schedule_id}`):null,out:any[]=[];
+ for(const l of i.lines||[]){
+  if(l.billing_type!=='Recurring')continue;const pid=l.project_id||i.project_id;
+  if(own&&own.project_id===pid&&own.service_code===l.service_code)continue;
+  const name=one(await tx`select service_name from erp_private.services where service_code=${l.service_code}`).service_name;
+  const now=(await tx`select f.*,exists(select 1 from erp_private.invoices x where x.recurring_fee_schedule_id=f.fee_schedule_id) as used from erp_private.recurring_fee_schedules f where f.project_id=${pid} and f.service_code=${l.service_code} and f.status in ('Active','Paused') for update of f`)[0];
+  if(!now){await tx`insert into erp_private.recurring_fee_schedules(project_id,service_code,frequency,amount_ex_vat,vat_rate,description,starts_on,source_invoice_id,created_by,updated_by) values(${pid},${l.service_code},${l.recurrence_frequency},${l.net},${FIRM_VAT_RATE},${name},${l.next_billing_date},${i.invoice_id},${a.staff_id},${a.staff_id})`;out.push({service:name,result:'started',next:l.next_billing_date});continue;}
+  // The same invoice, corrected and posted again: bring its schedule in line, unless it has already drafted a period.
+  if(now.source_invoice_id===i.invoice_id&&!now.used){await tx`update erp_private.recurring_fee_schedules set frequency=${l.recurrence_frequency},amount_ex_vat=${l.net},starts_on=${l.next_billing_date},ends_on=null,status='Active',status_reason=null,updated_by=${a.staff_id} where fee_schedule_id=${now.fee_schedule_id}`;out.push({service:name,result:'started',next:l.next_billing_date});continue;}
+  out.push({service:name,result:'already running',amount:Number(now.amount_ex_vat),frequency:now.frequency,status:now.status});
+ }
+ return out;
+}
+// The invoice that started a schedule is being reset or voided: hold or end the schedule if it has not drafted anything yet.
+async function holdSchedules(tx:any,a:any,i:any,status:string,reason:string){
+ await tx`update erp_private.recurring_fee_schedules f set status=${status},status_reason=${reason},updated_by=${a.staff_id} where f.source_invoice_id=${i.invoice_id} and f.status in ('Active','Paused') and not exists(select 1 from erp_private.invoices x where x.recurring_fee_schedule_id=f.fee_schedule_id)`;
+}
 export async function nextNumber(tx:any,firm:string,kind:string,date:string){const year=Number(date.slice(0,4));const f=one(await tx`select firm_code,invoice_prefix,invoice_numbering from erp_private.firms where firm_id=${firm}`);
  // A firm numbered continuously (INV/ACL/00323) keeps one running sequence, stored under year 0; otherwise the count restarts each year.
  const continuous=kind==='INV'&&f.invoice_numbering==='continuous',seq=continuous?0:year;
@@ -103,14 +158,15 @@ export async function suiteRead(tx:any,areas:string[]|null=null,off:string[]=[],
 export async function suiteAction(tx:any,a:any,p:any):Promise<any>{
  if(p.action==='fee_schedule_add'){
   partner(a);const pid=uuid(p.project_id);await financial(tx,pid,true);
-  const project=one(await tx`select p.project_id,p.project_name,p.status,s.service_name from erp_private.projects p join erp_private.services s using(service_code) where p.project_id=${pid} and p.deleted_at is null`);
+  const project=one(await tx`select p.project_id,p.project_name,p.status,p.service_code,s.service_name from erp_private.projects p join erp_private.services s using(service_code) where p.project_id=${pid} and p.deleted_at is null`);
   if(project.status==='Archived')fail(400,'Create the fee schedule from an open project.');
   const frequency=choice(p.frequency,['Monthly','Quarterly','Annually']),starts=day(p.starts_on),ends=p.ends_on?day(p.ends_on):null;
   if(ends&&ends<starts)fail(400,'The end date must be on or after the start date.');
   const net=amount(p.amount_ex_vat);if(net<=0)fail(400,'Enter a recurring fee greater than zero before VAT.');
-  if(p.vat_rate!==undefined&&p.vat_rate!==null&&p.vat_rate!==''&&Number(p.vat_rate)!==FIRM_VAT_RATE)fail(400,VAT_POLICY);const vat=FIRM_VAT_RATE,description=text(String(p.description||'').trim()||project.service_name,250);
-  const result=await tx`insert into erp_private.recurring_fee_schedules(project_id,frequency,amount_ex_vat,vat_rate,description,starts_on,ends_on,created_by,updated_by)
-   values(${pid},${frequency},${net},${vat},${description},${starts},${ends},${a.staff_id},${a.staff_id}) returning fee_schedule_id`;
+  if(p.vat_rate!==undefined&&p.vat_rate!==null&&p.vat_rate!==''&&Number(p.vat_rate)!==FIRM_VAT_RATE)fail(400,VAT_POLICY);const vat=FIRM_VAT_RATE,service=p.service_code?one(await tx`select service_code,service_name from erp_private.services where service_code=${text(p.service_code,20)} and (is_active or service_code=${project.service_code})`):project,description=text(String(p.description||'').trim()||service.service_name,250);
+  if((await tx`select 1 from erp_private.recurring_fee_schedules where project_id=${pid} and service_code=${service.service_code} and status in ('Active','Paused')`).length)fail(400,`${service.service_name} already has a recurring fee on this project. Cancel that one first, or choose another service.`);
+  const result=await tx`insert into erp_private.recurring_fee_schedules(project_id,service_code,frequency,amount_ex_vat,vat_rate,description,starts_on,ends_on,created_by,updated_by)
+   values(${pid},${service.service_code},${frequency},${net},${vat},${description},${starts},${ends},${a.staff_id},${a.staff_id}) returning fee_schedule_id`;
   return {...one(result),description};
  }
  if(p.action==='fee_schedule_state'){
@@ -131,10 +187,10 @@ export async function suiteAction(tx:any,a:any,p:any):Promise<any>{
   const todayDate=today(),periods=recurringFeePeriods(dayOf(schedule.starts_on),schedule.ends_on?dayOf(schedule.ends_on):null,schedule.frequency,todayDate,12);
   if(!periods.length)return {generated:0,already_created:0,more_due:false};
   const known=await tx`select recurring_period_start from erp_private.invoices where recurring_fee_schedule_id=${schedule.fee_schedule_id} and deleted_at is null`;
-  const have=new Set(known.map((x:any)=>dayOf(x.recurring_period_start)));let generated=0,already=0;
+  const have=new Set(known.map((x:any)=>dayOf(x.recurring_period_start)));let generated=0,already=0;const dueDays=await firmDueDays(tx,project.handling_firm_id),step=({Monthly:1,Quarterly:3,Annually:12} as any)[schedule.frequency],starts=dayOf(schedule.starts_on);
   for(const period of periods){if(have.has(period.period_start)){already++;continue;}
-   const lineDescription=serviceNarration(schedule.description,period.period_start,period.period_end),span=servicePeriod(period.period_start,period.period_end),monthStart=todayDate.slice(0,8)+'01',issueOn=period.period_start>=monthStart?period.period_start:todayDate,dueOn=new Date(Date.parse(issueOn+'T00:00:00Z')+14*86400000).toISOString().slice(0,10);
-   const lines=invoiceLines([{description:lineDescription,quantity:1,unit_price:schedule.amount_ex_vat}]);
+   const lineDescription=serviceNarration(schedule.description,period.period_start,period.period_end),span=servicePeriod(period.period_start,period.period_end),monthStart=todayDate.slice(0,8)+'01',issueOn=period.period_start>=monthStart?period.period_start:todayDate,dueOn=addDays(issueOn,dueDays),k=recurringFeePeriods(starts,null,schedule.frequency,period.period_start,1200).length;
+   const lines=invoiceLines([{description:lineDescription,quantity:1,unit_price:schedule.amount_ex_vat,service_code:schedule.service_code,billing_type:'Recurring',recurrence_frequency:schedule.frequency,next_billing_date:addMonthsAnchored(starts,k*step)}]);
    const inserted=await tx`insert into erp_private.invoices(request_id,project_id,client_id,firm_id,description,invoice_date,due_date,lines,net_amount,vat_amount,recurring_fee_schedule_id,recurring_period_start,service_from,service_to,service_months,created_by)
     values(${crypto.randomUUID()},${schedule.project_id},${project.client_id},${project.handling_firm_id},${lineDescription},${issueOn},${dueOn},${tx.json(lines)},${lines[0].net},${lines[0].vat},${schedule.fee_schedule_id},${period.period_start},${span.service_from},${span.service_to},${span.service_months},${a.staff_id})
     on conflict do nothing returning invoice_id`;
@@ -155,33 +211,65 @@ export async function suiteAction(tx:any,a:any,p:any):Promise<any>{
  }
  if(p.action==='invoice_save'||p.action==='invoice_edit'){
   const old=p.action==='invoice_edit'?one(await tx`select * from erp_private.invoices where invoice_id=${uuid(p.invoice_id)} and deleted_at is null for update`):null;
-  const pid=old?.project_id??uuid(p.project_id),rid=old?.request_id??uuid(p.request_id);
-  await financial(tx,pid,true);
+  const pid=old?old.project_id:p.project_id?uuid(p.project_id):null,rid=old?.request_id??uuid(p.request_id);
+  if(!old&&!pid){leader(a);await billing(tx,{project_id:null,client_id:uuid(p.client_id),firm_id:uuid(p.firm_id)},true);}else await billing(tx,old||{project_id:pid},true);
   if(old){current(old,p);if(old.status!=='Draft')fail(400,'Only draft invoices can be edited.');if((old.review_stage||'Draft')!=='Draft')fail(400,'This invoice has been submitted for checking. Return it to Draft before editing it.');}
   else{const exists=await tx`select invoice_id from erp_private.invoices where request_id=${rid}`;if(exists.length)return exists[0];}
-  const project=one(await tx`select * from erp_private.projects where project_id=${pid}`),lines=invoiceLines(p.lines),[issued,due]=range(p.invoice_date,p.due_date);
+  const project=pid?one(await tx`select client_id,handling_firm_id,status from erp_private.projects where project_id=${pid}`):{client_id:old?.client_id??uuid(p.client_id),handling_firm_id:old?.firm_id??uuid(p.firm_id),status:null};
+  if(!old&&project.status==='Archived')fail(400,'This project is closed. Choose an open project.');
+  const noProject=pid?null:(text(p.no_project_reason??old?.no_project_reason??'',1000,false)||'').trim();
+  if(!pid&&(noProject||'').length<10)fail(400,'Say why this invoice has no project (at least 10 characters).');
+  if(!pid&&!(await tx`select 1 from erp_private.client_firm_links where client_id=${project.client_id} and firm_id=${project.handling_firm_id} and deleted_at is null`).length)fail(400,'The client is not linked to that firm. Link the client to the firm first.');
+  const [issued,due]=range(p.invoice_date,p.due_date),lines=await billingLines(tx,p.lines,{project_id:pid,client_id:project.client_id,firm_id:project.handling_firm_id,invoice_date:issued});
   if(issued>today())fail(400,'Invoice date cannot be in the future.');
   const taskIds=[...new Set(lines.filter((l:any)=>l.task_id).map((l:any)=>l.task_id))];
-  if(taskIds.length&&(await tx`select task_id from erp_private.tasks where project_id=${pid} and task_id=any(${tx.array(taskIds)}::uuid[])`).length!==taskIds.length)fail(400,'Each invoice line task must belong to the invoice project.');
+  if(taskIds.length){const tasks=new Map((await tx`select task_id,project_id from erp_private.tasks where task_id=any(${tx.array(taskIds)}::uuid[])`).map((t:any)=>[t.task_id,t.project_id]));
+   if(lines.some((l:any)=>l.task_id&&(!tasks.get(l.task_id)||tasks.get(l.task_id)!==(l.project_id||pid))))fail(400,'Each invoice line task must belong to the project of that line.');}
   const period=servicePeriod(p.service_from||null,p.service_to||null);
   if(old?.recurring_fee_schedule_id&&(period.service_from!==dayOf(old.service_from)||period.service_to!==dayOf(old.service_to)))fail(400,'A recurring invoice keeps its scheduled service period.');
   if(period.service_from&&p.confirm_not_duplicate!==true){
-   const clash=await tx`select invoice_number,service_from,service_to,status from erp_private.invoices where client_id=${project.client_id} and firm_id=${project.handling_firm_id} and project_id=${pid} and status<>'Void' and deleted_at is null and invoice_id is distinct from ${old?.invoice_id??null}::uuid and service_from is not null and service_from<=${period.service_to} and service_to>=${period.service_from} limit 1`;
+   const clash=await tx`select invoice_number,service_from,service_to,status from erp_private.invoices where client_id=${project.client_id} and firm_id=${project.handling_firm_id} and project_id is not distinct from ${pid}::uuid and status<>'Void' and deleted_at is null and invoice_id is distinct from ${old?.invoice_id??null}::uuid and service_from is not null and service_from<=${period.service_to} and service_to>=${period.service_from} limit 1`;
    if(clash.length)fail(409,`Another ${clash[0].status==='Draft'?'draft':'invoice '+clash[0].invoice_number} already covers ${formatDay(clash[0].service_from)} to ${formatDay(clash[0].service_to)} for this client and project. If this is a different charge, tick "Not a duplicate" and save again.`);
   }
   const description=text(p.description,500),net=round(lines.reduce((s,l)=>s+l.net,0)),vat=round(lines.reduce((s,l)=>s+l.vat,0)),reference=text(p.external_reference||'',100,false)||null;
   if(old)return one(await tx`update erp_private.invoices set description=${description},invoice_date=${issued},due_date=${due},lines=${tx.json(lines)},net_amount=${net},vat_amount=${vat},
-   external_reference=${reference},service_from=${period.service_from},service_to=${period.service_to},service_months=${period.service_months} where invoice_id=${old.invoice_id} returning invoice_id,revision`);
+   external_reference=${reference},service_from=${period.service_from},service_to=${period.service_to},service_months=${period.service_months},no_project_reason=${noProject} where invoice_id=${old.invoice_id} returning invoice_id,revision`);
   // For a client that is not Active the database asks for a Manager or Partner and a reason, and keeps the reason on the invoice.
   await tx`select set_config('erp.inactive_invoice_reason',${text(p.inactive_client_reason||'',1000,false)},true)`;
-  return one(await tx`insert into erp_private.invoices(request_id,project_id,client_id,firm_id,description,invoice_date,due_date,lines,net_amount,vat_amount,external_reference,service_from,service_to,service_months,created_by)
-   values(${rid},${pid},${project.client_id},${project.handling_firm_id},${description},${issued},${due},${tx.json(lines)},${net},${vat},${reference},${period.service_from},${period.service_to},${period.service_months},${a.staff_id}) returning invoice_id`);
+  return one(await tx`insert into erp_private.invoices(request_id,project_id,client_id,firm_id,description,invoice_date,due_date,lines,net_amount,vat_amount,external_reference,service_from,service_to,service_months,no_project_reason,created_by)
+   values(${rid},${pid},${project.client_id},${project.handling_firm_id},${description},${issued},${due},${tx.json(lines)},${net},${vat},${reference},${period.service_from},${period.service_to},${period.service_months},${noProject},${a.staff_id}) returning invoice_id`);
+ }
+ // What the form fills in for a chosen project: its service, and the agreed fee still to be invoiced.
+ if(p.action==='invoice_line_suggest'){
+  const pid=uuid(p.project_id);await financial(tx,pid,true);
+  const pr=one(await tx`select project_name,service_code,status,client_id from erp_private.projects where project_id=${pid}`);
+  const agreed=(await tx`select agreed_fee from erp_private.project_budgets where project_id=${pid} and effective_from<=${today()} order by effective_from desc limit 1`)[0]?.agreed_fee??null;
+  const billed=Number(one(await tx`select coalesce(sum((l->>'net')::numeric),0) as net from erp_private.invoices i cross join lateral jsonb_array_elements(i.lines) l where i.client_id=${pr.client_id} and i.status<>'Void' and i.deleted_at is null and coalesce((l->>'project_id')::uuid,i.project_id)=${pid} and coalesce(l->>'line_type','Fee')<>'Disbursement'`).net);
+  return {project_name:pr.project_name,service_code:pr.service_code,closed:pr.status==='Archived',agreed_fee:agreed===null?null:Number(agreed),invoiced:round(billed),suggested:agreed===null?null:Math.max(0,round(Number(agreed)-billed))};
+ }
+ if(p.action==='invoice_narration'||p.action==='credit_note_narration'){
+  leader(a);const credit=p.action==='credit_note_narration';
+  const r=credit?one(await tx`select * from erp_private.invoice_credit_notes where credit_note_id=${uuid(p.credit_note_id)} and deleted_at is null for update`):one(await tx`select * from erp_private.invoices where invoice_id=${uuid(p.invoice_id)} and deleted_at is null for update`);
+  await billing(tx,r,true);current(r,p);
+  if(credit?r.status!=='Submitted':r.status!=='Draft'||!['Submitted','Checked'].includes(r.review_stage))fail(400,r.status==='Draft'?'This is still a draft. Edit it instead.':'The narration is locked.');
+  if((credit?r.prepared_by:r.submitted_by)===a.staff_id)fail(403,'You prepared this. Return it to Draft to change the wording, or ask the person checking it.');
+  const next=correctNarration(r.lines,r.narration_changes,p.line_no,p.description,a.staff_id,new Date().toISOString()),change=next.changes[next.changes.length-1];
+  if(credit)await tx`update erp_private.invoice_credit_notes set lines=${tx.json(next.lines)},narration_changes=${tx.json(next.changes)} where credit_note_id=${r.credit_note_id}`;
+  else await tx`update erp_private.invoices set lines=${tx.json(next.lines)},narration_changes=${tx.json(next.changes)} where invoice_id=${r.invoice_id}`;
+  await tx`insert into erp_private.audit_events(actor_auth_id,database_role,table_name,action,record_key,before_values,after_values) values(${a.auth_user_id},current_user,${credit?'invoice_credit_notes':'invoices'},'NARRATION_CORRECTED',${credit?r.credit_note_id:r.invoice_id},${tx.json({line_no:change.line_no,description:change.before})},${tx.json({line_no:change.line_no,description:change.after})})`;
+  return {ok:true};
+ }
+ if(p.action==='invoice_event_record'){
+  const c=p.credit_note_id?one(await tx`select * from erp_private.invoice_credit_notes where credit_note_id=${uuid(p.credit_note_id)} and deleted_at is null`):null,i=one(await tx`select * from erp_private.invoices where invoice_id=${c?c.invoice_id:uuid(p.invoice_id)} and deleted_at is null`);await billing(tx,i,false);
+  const kind=choice(p.kind,INVOICE_EVENTS),status=c?c.status:i.status;
+  if(status!==(c?'Issued':'Posted')&&kind!=='Printed')fail(400,c?'Issue the credit note before sending it.':'Post the invoice before sending it.');
+  await recordEvent(tx,a,{invoice_id:i.invoice_id,credit_note_id:c?.credit_note_id,kind,status,detail:text(p.detail||'',300,false)});return {ok:true};
  }
  if(p.action==='invoice_submit'||p.action==='invoice_check'){
-  const i=one(await tx`select * from erp_private.invoices where invoice_id=${uuid(p.invoice_id)} and deleted_at is null for update`);await financial(tx,i.project_id,true);current(i,p);
+  const i=one(await tx`select * from erp_private.invoices where invoice_id=${uuid(p.invoice_id)} and deleted_at is null for update`);await billing(tx,i,true);current(i,p);
   if(i.status!=='Draft')fail(400,'Only draft invoices go through checking.');
   if(p.action==='invoice_submit'){
-   if(i.review_stage!=='Draft')fail(400,'This invoice has already been submitted.');
+   if(i.review_stage!=='Draft')fail(400,'This invoice has already been submitted.');await lineGaps(tx,i.lines);
    await tx`update erp_private.invoices set review_stage='Submitted',submitted_by=${a.staff_id},submitted_at=now(),checked_by=null,checked_at=null,return_note=null,review_override_reason=null where invoice_id=${i.invoice_id}`;return {ok:true,stage:'Submitted'};
   }
   const decision=choice(p.decision,['pass','return']);
@@ -197,8 +285,8 @@ export async function suiteAction(tx:any,a:any,p:any):Promise<any>{
   return {ok:true,stage:'Checked'};
  }
  if(p.action==='invoice_reset_to_draft'){
-  partner(a);
-  const i=one(await tx`select * from erp_private.invoices where invoice_id=${uuid(p.invoice_id)} for update`);await financial(tx,i.project_id,true);current(i,p);
+  leader(a);
+  const i=one(await tx`select * from erp_private.invoices where invoice_id=${uuid(p.invoice_id)} for update`);await billing(tx,i,true);current(i,p);
   if(i.status!=='Posted')fail(400,'Only a posted invoice can be reset to draft.');
   const reason=text(p.reason,1000).trim();if(reason.length<10)fail(400,'Give the reason for the reset (at least 10 characters).');
   const [firm]=await tx`select allow_invoice_reset_to_draft as ok from erp_private.firms where firm_id=${i.firm_id}`;
@@ -206,16 +294,20 @@ export async function suiteAction(tx:any,a:any,p:any):Promise<any>{
   if((await tx`select 1 from erp_private.payments where invoice_id=${i.invoice_id} limit 1`).length)fail(400,'This invoice has a payment recorded against it. Correct it with a credit note instead of resetting it.');
   if((await tx`select 1 from erp_private.invoice_credit_notes where invoice_id=${i.invoice_id} and status<>'Void' and deleted_at is null limit 1`).length)fail(400,'This invoice has a credit note. Void the credit note first, or correct the invoice with a further credit note.');
   if((await tx`select 1 from erp_private.invoice_etims where invoice_id=${i.invoice_id}`).length)fail(400,'An eTIMS reference is recorded for this invoice, so it cannot be reset. Correct it with a credit note.');
-  await tx`update erp_private.invoices set status='Draft',review_stage='Draft',submitted_by=null,submitted_at=null,checked_by=null,checked_at=null,return_note=null,review_override_reason=null,
+  await tx`update erp_private.invoices set status='Draft',review_stage='Draft',submitted_by=null,submitted_at=null,checked_by=null,checked_at=null,return_note=null,review_override_reason=null,narration_changes='[]',
    reset_count=reset_count+1,last_reset_by=${a.staff_id},last_reset_at=now(),last_reset_reason=${reason} where invoice_id=${i.invoice_id}`;
+  await holdSchedules(tx,a,i,'Paused',`Invoice ${i.invoice_number} was reset to draft. Posting it again resumes this fee.`);
   await tx`insert into erp_private.audit_events(actor_auth_id,database_role,table_name,action,record_key,after_values) values(${a.auth_user_id},current_user,'invoices','INVOICE_RESET_TO_DRAFT',${i.invoice_id},${tx.json({reason,invoice_number:i.invoice_number})})`;
   return {ok:true,invoice_number:i.invoice_number};
  }
  if(p.action==='invoice_post'||p.action==='invoice_void'){
-  const i=one(await tx`select * from erp_private.invoices where invoice_id=${uuid(p.invoice_id)} for update`);await financial(tx,i.project_id,true);current(i,p);
-  if(p.action==='invoice_post'){if(i.status!=='Draft')fail(400,'Only draft invoices can be posted.');if(i.review_stage!=='Checked')fail(400,'Submit the invoice and have it checked before posting it.');const why=selfReview(a,[i.created_by,i.submitted_by],p,'post');if(one(await tx`select status from erp_private.projects where project_id=${i.project_id}`).status!=='Active')fail(400,'Activate the verified engagement before posting its invoice.');if(!(await tx`select erp_private.project_letter_ok(${i.project_id}::uuid) as ok`)[0].ok)fail(400,'Billing is locked: this project has no verified, current signed engagement letter. Upload and verify it under Review and activate, then post the invoice.');const ref=i.invoice_number||await nextNumber(tx,i.firm_id,'INV',i.invoice_date.toISOString().slice(0,10));const bf=await broughtForward(tx,i);await tx`update erp_private.invoices set status='Posted',invoice_number=${ref},brought_forward=${bf},posted_by=${a.staff_id},posted_at=now(),review_override_reason=${why||i.review_override_reason} where invoice_id=${i.invoice_id}`;if(why)await tx`insert into erp_private.audit_events(actor_auth_id,database_role,table_name,action,record_key,after_values) values(${a.auth_user_id},current_user,'invoices','INVOICE_SELF_REVIEW_OVERRIDE',${i.invoice_id},${tx.json({step:'post',reason:why,invoice_number:ref})})`;return {ok:true,invoice_number:ref,brought_forward:bf};}
+  const i=one(await tx`select * from erp_private.invoices where invoice_id=${uuid(p.invoice_id)} for update`);await billing(tx,i,true);current(i,p);
+  if(p.action==='invoice_post'){if(i.status!=='Draft')fail(400,'Only draft invoices can be posted.');if(i.review_stage!=='Checked')fail(400,'Submit the invoice and have it checked before posting it.');const why=selfReview(a,[i.created_by,i.submitted_by],p,'post');await lineGaps(tx,i.lines);
+   // Every project billed on this invoice must be active with a signed letter. An invoice without a project carries its recorded reason instead.
+   for(const pid of new Set([i.project_id,...i.lines.map((l:any)=>l.project_id)].filter(Boolean)) as Set<string>){if(one(await tx`select status from erp_private.projects where project_id=${pid}`).status!=='Active')fail(400,'Activate the verified engagement before posting its invoice.');if(!(await tx`select erp_private.project_letter_ok(${pid}::uuid) as ok`)[0].ok)fail(400,'Billing is locked: this project has no verified, current signed engagement letter. Upload and verify it under Review and activate, then post the invoice.');}
+   const ref=i.invoice_number||await nextNumber(tx,i.firm_id,'INV',i.invoice_date.toISOString().slice(0,10));const bf=await broughtForward(tx,i);await tx`update erp_private.invoices set status='Posted',invoice_number=${ref},brought_forward=${bf},posted_by=${a.staff_id},posted_at=now(),review_override_reason=${why||i.review_override_reason} where invoice_id=${i.invoice_id}`;if(why)await tx`insert into erp_private.audit_events(actor_auth_id,database_role,table_name,action,record_key,after_values) values(${a.auth_user_id},current_user,'invoices','INVOICE_SELF_REVIEW_OVERRIDE',${i.invoice_id},${tx.json({step:'post',reason:why,invoice_number:ref})})`;return {ok:true,invoice_number:ref,brought_forward:bf,schedules:await startSchedules(tx,a,i)};}
   if(i.status==='Void')fail(400,'This invoice is already void.');const total=one(await tx`select coalesce(sum(amount),0) paid from erp_private.payments where invoice_id=${i.invoice_id}`);if(Number(total.paid)!==0)fail(400,'Reverse allocated payments before voiding this invoice.');if(Number(one(await tx`select erp_private.invoice_credited(${i.invoice_id}) as c`).c)>0)fail(400,'This invoice has an issued credit note. Void the credit note before voiding the invoice.');
-  await tx`update erp_private.invoices set status='Void',void_reason=${text(p.reason,1000)} where invoice_id=${i.invoice_id}`;return {ok:true};
+  await tx`update erp_private.invoices set status='Void',void_reason=${text(p.reason,1000)} where invoice_id=${i.invoice_id}`;await holdSchedules(tx,a,i,'Cancelled','The invoice that started this fee was voided.');return {ok:true};
  }
  if(p.action==='advance_receive'){
   const rid=uuid(p.request_id);const dup=await tx`select advance_id,receipt_number from erp_private.client_advances where request_id=${rid}`;if(dup.length)return dup[0];
@@ -257,7 +349,7 @@ export async function suiteAction(tx:any,a:any,p:any):Promise<any>{
  if(p.action==='credit_note_save'){
   const old=p.credit_note_id?one(await tx`select * from erp_private.invoice_credit_notes where credit_note_id=${uuid(p.credit_note_id)} and deleted_at is null for update`):null;
   const inv=one(await tx`select * from erp_private.invoices where invoice_id=${old?old.invoice_id:uuid(p.invoice_id)} and deleted_at is null for update`);
-  await financial(tx,inv.project_id,true);
+  await billing(tx,inv,true);
   const rid=old?old.request_id:uuid(p.request_id);
   if(old){current(old,p);if(old.status!=='Draft')fail(400,'Only a draft credit note can be edited. Return a submitted one to Draft first.');}
   else{const exists=await tx`select credit_note_id from erp_private.invoice_credit_notes where request_id=${rid}`;if(exists.length)return exists[0];}
@@ -270,7 +362,7 @@ export async function suiteAction(tx:any,a:any,p:any):Promise<any>{
   return one(await tx`insert into erp_private.invoice_credit_notes(request_id,invoice_id,project_id,client_id,firm_id,reason_code,reason,credit_date,lines,net_amount,vat_amount,prepared_by) values(${rid},${inv.invoice_id},${inv.project_id},${inv.client_id},${inv.firm_id},${reason_code},${reason},${credit_date},${tx.json(lines)},${net},${vat},${a.staff_id}) returning credit_note_id,revision`);
  }
  if(p.action==='invoice_write_off'){
-  partner(a);const inv=one(await tx`select * from erp_private.invoices where invoice_id=${uuid(p.invoice_id)} and deleted_at is null for update`);await financial(tx,inv.project_id,true);
+  partner(a);const inv=one(await tx`select * from erp_private.invoices where invoice_id=${uuid(p.invoice_id)} and deleted_at is null for update`);await billing(tx,inv,true);
   if(inv.status!=='Posted')fail(400,'Only a posted invoice can have a balance written off.');
   const why=text(p.reason,1000).trim();if(why.length<10)fail(400,'Give the reason for the write-off (at least 10 characters).');
   const paid=Number(one(await tx`select coalesce(sum(amount),0) paid from erp_private.payments where invoice_id=${inv.invoice_id}`).paid),credited=Number(one(await tx`select erp_private.invoice_credited(${inv.invoice_id}) as c`).c),owed=round(Number(inv.total_amount)-paid-credited);
@@ -279,15 +371,15 @@ export async function suiteAction(tx:any,a:any,p:any):Promise<any>{
   return {ok:true,write_off_id:row.write_off_id,owed:round(owed-amount)};
  }
  if(p.action==='invoice_write_off_reverse'){
-  partner(a);const w=one(await tx`select * from erp_private.invoice_write_offs where write_off_id=${uuid(p.write_off_id)} for update`);await financial(tx,w.project_id,true);
+  partner(a);const w=one(await tx`select * from erp_private.invoice_write_offs where write_off_id=${uuid(p.write_off_id)} for update`);await billing(tx,w,true);
   if(w.status==='Reversed')fail(400,'This write-off is already reversed.');
   const why=text(p.reason,1000).trim();if(why.length<10)fail(400,'Give the reason for reversing the write-off (at least 10 characters).');
   await tx`update erp_private.invoice_write_offs set status='Reversed',reversed_by=${a.staff_id},reversed_at=now(),reverse_reason=${why} where write_off_id=${w.write_off_id}`;return {ok:true};
  }
  if(['credit_note_submit','credit_note_return','credit_note_issue','credit_note_void','credit_note_etims_record'].includes(p.action)){
-  const c=one(await tx`select * from erp_private.invoice_credit_notes where credit_note_id=${uuid(p.credit_note_id)} and deleted_at is null for update`);await financial(tx,c.project_id,true);current(c,p);
+  const c=one(await tx`select * from erp_private.invoice_credit_notes where credit_note_id=${uuid(p.credit_note_id)} and deleted_at is null for update`);await billing(tx,c,true);current(c,p);
   if(p.action==='credit_note_submit'){
-   if(c.status!=='Draft')fail(400,'Only a draft credit note can be submitted.');
+   if(c.status!=='Draft')fail(400,'Only a draft credit note can be submitted.');await lineGaps(tx,c.lines);
    await tx`update erp_private.invoice_credit_notes set status='Submitted',submitted_at=now(),return_note=null where credit_note_id=${c.credit_note_id}`;return {ok:true,status:'Submitted'};
   }
   if(p.action==='credit_note_return'){
@@ -328,21 +420,22 @@ export async function suiteAction(tx:any,a:any,p:any):Promise<any>{
   await tx`update erp_private.invoice_credit_notes set etims_credit_note_no=${no},etims_issued_on=${issued},etims_recorded_by=${a.staff_id} where credit_note_id=${c.credit_note_id}`;return {ok:true};
  }
  if(p.action==='credit_note_pdf'){
-  const c=one(await tx`select * from erp_private.invoice_credit_notes where credit_note_id=${uuid(p.credit_note_id)} and deleted_at is null`);await financial(tx,c.project_id,false);
-  if(c.status==='Void')fail(400,'A void credit note has no PDF.');if(!PDFLib)fail(500,'PDF generation is not available.');
+  const c=one(await tx`select * from erp_private.invoice_credit_notes where credit_note_id=${uuid(p.credit_note_id)} and deleted_at is null`);await billing(tx,c,false);
+  if(c.status==='Void')fail(400,'A void credit note has no PDF.');await lineGaps(tx,c.lines);c.lines=await withServiceNames(tx,c.lines);if(!PDFLib)fail(500,'PDF generation is not available.');
   const inv=one(await tx`select invoice_number from erp_private.invoices where invoice_id=${c.invoice_id}`),firm=one(await tx`select * from erp_private.firms where firm_id=${c.firm_id}`),client=one(await tx`select company_name,kra_pin from erp_private.clients where client_id=${c.client_id}`);
   const contact=(await tx`select full_name from erp_private.client_contacts where client_id=${c.client_id} and role_in_decision='Billing Contact' order by created_at limit 1`)[0],logoRow=(await tx`select mime_type,data_base64 from erp_private.firm_logos where firm_id=${c.firm_id}`)[0];
   const service=(await tx`select s.service_name from erp_private.projects p join erp_private.services s using(service_code) where p.project_id=${c.project_id}`)[0];
   const bytes=await invoicePdf({firm,service_name:service?.service_name,client:{name:client.company_name,pin:client.kra_pin,attention:contact?.full_name?'Attn: '+contact.full_name:''},etims:c.etims_credit_note_no?{etims_invoice_no:c.etims_credit_note_no,qr_url:null,etims_issued_on:c.etims_issued_on}:null,logo:logoRow?{mime_type:logoRow.mime_type,bytes:Uint8Array.from(atob(logoRow.data_base64),ch=>ch.charCodeAt(0))}:null,credit:{against:inv.invoice_number},invoice:{...c,invoice_number:c.credit_note_number,invoice_date:c.credit_date,due_date:null,status:c.status==='Issued'?'Posted':'Draft',description:c.reason,paid_amount:0,brought_forward:0}},PDFLib);
   let b='';for(let k=0;k<bytes.length;k+=16384)b+=String.fromCharCode(...bytes.subarray(k,k+16384));
   await tx`insert into erp_private.audit_events(actor_auth_id,database_role,table_name,action,record_key,after_values) values(${a.auth_user_id},current_user,'invoice_credit_notes','CREDIT_NOTE_PDF',${c.credit_note_id},${tx.json({status:c.status,credit_note_number:c.credit_note_number})})`;
+  await recordEvent(tx,a,{invoice_id:c.invoice_id,credit_note_id:c.credit_note_id,kind:p.purpose==='print'?'Printed':'PDF prepared',status:c.status});
   return {file_name:executiveFileName('CREDIT_NOTE',c.credit_note_number||'Draft_credit_note_'+String(c.credit_note_id).slice(0,8),client.company_name),mime_type:'application/pdf',base64:btoa(b)};
  }
  if(p.action==='receipt_pdf'){
   const payment=one(await tx`select * from erp_private.payments where payment_id=${uuid(p.payment_id)}`);
   if(payment.reverses_id||(await tx`select payment_id from erp_private.payments where reverses_id=${payment.payment_id} limit 1`).length)fail(400,'A reversed receipt has no active PDF.');
   const inv=one(await tx`select i.*,c.company_name,c.kra_pin from erp_private.invoices i join erp_private.clients c using(client_id) where i.invoice_id=${payment.invoice_id} and i.deleted_at is null`);
-  await financial(tx,inv.project_id,false);
+  await billing(tx,inv,false);
   if(inv.status!=='Posted')fail(400,'A receipt PDF is available only for a posted invoice.');
   if(String(payment.firm_id)!==String(inv.firm_id))fail(400,'The receipt issuer does not match the invoice issuer. Contact a Partner.');
   const firm=one(await tx`select * from erp_private.firms where firm_id=${payment.firm_id}`),logoRow=(await tx`select mime_type,data_base64 from erp_private.firm_logos where firm_id=${payment.firm_id}`)[0];
@@ -353,8 +446,8 @@ export async function suiteAction(tx:any,a:any,p:any):Promise<any>{
   return {file_name:executiveFileName('RECEIPT','Receipt_'+payment.receipt_number,inv.company_name),mime_type:'application/pdf',base64:btoa(base)};
  }
  if(p.action==='invoice_pdf'){
-  const i=one(await tx`select * from erp_private.invoices where invoice_id=${uuid(p.invoice_id)} and deleted_at is null`);await financial(tx,i.project_id,false);
-  if(i.status==='Void')fail(400,'A void invoice has no PDF.');
+  const i=one(await tx`select * from erp_private.invoices where invoice_id=${uuid(p.invoice_id)} and deleted_at is null`);await billing(tx,i,false);
+  if(i.status==='Void')fail(400,'A void invoice has no PDF.');await lineGaps(tx,i.lines);i.lines=await withServiceNames(tx,i.lines);
   if(!PDFLib)fail(500,'Invoice PDF generation is not available.');
   const firm=one(await tx`select * from erp_private.firms where firm_id=${i.firm_id}`),client=one(await tx`select company_name,kra_pin from erp_private.clients where client_id=${i.client_id}`);
   const logoRow=(await tx`select mime_type,data_base64 from erp_private.firm_logos where firm_id=${i.firm_id}`)[0];
@@ -368,6 +461,7 @@ export async function suiteAction(tx:any,a:any,p:any):Promise<any>{
   const bytes=await invoicePdf({firm,service_name:service?.service_name,client:{name:client.company_name,pin:client.kra_pin},etims,logo:logoRow?{mime_type:logoRow.mime_type,bytes:Uint8Array.from(atob(logoRow.data_base64),c=>c.charCodeAt(0))}:null,invoice},PDFLib);
   let b='';for(let k=0;k<bytes.length;k+=16384)b+=String.fromCharCode(...bytes.subarray(k,k+16384));
   await tx`insert into erp_private.audit_events(actor_auth_id,database_role,table_name,action,record_key,after_values) values(${a.auth_user_id},current_user,'invoices','INVOICE_PDF',${i.invoice_id},${tx.json({status:i.status,invoice_number:i.invoice_number})})`;
+  await recordEvent(tx,a,{invoice_id:i.invoice_id,kind:p.purpose==='print'?'Printed':'PDF prepared',status:i.status});
   return {file_name:executiveFileName('INVOICE',i.invoice_number||'Draft_invoice_'+String(i.invoice_id).slice(0,8),client.company_name),mime_type:'application/pdf',base64:btoa(b),totals:invoiceTotals(invoice),payment_summary:invoicePaymentSummary(invoice)};
  }
  if(p.action==='firm_logo_set'){
@@ -382,7 +476,7 @@ export async function suiteAction(tx:any,a:any,p:any):Promise<any>{
   return {ok:true,bytes:bytes.length};
  }
  if(p.action==='invoice_etims_record'){
-  const i=one(await tx`select * from erp_private.invoices where invoice_id=${uuid(p.invoice_id)} for update`);await financial(tx,i.project_id,true);
+  const i=one(await tx`select * from erp_private.invoices where invoice_id=${uuid(p.invoice_id)} for update`);await billing(tx,i,true);
   if(i.status!=='Posted')fail(400,'Record the eTIMS reference on a posted invoice.');
   if((await tx`select 1 from erp_private.invoice_etims where invoice_id=${i.invoice_id}`).length)fail(400,'An eTIMS reference is already recorded for this invoice. It cannot be changed; correct a mistake with a credit note in eTIMS and record that.');
   const no=text(p.etims_invoice_no,100).trim();if(!no)fail(400,'Enter the invoice number shown on eTIMS.');
@@ -395,7 +489,7 @@ export async function suiteAction(tx:any,a:any,p:any):Promise<any>{
   const request=uuid(p.request_id);const exists=await tx`select payment_id from erp_private.payments where request_id=${request}`;if(exists.length)return exists[0];
   const old=p.action==='payment_reverse'?one(await tx`select * from erp_private.payments where payment_id=${uuid(p.payment_id)}`):null;
   const adv=p.action==='advance_apply'?one(await tx`select * from erp_private.client_advances where advance_id=${uuid(p.advance_id)}`):null;
-  const i=one(await tx`select * from erp_private.invoices where invoice_id=${old?.invoice_id||uuid(p.invoice_id)} for update`);await financial(tx,i.project_id,true);
+  const i=one(await tx`select * from erp_private.invoices where invoice_id=${old?.invoice_id||uuid(p.invoice_id)} for update`);await billing(tx,i,true);
   if(i.status!=='Posted')fail(400,'Record payments against a posted invoice.');const when=day(p.payment_date||(adv?today():''));if(when>today()||when<i.invoice_date.toISOString().slice(0,10))fail(400,'Payment date must be on or after invoice date and not in the future.');
   const paid=Number(one(await tx`select coalesce(sum(amount),0) paid from erp_private.payments where invoice_id=${i.invoice_id}`).paid),balance=round(Number(i.total_amount)-paid-Number(one(await tx`select erp_private.invoice_credited(${i.invoice_id}) as c`).c));
   let left=0;
@@ -447,15 +541,15 @@ export async function suiteAction(tx:any,a:any,p:any):Promise<any>{
    coalesce(t.hours,0) actual_hours,case when coalesce(t.missing_rates,0)=0 then coalesce(t.cost,0) end actual_cost,coalesce(t.missing_rates,0) missing_rates,coalesce(i.billed,0)-coalesce(cn.credited,0) total_billed,coalesce(pay.paid,0) total_paid,coalesce(adv.held,0) advance_held
    from erp_private.projects p left join lateral (select * from erp_private.project_budgets b where b.project_id=p.project_id and effective_from<=current_date order by effective_from desc limit 1)b on true
    left join lateral (select sum(t.hours) hours,sum(t.hours*r.cost_rate) cost,count(*) filter(where r.rate_id is null) missing_rates from erp_private.timesheets t left join erp_private.staff_rates r on r.staff_id=t.staff_id and t.work_date between r.effective_from and r.effective_to where t.project_id=p.project_id and t.status='Approved')t on true
-   left join lateral(select sum(net_amount) billed from erp_private.invoices i where i.project_id=p.project_id and i.status='Posted')i on true
+   left join lateral(select sum((l->>'net')::numeric) billed from erp_private.invoices i cross join lateral jsonb_array_elements(i.lines) l where i.client_id=p.client_id and coalesce((l->>'project_id')::uuid,i.project_id)=p.project_id and i.status='Posted')i on true
    left join lateral(select sum(amount) paid from erp_private.payments x where x.project_id=p.project_id)pay on true
-   left join lateral(select sum(net_amount) credited from erp_private.invoice_credit_notes c where c.project_id=p.project_id and c.status='Issued' and c.deleted_at is null)cn on true
+   left join lateral(select sum((l->>'net')::numeric) credited from erp_private.invoice_credit_notes c cross join lateral jsonb_array_elements(c.lines) l where c.client_id=p.client_id and coalesce((l->>'project_id')::uuid,c.project_id)=p.project_id and c.status='Issued' and c.deleted_at is null)cn on true
    left join lateral(select sum(erp_private.advance_balance(a.advance_id)) held from erp_private.client_advances a where a.project_id=p.project_id)adv on true where erp_private.finance_allowed(p.project_id) order by p.project_name`};
  }
  if(p.action==='billing_by_task'){
   const pid=uuid(p.project_id);await financial(tx,pid);
-  const linked=await tx`select t.task_id,t.task_name,round(sum((l->>'net')::numeric),2) billed,count(*)::int line_count from erp_private.invoices i cross join lateral jsonb_array_elements(i.lines) l join erp_private.tasks t on t.task_id=(l->>'task_id')::uuid and t.project_id=i.project_id where i.project_id=${pid} and i.status='Posted' and l->>'task_id' is not null group by t.task_id,t.task_name order by t.task_name`;
-  const other=one(await tx`select coalesce(round(sum((l->>'net')::numeric),2),0) billed from erp_private.invoices i cross join lateral jsonb_array_elements(i.lines) l where i.project_id=${pid} and i.status='Posted' and l->>'task_id' is null`);
+  const linked=await tx`select t.task_id,t.task_name,round(sum((l->>'net')::numeric),2) billed,count(*)::int line_count from erp_private.invoices i cross join lateral jsonb_array_elements(i.lines) l join erp_private.tasks t on t.task_id=(l->>'task_id')::uuid where t.project_id=${pid} and i.status='Posted' and l->>'task_id' is not null group by t.task_id,t.task_name order by t.task_name`;
+  const other=one(await tx`select coalesce(round(sum((l->>'net')::numeric),2),0) billed from erp_private.invoices i cross join lateral jsonb_array_elements(i.lines) l where coalesce((l->>'project_id')::uuid,i.project_id)=${pid} and i.status='Posted' and l->>'task_id' is null`);
   return {rows:linked,not_linked:Number(other.billed)};
  }
  if(p.action==='communication_resolve'){
@@ -522,6 +616,10 @@ export async function suiteAction(tx:any,a:any,p:any):Promise<any>{
     await tx`update erp_private.firms set manager_discount_limit_pct=${pct} where firm_id=${uuid(p.firm_id)}`;
     await tx`insert into erp_private.audit_events(actor_auth_id,database_role,table_name,action,record_key,after_values) values(${a.auth_user_id},current_user,'firms','FIRM_DISCOUNT_LIMIT',${uuid(p.firm_id)},${tx.json({manager_discount_limit_pct:pct,was:Number(was.pct)})})`;
    }
+  }
+  if(p.invoice_due_days!==undefined){
+   const days=String(p.invoice_due_days??'').trim()===''?null:Number(p.invoice_due_days);if(days!==null&&(!Number.isInteger(days)||days<0||days>365))fail(400,'The payment period must be a whole number of days from 0 to 365.');
+   await tx`update erp_private.firms set invoice_due_days=${days} where firm_id=${uuid(p.firm_id)} and invoice_due_days is distinct from ${days}::integer`;
   }
   if(typeof p.allow_invoice_reset_to_draft==='boolean'){
    const [was]=await tx`select allow_invoice_reset_to_draft as ok from erp_private.firms where firm_id=${uuid(p.firm_id)}`;

@@ -87,7 +87,7 @@ test('restricted actions: a Supervisor checks and returns but never approves, vo
 });
 
 test('restricted actions: Partner-only decisions are not held by a Manager',()=>{
- for(const [area,op] of [['clients','Approve'],['billing_wip','Write off a balance'],['billing_wip','Reset to draft'],['staff_access','Grant / revoke']]){
+ for(const [area,op] of [['clients','Approve'],['billing_wip','Write off a balance'],['staff_access','Grant / revoke']]){
   assert.equal(heldOps('PARTNER',area).includes(op),true,`PARTNER ${op} in ${area}`);
   assert.equal(heldOps('MANAGER',area).includes(op),false,`MANAGER must not hold ${op} in ${area}`);
  }

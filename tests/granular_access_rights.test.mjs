@@ -78,7 +78,7 @@ test('bulk journal decisions enforce both granular rights and existing checker r
 
 test('invoice editing requires a current draft and recalculates totals without changing its project',async()=>{
  const id='10000000-0000-4000-8000-000000000001',project='10000000-0000-4000-8000-000000000002';
- const original={invoice_id:id,project_id:project,status:'Draft',revision:4,request_id:'10000000-0000-4000-8000-000000000003'};
+ const original={invoice_id:id,project_id:project,status:'Draft',revision:4,request_id:'10000000-0000-4000-8000-000000000003',client_id:'10000000-0000-4000-8000-000000000004',firm_id:'10000000-0000-4000-8000-000000000005'};
  const p={action:'invoice_edit',invoice_id:id,revision:'4',project_id:'forged',description:'Synthetic draft',invoice_date:'2026-01-01',due_date:'2026-01-31',
   lines:[{description:'Synthetic service',quantity:2,unit_price:116,includes_vat:true}]};
  let old=original,changes;
@@ -86,17 +86,19 @@ test('invoice editing requires a current draft and recalculates totals without c
   const sql=parts.join('?');
   if(sql.includes('from erp_private.invoices where invoice_id='))return [old];
   if(sql.includes('finance_allowed')){assert.equal(params[0],project);assert.equal(params[1],true);return [{project_id:project}];}
-  if(sql.includes('select * from erp_private.projects'))return [{project_id:project}];
+  if(sql.includes('select client_id,handling_firm_id,status from erp_private.projects'))return [{client_id:original.client_id,handling_firm_id:original.firm_id,status:'Active'}];
+  if(sql.includes('from erp_private.projects where project_id=any'))return [{project_id:project,client_id:original.client_id,handling_firm_id:original.firm_id,service_code:'TAX-COMP',status:'Active'}];
+  if(sql.includes('from erp_private.services'))return [{service_code:'TAX-COMP'}];
   if(sql.includes('update erp_private.invoices')){changes=params;assert.doesNotMatch(sql,/set project_id/);return [{invoice_id:id,revision:5}];}
   assert.fail(sql);
  };
- tx.json=value=>value;
+ tx.json=value=>value;tx.array=value=>value;
  await assert.rejects(suiteAction(tx,{}, {...p,revision:'3'}),e=>e.status===409);
  old={...original,status:'Posted'};
  await assert.rejects(suiteAction(tx,{},p),e=>e.status===400&&/Only draft/.test(e.message));
  old=original;
  assert.deepEqual(await suiteAction(tx,{},p),{invoice_id:id,revision:5});
- assert.equal(changes[3][0].net,200);assert.equal(changes[3][0].vat,32);
+ assert.equal(changes[3][0].net,200);assert.equal(changes[3][0].service_code,'TAX-COMP','an older line takes the service of its project');assert.equal(changes[3][0].vat,32);
  assert.equal(changes[4],200);assert.equal(changes[5],32);
 });
 
