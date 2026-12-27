@@ -39,6 +39,7 @@ const PREFIX_AREAS=[
   [/^workspace_read_profile$/, 'settings'],
   [/^lead_/, 'leads'],
   [/^client_glance$/, 'clients'],
+  [/^operational_control_read$/, 'projects'],
   [/^itax_check(?:s_read|_save)$/, 'clients'],
   [/^internal_code_(?:list|reveal|change)$/, 'projects'],
   [/^client_returns_read$/, 'clients'],
