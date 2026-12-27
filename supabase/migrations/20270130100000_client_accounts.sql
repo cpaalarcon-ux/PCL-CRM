@@ -318,7 +318,7 @@ BEGIN
   RAISE EXCEPTION 'Tax withheld is recorded on this invoice. Reject or reverse it first.' USING ERRCODE='23514'; END IF;
  RETURN NEW;
 END $$;
-CREATE TRIGGER invoice_cancel_guard BEFORE UPDATE OF status ON erp_private.invoices FOR EACH ROW EXECUTE FUNCTION erp_private.invoice_cancel_guard();
+CREATE TRIGGER zz_invoice_cancel_guard BEFORE UPDATE OF status ON erp_private.invoices FOR EACH ROW EXECUTE FUNCTION erp_private.invoice_cancel_guard();
 
 -- A credit note may be more than is still owed: the part already paid becomes client credit in the same step.
 DO $patch$
