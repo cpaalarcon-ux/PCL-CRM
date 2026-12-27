@@ -15,19 +15,42 @@ export async function readWorkspaceLanding(tx:any,a:any,requestedFirm?:string,la
  const firm_id=base.firms.find((f:any)=>f.firm_id===requestedFirm)?.firm_id||null;
  let my_work=null;
  const canReadMyWork=allowed_areas.includes('projects')&&!base.denied_rights.includes('task.view');
- if(canReadMyWork&&!deferMyWork){
+ if(canReadMyWork&&!deferMyWork&&a.category_code==='INTERN'){
+  // The Intern task scope is independent of client/project RLS. Show only own work across authorised firms.
+  const tasks=await measureWorkspaceRead(a.category_code,'landing_tasks',()=>tx`select task_id,task_name,status,due_at,'Assigned task' project_name,count(*) over()::int open_count,count(*) filter(where (due_at at time zone 'Africa/Nairobi')::date < (now() at time zone 'Africa/Nairobi')::date) over()::int overdue_count from erp_private.tasks where assigned_to=${a.staff_id} and deleted_at is null and status not in ('Completed','Cancelled') order by due_at nulls last,task_id limit 5`);
+  my_work={open_count:tasks[0]?.open_count??0,overdue_count:tasks[0]?.overdue_count??0,tasks:tasks.map(({open_count,overdue_count,...task}:any)=>task)};
+ }else if(canReadMyWork&&!deferMyWork){
   const tasks=await measureWorkspaceRead(a.category_code,'landing_tasks',()=>tx`with assigned as materialized (
     select task_id,task_name,status,due_at,project_id from erp_private.tasks
     where assigned_to=${a.staff_id} and deleted_at is null and status not in ('Completed','Cancelled')
+   ), project_ids as materialized (
+    select distinct project_id from assigned
+   ), visible_projects as materialized (
+    -- Recheck each distinct assigned parent under the same invoker RLS.
+    -- Bounded indexed lookups avoid re-evaluating the parent policies per task.
+    select p.project_id,p.client_id,p.project_name from project_ids x
+    cross join lateral (
+     select p.project_id,p.client_id,p.project_name from erp_private.projects p
+     where p.project_id=x.project_id and p.deleted_at is null
+       and (${firm_id}::uuid is null or p.handling_firm_id=${firm_id}::uuid)
+     offset 0
+    ) p
+   ), client_ids as materialized (
+    select distinct client_id from visible_projects
+   ), visible_clients as materialized (
+    select c.client_id from client_ids x
+    cross join lateral (
+     select c.client_id from erp_private.clients c
+     where c.client_id=x.client_id and c.deleted_at is null
+     offset 0
+    ) c
    )
    select t.task_id,t.task_name,t.status,t.due_at,p.project_name,
     count(*) over ()::int as open_count,
     count(*) filter (where (t.due_at at time zone 'Africa/Nairobi')::date < (now() at time zone 'Africa/Nairobi')::date) over ()::int as overdue_count
    from assigned t
-   join erp_private.projects p using(project_id)
-   join erp_private.clients c using(client_id)
-   where p.deleted_at is null and c.deleted_at is null
-     and (${firm_id}::uuid is null or p.handling_firm_id=${firm_id}::uuid)
+   join visible_projects p using(project_id)
+   join visible_clients c using(client_id)
    order by case
      when (t.due_at at time zone 'Africa/Nairobi')::date < (now() at time zone 'Africa/Nairobi')::date then 0
      when t.status in ('Returned','Blocked','Pending manager') then 1
@@ -50,6 +73,9 @@ export async function readWorkspace(tx:any,a:any,modules:ReadonlySet<string>|nul
  const detail=(modules===null||modules.has('work_history'))&&allowed('projects');
  const history=(modules===null||modules.has('document_history'))&&allowed('projects');
  const staff=allowed('staff_access','staff.view'),staffFirms=staff&&(sections===null||sections.has('staff_firm_register')),documents=allowed('documents','files.view')&&(sections===null||sections.has('document_register')),time=allowed('time_hr','timesheet.view')&&(sections===null||sections.has('timesheet_register')),communications=allowed('communications');
+ // Partner/Manager record scope does not use task procedures, so their procedures and logged hours
+ // (per-row access checks, about 0.8 s on staging) load with the task screens: task_detail_register.
+ const taskDetail=!['PARTNER','MANAGER'].includes(a.category_code)||sections===null||sections.has('task_detail_register');
  const q=options.explain?explainTag(tx):tx;
  const rows=await q`with workspace_clients as materialized (
    select c.* from erp_private.clients c where c.deleted_at is null
@@ -58,18 +84,19 @@ export async function readWorkspace(tx:any,a:any,modules:ReadonlySet<string>|nul
    -- existence check once for the authorized client set, not per client row.
    select distinct lp.client_id from erp_private.ledger_periods lp
    join workspace_clients c on c.client_id=lp.client_id
-   join erp_private.ledger_journals lj using(period_id)
-   where lp.starts_on<=(now() at time zone 'Africa/Nairobi')::date
+   where exists(select 1 from erp_private.ledger_journals lj where lj.period_id=lp.period_id and lj.kind='Opening' and lj.status='Posted')
+     and lp.starts_on<=(now() at time zone 'Africa/Nairobi')::date
      and lp.ends_on>=(now() at time zone 'Africa/Nairobi')::date
-     and lj.kind='Opening' and lj.status='Posted'
  ), workspace_projects as materialized (
    select p.* from workspace_clients c cross join lateral (
     select p.* from erp_private.projects p where p.client_id=c.client_id and p.deleted_at is null offset 0
    ) p
  ), workspace_tasks as materialized (
    select t.* from workspace_projects p cross join lateral (
-    select t.* from erp_private.tasks t where t.project_id=p.project_id and t.deleted_at is null offset 0
+    select t.* from erp_private.tasks t where t.project_id=p.project_id and t.deleted_at is null and not ${a.category_code==='INTERN'}::boolean offset 0
    ) t
+   union all
+   select t.* from erp_private.tasks t where ${a.category_code==='INTERN'&&allowed('projects','task.view')}::boolean and t.assigned_to=${a.staff_id} and t.deleted_at is null
  ), workspace_budget_access as materialized (
    select erp_private.sees_time_budget() enabled
  ), workspace_periods as materialized (
@@ -94,8 +121,8 @@ export async function readWorkspace(tx:any,a:any,modules:ReadonlySet<string>|nul
  -- Match the existing STABLE, SECURITY INVOKER task_work_seconds(uuid)
  -- calculation exactly, using the already RLS-authorized task row instead of
  -- invoking another RLS-filtered tasks lookup for every returned task.
- 'tasks',(select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select t.task_id,t.project_id,t.assigned_to,t.task_name,t.description,t.due_at,t.status,t.blocked_reason,t.revision,t.requires_document,t.period_start,t.period_end,t.template_key,t.filing_date,t.task_type_id,eh.expected_hours,(case when eh.task_id is not null and (select enabled from workspace_budget_access) then erp_private.task_logged_hours(t.task_id) end) logged_hours,(t.work_seconds+case when t.status='In Progress' then round(erp_private.working_seconds(t.work_started_at,now())) else 0 end)::integer work_seconds,(select rp.review_pool_status from erp_private.task_review_pool rp where rp.task_id=t.task_id) review_pool_status,t.iso_week_year,t.iso_week_number from workspace_tasks t left join erp_private.task_expected_hours eh using(task_id) order by (t.status in ('Completed','Cancelled')),t.due_at nulls last limit 1000) rows),
- 'documents',case when ${documents}::boolean then (select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select (d.category='Import Sources' or bd.document_id is not null) is_import_source,(bd.document_id is not null) has_import_history,d.document_id,d.doc_ref,d.client_id,d.handling_firm_id,d.project_id,d.task_id,d.category,d.import_purpose,d.file_name,d.file_size_bytes,d.version,d.is_locked,d.uploaded_at,d.uploaded_by,d.archived_at,d.archive_reason,d.retention_class,d.keep_until,d.file_removed_at,d.source_type,d.confidentiality,d.communication_id from erp_private.documents d left join workspace_batch_documents bd on bd.document_id=d.document_id join workspace_clients c on c.client_id=d.client_id left join workspace_projects p on p.project_id=d.project_id and p.client_id=d.client_id where d.deleted_at is null and (d.project_id is null or p.project_id is not null) order by d.uploaded_at desc limit 500) rows) else '[]'::jsonb end,
+ 'tasks',(select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select t.task_id,t.project_id,t.assigned_to,t.task_name,t.description,t.due_at,t.status,t.blocked_reason,t.revision,t.requires_document,t.period_start,t.period_end,t.template_key,t.filing_date,t.task_type_id,eh.expected_hours,(case when ${taskDetail}::boolean and eh.task_id is not null and (select enabled from workspace_budget_access) then erp_private.task_logged_hours(t.task_id) end) logged_hours,(t.work_seconds+case when t.status='In Progress' then round(erp_private.working_seconds(t.work_started_at,now())) else 0 end)::integer work_seconds,(select rp.review_pool_status from erp_private.task_review_pool rp where rp.task_id=t.task_id) review_pool_status,t.iso_week_year,t.iso_week_number from workspace_tasks t left join erp_private.task_expected_hours eh using(task_id) order by (t.status in ('Completed','Cancelled')),t.due_at nulls last limit 1000) rows),
+ 'documents',case when ${documents&&a.category_code==='INTERN'&&allowed('projects','task.view')}::boolean then (select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select false is_import_source,false has_import_history,d.document_id,d.doc_ref,d.client_id,d.handling_firm_id,d.project_id,d.task_id,d.category,d.import_purpose,d.file_name,d.file_size_bytes,d.version,d.is_locked,d.uploaded_at,d.uploaded_by,d.archived_at,d.archive_reason,d.retention_class,d.keep_until,d.file_removed_at,d.source_type,d.confidentiality,d.communication_id from erp_private.documents d join workspace_tasks t on t.task_id=d.task_id and t.project_id=d.project_id where d.deleted_at is null and d.category='Working Papers' and d.archived_at is null and t.assigned_to=${a.staff_id} order by d.uploaded_at desc,d.document_id limit 500) rows) when ${documents&&a.category_code!=='INTERN'}::boolean then (select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select (d.category='Import Sources' or bd.document_id is not null) is_import_source,(bd.document_id is not null) has_import_history,d.document_id,d.doc_ref,d.client_id,d.handling_firm_id,d.project_id,d.task_id,d.category,d.import_purpose,d.file_name,d.file_size_bytes,d.version,d.is_locked,d.uploaded_at,d.uploaded_by,d.archived_at,d.archive_reason,d.retention_class,d.keep_until,d.file_removed_at,d.source_type,d.confidentiality,d.communication_id from erp_private.documents d left join workspace_batch_documents bd on bd.document_id=d.document_id join workspace_clients c on c.client_id=d.client_id left join workspace_projects p on p.project_id=d.project_id and p.client_id=d.client_id where d.deleted_at is null and (d.project_id is null or p.project_id is not null) order by d.uploaded_at desc limit 500) rows) else '[]'::jsonb end,
  'staff',case when ${staff}::boolean then (select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select staff_id,staff_identifier,login_id,full_name,category_code,employment_type,billing_status,branch_location,contract_start_date,contract_end_date,access_status,revision from erp_private.staff_members where deleted_at is null order by full_name limit 500) rows) else '[]'::jsonb end,
  'staff_firms',case when ${staffFirms}::boolean then (select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select staff_id,firm_id,scope from erp_private.staff_firm_access where deleted_at is null) rows) else '[]'::jsonb end,
  'client_firms',(select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select l.client_id,l.firm_id from erp_private.client_firm_links l join workspace_clients c using(client_id) where l.deleted_at is null) rows),
@@ -108,7 +135,7 @@ export async function readWorkspace(tx:any,a:any,modules:ReadonlySet<string>|nul
  'schedules',(select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select s.* from erp_private.project_schedules s join workspace_projects p using(project_id) where s.deleted_at is null) rows),
  'timesheets',case when ${time}::boolean then (select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select t.* from erp_private.timesheets t join workspace_projects p using(project_id) where t.deleted_at is null order by t.work_date desc,t.created_at desc limit 1000) rows) else '[]'::jsonb end,
  'notifications',case when ${communications}::boolean then (select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select n.* from erp_private.notifications n where n.recipient_id=${a.staff_id} and (n.task_id is null or exists(select 1 from workspace_tasks nt where nt.task_id=n.task_id)) and not exists(select 1 from erp_private.notification_reads nr where nr.notification_id=n.notification_id and nr.staff_id=${a.staff_id}) order by n.created_at desc limit 50) rows) else '[]'::jsonb end,
- 'task_procedures',(select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select w.task_id,w.project_id,w.profile,w.stage,w.case_id,w.reviewer_id,w.prepared_by,w.closed_at,w.closed_by,w.revision from erp_private.task_procedures w join workspace_projects p using(project_id)) rows),
+ 'task_procedures',case when ${taskDetail}::boolean then (select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select w.task_id,w.project_id,w.profile,w.stage,w.case_id,w.reviewer_id,w.prepared_by,w.closed_at,w.closed_by,w.revision from erp_private.task_procedures w join workspace_projects p using(project_id)) rows) else '[]'::jsonb end,
  'sales_reviews',(select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select s.reconciliation_id,s.project_id,s.review_type,s.starts_on,s.ends_on,s.status,s.prepared_by,s.revision,s.result from erp_private.sales_reconciliations s join workspace_projects p using(project_id) order by s.ends_on desc limit 100) rows),
  'task_events',case when ${detail}::boolean then (select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select e.* from erp_private.task_events e join workspace_tasks t using(task_id) order by e.created_at desc limit 200) rows) else '[]'::jsonb end,
  'workbook_batches',case when ${history}::boolean then (select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select b.* from erp_private.workbook_batches b join workspace_projects p using(project_id) where b.archived_at is null order by b.created_at desc limit 200) rows) else '[]'::jsonb end) as workspace`;
@@ -134,8 +161,9 @@ export async function readWorkspaceHistory(tx:any,a:any,section:string){
    ) p
  ), workspace_tasks as materialized (
    select t.* from workspace_projects p cross join lateral (
-    select t.task_id,t.project_id,t.assigned_to,t.status,t.due_at from erp_private.tasks t where t.project_id=p.project_id and t.deleted_at is null offset 0
+    select t.task_id,t.project_id,t.assigned_to,t.status,t.due_at from erp_private.tasks t where t.project_id=p.project_id and t.deleted_at is null and not ${a.category_code==='INTERN'}::boolean offset 0
    ) t
+   union all select t.task_id,t.project_id,t.assigned_to,t.status,t.due_at from erp_private.tasks t where ${a.category_code==='INTERN'}::boolean and t.assigned_to=${a.staff_id} and t.deleted_at is null
  ), workspace_periods as materialized (
    select w.* from erp_private.project_work_periods w join workspace_projects p using(project_id) where w.status='Open'
  )
@@ -154,7 +182,7 @@ export async function readWorkspaceHistory(tx:any,a:any,section:string){
 
 // Independent core registers. Keep exactly the existing RLS parent joins and
 // role/right filtering; the caller applies scopeWorkspaceRecords as before.
-export async function readWorkspaceCoreSection(tx:any,section:string,areas:string[],off:string[],recordId:string|null=null){
+export async function readWorkspaceCoreSection(tx:any,section:string,areas:string[],off:string[],recordId:string|null=null,actor:any=null){
  const allowed=(area:string,right:string)=>areas.includes(area)&&!off.includes(right);
  if(section==='staff_firm_register'){
   if(!allowed('staff_access','staff.view'))return {staff_firms:[]};
@@ -168,12 +196,24 @@ export async function readWorkspaceCoreSection(tx:any,section:string,areas:strin
  }
  if(section==='document_register'){
   if(!allowed('documents','files.view'))return {documents:[]};
+  if(actor?.category_code==='INTERN')return {documents:(await readWorkspaceDocumentPage(tx,actor,areas,off,0,'Evidence',null,recordId)).documents};
   const [r]=await tx`with workspace_clients as materialized (select client_id from erp_private.clients where deleted_at is null),
   workspace_projects as materialized (select p.* from workspace_clients c cross join lateral (
     select p.project_id,p.client_id from erp_private.projects p where p.client_id=c.client_id and p.deleted_at is null offset 0
    ) p),
   workspace_batch_documents as materialized (select distinct document_id from erp_private.workbook_batches where document_id is not null)
   select (select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select (d.category='Import Sources' or bd.document_id is not null) is_import_source,(bd.document_id is not null) has_import_history,d.document_id,d.doc_ref,d.client_id,d.handling_firm_id,d.project_id,d.task_id,d.category,d.import_purpose,d.file_name,d.file_size_bytes,d.version,d.is_locked,d.uploaded_at,d.uploaded_by,d.archived_at,d.archive_reason,d.retention_class,d.keep_until,d.file_removed_at,d.source_type,d.confidentiality,d.communication_id from erp_private.documents d left join workspace_batch_documents bd on bd.document_id=d.document_id join workspace_clients c on c.client_id=d.client_id left join workspace_projects p on p.project_id=d.project_id and p.client_id=d.client_id where d.deleted_at is null and (${recordId===null}::boolean or d.document_id=${recordId}) and (d.project_id is null or p.project_id is not null) order by d.uploaded_at desc limit 500) rows) as rows`;return {documents:r.rows};
+ }
+ if(section==='task_detail_register'){
+  // The same invoker queries as the shared read; the caller allows this for Partner/Manager only.
+  if(!allowed('projects','task.view'))return {task_procedures:[],task_hours:[]};
+  const [r]=await tx`with workspace_clients as materialized (select client_id from erp_private.clients where deleted_at is null),
+  workspace_projects as materialized (select p.* from workspace_clients c cross join lateral (select p.project_id from erp_private.projects p where p.client_id=c.client_id and p.deleted_at is null offset 0) p),
+  workspace_tasks as materialized (select t.* from workspace_projects p cross join lateral (select t.task_id from erp_private.tasks t where t.project_id=p.project_id and t.deleted_at is null offset 0) t),
+  workspace_budget_access as materialized (select erp_private.sees_time_budget() enabled)
+  select (select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select w.task_id,w.project_id,w.profile,w.stage,w.case_id,w.reviewer_id,w.prepared_by,w.closed_at,w.closed_by,w.revision from erp_private.task_procedures w join workspace_projects p using(project_id)) rows) as procedures,
+   (select coalesce(jsonb_agg(rows),'[]'::jsonb) from (select t.task_id,erp_private.task_logged_hours(t.task_id) logged_hours from workspace_tasks t join erp_private.task_expected_hours eh using(task_id) where (select enabled from workspace_budget_access)) rows) as hours`;
+  return {task_procedures:r.procedures,task_hours:r.hours};
  }
  throw Error('Invalid core register.');
 }
@@ -185,6 +225,19 @@ export async function readWorkspaceDocumentPage(tx:any,a:any,areas:string[],off:
  const role=a.category_code,full=['PARTNER','MANAGER'].includes(role),intern=role==='INTERN',supervisor=role==='SUPERVISOR',projectAccess=areas.includes('projects');
  if(!areas.includes('documents')||off.includes('files.view'))return {documents:[],total:0,has_more:false};
  const size=25;
+ if(intern){
+  if(!projectAccess||off.includes('task.view')||client!==null||project!==null||(recordId===null&&kind!=='Evidence'))return {documents:[],total:0,has_more:false};
+  const [result]=await tx`with filtered as materialized (
+    select false is_import_source,false has_import_history,d.document_id,d.doc_ref,d.client_id,d.handling_firm_id,d.project_id,d.task_id,d.category,d.import_purpose,d.file_name,d.file_size_bytes,d.version,d.is_locked,d.uploaded_at,d.uploaded_by,d.archived_at,d.archive_reason,d.retention_class,d.keep_until,d.file_removed_at,d.source_type,d.confidentiality,d.communication_id
+    from erp_private.documents d join erp_private.tasks t on t.task_id=d.task_id and t.project_id=d.project_id
+    where d.deleted_at is null and d.archived_at is null and d.category='Working Papers' and t.deleted_at is null and t.assigned_to=${a.staff_id}
+    and (${firmId===null}::boolean or d.handling_firm_id=${firmId})
+    and (${recordId===null}::boolean or d.document_id=${recordId})
+    and (${query}='' or position(lower(${query}) in lower(concat_ws(' ',d.file_name,d.doc_ref,d.category)))>0)
+   ), requested as (select * from filtered order by uploaded_at desc,document_id limit ${size} offset ${page*size})
+   select (select count(*)::int from filtered) total,coalesce((select jsonb_agg(d order by d.uploaded_at desc,d.document_id) from requested d),'[]'::jsonb) documents`;
+  return {...result,has_more:(page+1)*size<result.total};
+ }
  const [result]=await tx`with workspace_clients as materialized (
    select client_id from erp_private.clients where deleted_at is null
  ), workspace_projects as materialized (
@@ -247,6 +300,9 @@ export async function readWorkspaceDocumentPage(tx:any,a:any,areas:string[],off:
 // document register. A page or exact client lookup must not inherit the old
 // workspace snapshot's project and task limits.
 export async function readPagedWorkspaceProjects(tx:any,a:any,{client=null,firm=null,project=null}:{client?:string|null,firm?:string|null,project?:string|null}={}){
+ // Ownership of an Intern task never grants its parent project or client.
+ // Refuse the project register before querying, even if an upstream RLS policy changes.
+ if(a.category_code==='INTERN')return [];
  const staffId=a.staff_id,supervisor=a.category_code==='SUPERVISOR',intern=a.category_code==='INTERN';
  return tx`select p.project_id,p.client_id from erp_private.projects p
   join erp_private.clients c on c.client_id=p.client_id and c.deleted_at is null

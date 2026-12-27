@@ -43,9 +43,23 @@ export async function handleMetaWebhook(req, {appSecret, verifyToken, store, not
 export function socialStore(sql) {
  return async event => {
   if (event.type === 'message') {
-   const [r] = await sql`select erp_private.social_inbound(${event.channel},${event.account},${event.contact},${event.name},${event.meta_id},
+   const save = async tx => {
+   const [r] = await tx`select erp_private.social_inbound(${event.channel},${event.account},${event.contact},${event.name},${event.meta_id},
     ${event.kind},${event.body},${event.at}::timestamptz) as message_id`;
+   if(event.channel==='WhatsApp'&&event.media){
+    await tx`insert into erp_private.social_attachment_jobs(message_id,account_id,media_id,file_name,mime_type,expected_sha256)
+      select m.message_id,a.account_id,${event.media.id},${event.media.filename||''},${event.media.mime||''},${event.media.sha256||''}
+      from erp_private.social_messages m join erp_private.social_conversations c using(conversation_id)
+      join erp_private.social_accounts a using(account_id)
+      where a.channel='WhatsApp' and a.is_active and a.external_id=${event.account} and c.contact_id=${event.contact}
+       and m.meta_message_id=${event.meta_id} and m.direction='Inbound' and m.kind=${event.kind}
+      on conflict(message_id) do nothing`;
+   }
    return r?.message_id || null;
+   };
+   // Store the message and queue entry atomically; the same verified Meta
+   // event may be retried without adding a duplicate attachment.
+   return event.media?sql.begin(save):save(sql);
   }
   if (event.type === 'status') await sql`select erp_private.social_status(${event.meta_id},${event.status},${event.error})`;
   return null;

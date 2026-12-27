@@ -117,6 +117,7 @@ export async function workspaceAction(tx:any,a:any,p:any,{draftOnly=false}={}):P
   return await previewSchedule(tx,s,cid,firm,p.project_id?uuid(p.project_id):null);
  }
  if(p.action==='project_hub_page'){
+  if(a.category_code==='INTERN')fail(403,'Project registers are unavailable to Interns. Open your assigned tasks instead.');
   const pageSize=Number(p.page_size||25);if(!Number.isInteger(pageSize)||pageSize<1||pageSize>50)fail(400,'Choose a project page size from 1 to 50.');
   const yearText=String(p.year||nairobiDate().slice(0,4));if(!/^\d{4}$/.test(yearText)||Number(yearText)<2000||Number(yearText)>2200)fail(400,'Choose a valid reporting year.');
   const yearStart=`${yearText}-01-01`,yearEnd=`${Number(yearText)+1}-01-01`,firm=p.firm_id?uuid(p.firm_id):null,search=text(p.search||'',120,false),show=choice(p.show||'open',['open','overdue','all']);
@@ -181,6 +182,7 @@ export async function workspaceAction(tx:any,a:any,p:any,{draftOnly=false}={}):P
   return {snapshot_at:snapshot.snapshot_at,items,has_more:hasMore,next_cursor:hasMore&&last?{overdue_count:last.overdue_count,sort_name:last.sort_name,project_id:last.project_id}:null,page_size:pageSize,order:'overdue first, then client name'};
  }
  if(p.action==='project_detail_read'){
+  if(a.category_code==='INTERN')fail(403,'Project workspaces are unavailable to Interns. Open your assigned tasks instead.');
   const pid=uuid(p.project_id),fullAccess=['PARTNER','MANAGER'].includes(a.category_code),intern=a.category_code==='INTERN',today=nairobiDate();
   const project=one(await tx`select p.project_id,p.client_id,p.handling_firm_id,p.project_name,p.service_code,p.status,erp_private.onboarding_project_hold(p.project_id)::text onboarding_hold_on,p.tax_master,p.revision,p.created_at,c.company_name,c.year_end_month,c.year_end_day,c.opening_balance_status,f.firm_code,f.legal_name
    from erp_private.projects p join erp_private.clients c using(client_id) join erp_private.firms f on f.firm_id=p.handling_firm_id
@@ -278,7 +280,8 @@ export async function workspaceAction(tx:any,a:any,p:any,{draftOnly=false}={}):P
   editor(a);if(p.unassigned===true||!p.assigned_to)fail(400,'Assign this task to an Assistant. Tasks are not left unassigned.');
   const pid=uuid(p.project_id),sid=uuid(p.assigned_to),due=date(p.due_date);
   const assignee=one(await tx`select category_code,access_status from erp_private.staff_members where staff_id=${sid} and deleted_at is null`);
-  if(assignee.category_code!=='ASSISTANT'||assignee.access_status!=='Active')fail(400,'Tasks are assigned to active Assistants only. Supervisors, Managers and Partners review, edit and reassign tasks.');
+  const internAssignment=assignee.category_code==='INTERN'&&['PARTNER','MANAGER'].includes(a.category_code);
+  if((assignee.category_code!=='ASSISTANT'&&!internAssignment)||assignee.access_status!=='Active')fail(400,'Tasks are assigned to active Assistants only, except explicitly assigned Intern tasks by a Manager or Partner.');
   if(!due)fail(400,'Choose a due date.');const project=one(await tx`select client_id,handling_firm_id,status from erp_private.projects where project_id=${pid}`);
   if(project.status==='Archived')fail(400,'Choose an open project.');
   // Every task has an expected time. The creator chooses a task type, which carries standard hours they are not shown.

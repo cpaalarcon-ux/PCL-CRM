@@ -4,6 +4,7 @@ import {PDFDocument,StandardFonts} from 'pdf-lib';
 import {fail,uuid} from './validation.mjs';
 import {taxSummary} from './tax-review-actions.ts';
 import {vat3File} from './vat3-export.ts';
+import {postedVatLedgerBridge} from './vat-workpaper-actions.ts';
 import {tot3File} from './tot3-export.ts';
 import {approvalTrailRows,TRAIL_HEADERS} from './approval-trail.ts';
 import {one,leader} from './suite-actions.ts';
@@ -58,7 +59,10 @@ export async function suiteExport(tx:any,a:any,p:any,storage:any){
   const calculated=locked?c.result:current.result,testing=calculated.testing_only===true,profile=locked?(snapshot?.profile||current.profile):current.profile,sourceApp=locked?(snapshot?.source_application||current.source_application):current.source_application;
   if(rows.length>10000)fail(400,'Split exports into smaller reviewed periods.');
   if(p.format==='vat3'){
-   const f=await vat3File(c,client,staffNames,rows,calculated,locked);bytes=f.bytes;mime=f.mime;name=f.name;
+   if(c.kind!=='VAT')fail(400,'VAT working papers are only available for VAT cases.');
+   const doc=calculated.apportionment?.template_review?.document_id,externalLinked=typeof doc==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(doc)&&!!(await tx`select 1 from erp_private.documents where document_id=${uuid(doc)} and project_id=${c.project_id} and archived_at is null and deleted_at is null`)[0];
+   const ledger=await postedVatLedgerBridge(tx,c,calculated);
+   const f=await vat3File(c,client,staffNames,rows,calculated,locked,ledger,externalLinked,current.issues||[]);bytes=f.bytes;mime=f.mime;name=f.name;
    await tx`insert into erp_private.audit_events(actor_auth_id,database_role,table_name,action,record_key,after_values) values(${a.auth_user_id},current_user,'exports','DOWNLOAD',${id},${tx.json({kind:'VAT3',name})})`;
    return {name,mime,base64:base64(bytes)};
   }

@@ -25,8 +25,8 @@ test('case: countdown, notice details, escaping, and the task',()=>{
  assert.match(h,/UAT &lt;Fictional&gt; Ltd/);assert.doesNotMatch(h,/<Fictional>/);
  assert.match(h,/id="kraNoTask"[^]*No verification task yet[^]*create it from the KRA template/);
  assert.match(h,/data-suite="kra-link"/,'a project can be linked');assert.doesNotMatch(h,/data-suite="kra-create/,'the system never creates the project');
- const t=caseView({r:mk({verification_task_id:'t1',task_urgent:true,task_basis:"Manager who owns the client's tax project"},{task:{task_name:'URGENT: Verify KRA notice KRA/AUD/1/2026 and tell the client',status:'Pending',due_at:'2026-11-12T14:00:00Z',assignee_name:'Mia Manager'}}),me:me('MANAGER'),button});
- assert.match(t,/id="kraTask"[^]*URGENT[^]*Mia Manager[^]*due 2026-11-12[^]*not yet confirmed by the Tax Lead/);assert.doesNotMatch(t,/kraNoTask/);
+ const t=caseView({r:mk({verification_task_id:'t1',task_urgent:true,task_basis:"Manager who owns the client's tax project",task_owner_name:'Mia Manager'},{task:{task_name:'URGENT: Verify KRA notice KRA/AUD/1/2026 and tell the client',status:'Pending',due_at:'2026-11-12T14:00:00Z',assignee_name:'Asha Assistant'}}),me:me('MANAGER'),button});
+ assert.match(t,/id="kraTask"[^]*URGENT[^]*Assigned to Asha Assistant[^]*due 2026-11-12[^]*Overseen by Mia Manager[^]*not yet confirmed by the Tax Lead/);assert.doesNotMatch(t,/kraNoTask/);
 });
 test('case: flags show what clears them; requests act by status',()=>{
  const r=mk({},{flags:[flag(),flag({flag_id:'f2',flag_code:'A',severity:'HIGH',status:'Resolved',resolved_at:'2026-11-09T09:00:00Z',resolved_by_name:'Mia Manager',resolved_how:'Action taken'})],

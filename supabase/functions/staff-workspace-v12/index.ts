@@ -1,6 +1,8 @@
 import {clientProfileRegisterRights,readClientProfilePage} from './client-profile-pages.ts';
 import {peoplePageRights,readPeoplePage} from './people-pages.ts';
 import {financeRegisterRights,readFinanceRegisterPage} from './finance-register-page.ts';
+import {operationalControlRead} from './operational-control-actions.ts';
+import {retrieveWhatsAppMedia} from './whatsapp-media.mjs';
 import {readFinanceInvoicePage} from './finance-invoice-page.ts';
 import {yearEndMonth,yearEndDayFor,YEAR_END_MESSAGE} from './year-end-rules.mjs';
 import JSZip from 'jszip';
@@ -22,7 +24,7 @@ import {dispatchPushes} from './push-dispatch.mjs';
 import {socialAction} from './social-actions.ts';
 import {socialUnreadBadge} from './workspace-messenger-badge.mjs';
 import {META_WEBHOOK_PATH,handleMetaWebhook,socialStore,socialNotify} from './social-webhook.mjs';
-import {requestBucket,REQUEST_LIMIT_MESSAGE} from './request-limit-rules.mjs';
+import {requestBucket,beforeSignInBucket,networkAddress,REQUEST_LIMIT_MESSAGE,SIGN_IN_LIMIT_PER_ADDRESS,SIGN_IN_LIMIT_PER_LOGIN} from './request-limit-rules.mjs';
 import {offlineDraftAction} from './offline-draft-actions.ts';
 import {communicationFollowupAction} from './communication-followup-actions.ts';
 import {discardAttachment,downloadAttachment,readAttachmentUpload,storeAttachment,sweepAttachments,extendAttachment,keepAttachment} from './messenger-attachments.ts';
@@ -57,10 +59,11 @@ import {purchaseLedgerAction} from './purchase-ledger-actions.ts';
 import {taxConfigAction} from './tax-config-actions.ts';
 import {readClientActivityPage,readTimesheetPage,readCommunicationPage,readWorkspace,readWorkspaceLanding,readWorkspaceHistory,readWorkspaceCoreSection,readWorkspaceDocumentPage,readWorkspaceLeadPage,readWorkspaceTaxCasePage,readSupervisorLeadClientIds,readPagedWorkspaceProjects} from './workspace-read.ts';
 import {readWorkspaceAccessContext} from './workspace-access-context.ts';
-import {workspaceModules,measureWorkspaceRead} from './workspace-read-performance.mjs';
+import {workspaceModules,measureWorkspaceRead,workspaceTraceAction,createWorkspaceReadTrace} from './workspace-read-performance.mjs';
 import {workspaceSections,workspaceReadSection,workspaceReadBatch,sectionAllowed,financeSectionPayload,sectionSuitePayload,HISTORY_DATA,CORE_DATA} from './workspace-section-data.mjs';
 import {setupLinkState,setupLinkMessages} from './setup-link-rules.mjs';
 import {managerResetTargets} from './manager-reset-targets.mjs';
+import {authFactors,createSecondFactor} from './second-factor.mjs';
 import {leadAction} from './lead-actions.ts';
 import {leadDocumentUpload,leadDocumentFile} from './lead-document-actions.ts';
 import {setupFlagsAction} from './setup-flags-actions.ts';
@@ -142,9 +145,10 @@ import {auditAction} from './audit-actions.ts';
 import {suiteExport} from './suite-export.ts';
 import {masterImport} from './master-import.ts';
 import {applyLegalStructure,requireRightChart,classifyClientsAction} from './legal-structure-actions.ts';
+import {serverKeys} from './server-keys.mjs';
 import { createClient } from 'supabase';
 import postgres from 'postgres';
-import { HttpError,fail,text,uuid,choice,date,password,login,revision,staffInput,fileType,allowedOrigin,sectors,statuses,documentObjectKey,assertDocumentLinks } from './validation.mjs';
+import { HttpError,fail,text,uuid,choice,date,password,login,revision,staffInput,fileType,allowedOrigin,workspaceOrigins,sectors,statuses,documentObjectKey,assertDocumentLinks } from './validation.mjs';
 import {clientFilingPrefix} from './engagement-setup-rules.mjs';
 import {amlReportAction} from './aml-report-actions.ts';
 import {clientScopeAction} from './client-scope-actions.ts';
@@ -171,8 +175,7 @@ import {handlingFirmIds,readClientEntry} from './client-entry.ts';
 import {policiesRead,policyAction,requireAssistantEntryAuthorised} from './policy-actions.ts';
 
 const url=Deno.env.get('SUPABASE_URL')!;
-const secret=Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')||JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS')||'{}').default;
-const publicKey=Deno.env.get('SUPABASE_ANON_KEY')||JSON.parse(Deno.env.get('SUPABASE_PUBLISHABLE_KEYS')||'{}').default;
+const {secret,publicKey}=serverKeys((name:string)=>Deno.env.get(name));
 const admin=createClient(url,secret,{auth:{persistSession:false,autoRefreshToken:false}});
 const sql=postgres(Deno.env.get('SUPABASE_DB_URL')!,{prepare:false,max:2,idle_timeout:10,connect_timeout:10});
 const BUCKET='staff-pilot-private';
@@ -191,11 +194,13 @@ function sendQueuedPushes(){
 // Where this environment's web app lives. Staging keeps its address as the default; any other project must set PCL_SITE_ORIGIN
 // (and PCL_ALLOWED_ORIGINS), otherwise setup links are refused and no browser origin is allowed.
 const IS_STAGING_PROJECT=url==='https://yfjiculexbzpkvtapudk.supabase.co';
+// No request tracing on production. The second exact URL is the existing isolated UAT branch.
+const WORKSPACE_TRACE_STAGING=IS_STAGING_PROJECT||url==='https://hvtgweqbkhkqfzcujvfe.supabase.co';
 const SITE_ORIGIN=(Deno.env.get('PCL_SITE_ORIGIN')||(IS_STAGING_PROJECT?'https://backend-staging-foundation.pcl-crm.pages.dev':'')).replace(/\/+$/,'');
 const SETUP_BASE=SITE_ORIGIN?SITE_ORIGIN+(IS_STAGING_PROJECT?'/staff-pilot.html':'/staff'):'';
 const PARTNER_RECOVERY=partnerRecoveryConfig(name=>Deno.env.get(name),SITE_ORIGIN,IS_STAGING_PROJECT);
 const ORIGINS=(Deno.env.get('PCL_ALLOWED_ORIGINS')||'').split(',').map(x=>x.trim()).filter(Boolean);
-const ORIGIN_LIST:string[]|null=ORIGINS.length?ORIGINS:(IS_STAGING_PROJECT?null:[]);
+const ORIGIN_LIST:string[]=workspaceOrigins(ORIGINS,IS_STAGING_PROJECT);
 const sha=async(s:string|Uint8Array)=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',typeof s==='string'?new TextEncoder().encode(s).buffer:new Uint8Array(s).buffer))).map(x=>x.toString(16).padStart(2,'0')).join('');
 const nonce=()=>Array.from(crypto.getRandomValues(new Uint8Array(32))).map(x=>x.toString(16).padStart(2,'0')).join('');
 const decode=(jwt:string)=>JSON.parse(atob(jwt.split('.')[1].replace(/-/g,'+').replace(/_/g,'/')));
@@ -227,23 +232,32 @@ async function refreshSession(req:Request,p:any){
  if(!rows.length){await admin.auth.admin.signOut(session.access_token,'local');fail(401,'Your session is inactive or expired. Please sign in again.');}
  return sessionReply(session);
 }
-async function identity(req:Request){
+async function identity(req:Request,trace:any=null){
  const jwt=(req.headers.get('authorization')||'').replace(/^Bearer /,'');
  if(!jwt||jwt.length>5000)fail(401,'Sign in to continue.');
- const {data,error}=await admin.auth.getUser(jwt);
+ const getUser=()=>admin.auth.getUser(jwt);
+ const {data,error}=await (trace?trace.measure('auth_user',getUser):getUser());
  if(error||!data.user)fail(401,'Your session has expired. Sign in again.');
  const claims=decode(jwt);
  if(claims.sub!==data.user.id||!claims.session_id)fail(401,'Invalid session.');
- const rows=await sql`select * from erp_private.touch_session(${claims.session_id}::uuid,${data.user.id}::uuid,${activityAge(req)}::integer)`;
+ const touch=()=>sql`select * from erp_private.touch_session(${claims.session_id}::uuid,${data.user.id}::uuid,${activityAge(req)}::integer)`;
+ const rows=await (trace?trace.measure('session_touch',touch):touch());
  if(!rows.length)fail(401,'Your session is inactive or expired. Sign in again.');
- return {jwt,claims,activity_age_ms:activityAge(req)};
+ return {jwt,claims,activity_age_ms:activityAge(req),trace};
 }
 async function scoped(id:any,work:(tx:any,a:any)=>Promise<any>){
+ const trace=id.trace,queued=performance.now();
  return await sql.begin(async tx=>{
-  await tx`set local role erp_api`;
-  await tx`select set_config('request.jwt.claims',${JSON.stringify(id.claims)},true)`;
-  const [a]=await tx`select (erp_private.actor()).*`;
-  if(!a?.staff_id)fail(401,'Your account is not active.');
+  trace?.record('scoped_connection',performance.now()-queued,true);
+  const claims=async()=>{
+   await tx`set local role erp_api`;
+   await tx`select set_config('request.jwt.claims',${JSON.stringify(id.claims)},true)`;
+  };
+  await (trace?trace.measure('scoped_claims',claims):claims());
+  const actor=()=>tx`select (erp_private.actor()).*`;
+  const [a]=await (trace?trace.measure('scoped_actor',actor):actor());
+  if(!a?.staff_id)fail(401,'Sign in again. Your account may be inactive, or two-step sign-in may not be finished.');
+  trace?.setRole(a.category_code);
   return work(tx,a);
  });
 }
@@ -305,6 +319,11 @@ async function setupStatus(p:any){
  const state=await credentialLinkState(sql,row);
  return {state,message:setupLinkMessages[state],expires_at:state==='ready'?row.expires_at:null};
 }
+// Supabase Auth refuses passwords known from data leaks. The setup link stays usable, so the person can choose another.
+function setupFailed(error:any):never{
+ if(error?.code==='weak_password')fail(400,'That password is too weak or has appeared in a data leak elsewhere. Choose a different one.');
+ throw new Error('Account setup failed');
+}
 async function setup(p:any){
  const token=text(p.token,64),pass=password(p.password);
  if(!/^[a-f0-9]{64}$/.test(token))fail(400,setupLinkMessages.unavailable);
@@ -326,10 +345,10 @@ async function setup(p:any){
   let userId=s.auth_user_id;
   // Recover a previously created Auth identity if the database commit failed.
   if(!userId){const existing=await tx`select id from auth.users where email=${s.staff_id+'@staff.pcl.invalid'}`;userId=existing[0]?.id;}
-  if(userId){const result=await admin.auth.admin.updateUserById(userId,{password:pass,email_confirm:true});if(result.error)throw new Error('Account setup failed');}
+  if(userId){const result=await admin.auth.admin.updateUserById(userId,{password:pass,email_confirm:true});if(result.error)setupFailed(result.error);}
   else{
    const result=await admin.auth.admin.createUser({email:`${s.staff_id}@staff.pcl.invalid`,password:pass,email_confirm:true});
-   if(result.error||!result.data.user)throw new Error('Account setup failed');userId=result.data.user.id;
+   if(result.error||!result.data.user)setupFailed(result.error);userId=result.data.user.id;
   }
   await tx`update erp_private.staff_members set auth_user_id=${userId},access_status='Active',sessions_invalid_before=now() where staff_id=${s.staff_id}`;
   await tx`update erp_private.setup_tokens set consumed_at=now() where token_hash=${hash}`;
@@ -339,6 +358,7 @@ async function setup(p:any){
  });
  return {ok:true,message:'Password saved. Sign in with your staff login ID.'};
 }
+const secondFactor=createSecondFactor({sql,auth:authFactors({url,publicKey,admin}),limit,logAdmin,sha,decode,sessionReply});
 async function emailPartnerRecovery(loginId:string,config:NonNullable<typeof PARTNER_RECOVERY>){
  const raw=nonce(),hash=await sha(raw);
  const issued=await sql.begin(async tx=>{
@@ -372,21 +392,24 @@ function requestPartnerRecovery(p:any){
  }
  return {ok:true};
 }
-async function signIn(p:any){
+async function signIn(p:any,address:string){
  const user=login(p.login_id);text(p.password,128);
- await limit('login:'+user,12);
- const [s]=await sql`select staff_id,auth_user_id from erp_private.staff_members where lower(login_id)=${user} and deleted_at is null and access_status='Active'
+ await limit('login:'+user+'@'+address,SIGN_IN_LIMIT_PER_ADDRESS);
+ await limit('login:'+user,SIGN_IN_LIMIT_PER_LOGIN);
+ const [s]=await sql`select staff_id,auth_user_id,category_code from erp_private.staff_members where lower(login_id)=${user} and deleted_at is null and access_status='Active'
  and (contract_end_date is null or contract_end_date>=(now() at time zone 'Africa/Nairobi')::date)`;
  const auth=createClient(url,publicKey,{auth:{persistSession:false,autoRefreshToken:false}});
  const result=await auth.auth.signInWithPassword({email:`${s?.staff_id||'00000000-0000-4000-8000-000000000000'}@staff.pcl.invalid`,password:p.password});
  if(result.error||!result.data.session||!s||result.data.user.id!==s.auth_user_id)fail(401,'The login ID or password is incorrect, or the account is inactive.');
  const claims=decode(result.data.session.access_token);
- const created=await sql`insert into erp_private.pilot_sessions(session_id,staff_id,expires_at)
- select ${claims.session_id}::uuid,s.staff_id,to_timestamp(${claims.exp}) from erp_private.staff_members s
+ // A session that still needs its second step is stored as Pending: actor() refuses it until the code is checked.
+ const step=await secondFactor.stepFor(s);
+ const created=await sql`insert into erp_private.pilot_sessions(session_id,staff_id,expires_at,second_factor)
+ select ${claims.session_id}::uuid,s.staff_id,to_timestamp(${claims.exp}),${step?'Pending':'Not needed'} from erp_private.staff_members s
  where s.staff_id=${s.staff_id} and s.access_status='Active' and s.deleted_at is null
  and (s.contract_end_date is null or s.contract_end_date>=(now() at time zone 'Africa/Nairobi')::date) returning session_id`;
  if(!created.length)fail(401,'This account is inactive.');
- return sessionReply(result.data.session);
+ return {...sessionReply(result.data.session),...(step?{second_factor:{step}}:{})};
 }
 async function accountLink(id:any,p:any){
  if(!SETUP_BASE)fail(503,'The site address for setup links is not configured for this environment.');
@@ -467,6 +490,24 @@ async function incomingUpload(req:Request,id:any){
   if(result.error)fail(502,'The file could not be stored. Nothing was logged. Try again or ask your Manager.');uploaded=true;
   return {ok:true,...r[0].r};
  });}catch(e){if(uploaded)await admin.storage.from(BUCKET).remove([key]);throw e;}
+}
+async function incomingWhatsAppImport(id:any,p:any){
+ const message=uuid(p.message_id);let uploaded:string|null=null;
+ try{return await scoped(id,async(tx,a)=>{
+  await requireStaffArea(tx,a,'documents');await requireActionRight(tx,a,{action:'incoming_upload'});
+  await requireStaffArea(tx,a,'communications');await requireActionRight(tx,a,{action:'social_messages'});
+  leader(a);
+  const [r]=await tx`select erp_private.social_attachment_for_import(${message}::uuid) r`;
+  const row=r.r;if(row.imported_item_id)return {item_id:row.imported_item_id,duplicate:true};
+  const file=await retrieveWhatsAppMedia(row);
+  const item=crypto.randomUUID(),key='incoming/'+item+'.'+file.ext;
+  await tx`select erp_private.incoming_register(${item},'WhatsApp',${row.contact_name||null},${'+'+row.contact_id},${row.received_at},'WhatsApp attachment',${row.body||''},${file.name},${key},${file.bytes.length},${file.sha},${file.mime},false,${row.client_id})`;
+  await tx`select erp_private.incoming_set_handling(${item}::uuid,'Restricted',false)`;
+  await bucket();const stored=await admin.storage.from(BUCKET).upload(key,file.bytes,{contentType:file.mime,upsert:false});
+  if(stored.error)fail(502,'The WhatsApp file could not be stored. Retry the pending item.');
+  uploaded=key;await tx`select erp_private.social_attachment_finish(${message}::uuid,${item}::uuid)`;
+  return {item_id:item,duplicate:false};
+ });}catch(error){if(uploaded)await admin.storage.from(BUCKET).remove([uploaded]);throw error;}
 }
 async function incomingDownload(id:any,p:any){
  return await scoped(id,async(tx,a)=>{
@@ -580,6 +621,15 @@ async function download(id:any,p:any){
 }
 async function action(id:any,p:any){
  if(p.action==='session_activity')return {ok:true,idle_timeout_seconds:1800,logout_policy:'30-minute inactivity or manual sign-out'};
+ if(p.action==='second_factor_start')return secondFactor.start(id);
+ if(p.action==='second_factor_verify')return secondFactor.verify(id,p);
+ if(p.action==='second_factor_recover')return secondFactor.recover(id,p);
+ if(p.action==='second_factor_status')return secondFactor.status(id);
+ if(p.action==='second_factor_codes')return secondFactor.newCodes(id);
+ if(p.action==='second_factor_policy'||p.action==='second_factor_reset'){
+  const authorise=async(tx:any,a:any)=>{await requireStaffArea(tx,a,'staff_access');await requireActionRight(tx,a,p);};
+  return p.action==='second_factor_policy'?secondFactor.setPolicy(id,p,authorise):secondFactor.reset(id,p,authorise);
+ }
  if(p.action==='document_cleanup_run')return scoped(id,async(tx,a)=>{
   // Temporary import files: queue the files whose mapping is finished and whose return is Locked or Filed, then remove the stored copies that are due. Records, fingerprints and mapped rows stay.
   await requireStaffArea(tx,a,'documents');
@@ -636,7 +686,7 @@ async function action(id:any,p:any){
  }
  return scoped(id,async(tx,a)=>{
   if(p.action==='workspace_landing'){
-   const {landing:landingData,...access}=await measureWorkspaceRead(a.category_code,'landing_context',()=>readWorkspaceAccessContext(tx,a,true));
+   const {landing:landingData,...access}=await measureWorkspaceRead(a.category_code,'landing_context',()=>readWorkspaceAccessContext(tx,a,true),{trace:id.trace});
    const landing=await readWorkspaceLanding(tx,a,typeof p.firm_id==='string'?p.firm_id:undefined,landingData,p.defer_my_work===true);
    return {...landing,access_context:{...access,commit:release.commit,build:release.build}};
   }
@@ -645,7 +695,7 @@ async function action(id:any,p:any){
    let record,related;
    if(kind==='invoice'){
     if(!sectionAllowed('finance_registers',a.category_code,areas,off)||off.includes('invoice.view'))deny();
-    [record]=await tx`select i.*,coalesce((select sum(p.amount) from erp_private.payments p where p.invoice_id=i.invoice_id),0) paid_amount,erp_private.invoice_credited(i.invoice_id) credited_amount,erp_private.invoice_written_off(i.invoice_id) written_off_amount,(select to_jsonb(e)-'project_id'-'firm_id' from erp_private.invoice_etims e where e.invoice_id=i.invoice_id) etims from erp_private.invoices i where i.invoice_id=${recordId} and i.deleted_at is null and erp_private.finance_allowed(i.project_id,false)`;
+    [record]=await tx`select i.*,coalesce((select sum(p.amount) from erp_private.payments p where p.invoice_id=i.invoice_id),0) paid_amount,(erp_private.invoice_credited(i.invoice_id)-erp_private.invoice_written_off(i.invoice_id)) credited_amount,erp_private.invoice_written_off(i.invoice_id) written_off_amount,(select to_jsonb(e)-'project_id'-'firm_id' from erp_private.invoice_etims e where e.invoice_id=i.invoice_id) etims from erp_private.invoices i where i.invoice_id=${recordId} and i.deleted_at is null and erp_private.finance_allowed(i.project_id,false)`;
     if(record){
      const invoices=await tx`select exists(select 1 from erp_private.invoice_credit_notes c where c.invoice_id=${recordId} and c.deleted_at is null and c.status<>'Void') as has_credit`;
      record.has_active_credit_note=invoices[0]?.has_credit===true;
@@ -667,7 +717,7 @@ async function action(id:any,p:any){
     if(kind==='fee')[record]=await tx`select * from erp_private.recurring_fee_schedules where fee_schedule_id=${recordId}`;
     if(record?.invoice_id&&!off.includes('invoice.view')){
      const invoices=await tx`select i.*,coalesce((select sum(p.amount) from erp_private.payments p where p.invoice_id=i.invoice_id),0) paid_amount,
-      erp_private.invoice_credited(i.invoice_id) credited_amount,erp_private.invoice_written_off(i.invoice_id) written_off_amount
+      (erp_private.invoice_credited(i.invoice_id)-erp_private.invoice_written_off(i.invoice_id)) credited_amount,erp_private.invoice_written_off(i.invoice_id) written_off_amount
       from erp_private.invoices i where i.invoice_id=${record.invoice_id} and i.deleted_at is null`;
      related={invoices};
     }
@@ -709,7 +759,7 @@ async function action(id:any,p:any){
     }
    }catch{fail(400,'Invalid workspace section.');}
    const section=sections[0];
-   const access=await readWorkspaceAccessContext(tx,a),off=access.restricted_rights,areas=access.allowed_areas;
+   const access=await measureWorkspaceRead(a.category_code,'section_context',()=>readWorkspaceAccessContext(tx,a),{trace:id.trace}),off=access.restricted_rights,areas=access.allowed_areas;
    if(sections.some(key=>!sectionAllowed(key,a.category_code,areas,off)))deny();
    const context={section,...access,commit:release.commit,build:release.build};
    if(contextOnly)return context;
@@ -733,7 +783,7 @@ async function action(id:any,p:any){
       return {...part,suite:financeSectionPayload(filterActionWorkspace({suite},off).suite)};
      }
      if(Object.hasOwn(CORE_DATA,key)){
-      const core=await measureWorkspaceRead(a.category_code,key,()=>readWorkspaceCoreSection(tx,key,areas,off));
+      const core=await measureWorkspaceRead(a.category_code,key,()=>readWorkspaceCoreSection(tx,key,areas,off,null,a));
       const safe=scoped({...await ref(),...core});
       return {...part,core:Object.fromEntries(CORE_DATA[key].map((field:string)=>[field,safe[field]||[]]))};
      }
@@ -747,13 +797,13 @@ async function action(id:any,p:any){
     }));
     return {...access,commit:release.commit,build:release.build,sections:results};
    }
-   if(section==='finance_registers'&&p.kind==='invoice_page'){
+   if(section==='finance_registers'&&['invoice_page','invoice_summary'].includes(p.kind)){
     const page=p.page,query=p.query??'',firm=p.firm_id==null?null:uuid(p.firm_id);
     const client=p.client_id==null?null:uuid(p.client_id),project=p.project_id==null?null:uuid(p.project_id);
     if(client&&project||!Number.isInteger(page)||page<0||page>10000||typeof query!=='string'||query.length>150)fail(400,'Invalid invoice page or search.');
     if(off.includes('invoice.view')||firm&&!access.firm_ids.includes(firm))deny();
-    const prior=!off.includes('priorbilling.view')&&(await tx`select erp_private.prior_billing_reader() ok`)[0]?.ok===true;
-    const result=await measureWorkspaceRead(a.category_code,'finance_invoice_page',()=>readFinanceInvoicePage(tx,{page,query,firm,client,project,prior,receipts:!off.includes('receipt.view'),credits:!off.includes('creditnote.view'),clientNames:areas.includes('clients')&&!off.includes('client.view')}));
+    const prior=!off.includes('priorbilling.view')&&(await measureWorkspaceRead(a.category_code,'prior_billing_access',()=>tx`select erp_private.prior_billing_reader() ok`,{trace:id.trace}))[0]?.ok===true;
+    const result=await measureWorkspaceRead(a.category_code,'finance_invoice_page',()=>readFinanceInvoicePage(tx,{page,query,firm,client,project,prior,receipts:!off.includes('receipt.view'),credits:!off.includes('creditnote.view'),clientNames:areas.includes('clients')&&!off.includes('client.view'),summaryOnly:p.kind==='invoice_summary'}),{trace:id.trace});
     return {...context,invoice_page:{...result,firm_id:firm,client_id:client,project_id:project,query}};
    }
    if(section==='finance_registers'&&p.kind==='finance_page'){
@@ -761,9 +811,9 @@ async function action(id:any,p:any){
     const client=p.client_id==null?null:uuid(p.client_id),project=p.project_id==null?null:uuid(p.project_id);
     if(client&&project||typeof register!=='string'||!Object.hasOwn(financeRegisterRights,register)||!Number.isInteger(page)||page<0||page>10000||typeof query!=='string'||query.length>150)fail(400,'Invalid Finance register page or search.');
     if(off.includes(financeRegisterRights[register])||firm&&!access.firm_ids.includes(firm))deny();
-    const previous=['receipts','credit_notes'].includes(register)&&!off.includes('priorbilling.view')&&(await tx`select erp_private.prior_billing_reader() ok`)[0]?.ok===true;
+    const previous=['receipts','credit_notes'].includes(register)&&!off.includes('priorbilling.view')&&(await measureWorkspaceRead(a.category_code,'prior_billing_access',()=>tx`select erp_private.prior_billing_reader() ok`,{trace:id.trace}))[0]?.ok===true;
     const names=areas.includes('clients')&&!off.includes('client.view');
-    const result=await measureWorkspaceRead(a.category_code,'finance_register_page',()=>readFinanceRegisterPage(tx,{page,query,firm,client,project,register,previous,names,invoiceReferences:!off.includes('invoice.view')}));
+    const result=await measureWorkspaceRead(a.category_code,'finance_register_page',()=>readFinanceRegisterPage(tx,{page,query,firm,client,project,register,previous,names,invoiceReferences:!off.includes('invoice.view')}),{trace:id.trace});
     return {...context,finance_page:{...result,firm_id:firm,client_id:client,project_id:project,query,register}};
    }
    if(section==='finance_registers'){
@@ -881,7 +931,7 @@ async function action(id:any,p:any){
     return {...context,core:{documents:result.documents},document_page:{page,page_size:25,kind,firm_id:firmId,client_id:client,project_id:project,query,total:result.total,has_more:result.has_more}};
    }
    if(Object.hasOwn(CORE_DATA,section)){
-    const core=await measureWorkspaceRead(a.category_code,section,()=>readWorkspaceCoreSection(tx,section,areas,off));
+    const core=await measureWorkspaceRead(a.category_code,section,()=>readWorkspaceCoreSection(tx,section,areas,off,null,a));
     const ref=['PARTNER','MANAGER'].includes(a.category_code)?{}:await readWorkspaceHistory(tx,a,'scope_only');
     const safe=filterActionWorkspace(scopeWorkspaceRecords(filterWorkspaceAccess({me:{},...ref,...core,suite:{}},areas),a.category_code,a.staff_id),off);
     return {...context,core:Object.fromEntries(CORE_DATA[section].map((key:string)=>[key,safe[key]||[]]))};
@@ -896,7 +946,7 @@ async function action(id:any,p:any){
   }
   if(p.action==='workspace'){
    let modules,sections;try{modules=workspaceModules(p.workspace_modules);sections=workspaceSections(p.workspace_sections);}catch{fail(400,'Invalid workspace module or section selection.');}
-   const measure=(phase:string,read:()=>Promise<any>)=>measureWorkspaceRead(a.category_code,phase,read);
+   const measure=(phase:string,read:()=>Promise<any>)=>measureWorkspaceRead(a.category_code,phase,read,{trace:id.trace});
    return measure('total',async()=>{
    const access=await measure('permissions',()=>readWorkspaceAccessContext(tx,a));const off=access.restricted_rights,areas=access.allowed_areas;
    const w=await measure('core_snapshot',()=>readWorkspace(tx,a,modules,areas,off,sections));
@@ -1100,6 +1150,7 @@ async function action(id:any,p:any){
   const workbook=await workbookAction(tx,a,p,admin.storage.from(BUCKET));if(workbook!==undefined)return workbook;
   if(p.action==='task_status'){
    const task=uuid(p.task_id),status=choice(p.status,statuses),reason=text(p.blocked_reason||'',1000,false);
+   if(a.category_code==='INTERN'&&(['Completed','Cancelled'].includes(status)||p.filing_date))fail(403,'Intern work requires independent review; submit for review instead.');
    if(status==='Blocked'&&!reason)fail(400,'Enter the reason the task is blocked.');
    if(['Waiting on client','Paused'].includes(status)&&reason.length<3)fail(400,status==='Paused'?'Say why the task is paused.':'Say what you are waiting for from the client.');
    const rev=revision(p.revision),filed=p.filing_date?date(p.filing_date):null;
@@ -1254,10 +1305,11 @@ Deno.serve(async(req:Request)=>{
  }
  if(req.method==='OPTIONS')return new Response(null,{status:204,headers});
  if(req.method!=='POST')return new Response(JSON.stringify({error:'Use POST.'}),{status:405,headers});
+ const requestStarted=performance.now();let trace:any=null,rateMs=0;
  try{
   if(Number(req.headers.get('content-length')||0)>11*1024*1024)fail(413,'The request is too large.');
   // One bucket per signed-in person (or per network address without a sign-in), not one bucket shared by the whole firm.
-  const rate=requestBucket(req.headers);await limit(rate.key,rate.max,sql,REQUEST_LIMIT_MESSAGE);
+  const rateStarted=performance.now(),rate=requestBucket(req.headers);await limit(rate.key,rate.max,sql,REQUEST_LIMIT_MESSAGE);rateMs=performance.now()-rateStarted;
   if(req.headers.get('content-type')?.startsWith('multipart/form-data')){
    const id=await identity(req);
    if(req.headers.get('x-erp-upload-kind')==='lead_document'){const form=await req.formData(),stored:string[]=[];await bucket();try{const result=await scoped(id,async(tx,a)=>{await requireStaffArea(tx,a,'leads');await requireActionRight(tx,a,{action:'lead_document_upload'});return leadDocumentUpload(tx,a,form,admin.storage.from(BUCKET),sha,stored);});return new Response(JSON.stringify(result),{headers});}catch(e){if(stored.length)await admin.storage.from(BUCKET).remove(stored);throw e;}}
@@ -1298,17 +1350,43 @@ Deno.serve(async(req:Request)=>{
   const body=await req.text();if(body.length>60000)fail(413,'The request is too large.');
   let p;try{p=JSON.parse(body);}catch{fail(400,'Invalid request.');}if(!p||typeof p!=='object')fail(400,'Invalid request.');
   if(body.length>30000&&p.action!=='settings_approval_batch_approve')fail(413,'The request is too large.');
+  if(WORKSPACE_TRACE_STAGING){
+   const traceAction=workspaceTraceAction(p);
+   try{if(traceAction){trace=createWorkspaceReadTrace(traceAction,{started:requestStarted});trace.record('rate_limit',rateMs,true);headers['X-PCL-UAT-Trace']=trace.id;}}catch{/* diagnostics only */}
+  }
+  const early=beforeSignInBucket(p.action,req.headers,rate.key);if(early)await limit(early.key,early.max,sql,REQUEST_LIMIT_MESSAGE);
   let result;
   // Public release identity: lets the website and checks confirm the server matches the page build.
   // When deployed from a pinned GitHub commit, the module URL carries that commit.
   if(p.action==='release_info')result={function:'staff-workspace-v12',build:release.build,commit:release.commit||(import.meta.url.match(/\/([0-9a-f]{40})\//)||[])[1]||null,partner_email_recovery:!!PARTNER_RECOVERY};
-  else if(p.action==='login')result=await signIn(p);
+  else if(p.action==='login')result=await signIn(p,networkAddress(req.headers));
   else if(p.action==='setup')result=await setup(p);
   else if(p.action==='setup_status')result=await setupStatus(p);
   else if(p.action==='request_partner_recovery')result=requestPartnerRecovery(p);
   else if(p.action==='refresh_session')result=await refreshSession(req,p);
   else{
-   const id=await identity(req);
+   const id=await identity(req,trace);
+   if(p.action==='operational_control_read'){
+    const out=await scoped(id,async(tx,a)=>{
+     leader(a);
+     await requireStaffArea(tx,a,'projects');
+     if(p.kind==='rates'){await requireStaffArea(tx,a,'settings');await requireActionRight(tx,a,{action:'settings_hub_read'});await requireActionRight(tx,a,{action:'rate_impact'});}
+     else{
+      await requireActionRight(tx,a,{action:p.kind==='work'?'task_workload_list':'tax_calendar_read'});
+      if(p.kind==='work')await requireActionRight(tx,a,{action:'project_team'});
+      else{
+       await requireActionRight(tx,a,{action:'tax_read'});
+       if(p.kind==='profiles'){
+        await requireStaffArea(tx,a,'clients');await requireActionRight(tx,a,{action:'client_setup_read'});await requireActionRight(tx,a,{action:'client_register_page'});
+       }
+      }
+     }
+     return operationalControlRead(tx,p);
+    });return new Response(JSON.stringify(out),{headers});
+   }
+   if(p.action==='incoming_whatsapp_import'){
+    const out=await incomingWhatsAppImport(id,p);return new Response(JSON.stringify(out),{headers});
+   }
    if(p.action==='discussion_attachment_sweep'||p.action==='discussion_attachment_extend'||p.action==='discussion_attachment_keep'){
     const out=await scoped(id,async(tx,a)=>{
      await requireStaffArea(tx,a,'communications');
@@ -1332,11 +1410,18 @@ Deno.serve(async(req:Request)=>{
     const file=p.action==='lead_document_download'?await leadDocumentDownload(id,p):p.action==='reference_download'?await referenceDownload(id,p):p.action==='incoming_download'?await incomingDownload(id,p):p.action==='forensic_evidence_download'?await forensicDownload(id,p):await download(id,p);const h={...headers,'Content-Type':'application/octet-stream','Content-Disposition':`attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`};
     return new Response(file.blob,{headers:h});
    }
-   result=await action(id,p);
+   result=await (trace?trace.measure('action_total',()=>action(id,p)):action(id,p));
    if(['discussion_send','discussion_request_review'].includes(p.action)&&!result?.duplicate)sendQueuedPushes();
   }
-  return new Response(JSON.stringify(result),{headers});
+  const serializationStarted=performance.now(),responseBody=JSON.stringify(result);
+  trace?.record('response_serialization',performance.now()-serializationStarted,true);
+  const requestTrace=trace?.finish(true);
+  // Staging-only fixed phase durations, suitable for a redacted browser timing
+  // check. Do not include the opaque correlation ID, user or record metadata.
+  if(requestTrace)headers['Server-Timing']=requestTrace.phases.map((phase:any)=>phase.phase+';dur='+phase.elapsed_ms).join(', ');
+  return new Response(responseBody,{headers});
  }catch(e:any){
+  trace?.finish(false);
   let status=e instanceof HttpError?e.status:500,message=e instanceof HttpError?e.message:'The request could not be completed. Try again or ask your Manager.';
   if(e.code==='42501'){status=403;message='This record or action is not available to your account.';}
   if(e.code==='40001'){status=409;message='This record changed. Refresh before trying again.';}

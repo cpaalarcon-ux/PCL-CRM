@@ -41,7 +41,7 @@ import {packAssembleAction,packAssembleModel} from './annual-pack-export-actions
 import {reportNotesAction,snapshotNotesFor,registerPack} from './report-notes-actions.ts';
 import {printable,packKindForReport} from './report-notes-rules.mjs';
 import {pdfLib} from './suite-actions.ts';
-import {taxStatusAction,tpsFingerprint} from './tax-status-actions.ts';
+import {clientTaxReportAction} from './client-tax-report-actions.ts';
 import {ppeAction} from './ppe-actions.ts';
 import {stockRollsRead,stockJournalPlan} from './stock-journal.ts';
 import {money} from './accounting-rules.mjs';
@@ -62,7 +62,7 @@ const rev=(r:any,p:any)=>{if(String(r.revision)!==revision(p.revision))fail(409,
 const edit=(r:any,a:any)=>{if(!['Draft','Returned'].includes(r.status)||r.prepared_by!==a.staff_id&&!staffReviewer(a))fail(403,'Only the preparer or a Manager may edit an open draft.');};
 const amount=(v:any,label:string,nullable=false)=>{if(nullable&&(v===''||v==null))return null;try{return cashAmount(v)/100;}catch{fail(400,'Enter a valid '+label+'.');}};
 const num=(v:any,min:number,max:number)=>{if(v===''||v==null||!Number.isFinite(Number(v))||Number(v)<min||Number(v)>max)fail(400,'Enter a number between '+min+' and '+max+'.');return Number(v);};
-const sourceShape=(r:any)=>({row_id:r.row_id,revision:r.revision,dataset:r.dataset,normalized:r.normalized,account_code:r.account_code,route:r.route,review_details:r.review_details,decision:r.decision,source_revision:r.source_revision,deductible_percentage:r.deductible_percentage,income_treatment:r.income_treatment,reviewed_by:r.reviewed_by,vat_rate_key:r.vat_rate_key});
+const sourceShape=(r:any)=>({row_id:r.row_id,revision:r.revision,dataset:r.dataset,normalized:r.normalized,account_code:r.account_code,route:r.route,review_details:r.review_details,decision:r.decision,source_revision:r.source_revision,deductible_percentage:r.deductible_percentage,income_treatment:r.income_treatment,reviewed_by:r.reviewed_by,vat_rate_key:r.vat_rate_key,...(r.input_attribution?{input_attribution:r.input_attribution,apportionment_ratio:r.apportionment_ratio==null?null:String(r.apportionment_ratio),...(r.apportionment_fraction!=null?{apportionment_fraction:r.apportionment_fraction}:{})}:{})});
 async function catalogue(tx:any){return await tx`select * from erp_private.account_catalog order by code`;}
 // A client account mapping is usable while Pending review (Draft). It is reviewed once, at Gate B,
 // when a different Manager or Partner approves and posts the journal that uses it.
@@ -180,7 +180,7 @@ async function newJournal(tx:any,a:any,l:any,kind:string,p:any,items:any[],snaps
 }
 async function reviewedRows(tx:any,pid:string,ids:string[]){
  if(!Array.isArray(ids)||!ids.length||ids.length>2000||new Set(ids).size!==ids.length)fail(400,'Select 1–2,000 distinct source rows.');
- const parsed=ids.map(uuid);const r=await tx`select r.*,v.source_revision,v.decision,v.deductible_percentage,v.income_treatment,v.reviewed_by,v.vat_rate_key,v.credit_checked_by,v.credit_checked_revision,b.period_start,b.period_end from erp_private.workbook_rows r join erp_private.workbook_batches b using(batch_id) left join erp_private.tax_row_reviews v using(row_id) where r.project_id=${pid} and b.archived_at is null and r.row_id=any(${tx.array(parsed)}::uuid[]) and not r.is_split_parent order by r.row_id`;
+ const parsed=ids.map(uuid);const r=await tx`select r.*,v.source_revision,v.decision,v.deductible_percentage,v.input_attribution,case when v.input_attribution='Mixed' then erp_private.vat_apportionment_ratio(r.project_id,b.period_start) end apportionment_ratio,case when v.input_attribution='Mixed' then erp_private.vat_apportionment_fraction(r.project_id,b.period_start) end apportionment_fraction,v.income_treatment,v.reviewed_by,v.vat_rate_key,v.credit_checked_by,v.credit_checked_revision,b.period_start,b.period_end from erp_private.workbook_rows r join erp_private.workbook_batches b using(batch_id) left join erp_private.tax_row_reviews v using(row_id) where r.project_id=${pid} and b.archived_at is null and r.row_id=any(${tx.array(parsed)}::uuid[]) and not r.is_split_parent order by r.row_id`;
  if(r.length!==parsed.length)fail(403,'All source rows must belong to this authorised project.');return r;
 }
 async function sourceCheck(tx:any,j:any){
@@ -441,8 +441,8 @@ export async function ledgerAction(tx:any,a:any,p:any,storage:any){
   return {...await annualWorkbook({client:ann.st.client,st:ann.st,mark:ann.gate.ready&&final?'FINAL':'DRAFT',banner:annualBanner(ann.gate)||(final?'':'DRAFT — every check has passed; request the final release to issue it.'),signedOff,asOf}),gate:ann.gate};
  }
  if(p.action==='ledger_pack_assemble_read'||p.action==='ledger_pack_assemble')return await packAssembleAction(tx,a,l,p,{annualGateFor,storage,pdfLib,ExcelJS});
- {const ts=await taxStatusAction(tx,a,l,p,{gateFor:reportGateFor,pdfLib});if(ts!==undefined)return ts;}
- {const rn=await reportNotesAction(tx,a,l,p,{current:async(pack:any)=>pack.pack_kind==='Tax planning status'?await tpsFingerprint(tx,l,pack.as_of,reportGateFor):pack.pack_kind==='Annual filing pack'?(await packAssembleModel(tx,l,await annualGateFor(tx,l,pack.as_of),storage,pack.as_of)).fingerprint:await digest((await reportSnapshot(tx,l,pack.report_kind,pack.as_of)).snapshot)});if(rn!==undefined)return rn;}
+ {const ct=await clientTaxReportAction(tx,a,l,p,{gateFor:reportGateFor,pdfLib});if(ct!==undefined)return ct;}
+ {const rn=await reportNotesAction(tx,a,l,p,{current:async(pack:any)=>pack.pack_kind==='Tax planning status'?fail(409,'The Tax planning status report was replaced by the client tax report. Issued copies stay on record and can be looked up, but not signed or filed.'):pack.pack_kind==='Annual filing pack'?(await packAssembleModel(tx,l,await annualGateFor(tx,l,pack.as_of),storage,pack.as_of)).fingerprint:await digest((await reportSnapshot(tx,l,pack.report_kind,pack.as_of)).snapshot)});if(rn!==undefined)return rn;}
  if(p.action==='ledger_pack_readiness'){
   const asOf=p.as_of?date(p.as_of):day(l.ends_on),ann=await annualGateFor(tx,l,asOf),base=ann.st.readiness,seen=new Set((base.checks||[]).map((c:any)=>c.code));
   // The pack checks keep their own rows; the report-gate checks (sources, journals, totals, sign-off, statements) are added beside them.

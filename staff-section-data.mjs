@@ -2,15 +2,25 @@ import {sameAccessContext} from './staff-workspace-access-monitor.mjs';
 // Phase 4A: detach expensive optional registers from the shared reference
 // snapshot. Keep names and response shapes explicit, never infer "loaded"
 // from an empty list. Existing releases without this protocol stay compatible.
-export const SECTION_DATA=Object.freeze(['finance_registers','client_proposals','lead_registers','people_registers','communications_registers','tax_registers','document_register','timesheet_register','staff_firm_register','client_status_register','contact_register','kyc_detail_register']);
+export const SECTION_DATA=Object.freeze(['finance_registers','client_proposals','lead_registers','people_registers','communications_registers','tax_registers','document_register','timesheet_register','staff_firm_register','client_status_register','contact_register','kyc_detail_register','task_detail_register']);
 export const FINANCE_KEYS=Object.freeze(['recurring_fees','invoices','payments','credit_notes','advance_movements','advances']);
 export const SUITE_SECTION_KEYS=Object.freeze({finance_registers:FINANCE_KEYS,lead_registers:Object.freeze(['leads']),people_registers:Object.freeze(['leave','attendance','credentials','reviews']),communications_registers:Object.freeze(['communications','tickets']),tax_registers:Object.freeze(['tax_cases']),client_status_register:Object.freeze(['tax_profiles','compliance','engagements','classification_pending_clients']),contact_register:Object.freeze(['contacts']),kyc_detail_register:Object.freeze(['owners','parties','group_profiles','licence_types','licences','licence_summary','ownership_status','kyc_evidence','kyc_rules','legal_structure_requirements','legal_structure_tax_defaults','kyc_changes'])});
-export const CORE_DATA=Object.freeze({document_register:Object.freeze(['documents']),timesheet_register:Object.freeze(['timesheets']),staff_firm_register:Object.freeze(['staff_firms'])});
-export const CORE_AREAS=Object.freeze({document_register:'documents',timesheet_register:'time_hr',staff_firm_register:'staff_access',communications_registers:'communications',tax_registers:'projects',finance_registers:'billing_wip',lead_registers:'leads',people_registers:'time_hr',client_proposals:'clients',client_status_register:'clients',contact_register:'clients',kyc_detail_register:'clients'});
+export const CORE_DATA=Object.freeze({document_register:Object.freeze(['documents']),timesheet_register:Object.freeze(['timesheets']),staff_firm_register:Object.freeze(['staff_firms']),task_detail_register:Object.freeze(['task_procedures','task_hours'])});
+export const CORE_AREAS=Object.freeze({task_detail_register:'projects',document_register:'documents',timesheet_register:'time_hr',staff_firm_register:'staff_access',communications_registers:'communications',tax_registers:'projects',finance_registers:'billing_wip',lead_registers:'leads',people_registers:'time_hr',client_proposals:'clients',client_status_register:'clients',contact_register:'clients',kyc_detail_register:'clients'});
 export const HISTORY_DATA=Object.freeze({
  work_history:Object.freeze(['work_periods','work_period_tasks','task_events']),
  document_history:Object.freeze(['workbook_batches'])
 });
+// Prepare only the default unscoped invoice page after authenticated landing.
+// This is a read-plan hint; the server must independently authorize it, and
+// the response cannot be adopted until the current workspace scope matches.
+export function initialFinancePagePlan({previous,financeAccess,route,tab,firmId}){
+ if(previous||financeAccess!==true||route?.view!=='finance'||route.scope||route.scoped||route.record||tab!=='Invoices')return null;
+ return {page:0,query:'',firmId:firmId||null,register:'invoices',scope:null};
+}
+export function financePageRequestKey({page,query,firmId,register='invoices',scope=null}){
+ return JSON.stringify([page,query,firmId??null,register,scope?.kind==='client'?scope.id:null,scope?.kind==='project'?scope.id:null]);
+}
 export function sectionsForView(view){
  const result=[];
  if(view==='finance')result.push('finance_registers');
@@ -21,6 +31,8 @@ export function sectionsForView(view){
  if(['home','clients','clientfile','projects','task','documents','audit'].includes(view))result.push('document_register');
  if(['home','time','team','projects','task'].includes(view))result.push('timesheet_register');
  if(view==='staff')result.push('staff_firm_register');
+ // Partner/Manager only (see routeSections): task procedures and logged hours are read with the screens that show them.
+ if(['home','task','projects','tax','workload','team','time'].includes(view))result.push('task_detail_register');
  if(['home','clients','clientfile','projects','task'].includes(view))result.push('client_status_register');
  if(['clients','clientfile','communications'].includes(view))result.push('contact_register');
  if(view==='clientfile')result.push('kyc_detail_register');
@@ -28,7 +40,11 @@ export function sectionsForView(view){
 }
 // The client identity and summary are in the core snapshot. Detail registers
 // follow the selected tab so a saved tab URL has the same read plan as a click.
-export function clientProfileReadPlan(tab='overview'){
+export function clientProfileReadPlan(tab='overview',categoryCode=null){
+ // The identity, projects and tasks are already scoped in the core snapshot.
+ // Only Partner/Manager overview cards use the role-wide client-status register.
+ // Other staff load the selected client's independent glance, not every client's status.
+ if(['overview','glance'].includes(tab)&&['SUPERVISOR','ASSISTANT','INTERN'].includes(categoryCode))return {groups:[],workHistory:false};
  const groups={
   overview:['client_status_register'],
   glance:['client_status_register'],
@@ -37,7 +53,7 @@ export function clientProfileReadPlan(tab='overview'){
   activity:['communications_registers','kyc_detail_register'],
   tax:['client_status_register','tax_registers'],
   setup:['client_status_register','tax_registers','document_register'],
-  projects:['tax_registers']
+  projects:['tax_registers','task_detail_register']
  };
  return {groups:groups[tab]||[],workHistory:tab==='projects'};
 }
@@ -84,6 +100,11 @@ export function applySectionData(snapshot,response,section){
  if(Object.hasOwn(CORE_DATA,section)){
   const keys=CORE_DATA[section];if(!keys.every(key=>Array.isArray(response.core?.[key])))throw Error('The requested register did not load. Retry the section.');
   for(const key of keys)snapshot[key]=response.core[key];
+  // Logged hours arrive beside the task list; copy them onto new task objects (never edit shared records).
+  if(section==='task_detail_register'&&Array.isArray(snapshot.tasks)){
+   const hours=new Map(response.core.task_hours.map(row=>[row.task_id,row.logged_hours]));
+   snapshot.tasks=snapshot.tasks.map(task=>hours.has(task.task_id)?{...task,logged_hours:hours.get(task.task_id)}:task);
+  }
  }else if(Object.hasOwn(SUITE_SECTION_KEYS,section)){
   const keys=SUITE_SECTION_KEYS[section];
   if(!keys.every(key=>Array.isArray(response.suite?.[key])))throw Error('The requested registers did not load. Retry the section.');
@@ -123,7 +144,8 @@ export function sectionsAffectedByMutation(action,{uploadKind='',file=false}={})
  if(/^(invoice|payment|credit_note|advance|fee_schedule|billing|staff_rate|budget|petty_cash|firm_expense|prior_receipt|prior_billing)_/.test(a))add('finance_registers');
  if(/^(client|compliance|kyc|owner|beneficial_owner|party|group_profile|licence|contact|engagement|edd|v3_client)_/.test(a))add('client_status_register','contact_register','kyc_detail_register','client_proposals');
  if(/^(project|task|work_period|month_work|ledger|v3_project|tax)_/.test(a))add('work_history','tax_registers','client_status_register');
- if(/^(leave|attendance|credential|performance|timesheet|roster|review)_/.test(a)||a==='clock')add('people_registers','timesheet_register');
+ if(/^(project|task|v3_project|tax|procedure)_/.test(a))add('task_detail_register');
+ if(/^(leave|attendance|credential|performance|timesheet|roster|review)_/.test(a)||a==='clock')add('people_registers','timesheet_register','task_detail_register');
  if(/^(communication|ticket|letter)_/.test(a))add('communications_registers');
  if(/^(document|incoming|workbook|evidence)_/.test(a))add('document_register','document_history','kyc_detail_register');
  if(/^(lead)_/.test(a))add('lead_registers');

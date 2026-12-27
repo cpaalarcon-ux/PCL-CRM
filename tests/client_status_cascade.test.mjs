@@ -15,7 +15,9 @@ test('client status carries to projects, tasks, alerts and invoices, and comes b
  const onboardingMigration='20261229110000_client_onboarding_deadline.sql';
  const migrate=f=>db.exec(fs.readFileSync(root+'/supabase/migrations/'+f,'utf8')
    .replace('CREATE EXTENSION IF NOT EXISTS pg_cron;','').replace(/SELECT cron.schedule[^\n]+/g,''));
- for(const f of fs.readdirSync(root+'/supabase/migrations').sort())if(f!==onboardingMigration)await migrate(f);
+ // Migrations run in their real order: those before the onboarding migration, the legacy clients it backfills, then it and every later one.
+ const migrations=fs.readdirSync(root+'/supabase/migrations').sort();
+ for(const f of migrations)if(f<onboardingMigration)await migrate(f);
  await tx`insert into erp_private.firms(firm_id,firm_code,legal_name) values(${F},'CSQA','Fictional status firm')`;
  for(const role of ['PARTNER','MANAGER','SUPERVISOR','ASSISTANT']){const a=actors[role]={staff_id:id(),auth_user_id:id(),session:id(),category_code:role,full_name:'Fictional '+role};
   await tx`insert into auth.users(id) values(${a.auth_user_id})`;await tx`insert into auth.sessions(id,user_id) values(${a.session},${a.auth_user_id})`;
@@ -33,7 +35,7 @@ test('client status carries to projects, tasks, alerts and invoices, and comes b
    from unnest(array['identity','tax','activities','year_end','contacts','permanent_file','engagement']) section`;
  await tx`update erp_private.client_setup_sections set status='Approved',approved_digest=content_digest,reviewed_by=${M}
    where client_id=${legacyReady}`;
- await migrate(onboardingMigration);
+ for(const f of migrations)if(f>=onboardingMigration)await migrate(f);
  const rollout=cid=>as('MANAGER',async()=>(await tx`select erp_private.onboarding_state(${cid}::uuid) as value`)[0].value);
  assert.equal((await rollout(legacyOpen)).days_left,60,'incomplete existing clients get a fresh 60 days');
  assert.equal(await rollout(legacyReady),null,'completed existing clients keep their current workflow');

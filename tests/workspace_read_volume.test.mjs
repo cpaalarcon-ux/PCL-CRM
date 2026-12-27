@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import {PGlite} from '@electric-sql/pglite';
 import {readWorkspace,readWorkspaceHistory,readWorkspaceCoreSection,readWorkspaceDocumentPage,readSupervisorLeadClientIds,readPagedWorkspaceProjects} from '../supabase/functions/staff-workspace-v12/workspace-read.ts';
 import {readWorkspaceAccessContext} from '../supabase/functions/staff-workspace-v12/workspace-access-context.ts';
-import {scopeWorkspaceRecords,defaultStaffAreas,filterWorkspaceAccess} from '../supabase/functions/staff-workspace-v12/staff-access-control.mjs';
+import {scopeWorkspaceRecords,defaultStaffAreas,filterWorkspaceAccess,effectiveStaffAreas} from '../supabase/functions/staff-workspace-v12/staff-access-control.mjs';
 const fixture=`
 create schema erp_private;
 create function erp_private.uat_scope_enabled() returns boolean language sql as $$ select true $$;
@@ -62,6 +62,8 @@ insert into erp_private.clients(client_id,firm_id,company_name,record_status,ser
 insert into erp_private.projects(project_id,client_id,handling_firm_id,project_name,status,created_at,revision) select 'P'||n,'C'||n,'F'||(1+n%3),'Fictional project '||n,'Active',now()-n*interval '1 second',1 from generate_series(1,126) n;
 insert into erp_private.tasks(task_id,project_id,assigned_to,task_name,status,due_at,revision) select 'T'||n,'P'||(1+n%126),'S'||(1+n%5),'Fictional task '||n,'Pending',now()+n*interval '1 minute',1 from generate_series(1,1800) n;
 insert into erp_private.task_expected_hours(task_id,expected_hours) select task_id,8 from erp_private.tasks where right(task_id,1) in ('2','5','8');
+-- Procedures on some tasks, so deferring them for Partner/Manager is checked against real rows.
+insert into erp_private.task_procedures(task_id,project_id,profile,stage,revision) select task_id,project_id,'Return','Preparation',1 from erp_private.tasks where right(task_id,1)='7';
 -- Include varied running, stopped, future-start, null-start and removed tasks.
 update erp_private.tasks set work_seconds=length(task_id)*137,status=case when right(task_id,1) in ('1','3','5') then 'In Progress' when right(task_id,1)='9' then 'Completed' else 'Pending' end,
  work_started_at=case when right(task_id,1)='1' then now()-interval '3 days' when right(task_id,1)='3' then now()+interval '1 hour' else null end;
@@ -165,6 +167,29 @@ test('five fictional roles retain RLS, bounded data shapes, and on-demand histor
     const baselineClientIds=[...new Set(visible.projects.map(p=>p.client_id))].sort();
     assert.deepEqual((await readSupervisorLeadClientIds(tx)).sort(),baselineClientIds,'fast lead scope matches the workspace project scope');
    }
+   // Task procedures and logged hours: Partner/Manager defer them to task_detail_register; other roles never do.
+   {
+    const legacyFull=await readWorkspace(tx,actor,new Set(),areas,[]),lean=await readWorkspace(tx,actor,new Set(),areas,[],new Set());
+    if(['PARTNER','MANAGER'].includes(role)){
+     assert.ok(legacyFull.task_procedures.length>0&&legacyFull.tasks.some(t=>t.logged_hours!==null),role+' fixture has procedures and hours');
+     assert.deepEqual(lean.task_procedures,[],role+' procedures deferred');
+     assert.ok(lean.tasks.every(t=>t.logged_hours===null),role+' logged hours deferred');
+     const withDetail=await readWorkspace(tx,actor,new Set(),areas,[],new Set(['task_detail_register']));
+     assert.deepEqual(withDetail.tasks,legacyFull.tasks,role+' requested detail keeps tasks identical');
+     assert.deepEqual(stable(withDetail.task_procedures),stable(legacyFull.task_procedures),role+' requested detail keeps procedures identical');
+     const detail=await readWorkspaceCoreSection(tx,'task_detail_register',areas,[]);
+     assert.deepEqual(stable(detail.task_procedures),stable(legacyFull.task_procedures),role+' independent procedures');
+     const {applySectionData}=await import('../staff-section-data.mjs');
+     const snap={me:{staff_id:staffId,category_code:role,allowed_areas:areas,restricted_rights:[]},firms:[],tasks:lean.tasks,task_procedures:[],workspace_sections:[]};
+     applySectionData(snap,{section:'task_detail_register',staff_id:staffId,category_code:role,allowed_areas:areas,restricted_rights:[],firm_ids:[],core:detail},'task_detail_register');
+     assert.deepEqual(snap.tasks.map(t=>Number(t.logged_hours||0)),legacyFull.tasks.map(t=>Number(t.logged_hours||0)),role+' hours applied onto the same tasks');
+     assert.deepEqual(stable(snap.task_procedures),stable(legacyFull.task_procedures));
+     assert.ok(lean.tasks.every(t=>t.logged_hours===null),'applying never edits the original task objects');
+    }else{
+     assert.deepEqual(lean.task_procedures,legacyFull.task_procedures,role+' keeps procedures in the shared read');
+     assert.deepEqual(lean.tasks,legacyFull.tasks,role+' keeps tasks unchanged');
+    }
+   }
    for(const [section,key] of [['document_register','documents'],['timesheet_register','timesheets'],['staff_firm_register','staff_firms']]){
     const core=await readWorkspaceCoreSection(tx,section,areas,[]);
     const scoped=scopeWorkspaceRecords(filterWorkspaceAccess({...ref,...core,me:{},suite:{}},areas),role,staffId);
@@ -187,6 +212,11 @@ test('five fictional roles retain RLS, bounded data shapes, and on-demand histor
    if(['SUPERVISOR','ASSISTANT','INTERN'].includes(role)){
     const pagedScope=await readPagedWorkspaceProjects(tx,actor);
     assert.deepEqual(pagedScope.map(p=>p.project_id).sort(),allScoped.projects.map(p=>p.project_id).sort(),role+' page scope matches uncapped assignment scope');
+    if(role==='INTERN'){
+     assert.deepEqual(pagedScope,[],'an assigned task never grants parent-project visibility');
+     const noQuery=()=>{throw Error('Intern parent-project query must not execute');};
+     assert.deepEqual(await readPagedWorkspaceProjects(noQuery,actor,{project:'P102',client:'C102',firm}),[]);
+    }
     if(pagedScope.length){
      const {project_id,client_id}=pagedScope[0];
      assert.deepEqual(await readPagedWorkspaceProjects(tx,actor,{project:project_id,client:client_id,firm}),[{project_id,client_id}]);
@@ -260,5 +290,65 @@ test('a Partner can time each list of the same workspace read under the same acc
   // The normal read is unchanged by the option.
   const normal=await readWorkspace(tx,actor,new Set(['work_history']));
   assert.ok(Array.isArray(normal.clients)&&normal.clients.length>0);
+ }finally{await db.close();}
+});
+
+// Compare the complete fingerprint and landing payload with the pre-optimization
+// query, under the same invoker role and stable statement date.
+async function legacyWorkspaceAccessContext(tx,a,includeLanding=false){
+ const [g]=await tx`select
+  array(select area_code from erp_private.staff_area_restrictions where staff_id=${a.staff_id} order by area_code) denied_areas,
+  array(select right_code from erp_private.staff_right_restrictions where staff_id=${a.staff_id} order by right_code) denied_rights,
+  array(select firm_id from erp_private.firms where deleted_at is null order by firm_id) firm_ids,
+  case when ${includeLanding}::boolean then coalesce((select jsonb_agg(f order by f.firm_code)
+   from (select firm_id,firm_code,legal_name from erp_private.firms where deleted_at is null) f),'[]'::jsonb) end landing_firms,
+  case when ${includeLanding}::boolean then erp_private.uat_scope_enabled() end landing_uat_scope,
+  md5(jsonb_build_array(
+   (now() at time zone 'Africa/Nairobi')::date,
+   erp_private.uat_scope_enabled(),
+   (select coalesce(jsonb_agg(jsonb_build_array(firm_id,scope) order by firm_id,scope),'[]'::jsonb) from erp_private.staff_firm_access where staff_id=${a.staff_id} and deleted_at is null),
+   (select coalesce(jsonb_agg(client_id order by client_id),'[]'::jsonb) from erp_private.clients where deleted_at is null),
+   (select coalesce(jsonb_agg(jsonb_build_array(project_id,client_id,handling_firm_id) order by project_id),'[]'::jsonb) from erp_private.projects where deleted_at is null),
+   (select coalesce(jsonb_agg(jsonb_build_array(project_id,start_date,end_date) order by project_id,start_date,end_date),'[]'::jsonb) from erp_private.project_assignments where staff_id=${a.staff_id} and deleted_at is null),
+   (select coalesce(jsonb_agg(jsonb_build_array(task_id,project_id) order by task_id),'[]'::jsonb) from erp_private.tasks where assigned_to=${a.staff_id} and deleted_at is null),
+   (select coalesce(jsonb_agg(jsonb_build_array(task_id,project_id,prepared_by) order by task_id),'[]'::jsonb) from erp_private.task_procedures where reviewer_id=${a.staff_id}),
+   (select coalesce(jsonb_agg(project_id order by project_id),'[]'::jsonb) from erp_private.project_schedules where reviewer_id=${a.staff_id} and deleted_at is null),
+   (select coalesce(jsonb_agg(jsonb_build_array(task_id,project_id) order by task_id),'[]'::jsonb) from erp_private.tasks where deleted_at is null and status='In Review' and exists(select 1 from erp_private.project_schedules ps where ps.project_id=erp_private.tasks.project_id and ps.reviewer_id=${a.staff_id} and ps.deleted_at is null))
+  )::text) scope_stamp`;
+ return {staff_id:a.staff_id,category_code:a.category_code,allowed_areas:effectiveStaffAreas(a.category_code,g.denied_areas),restricted_rights:g.denied_rights,firm_ids:g.firm_ids,scope_stamp:g.scope_stamp,...(includeLanding?{landing:{denied_areas:g.denied_areas,denied_rights:g.denied_rights,firms:g.landing_firms,uat_client_scope:g.landing_uat_scope}}:{})};
+}
+
+test('access-context deduplication preserves exact scope fingerprints and landing data for all five roles',async()=>{
+ const db=new PGlite();try{
+  await db.exec(fixture);
+  await db.exec(`insert into erp_private.project_schedules(project_id,reviewer_id,deleted_at)
+   select p,'S'||i,null from generate_series(1,5) i cross join (values('P3'),('P3'),('P1')) x(p);
+   insert into erp_private.project_schedules values ('P6','S1',now());
+   update erp_private.tasks set status='In Review' where project_id in ('P3','P1');
+   insert into erp_private.staff_firm_access values ('S1','F1','Full',null),('S2','F2','Limited',null);
+   insert into erp_private.staff_area_restrictions values ('S2','finance');
+   insert into erp_private.staff_right_restrictions values ('S3','files.view');
+   alter table erp_private.project_schedules enable row level security;
+   create policy schedule_scope on erp_private.project_schedules for select using(exists(select 1 from erp_private.projects p where p.project_id=project_schedules.project_id));
+  `);
+  const tx=async(strings,...parameters)=>(await db.query(strings.reduce((q,part,i)=>q+(i?'$'+i:'')+part,''),parameters)).rows;
+  for(const [i,role] of ['PARTNER','MANAGER','SUPERVISOR','ASSISTANT','INTERN'].entries()){
+   const staffId='S'+(i+1),firm=role==='PARTNER'?'ALL':'F1',actor={staff_id:staffId,category_code:role};
+   await db.exec(`reset role; select set_config('pcl.test_firm','${firm}',false); select set_config('pcl.test_staff','${staffId}',false); select set_config('pcl.test_role','${role}',false); set role workspace_volume_reader; begin;`);
+   for(const landing of [false,true]){
+    const before=await legacyWorkspaceAccessContext(tx,actor,landing);
+    const after=await readWorkspaceAccessContext(tx,actor,landing);
+    assert.deepEqual(after,before,role+' exact payload and fingerprint');
+    if(landing)assert.equal(after.landing.firms.length,role==='PARTNER'?3:1);
+   }
+   const before=await readWorkspaceAccessContext(tx,actor);
+   await db.exec('savepoint change_schedule; reset role');
+   await tx`delete from erp_private.project_schedules where reviewer_id=${staffId} and project_id='P3'`;
+   await db.exec('set role workspace_volume_reader');
+   const changed=await readWorkspaceAccessContext(tx,actor);
+   assert.notEqual(changed.scope_stamp,before.scope_stamp,role+' schedule removal invalidates fingerprint');
+   assert.deepEqual(changed,await legacyWorkspaceAccessContext(tx,actor));
+   await db.exec('rollback to savepoint change_schedule; release savepoint change_schedule; commit');
+  }
  }finally{await db.close();}
 });
