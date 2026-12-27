@@ -18,6 +18,7 @@ import {assertSummaryViewed} from './upload-summary-gate.ts';
 import {sourceTotals,rulesStatus,rowFingerprint,appliedRateSummary} from './snapshot-rules.mjs';
 import {overrideRequested,recordSelfApproval} from './self-approval.ts';
 import {readPagedWorkspaceProjects} from './workspace-read.ts';
+import {annualReturnWarnings} from './etims-week-actions.ts';
 const dateText=(v:any)=>v instanceof Date?v.toISOString().slice(0,10):String(v).slice(0,10);
 const editor=(a:any)=>{if(!['PARTNER','MANAGER','SUPERVISOR'].includes(a.category_code))fail(403,'A Supervisor, Manager or Partner must review this work.');};
 const fresh=(r:any,p:any)=>{if(String(r.revision)!==revision(p.revision))fail(409,'This record changed. Refresh before saving.');};
@@ -397,7 +398,7 @@ export async function taxAction(tx:any,a:any,p:any):Promise<any>{
   }
   const rid=null; // Applicable versions are resolved on the server from client, tax and period.
   const next={...c,inputs,source_document_id:source,rate_id:rid};const s=await taxSummary(tx,next);
-  if(p.action==='tax_preview')return {kind:c.kind,result:s.result,credit_carry:s.credit_carry||null,pending_credit:s.pending_credit||null,client_exceptions:s.client_exceptions||[],issues:s.issues,applied_rates:s.applied_rates,profile:s.profile,source_application:s.source_application};
+  if(p.action==='tax_preview')return {kind:c.kind,result:s.result,credit_carry:s.credit_carry||null,pending_credit:s.pending_credit||null,client_exceptions:s.client_exceptions||[],annual_warnings:await annualReturnWarnings(tx,c),issues:s.issues,applied_rates:s.applied_rates,profile:s.profile,source_application:s.source_application};
   await tx`update erp_private.tax_cases set inputs=${tx.json(inputs)},source_document_id=${source},rate_id=${s.rate?.rate_id||null},result=${tx.json(s.result)},status='Draft',review_note=null where case_id=${c.case_id}`;return {ok:true,issues:s.issues};
  }
  if(p.action==='tax_submit'){
@@ -413,7 +414,8 @@ export async function taxAction(tx:any,a:any,p:any):Promise<any>{
   const returnNote=typeof p.return_note==='string'?p.return_note.trim():'';
   if(returnNote.length<10||returnNote.length>2000)fail(400,'Add a return note for the reviewer (10 to 2,000 characters): what the return covers and anything to look at.');
   await takeSnapshot(tx,a,c,s,'SUBMITTED');
-  await tx`update erp_private.tax_cases set status='Submitted',result=${tx.json(s.result)},return_note=${returnNote} where case_id=${c.case_id}`;return {ok:true};
+  const annual_warnings=await annualReturnWarnings(tx,c,true);
+  await tx`update erp_private.tax_cases set status='Submitted',result=${tx.json(s.result)},return_note=${returnNote} where case_id=${c.case_id}`;return {ok:true,annual_warnings};
  }
  if(p.action==='tax_review'){
   editor(a);if(c.status!=='Submitted')fail(400,'Choose a submitted case.');const status=choice(p.status,['Locked','Returned']),note=text(p.review_note,2000);
