@@ -12,6 +12,13 @@ export const CLOSE_ITEMS=[
  ['journals','Every line, summary and journal is posted'],
  ['tax','The monthly returns are prepared'],
  ['figures','I have read the final figures and checked what Nexus cannot prove: customer and supplier balances, accruals, prepayments, other income, finance costs, and VAT against the VAT control account']];
+const longDay=v=>new Date(v+'T00:00:00Z').toLocaleDateString('en-GB',{day:'numeric',month:'long',year:'numeric',timeZone:'UTC'});
+// The weekly note to a client: what is in and what is still needed. No amounts, and none of the staff's own explanations.
+export function weekMessage(w){
+ const names={sales:'Sales records',purchases:'Purchase and expense records',bank:'Bank statement'},facts=(w.facts||[]).filter(f=>names[f.key]);
+ const part=(title,list)=>list.length?`${title}\n${list.map(x=>'- '+x).join('\n')}\n\n`:'',period=`${longDay(w.window_start)} to ${longDay(w.window_end)}`;
+ return {subject:`${w.company_name}: records for ${period}`,message:`Dear client,\n\nWe have reviewed the records you sent us for ${period}.\n\n${part('Received:',facts.filter(f=>f.ok).map(f=>names[f.key]+(/^Declared/.test(f.detail||'')?' (nothing to report)':'')))}${part('Still needed from you:',facts.filter(f=>!f.ok).map(f=>names[f.key]))}Please confirm that these records are complete, or send us anything that is missing.\n\nThank you,\n${w.legal_name}`};
+}
 export const STATES=['Not started','In progress','Blocked','Complete','Not applicable'];
 const RETURN_LABEL={VAT:'VAT return',PAYE:'PAYE return',TOT:'Turnover tax return',MRI:'Rental income tax return'};
 const plural=(n,w)=>`${n} ${w}${n===1?'':'s'}`;

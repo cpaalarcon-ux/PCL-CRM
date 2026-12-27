@@ -1,11 +1,114 @@
 -- Weekly and month-end ticks worked out from the records (person's decision, 27 Dec 2026). Nexus ticks an item only when the records prove it and says what is missing when they do not.
 -- The preparer explains what is missing; nobody types a tick. The one personal confirmation left is that the final figures were read, with the things no record proves.
--- The Lead clears a week: the Supervisor of the engagement, or a Manager or Partner where it has none (person's Version 2.0, 27 Dec 2026). Unmapped lines, unconfirmed VAT or a missing bank statement need a documented exception.
+-- Corrected weekly rule (person, 27 Dec 2026, 21:54 EAT): only the Lead, a Supervisor, clears or returns a week. Manager and Partner approval starts at the month end. A Partner who is the only active person of the firm may clear their own week with a logged reason.
+-- A week with unmapped purchase lines or unconfirmed VAT cannot be cleared. Clearing sends nothing to the client: sending is a separate, logged step, and only where the engagement needs the client's confirmation.
 -- What was submitted is kept with the week or the close. A week or close cannot be cleared when a new gap has appeared that nobody explained.
 ALTER TABLE erp_private.work_period_weeks ADD COLUMN explanations jsonb NOT NULL DEFAULT '{}' CHECK(jsonb_typeof(explanations)='object'),ADD COLUMN facts jsonb CHECK(facts IS NULL OR jsonb_typeof(facts)='array'),
- ADD COLUMN lead_note text CHECK(lead_note IS NULL OR length(btrim(lead_note)) BETWEEN 10 AND 1000);
-COMMENT ON COLUMN erp_private.work_period_weeks.lead_note IS 'Why the week was cleared with unmapped lines, unconfirmed VAT or no bank statement, or by a Manager or Partner although the engagement has a Supervisor';
+ ADD COLUMN self_clear_reason text CHECK(self_clear_reason IS NULL OR length(btrim(self_clear_reason)) BETWEEN 10 AND 1000),
+ ADD COLUMN returned_by uuid REFERENCES erp_private.staff_members,ADD COLUMN returned_at timestamptz,
+ ADD COLUMN sent_by uuid REFERENCES erp_private.staff_members,ADD COLUMN sent_at timestamptz,ADD COLUMN sent_channel text CHECK(sent_channel IN('Email','WhatsApp')),ADD COLUMN sent_to text CHECK(sent_to IS NULL OR length(sent_to)<=200),ADD COLUMN sent_text text CHECK(sent_text IS NULL OR length(sent_text)<=4000),
+ ADD CONSTRAINT week_sent_after_clearing CHECK(sent_at IS NULL OR (status='Cleared' AND sent_by IS NOT NULL AND sent_channel IS NOT NULL AND sent_to IS NOT NULL AND sent_text IS NOT NULL));
+CREATE INDEX work_period_weeks_returned_by_idx ON erp_private.work_period_weeks(returned_by) WHERE returned_by IS NOT NULL;
+CREATE INDEX work_period_weeks_sent_by_idx ON erp_private.work_period_weeks(sent_by) WHERE sent_by IS NOT NULL;
+DO $$ DECLARE c text; BEGIN
+ SELECT conname INTO STRICT c FROM pg_catalog.pg_constraint WHERE conrelid='erp_private.work_period_weeks'::regclass AND contype='c' AND pg_catalog.pg_get_constraintdef(oid) LIKE '%cleared_by <> submitted_by%';
+ EXECUTE format('ALTER TABLE erp_private.work_period_weeks DROP CONSTRAINT %I',c);
+END $$;
+ALTER TABLE erp_private.work_period_weeks ADD CONSTRAINT week_cleared_by_another CHECK(status<>'Cleared' OR (cleared_by IS NOT NULL AND submitted_by IS NOT NULL AND (cleared_by<>submitted_by OR self_clear_reason IS NOT NULL)));
+
+-- Whether the engagement needs the client to confirm each week. Off unless a Supervisor, Manager or Partner turns it on.
+CREATE TABLE erp_private.project_week_confirmation(
+ project_id uuid PRIMARY KEY REFERENCES erp_private.projects ON DELETE RESTRICT,required boolean NOT NULL,
+ set_by uuid NOT NULL REFERENCES erp_private.staff_members,set_at timestamptz NOT NULL DEFAULT now());
+CREATE INDEX project_week_confirmation_set_by_idx ON erp_private.project_week_confirmation(set_by);
+ALTER TABLE erp_private.project_week_confirmation ENABLE ROW LEVEL SECURITY;ALTER TABLE erp_private.project_week_confirmation FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON erp_private.project_week_confirmation FROM PUBLIC,anon,authenticated,service_role;
+GRANT SELECT ON erp_private.project_week_confirmation TO erp_api;
+CREATE POLICY week_confirmation_read ON erp_private.project_week_confirmation FOR SELECT TO erp_api USING(erp_private.project_allowed(project_id));
+CREATE TRIGGER no_delete BEFORE DELETE ON erp_private.project_week_confirmation FOR EACH ROW EXECUTE FUNCTION erp_private.reject_delete();
+CREATE TRIGGER change_audit AFTER INSERT OR UPDATE ON erp_private.project_week_confirmation FOR EACH ROW EXECUTE FUNCTION erp_private.log_change('project_id');
+
+-- A Partner who is the only active person with access to the firm: nobody else could prepare or clear.
+CREATE FUNCTION erp_private.month_alone(p_staff uuid,p_firm uuid) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$
+ SELECT EXISTS(SELECT 1 FROM erp_private.staff_members s JOIN erp_private.staff_firm_access f USING(staff_id) WHERE s.staff_id=p_staff AND f.firm_id=p_firm AND f.deleted_at IS NULL AND s.category_code='PARTNER' AND s.access_status='Active' AND s.deleted_at IS NULL)
+  AND NOT EXISTS(SELECT 1 FROM erp_private.staff_members s JOIN erp_private.staff_firm_access f USING(staff_id) WHERE s.staff_id<>p_staff AND f.firm_id=p_firm AND f.deleted_at IS NULL AND s.access_status='Active' AND s.deleted_at IS NULL)
+$$;
+CREATE FUNCTION erp_private.month_event(p_action text,p_task uuid,p_reason text) RETURNS void LANGUAGE sql SECURITY DEFINER SET search_path='' AS $$
+ INSERT INTO erp_private.audit_events(actor_auth_id,database_role,table_name,action,record_key,after_values)
+ SELECT erp_private.request_actor_id(),current_user,'work_period_weeks',p_action,p_task::text,jsonb_build_object('actor_id',(erp_private.actor()).staff_id,'period_id',x.work_period_id,'week',x.week_no,'reason',p_reason) FROM erp_private.work_period_weeks x WHERE x.task_id=p_task
+$$;
+
 ALTER TABLE erp_private.month_closes ADD COLUMN explanations jsonb NOT NULL DEFAULT '{}' CHECK(jsonb_typeof(explanations)='object'),ADD COLUMN facts jsonb CHECK(facts IS NULL OR jsonb_typeof(facts)='array');
+
+CREATE OR REPLACE FUNCTION erp_private.month_make_task(p_period uuid,p_name text,p_due date,p_preparer uuid,p_kind text,p_week smallint,p_amend uuid) RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
+DECLARE w erp_private.project_work_periods; pr erp_private.projects; s erp_private.staff_members; tid uuid;
+BEGIN
+ SELECT * INTO w FROM erp_private.project_work_periods WHERE work_period_id=p_period;
+ SELECT * INTO pr FROM erp_private.projects WHERE project_id=w.project_id;
+ SELECT * INTO s FROM erp_private.staff_members WHERE staff_id=p_preparer AND deleted_at IS NULL AND access_status='Active';
+ IF s.staff_id IS NULL OR (s.category_code<>'ASSISTANT' AND NOT erp_private.month_alone(s.staff_id,pr.handling_firm_id)) THEN RAISE EXCEPTION 'Tasks are assigned to an Assistant. Choose an active Assistant.' USING ERRCODE='23514'; END IF;
+ INSERT INTO erp_private.project_assignments(project_id,staff_id,handling_firm_id,role_on_job) VALUES(w.project_id,s.staff_id,pr.handling_firm_id,s.category_code) ON CONFLICT(project_id,staff_id) DO UPDATE SET deleted_at=NULL;
+ PERFORM set_config('erp.month_task','1',true);
+ INSERT INTO erp_private.tasks(project_id,assigned_to,task_name,description,due_at,period_start,period_end) VALUES(w.project_id,s.staff_id,btrim(p_name),
+  CASE p_kind WHEN 'Weekly' THEN 'Weekly checklist: sales, purchases, bank, mapping, review and reporting.'
+   WHEN 'Close' THEN 'Month-end close: the ten-step checklist for the whole calendar month, including the days after the 28th. A Supervisor checks it, then a Partner or Manager who did not prepare it approves it.' END,
+  (p_due||'T17:00:00+03:00')::timestamptz,w.starts_on,w.ends_on) RETURNING task_id INTO tid;
+ INSERT INTO erp_private.work_period_tasks(task_id,work_period_id,task_kind,amendment_case_id) VALUES(tid,p_period,p_kind,p_amend);
+ PERFORM set_config('erp.month_task','',true);
+ RETURN tid;
+END $$;
+
+CREATE OR REPLACE FUNCTION erp_private.month_confirm(p_period uuid,p_preparer uuid DEFAULT NULL) RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
+DECLARE a erp_private.staff_members:=erp_private.month_lead(); m erp_private.month_work_meta; w erp_private.project_work_periods; pr erp_private.projects;
+BEGIN
+ SELECT * INTO m FROM erp_private.month_work_meta WHERE work_period_id=p_period FOR UPDATE;
+ SELECT * INTO w FROM erp_private.project_work_periods WHERE work_period_id=p_period;
+ IF m.work_period_id IS NULL OR NOT erp_private.project_allowed(w.project_id) THEN RAISE EXCEPTION 'Choose a monthly work period you can manage.' USING ERRCODE='42501'; END IF;
+ IF erp_private.month_closed(p_period) THEN RAISE EXCEPTION 'This month is closed: the return is filed.' USING ERRCODE='23514'; END IF;
+ IF p_preparer IS NOT NULL AND p_preparer<>m.preparer_id THEN
+  SELECT * INTO pr FROM erp_private.projects WHERE project_id=w.project_id;
+  IF NOT EXISTS(SELECT 1 FROM erp_private.staff_members s WHERE s.staff_id=p_preparer AND s.deleted_at IS NULL AND s.access_status='Active' AND (s.category_code='ASSISTANT' OR erp_private.month_alone(s.staff_id,pr.handling_firm_id))) THEN RAISE EXCEPTION 'Choose an active Assistant.' USING ERRCODE='23514'; END IF;
+  INSERT INTO erp_private.project_assignments(project_id,staff_id,handling_firm_id,role_on_job) VALUES(w.project_id,p_preparer,pr.handling_firm_id,(SELECT s.category_code FROM erp_private.staff_members s WHERE s.staff_id=p_preparer)) ON CONFLICT(project_id,staff_id) DO UPDATE SET deleted_at=NULL;
+  UPDATE erp_private.tasks t SET assigned_to=p_preparer WHERE t.assigned_to=m.preparer_id AND t.status IN('Pending','In Progress') AND (
+   EXISTS(SELECT 1 FROM erp_private.work_period_weeks x WHERE x.task_id=t.task_id AND x.work_period_id=p_period AND x.status IN('Open','Returned'))
+   OR EXISTS(SELECT 1 FROM erp_private.month_closes c WHERE c.task_id=t.task_id AND c.work_period_id=p_period AND c.status IN('Open','Returned','Reopened')));
+ END IF;
+ UPDATE erp_private.month_work_meta SET preparer_id=coalesce(p_preparer,preparer_id),confirmed_by=a.staff_id,confirmed_at=now() WHERE work_period_id=p_period;
+END $$;
+
+CREATE OR REPLACE FUNCTION erp_private.month_preparer(p_project uuid,p_client uuid) RETURNS uuid LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$
+ WITH wanted AS (
+  (SELECT m.preparer_id AS staff_id,1 AS rank,m.month_start::timestamptz AS at FROM erp_private.month_work_meta m WHERE m.client_id=p_client)
+  UNION ALL SELECT s.assigned_to,2,s.updated_at FROM erp_private.project_schedules s WHERE s.project_id=p_project AND s.deleted_at IS NULL
+  UNION ALL SELECT e.responsible_staff,3,e.period_start::timestamptz FROM erp_private.engagement_setups e WHERE e.project_id=p_project
+  UNION ALL SELECT x.staff_id,4,NULL FROM erp_private.project_assignments x WHERE x.project_id=p_project AND x.deleted_at IS NULL
+  UNION ALL SELECT f.staff_id,5,NULL FROM erp_private.projects q JOIN erp_private.staff_firm_access f ON f.firm_id=q.handling_firm_id WHERE q.project_id=p_project AND f.deleted_at IS NULL)
+ SELECT w.staff_id FROM wanted w JOIN erp_private.staff_members s ON s.staff_id=w.staff_id JOIN erp_private.projects p ON p.project_id=p_project
+ WHERE s.deleted_at IS NULL AND (s.category_code='ASSISTANT' OR erp_private.month_alone(s.staff_id,p.handling_firm_id)) AND s.access_status='Active'
+  AND (s.contract_end_date IS NULL OR s.contract_end_date>=(now() AT TIME ZONE 'Africa/Nairobi')::date)
+  AND EXISTS(SELECT 1 FROM erp_private.staff_firm_access f WHERE f.staff_id=s.staff_id AND f.firm_id=p.handling_firm_id AND f.deleted_at IS NULL)
+ ORDER BY w.rank,w.at DESC NULLS LAST,w.staff_id LIMIT 1
+$$;
+
+CREATE OR REPLACE FUNCTION erp_private.week_guard() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
+DECLARE a erp_private.staff_members; t erp_private.tasks;
+BEGIN
+ IF TG_OP='INSERT' THEN
+  RETURN NEW;
+ END IF;
+ IF (NEW.task_id,NEW.work_period_id,NEW.week_no,NEW.window_start,NEW.window_end) IS DISTINCT FROM (OLD.task_id,OLD.work_period_id,OLD.week_no,OLD.window_start,OLD.window_end) THEN RAISE EXCEPTION 'A weekly task cannot be moved.' USING ERRCODE='23514'; END IF;
+ -- A cleared week changes once more only: when it is recorded as sent to the client.
+ IF OLD.status='Cleared' AND OLD.sent_at IS NULL AND NEW.sent_at IS NOT NULL AND to_jsonb(NEW)-ARRAY['sent_at','sent_by','sent_channel','sent_to','sent_text']=to_jsonb(OLD)-ARRAY['sent_at','sent_by','sent_channel','sent_to','sent_text'] THEN RETURN NEW; END IF;
+ IF OLD.status='Cleared' THEN RAISE EXCEPTION 'A cleared week is final.' USING ERRCODE='23514'; END IF;
+ IF NEW.status IS DISTINCT FROM OLD.status AND NOT ((OLD.status,NEW.status) IN(('Open','Submitted'),('Returned','Submitted'),('Submitted','Cleared'),('Submitted','Returned'))) THEN RAISE EXCEPTION 'That change of status is not allowed.' USING ERRCODE='23514'; END IF;
+ IF NEW.status='Submitted' AND OLD.status<>'Submitted' AND NEW.week_no>1 AND NOT EXISTS(SELECT 1 FROM erp_private.work_period_weeks p WHERE p.work_period_id=NEW.work_period_id AND p.week_no=NEW.week_no-1 AND p.status='Cleared') THEN
+  RAISE EXCEPTION 'Week % opens after week % is cleared by a reviewer.',NEW.week_no,NEW.week_no-1 USING ERRCODE='23514'; END IF;
+ IF NEW.status='Cleared' THEN
+  SELECT * INTO t FROM erp_private.tasks WHERE task_id=NEW.task_id;
+  IF NEW.cleared_by IS NULL OR (NEW.self_clear_reason IS NULL AND (NEW.cleared_by=NEW.submitted_by OR NEW.cleared_by=t.assigned_to)) THEN RAISE EXCEPTION 'A different reviewer must clear the week: not the preparer who submitted it.' USING ERRCODE='42501'; END IF;
+ END IF;
+ RETURN NEW;
+END $$;
 
 -- The counts behind every item, for one project between two dates of one month.
 CREATE FUNCTION erp_private.month_source_facts(p_project uuid,p_from date,p_to date) RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$
@@ -39,8 +142,8 @@ CREATE FUNCTION erp_private.month_item(p_key text,p_proof text,p_missing text[])
  SELECT jsonb_build_object('key',p_key,'ok',cardinality(m)=0,'detail',CASE WHEN cardinality(m)=0 THEN p_proof ELSE array_to_string(m,', ') END) FROM (SELECT array_remove(p_missing,NULL) AS m) q
 $$;
 
--- An item of a week that also raises a red flag: unmapped lines, unconfirmed VAT or a missing bank statement.
-CREATE FUNCTION erp_private.month_flagged(p_item jsonb,p_flag boolean) RETURNS jsonb LANGUAGE sql IMMUTABLE SET search_path='' AS $$ SELECT p_item||CASE WHEN p_flag THEN '{"flag":true}'::jsonb ELSE '{}'::jsonb END $$;
+-- An item that stops the clearance outright: unmapped purchase lines or unconfirmed VAT. An explanation lets the preparer submit, not the Lead clear.
+CREATE FUNCTION erp_private.month_stopping(p_item jsonb,p_stop boolean) RETURNS jsonb LANGUAGE sql IMMUTABLE SET search_path='' AS $$ SELECT p_item||CASE WHEN p_stop THEN '{"stop":true}'::jsonb ELSE '{}'::jsonb END $$;
 
 CREATE FUNCTION erp_private.month_week_items(p_task uuid) RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path='' AS $$
 DECLARE x erp_private.work_period_weeks; f jsonb; project uuid;
@@ -53,11 +156,11 @@ BEGIN
    ARRAY[CASE WHEN (f->>'sales_rows')::int+(f->>'sales_in')::int=0 AND NOT f->'declared' ? 'sales' THEN 'no sales are in for this week' END]),
   erp_private.month_item('purchases',CASE WHEN (f->>'cost_rows')::int=0 THEN 'Declared: nothing to report' ELSE (f->>'cost_rows')||' purchase or expense line(s) in' END,
    ARRAY[CASE WHEN (f->>'cost_rows')::int=0 AND NOT f->'declared' ? 'purchases' THEN 'no purchase or expense is dated in this week' END]),
-  erp_private.month_flagged(erp_private.month_item('bank',CASE WHEN (f->>'bank_rows')::int+(f->>'bank_statements')::int=0 THEN 'Declared: nothing to report' ELSE (f->>'bank_rows')||' statement line(s) in' END,
-   ARRAY[CASE WHEN (f->>'bank_rows')::int+(f->>'bank_statements')::int=0 AND NOT f->'declared' ? 'bank' THEN 'no bank statement covers this week' END]),(f->>'bank_rows')::int+(f->>'bank_statements')::int=0 AND NOT f->'declared' ? 'bank'),
-  erp_private.month_flagged(erp_private.month_item('mapping','Every line in has its account',
-   ARRAY[CASE WHEN (f->>'unmapped')::int>0 THEN (f->>'unmapped')||' purchase or expense line(s) not mapped' END,CASE WHEN (f->>'bank_unmapped')::int>0 THEN (f->>'bank_unmapped')||' bank line(s) not mapped' END]),(f->>'unmapped')::int+(f->>'bank_unmapped')::int>0),
-  erp_private.month_flagged(erp_private.month_item('review','Nothing is waiting for review or VAT confirmation',
+  erp_private.month_item('bank',CASE WHEN (f->>'bank_rows')::int+(f->>'bank_statements')::int=0 THEN 'Declared: nothing to report' ELSE (f->>'bank_rows')||' statement line(s) in' END,
+   ARRAY[CASE WHEN (f->>'bank_rows')::int+(f->>'bank_statements')::int=0 AND NOT f->'declared' ? 'bank' THEN 'no bank statement covers this week' END]),
+  erp_private.month_stopping(erp_private.month_item('mapping','Every line in has its account',
+   ARRAY[CASE WHEN (f->>'unmapped')::int>0 THEN (f->>'unmapped')||' purchase or expense line(s) not mapped' END,CASE WHEN (f->>'bank_unmapped')::int>0 THEN (f->>'bank_unmapped')||' bank line(s) not mapped' END]),(f->>'unmapped')::int>0),
+  erp_private.month_stopping(erp_private.month_item('review','Nothing is waiting for review or VAT confirmation',
    ARRAY[CASE WHEN (f->>'sales_open')::int>0 THEN (f->>'sales_open')||' sales summary(ies) not approved' END,CASE WHEN (f->>'payroll_open')::int>0 THEN (f->>'payroll_open')||' payroll(s) not approved' END,
     CASE WHEN (f->>'vat_open')::int>0 THEN (f->>'vat_open')||' line(s) with VAT not confirmed' END]),(f->>'vat_open')::int>0),
   erp_private.month_item('reporting','Everything in is posted, so the reports show it',
@@ -146,25 +249,56 @@ BEGIN
 END $$;
 
 CREATE OR REPLACE FUNCTION erp_private.month_week_clear(p_task uuid,p_clear boolean,p_note text DEFAULT NULL) RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
-DECLARE a erp_private.staff_members:=erp_private.month_lead(); x erp_private.work_period_weeks; w erp_private.project_work_periods; gaps text[]; items jsonb; flags text; note text:=NULLIF(btrim(coalesce(p_note,'')),'');
+DECLARE a erp_private.staff_members:=erp_private.actor(); x erp_private.work_period_weeks; w erp_private.project_work_periods; alone boolean; items jsonb; gaps text[]; stops text; note text:=NULLIF(btrim(coalesce(p_note,'')),'');
 BEGIN
  SELECT * INTO x FROM erp_private.work_period_weeks WHERE task_id=p_task FOR UPDATE;
  SELECT * INTO w FROM erp_private.project_work_periods WHERE work_period_id=x.work_period_id;
- IF x.task_id IS NULL OR NOT erp_private.project_allowed(w.project_id) THEN RAISE EXCEPTION 'Choose a weekly task you can review.' USING ERRCODE='42501'; END IF;
+ IF x.task_id IS NULL OR a.staff_id IS NULL OR NOT erp_private.project_allowed(w.project_id) THEN RAISE EXCEPTION 'Choose a weekly task you can review.' USING ERRCODE='42501'; END IF;
+ alone:=erp_private.month_alone(a.staff_id,(SELECT p.handling_firm_id FROM erp_private.projects p WHERE p.project_id=w.project_id));
+ IF a.category_code<>'SUPERVISOR' AND NOT alone THEN RAISE EXCEPTION 'Only the Lead (Supervisor) clears or returns a week.' USING ERRCODE='42501'; END IF;
  IF x.status<>'Submitted' THEN RAISE EXCEPTION 'The preparer has not submitted this week.' USING ERRCODE='23514'; END IF;
+ IF x.submitted_by=a.staff_id AND NOT alone THEN RAISE EXCEPTION 'The preparer cannot clear or return their own week.' USING ERRCODE='42501'; END IF;
+ IF length(coalesce(note,''))<10 AND (NOT p_clear OR alone) THEN
+  RAISE EXCEPTION '%',CASE WHEN p_clear THEN 'Give the reason for clearing the week yourself (at least 10 characters).' ELSE 'Say what must be corrected (at least 10 characters).' END USING ERRCODE='23514'; END IF;
  IF p_clear THEN
-  items:=erp_private.month_week_items(p_task);gaps:=erp_private.month_unexplained(items,x.explanations);
+  items:=erp_private.month_week_items(p_task);
+  SELECT string_agg(i->>'detail','; ' ORDER BY n) INTO stops FROM jsonb_array_elements(items) WITH ORDINALITY q(i,n) WHERE (i->>'stop')::boolean;
+  IF stops IS NOT NULL THEN RAISE EXCEPTION 'This week cannot be cleared until these are resolved: %.',stops USING ERRCODE='23514'; END IF;
+  gaps:=erp_private.month_unexplained(items,x.explanations);
   IF cardinality(gaps)>0 THEN RAISE EXCEPTION 'The records no longer support this week: %. Return it to the preparer.',array_to_string(gaps,'; ') USING ERRCODE='23514'; END IF;
-  SELECT string_agg(i->>'detail','; ' ORDER BY n) INTO flags FROM jsonb_array_elements(items) WITH ORDINALITY q(i,n) WHERE (i->>'flag')::boolean;
-  IF flags IS NOT NULL AND length(coalesce(note,''))<10 THEN RAISE EXCEPTION 'Record why this week can be cleared with an exception (at least 10 characters): %.',flags USING ERRCODE='23514'; END IF;
-  IF a.category_code<>'SUPERVISOR' AND length(coalesce(note,''))<10 AND erp_private.month_has_supervisor(w.project_id) THEN RAISE EXCEPTION 'The Supervisor of this engagement clears the week. To clear it in their place, say why (at least 10 characters).' USING ERRCODE='23514'; END IF;
-  UPDATE erp_private.work_period_weeks SET status='Cleared',cleared_by=a.staff_id,cleared_at=now(),lead_note=left(note,1000) WHERE task_id=p_task;
+  UPDATE erp_private.work_period_weeks SET status='Cleared',cleared_by=a.staff_id,cleared_at=now(),self_clear_reason=CASE WHEN alone THEN left(note,1000) END WHERE task_id=p_task;
   UPDATE erp_private.tasks SET status='Completed' WHERE task_id=p_task;
+  PERFORM erp_private.month_event('WEEKLY_CLEARED',p_task,note);
+  IF alone THEN PERFORM erp_private.month_event('SOLE_PRACTITIONER_SELF_CLEARANCE',p_task,note); END IF;
  ELSE
-  IF length(btrim(coalesce(p_note,'')))<10 THEN RAISE EXCEPTION 'Say what must be corrected (at least 10 characters).' USING ERRCODE='23514'; END IF;
-  UPDATE erp_private.work_period_weeks SET status='Returned',return_note=btrim(p_note) WHERE task_id=p_task;
+  UPDATE erp_private.work_period_weeks SET status='Returned',return_note=left(note,1000),returned_by=a.staff_id,returned_at=now() WHERE task_id=p_task;
   UPDATE erp_private.tasks SET status='In Progress' WHERE task_id=p_task;
+  PERFORM erp_private.month_event('WEEKLY_RETURNED',p_task,note);
  END IF;
+END $$;
+
+CREATE FUNCTION erp_private.month_week_confirmation(p_project uuid,p_required boolean) RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
+DECLARE a erp_private.staff_members:=erp_private.month_lead();
+BEGIN
+ IF p_required IS NULL OR NOT erp_private.project_allowed(p_project) THEN RAISE EXCEPTION 'Choose an engagement you can manage.' USING ERRCODE='42501'; END IF;
+ INSERT INTO erp_private.project_week_confirmation(project_id,required,set_by) VALUES(p_project,p_required,a.staff_id)
+  ON CONFLICT(project_id) DO UPDATE SET required=excluded.required,set_by=excluded.set_by,set_at=now();
+END $$;
+
+-- Records that a person sent the cleared week to the client from their own email or WhatsApp. Nexus itself sends nothing.
+CREATE FUNCTION erp_private.month_week_sent(p_task uuid,p_channel text,p_to text,p_text text) RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
+DECLARE a erp_private.staff_members:=erp_private.actor(); x erp_private.work_period_weeks; pr erp_private.projects;
+BEGIN
+ SELECT * INTO x FROM erp_private.work_period_weeks WHERE task_id=p_task FOR UPDATE;
+ SELECT p.* INTO pr FROM erp_private.projects p JOIN erp_private.project_work_periods w USING(project_id) WHERE w.work_period_id=x.work_period_id;
+ IF x.task_id IS NULL OR a.staff_id IS NULL OR NOT erp_private.project_allowed(pr.project_id) OR NOT (a.category_code IN('SUPERVISOR','MANAGER') OR erp_private.month_alone(a.staff_id,pr.handling_firm_id)) THEN RAISE EXCEPTION 'The Lead or a Manager sends a cleared week to the client.' USING ERRCODE='42501'; END IF;
+ IF NOT erp_private.comm_external_allowed(pr.client_id) THEN RAISE EXCEPTION 'External client communications are locked for you on this client.' USING ERRCODE='42501'; END IF;
+ IF x.status<>'Cleared' THEN RAISE EXCEPTION 'Only a cleared week can be sent to the client.' USING ERRCODE='23514'; END IF;
+ IF x.sent_at IS NOT NULL THEN RAISE EXCEPTION 'This week is already recorded as sent to the client.' USING ERRCODE='23514'; END IF;
+ IF NOT EXISTS(SELECT 1 FROM erp_private.project_week_confirmation c WHERE c.project_id=pr.project_id AND c.required) THEN RAISE EXCEPTION 'This engagement does not need the client to confirm each week.' USING ERRCODE='23514'; END IF;
+ IF p_channel IS NULL OR p_channel NOT IN('Email','WhatsApp') OR length(btrim(coalesce(p_to,'')))<5 OR length(btrim(coalesce(p_text,'')))<20 THEN RAISE EXCEPTION 'Record how the week was sent, to whom, and the message.' USING ERRCODE='23514'; END IF;
+ UPDATE erp_private.work_period_weeks SET sent_at=now(),sent_by=a.staff_id,sent_channel=p_channel,sent_to=btrim(p_to),sent_text=btrim(p_text) WHERE task_id=p_task;
+ PERFORM erp_private.month_event('WEEKLY_SENT_TO_CLIENT',p_task,p_channel||' to '||btrim(p_to));
 END $$;
 
 -- p_checklist carries explanations keyed by item, and "figures": true for the one personal confirmation.
@@ -265,12 +399,12 @@ END $$;
 CREATE OR REPLACE FUNCTION erp_private.month_overview(p_project uuid DEFAULT NULL) RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$
  SELECT coalesce(jsonb_agg(r ORDER BY (r->>'month_start') DESC,(r->>'client_name')),'[]'::jsonb) FROM (
   SELECT jsonb_build_object('work_period_id',b.work_period_id,'project_id',b.project_id,'client_id',b.client_id,'client_name',b.company_name,
-   'month_start',b.month_start,'month_end',b.ends_on,'due_on',b.due_on,'cleared',b.cleared,'required',4,'has_supervisor',erp_private.month_has_supervisor(b.project_id),'closed',b.filed,'opened_automatically',b.opened_by IS NULL,'needs_confirmation',b.opened_by IS NULL AND b.confirmed_at IS NULL AND NOT b.filed,'preparer_id',b.preparer_id,
+   'month_start',b.month_start,'month_end',b.ends_on,'due_on',b.due_on,'cleared',b.cleared,'required',4,'alone',erp_private.month_alone((erp_private.actor()).staff_id,(SELECT p.handling_firm_id FROM erp_private.projects p WHERE p.project_id=b.project_id)),'client_confirms',coalesce((SELECT c.required FROM erp_private.project_week_confirmation c WHERE c.project_id=b.project_id),false),'closed',b.filed,'opened_automatically',b.opened_by IS NULL,'needs_confirmation',b.opened_by IS NULL AND b.confirmed_at IS NULL AND NOT b.filed,'preparer_id',b.preparer_id,
    'flag',CASE WHEN b.filed THEN 'Closed'
      WHEN b.today>b.due_on AND b.cleared<4 THEN 'Fewer than four clearances by the due date'
      WHEN b.today>b.due_on AND b.close_state IS NOT NULL AND b.close_state<>'Closed' THEN 'Month-end close overdue'
      ELSE 'On track' END,
-   'weeks',(SELECT coalesce(jsonb_agg(jsonb_build_object('task_id',x.task_id,'week_no',x.week_no,'status',x.status,'window_start',x.window_start,'window_end',x.window_end,'locked',x.status='Open' AND x.week_no>1 AND NOT EXISTS(SELECT 1 FROM erp_private.work_period_weeks y WHERE y.work_period_id=x.work_period_id AND y.week_no=x.week_no-1 AND y.status='Cleared'),'checklist',x.checklist,'explanations',x.explanations,'facts',x.facts,'return_note',x.return_note,'lead_note',x.lead_note,'assigned_to',t.assigned_to,'submitted_by',x.submitted_by) ORDER BY x.week_no),'[]'::jsonb) FROM erp_private.work_period_weeks x JOIN erp_private.tasks t USING(task_id) WHERE x.work_period_id=b.work_period_id),
+   'weeks',(SELECT coalesce(jsonb_agg(jsonb_build_object('task_id',x.task_id,'week_no',x.week_no,'status',x.status,'window_start',x.window_start,'window_end',x.window_end,'locked',x.status='Open' AND x.week_no>1 AND NOT EXISTS(SELECT 1 FROM erp_private.work_period_weeks y WHERE y.work_period_id=x.work_period_id AND y.week_no=x.week_no-1 AND y.status='Cleared'),'checklist',x.checklist,'explanations',x.explanations,'facts',x.facts,'return_note',x.return_note,'self_cleared',x.self_clear_reason IS NOT NULL,'sent_at',x.sent_at,'sent_to',x.sent_to,'sent_channel',x.sent_channel,'assigned_to',t.assigned_to,'submitted_by',x.submitted_by) ORDER BY x.week_no),'[]'::jsonb) FROM erp_private.work_period_weeks x JOIN erp_private.tasks t USING(task_id) WHERE x.work_period_id=b.work_period_id),
    'close',(SELECT jsonb_build_object('task_id',c.task_id,'status',b.close_state,'checklist',c.checklist,'explanations',c.explanations,'facts',c.facts,'prepared_note',c.prepared_note,'return_note',c.return_note,'submitted_by',c.submitted_by,'checked_by',c.checked_by,'needs_check',erp_private.month_has_supervisor(b.project_id),'closed_at',c.closed_at,'reopened_reason',c.reopened_reason,'self_approved',c.self_approval_reason IS NOT NULL,'assigned_to',t.assigned_to,
      'outstanding',CASE WHEN b.close_state='Closed' OR b.filed THEN '[]'::jsonb ELSE to_jsonb(erp_private.month_outstanding(b.work_period_id)) END) FROM erp_private.month_closes c JOIN erp_private.tasks t USING(task_id) WHERE c.work_period_id=b.work_period_id),
    'extra_tasks',(SELECT count(*) FROM erp_private.work_period_tasks k JOIN erp_private.tasks t USING(task_id) WHERE k.work_period_id=b.work_period_id AND k.task_kind IN('Extra','Supplementary') AND t.template_key IS NULL),
@@ -281,5 +415,5 @@ CREATE OR REPLACE FUNCTION erp_private.month_overview(p_project uuid DEFAULT NUL
    WHERE erp_private.project_allowed(w.project_id) AND (p_project IS NULL OR w.project_id=p_project)) b) q
 $$;
 
-REVOKE ALL ON FUNCTION erp_private.month_source_facts(uuid,date,date),erp_private.month_flagged(jsonb,boolean),erp_private.month_item(text,text,text[]),erp_private.month_week_items(uuid),erp_private.month_close_items(uuid),erp_private.month_unexplained(jsonb,jsonb),erp_private.month_kept_answers(jsonb,jsonb),erp_private.month_ticks(jsonb),erp_private.month_record_check(uuid) FROM PUBLIC,anon,authenticated,service_role;
-GRANT EXECUTE ON FUNCTION erp_private.month_record_check(uuid) TO erp_api;
+REVOKE ALL ON FUNCTION erp_private.month_source_facts(uuid,date,date),erp_private.month_stopping(jsonb,boolean),erp_private.month_alone(uuid,uuid),erp_private.month_event(text,uuid,text),erp_private.month_week_confirmation(uuid,boolean),erp_private.month_week_sent(uuid,text,text,text),erp_private.month_item(text,text,text[]),erp_private.month_week_items(uuid),erp_private.month_close_items(uuid),erp_private.month_unexplained(jsonb,jsonb),erp_private.month_kept_answers(jsonb,jsonb),erp_private.month_ticks(jsonb),erp_private.month_record_check(uuid) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION erp_private.month_record_check(uuid),erp_private.month_week_confirmation(uuid,boolean),erp_private.month_week_sent(uuid,text,text,text) TO erp_api;

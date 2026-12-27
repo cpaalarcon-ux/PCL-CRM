@@ -1,10 +1,10 @@
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';
 const {monthWorkAction}=await import('../supabase/functions/staff-workspace-v12/month-work-actions.ts');
 const {areaForStaffAction}=await import('../supabase/functions/staff-workspace-v12/staff-access-control.mjs');
-const {CLOSE_ITEMS,WEEK_ITEMS,controlSections,controlProgress}=await import('../supabase/functions/staff-workspace-v12/month-control-rules.mjs');
+const {CLOSE_ITEMS,WEEK_ITEMS,controlSections,controlProgress,weekMessage}=await import('../supabase/functions/staff-workspace-v12/month-control-rules.mjs');
 const {createMonthWorkUI}=await import('../staff-month-work.mjs');
 const rd=f=>fs.readFileSync(new URL('../'+f,import.meta.url),'utf8');
-const ACTIONS=['month_work_read','month_work_open','month_work_new_week','month_work_submit','month_work_clear','month_work_add_task','month_work_close_submit','month_work_close_decide','month_work_control','month_work_confirm','month_work_check'];
+const ACTIONS=['month_work_read','month_work_open','month_work_new_week','month_work_submit','month_work_clear','month_work_add_task','month_work_close_submit','month_work_close_decide','month_work_control','month_work_confirm','month_work_check','month_work_client_confirms','month_work_message','month_work_sent'];
 test('other actions pass through; month actions sit in the projects area; both rights copies match',async()=>{
  assert.equal(await monthWorkAction(null,{},{action:'other'}),undefined);
  for(const a of ACTIONS){assert.equal(areaForStaffAction(a),'projects',a);assert.match(rd('staff-action-rights.mjs'),new RegExp("'"+a+"'"),a);}
@@ -40,13 +40,22 @@ test('ticks are shown, never typed: only a gap takes words, and the reviewer rea
  const seen=card(month({weeks:[week(1,{status:'Submitted',submitted_by:'a',facts:facts(WEEK_ITEMS,{bank:'no bank statement covers this week'}),explanations:{bank:'The bank sends it monthly'}})]}),read('SUPERVISOR','s'));
  assert.match(seen,/Explained: The bank sends it monthly/);assert.doesNotMatch(seen,/data-mw-why/);
 });
-test('the Lead clears a week: an exception or a stand-in needs a written reason',()=>{
+test('only the Lead clears a week, and sending to the client is a separate step',()=>{
  const {card}=ui(),sent=(x={},m={})=>month({weeks:[week(1,{status:'Submitted',submitted_by:'a',facts:facts(WEEK_ITEMS),...x})],...m});
- const flagged=facts(WEEK_ITEMS,{mapping:'3 line(s) not mapped'}).map(f=>f.key==='mapping'?{...f,flag:true}:f);
  assert.match(card(sent(),read('SUPERVISOR','s')),/data-mw-clear="t1"/);
- const ex=card(sent({facts:flagged}),read('SUPERVISOR','s'));assert.doesNotMatch(ex,/data-mw-clear=/);assert.match(ex,/Clear with an exception/);assert.match(ex,/cleared with 3 line\(s\) not mapped\?/);
- assert.match(card(sent({},{has_supervisor:true}),read('MANAGER','m')),/in place of the Supervisor/);
- assert.match(card(sent({},{has_supervisor:false}),read('MANAGER','m')),/data-mw-clear="t1"/,'without a Supervisor the Manager is the Lead');
+ for(const role of ['MANAGER','PARTNER'])assert.doesNotMatch(card(sent(),read(role,'x')),/data-mw-clear=|data-mw-ask="t1"|week-return/,role);
+ assert.match(card(sent({submitted_by:'p'},{alone:true}),read('PARTNER','p')),/Why are you clearing the week yourself/);
+ const held=facts(WEEK_ITEMS,{mapping:'3 line(s) not mapped'}).map(f=>f.key==='mapping'?{...f,stop:true}:f);
+ assert.match(card(sent({facts:held}),read('SUPERVISOR','s')),/Cannot be cleared until resolved: 3 line/);
+ const done={status:'Cleared'};
+ assert.doesNotMatch(card(sent(done),read('SUPERVISOR','s')),/data-mw-send=/,'only where the engagement needs it');
+ for(const role of ['SUPERVISOR','MANAGER'])assert.match(card(sent(done,{client_confirms:true}),read(role,'x')),/data-mw-send="t1"/);
+ assert.doesNotMatch(card(sent(done,{client_confirms:true}),read('ASSISTANT','a')),/data-mw-send=/);
+ const gone=card(sent({...done,sent_at:'2027-01-09T08:00:00Z',sent_channel:'Email'},{client_confirms:true}),read('SUPERVISOR','s'));assert.match(gone,/Sent to client by Email, 9 Jan 2027/);assert.doesNotMatch(gone,/data-mw-send=/);
+});
+test('the note to the client says what is in and what is needed, without staff explanations or amounts',()=>{
+ const m=weekMessage({company_name:'Fictional Ltd',legal_name:'Fictional Firm',window_start:'2027-01-01',window_end:'2027-01-07',facts:facts(WEEK_ITEMS,{bank:'no bank statement covers this week',mapping:'3 line(s) not mapped'})});
+ assert.equal(m.subject,'Fictional Ltd: records for 1 January 2027 to 7 January 2027');assert.match(m.message,/Received:\n- Sales records\n- Purchase and expense records\n\nStill needed from you:\n- Bank statement\n/);assert.doesNotMatch(m.message,/mapped/);
 });
 test('control centre: every state comes from the records',()=>{
  const base={profile:true,obligations:['VAT','PAYE'],ledger:{periods:1,opening:1,posted:3,waiting:0},imports:[{kind:'Sales',status:'Confirmed',n:1},{kind:'Payroll',status:'Submitted',n:1}],rows:[{dataset:'Purchases',n:4,unmapped:1,open_vat:2},{dataset:'Bank',n:9}],declared:[],

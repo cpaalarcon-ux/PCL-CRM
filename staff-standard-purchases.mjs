@@ -5,7 +5,7 @@ export function createStandardPurchaseImportUI(ctx){
  const {$,esc,field,select,form,modal,request,notice,today}=ctx;
  const amount=n=>Number(n||0).toLocaleString('en-KE',{minimumFractionDigits:2,maximumFractionDigits:2});
  const periodFrom=get=>{const {period_kind,...rest}=purchasePeriod({kind:get('period_kind')||'Month',month:get('reporting_month'),weekStart:get('week_start'),vat_category:get('vat_category')});return rest;};
- const monthUpload=createPurchaseMonthUpload({...ctx,reasons:AUTO_REASONS});
+ const monthUpload=createPurchaseMonthUpload({$,esc,field,select,form,modal,request,today,reasons:AUTO_REASONS});
  return function open(r,settings={},openSheet){
   // A file with the four VAT sheets is checked and staged in one go. One sheet at a time stays available.
   if(!settings.single&&monthSheets(r).length)return monthUpload(r,settings,()=>open(r,{...settings,single:true},openSheet));

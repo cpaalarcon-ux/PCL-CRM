@@ -42,13 +42,23 @@ test('ticks come from the records: a complete week needs no words, a late line s
  const w=(await over()).weeks[0];assert.ok(Object.values(w.checklist).every(Boolean));assert.deepEqual(w.explanations,{});assert.equal(w.facts.length,6);
  // A line that arrives after the submission is a gap nobody explained.
  await db.exec('set session_replication_role=replica');await line(buy,'Purchases',{date:'2026-10-06',amount:50,vat:8,vat_category:'16%'});await db.exec('reset session_replication_role');
- await assert.rejects(()=>q('SUPERVISOR','select erp_private.month_week_clear($1,true)',week),/no longer support this week: mapping: 1 purchase or expense line/);
+ await assert.rejects(()=>q('SUPERVISOR','select erp_private.month_week_clear($1,true)',week),/until these are resolved: 1 purchase or expense line/);
  await q('SUPERVISOR',`select erp_private.month_week_clear($1,false,'A late line still needs its account')`,week);
  await q('ASSISTANT',`select erp_private.month_week_submit($1,'{"mapping":"The supplier has not said what was bought"}')`,week);
- await assert.rejects(()=>q('SUPERVISOR','select erp_private.month_week_clear($1,true)',week),/with an exception.*1 purchase or expense line/);
- // An engagement with no Supervisor: the Manager is the Lead and needs no reason for standing in, only the exception.
- await db.exec('set session_replication_role=replica');await tx`update erp_private.project_assignments set deleted_at=now() where staff_id=${actors.SUPERVISOR.staff_id}`;await db.exec('reset session_replication_role');
- await q('MANAGER',`select erp_private.month_week_clear($1,true,'Supplier replies by Friday')`,week);assert.equal((await over()).cleared,1);
+ // An explanation lets the Assistant submit, but a line without an account holds the week until it is mapped.
+ await assert.rejects(()=>q('SUPERVISOR','select erp_private.month_week_clear($1,true)',week),/cannot be cleared until these are resolved: 1 purchase or expense line/);
+ const fix=async set=>{await db.exec('set session_replication_role=replica');await db.query(set);await db.exec('reset session_replication_role');};
+ await fix(`update erp_private.workbook_rows set normalized=normalized||'{"vat_category":"Unconfirmed"}',route=2,category_code='EXP01',account_code='61030' where dataset='Purchases' and account_code is null`);
+ await assert.rejects(()=>q('SUPERVISOR','select erp_private.month_week_clear($1,true)',week),/until these are resolved: 1 line\(s\) with VAT not confirmed/);
+ await q('SUPERVISOR',`select erp_private.month_week_clear($1,false,'Confirm the VAT on the late line')`,week);
+ await fix(`update erp_private.workbook_rows set normalized=normalized||'{"vat_category":"16%"}' where dataset='Purchases'`);
+ // A Partner who is the only active person of the firm may prepare and clear, with a logged reason.
+ const everyone=`staff_id<>'${actors.PARTNER.staff_id}'`;await fix(`update erp_private.staff_members set access_status='Inactive' where ${everyone}`);await fix(`update erp_private.tasks set assigned_to='${actors.PARTNER.staff_id}' where task_id='${week}'`);
+ await q('PARTNER',`select erp_private.month_week_submit($1,'{"reporting":"The late line is posted next week"}')`,week);
+ await assert.rejects(()=>q('PARTNER','select erp_private.month_week_clear($1,true)',week),/reason for clearing the week yourself/);
+ await q('PARTNER',`select erp_private.month_week_clear($1,true,'I am the only person in the practice')`,week);
+ assert.deepEqual((await tx`select action from erp_private.audit_events where record_key=${week} and action not in('INSERT','UPDATE') order by event_id`).map(e=>e.action).slice(-2),['WEEKLY_CLEARED','SOLE_PRACTITIONER_SELF_CLEARANCE']);
+ await fix(`update erp_private.staff_members set access_status='Active' where ${everyone}`);await fix(`update erp_private.workbook_rows set route=null,category_code=null,account_code=null where dataset='Purchases' and normalized->>'date'='2026-10-06'`);assert.equal((await over()).cleared,1);
  const close=Object.fromEntries((await q('ASSISTANT','select erp_private.month_record_check($1) c',wp))[0].c.close.map(x=>[x.key,x]));
  assert.equal(close.balances.detail,'Fictional Bank differs from the ledger by KES 160.00');assert.equal(close.coverage.detail,'the last sales record is 3 Oct');assert.match(close.exceptions.detail,/1 purchase or expense line/);assert.match(close.setup.detail,/no verified tax profile.*opening balances|no verified tax profile/);
  await assert.rejects(()=>q('INTERN','select erp_private.month_record_check($1)',wp),/unavailable/);
