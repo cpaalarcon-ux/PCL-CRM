@@ -9,10 +9,10 @@ import {summarySalesRows} from './period-import-actions.ts';
 import {overrideRequested,recordSelfApproval,selfApprovalHint} from './self-approval.ts';
 const partner=(a:any)=>{if(a.category_code!=='PARTNER')fail(403,'Engagement Partner approval is required.');};
 // An Engagement Partner outranks the Tax Manager (build 2836), so a Partner may confirm and approve every tax rule, including VAT, credit (withholding tax) and excise rules.
-// A Manager needs the Tax Manager assignment with the permission on. The preparer of a rule never approves it. The database enforces the same again.
+// A Manager needs to be named as a Tax Lead for that tax (27 Dec 2026). The preparer of a rule never approves it. The database enforces the same again.
 async function rateAuthority(tx:any,a:any,r:any){
- const holder=!!(await tx`select erp_private.tax_rules_approver() as ok`)[0]?.ok;
- if(!holder)fail(403,'Only an Engagement Partner or the designated Tax Manager can confirm and approve tax rules.');
+ const holder=!!(await tx`select erp_private.tax_rules_approver_for(${r?.tax_type??null}) as ok`)[0]?.ok;
+ if(!holder)fail(403,'Only a Partner, or a Manager named as a Tax Lead for this tax, can confirm and approve tax rules.');
  return holder;
 }
 const current=(r:any,p:any)=>{if(String(r.revision)!==revision(p.revision))fail(409,'Refresh this record before saving.');};

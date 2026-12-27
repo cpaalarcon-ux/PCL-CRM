@@ -17,6 +17,7 @@ const storage={download:async()=>({data:null,error:new Error('not used')})};
 const ledger=(role,p)=>as(role,a=>ledgerAction(tx,a,p,storage)),setup=(role,p)=>as(role,a=>improvementAction(tx,a,p,storage));
 const chart=(role,p)=>as(role,a=>clientChartAction(tx,a,p)),taxc=(role,p)=>as(role,a=>taxConfigAction(tx,a,p)),bulk=(role,p)=>as(role,a=>bulkSetupAction(tx,a,p));
 const REASON='Sole Partner on this client this week; Liz is on leave and no Manager is free.';
+const {periodImportAction}=await import('../supabase/functions/staff-workspace-v12/period-import-actions.ts');
 const overrides=async()=>(await tx`select * from erp_private.self_approval_overrides order by created_at`);
 
 test('the reason rule: at least 20 characters',()=>{
@@ -123,4 +124,31 @@ test('a Partner approves their own opening TB, chart and tax profile only with a
  assert.deepEqual(list.overrides.map(x=>x.record_kind).sort(),['CLIENT_CHART','CLIENT_CHART','OPENING_TB','OPENING_TB','TAX_PROFILE'],'the earlier direct RPC call is also listed: every recorded override shows');
  assert.ok(list.overrides.every(x=>x.partner_name==='Fictional PARTNER'&&x.reason===REASON));
  assert.equal((await bulk('PARTNER',{action:'bulk_setup_self_approvals_read',record_kind:'OPENING_TB'})).overrides.length,2);
+
+ // ---------------------------------------------------------------- Sole practice: ordinary journals, source summaries and reports (27 Dec 2026)
+ const own=async(kind,ref)=>{const x=await ledger('PARTNER',{...base,action:'ledger_journal_save',kind,reference:ref,journal_date:'2026-03-31',evidence:'Fictional supporting schedule',lines:[entry('10000',500,0),entry('30000',0,500)]});let q=await ledger('PARTNER',{...base,action:'ledger_journal_read',journal_id:x.journal_id});await ledger('PARTNER',{...base,action:'ledger_journal_submit',journal_id:x.journal_id,revision:q.journal.revision});q=await ledger('PARTNER',{...base,action:'ledger_journal_read',journal_id:x.journal_id});return q.journal;};
+ const postOwn=(q,extra={})=>ledger('PARTNER',{...base,action:'ledger_journal_review',journal_id:q.journal_id,revision:q.revision,status:'Posted',review_note:'Agreed to the schedule on file.',self_approval_reason:REASON,...extra});
+ const declare=n=>as('PARTNER',a=>tx`insert into erp_private.firm_practice_declarations(firm_id,practitioners,reason,declared_by) values(${F},${n},'Fictional declaration for the test',${a.staff_id})`);
+ const q1=await own('Adjustment','SOLE-1');await assert.rejects(()=>postOwn(q1),/different Manager or Partner/,'nothing declared: a second person is needed');
+ await declare(2);await assert.rejects(()=>postOwn(q1),/different Manager or Partner/);
+ await assert.rejects(()=>as('PARTNER',()=>tx`select erp_private.record_self_approval_override('ledger_journals',${q1.journal_id}::uuid,${REASON})`),/sole practice/);
+ await tx`update erp_private.staff_members set access_status='Inactive' where staff_id=${actors.PARTNER2.staff_id}`;
+ await declare(1);await assert.rejects(()=>postOwn(q1,{self_approval_reason:'busy'}),/at least 20/);await assert.rejects(()=>postOwn(q1,{status:'Returned'}),/different Manager|override/);
+ await postOwn(q1);const kept=(await tx`select status,self_approval_override_id o from erp_private.ledger_journals where journal_id=${q1.journal_id}`)[0];assert.equal(kept.status,'Posted');assert.ok(kept.o);
+ // A Manager never approves their own work, even there.
+ await assert.rejects(()=>as('MANAGER',()=>tx`select erp_private.record_self_approval_override('ledger_journals',${q1.journal_id}::uuid,${REASON})`),/Only a Partner/);
+ // A report prepared by the Partner.
+ const sent=await ledger('PARTNER',{...base,action:'ledger_report_submit',report_kind:'Quarter',as_of:'2026-03-31',prepared_note:'Fictional quarter report'}),rr=(await tx`select revision from erp_private.ledger_report_reviews where review_id=${sent.review_id}`)[0].revision;
+ const okReport=(extra={})=>ledger('PARTNER',{...base,action:'ledger_report_review',review_id:sent.review_id,revision:rr,status:'Approved',review_note:'Agreed to the trial balance.',...extra});
+ await assert.rejects(()=>okReport(),/20 characters/);assert.equal((await okReport({self_approval_reason:REASON})).status,'Approved');
+ assert.equal((await ledger('PARTNER',{...base,action:'ledger_report_gate',report_kind:'Quarter',as_of:'2026-03-31'})).gate.checks.find(c=>c.code==='SIGN_OFF').ok,true,'a recorded sole practitioner approval signs the report off');
+ // A source summary prepared by the Partner.
+ const imp=id();const sdoc=id();await db.exec('set session_replication_role=replica');await tx`insert into erp_private.documents(document_id,client_id,handling_firm_id,project_id,category,file_name,object_key,file_size_bytes,sha256,mime_type,uploaded_by) values(${sdoc},${C},${F},${P},'Import Sources','Fictional.csv',${'qa/'+sdoc},100,${'b'.repeat(64)},'text/csv',${actors.PARTNER.staff_id})`;await tx`insert into erp_private.period_imports(import_id,project_id,client_id,document_id,kind,source_type,coverage_mode,starts_on,ends_on,payload,source_hash,status,prepared_by) values(${imp},${P},${C},${sdoc},'Sales','ETIMS','MONTH_FINAL','2026-02-01','2026-02-28',${tx.json({groups:[{vat_category:'16%',net:700,vat:112}]})},'fictional-month','Submitted',${actors.PARTNER.staff_id})`;await db.exec('set session_replication_role=origin');
+ const irev=(await tx`select revision from erp_private.period_imports where import_id=${imp}`)[0].revision,confirmOwn=(extra={})=>as('PARTNER',a=>periodImportAction(tx,a,{action:'period_import_review',project_id:P,import_id:imp,revision:irev,status:'Confirmed',review_note:'Agreed to the eTIMS totals.',...extra},null));
+ await assert.rejects(()=>confirmOwn(),/different Supervisor, Manager or Partner/);await confirmOwn({self_approval_reason:REASON});
+ assert.ok((await tx`select self_approval_override_id o from erp_private.period_imports where import_id=${imp} and status='Confirmed'`)[0].o);
+ assert.equal((await as('PARTNER',()=>tx`select erp_private.tax_return_self_approval_available() ok`))[0].ok,true,'a declared sole practice may also lock its own return');
+ const kinds=(await bulk('MANAGER',{action:'bulk_setup_self_approvals_read'})).overrides.map(x=>x.kind_label);for(const k of ['Journal','Report','Source summary'])assert.ok(kinds.includes(k),k);
+ // Declared a partnership again: no self-approval of any kind.
+ await declare(2);const q2=await own('Adjustment','PART-1');await assert.rejects(()=>postOwn(q2),/different Manager or Partner/);assert.equal((await as('PARTNER',()=>tx`select erp_private.tax_return_self_approval_available() ok`))[0].ok,false);
 });

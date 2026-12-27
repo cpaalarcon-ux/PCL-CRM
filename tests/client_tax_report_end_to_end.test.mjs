@@ -79,7 +79,7 @@ test('client tax report: created once with a reference, confirmed by someone els
  const gp=await ctr('PARTNER','generate',{basis:'quarter',on:'2026-03-31'});
  const claim={pack_id:gp.pack_id,sole_partner_approval:true,reason:'No other leader is in post.'};
  await assert.rejects(()=>ctr('PARTNER','confirm',claim),/Someone else confirms/);await assert.rejects(()=>own('PARTNER',gp.pack_id,true,'A written fictional reason'),/Someone else confirms/);
- // There is no sole-Partner exception: even with no active Manager the only Partner cannot confirm their own report.
+ // Being the only active leader is not enough: until the firm declares a sole practice, the Partner cannot confirm their own report.
  await tx`update erp_private.staff_members set access_status='Inactive' where staff_id=${actors.MANAGER.staff_id}`;
  const before=await events();
  await assert.rejects(()=>ctr('PARTNER','confirm',{pack_id:gp.pack_id}),/Someone else confirms/);await assert.rejects(()=>ctr('PARTNER','confirm',claim),/Someone else confirms/);
@@ -88,8 +88,15 @@ test('client tax report: created once with a reference, confirmed by someone els
  const mine=(await ctr('PARTNER','read',{basis:'quarter',on:'2026-03-31'})).current;assert.equal(mine.can_confirm,false);assert.equal(mine.confirmed,false);
  // A different Manager or Partner can; the record never carries a sole-Partner flag.
  await tx`update erp_private.staff_members set access_status='Active' where staff_id=${actors.MANAGER.staff_id}`;
- await assert.rejects(()=>own('MANAGER',gp.pack_id,true,'A written fictional reason'),/no sole-Partner/);
+ await assert.rejects(()=>own('MANAGER',gp.pack_id,true,'A written fictional reason'),/only when a sole practitioner confirms/);
  assert.equal((await ctr('MANAGER','confirm',{pack_id:gp.pack_id,as_provisional:true})).confirmed,true);
+ // In a declared sole practice the Partner confirms their own report with a recorded reason (27 Dec 2026).
+ await as('PARTNER',a=>tx`insert into erp_private.firm_practice_declarations(firm_id,practitioners,reason,declared_by) values(${F},1,'Fictional sole practice',${a.staff_id})`);
+ const gs=await ctr('PARTNER','generate',{basis:'month',on:'2026-04-30'});const mineNow=(await ctr('PARTNER','read',{basis:'month',on:'2026-04-30'})).current;assert.deepEqual([mineNow.can_confirm,mineNow.needs_reason],[true,true]);
+ await assert.rejects(()=>ctr('PARTNER','confirm',{pack_id:gs.pack_id,as_provisional:true}),/20 characters/);
+ assert.equal((await ctr('PARTNER','confirm',{pack_id:gs.pack_id,as_provisional:true,self_approval_reason:'I am the only practitioner in this firm.'})).confirmed,true);
+ assert.deepEqual((await tx`select o.record_kind,e.sole_partner_approval sole from erp_private.ledger_report_pack_events e join erp_private.self_approval_overrides o on o.record_key=e.pack_id where e.pack_id=${gs.pack_id}`)[0],{record_kind:'CLIENT_TAX_REPORT',sole:true});
+ const gn=await ctr('MANAGER','generate',{basis:'month',on:'2026-05-31'});await assert.rejects(()=>ctr('MANAGER','confirm',{pack_id:gn.pack_id,as_provisional:true,self_approval_reason:'I am the only practitioner in this firm.'}),/Someone else confirms/);
  // A confirmation belongs to the exact figures: after another posting the old report cannot be sent.
  const more=await ledger('ASSISTANT',{...base,action:'ledger_journal_save',kind:'Adjustment',reference:'SALES-JAN-2',journal_date:'2026-01-31',evidence:'Fictional late invoice',lines:[line('10000',100,0),line('40000',0,100,W)]});await post(more.journal_id);
  await assert.rejects(()=>ctr('ASSISTANT','send',{pack_id:g1.pack_id}),/figures changed/);

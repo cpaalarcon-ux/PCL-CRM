@@ -437,8 +437,8 @@ export async function taxAction(tx:any,a:any,p:any):Promise<any>{
   if(status==='Locked'){
    const ids=[...new Set([...s.rows.map((r:any)=>r.import_id).filter(Boolean),...(c.kind==='PAYE'&&c.inputs?.period_import_id?[uuid(c.inputs.period_import_id)]:[])])];
    const pending=ids.length?await tx`select * from erp_private.period_imports where import_id=any(${tx.array(ids)}::uuid[]) and project_id=${c.project_id} and status='Submitted' order by import_id for update`:[];
-   if(pending.some((r:any)=>r.prepared_by===a.staff_id))fail(403,'You prepared a source summary used in this computation. A different Supervisor, Manager or Partner must approve it.');
-   if(pending.length){const project=one(await tx`select project_id,client_id from erp_private.projects where project_id=${c.project_id}`);for(const r of pending)await confirmPeriodImport(tx,a,project,r,note||'Confirmed with the tax computation review',{exceptCaseId:c.case_id});confirmed=pending.length;}
+   if(!own&&pending.some((r:any)=>r.prepared_by===a.staff_id))fail(403,'You prepared a source summary used in this computation. A different Supervisor, Manager or Partner must approve it.');
+   if(pending.length){const project=one(await tx`select project_id,client_id from erp_private.projects where project_id=${c.project_id}`);for(const r of pending)await confirmPeriodImport(tx,a,project,r,note||'Confirmed with the tax computation review',{exceptCaseId:c.case_id,selfReason:own&&r.prepared_by===a.staff_id?selfReason:''});confirmed=pending.length;}
   }
   const selfOverride:string|null=own?await recordSelfApproval(tx,a,'tax_cases',c.case_id,selfReason):null;
   if(status==='Locked')await takeSnapshot(tx,a,c,s,'LOCKED');

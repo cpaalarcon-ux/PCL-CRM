@@ -61,7 +61,7 @@ async function approvalGroups(tx:any,a:any,canTax:boolean,details=false){
    const versions=approvedByKey.get(r.rate_key)||[],period=taxPeriod(r);
    const current=versions.find(x=>x.effective_from<=dateToday&&x.effective_to>=dateToday);
    const previous=versions.find(x=>x.effective_to<period.effective_from);
-   const reason=boardIssue||(!canTax?'Only the assigned Tax Manager or an Engagement Partner can approve tax rules.':taxBlock(r,a.staff_id,versions,totReady));
+   const reason=boardIssue||(!canTax?'Only a Partner, or a Manager named as a Tax Lead, can approve tax rules.':taxBlock(r,a.staff_id,versions,totReady));
    return {id:String(r.rate_id),revision:r.revision,label:r.label,code:r.rate_key,kind:r.tax_type,...period,parameters:r.parameters||{},
     comparison:current||previous||null,comparison_label:current?'Current approved figures':'Previous approved figures',
     source_url:r.source_url||'',source_note:r.source_note||'',source_issue:taxSourceIssue(r.source_url,r.source_note),legal_citation:r.legal_citation||'',

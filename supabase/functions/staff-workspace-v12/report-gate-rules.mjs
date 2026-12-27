@@ -65,7 +65,7 @@ export function totalsTie({tb,reportedProfit,yearClosed}){
 export function signOffCheck({review,digestOk}){
  if(!review)return {ok:false,detail:'No one has signed this report off. A different Manager or Partner approves it first.'};
  if(review.status!=='Approved')return {ok:false,detail:review.status==='Submitted'?'The report is waiting for a reviewer.':`The latest review is ${String(review.status||'').toLowerCase()}, not approved.`};
- if(!review.reviewed_by||review.reviewed_by===review.prepared_by)return {ok:false,detail:'The sign-off must be by someone other than the preparer.'};
+ if(!review.reviewed_by||(review.reviewed_by===review.prepared_by&&!review.self_approval_override_id))return {ok:false,detail:'The sign-off must be by someone other than the preparer.'};
  if(!digestOk)return {ok:false,detail:'The posted figures changed after sign-off. Submit the report again for review.'};
  return {ok:true,detail:''};
 }

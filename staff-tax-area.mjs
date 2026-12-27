@@ -3,7 +3,7 @@
 // two-pane view: the client's periods for its own financial year on the left, the chosen period on the right.
 // Everything here is read only. Preparing, reviewing, filing and amending still use the existing tax period screens and their
 // maker-checker rules, and data still comes in through the existing intake screens (Excel import, direct entry, credit register).
-import {createClientTaxReportUI} from './staff-client-tax-report.mjs?v=20261222-ctr-v1';
+import {createClientTaxReportUI} from './staff-client-tax-report.mjs?v=20261227-ctr-v2';
 const defaultEsc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export const AREA_TABS=Object.freeze(['Compliance calendar','Client tax area','Alerts']);
 export const ITAX_TABS=Object.freeze(['Profile & obligations','Returns','Payments','Ledger','Certificates','Notices','Reports']);

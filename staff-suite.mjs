@@ -25,9 +25,9 @@ import {createExportProfilesUI} from './staff-export-profiles.mjs?v=20261116-pro
 import {createEligibilityUI} from './staff-eligibility.mjs?v=20261116-elig-v1';
 import {createToolsUI,calendarDays} from './staff-tools.mjs?v=20261116-tools-v1&srch=2';
 import {createRolloverUI} from './staff-rollover.mjs?v=20261116-roll-v1';
-import {createTaxRolesUI} from './staff-tax-roles.mjs?v=20261112-resources-v1';
+import {createTaxRolesUI} from './staff-tax-roles.mjs?v=20261227-leads-v1';
 import {settingsCard} from './staff-settings-cards.mjs?v=20261112-resources-v1';
-import {SETTINGS_TABS,tabForCard,layoutView,rightsView,FOLD_TABS,fold} from './staff-settings-layout.mjs?v=20261119-settings-v1&fold=20261125-v1&approvals=1&comms=20261215-v1';
+import {SETTINGS_TABS,tabForCard,layoutView,rightsView,FOLD_TABS,fold} from './staff-settings-layout.mjs?v=20261119-settings-v1&fold=20261125-v1&approvals=1&comms=20261215-v1&leads=1';
 import {createSettingsFrameUI} from './staff-settings-frame.mjs?v=20261118-approval-board-v1';
 import {createStatementReviewUI} from './staff-statement-review.mjs?v=20261118-approval-board-v1&bulk=20261122-v1';
 import {createOwnerMatrixUI} from './staff-owner-matrix.mjs?v=20261117-actions-v1';

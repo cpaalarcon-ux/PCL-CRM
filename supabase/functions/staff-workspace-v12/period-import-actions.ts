@@ -14,6 +14,7 @@ import {ownerPayrollIssues} from './owner-payments.mjs';
 import {manualPayrollRows,relationshipIssues,MANUAL_BASIS_MIN} from './payroll-lines.mjs';
 import {preferredRates,stagingRates} from './testing-rates.mjs';
 import {digest} from './improvement-actions.ts';
+import {overrideRequested,recordSelfApproval,solePractice} from './self-approval.ts';
 const one=(r:any[])=>{if(!r.length)fail(403,'This import is unavailable to your account.');return r[0];};
 const day=(v:any)=>v instanceof Date?v.toISOString().slice(0,10):String(v).slice(0,10);
 const round=(n:number)=>Math.round((n+Number.EPSILON)*100)/100;
@@ -200,10 +201,11 @@ async function prepare(tx:any,a:any,project:any,p:any,storage:any){
 function cleanNote(v:any){return String(v||'').trim();}
 // Confirms a submitted period import. Used by the stand-alone review (tax-only use) and by
 // Gate B: posting the journal built from a submitted import confirms that import in the same action.
-export async function confirmPeriodImport(tx:any,a:any,project:any,r:any,note:any,{exceptCaseId=null}:{exceptCaseId?:string|null}={}){
+export async function confirmPeriodImport(tx:any,a:any,project:any,r:any,note:any,{exceptCaseId=null,selfReason=''}:{exceptCaseId?:string|null,selfReason?:string}={}){
  const pid=project.project_id;
  if(r.status!=='Submitted')fail(409,'Only a submitted import can be confirmed.');
- if(r.prepared_by===a.staff_id||!reviewer(a))fail(403,'A different Supervisor, Manager or Partner must review the source summary.');
+ const own=r.prepared_by===a.staff_id;
+ if((own&&!selfReason)||!reviewer(a))fail(403,'A different Supervisor, Manager or Partner must review the source summary.');
  await tx`select pg_advisory_xact_lock(hashtextextended(${pid+':tax'},0))`;
  const open=exceptCaseId
   ?!(await tx`select 1 from erp_private.tax_cases c where c.project_id=${pid} and c.case_id<>${exceptCaseId} and c.status in ('Submitted','Locked','Filed') and c.starts_on<=${r.ends_on} and c.ends_on>=${r.starts_on} union all select 1 from erp_private.sales_reconciliations x where x.project_id=${pid} and x.review_type='Monthly' and x.status in ('Submitted','Locked') and x.starts_on<=${r.ends_on} and x.ends_on>=${r.starts_on} limit 1`).length
@@ -214,7 +216,9 @@ export async function confirmPeriodImport(tx:any,a:any,project:any,r:any,note:an
  await replacementSafe(tx,r.replaces_ids);
  await tx`select set_config('erp.period_import_replacement','confirmed',true)`;
  if(r.replaces_ids.length)await tx`update erp_private.period_imports set status='Superseded' where import_id=any(${tx.array(r.replaces_ids)}::uuid[])`;
- await tx`update erp_private.period_imports set status='Confirmed',reviewed_by=${a.staff_id},review_note=${text(note,4000)} where import_id=${r.import_id}`;
+ // Only the Partner of a declared sole practice confirms their own summary; the database refuses anyone else.
+ const selfOverride:string|null=own?await recordSelfApproval(tx,a,'period_imports',r.import_id,selfReason):null;
+ await tx`update erp_private.period_imports set status='Confirmed',reviewed_by=${a.staff_id},review_note=${text(note,4000)},self_approval_override_id=${selfOverride} where import_id=${r.import_id}`;
  await tx`update erp_private.import_amendments set status='Complete',completed_by=${a.staff_id},completed_at=now() where replacement_import_id=${r.import_id} and status='Replacement saved'`;
 }
 export async function periodImportAction(tx:any,a:any,p:any,storage:any){
@@ -233,7 +237,7 @@ export async function periodImportAction(tx:any,a:any,p:any,storage:any){
   await tx`insert into erp_private.audit_events(actor_auth_id,database_role,table_name,action,record_key,before_values,after_values) values(${a.auth_user_id},current_user,'payroll_tolerance','PAYROLL_ROUNDING_CAP_CHANGED',${pid},${tx.json({monthly_cap_kes:before?.monthly_cap_kes})},${tx.json({monthly_cap_kes:cap,reason:why})})`;
   return {ok:true,monthly_cap_kes:Number(done[0].monthly_cap_kes)};
  }
- if(p.action==='period_import_read'){const record=one(await tx`select * from erp_private.period_imports where import_id=${uuid(p.import_id)} and project_id=${pid}`);if(record.kind==='Payroll')await logPayrollRead(tx,a,{client_id:project.client_id,project_id:pid,import_id:record.import_id,surface:'Payroll run'});return {record};}
+ if(p.action==='period_import_read'){const record=one(await tx`select * from erp_private.period_imports where import_id=${uuid(p.import_id)} and project_id=${pid}`);if(record.kind==='Payroll')await logPayrollRead(tx,a,{client_id:project.client_id,project_id:pid,import_id:record.import_id,surface:'Payroll run'});return {record,sole_practice:await solePractice(tx,pid)};}
  if(project.status==='Archived')fail(400,'Archived projects retain read-only accounting history.');
  if(p.action==='period_import_preview')return await prepare(tx,a,project,p,storage);
  if(p.action==='period_import_save'){
@@ -292,9 +296,9 @@ export async function periodImportAction(tx:any,a:any,p:any,storage:any){
   await tx`update erp_private.period_imports set status='Submitted' where import_id=${r.import_id}`;return {ok:true};
  }
  if(p.action==='period_import_review'){
-  if(!reviewer(a)||r.prepared_by===a.staff_id||r.status!=='Submitted')fail(403,'A different Supervisor, Manager or Partner must review.');
-  const status=choice(p.status,['Confirmed','Returned']);
-  if(status==='Confirmed'){await confirmPeriodImport(tx,a,project,r,p.review_note);return {ok:true};}
+  const status=choice(p.status,['Confirmed','Returned']),own=r.prepared_by===a.staff_id,selfReason=own&&status==='Confirmed'?overrideRequested(p):'';
+  if(!reviewer(a)||(own&&!selfReason)||r.status!=='Submitted')fail(403,'A different Supervisor, Manager or Partner must review.');
+  if(status==='Confirmed'){await confirmPeriodImport(tx,a,project,r,p.review_note,{selfReason});return {ok:true};}
   if(!(await tx`select erp_private.tax_period_open(${pid}::uuid,${r.starts_on}::date,${r.ends_on}::date) open`)[0].open)fail(409,'This summary is in submitted or locked tax work. Return the tax case first.');
   await tx`update erp_private.period_imports set status=${status},reviewed_by=${a.staff_id},review_note=${text(p.review_note,4000)} where import_id=${r.import_id}`;return {ok:true};
  }

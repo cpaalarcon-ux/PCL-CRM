@@ -1,14 +1,14 @@
 import {workspaceHeader} from './staff-workspace-header.mjs?v=20261119-nav-v1';
 import {modeSwitch,loadMode,saveMode,normalizeMode,groupColumns,kanban,listTable} from './staff-items-view.mjs?v=20261107-annualpack-v3';
 import {createPeriodPackUI} from './staff-period-packs.mjs?v=20261115-packs-v1';
-import {createPeriodImportUI} from './staff-period-imports.mjs?v=20261118-months-v1&rev=20261119-nav&template=1';
+import {createPeriodImportUI} from './staff-period-imports.mjs?v=20261118-months-v1&rev=20261119-nav&template=1&sole=1';
 import {createWithholdingUI} from './staff-withholding.mjs?v=20261116-whtvat-v1';
 import {createCreditAgeingUI} from './staff-credit-ageing.mjs?v=20261107-annualpack-v3&credit-upload=1';
 import {createStandardPurchaseImportUI} from './staff-standard-purchases.mjs?v=20261119-alias-v1&rev=20261119-legal&transaction-import=1&approved-purchase-map=1&itax-purchases=1&etims-compare=1&activity-defaults=1&check=1';
 import {createPurchaseLedgerUI} from './staff-purchase-ledgers.mjs?v=20261027-aligned&credit-link=1';
 import {createAccountingUI} from './staff-accounting.mjs?v=20261119-drafts2-v1&rev=20261119-2905&item-search=20261214&bulk=20261122-v1&transaction-import=1&approved-purchase-map=1&credit-vat=1&prior-period=5&credit-note-review=1&activity-defaults=1';
 
-import {createLedgerUI} from './staff-ledger.mjs?v=20261119-drafts2-v1&access=20261119-2906&carry=1&opening-tb-update-ref=20261203&opening-tb-preview=2&oci=1&refs=1&tps=2&yc=1&rv=1&rc=1&self-approval=1';
+import {createLedgerUI} from './staff-ledger.mjs?v=20261119-drafts2-v1&access=20261119-2906&carry=1&opening-tb-update-ref=20261203&opening-tb-preview=2&oci=1&refs=1&tps=2&yc=1&rv=1&rc=1&self-approval=1&stock=1';
 import {applyFields} from './staff-drafts.mjs?v=20261119-drafts2-v1';
 import {scheduleChecks,verifiedClientTaxProfile} from './staff-client-obligations.mjs?v=20261103-obligation-facts&monthly-tax=1';
 import {mountObligationCheck,pendingTaxMonthsHtml} from './staff-obligation-check.mjs?v=20261214-monthly-tax';
