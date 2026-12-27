@@ -74,6 +74,7 @@ export async function priorBillingAction(tx:any,a:any,p:any):Promise<any>{
   const d=one(await tx`select d.*,c.company_name,c.kra_pin as current_pin,to_jsonb(f) as firm_profile,f.legal_name,f.kra_pin as firm_pin,
    f.payment_instructions,f.physical_address,f.phone,f.email,l.mime_type,l.data_base64,
    s.service_name,
+   case when d.kind='Invoice' then erp_private.prior_billing_total(d.doc_id) else d.total_amount end as current_total,
    case when d.kind='Invoice' then erp_private.prior_billing_outstanding(d.doc_id) end as outstanding_balance
    from erp_private.prior_billing_documents d join erp_private.clients c using(client_id)
    join erp_private.firms f using(firm_id)
@@ -85,7 +86,7 @@ export async function priorBillingAction(tx:any,a:any,p:any):Promise<any>{
   if(!lines.length)lines.push({description:'Invoice details unavailable',quantity:1,total:null});
   const previous=d.kind==='Invoice'?await invoicePreviousOutstanding(tx,{...d,invoice_date:d.doc_date,invoice_number:d.reference}):{amount:null,reason:''};
   const invoice={invoice_number:d.reference,invoice_date:d.doc_date,due_date:d.due_date,status:'Historical',
-   net_amount:d.net_amount,vat_amount:d.vat_amount,original_total:d.total_amount,outstanding_balance:d.outstanding_balance,lines,
+   net_amount:d.net_amount,vat_amount:d.vat_amount,original_total:d.current_total,outstanding_balance:d.outstanding_balance,lines,
    previous_outstanding:previous.amount,previous_balance_note:previous.reason,balance_as_of:nairobi()};
   const bytes=await invoicePdf({
    historical:true,service_name:d.service_name,firm:{...(d.firm_profile||{}),legal_name:d.legal_name,kra_pin:d.firm_pin,payment_instructions:d.payment_instructions,physical_address:d.physical_address,phone:d.phone,email:d.email},
@@ -102,7 +103,7 @@ export async function priorBillingAction(tx:any,a:any,p:any):Promise<any>{
  // Finance & Billing lists: every previous-system document and receipt, so the history reads on as one list.
  if(p.action==='prior_billing_list'){
   await reader(tx);
-  const documents=await tx`select d.doc_id,d.client_id,c.company_name,d.kind,d.reference,d.firm_id,f.firm_code,d.doc_date,d.due_date,d.net_amount,d.vat_amount,d.total_amount,d.prior_status,d.reverses_reference,d.method,
+  const documents=await tx`select d.doc_id,d.client_id,c.company_name,d.kind,d.reference,d.firm_id,f.firm_code,d.doc_date,d.due_date,d.net_amount,d.vat_amount,case when d.kind='Invoice' then erp_private.prior_billing_total(d.doc_id) else d.total_amount end total_amount,d.prior_status,d.reverses_reference,d.method,
    (case when d.kind='Invoice' then erp_private.prior_billing_outstanding(d.doc_id) end) outstanding from erp_private.prior_billing_documents d join erp_private.clients c using(client_id) left join erp_private.firms f using(firm_id) order by d.doc_date desc,d.reference desc limit 5000`;
   const receipts=await tx`select r.receipt_id,r.doc_id,r.client_id,c.company_name,r.firm_id,d.reference invoice_reference,r.receipt_number,r.payment_date,r.method,r.reference,r.amount,r.reverses_id,r.reason,
    exists(select 1 from erp_private.prior_billing_receipts x where x.reverses_id=r.receipt_id) reversed from erp_private.prior_billing_receipts r join erp_private.prior_billing_documents d using(doc_id) join erp_private.clients c on c.client_id=r.client_id order by r.payment_date desc,r.created_at desc limit 3000`;
@@ -110,7 +111,7 @@ export async function priorBillingAction(tx:any,a:any,p:any):Promise<any>{
  }
  if(p.action==='prior_billing_client'){
   await reader(tx);const cid=uuid(p.client_id),doc=p.doc_id==null?null:uuid(p.doc_id);one(await tx`select client_id from erp_private.clients where client_id=${cid}`);
-  const documents=await tx`select d.doc_id,d.source,d.kind,d.reference,d.firm_id,f.firm_code,d.doc_date,d.due_date,d.net_amount,d.vat_amount,d.total_amount,d.amount_due,d.prior_status,d.reverses_reference,d.method,d.source_detail,
+  const documents=await tx`select d.doc_id,d.source,d.kind,d.reference,d.firm_id,f.firm_code,d.doc_date,d.due_date,d.net_amount,d.vat_amount,case when d.kind='Invoice' then erp_private.prior_billing_total(d.doc_id) else d.total_amount end total_amount,d.amount_due,d.prior_status,d.reverses_reference,d.method,d.source_detail,
    (case when d.kind='Invoice' then erp_private.prior_billing_outstanding(d.doc_id) end) outstanding from erp_private.prior_billing_documents d left join erp_private.firms f using(firm_id) where d.client_id=${cid} and (${doc}::uuid is null or d.doc_id=${doc}::uuid) order by d.doc_date desc,d.reference desc limit 3000`;
   const receipts=await tx`select r.receipt_id,r.doc_id,r.client_id,r.firm_id,d.reference invoice_reference,r.receipt_number,r.payment_date,r.method,r.reference,r.amount,r.reverses_id,r.reason,s.full_name created_by_name,r.created_at,
    exists(select 1 from erp_private.prior_billing_receipts x where x.reverses_id=r.receipt_id) reversed from erp_private.prior_billing_receipts r join erp_private.prior_billing_documents d using(doc_id) left join erp_private.staff_members s on s.staff_id=r.created_by where r.client_id=${cid} and (${doc}::uuid is null or r.doc_id=${doc}::uuid) order by r.created_at desc limit 1000`;
