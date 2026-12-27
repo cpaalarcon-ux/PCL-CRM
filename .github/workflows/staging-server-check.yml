@@ -68,8 +68,8 @@ jobs:
           export M_KEY="$(node -p "require('./environments/staging.json').publishable_key")"
           node scripts/full-month/resume.mjs
       - name: Journal and depreciation posting checks
-        if: inputs.mode == 'posting'
+        if: inputs.mode == 'posting' || inputs.mode == 'both'
         run: node scripts/hosted-uat.mjs
       - name: Page checks
-        if: inputs.mode == 'pages'
+        if: always() && (inputs.mode == 'pages' || inputs.mode == 'both')
         run: npx playwright install --with-deps chromium && node scripts/full-month/pages.mjs
