@@ -177,6 +177,7 @@ import {creditBatchStage} from './credit-batch-actions.ts';
 import {proposalSelectAction} from './proposal-select-actions.ts';
 import {ownerAmendStage} from './owner-amend-actions.ts';
 import {monthWorkAction} from './month-work-actions.ts';
+import {etimsWeekAction} from './etims-week-actions.ts';
 import {clientSetupPipelineAction} from './client-setup-pipeline-actions.ts';
 import {handlingFirmIds,readClientEntry} from './client-entry.ts';
 import {policiesRead,policyAction,requireAssistantEntryAuthorised} from './policy-actions.ts';
@@ -1016,6 +1017,7 @@ async function action(id:any,p:any){
   const ownerBatch=await ownerBatchAction(tx,a,p,run);if(ownerBatch!==undefined)return ownerBatch;
   const selected=await proposalSelectAction(tx,a,p,run);if(selected!==undefined)return selected;
   const monthWork=await monthWorkAction(tx,a,p);if(monthWork!==undefined)return monthWork;
+  const etimsWeek=await etimsWeekAction(tx,a,p,admin.storage.from(BUCKET));if(etimsWeek!==undefined)return etimsWeek;
   const setupPipeline=await clientSetupPipelineAction(tx,a,p);if(setupPipeline!==undefined)return setupPipeline;
   const teamQueue=await teamQueueAction(tx,a,p);if(teamQueue!==undefined)return teamQueue;
   const work=await workAction(tx,a,p);if(work!==undefined)return work;
