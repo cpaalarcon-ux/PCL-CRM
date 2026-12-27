@@ -40,7 +40,7 @@ import {createCreditUI,snapshotsView} from './staff-credits.mjs?v=20261116-whtva
 import {createDocumentReviewUI} from './staff-document-review.mjs?v=20261110-taxrole-v3&retention=2';
 import {createClientSupportUI} from './staff-client-support.mjs?v=20261111-physfile-v1&followups=1';
 import {licencesSection,licenceFormFields} from './staff-licences.mjs?v=20261110-taxrole-v3';
-import {createTaxConfigUI} from './staff-tax-config.mjs?v=20261119-fixes-v1&rev=20261119-legal&review=20261122-v1&starter=20261211-historical-vat&self-approval=1&sept=1&vatapp=1';
+import {createTaxConfigUI} from './staff-tax-config.mjs?v=20261119-fixes-v1&rev=20261119-legal&review=20261122-v1&starter=20261211-historical-vat&self-approval=1&sept=1&vatapp=1&leads=1';
 import {financeSummary,clientRecipients,shareMessage,mailtoLink,whatsappLink,whatsappNumber,pdfFromBase64,downloadBlob,printBlob,canSharePdf,sharePdf} from './staff-finance-records.mjs?v=20261222-records-v2';
 import {carryFields,movementPanel,pendingNote} from './staff-credit-carry.mjs?v=1';
 import {pdfFromDefinition} from './staff-list-pdf.mjs?v=2';

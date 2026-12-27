@@ -4,6 +4,7 @@ import {invoicePdf,invoiceTotals,receiptPdf,statementPdf,executiveFileName} from
 import {invoicePreviousOutstanding,invoicePaymentSummary} from './invoice-payment-summary.mjs';
 import {automaticBreakMinutes,lateClockIn} from './attendance-rules.mjs';
 import {fail,text,uuid,choice,date,revision} from './validation.mjs';
+import {taxTypes} from './tax-registry.mjs';
 import {number,amount,day,range,safeUrl,rateParameters,invoiceLines,FIRM_VAT_RATE,VAT_POLICY,busySeason,weekdays,round,recurringFeePeriods,servicePeriod,serviceNarration,formatDay,creditNoteLines,CREDIT_REASONS} from './suite-rules.mjs';
 // pdf-lib is supplied by index.ts so modules loaded in tests do not need it.
 let PDFLib:any=null;export function setPdfLib(lib:any){PDFLib=lib;}export const pdfLib=()=>PDFLib;
@@ -64,6 +65,7 @@ export async function suiteRead(tx:any,areas:string[]|null=null,off:string[]=[],
  const rows=await q`select jsonb_build_object(
  'leads',case when ${leadGroup&&leads}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select l.*,a.archived_at from erp_private.leads l left join erp_private.lead_archives a using(lead_id) where l.deleted_at is null order by l.created_at desc)x) else '[]'::jsonb end,
  'rates',case when ${other&&rates}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.tax_rates where deleted_at is null order by effective_from desc limit 300)x) else '[]'::jsonb end,
+ 'tax_rule_approver_types',case when ${other&&rates}::boolean then (select coalesce(jsonb_agg(t),'[]') from unnest(${tx.array(taxTypes)}::text[]) t where erp_private.tax_rules_approver_for(t)) else '[]'::jsonb end,
  'tax_profiles',case when ${clientStatusGroup&&client}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.client_tax_profiles where deleted_at is null order by effective_from desc)x) else '[]'::jsonb end,
  'staff_rates',case when ${other&&wip}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.staff_rates order by effective_from desc limit 1000)x) else '[]'::jsonb end,
  'budgets',case when ${other&&wip&&includeBudgetRegister}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.project_budgets order by effective_from desc limit 1000)x) else '[]'::jsonb end,
