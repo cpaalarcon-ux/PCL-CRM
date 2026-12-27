@@ -199,10 +199,10 @@ export function createSuiteUI(ctx){
  // Finance & Billing (build: finance records). One list per record type, each record opens a detail view with
  // Print, Download PDF, Email and WhatsApp. Workflow buttons and rights are unchanged: they moved from the list rows
  // into the detail view, the way Communications and Projects open a record before acting on it.
- const invBalance=i=>round(Math.max(0,Number(i.total_amount)-Number(i.paid_amount||0)-Number(i.credited_amount||0)-Number(i.written_off_amount||0)));
+ const invBalance=i=>round(Math.max(0,Number(i.total_amount)-Number(i.paid_amount||0)-Number(i.credited_amount||0)-Number(i.written_off_amount||0)-Number(i.withheld_amount||0)));
  const reviewNote=i=>i.status!=='Draft'?'':i.review_stage==='Submitted'?`<small>Submitted by ${esc(staffName(i.submitted_by))}</small>`:i.review_stage==='Checked'?`<small>Checked by ${esc(staffName(i.checked_by))}${i.review_override_reason?' (Partner override recorded)':''}</small>`:i.return_note?`<small class="error">Returned: ${esc(i.return_note)}</small>`:'';
  const managerCanIssue=(c,inv)=>d().me.category_code==='MANAGER'&&c.status==='Submitted'&&c.reason_code==='Fee agreed down'&&c.prepared_by!==d().me.staff_id&&String(c.reason||'').trim().length>=10&&Number(c.net_amount)<=round(Number(inv.net_amount||0)*Number(d().firms.find(f=>f.firm_id===c.firm_id)?.manager_discount_limit_pct??5)/100);
- const canReset=i=>financeWrite()&&leader()&&i.status==='Posted'&&!i.etims&&Number(i.paid_amount)===0&&!Number(i.credited_amount||0)&&!Number(i.written_off_amount||0)&&!i.has_active_credit_note&&!(s().credit_notes||[]).some(c=>c.invoice_id===i.invoice_id&&c.status!=='Void')&&!!d().firms.find(f=>f.firm_id===i.firm_id)?.allow_invoice_reset_to_draft;
+ const canReset=i=>financeWrite()&&leader()&&i.status==='Posted'&&!i.etims&&Number(i.paid_amount)===0&&!Number(i.credited_amount||0)&&!Number(i.written_off_amount||0)&&!Number(i.withheld_amount||0)&&!i.has_active_credit_note&&!(s().credit_notes||[]).some(c=>c.invoice_id===i.invoice_id&&c.status!=='Void')&&!!d().firms.find(f=>f.firm_id===i.firm_id)?.allow_invoice_reset_to_draft;
  const invoiceStage=i=>i.status==='Draft'&&i.review_stage&&i.review_stage!=='Draft'?`Pending approval (${i.review_stage.toLowerCase()})`:i.status==='Void'?'Cancelled':i.status;
  // The person checking may correct each line's narration once; the button goes once it is used.
  const narrationFix=(kind,r,n)=>{

@@ -69,6 +69,16 @@ export function creditNoteLines(invoiceLineList,otherLineSets,requested){
   return {line_no:n,description:text(String(r.description||'').trim()||String(o.description||'Invoice line'),300),...(o.service_code?{service_code:o.service_code}:{}),...(o.project_id?{project_id:o.project_id}:{}),line_type:o.line_type||'Fee',vat_rate:Number(o.vat_rate||0),net,vat,total:round(net+vat)};
  });
 }
+export const PAYMENT_METHODS=['Cash','M-Pesa','Bank','Cheque','Card','Other'];
+export const EVIDENCE_TYPES=['M-Pesa reference','Cheque number','Bank transfer reference','Cash receipt number','Upload document'];
+// One piece of evidence for one receipt: a reference typed as written (a cheque number keeps its leading zeros) or an uploaded file, never both.
+export function paymentEvidence(p){
+ const type=choice(p.evidence_type,EVIDENCE_TYPES),reference=String(p.evidence_reference??'').trim(),document_id=p.evidence_document_id?uuid(p.evidence_document_id):null;
+ if(type==='Upload document'){if(!document_id)fail(400,'Upload the payment document first. The receipt is not saved without it.');if(reference)fail(400,'Use either a reference or an uploaded document, not both.');return {type,reference:null,document_id};}
+ if(document_id)fail(400,'Use either a reference or an uploaded document, not both.');
+ if(!reference)fail(400,`Enter the ${type==='M-Pesa reference'?type:type.toLowerCase()}.`);
+ return {type,reference:text(reference,100),document_id:null};
+}
 export const addMonthsAnchored=(iso,months)=>{const [y,m,d]=iso.split('-').map(Number),monthIndex=y*12+(m-1)+months,year=Math.floor(monthIndex/12),month=((monthIndex%12)+12)%12,day=Math.min(d,new Date(Date.UTC(year,month+1,0)).getUTCDate());return new Date(Date.UTC(year,month,day)).toISOString().slice(0,10);};
 export function recurringFeePeriods(startsOn,endsOn,frequency,through,limit=120){
  const start=day(startsOn),end=endsOn?day(endsOn):null,cutoff=day(through),step=({Monthly:1,Quarterly:3,Annually:12})[frequency];

@@ -250,6 +250,7 @@ export async function executiveInvoicePdf(d,lib){
  const summaryRows=credit?
   [['Original Invoice',credit.against||'-',false],['Subtotal (VAT Exclusive)',money(invoiceTotals.net)+' KES',false],[vatLabel,money(invoiceTotals.vat)+' KES',false],['Total Credit Note Amount',money(invoiceTotals.total)+' KES',true]]:
   [['Subtotal (VAT Exclusive)',money(invoiceTotals.net)+' KES',false],[vatLabel,money(invoiceTotals.vat)+' KES',false],['Total Invoice Amount (VAT Inclusive)',money(invoiceTotals.total)+' KES',true],['Less: Payments / Credits Applied',money(invoiceTotals.paid+invoiceTotals.credited)+' KES',false],
+   ...(invoiceTotals.withheld>0?[['Less: Tax withheld',money(invoiceTotals.withheld)+' KES',false]]:[]),
    ...(invoiceTotals.writtenOff>0?[['Less: Write-offs',money(invoiceTotals.writtenOff)+' KES',false]]:[]),
    ['Current Invoice Balance',money(invoiceTotals.currentDue)+' KES',true],
    ['Previous Outstanding Balance',invoiceTotals.previousDue==null?'Review required':money(invoiceTotals.previousDue)+' KES',false],
@@ -302,12 +303,23 @@ export async function receiptPdf(d,lib){
   placeText(page,value,x+190,y-14,9.5,font,COLORS.ink,lib);
   y-=rowH;
  });
+ // One receipt over several invoices lists what each one got; the table continues on another page when it is long.
+ let sheet=page;const parts=d.allocations||[];
+ if(parts.length){
+  const head=()=>{placeText(sheet,'APPLIED TO',x+8,y-14,8.5,bold,COLORS.secondary,lib);placeRight(sheet,'AMOUNT (KES)',x+width-8,y-14,8.5,bold,COLORS.secondary,lib);y-=22;};
+  y-=8;head();
+  for(const part of parts){
+   if(y<150){sheet=firstPage(profile,pages);y=profile.H-190;head();}
+   placeText(sheet,part.label||'-',x+8,y-12,9.5,font,COLORS.ink,lib);placeRight(sheet,money(part.amount),x+width-8,y-12,9.5,font,COLORS.ink,lib);
+   sheet.drawLine({start:{x,y:y-19},end:{x:x+width,y:y-19},thickness:.4,color:hexColor(lib.rgb,COLORS.border)});y-=20;
+  }
+ }
  y-=18;
  const boxWidth=300,boxX=profile.W-profile.M-boxWidth,summaryRows=[['AMOUNT RECEIVED',money(receipt.amount)+' KES',true]];
- drawSummary(page,summaryRows,boxX,y,boxWidth,profile,lib);
+ drawSummary(sheet,summaryRows,boxX,y,boxWidth,profile,lib);
  y-=56;
- placeText(page,'This receipt confirms money received. It is not a tax invoice.',profile.M,y,9,font,COLORS.footer,lib);
- if(firm?.invoice_signatory_name)drawWrapped(page,'Authorised signatory: '+firm.invoice_signatory_name,profile.M,y-25,profile.CW,8.5,font,COLORS.ink,lib);
+ placeText(sheet,'This receipt confirms money received. It is not a tax invoice.',profile.M,y,9,font,COLORS.footer,lib);
+ if(firm?.invoice_signatory_name)drawWrapped(sheet,'Authorised signatory: '+firm.invoice_signatory_name,profile.M,y-25,profile.CW,8.5,font,COLORS.ink,lib);
  drawFooter(pages,profile,lib,'Thank you for your payment.');
  return doc.save({useObjectStreams:false});
 }

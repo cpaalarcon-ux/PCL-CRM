@@ -5,6 +5,7 @@ const {default:ExcelJS}=await import('exceljs');
 const {checkPriorBilling,clientKey,PRIOR_COLUMNS}=await import('../supabase/functions/staff-workspace-v12/prior-billing-rules.mjs');
 const {priorBillingAction,priorBillingStage}=await import('../supabase/functions/staff-workspace-v12/prior-billing-actions.ts');
 const {suiteAction,setPdfLib}=await import('../supabase/functions/staff-workspace-v12/suite-actions.ts');
+const {clientAccountAction}=await import('../supabase/functions/staff-workspace-v12/client-account-actions.ts');
 const {areaForStaffAction}=await import('../supabase/functions/staff-workspace-v12/staff-access-control.mjs');
 const H=PRIOR_COLUMNS,line=(o)=>H.map(h=>o[h]??''),rowsOf=list=>list.map((o,i)=>({row:i+2,values:o}));
 const L=(kind,reference,client_name,total,extra={})=>({kind,reference,client_name,firm_code:kind==='Payment'?'':'PBQA',document_date:'2026-10-01',due_date:kind==='Invoice'?'2026-10-15':'',amount_before_vat:kind==='Payment'?'':Math.round(total/1.16*100)/100,vat:kind==='Payment'?'':Math.round((total-Math.round(total/1.16*100)/100)*100)/100,total,amount_still_due:'',previous_status:kind==='Payment'?'Reconciled':'Posted',reverses_invoice:'',method:kind==='Payment'?'Bank':'',...extra});
@@ -117,7 +118,8 @@ test('billing from the previous system: checked, staged by Finance, approved by 
  await assert.rejects(()=>receipt('MANAGER',inv1.doc_id,600.01),/Only 600.00 is still owed/);const r2=await receipt('MANAGER',inv1.doc_id,600);
  view=await act('MANAGER',{action:'prior_billing_client',client_id:C});assert.equal(view.totals.outstanding,0);assert.equal(view.totals.received_here,1600);
  const reverse=(role,rid,reason)=>act(role,{action:'prior_receipt_reverse',receipt_id:rid,reason,request_id:id()});
- await assert.rejects(()=>reverse('MANAGER',r2.receipt_id,'short'),/at least 10 characters/);const rv=await reverse('MANAGER',r2.receipt_id,'Bank returned the transfer');
+ await assert.rejects(()=>reverse('MANAGER',r2.receipt_id,'short'),/at least 10 characters/);const asked=await reverse('MANAGER',r2.receipt_id,'Bank returned the transfer');assert.equal(asked.requested,true,'a Manager asks and a Partner approves');
+ const rv=await as('PARTNER',a=>clientAccountAction(tx,a,{action:'billing_request_decide',approval_id:asked.approval_id,decision:'Approve'}));
  await assert.rejects(()=>reverse('MANAGER',r2.receipt_id,'Trying to reverse it twice'),/already reversed/);await assert.rejects(()=>reverse('MANAGER',rv.receipt_id,'Reversing the reversal itself'),/cannot itself be reversed/);
  view=await act('MANAGER',{action:'prior_billing_client',client_id:C});assert.equal(view.totals.outstanding,600);assert.equal(view.receipts.length,3);
  // Finance & Billing lists read every previous-system document and receipt in one call, with the client's name.

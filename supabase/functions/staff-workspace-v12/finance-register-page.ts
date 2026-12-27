@@ -42,14 +42,20 @@ export async function readFinanceRegisterPage(tx:any, {
     p.amount,case when ${invoiceReferences} then i.invoice_number end related_reference,p.method description,p.reference extra,'erp' origin,null::uuid source_id
    from erp_private.payments p left join erp_private.clients cl using(client_id)
    left join erp_private.invoices i using(invoice_id)
-   where ${belongs(tx`p.firm_id`,tx`p.client_id`,tx`p.project_id`)}
+   where (p.client_receipt_id is null or ${project}::uuid is not null) and ${belongs(tx`p.firm_id`,tx`p.client_id`,tx`p.project_id`)}
    union all
    select r.receipt_id,r.payment_date,r.receipt_number,r.client_id,r.firm_id,cl.company_name,
     case when r.reverses_id is not null then 'Reversal'
          when exists(select 1 from erp_private.prior_billing_receipts x where x.reverses_id=r.receipt_id) then 'Reversed' else 'Received' end,
     r.amount,d.reference,r.method,r.reference,'historical_receipt',r.doc_id
    from erp_private.prior_billing_receipts r join erp_private.prior_billing_documents d using(doc_id)
-   join erp_private.clients cl on cl.client_id=r.client_id where ${previous} and ${belongs(tx`r.firm_id`,tx`r.client_id`)}
+   join erp_private.clients cl on cl.client_id=r.client_id where ${previous} and r.client_receipt_id is null and ${belongs(tx`r.firm_id`,tx`r.client_id`)}
+   union all
+   select r.client_receipt_id,r.received_date,r.receipt_number,r.client_id,r.firm_id,case when ${names} then cl.company_name end,case when r.reversed_on is null then 'Received' else 'Reversed' end,r.amount,
+    case when ${invoiceReferences} then (select string_agg(x.ref,', ' order by x.ref) from (select i.invoice_number ref from erp_private.payments p join erp_private.invoices i using(invoice_id) where p.client_receipt_id=r.client_receipt_id and p.reverses_id is null
+     union all select d.reference from erp_private.prior_billing_receipts q join erp_private.prior_billing_documents d using(doc_id) where q.client_receipt_id=r.client_receipt_id and q.reverses_id is null) x) end,
+    r.method,coalesce(r.evidence_reference,'Document on file'),'client_receipt',null::uuid
+   from erp_private.client_receipts r left join erp_private.clients cl using(client_id) where ${belongs(tx`r.firm_id`,tx`r.client_id`)}
    union all
    select d.doc_id,d.doc_date,d.reference,d.client_id,d.firm_id,cl.company_name,'Received',
     d.total_amount,null,d.method,null,'historical',d.doc_id

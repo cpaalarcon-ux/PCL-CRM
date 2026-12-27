@@ -60,6 +60,8 @@ test('Invoices are locked to 16% VAT, disbursements carry none, and the database
  const old=id();await tx`insert into erp_private.invoices(invoice_id,request_id,project_id,client_id,firm_id,invoice_number,description,invoice_date,due_date,lines,net_amount,vat_amount,status,created_by,posted_by,posted_at) values(${old},${id()},${P},${C},${F},'INV/OLD/1','Old',${'2025-01-05'},${'2025-01-20'},${tx.json([{description:'Old',quantity:1,unit_price:1000,vat_rate:8,net:1000,vat:80,total:1080}])}::jsonb,1000,80,'Posted',${actors.PARTNER.staff_id},${actors.PARTNER.staff_id},now())`;
  await db.exec(`alter table erp_private.invoices enable trigger invoice_vat_guard`);
  assert.equal((await as('PARTNER',()=>suiteRead(tx))).invoices.find(i=>i.invoice_id===old).lines[0].vat_rate,8,'the old rate is still shown');
+ await assert.rejects(()=>tx`update erp_private.invoices set status='Void',void_reason='Fictional correction' where invoice_id=${old}`,/Partner approves the cancellation/);
+ await tx`insert into erp_private.billing_approvals(request_id,kind,client_id,firm_id,target_id,target_label,amount,reason,status,requested_by,decided_by,decided_at,override_reason) values(${id()},'Invoice cancellation',${C},${F},${old},'INV/OLD/1',0,'Fictional correction','Approved',${actors.PARTNER.staff_id},${actors.PARTNER.staff_id},now(),'Fictional correction')`;
  await tx`update erp_private.invoices set status='Void',void_reason='Fictional correction' where invoice_id=${old}`;
  assert.equal((await tx`select status from erp_private.invoices where invoice_id=${old}`)[0].status,'Void');
  await assert.rejects(()=>tx`update erp_private.invoices set net_amount=net_amount+1 where invoice_id=${a.invoice_id}`,/immutable|VATable at 16%/,'a posted invoice still cannot be edited');
