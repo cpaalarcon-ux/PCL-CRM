@@ -32,7 +32,7 @@ test('Who can do what: ranked, a Partner never below a Manager, the viewer is ma
   for(let i=1;i<4;i++)assert.ok(rank(r.who[i-1])>=rank(r.who[i])||r.what.startsWith('Issue a client letter'),'ranked down the table: '+r.what);
  }
  const taxRow=L.RIGHTS_ROWS.flatMap(g=>g.rows).find(r=>/VAT, withholding tax and excise/.test(r.what));
- assert.match(taxRow.who[0],/^Yes/);assert.match(taxRow.who[1],/Tax Manager/);assert.equal(taxRow.who[2],'—');
+ assert.match(taxRow.who[0],/^Yes/);assert.match(taxRow.who[1],/named as a Tax Lead/);assert.equal(taxRow.who[2],'—');
  const html=L.rightsView({me:'PARTNER'});
  assert.match(html,/id="rightsTable"/);assert.match(html,/Engagement Partner<small> \(you\)<\/small>/);assert.match(html,/never approves it/);
  assert.doesNotMatch(L.rightsView({me:'ADMIN'}),/\(you\)/);
