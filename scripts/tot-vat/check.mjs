@@ -77,7 +77,8 @@ const file=async(name,rows)=>{const b=new X.Workbook(),s=b.addWorksheet('Daily r
 const days=Array.from({length:25},(_,i)=>`2026-11-${String(i+1).padStart(2,'0')}`);
 const sales=await file('Kilele daily sales November 2026.xlsx',[['Date','Gross sales'],...days.map(d=>[d,20000])]),buys=await file('Kilele daily purchases November 2026.xlsx',[['Date','Purchases'],...days.map(d=>[d,12000])]);
 // Turnover tax case, November: 25 days x 20,000 = 500,000; 1.5% = 7,500
-const START='2026-11-01',END='2026-11-30',make=async kind=>(process.env['R_'+kind])||(await call('ASSISTANT','tax_create',{project_id:pid,kind,starts_on:START,ends_on:END,kra_due_date:'2026-12-20',itax_confirmed:true})).case_id;
+const START='2026-11-01',END='2026-11-30',make=async kind=>(process.env['R_'+kind])||(await call('ASSISTANT','tax_create',{project_id:pid,kind,starts_on:START,ends_on:END})).case_id;
+for(const kind of ['TOT','VAT'])await call('MANAGER','due_date_confirm',{project_id:pid,kind,starts_on:START,ends_on:END,kra_due_date:'2026-12-20',itax_confirmed:true}).catch(e=>console.log(e.message));
 const tot=await make('TOT'),vat=await make('VAT');console.log('cases',tot,vat);rec('Turnover tax and VAT returns open side by side for the same month',tot!==vat);
 const read=async(r,id)=>(await call(r,'tax_read',{case_id:id})).case,look=async(id,inputs,doc)=>call('ASSISTANT','tax_preview',{case_id:id,revision:(await read('ASSISTANT',id)).revision,inputs,source_document_id:doc});
 const has=(p,re)=>p.issues.some(i=>re.test(i)),LEGAL=/pending Tax Lead legal confirmation/;
