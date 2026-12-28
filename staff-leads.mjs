@@ -1,3 +1,4 @@
+import {siblingTabs} from './staff-section-front.mjs?v=20261228-v1';
 export function createLeadsUI(ctx){
  const {esc,field,select,form,modal,notice,badge,shortDate,firmName,clientName}=ctx;
  const d=()=>ctx.data(),modern=()=>typeof ctx.readPage==='function'&&Array.isArray(d()?.workspace_sections),stages=['New Lead','Contacted','Scoping & KYC','Proposal Sent','Negotiation','Accepted','Lost','Converted'];
@@ -46,7 +47,7 @@ export function createLeadsUI(ctx){
   const ready=paged&&cached?.key===currentKey()&&!cached.error,counts=ready?cached.counts:null;
   const pager=ready?`<nav class="actions" aria-label="Lead pages"><button type="button" data-lead="previous" ${page===0?'disabled':''}>Previous</button><span id="leadPageSummary" role="status">${cached.total?Math.min(page*25+1,cached.total):0}–${Math.min(page*25+rows.length,cached.total)} of ${cached.total} leads</span><button type="button" data-lead="next" ${cached.has_more?'':'disabled'}>Next</button></nav>`:paged?(cached?.key===currentKey()&&cached.error?`<p role="alert">${esc(cached.error)}</p>${btn('retry','Retry lead page')}`:'<p role="status">Loading leads…</p>'):'';
   return `<section class="card"><div class="section-head"><h2>Leads & Pipeline</h2><div class="actions">${btn('new','+ New lead')}${btn('public','+ Public source')}</div></div>
-   <div class="actions subnav">${['Inbox','All',...stages.slice(1),'Archived'].map(s=>`<button data-lead="filter" data-id="${esc(s)}" aria-pressed="${s===stage}" class="${s===stage?'primary':''}">${esc(stageLabel(s))} (${paged?(counts?counts[s]||0:'…'):scoped.filter(x=>match(x,s)).length})</button>`).join('')}</div>
+   <div class="actions subnav">${siblingTabs('leads',stage,['Inbox','All',...stages.slice(1),'Archived']).map(s=>`<button data-lead="filter" data-id="${esc(s)}" aria-pressed="${s===stage}" class="${s===stage?'primary':''}">${esc(stageLabel(s))} (${paged?(counts?counts[s]||0:'…'):scoped.filter(x=>match(x,s)).length})</button>`).join('')}</div>
    <input id="${paged?'leadSearch':'search'}" class="search" aria-label="Search leads" placeholder="Search company, contact, source or PIN" value="${paged?esc(query):''}">
    <div class="scroll"><table data-views="Stage / qualification"><thead><tr><th>Company / contact</th><th>Firm / service</th><th>Source</th><th>Stage / qualification</th><th>Follow-up</th><th>Action</th></tr></thead><tbody>
    ${rows.map(x=>`<tr data-search="${esc([x.company_name,x.contact_name,x.kra_pin,x.public_source_reference,x.public_source_url].join(' ').toLowerCase())}">
@@ -207,5 +208,5 @@ export function createLeadsUI(ctx){
   const next=event.target.value.trim().slice(0,150);clearTimeout(searchTimer);
   searchTimer=setTimeout(()=>{if(ctx.view?.()!=='leads'||next===query)return;query=next;resetPage();renderPage();},350);
  },{signal:life.signal});
- return {render,reset(){life.abort();clearTimeout(searchTimer);snapshot=null;cached=null;pending=null;query='';page=0;}};
+ return {render,stage:()=>stage,setStage(next){if(next===stage||!['Inbox','All',...stages.slice(1),'Archived'].includes(next))return;stage=next;query='';resetPage();},reset(){life.abort();clearTimeout(searchTimer);snapshot=null;cached=null;pending=null;query='';page=0;}};
 }
