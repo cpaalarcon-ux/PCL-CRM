@@ -47,6 +47,8 @@ const groups=[
  ['monthvat','projects','Purchase VAT confirmed in batches',staff,{view:['month_vat_read'],review:['month_vat_confirm']},{review:[...leaders,'SUPERVISOR']}],
  ['monthadjust','projects','Monthly adjustments and high-risk items',staff,{view:['month_adjust_read','month_adjust_template'],create:['month_adjust_save','month_adjust_upload'],edit:['month_adjust_stop'],review:['month_risk_answer']},{review:leaders}],
  ['linecorrect','projects','Corrections of one imported line',staff,{view:['month_correct_read'],create:['month_correct_request'],review:['month_correct_decide']}],
+ ['salesentry','projects','Typed weekly sales and withholding certificates',staff,{view:['sales_entry_read'],create:['sales_entry_save','sales_certificate_add'],edit:['sales_certificate_in_sales'],review:['sales_certificate_void']},{review:leaders}],
+ ['noactivity','projects','Periods with no transactions',staff,{view:['no_activity_read','no_activity_check'],create:['no_activity_prepare','no_activity_withdraw'],review:['no_activity_decide','no_activity_end']},{review:[...leaders,'SUPERVISOR']}],
  ['etimsweek','projects','Weekly eTIMS update',staff,{view:['etims_week_read'],create:['etims_week_check','etims_week_template','etims_week_filled'],edit:['etims_week_resolve'],review:['etims_week_approve']},{review:[...leaders,'SUPERVISOR']}],
  ['workpage','projects','Work page',staff,{view:['work_read','work_people','work_understanding'],create:['work_pull_request','work_pull_withdraw'],edit:['work_reassign','work_release'],review:['work_pull_decide']},{edit:[...leaders,'SUPERVISOR'],review:[...leaders,'SUPERVISOR']}],
  ['teamqueue','projects','Team queue',[...leaders,'SUPERVISOR'],{view:['team_queue_read'],edit:[]}],
