@@ -64,14 +64,14 @@ export function claimLedger(byMonth){
 const sumClaims=c=>c.reduce((n,x)=>n+x.claimed,0);
 
 function finding(rule,l,x){
- return {rule,title:RULES[rule],side:rule[0]==='S'?'Sales':'Purchases',id:`${rule}:${x.month}:${l.key}`,invoice:l.invoice_no||null,pin:l.party_pin||null,party:l.party_name||null,date:l.invoice_date||null,category:l.vat_category||null,
+ return {key:l.key,amend_month:null,rule,title:RULES[rule],side:rule[0]==='S'?'Sales':'Purchases',id:`${rule}:${x.month}:${l.key}`,invoice:l.invoice_no||null,pin:l.party_pin||null,party:l.party_name||null,date:l.invoice_date||null,category:l.vat_category||null,
   net:l.net==null?null:kes(l.net),vat:l.vat==null?null:kes(l.vat),first_seen:l.first_seen||null,inferred:false,severity:'Medium',output_vat:0,available:0,at_risk:0,reversal:0,limit:null,checkpoint:null,days_left:null,target_month:null,note:null,...x};
 }
 const extra=l=>[l.changed_from?`KRA now shows other amounts than the earlier file (net ${l.changed_from.net.toFixed(2)}, VAT ${l.changed_from.vat.toFixed(2)}).`:'',l.latest===false?'It is not in the latest KRA file. That alone does not prove it was cancelled.':'',l.several?'The file has several lines for this invoice, added together.':'',l.repeated?'The same line is in the file twice and is counted once.':''].filter(Boolean).join(' ')||null;
 
 // Sales of one month. lines: snapshotLines of B, C, D1 and E. filed: the effective return or null. books: the approved sales register by category {category:{net,vat}} or null where there is none.
 export function salesFindings({month,lines,filed,books=null,sectionsSeen=[]}){
- const out=[],matched={lines:0,late:0},add=(rule,l,x)=>out.push(finding(rule,l,{month,note:extra(l),...x}));
+ const out=[],matched={lines:0,late:0,keys:[]},add=(rule,l,x)=>out.push(finding(rule,l,{month,note:extra(l),...x}));
  const filedLines=filed?.sales?fold(filed.sales):null,byInvoice=new Map();
  if(filedLines)for(const l of filedLines.values())byInvoice.set(looseKey(l),[...(byInvoice.get(looseKey(l))||[]),l]);
  const used=new Set(),inferred=!!filed&&!filed.confirmed;
@@ -80,20 +80,22 @@ export function salesFindings({month,lines,filed,books=null,sectionsSeen=[]}){
   if(f){used.add(f.key);const dn=l.net-f.net,dv=l.vat-f.vat;
    if(Math.abs(dn)<=SAME&&Math.abs(dv)<=SAME){
     if(f.repeated&&!l.repeated){add('S05',l,{inferred,outcome:'Check the evidence',filed_net:kes(f.net),filed_vat:kes(f.vat),action:'The return lists this sale twice and KRA shows it once. Check whether it was declared twice.'});continue;}
-    matched.lines++;if(late)matched.late++;continue;}
+    matched.lines++;if(late)matched.late++;if(filed.confirmed)matched.keys.push({key:l.key,month:null});continue;}
    add('S05',l,{inferred,outcome:dv>SAME||dn>SAME?'Amend the return':'Check the evidence',severity:dv>SAME?'High':'Medium',output_vat:kes(Math.max(0,dv)),filed_net:kes(f.net),filed_vat:kes(f.vat),
     action:dv>SAME||dn>SAME?'KRA shows more than the return. Check the invoice, then prepare an amended return for this month.':'KRA shows less than the return. Check the invoice before any correction: KRA normally refuses a lower pre-filled sale.'});continue;}
   const other=(byInvoice.get(looseKey(l))||[]).find(x=>!lines.some(y=>y.key===x.key));
-  if(other){used.add(other.key);const dv=l.vat-other.vat;add('S05',l,{inferred,outcome:'Check the evidence',severity:dv>SAME?'High':'Medium',output_vat:kes(Math.max(0,dv)),filed_net:kes(other.net),filed_vat:kes(other.vat),action:`The return has this invoice as ${other.vat_category}, KRA has it as ${l.vat_category}. Confirm the right category, then decide on an amended return.`});continue;}
+  if(other){used.add(other.key);const dv=l.vat-other.vat;add('S05',l,{inferred,outcome:'Check the evidence',severity:dv>SAME?'High':'Medium',output_vat:kes(Math.max(0,dv)),filed_net:kes(other.net),filed_vat:kes(other.vat),filed_category:other.vat_category,action:`The return has this invoice as ${other.vat_category}, KRA has it as ${l.vat_category}. Confirm the right category, then decide on an amended return.`});continue;}
   if(credit){
    if(!filedLines&&!late)continue;
    add('S06',l,{inferred:inferred||!filedLines,outcome:'Check the evidence',action:`Check the credit note, its original invoice${l.original_invoice?` ${l.original_invoice}`:' (not named in the file)'} and its issue date. If it is valid and was missed, it belongs to the return of the month it was issued.`});continue;}
-  const lump=filed.sections?.[SECTION_OF_SALES[l.vat_category]];
+  const lump=filed.sections?.[SECTION_OF_SALES[l.vat_category]],section=SECTION_OF_SALES[l.vat_category];
+  // What is left of the filed total once the sales KRA already showed at filing are taken off, where the return has no invoice lines.
+  const rest=k=>kes(Math.max(0,cents(lump?.[k])-lines.filter(y=>y.vat_category===l.vat_category&&y.first_seen<=filed.filed_on).reduce((n,y)=>n+y[k],0)));
   if(!filedLines){
    // Only category totals are known. A line KRA already showed at filing is covered by the category check below.
-   if(late)add('S01',l,{inferred:true,outcome:'Check the evidence',severity:zero?'Low':'Medium',action:'KRA showed this sale after the return was filed, and Nexus has only the totals of that return. Check whether the sale was in the filed total. If it was not, amend this month.'});
+   if(late)add('S01',l,{lump:{section,net:rest('net'),vat:rest('vat')},inferred:true,outcome:'Check the evidence',severity:zero?'Low':'Medium',action:'KRA showed this sale after the return was filed, and Nexus has only the totals of that return. Check whether the sale was in the filed total. If it was not, amend this month.'});
    continue;}
-  if(lump&&Math.abs(cents(lump.lump_net))>SAME){add('S01',l,{inferred,outcome:'Check the evidence',severity:zero?'Low':'Medium',action:'This sale is not a line on the return, but the return has a lump sum in this category. Find the paper that shows whether it is in the lump sum. If it is not, amend this month.'});continue;}
+  if(lump&&Math.abs(cents(lump.lump_net))>SAME){add('S01',l,{lump:{section,net:kes(cents(lump.lump_net)),vat:kes(cents(lump.lump_vat))},inferred,outcome:'Check the evidence',severity:zero?'Low':'Medium',action:'This sale is not a line on the return, but the return has a lump sum in this category. Find the paper that shows whether it is in the lump sum. If it is not, amend this month.'});continue;}
   add(zero?'S07':'S02',l,{inferred,outcome:'Amend the return',severity:zero?'Medium':'High',output_vat:kes(l.vat),action:zero?'No VAT is due on this line, but the return left it out. Confirm the category and review an amended return for this month.':'Prepare an amended return for this month. Do not add the sale to the current month.'});
  }
  if(filedLines)for(const f of filedLines.values()){
@@ -102,12 +104,12 @@ export function salesFindings({month,lines,filed,books=null,sectionsSeen=[]}){
  for(const category of ['16%','8%','0%','Exempt']){
   const section=SECTION_OF_SALES[category],b=books?{net:cents(books[category]?.net),vat:cents(books[category]?.vat)}:null,here=lines.filter(l=>l.vat_category===category&&l.latest),k={net:here.reduce((n,l)=>n+l.net,0),vat:here.reduce((n,l)=>n+l.vat,0)};
   const total={key:'total:'+category,vat_category:category,party_name:'Category total'};
-  const row=(rule,x)=>out.push(finding(rule,{...total,net:x.net,vat:x.vat},{month,...x,net:kes(x.net),vat:kes(x.vat)}));
+  const row=(rule,x)=>out.push(finding(rule,{...total,key:`total:${x.basis}:${category}`,net:x.net,vat:x.vat},{month,...x,net:kes(x.net),vat:kes(x.vat)}));
   if(filed?.sections?.[section]!=null||filed&&b){const s=filed.sections?.[section]||{net:0,vat:0},fn=cents(s.net),fv=cents(s.vat);
-   if(b&&b.net-fn>SAME)row('S02',{net:b.net-fn,vat:b.vat-fv,inferred:true,outcome:'Check the evidence',severity:b.vat-fv>100?'High':'Medium',total:true,action:`The approved sales register is higher than the filed return by this amount. Find the sales that were left out. They may be the same invoices listed one by one.`});
-   if(!filedLines&&sectionsSeen.includes(section)&&k.net-fn>SAME)row('S02',{net:k.net-fn,vat:k.vat-fv,inferred:true,outcome:'Check the evidence',severity:k.vat-fv>100?'High':'Medium',total:true,action:'KRA shows more sales than the filed total. Record the filed return with its invoice lines to see which sales were left out.'});}
+   if(b&&b.net-fn>SAME)row('S02',{basis:'books',net:b.net-fn,vat:b.vat-fv,inferred:true,outcome:'Check the evidence',severity:b.vat-fv>100?'High':'Medium',total:true,action:`The approved sales register is higher than the filed return by this amount. Find the sales that were left out. They may be the same invoices listed one by one.`});
+   if(!filedLines&&sectionsSeen.includes(section)&&k.net-fn>SAME)row('S02',{basis:'kra',net:k.net-fn,vat:k.vat-fv,inferred:true,outcome:'Check the evidence',severity:k.vat-fv>100?'High':'Medium',total:true,action:'KRA shows more sales than the filed total. Record the filed return with its invoice lines to see which sales were left out.'});}
   if(b&&sectionsSeen.includes(section)){const d=k.net-b.net,dv=k.vat-b.vat;
-   if(Math.abs(d)>SAME)row(d>0?'S04':'S03',{net:Math.abs(d),vat:Math.abs(dv),inferred:false,outcome:'Check the evidence',severity:'Medium',total:true,action:d>0?'KRA shows more sales than the approved register. Check who made the sale, duplicates, the category and the date. Nothing is posted from here.':'The approved register is higher than KRA. All sales are still declared. Follow up the transmission separately.'});}
+   if(Math.abs(d)>SAME)row(d>0?'S04':'S03',{basis:'register',net:Math.abs(d),vat:Math.abs(dv),inferred:false,outcome:'Check the evidence',severity:'Medium',total:true,action:d>0?'KRA shows more sales than the approved register. Check who made the sale, duplicates, the category and the date. Nothing is posted from here.':'The approved register is higher than KRA. All sales are still declared. Follow up the transmission separately.'});}
  }
  return {findings:out,matched};
 }
@@ -115,7 +117,7 @@ export function salesFindings({month,lines,filed,books=null,sectionsSeen=[]}){
 // Purchases of one month. claims: claimLedger over every known return. books: Map of 'PIN|INVOICE' to recorded purchase lines {vat_category,decision,deductible_percentage}.
 // history: {gaps:[months without a return on record],next:first month not yet filed}. rule: the approved claim limit for a date, or null.
 export function purchaseFindings({month,lines,claims,books,historyFor,ruleFor,today,clientPin='',sectionsSeen=[],recorded=[]}){
- const out=[],matched={lines:0,late:0},none={lines:0};
+ const out=[],matched={lines:0,late:0,keys:[]},none={lines:0};
  const notes=new Map();for(const l of lines)if((l.document_type==='Credit note'||l.net<0)&&l.original_invoice&&!claims.has(l.key)){const k=`${up(l.party_pin)}|${up(purchaseReference(l.original_invoice))}|${l.vat_category}`;notes.set(k,(notes.get(k)||0)+Math.abs(l.vat));}
  const seen=new Set(),listed=new Set(lines.map(l=>l.key)),byNumber=new Map();
  for(const [k,list] of claims){const [pin,number,category]=k.split('|');byNumber.set(number,[...(byNumber.get(number)||[]),{k,pin,category,list}]);}
@@ -125,20 +127,20 @@ export function purchaseFindings({month,lines,claims,books,historyFor,ruleFor,to
   seen.add(looseKey(l));
   const add=(rule,x)=>out.push(finding(rule,l,{month,note:extra(l),...x}));
   if(!VAT_CATEGORIES.includes(l.vat_category)){none.lines++;continue;}
-  const past=claims.get(l.key)||[],claimed=sumClaims(past),where=past.map(c=>`${c.month} (${kes(c.claimed).toFixed(2)})`).join(', '),unsure=past.some(c=>!c.confirmed);
+  const past=claims.get(l.key)||[],claimed=sumClaims(past),where=past.map(c=>`${c.month} (${kes(c.claimed).toFixed(2)})`).join(', '),unsure=past.some(c=>!c.confirmed),settle=()=>{if(!unsure)matched.keys.push({key:l.key,month:past.at(-1)?.month||null});};
   if(l.document_type==='Credit note'||l.net<0){
-   if(past.length){matched.lines++;continue;}
+   if(past.length){matched.lines++;settle();continue;}
    const orig=l.original_invoice?claims.get(`${up(l.party_pin)}|${up(purchaseReference(l.original_invoice))}|${l.vat_category}`)||[]:[],was=sumClaims(orig),back=Math.min(Math.abs(l.vat),Math.max(0,was));
    add('P07',{outcome:was>0?'Reverse a claim':'Check the evidence',severity:was>0?'High':'Medium',inferred:orig.some(c=>!c.confirmed),reversal:kes(back),action:was>0?`The original invoice ${l.original_invoice} was claimed in ${orig.map(c=>c.month).join(', ')}. Reduce input VAT in the return of the month the credit note was received.`:`No claim of the original invoice${l.original_invoice?` ${l.original_invoice}`:''} is on record. KRA still expects the credit note on the return. ${l.original_invoice?'It is already taken off the amount left to claim.':'Find the original invoice.'}`});continue;}
-  if(claimed>l.vat+SAME){add('P02',{outcome:l.repeated?'Check the evidence':'Reverse a claim',severity:'High',inferred:unsure||!!l.repeated,reversal:kes(claimed-l.vat),action:`Claimed in ${where}, which is more than the VAT on the invoice. Review an amended return for the extra amount.`});continue;}
-  if(claimed>0&&claimed>=l.vat-SAME){matched.lines++;continue;}
+  if(claimed>l.vat+SAME){add('P02',{amend_month:past.at(-1).month,outcome:l.repeated?'Check the evidence':'Reverse a claim',severity:'High',inferred:unsure||!!l.repeated,reversal:kes(claimed-l.vat),action:`Claimed in ${where}, which is more than the VAT on the invoice. Review an amended return for the extra amount.`});continue;}
+  if(claimed>0&&claimed>=l.vat-SAME){matched.lines++;settle();continue;}
   if(!PIN.test(up(l.party_pin))||clientPin&&up(l.party_pin)===up(clientPin)){add('P04',{outcome:'On hold',at_risk:kes(l.vat-claimed),action:'The supplier PIN is missing, not valid or is the client\'s own PIN. Ask the supplier for a credit note and a correct invoice. Do not claim it.'});continue;}
   const dates=claimDates(l.invoice_date,ruleFor(l.invoice_date)),days=dates?daysBetween(today,dates.checkpoint):null,timing=dates?{limit:dates.limit,checkpoint:dates.checkpoint,days_left:days}:{};
   const record=books.get(looseKey(l))||[],mine=record.find(r=>r.vat_category===l.vat_category)||record[0];
   const excluded=mine?.decision==='Excluded',share=mine?.decision==='Eligible'?Number(mine.deductible_percentage??100):100;
   const eligible=Math.round((l.vat-(notes.get(l.key)||0))*share/100),left=Math.max(0,eligible-claimed),part=claimed>0?` ${kes(claimed).toFixed(2)} was already claimed in ${where}.`:'';
   if(excluded||mine?.decision==='Eligible'&&share===0){add('P05',{outcome:'On hold',severity:'Low',...timing,action:'The reviewer excluded this purchase from input VAT. No claim. Keep the invoice.'});continue;}
-  if(left<=SAME){matched.lines++;continue;}
+  if(left<=SAME){matched.lines++;settle();continue;}
   if(dates&&today>dates.limit){add('P06',{outcome:'Expired',severity:'High',at_risk:kes(left),...timing,action:`The ordinary limit passed on ${dates.limit}. No routine claim. Keep the invoice; the Tax Lead decides whether anything else is possible. Never change the invoice date.${part}`});continue;}
   if(!mine){add('P03',{outcome:'On hold',at_risk:kes(left),...timing,action:`KRA shows this invoice but Nexus does not. Get the supplier invoice and confirm that it is this client's business purchase, then record it.${part}`});continue;}
   if(mine.decision!=='Eligible'){add('P03',{outcome:'On hold',at_risk:kes(left),...timing,action:`The purchase is recorded but its VAT is not yet reviewed as eligible.${part}`});continue;}
@@ -163,7 +165,7 @@ export function purchaseFindings({month,lines,claims,books,historyFor,ruleFor,to
 // Claims of the same invoice in more than one month where no KRA file covers the invoice, so the total cannot be compared with the invoice itself.
 export function repeatedClaims(claims,known,details){
  const out=[];for(const [k,list] of claims){if(known.has(k))continue;const l=details.get(k);if(!l)continue;const total=sumClaims(list);if(total<=l.vat+SAME||l.vat<=0)continue;
-  out.push(finding('P02',l,{month:list[0].month,outcome:list.length>1?'Reverse a claim':'Check the evidence',severity:'High',inferred:list.some(c=>!c.confirmed),reversal:kes(total-l.vat),action:`Claimed in ${list.map(c=>`${c.month} (${kes(c.claimed).toFixed(2)})`).join(', ')}. Review an amended return for the extra amount.`}));}
+  out.push(finding('P02',l,{month:list[0].month,amend_month:list.at(-1).month,outcome:list.length>1?'Reverse a claim':'Check the evidence',severity:'High',inferred:list.some(c=>!c.confirmed),reversal:kes(total-l.vat),action:`Claimed in ${list.map(c=>`${c.month} (${kes(c.claimed).toFixed(2)})`).join(', ')}. Review an amended return for the extra amount.`}));}
  return out;
 }
 export const filedDetails=byMonth=>{const m=new Map();for(const r of byMonth.values())for(const [k,l] of fold(r.purchases||[]))if(!m.has(k)||Math.abs(l.vat)>Math.abs(m.get(k).vat))m.set(k,l);return m;};
@@ -200,6 +202,6 @@ export function buildReturn({parsed,lumps={},output_vat,input_vat,claim_percenta
 }
 const cell=v=>{let s=v==null?'':String(v);if(typeof v!=='number'&&/^[=+\-@\t\r]/.test(s))s="'"+s;return /[",\n\r]/.test(s)?'"'+s.replaceAll('"','""')+'"':s;};
 export function findingsCsv(client,findings){
- const head=['Client','Client PIN','Original period','Rule','Finding','Type','Invoice','Invoice date','PIN','Name','VAT category','Net KES','VAT KES','Filed net KES','Filed VAT KES','First seen in a KRA file','Extra output VAT KES','Proposed claim KES (not filed)','VAT on hold or at risk KES','Proposed reversal KES','Claim in return','KRA six months from invoice','Ordinary legal limit','Outcome','Urgency','Certainty','What to do','Note'];
- return [head,...findings.map(f=>[client.company_name,client.kra_pin,f.month,f.rule,f.title,f.side,f.invoice,f.date,f.pin,f.party,f.category,f.net,f.vat,f.filed_net,f.filed_vat,f.first_seen,f.output_vat,f.available,f.at_risk,f.reversal,f.target_month,f.checkpoint,f.limit,f.outcome,f.severity,f.inferred?'Inferred':'From a confirmed return or record',f.action,f.note])].map(r=>r.map(cell).join(',')).join('\r\n')+'\r\n';
+ const head=['Client','Client PIN','Original period','Rule','Finding','Type','Invoice','Invoice date','PIN','Name','VAT category','Net KES','VAT KES','Filed net KES','Filed VAT KES','First seen in a KRA file','Extra output VAT KES','Proposed claim KES (not filed)','VAT on hold or at risk KES','Proposed reversal KES','Claim in return','KRA six months from invoice','Ordinary legal limit','Outcome','Urgency','Certainty','What to do','Note','Case status','Case owner','Reserved for a claim KES (not filed)'];
+ return [head,...findings.map(f=>[client.company_name,client.kra_pin,f.month,f.rule,f.title,f.side,f.invoice,f.date,f.pin,f.party,f.category,f.net,f.vat,f.filed_net,f.filed_vat,f.first_seen,f.output_vat,f.available,f.at_risk,f.reversal,f.target_month,f.checkpoint,f.limit,f.outcome,f.severity,f.inferred?'Inferred':'From a confirmed return or record',f.action,f.note,f.case?.status,f.case?.owner,f.reserved])].map(r=>r.map(cell).join(',')).join('\r\n')+'\r\n';
 }
