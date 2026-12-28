@@ -117,8 +117,8 @@ export async function monthControl(tx:any,clientId:string,start:string,only:stri
    count(*) filter(where j.kind<>'Opening' and j.status<>'Posted' and j.journal_date between ${start}::date and ${ends}::date)::int waiting
   from erp_private.ledger_periods l left join erp_private.ledger_journals j using(period_id) where l.project_id=any(${ids}::uuid[]) and l.starts_on<=${ends}::date and l.ends_on>=${start}::date`;
  const imports=await tx`select kind,status,count(*)::int n from erp_private.period_imports where project_id=any(${ids}::uuid[]) and kind in ('Sales','Payroll') and status in ('Draft','Submitted','Returned','Confirmed') and starts_on<=${ends}::date and ends_on>=${start}::date group by kind,status`;
- const rows=await tx`select r.dataset,count(*)::int n,count(*) filter(where r.dataset<>'Bank' and r.dataset<>'Sales' and (r.route is null or r.account_code is null))::int unmapped,
-   count(*) filter(where r.dataset='Purchases' and r.normalized->>'vat_category'='Unconfirmed' and not (v.source_revision is not distinct from r.revision and coalesce(v.decision,'') in ('Eligible','Excluded') and coalesce(v.vat_rate_key,'')<>''))::int open_vat
+ const rows=await tx`select r.dataset,count(*)::int n,count(*) filter(where r.dataset<>'Bank' and r.dataset<>'Sales' and (r.route is null or r.account_code is null) and not erp_private.prior_year_settled(r.row_id))::int unmapped,
+   count(*) filter(where r.dataset='Purchases' and r.normalized->>'vat_category'='Unconfirmed' and not erp_private.prior_year_settled(r.row_id) and not (v.source_revision is not distinct from r.revision and coalesce(v.decision,'') in ('Eligible','Excluded') and coalesce(v.vat_rate_key,'')<>''))::int open_vat
   from erp_private.workbook_rows r join erp_private.workbook_batches b using(batch_id) left join erp_private.tax_row_reviews v on v.row_id=r.row_id
   where r.project_id=any(${ids}::uuid[]) and b.archived_at is null and not r.is_split_parent and r.dataset in ('Sales','Purchases','Expenditure','Non-eTIMS','Bank')
    and coalesce(nullif(r.normalized->>'date',''),b.period_start::text) between ${start} and ${ends} group by r.dataset`;

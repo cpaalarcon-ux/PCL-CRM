@@ -49,6 +49,15 @@ test('ended weeks close by themselves, and each open exception is in the next we
  assert.equal((await open()).find(x=>x.exception_id===mapped.exception_id).status,'Closed');
  await raw(()=>tx`update erp_private.workbook_rows set route=null,category_code=null,account_code=null where row_id=${noAccount}`);await refresh();
  const back=(await open()).find(x=>x.source_key===noAccount&&x.kind==='Line not mapped');assert.equal(back.exception_id,mapped.exception_id);assert.equal(back.exception_no,mapped.exception_no);assert.deepEqual((await story(back)).slice(-2),[['Closed',3,null],['Reopened',null,3]]);
+ // A credit note of the year before the opening balances, once approved, is settled: neither its account nor its VAT is open (20270306100000).
+ let prior;await raw(async()=>{prior=await line(buy,'Purchases',{date:'2026-10-06',amount:-90,vat:0,vat_category:'Unconfirmed',description:'Fictional credit note',party:'Fictional supplier',invoice:'CN-1'});});await refresh();
+ const ofPrior=async()=>(await open()).filter(x=>x.source_key===prior).map(x=>[x.kind,x.status]).sort();assert.deepEqual(await ofPrior(),[['Line not mapped','Open'],['VAT not confirmed','Open']]);
+ const held=async()=>(await over()).close.outstanding.join('; '),heldBefore=await held(),adj=id();
+ await tx`insert into erp_private.prior_period_adjustments(adjustment_id,client_id,project_id,row_id,voucher_ref,original_invoice,original_invoice_date,opening_date,treatment,net_in_opening_tb,reason,proposed_by) values(${adj},${C},${P},${prior},'CN-1','OLD-1','2025-11-04','2026-01-01','ALREADY_IN_OPENING_TB',true,'Fictional: already in the opening balances',${actors.MANAGER.staff_id})`;
+ await refresh();assert.deepEqual(await ofPrior(),[['Line not mapped','Open'],['VAT not confirmed','Open']],'a proposed adjustment settles nothing');
+ await tx`update erp_private.prior_period_adjustments set status='APPROVED',decided_by=${actors.PARTNER.staff_id},decided_at=now(),decision_reason='Fictional: agreed to the opening balances' where adjustment_id=${adj}`;
+ await refresh();assert.deepEqual(await ofPrior(),[['Line not mapped','Closed'],['VAT not confirmed','Closed']]);
+ const count=(s,re)=>Number(re.exec(s)?.[1]||0),heldAfter=await held();assert.equal(count(heldBefore,/(\d+) [^;]*line\(s\) not mapped/)-count(heldAfter,/(\d+) [^;]*line\(s\) not mapped/),1,heldBefore+' | '+heldAfter);
  // No purchases in weeks 3 and 4: the Assistant explains it, and the weeks close. After week 4 the items sit in the month-end close, which still stops on them.
  for(const x of (await weeks()).slice(2))await q('ASSISTANT',`select erp_private.month_week_submit($1,'{"sales":"The fictional shop was closed","purchases":"The fictional shop was closed"}')`,x.task_id);
  assert.ok((await weeks()).every(x=>x.status==='Cleared'&&x.auto_closed));const end=await over();
