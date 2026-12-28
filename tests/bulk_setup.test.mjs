@@ -23,7 +23,7 @@ test('a run is checked as a whole first: a request-level problem stops it, a row
  // Payroll returns expand to one row per client and return, in the fixed order.
  const p=expandRun({operation:'PAYROLL_RETURNS',return_codes:['SHIF','NSSF','NSSF'],effective_from:'2026-01-01',note:' a  note ',rows:[{client_id:U(9)},{client_id:U(8)}]});
  assert.deepEqual(p.rows.map(x=>x.key),['NSSF','SHIF','NSSF','SHIF']);assert.equal(p.common.note,'a note');assert.deepEqual(p.common.return_codes,['NSSF','SHIF']);
- assert.equal(Object.keys(OPERATIONS).length,12);
+ assert.equal(Object.keys(OPERATIONS).length,13);
 });
 
 test('verdicts and the summary: every skipped row has a reason, and exceptions are listed apart',()=>{

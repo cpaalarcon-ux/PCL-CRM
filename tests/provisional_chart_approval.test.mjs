@@ -24,6 +24,14 @@ test('rules: the two chart runs need a real reason, a date and a check',()=>{
  assert.equal(expandRun({operation:'CHART_PROVISIONAL',provisional_reason:REASON,follow_up_on:'2027-01-20',rows}).rows.length,1);
 });
 
+test('tracking approved charts: the form, the date filter and the rules',()=>{
+ const cs=[{client_id:'a',company_name:'A',chart_untracked_approved_on:'2026-12-11'},{client_id:'b',company_name:'B',chart_untracked_approved_on:'2026-12-27'},{client_id:'c',company_name:'C',chart_untracked_approved_on:null}],ids=l=>l.map(c=>c.client_id);
+ assert.deepEqual(ids(ui.clientsFor(cs,'CHART_TRACK')),['a','b']);assert.deepEqual(ids(ui.clientsFor(cs,'CHART_TRACK','2026-12-27')),['b']);
+ assert.match(ui.clientRows(ui.clientsFor(cs,'CHART_TRACK')),/Chart approved on 2026-12-11/);
+ const p=ui.buildPayload({operation:'CHART_TRACK',selected:[{client_id:id()}],provisional_reason:REASON,follow_up_on:'2027-01-20'});assert.equal(expandRun(p).rows.length,1);
+ assert.match(expandRun({...p,provisional_reason:'short'}).problem,/20 to 1,000/);assert.match(expandRun({...p,follow_up_on:''}).problem,/date to follow up/);
+});
+
 test('report gate: a provisional chart is its own check and never hides or fails the month-end close',()=>{
  const g=reportGate({closeGaps:['CHART_PROVISIONAL: approved on 1 Jan 2027. Still outstanding: Verified KYC file.']});
  assert.equal(g.checks.find(c=>c.code==='MONTH_CLOSE').ok,true);const c=g.checks.find(x=>x.code==='CHART_FINAL');assert.equal(c.ok,false);assert.match(c.detail,/Verified KYC file/);assert.doesNotMatch(c.detail,/CHART_PROVISIONAL/);
@@ -128,4 +136,26 @@ test('provisional approval from end to end, with an individual audit trail',asyn
  const d=await one(`select version_id,revision from erp_private.client_chart_versions where client_id=$1 and status='Draft'`,B);
  const alone=await chart('MANAGER',{action:'v3_client_chart_review',version_id:d.version_id,revision:String(d.revision),status:'Approved',review_note:'Reviewed on its own screen',stock_gap_reason:'Waiting for the client'});assert.equal(alone.provisional,true);
  assert.equal((await one('select status from erp_private.client_chart_provisional where version_id=$1',d.version_id)).status,'Open');
+
+ // A chart approved before provisional approval existed: approved in the ordinary way, with details missing and no provisional record.
+ const T=id();await tx`insert into erp_private.clients(client_id,company_name,owner_staff_id,legal_entity_type,legal_structure,legal_subtype,entity_evidence,year_end_month,year_end_day,is_uat_fixture) values(${T},'UAT FICTIONAL SHOP DELTA LIMITED',${M},'Limited company','Limited Company','Private Limited Company','Fictional verified incorporation',12,31,true)`;
+ await tx`insert into erp_private.client_firm_links(client_id,firm_id) values(${T},${F})`;
+ await tx`insert into erp_private.client_activities(client_id,activity_code,is_primary,pack_code,activity_name,income_stream,effective_from,evidence,created_by) values(${T},'retail',true,'Retail','Retail shop','Business','2026-01-01','Fictional evidence',${M})`;
+ await bs('PARTNER',{action:'bulk_setup_apply',confirm:true,operation:'CHART_PROPOSE',effective_from:'2026-01-01',rows:rows([T])});
+ await db.exec('set session_replication_role=replica');await db.query(`update erp_private.client_chart_versions set status='Approved',reviewed_by=$2,reviewed_at='2026-12-27 20:40+00',review_note='Provisional chart approval, stock details to follow' where client_id=$1`,[T,M]);await db.exec('reset session_replication_role');
+ const track={operation:'CHART_TRACK',provisional_reason:'Approved by hand before provisional approval existed',follow_up_on:day(30),rows:rows([T,B])};
+ const listed=async()=>(await bs('MANAGER2',{action:'bulk_setup_options'})).clients.find(c=>c.client_id===T).chart_untracked_approved_on;
+ assert.equal(await listed(),'2026-12-27');
+ const tp=await bs('MANAGER2',{action:'bulk_setup_preview',...track});assert.equal(tp.summary.ready,1);assert.match(tp.results[0].note,/Stock update method.*Verified KYC file/);assert.match(tp.summary.exceptions[0].reason,/already has a provisional record/);
+ assert.equal((await one('select count(*)::int n from erp_private.client_chart_provisional where client_id=$1',T)).n,0,'the preview writes nothing');
+ await assert.rejects(()=>bs('ASSISTANT',{action:'bulk_setup_preview',...track}),/Manager or Partner/);
+ assert.match((await bs('MANAGER2',{action:'bulk_setup_preview',...track,follow_up_on:day(120)})).summary.exceptions[0].reason,/90 days/);
+ const before=await one('select * from erp_private.client_chart_versions where client_id=$1',T);
+ assert.equal((await bs('MANAGER2',{action:'bulk_setup_apply',confirm:true,...track})).summary.applied,1);
+ assert.deepEqual(await one('select * from erp_private.client_chart_versions where client_id=$1',T),before,'the approval itself is unchanged');
+ const rec=await one('select * from erp_private.client_chart_provisional where client_id=$1',T);
+ assert.equal(rec.approved_by,M);assert.equal(new Date(rec.approved_at).toISOString(),'2026-12-27T20:40:00.000Z');assert.equal(rec.status,'Open');
+ const evs=(await db.query('select event_type,actor_staff_id from erp_private.client_chart_provisional_events where client_id=$1',[T])).rows;assert.deepEqual(evs,[{event_type:'TRACKED_LATER',actor_staff_id:actors.MANAGER2.staff_id}]);
+ assert.equal(await listed(),null);
+ assert.match((await bs('MANAGER2',{action:'bulk_setup_preview',operation:'CHART_FINALISE',review_note:'Checked the records of each client',rows:rows([T])})).summary.exceptions[0].reason,/Still outstanding/);
 });

@@ -25,11 +25,11 @@ import {queueHtml as tasksQueueHtml,queueBody as tasksQueueBody,configurationHtm
 import {createReadinessQueue} from './staff-readiness-queue.mjs?v=1';
 import {bindListTransfer,listTransferHtml} from './staff-list-transfer.mjs?v=2';
 import {createClientChoicesUI} from './staff-client-choices.mjs?v=20261116-choices-v1';
-import {createBulkSetupUI} from './staff-bulk-setup.mjs?v=20261116-dates-v1&rev=20261119-nav&charts=20261128-v1&ops=20261128-v1&run=20261128-v2&batch=20261128-v1&clientqueue=20261130-v1&rule-based-preparation=1&assistant-routing=1&self-approval=1&provisional=1&project-draft=1';
+import {createBulkSetupUI} from './staff-bulk-setup.mjs?v=20261116-dates-v1&rev=20261119-nav&charts=20261128-v1&ops=20261128-v1&run=20261128-v2&batch=20261128-v1&clientqueue=20261130-v1&rule-based-preparation=1&assistant-routing=1&self-approval=1&provisional=1&project-draft=1&track=1';
 import {createOnboardingMatchUI} from './staff-onboarding-match.mjs?v=20261227-v1';
 import {createServiceCategoriesUI} from './staff-service-categories.mjs?v=20261116-dates-v1';
 import {nextSetupStep} from './staff-setup-order.mjs?v=20261119-stock-v1';
-import {booksPackHtml,booksGapBanner,approvalModalHtml,bindReasonGate,missingItems,chartProvisionalHtml,BOOKS_PACK_CONFIRM} from './staff-books-pack.mjs?v=20261119-stock-v1&provisional=1';
+import {booksPackHtml,booksGapBanner,approvalModalHtml,bindReasonGate,missingItems,chartProvisionalHtml,BOOKS_PACK_CONFIRM} from './staff-books-pack.mjs?v=20261119-stock-v1&provisional=1&track=1';
 import {SELF_APPROVAL_WARNING,SELF_APPROVAL_CONFIRM} from './staff-self-approval.mjs?v=20261215-v1';
 export function createImprovementUI(ctx){
  const {$,esc,field,select,form,modal,request,notice,shortDate,today,projectName}=ctx,d=()=>ctx.data(),me=()=>d().me,leader=()=>['PARTNER','MANAGER'].includes(me().category_code),reviewer=()=>['PARTNER','MANAGER','SUPERVISOR'].includes(me().category_code);
