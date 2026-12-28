@@ -777,7 +777,7 @@ try {
         stage='on-demand correspondence page';
         await goHome('correspondence');await openSection('communications');await loaded('communications');
         const callsBefore=workspaceReads;
-        for(const [tab,register] of [['Client Correspondence','correspondence'],['Letters','letters'],['Staff Support','support']]){
+        for(const [tab,register] of [['Client Correspondence','correspondence'],['Staff Support','support']]){
           const result=page.waitForResponse(r=>r.ok()&&r.url()===api&&r.request().method()==='POST'&&
             r.request().postDataJSON()?.kind==='communication_page'&&r.request().postDataJSON()?.register===register,{timeout:30000});
           await openTab('communications',tab,page.locator('[data-suite="comms-tab"][data-id='+JSON.stringify(tab)+']'));
@@ -785,8 +785,12 @@ try {
           if(data.page_size!==25||data.rows.length>25||data.register!==register)throw Error('Invalid communications page');
           await page.locator('[aria-label="Communications pages"]').waitFor({timeout:30000});
         }
+        const letters=page.waitForResponse(r=>r.ok()&&r.url()===api&&r.request().method()==='POST'&&r.request().postDataJSON()?.action==='correspondence_list',{timeout:30000});
+        await openTab('communications','Letters',page.locator('[data-suite="comms-tab"][data-id="Letters"]'));
+        const register=await (await letters).json();if(register.page_size!==25||register.rows.length>25)throw Error('Invalid letters page');
+        await page.locator('[aria-label="Letters pages"]').waitFor({timeout:30000});
         if(workspaceReads!==callsBefore)throw Error('Communications tabs reloaded the workspace');
-        console.log('PASS '+role+': correspondence, letters and support open their own bounded pages.');
+        console.log('PASS '+role+': correspondence and support open their own bounded pages.');
       }
       stage='on-demand filing pack page';
       if(views.includes('tax')){

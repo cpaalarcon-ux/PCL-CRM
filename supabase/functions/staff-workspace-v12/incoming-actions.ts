@@ -169,6 +169,8 @@ export async function incomingAction(tx:any,a:any,p:any):Promise<any>{
   for(const l of links){const d=docs.find((x:any)=>x.document_id===l.document_id);if(d)add(l.communication_id,d);}
   const events=comms.map((c:any)=>({kind:'Communication',id:c.communication_id,at:c.communication_date,created_at:c.created_at,reference:c.reference,channel:c.channel,direction:c.direction,sender_address:c.sender_address,
    title:c.subject,status:c.status,issued:c.issued,project_id:c.project_id,documents:(byComm.get(c.communication_id)||[]).map((d:any)=>({document_id:d.document_id,file_name:d.file_name,category:d.category}))}));
+  const letters=await tx`select letter_id,reference,version,subject,status,issued_at,project_id from erp_private.letters where client_id=${client} and issued_at is not null order by issued_at desc limit 200`;
+  for(const l of letters)events.push({kind:'Letter',id:l.letter_id,at:l.issued_at,created_at:l.issued_at,reference:l.version>1?`${l.reference} v${l.version}`:l.reference,channel:'Letter',direction:'Outgoing',sender_address:null,title:l.subject,status:l.status,issued:true,project_id:l.project_id,documents:[]} as any);
   const loose=docs.filter((d:any)=>!d.communication_id&&!links.some((l:any)=>l.document_id===d.document_id));
   for(const d of loose)events.push({kind:'Document',id:d.document_id,at:d.uploaded_at,created_at:d.uploaded_at,reference:null,channel:null,direction:null,sender_address:null,title:d.file_name,status:d.archived?'Archived':'Filed',
    issued:false,project_id:d.project_id,documents:[{document_id:d.document_id,file_name:d.file_name,category:d.category}],source_type:d.source_type,category:d.category,confidentiality:d.confidentiality} as any);

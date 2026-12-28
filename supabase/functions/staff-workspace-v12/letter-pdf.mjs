@@ -34,20 +34,23 @@ export async function letterPdf(l,{PDFDocument,StandardFonts,rgb}){
   const meta=[l.firm.physical_address,[l.firm.phone,l.firm.email].filter(Boolean).join(' · '),l.firm.kra_pin?'KRA PIN: '+l.firm.kra_pin:''].filter(Boolean);
   let hy=H-M-16;for(const m of meta){page.drawText(safe(m),{x:M,y:hy,size:8.5,font,color:grey});hy-=11;}
   page.drawLine({start:{x:M,y:hy-2},end:{x:W-M,y:hy-2},thickness:1,color:green});y=hy-24;};
- const footer=()=>{page.drawText(safe(`${l.reference} · Issued ${l.issued_on} from PCL Nexus · Page ${pageNo}`),{x:M,y:28,size:7.5,font,color:grey});};
+ // An official letter (l.verify) is printed, signed and uploaded again, so its footer cannot say that it was issued.
+ const footer=()=>{if(l.draft)page.drawText('DRAFT - NOT REVIEWED - DO NOT SEND',{x:M,y:42,size:10,font:bold,color:rgb(0.7,0.1,0.1)});
+  page.drawText(safe(l.verify?`${l.reference} · Version ${l.version} · Page ${pageNo}`:`${l.reference} · Issued ${l.issued_on} from PCL Nexus · Page ${pageNo}`),{x:M,y:28,size:7.5,font,color:grey});};
  const need=h=>{if(y-h<M+90){footer();page=doc.addPage([W,H]);pageNo++;header();}};
  const para=(t,size=10.5,f=font,gap=4)=>{for(const ln of wrap(f,size,t,text)){need(size+3);page.drawText(ln,{x:M,y,size,font:f});y-=size+3;}y-=gap;};
  header();
  para(`Reference: ${l.reference}`,10.5,bold,0);para(`Date: ${l.letter_date_text}`,10.5,font,10);
- para(`To: ${l.addressed_to}`,10.5,bold,0);if(l.attention)para(`Attention: ${l.attention}`,10.5,font,0);y-=10;
- para(l.subject,12.5,bold,6);para(`Purpose: ${l.purpose}`,10.5,font,8);
+ para(`To: ${l.addressed_to}`,10.5,bold,0);if(l.address)para(l.address,10.5,font,0);if(l.their_reference)para(`Your reference: ${l.their_reference}`,10.5,font,0);if(l.attention)para(`Attention: ${l.attention}`,10.5,font,0);y-=10;
+ para(l.subject,12.5,bold,6);if(!l.verify)para(`Purpose: ${l.purpose}`,10.5,font,8);
  for(const p of String(l.details||'').split(/\n{2,}/))para(p,10.5,font,8);
- need(110);y-=14;para(l.signatory_name,10.5,bold,0);if(l.signatory_role)para(l.signatory_role,10,font,0);para(l.firm.legal_name,10,font,0);
+ need(l.verify?170:110);y-=l.verify?64:14;para(l.signatory_name,10.5,bold,0);if(l.signatory_role)para(l.signatory_role,10,font,0);para(l.firm.legal_name,10,font,0);
  // Letter-details QR, bottom right of the last page.
  const m=qrMatrix(l.qr_text),cell=2.2,size=m.length*cell,qx=W-M-size,qy=M+10;
  page.drawRectangle({x:qx-6,y:qy-6,width:size+12,height:size+12,color:rgb(1,1,1)});
  m.forEach((row,r)=>row.forEach((dark,c)=>{if(dark)page.drawRectangle({x:qx+c*cell,y:qy+size-(r+1)*cell,width:cell,height:cell,color:rgb(0,0,0)});}));
- page.drawText('Scan for letter details',{x:qx,y:qy-16,size:7,font,color:grey});
+ if(l.verify){page.drawText(safe(l.reference),{x:qx,y:qy-15,size:7,font:bold,color:grey});page.drawText(safe('Scan to verify at '+l.verify),{x:Math.min(qx,W-M-font.widthOfTextAtSize(safe('Scan to verify at '+l.verify),6.5)),y:qy-24,size:6.5,font,color:grey});}
+ else page.drawText('Scan for letter details',{x:qx,y:qy-16,size:7,font,color:grey});
  footer();
  return await doc.save({useObjectStreams:false});
 }

@@ -603,15 +603,8 @@ export async function suiteAction(tx:any,a:any,p:any):Promise<any>{
  if(p.action==='communication_issue'||p.action==='communication_letter_pdf'){
   const c=one(await tx`select * from erp_private.communications where communication_id=${uuid(p.communication_id)} and deleted_at is null for update`);
   if(c.channel!=='Letter')fail(400,'Only letters are issued on the letterhead.');
-  if(p.action==='communication_issue'){
-   current(c,p);if(c.issued_at)fail(409,'This letter is already issued. Download the issued PDF.');
-   if(a.staff_id!==c.signatory_id&&a.category_code!=='PARTNER')fail(403,'Only the named signatory or an Engagement Partner can issue this letter.');
-   if(!String(c.details||'').trim()||!String(c.subject||'').trim())fail(400,'Complete the subject and letter body before issuing.');
-   const issuedAt=(await tx`select date_trunc('second',now()) t`)[0].t,file=await issuedLetter(tx,{...c,issued_at:issuedAt});
-   await tx`update erp_private.communications set issued_at=${issuedAt},issued_by=${a.staff_id},issued_sha256=${file.sha256},status=case when status='Open' then 'Waiting' else status end where communication_id=${c.communication_id}`;
-   await tx`insert into erp_private.audit_events(actor_auth_id,database_role,table_name,action,record_key,after_values) values(${a.auth_user_id},current_user,'communications','LETTER_ISSUED',${c.communication_id},${tx.json({reference:c.reference,sha256:file.sha256})})`;
-   return file;
-  }
+  // The signed PDF is now stored at issue (letters-actions.ts). This older route rebuilt the PDF at each download, so it issues nothing new.
+  if(p.action==='communication_issue')fail(410,'Prepare and issue letters in Communications, Letters. The signed PDF is stored there.');
   if(!c.issued_at)fail(400,'Issue the letter before downloading the letterhead PDF.');
   const file=await issuedLetter(tx,c);if(file.sha256!==c.issued_sha256)fail(409,'The issued letter could not be reproduced exactly. Do not send a new copy; ask the Engagement Partner to review the record history.');
   await tx`insert into erp_private.audit_events(actor_auth_id,database_role,table_name,action,record_key,after_values) values(${a.auth_user_id},current_user,'communications','LETTER_DOWNLOADED',${c.communication_id},${tx.json({sha256:file.sha256})})`;
@@ -629,6 +622,7 @@ export async function suiteAction(tx:any,a:any,p:any):Promise<any>{
   if(vals.channel!=='Internal note'){const [g]=await tx`select erp_private.comm_external_allowed(${cid}::uuid) ok`;if(!g.ok)fail(403,'External client communications are locked for you on this client. You can record an internal note instead, or ask a Supervisor, Manager or Partner.');}
   if(p.communication_id){const old=one(await tx`select * from erp_private.communications where communication_id=${uuid(p.communication_id)} for update`);current(old,p);if(old.issued_at)fail(409,'This letter has been issued and is locked. Record a new letter for any change.');if(old.client_id!==cid||old.firm_id!==firm||old.project_id!==pid)fail(400,'Create another communication to change its client or firm.');
    await tx`update erp_private.communications set subject=${vals.subject},purpose=${vals.purpose},details=${vals.details},channel=${vals.channel},direction=${vals.direction},sender_address=${vals.sender},communication_date=${when},followup_date=${vals.followup},meeting_link=${vals.link},status=${vals.status},signatory_id=${signatory},contact_id=${contact} where communication_id=${old.communication_id}`;return {ok:true};}
+  if(vals.channel==='Letter'&&vals.direction!=='Incoming')fail(400,'Record a letter you received here, as Incoming. Prepare outgoing letters in Communications, Letters.');
   const rid=uuid(p.request_id),exists=await tx`select communication_id from erp_private.communications where request_id=${rid}`;if(exists.length)return exists[0];
   const ref=await nextNumber(tx,firm,'COM',when);return one(await tx`insert into erp_private.communications(request_id,reference,client_id,firm_id,project_id,contact_id,channel,direction,sender_address,subject,purpose,details,communication_date,followup_date,meeting_link,signatory_id,owner_id,status)
    values(${rid},${ref},${cid},${firm},${pid},${contact},${vals.channel},${vals.direction},${vals.sender},${vals.subject},${vals.purpose},${vals.details},${when},${vals.followup},${vals.link},${signatory},${a.staff_id},${vals.status}) returning communication_id,reference`);

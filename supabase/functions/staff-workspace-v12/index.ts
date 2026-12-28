@@ -85,6 +85,7 @@ import {taxInstalmentAction} from './tax-instalment-actions.ts';
 import {workspaceAction} from './workspace-actions.ts';
 import {workbookAction} from './workbook-actions.ts';
 import {suiteRead,suiteAction,setPdfLib} from './suite-actions.ts';
+import {lettersAction,uploadLetterPdf,verifyLetter} from './letters-actions.ts';
 import * as PDFLib from 'pdf-lib';
 setPdfLib(PDFLib);
 setPhysicalPdfLib(PDFLib);
@@ -1045,6 +1046,7 @@ async function action(id:any,p:any){
   const push=await pushAction(tx,a,p,PUSH);if(push!==undefined)return push;
   if(p.action==='social_badge')return socialUnreadBadge(tx);
   const social=await socialAction(tx,a,p);if(social!==undefined)return social;
+  const letters=await lettersAction(tx,a,p,{storage:admin.storage.from(BUCKET),site:SITE_ORIGIN,release:release.commit||release.build});if(letters!==undefined)return letters;
   let discussionAreas:Promise<string[]>|undefined;
   const discussion=await discussionAction(tx,a,p,async area=>{
    if(!staffAreaCanUse(a.category_code,await (discussionAreas??=restrictedAreas(tx,a.staff_id)),area))return false;
@@ -1347,6 +1349,14 @@ Deno.serve(async(req:Request)=>{
    if(req.headers.get('x-erp-upload-kind')==='lead_document'){const form=await req.formData(),stored:string[]=[];await bucket();try{const result=await scoped(id,async(tx,a)=>{await requireStaffArea(tx,a,'leads');await requireActionRight(tx,a,{action:'lead_document_upload'});return leadDocumentUpload(tx,a,form,admin.storage.from(BUCKET),sha,stored);});return new Response(JSON.stringify(result),{headers});}catch(e){if(stored.length)await admin.storage.from(BUCKET).remove(stored);throw e;}}
    if(req.headers.get('x-erp-upload-kind')==='forensic'){const result=await forensicUpload(req,id);return new Response(JSON.stringify(result),{headers});}
    if(req.headers.get('x-erp-upload-kind')==='incoming'){const result=await incomingUpload(req,id);return new Response(JSON.stringify(result),{headers});}
+   if(req.headers.get('x-erp-upload-kind')==='official_letter'){
+    const form=await req.formData(),kept:string[]=[];await bucket();
+    try{
+     const result:any=await scoped(id,async(tx,a)=>{await requireStaffArea(tx,a,'communications');await requireActionRight(tx,a,{action:'correspondence_upload'});return uploadLetterPdf(tx,a,form,admin.storage.from(BUCKET),req.headers.get('user-agent')||'',kept);});
+     if(result.letter_refused)fail(403,result.letter_refused);
+     return new Response(JSON.stringify(result),{headers});
+    }catch(e){if(kept.length)await admin.storage.from(BUCKET).remove(kept);throw e;}
+   }
    if(req.headers.get('x-erp-upload-kind')==='messenger'){
     const file=await readAttachmentUpload(await req.formData()),digest=await sha(file.bytes);
     await limit('messenger-upload:'+id.claims.sub,60);
@@ -1393,6 +1403,11 @@ Deno.serve(async(req:Request)=>{
   // When deployed from a pinned GitHub commit, the module URL carries that commit.
   if(p.action==='release_info')result={function:'staff-workspace-v12',build:release.build,commit:release.commit||(import.meta.url.match(/\/([0-9a-f]{40})\//)||[])[1]||null,partner_email_recovery:!!PARTNER_RECOVERY};
   else if(p.action==='login')result=await signIn(p,networkAddress(req.headers));
+  // The public check of a printed letter: a code and nothing else. Its own limit per network address, and every check is recorded.
+  else if(p.action==='letter_verify'){
+   const visitor=networkAddress(req.headers);await limit('letter-verify:'+visitor,40,sql,'Too many checks from this connection. Wait 15 minutes, or call the firm.');
+   result=await verifyLetter(sql,p,await sha('letter-visitor:'+visitor));
+  }
   else if(p.action==='setup')result=await setup(p);
   else if(p.action==='setup_status')result=await setupStatus(p);
   else if(p.action==='request_partner_recovery')result=requestPartnerRecovery(p);
@@ -1444,6 +1459,9 @@ Deno.serve(async(req:Request)=>{
     return new Response(file.blob,{headers:h});
    }
    result=await (trace?trace.measure('action_total',()=>action(id,p)):action(id,p));
+   // Refused and recorded: the entry is saved before the refusal is returned.
+   if(result?.letter_refused)fail(403,result.letter_refused);
+   if(result?.integrity_failed)fail(409,result.error);
    if(['discussion_send','discussion_request_review'].includes(p.action)&&!result?.duplicate)sendQueuedPushes();
   }
   const serializationStarted=performance.now(),responseBody=JSON.stringify(result);
