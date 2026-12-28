@@ -1,30 +1,38 @@
 name: Staging server check
 
-# Checks files and staff logins on shared staging with fictional accounts. It deploys nothing and never uses production.
-# Run it from the Actions tab after a change to the server's keys or file storage. It also runs when a pull request changes the check itself.
+# Branch version: turnover tax and VAT check with one made-up client, on shared staging only. Started by hand; it deploys nothing and never uses production.
 on:
   workflow_dispatch:
-  pull_request:
-    branches:
-      - main
-    paths:
-      - scripts/staging-server-check.mjs
-      - .github/workflows/staging-server-check.yml
+    inputs:
+      mode:
+        description: check (saves nothing) or run (saves the made-up client)
+        required: true
+        default: check
 
 permissions:
   contents: read
 
-# Waits for a staging deployment to finish, so the server is not replaced half-way through.
 concurrency:
   group: staging-backend-deploy
   cancel-in-progress: false
 
 jobs:
   server:
-    name: Staging server check
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    name: Turnover tax and VAT check
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
+    env:
+      MODE: ${{ inputs.mode }}
+      M_API: https://yfjiculexbzpkvtapudk.supabase.co/functions/v1/staff-workspace-v12
+      M_ORIGIN: https://uat-staging-candidate.pcl-crm.pages.dev
+      UAT_PARTNER_LOGIN: ${{ secrets.UAT_PARTNER_LOGIN }}
+      UAT_PARTNER_PASSWORD: ${{ secrets.UAT_PARTNER_PASSWORD }}
+      UAT_SUPERVISOR_LOGIN: ${{ secrets.UAT_SUPERVISOR_LOGIN }}
+      UAT_SUPERVISOR_PASSWORD: ${{ secrets.UAT_SUPERVISOR_PASSWORD }}
+      UAT_MANAGER_LOGIN: ${{ secrets.UAT_MANAGER_LOGIN }}
+      UAT_MANAGER_PASSWORD: ${{ secrets.UAT_MANAGER_PASSWORD }}
+      UAT_ASSISTANT_LOGIN: ${{ secrets.UAT_ASSISTANT_LOGIN }}
+      UAT_ASSISTANT_PASSWORD: ${{ secrets.UAT_ASSISTANT_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -32,12 +40,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Check files and staff logins on staging
-        env:
-          UAT_PARTNER_LOGIN: ${{ secrets.UAT_PARTNER_LOGIN }}
-          UAT_PARTNER_PASSWORD: ${{ secrets.UAT_PARTNER_PASSWORD }}
-          UAT_SUPERVISOR_LOGIN: ${{ secrets.UAT_SUPERVISOR_LOGIN }}
-          UAT_SUPERVISOR_PASSWORD: ${{ secrets.UAT_SUPERVISOR_PASSWORD }}
-          UAT_MANAGER_LOGIN: ${{ secrets.UAT_MANAGER_LOGIN }}
-          UAT_MANAGER_PASSWORD: ${{ secrets.UAT_MANAGER_PASSWORD }}
-        run: node scripts/staging-server-check.mjs
+      - run: npm ci
+      - run: |
+          export M_KEY="$(node -p "require('./environments/staging.json').publishable_key")"
+          node scripts/tot-vat/check.mjs
