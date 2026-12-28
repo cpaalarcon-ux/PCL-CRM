@@ -1046,7 +1046,7 @@ async function action(id:any,p:any){
   const push=await pushAction(tx,a,p,PUSH);if(push!==undefined)return push;
   if(p.action==='social_badge')return socialUnreadBadge(tx);
   const social=await socialAction(tx,a,p);if(social!==undefined)return social;
-  const letters=await lettersAction(tx,a,p,{storage:admin.storage.from(BUCKET),site:SITE_ORIGIN,release:release.commit||release.build});if(letters!==undefined)return letters;
+  const official=await lettersAction(tx,a,p,{storage:admin.storage.from(BUCKET),site:SITE_ORIGIN,release:release.commit||release.build});if(official!==undefined)return official;
   let discussionAreas:Promise<string[]>|undefined;
   const discussion=await discussionAction(tx,a,p,async area=>{
    if(!staffAreaCanUse(a.category_code,await (discussionAreas??=restrictedAreas(tx,a.staff_id)),area))return false;

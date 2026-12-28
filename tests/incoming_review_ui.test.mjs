@@ -117,7 +117,7 @@ test('server module: actions, areas, rules',()=>{
 
 test('wiring: screen imported, routed, reachable from Documents and Communications',()=>{
  const su=rd('staff-suite.mjs'),pi=rd('staff-pilot.mjs'),css=rd('staff-pilot.css');
- assert.match(su,/import \{createIncomingUI\} from '\.\/staff-incoming\.mjs\?v=20261110-taxrole-v3'/);assert.match(su,/const incoming=createIncomingUI\(\{\.\.\.ctx,button,area,check\}\)/);assert.match(su,/if\(await incoming\.handle\(action,id\)\)return;/);assert.match(su,/return \{[^}]*kra,incoming(,forensic)?(,deadlines)?\}/);
+ assert.match(su,/import \{createIncomingUI\} from '\.\/staff-incoming\.mjs\?v=20261110-taxrole-v3&letters=1'/);assert.match(su,/const incoming=createIncomingUI\(\{\.\.\.ctx,button,area,check\}\)/);assert.match(su,/if\(await incoming\.handle\(action,id\)\)return;/);assert.match(su,/return \{[^}]*kra,incoming(,forensic)?(,deadlines)?\}/);
  assert.match(su,/'Letter','Email','WhatsApp','Call','Meeting','Visit','Internal note'/);assert.match(su,/select\('direction'/);assert.match(su,/field\('sender_address'/);
  assert.match(pi,/hasFront\('documents',data\.me\.category_code\)\?'':incomingCardHtml\(data\.me,suite\.button\)/);assert.match(pi,/if\(view==='documents'&&!route\.scoped&&!route\.front\)void suite\.incoming\.paintCard\(\);/);
  assert.match(pi,/'Correspondence','KRA Notices','Import Sources'\]/);assert.match(css,/\.timeline-doc\{/);
