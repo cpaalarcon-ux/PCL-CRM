@@ -10,9 +10,11 @@ import {stockAccountClosed,noStockReason,NO_STOCK_CODE} from './no-stock-rules.m
 // The mapping classifies the row; it never approves input VAT, deductibility or posting. A Manager or Partner can remove it with a reason; a removed row is never mapped automatically again.
 // A Manager or Partner can also record a dated supplier override so the same supplier and account are not mapped automatically again.
 // An automatic mapping also needs the client's approved chart in force on the invoice date; every row left for staff carries the reason.
+// A credit note settled as a prior-period adjustment is left out: it is never mapped or posted in this year (20270306100000).
 // A stock line whose client has no stock method yet is classified and marked valuation pending; the database refuses it in a journal until the method is set (20270225100000).
 export const RULE_VERSION='Charts and approved pairs, 28 Dec 2026';
 export const PENDING_CODE='VALUATION_PENDING';
+export const PRIOR_CODE='PRIOR_YEAR_WAITING';
 export const SUGGESTED_CODE='SUGGESTED_AWAITING_APPROVAL';
 export const AUTO_METHOD='Auto-mapped — chart verified';
 export const ROUTING_METHOD='Auto-mapped — approved routing map';
@@ -85,9 +87,9 @@ export async function autoMapRows(tx:any,a:any,project:any,scope:{batchId?:strin
    and (${scope.batchId||null}::uuid is null or b.batch_id=${scope.batchId||null}::uuid)
    and erp_private.tax_period_open(b.project_id,b.period_start,b.period_end)
   )
-  select r.*,b.period_start from erp_private.workbook_rows r join open_batches b using(batch_id)
+  select r.*,b.period_start,exists(select 1 from erp_private.prior_period_adjustments g where g.row_id=r.row_id and g.status='PROPOSED') prior_waiting from erp_private.workbook_rows r join open_batches b using(batch_id)
   where r.project_id=${project.project_id} and r.account_code is null and r.parent_row_id is null and not r.is_split_parent
-  and r.dataset in ('Purchases','Expenditure')
+  and r.dataset in ('Purchases','Expenditure') and not erp_private.prior_year_settled(r.row_id)
   and (not ${!!page} or r.dataset='Purchases')
   and coalesce((r.review_details->>'auto_map_blocked')::boolean,false)=false
   and (${scope.rowIds?tx.array(scope.rowIds):null}::uuid[] is null or r.row_id=any(${scope.rowIds?tx.array(scope.rowIds):null}::uuid[]))
@@ -107,7 +109,7 @@ export async function autoMapRows(tx:any,a:any,project:any,scope:{batchId?:strin
  for(const r of rows){
   const rcode=cleanCode(r.normalized.routing_code);
   if(rcode)exceptionCodes.set(r.row_id,rcode);
-  const found=purchasePairCheck(pairRules,r);
+  const found=r.prior_waiting?{status:'exception',code:PRIOR_CODE,reason:'This credit note is for the year before the opening balances, and its adjustment waits for a decision. It is not mapped in this year.'}:purchasePairCheck(pairRules,r);
   if(found.status!=='mapped'){
    if(found.status==='suggested')suggested.set(r.row_id,{routing_code:found.routing_code,tb_code:found.tb_code});
    notes.set(r.row_id,{code:found.code,reason:found.reason});continue;

@@ -94,6 +94,8 @@ export async function taxSummary(tx:any,c:any){
  if(rejected&&!c.inputs.rejection_resolution)issues.push(`${rejected} rejected source rows need a documented reconciliation.`);
  const findings=await tx`select * from erp_private.tax_findings where project_id=${c.project_id} and deleted_at is null and (case_id=${c.case_id} or case_id is null)`;
  if(findings.some((f:any)=>f.status==='Open'))issues.push('Open findings must be resolved.');
+ // A credit note of the year before the opening balances, once its adjustment is approved, is never mapped in this year.
+ const settled=new Set((await tx`select row_id from erp_private.prior_period_adjustments where project_id=${c.project_id} and status='APPROVED'`).map((x:any)=>x.row_id));
  let output=0,input=0,unreviewed=0,unmapped=0;const claimable:any[]=[];
  for(const r of rows){
   if(r.is_period_summary&&!Number(r.normalized.amount)&&!Number(r.normalized.vat))continue;
@@ -113,7 +115,7 @@ export async function taxSummary(tx:any,c:any){
    else {const rr=use(r.vat_rate_key,dateText(r.normalized.date)||dateText(c.starts_on),dateText(r.normalized.date)||dateText(c.starts_on));if(rr){if(rr.tax_type!=='VAT'||rr.parameters.treatment==='Withholding')issues.push(`Row ${r.source_row}: select a supply VAT rule.`);else {const issue=vatRuleCheck(r,rr);if(issue)issues.push(`Row ${r.source_row}: ${issue}`);r.applied_rate=rr;}}}
    if(['Purchases','Expenditure','Non-eTIMS'].includes(r.dataset)&&(!r.income_treatment||r.income_treatment==='Review'))issues.push(`Row ${r.source_row}: income-tax classification requires review.`);
   }
-  if(['Purchases','Expenditure','Non-eTIMS'].includes(r.dataset)&&(!r.route||!r.category_code||!r.account_code))unmapped++;
+  if(['Purchases','Expenditure','Non-eTIMS'].includes(r.dataset)&&(!r.route||!r.category_code||!r.account_code)&&!settled.has(r.row_id))unmapped++;
   if(r.dataset==='Sales'&&approved&&r.decision==='Confirmed')output+=Number(r.normalized.vat||0);
   // Input VAT is claimed after apportionment (section 17(6)), worked out below once the period's sales ratio is known.
   if(['Purchases','Expenditure'].includes(r.dataset)&&approved&&r.decision==='Eligible')claimable.push(r);
