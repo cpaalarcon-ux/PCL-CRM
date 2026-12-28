@@ -1,6 +1,6 @@
 // The sales and purchases upload templates, built here so the blank files under /templates and the ones downloaded for a client are the same thing.
 // For a client, the first row names the client, the KRA PIN and the period; the importer refuses the file for any other client.
-export const YELLOW='FFFFF2CC',GREEN='FF0B3D2E',GREY='FFF1F5F4';
+export const LIGHT_GREEN='FFE2F0D9',LIGHT_RED='FFF8D7DA',YELLOW='FFFFF2CC',GREEN='FF0B3D2E',GREY='FFF1F5F4';
 export const fill=argb=>({type:'pattern',pattern:'solid',fgColor:{argb}});
 const MONTHS=['JANUARY','FEBRUARY','MARCH','APRIL','MAY','JUNE','JULY','AUGUST','SEPTEMBER','OCTOBER','NOVEMBER','DECEMBER'];
 export const TEMPLATE_KINDS=['sales_net','sales_totals','purchases'];
@@ -44,13 +44,15 @@ const WIDTHS={'NAME OF SUPPLIER':34,'DESCRIPTION OF GDS/SRVS':34,'INVOICE NO.':2
 const LAST=1002,ROUTE={1:'Inventory',2:'Expense',3:'PPE'};
 const colName=n=>String.fromCharCode(64+n);
 // accounts: [{code,name,category_code,route}] of the active chart. The two code lists feed the drop-downs.
-// filled: {label,sheets:{'16%':[{heading:value}],…}} puts lines on the sheets already, with the two code columns left empty (weekly eTIMS update).
+// filled: {label,sheets:{'16%':[{heading:value}],…}} puts lines on the sheets already, with the two code columns empty or suggested (weekly eTIMS update).
+const LEVEL_FILL={High:LIGHT_GREEN,Check:YELLOW,None:LIGHT_RED},CONFIDENCE={High:'High',Check:'Check it',None:'No suggestion'};
 function purchaseBook(book,months,client,accounts,filled=null){
+ const suggested=Object.values(filled?.sheets||{}).flat().filter(l=>l._suggestion);
  const last=Math.max(LAST,...Object.values(filled?.sheets||{}).map(r=>r.length+202));
  const codes=[...accounts].filter(a=>a.category_code).sort((a,b)=>String(a.category_code).localeCompare(String(b.category_code))||String(a.code).localeCompare(String(b.code)));
  const groups=[...new Set(codes.map(a=>a.category_code))];
  for(const rate of SALES_CATEGORIES){
-  const taxed=rate==='16%'||rate==='8%',heads=PURCHASE_HEADS.filter(h=>taxed||!['VAT AMOUNT','CUSTOM ENTRY NUMBER'].includes(h)),s=book.addWorksheet(rate),at=h=>colName(heads.indexOf(h)+1);
+  const taxed=rate==='16%'||rate==='8%',heads=PURCHASE_HEADS.filter(h=>taxed||!['VAT AMOUNT','CUSTOM ENTRY NUMBER'].includes(h)).concat(suggested.length?['NEXUS NOTE']:[]),s=book.addWorksheet(rate),at=h=>colName(heads.indexOf(h)+1);
   s.addRow([client?clientLine(client,months,filled?.label):'PERIOD (type the month, for example MARCH, or the week, for example WEEK 1 MARCH)']).getCell(1).font={name:'Arial',size:10,bold:true};
   s.addRow(heads).eachCell(heading);s.getRow(2).height=30;
   heads.forEach((h,i)=>{const c=s.getColumn(i+1);c.width=WIDTHS[h]||17;c.numFmt=['TAXABLE VALUE','VAT AMOUNT'].includes(h)?'#,##0.00':h.endsWith('DATE')?'dd/mm/yyyy':'@';});
@@ -58,11 +60,12 @@ function purchaseBook(book,months,client,accounts,filled=null){
   list('TYPE OF PURCHASE','"Local,Import"','Choose Local or Import.');
   list('ROUTING CODE','ERPRoutingCodes','Choose a routing code from the list.');
   list('T.B CODE',`INDIRECT("R_"&$${at('ROUTING CODE')}3)`,'Choose the routing code first, then a TB code from the list.');
-  for(const line of filled?.sheets?.[rate]||[]){const row=s.addRow(heads.map(h=>{const v=line[h];return v==null||v===''?null:h.endsWith('DATE')?new Date(v+'T00:00:00Z'):v;}));for(const h of ['ROUTING CODE','T.B CODE'])row.getCell(heads.indexOf(h)+1).fill=fill(YELLOW);}
+  for(const line of filled?.sheets?.[rate]||[]){const row=s.addRow(heads.map(h=>{const v=line[h];return v==null||v===''?null:h.endsWith('DATE')?new Date(v+'T00:00:00Z'):v;}));const x=line._suggestion;if(x)heads.forEach((h,i)=>{if(!['ROUTING CODE','T.B CODE','BUYER PIN','CU INVOICE NUMBER'].includes(h))row.getCell(i+1).fill=fill(h==='NEXUS NOTE'?LEVEL_FILL[x.level]:GREY);});for(const h of ['ROUTING CODE','T.B CODE'])row.getCell(heads.indexOf(h)+1).fill=fill(x?LEVEL_FILL[x.level]:YELLOW);}
   s.views=[{state:'frozen',ySplit:2}];
  }
  readFirst(book,'Purchases, four-sheet layout',[
-  ...(filled?[['This file','Made by Nexus from the eTIMS export. It holds only the invoices Nexus did not have for this client. Fill the yellow ROUTING CODE and T.B CODE cells, correct the description where it helps, and upload the file in the same task. Do not paste other lines into it.']]:[]),
+  ...(filled?[['This file','Made by Nexus from the eTIMS export. It holds only the invoices Nexus did not have for this client. '+(suggested.length?'Check the ROUTING CODE and T.B CODE cells, fill the empty ones,':'Fill the yellow ROUTING CODE and T.B CODE cells,')+' correct the description where it helps, and upload the file in the same task. Do not paste other lines into it.']]:[]),
+  ...(suggested.length?[['Suggested codes','Green: strong history for this supplier. Yellow: check it. Red: no suggestion, choose the codes. The NEXUS NOTE column says the same in words, and the Mapping suggestions sheet gives the reason for each line. You can change any code. A suggestion is not an approval.']]:[]),
   ['Use','One sheet for each VAT category: 16%, 8%, 0% and Exempt. Fill the sheets that have purchases and leave the others empty. The ERP takes the VAT category from the sheet name.'],
   ['Rows 1 and 2','Row 1 names the client and the period. Row 2 holds the headings: do not change them. Purchases start on row 3.'],
   ['Description','Say what was bought, for example cement or office rent. "eTIMS purchases" says only where the invoice came from.'],
@@ -73,6 +76,13 @@ function purchaseBook(book,months,client,accounts,filled=null){
   ['CU invoice number (optional)','The control unit invoice number printed on the eTIMS or TIMS invoice. The same number on two different invoices is refused.'],
   ['Routing code and T.B code','Choose the routing code, then the TB code. A pair that matches a Partner-approved mapping maps by itself. Any other pair goes to review, and nothing is posted.'],
   ['Version',TEMPLATE_VERSION]]);
+ if(suggested.length){
+  const m=book.addWorksheet('Mapping suggestions'),nameOf=new Map(codes.map(a=>[String(a.code),a.name]));
+  m.addRow(['For information only. The upload does not read this sheet.']).getCell(1).font={name:'Arial',size:10,bold:true};
+  m.addRow(['VAT category','Supplier','Invoice','Net amount','Suggested routing code','Suggested T.B code','Account name','Confidence','Reason']).eachCell(heading);
+  for(const l of suggested){const x=l._suggestion,row=m.addRow([x.rate,l['NAME OF SUPPLIER'],l['INVOICE NO.'],l['TAXABLE VALUE'],x.routing||null,x.code||null,x.code?nameOf.get(String(x.code))||null:null,CONFIDENCE[x.level],x.reason]);row.getCell(8).fill=fill(LEVEL_FILL[x.level]);row.getCell(9).alignment={wrapText:true,vertical:'top'};}
+  m.columns=[14,34,22,16,14,14,34,16,80].map(width=>({width}));m.getColumn(4).numFmt='#,##0.00';m.views=[{state:'frozen',ySplit:2}];
+ }
  const s=book.addWorksheet('ERP account codes');s.addRow(['ERP TB item code','Account name','ERP routing code','Mapping route',null,'Routing codes']).eachCell(heading);
  codes.forEach((a,i)=>s.addRow([String(a.code),a.name,a.category_code,ROUTE[Number(a.route)]||'',null,groups[i]||null]));
  s.columns=[{width:18},{width:48},{width:18},{width:16},{width:4},{width:18}];s.views=[{state:'frozen',ySplit:1}];
