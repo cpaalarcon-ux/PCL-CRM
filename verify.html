@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer">
+<title>Check a letter</title><link rel="icon" type="image/png" href="assets/pcl-nexus-favicon.png"><link rel="stylesheet" href="verify.css"></head>
+<body><main>
+ <h1>Check a letter</h1>
+ <section id="result" aria-live="polite"><p>Checking the letter…</p></section>
+ <section id="compare" hidden>
+  <h2>Compare with the letter in your hand</h2>
+  <p>A QR can be copied onto another letter. Make sure the firm, reference and date above are the ones printed on your letter, and that the address at the top of your browser is the one printed under the QR.</p>
+  <div id="fileCheck" hidden>
+   <h2>Check a PDF</h2>
+   <p>Choose the PDF you received. Your browser compares it with the original. The file stays on your device and is not uploaded.</p>
+   <label for="file">PDF file</label><input id="file" type="file" accept="application/pdf,.pdf">
+   <p id="fileResult" role="status"></p>
+   <p class="note">A scan or a printed copy saved as a new PDF never matches, even if the letter is genuine.</p>
+  </div>
+ </section>
+ <p class="note">In doubt, call the firm on a number you already have, not one printed on the letter.</p>
+</main><noscript><p>Turn on JavaScript to check this letter, or call the firm.</p></noscript>
+<script type="module" src="verify.mjs"></script></body></html>

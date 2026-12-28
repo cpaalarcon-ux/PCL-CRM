@@ -441,6 +441,9 @@ export async function readClientActivityPage(tx:any,{
    from erp_private.communications c where ${communications} and c.client_id=${client}
     and c.deleted_at is null and (${external} or c.channel='Internal note')
    union all
+   select l.letter_id,l.issued_at,'Letter',l.reference||' · '||l.subject,case l.status when 'Issued' then 'Client letter issued' when 'Superseded' then 'Client letter, replaced by a later version' else 'Client letter, withdrawn' end
+   from erp_private.letters l where ${communications} and l.client_id=${client} and l.issued_at is not null
+   union all
    select v.version_id,v.recorded_at,'KYC change',coalesce(nullif(v.change_reason,''),'KYC record changed'),'Internal'
    from erp_private.client_kyc_change_versions v where ${kyc} and v.client_id=${client}
   ), requested as (

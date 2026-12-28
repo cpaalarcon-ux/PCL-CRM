@@ -11,7 +11,8 @@ import {releaseIdentity} from './release-identity.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const STAGING = JSON.parse(fs.readFileSync(path.join(root, 'environments/staging.json'), 'utf8'));
-const ENTRY = ['staff-pilot.html'];
+// verify.html is the public page behind the QR on an official letter. It needs no sign-in and shares no code with the staff app.
+const ENTRY = ['staff-pilot.html', 'verify.html'];
 // Files that are loaded by name from code but are not found by following imports.
 const EXTRA = ['_headers', 'vendor/pdfmake-LICENSE.txt', 'vendor/Roboto-LICENSE.txt'];
 const TEXT = /\.(html|js|mjs|css|json|csv|txt)$/i;

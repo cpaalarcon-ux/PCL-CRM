@@ -109,7 +109,7 @@ export const RIGHTS_ROWS=Object.freeze([
  {group:'Review and approval of client work',rows:[
   {what:'Approve and post client accounting (journals, charts, mappings, set-up sections)',who:['Yes, not own work','Yes, not own work',N,N,N]},
   {what:'Check an entry before it is approved',who:[Y,Y,'Yes, not own work',N,N]},
-  {what:'Issue a client letter',who:[Y,'If named signatory','If named signatory','If named signatory','If named signatory']},
+  {what:'Issue an official letter',who:[Y,'Routine letters they did not prepare; sensitive or legal letters if a Partner allows it','Routine letters they did not prepare, if a Partner allows it',N,N]},
   {what:'Verify a KYC change; activate a client profile',who:['Yes, not own work','Yes, not own work',N,N,N]}]},
  {group:'Running the work',rows:[
   {what:'Set up an engagement; reallocate work; send work to the pool; review a document',who:[Y,Y,Y,N,N]},

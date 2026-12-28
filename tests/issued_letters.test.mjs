@@ -17,7 +17,7 @@ test('server and screen QR text match; the issued PDF is reproducible byte for b
  const longBody=await letterPdf({...l,details:'Paragraph text '.repeat(900)},PDFLib);assert.ok((await PDFLib.PDFDocument.load(longBody)).getPageCount()>1,'long letters flow onto more pages');
 });
 
-test('only the signatory or a Partner issues a letter; issued letters are locked',async t=>{
+test('the older letter route issues nothing new, and letters it issued stay locked',async t=>{
  setPdfLib(PDFLib);
  const db=new PGlite(),id=()=>crypto.randomUUID(),F=id(),C=id(),actors={};t.after(()=>db.close());
  const tx=async(parts,...v)=>{const sql=parts.reduce((s,p,i)=>s+p+(i<v.length?'$'+(i+1):''),'');return (await db.query(sql,v)).rows;};tx.json=x=>JSON.stringify(x);tx.array=x=>'{'+x.join(',')+'}';
@@ -30,16 +30,16 @@ test('only the signatory or a Partner issues a letter; issued letters are locked
  const P=id();await tx`insert into erp_private.projects(project_id,client_id,handling_firm_id,project_name,service_code,owner_staff_id) values(${P},${C},${F},'Fictional letter project','TAX-COMP',${actors.MANAGER.staff_id})`;
  for(const role of Object.keys(actors))await tx`insert into erp_private.project_assignments(project_id,staff_id,handling_firm_id,role_on_job) values(${P},${actors[role].staff_id},${F},${role})`;
  const call=(role,p)=>as(role,a=>suiteAction(tx,a,p)),today=new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi'}).format(new Date());
- const saved=await call('MANAGER',{action:'communication_save',request_id:id(),client_id:C,firm_id:F,project_id:P,channel:'Letter',subject:'Request for records',purpose:'Document request',details:'Please send the January records.',communication_date:today,signatory_id:actors.PARTNER.staff_id,status:'Open'});
+ const letter={action:'communication_save',request_id:id(),client_id:C,firm_id:F,project_id:P,channel:'Letter',subject:'Request for records',purpose:'Document request',details:'Please send the January records.',communication_date:today,signatory_id:actors.PARTNER.staff_id,status:'Open'};
+ await assert.rejects(()=>call('MANAGER',letter),/Prepare outgoing letters in Communications, Letters/,'outgoing letters go through the official register');
+ const saved=await call('MANAGER',{...letter,direction:'Incoming'});assert.match(saved.reference,/^COM\/LTRQA\//,'a letter received is still recorded here');
  const row=async()=>(await tx`select * from erp_private.communications where communication_id=${saved.communication_id}`)[0];
- await assert.rejects(async()=>call('MANAGER',{action:'communication_issue',communication_id:saved.communication_id,revision:(await row()).revision}),/signatory or an Engagement Partner/);
+ await assert.rejects(async()=>call('PARTNER',{action:'communication_issue',communication_id:saved.communication_id,revision:(await row()).revision}),/The signed PDF is stored there/);
  await assert.rejects(()=>call('MANAGER',{action:'communication_letter_pdf',communication_id:saved.communication_id}),/Issue the letter/);
- const issued=await call('PARTNER',{action:'communication_issue',communication_id:saved.communication_id,revision:(await row()).revision});
- assert.match(issued.qr_text,new RegExp('^DATE: '+today+'\nREF: '));assert.match(issued.qr_text,/SIGNATORY: Fictional PARTNER$/);
- const r=await row();assert.equal(r.issued_sha256,issued.sha256);assert.equal(r.issued_by,actors.PARTNER.staff_id);
- const again=await call('MANAGER',{action:'communication_letter_pdf',communication_id:saved.communication_id});assert.equal(again.sha256,issued.sha256,'a later download is the identical issued PDF');
- await assert.rejects(()=>call('PARTNER',{action:'communication_issue',communication_id:saved.communication_id,revision:r.revision}),/already issued/);
- await assert.rejects(()=>call('MANAGER',{action:'communication_save',communication_id:saved.communication_id,revision:r.revision,client_id:C,firm_id:F,project_id:P,channel:'Letter',subject:'Changed after issue',purpose:'Document request',details:'Changed',communication_date:today,signatory_id:actors.PARTNER.staff_id,status:'Open'}),/issued and is locked/);
+ // A letter issued before the official register existed.
+ await tx`update erp_private.communications set issued_at=now(),issued_by=${actors.PARTNER.staff_id},issued_sha256=${'0'.repeat(64)} where communication_id=${saved.communication_id}`;const r=await row();
+ await assert.rejects(()=>call('MANAGER',{action:'communication_letter_pdf',communication_id:saved.communication_id}),/could not be reproduced exactly/);
+ await assert.rejects(()=>call('MANAGER',{...letter,direction:'Incoming',communication_id:saved.communication_id,revision:r.revision,subject:'Changed after issue'}),/issued and is locked/);
  await assert.rejects(()=>tx`update erp_private.communications set details='Tampered' where communication_id=${saved.communication_id}`,/issued and is locked/);
  await tx`update erp_private.communications set status='Closed' where communication_id=${saved.communication_id}`;
 });

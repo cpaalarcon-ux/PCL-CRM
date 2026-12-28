@@ -4,7 +4,7 @@ import {sectionForSuiteAction} from './staff-section-data.mjs';
 import {createFollowupsUI} from './staff-communication-followups.mjs?v=3';
 import {AREA_NAMES as NAV_NAMES} from './staff-nav.mjs?v=20261211-people-v1&codes=1';
 import {workspaceRecordMatches} from './staff-workspace-navigation.mjs?v=20261125-v1&tax=1';
-import {canUseAction} from './staff-action-rights.mjs?v=20261227-followup&vat=2&taxrecon=1&typed=1';
+import {canUseAction} from './staff-action-rights.mjs?v=20261227-followup&vat=2&taxrecon=1&typed=1&letters=1';
 import {formatDay} from './invoice-narration.mjs?v=20261107-annualpack-v3';
 import {createInvoiceForm} from './staff-invoice-form.mjs?v=20261227-copy';
 import {createClientAccountsUI,METHODS as PAYMENT_METHODS} from './staff-client-accounts.mjs?v=20261227-followup&groups=1';
@@ -21,7 +21,7 @@ import {createAupUI,AUP_SERVICES} from './staff-aup.mjs?v=20261110-taxrole-v3';
 import {letterStatus,defaultMode,letterPanelHtml} from './staff-letter-panel.mjs?v=20261224-letter-v1';
 import {pageFrame} from './staff-page-frame.mjs?v=20261227-r3';
 import {createKraUI} from './staff-kra.mjs?v=20261111-kraprog-v1&review=20261122-v1&calm=1&page=1';
-import {createIncomingUI} from './staff-incoming.mjs?v=20261110-taxrole-v3';
+import {createIncomingUI} from './staff-incoming.mjs?v=20261110-taxrole-v3&letters=1';
 import {createComplianceUI} from './staff-compliance.mjs?v=20261121-comply-v1&groups=1';
 import {createDeadlineUI} from './staff-deadlines.mjs?v=20261112-resources-v1&groups=1';
 import {createSettingsHubUI} from './staff-settings-hub.mjs?v=20261117-actions-v1&review=20261227-v1&groups=1';
@@ -34,7 +34,7 @@ import {createToolsUI,calendarDays} from './staff-tools.mjs?v=20261116-tools-v1&
 import {createRolloverUI} from './staff-rollover.mjs?v=20261116-roll-v1';
 import {createTaxRolesUI} from './staff-tax-roles.mjs?v=20261227-leads-v1&groups=1';
 import {settingsCard} from './staff-settings-cards.mjs?v=20261112-resources-v1&groups=1';
-import {resolveTab,tabForCard,CARD_HUB_KEY,PAGE_TITLES,ELSEWHERE,settingRows,elsewhereRows,layoutView,bindSettingsPage,rightsView} from './staff-settings-layout.mjs?v=20261228-groups';
+import {resolveTab,tabForCard,CARD_HUB_KEY,PAGE_TITLES,ELSEWHERE,settingRows,elsewhereRows,layoutView,bindSettingsPage,rightsView} from './staff-settings-layout.mjs?v=20261228-groups&letters=1';
 import {createAuditRulesUI} from './staff-settings-audit-rules.mjs?v=20261228-groups';
 import {createSettingsFrameUI} from './staff-settings-frame.mjs?v=20261118-approval-board-v1&groups=1';
 import {createStatementReviewUI} from './staff-statement-review.mjs?v=20261118-approval-board-v1&bulk=20261122-v1';
@@ -63,8 +63,12 @@ const suitePermissions={
  'advance-refund':'advance_refund','advance-transfer':'advance_transfer','fee-new':'fee_schedule_add','fee-generate':'fee_schedule_generate_due',
  'fee-pause':'fee_schedule_state','fee-resume':'fee_schedule_state','fee-cancel':'fee_schedule_state',
  budget:'budget_add','staff-rate':'staff_rate_add',wip:'wip_report',statement:'statement','prior-billing':'prior_billing_batches','prior-client':'prior_billing_client','task-billing':'billing_by_task',
- 'letter-new':'communication_save','communication-new':'communication_save','communication-edit':{action:'communication_save',communication_id:true},
- 'communication-view':'communication_resolve','communication-qr':'communication_qr','letter-issue':'communication_issue','letter-pdf':'communication_letter_pdf',
+ 'letter-new':'correspondence_save','communication-new':'communication_save','communication-edit':{action:'communication_save',communication_id:true},
+ 'communication-view':'communication_resolve','communication-qr':'communication_qr','letter-pdf':'communication_letter_pdf',
+ 'olt-new':'correspondence_save','olt-edit':{action:'correspondence_save',letter_id:true},'olt-replace':'correspondence_save','olt-open':'correspondence_open','olt-file':'correspondence_file','olt-draft':'correspondence_draft_pdf','olt-directory':'correspondence_contacts',
+ 'olt-submit':'correspondence_submit','olt-return':'correspondence_return','olt-cancel':'correspondence_cancel','olt-response':'correspondence_response','olt-review':'correspondence_review','olt-waive':'correspondence_waive_review','olt-upload':'correspondence_upload','olt-issue':'correspondence_issue',
+ 'olt-withdraw':'correspondence_withdraw','olt-hold':'correspondence_hold','olt-send':'correspondence_dispatch','olt-delivery':'correspondence_dispatch_status','olt-certificate':'correspondence_certificate','olt-contact':'correspondence_contact_save','olt-contact-check':'correspondence_contact_check','olt-contact-archive':'correspondence_contact_archive','olt-consent':'correspondence_consent',
+ 'olt-permissions':'correspondence_permissions','olt-permission-add':'correspondence_permission_add','olt-permission-end':'correspondence_permission_end','olt-signatory':'correspondence_settings_save',
  'contact-new':'contact_save','owner-new':'owner_add','owner-pin-edit':'owner_pin_amend',
  'internal-codes-open':'internal_code_list',
  'invoice-print':'invoice_pdf','invoice-email':'invoice_pdf','invoice-whatsapp':'invoice_pdf','invoice-share':'invoice_pdf',
@@ -141,6 +145,9 @@ export function createSuiteUI(ctx){
   forensicUI??=import('./staff-forensic.mjs?v=20261110-taxrole-v3').then(({createForensicUI})=>createForensicUI({...ctx,button,area,check})).catch(error=>{forensicUI=null;throw error;});
   return (await forensicUI).handle(action,id);
  }};
+ // Official letters are downloaded the first time the Letters tab is opened.
+ let lettersUI=null,lettersLoad=null;
+ const loadLetters=()=>lettersLoad??=import('./staff-letters.mjs?v=1').then(({createLettersUI})=>lettersUI=createLettersUI({ctx,button,area,check,table,clientOptions})).catch(error=>{lettersLoad=null;throw error;});
  const complianceUi=createComplianceUI({...ctx,button,area,check});
  const deadlines=createDeadlineUI({...ctx,button,area,check});
  const hubCtx={...ctx,openSection:(o,s)=>openSection(o,s)};
@@ -410,7 +417,7 @@ export function createSuiteUI(ctx){
   if((tab||commsTab)==='My Follow-ups'&&!['INTERN','ADMIN'].includes(d().me.category_code)&&
    canUseAction(d().me.restricted_rights,{action:'communication_followup_list'}))followups.prepare();
  }
- const communicationRegisterKeys={'Client Correspondence':'correspondence','Letters':'letters','Staff Support':'support'};
+ const communicationRegisterKeys={'Client Correspondence':'correspondence','Staff Support':'support'};
  let communicationPage=null;
  function getCommunicationPage(){
   const snapshot=d(),firm=ctx.firm()||null,register=communicationRegisterKeys[commsTab];
@@ -423,6 +430,7 @@ export function createSuiteUI(ctx){
   if(communicationPage)communicationPage={...communicationPage,result:null,error:'',pending:false};
  }
  async function paintCommunications(){
+  if($('[data-official-letters]')){try{const first=!lettersUI,ui=await loadLetters();if(first)ctx.render();else await ui.paint();}catch(e){notice(e.message,true);}return;}
   if(!$('[data-paged-communications]'))return;
   const state=getCommunicationPage();
   if(state.pending||state.result||state.error)return;
@@ -450,11 +458,11 @@ export function createSuiteUI(ctx){
   if(role==='ADMIN')return `<section class="card"><div class="section-head"><div><h2>PCL Messenger</h2><p class="muted">Manage staff group membership.</p></div><button type="button" class="primary" data-messenger-open>Open PCL Messenger</button></div></section>`;
   const sections=intern?['Staff Support']:['My Follow-ups','Client Inbox','Client Correspondence','Letters','Client Requests','Staff Support'].filter(tab=>tab!=='My Follow-ups'||allowed);
   if(!sections.includes(commsTab))commsTab=sections[0];
-  const letters=commsTab==='Letters';
-  const action=letters?button('letter-new','Create letter','','class="primary"'):commsTab==='Client Correspondence'?button('communication-new','Log communication','','class="primary"'):'';
+  const action=commsTab==='Client Correspondence'?button('communication-new','Log communication','','class="primary"'):'';
   const header=`<div class="section-head"><h2>${esc(NAV_NAMES.communications)}</h2><div class="actions">${action}<button type="button" data-messenger-open>Open PCL Messenger</button></div></div>${tabs('comms-tab',intern?sections:siblingTabs('communications',commsTab,sections),commsTab)}`;
   if(commsTab==='My Follow-ups')return `<section class="card">${header}${followups.view()}</section>`;
   if(commsTab==='Client Inbox')return `<section class="card">${header}<div class="info"><b>Client Inbox</b><p>WhatsApp, Facebook and Instagram client messages are handled separately from internal staff chats. Access is granted by account and staff member. Open the inbox to read or reply on accounts assigned to you.</p></div><div class="actions">${button('client-inbox-open','Open Client Inbox','','class="primary"')}</div><p class="muted">Google Workspace / Gmail will be connected later. X direct messages remain unavailable until the firm authorizes an X developer connection.</p></section>`;
+  if(commsTab==='Letters')return `<section class="card">${header}${lettersUI?lettersUI.view():'<div data-official-letters><p role="status">Loading letters…</p></div>'}</section>`;
   if(commsTab==='Client Requests')return `<section class="card">${header}${clientSupport.view()}</section>`;
   const state=ctx.readCommunicationPage&&Array.isArray(d().workspace_sections)?getCommunicationPage():null;
   const paged=state?'data-paged-communications':'';
@@ -463,8 +471,8 @@ export function createSuiteUI(ctx){
   if(state?.error||state&&!state.result)return `<section class="card" ${paged}>${header}${search}${state.error?
    `<p role="alert">${esc(state.error)}</p>${button('communications-retry','Retry')}`:'<p role="status">Loading communications…</p>'}</section>`;
   if(commsTab==='Staff Support')return `<section class="card" ${paged}>${header}${search}${support(state?.result.rows)}${pagination}</section>`;
-  const list=state?.result.rows||s().communications.filter(c=>(!ctx.firm()||c.firm_id===ctx.firm())&&(!letters||c.channel==='Letter'));
-  return `<section class="card" ${paged}>${header}${search}<p class="muted">${letters?'Create and print client letters here. The ERP keeps a separate staff-only QR in the letter preview; it requires staff sign-in and is not printed on the client copy.':'Record calls, emails, meetings and visits. Logging a communication does not send an email. Open a record to review its details.'}</p>${!letters&&editor()?button('incoming-timeline-pick','Client timeline'):''}${table(['Date / reference','Client / firm','Subject / purpose','Follow-up','Status','Action'],list.map(c=>[`${shortDate(c.communication_date)}<small>${esc(c.reference)}${c.channel!=='Letter'?' · '+esc(c.channel)+(c.direction?' ('+esc(c.direction.toLowerCase())+')':''):''}</small>`,`${esc(clientName(c.client_id))}<small>${esc(firmName(c.firm_id))}</small>`,`${esc(c.subject)}<small>${esc(c.purpose)}</small>`,shortDate(c.followup_date),badge(c.status),button(c.channel==='Letter'?'communication-qr':'communication-view',c.channel==='Letter'?'Open letter & staff QR':'Open record',c.communication_id)+button('communication-edit',c.channel==='Letter'?'Edit letter':'Edit',c.communication_id)]),'Status')}${!list.length?empty(letters?'No letters yet. Select Create letter to prepare one.':'No communications yet. Log a client call, email or meeting.'):''}${pagination}</section>`;
+  const list=state?.result.rows||s().communications.filter(c=>!ctx.firm()||c.firm_id===ctx.firm());
+  return `<section class="card" ${paged}>${header}${search}<p class="muted">Record calls, emails, meetings, visits and letters you receive. Logging a communication does not send an email. Prepare outgoing letters in Letters. Open a record to review its details.</p>${editor()?button('incoming-timeline-pick','Client timeline'):''}${table(['Date / reference','Client / firm','Subject / purpose','Follow-up','Status','Action'],list.map(c=>[`${shortDate(c.communication_date)}<small>${esc(c.reference)}${c.channel!=='Letter'?' · '+esc(c.channel)+(c.direction?' ('+esc(c.direction.toLowerCase())+')':''):''}</small>`,`${esc(clientName(c.client_id))}<small>${esc(firmName(c.firm_id))}</small>`,`${esc(c.subject)}<small>${esc(c.purpose)}</small>`,shortDate(c.followup_date),badge(c.status),button('communication-view','Open record',c.communication_id)+button('communication-edit','Edit',c.communication_id)]),'Status')}${!list.length?empty('No communications yet. Log a client call, email or meeting.'):''}${pagination}</section>`;
  }
  function support(rows=s().tickets){return `<div class="section-head"><p>Raise an internal support request and track its first-response deadline. Notifications remain inside the ERP.</p>${button('ticket-new','+ New ticket')}</div>${table(['Ticket','Subject','Assigned to','Priority / response due','Status','Action'],rows.map(t=>[esc('ALC-'+t.ticket_number),esc(t.subject),esc(staffName(t.assigned_to)),`${badge(t.priority)}<small>${new Date(t.sla_due_at).toLocaleString('en-GB',{timeZone:'Africa/Nairobi'})}</small>${!t.first_response_at&&new Date(t.sla_due_at)<new Date()?'<span class="missing">Response overdue</span>':''}`,badge(t.status),button('ticket','Open',t.ticket_id)]))}`;}
  function adminSettings(){return `<section class="card"><div class="section-head"><h2>System settings</h2></div><p class="muted">A System Administrator keeps the application lists and reference material up to date. You do not see or change client records, and you cannot approve anything. Tax rules, chart of accounts changes and release decisions stay with Managers and Partners.</p><div class="actions"><button type="button" data-v6="sector">+ Add sector</button>${button('references','Private reference documents')}${button('release-read','Go-live readiness (read only)')}</div></section><section class="card section-space"><h3>Sectors</h3>${(d().sectors||[]).map(x=>`<span class="badge">${esc(x.name)}</span>`).join(' ')||empty('No sectors yet.')}</section>`;}
@@ -684,20 +692,15 @@ export function createSuiteUI(ctx){
   modal(id?'Edit draft rate':'Add dated tax rate',form(field('rate_key','Rate code *',r.rate_key||'','text','required')+field('label','Description / application *',r.label||'','text','required')+select('tax_type','Tax type *',['VAT','PAYE','Corporation tax','Individual income tax','Withholding tax','Levy'],r.tax_type||'VAT')+field('effective_from','Effective from *',date(r.effective_from)||today(),'date','required')+field('effective_to','Effective to *',date(r.effective_to)||today().slice(0,4)+'-12-31','date','required')+`<div id="rateValues" class="full"></div>`+field('source_url','Official source URL *',r.source_url||'','url','required')+area('source_note','Legal basis / applicability *',r.source_note||'',true)),f=>{const v=val(f),bands=[...document.querySelectorAll('[data-band-row]')].map(row=>({upper:row.querySelector('[data-upper]').value===''?null:Number(row.querySelector('[data-upper]').value),rate:Number(row.querySelector('[data-rate]').value)}));return request({action:'rate_save',...v,rate_id:id,revision:r.revision,parameters:['PAYE','Individual income tax'].includes(v.tax_type)?{bands,personal_relief:Number(v.personal_relief)}:{rate:Number(v.rate)}});});
   const renderValues=()=>{const kind=$('#editForm').elements.tax_type.value;$('#rateValues').innerHTML=['PAYE','Individual income tax'].includes(kind)?`<p>Enter cumulative upper limits in KES. Leave the last upper limit blank for the unlimited band. Use monthly values for PAYE and annual values for individual income tax.</p><div id="bands">${(params.bands||[{upper:null,rate:''}]).map(bandInputs).join('')}</div>${button('add-band','+ Add band')}${field('personal_relief','Personal relief per period',params.personal_relief??'','number','min="0" step="0.01" required')}`:field('rate','Rate % *',params.rate??'','number','required min="0" max="100" step="0.001"');};$('#editForm').elements.tax_type.onchange=renderValues;renderValues();
  }
- function editCommunication(id,letterMode=false){const c=communicationRecord(id)||{},isLetter=letterMode||c.channel==='Letter',requestId=crypto.randomUUID();
-  modal(isLetter?(id?'Edit letter':'Create letter'):(id?'Edit communication':'Log communication'),form(
+ function editCommunication(id){const c=communicationRecord(id)||{},requestId=crypto.randomUUID();
+  modal(id?'Edit communication':'Log communication',form(
    `<p class="info full">${id?'Reference: '+esc(c.reference)+'. The client, firm and project remain linked to this record.':'A unique firm reference is generated when you save. Choose the client first so the firm, project and contact stay linked correctly.'}</p>`+
    select('client_id','Client *',clientOptions(),c.client_id)+select('firm_id','Handling firm *',[],c.firm_id)+select('project_id','Project (optional)',[],c.project_id)+select('contact_id','Recipient / client contact (optional)',[],c.contact_id)+
-   (isLetter?'<input type="hidden" name="channel" value="Letter">':select('channel','Channel',['Letter','Email','WhatsApp','Call','Meeting','Visit','Internal note'],c.channel||'Email')+select('direction','Direction (required for WhatsApp)',['Incoming','Outgoing'],c.direction||'','Not recorded')+field('sender_address','Sender phone or email (for a message received)',c.sender_address||'','text','maxlength="200"'))+
-   field('communication_date','Letter / communication date *',date(c.communication_date)||today(),'date','required')+field('subject','Subject *',c.subject||'','text','required maxlength="200"')+field('purpose','Purpose *',c.purpose||'','text','required maxlength="1000"')+select('signatory_id','Staff / signatory *',[],c.signatory_id||d().me.staff_id)+field('followup_date','Follow-up date',date(c.followup_date),'date')+
-   (!isLetter?field('meeting_link','Google Meet / Teams / Zoom link',c.meeting_link||'','url'):'')+select('status','Status',['Open','Waiting','Closed'],c.status||'Open')+area('details',isLetter?'Letter text *':'Details / meeting minutes *',c.details||'',true)+
-   `<p class="muted full">${isLetter?'Saving opens the client letter and its private staff QR preview. The QR is not included in the printed client letter and does not apply an electronic signature.':'For a virtual meeting, paste its provider link. This records the communication without sending an invitation.'}</p>`,isLetter?'Save letter':'Save communication'),
-   f=>request({action:'communication_save',...val(f),communication_id:id,revision:c.revision,request_id:requestId}),
-   async result=>{
-    if(!isLetter)return;
-    const qr=await request({action:'communication_qr',communication_id:id||result.communication_id});
-    commsTab='Letters';ctx.render();await openReference(qr.opaque_reference);
-   });
+   (select('channel','Channel',['Letter','Email','WhatsApp','Call','Meeting','Visit','Internal note'],c.channel||'Email')+select('direction','Direction (required for WhatsApp; a letter is Incoming)',['Incoming','Outgoing'],c.direction||'','Not recorded')+field('sender_address','Sender phone or email (for a message received)',c.sender_address||'','text','maxlength="200"'))+
+   field('communication_date','Communication date *',date(c.communication_date)||today(),'date','required')+field('subject','Subject *',c.subject||'','text','required maxlength="200"')+field('purpose','Purpose *',c.purpose||'','text','required maxlength="1000"')+select('signatory_id','Staff / signatory *',[],c.signatory_id||d().me.staff_id)+field('followup_date','Follow-up date',date(c.followup_date),'date')+
+   field('meeting_link','Google Meet / Teams / Zoom link',c.meeting_link||'','url')+select('status','Status',['Open','Waiting','Closed'],c.status||'Open')+area('details','Details / meeting minutes *',c.details||'',true)+
+   `<p class="muted full">For a virtual meeting, paste its provider link. This records the communication without sending an invitation. To write a letter, use the Letters tab.</p>`,'Save communication'),
+   f=>request({action:'communication_save',...val(f),communication_id:id,revision:c.revision,request_id:requestId}));
   const frm=$('#editForm'),el=n=>frm.elements[n];
   for(const k of ['client_id','firm_id','signatory_id','channel','status'])el(k).required=true;
   el('details').maxLength=8000;
@@ -705,7 +708,7 @@ export function createSuiteUI(ctx){
   function scope(initial=false){const cid=el('client_id').value,oldFirm=initial?c.firm_id:el('firm_id').value;
    const firms=d().firms.filter(f=>d().client_firms.some(l=>l.client_id===cid&&l.firm_id===f.firm_id));setOptions('firm_id',firms.map(f=>[f.firm_id,f.firm_code+' · '+f.legal_name]),firms.some(f=>f.firm_id===oldFirm)?oldFirm:firms.length===1?firms[0].firm_id:'','Choose handling firm…');
    const firm=el('firm_id').value,oldProject=initial?c.project_id:el('project_id').value,oldContact=initial?c.contact_id:el('contact_id').value,oldSignatory=initial?c.signatory_id||d().me.staff_id:el('signatory_id').value;
-   setOptions('project_id',d().projects.filter(p=>p.client_id===cid&&p.handling_firm_id===firm).map(p=>[p.project_id,p.project_name]),oldProject,'Client-level letter / communication');
+   setOptions('project_id',d().projects.filter(p=>p.client_id===cid&&p.handling_firm_id===firm).map(p=>[p.project_id,p.project_name]),oldProject,'Client-level communication');
    setOptions('contact_id',s().contacts.filter(x=>x.client_id===cid).map(x=>[x.contact_id,x.full_name+(x.job_title?' · '+x.job_title:'')]),oldContact,'Address to the client');
    const people=[...new Map([...d().candidates.filter(x=>x.firm_id===firm).map(x=>[x.staff_id,x.full_name]),...(firm?[[d().me.staff_id,d().me.full_name]]:[])]).entries()];
    setOptions('signatory_id',people,oldSignatory||d().me.staff_id,'Choose signatory…');
@@ -716,14 +719,13 @@ export function createSuiteUI(ctx){
  function printContent(title,html){modal(title,`<div class="print-report">${html}</div>${button('print','Print / Save PDF')}`);}
  function issuePanel(c){
   if(c.issued_at)return `<section class="info letter-issue"><b>Issued ${esc(shortDate(c.issued_at))} by ${esc(staffName(c.issued_by))}.</b> The letter content is locked; any change needs a new letter. Send only the issued PDF. ${button('letter-pdf','Download issued letter (PDF)',c.communication_id)}</section>`;
-  const can=d().me.staff_id===c.signatory_id||partner();
-  return `<section class="info letter-issue"><b>Not yet issued.</b> When the content is final, the signatory (${esc(staffName(c.signatory_id))}) or an Engagement Partner issues it. The ERP places it on the firm letterhead with the letter-details QR, records the issue and locks the content. ${can?button('letter-issue','Issue letter on letterhead (PDF)',c.communication_id):'<span class="muted">Only the signatory or a Partner can issue it.</span>'}</section>`;
+  return '<section class="info letter-issue">This is a record of a letter. Prepare, issue and store outgoing letters in the Letters tab.</section>';
  }
  const savePdf=x=>{const bytes=Uint8Array.from(atob(x.base64),ch=>ch.charCodeAt(0)),url=URL.createObjectURL(new Blob([bytes],{type:x.mime_type})),a=document.createElement('a');a.href=url;a.download=x.file_name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);};
  function letterText(c){const firm=d().firms.find(f=>f.firm_id===c.firm_id)||{},contact=s().contacts.find(x=>x.contact_id===c.contact_id);
   return letterDetails({reference:c.reference,subject:c.subject||c.purpose,issuedBy:firm.legal_name||firmName(c.firm_id),addressedTo:clientName(c.client_id),attention:contact?.full_name,signatory:staffName(c.signatory_id),letterDate:String(c.communication_date||'').slice(0,10),generatedOn:new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi'}).format(new Date())});}
  function showCommunication(c){
-  if(c.channel!=='Letter'){
+  if(c.channel!=='Letter'||c.direction==='Incoming'){
    const contact=s().contacts.find(x=>x.contact_id===c.contact_id);
    printContent(`${c.channel} · ${c.reference}`,`<h2>${esc(c.subject)}</h2><p><b>Client:</b> ${esc(clientName(c.client_id))}<br><b>Handling firm:</b> ${esc(firmName(c.firm_id))}<br><b>Date:</b> ${shortDate(c.communication_date)}${contact?`<br><b>Contact:</b> ${esc(contact.full_name)}`:''}${c.followup_date?`<br><b>Follow-up:</b> ${shortDate(c.followup_date)}`:''}</p><p><b>Purpose:</b> ${esc(c.purpose)}</p><div class="preserve-lines">${esc(c.details)}</div>${c.meeting_link?`<p><a href="${esc(c.meeting_link)}" target="_blank" rel="noopener noreferrer">Open meeting link</a></p>`:''}<p class="section-space"><b>Status:</b> ${esc(c.status)}</p>`);
    return;
@@ -1276,10 +1278,9 @@ export function createSuiteUI(ctx){
   if(action==='prior-client'){const cid=id||b?.closest('form')?.elements?.client_id?.value;if(!cid){modal('Previous-system billing by client',form(select('client_id','Client *',clientOptions()),'Open'),async f=>{setTimeout(()=>act('prior-client',f.get('client_id')),20);return {};});return;}await priorClient(cid);return;}
   if(action==='prior-receipt'){accounts.receive({client_id:b.dataset.client,firm_id:b.dataset.firm,item:id,amount:b.dataset.left});return;}
   if(action==='prior-receipt-reverse'){accounts.ask('Reverse receipt '+(b.dataset.ref||''),accounts.alone('reversal')+accounts.reason(),{action:'prior_receipt_reverse',receipt_id:id,request_id:crypto.randomUUID()},{done:'The receipt is reversed.'});return;}
-  if(action==='letter-new'){editCommunication(null,true);return;}
+  if(action==='letter-new'||action.startsWith('olt-')){const ui=await loadLetters();if(action==='letter-new')return ui.handle('olt-new');await ui.handle(action,id);return;}
   if(action==='communication-new'||action==='communication-edit'){editCommunication(id||null);return;}
-  if(action==='communication-view'||action==='communication-qr'){const c=communicationRecord(id);if(!c)throw Error('Refresh the workspace and reopen this communication.');if(c.channel==='Letter')await request({action:'communication_qr',communication_id:id});showCommunication(c);return;}
-  if(action==='letter-issue'){const c=communicationRecord(id);if(!c)return;modal('Issue letter '+c.reference,form(`<p class="full">Issuing places the letter on the ${esc(firmName(c.firm_id))} letterhead with the letter-details QR, records you as issuer and <b>locks the subject, purpose, body, date, addressee and signatory</b>. Check them first; a change after issue needs a new letter.</p><label class="full"><input type="checkbox" name="confirm" required> I have checked the letter and it is final.</label>`,'Issue and download PDF'),async()=>{const x=await request({action:'communication_issue',communication_id:c.communication_id,revision:c.revision});savePdf(x);return x;});return;}
+  if(action==='communication-view'||action==='communication-qr'){const c=communicationRecord(id);if(!c)throw Error('Refresh the workspace and reopen this communication.');if(c.channel==='Letter'&&c.direction!=='Incoming')await request({action:'communication_qr',communication_id:id});showCommunication(c);return;}
   if(action==='letter-pdf'){const x=await request({action:'communication_letter_pdf',communication_id:id});savePdf(x);return;}
   if(action==='qr-letter-download'){const c=communicationRecord(id);if(!c||c.channel!=='Letter')throw Error('Letter QR codes are available for letters only.');const q=letterDetailsQr(letterText(c)),url=URL.createObjectURL(new Blob([q.svg],{type:'image/svg+xml'})),a=document.createElement('a');a.href=url;a.download=c.reference.replaceAll('/','_')+'_LETTER_QR.svg';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);return;}
   if(action==='qr-download'){const c=communicationRecord(id);if(!c||c.channel!=='Letter')throw Error('Staff QR codes are available for letters only.');await request({action:'communication_qr',communication_id:id});const q=communicationQr(c.opaque_reference,location.origin),url=URL.createObjectURL(new Blob([q.svg],{type:'image/svg+xml'})),a=document.createElement('a');a.href=url;a.download=c.reference.replaceAll('/','_')+'_STAFF_QR.svg';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);return;}
@@ -1393,6 +1394,7 @@ export function createSuiteUI(ctx){
  }catch(error){notice(error.message,true);}});
  document.addEventListener('click',async e=>{const b=e.target.closest('[data-suite]');if(!b||b.dataset.suite==='master-preview')return;try{b.disabled=true;await act(b.dataset.suite,b.dataset.id,b);}catch(err){if($('#editor').open)$('#editorNotice').textContent=err.message;else notice(err.message,true);}finally{b.disabled=false;}});
  document.addEventListener('submit',e=>{
+  if(e.target.matches?.('[data-letters-search]')){e.preventDefault();lettersUI?.search(e.target);return;}
   if(e.target.matches?.('[data-communications-page-search]')){
    e.preventDefault();const state=getCommunicationPage();state.query=String(new FormData(e.target).get('query')||'').trim();state.page=0;
    invalidateCommunicationPage();ctx.render();return;

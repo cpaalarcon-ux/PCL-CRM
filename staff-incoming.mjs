@@ -85,6 +85,7 @@ export function timelineView({events=[],button}){
  if(!events.length)return '<p class="muted full">Nothing has been recorded for this client yet, or none of it is visible to you.</p>';
  return events.map(e=>{
   const head=e.kind==='Communication'?`${badge(e.channel,CHANNEL_TONE[e.channel]||'')}${e.direction?' '+badge(e.direction):''} <b>${esc(e.title)}</b><small> ${esc(e.reference||'')}${e.sender_address?' · '+esc(e.sender_address):''}${e.status?' · '+esc(e.status):''}</small>`
+   :e.kind==='Letter'?`${badge('Letter')} <b>${esc(e.title)}</b><small> ${esc(e.reference)} · ${esc({Issued:'Issued',Superseded:'Replaced',Revoked:'Withdrawn'}[e.status]||e.status)}</small>`
    :`${badge('Document','info')} <b>${esc(e.title)}</b><small> ${esc(e.category||'')}${e.source_type&&e.source_type!=='Upload'?' · received by '+esc(e.source_type):''}${e.confidentiality==='Restricted'?' · Restricted':''}</small>`;
   const docs=(e.documents||[]).map(d=>`<div class="timeline-doc"><small>${esc(d.file_name)} · ${esc(d.category)}</small> ${button('incoming-links','Linked records',d.document_id)}</div>`).join('');
   return `<div class="home-exception-row"><div><small>${esc(day(e.at))}</small><br>${head}${e.kind==='Communication'?docs:''}</div>${e.kind==='Document'?button('incoming-links','Linked records',e.id):''}</div>`;}).join('');
