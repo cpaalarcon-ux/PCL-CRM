@@ -10,7 +10,7 @@ test('the open tab is written into the address without adding a Back step, and r
  assert.match(app,/activeWorkspaceHash='#'\+p;writeWorkspaceAddress\(activeWorkspaceHash,true,activeWorkspaceEntry\);/,'replaced, not pushed');
  assert.match(app,/v6\.bind\(\);syncTabAddress\(\);/,'after every render');
  assert.match(app,/if\(addressTab&&view==='staff'\)staffTab=addressTab;else if\(view==='clients'\)[^\n]+else if\(addressTab&&view!=='clientfile'&&view!=='documents'\)suite\?\.setTab\?\.\(view,addressTab\);/);
- const su=rd('staff-suite.mjs');assert.match(su,/const tabOf=v=>v==='firms'\?\[settingsTab,'overview'\]/);assert.match(su,/function setTab\(v,t\)\{if\(v==='firms'\)settingsTab=t;/);
+ const su=rd('staff-suite.mjs');assert.match(su,/const tabOf=v=>v==='firms'\?\[settingsItem\?`\$\{settingsTab\} \/ \$\{settingsItem\}`:settingsTab,'firm'\]/);assert.match(su,/function setTab\(v,t\)\{if\(v==='firms'\)\{const \[code,item\]=t\.split\(' \/ '\);setSettingsTab\(code,item\);\}/);
 });
 test('the Related strip reaches documents, invoices, tax periods and communications for the same client',()=>{
  const app=rd('staff-pilot.mjs');

@@ -237,9 +237,8 @@ const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURICom
  assert.ok(calls.some(c=>c.action==='client_register_page'&&c.client_id===savedLinkClient.client_id));
  await page.click('#sideNav [data-view=home]');await page.getByRole('button',{name:'Switch area',exact:true}).click();await page.waitForSelector('#sideNav [data-view=home][aria-current]');
  // Go-live checklist: an unchanged entry is explained, a saved one returns to the checklist.
- await page.evaluate(()=>{location.hash='view=firms&tab=accounting';});
+ await page.evaluate(()=>{location.hash='view=firms&tab=accounting+%2F+taxRatesCard';});
  await page.locator('[data-suite=release-read]').first().waitFor({state:'attached'});
- await page.locator('details').filter({has:page.locator('[data-suite=release-read]')}).evaluateAll(all=>all.forEach(d=>{d.open=true;}));
  await page.locator('[data-suite=release-read]:visible').first().click();
  await page.locator('[data-suite=release-edit]').click();
  await page.locator('#editorSave').click();

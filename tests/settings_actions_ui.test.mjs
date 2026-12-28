@@ -6,7 +6,6 @@ const fx='../supabase/functions/staff-workspace-v12/';
 const R=await import(fx+'statement-review-rules.mjs');
 const O=await import(fx+'settings-owner-rules.mjs');
 const H=await import('../staff-settings-hub-rules.mjs');
-const HV=await import('../staff-settings-hub.mjs');
 const SR=await import('../staff-statement-review.mjs');
 const OM=await import('../staff-owner-matrix.mjs');
 const MA=await import('../staff-my-approvals.mjs');
@@ -251,25 +250,19 @@ test('Owner Matrix view and diff: only changed rows are sent; Managers cannot co
  assert.deepEqual(OM.ownerItems(rows,{approve_chart:{role:'MANAGER',staff_id:'s1'}}),[{section_key:'approve_chart',owner_role:'MANAGER',staff_id:'s1'}]);
 });
 
-test('hub rows: Open button, owner shown as confirmed or suggested, areas named',()=>{
- const h=H.buildHub([{section_key:'approve_statement_lines',pending:321,total:365}],[{section_key:'approve_chart',owner_role:'PARTNER',staff_name:null}]);
- const t=HV.tableView(h.sections);
- assert.match(t,/data-suite="hub-open" data-id="approve_statement_lines"/);assert.match(t,/\(suggested\)/);assert.match(t,/Go to the area/);
- assert.equal((t.match(/data-suite="hub-open"/g)||[]).length,16);
- assert.match(HV.waitingView(h),/data-suite="hub-open" data-id="approve_statement_lines"/);
- assert.equal(HV.ownerText(h.sections.find(s=>s.key==='approve_chart')),'Engagement Partner (confirmed)');
+test('every hub section says where its Open button goes',()=>{
  const open=Object.fromEntries(H.SECTIONS.map(s=>[s.key,s.go]));
- assert.deepEqual(open.approve_statement_lines,{review:'statement'});assert.deepEqual(open.approve_tax_rates,{tab:'accounting'});assert.deepEqual(open.incoming_review,{view:'documents'});
+ assert.deepEqual(open.approve_statement_lines,{review:'statement'});assert.deepEqual(open.approve_tax_rates,{tab:'accounting',item:'taxRatesCard'});assert.deepEqual(open.incoming_review,{open:'incoming-settings'});assert.ok(H.SECTIONS.every(s=>s.go));
 });
 
 test('wiring: suite handlers and cards, ledger screen, tokens, rights, access control, server wiring',()=>{
  const suite=rd('staff-suite.mjs');
  assert.match(suite,/staff-statement-review\.mjs\?v=20261118-approval-board-v1/);assert.match(suite,/staff-owner-matrix\.mjs\?v=20261117-actions-v1/);assert.match(suite,/staff-my-approvals\.mjs\?v=20261118-approval-board-v1/);
  // Navigation step 4: My approvals is on Home and the Owner Matrix on Staff & Access > Approvals; Settings no longer carries either.
- assert.match(suite,/myApprovalsCard:\(\)=>myApprovals\.card\(\),ownerMatrixCard:\(\)=>ownerMatrix\.card\(\)/);assert.doesNotMatch(suite,/myApprovalsCard:myApprovals\.card\(\)|ownerMatrixCard:ownerMatrix\.card\(\)/);
+ assert.match(suite,/myApprovalsCard:\(\)=>myApprovals\.card\(\),ownerMatrixCard:\(\)=>taxRoles\.leadsCard\(\)\+ownerMatrix\.card\(\)/);assert.doesNotMatch(suite,/myApprovalsCard:myApprovals\.card\(\)|ownerMatrixCard:ownerMatrix\.card\(\)/);
  assert.match(rd('staff-dashboard.mjs'),/isLeader&&ctx\.myApprovals\?queueFold\('homeMyApprovalsList','My approvals',ctx\.myApprovals\(\)\)/);
  assert.match(rd('staff-pilot.mjs'),/myApprovals:\(\)=>suite\.myApprovalsCard\(\)/);assert.match(rd('staff-pilot.mjs'),/approvalsPaneHtml\(\{esc\}\)\+suite\.ownerMatrixCard\(\)/);
- assert.match(suite,/settingsHub\.handle\(action,id\)/);assert.match(suite,/myApprovals\.handle\(action,id\)/);assert.match(suite,/ownerMatrix\.handle\(action,id\)/);assert.match(suite,/stmtReview\.handle\(action,id\)/);
+ assert.match(suite,/myApprovals\.handle\(action,id\)/);assert.match(suite,/ownerMatrix\.handle\(action,id\)/);assert.match(suite,/stmtReview\.handle\(action,id\)/);
  const layout=rd('staff-settings-layout.mjs');assert.doesNotMatch(layout,/myApprovalsCard:|ownerMatrixCard:/);
  const ledger=rd('staff-ledger.mjs');assert.match(ledger,/data-suite=\\"stmt-review-open\\"|data-suite="stmt-review-open"/);assert.doesNotMatch(ledger,/btn\('statement-map-approve'/);
  assert.match(rd('staff-pilot.mjs'),/staff-suite\.mjs\?v=20261119-fixes-v1/);assert.match(rd('staff-workspace-v6.mjs'),/staff-ledger\.mjs\?v=20261119-drafts2-v1/);

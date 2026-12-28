@@ -24,7 +24,7 @@ export function endFields(p,selection){
 }
 // A published export profile must cover the first day, otherwise the file could not be made. Returns {ok} or {problem}.
 export function profileCovers(profiles,returnCode,on){
- return profileInForce(profiles,returnCode,on)?{ok:true}:{problem:`No published export profile covers ${RETURNS[returnCode]?.label||returnCode} from ${day(on)}. Publish one in Settings → Upload & Export Templates first.`};
+ return profileInForce(profiles,returnCode,on)?{ok:true}:{problem:`No published export profile covers ${RETURNS[returnCode]?.label||returnCode} from ${day(on)}. Publish one in Settings → Services & file layouts first.`};
 }
 // Whether a return may be filed for a payroll month. A client with no choice ever recorded keeps the old behaviour: every return is offered.
 export function returnAllowed(selections,returnCode,monthStart,monthEnd){

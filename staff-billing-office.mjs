@@ -1,7 +1,7 @@
-// Finance & Billing: Dashboard, Debt collection, Reports, Previous system and Billing settings.
+// Finance & Billing: Dashboard, Debt collection, Reports and Previous system. Billing settings is drawn here too and opens from Settings.
 // Every figure comes from the server, from the same balances as the client accounts. This file shows them and helps the person act on them.
 import {METHODS,EVIDENCE,EVIDENCE_FOR,netLabel} from './staff-client-accounts.mjs?v=20261227-followup';
-export const OFFICE_TABS=['Dashboard','Debt collection','Reports','Previous system','Billing settings'];
+export const OFFICE_TABS=['Dashboard','Debt collection','Reports','Previous system'];
 // Which filters each report uses. A filter that would change nothing is not shown.
 const INVOICE_FILTERS=['firm_id','client_id','dates','staff_id','service_code','source','settlement','bucket','overdue','as_at'];
 export const REPORT_LIST=[['invoices','All client invoices',INVOICE_FILTERS],['outstanding','Outstanding invoices',INVOICE_FILTERS],['ageing','Debtors ageing',['firm_id','client_id','staff_id','as_at']],['balances','Balances by client',['firm_id','client_id','staff_id','as_at']],
@@ -42,11 +42,13 @@ export function createBillingOfficeUI({ctx,financeForm,button,val,money,table,ar
  function reportParams(firm){const spec=REPORT_LIST.find(x=>x[0]===asked.report)[2],on=k=>spec.includes(k),dates=asked.period==='Choose dates'?{from:asked.from||'',to:asked.to||''}:periodDates(asked.period,today());
   return {report:asked.report,query:asked.query||'',firm_id:on('firm_id')?firm:null,...Object.fromEntries(['client_id','staff_id','service_code','source','settlement','bucket','as_at'].filter(on).map(k=>[k,asked[k]||''])),overdue:on('overdue')&&asked.overdue===true,...(on('dates')?dates:{})};}
 
- function html(tab,header){
+ function html(tab,header,title='Finance & Billing'){
   const st=stateOf(tab),r=st.result,body={Dashboard:dashboard,'Debt collection':collection,Reports:reports,'Previous system':previous,'Billing settings':settings}[tab];
-  return `<section class="card finance-area" data-billing-office="${esc(tab)}"><div class="section-head"><div><h2>Finance &amp; Billing</h2><p class="muted">KES · ${st.firm?esc(firmName(st.firm)):'All firms you can see'}</p></div></div>${header}${tab==='Debt collection'?collectionFilters(r):tab==='Reports'?reportFilters():tab==='Previous system'?priorFilters():''}
+  return `<section class="card finance-area" data-billing-office="${esc(tab)}"><div class="section-head"><div><h2>${esc(title)}</h2>${tab==='Billing settings'?'':`<p class="muted">KES · ${st.firm?esc(firmName(st.firm)):'All firms you can see'}</p>`}</div></div>${header}${tab==='Debt collection'?collectionFilters(r):tab==='Reports'?reportFilters():tab==='Previous system'?priorFilters():''}
    ${st.error?`<p role="alert">${esc(st.error)}</p>${button('bill-retry','Retry',tab)}`:r?body(r):'<p role="status">Loading…</p>'}</section>`;
  }
+ // The same screen, opened from Settings > Billing & rates.
+ const settingsPage=()=>html('Billing settings','','Invoices, payment details and accounts');
  async function paint(){
   const host=$('[data-billing-office]');if(!host)return;const tab=host.dataset.billingOffice,st=stateOf(tab);wire(tab);
   if(st.pending||st.result||st.error)return;st.pending=true;
@@ -225,5 +227,5 @@ export function createBillingOfficeUI({ctx,financeForm,button,val,money,table,ar
   else if(action==='bill-account-state'){await request({action:'billing_account_state',account_id:id,is_active:b.dataset.on==='true'});refresh('Billing settings');notice('Saved.');}
   return true;
  }
- return {html,paint,invalidate,handle};
+ return {html,settingsPage,paint,invalidate,handle};
 }

@@ -1,6 +1,6 @@
 // Service eligibility (build 2833), under Settings. Restricted and specialist services stay unavailable until the evidence they need is recorded by a Manager or Partner,
 // verified by a Partner and still in date. This records evidence a person supplies; it does not establish that anyone holds a licence. The server makes every decision (eligibility-actions.ts).
-import {settingsCard} from './staff-settings-cards.mjs?v=20261112-resources-v1';
+import {settingsCard} from './staff-settings-cards.mjs?v=20261112-resources-v1&groups=1';
 const e0=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export const ELIGIBILITY_NOTE='A restricted or specialist service cannot be activated on a client until each kind of evidence it needs has been recorded, verified by a Partner and is still in date. Expired or ended evidence stops it. Check licences, appointments and competence against the official source before recording them: this screen keeps what you saw, it does not prove it.';
 const TONE={Valid:'good',Expiring:'warn',Recorded:'warn',Expired:'bad','Not yet valid':'warn',Ended:'muted'};
@@ -18,7 +18,7 @@ export function createEligibilityUI(ctx){
  const {$,esc,field,select,form,modal,request,notice,today}=ctx,d=()=>ctx.data();
  const canUse=()=>!['INTERN','ADMIN'].includes(d().me?.category_code);
  let cur=null;
- const card=()=>canUse()?settingsCard({id:'eligibilityCard',title:'Service eligibility',purpose:'Evidence that must be in place before a restricted or specialist service can be activated: licence, practitioner authorization, competence, independence, appointment or management approval, each with an expiry date.',audience:'Managers and Partners record; Partners verify',actions:ctx.button('eligibility-open','Open')}):'';
+ const card=()=>canUse()?settingsCard({id:'eligibilityCard',title:'Service eligibility',purpose:'Evidence needed before a restricted or specialist service can start.',audience:'',actions:ctx.button('eligibility-open','Open')}):'';
  async function open(){cur=await request({action:'eligibility_read'});paint();}
  function paint(){
   const opts={esc,canVerify:cur.can_verify,canRecord:cur.can_record,me:cur.me};

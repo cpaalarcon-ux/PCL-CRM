@@ -152,5 +152,5 @@ export function createSasraUI(ctx){
   }
   return false;
  }
- return {homePanel,filePanel,handle};
+ return {homePanel,filePanel,policy,handle};
 }

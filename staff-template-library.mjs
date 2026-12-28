@@ -1,6 +1,6 @@
 // Template Library (build 2821), under Settings. Managers and Partners upload the firm's upload templates as numbered versions; a different Manager or Partner publishes one;
 // a newer version replaces it and the old one is retired with the reason. Everyone with client access can download the published version. The server makes every decision.
-import {settingsCard} from './staff-settings-cards.mjs?v=20261112-resources-v1';
+import {settingsCard} from './staff-settings-cards.mjs?v=20261112-resources-v1&groups=1';
 const e0=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export const LIBRARY_NOTE='Use the published version of each template for new uploads. A draft is published only by a different Manager or Partner (a Partner who is the firm\'s only Partner may publish their own upload, and that is recorded). A published version is never edited: upload a new version and publish it, and the old one is retired. Every import records the version that was in force.';
 const TONE={Published:'good',Draft:'warn',Retired:'muted'};
@@ -19,7 +19,7 @@ export function createTemplateLibraryUI(ctx){
  const {$,esc,field,select,form,modal,request,notice,today}=ctx,d=()=>ctx.data();
  const canUse=()=>!['INTERN','ADMIN'].includes(d().me?.category_code),leader=()=>['PARTNER','MANAGER'].includes(d().me?.category_code);
  let cur=null;
- const card=()=>canUse()?settingsCard({id:'templateLibraryCard',title:'Template library',purpose:'The firm\'s upload templates for sales, purchases, VAT and withholding, bank analysis, payroll, trial balance and non-eTIMS expenditure, as numbered, published versions.',audience:'Managers and Partners upload and publish; everyone downloads the published version',actions:ctx.button('template-library-open','Open')}):'';
+ const card=()=>canUse()?settingsCard({id:'templateLibraryCard',title:'Template library',purpose:'The upload templates staff download, as numbered versions.',audience:'',actions:ctx.button('template-library-open','Open')}):'';
  const download=r=>{const bytes=Uint8Array.from(atob(r.base64),c=>c.charCodeAt(0)),u=URL.createObjectURL(new Blob([bytes],{type:r.mime_type})),a=document.createElement('a');a.href=u;a.download=r.file_name;a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);};
  async function readFile(file){
   if(!file||!file.size)throw Error('Choose the template file.');

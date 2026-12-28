@@ -78,6 +78,7 @@ import {clientReturnsAction} from './client-returns-actions.ts';
 import {taxAreaAction} from './tax-area-actions.ts';
 import {taxReturnFormAction} from './tax-return-form-actions.ts';
 import {taxPaymentAction} from './tax-payment-actions.ts';
+import {taxLedgerAction} from './tax-ledger-actions.ts';
 import {taxReportAction} from './tax-report-actions.ts';
 import {taxAlertAction} from './tax-alert-actions.ts';
 import {taxInstalmentAction} from './tax-instalment-actions.ts';
@@ -1061,6 +1062,7 @@ async function action(id:any,p:any){
   const taxArea=await taxAreaAction(tx,a,p);if(taxArea!==undefined)return taxArea;
   const returnFormRead=await taxReturnFormAction(tx,a,p);if(returnFormRead!==undefined)return returnFormRead;
   const taxPayment=await taxPaymentAction(tx,a,p);if(taxPayment!==undefined)return taxPayment;
+  const taxLedger=await taxLedgerAction(tx,a,p);if(taxLedger!==undefined)return taxLedger;
   const taxReport=await taxReportAction(tx,a,p);if(taxReport!==undefined)return taxReport;
   const taxAlert=await taxAlertAction(tx,a,p);if(taxAlert!==undefined)return taxAlert;
   const taxInstalment=await taxInstalmentAction(tx,a,p);if(taxInstalment!==undefined)return taxInstalment;

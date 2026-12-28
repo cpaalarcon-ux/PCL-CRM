@@ -1,52 +1,92 @@
-// Settings layout (build 2836): the Settings page is one tab per kind of work, not one long list.
-// Pure helpers, no browser needed. Every card keeps its own id and stays in the page (hidden when its tab is not open), so nothing is removed, only grouped.
+// Settings layout: six groups in a list on the left. Each group holds one line per setting (name, what it is for, state, one button).
+// Pure helpers, no browser needed. Only firm-wide and ERP-wide settings are listed. Approvals, logs and reference pages live where the work is done, and the search finds them.
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
 export const SETTINGS_TABS=Object.freeze([
- {code:'overview',label:'Overview',about:'Search, what is waiting for approval, and where every setting lives.'},
- {code:'firm',label:'Firm & Users',about:'Handling firms, staff cost and billing rates, and public holidays. Logins and staff records are under Staff.'},
- {code:'access',label:'Access & Policies',about:'Tax Leads, Partner policies and the go-live date. Who may approve what is under Staff & Access, Approvals; your own approvals are on Home.'},
- {code:'services',label:'Service Catalogue',about:'Service templates, their scope, and eligibility for restricted services.'},
- {code:'accounting',label:'Accounting & Tax Rules',about:'Chart of accounts, routing codes, starter rules, tax rules and KRA due dates.'},
- {code:'templates',label:'Upload & Export Templates',about:'Statutory file layouts (NSSF, SHIF, P10) and the upload templates in Resources.'},
- {code:'payroll',label:'Payroll Configuration',about:'Payroll set-up that applies to every client.'},
- {code:'integrations',label:'Apps & Channels',about:'Partner-managed client communication accounts, staff access and connection status.'},
- {code:'records',label:'Records & Audit History',about:'Reference documents, the payroll access log and the measurement register.'}
+ {code:'firm',label:'Firm',about:'The handling firms and the dates the whole ERP follows.'},
+ {code:'policies',label:'Policies',about:'Rules the Partners set for everyone.'},
+ {code:'accounting',label:'Accounting & tax',about:'The chart of accounts, tax rules and due dates used for every client.'},
+ {code:'services',label:'Services & file layouts',about:'What the firm offers, and the files it takes in and sends out.'},
+ {code:'billing',label:'Billing & rates',about:'How the firm bills, where money is received, and what staff time costs.'},
+ {code:'connections',label:'Connections',about:'Outside accounts the ERP uses.'}
 ]);
+// Addresses saved before the six groups still open the right place.
+const OLD_TABS=Object.freeze({overview:'firm',access:'policies',templates:'services',payroll:'services',integrations:'connections',records:'firm'});
+export const resolveTab=code=>SETTINGS_TABS.some(t=>t.code===code)?code:OLD_TABS[code]||'firm';
 
-// Which tab each Settings card sits on. A card that is not listed falls into "Records & Audit History", so a new card can never disappear.
+// Which group each setting sits in, and the hub section that supplies its state badge. A setting nobody placed still shows, under Firm.
 export const CARD_TAB=Object.freeze({
- overviewFeedsCard:'overview',settingsHub:'overview',
- staffRatesCard:'firm',handlingFirmsCard:'firm',
- taxRoleCard:'access',
- appsChannelsCard:'integrations',
- templateLibraryCard:'services',eligibilityCard:'services',
- chartCard:'accounting',starterConfirmCard:'accounting',taxRatesCard:'accounting',deadlineCard:'accounting',dueBacklogCard:'accounting',
- exportProfilesCard:'templates',
- referenceCard:'records',toolsCard:'records'
+ handlingFirmsCard:'firm',firmSizeCard:'firm',holidaysCard:'firm',goLiveCard:'firm',
+ policiesCard:'policies',clientStatusCard:'policies',incomingRulesCard:'policies',auditRulesCard:'policies',
+ chartCard:'accounting',taxRatesCard:'accounting',annualDueCard:'accounting',deadlineCard:'accounting',kraChecksCard:'accounting',
+ templateLibraryCard:'services',serviceCategoriesCard:'services',eligibilityCard:'services',exportProfilesCard:'services',
+ billingSettingsCard:'billing',staffRatesCard:'billing',
+ appsChannelsCard:'connections'
 });
-export const tabForCard=id=>CARD_TAB[id]||'records';
+export const tabForCard=id=>CARD_TAB[id]||'firm';
+export const CARD_HUB_KEY=Object.freeze({policiesCard:'approve_policies',incomingRulesCard:'incoming_review',chartCard:'approve_chart',taxRatesCard:'approve_tax_rates',annualDueCard:'annual_due_rules',deadlineCard:'deadline_windows',kraChecksCard:'kra_checks'});
+// Settings that open as a page inside Settings. The others open their own window.
+export const PAGE_TITLES=Object.freeze({handlingFirmsCard:'Handling firms',holidaysCard:'Public holidays',policiesCard:'Partner policies',clientStatusCard:'What “Healthy” means',auditRulesCard:'Audit file rules',taxRatesCard:'Tax rates and rules',billingSettingsCard:'Invoices, payment details and accounts',staffRatesCard:'Staff cost and billing rates'});
 
-// Accounting & Tax Rules starts with every list closed. A shared name keeps only one panel open at a time.
-export const FOLD_TABS=Object.freeze(['accounting']);
-export const FOLD_TITLES=Object.freeze({chartCard:'Chart of accounts',starterConfirmCard:'Starter rules',taxRatesCard:'Tax rates and rules',deadlineCard:'KRA due dates',dueBacklogCard:'Due-date backlog'});
-export function fold(id,html,{tab='accounting'}={}){
- if(!html)return '';
- const title=FOLD_TITLES[id]||String(id).replace(/Card$/,'').replace(/([A-Z])/g,' $1').trim();
- return `<details class="settings-fold" id="settingsFold-${esc(id)}" name="settings-fold-${esc(tab)}" data-fold="${esc(id)}" data-preserve-open><summary>${esc(title)}</summary>${html}</details>`;
+// Kept on the screen where the work is done. The search in Settings points to each one.
+const LEAD=['PARTNER','MANAGER'];
+export const ELSEWHERE=Object.freeze([
+ {title:'My approvals',about:'Tax rates, accounts, mappings and policies waiting for a decision, bank starter rules, and recent setting changes.',where:'Home',go:{view:'home'},words:'pending waiting sign overview history expiring failed checks'},
+ {title:'Tax Leads',about:'Who may approve tax rules, for which taxes and dates.',where:'Staff & Access, Approvals',go:{view:'staff',at:'approvals'},words:'tax manager approver'},
+ {title:'Who can do what',about:'What each role may do and approve.',where:'Staff & Access, Access & rights',go:{view:'staff',at:'access'},words:'rights permissions roles matrix'},
+ {title:'Owner of each setting',about:'Who looks after each setting.',where:'Staff & Access, Approvals',go:{view:'staff',at:'approvals'},words:'owner matrix'},
+ {title:'Logins and staff records',about:'Add staff, reset access and switch areas off.',where:'Staff & Access, People',go:{view:'staff'},words:'users password account'},
+ {title:'Bank starter rules',about:'Rules that wait for the Tax Lead’s written confirmation.',where:'Home, My approvals',go:{open:'starter-confirm-open'},words:'excise bank charges'},
+ {title:'Statement-line mapping',about:'Which line of the accounts each code sits on.',where:'Home, My approvals',go:{open:'stmt-review-open'},words:'financial statements'},
+ {title:'Tax periods waiting for a KRA due date',about:'Confirm each date against the iTax calendar.',where:'Tax & Returns',go:{open:'duebacklog-open'},words:'backlog deadline'},
+ {title:'Payroll access log',about:'Who opened payroll identity or salary data.',where:'Compliance & Risk',go:{open:'tools-paylog'},words:'audit trail'},
+ {title:'95% measurement register',about:'Minutes per activity before and after the ERP.',where:'People & Time',go:{open:'tools-target'},words:'target timing'},
+ {title:'Reference documents',about:'Approved specifications and their versions.',where:'Documents, Resources',go:{open:'resources-open'},words:'change control word'},
+ {title:'Client licences',about:'Licence types and which clients should hold them.',where:'The client’s file',go:{view:'clients'},words:'permit'},
+ {title:'KYC evidence rules',about:'Which evidence each kind of client must provide.',where:'The client’s set-up',go:{view:'clients'},words:'know your client documents'},
+ {title:'Tax defaults by legal structure',about:'Starting tax settings suggested for each kind of client.',where:'The client’s set-up',go:{view:'clients'},words:'obligations'},
+ {title:'Service checklists',about:'Checklist items and references behind each service.',where:'Projects & Tasks',go:{view:'projects'},words:'service profiles'},
+ {title:'Agreed-upon procedures library',about:'The procedures used to build an engagement.',where:'Audit & Assurance',go:{view:'audit'},words:'aup'}
+].map(x=>Object.freeze({...x,roles:LEAD})));
+
+const plain=html=>String(html||'').replace(/<[^>]+>/g,' ').replace(/&amp;/g,'&').toLowerCase();
+export const findSettings=(rows,q)=>{const words=String(q||'').toLowerCase().split(/\s+/).filter(Boolean);return words.length?rows.filter(r=>words.every(w=>r.text.includes(w))):[];};
+export const settingRows=pieces=>pieces.filter(p=>p.html).map(p=>({...p,text:plain(p.html)+' '+String(p.words||'').toLowerCase()+' '+(SETTINGS_TABS.find(t=>t.code===p.tab)?.label||'').toLowerCase()}));
+export const elsewhereRows=role=>ELSEWHERE.map((x,i)=>({...x,index:i})).filter(x=>x.roles.includes(role)).map(x=>({...x,text:`${x.title} ${x.about} ${x.where} ${x.words}`.toLowerCase()}));
+
+export function foundView(rows,elsewhere,q,button){
+ const here=findSettings(rows,q),out=findSettings(elsewhere,q);
+ if(!here.length&&!out.length)return `<p class="info" role="status">No setting matches “${esc(q)}”. Try a shorter word, for example tax, bank or rate.</p>`;
+ return `<p class="muted" role="status">${here.length+out.length} found</p>`
+  +(here.length?`<div class="setting-list">${here.map(r=>`<div class="setting-row" data-setting="${esc(r.id)}">${r.html.replace(/ id="[^"]*"/g,'')}</div>`).join('')}</div>`:'')
+  +(out.length?`<h3>Kept with the work</h3><div class="setting-list">${out.map(x=>`<div class="setting-row"><section class="card settings-card"><div class="section-head"><div class="settings-card-text"><h2>${esc(x.title)}</h2><p class="muted">${esc(x.about)} <b>${esc(x.where)}</b></p></div><div class="actions">${button('settings-elsewhere','Go there',x.index)}</div></div></section></div>`).join('')}</div>`:'');
 }
-
-// Tabs with nothing to configure yet say so plainly, with where the related work lives. They are not blank pages and they promise nothing.
-export const EMPTY_NOTES=Object.freeze({
- payroll:'Payroll components (allowances, deductions and reliefs) are not configured here yet. A client\u2019s employees and each month\u2019s payroll are handled in that client\u2019s payroll register. The NSSF, SHIF and P10 file layouts are under Upload & Export Templates.',
- integrations:'No connected service is configured from here. The ERP prepares files and records references; it does not file on the KRA or eTIMS portals, and bank lines come in by upload.'
-});
-
-export const tabBar=(active,button)=>`<div class="actions subnav settings-tabs" role="tablist" aria-label="Settings sections">${SETTINGS_TABS.map(t=>button('settings-tab',t.label,t.code,`class="${t.code===active?'primary':''}" role="tab" aria-selected="${t.code===active}"`)).join('')}</div>`;
-
-export function layoutView({active='overview',panels={},button}){
- const tab=SETTINGS_TABS.find(t=>t.code===active)||SETTINGS_TABS[0];
- return `${tabBar(tab.code,button)}<p class="muted settings-tab-about">${esc(tab.about)}</p>${SETTINGS_TABS.map(t=>`<div class="settings-panel" id="settingsPanel-${t.code}" role="tabpanel"${t.code===tab.code?'':' hidden'}><p class="muted settings-crumb">Settings \u2192 ${esc(t.label)}</p>${panels[t.code]||(EMPTY_NOTES[t.code]?`<section class="card"><p class="info">${esc(EMPTY_NOTES[t.code])}</p></section>`:'')}</div>`).join('')}`;
+const groupButton=(t,active)=>`<button type="button" role="tab" id="settingsTab-${t.code}" data-suite="settings-tab" data-id="${t.code}" aria-selected="${t.code===active}" aria-controls="settingsPanel-${t.code}" class="${t.code===active?'on':''}">${esc(t.label)}</button>`;
+// page: {title,html} replaces the list of the open group with one setting's own screen.
+export function layoutView({active='firm',rows=[],page=null,query='',elsewhere=[],button}){
+ const code=resolveTab(active),searching=!!query.trim();
+ const panels=SETTINGS_TABS.map(t=>{
+  const list=rows.filter(r=>r.tab===t.code),open=t.code===code,inner=open&&page?`<div class="setting-page" data-unfolded><button type="button" class="link" data-suite="settings-tab" data-id="${t.code}">Back to ${esc(t.label)}</button>${page.html}</div>`
+   :`<h2>${esc(t.label)}</h2><p class="muted">${esc(t.about)}</p>${list.length?`<div class="setting-list">${list.map(r=>`<div class="setting-row" data-setting="${esc(r.id)}">${r.html}</div>`).join('')}</div>`:'<p class="info">Only a Partner can open the settings in this group.</p>'}`;
+  return `<div class="settings-panel" id="settingsPanel-${t.code}" role="tabpanel" aria-labelledby="settingsTab-${t.code}"${open&&!searching?'':' hidden'}>${inner}</div>`;
+ }).join('');
+ return `<div class="side-layout" id="settingsPage"><div class="side-list"><label>Find a setting<input id="settingSearch" type="search" value="${esc(query)}" maxlength="60" autocomplete="off" placeholder="For example VAT or holidays"></label><div role="tablist" aria-orientation="vertical" aria-label="Settings groups">${SETTINGS_TABS.map(t=>groupButton(t,code)).join('')}</div></div>
+ <div class="side-main">${panels}<div id="settingsFound"${searching?'':' hidden'}>${searching?foundView(rows,elsewhere,query,button):''}</div></div></div>`;
+}
+// Typing redraws only the results, so the box keeps its focus. Arrow keys move along the list of groups.
+export function bindSettingsPage(document,{rows,elsewhere,setQuery,button}){
+ document.addEventListener('input',e=>{
+  if(e.target?.id!=='settingSearch')return;
+  const q=e.target.value,on=!!q.trim(),found=document.getElementById('settingsFound');setQuery(q);if(!found)return;
+  found.hidden=!on;found.innerHTML=on?foundView(rows(),elsewhere(),q,button):'';
+  const selected=document.querySelector('#settingsPage [role=tab][aria-selected=true]')?.dataset.id;
+  for(const p of document.querySelectorAll('#settingsPage .settings-panel'))p.hidden=on||p.id!=='settingsPanel-'+selected;
+ });
+ document.addEventListener('keydown',e=>{
+  const tab=e.target?.closest?.('#settingsPage [role=tab]');if(!tab||!['ArrowDown','ArrowUp','Home','End'].includes(e.key))return;
+  const all=[...tab.parentElement.querySelectorAll('[role=tab]')],i=all.indexOf(tab),to=e.key==='Home'?0:e.key==='End'?all.length-1:(i+(e.key==='ArrowDown'?1:-1)+all.length)%all.length;
+  e.preventDefault();all[to].focus();
+ });
 }
 
 // ---- Who can do what -------------------------------------------------------------------------------------------------
@@ -75,7 +115,7 @@ export const RIGHTS_ROWS=Object.freeze([
   {what:'Set up an engagement; reallocate work; send work to the pool; review a document',who:[Y,Y,Y,N,N]},
   {what:'Keep the measurement register of the 95% target',who:[Y,Y,Y,N,N]}]},
  {group:'Settings and records',rows:[
-  {what:'Open Settings, the settings hub and the payroll access log',who:[Y,Y,N,N,N]},
+  {what:'Open Settings and the payroll access log',who:[Y,Y,N,N,N]},
   {what:'Change a Partner or Manager account',who:[Y,N,N,N,N]},
   {what:'Change a Supervisor, Assistant or Intern account',who:[Y,'Their own team',N,N,N]}]}
 ]);
@@ -90,5 +130,5 @@ export function rightsView({me='',rows=RIGHTS_ROWS,columns=ROLE_COLUMNS}={}){
  const mine=columns.findIndex(c=>c[0]===me);
  const head=`<tr><th>What</th>${columns.map(([code,label],i)=>`<th${i===mine?' class="me" aria-current="true"':''}>${esc(label)}${i===mine?'<small> (you)</small>':''}</th>`).join('')}</tr>`;
  const body=rows.map(g=>`<tr class="hub-group"><th colspan="${columns.length+1}">${esc(g.group)}</th></tr>${g.rows.map(r=>`<tr><td>${esc(r.what)}</td>${r.who.map((v,i)=>`<td${i===mine?' class="me"':''}>${v===N?'<span class="muted">—</span>':esc(v)}</td>`).join('')}</tr>`).join('')}`).join('');
- return `<section class="card" id="rightsMatrix"><h2>Who can do what</h2><p class="muted">Ranked from the Engagement Partner down. This page reads only: rights are given and ended under Staff and access.</p><div class="scroll"><table id="rightsTable"><thead>${head}</thead><tbody>${body}</tbody></table></div><ul class="muted rights-notes">${RIGHTS_NOTES.map(n=>`<li>${esc(n)}</li>`).join('')}</ul></section>`;
+ return `<section class="card" id="rightsMatrix"><h2>Who can do what</h2><p class="muted">Ranked from the Engagement Partner down. This list is for reading only. Use Edit access on the People tab to change one person.</p><div class="scroll"><table id="rightsTable"><thead>${head}</thead><tbody>${body}</tbody></table></div><ul class="muted rights-notes">${RIGHTS_NOTES.map(n=>`<li>${esc(n)}</li>`).join('')}</ul></section>`;
 }

@@ -1,6 +1,5 @@
 // Build 2835: search across clients, engagements, projects, tasks and trial-balance accounts; a month calendar of due dates; the payroll access log; and the register that
 // measures the 95% target. Every figure and every rule is the server's (search-calendar-actions.ts, payroll-access-log.ts, target-measure-actions.ts).
-import {settingsCard} from './staff-settings-cards.mjs?v=20261112-resources-v1';
 const e0=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export const TARGET_NOTE='A reduction is a measure of minutes against your own baseline. It is not a promise. It appears only after three periods, beside rework, first-pass review and missed deadlines.';
 export const LOG_NOTE='Each time someone opens payroll identity or salary data (the payroll register, a payroll run, the client confirmation or a payroll file) a line is added here. Lines cannot be edited or removed.';
@@ -35,10 +34,7 @@ export function calendarDays(days,esc=e0){
 }
 export function createToolsUI(ctx){
  const {$,esc,field,select,form,modal,request,notice}=ctx,d=()=>ctx.data(),cat=()=>d().me?.category_code;
- const leader=()=>['PARTNER','MANAGER'].includes(cat()),sup=()=>['PARTNER','MANAGER','SUPERVISOR'].includes(cat());
  const show=(title,html,save,done)=>modal(title,html,save,done,{refreshWorkspace:false});
- const card=()=>(leader()?settingsCard({id:'payrollLogCard',title:'Payroll access log',purpose:'Who opened payroll identity or salary data, when, and from where in the ERP.',audience:'Managers and Partners',actions:ctx.button('tools-paylog','Open')}):'')
-  +(sup()?settingsCard({id:'targetCard',title:'95% measurement register',purpose:'Minutes per activity before the ERP and in each period after it, with rework, first-pass review and missed deadlines.',audience:'Supervisors, Managers and Partners',actions:ctx.button('tools-target','Open')}):'');
  async function search(q=''){
   show('Search',`<div id="toolsSearch" class="filters"><label class="full">Search everything, or try /due, /status NAME, /client NAME<input name="q" type="search" value="${esc(q)}" maxlength="80" autocomplete="off"></label><button type="button" data-tools-go="search">Search</button></div><div id="toolsSearchOut">${q?'':'<p class="muted">Type at least 2 characters.</p>'}</div>`,null,null);
   const run=async text=>{const out=$('#toolsSearchOut');if(!out)return;try{const sl=parseSlash(text);
@@ -88,5 +84,5 @@ export function createToolsUI(ctx){
   if(action==='tools-target'){await target();return true;}
   return false;
  }
- return {card,handle,search,calendar,payLog,target};
+ return {handle,search,calendar,payLog,target};
 }

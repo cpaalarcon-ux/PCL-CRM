@@ -69,6 +69,7 @@ const groups=[
   create:['vat_return_record','vat_case_sync','vat_case_save','vat_evidence_add','vat_amendment_prepare','vat_amendment_save'],review:['vat_return_decide','vat_case_decide','vat_amendment_decide'],approve:['vat_case_approve','vat_amendment_approve']},{review:[...leaders,'SUPERVISOR'],approve:leaders}],
  ['taxalert','projects','Send red tax alerts to client owners and tax leads',leaders,{create:['tax_alerts_notify']}],
  ['taxpay','projects','Tax payments linked to returns',staff,{view:['tax_payments_read'],create:['tax_payment_link'],edit:['tax_payment_unlink']}],
+ ['taxrecon','projects','Monthly tax reconciliation with iTax',staff,{view:['tax_ledger_read'],create:['tax_ledger_record'],review:['tax_ledger_decide']},{review:leaders}],
  ['setupimport','clients','Bulk import of set-up data',leaders,{view:['setup_import_list'],create:['setup_import_stage'],review:['setup_import_confirm']}],
  ['readiness','clients','Client readiness confirmations',staff,{view:['client_readiness_queue','client_readiness_export','client_readiness_preview'],submit:['client_readiness_submit']},{submit:['ASSISTANT','SUPERVISOR']}],
  ['letterref','clients','Engagement letters held in the physical file',leaders,{view:['letter_ref_list'],create:['letter_ref_record','letter_ref_add'],review:['letter_ref_confirm']}],

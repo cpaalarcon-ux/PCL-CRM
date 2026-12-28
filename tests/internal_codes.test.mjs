@@ -106,7 +106,7 @@ test('register is reachable from Tax & Returns, Resources and every compliance t
  assert.match(resourcesView(false, 'ASSISTANT'), /data-suite="internal-codes-open"/);
  assert.doesNotMatch(resourcesView(false, 'INTERN'), /internal-codes-open/);
  const suite = rd('staff-suite.mjs');
- assert.match(suite, /button\('internal-codes-open','Internal codes \(iTax\)'\)/);
+ assert.match(suite, /go\('Internal codes \(iTax\)','internal-codes-open'\)/);
  assert.match(suite, /await internalCodes\.handle\(action,id\)/);
  assert.match(suite, /button\('internal-code','Internal Code',cid\)/);
  assert.match(rd('staff-task-workspace.mjs'), /isComplianceTask\(t,p\)\?`<button type="button" data-suite="internal-code"/);

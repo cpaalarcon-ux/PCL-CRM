@@ -32,7 +32,7 @@ export const SECTION_FRONTS=Object.freeze({
   groups:[
    ['Mine',[{tab:'My time',label:'My time',text:'Log hours and see your week'},{tab:'My HR',label:'My leave and attendance',text:'Clock in, request leave'},{tab:'Credentials',label:'Credentials and CPD',text:'Certificates and training hours'}]],
    ['Team',[{tab:'Leave approvals',label:'Leave approvals',text:'Requests waiting for a decision',roles:TOP},{tab:'Team planner',label:'Team planner',text:'Fieldwork and assignments',roles:TOP},{tab:'Staff attendance',label:'Staff attendance',text:'Who is in today',flag:'picker'},{data:{'data-view':'team'},label:'Workload',text:'Open work for each person',roles:LEAD}]],
-   ['Checks',[{data:{'data-timing-log':''},label:'Timing log',text:'How long screens take to open'}]]
+   ['Checks',[{data:{'data-suite':'tools-target'},label:'95% register',text:'Minutes per activity before and after the ERP',roles:LEAD},{data:{'data-timing-log':''},label:'Timing log',text:'How long screens take to open'}]]
   ]},
  staff:{help:{steps:['Add each person with a role. The role decides what they can open.','Allocations give an Assistant or Supervisor access to clients before any project exists.'],note:'The person who prepared work can never check or approve it.'},
   groups:[['Staff',[{tab:'people',label:'People',text:'Roles, logins and account status'},{tab:'allocations',label:'Allocations',text:'Who can open which clients'}]],['Rights',[{tab:'access',label:'Access and rights',text:'What each role can do'},{tab:'approvals',label:'Approvals',text:'Who may check and approve each kind of work'}]]]},
@@ -41,7 +41,7 @@ export const SECTION_FRONTS=Object.freeze({
    ['Billing',[{tab:'Invoices',label:'Invoices',text:'Prepare, check, post and send',right:'invoice.view'},{tab:'Credit notes',label:'Credit notes',text:'Corrections to posted invoices',right:'creditnote.view'},{tab:'Recurring fees',label:'Recurring fees',text:'Fees raised on a schedule',right:'fee.view'}]],
    ['Money received',[{tab:'Payments',label:'Payments',text:'Receipts, advances and refunds',right:'receipt.view'},{tab:'Client accounts',label:'Client accounts',text:'What each client owes',right:'receipt.view'},{tab:'Statements',label:'Statements',text:'Send a client its statement',right:'statement.view'},{tab:'Debt collection',label:'Debt collection',text:'Follow up overdue balances',right:'collection.view'}]],
    ['Costs and reports',[{tab:'Petty cash',label:'Petty cash',text:'Office spending',right:'pettycash.view'},{tab:'Budgets & WIP',label:'Budgets & WIP',text:'Project budgets and unbilled work',right:'wip.view'},{tab:'Dashboard',label:'Billing dashboard',text:'Totals at a glance',right:'billingreport.view'},{tab:'Reports',label:'Reports',text:'Billing and collection reports',right:'billingreport.view'}]],
-   ['Records',[{tab:'Previous system',label:'Previous system',text:'Invoices brought from Odoo',right:'priorbilling.view'},{tab:'Billing settings',label:'Billing settings',text:'Rates, numbering and bank details',right:'billingsetup.view'}]]
+   ['Records',[{tab:'Previous system',label:'Previous system',text:'Invoices brought from Odoo',right:'priorbilling.view'}]]
   ]}
 });
 const seen=(x,ctx)=>(!x.roles||x.roles.includes(ctx.role))&&!(x.right&&ctx.restricted.includes(x.right))&&(!x.flag||ctx.flags?.[x.flag]===true);

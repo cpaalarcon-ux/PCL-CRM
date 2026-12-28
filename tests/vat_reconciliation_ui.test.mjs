@@ -30,7 +30,7 @@ test('a refusal stays on the form and keeps what was typed',async()=>{
  assert.match(f.querySelector('[role=alert]').textContent,/does not agree/);assert.equal(f.elements.itax_reference.value,'KRA1');assert.equal(f.querySelector('button').disabled,false);
 });
 test('it sits in the Tax working area with its own rights',async()=>{
- assert.equal(AREA_TABS[3],'VAT reconciliation');
+ assert.equal(AREA_TABS.at(-1),'VAT reconciliation');
  const dom=new JSDOM('<main></main>'),doc=dom.window.document,ui=createTaxAreaUI({doc,request:async()=>firm});doc.querySelector('main').innerHTML=ui.shell('',{tab:'VAT reconciliation'});await ui.paint();await tick();assert.match(doc.querySelector('[data-vat-recon]').innerHTML,/Fictional client/);
  assert.equal(read('staff-action-rights.mjs'),read('supabase/functions/staff-workspace-v12/staff-action-rights.mjs'));
  for(const [action,code] of Object.entries({vat_recon_read:'vatrecon.view',vat_recon_firm:'vatrecon.view',vat_recon_export:'vatrecon.export',vat_return_record:'vatrecon.create',vat_return_decide:'vatrecon.review'})){assert(ACTION_RIGHTS.find(r=>r.code===code).routes.includes(action),code);assert.equal(areaForStaffAction(action),'projects');}
