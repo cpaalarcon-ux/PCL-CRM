@@ -6,7 +6,7 @@ export const policyOf=(data,code=ASSISTANT_ENTRY_POLICY)=>(data.policies||[]).fi
 export const assistantEntryOpen=data=>policyOf(data)?.status==='Signed_Off';
 export function assistantLockBanner(data,esc=v=>String(v??'')){
  if(data.me?.category_code!=='ASSISTANT'||assistantEntryOpen(data))return '';
- return `<div class="notice warn" id="assistantLockBanner" role="status"><b>${esc(LOCKED_TEXT)}</b> A Partner signs this under Settings › Compliance. Until then you can still see client records, but you cannot propose changes.</div>`;
+ return `<div class="notice warn" id="assistantLockBanner" role="status"><b>${esc(LOCKED_TEXT)}</b> A Partner signs this under Settings › Policies. Until then you can still see client records, but you cannot propose changes.</div>`;
 }
 // Review line shown under each policy: counts down to the review date once a go-live date is set, and stays paused until then.
 const nairobiDay=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi'}).format(new Date());

@@ -47,8 +47,9 @@ export function createItaxCheckUI(ctx){
   return `<fieldset class="full itax-head"><legend>Tax head ${i+1}</legend>${select(`head_${i}`,'Tax head',[['','Not used'],...heads.map(h=>[h,h])],b.tax_head||'')}
    ${field(`main_${i}`,'Main account (KES)',b.main_balance??'','text','inputmode="decimal"')}${field(`pen_${i}`,'Penalty and interest (KES)',b.penalty_interest??'','text','inputmode="decimal"')}${field(`adv_${i}`,'Advance payment (KES)',b.advance_payment??'','text','inputmode="decimal"')}</fieldset>`;
  }
- function record(cid){
-  const x=state.data&&state.cid===cid?state.data:null,heads=x?.tax_heads||['Income Tax Company','PAYE','VAT'],last=x?.latest;
+ // Opened from the client file (already loaded) or from the client's tax area (read first, so the last tax heads and TCC are filled in).
+ async function record(cid){
+  const x=state.data&&state.cid===cid?state.data:await request({action:'itax_checks_read',client_id:cid}),heads=x?.tax_heads||['Income Tax Company','PAYE','VAT'],last=x?.latest;
   const start=last?.balances?.length?last.balances.map(b=>({tax_head:b.tax_head})):[{tax_head:'VAT'},{tax_head:'PAYE'},{tax_head:'Income Tax Company'}];
   const rows=[...start,{},{}].slice(0,Math.max(start.length+1,4));
   const today=x?.today||new Date().toISOString().slice(0,10);
@@ -77,8 +78,8 @@ export function createItaxCheckUI(ctx){
     tcc_serial:f.get('tcc_serial'),tcc_issued_on:f.get('tcc_issued_on'),tcc_expires_on:f.get('tcc_expires_on'),note:f.get('note')};
    for(const k of ['refund_payable','refund_application','payment_plan','legacy_balance'])payload[k]=f.get(k);
    return await request(payload);
-  },()=>repaint(),{refreshWorkspace:false,successMessage:'iTax check saved.'});
+  },()=>{globalThis.document?.dispatchEvent?.(new CustomEvent('pcl:itax-check-saved',{detail:{client_id:cid}}));return repaint();},{refreshWorkspace:false,successMessage:'iTax check saved.'});
  }
- if(typeof document!=='undefined')document.addEventListener('click',e=>{const b=e.target.closest?.('[data-itax-record]');if(!b)return;e.preventDefault();try{record(b.dataset.itaxRecord);}catch(err){notice(err.message,true);}});
+ if(typeof document!=='undefined')document.addEventListener('click',e=>{const b=e.target.closest?.('[data-itax-record]');if(!b)return;e.preventDefault();record(b.dataset.itaxRecord).catch(err=>notice(err.message,true));});
  return {paint,html,record};
 }

@@ -74,7 +74,7 @@ test('the queue screen: search, filters, links and the separation from firm-wide
  const tasks=buildClientTasks(base({sections:[{client_id:C1,section_code:'identity',status:'Pending Review',submitted_by:'z'}],routing:[{client_id:C2,status:'Draft',created_by:'z'}]}));
  const res={tasks,configuration:clientConfigurationItems(tasks),clients_checked:2,clients_with_tasks:2,leader:true};
  const html=queueHtml(res,{});
- assert.match(html,/id="setupTaskSearch"/);assert.match(html,/firm-wide approvals in Settings/);assert.match(html,/Needs my action/);
+ assert.match(html,/id="setupTaskSearch"/);assert.match(html,/firm-wide approvals in Home → My approvals/);assert.match(html,/Needs my action/);
  assert.equal(filterTasks(tasks,{search:'alpha'}).every(t=>t.company_name.startsWith('Alpha')),true);
  assert.equal(filterTasks(tasks,{search:'alpha beta'}).length,0,'every word must match');
  assert.ok(filterTasks(tasks,{search:'routing'}).every(t=>t.kind==='routing_review'));
@@ -102,7 +102,7 @@ test('screens: buttons, the routing map leaves Settings, and the Configure link 
  assert.match(rmap,/async function handle\(action,id\)/);assert.match(rmap,/if\(id\)\{if\(\$\('#editor'\)\?\.open\)\$\('#editor'\)\.close\(\);await open\(id\);return true;\}/);
  assert.equal(CONFIGURE_TARGETS.routing_map.view,'clients');assert.equal(CONFIGURE_TARGETS.routing_map.tab,undefined);assert.match(CONFIGURE_TARGETS.routing_map.where,/Tax & returns → Routing map/);
  assert.match(rd('staff-settings-frame.mjs'),/if\(target\.view\)\{[^}]*ctx\.navigate\(target\.view\)/);
- for(const f of ['staff-routing-map.mjs','staff-settings-frame.mjs','staff-settings-layout.mjs','staff-suite.mjs','staff-improvements.mjs','staff-my-approvals.mjs','staff-accounting.mjs','staff-workspace-v6.mjs'])assert.match(suite+imp+pilot+rd('staff-accounting.mjs')+rd('staff-workspace-v6.mjs'),new RegExp(f.replace('.','\\.')+'\\?v=(?:2026111[69]-(setuptasks|choices|bulk|review|alias|ppe|stock|fixes|draft|drafts2|practice|versions|dates|tabs|settings|tidy)-v1|20261121-aml-v2|20261121-coa-v1|20261121-evid-v1|20261121-base-v1|20261121-nobase-v1|20261121-scope-v1|20261121-comply-v1|20261121-fill-v1|20261121-und-v1|20261121-cat-v1|20261122-pshare-v1|20261122-notes-v1|20261123-mapq-v1|20261124-audit-v1|20261126-wording-v1|20261124-p9-v1|20261121-wiz-v1|20261122-loc-v1|20261118-approval-board-v1|20261118-activate-v1|20261118-tpl-v1|20261119-setup-v1|20261119-groups-v1|20261119-bulk-v1)'),f+' has a fresh cache token');
+ for(const f of ['staff-routing-map.mjs','staff-settings-frame.mjs','staff-settings-layout.mjs','staff-suite.mjs','staff-improvements.mjs','staff-my-approvals.mjs','staff-accounting.mjs','staff-workspace-v6.mjs'])assert.match(suite+imp+pilot+rd('staff-accounting.mjs')+rd('staff-workspace-v6.mjs'),new RegExp(f.replace('.','\\.')+'\\?v=(?:2026111[69]-(setuptasks|choices|bulk|review|alias|ppe|stock|fixes|draft|drafts2|practice|versions|dates|tabs|settings|tidy)-v1|20261121-aml-v2|20261121-coa-v1|20261121-evid-v1|20261121-base-v1|20261121-nobase-v1|20261121-scope-v1|20261121-comply-v1|20261121-fill-v1|20261121-und-v1|20261121-cat-v1|20261122-pshare-v1|20261122-notes-v1|20261123-mapq-v1|20261124-audit-v1|20261126-wording-v1|20261124-p9-v1|20261121-wiz-v1|20261122-loc-v1|20261118-approval-board-v1|20261118-activate-v1|20261118-tpl-v1|20261119-setup-v1|20261119-groups-v1|20261119-bulk-v1|20261228-groups)'),f+' has a fresh cache token');
 });
 
 test('renewals: lapsed and ending soon, oldest first, with owner and a link to the record',()=>{

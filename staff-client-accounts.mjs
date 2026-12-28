@@ -121,7 +121,7 @@ export function createClientAccountsUI({ctx,financeForm,button,val,money,table,a
     :'<p class="info" id="receiptPreview" role="status">No invoice is open. The whole amount is kept as the client\'s credit.</p>';
    const a=box().querySelector('[data-fill]');if(a){a.onclick=()=>fill(oldestFirst(open,f.elements.amount.value,f.elements.received_date.value));box().querySelector('[data-clear]').onclick=()=>fill(new Map());preview();}
   }
-  // Asked only when a Partner has listed this firm's accounts in Billing settings.
+  // Asked only when a Partner has listed this firm's accounts in Settings, Billing & rates.
   function into(list){const host=$('#receiptAccount');host.hidden=!list.length;host.innerHTML=list.length?select('receiving_account_id','Account that received the money *',list.map(x=>[x.account_id,x.label]),list.length===1?list[0].account_id:''):'';if(list.length)f.elements.receiving_account_id.required=true;}
   async function loadOpen(){
    const c=f.elements.client_id.value,x=f.elements.firm_id.value,key=c+x;loaded='';open=[];into([]);if(!c||!x){box().innerHTML='<p class="muted">Choose the client and firm to see the open invoices.</p>';return;}

@@ -8,13 +8,13 @@ export const HORIZON_DAYS=60;
 
 // area -> where it sits in Settings (tab code from staff-settings-layout.mjs) and the owner's group name.
 export const AREAS={
- tax_rate:{label:'Tax rules',tab:'accounting',group:'Accounting & Tax Rules',noun:'tax rule'},
- routing_map:{label:'Routing mappings',tab:'accounting',group:'Accounting & Tax Rules',noun:'routing mapping'},
- service_template:{label:'Service templates',tab:'services',group:'Service Catalogue',noun:'service template'},
- eligibility:{label:'Service eligibility and licences',tab:'services',group:'Service Catalogue',noun:'eligibility record'},
- export_profile:{label:'Statutory export profiles',tab:'templates',group:'Upload & Export Templates',noun:'export profile'},
- upload_template:{label:'Upload templates',tab:'templates',group:'Upload & Export Templates',noun:'upload template'},
- policy:{label:'Partner policies',tab:'records',group:'Records & Audit History',noun:'policy'}
+ tax_rate:{label:'Tax rules',tab:'accounting',group:'Accounting & tax',noun:'tax rule'},
+ routing_map:{label:'Routing mappings',tab:'accounting',group:'Accounting & tax',noun:'routing mapping'},
+ service_template:{label:'Service templates',tab:'services',group:'Services & file layouts',noun:'service template'},
+ eligibility:{label:'Service eligibility and licences',tab:'services',group:'Services & file layouts',noun:'eligibility record'},
+ export_profile:{label:'Statutory export profiles',tab:'services',group:'Services & file layouts',noun:'export profile'},
+ upload_template:{label:'Upload templates',tab:'services',group:'Services & file layouts',noun:'upload template'},
+ policy:{label:'Partner policies',tab:'policies',group:'Policies',noun:'policy'}
 };
 
 const day=v=>v==null||v===''?null:String(v).slice(0,10);

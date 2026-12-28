@@ -54,8 +54,9 @@ export async function taxAreaAction(tx:any,a:any,p:any):Promise<any>{
   const obligations=forPane('Profile & obligations','Returns')?await tx`select obligation_code,registered,applicable,client_status,effective_from,effective_to,evidence_reference,is_selected
    from erp_private.client_tax_obligations where client_id=${cid} and is_selected`:[];
   const groups=forPane('Returns')?periodList({obligations,...await clientRecords(tx,[cid],fy.starts_on,fy.ends_on),fy,today}):[];
-  const check=forPane('Ledger','Certificates')?(await tx`select itax_check_id,checked_on,tcc_status,tcc_serial,tcc_expires_on,refund_payable,payment_plan from erp_private.itax_checks
-   where client_id=${cid} order by checked_on desc,created_at desc limit 1`)[0]||null:null;
+  // The client heading shows the TCC status on every tab, so the latest iTax check is always read; its balances only on the Ledger tab.
+  const check=(await tx`select itax_check_id,checked_on,tcc_status,tcc_serial,tcc_expires_on,refund_payable,payment_plan from erp_private.itax_checks
+   where client_id=${cid} order by checked_on desc,created_at desc limit 1`)[0]||null;
   const balances=check&&forPane('Ledger')?await tx`select tax_head,main_balance,penalty_interest,advance_payment from erp_private.itax_check_balances where itax_check_id=${check.itax_check_id} order by tax_head`:[];
   const returnPage=pane==='Returns'?pageReturnPeriods(groups,entryPage,entryPageSize):null;
   let notices:any[]=[],penalties:any[]=[],totalEntries=0;

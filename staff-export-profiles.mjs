@@ -1,7 +1,7 @@
 // Statutory export profiles (build 2830), under Settings, Templates and Statutory Rules. A profile fixes how one authority's monthly file is formatted: template version,
 // rounding rule, accepted ID types and how the employer housing levy is shown. Exact payroll values never change; a month always uses the profile in force on its last day.
 // The server makes every decision (export-profile-actions.ts). This module draws the list and the forms.
-import {settingsCard} from './staff-settings-cards.mjs?v=20261112-resources-v1';
+import {settingsCard} from './staff-settings-cards.mjs?v=20261112-resources-v1&groups=1';
 const e0=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export const PROFILES_NOTE='An export profile decides only how a file is formatted when it is created. The ledger and payroll records keep exact values, and the difference made by any rounding is stored with the file. A profile is drafted by one Manager or Partner and published by another, who records what it was checked against. A published profile is never edited: end it on a date and save a new version, so an old month is always produced under the profile that was in force for it.';
 const TONE={Published:'good',Draft:'warn',Retired:'muted'};
@@ -22,7 +22,7 @@ export function createExportProfilesUI(ctx){
  const {$,esc,field,select,form,modal,request,notice,today}=ctx,d=()=>ctx.data();
  const canUse=()=>!['INTERN','ADMIN'].includes(d().me?.category_code);
  let cur=null;
- const card=()=>canUse()?settingsCard({id:'exportProfilesCard',title:'Statutory export profiles',purpose:'Templates and statutory rules: how the NSSF, SHIF and PAYE files are formatted, rounded and versioned. Exact payroll values stay in the ledger.',audience:'Managers and Partners draft and publish; everyone with client access sees what is in force',actions:ctx.button('export-profiles-open','Open')}):'';
+ const card=()=>canUse()?settingsCard({id:'exportProfilesCard',title:'Statutory export profiles',purpose:'How the NSSF, SHIF and PAYE files are laid out and rounded.',audience:'',actions:ctx.button('export-profiles-open','Open')}):'';
  const checks=(name,items,chosen)=>items.map(x=>`<label><input type="checkbox" name="${esc(name)}" value="${esc(x)}"${(chosen||[]).includes(x)?' checked':''}> ${esc(x)}</label>`).join(' ');
  function fieldsFor(rt,t){
   const r=cur.returns.find(x=>x.code===rt);

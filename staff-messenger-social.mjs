@@ -1,7 +1,7 @@
 // Client Inbox: the firm's WhatsApp Business number, Facebook Page and Instagram DMs in one inbox, separate from internal staff chat.
 // Messages arrive from Meta by webhook on the server. Staff answer here; Meta only allows a free reply within 24 hours of the person's
 // last message, so the composer closes after that. A conversation can be linked to a client so it sits on the client's record.
-// Partners connect accounts under Settings > Apps & Channels. Tokens are sealed on the server and never returned to browsers.
+// Partners connect accounts under Settings > Connections. Tokens are sealed on the server and never returned to browsers.
 const CHANNEL_ICON = {WhatsApp: '🟢', Facebook: '🔵', Instagram: '🟣'};
 const SOCIAL_FILTERS = ['All', 'Unread', 'WhatsApp', 'Facebook', 'Instagram'];
 const nairobi = 'Africa/Nairobi';

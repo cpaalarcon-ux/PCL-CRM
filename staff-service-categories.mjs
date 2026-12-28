@@ -80,13 +80,22 @@ export function createServiceCategoriesUI(ctx){
  let pending=null,all=[];
  const host=()=>$('#editorBody');
  const ticked=()=>[...host().querySelectorAll('[data-sc-pick]:checked')].map(x=>x.dataset.scPick);
- async function load(){
+ async function declare(ev,done){
+  const f=ev.target.closest('[data-practice]');if(!f)return;ev.preventDefault();const d=new FormData(f);
+  try{await request({action:'practice_declare',firm_id:f.dataset.practice,practitioners:d.get('practitioners'),reason:d.get('reason')});notice('Declared.');await done();}catch(err){notice(err.message,true);}
+ }
+ // only 'practice': the firm-size line in Settings, without the long list of services.
+ async function load(only=''){
+  if(only==='practice'){
+   show('Firm size','<div id="scPractice"></div>');
+   const h=host(),draw=async()=>{h.querySelector('#scPractice').innerHTML=practiceHtml(await request({action:'practice_read'}),{esc});};
+   h.onclick=h.onchange=h.oninput=null;h.onsubmit=ev=>declare(ev,draw);await draw();return;
+  }
   const [prac,cats]=await Promise.all([request({action:'practice_read'}),request({action:'service_category_read'})]);
   show('Service categories and practice size','<h2>Practice size</h2><div id="scPractice"></div><h2>Service categories</h2><div id="scCategories"></div>');
   all=cats.templates;const h=host();h.querySelector('#scPractice').innerHTML=practiceHtml(prac,{esc});h.querySelector('#scCategories').innerHTML=categoriesHtml(cats,{esc});
   pending=null;count();
-  h.onsubmit=async ev=>{const f=ev.target.closest('[data-practice]');if(!f)return;ev.preventDefault();const d=new FormData(f);
-   try{await request({action:'practice_declare',firm_id:f.dataset.practice,practitioners:d.get('practitioners'),reason:d.get('reason')});notice('Declared.');await load();}catch(err){notice(err.message,true);}};
+  h.onsubmit=ev=>declare(ev,load);
   h.onchange=ev=>{if(ev.target.matches('[data-sc-pick]')){pending=null;count();hints();}};
   h.oninput=ev=>{if(ev.target.closest('#scVersion,#scRetire,#scDates'))pending=null;};
   h.onclick=async ev=>{const b=ev.target.closest('[data-sc]');if(!b)return;const k=b.dataset.sc;

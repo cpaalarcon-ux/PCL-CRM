@@ -16,10 +16,10 @@ test('the Settings card layout: title, purpose, who it is for, and the button on
 });
 
 test('every Settings card is drawn with the shared layout',()=>{
- for(const [f,id] of [['staff-deadlines.mjs','deadlineCard'],['staff-tax-roles.mjs','taxRoleCard'],['staff-starter-confirm.mjs','starterConfirmCard'],['staff-due-backlog.mjs','dueBacklogCard']]){
-  const s=rd(f);assert.match(s,/import \{settingsCard\} from '\.\/staff-settings-cards\.mjs\?v=20261112-resources-v1'/,f);assert.match(s,new RegExp(`settingsCard\\(\\{id:'${id}'`),f);assert.doesNotMatch(s,/<section class="card[^"]*"[^>]*><div class="section-head"><h2>/,f+' has no hand-made card head left');
+ for(const [f,id] of [['staff-deadlines.mjs','deadlineCard'],['staff-tax-roles.mjs','annualDueCard'],['staff-tax-roles.mjs','taxLeadsCard']]){
+  const s=rd(f);assert.match(s,/import \{settingsCard\} from '\.\/staff-settings-cards\.mjs\?v=20261112-resources-v1&groups=1'/,f);assert.match(s,new RegExp(`settingsCard\\(\\{id:'${id}'`),f);assert.doesNotMatch(s,/<section class="card[^"]*"[^>]*><div class="section-head"><h2>/,f+' has no hand-made card head left');
  }
- const suite=rd('staff-suite.mjs');for(const id of ['referenceCard','chartCard'])assert.match(suite,new RegExp(`settingsCard\\(\\{id:'${id}'`));
+ assert.match(rd('staff-suite.mjs'),/line\('chartCard','Chart of accounts'/);assert.match(rd('staff-resources.mjs'),/canChange\?`<section class="card settings-card" id="referenceCard">/);
 });
 
 test('Resources: the chart search and every template listed by area, for everyone; leaders are told where accounts are added',()=>{

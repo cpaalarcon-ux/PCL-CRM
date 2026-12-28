@@ -32,7 +32,7 @@ test('handler: read, change and confirm send the right requests; Settings card f
  assert.deepEqual(sent.at(-1),{action:'deadline_setting_set',setting_key:'vat_warn_days',revision:1,value:'6'});
  await ui.handle('deadline-setting-confirm','vat_warn_days');await submit(new Map([['source_note','Partner minute of 11 Nov 2026']]));
  assert.deepEqual(sent.at(-1),{action:'deadline_setting_confirm',setting_key:'vat_warn_days',revision:1,source_note:'Partner minute of 11 Nov 2026'});
- assert.match(ui.card(),/Filing deadline windows/);assert.match(ui.card(),/Nothing is blocked/);
+ assert.match(ui.card(),/Filing deadline windows/);assert.match(ui.card('<b>state</b>'),/<b>state<\/b><div class="actions">/);
  me={category_code:'MANAGER'};assert.match(ui.card(),/deadline-settings/);
  for(const c of ['SUPERVISOR','ASSISTANT','INTERN','ADMIN']){me={category_code:c};assert.equal(ui.card(),'',c+' has no card');}
 });
@@ -57,7 +57,7 @@ test('wiring: server action, area, suite, Settings and the nightly job',()=>{
  for(const a of ['deadline_settings_read','deadline_setting_set','deadline_setting_confirm'])assert.equal(areaForStaffAction(a),'settings',a);
  assert.match(ts,/Filing windows are shown to Managers and Partners/);assert.match(ts,/Only a Partner can change a filing window/);assert.match(ts,/Only a Partner can confirm a filing window/);
  assert.match(idx,/import \{deadlineAction\} from '\.\/deadline-actions\.ts'/);assert.match(idx,/const deadline=await deadlineAction\(tx,a,p\);if\(deadline!==undefined\)return deadline;/);
- assert.match(su,/import \{createDeadlineUI\} from '\.\/staff-deadlines\.mjs\?v=/);assert.match(su,/if\(await deadlines\.handle\(action,id\)\)return;/);assert.match(su,/deadlineCard:\(\)=>deadlines\.card\(\),taxRoleCard:\(\)=>taxRoles\.card\(\),dueBacklogCard:\(\)=>dueBacklog\.card\(\),taxRatesCard:\(\)=>taxConfig\.rates\(\)/);
+ assert.match(su,/import \{createDeadlineUI\} from '\.\/staff-deadlines\.mjs\?v=/);assert.match(su,/if\(await deadlines\.handle\(action,id\)\)return;/);assert.match(su,/\['deadlineCard',deadlines\.card\(settingsHub\.state\(CARD_HUB_KEY\.deadlineCard\)\)/);
  assert.match(mig,/SELECT cron\.schedule\('pcl-filing-late-scan'/);assert.match(mig,/REVOKE ALL ON FUNCTION erp_private\.filing_late_scan\(\) FROM PUBLIC,anon,authenticated,service_role,erp_api/);
  assert.doesNotMatch(mig+ts+rd('staff-deadlines.mjs'),/ISRS\s*4000/);
  assert.doesNotMatch(mig,/INSERT INTO erp_private\.tax_rates|tax_rules/,'no tax rate or rule is stored');
