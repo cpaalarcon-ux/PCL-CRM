@@ -201,6 +201,15 @@ async function runRow(tx:any,a:any,common:any,row:any,keep:boolean){
   if(!r.ok)return r;
   return {ok:true,out:{record_ref:String(d.version_id),note:`${self?'Partner self-approval. ':''}Outstanding: ${(r.out?.outstanding||[]).map((x:any)=>x.label).join('; ')}`}};
  }
+ if(common.operation==='CHART_TRACK'){
+  // The chart in force that was approved without a provisional record. Its approval is not changed; the database works out what is outstanding.
+  const d=(await tx`select v.version_id,exists(select 1 from erp_private.client_chart_provisional x where x.version_id=v.version_id) tracked from erp_private.client_chart_versions v where v.client_id=${c.client_id} and v.status='Approved' order by (v.effective_from<=${today()}::date) desc,case when v.effective_from<=${today()}::date then v.effective_from end desc,v.effective_from,v.reviewed_at desc limit 1`)[0];
+  if(!d)return {ok:false,reason:'This client has no approved chart.'};
+  if(d.tracked)return {ok:false,reason:'This chart already has a provisional record.'};
+  const r=await attempt(tx,keep,async t=>{const o=(await t`select erp_private.chart_provisional_track(${d.version_id}::uuid,${common.provisional_reason},${common.follow_up_on}::date) o`)[0]?.o;return {outstanding:typeof o==='string'?JSON.parse(o):o||[]};});
+  if(!r.ok)return r;
+  return {ok:true,out:{record_ref:String(d.version_id),note:`Outstanding: ${(r.out?.outstanding||[]).map((x:any)=>x.label).join('; ')}`}};
+ }
  if(common.operation==='CHART_FINALISE'){
   const d=(await tx`select x.version_id,v.prepared_by from erp_private.client_chart_provisional x join erp_private.client_chart_versions v using(version_id) where x.client_id=${c.client_id} and x.status='Open' and v.status='Approved' order by v.effective_from desc,v.reviewed_at desc limit 1`)[0];
   if(!d)return {ok:false,reason:'This client has no provisional chart.'};
@@ -222,7 +231,8 @@ export async function bulkSetupAction(tx:any,a:any,p:any):Promise<any>{
  if(p.action==='bulk_setup_options'){
   const clients=await tx`select c.client_id,c.company_name,coalesce((select json_agg(json_build_object('firm_id',f.firm_id,'legal_name',f.legal_name) order by f.legal_name) from erp_private.client_firm_links l join erp_private.firms f on f.firm_id=l.firm_id where l.client_id=c.client_id and l.deleted_at is null and f.deleted_at is null),'[]'::json) firms,
    (select json_build_object('prepared_by_me',v.prepared_by=${a.staff_id}) from erp_private.client_chart_versions v where v.client_id=c.client_id and v.status='Draft' limit 1) chart_waiting,
-   exists(select 1 from erp_private.client_chart_provisional x where x.client_id=c.client_id and x.status='Open') chart_provisional
+   exists(select 1 from erp_private.client_chart_provisional x where x.client_id=c.client_id and x.status='Open') chart_provisional,
+   (select case when not exists(select 1 from erp_private.client_chart_provisional x where x.version_id=v.version_id) then (v.reviewed_at at time zone 'Africa/Nairobi')::date::text end from erp_private.client_chart_versions v where v.client_id=c.client_id and v.status='Approved' order by (v.effective_from<=${today()}::date) desc,case when v.effective_from<=${today()}::date then v.effective_from end desc,v.effective_from,v.reviewed_at desc limit 1) chart_untracked_approved_on
    from erp_private.clients c where c.deleted_at is null and c.service_status='Active' and c.record_status<>'Archived' order by c.company_name`;
   const templates=await tx`select t.template_id,t.template_code,t.version,t.name,(select d.effective_from::text from erp_private.service_template_dates d where d.template_id=t.template_id order by d.recorded_at desc,d.date_id desc limit 1) effective_from,(select d.last_reviewed::text from erp_private.service_template_dates d where d.template_id=t.template_id order by d.recorded_at desc,d.date_id desc limit 1) last_reviewed,coalesce((select json_agg(json_build_object('service_code',s.service_code,'service_name',v.service_name) order by s.service_code) from erp_private.service_template_services s join erp_private.services v using(service_code) where s.template_id=t.template_id),'[]'::json) services from erp_private.service_templates t where t.status='Approved' order by t.template_code`;
   const staff=await tx`select staff_id,full_name,category_code,firm_id from erp_private.assignment_candidates()`;

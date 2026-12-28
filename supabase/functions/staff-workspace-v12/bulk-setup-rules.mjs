@@ -12,6 +12,7 @@ export const OPERATIONS=Object.freeze({
  CHART_PROPOSE:'Prepare the client chart of accounts for several clients',
  CHART_APPROVE:'Approve the waiting client charts of accounts (a different Manager or Partner from the preparer)',
  CHART_PROVISIONAL:'Approve waiting client charts provisionally (requirements still outstanding are recorded for each client)',
+ CHART_TRACK:'Track charts already approved as provisional (hold final reports until the missing details are done)',
  CHART_FINALISE:'Make provisional client charts final (nothing may be outstanding)',
  ENGAGEMENT_ACTIVATE:'Activate the draft engagements of several clients (KYC, letter and engagement checks must pass)',
  KYC_VERIFY:'Verify the KYC files of several clients (a different Manager or Partner from the last editor)',
@@ -75,6 +76,12 @@ export function expandRun(p){
   if(!validDate(due))return {problem:'Choose the date to follow up the outstanding items.'};
   if(selfReason){const problem=selfApprovalReason(selfReason);if(problem)return {problem};}
   common={operation:op,provisional_reason:reason,follow_up_on:due,books_pack_reviewed:p.books_pack_reviewed===true,...(selfReason?{self_approval_reason:selfReason}:{})};
+  items=[CHART_ITEM];
+ }else if(op==='CHART_TRACK'){
+  const reason=clean(p.provisional_reason),due=clean(p.follow_up_on);
+  if(reason.length<20||reason.length>1000)return {problem:'Write why these charts are tracked as provisional, in 20 to 1,000 characters.'};
+  if(!validDate(due))return {problem:'Choose the date to follow up the outstanding items.'};
+  common={operation:op,provisional_reason:reason,follow_up_on:due};
   items=[CHART_ITEM];
  }else if(op==='CHART_FINALISE'){
   const note=clean(p.review_note),selfReason=clean(p.self_approval_reason);

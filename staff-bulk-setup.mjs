@@ -15,15 +15,18 @@ export function buildPayload(state){
  if(state.operation==='CHART_APPROVE')return {operation:'CHART_APPROVE',review_note:state.review_note||'',books_pack_reviewed:state.books_pack_reviewed===true,...(String(state.self_approval_reason||'').trim()?{self_approval_reason:String(state.self_approval_reason).trim()}:{}),rows};
  const own=String(state.self_approval_reason||'').trim()?{self_approval_reason:String(state.self_approval_reason).trim()}:{};
  if(state.operation==='CHART_PROVISIONAL')return {operation:'CHART_PROVISIONAL',provisional_reason:state.provisional_reason||'',follow_up_on:state.follow_up_on||'',books_pack_reviewed:state.books_pack_reviewed===true,...own,rows};
+ if(state.operation==='CHART_TRACK')return {operation:'CHART_TRACK',provisional_reason:state.provisional_reason||'',follow_up_on:state.follow_up_on||'',rows};
  if(state.operation==='CHART_FINALISE')return {operation:'CHART_FINALISE',review_note:state.review_note||'',...own,rows};
  return {operation:'PAYROLL_RETURNS',return_codes:state.return_codes||[],effective_from:state.effective_from,note:state.note||'',rows};
 }
 // A preview counts only for exactly what was previewed: change anything and the apply button switches off again.
 export const payloadKey=payload=>JSON.stringify(payload);
 
-// The chart choices list only the clients they can apply to: a chart waiting for approval, or a provisional chart to make final.
-export function clientsFor(clients,operation){
+// The chart choices list only the clients they can apply to: a chart waiting for approval, an approved chart with no
+// provisional record (optionally only those approved on or after a date), or a provisional chart to make final.
+export function clientsFor(clients,operation,approvedFrom=''){
  if(operation==='CHART_APPROVE'||operation==='CHART_PROVISIONAL')return clients.filter(c=>c.chart_waiting);
+ if(operation==='CHART_TRACK')return clients.filter(c=>c.chart_untracked_approved_on&&(!approvedFrom||c.chart_untracked_approved_on>=approvedFrom)).map(c=>({...c,note:'Chart approved on '+c.chart_untracked_approved_on}));
  if(operation==='CHART_FINALISE')return clients.filter(c=>c.chart_provisional);
  return clients;
 }
@@ -106,6 +109,13 @@ export function optionsHtml(opts,{esc=e0}={}){
     <label class="full">Why no one else can review these charts (at least 20 characters)<textarea name="self_approval_reason" minlength="20" maxlength="2000"></textarea></label>
    </details>
   </fieldset>
+  <fieldset class="full" data-op="CHART_TRACK" hidden><legend>Client chart of accounts: track approved charts as provisional</legend>
+   <div class="info full"><p><b>What this does.</b> It is for charts that were approved while details were still missing. Each one gets a list of what is outstanding, a follow-up date and its own history.</p><p><b>What changes.</b> Final client reports are held until the chart is made final. The chart stays in use, and the approval keeps its reviewer, date and note.</p></div>
+   <label>Show charts approved on or after<input type="date" name="approved_from"></label>
+   <label>Follow up by (within 90 days)<input type="date" name="follow_up_on" required min="${inDays(1)}" max="${inDays(90)}" value="${inDays(30)}"></label>
+   <label class="full">Why these charts are tracked as provisional (at least 20 characters)<textarea name="provisional_reason" required minlength="20" maxlength="1000"></textarea></label>
+   <p class="muted full">The preview lists what is outstanding for each client. A client with nothing outstanding is left out and its chart stays approved.</p>
+  </fieldset>
   <fieldset class="full" data-op="CHART_FINALISE" hidden><legend>Client chart of accounts: make final</legend>
    <label class="full">What you checked (at least 10 characters)<input name="review_note" required minlength="10" maxlength="2000"></label>
    <p class="muted full">A client with anything still outstanding is listed below with the items. The person who prepared a chart does not make it final.</p>
@@ -126,7 +136,7 @@ export function clientRows(clients,{esc=e0,search=''}={}){
  return `<table id="bulkClientTable"><thead><tr><th></th><th>Client</th><th>Handling firm</th></tr></thead><tbody>${list.map(c=>{
   const firms=c.firms||[];
   const firm=firms.length>1?`<select aria-label="Handling firm for ${esc(c.company_name||c.client_name||'this client')}" data-bulk-firm="${esc(c.client_id)}"><option value="">Choose</option>${firms.map(f=>`<option value="${esc(f.firm_id)}">${esc(f.legal_name)}</option>`).join('')}</select>`:firms.length===1?esc(firms[0].legal_name):'<span class="badge warn">Not linked</span>';
-  return `<tr data-client="${esc(c.client_id)}"><td><input type="checkbox" data-bulk-pick="${esc(c.client_id)}" aria-label="Select ${esc(c.company_name)}"></td><td>${esc(c.company_name)}${c.chart_waiting?.prepared_by_me?' <small class="muted">You prepared this chart</small>':''}</td><td>${firm}</td></tr>`;}).join('')}</tbody></table>`;
+  return `<tr data-client="${esc(c.client_id)}"><td><input type="checkbox" data-bulk-pick="${esc(c.client_id)}" aria-label="Select ${esc(c.company_name)}"></td><td>${esc(c.company_name)}${c.chart_waiting?.prepared_by_me?' <small class="muted">You prepared this chart</small>':''}${c.note?`<small>${esc(c.note)}</small>`:''}</td><td>${firm}</td></tr>`;}).join('')}</tbody></table>`;
 }
 // The result table of a preview or an apply: the rows that passed (or were applied) first, then the exceptions as their own list with the reason for each.
 export function resultsHtml(res,{esc=e0}={}){
@@ -150,7 +160,7 @@ export function selfApprovalsHtml(res,{esc=e0}={}){
 }
 // Follow-up list of provisional charts: what is still outstanding for each client, who approved it and why, and every step taken since.
 export function provisionalHtml(res,{esc=e0}={}){
- const day=v=>String(v||'').slice(0,10),step={APPROVED_PROVISIONALLY:'Approved provisionally',MADE_FINAL:'Made final',WITHDRAWN:'Withdrawn'};
+ const day=v=>String(v||'').slice(0,10),step={APPROVED_PROVISIONALLY:'Approved provisionally',TRACKED_LATER:'Tracked as provisional after approval',MADE_FINAL:'Made final',WITHDRAWN:'Withdrawn'};
  const head=`<p class="info">${esc(res.note||'')}</p>`;
  if(!res.rows.length)return head+'<p class="muted">No chart has been approved provisionally.</p>';
  const open=res.rows.filter(r=>r.status==='Open'),items=l=>l.length?`<ul class="plain">${l.map(x=>`<li><b>${esc(x.label)}</b><small>${esc(x.detail)}</small></li>`).join('')}</ul>`:'';
@@ -175,8 +185,10 @@ export function createBulkSetupUI(ctx){
   return {operation:o,template_id:f.get('template_id')||'',service_code:f.get('service_code')||'',period_start:f.get('period_start')||'',period_end:f.get('period_end')||'',starts_on:f.get('starts_on')||'',ends_on:f.get('ends_on')||'',frequency:f.get('frequency')||'',scope:f.get('scope')||'',responsible_staff:f.get('responsible_staff')||'',reviewer_staff:f.get('reviewer_staff')||'',return_codes:f.getAll('return_codes'),effective_from:f.get('effective_from')||'',note:f.get('note')||'',review_note:f.get('review_note')||'',books_pack_reviewed:f.get('books_pack_reviewed')==='on',self_approval_reason:f.get('self_approval_reason')||'',provisional_reason:f.get('provisional_reason')||'',follow_up_on:f.get('follow_up_on')||'',rule_based:f.get('rule_based')==='on',source_kind:f.get('source_kind')||'',source_note:f.get('source_note')||'',team_staff:f.get('team_staff')||'',selected:picked()};
  }
  let shownFor='';
+ const approvedFrom=()=>host().querySelector('[name=approved_from]')?.value||'';
  const sync=()=>{const h=host(),o=h.querySelector('[name=operation]').value;
-  if(shownFor!==o){shownFor=o;h.querySelector('#bulkClients').innerHTML=clientRows(clientsFor(opts.clients,o),{esc,search:h.querySelector('#bulkSearch').value});}
+  const list=o+(o==='CHART_TRACK'?'|'+approvedFrom():'');
+  if(shownFor!==list){shownFor=list;h.querySelector('#bulkClients').innerHTML=clientRows(clientsFor(opts.clients,o,approvedFrom()),{esc,search:h.querySelector('#bulkSearch').value});}
   for(const fs of h.querySelectorAll('fieldset[data-op]')){const on=fs.dataset.op===o;fs.hidden=!on;for(const i of fs.querySelectorAll('input,select,textarea'))i.disabled=!on;}
   const t=opts.templates.find(x=>x.template_id===h.querySelector('[name=template_id]').value),sv=h.querySelector('[data-op="ENGAGEMENT"] [name=service_code]');
   if(o==='ENGAGEMENT'&&sv&&sv.dataset.for!==(t?.template_id||'')){sv.dataset.for=t?.template_id||'';sv.innerHTML=t?(t.services.length===1?'':'<option value="">Choose</option>')+t.services.map(s=>`<option value="${esc(s.service_code)}">${esc(s.service_name)}</option>`).join(''):'<option value="">Choose the template first</option>';}
@@ -191,7 +203,7 @@ export function createBulkSetupUI(ctx){
   }
   shownFor='';show('Bulk client set-up',optionsHtml(opts,{esc}));
   const h=host();if(preset&&opts.operations.some(o=>o.code===preset))h.querySelector('[name=operation]').value=preset;sync();
-  h.oninput=ev=>{if(ev.target.id==='bulkSearch'){h.querySelector('#bulkClients').innerHTML=clientRows(clientsFor(opts.clients,h.querySelector('[name=operation]').value),{esc,search:ev.target.value});}sync();};
+  h.oninput=ev=>{if(ev.target.id==='bulkSearch'){h.querySelector('#bulkClients').innerHTML=clientRows(clientsFor(opts.clients,h.querySelector('[name=operation]').value,approvedFrom()),{esc,search:ev.target.value});}sync();};
   h.onchange=sync;
   h.onclick=async ev=>{const b=ev.target.closest('[data-bulk]');if(!b)return;const k=b.dataset.bulk;
    if(k==='all'){for(const x of h.querySelectorAll('[data-bulk-pick]'))x.checked=true;sync();}
