@@ -23,6 +23,8 @@ jobs:
     timeout-minutes: 30
     env:
       MODE: ${{ inputs.mode }}
+      R_TOT: 6bbb09b1-b7ec-41da-8da6-6c9b6a753af1
+      R_VAT: 7b30c08f-e9ec-4aa0-b3eb-a07d9f76a199
       M_API: https://yfjiculexbzpkvtapudk.supabase.co/functions/v1/staff-workspace-v12
       M_ORIGIN: https://uat-staging-candidate.pcl-crm.pages.dev
       UAT_PARTNER_LOGIN: ${{ secrets.UAT_PARTNER_LOGIN }}

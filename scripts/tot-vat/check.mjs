@@ -71,9 +71,12 @@ if(!pr){const id=r=>S[r].me.staff_id;pr=await L('MANAGER','project_save',{firm_i
 const pid=pr.project_id;console.log('project',pid);
 if((pr.project_status||'')!=='Active'){const er=await call('MANAGER','engagement_read',{project_id:pid});console.log('open engagement checks',JSON.stringify(er.checks.filter(c=>!c.ok)));
  const ac=await post('MANAGER',{action:'engagement_save_activate',project_id:pid,stage:'Accepted',notes:'Fictional engagement'});console.log('activation',ac.status,ac.body.project_status||ac.body.error);}
-// Daily registers
+// Daily registers, uploaded by the Assistant on their own November task
+const months=async()=>(await call('MANAGER','month_work_read',{project_id:pid})).months.find(m=>m.weeks?.length&&JSON.stringify(m).includes('2026-11-01'));
+let mo=await months();if(!mo){await call('MANAGER','month_work_open',{project_id:pid,month:'2026-11',preparer_id:S.ASSISTANT.me.staff_id});mo=await months();}
+const task=mo.weeks[0].task_id;
 const file=async(name,rows)=>{const b=new X.Workbook(),s=b.addWorksheet('Daily register');rows.forEach(r=>s.addRow(r));const f=new FormData();f.set('file',new File([Buffer.from(await b.xlsx.writeBuffer())],name,{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
- for(const [k,v] of Object.entries({client_id:cid,firm_id:firm,project_id:pid,category:'Import Sources',import_purpose:'General'}))f.set(k,v);const r=await post('MANAGER',f);if(r.status!==200)throw Error('upload '+r.status+' '+r.body.error);return r.body.document_id;};
+ for(const [k,v] of Object.entries({client_id:cid,firm_id:firm,project_id:pid,task_id:task,category:'Import Sources',import_purpose:'General'}))f.set(k,v);const r=await post('ASSISTANT',f);if(r.status!==200)throw Error('upload '+r.status+' '+r.body.error);return r.body.document_id;};
 const days=Array.from({length:25},(_,i)=>`2026-11-${String(i+1).padStart(2,'0')}`);
 const sales=await file('Kilele daily sales November 2026.xlsx',[['Date','Gross sales'],...days.map(d=>[d,20000])]),buys=await file('Kilele daily purchases November 2026.xlsx',[['Date','Purchases'],...days.map(d=>[d,12000])]);
 // Turnover tax case, November: 25 days x 20,000 = 500,000; 1.5% = 7,500
