@@ -40,7 +40,7 @@ function salesBook(book,kind,months,client){
  return s;
 }
 const PURCHASE_HEADS=['TYPE OF PURCHASE','PIN OF SUPPLIER','NAME OF SUPPLIER','INVOICE DATE','INVOICE NO.','DESCRIPTION OF GDS/SRVS','CUSTOM ENTRY NUMBER','TAXABLE VALUE','VAT AMOUNT','RELV INV NUMBER','RELV INV DATE','ROUTING CODE','T.B CODE','BUYER PIN','CU INVOICE NUMBER'];
-const WIDTHS={'NAME OF SUPPLIER':34,'DESCRIPTION OF GDS/SRVS':34,'INVOICE NO.':22,'CU INVOICE NUMBER':26,'RELV INV NUMBER':20};
+const WIDTHS={'NEXUS NOTE':28,'NAME OF SUPPLIER':34,'DESCRIPTION OF GDS/SRVS':34,'INVOICE NO.':22,'CU INVOICE NUMBER':26,'RELV INV NUMBER':20};
 const LAST=1002,ROUTE={1:'Inventory',2:'Expense',3:'PPE'};
 const colName=n=>String.fromCharCode(64+n);
 // accounts: [{code,name,category_code,route}] of the active chart. The two code lists feed the drop-downs.

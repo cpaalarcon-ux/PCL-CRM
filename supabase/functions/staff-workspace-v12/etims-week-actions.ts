@@ -105,10 +105,10 @@ export async function codeSuggester(tx:any,w:any,list:any[],accounts:any[]){
  const byCode=new Map(accounts.map((x:any)=>[String(x.code),x])),chartAt=await chartResolver(tx,w.client_id),blocks=await loadBlocks(tx,w.client_id),activities=await tx`select * from erp_private.client_activities where client_id=${w.client_id} order by effective_from`;
  const refuse=(code:string,at:string,pin:string)=>{
   const x:any=byCode.get(code),chart=chartAt(at);
-  return !x?'it is not an active purchase account.':!chart?'the client has no approved chart for this date.':!chart.codes.has(code)?'it is not in the client\'s approved chart for this date.'
+  return !x?'it is not an active purchase account.':chart&&!chart.codes.has(code)?'it is not in the client\'s approved chart for this date.'
    :stockAccountClosed(x,activities,at)?'the client holds no stock.':isBlocked(blocks,{normalized:{party_pin:pin}},code,at)?'a Manager or Partner stopped this code for this supplier.':null;
  };
- return (l:any)=>{const s:any=suggestCode(l,history,{refuse,track,hints});return {...s,routing:s.code?(byCode.get(s.code) as any).category_code:null};};
+ return (l:any)=>{const s:any=suggestCode(l,history,{refuse,track,hints});if(s.code&&!chartAt(l.date)){s.level='Check';s.reason+=' No approved chart of accounts covers this date.';}return {...s,routing:s.code?(byCode.get(s.code) as any).category_code:null};};
 }
 async function noted(tx:any,run:string,year:any){const list=annualWarnings(year);await tx`select erp_private.etims_annual_checked(${run}::uuid,null,${tx.json(list.map((x:any)=>x.text))}::jsonb)`;return list;}
 // The same check for the annual return itself: read when it is previewed, written down when it is submitted. It never holds the return.
