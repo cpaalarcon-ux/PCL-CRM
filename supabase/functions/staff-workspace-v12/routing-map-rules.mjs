@@ -73,6 +73,7 @@ export function classifyPurchasePair(row,accounts,maps,{date,expenditure=false}=
     expenditure&&Number(uploaded.route)!==2||
     cleanCode(uploaded.category_code)!==code&&(expenditure||accounts.some(x=>cleanCode(x.category_code)===code)))
   return exception('CODES_INVALID',row.mapping_suggestion_issue||`Routing code ${code} and TB code ${item} are not a valid pair.`);
+ if(item>='50100'&&item<='50150')return exception('STOCK_ADJUSTMENT_CODE',`TB code ${item} is a stock adjustment or cost of sales account, not a purchase. Use the purchase account of the goods bought, such as 50000.`);
  const found=resolveRouting(maps,{module:'Purchases',routing_code:code,item_code:item,date:date||row.date,requireExactItem:true});
  if(found.code==='ROUTING_UNMAPPED'){
   // A misspelt code is a mistake in the file, never a pair to approve.

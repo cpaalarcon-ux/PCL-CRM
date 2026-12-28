@@ -31,7 +31,7 @@ test('only the single Purchases template is offered, and its TB list follows the
  try{
   await db.exec(`create role anon;create role authenticated;create role service_role;create schema auth;create table auth.users(id uuid primary key);create table auth.sessions(id uuid primary key,user_id uuid references auth.users);create function auth.jwt() returns jsonb language sql stable as $$ select coalesce(nullif(current_setting('request.jwt.claims',true),'')::jsonb,'{}'::jsonb) $$;create function auth.uid() returns uuid language sql stable as $$ select (auth.jwt()->>'sub')::uuid $$;`);
   for(const f of fs.readdirSync(root+'/supabase/migrations').sort()){const q=fs.readFileSync(root+'/supabase/migrations/'+f,'utf8').replace('CREATE EXTENSION IF NOT EXISTS pg_cron;','').replace(/SELECT cron.schedule[^\n]+/g,'');await db.exec(q);}
-  const live=(await db.query(`select code,category_code from erp_private.account_catalog where status='Active' and not is_legacy and route in (1,2,3) order by code`)).rows;
+  const live=(await db.query(`select code,category_code from erp_private.account_catalog where status='Active' and not is_legacy and route in (1,2,3) and code not between '50100' and '50150' order by code`)).rows;
   assert.deepEqual(pairs.map(x=>x[0]).sort(),live.map(x=>x.code).sort(),'the template lists exactly the active purchase accounts');
   for(const a of live)assert.equal(pairs.find(x=>x[0]===a.code)[1],a.category_code,'routing code of '+a.code);
  }finally{await db.close();}

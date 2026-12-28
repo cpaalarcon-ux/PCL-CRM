@@ -40,6 +40,7 @@ test('standard pairs map from the approved charts; every line of a run is accoun
  const goods=await get('GOODS');assert.equal(goods.account_code,'50000');assert.equal(goods.review_details.valuation_pending,true,'classified before the method is set');
  const raw=await get('RAW');assert.equal(raw.account_code,'50010','a wholesaler needs no construction job');assert.equal(raw.review_details.construction_job,undefined);
  const typo=await get('TYPO');assert.equal(typo.account_code,null);assert.equal(typo.review_details.auto_map_note.code,'ROUTING_CODE_MISSPELT');assert.match(typo.review_details.auto_map_note.reason,/STOCK was probably meant/);
+ assert.equal((await get('ADJ')).review_details.auto_map_note.code,'STOCK_ADJUSTMENT_CODE');
  for(const k of ['ADJ','BAD','NONE'])assert.equal((await get(k)).account_code,null,k);
 
  // 2. Every line and amount of the run is accounted for, with its reason before and after.
