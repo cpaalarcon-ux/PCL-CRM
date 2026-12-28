@@ -17,7 +17,7 @@ test('specification scenarios A to I, with the figures it gives',()=>{
  const sold=line('A1',300000,at),S=(l,filed)=>one(salesFindings({month:'2026-11',lines:snapshotLines([file([l],seen)]),filed,sectionsSeen:[]}));
  const P=(l,returns,today,books=[eligible(l)],notes=[])=>purchases([file([l,...notes],seen)],returns,{month:'2026-11',today,books});
  const A=S(sold,nov());assert.equal(A.rule,'S02');assert.equal(A.month,'2026-11');assert.equal(A.output_vat,48000);
- const B=S(sold,nov({sections:{B:{net:300000,vat:48000,lump_net:300000,lump_vat:48000}}}));assert.equal(B.outcome,'Check the evidence','part 1 cannot record the evidence of a lump sum, so the sale goes to review');assert.equal(B.output_vat,0);
+ const B=S(sold,nov({sections:{B:{net:300000,vat:48000,lump_net:300000,lump_vat:48000}}}));assert.equal(B.outcome,'Check the evidence','the sale goes to review until the evidence of the lump sum is approved');assert.equal(B.output_vat,0);
  const bought=line('C1',500000,at),C=one(P(bought,[nov()],'2026-12-27'));assert.equal(C.outcome,'Claim');assert.equal(C.available,80000);assert.equal(C.target_month,'2026-12');assert.equal(C.checkpoint,'2027-05-10');assert.equal(C.limit,'2027-05-31');
  assert.deepEqual(P(bought,[nov(),dec({purchases:[bought]})],'2027-01-19').findings,[],'D: already claimed in December');
  const shared=line('E1',100000,at),E=one(P(shared,[nov()],'2026-12-27',[{...shared,decision:'Eligible',deductible_percentage:60}]));assert.equal(E.rule,'P05');assert.equal(E.available,9600);assert.match(E.action,/6400\.00 is not/);
@@ -28,7 +28,7 @@ test('specification scenarios A to I, with the figures it gives',()=>{
 });
 test('a sale KRA shows late that was already declared is matched, not reported',()=>{
  const s=line('S1',1000),r=sales([file([],'2026-08-10'),file([s],'2026-08-27',2)],ret('2026-07',{sales:[s]}));
- assert.deepEqual(r.findings,[]);assert.deepEqual(r.matched,{lines:1,late:1});
+ assert.deepEqual(r.findings,[]);assert.equal(r.matched.lines,1);assert.equal(r.matched.late,1);assert.equal(r.matched.keys.length,1);
  const lump=one(sales([file([s])],ret('2026-07',{sales:[line('S9',5)],sections:{B:{net:5005,vat:800.8,lump_net:5000,lump_vat:800}}}),{sectionsSeen:[]}));
  assert.equal(lump.rule,'S01');assert.equal(lump.outcome,'Check the evidence');assert.equal(lump.output_vat,0,'a sale that may be in the lump sum is never counted as omitted');
 });

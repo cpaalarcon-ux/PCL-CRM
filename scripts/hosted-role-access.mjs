@@ -56,7 +56,7 @@ for(const role of roles){
    throw Error('UAT role or scope mismatch');
   if(criticalOnly){
    const denied=[{action:'workspace_record',kind:'document',record_id:'00000000-0000-4000-8000-000000000000'}];
-   if(role==='INTERN')denied.push({action:'tax_calendar_read',month:'2026-12'},{action:'vat_recon_firm'},...(reportRead?[reportRead]:[]));
+   if(role==='INTERN')denied.push({action:'tax_calendar_read',month:'2026-12'},{action:'vat_recon_firm'},{action:'vat_case_queue'},...(reportRead?[reportRead]:[]));
    if(!['PARTNER','MANAGER'].includes(role))denied.push({action:'workspace_section',section:'finance_registers'},{action:'workspace_section',sections:['timesheet_register','finance_registers']},{action:'workspace_section',section:'finance_registers',kind:'invoice_page',page:0});
    for(const payload of denied){
     const r=await fetch(api,{method:'POST',headers:{'Content-Type':'application/json',apikey:key,Origin:origin,Authorization:'Bearer '+login.access_token,'x-erp-activity-age-ms':'0'},body:JSON.stringify(payload),signal:AbortSignal.timeout(20000)});
@@ -68,6 +68,8 @@ for(const role of roles){
     // VAT reconciliation after filing: reads only. Nothing is recorded, decided or exported.
     const vatFirm=await post({action:'vat_recon_firm'},login.access_token);
     if(!Array.isArray(vatFirm.rows)||vatFirm.months!==12)throw Error('VAT reconciliation list response invalid');
+    const vatQueue=await post({action:'vat_case_queue',view:'All open'},login.access_token);
+    if(!Array.isArray(vatQueue.rows)||!Array.isArray(vatQueue.amendments))throw Error('VAT case list response invalid');
     if(!isolated){
      const projectId=process.env.UAT_PROJECT_ID,clientId=process.env.UAT_CLIENT_ID;
      if(!projectId||!clientId)throw Error('Fictional ledger fixture not configured');

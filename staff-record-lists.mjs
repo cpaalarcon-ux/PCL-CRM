@@ -17,13 +17,14 @@ function labelFor(table) {
  return firstColumn ? `Records · ${firstColumn}` : 'Records';
 }
 
+// A screen marked data-unfolded shows its lists open: there the list is the work itself.
 export function foldRecordLists(root, scope = root) {
- if (scope.closest('details, form, .print-report')) return;
+ if (scope.closest('details, form, .print-report, [data-unfolded]')) return;
  const document = root.ownerDocument;
  const candidates = [...scope.querySelectorAll(targets)];
  if (scope.matches(targets)) candidates.unshift(scope);
  for (const list of candidates) {
-  if (!root.contains(list) || list.closest('details, form, .print-report')) continue;
+  if (!root.contains(list) || list.closest('details, form, .print-report, [data-unfolded]')) continue;
   const table = list.tagName === 'TABLE';
   if (table && (!list.tHead || !list.tBodies.length)) continue;
   const container = table ? list.closest('.scroll, .table-wrap, .items-table-wrap') : null;

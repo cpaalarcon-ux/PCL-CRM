@@ -4,7 +4,7 @@
 // Everything here is read only. Preparing, reviewing, filing and amending still use the existing tax period screens and their
 // maker-checker rules, and data still comes in through the existing intake screens (Excel import, direct entry, credit register).
 import {createClientTaxReportUI} from './staff-client-tax-report.mjs?v=20261227-ctr-v2';
-import {createVatReconUI} from './staff-vat-recon.mjs?v=20270220-vatrecon-v1';
+import {createVatReconUI} from './staff-vat-recon.mjs?v=20270221-vatrecon-v2';
 const defaultEsc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export const AREA_TABS=Object.freeze(['Compliance calendar','Client tax area','Alerts','VAT reconciliation']);
 export const ITAX_TABS=Object.freeze(['Profile & obligations','Returns','Payments','Ledger','Certificates','Notices','Reports']);
@@ -340,7 +340,7 @@ export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOpti
  }
  function render(){
   const h=host();if(!h)return;
-  const body=tab===AREA_TABS[0]?(calendar?calendarHtml(calendar,{esc}):'<p class="muted">Loading the compliance calendar…</p>'):tab===AREA_TABS[2]?alertsHtml(alerts,{esc,sent}):tab===AREA_TABS[3]?'<div data-vat-recon></div>':clientBody();
+  const body=tab===AREA_TABS[0]?(calendar?calendarHtml(calendar,{esc}):'<p class="muted">Loading the compliance calendar…</p>'):tab===AREA_TABS[2]?alertsHtml(alerts,{esc,sent}):tab===AREA_TABS[3]?'<div data-vat-recon data-unfolded></div>':clientBody();
   h.innerHTML=`<div class="section-head"><div><h2>Tax working area</h2><p class="muted">The firm’s compliance calendar and each client’s tax area, laid out like iTax. Returns are prepared, reviewed, filed and amended in their filing packs. VAT reconciliation compares filed returns with later KRA files.</p></div></div>${tabBar('tab',AREA_TABS,tab)}${body}`;
   mountClientReport(h);
   const vat=tab===AREA_TABS[3]&&h.querySelector('[data-vat-recon]');if(vat)vatRecon.mount(vat);
