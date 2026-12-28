@@ -19,8 +19,8 @@ test('unusual amounts are measured against the client itself, and doubt about th
  const big=go([...many(3),...others],line({net:6000000}));assert.deepEqual([big.level,big.basis],['Check','Unusual amount']);
  assert.equal(go(many(3),line(),{track:{weak:true}}).level,'Check');assert.equal(go(many(3),line(),{changedAt:()=>'2027-02-01'}).basis,'Activity changed');assert.equal(go(many(3),line(),{changedAt:()=>'2026-06-01'}).level,'High');
  assert.equal(go(many(3),line(),{mode:'Check every line'}).level,'Check');assert.equal(go(many(3),line(),{mode:'Off'}).code,null);
- const no=go(many(3),line(),{refuse:()=>'it is closed.'});assert.equal(no.code,null);assert.match(no.reason,/cannot be used now: it is closed/);
- const hints=new Map([[P,'61010']]);assert.equal(go([],line(),{hints}).code,null);assert.match(go([],line(),{hints}).reason,/Other clients usually use 61010/);assert.doesNotMatch(go([],line(),{hints,refuse:()=>'x'}).reason,/Other clients/);
+ const no=go(many(3),line(),{check:()=>({stop:'It is closed.'})});assert.equal(no.code,null);const as=go(many(3),line(),{check:()=>({note:'Add its details.'})});assert.deepEqual([as.code,as.level],['61030','Check']);assert.match(no.reason,/61030 cannot be used now: It is closed/);
+ const hints=new Map([[P,'61010']]);assert.equal(go([],line(),{hints}).code,null);assert.match(go([],line(),{hints}).reason,/Other clients usually use 61010/);assert.doesNotMatch(go([],line(),{hints,check:()=>({stop:'x'})}).reason,/Other clients/);
 });
 test('a credit note follows its original invoice or waits; the supplier history is never used for it',()=>{
  const o=(x={})=>row('61010','2027-01-20',{invoice:'ORIG',...x}),cn=(net=-5000,ref='orig')=>line({net,original_invoice:ref});
@@ -40,6 +40,6 @@ test('the returned file is compared with the kept copy, and yellow codes need th
  assert.equal(confirmReturn(r,[],[3]),null);assert.equal(confirmReturn(r,[P+'|61030'],[]),null);assert.deepEqual(confirmReturn(r,[P+'|61030'],[3]).map(x=>x.confirmed),['Supplier','Supplier','Line','File','File','File']);
  const p=(x,o)=>compareReturn('ABCDEF0123',lines,x,o).problems.join(' ');
  assert.match(p([R(lines[0],{net:200})]),/net amount changed/);assert.match(p([R(lines[0],{pin:'P000000001X'})]),/supplier PIN changed/,'the reference does not hide a changed supplier');assert.match(p([R(lines[0]),R(lines[0])]),/twice/);
- assert.match(p([R(lines[0],{ref:'',invoice:'NEW'})]),/not in the template/);assert.match(p([R(lines[0],{routing:''})]),/both/);assert.match(p([R(lines[0])],{refuse:()=>'it is closed.'}),/cannot be used: it is closed/);
- assert.equal(compareReturn('ABCDEF0123',lines,[]).counts['Left out'],6);assert.match(compareReturn('ABCDEF0123',lines,[R(lines[0])],{pairOk:()=>false}).notes[0],/not the standard pair/);
+ assert.match(p([R(lines[0],{ref:'',invoice:'NEW'})]),/not in the template/);assert.match(p([R(lines[0],{routing:''})]),/both/);assert.match(p([R(lines[0])],{check:()=>({stop:'It is closed.'})}),/cannot be used. It is closed/);
+ assert.equal(compareReturn('ABCDEF0123',lines,[]).counts['Left out'],6);assert.match(compareReturn('ABCDEF0123',lines,[R(lines[0])],{check:()=>({note:'Waits.'})}).notes[0],/Waits/);
 });

@@ -39,12 +39,12 @@ export function trackRecord({byPin}){
  const all=measure(byPin,()=>true),reviewed=measure(byPin,x=>x.reviewed),good=t=>t.right/t.tested>=TRACK_MIN;
  return {all,reviewed,weak:all.tested>0&&!good(all)||reviewed.tested>0&&!good(reviewed),proven:reviewed.tested>=TRACK_LINES&&good(reviewed)};
 }
-// line: {pin,invoice,date,net (cents),original_invoice}. refuse(code,date,pin): the reason the code cannot be used for this client on that date, or null.
+// line: {pin,invoice,date,net (cents),original_invoice}. check(code,line): {stop:reason} when the upload would not accept the code for this line, {note:reason} when staff still have something to add, or null.
 // changedAt(date): the day the client's business activities last changed before that date, or null.
-export function suggestCode(line,history,{refuse=()=>null,track={weak:false,proven:false},hints=new Map(),mode='Normal',changedAt=()=>null}={}){
+export function suggestCode(line,history,{check:allowed=()=>null,track={weak:false,proven:false},hints=new Map(),mode='Normal',changedAt=()=>null}={}){
  const none=(basis,reason,x={})=>({code:null,level:'None',basis,reason,evidence:0,reviewed:0,...x}),hint=hints.get(line.pin),net=Math.abs(line.net)/100;
  if(mode==='Off')return none('Turned off','Suggestions are turned off for this client.');
- const give=(code,level,basis,reason,x={})=>{const no=refuse(code,line.date,line.pin,line);return no?none('Not allowed',`${reason} It cannot be used now: ${no}`,x):{code,level:mode==='Normal'?level:'Check',basis,reason,evidence:0,reviewed:0,...x};};
+ const give=(code,level,basis,reason,x={})=>{const a=allowed(code,line);return a?.stop?none('Not allowed',`${reason} ${code} cannot be used now: ${a.stop}`.slice(0,500),x):{code,level:mode==='Normal'&&!a?.note?level:'Check',basis,reason:a?.note?`${reason} ${a.note}`:reason,evidence:0,reviewed:0,...x};};
  if(line.net<0){
   // A credit note follows its original invoice or waits. The supplier's usual code is never used for it.
   const hold=why=>none('Credit note held',`Credit note: ${why} Check the original invoice and choose the codes.`),original=up(line.original_invoice);
@@ -58,7 +58,7 @@ export function suggestCode(line,history,{refuse=()=>null,track={weak:false,prov
   return give([...codes][0],reviewed===own.length?'High':'Check','Original invoice',`Credit note: the code of the original invoice ${line.original_invoice}.`,{evidence:own.length,reviewed});
  }
  const list=(history.byPin.get(line.pin)||[]).filter(x=>x.at<=line.date&&x.at>=yearBefore(line.date)),c=count(list);
- if(!c)return none('New supplier',`New supplier for this client.${hint&&!refuse(hint,line.date,line.pin,line)?` Other clients usually use ${hint} for this supplier. Not filled: check what was bought.`:''}`);
+ if(!c)return none('New supplier',`New supplier for this client.${hint&&!allowed(hint,line)?.stop?` Other clients usually use ${hint} for this supplier. Not filled: check what was bought.`:''}`);
  const reviewed=list.filter(x=>x.reviewed&&x.code===c.code).length,x={evidence:c.total,reviewed};
  if(!agrees(c))return none('Conflicting history',`This supplier's ${plural(c.total)} use different codes.`,x);
  const why=c.n===c.total?`${plural(c.n)} from this supplier, all ${c.code}.`:`${c.n} of ${plural(c.total)} from this supplier use ${c.code}.`,check=(basis,more='')=>give(c.code,'Check',basis,why+more,x);
@@ -71,8 +71,8 @@ export function suggestCode(line,history,{refuse=()=>null,track={weak:false,prov
 }
 const key=l=>JSON.stringify([l.pin,l.invoice,l.rate]);
 // The returned file against the kept copy of the template. lines: the kept copy. rows: {ref,rate,pin,invoice,date,net,vat,original,routing,code}, money in cents.
-// refuse as above; pairOk(routing,code): the pair is a standard one.
-export function compareReturn(ref,lines,rows,{refuse=()=>null,pairOk=()=>true}={}){
+// check(routing,code,line): {stop:reason} when the pair itself is wrong for this client, {note:reason} when the upload will keep the line waiting, or null.
+export function compareReturn(ref,lines,rows,{check=()=>null}={}){
  const byNo=new Map(lines.map(l=>[l.line_no,l])),byKey=new Map(lines.map(l=>[key(l),l])),problems=[],notes=[],used=new Map();
  const name=r=>`${r.invoice||'(no invoice number)'} of ${r.pin||'(no PIN)'}`;
  for(const r of rows){
@@ -83,7 +83,7 @@ export function compareReturn(ref,lines,rows,{refuse=()=>null,pairOk=()=>true}={
   const diff=[['supplier PIN','pin'],['invoice number','invoice'],['VAT category','rate'],['date','date'],['net amount','net'],['VAT','vat'],['original invoice','original']].filter(([,k])=>k==='vat'?Math.abs((r.vat??l.vat)-l.vat)>0:r[k]!==l[k]).map(([n])=>n);
   if(diff.length)problems.push(`${name(l)}: the ${diff.join(', ')} changed. Only the codes and the description may change.`);
   if(!r.routing!==!r.code)problems.push(`${name(l)}: give both the routing code and the T.B code, or leave both empty.`);
-  else if(r.code){const no=refuse(r.code,l.date,l.pin,l);if(no)problems.push(`${name(l)}: ${r.code} cannot be used: ${no} Choose another code, or leave both cells empty to carry it as an exception.`);else if(!pairOk(r.routing,r.code))notes.push(`${name(l)}: ${r.routing} / ${r.code} is not the standard pair. The upload decides whether it is allowed.`);}
+  else if(r.code){const a=check(r.routing,r.code,l);if(a?.stop)problems.push(`${name(l)}: ${r.routing} / ${r.code} cannot be used. ${a.stop} Choose another pair, or leave both cells empty to carry the line as an exception.`);else if(a?.note)notes.push(`${name(l)}: ${a.note}`);}
  }
  const out=lines.map(l=>{const r=used.get(l.line_no),kept=!!r?.code&&r.code===l.code;return {...l,routing:r?.routing||null,given:r?.code||null,outcome:!r?'Left out':!r.code?'Empty':kept?'Kept':l.code?'Changed':'Filled'};});
  const strongKept=out.filter(l=>l.outcome==='Kept'&&l.level==='Strong'),groups=new Map();

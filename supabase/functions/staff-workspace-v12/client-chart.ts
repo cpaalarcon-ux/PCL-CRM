@@ -104,7 +104,7 @@ export async function approvedChart(tx:any,clientId:string,at:string){
 
 // All approved versions for a client, resolved by date without further queries (used in bulk mapping).
 export async function chartResolver(tx:any,clientId:string){
- const versions=(await tx`select effective_from,accounts from erp_private.client_chart_versions where client_id=${clientId} and status='Approved' order by effective_from desc,reviewed_at desc`).map((r:any)=>({from:day(r.effective_from),codes:new Set<string>(r.accounts)}));
+ const versions=(await tx`select version_id,effective_from,accounts from erp_private.client_chart_versions where client_id=${clientId} and status='Approved' order by effective_from desc,reviewed_at desc`).map((r:any)=>({version_id:r.version_id,from:day(r.effective_from),codes:new Set<string>(r.accounts)}));
  return (at:string)=>versions.find((v:any)=>v.from<=at)||null;
 }
 export const chartMessage=(code:string)=>`ERP account ${code} is not in this client's approved chart of accounts. Choose a chart account, or request a chart amendment: any preparer proposes a new chart version with the extra account and a reason (Client setup → Chart of accounts), and a different Manager or Partner approves it.`;

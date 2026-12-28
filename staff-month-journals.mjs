@@ -3,11 +3,13 @@
 // Adjustments and Corrections, the other two tabs, are in staff-month-adjust.mjs. The server holds every rule.
 import {pageFrame} from './staff-page-frame.mjs?v=20261227-r3';
 import {createMonthAdjustUI,risksSection} from './staff-month-adjust.mjs?v=20270223-v1';
-import {monthName,dayName} from './staff-month-work.mjs?v=20270204-month-v9';
+import {packPane} from './staff-month-pack.mjs?v=20270228-v1';
+import {monthName,dayName} from './staff-month-work.mjs?v=20270226-month-v10';
 const money=n=>n==null?'':Number(n).toLocaleString('en-KE',{minimumFractionDigits:2,maximumFractionDigits:2});
 const count=(n,w,many=w+'s')=>`${n} ${n===1?w:many}`;
 const TONE={Ready:'ok',Blocked:'bad',Drafted:'none','Nothing to draft':'none'};
-const HELP={title:'How the month is prepared and approved',steps:['Confirm the VAT first. Lines that agree with the eTIMS export in supplier, number, date and amounts are confirmed in batches by someone who did not import them. The others are opened one by one.',
+const HELP={title:'How the month is prepared and approved',steps:['The Pack tab shows the 14 sections of the month as ready, not ready or not applicable, with the reason. The Supervisor checks the pack and a Manager or Partner who did not prepare it approves it once, as the month-end close. If the records change afterwards, the approval ends.',
+ 'Confirm the VAT first. Lines that agree with the eTIMS export in supplier, number, date and amounts are confirmed in batches by someone who did not import them. The others are opened one by one.',
  'Press Draft the journals. Nexus prepares sales, purchases, payroll, stock, depreciation and one bank journal for each bank account from the mapped and reviewed records. It says what is missing, and a second press adds only what is new.',
  'Under Adjustments, type accruals, prepayments, loan interest and similar entries once. They are drafted every month, and accruals are reversed on the 1st of the next month. Under Corrections, one wrong line is corrected with a reason and another person’s approval.',
  'The preparer reads the drafts and submits them. A Supervisor, Manager or Partner checks the entries an Assistant prepared.',
@@ -46,11 +48,12 @@ export function createMonthJournalsUI(ctx){
    ${v.held.length?`<h3>Lines that need a separate look</h3><div class="scroll mw-weeks"><table><thead><tr><th>Why</th><th>Lines</th><th>VAT KES</th><th>Examples</th></tr></thead><tbody>${v.held.map(h=>`<tr><td>${esc(h.reason)}</td><td>${h.n}</td><td>${money(h.vat)}</td><td>${h.examples.map(x=>`${esc(x.invoice)} ${esc(x.party)}, net ${money(x.net)}`).join('<br>')}</td></tr>`).join('')}</tbody></table></div><p class="muted">Correct or map these in the client's purchases, or review them in the VAT return of the month.</p>`:''}`;
  };
  function paint(){
-  modal(`${st.read.client_name}: ${monthName(st.month+'-01')}`,pageFrame({title:'Journals and VAT',help:HELP,alerts:[],esc,primary:null,tabs:{active:st.tab,attribute:'data-mj-tab',panel:'mjPane',tabs:[{code:'journals',label:'Journals and approval',count:0},{code:'vat',label:'Purchase VAT',count:0},{code:'adjust',label:'Adjustments',count:0},{code:'correct',label:'Corrections',count:0}]}})+`<div id="mjPane" role="tabpanel">${st.tab==='vat'?vatPane(st.vat):st.tab==='adjust'?more.adjustPane(st):st.tab==='correct'?more.correctPane(st):journalsPane(st.read)}${openMonth?'<div class="actions"><button type="button" data-mj-back>Back to Monthly work</button></div>':''}</div>`,null,null,{refreshWorkspace:false});wire();
+  modal(`${st.read.client_name}: ${monthName(st.month+'-01')}`,pageFrame({title:'Monthly pack: journals and VAT',help:HELP,alerts:[],esc,primary:null,tabs:{active:st.tab,attribute:'data-mj-tab',panel:'mjPane',tabs:[{code:'pack',label:'Pack',count:0},{code:'journals',label:'Journals and approval',count:0},{code:'vat',label:'Purchase VAT',count:0},{code:'adjust',label:'Adjustments',count:0},{code:'correct',label:'Corrections',count:0}]}})+`<div id="mjPane" role="tabpanel">${st.tab==='pack'?packPane(st.pack,esc):st.tab==='vat'?vatPane(st.vat):st.tab==='adjust'?more.adjustPane(st):st.tab==='correct'?more.correctPane(st):journalsPane(st.read)}${openMonth?'<div class="actions"><button type="button" data-mj-back>Back to Monthly work</button></div>':''}</div>`,null,null,{refreshWorkspace:false});wire();
  }
  // After every read the entries this person can act on are ticked, except those that differ from their records or have none.
- function take(r){st.read=r;st.skipped=r.skipped||[];st.picked=new Set((r.journals||[]).filter(j=>usable(j)&&clean(j)).map(j=>j.journal_id));}
+ function take(r){st.read=r;st.pack=null;st.skipped=r.skipped||[];st.picked=new Set((r.journals||[]).filter(j=>usable(j)&&clean(j)).map(j=>j.journal_id));}
  async function loadVat(){st.vat=null;const mine=st;paint();const v=await request({action:'month_vat_read',...base()});if(st!==mine)return;st.vat=v;st.batches=new Set(v.batches.filter(b=>!b.mine).map(b=>b.key));if(st.tab==='vat')paint();}
+ async function loadPack(){const mine=st;st.pack=null;if(st.tab==='pack')paint();const r=await request({action:'month_pack_read',...base()});if(st!==mine)return;st.pack=r;if(st.tab==='pack')paint();}
  // The two other tabs are read when they are opened.
  async function loadMore(tab){const mine=st;paint();await more[tab==='adjust'?'loadAdjust':'loadCorrect'](st,base());if(st===mine&&st.tab===tab)paint();}
  const reload=async()=>{const mine=st,r=await request({action:'month_journals_read',...base()});if(st===mine)take(r);};
@@ -75,7 +78,7 @@ export function createMonthJournalsUI(ctx){
  function wire(){
   const el=document.querySelector('#editorBody');if(!el)return;
   const on=(sel,fn)=>el.querySelectorAll(sel).forEach(fn);
-  on('[data-mj-tab]',b=>b.onclick=()=>{st.tab=b.dataset.mjTab;const say=e=>notice(e.message,true);if(st.tab==='vat'&&!st.vat)void loadVat().catch(say);else if(st.tab==='adjust'&&!st.adjust||st.tab==='correct'&&!st.correct)void loadMore(st.tab).catch(say);else paint();});
+  on('[data-mj-tab]',b=>b.onclick=()=>{st.tab=b.dataset.mjTab;const say=e=>notice(e.message,true);if(st.tab==='pack'&&!st.pack)void loadPack().catch(say);else if(st.tab==='vat'&&!st.vat)void loadVat().catch(say);else if(st.tab==='adjust'&&!st.adjust||st.tab==='correct'&&!st.correct)void loadMore(st.tab).catch(say);else paint();});
   on('[data-mj-back]',b=>b.onclick=()=>void openMonth(st.projectId));
   more.wire(el,{st,base,paint,busy,reload});
   on('[data-mj-open]',b=>b.onclick=()=>void openJournal(st.projectId,st.read.period_id,b.dataset.mjOpen));
@@ -84,6 +87,9 @@ export function createMonthJournalsUI(ctx){
   on('[data-mj-draft]',b=>b.onclick=()=>void busy(b,'Drafting…',async()=>{const r=await request({action:'month_journals_draft',...base(),confirm_banks:Object.entries(st.why||{}).filter(([,v])=>v.trim()).map(([bank_account_id,reason])=>({bank_account_id,reason}))});take(r);paint();notice(`${count(r.made,'journal')} drafted${r.refreshed?`, ${r.refreshed} brought up to date`:''}.`);}));
   on('[data-mj-submit]',b=>b.onclick=()=>void busy(b,'Submitting…',async()=>{const js=chosen(j=>j.can_submit);if(!js.length)throw Error('Tick at least one draft.');const r=await request({action:'month_journals_submit',...base(),journals:js.map(j=>({journal_id:j.journal_id,revision:j.revision}))});take(r);paint();notice(`${count(r.sent,'journal')} submitted.`);}));
   on('[data-mj-decide]',f=>f.onsubmit=e=>{e.preventDefault();const d=e.submitter?.value,v=new FormData(f);if(d)void busy(e.submitter,'Saving…',()=>decide(d,v.get('note'),v.has('reviewed')));});
+  on('[data-mj-pack]',f=>f.onsubmit=e=>{e.preventDefault();const yes=e.submitter?.value==='yes',note=String(new FormData(f).get('note')||'').trim(),c=st.pack.close;void busy(e.submitter,'Saving…',async()=>{
+   if(!yes&&note.length<10)throw Error('Say what must be corrected (at least 10 characters).');if(yes&&c.needs_reason&&note.length<20)throw Error('Give the reason (at least 20 characters).');
+   await request({action:'month_work_close_decide',task_id:c.task_id,approve:yes,note});notice(!yes?'The pack was returned to the preparer.':c.can==='check'?'The pack is checked.':'The pack is approved.');await loadPack();});});
   on('[data-mj-confirm]',f=>f.onsubmit=e=>{e.preventDefault();const v=new FormData(f),b=f.querySelector('button');void busy(b,'Confirming…',async()=>{
    let done=0,left=1;
    while(left){const now=st.vat.batches.filter(x=>st.batches.has(x.key));if(!now.length)throw Error('Tick at least one batch.');
@@ -91,5 +97,5 @@ export function createMonthJournalsUI(ctx){
     if(left){const keys=new Set(st.batches);st.vat=await request({action:'month_vat_read',...base()});st.batches=new Set(st.vat.batches.filter(x=>keys.has(x.key)).map(x=>x.key));}}
    notice(`${count(done,'line')} confirmed.`);st.vat=null;await Promise.all([loadVat(),request({action:'month_journals_read',...base()}).then(take)]);});});
  }
- return {open:(projectId,month,tab='journals')=>{st={projectId,month:String(month).slice(0,7),tab,picked:new Set(),batches:new Set(),why:{},vat:null};return load().then(()=>tab==='vat'?loadVat():undefined);},_test:{journalsPane,vatPane,more,set:x=>{st={picked:new Set(),batches:new Set(),why:{},...x};}}};
+ return {open:(projectId,month,tab='pack')=>{st={projectId,month:String(month).slice(0,7),tab,picked:new Set(),batches:new Set(),why:{},vat:null};return load().then(()=>tab==='vat'?loadVat():tab==='pack'?loadPack():undefined);},_test:{journalsPane,vatPane,more,set:x=>{st={picked:new Set(),batches:new Set(),why:{},...x};}}};
 }

@@ -49,7 +49,10 @@ test('one Partner approval of a pair maps every client that has the account; own
  const one=[P,C,B],two=[P2,C2,B2],get=key=>tx`select * from erp_private.workbook_rows where row_key=${'FM-'+key}`.then(r=>r[0]);
  await mk('A',a1,one);await mk('B',a1,two);await mk('C',a2,two);await mk('OLD',a1,two,'2025-12-20');await mk('ODD',{category_code:'XRT1',code:a1.code},two);
  const fr=(role,p)=>as(role,a=>firmRoutingAction(tx,a,p)),autoP=(role,pid)=>as(role,a=>autoMapAction(tx,a,{action:'workbook_auto_map_purchases',project_id:pid}));
- for(const pid of [P,P2])assert.equal((await autoP('ASSISTANT',pid)).mapped,0,'nothing maps before approval');
+ // Since 28 Dec 2026 a standard pair maps from the approved charts alone. The approved pairs stay and come first, so the lines are put back to waiting to test them.
+ assert.deepEqual([(await autoP('ASSISTANT',P)).mapped,(await autoP('ASSISTANT',P2)).mapped],[1,1],'standard pairs map from the charts; a code outside the chart does not');
+ assert.equal((await get('B')).review_details.mapping_confirmation.routing_map_scope,'Chart');
+ await db.exec(`update erp_private.workbook_rows set route=null,category_code=null,account_code=null,review_details='{"auto_map_note":{"code":"SUGGESTED_AWAITING_APPROVAL"}}'`);
  let r=await fr('MANAGER',{action:'routing_map_firm_read'});
  const pair=r.pairs.find(x=>x.item_code===a1.code&&x.routing_code===a1.category_code);assert.deepEqual([pair.rows,pair.clients,pair.follows_chart,pair.state],[3,2,true,null]);
  assert.equal(r.pairs.find(x=>x.routing_code==='XRT1').follows_chart,false,'a code that is not in the chart is not offered firm-wide');
@@ -59,18 +62,18 @@ test('one Partner approval of a pair maps every client that has the account; own
  await assert.rejects(()=>fr('MANAGER',{action:'routing_map_firm_propose',pairs:[{routing_code:'XRT1',item_code:a1.code}],effective_from:'2026-01-01'}),/approve the pair for the one client/);
  assert.equal((await fr('MANAGER',{action:'routing_map_firm_propose',pairs,effective_from:'2026-01-01'})).saved,2);
  await assert.rejects(()=>fr('MANAGER',{action:'routing_map_firm_propose',pairs,effective_from:'2026-01-01'}),/already covers/);
- r=await fr('PARTNER',{action:'routing_map_firm_read'});assert.equal(r.ready_rows,0,'a draft maps nothing');
+ r=await fr('PARTNER',{action:'routing_map_firm_read'});assert.equal(r.ready_rows,4,'the charts already cover these lines; the draft adds nothing');
  const items=r.maps.map(m=>({routing_id:m.routing_id,revision:m.revision}));assert.equal(items.length,2);
  await assert.rejects(()=>fr('MANAGER',{action:'routing_map_firm_approve',items}),/Partner approves/);
  await assert.rejects(()=>as('MANAGER',a=>tx`update erp_private.firm_routing_map set status='Active',approved_by=${a.staff_id},approved_at=now() where routing_id=${items[0].routing_id}`),/did not propose|violates check/,'the database refuses it too');
  assert.match(firmRows(r.maps,{me:r.me}),/data-fr="approve"/);assert.doesNotMatch(firmRows(r.maps,{me:{category_code:'PARTNER',staff_id:actors.MANAGER.staff_id}}),/data-fr="approve"/);
  const ok=await fr('PARTNER',{action:'routing_map_firm_approve',items});assert.equal(ok.approved,2);
- assert.deepEqual(ok.projects.map(x=>x.rows).sort(),[1,2],'the 2025 line and the odd code are not counted as ready');
+ assert.deepEqual(ok.projects.map(x=>x.rows).sort(),[1,3],'the client chart is checked when it maps; the odd code is not counted as ready');
  // The screen maps straight after the approval, with the approver's own rights.
  const done=await mapWaitingLines(b=>as('PARTNER',a=>autoMapAction(tx,a,b)),ok.projects);assert.deepEqual([done.mapped,done.failed.length],[2,0]);
  const A=await get('A'),Bq=await get('B');assert.equal(A.account_code,a1.code);assert.equal(Bq.account_code,a1.code);assert.equal(Bq.review_details.mapping_confirmation.method,ROUTING_METHOD);assert.equal(Bq.review_details.mapping_confirmation.routing_map_scope,'Firm');assert.equal(Bq.review_details.mapping_confirmation.awaiting_review,true);
  assert.equal((await get('C')).account_code,null);assert.equal((await get('C')).review_details.auto_map_note.code,'NOT_IN_CHART','the client chart is still checked');
- assert.equal((await get('OLD')).account_code,null,'a line before the start date is not mapped');assert.equal((await get('ODD')).account_code,null);
+ assert.equal((await get('OLD')).account_code,null);assert.equal((await get('OLD')).review_details.auto_map_note.code,'NO_APPROVED_CHART','a line before the client chart starts is not mapped');assert.equal((await get('ODD')).account_code,null);
  assert.deepEqual(await fr('PARTNER',{action:'routing_map_firm_waiting'}),{ok:true,projects:[]});
  const maps=c=>as('ASSISTANT',()=>tx`select * from erp_private.client_purchase_routing(${c}::uuid)`),confirmed=async(row,c)=>routingConfirmed(row.review_details.mapping_confirmation,row.account_code,row.normalized.date,await maps(c));
  assert.equal(await confirmed(Bq,C2),true,'a journal accepts a line mapped firm-wide');

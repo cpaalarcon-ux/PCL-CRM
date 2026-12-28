@@ -33,8 +33,10 @@ test('monthly work period: all tasks from the first day, a reviewed close, late 
  // Only the assigned Assistant submits, with the whole checklist.
  await assert.rejects(()=>q('SUPERVISOR',`select erp_private.month_week_submit($1,'{}')`,w1),/assigned/);
  const all=JSON.stringify(Object.fromEntries(['sales','purchases','bank'].map(k=>[k,'Fictional client had no records this week'])));
+ // A week whose last day has not come yet is cleared by hand if somebody wants it early; one that has ended closes by itself (tests/weeks_carry_exceptions.test.mjs).
+ await db.exec(`set session_replication_role=replica;update erp_private.work_period_weeks set window_start='2099-12-01',window_end='2099-12-07' where task_id='${w1}';reset session_replication_role`);
  // A tick typed on a screen proves nothing; each gap is named and needs an explanation.
- await assert.rejects(()=>q('ASSISTANT',`select erp_private.month_week_submit($1,'{"sales":true,"purchases":true,"bank":true,"mapping":true,"review":true,"reporting":true}')`,w1),/no sales are in for this week.*no purchase.*no bank statement/);
+ await assert.rejects(()=>q('ASSISTANT',`select erp_private.month_week_submit($1,'{"sales":true,"purchases":true,"bank":true,"mapping":true,"review":true,"reporting":true}')`,w1),/no sales are in for this week.*no purchase/);
  await assert.rejects(()=>q('ASSISTANT',`select erp_private.month_week_submit($1,'{"sales":"short","purchases":"Nothing was bought this week","bank":"The bank sends it monthly"}')`,w1),/^(?!.*purchases:).*sales:/);
  await assert.rejects(()=>q('SUPERVISOR',`select erp_private.month_week_clear($1,true)`,w1),/not submitted/);
  await q('ASSISTANT',`select erp_private.month_week_submit($1,$2::jsonb)`,w1,all);
@@ -49,6 +51,7 @@ test('monthly work period: all tasks from the first day, a reviewed close, late 
  // A Supervisor or, for now, a Manager clears or returns a week, never a Partner, and clearing sends nothing to the client.
  for(const ok of [true,false])await assert.rejects(()=>q('PARTNER',`select erp_private.month_week_clear($1,$2,'A reason of enough length')`,w1,ok),/A Supervisor or a Manager/);
  await q('SUPERVISOR',`select erp_private.month_week_clear($1,true)`,w1);
+ assert.deepEqual((await tx`select kind,carried from erp_private.work_exceptions where first_task=${w1}`).map(x=>[x.kind,x.carried]),[['Bank statement missing',1]],'clearing by hand carries what is open');
  const events=async()=>(await tx`select action,after_values v from erp_private.audit_events where record_key=${w1} and action like 'WEEKLY%' order by event_id`);
  assert.deepEqual((await events()).map(e=>e.action),['WEEKLY_RETURNED','WEEKLY_CLEARED']);assert.deepEqual((await events())[0].v,{actor_id:actors.SUPERVISOR.staff_id,period_id:wp,week:1,reason:'Bank reconciliation is missing March'});
  const send=(role,to='client@example.com')=>q(role,`select erp_private.month_week_sent($1,'Email',$2,'Fictional message asking the client to confirm')`,w1,to);
@@ -61,13 +64,13 @@ test('monthly work period: all tasks from the first day, a reviewed close, late 
  await assert.rejects(()=>tx`update erp_private.work_period_weeks set return_note='changed later' where task_id=${w1}`,/cleared week is final/);
  ov=(await q('MANAGER','select erp_private.month_overview($1) o',P))[0].o[0];assert.equal(ov.cleared,1);assert.equal(ov.weeks[0].sent_to,'client@example.com');assert.equal(ov.client_confirms,true);assert.equal(ov.alone,false);
  // What was submitted is kept: proved items ticked, explained ones not ticked but explained.
- assert.deepEqual(ov.weeks[0].checklist,{sales:false,purchases:false,bank:false,mapping:true,review:true,reporting:true});assert.deepEqual(Object.keys(ov.weeks[0].explanations).sort(),['bank','purchases','sales']);
+ assert.deepEqual(ov.weeks[0].checklist,{sales:false,purchases:false,bank:false,mapping:true,review:true,reporting:true});assert.deepEqual(Object.keys(ov.weeks[0].explanations).sort(),['bank','purchases','sales'],'an explanation of an exception is kept too');
  const check=(await q('ASSISTANT','select erp_private.month_record_check($1) c',wp))[0].c;assert.deepEqual(Object.keys(check.weeks),[ov.weeks[1].task_id],'only the week that is open now');assert.equal(check.close.length,8);
  await assert.rejects(()=>q('INTERN','select erp_private.month_week_items($1)',w1),/permission denied/);
  // A week opens after the week before it is cleared.
  assert.deepEqual(ov.weeks.map(w=>w.locked),[false,false,true,true]);
  await assert.rejects(()=>q('ASSISTANT',`select erp_private.month_week_submit($1,$2::jsonb)`,ov.weeks[3].task_id,all),/Week 4 opens after week 3/);
- for(const wk of ov.weeks.slice(1).map(w=>w.task_id)){await q('ASSISTANT',`select erp_private.month_week_submit($1,$2::jsonb)`,wk,all);await q('MANAGER',`select erp_private.month_week_clear($1,true)`,wk);}
+ for(const wk of ov.weeks.slice(1).map(w=>w.task_id)){await q('ASSISTANT',`select erp_private.month_week_submit($1,$2::jsonb)`,wk,all);if((await tx`select status from erp_private.work_period_weeks where task_id=${wk}`)[0].status==='Submitted')await q('MANAGER',`select erp_private.month_week_clear($1,true)`,wk);}
  ov=(await q('MANAGER','select erp_private.month_overview($1) o',P))[0].o[0];assert.equal(ov.cleared,4);
  // Extra tasks: any number, assigned to an Assistant only.
  await q('SUPERVISOR',`select erp_private.month_add_task($1,'Late sales invoices','2026-12-22',$2)`,wp,A);
@@ -83,7 +86,8 @@ test('monthly work period: all tasks from the first day, a reviewed close, late 
  await tx`insert into erp_private.source_declarations(client_id,project_id,source_key,obligation_code,period_month,declarant_name,declared_on,reason,recorded_by) values(${C},${P},'bank','VAT','2026-01-01','Fictional Director','2026-02-02','The fictional client is cash-only this month',${actors.MANAGER.staff_id})`;
  assert.deepEqual((await closeOf(wpOld)).outstanding,['4 of 4 weekly tasks not cleared']);
  await assert.rejects(()=>q('ASSISTANT','select erp_private.month_close_submit($1,$2::jsonb,null)',cl,everything),/4 of 4 weekly/);
- for(const w of old.weeks){await q('ASSISTANT',`select erp_private.month_week_submit($1,$2::jsonb)`,w.task_id,all);await q('SUPERVISOR',`select erp_private.month_week_clear($1,true)`,w.task_id);}
+ for(const w of old.weeks){await q('ASSISTANT',`select erp_private.month_week_submit($1,$2::jsonb)`,w.task_id,all);}
+ assert.ok((await tx`select bool_and(auto_closed) ok from erp_private.work_period_weeks where work_period_id=${wpOld}`)[0].ok,'ended weeks close once the missing records are explained');
  await assert.rejects(()=>q('ASSISTANT',`select erp_private.month_close_submit($1,'{"figures":true,"setup":true}',null)`,cl),/setup: no verified tax profile/);
  await assert.rejects(()=>q('ASSISTANT','select erp_private.month_close_submit($1,$2::jsonb,null)',cl,everything.replace('true','false')),/Read the final figures/);
  await assert.rejects(()=>q('MANAGER','select erp_private.month_close_submit($1,$2::jsonb,null)',cl,everything),/Assistant assigned/);
@@ -115,6 +119,12 @@ test('monthly work period: all tasks from the first day, a reviewed close, late 
  const gaps=async(f,t2)=>(await q('MANAGER','select erp_private.month_close_gaps($1,$2,$3) g',P,f,t2))[0].g;
  assert.deepEqual(await gaps('2026-01-01','2026-01-31'),[]);assert.deepEqual(await gaps('2026-01-01','2026-02-28'),['February 2026: not opened']);assert.deepEqual(await gaps('2026-02-01','2026-02-20'),[],'a part month needs no close');
  // Data that changes after the close is noticed without anybody adding a task.
+ // The pack's own evidence: another account on a line ends the approval, a return that is only approved and filed later does not, and a close approved before this rule keeps its old one.
+ const raw=async f=>{await db.exec('set session_replication_role=replica');try{await f();}finally{await db.exec('reset session_replication_role');}},[bl]=await tx`select row_id,account_code from erp_private.workbook_rows where row_key='Fictional New Supplier'`;
+ await raw(()=>tx`update erp_private.workbook_rows set account_code='61030' where row_id=${bl.row_id}`);assert.deepEqual(await gaps('2026-01-01','2026-01-31'),['January 2026: data changed after the close']);assert.equal((await closeOf(wpOld)).status,'Changed after close');
+ await tx`alter table erp_private.month_closes disable trigger user`;const [kept]=await tx`select pack_print from erp_private.month_closes where task_id=${cl}`;await tx`update erp_private.month_closes set pack_print=null where task_id=${cl}`;assert.deepEqual(await gaps('2026-01-01','2026-01-31'),[]);await tx`update erp_private.month_closes set pack_print=${kept.pack_print} where task_id=${cl}`;await tx`alter table erp_private.month_closes enable trigger user`;
+ await raw(()=>tx`update erp_private.workbook_rows set account_code=${bl.account_code} where row_id=${bl.row_id}`);assert.deepEqual(await gaps('2026-01-01','2026-01-31'),[]);
+ await raw(()=>tx`update erp_private.tax_cases set status='Locked',reviewed_by=${actors.MANAGER.staff_id},review_snapshot='{}' where project_id=${P} and starts_on='2026-01-01' and status='Submitted'`);assert.deepEqual(await gaps('2026-01-01','2026-01-31'),[],'approving the return later is not a change of evidence');
  await tx`update erp_private.month_closes set data_print='earlier' where task_id=${cl}`;assert.deepEqual(await gaps('2026-01-01','2026-01-31'),['January 2026: data changed after the close']);
  await tx`update erp_private.month_auto_start set first_month='2027-01-01'`;assert.deepEqual(await gaps('2026-01-01','2026-12-31'),[],'months before the first automatic month are never required');
  // A second record for the same client and month needs a documented reason and a Manager or Partner.

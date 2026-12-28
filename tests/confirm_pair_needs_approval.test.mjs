@@ -24,15 +24,10 @@ test('build 2898 (amendment H): confirming an uploaded code pair maps a row only
  const exp=await tx`select code,category_code from erp_private.account_catalog where route=2 and status='Active' and not is_legacy and code::int>=51000 and code::int<60000 order by code limit 2`,[e1,e2]=exp,ppe=(await tx`select code,category_code from erp_private.account_catalog where route=3 and status='Active' and not is_legacy order by code limit 1`)[0];
  let n=0;const mk=(key,acct,route,dataset='Purchases',extra={})=>tx`insert into erp_private.workbook_rows(batch_id,project_id,client_id,dataset,source_row,row_key,raw_values,normalized) values(${B},${P},${C},${dataset},${++n},${'MG-'+key},'{}',${tx.json({date:'2026-01-10',amount:1000,vat:160,invoice:'MG-'+key,party:'Fictional supplier',party_pin:'P000000001A',description:'Fictional '+key,vat_category:'16%',mapping_suggestion:{route,category_code:acct.category_code,account_code:acct.code},...extra})}) returning row_id,revision`.then(r=>({row_id:r[0].row_id,revision:r[0].revision}));
  const e3=(await tx`select code,category_code from erp_private.account_catalog where route=2 and status='Active' and not is_legacy and code::int>=51000 and code::int<60000 order by code desc limit 1`)[0];
- const row=await mk('H1',e3,2,'Purchases',{routing_code:e3.category_code,tb_code:e3.code});
- // This client has no client accounts set up, so only the uploaded pair could map the row.
- const group=[{route:2,account_code:e3.code,rows:[row]}];
- // A valid pair that no Partner approved never maps, even when the preparer confirms the codes.
- await assert.rejects(()=>acc('ASSISTANT',{action:'workbook_map_groups',confirm_uploaded_mapping:true,groups:group}),/valid pair but are not approved for this client.*A valid code in a file is never approval/);
- assert.equal((await tx`select account_code from erp_private.workbook_rows where row_id=${row.row_id}`)[0].account_code,null,'the row stays unmapped');
- // Once a Manager proposed it and a different Partner approved it in the routing map, the same confirmation maps the row.
- const rid=(await as('MANAGER',a=>tx`insert into erp_private.client_routing_map(client_id,module,routing_code,item_code,erp_account_code,effective_from,created_by) values(${C},'Purchases',${e3.category_code},${e3.code},${e3.code},'2026-01-01',${a.staff_id}) returning routing_id`))[0].routing_id;
- await as('PARTNER',a=>tx`update erp_private.client_routing_map set status='Active',approved_by=${a.staff_id},approved_at=now() where routing_id=${rid}`);
- const ok=await acc('ASSISTANT',{action:'workbook_map_groups',confirm_uploaded_mapping:true,groups:group});assert.equal(ok.count,1);
- assert.equal((await tx`select account_code from erp_private.workbook_rows where row_id=${row.row_id}`)[0].account_code,e3.code);
+ const other=(await tx`select category_code from erp_private.account_catalog where route=2 and status='Active' and not is_legacy and category_code<>${e3.category_code} order by code limit 1`)[0].category_code;
+ const good=await mk('H1',e3,2,'Purchases',{routing_code:e3.category_code,tb_code:e3.code}),wrong=await mk('H2',e3,2,'Purchases',{routing_code:other,tb_code:e3.code}),confirm=row=>acc('ASSISTANT',{action:'workbook_map_groups',confirm_uploaded_mapping:true,groups:[{route:2,account_code:e3.code,rows:[row]}]}),mapped=async row=>(await tx`select account_code from erp_private.workbook_rows where row_id=${row.row_id}`)[0].account_code;
+ // This client has no client accounts set up, so only the uploaded pair could map a row. A pair that is not a standard pair of the approved charts never maps, even when the preparer confirms the codes.
+ await assert.rejects(()=>confirm(wrong));assert.equal(await mapped(wrong),null,'the row stays unmapped');
+ // Since 28 Dec 2026 the approved charts are the approval of a standard pair, so the confirmation maps it.
+ assert.equal((await confirm(good)).count,1);assert.equal(await mapped(good),e3.code);
 });

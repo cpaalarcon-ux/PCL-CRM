@@ -4,7 +4,7 @@ const {areaForStaffAction}=await import('../supabase/functions/staff-workspace-v
 const {CLOSE_ITEMS,WEEK_ITEMS,controlSections,controlProgress,weekMessage}=await import('../supabase/functions/staff-workspace-v12/month-control-rules.mjs');
 const {createMonthWorkUI}=await import('../staff-month-work.mjs');
 const rd=f=>fs.readFileSync(new URL('../'+f,import.meta.url),'utf8');
-const ACTIONS=['month_work_read','month_work_open','month_work_new_week','month_work_submit','month_work_clear','month_work_add_task','month_work_close_submit','month_work_close_decide','month_work_control','month_work_confirm','month_work_check','month_work_client_confirms','month_work_message','month_work_sent'];
+const ACTIONS=['month_work_read','month_work_open','month_work_new_week','month_work_submit','month_work_clear','month_work_add_task','month_work_close_submit','month_work_close_decide','month_work_control','month_work_confirm','month_work_check','month_work_client_confirms','month_work_message','month_work_sent','month_work_week_check','work_exceptions_read','work_exception_owner'];
 test('other actions pass through; month actions sit in the projects area; both rights copies match',async()=>{
  assert.equal(await monthWorkAction(null,{},{action:'other'}),undefined);
  for(const a of ACTIONS){assert.equal(areaForStaffAction(a),'projects',a);assert.match(rd('staff-action-rights.mjs'),new RegExp("'"+a+"'"),a);}
@@ -34,9 +34,9 @@ test('the screen only offers what the server will accept',()=>{
  const filed=card(month({closed:true,can_add_extra:false}),read('MANAGER','m'));assert.doesNotMatch(filed,/data-mw-add=|data-mw-close-submit/);
  assert.match(card(month({needs_confirmation:true}),read('SUPERVISOR','s')),/data-mw-confirm/);assert.doesNotMatch(card(month({needs_confirmation:true}),read('ASSISTANT','a')),/data-mw-confirm/);
 });
-test('ticks are shown, never typed: only a gap takes words, and the reviewer reads them',()=>{
- const {card,set}=ui();set({checks:{m:{weeks:{t1:facts(WEEK_ITEMS,{bank:'no bank statement covers this week'})},close:facts(CLOSE_ITEMS,{tax:'the VAT return is not prepared'})}}});
- const h=card(month(),read('ASSISTANT','a'));assert.match(h,/data-mw-why="bank"/);assert.match(h,/data-mw-why="tax"/);assert.equal((h.match(/data-mw-why=/g)||[]).length,2);assert.equal((h.match(/type="checkbox"/g)||[]).length,1,'only the final figures are confirmed by hand');
+test('ticks are shown, never typed: only missing sales or purchases take words, and the rest moves on',()=>{
+ const {card,set}=ui();set({checks:{m:{weeks:{t1:facts(WEEK_ITEMS,{sales:'no sales are in for this week',bank:'no bank statement covers this week'})},close:facts(CLOSE_ITEMS,{tax:'the VAT return is not prepared'})}}});
+ const h=card(month(),read('ASSISTANT','a'));assert.match(h,/data-mw-why="sales"/);assert.match(h,/no bank statement covers this week<small>Moves on as an exception/);assert.match(h,/data-mw-why="tax"/);assert.equal((h.match(/data-mw-why=/g)||[]).length,2);assert.equal((h.match(/type="checkbox"/g)||[]).length,1,'only the final figures are confirmed by hand');
  const seen=card(month({weeks:[week(1,{status:'Submitted',submitted_by:'a',facts:facts(WEEK_ITEMS,{bank:'no bank statement covers this week'}),explanations:{bank:'The bank sends it monthly'}})]}),read('SUPERVISOR','s'));
  assert.match(seen,/Explained: The bank sends it monthly/);assert.doesNotMatch(seen,/data-mw-why/);
 });
@@ -47,7 +47,11 @@ test('a Supervisor or Manager clears a week, and sending to the client is a sepa
  assert.doesNotMatch(card(sent(),read('PARTNER','x')),/data-mw-clear=|data-mw-ask="t1"|week-return/);
  assert.match(card(sent({submitted_by:'p'},{alone:true}),read('PARTNER','p')),/Why are you clearing the week yourself/);
  const held=facts(WEEK_ITEMS,{mapping:'3 line(s) not mapped'}).map(f=>f.key==='mapping'?{...f,stop:true}:f);
- assert.match(card(sent({facts:held}),read('SUPERVISOR','s')),/Cannot be cleared until resolved: 3 line/);
+ assert.doesNotMatch(card(sent({facts:held}),read('SUPERVISOR','s')),/Cannot be cleared/,'an exception never holds a week');
+ // A week Nexus closed is checked by a person before it goes to the client.
+ const auto={status:'Cleared',auto_closed:true,exceptions:3};assert.match(card(sent(auto),read('SUPERVISOR','s')),/Closed by Nexus<small>3 open exception/);
+ assert.match(card(sent(auto,{client_confirms:true}),read('MANAGER','x')),/data-mw-week-check="t1"/);assert.doesNotMatch(card(sent(auto,{client_confirms:true}),read('MANAGER','x')),/data-mw-send=/);assert.doesNotMatch(card(sent(auto,{client_confirms:true}),read('ASSISTANT','a')),/data-mw-week-check=/);
+ assert.match(card(sent({...auto,checked_at:'2027-01-09T08:00:00Z'},{client_confirms:true}),read('SUPERVISOR','s')),/data-mw-send="t1"/);
  const done={status:'Cleared'};
  assert.doesNotMatch(card(sent(done),read('SUPERVISOR','s')),/data-mw-send=/,'only where the engagement needs it');
  for(const role of ['SUPERVISOR','MANAGER'])assert.match(card(sent(done,{client_confirms:true}),read(role,'x')),/data-mw-send="t1"/);

@@ -55,6 +55,13 @@ export function resolveRouting(maps,{module,routing_code,item_code,date,requireE
  if(!item)return {status:'item_required',code:'ROUTING_ITEM_REQUIRED',reason:`Routing code ${code} has several approved accounts (${[...new Set(live.map(m=>m.item_code))].join(', ')}). The row needs its TB item code (column N) to choose one.`};
  return {status:'item_unmapped',code:'ROUTING_ITEM_UNMAPPED',reason:requireExactItem?`TB item code ${item} has no approved pairing with routing code ${code} on ${at}. Add an approved mapping for the exact pair.`:`TB item code ${item} is not among the approved accounts for routing code ${code} (${[...new Set(live.map(m=>m.item_code))].join(', ')}). Add an approved mapping for it.`};
 }
+// One letter missing, added, changed or two letters swapped: a slip of the keyboard, not a code of its own.
+export function nearlySame(a,b){
+ if(a===b||Math.abs(a.length-b.length)>1||Math.min(a.length,b.length)<4)return false;
+ let i=0;while(i<a.length&&i<b.length&&a[i]===b[i])i++;
+ if(a.length===b.length)return a.slice(i+1)===b.slice(i+1)||a[i]===b[i+1]&&a[i+1]===b[i]&&a.slice(i+2)===b.slice(i+2);
+ return a.length>b.length?a.slice(i+1)===b.slice(i):a.slice(i)===b.slice(i+1);
+}
 export function classifyPurchasePair(row,accounts,maps,{date,expenditure=false}={}){
  const code=cleanCode(row.routing_code),item=String(row.tb_code??'').trim();
  const exception=(code,reason)=>({status:'exception',code,reason});
@@ -66,8 +73,12 @@ export function classifyPurchasePair(row,accounts,maps,{date,expenditure=false}=
     expenditure&&Number(uploaded.route)!==2||
     cleanCode(uploaded.category_code)!==code&&(expenditure||accounts.some(x=>cleanCode(x.category_code)===code)))
   return exception('CODES_INVALID',row.mapping_suggestion_issue||`Routing code ${code} and TB code ${item} are not a valid pair.`);
+ if(item>='50100'&&item<='50150')return exception('STOCK_ADJUSTMENT_CODE',`TB code ${item} is a stock adjustment or cost of sales account, not a purchase. Use the purchase account of the goods bought, such as 50000.`);
  const found=resolveRouting(maps,{module:'Purchases',routing_code:code,item_code:item,date:date||row.date,requireExactItem:true});
  if(found.code==='ROUTING_UNMAPPED'){
+  // A misspelt code is a mistake in the file, never a pair to approve.
+  const right=cleanCode(uploaded.category_code);
+  if(right!==code&&nearlySame(code,right)&&!accounts.some(x=>cleanCode(x.category_code)===code))return exception('ROUTING_CODE_MISSPELT',`Routing code ${code} is not in the chart. TB code ${item} belongs to ${right}, so ${right} was probably meant. Correct the code in the file, or map the line to ${item} in the mapping screen.`);
   const reason=found.reason.split(' A Manager')[0];
   return {status:'suggested',code:'SUGGESTED_AWAITING_APPROVAL',reason:`Suggested - Awaiting Approval. ${reason} A Manager proposes ${code} / ${item} and a different Partner approves it.`};
  }

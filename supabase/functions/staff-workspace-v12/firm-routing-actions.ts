@@ -15,8 +15,10 @@ export async function firmRoutingAction(tx:any,a:any,p:any):Promise<any>{
  if(p.action==='routing_map_firm_client'){
   const cid=uuid(p.client_id);if(!(await tx`select client_id from erp_private.clients where client_id=${cid}`).length)fail(403,'This is unavailable to your account.');
   const maps=await tx`select q.routing_id,q.version,q.routing_code,q.item_code,q.effective_from::text,q.effective_to::text,c.name account_name from erp_private.client_purchase_routing(${cid}::uuid) q left join erp_private.account_catalog c on c.code=q.erp_account_code where q.scope='Firm' order by q.routing_code,q.item_code,q.effective_from`;
+  // Standard pairs come from the charts. Only the ones this client's lines use are listed.
+  const standard=await tx`select q.routing_code,q.item_code,q.effective_to::text,c.name account_name,u.rows from erp_private.client_purchase_routing(${cid}::uuid) q join (select upper(btrim(r.normalized->>'routing_code')) routing_code,btrim(r.normalized->>'tb_code') item_code,count(*)::int rows from erp_private.workbook_rows r join erp_private.workbook_batches b using(batch_id) where r.client_id=${cid} and b.archived_at is null and not r.is_split_parent and r.dataset in ('Purchases','Expenditure') group by 1,2) u using(routing_code,item_code) left join erp_private.account_catalog c on c.code=q.erp_account_code where q.scope='Chart' order by u.rows desc,q.item_code limit 200`;
   const exceptions=await tx`select x.exception_id,x.routing_code,x.item_code,x.effective_from::text,x.reason,erp_private.reviewer_label(x.created_by) created_by_name from erp_private.firm_routing_exceptions x where x.client_id=${cid} and x.ended_at is null order by x.routing_code,x.item_code`;
-  return {ok:true,maps,exceptions,can_except:isLeader(a),can_end_exception:a.category_code==='PARTNER'};
+  return {ok:true,maps,standard,exceptions,can_except:isLeader(a),can_end_exception:a.category_code==='PARTNER'};
  }
  if(p.action==='routing_map_firm_waiting')return {ok:true,projects:await waiting(tx)};
  if(!isLeader(a))fail(403,'A Manager or Partner maintains the firm-wide mappings.');
@@ -58,7 +60,7 @@ export async function firmRoutingAction(tx:any,a:any,p:any):Promise<any>{
  if(p.action==='routing_map_firm_except'){
   const cid=uuid(p.client_id),code=cleanCode(p.routing_code),item=String(p.item_code??'').trim(),from=startDate(p.effective_from),reason=why(p.reason);
   if(!(await tx`select 1 from erp_private.clients where client_id=${cid}`).length)fail(403,'This is unavailable to your account.');
-  if(!(await tx`select 1 from erp_private.firm_routing_map where routing_code=${code} and item_code=${item} and status='Active' limit 1`).length)fail(409,'There is no approved firm-wide mapping for this pair.');
+  if(!(await tx`select 1 from erp_private.client_purchase_routing(${cid}::uuid) where scope<>'Client' and routing_code=${code} and item_code=${item} limit 1`).length)fail(409,'This client does not use a firm-wide or standard mapping for this pair.');
   if((await tx`select 1 from erp_private.firm_routing_exceptions where client_id=${cid} and routing_code=${code} and item_code=${item} and ended_at is null`).length)fail(409,'This client already has an exception for this pair.');
   await tx`insert into erp_private.firm_routing_exceptions(client_id,routing_code,item_code,effective_from,reason,created_by) values(${cid},${code},${item},${from},${reason},${a.staff_id})`;
   return {ok:true};

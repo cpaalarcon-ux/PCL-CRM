@@ -8,11 +8,10 @@ import {purchaseUploadProfile,purchaseUploadRows,purchaseUploadRates,assertTempl
 import {matchingPurchases} from './workbook-actions.ts';
 import {assertSupportedPeriod} from './supported-period.ts';
 import {buildPeriodTemplate} from './period-template-build.mjs';
-import {chartResolver} from './client-chart.ts';
-import {loadBlocks,isBlocked} from './purchase-history.ts';
-import {stockAccountClosed} from './no-stock-rules.mjs';
+import {purchasePairRules,purchasePairCheck} from './auto-map.ts';
+import {NO_STOCK_CODE} from './no-stock-rules.mjs';
 import {MODES,PREFILL_RULES,buildHistory,trackRecord,suggestCode,compareReturn,confirmReturn} from './code-prefill-rules.mjs';
-import {DECISIONS,HELD,annualWarnings,classify,coverage,goesIn,monthState,oldVat,pairIdentity,readLine,sectionValues,shortMonth,suppliersToChoose,templateLines} from './etims-week-rules.mjs';
+import {DECISIONS,DEFAULT_DESCRIPTION,HELD,annualWarnings,classify,coverage,goesIn,monthState,oldVat,pairIdentity,readLine,sectionValues,shortMonth,suppliersToChoose,templateLines} from './etims-week-rules.mjs';
 // Weekly eTIMS update: the export goes in under the client's week, Nexus says what it already has, staff decide the matches, and a template with only the missing invoices comes out.
 // It never adds, posts or approves a purchase. The filled template goes through the normal purchase upload, with all its checks. The database functions
 // (20270202100000_etims_week_update.sql and 20270203100000_etims_vat_and_annual.sql) hold the rules and re-check who is calling.
@@ -97,20 +96,24 @@ async function result(tx:any,w:any,task:string,documentId:string,found:any,windo
   record_month:window.start.slice(0,7),old_vat:oldVat(list,window.start,w.kind!=='Income tax'),missing:w.open?[]:list.filter((l:any)=>goesIn(l)).slice(0,SHOWN).map(small),year,warnings:w.kind==='Income tax'?await noted(tx,run,year):[],
   wrong_client:elsewhere>=5&&elsewhere*2>compared};
 }
-// Whether a code can be used for this client on a date: the master chart, the client's approved chart, the no-stock rule and the supplier's blocked codes.
-// It runs when the template is made and again when the filled file comes back.
+// Whether a pair can be used for a line of this client: the same check as the upload itself (purchasePairCheck), so a filled pair is one the upload accepts.
+// It runs when the template is made and again when the filled file comes back. Nothing is written.
+const WRONG_PAIR=['CODES_INVALID','ROUTING_CODE_MISSPELT','STOCK_ADJUSTMENT_CODE','TB_CODE_UNKNOWN','TB_CODE_LEGACY','TB_CODE_INACTIVE','ROUTE_DIFFERS','CATEGORY_DIFFERS',NO_STOCK_CODE,'SUPPLIER_BLOCKED','NOT_IN_CHART'];
 async function codeChecks(tx:any,w:any){
- const accounts=await tx`select code,name,route,category_code from erp_private.account_catalog where status='Active' and not is_legacy and route in (1,2,3) order by category_code,code`,byCode=new Map(accounts.map((x:any)=>[String(x.code),x]));
- const chartAt=await chartResolver(tx,w.client_id),blocks=await loadBlocks(tx,w.client_id),activities=await tx`select * from erp_private.client_activities where client_id=${w.client_id} order by effective_from`;
- const refuse=(code:string,at:string,pin:string)=>{
-  const x:any=byCode.get(code),chart=chartAt(at);
-  return !x?'it is not an active purchase account.':chart&&!chart.codes.has(code)?'it is not in the client\'s approved chart for this date.'
-   :stockAccountClosed(x,activities,at)?'the client holds no stock.':isBlocked(blocks,{normalized:{party_pin:pin}},code,at)?'a Manager or Partner stopped this code for this supplier.':null;
+ const rules:any=await purchasePairRules(tx,w.client_id),accounts=rules.accounts.filter((x:any)=>x.status==='Active'&&!x.is_legacy&&[1,2,3].includes(Number(x.route))).sort((a:any,b:any)=>String(a.category_code).localeCompare(String(b.category_code))||String(a.code).localeCompare(String(b.code))),byCode=new Map<string,any>(accounts.map((x:any)=>[String(x.code),x]));
+ const seen=new Map<string,any>(),ask=(routing:string,code:string,l:any)=>{
+  const k=JSON.stringify([routing,code,l.date,l.rate,l.pin]);
+  if(!seen.has(k))seen.set(k,purchasePairCheck(rules,{dataset:'Purchases',is_split_parent:false,period_start:l.date,normalized:{routing_code:routing,tb_code:code,date:l.date,party_pin:l.pin,party:l.party||l.supplier,invoice:l.invoice,vat_category:l.rate,amount:l.net/100,vat:l.vat/100,description:DEFAULT_DESCRIPTION}}));
+  return seen.get(k);
  };
- const day=(v:any)=>v instanceof Date?v.toISOString().slice(0,10):String(v).slice(0,10),starts=[...new Set(activities.map((x:any)=>day(x.effective_from)))].sort() as string[];
+ // An asset passes every check of the pair, but its details are always added by staff after the upload.
+ const asset=(f:any,code:string)=>f.code==='MAPPING_REFUSED'&&Number(byCode.get(code)?.route)===3;
+ const suggest=(code:string,l:any)=>{const x=byCode.get(code);if(!x)return {stop:'It is not an active purchase account.'};const f=ask(x.category_code,code,l);return f.status==='mapped'?null:asset(f,code)?{note:'This is an asset: add its details after the upload.'}:{stop:f.reason};};
+ const returned=(routing:string,code:string,l:any)=>{const f=ask(routing,code,l);return f.status==='mapped'?null:asset(f,code)?{note:'This is an asset: add its details after the upload.'}:WRONG_PAIR.includes(f.code)?{stop:f.reason}:{note:`${f.reason} The line waits as an exception after the upload.`};};
+ const day=(v:any)=>v instanceof Date?v.toISOString().slice(0,10):String(v).slice(0,10),starts=[...new Set(rules.activities.map((x:any)=>day(x.effective_from)))].sort() as string[];
  // The first recorded activities are the starting point, not a change.
  const changedAt=(at:string)=>starts.slice(1).filter(d=>d<=at).at(-1)||null;
- return {accounts,byCode,chartAt,refuse,changedAt,pairOk:(routing:string,code:string)=>String((byCode.get(code) as any)?.category_code||'').toUpperCase()===routing.toUpperCase()};
+ return {accounts,byCode,suggest,returned,changedAt};
 }
 const modeOf=async(tx:any,w:any)=>(await tx`select mode,reason,set_by_name,set_at from erp_private.etims_prefill_mode(${w.project_id}::uuid)`)[0]||{mode:'Normal'};
 // Suggested codes for the lines that go into the template, from this client's own supplier history.
@@ -119,7 +122,7 @@ export async function codeSuggester(tx:any,w:any,list:any[],checks:any,mode:stri
  const from=`${Number(first.slice(0,4))-1}${first.slice(4)}`,rows=mode==='Off'?[]:await tx`select pin,invoice,code,at::text,amount,original,state from erp_private.etims_code_history(${w.project_id}::uuid,${from}::date)`;
  const history=buildHistory(rows),track=trackRecord(history),pins=mode==='Off'?[]:[...new Set(lines.map((l:any)=>l.pin))].filter((p:any)=>!history.byPin.has(p));
  const hints=new Map<string,string>(pins.length?(await tx`select pin,code from erp_private.etims_firm_hints(${w.project_id}::uuid,${tx.array(pins)}::text[])`).map((r:any)=>[r.pin,r.code]):[]);
- return (l:any)=>{const s:any=suggestCode(l,history,{refuse:checks.refuse,changedAt:checks.changedAt,track,hints,mode});if(s.code&&!checks.chartAt(l.date)){s.level='Check';s.reason+=' No approved chart of accounts covers this date.';}return {...s,routing:s.code?checks.byCode.get(s.code).category_code:null};};
+ return (l:any,rate:string)=>{const s:any=suggestCode({...l,rate},history,{check:checks.suggest,changedAt:checks.changedAt,track,hints,mode});return {...s,routing:s.code?checks.byCode.get(s.code).category_code:null};};
 }
 // The filled template as it came back, read by its headings. The reference column only points to Nexus's own copy of the line; nothing in the file is trusted.
 async function readFilled(tx:any,w:any,documentId:string,storage:any){
@@ -159,7 +162,7 @@ async function filled(tx:any,w:any,task:string,p:any,storage:any){
   if(!checked)return {ok:true,done:false,review:null};
   await tx`select erp_private.etims_week_log(${uuid(p.run_id)}::uuid,'FILLED_TEMPLATE_UPLOADED',${tx.json({document_id:documentId,codes_checked:true})}::jsonb)`;return {ok:true,done:true};
  }
- const checks=await codeChecks(tx,w),r:any=compareReturn(t.ref,t.lines,rows,checks);
+ const checks=await codeChecks(tx,w),r:any=compareReturn(t.ref,t.lines,rows,{check:checks.returned});
  if(!checked)return {ok:true,done:false,review:{counts:r.counts,problems:r.problems.slice(0,SHOWN),problem_count:r.problems.length,notes:r.notes.slice(0,SHOWN),suppliers:r.suppliers.map((g:any)=>({...g,net:g.net/100})),
   check:r.check.map((l:any)=>({line_no:l.line_no,supplier:l.supplier,invoice:l.invoice,date:l.date,net:l.net/100,code:l.code,reason:l.reason})),empty:r.lines.filter((l:any)=>['Empty','Left out'].includes(l.outcome)).slice(0,SHOWN).map((l:any)=>({supplier:l.supplier,invoice:l.invoice,outcome:l.outcome,reason:l.reason}))}};
  if(r.problems.length)fail(400,`Correct the file first. ${r.problems[0]}${r.problems.length>1?` And ${r.problems.length-1} more.`:''}`);

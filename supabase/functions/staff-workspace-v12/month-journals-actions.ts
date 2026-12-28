@@ -40,6 +40,7 @@ export async function monthJournalsAction(tx:any,a:any,p:any,storage:any):Promis
 async function sourceRows(tx:any,pid:string,datasets:string[],from:string,to:string){
  return await tx`select x.* from (select r.row_id,r.revision,r.dataset,r.normalized,r.account_code,r.route,r.review_details,r.narration,r.source_row,r.client_id,v.source_revision,v.decision,v.deductible_percentage,v.input_attribution,case when v.input_attribution='Mixed' then erp_private.vat_apportionment_ratio(r.project_id,b.period_start) end apportionment_ratio,case when v.input_attribution='Mixed' then erp_private.vat_apportionment_fraction(r.project_id,b.period_start) end apportionment_fraction,v.income_treatment,v.reviewed_by,v.vat_rate_key,b.period_start,b.bank_account_id,
    exists(select 1 from erp_private.ledger_sources s where s.source_kind='Workbook row' and s.source_key=r.row_id::text) claimed,
+   erp_private.line_valuation_state(r.client_id,r.route,r.account_code,r.review_details,coalesce(nullif(r.normalized->>'date',''),b.period_start::text)::date) valuation,
    coalesce(nullif(r.normalized->>'date',''),b.period_start::text) at
   from erp_private.workbook_rows r join erp_private.workbook_batches b using(batch_id) left join erp_private.tax_row_reviews v using(row_id)
   where r.project_id=${pid} and b.archived_at is null and not r.is_split_parent and r.dataset=any(${tx.array(datasets)}::text[]) and b.period_start<=${to}::date) x
@@ -87,7 +88,7 @@ async function plan(tx:any,a:any,project:any,month:string,confirm:Record<string,
   }
  }
  // Purchases, expenses and assets bought, for the lines whose mapping, VAT and income tax treatment are confirmed.
- if(cost.length){const s=split(cost,l,r=>void costJournal(r));add({key:'purchases',label:'Purchases and expenses',n:s.ready.length,ids:s.ready,left:s.left,waiting:s.waiting});}
+ if(cost.length){const s=split(cost,l,r=>{if(r.valuation)fail(400,r.valuation==='Valuation pending'?'Valuation pending: a Manager sets the client’s stock method first.':'The account does not fit the client’s stock method. Map the line again.');costJournal(r);});add({key:'purchases',label:'Purchases and expenses',n:s.ready.length,ids:s.ready,left:s.left,waiting:s.waiting});}
  {
   const pay=imports.filter((i:any)=>i.kind==='Payroll'&&day(i.ends_on)>=start&&day(i.ends_on)<=end);
   if(pay.length){const ready=pay.filter((i:any)=>!i.claimed&&['Submitted','Confirmed'].includes(i.status)),other=live.filter((j:any)=>j.kind==='Payroll'&&j.source_snapshot?.kind!=='Period import');
