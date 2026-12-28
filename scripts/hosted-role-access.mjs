@@ -56,7 +56,7 @@ for(const role of roles){
    throw Error('UAT role or scope mismatch');
   if(criticalOnly){
    const denied=[{action:'workspace_record',kind:'document',record_id:'00000000-0000-4000-8000-000000000000'}];
-   if(role==='INTERN')denied.push({action:'tax_calendar_read',month:'2026-12'},{action:'vat_recon_firm'},{action:'vat_case_queue'},...(reportRead?[reportRead]:[]));
+   if(role==='INTERN')denied.push({action:'tax_calendar_read',month:'2026-12'},{action:'vat_recon_firm'},{action:'vat_case_queue'},{action:'tax_ledger_read',client_id:'00000000-0000-4000-8000-000000000000'},...(reportRead?[reportRead]:[]));
    if(!['PARTNER','MANAGER'].includes(role))denied.push({action:'workspace_section',section:'finance_registers'},{action:'workspace_section',sections:['timesheet_register','finance_registers']},{action:'workspace_section',section:'finance_registers',kind:'invoice_page',page:0});
    for(const payload of denied){
     const r=await fetch(api,{method:'POST',headers:{'Content-Type':'application/json',apikey:key,Origin:origin,Authorization:'Bearer '+login.access_token,'x-erp-activity-age-ms':'0'},body:JSON.stringify(payload),signal:AbortSignal.timeout(20000)});
@@ -78,6 +78,10 @@ for(const role of roles){
      const vat=await post({action:'vat_recon_read',client_id:clientId,year:new Date().getUTCFullYear()},login.access_token);
      if(vat.client?.client_id!==clientId||!Array.isArray(vat.findings)||vat.months.some(m=>m.covered&&!m.filed)||(!vat.rule_approved&&vat.totals.available!==0))throw Error('VAT reconciliation response invalid');
      console.log('PASS '+role+': VAT reconciliation read on staging ('+vat.months.length+' months, '+vat.finding_count+' findings).');
+     // Monthly tax ledger: read only. Nothing is recorded or signed off.
+     const taxLedger=await post({action:'tax_ledger_read',client_id:clientId,year:new Date().getUTCFullYear()},login.access_token);
+     if(taxLedger.client_id!==clientId||!Array.isArray(taxLedger.periods)||taxLedger.can_sign!==['PARTNER','MANAGER'].includes(role)||taxLedger.periods.some(p=>p.approved&&!Number.isFinite(p.balance)))throw Error('Tax ledger response invalid');
+     console.log('PASS '+role+': monthly tax ledger read on staging ('+taxLedger.periods.length+' periods).');
      // The client tax report preview is read only: it registers nothing and posts nothing.
      const today=new Date().toISOString().slice(0,10),started=ledger.periods.filter(p=>String(p.starts_on).slice(0,10)<=today).sort((a,b)=>String(b.starts_on).localeCompare(String(a.starts_on)))[0];
      if(!started)throw Error('No started fictional ledger year');
@@ -819,6 +823,13 @@ try {
         if(beginning.returns.length!==25||following.returns.length!==6||beginning.return_page.total!==31||
            following.return_page.total!==31||JSON.stringify(beginning.totals)!==JSON.stringify(following.totals))throw Error('Wrong Tax payment reconciliation page');
         console.log('PASS '+role+': Tax payment return pages preserve the complete reconciliation totals.');
+        stage='monthly tax ledger opens for the saved client';
+        const ledgerRead=page.waitForResponse(r=>r.ok()&&r.url()===api&&r.request().method()==='POST'&&r.request().postDataJSON()?.action==='tax_ledger_read',{timeout:45000});
+        await page.locator('#taxAreaCard [data-taxarea="itab"][data-id="Ledger"]').click();
+        const months=(await (await ledgerRead).json()).periods;
+        if(!Array.isArray(months))throw Error('Monthly tax ledger did not load');
+        if(months.length)await page.locator('#taxAreaCard .tax-pane-detail h3').waitFor({timeout:30000});
+        console.log('PASS '+role+': monthly tax ledger opened ('+months.length+' periods), read only.');
       }
       // Record links are exact read-only references, never a download or mutation.
       const invoice=lastInvoice,doc=lastDocument;
