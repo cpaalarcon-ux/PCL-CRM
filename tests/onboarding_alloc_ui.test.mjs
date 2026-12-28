@@ -35,7 +35,7 @@ await import('../staff-pilot.mjs');
 const editor=()=>document.querySelector('#editor');
 test('the Manager or Partner allocates clients to a preparer and removes the allocation, with the outcome shown',async t=>{t.after(()=>dom.window.close());
  document.querySelector('#loginForm [name=login_id]').value='qa.partner';document.querySelector('#loginForm [name=password]').value='testing';document.querySelector('#loginForm').dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));await pause(120);
- await click('[data-view="clients"]');
+ await click('[data-view="clients"]');await click('a.front-link[href$="tab=tools"]');
  assert.ok(document.querySelector('[data-onb-open]'),'a Partner sees the Onboarding allocation button on the Clients page');
  await click('[data-onb-open]');assert.ok(editor().open,'the allocation screen opened');
  assert.match(document.querySelector('#editorBody').textContent,/before any project exists/);

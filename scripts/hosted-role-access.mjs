@@ -9,6 +9,7 @@ import {stagingTarget} from './pr627-staging.mjs';
 import {failureReasonFor} from './safe-failure-reason.mjs';
 import {requirePublishedStagingIdentity,requireStagingPreviewRef} from './published-staging-identity.mjs';
 import {limits,performanceLimit} from './uat-performance-limits.mjs';
+import {hasFront} from '../staff-section-front.mjs';
 
 const criticalOnly=process.env.PCL_CRITICAL_ONLY==='1';
 const roles=['PARTNER','MANAGER','SUPERVISOR','ASSISTANT','INTERN'];
@@ -383,8 +384,27 @@ try {
       const views=await page.locator('#sideNav [data-open-workspace]').evaluateAll(elements=>elements.map(e=>new URLSearchParams(e.hash.slice(1)).get('view')).filter(Boolean));
       if(role==='INTERN'&&views.includes('tax'))throw Error('Intern must not be offered the Tax workspace');
       const waitHome=()=>page.locator('#workspace:not([hidden]) #sideNav [data-open-workspace]').first().waitFor({timeout:45000});
+      // Most sections open on a page of links that reads nothing. The register checks
+      // below need a list, so loaded() follows the link to the section's main list.
+      const mainList={clients:'register',leads:'Inbox',documents:'Evidence',communications:'My Follow-ups',audit:'register',time:'My HR',staff:'people',finance:'Invoices'};
+      const frontLink=(view,tab)=>page.locator('#sectionFront a.front-link[href="#view='+view+'&tab='+encodeURIComponent(tab)+'"]');
+      const loadedFront=async view=>{
+        await page.locator('#sideNav button[data-view="'+view+'"][aria-current="page"]').first().waitFor({timeout:60000});
+        await page.locator('#sectionFront').waitFor({timeout:60000});
+      };
+      // A list shows only the tabs of its own group. The others are reached from the page of links.
+      const openTab=async(view,tab,button)=>{
+        if(await button.count()){await button.click();return;}
+        await page.locator('[data-front-back]').click();await loadedFront(view);await frontLink(view,tab).click();
+      };
       const loaded=async view=>{
         await page.locator('#sideNav button[data-view="'+view+'"][aria-current="page"]').first().waitFor({timeout:60000});
+        if(hasFront(view,role)&&!new URLSearchParams(new URL(page.url()).hash.slice(1)).get('tab')){
+          await loadedFront(view);
+          const main=frontLink(view,mainList[view]);
+          await (await main.count()?main:page.locator('#sectionFront a.front-link').first()).click();
+          await page.locator('#sectionFront').waitFor({state:'detached',timeout:60000});
+        }
         await page.waitForFunction(()=>!document.querySelector('#landingMyWork')&&document.querySelector('#content')?.textContent.trim()&&document.querySelector('#notice')?.className!=='error',{},{timeout:30000});
         if(view==='documents')await page.locator('nav[aria-label="Document pages"]').waitFor({timeout:30000});
         if(view==='communications'&&role==='INTERN')await page.locator('[aria-label="Communications pages"]').waitFor({timeout:30000});
@@ -415,6 +435,8 @@ try {
         const previous=await selectedSection();
         await sectionButton(view).click();
         if(previous!=='home'&&previous!==view)await confirmSection();
+        // The menu returns an open list to the section's page of links.
+        if(hasFront(view,role))await loadedFront(view);
       };
       const goHome=async marker=>{
         const url=new URL(pageURL);url.searchParams.set('uat_case',marker);url.hash='view=home';
@@ -475,18 +497,22 @@ try {
         if(view==='documents'){expected.delete('document_register');if(wd.documents?.length||wd.workspace_modules.includes('document_history'))throw Error('Standalone documents loaded unpaged register or import history');}
         for(const [group,keys] of Object.entries(CORE_DATA))if(!expected.has(group)&&keys.some(k=>wd[k]?.length))throw Error('Unrelated core register returned');
         for(const [group,keys] of Object.entries(SUITE_SECTION_KEYS))if(!expected.has(group)&&keys.some(k=>wd.suite?.[k]?.length))throw Error('Unrelated suite register returned');
+        if(hasFront(view,role)){
+          await loadedFront(view);
+          if(documentPages!==pagesBefore||financeFirstPages!==financeBefore||timeFirstReads.length!==timeBefore||areaImports.size)throw Error('A page of links read a list before it was opened');
+        }
         await loaded(view);
         if([...areaImports].some(area=>area!==view))throw Error('Unrelated business chunk loaded');
         if(['audit','leads','tax','team'].includes(view)&&!areaImports.has(view))throw Error('Missing independent business chunk');
         if(workspaceReads!==before+1)throw Error('Unexpected second full workspace load');
         if(view==='documents'&&documentPages!==pagesBefore+1)throw Error('Cold Documents did not read exactly one bounded page');
         if(view==='finance'&&!wd.me.restricted_rights?.includes('invoice.view')&&await page.locator('[data-invoice-register]').count()){
-          if(financeFirstPages!==financeBefore+1||financeRequestedAt<started||financeRequestedAt>=workspaceRespondedAt)throw Error('Cold Finance must start exactly one bounded default invoice page before workspace response');
+          if(financeFirstPages!==financeBefore+1||financeRequestedAt<started)throw Error('Cold Finance must read exactly one bounded default invoice page when Invoices opens');
         }
-        if(view==='time'&&role==='ASSISTANT'&&!wd.me.restricted_rights?.includes('timesheet.view')){
+        if(view==='time'&&role==='ASSISTANT'){
           const reads=timeFirstReads.slice(timeBefore);
-          if(reads.length!==2||new Set(reads.map(r=>r.kind)).size!==2||reads.some(r=>r.at<started||r.at>=workspaceRespondedAt))
-           throw Error('Cold Assistant Time must start two exact bounded default page reads before workspace response');
+          if(reads.length!==1||reads[0].kind!=='people_page'||reads[0].at<started)
+           throw Error('Cold Assistant leave page must read exactly one bounded default page');
         }
         const coldMs=Math.round(performance.now()-started);
         timing(role,'cold',view,coldMs);
@@ -519,6 +545,7 @@ try {
         if(await selectedSection()!==second)throw Error('Unconfirmed navigation changed the workspace address');
         await stay.click();
         await loaded(second);
+        if(hasFront(second,role)){await page.evaluate(()=>history.back());await loadedFront(second);}
         await page.evaluate(()=>history.back());await confirmSection();await loaded(first);
         await page.evaluate(()=>history.forward());await confirmSection();await loaded(second);
         if(ld.me.can_open_messenger){
@@ -531,11 +558,12 @@ try {
       if(views.includes('clients')){
         stage='on-demand proposals link';
         await openSection('clients');await loaded('clients');
-        const proposal=page.locator('[data-load-client-proposals]');
+        await page.locator('[data-front-back]').click();await loadedFront('clients');
+        const proposal=frontLink('clients','proposals');
         if(await proposal.count()){
           const started=workspaceReads;
           await proposal.click();
-          await page.waitForFunction(()=>!document.querySelector('[data-load-client-proposals]'),{},{timeout:30000});
+          await page.locator('#content').getByRole('heading',{name:'Proposed changes',exact:true}).waitFor({timeout:30000});
           if(workspaceReads!==started)throw Error('Proposals reread the full workspace');
         }
       }
@@ -545,7 +573,7 @@ try {
         const started=workspaceReads;
         for(const filter of ['All','Archived','Inbox']){
           const result=page.waitForResponse(r=>r.ok()&&r.url()===api&&r.request().method()==='POST'&&r.request().postDataJSON()?.action==='workspace_section'&&r.request().postDataJSON()?.section==='lead_registers'&&r.request().postDataJSON()?.stage===filter,{timeout:30000});
-          await page.locator('[data-lead="filter"][data-id='+JSON.stringify(filter)+']').click();const first=await(await result).json();
+          await openTab('leads',filter,page.locator('[data-lead="filter"][data-id='+JSON.stringify(filter)+']'));const first=await(await result).json();
           if(first.lead_page?.page!==0||first.lead_page?.page_size!==25||first.suite?.leads?.length>25||!Number.isInteger(first.lead_page?.total)||workspaceReads!==started)throw Error('Lead page contract differs');
           await loaded('leads');
           if(first.lead_page.has_more){
@@ -733,7 +761,7 @@ try {
         for(const [tab,register] of [['Credit notes','credit_notes'],['Payments','receipts'],['Recurring fees','recurring_fees'],['Budgets & WIP','project_budgets']]){
           stage='Finance tab '+tab;
           const result=page.waitForResponse(r=>r.ok()&&r.url()===api&&r.request().method()==='POST'&&r.request().postDataJSON()?.register===register,{timeout:30000});
-          await page.locator('[data-suite="finance-tab"][data-id='+JSON.stringify(tab)+']').click();
+          await openTab('finance',tab,page.locator('[data-suite="finance-tab"][data-id='+JSON.stringify(tab)+']'));
           const body=(await (await result).json()).finance_page;
           if(body.register!==register||body.page_size!==25||body.rows.length>25)throw Error('Finance tab returned an invalid page');
           await page.locator('[data-finance-register='+JSON.stringify(register)+'] [aria-label="Finance register pages"]').waitFor({timeout:30000});
@@ -748,7 +776,7 @@ try {
         for(const [tab,register] of [['Client Correspondence','correspondence'],['Letters','letters'],['Staff Support','support']]){
           const result=page.waitForResponse(r=>r.ok()&&r.url()===api&&r.request().method()==='POST'&&
             r.request().postDataJSON()?.kind==='communication_page'&&r.request().postDataJSON()?.register===register,{timeout:30000});
-          await page.locator('[data-suite="comms-tab"][data-id='+JSON.stringify(tab)+']').click();
+          await openTab('communications',tab,page.locator('[data-suite="comms-tab"][data-id='+JSON.stringify(tab)+']'));
           const data=(await (await result).json()).communication_page;
           if(data.page_size!==25||data.rows.length>25||data.register!==register)throw Error('Invalid communications page');
           await page.locator('[aria-label="Communications pages"]').waitFor({timeout:30000});

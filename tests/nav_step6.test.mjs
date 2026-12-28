@@ -9,7 +9,7 @@ test('the open tab is written into the address without adding a Back step, and r
  assert.match(app,/function syncTabAddress\(\)\{/);
  assert.match(app,/activeWorkspaceHash='#'\+p;writeWorkspaceAddress\(activeWorkspaceHash,true,activeWorkspaceEntry\);/,'replaced, not pushed');
  assert.match(app,/v6\.bind\(\);syncTabAddress\(\);/,'after every render');
- assert.match(app,/if\(addressTab&&view==='staff'\)staffTab=addressTab;else if\(addressTab&&view!=='clientfile'\)suite\?\.setTab\?\.\(view,addressTab\);/);
+ assert.match(app,/if\(addressTab&&view==='staff'\)staffTab=addressTab;else if\(view==='clients'\)[^\n]+else if\(addressTab&&view!=='clientfile'&&view!=='documents'\)suite\?\.setTab\?\.\(view,addressTab\);/);
  const su=rd('staff-suite.mjs');assert.match(su,/const tabOf=v=>v==='firms'\?\[settingsTab,'overview'\]/);assert.match(su,/function setTab\(v,t\)\{if\(v==='firms'\)settingsTab=t;/);
 });
 test('the Related strip reaches documents, invoices, tax periods and communications for the same client',()=>{
@@ -25,6 +25,6 @@ test('top bar and Home: no All areas grid, Calendar on Home, Continue setup on C
  const html=rd('staff-pilot.html'),app=rd('staff-pilot.mjs');
  assert.doesNotMatch(html,/data-suite="tools-calendar"|data-suite="roll-continue"/,'not on the top bar any more');
  assert.match(app,/<div class="actions home-tools"><button type="button" data-suite="tools-calendar">Calendar<\/button><\/div>/);
- assert.match(app,/<div class="actions clients-tools"><button type="button" data-suite="roll-continue">Continue setup<\/button><\/div>/);
+ assert.match(app,/<h2>Set-up tools<\/h2><div class="actions"><button type="button" data-suite="roll-continue">Continue setup<\/button><\/div>/);
  assert.match(app,/\$\('#areasLauncher'\)\.hidden=true;/);assert.match(app,/\$\('#areasHome'\)\.hidden=true;/);
 });

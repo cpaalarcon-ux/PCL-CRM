@@ -77,7 +77,7 @@ test('peer discovery uses the existing staff setup right and profile management 
 });
 
 test('Staff & access lets a manager select a peer and confirm before issuing a reset link', async t => {
- const dom = new JSDOM(read('staff-pilot.html'), {url:'https://example.test/staff-pilot#view=staff'});
+ const dom = new JSDOM(read('staff-pilot.html'), {url:'https://example.test/staff-pilot#view=staff&tab=people'});
  t.after(() => dom.window.close());
  for (const key of ['window','document','location','history','sessionStorage','localStorage','FormData','HTMLElement']) {
   globalThis[key] = dom.window[key];

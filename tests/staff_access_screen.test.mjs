@@ -46,7 +46,7 @@ import {tabsFor,normaliseTab,reachLine,emptyPeople,tabBarHtml} from '../staff-ac
 const rowsShown=()=>[...document.querySelectorAll('tr[data-staff-row]')].filter(r=>!r.hidden).map(r=>r.querySelector('small').textContent.split(' · ')[0]);
 test('Staff & access is one page with four tabs, a filterable People list and inline Allocations',async t=>{t.after(()=>dom.window.close());
  document.querySelector('#loginForm [name=login_id]').value='qa.partner';document.querySelector('#loginForm [name=password]').value='testing';document.querySelector('#loginForm').dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));await pause(200);
- await click('[data-view="staff"]');
+ await click('[data-view="staff"]');await click('a.front-link[href$="tab=people"]');
  const tabs=[...document.querySelectorAll('.pcl-tabs [role=tab]')];
  assert.deepEqual(tabs.map(x=>x.textContent.replace(/\d+$/,'').trim()),['People','Allocations','Access & rights','Approvals']);
  assert.equal(tabs[0].getAttribute('aria-selected'),'true');assert.equal(tabs.filter(x=>x.tabIndex===0).length,1,'only the active tab is in the tab order');

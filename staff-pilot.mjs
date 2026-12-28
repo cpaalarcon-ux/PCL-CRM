@@ -68,7 +68,7 @@ import {watchSetupLinks,setupExpiryText} from './staff-setup-links.mjs';
 import {createWorkspaceUI} from './staff-workspace-v6.mjs?v=20261119-drafts2-v1&rev=20261119-2906&workload=20261122-v1&bulk=20261122-v1&team=20261212-v2&fold=20261125-v1&single=20261125-v1&hours=20261126-v2&status=20261127-v1&monthwork=2&workpage=1&transaction-import=1&itax-purchases=1&prior-period=5&credit-note-review=1&wn=1&intake=1&activity-defaults=1&people=1&monthly-tax=1&work=20270201&etims=1';
 import {globalMessenger,bindGlobalMessenger,releaseGlobalMessenger} from './staff-global-messenger.mjs';
 import {postMessengerFile} from './staff-messenger-upload.mjs?v=20261119-workspace';
-import {createSuiteUI} from './staff-suite.mjs?v=20261119-fixes-v1&rev=20261119-legal&access=20261119-2906&wf=20261206-invoice-review&cn=20261207-credit-notes&rs=20261208-reset&bf=20261210-starter-proposals&review=20261122-v1&bulk=20261122-v1&imp=20261124-v1&fold=20261125-v1&single=20261125-v1&followups=1&status=20261127-v1&vault=20261130-v1&prior=20261127-v1&retention=2&team=1&guides=2&ownerpin=1&disc=1&costs=1&credit-claim=1&letter=1&nav=20261211-related&calm=1&codes=1&finance-records=1&comms=20261215-v1&invoice-summary=20261217-v1&vatapp=1&carry=1&lines=20261227&accounts=1&office=1&work=20270201&annual=1&taxarea=20261217-v11&front=20261228';
+import {createSuiteUI} from './staff-suite.mjs?v=20261119-fixes-v1&rev=20261119-legal&access=20261119-2906&wf=20261206-invoice-review&cn=20261207-credit-notes&rs=20261208-reset&bf=20261210-starter-proposals&review=20261122-v1&bulk=20261122-v1&imp=20261124-v1&fold=20261125-v1&single=20261125-v1&followups=1&status=20261127-v1&vault=20261130-v1&prior=20261127-v1&retention=2&team=1&guides=2&ownerpin=1&disc=1&costs=1&credit-claim=1&letter=1&nav=20261211-related&calm=1&codes=1&finance-records=1&comms=20261215-v1&invoice-summary=20261217-v1&vatapp=1&carry=1&lines=20261227&accounts=1&office=1&work=20270201&annual=1&front=20261228&taxarea=20261217-v11';
 import {createWorkQueueUI} from './staff-work-queue.mjs?v=20261119-draft-v1&rev=20261119-2903';
 import {ask,createDraftUI,applyFields,TAX_ASIDE_PREFIX} from './staff-drafts.mjs?v=20261119-drafts2-v1&rev=20261119-2905&single=20261125-v1';
 import {watchStickyBar} from './staff-sticky-bar.mjs?v=20261119-sticky-v1';
@@ -1434,7 +1434,6 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button,a[d
   return;
  }
  if(b.hasAttribute('data-client-profile-retry')){clientProfileRequest=null;render();return;}
- if(b.hasAttribute('data-load-client-proposals')){b.disabled=true;try{await ensureWorkspaceSection('client_proposals');if(view==='clients'){render();$('#proposalsCard')?.setAttribute('open','');}}catch(err){notice(err.message,true);b.disabled=false;}return;}
  if(b.dataset.clientOpen){await navigateWorkspace('clientfile',b.dataset.clientOpen,{tab:b.dataset.clientTab});return;}
  if(b.dataset.cprofileTab){await changeWorkspaceTab(b.dataset.cprofileTab,'overview');return;}
  if(b.dataset.cregPage){clientQuery.page=Math.max(0,clientQuery.page+(b.dataset.cregPage==='next'?1:-1));clientPage=null;render();return;}
@@ -1946,7 +1945,7 @@ function applyWorkspaceRoute({hash=activeWorkspaceHash??location.hash,tab,period
  activeWorkspaceHash=hash;lastRoute=route;
  view=route.view;missingProject=false;
  const addressTab=new URLSearchParams(String(hash).replace(/^#/,'')).get('tab')||'';
- if(addressTab&&view==='projects'&&!route.id)workPage.setTab(addressTab);else if(addressTab&&view==='staff')staffTab=addressTab;else if(view==='clients')clientsPage=['register','tools','proposals'].includes(addressTab)?addressTab:'register';else if(view==='leads'&&addressTab)leads?.setStage(addressTab);else if(view==='time'){timePage=!hasFront(view,data.me.category_code)?'all':['My time','Staff attendance'].includes(addressTab)?addressTab:'hr';if(addressTab&&timePage!=='My time'&&timePage!=='Staff attendance')suite?.setTab?.(view,addressTab);}else if(addressTab&&view!=='clientfile'&&view!=='documents')suite?.setTab?.(view,addressTab);
+ if(addressTab&&view==='projects'&&!route.id)workPage.setTab(addressTab);else if(addressTab&&view==='staff')staffTab=addressTab;else if(view==='clients')clientsPage=['register','tools','proposals'].includes(addressTab)?addressTab:'register';else if(view==='leads'){if(changed&&addressTab)leads?.setStage(addressTab);}else if(view==='time'){timePage=!hasFront(view,data.me.category_code)?'all':['My time','Staff attendance'].includes(addressTab)?addressTab:'hr';if(addressTab&&timePage!=='My time'&&timePage!=='Staff attendance')suite?.setTab?.(view,addressTab);}else if(addressTab&&view!=='clientfile'&&view!=='documents')suite?.setTab?.(view,addressTab);
  selectedTask=view==='task'?route.id:'';
  if(view==='clientfile'){
   if(clientProfileRequest?.id!==route.id)clientProfileRequest=null;

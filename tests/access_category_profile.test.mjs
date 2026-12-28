@@ -52,6 +52,7 @@ test('Check / return is reviewer-only by default and the category summary matche
 test('the Edit access screen shows the category summary and marks Check / return as reserved for an Assistant',async t=>{t.after(()=>dom.window.close());
  document.querySelector('#loginForm [name=login_id]').value='qa.partner';document.querySelector('#loginForm [name=password]').value='testing';document.querySelector('#loginForm').dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));await pause2(140);
  const view=document.querySelector('[data-view="staff"]');assert.ok(view,'Staff & access is available to a Partner');view.click();await pause2();
+ document.querySelector('a.front-link[href$="tab=people"]').click();await pause2();
  document.querySelector('[data-staff-tab="access"]').click();await pause2();
  assert.match(document.querySelector('#content').textContent,/Actions by role and area/,'the Access & rights tab shows the action matrix');
  document.querySelector('[data-staff-tab="people"]').click();await pause2();

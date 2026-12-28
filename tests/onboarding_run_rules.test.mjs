@@ -29,7 +29,7 @@ test('the screen escapes names, offers a button only where there is work, and is
  const h=runHtml(r,{esc});assert.ok(!h.includes('A <b>')&&h.includes('A &lt;b&gt;'));
  assert.match(h,/data-run-op="KYC_VERIFY"/);assert.match(h,/data-run-op="ENGAGEMENT_ACTIVATE"/);assert.ok(!/data-run-op="ENGAGEMENT"/.test(h),'no button for a step with nobody waiting');
  const ui=fs.readFileSync(new URL('../staff-improvements.mjs',import.meta.url),'utf8');assert.match(ui,/client_setup_onboarding_run/);
- assert.match(fs.readFileSync(new URL('../staff-pilot.mjs',import.meta.url),'utf8'),/data-v3="onboarding-run"/);
+ assert.match(fs.readFileSync(new URL('../staff-section-front.mjs',import.meta.url),'utf8'),/'data-v3':'onboarding-run'/);
  assert.match(fs.readFileSync(new URL('../staff-bulk-setup.mjs',import.meta.url),'utf8'),/open\(preset='',clientIds\)/);assert.match(h,/data-run-op="ONBOARD_RUN"/);assert.match(h,/data-run-client="a"/); assert.match(h,/data-run-stage="KYC"/);
  const finished=runHtml({total:1,counts:{DONE:1},stages:STAGES},{esc});
  assert.match(finished,/0 waiting · 1 active/);assert.doesNotMatch(finished,/data-run-op="ONBOARD_RUN"/);
