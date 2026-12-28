@@ -38,6 +38,8 @@ export function verifyHandshake(params, verifyToken) {
 }
 
 const digits = v => typeof v === 'string' && /^[0-9]{5,30}$/.test(v) ? v : null;
+// The ID Meta gives a WhatsApp user for this business, sent when their phone number is hidden behind a username: KE.13491208655302741918.
+export const whatsappUserId = v => typeof v === 'string' && /^[A-Z]{2}\.(ENT\.)?[A-Za-z0-9]{1,128}$/.test(v) ? v : null;
 const clip = (v, n) => typeof v === 'string' ? v.slice(0, n) : '';
 const when = ts => {const n = Number(ts);return Number.isFinite(n) && n > 0 ? new Date(n < 1e12 ? n * 1000 : n).toISOString() : new Date().toISOString();};
 const KINDS = ['text', 'image', 'audio', 'video', 'document', 'sticker', 'location', 'contacts', 'reaction', 'button', 'interactive'];
@@ -51,6 +53,8 @@ export function placeholder(kind) {
 // Turn one webhook body into a flat list of events the database understands. Unknown shapes are skipped, never thrown.
 // {type:'message', channel, account, contact, name, meta_id, kind, body, at}
 // {type:'status', channel, meta_id, status, error}
+// {type:'identity', channel, account, previous, user}  a WhatsApp user ID was replaced after the person changed number
+// A WhatsApp message has contact (the phone number), user (the user ID), or both.
 export function parseWebhook(body) {
  const out = [];
  if (!body || typeof body !== 'object' || !Array.isArray(body.entry)) return out;
@@ -59,15 +63,22 @@ export function parseWebhook(body) {
    if (change?.field !== 'messages') continue;
    const v = change.value || {}, account = digits(v.metadata?.phone_number_id);
    if (!account) continue;
-   const names = new Map((Array.isArray(v.contacts) ? v.contacts : []).map(c => [c?.wa_id, clip(c?.profile?.name, 120)]));
+   const names = new Map();
+   for (const c of Array.isArray(v.contacts) ? v.contacts : []) {
+    const name = clip(c?.profile?.name, 120) || (c?.profile?.username ? '@' + clip(c.profile.username, 119) : '');
+    if (c?.wa_id) names.set(c.wa_id, name);
+    if (c?.user_id) names.set(c.user_id, name);
+   }
    for (const m of (Array.isArray(v.messages) ? v.messages : []).slice(0, 100)) {
-    const contact = digits(m?.from), id = clip(m?.id, 200);
-    if (!contact || !id) continue;
+    const contact = digits(m?.from), user = whatsappUserId(m?.from_user_id), id = clip(m?.id, 200);
+    const previous = whatsappUserId(m?.system?.previous_user_id), next = whatsappUserId(m?.system?.user_id);
+    if (m?.type === 'system' && previous && next) out.push({type: 'identity', channel: 'WhatsApp', account, previous, user: next});
+    if (!contact && !user || !id) continue;
     const kind = kindOf(m.type);
     const text = kind === 'text' ? clip(m.text?.body, 4096) : kind === 'button' ? clip(m.button?.text, 4096)
      : kind === 'interactive' ? clip(m.interactive?.button_reply?.title || m.interactive?.list_reply?.title, 4096)
      : kind === 'reaction' ? clip(m.reaction?.emoji, 20) : clip(m[kind]?.caption, 4096);
-    out.push({type: 'message', channel: 'WhatsApp', account, contact, name: names.get(m.from) || '', meta_id: id, kind,
+    out.push({type: 'message', channel: 'WhatsApp', account, contact, user, name: names.get(m.from) || names.get(user) || '', meta_id: id, kind,
      body: text || placeholder(kind), at: when(m.timestamp),
      ...(['document','image'].includes(kind)&&/^\d{5,30}$/.test(String(m[kind]?.id||''))?{media:{id:String(m[kind].id),filename:clip(m[kind].filename,180),mime:clip(m[kind].mime_type,120),sha256:clip(m[kind].sha256,100)}}:{})});
    }
@@ -124,7 +135,7 @@ export function sendRequest({channel, external_id, contact_id, text, version}) {
  const v = graphVersion(version);
  if (channel === 'WhatsApp') return {
   url: `https://graph.facebook.com/${v}/${external_id}/messages`,
-  body: {messaging_product: 'whatsapp', recipient_type: 'individual', to: contact_id, type: 'text', text: {preview_url: false, body: text}},
+  body: {messaging_product: 'whatsapp', recipient_type: 'individual', ...(whatsappUserId(contact_id) ? {recipient: contact_id} : {to: contact_id}), type: 'text', text: {preview_url: false, body: text}},
  };
  return {url: `https://graph.facebook.com/${v}/me/messages`, body: {recipient: {id: contact_id}, messaging_type: 'RESPONSE', message: {text}}};
 }
@@ -146,7 +157,7 @@ export function readSendResult(status, json) {
 
 // Background notification for staff when a social message arrives. Same shape as the Messenger chat pushes.
 export function socialPushPayload(row) {
- const who = clip(String(row.contact_name || '').trim(), 60) || (row.channel === 'WhatsApp' ? '+' + String(row.contact_id || '') : row.channel + ' user');
+ const who = clip(String(row.contact_name || '').trim(), 60) || (row.channel === 'WhatsApp' && digits(row.contact_id) ? '+' + row.contact_id : row.channel + ' user');
  const snippet = clip(String(row.body || '').replace(/\s+/g, ' ').trim(), 90) || 'New message';
  const path = /^\/([A-Za-z0-9_-][A-Za-z0-9_./-]{0,79})?$/.test(row.app_path || '') && !String(row.app_path).includes('..') ? row.app_path : '/';
  return {title: `${row.channel}: ${who}`, body: snippet, channel_id: null, social_id: row.conversation_id,

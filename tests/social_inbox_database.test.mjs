@@ -164,6 +164,24 @@ test('Social inbox: webhook stores messages, firm staff reply inside 24 hours, t
  });
  const [done]=await as('PARTNER',()=>tx`select erp_private.social_attachment_for_import(${received}::uuid) r`);
  assert.equal(done.r.imported_item_id,item);
+ // A WhatsApp username hides the phone number: the message still arrives, the reply goes to the user ID, and one person keeps one conversation.
+ const hidden=(mid,user,extra={},contact={})=>({object:'whatsapp_business_account',entry:[{changes:[{field:'messages',value:{metadata:{phone_number_id:'1098765432'},
+  contacts:[{user_id:user,profile:{username:'fictional.user'},...contact}],messages:[{from_user_id:user,id:mid,timestamp:String(Math.floor(Date.now()/1000)),type:'text',text:{body:'Hello'},...extra}]}}]}]});
+ const send=async body=>{const r=[];for(const e of parseWebhook(body))r.push(await store(e));return r;};
+ const convs=()=>tx`select conversation_id,contact_id,contact_name,whatsapp_user_id from erp_private.social_conversations where contact_name='@fictional.user'`;
+ assert.ok((await send(hidden('wamid.U1','KE.111')))[0]);
+ const [u1]=await convs();assert.equal(u1.contact_id,'KE.111');
+ reply={status:200,json:{messages:[{id:'wamid.OUTU'}]}};
+ assert.equal((await act('PARTNER',{action:'social_send',conversation_id:u1.conversation_id,body:'Yes'})).ok,true);
+ const viaId=JSON.parse(calls.at(-1).init.body);assert.equal(viaId.recipient,'KE.111');assert.equal("to" in viaId,false);
+ await send(hidden('wamid.U2','KE.111',{from:'254733000111'}));
+ assert.deepEqual((await convs()).map(x=>[x.conversation_id,x.contact_id]),[[u1.conversation_id,'254733000111']],'the phone number replaces the ID on the same conversation');
+ await send(hidden('wamid.U3','KE.111'));assert.equal((await convs()).length,1,'a later message without the number stays in it');
+ await send(hidden('wamid.S1','KE.222',{type:'system',text:undefined,system:{type:'user_changed_user_id',previous_user_id:'KE.111',user_id:'KE.222'}}));
+ const after=await convs();assert.equal(after.length,1);assert.equal(after[0].whatsapp_user_id,'KE.222');
+ // Someone already known by number alone, who then starts sending an ID, is not split either.
+ await send(hidden('wamid.K1','KE.333',{from:'254712345678'}));await send(hidden('wamid.K2','KE.333'));
+ assert.equal((await tx`select count(*)::int n from erp_private.social_conversations where contact_id='254712345678' or whatsapp_user_id='KE.333'`)[0].n,1);
  // Switching the account off stops replies and drops new messages for it.
  await act('PARTNER',{action:'social_account_save',account_id:acc.account_id,revision:acc.revision,firm_id:F,channel:'WhatsApp',external_id:'1098765432',display_name:'PCL WhatsApp',is_active:false});
  await tx`update erp_private.social_conversations set last_inbound_at=now() where conversation_id=${waConv.conversation_id}`;

@@ -9,7 +9,7 @@ const timeFormat = new Intl.DateTimeFormat('en-GB', {timeZone: nairobi, day: '2-
 const stamp = v => v ? timeFormat.format(new Date(v)) : '';
 
 export const socialAllowed = role => ['PARTNER', 'MANAGER', 'SUPERVISOR', 'ASSISTANT'].includes(role);
-export const contactLabel = c => String(c?.contact_name || '').trim() || (c?.channel === 'WhatsApp' ? '+' + c.contact_id : `${c?.channel || 'Social'} user …${String(c?.contact_id || '').slice(-4)}`);
+export const contactLabel = c => String(c?.contact_name || '').trim() || (c?.channel === 'WhatsApp' && /^\d+$/.test(c.contact_id || '') ? '+' + c.contact_id : `${c?.channel || 'Social'} user …${String(c?.contact_id || '').slice(-4)}`);
 export function windowNote(w, now = Date.now()) {
  if (!w?.closes_at) return 'This person has not written yet, so a reply cannot be sent.';
  const left = new Date(w.closes_at).getTime() - now;

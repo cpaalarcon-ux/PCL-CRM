@@ -518,7 +518,7 @@ async function incomingWhatsAppImport(id:any,p:any){
   const row=r.r;if(row.imported_item_id)return {item_id:row.imported_item_id,duplicate:true};
   const file=await retrieveWhatsAppMedia(row);
   const item=crypto.randomUUID(),key='incoming/'+item+'.'+file.ext;
-  await tx`select erp_private.incoming_register(${item},'WhatsApp',${row.contact_name||null},${'+'+row.contact_id},${row.received_at},'WhatsApp attachment',${row.body||''},${file.name},${key},${file.bytes.length},${file.sha},${file.mime},false,${row.client_id})`;
+  await tx`select erp_private.incoming_register(${item},'WhatsApp',${row.contact_name||null},${/^\d+$/.test(row.contact_id)?'+'+row.contact_id:row.contact_id},${row.received_at},'WhatsApp attachment',${row.body||''},${file.name},${key},${file.bytes.length},${file.sha},${file.mime},false,${row.client_id})`;
   await tx`select erp_private.incoming_set_handling(${item}::uuid,'Restricted',false)`;
   await bucket();const stored=await admin.storage.from(BUCKET).upload(key,file.bytes,{contentType:file.mime,upsert:false});
   if(stored.error)fail(502,'The WhatsApp file could not be stored. Retry the pending item.');
