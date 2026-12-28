@@ -127,7 +127,10 @@ export function createKraUI(ctx){
  const {$,field,select,form,modal,request,notice,button,area,today}=ctx,d=()=>ctx.data();
  let cur=null,filter=null,flagSeverity='CRITICAL',options=null;
  const showCase=async id=>{cur=await request({action:'kra_read',case_id:id});modal('KRA notice · '+cur.case.notice_reference,caseView({r:cur,me:d().me,button}));};
- const showList=async(status=filter)=>{filter=status||null;const [r,dd]=await Promise.all([request({action:'kra_list',...(filter?{status:filter}:{})}),request({action:'kra_dashboard'}).catch(()=>({}))]);modal('KRA notices',listView({r,me:d().me,button,status:filter,db:dd.dashboard}));};
+ // On the Tax & Returns page the list fills its own tab; anywhere else it opens in a window.
+ const pageHost=()=>$('#taxKraPane:not([hidden])');
+ async function paintPage(){const page=pageHost();if(!page)return;page.innerHTML='<p role="status">Loading KRA notices…</p>';try{await showList();}catch(e){page.innerHTML=`<p class="error" role="alert">${esc(e.message||'KRA notices could not be loaded.')}</p>`;}}
+ const showList=async(status=filter)=>{filter=status||null;const [r,dd]=await Promise.all([request({action:'kra_list',...(filter?{status:filter}:{})}),request({action:'kra_dashboard'}).catch(()=>({}))]);const html=listView({r,me:d().me,button,status:filter,db:dd.dashboard}),page=pageHost();if(page&&!$('#editor[open]'))page.innerHTML=`<h2>KRA notices</h2>${html}`;else modal('KRA notices',html);};
  const showFlags=async(sev=flagSeverity)=>{flagSeverity=sev||null;const r=await request({action:'kra_flags',...(flagSeverity?{severity:flagSeverity}:{})});modal(bannerText(r.counts),flagListView({r,severity:flagSeverity,button}));};
  const send=(title,body,action,extra,label='Save',after)=>modal(title,form(body,label),f=>request({action,...extra,...Object.fromEntries(f)}),after||(()=>showCase(cur.case.case_id)));
  const noticeFields=(c={})=>field('notice_reference','KRA reference on the notice *',c.notice_reference||'','text','required minlength="3" maxlength="80"')
@@ -205,5 +208,5 @@ export function createKraUI(ctx){
   const urgent=$('#homeUrgentKra');if(urgent){urgent.innerHTML=n?`${urgent.previousElementSibling?' · ':''}<button type="button" class="link" data-drill="compliance">${esc(bannerText(r.counts))}</button>`:'';
    const none=urgent.parentElement?.querySelector('.home-urgent-none');if(none&&n)none.hidden=true;}
  }
- return {handle,openSettings,paintBanner,openLog:()=>handle('kra-open','')};
+ return {handle,openSettings,paintBanner,paintPage,openLog:()=>handle('kra-open','')};
 }

@@ -761,7 +761,7 @@ try {
         await goHome('filing-packs');await openSection('tax');await loaded('tax');
         const callsBefore=workspaceReads;
         const packs=page.waitForResponse(r=>r.ok()&&r.url()===api&&r.request().method()==='POST'&&r.request().postDataJSON()?.kind==='tax_case_page',{timeout:30000});
-        await page.getByRole('button',{name:'Show filing packs',exact:true}).click();
+        await page.getByRole('tab',{name:'Filing packs',exact:true}).click();
         const result=(await (await packs).json()).tax_case_page;
         if(result.page!==0||result.page_size!==25||result.rows.length>25||workspaceReads!==callsBefore)throw Error('Filing pack page did not stay isolated');
         if(process.env.PCL_ISOLATED_STAGING==='true'&&role!=='INTERN'){
@@ -806,7 +806,7 @@ try {
         if(payload.client_id!==yearFixture.clientId||payload.year!==2026||payload.page!==0)throw Error('Saved Tax pane changed its scope or year');
         const tab=page.locator('#taxAreaCard [data-taxarea="itab"][data-id="Notices"][aria-selected="true"]');
         await tab.waitFor({timeout:45000});await page.reload();await tab.waitFor({timeout:45000});
-        await page.locator('#taxAreaCard [aria-label="Client tax record pages"]').waitFor({timeout:30000});
+        await page.locator('#taxAreaCard .tax-client-head').waitFor({timeout:30000});
         console.log('PASS '+role+': saved Tax Notices tab and financial year restored after reload.');
         stage='Tax payment reconciliation pages keep complete totals';
         const requestReturns=offset=>page.waitForResponse(r=>r.ok()&&r.url()===api&&r.request().method()==='POST'&&
