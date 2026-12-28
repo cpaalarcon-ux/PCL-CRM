@@ -6,8 +6,8 @@ import {workspaceRecordMatches} from './staff-workspace-navigation.mjs?v=2026112
 import {canUseAction} from './staff-action-rights.mjs?v=20261227-followup&vat=2';
 import {formatDay} from './invoice-narration.mjs?v=20261107-annualpack-v3';
 import {createInvoiceForm} from './staff-invoice-form.mjs?v=20261227-copy';
-import {createClientAccountsUI,METHODS as PAYMENT_METHODS} from './staff-client-accounts.mjs?v=20261227-followup';
-import {createBillingOfficeUI,OFFICE_TABS} from './staff-billing-office.mjs?v=20261227-followup';
+import {createClientAccountsUI,METHODS as PAYMENT_METHODS} from './staff-client-accounts.mjs?v=20261227-followup&groups=1';
+import {createBillingOfficeUI,OFFICE_TABS} from './staff-billing-office.mjs?v=20261227-followup&groups=1';
 import {exceptionsNotice} from './staff-client-choices.mjs?v=20261116-choices-v1';
 import {configureLinksHtml} from './staff-configure-links.mjs?v=20261117-links-v1';
 import {sourceChecklistPanel} from './staff-source-checklist.mjs?v=20261111-srcchk-v1';
@@ -19,32 +19,33 @@ import {createAupUI,AUP_SERVICES} from './staff-aup.mjs?v=20261110-taxrole-v3';
 import {letterStatus,defaultMode,letterPanelHtml} from './staff-letter-panel.mjs?v=20261224-letter-v1';
 import {createKraUI} from './staff-kra.mjs?v=20261111-kraprog-v1&review=20261122-v1&calm=1';
 import {createIncomingUI} from './staff-incoming.mjs?v=20261110-taxrole-v3';
-import {createComplianceUI} from './staff-compliance.mjs?v=20261121-comply-v1';
-import {createDeadlineUI} from './staff-deadlines.mjs?v=20261112-resources-v1';
-import {createSettingsHubUI} from './staff-settings-hub.mjs?v=20261117-actions-v1&review=20261227-v1';
-import {createStarterConfirmUI} from './staff-starter-confirm.mjs?v=20261112-resources-v1';
+import {createComplianceUI} from './staff-compliance.mjs?v=20261121-comply-v1&groups=1';
+import {createDeadlineUI} from './staff-deadlines.mjs?v=20261112-resources-v1&groups=1';
+import {createSettingsHubUI} from './staff-settings-hub.mjs?v=20261117-actions-v1&review=20261227-v1&groups=1';
+import {createStarterConfirmUI} from './staff-starter-confirm.mjs?v=20261112-resources-v1&groups=1';
 import {createRoutingMapUI} from './staff-routing-map.mjs?v=20261119-alias-v1&firm=20270201';
-import {createTemplateLibraryUI} from './staff-template-library.mjs?v=20261116-library-v1';
-import {createExportProfilesUI} from './staff-export-profiles.mjs?v=20261116-profiles-v1';
-import {createEligibilityUI} from './staff-eligibility.mjs?v=20261116-elig-v1';
-import {createToolsUI,calendarDays} from './staff-tools.mjs?v=20261116-tools-v1&srch=2';
+import {createTemplateLibraryUI} from './staff-template-library.mjs?v=20261116-library-v1&groups=1';
+import {createExportProfilesUI} from './staff-export-profiles.mjs?v=20261116-profiles-v1&groups=1';
+import {createEligibilityUI} from './staff-eligibility.mjs?v=20261116-elig-v1&groups=1';
+import {createToolsUI,calendarDays} from './staff-tools.mjs?v=20261116-tools-v1&srch=2&groups=1';
 import {createRolloverUI} from './staff-rollover.mjs?v=20261116-roll-v1';
-import {createTaxRolesUI} from './staff-tax-roles.mjs?v=20261227-leads-v1';
-import {settingsCard} from './staff-settings-cards.mjs?v=20261112-resources-v1';
-import {SETTINGS_TABS,tabForCard,layoutView,rightsView,FOLD_TABS,fold} from './staff-settings-layout.mjs?v=20261119-settings-v1&fold=20261125-v1&approvals=1&comms=20261215-v1&leads=1';
-import {createSettingsFrameUI} from './staff-settings-frame.mjs?v=20261118-approval-board-v1';
+import {createTaxRolesUI} from './staff-tax-roles.mjs?v=20261227-leads-v1&groups=1';
+import {settingsCard} from './staff-settings-cards.mjs?v=20261112-resources-v1&groups=1';
+import {resolveTab,tabForCard,CARD_HUB_KEY,PAGE_TITLES,ELSEWHERE,settingRows,elsewhereRows,layoutView,bindSettingsPage,rightsView} from './staff-settings-layout.mjs?v=20261228-groups';
+import {createAuditRulesUI} from './staff-settings-audit-rules.mjs?v=20261228-groups';
+import {createSettingsFrameUI} from './staff-settings-frame.mjs?v=20261118-approval-board-v1&groups=1';
 import {createStatementReviewUI} from './staff-statement-review.mjs?v=20261118-approval-board-v1&bulk=20261122-v1';
 import {createOwnerMatrixUI} from './staff-owner-matrix.mjs?v=20261117-actions-v1';
-import {createMyApprovalsUI} from './staff-my-approvals.mjs?v=20261118-approval-board-v1&tax=20261125-v1&rev=20261119-nav&bf=20261210-starter-proposals&review=20261122-v1&bulk=20261122-v1';
-import {createResourcesUI} from './staff-resources.mjs?v=20261214-codes-v1&item-search=1&template=2&guides=3';
+import {createMyApprovalsUI} from './staff-my-approvals.mjs?v=20261118-approval-board-v1&tax=20261125-v1&rev=20261119-nav&bf=20261210-starter-proposals&review=20261122-v1&bulk=20261122-v1&groups=1';
+import {createResourcesUI} from './staff-resources.mjs?v=20261214-codes-v1&item-search=1&template=2&guides=3&groups=1';
 import {createInternalCodesUI} from './staff-internal-codes.mjs?v=20261214-v1';
 import {SELF_APPROVAL_WARNING} from './staff-self-approval.mjs?v=20261215-v1';
-import {createDueBacklogUI} from './staff-due-backlog.mjs?v=20261112-resources-v1';
+import {createDueBacklogUI} from './staff-due-backlog.mjs?v=20261112-resources-v1&groups=1';
 import {createCreditUI,snapshotsView} from './staff-credits.mjs?v=20261116-whtvat-v1';
 import {createDocumentReviewUI} from './staff-document-review.mjs?v=20261110-taxrole-v3&retention=2';
 import {createClientSupportUI} from './staff-client-support.mjs?v=20261111-physfile-v1&followups=1';
 import {licencesSection,licenceFormFields} from './staff-licences.mjs?v=20261110-taxrole-v3';
-import {createTaxConfigUI} from './staff-tax-config.mjs?v=20261119-fixes-v1&rev=20261119-legal&review=20261122-v1&starter=20261211-historical-vat&self-approval=1&sept=1&vatapp=1&leads=1&limit=1';
+import {createTaxConfigUI} from './staff-tax-config.mjs?v=20261119-fixes-v1&rev=20261119-legal&review=20261122-v1&starter=20261211-historical-vat&self-approval=1&sept=1&vatapp=1&leads=1&limit=1&groups=1';
 import {financeSummary,clientRecipients,shareMessage,mailtoLink,whatsappLink,whatsappNumber,pdfFromBase64,downloadBlob,printBlob,canSharePdf,sharePdf} from './staff-finance-records.mjs?v=20261227-followup';
 import {carryFields,movementPanel,pendingNote} from './staff-credit-carry.mjs?v=1';
 import {pdfFromDefinition} from './staff-list-pdf.mjs?v=2';
@@ -68,7 +69,7 @@ const suitePermissions={
  'prior-list':'prior_billing_list','prior-open':'prior_billing_list','prior-receipt-open':'prior_billing_list','priorreceipt-print':'prior_billing_list','priorreceipt-pdf':'prior_billing_list','priorreceipt-email':'prior_billing_list','priorreceipt-whatsapp':'prior_billing_list','priorreceipt-share':'prior_billing_list',
  'priordoc-print':'prior_billing_pdf','priordoc-email':'prior_billing_pdf','priordoc-whatsapp':'prior_billing_pdf','priordoc-share':'prior_billing_pdf','internal-code':'internal_code_list','tax-payment-link':'tax_payment_link','tax-penalty-create':'ledger_tax_penalty_create',
 };
-const financeSections=[['Dashboard','billingreport.view'],['Invoices','invoice.view'],['Client accounts','receipt.view'],['Credit notes','creditnote.view'],['Payments','receipt.view'],['Recurring fees','fee.view'],['Statements','statement.view'],['Debt collection','collection.view'],['Reports','billingreport.view'],['Previous system','priorbilling.view'],['Petty cash','pettycash.view'],['Budgets & WIP','wip.view'],['Billing settings','billingsetup.view']];
+const financeSections=[['Dashboard','billingreport.view'],['Invoices','invoice.view'],['Client accounts','receipt.view'],['Credit notes','creditnote.view'],['Payments','receipt.view'],['Recurring fees','fee.view'],['Statements','statement.view'],['Debt collection','collection.view'],['Reports','billingreport.view'],['Previous system','priorbilling.view'],['Petty cash','pettycash.view'],['Budgets & WIP','wip.view']];
 const financeRecordActions={
  'invoice-edit':'invoice','invoice-submit':'invoice','invoice-check':'invoice','invoice-return':'invoice','invoice-post':'invoice',
  'invoice-void':'invoice','invoice-reset':'invoice','invoice-narration':'invoice','credit-narration':'creditnote','invoice-writeoff':'invoice','etims-record':'invoice','invoice-print':'invoice',
@@ -146,16 +147,18 @@ export function createSuiteUI(ctx){
  const myApprovals=createMyApprovalsUI({...ctx,openSection,canEditTax:()=>canUseAction(d().me.restricted_rights,{action:'rate_save'},'settings'),openTaxRule:taxConfig.openReviewRule,openStatementReview:stmtReview.open});
  // Where an Open button goes (build 2839): a Settings tab, the grouped statement-line review, or the area that holds the setting.
  const AREA_NAMES={projects:NAV_NAMES.projects,clients:NAV_NAMES.clients,documents:NAV_NAMES.documents,audit:NAV_NAMES.audit};
- function openSection(o,s){
-  if(o.review==='statement'){return stmtReview.open();}
-  if(s?.key==='kra_checks'||o.review==='kra-settings'){return kra.openSettings(()=>{$('#editor').close();},{backLabel:'Return to Settings'});}
-  if(o.tab){settingsTab=o.tab;ctx.render();return;}
-  if(o.view){ctx.navigate(o.view);ctx.notice(`Opened ${AREA_NAMES[o.view]||o.view}. ${s.title}: ${s.where}.`);}
+ async function openSection(o,s){
+  if(o.review==='statement')return stmtReview.open();
+  if(o.review==='kra-settings')return act('kra-settings-page','');
+  if(o.open)return act(o.open,'');
+  if(o.tab){setSettingsTab(o.tab,o.item);await ctx.navigate('firms');return;}
+  if(o.view&&await ctx.navigate(o.view,o.at))ctx.notice(`Opened ${AREA_NAMES[o.view]||o.view}. ${s.title}: ${s.where}.`);
  }
- const frame=createSettingsFrameUI({...ctx,setSettingsTab:code=>{settingsTab=code;}});
+ const frame=createSettingsFrameUI({...ctx,setSettingsTab:(code,item)=>setSettingsTab(code,item)});
  const starterConfirm=createStarterConfirmUI({...ctx,button,area,check});
  const routingMap=createRoutingMapUI({...ctx,button,area,check});
  const templateLibrary=createTemplateLibraryUI({...ctx,button,area,check});
+ const auditRules=createAuditRulesUI({...ctx});
  const exportProfiles=createExportProfilesUI({...ctx,button,area,check});
  const eligibility=createEligibilityUI({...ctx,button,area,check});
  const tools=createToolsUI({...ctx,button,area,check});
@@ -199,7 +202,7 @@ export function createSuiteUI(ctx){
  const docReview=createDocumentReviewUI({...ctx,button,area,check});
  const clientSupport=createClientSupportUI({...ctx,button,area,check});
  const credits=createCreditUI({...ctx,button,area,check,openTax:id=>taxOpen(id)});
- let settingsTab='overview',financeTab='Invoices',timeTab='My HR',commsTab='My Follow-ups',taxPage=0,reviewCase='',reviewTab='summary';
+ let settingsTab='firm',settingsItem='',settingsQuery='',settingsRowsNow=[],financeTab='Invoices',timeTab='My HR',commsTab='My Follow-ups',taxPage=0,reviewCase='',reviewTab='summary';
  const tabs=(name,values,current)=>`<div class="actions subnav">${values.map(v=>button(name,v,v,`class="${v===current?'primary':''}"`)).join('')}</div>`;
  const creditFor=i=>(s().advances||[]).filter(a=>a.client_id===i.client_id&&a.firm_id===i.firm_id&&Number(a.balance)>0&&(!a.project_id||a.project_id===i.project_id)),creditTotal=i=>round(creditFor(i).reduce((t,a)=>t+Number(a.balance),0));
  // Finance & Billing (build: finance records). One list per record type, each record opens a detail view with
@@ -458,24 +461,48 @@ export function createSuiteUI(ctx){
  }
  function support(rows=s().tickets){return `<div class="section-head"><p>Raise an internal support request and track its first-response deadline. Notifications remain inside the ERP.</p>${button('ticket-new','+ New ticket')}</div>${table(['Ticket','Subject','Assigned to','Priority / response due','Status','Action'],rows.map(t=>[esc('ALC-'+t.ticket_number),esc(t.subject),esc(staffName(t.assigned_to)),`${badge(t.priority)}<small>${new Date(t.sla_due_at).toLocaleString('en-GB',{timeZone:'Africa/Nairobi'})}</small>${!t.first_response_at&&new Date(t.sla_due_at)<new Date()?'<span class="missing">Response overdue</span>':''}`,badge(t.status),button('ticket','Open',t.ticket_id)]))}`;}
  function adminSettings(){return `<section class="card"><div class="section-head"><h2>System settings</h2></div><p class="muted">A System Administrator keeps the application lists and reference material up to date. You do not see or change client records, and you cannot approve anything. Tax rules, chart of accounts changes and release decisions stay with Managers and Partners.</p><div class="actions"><button type="button" data-v6="sector">+ Add sector</button>${button('references','Private reference documents')}${button('release-read','Go-live readiness (read only)')}</div></section><section class="card section-space"><h3>Sectors</h3>${(d().sectors||[]).map(x=>`<span class="badge">${esc(x.name)}</span>`).join(' ')||empty('No sectors yet.')}</section>`;}
- // Build 2849: cards that used to sit above and below every tab are passed in by tab (extra.access, extra.firm) so each is shown once.
- function settings(extra={}){if(d().me.category_code==='ADMIN')return adminSettings()+Object.values(extra).map(card=>typeof card==='function'?card():card).join('');
+ // Settings holds only what applies to the whole firm or the whole ERP: six groups, one line per setting.
+ function setSettingsTab(code,item=''){settingsTab=resolveTab(code);settingsItem=Object.hasOwn(PAGE_TITLES,item)&&tabForCard(item)===settingsTab?item:'';settingsQuery='';}
+ const leadOnly=()=>['PARTNER','MANAGER'].includes(d().me.category_code);
+ const openPage=id=>`<button type="button" data-suite="settings-item" data-id="${id}">Open</button>`;
+ // pages: screens drawn by the page shell (holidays, policies, what Healthy means). goLive: its own card, with its own button.
+ function settings({pages={},goLive=()=>''}={}){if(d().me.category_code==='ADMIN')return adminSettings();
   if(frame.open())return frame.bar()+frame.page();
-  // Navigation step 4: My approvals moved to Home and the Owner Matrix to Staff & Access > Approvals, so approvals have one home.
-  const pieces={overviewFeedsCard:()=>frame.card(),settingsHub:()=>settingsHub.card(),referenceCard:()=>settingsCard({id:'referenceCard',title:'Reference documents & change control',purpose:'Review the consolidated Word specifications and retain each approved version inside the ERP.',audience:'Managers and Partners',actions:button('references','Open')}),chartCard:()=>settingsCard({id:'chartCard',title:'Chart of accounts',purpose:'Attached account master, controlled additions and separate tax rules. Every staff member can search the chart under Documents, Resources.',audience:'Managers and Partners',actions:'<button type="button" data-accounting="catalog">Browse chart of accounts</button>'+button('resources-open','Resources')}),appsChannelsCard:()=>partner()?settingsCard({id:'appsChannelsCard',title:'Apps & Channels',purpose:'Connect firm accounts and choose exactly which staff may read or reply on each client communication account.',audience:'Partner only',actions:button('social-apps','Manage Apps & Channels','','class="primary"')}):'',deadlineCard:()=>deadlines.card(),taxRoleCard:()=>taxRoles.card(),dueBacklogCard:()=>dueBacklog.card(),taxRatesCard:()=>taxConfig.rates(),starterConfirmCard:()=>starterConfirm.card(),templateLibraryCard:()=>templateLibrary.card(),exportProfilesCard:()=>exportProfiles.card(),eligibilityCard:()=>eligibility.card(),toolsCard:()=>tools.card(),
-   staffRatesCard:()=>partner()?`<section class="card section-space"><div class="section-head"><h2>Staff cost & billing rates</h2>${button('staff-rate','+ Add rate period')}</div>${table(['Staff','Effective dates','Cost / hour','Billable / hour'],s().staff_rates.map(r=>[esc(staffName(r.staff_id)),`${shortDate(r.effective_from)} – ${shortDate(r.effective_to)}`,money(r.cost_rate),money(r.billable_rate)]))}</section>`:'',handlingFirmsCard:()=>partner()?`<section class="card section-space"><div class="section-head"><h2>Handling firms</h2><button data-new="firm">+ Add firm</button></div>${table(['Firm','Registered name','Invoice prefix','Action'],d().firms.map(f=>[esc(f.firm_code),esc(f.legal_name),esc(f.invoice_prefix||'INV/'+f.firm_code),button('firm','Edit details',f.firm_id)]))}</section>`:''};
-  const active=SETTINGS_TABS.some(tab=>tab.code===settingsTab)?settingsTab:'overview';
-  let panel='';
-  for(const [id,makeCard] of Object.entries(pieces)){
-   if(tabForCard(id)!==active)continue;
-   const html=makeCard();
-   panel+=FOLD_TABS.includes(active)?fold(id,html,{tab:active}):html;
-  }
-  if(active==='access')panel+=rightsView({me:d().me.category_code});
-  const extraCard=extra[active];
-  if(extraCard)panel+=typeof extraCard==='function'?extraCard():extraCard;
-  const panels={[active]:panel};
-  return frame.bar()+layoutView({active:settingsTab,panels,button});}
+  const lead=leadOnly(),boss=partner(),firms=d().firms,pending=(d().policies||[]).filter(p=>p.status!=='Signed_Off').length;
+  const line=(id,title,purpose,{actions=openPage(id),state=settingsHub.state(CARD_HUB_KEY[id]),audience=''}={})=>settingsCard({id,title,purpose,audience,state,actions});
+  const open=(action)=>button(action,'Open');
+  const pieces=[
+   ['handlingFirmsCard',boss&&line('handlingFirmsCard',PAGE_TITLES.handlingFirmsCard,'Registered names, invoice prefixes and contact details.',{state:`<span class="badge">${firms.length} firm${firms.length===1?'':'s'}</span>`}),'company branch'],
+   ['firmSizeCard',lead&&line('firmSizeCard','Firm size','How many practitioners each firm has. It decides whether the sole-practice rules apply.',{actions:'<button type="button" data-v3="categories" data-id="practice">Open</button>'}),'practice practitioners sole'],
+   ['holidaysCard',boss&&line('holidaysCard',PAGE_TITLES.holidaysCard,'Days when task timers and alerts pause.'),'calendar gazette'],
+   ['goLiveCard',goLive(),'start review timer'],
+   ['policiesCard',lead&&line('policiesCard',PAGE_TITLES.policiesCard,'Assistant data entry, assignments, leave and security.',{state:pending?`<span class="badge warn">${pending} to sign</span>`:'<span class="badge ok">All signed</span>'}),'compliance sign'],
+   ['clientStatusCard',lead&&line('clientStatusCard',PAGE_TITLES.clientStatusCard,'What a client needs before its card shows Healthy.'),'client status chart'],
+   ['incomingRulesCard',lead&&line('incomingRulesCard','Incoming file rules','Who may accept a file, and how long a file may wait.',{actions:open('incoming-settings')}),'documents upload retention'],
+   ['auditRulesCard',lead&&line('auditRulesCard',PAGE_TITLES.auditRulesCard,'When an audit file locks, and when a second Partner must review it.'),'eqcr assembly sacco sole practitioner exemption'],
+   ['chartCard',lead&&line('chartCard','Chart of accounts','The account codes every client uses, and new ones waiting.',{actions:'<button type="button" data-accounting="catalog">Open</button>'}),'tb code routing'],
+   ['taxRatesCard',lead&&line('taxRatesCard',PAGE_TITLES.taxRatesCard,'Dated tax rules and payroll contributions, with their sources.'),'vat paye wht nssf shif withholding excise turnover go-live checks apportionment'],
+   ['annualDueCard',taxRoles.rulesCard(settingsHub.state(CARD_HUB_KEY.annualDueCard)),'income tax return kra'],
+   ['deadlineCard',deadlines.card(settingsHub.state(CARD_HUB_KEY.deadlineCard)),'alert reminder'],
+   ['kraChecksCard',lead&&line('kraChecksCard','KRA notice checks','Task lead days, flag limits and Partner alert days for KRA notices.',{actions:open('kra-settings-page')}),'flags severity'],
+   ['templateLibraryCard',templateLibrary.card(),'excel sales purchases bank payroll'],
+   ['serviceCategoriesCard',lead&&line('serviceCategoriesCard','Service categories','The services the firm offers and the tasks behind each one.',{actions:'<button type="button" data-v3="categories" data-id="">Open</button>'}),'catalogue checklist'],
+   ['eligibilityCard',eligibility.card(),'licence independence competence'],
+   ['exportProfilesCard',exportProfiles.card(),'p10 statutory'],
+   ['billingSettingsCard',lead&&!d().me.restricted_rights?.includes('billingsetup.view')&&line('billingSettingsCard',PAGE_TITLES.billingSettingsCard,'Days to pay, invoice numbers, payment instructions and the accounts that receive money.'),'mpesa paybill till due discount reset'],
+   ['staffRatesCard',boss&&line('staffRatesCard',PAGE_TITLES.staffRatesCard,'Cost and charge per hour for each person, by date.'),'wip hourly'],
+   ['appsChannelsCard',boss&&line('appsChannelsCard','Apps & Channels','WhatsApp, Facebook and Instagram accounts, and who may reply.',{actions:button('social-apps','Open')}),'messenger connect']
+  ].map(([id,html,words])=>({id,tab:tabForCard(id),html:html||'',words}));
+  settingsRowsNow=settingRows(pieces);
+  const screens={...pages,
+   handlingFirmsCard:()=>`<section class="card"><div class="section-head"><h2>Handling firms</h2><button data-new="firm">+ Add firm</button></div>${table(['Firm','Registered name','Invoice prefix','Action'],firms.map(f=>[esc(f.firm_code),esc(f.legal_name),esc(f.invoice_prefix||'INV/'+f.firm_code),button('firm','Edit details',f.firm_id)]))}</section>`,
+   auditRulesCard:()=>auditRules.view(),taxRatesCard:()=>taxConfig.rates(),billingSettingsCard:()=>office.settingsPage(),
+   staffRatesCard:()=>`<section class="card"><div class="section-head"><h2>Staff cost and billing rates</h2>${button('staff-rate','+ Add rate period')}</div>${table(['Staff','Effective dates','Cost / hour','Billable / hour'],s().staff_rates.map(r=>[esc(staffName(r.staff_id)),`${shortDate(r.effective_from)} – ${shortDate(r.effective_to)}`,money(r.cost_rate),money(r.billable_rate)]))}</section>`};
+  const shown=settingsRowsNow.find(p=>p.id===settingsItem&&p.tab===settingsTab);
+  return frame.bar()+layoutView({active:settingsTab,rows:settingsRowsNow,page:shown?{html:screens[shown.id]?.()||''}:null,query:settingsQuery,elsewhere:elsewhereRows(d().me.category_code),button});}
+ const paintSettings=()=>office.paint();
+ const rightsCard=()=>rightsView({me:d().me.category_code});
+ bindSettingsPage(document,{rows:()=>settingsRowsNow,elsewhere:()=>elsewhereRows(d()?.me.category_code),setQuery:q=>{settingsQuery=q;},button});
  const peopleTabs={'My HR':{'Leave':'own_leave','Attendance':'own_attendance'},'Leave approvals':{'Leave approvals':'leave_approvals'},
   'Team planner':{'Assignments':'roster','Attendance':'team_attendance'},'Credentials':{'Credentials':'credentials'}};
  let peoplePage=null,peopleTab='';
@@ -543,8 +570,8 @@ export function createSuiteUI(ctx){
  }
  const attendanceRows=rows=>table(['Staff / date','Location','Clock in / out','Status','Action'],rows.slice(0,60).map(t=>[`${esc(staffName(t.staff_id))}<small>${shortDate(t.work_date)}</small>`,esc(t.location),`${t.clock_in?new Date(t.clock_in).toLocaleTimeString('en-GB',{timeZone:'Africa/Nairobi'}):'—'} / ${t.clock_out?new Date(t.clock_out).toLocaleTimeString('en-GB',{timeZone:'Africa/Nairobi'}):'—'}`,badge(t.status)+(t.review_required?'<small class="missing">Estimated attendance — review required</small>':''),leader()&&t.staff_id!==d().me.staff_id&&t.clock_in?button('attendance-correct','Correct with reason',t.attendance_id):'']),'Status');
  // Navigation step 6: the open tab of each page, so the page address can carry it.
- const tabOf=v=>v==='firms'?[settingsTab,'overview']:v==='finance'?[financeTab==='Payments'&&paymentTab!=='Receipts'?`Payments / ${paymentTab}`:financeTab,'Invoices']:v==='communications'?[commsTab,'My Follow-ups']:v==='time'?[peopleTab&&peopleTab!==Object.keys(peopleTabs[timeTab]||{})[0]?`${timeTab} / ${peopleTab}`:timeTab,'My HR']:null;
- function setTab(v,t){if(v==='firms')settingsTab=t;else if(v==='finance'){const [section,payment]=t.split(' / ');financeTab=section;paymentTab=Object.hasOwn(paymentTabs,payment)?payment:'Receipts';}else if(v==='communications')commsTab=t;else if(v==='time'){const [tab,register]=t.split(' / ');timeTab=Object.hasOwn(peopleTabs,tab)?tab:'My HR';peopleTab=register||'';}}
+ const tabOf=v=>v==='firms'?[settingsItem?`${settingsTab} / ${settingsItem}`:settingsTab,'firm']:v==='finance'?[financeTab==='Payments'&&paymentTab!=='Receipts'?`Payments / ${paymentTab}`:financeTab,'Invoices']:v==='communications'?[commsTab,'My Follow-ups']:v==='time'?[peopleTab&&peopleTab!==Object.keys(peopleTabs[timeTab]||{})[0]?`${timeTab} / ${peopleTab}`:timeTab,'My HR']:null;
+ function setTab(v,t){if(v==='firms'){const [code,item]=t.split(' / ');setSettingsTab(code,item);}else if(v==='finance'){const [section,payment]=t.split(' / ');financeTab=section;paymentTab=Object.hasOwn(paymentTabs,payment)?payment:'Receipts';}else if(v==='communications')commsTab=t;else if(v==='time'){const [tab,register]=t.split(' / ');timeTab=Object.hasOwn(peopleTabs,tab)?tab:'My HR';peopleTab=register||'';}}
  function taxList(scope=null){
   if(!ctx.readTaxCasePage){modal('Tax preparation & filing packs',taxCasesHtml(scope));return;}
   taxListScope=scope;
@@ -1094,6 +1121,7 @@ export function createSuiteUI(ctx){
   if(ctx.ensureWorkspaceSection&&(registerGroup==='communications_registers'||/^share-/.test(String(action))))await ctx.ensureWorkspaceSection('contact_register',{persistForView:true});
   if(await taxConfig.handle(action,id))return;
   if(await aup.handle(action,id))return;
+  if(action==='kra-settings-page'){await kra.openSettings(()=>{$('#editor').close();},{backLabel:'Return to Settings'});return;}
   if(await kra.handle(action,id))return;
   if(await docReview.handle(action,id))return;
   if(await clientSupport.handle(action,id))return;
@@ -1124,7 +1152,7 @@ export function createSuiteUI(ctx){
   if(await credits.handle(action,id))return;
   if(await accounts.handle(action,id,b))return;
   if(await office.handle(action,id,b))return;
-  if(await frame.handle(action,id))return;if(await settingsHub.handle(action,id))return;if(await myApprovals.handle(action,id)){if(action==='ap-approve-selected'&&myApprovals.approved()){frame.refresh();ctx.render();}return;}if(await ownerMatrix.handle(action,id))return;if(await stmtReview.handle(action,id))return;if(action==='settings-tab'){settingsTab=id;if(id==='overview')frame.refresh();ctx.render();return;}if(action==='finance-tab'){financeTab=id;paymentTab='Receipts';ctx.render();return;}if(action==='comms-tab'){commsTab=id;ctx.render();return;}if(action==='hr-tab'&&Object.hasOwn(peopleTabs,id)){timeTab=id;peopleTab='';ctx.render();return;}
+  if(await frame.handle(action,id))return;if(await myApprovals.handle(action,id)){if(action==='ap-approve-selected'&&myApprovals.approved()){settingsHub.refresh();ctx.render();}return;}if(await ownerMatrix.handle(action,id))return;if(await stmtReview.handle(action,id))return;if(action==='settings-tab'){setSettingsTab(id);ctx.render();return;}if(action==='settings-item'){setSettingsTab(tabForCard(id),id);ctx.render();return;}if(action==='settings-elsewhere'){const x=ELSEWHERE[Number(id)];if(x)await openSection(x.go,x);return;}if(action==='finance-tab'){financeTab=id;paymentTab='Receipts';ctx.render();return;}if(action==='comms-tab'){commsTab=id;ctx.render();return;}if(action==='hr-tab'&&Object.hasOwn(peopleTabs,id)){timeTab=id;peopleTab='';ctx.render();return;}
   if(action==='remove-invoice-line'){invoiceForm.removeLine(b.closest('[data-invoice-line]'));return;}
   if(action==='add-unbilled-costs'){
    const {client_id}=invoiceForm.head();if(!client_id){notice('Choose the project or client first.');return;}
@@ -1363,6 +1391,6 @@ export function createSuiteUI(ctx){
   adoptFinanceRecord(kind,record,related);
   return kind==='creditnote'?creditOpen(id):paymentOpen(id);
  }
- return {docReview,chat,finance,paintFinance,invalidateInvoicePage,communications,prepareCommunications,paintCommunications,invalidateCommunicationPage,settings,hr,paintPeople,invalidatePeoplePage,button,taxList,taxReturns,prepareTaxArea,paintTaxDue,invalidateTaxCasePage,openTaxReference,myApprovalsCard:()=>myApprovals.card(),ownerMatrixCard:()=>ownerMatrix.card(),tabOf,setTab,reviewImportRows,openFinanceReference,openReference,openInvoiceReference:invoice,kra,incoming,forensic,deadlines};
+ return {docReview,chat,finance,paintFinance,invalidateInvoicePage,communications,prepareCommunications,paintCommunications,invalidateCommunicationPage,settings,hr,paintPeople,invalidatePeoplePage,button,taxList,taxReturns,prepareTaxArea,paintTaxDue,invalidateTaxCasePage,openTaxReference,myApprovalsCard:()=>myApprovals.card(),ownerMatrixCard:()=>taxRoles.leadsCard()+ownerMatrix.card(),rightsCard,paintSettings,tabOf,setTab,reviewImportRows,openFinanceReference,openReference,openInvoiceReference:invoice,kra,incoming,forensic,deadlines};
 }
 

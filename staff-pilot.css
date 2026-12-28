@@ -548,10 +548,19 @@ dialog#editor{border-radius:14px;box-shadow:0 24px 60px rgba(15,23,42,.28)}
 @media(max-width:1100px){.workspace-topbar .header-tools{flex:1 1 100%;justify-content:flex-end}}
 @media(prefers-reduced-motion:reduce){button,.button{transition:none}}
 
-/* Settings tabs and the rights matrix (build 2836) */
+/* Settings: groups on the left, one line per setting, and the rights matrix */
 .settings-panel[hidden]{display:none}
-.settings-tabs{flex-wrap:wrap;margin-bottom:.25rem}
-.settings-tab-about{margin:.25rem 0 1rem}
+.side-layout{display:grid;grid-template-columns:230px minmax(0,1fr);gap:24px;align-items:start;padding:20px;border:1px solid var(--line);border-radius:12px;background:#fff}
+.side-list{position:sticky;top:12px;display:grid;gap:14px}.side-list>label{display:grid;gap:4px;font-size:13px;font-weight:600}.side-list input{width:100%}
+.side-list [role=tablist]{display:grid;gap:2px}.side-list [role=tab]{padding:10px 12px;border:0;border-left:3px solid transparent;border-radius:0 8px 8px 0;background:none;color:var(--text);font-weight:500;text-align:left;box-shadow:none}
+.side-list [role=tab]:hover{background:#f1f7f4}.side-list [role=tab].on{border-left-color:var(--green);background:#eaf3ee;color:var(--green);font-weight:700}
+.side-main{min-width:0}.side-main h2{margin:0 0 4px}.setting-list{margin-top:14px;border-top:1px solid var(--line)}.setting-row{border-bottom:1px solid var(--line)}
+.setting-row>.card{margin:0;padding:12px 4px;border:0;border-radius:0;background:none;box-shadow:none}.setting-row .section-head{display:flex;flex-wrap:nowrap;align-items:center;gap:14px;margin:0}
+.setting-row .section-head>div:first-child{flex:1 1 auto;min-width:0}.setting-row h2{margin:0;font-size:15px}.setting-row p{margin:2px 0 0;font-size:13px}.setting-row .actions,.setting-row .section-head>button{flex:0 0 auto;margin:0}.setting-row .badge{flex:0 0 auto;margin:0}
+.setting-row button.primary{border:1px solid var(--line);background:#fff;color:var(--green)}
+.setting-page>.link{margin:0 0 10px;padding:0}.setting-page>.card{margin:0 0 14px;padding:0;border:0;box-shadow:none}
+@media(max-width:900px){.side-layout{grid-template-columns:minmax(0,1fr);gap:16px;padding:14px}.side-list{position:static}.side-list [role=tablist]{display:flex;flex-wrap:wrap;gap:6px}.side-list [role=tab]{border:1px solid var(--line);border-radius:999px;padding:7px 12px}.side-list [role=tab].on{border-color:var(--green)}}
+@media(max-width:560px){.setting-row .section-head{flex-wrap:wrap}.setting-row .section-head>div:first-child{flex-basis:100%}}
 #rightsTable th.me,#rightsTable td.me{background:rgba(31,111,235,.08)}
 #rightsTable td{vertical-align:top;font-size:.9rem}
 .rights-notes{margin-top:1rem;padding-left:1.2rem}

@@ -4,24 +4,36 @@ const root=path.resolve(import.meta.dirname,'..'),rd=f=>fs.readFileSync(path.joi
 const L=await import('../staff-settings-layout.mjs');
 const button=(a,l,id='',x='')=>`<button type="button" data-su="${a}" data-id="${id}" ${x}>${l}</button>`;
 
-test('every Settings card sits on exactly one tab and none is dropped',()=>{
- const suite=rd('staff-suite.mjs'),m=suite.match(/const pieces=\{([\s\S]*?)\};\n  const active/)[1];
- const keys=[...m.matchAll(/(?:^|[,\n ])([a-zA-Z]+Card|settingsHub):/g)].map(x=>x[1]);
- assert.equal(new Set(keys).size,keys.length);assert.ok(keys.length>=15,'all cards kept: '+keys.length);
- const tabs=new Set(L.SETTINGS_TABS.map(t=>t.code));
- for(const k of keys){assert.ok(tabs.has(L.tabForCard(k)),k);assert.ok(k in L.CARD_TAB,k+' has a named tab');}
- assert.equal(L.tabForCard('aFutureCard'),'records','a card nobody placed still shows, under Records & Audit History');
- assert.match(suite,/staff-settings-layout\.mjs\?v=20261119-settings-v1/);assert.match(rd('staff-pilot.mjs'),/staff-suite\.mjs\?v=20261119-fixes-v1/);
- assert.match(suite,/action==='settings-tab'/);
+const rows=(ids=Object.keys(L.CARD_TAB))=>L.settingRows(ids.map(id=>({id,tab:L.tabForCard(id),html:`<section class="card settings-card" id="${id}"><h2>${id} title</h2></section>`,words:id==='exportProfilesCard'?'p10':''})));
+const view=o=>L.layoutView({rows:rows(),button,...o});
+
+test('six groups, and every setting sits in exactly one of them',()=>{
+ assert.deepEqual(L.SETTINGS_TABS.map(t=>t.label),['Firm','Policies','Accounting & tax','Services & file layouts','Billing & rates','Connections']);
+ const suite=rd('staff-suite.mjs'),block=suite.slice(suite.indexOf('const pieces=['),suite.indexOf('].map(([id,html,words])')),ids=[...block.matchAll(/^   \['(\w+)'/gm)].map(x=>x[1]);
+ assert.deepEqual([...ids].sort(),Object.keys(L.CARD_TAB).sort(),'each placed setting is drawn once');
+ const tabs=new Set(L.SETTINGS_TABS.map(t=>t.code));for(const id of ids)assert.ok(tabs.has(L.tabForCard(id)),id);
+ for(const id of Object.keys(L.PAGE_TITLES))assert.ok(id in L.CARD_TAB,id);
+ assert.equal(L.tabForCard('aFutureCard'),'firm','a setting nobody placed still shows');
+ assert.match(suite,/staff-settings-layout\.mjs\?v=20261228-groups/);assert.match(rd('staff-pilot.mjs'),/staff-suite\.mjs\?v=20261119-fixes-v1/);
 });
-test('the page shows one tab and keeps the others in the page, hidden',()=>{
- const panels=Object.fromEntries(L.SETTINGS_TABS.map(t=>[t.code,`<p>${t.code} body</p>`]));
- const html=L.layoutView({active:'accounting',panels,button});
- for(const t of L.SETTINGS_TABS)assert.match(html,new RegExp(`id="settingsPanel-${t.code}"`));
- assert.equal((html.match(/ hidden>/g)||[]).length,L.SETTINGS_TABS.length-1);
- assert.match(html,/id="settingsPanel-accounting" role="tabpanel">/);
- assert.match(html,/aria-selected="true"/);assert.deepEqual(L.SETTINGS_TABS.map(t=>t.label),['Overview','Firm & Users','Access & Policies','Service Catalogue','Accounting & Tax Rules','Upload & Export Templates','Payroll Configuration','Apps & Channels','Records & Audit History']);assert.match(html,/Settings \u2192 Tax|Settings → Accounting/);
- assert.match(L.layoutView({active:'nonsense',panels,button}),/id="settingsPanel-overview" role="tabpanel">/,'an unknown tab falls back to the overview');
+test('one group is shown at a time, as a list on the left; old addresses still open the right group',()=>{
+ const html=view({active:'accounting'});
+ assert.equal((html.match(/class="settings-panel"/g)||[]).length,6);assert.equal((html.match(/role="tabpanel"[^>]* hidden>/g)||[]).length,5);
+ assert.match(html,/data-id="accounting" aria-selected="true"/);assert.equal((html.match(/id="chartCard"/g)||[]).length,1);
+ for(const [old,now] of [['overview','firm'],['access','policies'],['templates','services'],['payroll','services'],['integrations','connections'],['records','firm'],['nonsense','firm']])assert.equal(L.resolveTab(old),now);
+ assert.match(L.layoutView({active:'connections',rows:[],button}),/Only a Partner can open the settings in this group/);
+});
+test('a setting opens as a page in its group, with a way back',()=>{
+ const html=view({active:'accounting',page:{html:'<p>RULES</p>'}});
+ assert.match(html,/data-suite="settings-tab" data-id="accounting">Back to Accounting &amp; tax<\/button><p>RULES<\/p>/);assert.doesNotMatch(html,/id="chartCard"/);
+});
+test('Find a setting: searches every group and what is kept with the work, and escapes the text',()=>{
+ const all=L.elsewhereRows('PARTNER');assert.equal(L.elsewhereRows('SUPERVISOR').length,0);
+ assert.deepEqual(L.findSettings(rows(),'P10').map(r=>r.id),['exportProfilesCard']);assert.equal(L.findSettings(rows(),'  ').length,0);
+ const html=view({active:'firm',query:'payroll',elsewhere:all});assert.match(html,/id="settingsPanel-firm"[^>]* hidden>/);assert.match(html,/Payroll access log/);assert.match(html,/Compliance &amp; Risk/);
+ const found=L.foundView(rows(),all,'chart',button);assert.match(found,/data-setting="chartCard"/);assert.doesNotMatch(found,/ id="chartCard"/,'no id is repeated');
+ assert.match(L.foundView(rows(),all,'"><script>',button),/No setting matches “&quot;&gt;&lt;script&gt;”/);
+ for(const x of L.ELSEWHERE){assert.ok(x.go.view||x.go.open,x.title);assert.ok(x.where,x.title);}
 });
 test('Who can do what: ranked, a Partner never below a Manager, the viewer is marked',()=>{
  assert.deepEqual(L.ROLE_COLUMNS.map(c=>c[0]),['PARTNER','MANAGER','SUPERVISOR','ASSISTANT','INTERN']);
@@ -44,10 +56,8 @@ test('the rights page says what the server enforces',()=>{
  assert.match(rd('supabase/migrations/20261116250000_partner_rank_tax_rules.sql'),/category_code='PARTNER'/);
  assert.match(rd(fx+'release.json'),/2026-11-19\.2906/);assert.match(rd('staff-pilot.html'),/data-build="2026-11-19\.2906"/);
 });
-test('tabs with nothing to configure say so; every tab has a breadcrumb',()=>{
- const html=L.layoutView({active:'payroll',panels:Object.fromEntries(L.SETTINGS_TABS.map(t=>[t.code,'']) ),button});
- assert.match(html,/Payroll components .* are not configured here yet/);assert.match(html,/does not file on the KRA or eTIMS portals/);
- assert.equal((html.match(/class="muted settings-crumb"/g)||[]).length,L.SETTINGS_TABS.length);
- assert.match(html,/Settings → Upload &amp; Export Templates/);
- const suite=rd('staff-suite.mjs');assert.match(suite,/if\(active==='access'\)panel\+=rightsView/);
+test('the rights list is on Staff & Access, and what left Settings is reachable where the work is',()=>{
+ assert.match(rd('staff-pilot.mjs'),/\['PARTNER','MANAGER'\]\.includes\(role\)\?suite\.rightsCard\(\)/);
+ const suite=rd('staff-suite.mjs');for(const id of ['overviewFeedsCard','starterConfirmCard','dueBacklogCard','toolsCard','referenceCard'])assert.doesNotMatch(suite,new RegExp(`\\['${id}'`),id);
+ assert.match(rd('staff-billing-office.mjs'),/settingsPage=\(\)=>html\('Billing settings'/);assert.doesNotMatch(suite.match(/const financeSections=.*$/m)[0],/Billing settings/);
 });

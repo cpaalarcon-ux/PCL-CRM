@@ -74,7 +74,7 @@ test('settings register: one shared reading of state, feeds, record pages and ch
 
  // Record page: overview checks, configuration, versions and approvals, change history, action bar
  const rr=await act('PARTNER',{action:'settings_record_read',area:'export_profile',record_id:EP});
- assert.equal(rr.record.state,'Active');assert.equal(rr.group,'Upload & Export Templates');
+ assert.equal(rr.record.state,'Active');assert.equal(rr.group,'Services & file layouts');
  assert.deepEqual(rr.versions.filter(v=>v.version>=5).map(v=>[v.version,v.current]),[[6,false],[5,true]],'both new versions of the profile are listed beside the seeded starter, newest first');
  assert.ok(rr.checks.some(c=>c.code==='TEST_FILE'&&!c.ok&&/not tracked/.test(c.message)),'the test-file status says plainly that it is not tracked');
  assert.ok(rr.fields.some(f=>f[0]==='Layout'&&f[1]==='NSSF_MONTHLY_7COL_V1'));

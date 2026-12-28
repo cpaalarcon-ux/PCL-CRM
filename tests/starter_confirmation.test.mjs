@@ -86,9 +86,7 @@ test('UI: card, table by role, form, escaping and wiring',()=>{
  const o=startersView({starters:open,history:[{status:'Withdrawn',rule_key:'excise-duty',confirmed_by_name:'Old',confirmed_on:'2026-10-01',withdrawn_at:'2026-10-05',withdrawn_reason:'Fictional reason'}],partner:true,button});
  assert.match(o,/Unlocked: confirmed in writing by &lt;b&gt;Fictional&lt;\/b&gt; on 2026-11-10/);assert.match(o,/data-suite="starter-withdraw" data-id="c1"/);assert.match(o,/Withdrawn confirmations/);assert.match(o,/Fictional &quot;email&quot;/);
  assert.equal(confirmState(open[0]).startsWith('Unlocked'),true);
- const ui=role=>createStarterConfirmUI({field:()=>'',form:()=>'',modal:()=>{},request:async()=>({}),button,area:()=>'',data:()=>({me:{category_code:role}})});
- assert.match(ui('PARTNER').card(),/Bank starter rules waiting for the Tax Lead/);assert.match(ui('MANAGER').card(),/starterConfirmCard/);for(const r of ['SUPERVISOR','ASSISTANT','INTERN','ADMIN'])assert.equal(ui(r).card(),'');
- const suite=rd('staff-suite.mjs');assert.match(suite,/staff-starter-confirm\.mjs\?v=20261112-resources-v1/);assert.match(suite,/starterConfirmCard:\(\)=>starterConfirm\.card\(\)/);assert.match(suite,/starterConfirm\.handle\(action,id\)/);
+ const suite=rd('staff-suite.mjs');assert.match(suite,/staff-starter-confirm\.mjs\?v=20261112-resources-v1/);assert.match(suite,/starterConfirm\.handle\(action,id\)/);
  assert.match(rd('staff-pilot.mjs'),/staff-suite\.mjs\?v=20261119-fixes-v1/);
  assert.match(rd(fx+'staff-access-control.mjs'),/bank_starter_confirm_\|/);assert.match(rd(fx+'index.ts'),/starterConfirmAction/);
  assert.equal(JSON.parse(rd(fx+'release.json')).build,'2026-11-19.2906');assert.match(rd('staff-pilot.html'),/2026-11-19\.2906/);

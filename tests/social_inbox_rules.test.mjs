@@ -97,7 +97,7 @@ test('Social tab helpers and wiring',()=>{
  assert.doesNotMatch(read('staff-messenger.mjs'),/data-id="social">Social/,'client messages are separate from internal staff chat');
  assert.match(read('staff-messenger.mjs'),/staff-messenger-social\.mjs\?v=20261215-account-form-stability/,'the account form fix bypasses the cached module');
  assert.match(read('staff-suite.mjs'),/Client Inbox/,'staff can open a dedicated client inbox under Communications');
- assert.match(read('staff-settings-layout.mjs'),/appsChannelsCard:'integrations'/,'Apps & Channels has its own Settings entry');
+ assert.match(read('staff-settings-layout.mjs'),/appsChannelsCard:'connections'/,'Apps & Channels has its own Settings entry');
  const sql=read('supabase/migrations/20261230150000_social_inbox_meta.sql');
  assert.doesNotMatch(sql,/GRANT SELECT ON erp_private\.social_accounts TO erp_api/,'token columns are never granted to the API role');
  const acl=read('supabase/migrations/20261231120000_partner_managed_social_access.sql');

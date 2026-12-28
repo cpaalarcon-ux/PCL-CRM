@@ -1,7 +1,7 @@
-// Tax Leads and annual due-date rules (Settings). The rules live in the database (20270126100000_sole_practice_and_tax_leads.sql); this file draws the screen.
+// Tax Leads (Staff & Access) and annual due-date rules (Settings). The rules live in the database (20270126100000_sole_practice_and_tax_leads.sql); this file draws the screen.
 // A Partner names Partners or Managers as Tax Leads, each with their taxes and dates. Managers can read.
 // Nothing on this screen approves a tax rule; approval stays on the tax rules screen, where the database checks this role again.
-import {settingsCard} from './staff-settings-cards.mjs?v=20261112-resources-v1';
+import {settingsCard} from './staff-settings-cards.mjs?v=20261112-resources-v1&groups=1';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const day=v=>v?String(v).slice(0,10):'';
 export const ROLE_NOTE='Any Partner can approve a tax rule. A Manager can approve one only while a Partner has named them here as a Tax Lead for all clients, for the taxes and dates shown. Nobody approves a rule they prepared themselves. A lead named for a single client looks after that client but does not approve tax rules, because a rule applies to every client.';
@@ -28,18 +28,16 @@ export function createTaxRolesUI(ctx){
  const {field,form,modal,request,button,area,select}=ctx,d=()=>ctx.data();
  let cur=null;
  const leaderRole=me=>['PARTNER','MANAGER'].includes(me?.category_code);
- function card(){
-  if(!leaderRole(d().me))return '';
-  return settingsCard({id:'taxRoleCard',title:'Tax Leads and annual due dates',purpose:'Who may approve tax rules, and how the annual KRA due dates are suggested.',audience:'Managers and Partners (only a Partner names a Tax Lead)',actions:button('taxrole-open','Open')});
- }
- async function open(){
-  const data=await request({action:'tax_manager_read'}),partner=d().me?.category_code==='PARTNER';
-  cur=data;
-  modal('Tax Leads and annual due dates',roleView({data,partner,button})+'<h3>Annual due-date rules</h3>'+rulesView({data,partner,button}));
- }
+ const lead=()=>leaderRole(d().me);
+ const leadsCard=()=>lead()?settingsCard({id:'taxLeadsCard',title:'Tax Leads',purpose:'Who may approve tax rules, for which taxes and dates.',audience:'Managers and Partners (only a Partner names a Tax Lead)',actions:button('taxrole-open','Open')}):'';
+ const rulesCard=(state='')=>lead()?settingsCard({id:'annualDueCard',title:'Annual due-date rules',purpose:'How the KRA due date of each annual return is suggested.',audience:'',state,actions:button('taxrole-rules','Open')}):'';
+ async function read(){cur=await request({action:'tax_manager_read'});return {data:cur,partner:d().me?.category_code==='PARTNER',button};}
+ async function open(){modal('Tax Leads',roleView(await read()));}
+ async function openRules(){modal('Annual due-date rules',rulesView(await read()));}
  async function handle(action,id){
   if(!action.startsWith('taxrole-'))return false;
   if(action==='taxrole-open'){await open();return true;}
+  if(action==='taxrole-rules'){await openRules();return true;}
   if(action==='taxrole-assign'){
    const projects=ctx.filtered().projects.map(p=>[p.project_id,`${(d().clients.find(c=>c.client_id===p.client_id)||{}).company_name||''} · ${p.project_name}`]),people=(cur?.candidates||[]).map(m=>[m.staff_id,`${m.full_name} (${m.category_code==='PARTNER'?'Partner':'Manager'})`]);
    const taxes=(cur?.tax_types||[]).map(t=>`<label class="check"><input type="checkbox" name="tax_types" value="${esc(t)}"> ${esc(t)}</label>`).join(' ');
@@ -54,16 +52,16 @@ export function createTaxRolesUI(ctx){
   if(action==='taxrole-rule-set'){
    const r=(cur?.rules||[]).find(x=>x.rule_id===id);if(!r)return true;
    modal('Change the rule · '+(KIND_LABEL[r.tax_kind]||r.tax_kind),form(field('due_month_offset','KRA due date: months after the period end *',String(r.due_month_offset),'number','required min="1" max="12"')+field('external_deadline_day','KRA due date: day of the month (blank = the last day of the month)',r.external_deadline_day==null?'':String(r.external_deadline_day),'number','min="1" max="31"')+field('internal_month_offset','Internal date: months after the period end *',String(r.internal_month_offset),'number','required min="0" max="12"')+field('internal_deadline_day','Internal date: day of the month *',String(r.internal_deadline_day),'number','required min="1" max="31"')+'<p class="info full">Changing a rule withdraws its confirmation. A Partner then records the confirmation with its written source.</p>','Save'),
-    f=>request({action:'annual_due_rule_set',rule_id:id,revision:r.revision,due_month_offset:f.get('due_month_offset'),external_deadline_day:f.get('external_deadline_day'),internal_month_offset:f.get('internal_month_offset'),internal_deadline_day:f.get('internal_deadline_day')}),open);
+    f=>request({action:'annual_due_rule_set',rule_id:id,revision:r.revision,due_month_offset:f.get('due_month_offset'),external_deadline_day:f.get('external_deadline_day'),internal_month_offset:f.get('internal_month_offset'),internal_deadline_day:f.get('internal_deadline_day')}),openRules);
    return true;
   }
   if(action==='taxrole-rule-confirm'){
    const r=(cur?.rules||[]).find(x=>x.rule_id===id);if(!r)return true;
    modal('Record confirmation · '+(KIND_LABEL[r.tax_kind]||r.tax_kind),form(area('source_note','Who confirmed this rule, and where it is written (for example the Tax Lead\'s memo and its date) *','',true),'Record confirmation'),
-    f=>request({action:'annual_due_rule_confirm',rule_id:id,revision:r.revision,source_note:f.get('source_note')}),open);
+    f=>request({action:'annual_due_rule_confirm',rule_id:id,revision:r.revision,source_note:f.get('source_note')}),openRules);
    return true;
   }
   return false;
  }
- return {card,handle,open};
+ return {leadsCard,rulesCard,handle,open};
 }

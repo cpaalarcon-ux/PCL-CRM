@@ -75,9 +75,9 @@ test('configuration fields and versions',()=>{
 
 test('screens: record page has the breadcrumb, status bar, four tabs and the action bar; everything is escaped',()=>{
  const r=R.present(rec('tax_rate','Draft',{label:'<img src=x onerror=alert(1)>',extra:{has_source:false,has_figures:false,tax_type:'VAT'}}),T);
- const d={record:r,area_label:'Tax rules',group:'Accounting & Tax Rules',tab:'accounting',checks:R.checksFor(r,[r],T),actions:R.actionsFor(r,'PARTNER'),fields:R.configurationFields(r),versions:R.versionsOf(r,[r]),history:[{occurred_at:'2026-11-15T10:00:00.000Z',actor:'<b>x</b>',action:'Created',status_before:null,status_after:'Draft',fields:[]}],tax:{parameters:{},source_url:'',source_note:'<script>',legal_citation:'',legal_review_note:''}};
+ const d={record:r,area_label:'Tax rules',group:'Accounting & tax',tab:'accounting',checks:R.checksFor(r,[r],T),actions:R.actionsFor(r,'PARTNER'),fields:R.configurationFields(r),versions:R.versionsOf(r,[r]),history:[{occurred_at:'2026-11-15T10:00:00.000Z',actor:'<b>x</b>',action:'Created',status_before:null,status_after:'Draft',fields:[]}],tax:{parameters:{},source_url:'',source_note:'<script>',legal_citation:'',legal_review_note:''}};
  const html=F.recordView(d,'overview');
- assert.match(html,/Settings → Accounting &amp; Tax Rules → Tax rules/);assert.match(html,/id="recordStatus"/);
+ assert.match(html,/Settings → Accounting &amp; tax → Tax rules/);assert.match(html,/id="recordStatus"/);
  for(const [c,l] of F.RECORD_TABS)assert.match(html,new RegExp(`data-id="${c}"[^>]*>${l.replace('&','&amp;')}<`));
  assert.deepEqual(F.RECORD_TABS.map(x=>x[1]),['Overview','Configuration','Versions & Approvals','Change History']);
  assert.match(html,/id="recordActions"/);assert.match(html,/data-suite="rate-approve"[^>]*class="primary"|class="primary"/);assert.match(html,/Save draft, Validate and Submit for review are the buttons inside each editor/);
@@ -107,12 +107,12 @@ test('Configure this setting: statutory blockers name the setting, and the retur
  const panel=S.resultPanel({issues:['No published export profile is in force for this return and month.']},esc);
  assert.match(panel,/data-suite="configure-go" data-id="export_profile::the statutory file"/);assert.match(panel,/Configure this setting \(export profile\)/);
  assert.doesNotMatch(S.resultPanel({issues:['A line has no calculation']},esc),/configure-go/);
- const p=F.parseConfigure('export_profile::the statutory file');assert.equal(p.from,'the statutory file');assert.equal(p.target.tab,'templates');assert.equal(F.parseConfigure('nonsense::x').target,null);
- const bar=F.returnBar({label:'the statutory file',where:'Settings → Upload & Export Templates'});assert.match(bar,/id="configureReturn"/);assert.match(bar,/data-suite="configure-return"/);assert.match(bar,/Return to the statutory file/);assert.equal(F.returnBar(null),'');
- assert.match(rd(fx+'statutory-file-rules.mjs'),/Settings, Upload & Export Templates/);
+ const p=F.parseConfigure('export_profile::the statutory file');assert.equal(p.from,'the statutory file');assert.equal(p.target.tab,'services');assert.equal(F.parseConfigure('nonsense::x').target,null);
+ const bar=F.returnBar({label:'the statutory file',where:'Settings → Services & file layouts'});assert.match(bar,/id="configureReturn"/);assert.match(bar,/data-suite="configure-return"/);assert.match(bar,/Return to the statutory file/);assert.equal(F.returnBar(null),'');
+ assert.match(rd(fx+'statutory-file-rules.mjs'),/Settings, Services & file layouts/);
  const suite=rd('staff-suite.mjs'),pilot=rd('staff-pilot.mjs');
- assert.match(suite,/createSettingsFrameUI\(\{\.\.\.ctx,setSettingsTab/);assert.match(suite,/if\(frame\.open\(\)\)return frame\.bar\(\)\+frame\.page\(\)/);assert.match(suite,/await frame\.handle\(action,id\)/);assert.match(suite,/overviewFeedsCard:\(\)=>frame\.card\(\)/);
- assert.match(pilot,/navigate:next=>navigateWorkspace\(next\)/);assert.match(pilot,/goHash:h=>/);assert.match(pilot,/currentHash:\(\)=>location\.hash/);
+ assert.match(suite,/createSettingsFrameUI\(\{\.\.\.ctx,setSettingsTab/);assert.match(suite,/if\(frame\.open\(\)\)return frame\.bar\(\)\+frame\.page\(\)/);assert.match(suite,/await frame\.handle\(action,id\)/);assert.match(rd('staff-my-approvals.mjs'),/btn\('settings-activity'/,'the checks and recent changes open from Home, My approvals');
+ assert.match(pilot,/navigate:\(next,tab\)=>tab\?moveWorkspace\(/);assert.match(pilot,/goHash:h=>/);assert.match(pilot,/currentHash:\(\)=>location\.hash/);
  assert.match(rd('staff-settings-frame.mjs'),/ctx\.goHash\(h\|\|'#view=home'\)/);assert.match(rd('staff-settings-frame.mjs'),/await ctx\.navigate\('firms'\)/);
 });
 

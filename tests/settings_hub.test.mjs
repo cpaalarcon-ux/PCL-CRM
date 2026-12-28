@@ -4,9 +4,9 @@ import test from 'node:test';import assert from 'node:assert/strict';import fs f
 const require=createRequire(import.meta.url),{PGlite}=require(require.resolve('@electric-sql/pglite',{paths:[process.env.PCL_TEST_MODULES||process.cwd()]}));
 const root=path.resolve(import.meta.dirname,'..'),rd=f=>fs.readFileSync(path.join(root,f),'utf8');
 const fx='supabase/functions/staff-workspace-v12/';
-const {buildHub,searchSections,SECTIONS,OWNER_NOTE,COMPUTED_KEYS}=await import('../'+fx+'settings-hub-rules.mjs');
+const {buildHub,SECTIONS,OWNER_NOTE,COMPUTED_KEYS}=await import('../'+fx+'settings-hub-rules.mjs');
 const {settingsHubAction}=await import('../'+fx+'settings-hub-actions.ts');
-const {waitingView,tableView,hubView,createSettingsHubUI}=await import('../staff-settings-hub.mjs');
+const {stateBadge,createSettingsHubUI}=await import('../staff-settings-hub.mjs');
 const esc=s=>String(s??'');
 const id=()=>crypto.randomUUID(),db=new PGlite(),actors={},F=id();
 const tx=async(parts,...v)=>{const sql=parts.reduce((s,p,i)=>s+p+(i<v.length?'$'+(i+1):''),'');return (await db.query(sql,v)).rows;};
@@ -23,7 +23,6 @@ test('pure: every section is listed once, owners are labelled as suggestions, no
  assert.deepEqual(h.waiting.map(s=>s.key),['approve_chart']);assert.equal(h.defaults,3,'only defaults, not approvals, are added up');
  assert.equal(h.note,OWNER_NOTE);
  assert.deepEqual(buildHub([]).waiting,[]);assert.equal(buildHub(null).defaults,0);
- assert.ok(searchSections(h.sections,'DEADLINE').some(s=>s.key==='deadline_windows'));assert.equal(searchSections(h.sections,'zzzz').length,0);assert.equal(searchSections(h.sections,'  ').length,h.sections.length);
 });
 
 test('server action: only Partners and Managers, and other actions pass through',async()=>{
@@ -76,17 +75,16 @@ test('access: the action belongs to the settings area, which is for Managers and
  for(const f of [fx+'settings-hub-rules.mjs','staff-settings-hub-rules.mjs'])assert.equal(rd(f),rd(fx+'settings-hub-rules.mjs'),'the two copies of the rules are identical');
 });
 
-test('UI: hub view, waiting list, search, escaping, roles, wiring and build label',()=>{
- const h=buildHub([{section_key:'approve_policies',pending:2,total:6},{section_key:'licences',pending:1,total:4}]);
- const v=hubView(h,'');assert.match(v,/Settings hub/);assert.match(v,/suggestions/);assert.match(v,/<b>1<\/b> setting is still a default/);assert.match(v,/Needs approval \(2\)/);assert.match(v,/id="hubSearch"/);assert.match(v,/id="hubTable"/);assert.match(v,/Defaults awaiting confirmation/);
- assert.match(hubView(buildHub([]),''),/Nothing is waiting for approval/);
- assert.match(tableView([]),/No settings section matches/);
- assert.match(hubView(h,'"><script>'),/value="&quot;&gt;&lt;script&gt;"/,'the search text is escaped');
- assert.doesNotMatch(v,/forensic/i);
- const ui=(role,req)=>createSettingsHubUI({request:req,render(){},data:()=>({me:{category_code:role}})});
- assert.equal(ui('SUPERVISOR',async()=>({})).card(),'');assert.equal(ui('ADMIN',async()=>({})).card(),'');
- assert.match(ui('PARTNER',async()=>h).card(),/Loading/);
- const suite=rd('staff-suite.mjs');assert.match(suite,/createSettingsHubUI/);assert.match(suite,/settingsHub:\(\)=>settingsHub\.card\(\),referenceCard:\(\)=>settingsCard\(\{id:'referenceCard',title:'Reference documents/);
+test('UI: a line shows how many values are still a default or wait for approval, and only to leaders',async()=>{
+ const h=buildHub([{section_key:'approve_policies',pending:2,total:6},{section_key:'licences',pending:0,total:4}]),by=k=>h.sections.find(s=>s.key===k);
+ assert.match(stateBadge(by('approve_policies')),/badge warn">2 to sign/);assert.match(stateBadge(by('licences')),/badge ok">Up to date/);assert.equal(stateBadge(by('kyc_rules')),'');assert.equal(stateBadge(undefined),'');
+ assert.match(stateBadge({pending:1,total:1,status:'<b>'}),/&lt;b&gt;/);
+ let asked=0,drawn=0;const ui=role=>createSettingsHubUI({request:async()=>{asked++;return h;},render(){drawn++;},data:()=>({me:{category_code:role}})});
+ for(const r of ['SUPERVISOR','ASSISTANT','INTERN','ADMIN'])assert.equal(ui(r).state('approve_policies'),'');
+ await new Promise(r=>setTimeout(r));assert.equal(asked,0);
+ const p=ui('PARTNER');assert.equal(p.state('approve_policies'),'');assert.equal(p.state('licences'),'');await new Promise(r=>setTimeout(r));
+ assert.equal(asked,1,'read once');assert.equal(drawn,1);assert.match(p.state('approve_policies'),/2 to sign/);assert.equal(p.state(undefined),'');
+ const suite=rd('staff-suite.mjs');assert.match(suite,/createSettingsHubUI/);
  assert.match(rd('staff-pilot.mjs'),/staff-suite\.mjs\?v=20261119-fixes-v1/);assert.match(suite,/staff-settings-hub\.mjs\?v=20261117-actions-v1/);
  assert.equal(JSON.parse(rd(fx+'release.json')).build,'2026-11-19.2906');assert.match(rd('staff-pilot.html'),/2026-11-19\.2906/);
  const mig=rd('supabase/migrations/20261111050000_settings_hub.sql');assert.doesNotMatch(mig,/forensic/i);assert.match(mig,/REVOKE EXECUTE ON FUNCTION erp_private\.settings_hub\(\) FROM PUBLIC,anon,authenticated,service_role;/);assert.match(mig,/GRANT EXECUTE ON FUNCTION erp_private\.settings_hub\(\) TO erp_api;/);
