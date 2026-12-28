@@ -34,7 +34,7 @@ import {createToolsUI,calendarDays} from './staff-tools.mjs?v=20261116-tools-v1&
 import {createRolloverUI} from './staff-rollover.mjs?v=20261116-roll-v1';
 import {createTaxRolesUI} from './staff-tax-roles.mjs?v=20261227-leads-v1&groups=1';
 import {settingsCard} from './staff-settings-cards.mjs?v=20261112-resources-v1&groups=1';
-import {resolveTab,tabForCard,CARD_HUB_KEY,PAGE_TITLES,ELSEWHERE,settingRows,elsewhereRows,layoutView,bindSettingsPage,rightsView} from './staff-settings-layout.mjs?v=20261228-groups';
+import {resolveTab,tabForCard,CARD_HUB_KEY,PAGE_TITLES,ELSEWHERE,settingRows,elsewhereRows,layoutView,bindSettingsPage,rightsView} from './staff-settings-layout.mjs?v=20261228-groups&letters=1';
 import {createAuditRulesUI} from './staff-settings-audit-rules.mjs?v=20261228-groups';
 import {createSettingsFrameUI} from './staff-settings-frame.mjs?v=20261118-approval-board-v1&groups=1';
 import {createStatementReviewUI} from './staff-statement-review.mjs?v=20261118-approval-board-v1&bulk=20261122-v1';
