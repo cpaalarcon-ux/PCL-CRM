@@ -56,6 +56,16 @@ test('standard pairs map from the approved charts; every line of a run is accoun
  await assert.rejects(()=>paged({run_id:one.run_id}),/has finished/,'a finished run is never added to');
  await assert.rejects(()=>tx`delete from erp_private.mapping_run_lines where run_id=${one.run_id}`);
 
+ // 2b. A credit note of the year before the opening balances never stops the rest of the run: waiting for a decision it is an exception, approved it is no longer an unmapped line (20270306100000).
+ await mk('PRIOR','EXP08','62500',-80);await mk('AFTER','EXP08','62500',90);const old=await get('PRIOR'),adj=id();
+ await tx`insert into erp_private.prior_period_adjustments(adjustment_id,client_id,project_id,row_id,voucher_ref,original_invoice,original_invoice_date,opening_date,treatment,net_in_opening_tb,reason,proposed_by) values(${adj},${C},${P},${old.row_id},'SP-PRIOR','OLD-1','2025-11-04','2026-01-01','ALREADY_IN_OPENING_TB',true,'Fictional: already in the opening balances',${actors.MANAGER.staff_id})`;
+ const waiting=await paged();assert.equal(waiting.mapped,1);assert.equal((await get('AFTER')).account_code,'62500');assert.equal((await get('PRIOR')).account_code,null);assert.equal((await get('PRIOR')).review_details.auto_map_note.code,'PRIOR_YEAR_WAITING');
+ const settled=()=>as('ASSISTANT',()=>tx`select erp_private.prior_year_settled(${old.row_id}) s`).then(r=>r[0].s);assert.equal(await settled(),false);
+ await tx`update erp_private.prior_period_adjustments set status='APPROVED',decided_by=${actors.PARTNER.staff_id},decided_at=now(),decision_reason='Fictional: agreed to the opening balances' where adjustment_id=${adj}`;
+ assert.equal(await settled(),true);await paged();
+ const without=(await auto('ASSISTANT',{action:'workbook_mapping_runs'})).runs[0];assert.deepEqual([without.opening_lines,without.closing_lines,without.line_difference].map(Number),[4,4,0]);
+ await assert.rejects(()=>as('MANAGER',()=>tx`update erp_private.workbook_rows set route=2,category_code='EXP08',account_code='62500' where row_id=${old.row_id}`),/before the opening balances/,'the refusal itself is unchanged');
+
  // 3. A line waiting for valuation cannot be posted, by any route, until the method is set and fits.
  const per=(await tx`insert into erp_private.ledger_periods(project_id,client_id,handling_firm_id,starts_on,ends_on,entity_type,entity_evidence,created_by) values(${P},${C},${F},'2026-01-01','2026-12-31','Limited company','Fictional evidence',${actors.MANAGER.staff_id}) returning period_id`)[0];
  const journal=(await tx`insert into erp_private.ledger_journals(period_id,project_id,kind,journal_date,reference,evidence,prepared_by,last_prepared_by) values(${per.period_id},${P},'Purchases','2026-09-10','SP-1','Fictional supporting evidence',${actors.MANAGER.staff_id},${actors.MANAGER.staff_id}) returning journal_id`)[0].journal_id;
@@ -80,7 +90,7 @@ test('standard pairs map from the approved charts; every line of a run is accoun
  assert.ok((await tx`select done_at from erp_private.stock_method_tasks`)[0].done_at,'finished by itself once the method fits');
 
  // 4. A client can opt out of a standard pair, and a withdrawn approval does not come back through the charts.
- const list=await fr('MANAGER',{action:'routing_map_firm_client',client_id:C});assert.ok(list.standard.some(x=>x.routing_code==='EXP08'&&x.item_code==='62500'&&x.rows===1));
+ const list=await fr('MANAGER',{action:'routing_map_firm_client',client_id:C});assert.ok(list.standard.some(x=>x.routing_code==='EXP08'&&x.item_code==='62500'&&x.rows===3));
  await assert.rejects(()=>fr('MANAGER',{action:'routing_map_firm_except',client_id:C,routing_code:'EXP08',item_code:'50000',effective_from:'2026-01-01',reason:'Not a pair this client uses'}),/does not use/);
  await fr('MANAGER',{action:'routing_map_firm_except',client_id:C,routing_code:'EXP08',item_code:'62500',effective_from:'2026-01-01',reason:'Bank charges are recharged for this client'});
  await mk('OUT','EXP08','62500');assert.equal((await paged()).mapped,0);assert.equal((await get('OUT')).account_code,null);
