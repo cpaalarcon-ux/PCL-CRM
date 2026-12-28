@@ -45,14 +45,14 @@ const LAST=1002,ROUTE={1:'Inventory',2:'Expense',3:'PPE'};
 const colName=n=>String.fromCharCode(64+n);
 // accounts: [{code,name,category_code,route}] of the active chart. The two code lists feed the drop-downs.
 // filled: {label,sheets:{'16%':[{heading:value}],…}} puts lines on the sheets already, with the two code columns empty or suggested (weekly eTIMS update).
-const LEVEL_FILL={High:LIGHT_GREEN,Check:YELLOW,None:LIGHT_RED},CONFIDENCE={High:'High',Check:'Check it',None:'No suggestion'};
+const LEVEL_FILL={High:LIGHT_GREEN,Strong:YELLOW,Check:YELLOW,None:LIGHT_RED},CONFIDENCE={High:'High, reviewed',Strong:'Strong, not reviewed',Check:'Check this line',None:'No suggestion'};
 function purchaseBook(book,months,client,accounts,filled=null){
  const suggested=Object.values(filled?.sheets||{}).flat().filter(l=>l._suggestion);
  const last=Math.max(LAST,...Object.values(filled?.sheets||{}).map(r=>r.length+202));
  const codes=[...accounts].filter(a=>a.category_code).sort((a,b)=>String(a.category_code).localeCompare(String(b.category_code))||String(a.code).localeCompare(String(b.code)));
  const groups=[...new Set(codes.map(a=>a.category_code))];
  for(const rate of SALES_CATEGORIES){
-  const taxed=rate==='16%'||rate==='8%',heads=PURCHASE_HEADS.filter(h=>taxed||!['VAT AMOUNT','CUSTOM ENTRY NUMBER'].includes(h)).concat(suggested.length?['NEXUS NOTE']:[]),s=book.addWorksheet(rate),at=h=>colName(heads.indexOf(h)+1);
+  const taxed=rate==='16%'||rate==='8%',heads=PURCHASE_HEADS.filter(h=>taxed||!['VAT AMOUNT','CUSTOM ENTRY NUMBER'].includes(h)).concat(suggested.length?['NEXUS NOTE','NEXUS REF']:[]),s=book.addWorksheet(rate),at=h=>colName(heads.indexOf(h)+1);
   s.addRow([client?clientLine(client,months,filled?.label):'PERIOD (type the month, for example MARCH, or the week, for example WEEK 1 MARCH)']).getCell(1).font={name:'Arial',size:10,bold:true};
   s.addRow(heads).eachCell(heading);s.getRow(2).height=30;
   heads.forEach((h,i)=>{const c=s.getColumn(i+1);c.width=WIDTHS[h]||17;c.numFmt=['TAXABLE VALUE','VAT AMOUNT'].includes(h)?'#,##0.00':h.endsWith('DATE')?'dd/mm/yyyy':'@';});
@@ -65,7 +65,7 @@ function purchaseBook(book,months,client,accounts,filled=null){
  }
  readFirst(book,'Purchases, four-sheet layout',[
   ...(filled?[['This file','Made by Nexus from the eTIMS export. It holds only the invoices Nexus did not have for this client. '+(suggested.length?'Check the ROUTING CODE and T.B CODE cells, fill the empty ones,':'Fill the yellow ROUTING CODE and T.B CODE cells,')+' correct the description where it helps, and upload the file in the same task. Do not paste other lines into it.']]:[]),
-  ...(suggested.length?[['Suggested codes','Green: strong history for this supplier. Yellow: check it. Red: no suggestion, choose the codes. The NEXUS NOTE column says the same in words, and the Mapping suggestions sheet gives the reason for each line. You can change any code. A suggestion is not an approval.']]:[]),
+  ...(suggested.length?[['Suggested codes','Green: reviewed history for this supplier. Yellow: strong history nobody has reviewed yet, or a line to check. Red: no suggestion, choose the codes or leave both cells empty to carry the line as an exception. The NEXUS NOTE column says the same in words, and the Mapping suggestions sheet gives the reason for each line. You can change any code. A suggestion is not an approval.'],['After the upload','Nexus compares this file with its own copy. Only the codes and the description may change. Keep the NEXUS REF column. You then confirm the yellow codes you kept: once for each supplier with strong history, and line by line for the rest.']]:[]),
   ['Use','One sheet for each VAT category: 16%, 8%, 0% and Exempt. Fill the sheets that have purchases and leave the others empty. The ERP takes the VAT category from the sheet name.'],
   ['Rows 1 and 2','Row 1 names the client and the period. Row 2 holds the headings: do not change them. Purchases start on row 3.'],
   ['Description','Say what was bought, for example cement or office rent. "eTIMS purchases" says only where the invoice came from.'],
@@ -79,9 +79,9 @@ function purchaseBook(book,months,client,accounts,filled=null){
  if(suggested.length){
   const m=book.addWorksheet('Mapping suggestions'),nameOf=new Map(codes.map(a=>[String(a.code),a.name]));
   m.addRow(['For information only. The upload does not read this sheet.']).getCell(1).font={name:'Arial',size:10,bold:true};
-  m.addRow(['VAT category','Supplier','Invoice','Net amount','Suggested routing code','Suggested T.B code','Account name','Confidence','Reason']).eachCell(heading);
-  for(const l of suggested){const x=l._suggestion,row=m.addRow([x.rate,l['NAME OF SUPPLIER'],l['INVOICE NO.'],l['TAXABLE VALUE'],x.routing||null,x.code||null,x.code?nameOf.get(String(x.code))||null:null,CONFIDENCE[x.level],x.reason]);row.getCell(8).fill=fill(LEVEL_FILL[x.level]);row.getCell(9).alignment={wrapText:true,vertical:'top'};}
-  m.columns=[14,34,22,16,14,14,34,16,80].map(width=>({width}));m.getColumn(4).numFmt='#,##0.00';m.views=[{state:'frozen',ySplit:2}];
+  m.addRow(['Reference','VAT category','Supplier','Invoice','Net amount','Suggested routing code','Suggested T.B code','Account name','Confidence','Evidence basis','Reason']).eachCell(heading);
+  for(const l of suggested){const x=l._suggestion,row=m.addRow([l['NEXUS REF']||null,x.rate,l['NAME OF SUPPLIER'],l['INVOICE NO.'],l['TAXABLE VALUE'],x.routing||null,x.code||null,x.code?nameOf.get(String(x.code))||null:null,CONFIDENCE[x.level],x.basis||null,x.reason]);row.getCell(9).fill=fill(LEVEL_FILL[x.level]);row.getCell(11).alignment={wrapText:true,vertical:'top'};}
+  m.columns=[18,14,34,22,16,14,14,34,20,22,80].map(width=>({width}));m.getColumn(5).numFmt='#,##0.00';m.views=[{state:'frozen',ySplit:2}];
  }
  const s=book.addWorksheet('ERP account codes');s.addRow(['ERP TB item code','Account name','ERP routing code','Mapping route',null,'Routing codes']).eachCell(heading);
  codes.forEach((a,i)=>s.addRow([String(a.code),a.name,a.category_code,ROUTE[Number(a.route)]||'',null,groups[i]||null]));

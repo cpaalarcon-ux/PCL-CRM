@@ -1,21 +1,22 @@
 import ExcelJS from 'exceljs';
 import {fail,text,uuid,choice} from './validation.mjs';
+import {excelValue} from './workspace-rules.mjs';
 import {readSourceSheet} from './source-reader.mjs';
 import {sheetValues} from './workbook-templates.mjs';
 import {detectImportProfile} from './import-profiles.mjs';
-import {purchaseUploadProfile,purchaseUploadRows} from './purchase-upload.mjs';
+import {purchaseUploadProfile,purchaseUploadRows,purchaseUploadRates,assertTemplateClient} from './purchase-upload.mjs';
 import {matchingPurchases} from './workbook-actions.ts';
 import {assertSupportedPeriod} from './supported-period.ts';
 import {buildPeriodTemplate} from './period-template-build.mjs';
 import {chartResolver} from './client-chart.ts';
 import {loadBlocks,isBlocked} from './purchase-history.ts';
 import {stockAccountClosed} from './no-stock-rules.mjs';
-import {buildHistory,trackRecord,suggestCode} from './code-prefill-rules.mjs';
+import {MODES,PREFILL_RULES,buildHistory,trackRecord,suggestCode,compareReturn,confirmReturn} from './code-prefill-rules.mjs';
 import {DECISIONS,HELD,annualWarnings,classify,coverage,goesIn,monthState,oldVat,pairIdentity,readLine,sectionValues,shortMonth,suppliersToChoose,templateLines} from './etims-week-rules.mjs';
 // Weekly eTIMS update: the export goes in under the client's week, Nexus says what it already has, staff decide the matches, and a template with only the missing invoices comes out.
 // It never adds, posts or approves a purchase. The filled template goes through the normal purchase upload, with all its checks. The database functions
 // (20270202100000_etims_week_update.sql and 20270203100000_etims_vat_and_annual.sql) hold the rules and re-check who is calling.
-const ACTIONS=['etims_week_read','etims_week_check','etims_week_template','etims_week_filled','etims_week_resolve','etims_week_approve'];
+const ACTIONS=['etims_week_read','etims_week_check','etims_week_template','etims_week_filled','etims_week_resolve','etims_week_approve','etims_week_suggestions'];
 const SHOWN=200;
 async function windowOf(tx:any,task:string){
  const w=(await tx`select w.project_id,w.work_period_id,w.kind,w.week_no,w.starts::text,w.ends::text,w.month_start::text,w.month_end::text,w.open,w.why,w.alone,p.client_id,p.handling_firm_id,c.company_name,c.kra_pin,c.year_end_month,c.year_end_day,(now() at time zone 'Africa/Nairobi')::date::text today
@@ -96,19 +97,77 @@ async function result(tx:any,w:any,task:string,documentId:string,found:any,windo
   record_month:window.start.slice(0,7),old_vat:oldVat(list,window.start,w.kind!=='Income tax'),missing:w.open?[]:list.filter((l:any)=>goesIn(l)).slice(0,SHOWN).map(small),year,warnings:w.kind==='Income tax'?await noted(tx,run,year):[],
   wrong_client:elsewhere>=5&&elsewhere*2>compared};
 }
-// Suggested codes for the lines that go into the template: this client's own supplier history, limited to accounts the upload would accept on the invoice date.
-export async function codeSuggester(tx:any,w:any,list:any[],accounts:any[]){
- const lines=list.filter((l:any)=>goesIn(l,true)),first=lines.map((l:any)=>l.date).sort()[0];if(!first)return ()=>null;
- const from=`${Number(first.slice(0,4))-1}${first.slice(4)}`,rows=await tx`select pin,invoice,code,at::text,amount,kept from erp_private.etims_code_history(${w.client_id}::uuid,${from}::date)`;
- const history=buildHistory(rows),track=trackRecord(history),pins=[...new Set(lines.map((l:any)=>l.pin))].filter((p:any)=>!history.byPin.has(p));
- const hints=new Map<string,string>(pins.length?(await tx`select pin,code from erp_private.etims_firm_hints(${w.project_id}::uuid,${tx.array(pins)}::text[])`).map((r:any)=>[r.pin,r.code]):[]);
- const byCode=new Map(accounts.map((x:any)=>[String(x.code),x])),chartAt=await chartResolver(tx,w.client_id),blocks=await loadBlocks(tx,w.client_id),activities=await tx`select * from erp_private.client_activities where client_id=${w.client_id} order by effective_from`;
+// Whether a code can be used for this client on a date: the master chart, the client's approved chart, the no-stock rule and the supplier's blocked codes.
+// It runs when the template is made and again when the filled file comes back.
+async function codeChecks(tx:any,w:any){
+ const accounts=await tx`select code,name,route,category_code from erp_private.account_catalog where status='Active' and not is_legacy and route in (1,2,3) order by category_code,code`,byCode=new Map(accounts.map((x:any)=>[String(x.code),x]));
+ const chartAt=await chartResolver(tx,w.client_id),blocks=await loadBlocks(tx,w.client_id),activities=await tx`select * from erp_private.client_activities where client_id=${w.client_id} order by effective_from`;
  const refuse=(code:string,at:string,pin:string)=>{
   const x:any=byCode.get(code),chart=chartAt(at);
   return !x?'it is not an active purchase account.':chart&&!chart.codes.has(code)?'it is not in the client\'s approved chart for this date.'
    :stockAccountClosed(x,activities,at)?'the client holds no stock.':isBlocked(blocks,{normalized:{party_pin:pin}},code,at)?'a Manager or Partner stopped this code for this supplier.':null;
  };
- return (l:any)=>{const s:any=suggestCode(l,history,{refuse,track,hints});if(s.code&&!chartAt(l.date)){s.level='Check';s.reason+=' No approved chart of accounts covers this date.';}return {...s,routing:s.code?(byCode.get(s.code) as any).category_code:null};};
+ const day=(v:any)=>v instanceof Date?v.toISOString().slice(0,10):String(v).slice(0,10),starts=[...new Set(activities.map((x:any)=>day(x.effective_from)))].sort() as string[];
+ // The first recorded activities are the starting point, not a change.
+ const changedAt=(at:string)=>starts.slice(1).filter(d=>d<=at).at(-1)||null;
+ return {accounts,byCode,chartAt,refuse,changedAt,pairOk:(routing:string,code:string)=>String((byCode.get(code) as any)?.category_code||'').toUpperCase()===routing.toUpperCase()};
+}
+const modeOf=async(tx:any,w:any)=>(await tx`select mode,reason,set_by_name,set_at from erp_private.etims_prefill_mode(${w.project_id}::uuid)`)[0]||{mode:'Normal'};
+// Suggested codes for the lines that go into the template, from this client's own supplier history.
+export async function codeSuggester(tx:any,w:any,list:any[],checks:any,mode:string){
+ const lines=list.filter((l:any)=>goesIn(l,true)),first=lines.map((l:any)=>l.date).sort()[0];if(!first)return ()=>null;
+ const from=`${Number(first.slice(0,4))-1}${first.slice(4)}`,rows=mode==='Off'?[]:await tx`select pin,invoice,code,at::text,amount,original,state from erp_private.etims_code_history(${w.project_id}::uuid,${from}::date)`;
+ const history=buildHistory(rows),track=trackRecord(history),pins=mode==='Off'?[]:[...new Set(lines.map((l:any)=>l.pin))].filter((p:any)=>!history.byPin.has(p));
+ const hints=new Map<string,string>(pins.length?(await tx`select pin,code from erp_private.etims_firm_hints(${w.project_id}::uuid,${tx.array(pins)}::text[])`).map((r:any)=>[r.pin,r.code]):[]);
+ return (l:any)=>{const s:any=suggestCode(l,history,{refuse:checks.refuse,changedAt:checks.changedAt,track,hints,mode});if(s.code&&!checks.chartAt(l.date)){s.level='Check';s.reason+=' No approved chart of accounts covers this date.';}return {...s,routing:s.code?checks.byCode.get(s.code).category_code:null};};
+}
+// The filled template as it came back, read by its headings. The reference column only points to Nexus's own copy of the line; nothing in the file is trusted.
+async function readFilled(tx:any,w:any,documentId:string,storage:any){
+ const d=(await tx`select file_name,object_key,file_removed_at from erp_private.documents where document_id=${documentId} and project_id=${w.project_id} and deleted_at is null and archived_at is null`)[0];
+ if(!d)fail(403,'Upload the filled template in this client\'s task first.');
+ const stored=d.file_removed_at?null:await storage.download(d.object_key);if(!stored||stored.error||!stored.data)fail(404,'The stored file is unavailable. Upload it again.');
+ const bytes=new Uint8Array(await stored.data.arrayBuffer()),first:any=await readSourceSheet(bytes,d.file_name,null,{preferPurchases:true}),rows:any[]=[];
+ for(const rate of purchaseUploadRates){
+  const info=first.sheets.find((s:any)=>s.name===rate&&!s.unsupported);if(!info)continue;
+  const sheet=first.sheet.name===rate?first.sheet:(await readSourceSheet(bytes,d.file_name,rate) as any).sheet,profile:any=purchaseUploadProfile(sheet);
+  if(profile?.amounts!=='net-template')fail(400,`Sheet ${rate} is not the template from Nexus. Download the template again and fill in the codes there.`);
+  assertTemplateClient(sheet,profile.header_row,w.kra_pin);
+  let at=0;for(let c=1;c<=Math.min(sheet.columnCount,30);c++)if(String(excelValue(sheet.getRow(profile.header_row).getCell(c).value)??'').trim().toUpperCase()==='NEXUS REF')at=c;
+  for(const r of purchaseUploadRows(sheet,profile).rows){
+   const l:any=readLine({sheet:rate,source_row:r.source_row,values:r.values,rate}),code=(i:number)=>String(r.values[i]??'').trim().toUpperCase();
+   rows.push({ref:at?String(excelValue(sheet.getRow(r.source_row).getCell(at).value)??'').trim().toUpperCase():'',rate,pin:l.pin,invoice:l.invoice,date:l.date,net:l.net,vat:l.vat,original:l.original_invoice,routing:code(12),code:code(13)});
+  }
+ }
+ if(!rows.length)fail(400,'No purchase lines were found in this file. Upload the template from Nexus with the codes filled in.');
+ return rows;
+}
+// The kept copy the file belongs to: the one its references name, otherwise the last template of this task. null for a template made before copies were kept.
+async function keptTemplate(tx:any,task:string,rows:any[]){
+ const refs=[...new Set(rows.map((r:any)=>r.ref.split('-')[0]).filter((x:string)=>/^[0-9A-F]{10}$/.test(x)))];
+ if(refs.length>1)fail(400,'This file mixes lines of different templates. Upload each template on its own.');
+ const named=refs.length?(await tx`select t.*,r.task_id from erp_private.etims_templates t join erp_private.etims_week_runs r using(run_id) where t.ref=${refs[0]}`)[0]:null;
+ if(refs.length&&(!named||named.task_id!==task))fail(400,'This template was made for another task. Upload it in the task it was downloaded from.');
+ const t=named||(await tx`select t.*,r.task_id from erp_private.etims_templates t join erp_private.etims_week_runs r using(run_id) where r.task_id=${task} order by t.created_at desc limit 1`)[0];
+ if(!t)return null;
+ const cents=(v:any)=>Math.round(Number(v)*100),lines=(await tx`select line_no,supplier_pin,supplier,invoice_ref,vat_rate,invoice_date::text,net,vat,original_invoice,account_code,level,basis,reason from erp_private.etims_template_lines where template_id=${t.template_id} order by line_no`)
+  .map((l:any)=>({line_no:l.line_no,pin:l.supplier_pin,supplier:l.supplier,invoice:l.invoice_ref,rate:l.vat_rate,date:l.invoice_date,net:cents(l.net),vat:cents(l.vat),original:l.original_invoice,code:l.account_code,level:l.level,basis:l.basis,reason:l.reason}));
+ return {...t,lines};
+}
+async function filled(tx:any,w:any,task:string,p:any,storage:any){
+ const documentId=uuid(p.document_id),rows=await readFilled(tx,w,documentId,storage),t=await keptTemplate(tx,task,rows),checked=p.codes_checked===true;
+ if(!t){
+  if(!checked)return {ok:true,done:false,review:null};
+  await tx`select erp_private.etims_week_log(${uuid(p.run_id)}::uuid,'FILLED_TEMPLATE_UPLOADED',${tx.json({document_id:documentId,codes_checked:true})}::jsonb)`;return {ok:true,done:true};
+ }
+ const checks=await codeChecks(tx,w),r:any=compareReturn(t.ref,t.lines,rows,checks);
+ if(!checked)return {ok:true,done:false,review:{counts:r.counts,problems:r.problems.slice(0,SHOWN),problem_count:r.problems.length,notes:r.notes.slice(0,SHOWN),suppliers:r.suppliers.map((g:any)=>({...g,net:g.net/100})),
+  check:r.check.map((l:any)=>({line_no:l.line_no,supplier:l.supplier,invoice:l.invoice,date:l.date,net:l.net/100,code:l.code,reason:l.reason})),empty:r.lines.filter((l:any)=>['Empty','Left out'].includes(l.outcome)).slice(0,SHOWN).map((l:any)=>({supplier:l.supplier,invoice:l.invoice,outcome:l.outcome,reason:l.reason}))}};
+ if(r.problems.length)fail(400,`Correct the file first. ${r.problems[0]}${r.problems.length>1?` And ${r.problems.length-1} more.`:''}`);
+ const answers=confirmReturn(r,Array.isArray(p.suppliers)?p.suppliers.map(String):[],Array.isArray(p.lines)?p.lines:[]);
+ if(!answers)fail(400,'Confirm every yellow code that was kept: once for each supplier with strong history, and line by line for the rest.');
+ await tx`select erp_private.etims_template_return(${t.template_id}::uuid,${documentId}::uuid,${tx.json(answers)}::jsonb)`;
+ await tx`select erp_private.etims_week_log(${t.run_id}::uuid,'FILLED_TEMPLATE_UPLOADED',${tx.json({document_id:documentId,codes_checked:true,template:t.ref,kept:r.counts.Kept,changed:r.counts.Changed,filled:r.counts.Filled,empty:r.counts.Empty,left_out:r.counts['Left out']})}::jsonb)`;
+ return {ok:true,done:true,counts:r.counts};
 }
 async function noted(tx:any,run:string,year:any){const list=annualWarnings(year);await tx`select erp_private.etims_annual_checked(${run}::uuid,null,${tx.json(list.map((x:any)=>x.text))}::jsonb)`;return list;}
 // The same check for the annual return itself: read when it is previewed, written down when it is submitted. It never holds the return.
@@ -128,11 +187,6 @@ export async function etimsWeekAction(tx:any,a:any,p:any,storage:any):Promise<an
   const [r]=await tx`select erp_private.etims_duplicate_review(${uuid(p.decision_id)}::uuid,${p.approve},${text(p.note||'',1000,false)}) s`;
   return {ok:true,status:r.s};
  }
- if(p.action==='etims_week_filled'){
-  if(p.codes_checked!==true)fail(400,'Confirm that you checked the routing and T.B codes.');
-  await tx`select erp_private.etims_week_log(${uuid(p.run_id)}::uuid,'FILLED_TEMPLATE_UPLOADED',${tx.json({document_id:uuid(p.document_id),codes_checked:true})}::jsonb)`;
-  return {ok:true};
- }
  const task=uuid(p.task_id),w=await windowOf(tx,task);
  if(p.action==='etims_week_read'){
   const run=(await tx`select r.run_id,r.document_id,d.file_name,r.uploaded_at from erp_private.etims_week_runs r join erp_private.documents d using(document_id) where r.task_id=${task} and d.deleted_at is null and d.archived_at is null order by r.uploaded_at desc limit 1`)[0]||null;
@@ -140,9 +194,14 @@ export async function etimsWeekAction(tx:any,a:any,p:any,storage:any):Promise<an
   const events=await tx`select e.event,e.details,e.reason,e.at,erp_private.staff_name(e.actor_id) actor from erp_private.etims_week_events e join erp_private.etims_week_runs r using(run_id) where r.task_id=${task} order by e.event_id desc limit 50`;
   const year=await yearOf(tx,w),window=w.open?recordIn(w,year,null):null;
   const [used]=await tx`select kept,changed from erp_private.etims_suggestion_outcome(${task}::uuid)`;
-  return {ok:true,codes_used:used,year,warnings:w.kind==='Income tax'?annualWarnings(year):[],record_month:window?.start.slice(0,7)||null,task_id:task,project_id:w.project_id,client_id:w.client_id,firm_id:w.handling_firm_id,client_name:w.company_name,client_pin:w.kra_pin,kind:w.kind,week_no:w.week_no,starts:w.starts,ends:w.ends,month_start:w.month_start,open:w.open,why:w.why,run,waiting,events,reviewer:['PARTNER','MANAGER','SUPERVISOR'].includes(a.category_code),alone:w.alone};
+  return {ok:true,codes_used:used,prefill:await modeOf(tx,w),leader:['PARTNER','MANAGER'].includes(a.category_code),year,warnings:w.kind==='Income tax'?annualWarnings(year):[],record_month:window?.start.slice(0,7)||null,task_id:task,project_id:w.project_id,client_id:w.client_id,firm_id:w.handling_firm_id,client_name:w.company_name,client_pin:w.kra_pin,kind:w.kind,week_no:w.week_no,starts:w.starts,ends:w.ends,month_start:w.month_start,open:w.open,why:w.why,run,waiting,events,reviewer:['PARTNER','MANAGER','SUPERVISOR'].includes(a.category_code),alone:w.alone};
+ }
+ if(p.action==='etims_week_suggestions'){
+  await tx`select erp_private.etims_prefill_set(${w.project_id}::uuid,${choice(p.mode,MODES)},${text(p.reason,500)})`;
+  return {ok:true};
  }
  if(!w.open&&!(w.kind==='Income tax'&&p.action==='etims_week_check'))fail(400,w.why||'This week is closed.');
+ if(p.action==='etims_week_filled')return filled(tx,w,task,p,storage);
  const window=recordIn(w,w.kind==='Income tax'?await yearOf(tx,w):null,p.record_month);
  await assertSupportedPeriod(tx,w.client_id,window.start);
  const documentId=uuid(p.document_id),found:any=await compare(tx,w,documentId,storage,window);
@@ -159,14 +218,14 @@ export async function etimsWeekAction(tx:any,a:any,p:any,storage:any):Promise<an
   const [r]=await tx`select erp_private.etims_duplicate_decide(${run}::uuid,${uuid(p.row_id)}::uuid,${pairIdentity(l,l.recorded.row_id)},${tx.json(line)}::jsonb,${tx.json(l.recorded)}::jsonb,${decision},${text(p.reason,1000)}) s`;
   return {...await result(tx,w,task,documentId,await compare(tx,w,documentId,storage,window),window),decided:r.s};
  }
- const early=p.include_earlier===true&&w.kind!=='Income tax',given=p.choices&&typeof p.choices==='object'?p.choices:{},accounts=await tx`select code,name,route,category_code from erp_private.account_catalog where status='Active' and not is_legacy and route in (1,2,3) order by category_code,code`,t=templateLines(found.list,given,early,await codeSuggester(tx,w,found.list,accounts));
+ const early=p.include_earlier===true&&w.kind!=='Income tax',given=p.choices&&typeof p.choices==='object'?p.choices:{},checks=await codeChecks(tx,w),{mode}=await modeOf(tx,w),accounts=checks.accounts,t=templateLines(found.list,given,early,await codeSuggester(tx,w,found.list,checks,mode));
  if(t.missing.length)fail(400,`Choose 0% or Exempt for ${t.missing.length} supplier${t.missing.length===1?'':'s'} first: ${t.missing.slice(0,5).join(', ')}${t.missing.length>5?' and others':''}.`);
  if(!t.lines)fail(400,'There is nothing to add: Nexus already has every line of this file up to the end of the period, or the rest is waiting for a decision.');
- const marks=Object.values(t.sheets).flat().map((l:any)=>({pin:l['PIN OF SUPPLIER'],invoice:l['INVOICE NO.'],...l._suggestion})),codes={high:marks.filter((m:any)=>m.level==='High').length,check:marks.filter((m:any)=>m.level==='Check').length,none:marks.filter((m:any)=>m.level==='None').length};
+ const all:any[]=Object.values(t.sheets).flat(),level=(x:string)=>all.filter((l:any)=>l._suggestion.level===x).length,codes={high:level('High'),strong:level('Strong'),check:level('Check'),none:level('None')};
+ const copy=all.map((l:any,i:number)=>{const {line,rate,code,level,basis,reason,evidence,reviewed}=l._suggestion;return {line_no:i+1,pin:line.pin,supplier:line.party,invoice:line.invoice,rate,date:line.date,net:line.net/100,vat:line.vat/100,original:line.original_invoice,code,level,basis,reason,evidence,reviewed};});
+ const [saved]=await tx`select erp_private.etims_template_save(${run}::uuid,${mode},${PREFILL_RULES},${tx.json(copy)}::jsonb) ref`;all.forEach((l:any,i:number)=>{l['NEXUS REF']=`${saved.ref}-${i+1}`;});
  const name=w.kind==='Week'?`Week_${w.week_no}`:w.kind==='Close'?'Month_end':w.kind==='VAT'?'VAT':'Income_tax',month=window.start.slice(0,7),bytes=await buildPeriodTemplate(ExcelJS,{kind:'purchases',months:[month],client:{name:w.company_name,pin:w.kra_pin},accounts,filled:{label:w.kind==='Income tax'?`${w.starts} TO ${w.ends}, RECORDED IN ${shortMonth(window.start).toUpperCase()}`:`${w.starts} TO ${w.ends}`,sheets:t.sheets}});
- const kept=marks.filter((m:any)=>m.code).map(({pin,invoice,rate,code,level,reason}:any)=>({pin,invoice,rate,code,level,reason}));
- if(kept.length)await tx`select erp_private.etims_suggestions_save(${run}::uuid,${tx.json(kept)}::jsonb)`;
  let s='';for(let i=0;i<bytes.length;i+=16384)s+=String.fromCharCode(...bytes.subarray(i,i+16384));
- await tx`select erp_private.etims_week_log(${run}::uuid,'UNUPDATED_TEMPLATE_DOWNLOADED',${tx.json({lines:t.lines,from:w.starts,to:w.ends,earlier_months:early,recorded_in:month,codes})}::jsonb)`;
+ await tx`select erp_private.etims_week_log(${run}::uuid,'UNUPDATED_TEMPLATE_DOWNLOADED',${tx.json({lines:t.lines,from:w.starts,to:w.ends,earlier_months:early,recorded_in:month,codes,template:saved.ref})}::jsonb)`;
  return {ok:true,run_id:run,lines:t.lines,codes,file_name:`${String(w.company_name).replace(/[^A-Za-z0-9]+/g,'_').replace(/^_|_$/g,'').slice(0,50)}_Purchases_to_code_${month}_${name}.xlsx`,mime_type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',base64:btoa(s)};
 }
