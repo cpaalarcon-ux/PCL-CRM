@@ -6,6 +6,7 @@ import {canUseAction} from './staff-action-rights.mjs?v=20261227-followup&vat=2'
 import {formatDay} from './invoice-narration.mjs?v=20261107-annualpack-v3';
 import {createInvoiceForm} from './staff-invoice-form.mjs?v=20261227-copy';
 import {createClientAccountsUI,METHODS as PAYMENT_METHODS} from './staff-client-accounts.mjs?v=20261227-followup';
+import {siblingTabs} from './staff-section-front.mjs?v=20261228-v1';
 import {createBillingOfficeUI,OFFICE_TABS} from './staff-billing-office.mjs?v=20261227-followup';
 import {exceptionsNotice} from './staff-client-choices.mjs?v=20261116-choices-v1';
 import {configureLinksHtml} from './staff-configure-links.mjs?v=20261117-links-v1';
@@ -238,6 +239,8 @@ export function createSuiteUI(ctx){
  const financeRegisterKeys={Invoices:'invoices','Credit notes':'credit_notes','Recurring fees':'recurring_fees','Budgets & WIP':'project_budgets'};
  const paymentTabs={'Receipts':'receipts','Advances received':'advances','Refunds and transfers':'advance_movements'};
  let paymentTab='Receipts',financeScope=null;
+ // Opened from the section's front page, a list shows only the tabs of its own group. One client's or project's billing has no front page, so it keeps them all.
+ const financeTabs=allowed=>{const shown=financeScope?allowed:siblingTabs('finance',financeTab,allowed);return shown.length>1?tabs('finance-tab',shown,financeTab):'';};
  const financeRegisterKey=()=>financeTab==='Payments'?paymentTabs[paymentTab]:financeRegisterKeys[financeTab];
  let invoiceRegister=null,priorDetail=null,legacyFinanceLoading=null;
  function invoiceRegisterState(){
@@ -263,7 +266,7 @@ export function createSuiteUI(ctx){
   ]}));
   const range=page?.rows.length?`${page.page*page.page_size+1}–${page.page*page.page_size+page.rows.length}`:'0';
   return `<section class="card finance-area" data-invoice-register><div class="section-head"><div><h2>${esc(NAV_NAMES.finance)}</h2><p class="muted">KES · ${state.firm?esc(firmName(state.firm)):'All firms you can see'}</p></div>${primary}</div>
-   ${page?financeKpis([],[],[],[],page.summary):''}${tabs('finance-tab',tabsAllowed,financeTab)}
+   ${page?financeKpis([],[],[],[],page.summary):''}${financeTabs(tabsAllowed)}
    <form class="filters" data-invoice-register-search><label>Search invoices<input type="search" name="query" value="${esc(state.query)}" maxlength="150" placeholder="Invoice number, client or reference"></label><button type="submit">Search</button></form>
    ${state.error?`<p role="alert">${esc(state.error)}</p>${button('invoice-register-retry','Retry')}`:page?listTable(['Invoice','Client / firm','Date','Total','Balance','Status',''],rows,'No matching invoices.')
     +`<div class="actions" aria-label="Invoice pages"><span>${range} of ${page.total} invoices</span>${button('invoice-register-page','Previous page',page.page-1,page.page===0?'disabled':'')}${button('invoice-register-page','Next page',page.page+1,page.has_more?'':'disabled')}</div>`:'<p role="status">Loading invoices…</p>'}</section>`;
@@ -311,7 +314,7 @@ export function createSuiteUI(ctx){
   const range=page?.rows.length?`${page.page*page.page_size+1}–${page.page*page.page_size+page.rows.length}`:'0';
   return `<section class="card finance-area" data-invoice-register data-finance-register="${esc(state.register)}">
    <div class="section-head"><div><h2>${esc(NAV_NAMES.finance)}</h2><p class="muted">KES · ${state.firm?esc(firmName(state.firm)):'All firms you can see'}</p></div>${primary}</div>
-   ${tabs('finance-tab',tabsAllowed,financeTab)}${financeTab==='Payments'?tabs('finance-payment-tab',Object.keys(paymentTabs),paymentTab):''}
+   ${financeTabs(tabsAllowed)}${financeTab==='Payments'?tabs('finance-payment-tab',Object.keys(paymentTabs),paymentTab):''}
    <form class="filters" data-invoice-register-search><label>Search ${esc(financeTab.toLowerCase())}<input type="search" name="query" value="${esc(state.query)}" maxlength="150"></label><button type="submit">Search</button></form>
    ${state.error?`<p role="alert">${esc(state.error)}</p>${button('invoice-register-retry','Retry')}`:page?
    listTable(heads,page.rows.map(row=>({search:'',cells:cells(row)})),'No matching records.')
@@ -345,12 +348,12 @@ export function createSuiteUI(ctx){
   const tabsAllowed=financeSections.filter(([label,right])=>!(scope&&['Statements','Client accounts',...OFFICE_TABS].includes(label))&&!d().me.restricted_rights?.includes(right)).map(([label])=>label);
   if(!tabsAllowed.length)return '<section class="card"><h2>Finance &amp; Reports</h2><p>No finance sections are available to this account.</p></section>';
   if(!tabsAllowed.includes(financeTab))financeTab=tabsAllowed[0];
-  if(OFFICE_TABS.includes(financeTab))return office.html(financeTab,tabs('finance-tab',tabsAllowed,financeTab));
-  if(financeTab==='Client accounts')return accounts.html(tabs('finance-tab',tabsAllowed,financeTab));
+  if(OFFICE_TABS.includes(financeTab))return office.html(financeTab,financeTabs(tabsAllowed));
+  if(financeTab==='Client accounts')return accounts.html(financeTabs(tabsAllowed));
   if(financeRegisterKey()&&ctx.readFinanceInvoicePage&&Array.isArray(d().workspace_sections))return financeTab==='Invoices'?invoiceRegisterHtml(tabsAllowed):otherFinanceRegisterHtml(tabsAllowed);
   const hasFinancialRecords=['Invoices','Credit notes','Payments','Recurring fees'].includes(financeTab);
   if(hasFinancialRecords&&Array.isArray(d().workspace_sections)&&!d().workspace_sections.includes('finance_registers')){
-   return `<section class="card finance-area"><h2>${esc(NAV_NAMES.finance)}</h2>${tabs('finance-tab',tabsAllowed,financeTab)}<p data-finance-register-loading role="status">Loading finance register…</p></section>`;
+   return `<section class="card finance-area"><h2>${esc(NAV_NAMES.finance)}</h2>${financeTabs(tabsAllowed)}<p data-finance-register-loading role="status">Loading finance register…</p></section>`;
   }
   if(['Invoices','Credit notes','Payments'].includes(financeTab))loadPrior();
   const firm=ctx.firm(),invoices=s().invoices.filter(i=>(!firm||i.firm_id===firm)&&inScope(i));
@@ -391,7 +394,7 @@ export function createSuiteUI(ctx){
   if(financeTab==='Petty cash')body=intro('Petty cash floats, costs paid for clients and the firm, and top-ups. A float is a fixed amount; its balance is that amount less approved costs plus approved top-ups. A Partner approves each cost and each top-up. This is a register: nothing is posted to a ledger.')+`<div class="actions">${button('petty-cash','Open petty cash','','class="primary"')}</div>`;
   if(financeTab==='Budgets & WIP'){primary=!scope&&partner()?button('budget','+ Add fee / budget version','','class="primary"'):'';body=intro('Approved time is costed using the staff rate applicable on the work date. Missing rates are shown as incomplete. Remaining agreed fees are shown separately from costs.')+`<div class="actions">${!scope?button('wip','Open profitability report'):''}</div>`+table(['Project','Effective date','Agreed fee','Budget hours','Budget cost','Billing'],s().budgets.filter(b=>inScope(b)&&ctx.filtered().projects.some(p=>p.project_id===b.project_id)).map(b=>[esc(projectName(b.project_id)),shortDate(b.effective_from),money(b.agreed_fee),esc(b.budgeted_hours),money(b.budgeted_cost),button('task-billing','Billed by task',b.project_id)]));}
   const kpis=['Invoices','Credit notes','Payments'].includes(financeTab)&&tabsAllowed.includes('Invoices')?financeKpis(invoices,payments,creditNotes,priorInvoices):'';
-  return `<section class="card finance-area"><div class="section-head"><div><h2>${esc(NAV_NAMES.finance)}</h2><p class="muted">KES · ${firm?esc(firmName(firm)):'All firms you can see'}${priorLoading?' · loading previous-system billing…':''}</p></div><div class="actions">${primary}</div></div>${kpis}${tabs('finance-tab',tabsAllowed,financeTab)}${body}</section>`;
+  return `<section class="card finance-area"><div class="section-head"><div><h2>${esc(NAV_NAMES.finance)}</h2><p class="muted">KES · ${firm?esc(firmName(firm)):'All firms you can see'}${priorLoading?' · loading previous-system billing…':''}</p></div><div class="actions">${primary}</div></div>${kpis}${financeTabs(tabsAllowed)}${body}</section>`;
  }
  const followups=createFollowupsUI({esc,request,firm:ctx.firm,scope:()=>d().access_context||d(),today,openTask:ctx.openTask,openMessage:ctx.openMessage,
   openCorrespondence:openReference,openTicket:clientSupport.openTicket,createFromMessage:ctx.createFromMessage});

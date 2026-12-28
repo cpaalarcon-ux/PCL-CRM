@@ -10,6 +10,7 @@ const pagedDocuments=route=>route.view==='documents';
 // Role hint is only a read-plan hint from the authenticated landing response.
 // Every actual query and access decision still uses the server-side actor.
 const routeSections=route=>(route.view==='clientfile'?clientProfileReadPlan(route.profileTab,data?.me?.category_code||landingRoleHint).groups:sectionsForView(route.view)).filter(key=>{
+ if(route.front)return false;
  if(pagedDocuments(route)&&key==='document_register')return false;
  // Other roles keep task procedures and hours in the shared read, because their record scope depends on them.
  if(key==='task_detail_register'&&!['PARTNER','MANAGER'].includes(data?.me?.category_code||landingRoleHint))return false;
@@ -25,7 +26,7 @@ const routeSections=route=>(route.view==='clientfile'?clientProfileReadPlan(rout
  if(route.view==='projects'&&['document_register','timesheet_register','tax_registers'].includes(key))return false;
  return true;
 });
-const routeModules=route=>modulesForView(route.view).filter(key=>!(pagedDocuments(route)&&key==='document_history')&&!(['clients','communications','projects','time','team'].includes(route.view)&&key==='work_history')&&!(route.view==='clientfile'&&key==='work_history'&&!clientProfileReadPlan(route.profileTab).workHistory));
+const routeModules=route=>modulesForView(route.view).filter(key=>!route.front&&!(pagedDocuments(route)&&key==='document_history')&&!(['clients','communications','projects','time','team'].includes(route.view)&&key==='work_history')&&!(route.view==='clientfile'&&key==='work_history'&&!clientProfileReadPlan(route.profileTab).workHistory));
 import {addClientButton,proposalsCard,proposeButtons,bindProposals} from './staff-proposals.mjs?v=20261109-kyc-v1&kycev=20261129-v1&kycgroups=20261130-v1&create-client=20261128-v2&batch=20261125-v3&fold=20261125-v1&pick=20261126-v1&clientqueue=20261130-v1&subopt=20261130-v2&readiness=1';
 import {policyCard,otherPoliciesCard,goLiveCard,bindGoLive,policyWarnings,assistantLockBanner,assistantEntryOpen,bindPolicies} from './staff-policies.mjs?v=20261109-dr-v1';
 import {createContentSwap} from './staff-content-swap.mjs?v=20261125-scroll-v1&fold=20261125-v1&single=20261125-v1';
@@ -43,6 +44,7 @@ import {workspaceRoute,taskWorkspace} from './staff-task-workspace.mjs?v=2026111
 import {workspaceContext,workspaceRecordMatches,workspaceScopeHash,switchesWorkspaceSection} from './staff-workspace-navigation.mjs?v=20261125-v1&tax=1';
 import {returnLabel,chooseReturn,createReturnStore} from './staff-return-state.mjs?v=20261119-nav-v1';
 import {clientProfile} from './staff-client-profile.mjs?v=20261121-und-v1&rev=20261119-nav&vault=20261122-v1&fold=20261125-v1&status=20261127-v1&glance=20261130-v5&vault=20261130-v1&tabs5=1&itax=1&returns=1&addr=1';
+import {isFront,hasFront,sectionFront} from './staff-section-front.mjs?v=20261228-v1';
 import {foldInstructions,bindPanels} from './staff-page-tidy.mjs?v=20261227-tidy-v1';
 import {createWorkPageUI} from './staff-work-page.mjs?v=20261227-work-v1';
 import {openWorkload,workloadShell} from './staff-workload.mjs?v=20261122-workload-v1';
@@ -217,8 +219,9 @@ async function loadNow({waitForPresence=false,workspaceModules=[],backendRelease
  const requestedTab=new URLSearchParams(String(address).replace(/^#/, '')).get('tab');
  if(route.view==='clientfile')route.profileTab=requestedTab||'overview';
  if(route.view==='projects'&&route.id)route.projectTab=requestedTab||'Tasks';
+ route.front=isFront(route,address,data?.me?.category_code||landingRoleHint);
  const wanted=mergeWorkspaceModules(routeModules(route),workspaceModules);
- const wantedSections=mergeSectionData(routeSections(route),[...explicitSectionUse],route.view==='clients'&&data?.workspace_sections?.includes('client_proposals')?['client_proposals']:[]);
+ const wantedSections=mergeSectionData(routeSections(route),[...explicitSectionUse],route.view==='clients'&&!route.front&&(requestedTab==='proposals'||data?.workspace_sections?.includes('client_proposals'))?['client_proposals']:[]);
  const previous=data;
  // The standalone page and the workspace bootstrap are separately authorised.
  // Run their initial reads together, then accept the page only if its scope,
@@ -226,9 +229,9 @@ async function loadNow({waitForPresence=false,workspaceModules=[],backendRelease
  const initialDocuments=!previous&&pagedDocuments(route)?startDocumentPage(documentPageParameters(route)):null;
  const initialLead=!previous&&route.view==='leads'&&landingLeadAccess
   ?startLeadPage({page:0,stage:'Inbox',query:'',firmId:firm||null}):null;
- const initialClients=!previous&&route.view==='clients'&&['PARTNER','MANAGER'].includes(landingRoleHint)
+ const initialClients=!previous&&route.view==='clients'&&!route.front&&['PARTNER','MANAGER'].includes(landingRoleHint)
   ?startClientPage():null;
- const financePlan=initialFinancePagePlan({previous,financeAccess:landingFinanceAccess,route,tab:requestedTab||suite.tabOf('finance')[0],firmId:firm});
+ const financePlan=route.front?null:initialFinancePagePlan({previous,financeAccess:landingFinanceAccess,route,tab:requestedTab||suite.tabOf('finance')[0],firmId:firm});
  const initialFinance=financePlan?startFinanceInvoicePage(financePlan):null;
  const timeRequests=initialTimePageRequests({previous,role:landingRoleHint,route,tab:requestedTab,defaultTab:suite.tabOf('time')[0],firmId:firm,today:today()});
  const timeReads=new Map(timeRequests.map(payload=>{
@@ -593,7 +596,7 @@ document.addEventListener('click',e=>{
  const b=e.target.closest('[data-status-policy]');if(!b||!statusPolicy)return;const turnOn=b.dataset.statusPolicy==='on';
  modal(turnOn?'Require the approved Chart of Accounts':'Stop requiring the approved Chart of Accounts',form(`<p class="info full">${turnOn?'From now on a client is Healthy only when its Chart of Accounts is also approved. Cards change on their next refresh.':'A client is Healthy again once KYC, PIN, engagement and signed letter are in place, whether or not the chart is approved.'} Your name, the date and your reason are recorded, and the earlier choice stays on record.</p><label class="full">Why is this being changed? *<textarea name="reason" required minlength="10" maxlength="500"></textarea></label>`,'Record this choice'),f=>request({action:'client_status_policy_set',require_chart:turnOn,reason:f.get('reason')}),()=>{cardFacts.at=0;void paintStatusPolicy();},{successMessage:'Recorded. Client cards will use this choice.'});
 });
-let clientStateFilter='all',clientQuery=DEFAULT_QUERY(),clientPage=null,clientPageLoading=false,searchTimer=0;
+let clientsPage='register',clientStateFilter='all',clientQuery=DEFAULT_QUERY(),clientPage=null,clientPageLoading=false,searchTimer=0;
 function applyClientFilters(){
  const q=($('#search')?.value||'').toLowerCase(),sf=$('#clientStructureFilter')?.value||'';
  for(const card of document.querySelectorAll('.client-grid [data-search]')){
@@ -694,17 +697,14 @@ async function ensureCardFacts(ids){
  finally{cardFacts.busy=false;}
 }
 function clients(){
+ if(clientsPage==='proposals')return `<div class="card client-workspace"><div class="section-head"><h2>Proposed changes</h2></div>${proposalsCard(data,esc,staffName).replace(' data-preserve-open>',' data-preserve-open open>')||'<p class="muted">No proposed changes to show.</p>'}</div>`;
  const leaderView=isLeader(),byId=new Map(data.clients.map(c=>[c.client_id,c])),meta=new Map((clientPage?.rows||[]).map(r=>[r.client_id,r]));
  if(leaderView&&!clientPage&&!clientPageLoading)void fetchClientPage();
  const rows=leaderView?(clientPage?.rows||[]).map(r=>r.client||byId.get(r.client_id)).filter(Boolean):filtered().clients.filter(c=>!isArchived(c)).sort((a,b)=>String(a.company_name||'').localeCompare(String(b.company_name||'')));
  if(isLeader())void ensureCardFacts(rows.map(c=>c.client_id));
  const toClassify=unclassified(rows).length;
- const nextAction=leaderView
-  ? '<button type="button" class="primary" data-v3="onboarding-run">Onboarding queue</button>'
-  : '<button type="button" class="primary" data-v3="setup-tasks">Set-up to-do list</button>';
  const reviewTools=leaderView?'<button type="button" data-setup-pipeline>Set-up progress</button><button type="button" data-v3="setup-tasks">Set-up to-do list</button><button type="button" data-v3="setup-approve-ready">Approve ready set-up</button><button type="button" data-v3="bulk-setup">Bulk set-up</button><button type="button" data-suite="routing-map-open">Firm-wide account mappings</button>':'';
- const setupTools=`<details class="settings-fold client-setup-tools" id="clientSetupTools" data-preserve-open>
-  <summary>Client setup tools</summary>
+ const setupTools=`<div class="client-setup-tools" id="clientSetupTools">
   <div class="client-tools-grid">
    <section><h3>Import and confirm</h3><div class="actions">
     ${leaderView?'<button type="button" data-suite="import-clients">Import clients from Excel</button><button type="button" data-v3="onboarding-match">Match an onboarding workbook</button><button type="button" data-setup-import>Import activities and year-ends</button><button type="button" data-setup-confirm-list>Confirm activities and year-ends</button>':''}
@@ -724,7 +724,8 @@ function clients(){
     <button type="button" data-v3="categories">Manage service categories</button><button type="button" data-v6="sector">Add a business sector</button>
    </div></section>`:''}
   </div>
- </details>`;
+ </div>`;
+ if(clientsPage==='tools')return `<div class="card client-workspace"><div class="section-head"><h2>Set-up tools</h2><div class="actions"><button type="button" data-suite="roll-continue">Continue setup</button></div></div>${setupTools}<div class="actions"><a class="button" href="/Opening_TB_Upload_Template.xlsx" download>Download opening TB template</a></div></div>`;
  const cards=rows.map(c=>{
   const row=meta.get(c.client_id)||null;
   const registerFacts=row?.client?{kyc_verified:c.kyc_verified,has_contact:c.has_contact,tax_verified:row.tax_verified}:undefined;
@@ -740,11 +741,9 @@ function clients(){
  const body=cards.map(x=>x.card).join('');
  const layout=loadViewMode(globalThis.localStorage,'clients')==='cards'?'cards':'list';
  const total=leaderView?clientPage?.total:rows.length;
- return assistantLockBanner(data,esc)+`<div class="actions clients-tools"><button type="button" data-suite="roll-continue">Continue setup</button></div><div class="card client-workspace">
-  <div class="section-head"><h2>Clients</h2><div class="actions">${nextAction}${addClientButton(data,'add')}</div></div>
-  ${setupTools}
-  ${Array.isArray(data.workspace_sections)&&!data.workspace_sections.includes('client_proposals')&&!data.me.restricted_rights?.includes('client.view')?'<div class="actions"><button type="button" class="secondary" data-load-client-proposals>Open proposals</button></div>':proposalsCard(data,esc,staffName)||(data.workspace_sections?.includes('client_proposals')?'<p class="muted">No proposals to display.</p>':'')}
-  <details class="settings-fold section-space" id="clientRegister" data-preserve-open open><summary id="clientRegisterSummary">Client register${Number.isFinite(total)?` <span class="badge info">${total} client${total===1?'':'s'}</span>`: ''}</summary>
+ return assistantLockBanner(data,esc)+`<div class="card client-workspace">
+  <div class="section-head"><h2 id="clientRegisterSummary">Client register${Number.isFinite(total)?` <span class="badge info">${total} client${total===1?'':'s'}</span>`: ''}</h2><div class="actions">${addClientButton(data,'add')}</div></div>
+  <div id="clientRegister">
    <div class="client-register-${layout}">
     <div class="client-register-quick"><input class="search" id="search" type="search" placeholder="Search client name or PIN" aria-label="Search clients" value="${leaderView?esc(clientQuery.q):''}">${viewSwitch(layout,false)}</div>
     <details class="client-register-filters" id="clientRegisterFilters" data-preserve-open><summary>Filters and sorting</summary>
@@ -756,12 +755,7 @@ function clients(){
     ${leaderView&&!clientPage?'<p class="muted" role="status">Loading clients…</p>':''}${leaderView&&clientPage?.error?`<p class="info">${esc(clientPage.error)}</p>`:''}${!rows.length&&(!leaderView||(clientPage&&!clientPage.error))?empty(leaderView?'No clients match these filters.':'No accessible clients yet. Your Manager can add incomplete existing profiles and complete the missing information later.'):''}
     ${leaderView?registerPager(clientPage,esc):''}
    </div>
-  </details>
-  <details class="settings-fold" id="clientSetupGuidance" data-preserve-open>
-   <summary id="clientSetupGuidanceSummary">Client setup guidance</summary>
-   <div><ol class="client-setup-sequence"><li>Add or reconcile the client, then confirm identity, activities and year-end.</li><li>Complete KYC, verify the service scope and signed engagement letter, then approve and activate.</li><li>Prepare opening balances in the client year and have a different Manager or Partner review and post them before ledger-based work is posted.</li></ol>
-    ${leaderView?'<div class="actions"><a class="button" href="/Opening_TB_Upload_Template.xlsx" download>Download opening TB template</a></div>':''}</div>
-  </details>
+  </div>
  </div>`;
 }
 let clientActivityPage=null;
@@ -1010,6 +1004,8 @@ function render(){
   const listObserver=observeRecordLists(host);
   swapContent=createContentSwap(host,{prepare(root,section){
    applyItemViews(root,{view:section,storage:globalThis.localStorage});
+   // A list opened from a section's front page is the work itself, so it is shown open.
+   root.toggleAttribute('data-unfolded',!currentRoute().front&&hasFront(section,data.me.category_code)&&!currentRoute().scoped);
    foldRecordLists(root);
    foldInstructions(root);
    listObserver.takeRecords();
@@ -1019,7 +1015,7 @@ function render(){
  if(!canOpenWorkspace(view))view='home';
  const route=currentRoute(),context=data.me.category_code==='INTERN'?null:workspaceContext(route,data);
  const scopedUnavailable=route.scoped&&(!route.scope||!context);
- document.body.dataset.page=view;nav();paintCrumbs();$('#greeting').textContent=view==='task'?'Task workspace':view==='audit'?AREA_NAMES.audit:'My workspace';swapContent(workspaceContextBar(route,context)+detailReturn()+(scopedUnavailable?workspaceUnavailable():({home,task:()=>taskWorkspace({data,taskId:selectedTask,esc,shortDate,badge,staffName,clientName,firmName}),leads:()=>leads?.render()||'<section class="card"><p role="status">Loading Leads &amp; Pipeline…</p></section>',clients,clientfile:renderClientProfile,projects:()=>missingProject?'<section class="card"><h2>Project workspace unavailable</h2><p>This project is not available in your current workspace.</p><button data-view="projects">Back to projects & tasks</button></section>':route.id?v6.projects():workPage.view({...v6.workActions(),projects:()=>v6.projects()}),tax:()=>suite.taxReturns(route.scope),audit:()=>audit?.render(route.id||'')||'<section class="card"><p role="status">Loading Audit &amp; Assurance…</p></section>',team:()=>teamUI?.render()||'<section class="card"><p role="status">Loading Team…</p></section>',time:()=>peopleHead()+staffAttendancePanel()+v6.time()+suite.hr(),staff,documents:()=>documents(route.scope),firms:()=>suite.settings({access:()=>policyCard(data,esc,shortDate)+otherPoliciesCard(data,esc,shortDate)+statusPolicyCard(statusPolicy,{esc,fmt:shortDate})+goLiveCard(data,esc),firm:()=>holidayCard()}),communications:suite.communications,finance:()=>suite.finance(route.scope)}[view])()),view,loadViewMode(globalThis.localStorage,view),route.id||(route.scope?route.scope.kind+'.'+route.scope.id:''));v6.bind();syncTabAddress();presence.paint();bell.paint();if(view==='time'){void paintStaffAttendance();void suite.paintPeople();}if(view==='tax')void suite.paintTaxDue();if(view==='finance')void suite.paintFinance();if(view==='audit')audit?.enter(route.id||'',route.auditTab||'Overview');if(view==='home'&&!['INTERN','ADMIN'].includes(data.me.category_code)&&(data.me.category_code!=='ASSISTANT'||$('#homeWorkQueueList')?.open))void workQueue.mount();if(view==='home'&&(isLeader()||data.me.category_code==='SUPERVISOR'))void paintMyReviews();if(view==='home'&&['PARTNER','MANAGER','SUPERVISOR'].includes(data.me.category_code))void v6.paintHandovers();if(view==='clientfile'&&clientTab==='credentials'&&$('#clientTabHost')?.dataset.tab==='credentials')mountClientVault($('#clientTabHost'),{clientId:selectedClient,request,esc,shortDate});if(view==='clientfile'&&clientTab==='documents')void paintDocRequests({request,esc,shortDate,data:()=>data});if(view==='clientfile'&&((isLeader()&&clientTab==='setup')||['overview','glance','tax','aml','understanding'].includes(clientTab)))void improvements.paintClientTab(['overview','glance'].includes(clientTab)?'glance':clientTab,selectedClient).catch(e=>{const h=$('#clientTabHost');if(h)h.innerHTML='<p class="error" role="alert">'+esc(e.message)+'</p>';});if(view==='home'&&data.me.category_code==='PARTNER'){void v6.paintPartnerEscalations();void suite.kra.paintBanner();}if(view==='documents'&&!route.scoped)void suite.incoming.paintCard();if(view==='documents')void suite.docReview.paintStates();if(view==='home'&&['PARTNER','MANAGER'].includes(data.me.category_code)){void teamUI?.paintPool();void metricsUI?.paint();}if(view==='task')void v6.paintTaskHandovers(selectedTask);if(view==='clients'&&isLeader())void loadClientMappingReadiness();if(view==='staff')afterStaffRender();if(view==='firms'&&suite.tabOf('firms')[0]==='access')void paintStatusPolicy();if(view==='task'&&procedures)void procedures.paint(selectedTask);if(view==='communications'){void suite.chat?.paint();void suite.paintCommunications();}const search=$('#search');if(search){
+ document.body.dataset.page=view;nav();paintCrumbs();$('#greeting').textContent=view==='task'?'Task workspace':view==='audit'?AREA_NAMES.audit:'My workspace';swapContent(workspaceContextBar(route,context)+detailReturn()+(scopedUnavailable?workspaceUnavailable():(route.front?()=>frontPage(view):{home,task:()=>taskWorkspace({data,taskId:selectedTask,esc,shortDate,badge,staffName,clientName,firmName}),leads:()=>leads?.render()||'<section class="card"><p role="status">Loading Leads &amp; Pipeline…</p></section>',clients,clientfile:renderClientProfile,projects:()=>missingProject?'<section class="card"><h2>Project workspace unavailable</h2><p>This project is not available in your current workspace.</p><button data-view="projects">Back to projects & tasks</button></section>':route.id?v6.projects():workPage.view({...v6.workActions(),projects:()=>v6.projects()}),tax:()=>suite.taxReturns(route.scope),audit:()=>audit?.render(route.id||'')||'<section class="card"><p role="status">Loading Audit &amp; Assurance…</p></section>',team:()=>teamUI?.render()||'<section class="card"><p role="status">Loading Team…</p></section>',time:()=>peopleHead()+staffAttendancePanel()+v6.time()+suite.hr(),staff,documents:()=>documents(route.scope),firms:()=>suite.settings({access:()=>policyCard(data,esc,shortDate)+otherPoliciesCard(data,esc,shortDate)+statusPolicyCard(statusPolicy,{esc,fmt:shortDate})+goLiveCard(data,esc),firm:()=>holidayCard()}),communications:suite.communications,finance:()=>suite.finance(route.scope)}[view])()),view,loadViewMode(globalThis.localStorage,view),route.id||(route.scope?route.scope.kind+'.'+route.scope.id:'')||(route.front?'front':hasFront(view,data.me.category_code)?String(tabOf(view)[0]):''));v6.bind();syncTabAddress();presence.paint();bell.paint();if(view==='time'){void paintStaffAttendance();void suite.paintPeople();}if(view==='tax')void suite.paintTaxDue();if(view==='finance'&&!route.front)void suite.paintFinance();if(view==='audit')audit?.enter(route.id||'',route.auditTab||'Overview');if(view==='home'&&!['INTERN','ADMIN'].includes(data.me.category_code)&&(data.me.category_code!=='ASSISTANT'||$('#homeWorkQueueList')?.open))void workQueue.mount();if(view==='home'&&(isLeader()||data.me.category_code==='SUPERVISOR'))void paintMyReviews();if(view==='home'&&['PARTNER','MANAGER','SUPERVISOR'].includes(data.me.category_code))void v6.paintHandovers();if(view==='clientfile'&&clientTab==='credentials'&&$('#clientTabHost')?.dataset.tab==='credentials')mountClientVault($('#clientTabHost'),{clientId:selectedClient,request,esc,shortDate});if(view==='clientfile'&&clientTab==='documents')void paintDocRequests({request,esc,shortDate,data:()=>data});if(view==='clientfile'&&((isLeader()&&clientTab==='setup')||['overview','glance','tax','aml','understanding'].includes(clientTab)))void improvements.paintClientTab(['overview','glance'].includes(clientTab)?'glance':clientTab,selectedClient).catch(e=>{const h=$('#clientTabHost');if(h)h.innerHTML='<p class="error" role="alert">'+esc(e.message)+'</p>';});if(view==='home'&&data.me.category_code==='PARTNER'){void v6.paintPartnerEscalations();void suite.kra.paintBanner();}if(view==='documents'&&!route.scoped)void suite.incoming.paintCard();if(view==='documents')void suite.docReview.paintStates();if(view==='home'&&['PARTNER','MANAGER'].includes(data.me.category_code)){void teamUI?.paintPool();void metricsUI?.paint();}if(view==='task')void v6.paintTaskHandovers(selectedTask);if(view==='clients'&&!route.front&&isLeader())void loadClientMappingReadiness();if(view==='staff')afterStaffRender();if(view==='firms'&&suite.tabOf('firms')[0]==='access')void paintStatusPolicy();if(view==='task'&&procedures)void procedures.paint(selectedTask);if(view==='communications'){void suite.chat?.paint();void suite.paintCommunications();}const search=$('#search');if(search){
  bindClientChips();
  applyClientFilters();
  search.oninput=isLeader()?()=>{
@@ -1033,6 +1029,14 @@ function render(){
  }:applyClientFilters;
  if($('#clientStructureFilter'))$('#clientStructureFilter').onchange=applyClientFilters;
 }}
+// The front page of a section. Its counts come only from what the workspace already holds, so it asks the server for nothing.
+function frontPage(v){
+ const me=data.me,first={
+  clients:()=>addClientButton(data,'add')?{label:'+ Add client',data:isLeader()?{'data-new':'client'}:{'data-propose':'new-client'}}:null,
+  finance:()=>(me.finance_enabled??me.category_code==='PARTNER')?{label:'+ New invoice',data:{'data-suite':'invoice-new'}}:null
+ }[v];
+ return sectionFront(v,{title:AREA_NAMES[v],esc,role:me.category_code,restricted:me.restricted_rights||[],primary:first?.()||null});
+}
 function detailReturn(){
  const route=currentRoute();
  if(route.returnTo&&(view==='clientfile'||view==='task'||view==='projects'&&route.id))return `<div class="detail-return"><button type="button" data-return-back="1">${esc(returnLabel(route.returnTo))}</button></div>`;
@@ -1041,6 +1045,7 @@ function detailReturn(){
  // Every other area has a Back button too (11 Dec 2026): to its parent area (Workload goes back to People & Time), otherwise to Home.
  // A view opened for one client or project already has "Back to …" in its Related bar, so it gets no second button.
  if(view==='home'||route.scoped)return '';
+ if(!route.front&&hasFront(view,data.me.category_code))return `<div class="detail-return"><button type="button" data-view="${view}" data-front-back="1">Back to ${esc(AREA_NAMES[view])}</button></div>`;
  const up=crumbParents[view]&&canOpenWorkspace(crumbParents[view])?crumbParents[view]:'home';
  return `<div class="detail-return"><button type="button" data-view="${up}" data-area-back="1">Back to ${esc(up==='home'?AREA_NAMES.home:crumbLabels[up]||AREA_NAMES[up]||up)}</button></div>`;
 }
@@ -1760,6 +1765,7 @@ async function moveWorkspace(hash,{fromHistory=false,tab,period,back=false,opene
  const requestedTab=to.view==='projects'&&data.me.category_code==='INTERN'?'Tasks':tab||new URLSearchParams(String(hash).replace(/^#/, '')).get('tab');
  if(to.view==='clientfile')to.profileTab=requestedTab||'overview';
  if(to.view==='projects'&&to.id)to.projectTab=requestedTab||'Tasks';
+ to.front=isFront(to,hash,data.me.category_code);
  if(!canOpenWorkspace(to.view)){
   if(fromHistory)restoreWorkspaceAddress();
   notice('This workspace area is not available to your account.',true);
@@ -1783,7 +1789,8 @@ async function moveWorkspace(hash,{fromHistory=false,tab,period,back=false,opene
   // The dirty/pending-save guard above runs first; do not delete drafts or
   // unrelated browser storage. A fresh shell will authenticate again.
   const stagedNavigation=Array.isArray(data.workspace_sections);
-  const routeGroups=[...routeModules(to),...routeSections(to)];
+  const proposalsPage=to.view==='clients'&&requestedTab==='proposals'?['client_proposals']:[];
+  const routeGroups=[...routeModules(to),...routeSections(to),...proposalsPage];
   let incomingDocuments=null;
   if(stagedNavigation&&changed&&pagedDocuments(to)&&to.scope?.kind!=='project'&&!to.record){
    const expected=documentPageParameters(to,false);
@@ -1843,10 +1850,10 @@ async function moveWorkspace(hash,{fromHistory=false,tab,period,back=false,opene
   }
 
   try{
-   if(to.view==='clients'&&data.workspace_sections?.includes('client_proposals')&&!sectionFresh(sectionLoadedAt.get('client_proposals'))){
+   if(to.view==='clients'&&!proposalsPage.length&&data.workspace_sections?.includes('client_proposals')&&!sectionFresh(sectionLoadedAt.get('client_proposals'))){
     data.proposals=[];data.workspace_sections=data.workspace_sections.filter(key=>key!=='client_proposals');
    }
-   const [prepared]=await Promise.all([areaCode,pendingGroups||ensureWorkspaceSections(routeSections(to))]);
+   const [prepared]=await Promise.all([areaCode,pendingGroups||ensureWorkspaceSections([...routeSections(to),...proposalsPage])]);
    if(!prepared.ok)throw prepared.error;
    if(data?.me.staff_id!==account||activeWorkspaceHash!==oldHash||accessBlocked)return false;
   }catch(error){
@@ -1883,10 +1890,11 @@ async function moveWorkspace(hash,{fromHistory=false,tab,period,back=false,opene
 }
 // Navigation step 6: the open tab is part of the page address (…&tab=…), so Back, refresh and a shared link open the same tab.
 // The address is replaced, not added to, so a tab change does not add a Back step. Default tabs are left out of the address.
-function tabOf(v){if(v==='projects')return currentRoute().id?[v6.getState().projectTab,'Tasks']:[workPage.tab(),'mine'];if(v==='clientfile')return [clientTab,'overview'];if(v==='audit')return [currentRoute().auditTab||'Overview','Overview'];if(v==='staff')return [staffTab,'people'];return suite?.tabOf?.(v)||['',''];}
+function tabOf(v){if(v==='projects')return currentRoute().id?[v6.getState().projectTab,'Tasks']:[workPage.tab(),'mine'];if(v==='clientfile')return [clientTab,'overview'];if(v==='audit')return [currentRoute().auditTab||'Overview','Overview'];if(v==='staff')return [staffTab,'people'];if(v==='clients')return [clientsPage,''];return suite?.tabOf?.(v)||['',''];}
 function syncTabAddress(){
- if(!data||activeWorkspaceHash===null)return;
- const [tab,dflt]=tabOf(view),p=new URLSearchParams(String(activeWorkspaceHash).replace(/^#/,'')),want=tab&&tab!==dflt?tab:'';
+ if(!data||activeWorkspaceHash===null||currentRoute().front)return;
+ // A section with a front page always names its open list in the address, because the plain address is the front page.
+ const [tab,first]=tabOf(view),dflt=hasFront(view,data.me.category_code)&&!currentRoute().id&&!currentRoute().scoped?'':first,p=new URLSearchParams(String(activeWorkspaceHash).replace(/^#/,'')),want=tab&&tab!==dflt?tab:'';
  const period=view==='projects'&&currentRoute().id?v6.getState().selectedPeriod||'':'';
  if((p.get('tab')||'')===want&&(p.get('period')||'')===period)return;
  if(want)p.set('tab',want);else p.delete('tab');
@@ -1922,10 +1930,11 @@ function applyWorkspaceRoute({hash=activeWorkspaceHash??location.hash,tab,period
   activeWorkspaceEntry=history.state?.[workspaceEntryKey]??0;
   writeWorkspaceAddress(hash,true,activeWorkspaceEntry);
  }
+ route.front=isFront(route,hash,data.me.category_code);
  activeWorkspaceHash=hash;lastRoute=route;
  view=route.view;missingProject=false;
  const addressTab=new URLSearchParams(String(hash).replace(/^#/,'')).get('tab')||'';
- if(addressTab&&view==='projects'&&!route.id)workPage.setTab(addressTab);else if(addressTab&&view==='staff')staffTab=addressTab;else if(addressTab&&view!=='clientfile')suite?.setTab?.(view,addressTab);
+ if(addressTab&&view==='projects'&&!route.id)workPage.setTab(addressTab);else if(addressTab&&view==='staff')staffTab=addressTab;else if(view==='clients')clientsPage=['register','tools','proposals'].includes(addressTab)?addressTab:'register';else if(addressTab&&view!=='clientfile')suite?.setTab?.(view,addressTab);
  selectedTask=view==='task'?route.id:'';
  if(view==='clientfile'){
   if(clientProfileRequest?.id!==route.id)clientProfileRequest=null;
