@@ -73,7 +73,7 @@ if((pr.project_status||'')!=='Active'){const er=await call('MANAGER','engagement
  const ac=await post('MANAGER',{action:'engagement_save_activate',project_id:pid,stage:'Accepted',notes:'Fictional engagement'});console.log('activation',ac.status,ac.body.project_status||ac.body.error);}
 // Daily registers
 const file=async(name,rows)=>{const b=new X.Workbook(),s=b.addWorksheet('Daily register');rows.forEach(r=>s.addRow(r));const f=new FormData();f.set('file',new File([Buffer.from(await b.xlsx.writeBuffer())],name,{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
- for(const [k,v] of Object.entries({client_id:cid,firm_id:firm,project_id:pid,category:'Import Sources',import_purpose:'General'}))f.set(k,v);const r=await post('ASSISTANT',f);if(r.status!==200)throw Error('upload '+r.status+' '+r.body.error);return r.body.document_id;};
+ for(const [k,v] of Object.entries({client_id:cid,firm_id:firm,project_id:pid,category:'Import Sources',import_purpose:'General'}))f.set(k,v);const r=await post('MANAGER',f);if(r.status!==200)throw Error('upload '+r.status+' '+r.body.error);return r.body.document_id;};
 const days=Array.from({length:25},(_,i)=>`2026-11-${String(i+1).padStart(2,'0')}`);
 const sales=await file('Kilele daily sales November 2026.xlsx',[['Date','Gross sales'],...days.map(d=>[d,20000])]),buys=await file('Kilele daily purchases November 2026.xlsx',[['Date','Purchases'],...days.map(d=>[d,12000])]);
 // Turnover tax case, November: 25 days x 20,000 = 500,000; 1.5% = 7,500
