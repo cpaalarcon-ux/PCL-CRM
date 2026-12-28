@@ -100,6 +100,7 @@ export function tieOut({kind,snapshot={},net={},total=0,summaryGross=null,charge
  if(kind==='Payroll'&&snapshot.totals)return result(cents(snapshot.totals.gross)+cents(snapshot.totals.employer_cost),cents(total),'Gross pay and employer costs');
  if(kind==='Stock'&&snapshot.movement!=null)return result(Math.abs(cents(snapshot.movement)),cents(total),'Change in counted stock');
  if(kind==='Depreciation'&&charge!=null)return result(cents(charge),cents(total),'Charge in the asset register');
+ if(snapshot.kind==='Adjustment plan')return result(Number(snapshot.cents),cents(total),snapshot.part==='reversal'?`Reverses ${snapshot.of}`:`Adjustment: ${snapshot.title}`);
  return null;
 }
 export const CHANGE_MIN=10000,CHANGE_PERCENT=25;
