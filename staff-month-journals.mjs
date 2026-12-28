@@ -1,18 +1,20 @@
 // Journals and VAT of one client month (screen). Journals: what Nexus can draft from the records, what is still missing, every journal of the month with its tie-out, and
 // what changed since last month; the preparer submits and the reviewer decides from the same page. VAT: the month's purchases in batches that agree with the eTIMS export.
-// The server holds every rule.
+// Adjustments and Corrections, the other two tabs, are in staff-month-adjust.mjs. The server holds every rule.
 import {pageFrame} from './staff-page-frame.mjs?v=20261227-r3';
+import {createMonthAdjustUI,risksSection} from './staff-month-adjust.mjs?v=20270223-v1';
 import {monthName,dayName} from './staff-month-work.mjs?v=20270204-month-v9';
 const money=n=>n==null?'':Number(n).toLocaleString('en-KE',{minimumFractionDigits:2,maximumFractionDigits:2});
 const count=(n,w,many=w+'s')=>`${n} ${n===1?w:many}`;
 const TONE={Ready:'ok',Blocked:'bad',Drafted:'none','Nothing to draft':'none'};
 const HELP={title:'How the month is prepared and approved',steps:['Confirm the VAT first. Lines that agree with the eTIMS export in supplier, number, date and amounts are confirmed in batches by someone who did not import them. The others are opened one by one.',
  'Press Draft the journals. Nexus prepares sales, purchases, payroll, stock, depreciation and one bank journal for each bank account from the mapped and reviewed records. It says what is missing, and a second press adds only what is new.',
+ 'Under Adjustments, type accruals, prepayments, loan interest and similar entries once. They are drafted every month, and accruals are reversed on the 1st of the next month. Under Corrections, one wrong line is corrected with a reason and another person’s approval.',
  'The preparer reads the drafts and submits them. A Supervisor, Manager or Partner checks the entries an Assistant prepared.',
- 'A different Manager or Partner compares each entry with its records and the changes since last month, then approves the ticked entries together or returns single ones.'],note:'Nothing is posted until it is approved.'};
+ 'A different Manager or Partner compares each entry with its records and the changes since last month, then approves the ticked entries together or returns single ones.'],note:'Nothing is posted until it is approved. High-risk items need a written reason from a Manager or Partner before the month-end close is approved.'};
 export function createMonthJournalsUI(ctx){
  const {esc,modal,request,notice,openJournal,openMonth=null}=ctx;
- let st={};
+ let st={};const more=createMonthAdjustUI({esc,request,notice});
  const base=()=>({project_id:st.projectId,month:st.month});
  const list=(items,cls='')=>items.length?`<ul${cls?` class="${cls}"`:''}>${items.map(x=>`<li>${x}</li>`).join('')}</ul>`:'';
  const amounts=g=>g.key.startsWith('bank:')&&g.lines?`${count(g.lines,'line')}: in ${money(g.money_in)}, out ${money(g.money_out)}`:g.n?count(g.n,g.key==='sales'&&/summary/.test(g.label)||g.key==='payroll'?'summary':g.key==='depreciation'?'asset':g.key==='stock'?'stock count':'line',g.key==='payroll'||/summary/.test(g.label)?'summaries':undefined):'';
@@ -26,7 +28,7 @@ export function createMonthJournalsUI(ctx){
  const journalsPane=r=>{
   if(!r.open)return `<p class="page-alert wait" role="status">${esc(r.why)}</p>`;
   const can=k=>r.journals.some(j=>j.can.includes(k)),submit=r.journals.some(j=>j.can_submit),decide=['check','return','approve'].filter(can),ready=r.groups.some(g=>g.state==='Ready')||r.journals.some(j=>j.stale&&j.can_submit)||r.groups.some(g=>g.needs_confirm),waiting=r.groups.filter(g=>g.waiting||g.state==='Blocked');
-  return `<section><h3>What the records give</h3>${r.groups.length?`<div class="scroll mw-weeks"><table><thead><tr><th>Journal</th><th>Status</th><th>What is missing or worth checking</th></tr></thead><tbody>${r.groups.map(groupRow).join('')}</tbody></table></div>`:'<p class="muted">No sales, purchases, payroll, stock, assets or bank lines are recorded for this month yet.</p>'}
+  return `${risksSection(r,esc)}<section><h3>What the records give</h3>${r.groups.length?`<div class="scroll mw-weeks"><table><thead><tr><th>Journal</th><th>Status</th><th>What is missing or worth checking</th></tr></thead><tbody>${r.groups.map(groupRow).join('')}</tbody></table></div>`:'<p class="muted">No sales, purchases, payroll, stock, assets or bank lines are recorded for this month yet.</p>'}
    ${ready?'<div class="actions"><button type="button" class="primary" data-mj-draft>Draft the journals</button></div>':''}${st.skipped?.length?`<div class="page-alert bad" role="alert">Not done:${list(st.skipped.map(x=>`${esc(x.label)}: ${esc(x.reason)}`))}</div>`:''}</section>
   <section><h3>Journals of the month</h3>${r.journals.length?`<div class="scroll mw-weeks"><table><thead><tr><th></th><th>Entry</th><th>Total KES</th><th>Agrees with the records</th><th>Status</th><th></th></tr></thead><tbody>${r.journals.map(journalRow).join('')}</tbody></table></div>`:'<p class="muted">None yet.</p>'}
    ${submit?'<div class="actions"><button type="button" class="primary" data-mj-submit>Submit the ticked drafts</button></div>':''}
@@ -44,11 +46,14 @@ export function createMonthJournalsUI(ctx){
    ${v.held.length?`<h3>Lines that need a separate look</h3><div class="scroll mw-weeks"><table><thead><tr><th>Why</th><th>Lines</th><th>VAT KES</th><th>Examples</th></tr></thead><tbody>${v.held.map(h=>`<tr><td>${esc(h.reason)}</td><td>${h.n}</td><td>${money(h.vat)}</td><td>${h.examples.map(x=>`${esc(x.invoice)} ${esc(x.party)}, net ${money(x.net)}`).join('<br>')}</td></tr>`).join('')}</tbody></table></div><p class="muted">Correct or map these in the client's purchases, or review them in the VAT return of the month.</p>`:''}`;
  };
  function paint(){
-  modal(`${st.read.client_name}: ${monthName(st.month+'-01')}`,pageFrame({title:'Journals and VAT',help:HELP,alerts:[],esc,primary:null,tabs:{active:st.tab,attribute:'data-mj-tab',panel:'mjPane',tabs:[{code:'journals',label:'Journals and approval',count:0},{code:'vat',label:'Purchase VAT',count:0}]}})+`<div id="mjPane" role="tabpanel">${st.tab==='vat'?vatPane(st.vat):journalsPane(st.read)}${openMonth?'<div class="actions"><button type="button" data-mj-back>Back to Monthly work</button></div>':''}</div>`,null,null,{refreshWorkspace:false});wire();
+  modal(`${st.read.client_name}: ${monthName(st.month+'-01')}`,pageFrame({title:'Journals and VAT',help:HELP,alerts:[],esc,primary:null,tabs:{active:st.tab,attribute:'data-mj-tab',panel:'mjPane',tabs:[{code:'journals',label:'Journals and approval',count:0},{code:'vat',label:'Purchase VAT',count:0},{code:'adjust',label:'Adjustments',count:0},{code:'correct',label:'Corrections',count:0}]}})+`<div id="mjPane" role="tabpanel">${st.tab==='vat'?vatPane(st.vat):st.tab==='adjust'?more.adjustPane(st):st.tab==='correct'?more.correctPane(st):journalsPane(st.read)}${openMonth?'<div class="actions"><button type="button" data-mj-back>Back to Monthly work</button></div>':''}</div>`,null,null,{refreshWorkspace:false});wire();
  }
  // After every read the entries this person can act on are ticked, except those that differ from their records or have none.
  function take(r){st.read=r;st.skipped=r.skipped||[];st.picked=new Set((r.journals||[]).filter(j=>usable(j)&&clean(j)).map(j=>j.journal_id));}
  async function loadVat(){st.vat=null;const mine=st;paint();const v=await request({action:'month_vat_read',...base()});if(st!==mine)return;st.vat=v;st.batches=new Set(v.batches.filter(b=>!b.mine).map(b=>b.key));if(st.tab==='vat')paint();}
+ // The two other tabs are read when they are opened.
+ async function loadMore(tab){const mine=st;paint();await more[tab==='adjust'?'loadAdjust':'loadCorrect'](st,base());if(st===mine&&st.tab===tab)paint();}
+ const reload=async()=>{const mine=st,r=await request({action:'month_journals_read',...base()});if(st===mine)take(r);};
  async function load(){const mine=st,r=await request({action:'month_journals_read',...base()});if(st!==mine)return;take(r);paint();}
  // One request at a time, and an answer for a screen that was left is dropped.
  async function busy(button,label,fn){
@@ -70,8 +75,9 @@ export function createMonthJournalsUI(ctx){
  function wire(){
   const el=document.querySelector('#editorBody');if(!el)return;
   const on=(sel,fn)=>el.querySelectorAll(sel).forEach(fn);
-  on('[data-mj-tab]',b=>b.onclick=()=>{st.tab=b.dataset.mjTab;if(st.tab==='vat'&&!st.vat)void loadVat().catch(e=>notice(e.message,true));else paint();});
+  on('[data-mj-tab]',b=>b.onclick=()=>{st.tab=b.dataset.mjTab;const say=e=>notice(e.message,true);if(st.tab==='vat'&&!st.vat)void loadVat().catch(say);else if(st.tab==='adjust'&&!st.adjust||st.tab==='correct'&&!st.correct)void loadMore(st.tab).catch(say);else paint();});
   on('[data-mj-back]',b=>b.onclick=()=>void openMonth(st.projectId));
+  more.wire(el,{st,base,paint,busy,reload});
   on('[data-mj-open]',b=>b.onclick=()=>void openJournal(st.projectId,st.read.period_id,b.dataset.mjOpen));
   on('[data-mj-pick]',c=>c.onchange=()=>{st.picked[c.checked?'add':'delete'](c.dataset.mjPick);});on('[data-mj-batch]',c=>c.onchange=()=>{st.batches[c.checked?'add':'delete'](c.dataset.mjBatch);});
   on('[data-mj-bank]',i=>i.oninput=()=>{st.why={...st.why,[i.dataset.mjBank]:i.value};});
@@ -85,5 +91,5 @@ export function createMonthJournalsUI(ctx){
     if(left){const keys=new Set(st.batches);st.vat=await request({action:'month_vat_read',...base()});st.batches=new Set(st.vat.batches.filter(x=>keys.has(x.key)).map(x=>x.key));}}
    notice(`${count(done,'line')} confirmed.`);st.vat=null;await Promise.all([loadVat(),request({action:'month_journals_read',...base()}).then(take)]);});});
  }
- return {open:(projectId,month,tab='journals')=>{st={projectId,month:String(month).slice(0,7),tab,picked:new Set(),batches:new Set(),why:{},vat:null};return load().then(()=>tab==='vat'?loadVat():undefined);},_test:{journalsPane,vatPane,set:x=>{st={picked:new Set(),batches:new Set(),why:{},...x};}}};
+ return {open:(projectId,month,tab='journals')=>{st={projectId,month:String(month).slice(0,7),tab,picked:new Set(),batches:new Set(),why:{},vat:null};return load().then(()=>tab==='vat'?loadVat():undefined);},_test:{journalsPane,vatPane,more,set:x=>{st={picked:new Set(),batches:new Set(),why:{},...x};}}};
 }

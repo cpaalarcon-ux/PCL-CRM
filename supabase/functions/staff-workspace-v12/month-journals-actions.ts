@@ -6,11 +6,13 @@ import {stockRollsRead} from './stock-journal.ts';
 import {loadCrosswalk,revenueAccount} from './sales-crosswalk.ts';
 import {costJournal,assetCalculation,periodAssetCharge} from './ledger-rules.mjs';
 import {MAX_ROWS,monthDays,bankPlans,bankJournalLines,chunkRows,groupReasons,tieOut,monthChanges,CHANGE_MIN,CHANGE_PERCENT} from './month-journal-rules.mjs';
+import {monthPlans,planJournal,refreshPlan} from './month-adjust-actions.ts';
+import {termsOf} from './month-adjust-rules.mjs';
 import {journalCan,stageOfJournal,CAPS,MIN_NOTE} from './work-queue-rules.mjs';
 // The journals of one month in one place. month_journals_read shows what Nexus can draft from the mapped and checked records and what is still missing,
 // and it is the reviewer's pack: every journal of the month with its tie-out, and what changed since last month. Approving stays in work_queue_decide;
 // month_journals_draft saves those drafts; month_journals_submit sends drafts for review. Sales, purchases, payroll, stock and depreciation go through the existing
-// ledger actions, one savepoint each, so their rules are the same as before. Only the bank journal is built here. Nothing is ever posted by these actions.
+// ledger actions, one savepoint each, so their rules are the same as before. Only the bank journals and the adjustments (month-adjust-actions.ts) are built here. Nothing is ever posted by these actions.
 const ACTIONS=['month_journals_read','month_journals_draft','month_journals_submit'];
 const COST=['Purchases','Expenditure','Non-eTIMS'];
 const day=(v:any)=>v instanceof Date?v.toISOString().slice(0,10):String(v||'').slice(0,10);
@@ -110,14 +112,21 @@ async function plan(tx:any,a:any,project:any,month:string,confirm:Record<string,
    and coalesce(j.source_snapshot->>'journal','')<>'Bank' and not exists(select 1 from erp_private.ledger_journals r where r.reversal_of=j.journal_id and r.status='Posted') and not exists(select 1 from erp_private.ledger_journals o where o.journal_id=j.reversal_of and j.status='Posted') order by j.reference`;
  const plans=bankPlans({rows:bank,banks,month,entered,salesAccounts:cross.map((x:any)=>x.revenue_account),purchaseAccounts:cost.map((r:any)=>r.account_code).filter(Boolean),confirmed:Object.keys(confirm)});
  for(const b of plans)add({...b,label:'Bank: '+b.label,n:b.state==='Ready'?b.rows.length:0,lines:b.lines,ids:b.rows,rows:undefined});
+ // Adjustments: one journal for each plan, and the reversal of last month's.
+ const adjust=await monthPlans(tx,project,month);
+ if(adjust.entries.length){
+  const ready=adjust.entries.filter((e:any)=>e.state==='Ready'),wait=adjust.entries.filter((e:any)=>e.state==='Waiting');
+  add({key:'adjustments',label:'Adjustments and reversals',n:ready.length,ids:ready,left:wait.length?[{n:wait.length,reason:'The entry of last month is not posted yet, so it cannot be reversed.'}]:[],waiting:wait.length,state:ready.length?'Ready':wait.length?'Blocked':'Drafted'});
+ }
  for(const g of groups)if(!g.state)g.state=g.n&&!g.problems.length?'Ready':g.problems.length||g.waiting?'Blocked':live.some((j:any)=>j.kind===({sales:'Sales',purchases:'Purchases',payroll:'Payroll',stock:'Stock',depreciation:'Depreciation'} as any)[g.key])?'Drafted':'Nothing to draft';
  // A draft whose mapping or review changed after it was made is refreshed, not made again.
  const wb=live.filter((j:any)=>['Draft','Returned'].includes(j.status)&&j.source_snapshot?.kind==='Workbook'),stale=new Set<string>();
  for(const j of wb)if(await digest((await rowsById(tx,pid,j.source_snapshot.rows.map((r:any)=>r.row_id))).map(shape))!==j.source_snapshot.digest)stale.add(j.journal_id);
- const mine=(j:any)=>j.prepared_by===a.staff_id||leader(a),pack=await reviewPack(tx,pid,start,end,journals);
- return {l,groups,plans,banks,bank,journals,stale,view:{ok:true,...base,open:true,period_id:l.period_id,groups:groups.map(({ids:_ids,source:_source,...g})=>g),
+ for(const j of live.filter((x:any)=>['Draft','Returned'].includes(x.status)&&x.source_snapshot?.kind==='Adjustment plan'&&x.source_snapshot.part==='entry')){const now=adjust.plans.find((x:any)=>x.plan_id===j.source_snapshot.plan_id);if(now&&termsOf(now,month)!==j.source_snapshot.terms)stale.add(j.journal_id);}
+ const mine=(j:any)=>j.prepared_by===a.staff_id||leader(a),pack=await reviewPack(tx,pid,start,end,journals),risks=await tx`select risk_key as key,kind,detail,reason,given_by from erp_private.month_risk_list(${pid}::uuid,${start}::date)`;
+ return {l,groups,plans,banks,bank,journals,stale,adjust,view:{ok:true,...base,open:true,period_id:l.period_id,groups:groups.map(({ids:_ids,source:_source,...g})=>g),
   journals:journals.map((j:any)=>({journal_id:j.journal_id,kind:j.source_snapshot?.journal==='Bank'?'Bank':j.kind,reference:j.reference,status:j.status,checked:!!j.checked_by,junior:!!j.junior,revision:String(j.revision),total:j.total,reversed:j.reversed,stage:stageOfJournal(j,a.staff_id),can:stale.has(j.journal_id)?journalCan(a.category_code,a.staff_id,j).filter((d:string)=>d==='return'):journalCan(a.category_code,a.staff_id,j),tie:pack.ties.get(j.journal_id)||null,stale:stale.has(j.journal_id),can_submit:['Draft','Returned'].includes(j.status)&&mine(j)})),
-  changes:pack.changes,change_rule:{min:CHANGE_MIN,percent:CHANGE_PERCENT},caps:CAPS,min_note:MIN_NOTE}};
+  changes:pack.changes,change_rule:{min:CHANGE_MIN,percent:CHANGE_PERCENT},caps:CAPS,min_note:MIN_NOTE,risks,can_answer:leader(a)}};
 }
 // What the reviewer compares: each journal against its records, and the month's income and expenses against the month before. Drafts are included, because this is read before posting.
 async function reviewPack(tx:any,pid:string,start:string,end:string,journals:any[]){
@@ -161,24 +170,29 @@ async function draft(tx:any,a:any,p:any,project:any,month:string,storage:any){
   }
   else if(g.key==='stock')for(const id of g.ids)keep(g,await run(g,t=>ledger(t,{action:'ledger_stock_propose',control_id:id})));
   else if(g.key==='depreciation')for(const id of g.ids)keep(g,await run(g,t=>ledger(t,{action:'ledger_depreciation_create',asset_id:id,starts_on:start,ends_on:end,reference:next(`DEP-${month}-${String(id).slice(0,4).toUpperCase()}`),description:`Depreciation ${month}`,evidence:`Fixed asset register, asset ${id}`})));
+  else if(g.key==='adjustments')for(const e of g.ids)keep(g,await run({...g,label:`${g.label}: ${e.plan.title}`},t=>planJournal(t,a,s.l,project,month,e,next(`${e.part==='reversal'?'REV':'ADJ'}-${month}-${e.plan.plan_id.slice(0,4).toUpperCase()}`))));
   else for(const ids of chunkRows(g.ids,s.bank,g.bank_account_id))keep(g,await run(g,t=>bankJournal(t,a,s,project,month,g,ids,next(`BANK-${month}-${g.gl_code}`),confirm[g.bank_account_id])));
  }
  // Drafts made earlier whose records changed since.
  let refreshed=0;
  for(const j of s.journals.filter((x:any)=>s.stale.has(x.journal_id)&&(x.prepared_by===a.staff_id||leader(a)))){
   const g={key:'refresh',label:j.reference};
-  if(await run(g,t=>j.source_snapshot.journal==='Bank'?refreshBank(t,a,s,project,j):ledger(t,{action:'ledger_journal_refresh',journal_id:j.journal_id,revision:String(j.revision)})))refreshed++;
+  if(await run(g,t=>j.source_snapshot.kind==='Adjustment plan'?refreshPlan(t,a,s,project,month,j):j.source_snapshot.journal==='Bank'?refreshBank(t,a,s,project,j):ledger(t,{action:'ledger_journal_refresh',journal_id:j.journal_id,revision:String(j.revision)})))refreshed++;
  }
  return {made:made.length,refreshed,skipped,...(await plan(tx,a,project,month,{})).view};
 }
 
+export async function oneActivity(tx:any,clientId:string,date:string){
+ const acts=await tx`select activity_id from erp_private.client_activities where client_id=${clientId} and effective_from<=${date}::date and (effective_to is null or effective_to>=${date}::date)`;
+ return acts.length===1?acts[0].activity_id:null;
+}
 async function bankLines(tx:any,s:any,project:any,date:string,rows:any[],bank:any){
  const glOf=new Map(s.banks.map((b:any)=>[b.bank_account_id,String(b.gl_code)])),lines=bankJournalLines(rows,bank,glOf);
  // Income and expense lines carry the client's business activity; when only one covers the date it is used, as in every other journal.
- const acts=await tx`select activity_id from erp_private.client_activities where client_id=${project.client_id} and effective_from<=${date}::date and (effective_to is null or effective_to>=${date}::date)`,one=acts.length===1?acts[0].activity_id:null;
+ const one=await oneActivity(tx,project.client_id,date);
  return lines.map((x:any,i:number)=>({...x,line_no:i+1,activity_id:x.account_code>='40000'?x.activity_id||one:null}));
 }
-const writeLines=(tx:any,id:string,pid:string,lines:any[])=>tx`insert into erp_private.ledger_lines(journal_id,project_id,line_no,account_code,description,debit,credit,source_status,source_reference,activity_id)
+export const writeLines=(tx:any,id:string,pid:string,lines:any[])=>tx`insert into erp_private.ledger_lines(journal_id,project_id,line_no,account_code,description,debit,credit,source_status,source_reference,activity_id)
  select ${id}::uuid,${pid}::uuid,x.line_no,x.account_code,x.description,x.debit,x.credit,x.source_status,x.source_reference,x.activity_id from jsonb_to_recordset(${tx.json(lines)}::jsonb) x(line_no integer,account_code text,description text,debit numeric,credit numeric,source_status text,source_reference text,activity_id uuid)
  on conflict(journal_id,line_no) do update set account_code=excluded.account_code,description=excluded.description,debit=excluded.debit,credit=excluded.credit,source_status=excluded.source_status,source_reference=excluded.source_reference,activity_id=excluded.activity_id`;
 const snapshotOf=async(rows:any[],bank:any,month:string,confirmed?:string)=>({kind:'Workbook',journal:'Bank',bank_account_id:bank.bank_account_id,gl_code:String(bank.gl_code),month,...(confirmed?{other_entries_confirmed:confirmed}:{}),rows:rows.map(shape),digest:await digest(rows.map(shape))});
@@ -213,6 +227,7 @@ async function submit(tx:any,a:any,p:any,project:any,month:string,storage:any){
  let sent=0;const skipped:any[]=[];
  for(const x of list){
   const j=s.journals.find((k:any)=>k.journal_id===x.journal_id);if(!j)fail(403,'This journal does not belong to this month.');
+  if(s.stale.has(j.journal_id)&&j.source_snapshot?.kind==='Adjustment plan'){skipped.push({key:'submit',label:j.reference,reason:'The adjustment changed after this was drafted. Press Draft the journals first.'});continue;}
   const r=await attempt(tx,t=>ledgerAction(t,a,{action:'ledger_journal_submit',project_id:project.project_id,period_id:s.l.period_id,...x},storage));
   if(r.ok)sent++;else skipped.push({key:'submit',label:j.reference,reason:r.reason});
  }

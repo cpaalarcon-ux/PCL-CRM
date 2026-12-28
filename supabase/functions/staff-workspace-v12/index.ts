@@ -180,6 +180,7 @@ import {proposalSelectAction} from './proposal-select-actions.ts';
 import {ownerAmendStage} from './owner-amend-actions.ts';
 import {monthWorkAction} from './month-work-actions.ts';
 import {monthJournalsAction} from './month-journals-actions.ts';
+import {monthAdjustAction} from './month-adjust-actions.ts';
 import {monthVatAction} from './month-vat-actions.ts';
 import {etimsWeekAction} from './etims-week-actions.ts';
 import {clientSetupPipelineAction} from './client-setup-pipeline-actions.ts';
@@ -1022,6 +1023,7 @@ async function action(id:any,p:any){
   const selected=await proposalSelectAction(tx,a,p,run);if(selected!==undefined)return selected;
   const monthWork=await monthWorkAction(tx,a,p);if(monthWork!==undefined)return monthWork;
   const monthJournals=await monthJournalsAction(tx,a,p,admin.storage.from(BUCKET));if(monthJournals!==undefined)return monthJournals;
+  const monthAdjust=await monthAdjustAction(tx,a,p);if(monthAdjust!==undefined)return monthAdjust;
   const monthVat=await monthVatAction(tx,a,p,admin.storage.from(BUCKET),p.action==='month_vat_read'||p.action==='month_vat_confirm'?await loadActorRights():[]);if(monthVat!==undefined)return monthVat;
   const etimsWeek=await etimsWeekAction(tx,a,p,admin.storage.from(BUCKET));if(etimsWeek!==undefined)return etimsWeek;
   const setupPipeline=await clientSetupPipelineAction(tx,a,p);if(setupPipeline!==undefined)return setupPipeline;
