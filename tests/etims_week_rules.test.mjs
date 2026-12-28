@@ -39,7 +39,7 @@ test('the template needs a choice for every untaxed supplier and leaves held lin
  const c=coverage(list,[{label:'Week 1',start:'2027-02-01',end:'2027-02-07',status:'Open'}]);assert.deepEqual([c.to_import.lines,c.weeks[0].in_file,c.weeks[0].missing],[2,3,3]);
 });
 test('the database, the rights and the screen are wired',()=>{
- for(const a of ['etims_week_read','etims_week_check','etims_week_template','etims_week_filled','etims_week_resolve','etims_week_approve']){assert.equal(areaForStaffAction(a),'projects',a);assert.ok(rd('staff-action-rights.mjs').includes(`'${a}'`),a);}
+ for(const a of ['etims_week_read','etims_week_check','etims_week_template','etims_week_filled','etims_week_resolve','etims_week_approve','etims_week_suggestions']){assert.equal(areaForStaffAction(a),'projects',a);assert.ok(rd('staff-action-rights.mjs').includes(`'${a}'`),a);}
  for(const f of ['staff-action-rights.mjs','staff-rights-catalog.mjs'])assert.equal(rd(f),rd('supabase/functions/staff-workspace-v12/'+f));
  assert.match(rd('supabase/functions/staff-workspace-v12/index.ts'),/etimsWeekAction\(tx,a,p,admin\.storage\.from\(BUCKET\)\)/);assert.match(rd('staff-pilot.mjs'),/staff-etims-week\.mjs\?v=/);
 });
@@ -60,7 +60,7 @@ test('the screen says what is covered and offers only what is allowed',()=>{
 });
 test('upload, compare, choose, download, upload the filled file: each step sends what the server expects',async()=>{
  const dom=new JSDOM('<div id="body"></div>'),doc=dom.window.document,calls=[],opened=[],notes=[];globalThis.FormData=dom.window.FormData;
- const request=async(p,o)=>{if(o?.file){calls.push(['upload',p.get('task_id'),p.get('category')]);return {document_id:'doc'+calls.length};}calls.push(p);return p.action==='etims_week_read'?read({run:calls.some(c=>c.action==='etims_week_check')?{run_id:'run',document_id:'d',file_name:'a.csv',uploaded_at:'2027-02-20T08:00:00Z'}:null}):p.action==='etims_week_template'?{lines:1,base64:btoa('x'),mime_type:'x',file_name:'t.xlsx'}:result({decided:'Done'});};
+ const request=async(p,o)=>{if(o?.file){calls.push(['upload',p.get('task_id'),p.get('category')]);return {document_id:'doc'+calls.length};}calls.push(p);return p.action==='etims_week_read'?read({run:calls.some(c=>c.action==='etims_week_check')?{run_id:'run',document_id:'d',file_name:'a.csv',uploaded_at:'2027-02-20T08:00:00Z'}:null}):p.action==='etims_week_filled'?{done:!!p.codes_checked,review:{counts:{Kept:2,Changed:1,Filled:0,Empty:0,'Left out':0},problems:[],problem_count:0,notes:[],empty:[],suppliers:[{key:'P|61030',supplier:'Fictional',code:'61030',lines:1,net:5,reason:'r'}],check:[{line_no:4,supplier:'F',invoice:'I',date:'2027-02-10',net:5,code:'61030',reason:'r'}]}}:p.action==='etims_week_template'?{codes:{high:1,strong:0,check:0,none:0},lines:1,base64:btoa('x'),mime_type:'x',file_name:'t.xlsx'}:result({decided:'Done'});};
  const ui=createEtimsWeekUI({document:doc,esc:s=>String(s??''),modal:(t,h)=>{doc.querySelector('#body').innerHTML=h;},request,notice:m=>notes.push(m),importWorkbook:async(...a)=>opened.push(a),openMonth:()=>{}});
  const $=s=>doc.querySelector(s),tick=()=>new Promise(r=>setTimeout(r,5)),submit=async s=>{$(s).onsubmit({preventDefault(){},target:$(s),submitter:null});await tick();},file=(sel,name)=>Object.defineProperty($(sel),'files',{value:[new dom.window.File(['x'],name)],configurable:true});
  const real=dom.window.FormData;globalThis.FormData=class extends real{constructor(f){super(f);const i=f?.querySelector('[type=file]');if(i?.files?.[0]?.name)this.set('file',i.files[0]);}};
@@ -70,7 +70,8 @@ test('upload, compare, choose, download, upload the filled file: each step sends
  $('#ewLast').onclick();assert.equal($('[data-ew-rate]').value,'Exempt');
  $('#ewTemplate').onclick({target:$('#ewTemplate')});await tick();assert.deepEqual(calls.at(-1).choices,{[PIN]:'Exempt'});
  $('[data-ew-decide] select').value='Ignore';$('[data-ew-decide] input').value='Same invoice, typed late';await submit('[data-ew-decide]');assert.ok(calls.some(c=>c.action==='etims_week_resolve'&&c.row_id==='r1'&&c.decision==='Ignore'));
- file('#ewFilled [type=file]','t.xlsx');await submit('#ewFilled');assert.ok(calls.some(c=>c.action==='etims_week_filled'&&c.run_id==='run'));assert.deepEqual(opened[0][1],{selected_dataset:'Purchases',period_kind:'Week',week_start:'2027-02-15'});
+ file('#ewFilled [type=file]','t.xlsx');await submit('#ewFilled');assert.equal(opened.length,0,'the codes are confirmed first');assert.match($('#ewReturn').textContent,/2 suggested codes kept, 1 changed/);assert.equal(doc.querySelectorAll('#ewConfirm [required]').length,3);
+ for(const i of doc.querySelectorAll('#ewConfirm [type=checkbox]'))i.checked=true;await submit('#ewConfirm');const sent=calls.filter(c=>c.action==='etims_week_filled').at(-1);assert.deepEqual([sent.task_id,sent.codes_checked,sent.suppliers,sent.lines],['t',true,['P|61030'],[4]]);assert.deepEqual(opened[0][1],{selected_dataset:'Purchases',period_kind:'Week',week_start:'2027-02-15'});
 });
 
 const M=(i,x={})=>({start:`2026-${String(i).padStart(2,'0')}-01`,end:`2026-${String(i).padStart(2,'0')}-28`,open:false,label:`M${i}`,state:'VAT filed',vat:'Filed',duties:['VAT','PAYE'],cost:4,unmapped:0,vat_open:0,sales:'In',payroll:'In',bank:'In',none:[],...x});

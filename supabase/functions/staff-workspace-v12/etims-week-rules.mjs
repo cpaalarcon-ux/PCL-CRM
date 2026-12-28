@@ -91,14 +91,17 @@ export function suppliersToChoose(list,includeEarlier=false){
  const by=new Map();for(const l of list)if(goesIn(l,includeEarlier)&&needsChoice(l)){const s=by.get(l.pin)||{pin:l.pin,party:l.party,lines:0,net:0};s.lines++;s.net+=l.net;by.set(l.pin,s);}
  return [...by.values()].map(s=>({...s,net:s.net/100})).sort((a,b)=>b.lines-a.lines||a.party.localeCompare(b.party));
 }
+export const NOTE={High:'Suggested, reviewed history',Strong:'Strong history, not reviewed',Check:'Suggested, check this line',None:'Choose the codes'};
 // The lines for the template, by sheet. Refuses to guess: every supplier with untaxed lines needs a choice first.
-export function templateLines(list,choices={},includeEarlier=false){
+// suggest(line,rate): {code,routing,level,reason} for the two code cells. Without it the cells stay empty.
+export function templateLines(list,choices={},includeEarlier=false,suggest=null){
  const sheets={'16%':[],'8%':[],'0%':[],Exempt:[]},missing=new Set();
  for(const l of list){
   if(!goesIn(l,includeEarlier))continue;
   const rate=needsChoice(l)?['0%','Exempt'].includes(choices[l.pin])?choices[l.pin]:null:l.rate||l.band;
   if(!rate){missing.add(l.party||l.pin);continue;}
-  sheets[rate].push({'TYPE OF PURCHASE':l.type,'PIN OF SUPPLIER':l.pin,'NAME OF SUPPLIER':l.party,'INVOICE DATE':l.date,'INVOICE NO.':l.invoice,'DESCRIPTION OF GDS/SRVS':l.description||DEFAULT_DESCRIPTION,'TAXABLE VALUE':l.net/100,'VAT AMOUNT':l.vat/100,'RELV INV NUMBER':l.original_invoice||null,'RELV INV DATE':l.original_invoice_date});
+  const s=suggest?.(l,rate)||null;
+  sheets[rate].push({...(s?{'ROUTING CODE':s.routing||null,'T.B CODE':s.code||null,'NEXUS NOTE':NOTE[s.level],_suggestion:{...s,rate,line:l}}:{}),'TYPE OF PURCHASE':l.type,'PIN OF SUPPLIER':l.pin,'NAME OF SUPPLIER':l.party,'INVOICE DATE':l.date,'INVOICE NO.':l.invoice,'DESCRIPTION OF GDS/SRVS':l.description||DEFAULT_DESCRIPTION,'TAXABLE VALUE':l.net/100,'VAT AMOUNT':l.vat/100,'RELV INV NUMBER':l.original_invoice||null,'RELV INV DATE':l.original_invoice_date});
  }
  for(const rows of Object.values(sheets))rows.sort((a,b)=>a['INVOICE DATE'].localeCompare(b['INVOICE DATE'])||a['NAME OF SUPPLIER'].localeCompare(b['NAME OF SUPPLIER']));
  return {sheets,missing:[...missing],lines:Object.values(sheets).reduce((n,r)=>n+r.length,0)};
