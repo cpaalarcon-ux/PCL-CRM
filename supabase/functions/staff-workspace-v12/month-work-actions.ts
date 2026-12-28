@@ -104,10 +104,11 @@ async function exceptionList(tx:any,period:string){
 }
 
 // The Monthly Accounting Control Centre: one client, one month, every section worked out from the records the signed-in person may see. It changes nothing.
-async function monthControl(tx:any,clientId:string,start:string){
+// With a project it reads that engagement only (the monthly pack); without one, everything of the client.
+export async function monthControl(tx:any,clientId:string,start:string,only:string|null=null){
  const client=(await tx`select client_id,company_name from erp_private.clients where client_id=${clientId} and deleted_at is null and erp_private.client_allowed(client_id)`)[0];
  if(!client)fail(403,'This client is unavailable to your account.');
- const projects=(await tx`select project_id from erp_private.projects where client_id=${clientId} and deleted_at is null and erp_private.project_allowed(project_id)`).map((r:any)=>r.project_id);
+ const projects=(await tx`select project_id from erp_private.projects where client_id=${clientId} and deleted_at is null and (${only}::uuid is null or project_id=${only}::uuid) and erp_private.project_allowed(project_id)`).map((r:any)=>r.project_id);
  const [{ends,today}]=await tx`select (${start}::date+interval '1 month -1 day')::date::text ends,(now() at time zone 'Africa/Nairobi')::date::text today`;
  const ids=tx.array(projects);
  const profiles=await tx`select obligations from erp_private.client_tax_profiles where client_id=${clientId} and status='Verified' and deleted_at is null and effective_from<=${ends}::date and effective_to>=${start}::date`;
@@ -135,8 +136,8 @@ async function monthControl(tx:any,clientId:string,start:string){
  const [mixed]=await tx`select count(*)::int n from erp_private.workbook_rows r join erp_private.workbook_batches b using(batch_id) join erp_private.tax_row_reviews v on v.row_id=r.row_id
   where r.project_id=any(${ids}::uuid[]) and b.archived_at is null and not r.is_split_parent and v.input_attribution in ('Mixed','Exempt') and coalesce(nullif(r.normalized->>'date',''),b.period_start::text) between ${start} and ${ends}`;
  const reports=await tx`select r.status from erp_private.ledger_report_reviews r join erp_private.ledger_periods l using(period_id) where l.project_id=any(${ids}::uuid[]) and r.as_of=${ends}::date order by r.created_at desc limit 1`;
- const month=((await tx`select erp_private.month_overview(null) o`)[0].o as any[]).find(m=>m.client_id===clientId&&m.month_start===start)||null;
+ const month=((await tx`select erp_private.month_overview(${only}::uuid) o`)[0].o as any[]).find(m=>m.client_id===clientId&&m.month_start===start)||null;
  const facts={stock:{holds:!holdsNoStock(activities,ends),...stock},depreciation,apportion_rows:mixed.n,obligations:[...new Set(profiles.flatMap((p:any)=>p.obligations||[]))],profile:profiles.length>0,ledger,imports,rows,declared,returns,report:reports[0]?.status||null,month,ended:today>ends},sections=controlSections(facts);
- return {client_id:clientId,client_name:client.company_name,month:start.slice(0,7),due_on:month?.due_on||null,project_id:month?.project_id||projects[0]||null,sections,progress:controlProgress(sections),month_record:month,
+ return {obligations:facts.obligations,client_id:clientId,client_name:client.company_name,month:start.slice(0,7),due_on:month?.due_on||null,project_id:month?.project_id||projects[0]||null,sections,progress:controlProgress(sections),month_record:month,
   note:'Worked out from the records in Nexus. Nothing here stops a return from being filed.'};
 }

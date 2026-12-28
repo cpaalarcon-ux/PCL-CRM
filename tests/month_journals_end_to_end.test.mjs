@@ -2,6 +2,7 @@ import test from 'node:test';import assert from 'node:assert/strict';import fs f
 import {mapAllAccounts,readyForLedger,checkJournal} from './helpers/client-mappings.mjs';
 const require=createRequire(import.meta.url),{PGlite}=require(require.resolve('@electric-sql/pglite',{paths:[process.env.PCL_TEST_MODULES||process.cwd()]}));
 const {monthJournalsAction}=await import('../supabase/functions/staff-workspace-v12/month-journals-actions.ts');
+const {monthPackAction}=await import('../supabase/functions/staff-workspace-v12/month-pack-actions.ts');
 const {monthVatAction}=await import('../supabase/functions/staff-workspace-v12/month-vat-actions.ts');
 const {ledgerAction}=await import('../supabase/functions/staff-workspace-v12/ledger-actions.ts');
 const root=path.resolve(import.meta.dirname,'..'),db=new PGlite(),id=()=>crypto.randomUUID(),F=id(),C=id(),P=id(),D=id(),T=id(),actors={};
@@ -69,6 +70,12 @@ test('one press drafts the month’s journals, the bank included; nothing posts,
  }
  const book=await ledger('MANAGER',{...base,action:'ledger_read',as_of:'2026-11-30'}),checks=Object.fromEntries(book.close_checks.map(c=>[c.code,c.status]));
  for(const k of ['LINES_EXPLAINED','TRANSFERS_PAIRED','STATEMENT_TO_LEDGER','BANK_EACH_AGREES'])assert.equal(checks[k],'Pass',k);
+ // The pack of the same month: 14 sections, and the purchases agree with the posted ledger to the cent.
+ const pack=await as('MANAGER',x=>monthPackAction(tx,x,{action:'month_pack_read',project_id:P,month:'2026-11'},{})),sec=k=>pack.sections.find(z=>z.key===k);
+ assert.equal(pack.sections.length,14);assert.equal(pack.opened,false);assert.equal(sec('purchases').state,'Ready');const fig=Object.fromEntries(sec('purchases').figures);assert.deepEqual([fig['Records before VAT'],fig.Posted,fig.Difference],[1300,1300,0]);
+ const [tb]=await tx`select sum(x.debit)::float8 d,sum(x.credit)::float8 c from erp_private.ledger_lines x join erp_private.ledger_journals j using(journal_id) where j.period_id=${L} and j.status='Posted'`;assert.deepEqual(sec('tb').figures,[['Total debits',tb.d],['Total credits',tb.c]]);
+ assert.equal(sec('journals').state,'Ready');assert.equal(sec('bank').state,'Not ready');assert.match(sec('tax_report').reason,/not generated/);assert.match(sec('parties').reason,/debtors list and the ledger differ/);
+ await assert.rejects(()=>as('INTERN',x=>monthPackAction(tx,x,{action:'month_pack_read',project_id:P,month:'2026-11'},{})),/Accounting staff/);
  // Another entry on the bank, then a late line: Nexus asks before it could count a payment twice.
  await ledger('MANAGER',{...base,action:'ledger_journal_save',kind:'Adjustment',reference:'ADJ-BANK',journal_date:'2026-11-29',description:'Fictional cash banked',evidence:'Fictional deposit slip 11',lines:[{account_code:'10020',debit:10,credit:0},{account_code:'10060',debit:0,credit:10}]});
  const LB=await batch('Bank','2026-11-01','2026-11-30',EQ);await line(LB,'Bank',bank('2026-11-29',10,'Late line'),'10060');
