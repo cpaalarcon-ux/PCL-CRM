@@ -49,6 +49,22 @@ o=await ob('2026-09-01','2026-09-30');is('Sales of 4,999,999: turnover tax goes 
 o=await ob('2026-10-01','2026-10-31');is('Sales of 5,000,000 without VAT registration: turnover tax is held',o.TOT,'Needs verification',/KES 5 million/);
 o=await ob('2026-11-01','2026-11-30');is('Sales of 5,000,000 with VAT registration: turnover tax goes ahead',o.TOT,'Confirmed');is('Sales of 5,000,000 with VAT registration: VAT goes ahead beside it',o.VAT,'Confirmed');
 // Project
+// A project needs an approved activity and chart of accounts first.
+let cr=await call('PARTNER','v3_client_read',{client_id:cid});
+if(!cr.activities?.length){
+ const pv=await L('MANAGER','v3_activities_preview',{activities:[{activity_code:'wholesale',effective_from:'2026-01-01',turnover_share:100,evidence:'Fictional business permit'}]});
+ await L('MANAGER','v3_activities_submit',{change_id:pv.change_id,revision:pv.revision,confirm_preview:true});
+ cr=await call('PARTNER','v3_client_read',{client_id:cid});const pend=(cr.setup_changes||cr.changes||[]).find(x=>x.change_id===pv.change_id);
+ await L('PARTNER','v3_activities_review',{change_id:pv.change_id,revision:pend?.revision??2,status:'Approved',review_note:'Reviewed against the fictional permit',confirm_apply:true});
+ cr=await call('PARTNER','v3_client_read',{client_id:cid});
+}
+const charts=async()=>(await L('PARTNER','v3_client_chart_read',{})).versions||[];
+if(!(await charts()).some(x=>x.status==='Approved')){
+ await L('MANAGER','v3_stock_policy_add',{activity_id:cr.activities[0].activity_id,inventory_method:'Periodic',valuation_basis:'Cost, first in first out',effective_from:'2026-01-01',count_frequency:'Monthly',variance_threshold:100,stock_categories:'Shop goods',inventory_use:'Goods for resale'}).catch(e=>console.log(e.message));
+ await L('MANAGER','v3_vat_categories_save',{revision:(await cl()).revision,vat_categories_sold:['16%']});
+ const cv=await L('MANAGER','v3_client_chart_propose',{effective_from:'2026-01-01',note:'Fictional chart'});
+ await call('PARTNER','v3_client_chart_review',{version_id:cv.version_id,revision:(await charts()).find(x=>x.version_id===cv.version_id).revision,status:'Approved',review_note:'Approved for the fictional client',books_pack_reviewed:true});
+}
 let pr=(await ws('MANAGER')).projects?.find(p=>p.client_id===cid);
 if(!pr){const id=r=>S[r].me.staff_id;pr=await L('MANAGER','project_save',{firm_id:firm,service_code:'TAX-COMP',project_name:'UAT Fictional Kilele - Turnover tax and VAT test 2026',frequency:'Once-off',pack:'Tax Compilation',starts_on:'2026-11-01',ends_on:'2026-12-31',enabled:true,obligations:[],assigned_to:id('ASSISTANT'),reviewer_id:id('SUPERVISOR')});
  for(const r of ['MANAGER','PARTNER','SUPERVISOR','ASSISTANT'])await call('MANAGER','project_team_add',{project_id:pr.project_id,staff_id:id(r)}).catch(e=>console.log(e.message));}
