@@ -7,6 +7,7 @@ import {canUseAction} from './staff-action-rights.mjs?v=20261227-followup&vat=2&
 import {formatDay} from './invoice-narration.mjs?v=20261107-annualpack-v3';
 import {createInvoiceForm} from './staff-invoice-form.mjs?v=20261227-copy';
 import {createClientAccountsUI,METHODS as PAYMENT_METHODS} from './staff-client-accounts.mjs?v=20261227-followup&groups=1';
+import {siblingTabs} from './staff-section-front.mjs?v=20261228-v1';
 import {createBillingOfficeUI,OFFICE_TABS} from './staff-billing-office.mjs?v=20261227-followup&groups=1';
 import {exceptionsNotice} from './staff-client-choices.mjs?v=20261116-choices-v1';
 import {configureLinksHtml} from './staff-configure-links.mjs?v=20261117-links-v1';
@@ -245,6 +246,8 @@ export function createSuiteUI(ctx){
  const financeRegisterKeys={Invoices:'invoices','Credit notes':'credit_notes','Recurring fees':'recurring_fees','Budgets & WIP':'project_budgets'};
  const paymentTabs={'Receipts':'receipts','Advances received':'advances','Refunds and transfers':'advance_movements'};
  let paymentTab='Receipts',financeScope=null;
+ // Opened from the section's front page, a list shows only the tabs of its own group. One client's or project's billing has no front page, so it keeps them all.
+ const financeTabs=allowed=>{const shown=financeScope?allowed:siblingTabs('finance',financeTab,allowed);return shown.length>1?tabs('finance-tab',shown,financeTab):'';};
  const financeRegisterKey=()=>financeTab==='Payments'?paymentTabs[paymentTab]:financeRegisterKeys[financeTab];
  let invoiceRegister=null,priorDetail=null,legacyFinanceLoading=null;
  function invoiceRegisterState(){
@@ -270,7 +273,7 @@ export function createSuiteUI(ctx){
   ]}));
   const range=page?.rows.length?`${page.page*page.page_size+1}–${page.page*page.page_size+page.rows.length}`:'0';
   return `<section class="card finance-area" data-invoice-register><div class="section-head"><div><h2>${esc(NAV_NAMES.finance)}</h2><p class="muted">KES · ${state.firm?esc(firmName(state.firm)):'All firms you can see'}</p></div>${primary}</div>
-   ${page?financeKpis([],[],[],[],page.summary):''}${tabs('finance-tab',tabsAllowed,financeTab)}
+   ${page?financeKpis([],[],[],[],page.summary):''}${financeTabs(tabsAllowed)}
    <form class="filters" data-invoice-register-search><label>Search invoices<input type="search" name="query" value="${esc(state.query)}" maxlength="150" placeholder="Invoice number, client or reference"></label><button type="submit">Search</button></form>
    ${state.error?`<p role="alert">${esc(state.error)}</p>${button('invoice-register-retry','Retry')}`:page?listTable(['Invoice','Client / firm','Date','Total','Balance','Status',''],rows,'No matching invoices.')
     +`<div class="actions" aria-label="Invoice pages"><span>${range} of ${page.total} invoices</span>${button('invoice-register-page','Previous page',page.page-1,page.page===0?'disabled':'')}${button('invoice-register-page','Next page',page.page+1,page.has_more?'':'disabled')}</div>`:'<p role="status">Loading invoices…</p>'}</section>`;
@@ -318,7 +321,7 @@ export function createSuiteUI(ctx){
   const range=page?.rows.length?`${page.page*page.page_size+1}–${page.page*page.page_size+page.rows.length}`:'0';
   return `<section class="card finance-area" data-invoice-register data-finance-register="${esc(state.register)}">
    <div class="section-head"><div><h2>${esc(NAV_NAMES.finance)}</h2><p class="muted">KES · ${state.firm?esc(firmName(state.firm)):'All firms you can see'}</p></div>${primary}</div>
-   ${tabs('finance-tab',tabsAllowed,financeTab)}${financeTab==='Payments'?tabs('finance-payment-tab',Object.keys(paymentTabs),paymentTab):''}
+   ${financeTabs(tabsAllowed)}${financeTab==='Payments'?tabs('finance-payment-tab',Object.keys(paymentTabs),paymentTab):''}
    <form class="filters" data-invoice-register-search><label>Search ${esc(financeTab.toLowerCase())}<input type="search" name="query" value="${esc(state.query)}" maxlength="150"></label><button type="submit">Search</button></form>
    ${state.error?`<p role="alert">${esc(state.error)}</p>${button('invoice-register-retry','Retry')}`:page?
    listTable(heads,page.rows.map(row=>({search:'',cells:cells(row)})),'No matching records.')
@@ -352,12 +355,12 @@ export function createSuiteUI(ctx){
   const tabsAllowed=financeSections.filter(([label,right])=>!(scope&&['Statements','Client accounts',...OFFICE_TABS].includes(label))&&!d().me.restricted_rights?.includes(right)).map(([label])=>label);
   if(!tabsAllowed.length)return '<section class="card"><h2>Finance &amp; Reports</h2><p>No finance sections are available to this account.</p></section>';
   if(!tabsAllowed.includes(financeTab))financeTab=tabsAllowed[0];
-  if(OFFICE_TABS.includes(financeTab))return office.html(financeTab,tabs('finance-tab',tabsAllowed,financeTab));
-  if(financeTab==='Client accounts')return accounts.html(tabs('finance-tab',tabsAllowed,financeTab));
+  if(OFFICE_TABS.includes(financeTab))return office.html(financeTab,financeTabs(tabsAllowed));
+  if(financeTab==='Client accounts')return accounts.html(financeTabs(tabsAllowed));
   if(financeRegisterKey()&&ctx.readFinanceInvoicePage&&Array.isArray(d().workspace_sections))return financeTab==='Invoices'?invoiceRegisterHtml(tabsAllowed):otherFinanceRegisterHtml(tabsAllowed);
   const hasFinancialRecords=['Invoices','Credit notes','Payments','Recurring fees'].includes(financeTab);
   if(hasFinancialRecords&&Array.isArray(d().workspace_sections)&&!d().workspace_sections.includes('finance_registers')){
-   return `<section class="card finance-area"><h2>${esc(NAV_NAMES.finance)}</h2>${tabs('finance-tab',tabsAllowed,financeTab)}<p data-finance-register-loading role="status">Loading finance register…</p></section>`;
+   return `<section class="card finance-area"><h2>${esc(NAV_NAMES.finance)}</h2>${financeTabs(tabsAllowed)}<p data-finance-register-loading role="status">Loading finance register…</p></section>`;
   }
   if(['Invoices','Credit notes','Payments'].includes(financeTab))loadPrior();
   const firm=ctx.firm(),invoices=s().invoices.filter(i=>(!firm||i.firm_id===firm)&&inScope(i));
@@ -398,7 +401,7 @@ export function createSuiteUI(ctx){
   if(financeTab==='Petty cash')body=intro('Petty cash floats, costs paid for clients and the firm, and top-ups. A float is a fixed amount; its balance is that amount less approved costs plus approved top-ups. A Partner approves each cost and each top-up. This is a register: nothing is posted to a ledger.')+`<div class="actions">${button('petty-cash','Open petty cash','','class="primary"')}</div>`;
   if(financeTab==='Budgets & WIP'){primary=!scope&&partner()?button('budget','+ Add fee / budget version','','class="primary"'):'';body=intro('Approved time is costed using the staff rate applicable on the work date. Missing rates are shown as incomplete. Remaining agreed fees are shown separately from costs.')+`<div class="actions">${!scope?button('wip','Open profitability report'):''}</div>`+table(['Project','Effective date','Agreed fee','Budget hours','Budget cost','Billing'],s().budgets.filter(b=>inScope(b)&&ctx.filtered().projects.some(p=>p.project_id===b.project_id)).map(b=>[esc(projectName(b.project_id)),shortDate(b.effective_from),money(b.agreed_fee),esc(b.budgeted_hours),money(b.budgeted_cost),button('task-billing','Billed by task',b.project_id)]));}
   const kpis=['Invoices','Credit notes','Payments'].includes(financeTab)&&tabsAllowed.includes('Invoices')?financeKpis(invoices,payments,creditNotes,priorInvoices):'';
-  return `<section class="card finance-area"><div class="section-head"><div><h2>${esc(NAV_NAMES.finance)}</h2><p class="muted">KES · ${firm?esc(firmName(firm)):'All firms you can see'}${priorLoading?' · loading previous-system billing…':''}</p></div><div class="actions">${primary}</div></div>${kpis}${tabs('finance-tab',tabsAllowed,financeTab)}${body}</section>`;
+  return `<section class="card finance-area"><div class="section-head"><div><h2>${esc(NAV_NAMES.finance)}</h2><p class="muted">KES · ${firm?esc(firmName(firm)):'All firms you can see'}${priorLoading?' · loading previous-system billing…':''}</p></div><div class="actions">${primary}</div></div>${kpis}${financeTabs(tabsAllowed)}${body}</section>`;
  }
  const followups=createFollowupsUI({esc,request,firm:ctx.firm,scope:()=>d().access_context||d(),today,openTask:ctx.openTask,openMessage:ctx.openMessage,
   openCorrespondence:openReference,openTicket:clientSupport.openTicket,createFromMessage:ctx.createFromMessage});
@@ -448,7 +451,7 @@ export function createSuiteUI(ctx){
   if(!sections.includes(commsTab))commsTab=sections[0];
   const letters=commsTab==='Letters';
   const action=letters?button('letter-new','Create letter','','class="primary"'):commsTab==='Client Correspondence'?button('communication-new','Log communication','','class="primary"'):'';
-  const header=`<div class="section-head"><h2>${esc(NAV_NAMES.communications)}</h2><div class="actions">${action}<button type="button" data-messenger-open>Open PCL Messenger</button></div></div>${tabs('comms-tab',sections,commsTab)}`;
+  const header=`<div class="section-head"><h2>${esc(NAV_NAMES.communications)}</h2><div class="actions">${action}<button type="button" data-messenger-open>Open PCL Messenger</button></div></div>${tabs('comms-tab',intern?sections:siblingTabs('communications',commsTab,sections),commsTab)}`;
   if(commsTab==='My Follow-ups')return `<section class="card">${header}${followups.view()}</section>`;
   if(commsTab==='Client Inbox')return `<section class="card">${header}<div class="info"><b>Client Inbox</b><p>WhatsApp, Facebook and Instagram client messages are handled separately from internal staff chats. Access is granted by account and staff member. Open the inbox to read or reply on accounts assigned to you.</p></div><div class="actions">${button('client-inbox-open','Open Client Inbox','','class="primary"')}</div><p class="muted">Google Workspace / Gmail will be connected later. X direct messages remain unavailable until the firm authorizes an X developer connection.</p></section>`;
   if(commsTab==='Client Requests')return `<section class="card">${header}${clientSupport.view()}</section>`;
@@ -532,6 +535,8 @@ export function createSuiteUI(ctx){
  function findPeopleRow(register,field,id){
   return (peoplePage?.snapshot===d()?peoplePage.result?.rows.find(row=>row[field]===id):null)||s()[register].find(row=>row[field]===id);
  }
+ // An Intern has no front page for this section, so an Intern keeps every tab.
+ const hrTabs=allowed=>d().me.category_code==='INTERN'?allowed:siblingTabs('time',timeTab,allowed);
  function pagedHR(){
   const me=d().me.staff_id,leaderTabs=leader()?['My HR','Leave approvals','Team planner','Credentials']:['My HR','Credentials'];
   if(!leaderTabs.includes(timeTab))timeTab='My HR';
@@ -560,7 +565,7 @@ export function createSuiteUI(ctx){
    ]));
   }
   const range=page?.rows.length?`${page.page*page.page_size+1}–${page.page*page.page_size+page.rows.length}`:'0';
-  return `<section class="card section-space" data-people-page><h2>HR &amp; attendance</h2>${tabs('hr-tab',leaderTabs,timeTab)}
+  return `<section class="card section-space" data-people-page><h2>HR &amp; attendance</h2>${tabs('hr-tab',hrTabs(leaderTabs),timeTab)}
    ${detailTabs.length>1?tabs('hr-register',detailTabs,peopleTab):''}${actions}
    ${state.error?`<p role="alert">${esc(state.error)}</p>${button('people-retry','Retry')}`:page?body
     +`<div class="actions" aria-label="HR register pages"><span>${range} of ${page.total} records</span>${button('people-page','Previous page',page.page-1,page.page===0?'disabled':'')}${button('people-page','Next page',page.page+1,page.has_more?'':'disabled')}</div>`
@@ -569,7 +574,7 @@ export function createSuiteUI(ctx){
  function hr(){
   if(ctx.readPeoplePage&&Array.isArray(d().workspace_sections))return pagedHR();
   const me=d().me.staff_id,open=s().attendance.find(x=>x.staff_id===me&&date(x.work_date)===today()),mine=s().leave.filter(l=>l.staff_id===me),team=leader();
-  return `<section class="card section-space"><h2>HR & attendance</h2>${tabs('hr-tab',team?['My HR','Leave approvals','Team planner','Credentials']:['My HR','Credentials'],timeTab)}${timeTab==='My HR'?`<div class="actions">${!open?button('clock-in','Clock in'):open.clock_in&&!open.clock_out?button('clock-out','Clock out'):badge(open.status+' · '+(open.clock_out?'Clocked out':'Today'))}${button('leave-new','+ Request leave')}${button('credential-new','+ Add credential / CPD')}</div><h3 class="section-space">My leave</h3>${table(['Dates','Type','Working days','Status','Review'],mine.map(l=>[`${shortDate(l.starts_on)} – ${shortDate(l.ends_on)}`,esc(l.leave_type),l.working_days,badge(l.status),esc(l.review_note||'')]))}<h3 class="section-space">My attendance</h3>${attendanceRows(s().attendance.filter(t=>t.staff_id===me))}`:timeTab==='Leave approvals'?table(['Staff','Dates','Type / busy season','Status','Action'],s().leave.map(l=>[esc(staffName(l.staff_id)),`${shortDate(l.starts_on)} – ${shortDate(l.ends_on)}`,esc(l.leave_type)+(l.busy_season?'<small>Partner approval required</small>':''),badge(l.status),l.status==='Pending'&&l.staff_id!==me?button('leave-review','Review',l.leave_id):''])):timeTab==='Team planner'?`<div class="actions">${button('roster','Schedule assignment')}${button('performance','Record engagement feedback')}</div>${table(['Staff','Project / firm','Dates','Allocation'],d().assignments.filter(a=>a.start_date).map(a=>[esc(staffName(a.staff_id)),`${esc(projectName(a.project_id))}<small>${esc(firmName(d().projects.find(p=>p.project_id===a.project_id)?.handling_firm_id))}</small>`,`${shortDate(a.start_date)} – ${shortDate(a.end_date)}`,esc(a.allocation_percentage)+'%']))}<h3 class="section-space">Team attendance</h3>${attendanceRows(s().attendance)}`:`${button('credential-new','+ Add credential / CPD')}${table(['Staff','Credential','Status','Hours / expiry','Verification'],s().credentials.map(c=>[esc(staffName(c.staff_id)),`${esc(c.credential_type)}<small>${esc(c.description)}</small>`,badge(c.status),`${esc(c.cpd_hours)} CPD hours<small>${shortDate(c.expiry_date)}</small>`,c.verified_by?esc(staffName(c.verified_by)):team&&c.staff_id!==me?button('credential-verify','Verify',c.credential_id):'Awaiting verification']))}`}</section>`;
+  return `<section class="card section-space"><h2>HR & attendance</h2>${tabs('hr-tab',hrTabs(team?['My HR','Leave approvals','Team planner','Credentials']:['My HR','Credentials']),timeTab)}${timeTab==='My HR'?`<div class="actions">${!open?button('clock-in','Clock in'):open.clock_in&&!open.clock_out?button('clock-out','Clock out'):badge(open.status+' · '+(open.clock_out?'Clocked out':'Today'))}${button('leave-new','+ Request leave')}${button('credential-new','+ Add credential / CPD')}</div><h3 class="section-space">My leave</h3>${table(['Dates','Type','Working days','Status','Review'],mine.map(l=>[`${shortDate(l.starts_on)} – ${shortDate(l.ends_on)}`,esc(l.leave_type),l.working_days,badge(l.status),esc(l.review_note||'')]))}<h3 class="section-space">My attendance</h3>${attendanceRows(s().attendance.filter(t=>t.staff_id===me))}`:timeTab==='Leave approvals'?table(['Staff','Dates','Type / busy season','Status','Action'],s().leave.map(l=>[esc(staffName(l.staff_id)),`${shortDate(l.starts_on)} – ${shortDate(l.ends_on)}`,esc(l.leave_type)+(l.busy_season?'<small>Partner approval required</small>':''),badge(l.status),l.status==='Pending'&&l.staff_id!==me?button('leave-review','Review',l.leave_id):''])):timeTab==='Team planner'?`<div class="actions">${button('roster','Schedule assignment')}${button('performance','Record engagement feedback')}</div>${table(['Staff','Project / firm','Dates','Allocation'],d().assignments.filter(a=>a.start_date).map(a=>[esc(staffName(a.staff_id)),`${esc(projectName(a.project_id))}<small>${esc(firmName(d().projects.find(p=>p.project_id===a.project_id)?.handling_firm_id))}</small>`,`${shortDate(a.start_date)} – ${shortDate(a.end_date)}`,esc(a.allocation_percentage)+'%']))}<h3 class="section-space">Team attendance</h3>${attendanceRows(s().attendance)}`:`${button('credential-new','+ Add credential / CPD')}${table(['Staff','Credential','Status','Hours / expiry','Verification'],s().credentials.map(c=>[esc(staffName(c.staff_id)),`${esc(c.credential_type)}<small>${esc(c.description)}</small>`,badge(c.status),`${esc(c.cpd_hours)} CPD hours<small>${shortDate(c.expiry_date)}</small>`,c.verified_by?esc(staffName(c.verified_by)):team&&c.staff_id!==me?button('credential-verify','Verify',c.credential_id):'Awaiting verification']))}`}</section>`;
  }
  const attendanceRows=rows=>table(['Staff / date','Location','Clock in / out','Status','Action'],rows.slice(0,60).map(t=>[`${esc(staffName(t.staff_id))}<small>${shortDate(t.work_date)}</small>`,esc(t.location),`${t.clock_in?new Date(t.clock_in).toLocaleTimeString('en-GB',{timeZone:'Africa/Nairobi'}):'—'} / ${t.clock_out?new Date(t.clock_out).toLocaleTimeString('en-GB',{timeZone:'Africa/Nairobi'}):'—'}`,badge(t.status)+(t.review_required?'<small class="missing">Estimated attendance — review required</small>':''),leader()&&t.staff_id!==d().me.staff_id&&t.clock_in?button('attendance-correct','Correct with reason',t.attendance_id):'']),'Status');
  // Navigation step 6: the open tab of each page, so the page address can carry it.

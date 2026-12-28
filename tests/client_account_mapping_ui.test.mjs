@@ -37,7 +37,7 @@ await import('../staff-pilot.mjs');
 test('client account setup has no separate mapping approval and routes opening TB to the single import flow',async t=>{
  t.after(()=>dom.window.close());
  document.querySelector('#loginForm [name=login_id]').value=me.login_id;document.querySelector('#loginForm [name=password]').value='TestPassword12345';document.querySelector('#loginForm').dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));await pause();
- await click('[data-view="clients"]');await click(`[data-client-accounts="${clientId}"]`);
+ await click('[data-view="clients"]');await click('a.front-link[href$="tab=register"]');await click(`[data-client-accounts="${clientId}"]`);
  assert.equal(document.querySelectorAll('[data-client-map-select]').length,0,'no mapping selection for approval');
  assert.equal(document.querySelector('[data-client-map-approve],[data-client-map-approve-selected]'),null,'no separate mapping approval control');
  assert.match(document.querySelector('#editorBody').textContent,/Pending review/);

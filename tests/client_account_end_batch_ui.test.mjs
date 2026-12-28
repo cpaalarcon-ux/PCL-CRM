@@ -41,7 +41,7 @@ await import('../staff-pilot.mjs');
 test('several active client account mappings can be end-dated with one shared date',async t=>{
  t.after(()=>dom.window.close());
  document.querySelector('#loginForm [name=login_id]').value=me.login_id;document.querySelector('#loginForm [name=password]').value='TestPassword12345';document.querySelector('#loginForm').dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));await pause();
- await click('[data-view="clients"]');await click(`[data-client-accounts="${clientId}"]`);
+ await click('[data-view="clients"]');await click('a.front-link[href$="tab=register"]');await click(`[data-client-accounts="${clientId}"]`);
  const boxes=[...document.querySelectorAll('[data-client-map-end-select]')];
  assert.equal(boxes.length,3,'only active ongoing mappings created by someone else can be selected; the user\'s own mapping cannot');
  assert.match(document.querySelector('#editorBody').textContent,/A different Manager or Partner must close this mapping/);

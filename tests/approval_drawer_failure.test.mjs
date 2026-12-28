@@ -75,7 +75,7 @@ test('batch errors remain visible and Return to list works during and after appr
  // Navigation step 3: the Timing log moved from the top bar to the head of People & Time.
  assert.equal(document.querySelector('header #openTimingLog'),null);
  await click('[data-view="time"]');document.querySelector('dialog.leave-dialog[open] [data-leave="switch"]')?.click();await pause(200);
- await click('#openTimingLog');
+ await click('[data-timing-log]');
  const route=document.querySelector('#staffReadRoute');
  assert.match(route.selectedOptions[0].textContent,/Rollout default \(Mumbai\)/);
  assert.match(document.querySelector('#editorBody').textContent,/Open approval details/);
