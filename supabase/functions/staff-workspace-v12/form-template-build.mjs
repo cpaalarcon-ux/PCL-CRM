@@ -2,7 +2,7 @@
 // yellow cells are filled in, grey cells are fixed or calculated, green cells are headings, and "Read first" explains the file and carries its version.
 // Headings and their positions are what the importers read, so they never change here. For a client's own copy, "Read first" names the client and the PIN and the importer
 // refuses the file for any other client.
-import {TEMPLATE_VERSION,SALES_CATEGORIES,YELLOW,GREY,fill,heading,readFirst,periodLabel} from './period-template-build.mjs';
+import {TEMPLATE_VERSION,stockAdjustment,SALES_CATEGORIES,YELLOW,GREY,fill,heading,readFirst,periodLabel} from './period-template-build.mjs';
 import {MONTHS,ADJUSTMENTS} from './bank-totals-rules.mjs';
 export const FORM_KINDS=['opening_tb','purchase_single','sales_month','non_etims','payroll','payroll_map','bank_statement','bank_totals','client_import'];
 // The ones offered on the client's own download form. A client's own opening TB file comes from the ledger, with its accounts already listed.
@@ -52,7 +52,7 @@ function openingTb(book,ctx){
 }
 const ROUTE={1:'Inventory',2:'Expense',3:'PPE'};
 function purchaseSingle(book,ctx){
- const codes=[...(ctx.accounts||[])].filter(a=>a.category_code).sort((a,b)=>String(a.category_code).localeCompare(String(b.category_code))||String(a.code).localeCompare(String(b.code))),groups=[...new Set(codes.map(a=>a.category_code))];
+ const codes=[...(ctx.accounts||[])].filter(a=>a.category_code&&!stockAdjustment(a.code)).sort((a,b)=>String(a.category_code).localeCompare(String(b.category_code))||String(a.code).localeCompare(String(b.code))),groups=[...new Set(codes.map(a=>a.category_code))];
  dataSheet(book,'Purchase Upload',[['Type of purchases',16,TEXT,{list:['Local','Import']}],['Supplier PIN',16],['Supplier name',34],['Invoice date',14,DAY],['Invoice number',22],['Description',34],['Customs entry number',20],['Net amount',16,MONEY],['VAT amount',16,MONEY],['Gross amount',16,MONEY],['Original invoice number',22],['Original invoice date',16,DAY],['ERP routing code',18,TEXT,{list:'ERPRoutingCodes'}],['ERP TB item code',18,TEXT,{list:'INDIRECT("R_"&$M2)',prompt:'Choose the routing code first, then a TB item code from the list.'}]],{last:501});
  guide(book,'Purchases, one sheet',[
   ['Use','The older single-sheet purchases file, for one VAT category at a time. The four-sheet template under Resources covers all categories in one file.'],

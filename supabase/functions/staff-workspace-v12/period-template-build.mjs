@@ -4,6 +4,8 @@ export const YELLOW='FFFFF2CC',GREEN='FF0B3D2E',GREY='FFF1F5F4';
 export const fill=argb=>({type:'pattern',pattern:'solid',fgColor:{argb}});
 const MONTHS=['JANUARY','FEBRUARY','MARCH','APRIL','MAY','JUNE','JULY','AUGUST','SEPTEMBER','OCTOBER','NOVEMBER','DECEMBER'];
 export const TEMPLATE_KINDS=['sales_net','sales_totals','purchases'];
+// 50100 to 50150 are stock adjustments and cost of sales. They are never the account of a purchase, so the purchase lists leave them out.
+export const stockAdjustment=code=>String(code)>='50100'&&String(code)<='50150';
 export const TEMPLATE_VERSION='2027.1';
 export const SALES_CATEGORIES=['16%','8%','0%','Exempt'];
 export function templateMonths(start,end){
@@ -47,7 +49,7 @@ const colName=n=>String.fromCharCode(64+n);
 // filled: {label,sheets:{'16%':[{heading:value}],…}} puts lines on the sheets already, with the two code columns left empty (weekly eTIMS update).
 function purchaseBook(book,months,client,accounts,filled=null){
  const last=Math.max(LAST,...Object.values(filled?.sheets||{}).map(r=>r.length+202));
- const codes=[...accounts].filter(a=>a.category_code).sort((a,b)=>String(a.category_code).localeCompare(String(b.category_code))||String(a.code).localeCompare(String(b.code)));
+ const codes=[...accounts].filter(a=>a.category_code&&!stockAdjustment(a.code)).sort((a,b)=>String(a.category_code).localeCompare(String(b.category_code))||String(a.code).localeCompare(String(b.code)));
  const groups=[...new Set(codes.map(a=>a.category_code))];
  for(const rate of SALES_CATEGORIES){
   const taxed=rate==='16%'||rate==='8%',heads=PURCHASE_HEADS.filter(h=>taxed||!['VAT AMOUNT','CUSTOM ENTRY NUMBER'].includes(h)),s=book.addWorksheet(rate),at=h=>colName(heads.indexOf(h)+1);

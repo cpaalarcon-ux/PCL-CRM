@@ -18,7 +18,11 @@ export function purchaseActivityDefault(activity){
  if(expenseActivities.has(code))return {route:2,label:'Routine operating purchases usually go to expenditure. Choose inventory or PPE when the purchase qualifies.'};
  return null;
 }
+const construction=a=>!a||['construction','con'].includes(String(a.activity_code||'').toLowerCase())||a.pack_code==='Construction';
+const activityOf=(data,id)=>id?(data.activities||[]).find(x=>x.activity_id===id):null;
 export function purchaseInventoryDefault(data,activityId,accountCode=''){
+ // Raw materials of a business that does not build are ordinary stock: no construction job is asked for.
+ if(['10200','50010'].includes(String(accountCode))&&!construction(activityOf(data,activityId)))return 'Other inventory';
  if(accountCode)return inventoryAccountAllowed(accountCode,'Goods for resale')?'Goods for resale':inventoryAccountAllowed(accountCode,'Construction raw materials')?'Construction raw materials':'Other inventory';
  if(!activityId)return '';
  const uses=[...new Set((data.stock_categories||[]).filter(x=>x.activity_id===activityId).map(x=>x.inventory_use).filter(Boolean))];
@@ -35,7 +39,8 @@ export function inventoryMethod(data,activityId,dates){
  if(new Set(methods).size!==1)return {error:'The selected invoices use different inventory methods. Map one effective policy period at a time.'};
  return {method:methods[0]};
 }
-export function inventoryAccountAllowed(code,use){
+export function inventoryAccountAllowed(code,use,activity){
+ if(use==='Other inventory'&&activity&&!construction(activity)&&['10200','50010'].includes(String(code)))return true;
  if(use==='Construction raw materials')return ['10200','50010'].includes(code);
  if(use==='Goods for resale')return ['10190','10240','50000','50020','50030','50040','50050','50060','50090'].includes(code);
  return !['10190','50000','10200','50010'].includes(code);

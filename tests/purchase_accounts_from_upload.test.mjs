@@ -40,7 +40,6 @@ test('one step sets up the accounts an upload uses and proposes its routing pair
  await tx`insert into erp_private.workbook_batches(batch_id,project_id,document_id,sheet_name,header_row,dataset,period_start,period_end,column_map,source_count,new_count,duplicate_count,rejected_count,uploaded_by) values(${B},${P},${D},'Purchases',1,'Purchases','2026-01-01','2026-01-31','{}',6,6,0,0,${actors.ASSISTANT.staff_id})`;
  let n=0;const mk=(key,routing,tb,date='2026-01-10')=>tx`insert into erp_private.workbook_rows(batch_id,project_id,client_id,dataset,source_row,row_key,raw_values,normalized) values(${B},${P},${C},'Purchases',${++n},${'PA-'+key},'{}',${tx.json({date,amount:1000,vat:160,invoice:'PA-'+key,party:'Fictional supplier',party_pin:'P000000001A',description:'Fictional goods',vat_category:'16%',routing_code:routing,tb_code:tb})})`;
  await mk('A1',category[a1],a1);await mk('A2',category[a1],a1,'2026-01-25');await mk('B1',category[a2],a2);await mk('C1',category[a3],a3);await mk('D1',category[a4],a4);await mk('Z1','EXP01','99999');
- await auto('ASSISTANT',{action:'workbook_auto_map'});
  // Rights: only a Manager or Partner, as when adding a client account by hand.
  await assert.rejects(()=>pa('ASSISTANT',{action:'purchase_accounts_preview'}),/Manager or Partner/);
  const pre=await pa('MANAGER',{action:'purchase_accounts_preview'}),by=Object.fromEntries(pre.accounts.map(x=>[x.tb_code,x]));
@@ -49,7 +48,7 @@ test('one step sets up the accounts an upload uses and proposes its routing pair
  assert.equal((await tx`select count(*)::int n from erp_private.client_account_mappings where client_id=${C}`)[0].n,0);
  // One confirmation sets up the ready accounts, proposes their routing pairs, and reports the blocked ones with the reason. Nothing is mapped, approved or posted.
  const out=await pa('MANAGER',{action:'purchase_accounts_save',codes:[a1,a2,a3,a4,'99999']});
- assert.equal(out.created,3);assert.equal(out.skipped.length,2);assert.ok(out.skipped.some(x=>x.tb_code===a4&&/approved chart/.test(x.reason)));assert.equal(out.routing_proposed,3);
+ assert.equal(out.created,3);assert.equal(out.skipped.length,2);assert.ok(out.skipped.some(x=>x.tb_code===a4&&/approved chart/.test(x.reason)));assert.equal(out.routing_proposed,0,'a standard pair needs no proposal');
  const made=await tx`select source_account_code,erp_account_code,status,effective_from::text,created_by from erp_private.client_account_mappings where client_id=${C} order by erp_account_code`;
  assert.equal(made.length,3);for(const m of made){assert.equal(m.status,'Draft');assert.equal(m.created_by,actors.MANAGER.staff_id);assert.equal(m.source_account_code,m.erp_account_code);}
  assert.equal(made.find(m=>m.erp_account_code===a1).effective_from,'2026-01-10');
@@ -58,6 +57,7 @@ test('one step sets up the accounts an upload uses and proposes its routing pair
  const again=await pa('MANAGER',{action:'purchase_accounts_save',codes:[a1,a2,a3]});assert.equal(again.created,0);assert.equal(again.routing_proposed,0);assert.match(again.note,/Nothing new/);
  assert.equal((await pa('MANAGER',{action:'purchase_accounts_preview'})).already,3);
  assert.equal((await tx`select count(*)::int n from erp_private.audit_events where action='CLIENT_ACCOUNTS_FROM_UPLOAD'`)[0].n,2);
+ for(const c of [a1,a2,a3])assert.equal((await rm('MANAGER',{action:'routing_map_propose',module:'Purchases',routing_code:category[c],item_code:c,erp_account_code:c,effective_from:'2026-01-01'})).saved,1);
  // The routing drafts wait for a Partner who did not propose them. A Manager cannot approve; a batch naming the Partner's own proposal is refused whole.
  const drafts=(await rm('MANAGER',{action:'routing_map_read'})).maps.filter(x=>x.status==='Draft');assert.equal(drafts.length,3);
  await assert.rejects(()=>rm('MANAGER',{action:'routing_map_approve_batch',routing_ids:drafts.map(x=>x.routing_id)}),/Partner approves/);

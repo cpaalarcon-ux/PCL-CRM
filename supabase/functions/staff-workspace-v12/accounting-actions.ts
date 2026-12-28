@@ -124,7 +124,8 @@ export async function accountingAction(tx:any,a:any,p:any){
   const categoryChoices=Number(p.route)===1&&p.mapping_options_version===1?await stockCategoryOptions(tx,project.client_id):[];
   const soldVat=(await tx`select vat_categories_sold from erp_private.clients where client_id=${project.client_id}`)[0]?.vat_categories_sold||null,resaleReason=text(p.resale_reason||'',500,false);
   // Build 2898 (amendment H): confirming an uploaded code pair maps a row only when the pair is approved for the client in the routing map. A valid pair in a file is never approval.
-  const approvedRouting=p.confirm_uploaded_mapping===true?await tx`select module,routing_code,item_code,erp_account_code,side,effective_from,effective_to,status,routing_id,version from erp_private.client_purchase_routing(${project.client_id}::uuid)`:[];
+  const approvedRouting=p.confirm_uploaded_mapping===true?await tx`select module,routing_code,item_code,erp_account_code,side,effective_from,effective_to,status,routing_id,version,scope from erp_private.client_purchase_routing(${project.client_id}::uuid)`:[];
+  // A standard pair rests on the charts, so the client's approved chart must have the account on the invoice date.
   const values=rows.map((r:any)=>{
    const at=String(r.normalized.date||day(r.period_start));
    const rowActivity=activityByRow.get(r.row_id),rowActivityId=rowActivity?.activity_id||null;
@@ -136,7 +137,7 @@ export async function accountingAction(tx:any,a:any,p:any){
    const rowVat=r.normalized?.vat_category;
    if(Number(p.route)===1&&soldVat&&VAT_CATEGORIES.includes(rowVat)&&!soldVat.includes(rowVat)&&resaleReason.length<10)fail(400,`Client does not sell ${rowVat} goods. Choose Expenditure or PPE for source row ${r.source_row}, or enter a reason of at least 10 characters to treat it as resale.`);
    const value=mapValue(r,p,accounts,policyFor(rowActivity,at),rowActivity),hint=r.normalized?.mapping_suggestion;
-   const approvedPair=!!hint&&!!r.normalized?.routing_code&&!!r.normalized?.tb_code&&(()=>{const f=resolveRouting(approvedRouting,{module:'Purchases',routing_code:r.normalized.routing_code,item_code:String(r.normalized.tb_code).trim(),date:at,requireExactItem:true});return f.status==='mapped'&&String(f.mapping.erp_account_code)===String(value.account_code);})();
+   const approvedPair=!!hint&&!!r.normalized?.routing_code&&!!r.normalized?.tb_code&&(()=>{const f=resolveRouting(approvedRouting,{module:'Purchases',routing_code:r.normalized.routing_code,item_code:String(r.normalized.tb_code).trim(),date:at,requireExactItem:true});return f.status==='mapped'&&String(f.mapping.erp_account_code)===String(value.account_code)&&(f.mapping.scope!=='Chart'||!!chartAt(at)?.codes.has(value.account_code));})();
    const confirmedPair=p.confirm_uploaded_mapping===true&&!!hint&&approvedPair&&Number(hint.route)===Number(value.route)&&hint.category_code===value.category_code&&String(hint.account_code)===String(value.account_code);
    if(p.confirm_uploaded_mapping===true&&!confirmedPair)fail(400,`The uploaded routing code ${r.normalized?.routing_code||'(blank)'} and TB code ${r.normalized?.tb_code||'(blank)'} are a valid pair but are not approved for this client. A Manager proposes the pair in the routing map and a different Partner approves it. A valid code in a file is never approval.`);
    if(!clientAccountCovers(value.account_code,r)&&!confirmedPair)fail(400,`ERP account ${value.account_code} is not approved for this client and invoice date. Confirm an exact valid routing/TB code pair from the upload, or ask a Manager to add a client account mapping (it is reviewed when the journal is approved and posted).`);

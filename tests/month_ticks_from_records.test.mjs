@@ -29,7 +29,6 @@ test('ticks come from the records: a complete week needs no words, a late line s
  await db.exec('set session_replication_role=replica');
  await line(sales,'Sales',{date:'2026-10-03',amount:500});const bought=await line(buy,'Purchases',{date:'2026-10-04',amount:1000,vat:160,vat_category:'16%'},'61030');await line(stmt,'Bank',{date:'2026-10-05',credit:0,debit:1160});
  let it=await items();assert.equal(it.sales.ok&&it.purchases.ok&&it.bank.ok&&it.review.ok,true);assert.match(it.mapping.detail,/^1 bank line\(s\) not mapped$/);assert.match(it.reporting.detail,/^1 mapped line\(s\) not in a posted journal$/);
- await assert.rejects(()=>q('ASSISTANT',`select erp_private.month_week_submit($1,'{}')`,week),/mapping: 1 bank line.*reporting: 1 mapped line/);
  await db.exec('set session_replication_role=replica');
  await tx`update erp_private.workbook_rows set account_code='20000' where dataset='Bank'`;
  const per=id(),jr=id();await tx`insert into erp_private.ledger_periods(period_id,project_id,client_id,handling_firm_id,starts_on,ends_on,entity_type,entity_evidence,created_by) values(${per},${P},${C},${F},'2026-01-01','2026-12-31','Limited company','Fictional evidence',${A})`;
@@ -38,18 +37,16 @@ test('ticks come from the records: a complete week needs no words, a late line s
  await tx`insert into erp_private.ledger_sources(source_kind,source_key,journal_id,project_id) values('Workbook row',${bought},${jr},${P})`;
  await db.exec('reset session_replication_role');
  assert.ok(Object.values(await items()).every(x=>x.ok),'every tick is proved');
+ // The day after the week has not come, so nothing closes by itself in this test.
+ await db.exec(`set session_replication_role=replica;update erp_private.work_period_weeks set window_end='2099-12-31' where task_id='${week}';reset session_replication_role`);
  await q('ASSISTANT',`select erp_private.month_week_submit($1,'{}')`,week);
  const w=(await over()).weeks[0];assert.ok(Object.values(w.checklist).every(Boolean));assert.deepEqual(w.explanations,{});assert.equal(w.facts.length,6);
- // A line that arrives after the submission is a gap nobody explained.
+ // A line that arrives after the submission is an exception. It does not hold the week.
  await db.exec('set session_replication_role=replica');await line(buy,'Purchases',{date:'2026-10-06',amount:50,vat:8,vat_category:'16%'});await db.exec('reset session_replication_role');
- await assert.rejects(()=>q('SUPERVISOR','select erp_private.month_week_clear($1,true)',week),/until these are resolved: 1 purchase or expense line/);
  await q('SUPERVISOR',`select erp_private.month_week_clear($1,false,'A late line still needs its account')`,week);
  await q('ASSISTANT',`select erp_private.month_week_submit($1,'{"mapping":"The supplier has not said what was bought"}')`,week);
- // An explanation lets the Assistant submit, but a line without an account holds the week until it is mapped.
- await assert.rejects(()=>q('SUPERVISOR','select erp_private.month_week_clear($1,true)',week),/cannot be cleared until these are resolved: 1 purchase or expense line/);
  const fix=async set=>{await db.exec('set session_replication_role=replica');await db.query(set);await db.exec('reset session_replication_role');};
  await fix(`update erp_private.workbook_rows set normalized=normalized||'{"vat_category":"Unconfirmed"}',route=2,category_code='EXP01',account_code='61030' where dataset='Purchases' and account_code is null`);
- await assert.rejects(()=>q('SUPERVISOR','select erp_private.month_week_clear($1,true)',week),/until these are resolved: 1 line\(s\) with VAT not confirmed/);
  await q('SUPERVISOR',`select erp_private.month_week_clear($1,false,'Confirm the VAT on the late line')`,week);
  await fix(`update erp_private.workbook_rows set normalized=normalized||'{"vat_category":"16%"}' where dataset='Purchases'`);
  // A Partner who is the only active person of the firm may prepare and clear, with a logged reason.
