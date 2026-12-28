@@ -20,6 +20,63 @@ export const CODE_METHODS=['Uploaded routing and TB codes',AUTO_METHOD,HISTORY_M
 const day=(v:any)=>String(v instanceof Date?v.toISOString():v).slice(0,10);
 const isLeader=(a:any)=>['PARTNER','MANAGER'].includes(a.category_code);
 
+// Is this pair accepted for this client on this date? One answer for the upload, the mapping run and any suggestion: master chart, approved mappings, the client's chart, activity and stock settings, and
+// supplier blocks. purchasePairRules loads the settings of a client once; purchasePairCheck answers for one line (normalized: routing_code, tb_code, date, party, vat_category …) and writes nothing.
+export async function purchasePairRules(tx:any,clientId:string){
+ const accounts=await tx`select * from erp_private.account_catalog order by code`,chartAt=await chartResolver(tx,clientId);
+ const policy=(await tx`select * from erp_private.accounting_policies where client_id=${clientId}`)[0];
+ const activities=await tx`select * from erp_private.client_activities where client_id=${clientId} order by effective_from`;
+ const policies=activities.length?await tx`select * from erp_private.stock_policy_versions where activity_id=any(${tx.array(activities.map((x:any)=>x.activity_id))}::uuid[]) order by effective_from desc`:[];
+ const soldVat=(await tx`select vat_categories_sold from erp_private.clients where client_id=${clientId}`)[0]?.vat_categories_sold||null;
+ const blocks=await loadBlocks(tx,clientId);
+ const routingMap=await tx`select module,routing_code,item_code,erp_account_code,side,effective_from,effective_to,status,routing_id,version,scope from erp_private.client_purchase_routing(${clientId}::uuid)`;
+ return {accounts,chartAt,policy,activities,policies,soldVat,blocks,routingMap};
+}
+export function purchasePairCheck(rules:any,r:any):any{
+ const {accounts,chartAt,policy,activities,policies,soldVat,blocks,routingMap}=rules,no=(code:string,reason:string)=>({status:'exception',code,reason});
+ try{
+   // The firm's approval rule (14 Nov, kept 17 Nov): a row maps automatically only when its routing code AND its TB code exactly match a mapping that a Partner approved for this client
+   // for the invoice date. A valid pair with no approved mapping is only a suggestion; a row missing either code is an exception. A valid TB code in a file is never approval, and supplier history never maps a row.
+   const rcode=cleanCode(r.normalized.routing_code),tb=String(r.normalized.tb_code??'').trim(),at0=String(r.normalized.date||day(r.period_start));
+   const found=classifyPurchasePair(r.normalized,accounts,routingMap,{date:at0,expenditure:r.normalized.template_kind==='B03'});
+   let hint:any=null,viaMap:any=null;
+   if(found.status==='mapped'){
+    const acct=accounts.find((x:any)=>x.code===found.mapping.erp_account_code);
+    if(!acct)return no('TB_CODE_UNKNOWN',`TB item code ${found.mapping.erp_account_code} is not an account in the master chart.`);
+    hint={route:Number(acct.route),category_code:acct.category_code,account_code:acct.code};viaMap=found.mapping;
+   }else if(found.status==='suggested'){
+    const sAcct=accounts.find((x:any)=>x.code===tb);if(stockAccountClosed(sAcct,activities,at0))return no(NO_STOCK_CODE,noStockReason(tb,at0));
+    return {status:'suggested',code:SUGGESTED_CODE,reason:found.reason,routing_code:rcode,tb_code:tb};
+   }else return no(found.code,found.reason);
+   const at=String(r.normalized.date||day(r.period_start)),route=Number(hint.route),code=String(hint.account_code??'');
+   const account=accounts.find((x:any)=>x.code===code);
+   if(r.dataset==='Expenditure'&&route!==2)return no('CODES_INVALID','An expenditure source can only use an expenditure account.');
+   if(!account)return no('TB_CODE_UNKNOWN',`TB item code ${code||'(blank)'} is not an account in the master chart.`);
+   if(account.is_legacy)return no('TB_CODE_LEGACY',`TB item code ${code} is a legacy account and cannot be used.`);
+   if(account.status!=='Active')return no('TB_CODE_INACTIVE',`TB item code ${code} is not active in the master chart.`);
+   if(Number(account.route)!==route)return no('ROUTE_DIFFERS',`Routing ${hint.route} differs from the master chart: ${code} is routing ${account.route}.`);
+   if(String(account.category_code).toUpperCase()!==String(hint.category_code).toUpperCase())return no('CATEGORY_DIFFERS',`Routing/category code ${hint.category_code} differs from the master chart: ${code} is ${account.category_code}.`);
+   if(stockAccountClosed(account,activities,at))return no(NO_STOCK_CODE,noStockReason(account.code,at));
+   const block=isBlocked(blocks,r,account.code,at);
+   if(block)return no('SUPPLIER_BLOCKED',`A Manager or Partner stopped automatic mapping of this supplier to ${code} from ${day(block.effective_from)}: ${String(block.reason).slice(0,160)}`);
+   // The mapping means "verified for this client", so it needs the client's approved chart in force on the invoice date.
+   const chart=chartAt(at);
+   if(!chart)return no('NO_APPROVED_CHART',`No approved client chart of accounts covers ${at}. Approve the client chart first.`);
+   if(!chart.codes.has(account.code))return no('NOT_IN_CHART',`Account ${code} is not in the client's approved chart of accounts for ${at}.`);
+   const available=activities.filter((x:any)=>day(x.effective_from)<=at&&(!x.effective_to||day(x.effective_to)>=at)),chosen=available.length===1?available[0]:null;
+   if(available.length>1)return no('ACTIVITY_REQUIRED','More than one business activity applies on this date. Choose the activity when mapping.');
+   if(route===1){
+    if(!chosen)return no('ACTIVITY_REQUIRED','Stock needs one approved business activity on the invoice date.');
+    const vat=r.normalized.vat_category;if(soldVat&&['16%','8%','0%','Exempt'].includes(vat)&&!soldVat.includes(vat))return no('VAT_CATEGORY_NOT_SOLD',`VAT category ${vat} is not one of the categories this client sells.`);
+   }
+   const own=policies.filter((v:any)=>v.activity_id===chosen?.activity_id),dated=own.find((v:any)=>day(v.effective_from)<=at);
+   const method=own.length?dated:policy;
+   if(route===1&&method?.inventory_method==='Perpetual'&&account.statement!=='Statement of financial position')return no('STOCK_METHOD_DIFFERS',`The client is set to Perpetual stock, but the file uses ${account.code}, a Periodic purchase account. A Manager confirms the right stock method.`);
+   const v=mapValue(r,{route,account_code:account.code},accounts,method,chosen,{valuation:'pending'}),pending=route===1&&!method?.inventory_method;
+   return {status:'mapped',account,chart,chosen,viaMap,pending,route,mapped:v,details:inventoryDetails(r,{route,account_code:account.code},chosen)};
+ }catch(e:any){ /* Anything the manual mapping would refuse stays unmapped for staff to resolve, with the reason. */ return no('MAPPING_REFUSED',String(e?.message||'The mapping rules refused this row.').slice(0,300)); }
+}
+
 export async function autoMapRows(tx:any,a:any,project:any,scope:{batchId?:string,rowIds?:string[],purchasePage?:{after:string|null,limit:number},runId?:string|null}={}){
  const page=scope.purchasePage;
  const fetched=await tx`with open_batches as materialized (
@@ -44,62 +101,21 @@ export async function autoMapRows(tx:any,a:any,project:any,scope:{batchId?:strin
  const progress=page?{checked:rows.length,next_cursor:more?rows.at(-1).row_id:null,run_id:runId}:{};
  if(!rows.length)await keep([]);
  if(!rows.length)return {mapped:0,left_for_staff:0,reasons:{},exceptions:[],...progress};
- const accounts=await tx`select * from erp_private.account_catalog order by code`,chartAt=await chartResolver(tx,project.client_id);
- const policy=(await tx`select * from erp_private.accounting_policies where client_id=${project.client_id}`)[0];
- const activities=await tx`select * from erp_private.client_activities where client_id=${project.client_id} order by effective_from`;
- const policies=activities.length?await tx`select * from erp_private.stock_policy_versions where activity_id=any(${tx.array(activities.map((x:any)=>x.activity_id))}::uuid[]) order by effective_from desc`:[];
- const soldVat=(await tx`select vat_categories_sold from erp_private.clients where client_id=${project.client_id}`)[0]?.vat_categories_sold||null;
+ const pairRules=await purchasePairRules(tx,project.client_id);
  const stamp=new Date().toISOString(),updates:any[]=[],suggested=new Map<string,{routing_code:string,tb_code:string}>();
- const blocks=await loadBlocks(tx,project.client_id),notes=new Map<string,{code:string,reason:string}>(),exceptionCodes=new Map<string,string>();
- const routingMap=await tx`select module,routing_code,item_code,erp_account_code,side,effective_from,effective_to,status,routing_id,version,scope from erp_private.client_purchase_routing(${project.client_id}::uuid)`;
+ const notes=new Map<string,{code:string,reason:string}>(),exceptionCodes=new Map<string,string>();
  for(const r of rows){
-  const note=(code:string,reason:string)=>{notes.set(r.row_id,{code,reason});};
-  try{
-   // The firm's approval rule (14 Nov, kept 17 Nov): a row maps automatically only when its routing code AND its TB code exactly match a mapping that a Partner approved for this client
-   // for the invoice date. A valid pair with no approved mapping is only a suggestion; a row missing either code is an exception. A valid TB code in a file is never approval, and supplier history never maps a row.
-   const rcode=cleanCode(r.normalized.routing_code),tb=String(r.normalized.tb_code??'').trim(),at0=String(r.normalized.date||day(r.period_start));
-   if(rcode)exceptionCodes.set(r.row_id,rcode);
-   const found=classifyPurchasePair(r.normalized,accounts,routingMap,{date:at0,expenditure:r.normalized.template_kind==='B03'});
-   let hint:any=null,viaMap:any=null;
-   if(found.status==='mapped'){
-    const acct=accounts.find((x:any)=>x.code===found.mapping.erp_account_code);
-    if(!acct){note('TB_CODE_UNKNOWN',`TB item code ${found.mapping.erp_account_code} is not an account in the master chart.`);continue;}
-    hint={route:Number(acct.route),category_code:acct.category_code,account_code:acct.code};viaMap=found.mapping;
-   }else if(found.status==='suggested'){
-    const sAcct=accounts.find((x:any)=>x.code===tb);if(stockAccountClosed(sAcct,activities,at0)){note(NO_STOCK_CODE,noStockReason(tb,at0));continue;}
-    suggested.set(r.row_id,{routing_code:rcode,tb_code:tb});
-    note(SUGGESTED_CODE,found.reason);
-    continue;
-   }else{note(found.code,found.reason);continue;}
-   const at=String(r.normalized.date||day(r.period_start)),route=Number(hint.route),code=String(hint.account_code??'');
-   const account=accounts.find((x:any)=>x.code===code);
-   if(r.dataset==='Expenditure'&&route!==2){note('CODES_INVALID','An expenditure source can only use an expenditure account.');continue;}
-   if(!account){note('TB_CODE_UNKNOWN',`TB item code ${code||'(blank)'} is not an account in the master chart.`);continue;}
-   if(account.is_legacy){note('TB_CODE_LEGACY',`TB item code ${code} is a legacy account and cannot be used.`);continue;}
-   if(account.status!=='Active'){note('TB_CODE_INACTIVE',`TB item code ${code} is not active in the master chart.`);continue;}
-   if(Number(account.route)!==route){note('ROUTE_DIFFERS',`Routing ${hint.route} differs from the master chart: ${code} is routing ${account.route}.`);continue;}
-   if(String(account.category_code).toUpperCase()!==String(hint.category_code).toUpperCase()){note('CATEGORY_DIFFERS',`Routing/category code ${hint.category_code} differs from the master chart: ${code} is ${account.category_code}.`);continue;}
-   if(stockAccountClosed(account,activities,at)){note(NO_STOCK_CODE,noStockReason(account.code,at));continue;}
-   const block=isBlocked(blocks,r,account.code,at);
-   if(block){note('SUPPLIER_BLOCKED',`A Manager or Partner stopped automatic mapping of this supplier to ${code} from ${day(block.effective_from)}: ${String(block.reason).slice(0,160)}`);continue;}
-   // The mapping means "verified for this client", so it needs the client's approved chart in force on the invoice date.
-   const chart=chartAt(at);
-   if(!chart){note('NO_APPROVED_CHART',`No approved client chart of accounts covers ${at}. Approve the client chart first.`);continue;}
-   if(!chart.codes.has(account.code)){note('NOT_IN_CHART',`Account ${code} is not in the client's approved chart of accounts for ${at}.`);continue;}
-   const available=activities.filter((x:any)=>day(x.effective_from)<=at&&(!x.effective_to||day(x.effective_to)>=at)),chosen=available.length===1?available[0]:null;
-   if(available.length>1){note('ACTIVITY_REQUIRED','More than one business activity applies on this date. Choose the activity when mapping.');continue;}
-   if(route===1){
-    if(!chosen){note('ACTIVITY_REQUIRED','Stock needs one approved business activity on the invoice date.');continue;}
-    const vat=r.normalized.vat_category;if(soldVat&&['16%','8%','0%','Exempt'].includes(vat)&&!soldVat.includes(vat)){note('VAT_CATEGORY_NOT_SOLD',`VAT category ${vat} is not one of the categories this client sells.`);continue;}
-   }
-   const own=policies.filter((v:any)=>v.activity_id===chosen?.activity_id),dated=own.find((v:any)=>day(v.effective_from)<=at);
-   const method=own.length?dated:policy;
-   if(route===1&&method?.inventory_method==='Perpetual'&&account.statement!=='Statement of financial position'){note('STOCK_METHOD_DIFFERS',`The client is set to Perpetual stock, but the file uses ${account.code}, a Periodic purchase account. A Manager confirms the right stock method.`);continue;}
-   const v=mapValue(r,{route,account_code:account.code},accounts,method,chosen,{valuation:'pending'}),pending=route===1&&!method?.inventory_method;
-   const details=inventoryDetails(r,{route,account_code:account.code},chosen);if(chosen)details.activity_id=chosen.activity_id;delete details.auto_map_note;if(pending)details.valuation_pending=true;else delete details.valuation_pending;
-   details.mapping_confirmation={method:ROUTING_METHOD,routing_code:viaMap?viaMap.routing_code:account.category_code,tb_item_code:account.code,chart_version:account.catalog_version??null,client_chart_version_id:chart.version_id??null,client_chart_from:chart.from,mapped_at:stamp,imported_by:a.staff_id,...(viaMap?{routing_map_id:viaMap.routing_id,routing_map_version:viaMap.version,routing_map_scope:viaMap.scope,awaiting_review:true}:{})};
-   updates.push({row_id:r.row_id,pending,scope:viaMap.scope,chart:chart.version_id??null,route:v.route,category_code:v.category_code,account_code:v.account_code,narration:v.narration,asset_details:v.asset_details,first_use_status:v.first_use_status,first_use_date:v.first_use_date,review_details:details});
-  }catch(e:any){ /* Anything the manual mapping would refuse stays unmapped for staff to resolve, with the reason. */ note('MAPPING_REFUSED',String(e?.message||'The mapping rules refused this row.').slice(0,300)); }
+  const rcode=cleanCode(r.normalized.routing_code);
+  if(rcode)exceptionCodes.set(r.row_id,rcode);
+  const found=purchasePairCheck(pairRules,r);
+  if(found.status!=='mapped'){
+   if(found.status==='suggested')suggested.set(r.row_id,{routing_code:found.routing_code,tb_code:found.tb_code});
+   notes.set(r.row_id,{code:found.code,reason:found.reason});continue;
+  }
+  const {account,chart,chosen,viaMap,pending,mapped:v,details}=found;
+  if(chosen)details.activity_id=chosen.activity_id;delete details.auto_map_note;if(pending)details.valuation_pending=true;else delete details.valuation_pending;
+  details.mapping_confirmation={method:ROUTING_METHOD,routing_code:viaMap?viaMap.routing_code:account.category_code,tb_item_code:account.code,chart_version:account.catalog_version??null,client_chart_version_id:chart.version_id??null,client_chart_from:chart.from,mapped_at:stamp,imported_by:a.staff_id,...(viaMap?{routing_map_id:viaMap.routing_id,routing_map_version:viaMap.version,routing_map_scope:viaMap.scope,awaiting_review:true}:{})};
+  updates.push({row_id:r.row_id,pending,scope:viaMap.scope,chart:chart.version_id??null,route:v.route,category_code:v.category_code,account_code:v.account_code,narration:v.narration,asset_details:v.asset_details,first_use_status:v.first_use_status,first_use_date:v.first_use_date,review_details:details});
  }
  const mappedIds=new Set(updates.map((u:any)=>u.row_id)),noteUpdates:any[]=[];
  for(const r of rows){const n=notes.get(r.row_id);if(!n||mappedIds.has(r.row_id))continue;const old=r.review_details?.auto_map_note;if(old?.code===n.code&&old?.reason===n.reason)continue;noteUpdates.push({row_id:r.row_id,note:{...n,at:stamp}});}
