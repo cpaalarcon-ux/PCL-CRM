@@ -1,6 +1,7 @@
 // The Petty cash page: what the handler sees, who gets the approval buttons, and what each form sends.
 import test from 'node:test';import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';import {JSDOM} from 'jsdom';
 import {createPettyCashUI} from '../staff-petty-cash.mjs';
+import {pettyCashOnly} from '../staff-petty-access.mjs';
 const rd=f=>readFileSync(new URL('../'+f,import.meta.url),'utf8');
 const months=Array.from({length:12},(_,i)=>`2027-${String(i+1).padStart(2,'0')}`);
 const base=(o={})=>({today:'2027-01-04',week_end:'2027-01-11',months,frequencies:['Monthly','Quarterly','Annually'],categories:['Transport','Other'],methods:['Petty cash'],me:'m',can_manage:true,can_decide:false,firms:[],staff:[],expenses:[],topups:[],counts:[],unbilled_total:0,unbilled_count:0,
@@ -41,4 +42,10 @@ test('recording a payment, skipping and pausing send the right step',async()=>{
 test('every petty cash button has its own access right',()=>{
  const suite=rd('staff-suite.mjs'),ui=rd('staff-petty-cash.mjs');
  for(const a of new Set([...ui.matchAll(/button\('(petty-[a-z-]+)'/g)].map(m=>m[1])))if(a!=='petty-tab')assert.match(suite,new RegExp(`'${a}':'(petty_cash|firm_expense)_`),a);
+});
+test('a float holder without Finance & Billing gets the Petty cash page and nothing else of it',()=>{
+ const me={petty_custodian:true,allowed_areas:['projects'],restricted_rights:[]};
+ assert.equal(pettyCashOnly(me),true);assert.equal(pettyCashOnly({...me,petty_custodian:undefined}),false);assert.equal(pettyCashOnly({...me,allowed_areas:['billing_wip']}),false);assert.equal(pettyCashOnly({...me,restricted_rights:['pettycash.view']}),false);assert.equal(pettyCashOnly(null),false);
+ assert.match(rd('staff-suite.mjs'),/!pettyCashOnly\(d\(\)\.me\)\|\|label==='Petty cash'/);
+ const server=rd('supabase/functions/staff-workspace-v12/index.ts');assert.match(server,/requireStaffArea\(tx,a,requestArea,String\(p\.action/);assert.match(server,/area==='billing_wip'&&await custodianMayUse\(tx,a,action,denied\)/);
 });

@@ -10,6 +10,7 @@ import {createInvoiceForm} from './staff-invoice-form.mjs?v=20261227-copy';
 import {createClientAccountsUI,METHODS as PAYMENT_METHODS} from './staff-client-accounts.mjs?v=20261229-refs';
 import {siblingTabs,listFrame,listLabel} from './staff-section-front.mjs?v=20261229-refs';
 import {createBillingOfficeUI,OFFICE_TABS} from './staff-billing-office.mjs?v=20261229-refs';
+import {pettyCashOnly} from './staff-petty-access.mjs?v=1';
 import {createPettyCashUI} from './staff-petty-cash.mjs?v=1';
 import {createPaymentRefsUI,REFS_TAB} from './staff-payment-refs.mjs?v=1';
 import {exceptionsNotice} from './staff-client-choices.mjs?v=20261116-choices-v1';
@@ -372,7 +373,7 @@ export function createSuiteUI(ctx){
  function finance(scope=null){
   financeScope=scope;
   const inScope=record=>workspaceRecordMatches(record,scope,d());
-  const tabsAllowed=financeSections.filter(([label,right])=>!(scope&&['Statements',REFS_TAB,'Client accounts',...OFFICE_TABS].includes(label))&&!d().me.restricted_rights?.includes(right)).map(([label])=>label);
+  const tabsAllowed=financeSections.filter(([label,right])=>!(scope&&['Statements',REFS_TAB,'Client accounts',...OFFICE_TABS].includes(label))&&!d().me.restricted_rights?.includes(right)&&(!pettyCashOnly(d().me)||label==='Petty cash')).map(([label])=>label);
   if(!tabsAllowed.length)return '<section class="card"><h2>Finance &amp; Reports</h2><p>No finance sections are available to this account.</p></section>';
   if(!tabsAllowed.includes(financeTab))financeTab=tabsAllowed[0];
   if(financeTab===REFS_TAB)return paymentRefs.html(financeTabs(tabsAllowed));

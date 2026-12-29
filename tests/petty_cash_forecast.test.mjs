@@ -1,7 +1,8 @@
 // Petty cash: expected costs for 7 days, recurring budgets, and the rule that neither moves cash.
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';import {createRequire} from 'node:module';
 const require=createRequire(import.meta.url),{PGlite}=require(require.resolve('@electric-sql/pglite',{paths:[process.env.PCL_TEST_MODULES||process.cwd()]}));
-const {pettyCashAction,payment,paymentsBetween,weekPosition,addDays}=await import('../supabase/functions/staff-workspace-v12/petty-cash-actions.ts');
+const {CUSTODIAN_ACTIONS,custodianMayUse,pettyCashAction,payment,paymentsBetween,weekPosition,addDays}=await import('../supabase/functions/staff-workspace-v12/petty-cash-actions.ts');
+const {readWorkspaceAccessContext}=await import('../supabase/functions/staff-workspace-v12/workspace-access-context.ts');
 const {areaForStaffAction}=await import('../supabase/functions/staff-workspace-v12/staff-access-control.mjs');
 const root=path.resolve(import.meta.dirname,'..'),db=new PGlite(),id=()=>crypto.randomUUID(),F=id(),G=id(),actors={};
 const tx=async(parts,...v)=>{const sql=parts.reduce((s,p,i)=>s+p+(i<v.length?'$'+(i+1):''),'');return (await db.query(sql,v)).rows;};
@@ -33,10 +34,26 @@ test('forecast and recurring budget',async t=>{
   await tx`insert into erp_private.pilot_sessions(session_id,staff_id,expires_at) values(${a.session},${a.staff_id},now()+interval '1 hour')`;
   await tx`insert into erp_private.staff_firm_access(staff_id,firm_id,scope) values(${a.staff_id},${role==='MANAGER2'?G:F},${role.startsWith('ASSISTANT')?'Assigned':'Firm'})`;}
  const fl=(await act('MANAGER','petty_cash_float_open',{firm_id:F,custodian_id:actors.ASSISTANT.staff_id,name:'Main office float',float_amount:10000,funding_reference:'CHQ 1'})).float_id;
- const view=async(role='PARTNER')=>act(role,'petty_cash_overview'),float=async()=>(await view()).floats[0];
+ const view=async(role='PARTNER')=>act(role,'petty_cash_overview'),float=async()=>(await view()).floats.find(x=>x.float_id===fl);
  const add=(role,o={})=>act(role,'petty_cash_plan_add',{float_id:fl,category:'Transport',description:'Fictional taxi',amount:3000,due_date:on(2),...o});
  const open=async()=>(await view()).plans.filter(p=>p.status==='Planned');
 
+ // 0. The person who holds the float may use the custodian's steps only, and sees that float alone. Nobody else without the billing area gets in.
+ const other=(await act('MANAGER','petty_cash_float_open',{firm_id:F,custodian_id:actors.MANAGER.staff_id,name:'Second float',float_amount:5000,funding_reference:'CHQ 2'})).float_id;
+ const may=(role,action,denied=[])=>as(role,a=>custodianMayUse(tx,a,action,denied)),flag=role=>as(role,async a=>(await readWorkspaceAccessContext(tx,a)).petty_custodian===true);
+ for(const action of CUSTODIAN_ACTIONS){assert.equal(await may('ASSISTANT',action),true,action);assert.equal(await may('ASSISTANT2',action),false,action);}
+ for(const action of ['petty_cash_float_open','petty_cash_float_close','firm_expense_decide','firm_expense_reverse','petty_cash_topup_decide','petty_cash_budget_decide','invoice_unbilled_costs','invoice_page','billing_dashboard','statement','payment_add'])assert.equal(await may('ASSISTANT',action),false,action);
+ assert.equal(await may('ASSISTANT','petty_cash_overview',['billing_wip']),false,'an area switched off stays off');
+ assert.equal(await flag('ASSISTANT'),true);assert.equal(await flag('ASSISTANT2'),false);
+ const held=await act('ASSISTANT','petty_cash_overview');assert.deepEqual(held.floats.map(x=>x.float_id),[fl]);assert.deepEqual(held.methods,['Petty cash']);assert.equal(held.can_manage||held.can_decide,false);assert.deepEqual([held.firms,held.staff],[[],[]]);
+ await act('MANAGER','petty_cash_plan_add',{float_id:other,category:'Transport',description:'Fictional other taxi',amount:100,due_date:on(1)});assert.equal((await act('ASSISTANT','petty_cash_overview')).plans.length,0);
+ await assert.rejects(()=>act('ASSISTANT','petty_cash_plan_add',{float_id:other,category:'Transport',description:'Fictional taxi',amount:1,due_date:on(1)}),/not available/);
+ const cost={firm_id:F,category:'Transport',description:'Fictional cost',amount:10,expense_date:today};
+ await assert.rejects(()=>act('ASSISTANT','firm_expense_add',{...cost,payment_method:'Petty cash',float_id:other}));await assert.rejects(()=>act('ASSISTANT','firm_expense_add',{...cost,payment_method:'Bank transfer'}));
+ for(const action of ['petty_cash_topup_request','petty_cash_count_add'])await assert.rejects(()=>act('ASSISTANT',action,{float_id:other,counted_amount:5000}),undefined,action);
+ for(const p of (await view()).plans)await act('MANAGER','petty_cash_plan_skip',{plan_id:p.plan_id,reason:'Fictional: clear the check'});
+ await act('MANAGER','petty_cash_float_close',{float_id:other,note:'Fictional: end of the check'});assert.equal(await flag('MANAGER'),false,'a closed float gives nothing');
+ // The later steps read the main float.
  // 1. The custodian adds an expected cost. The balance does not move and nothing is recorded as a cost.
  const p1=(await add('ASSISTANT',{payee:'Taxi Co'})).plan_id;let f=await float();
  assert.equal(Number(f.balance),10000);assert.equal(Number(f.planned),3000);assert.equal(f.state,'Covered');assert.equal((await view()).expenses.length,0);

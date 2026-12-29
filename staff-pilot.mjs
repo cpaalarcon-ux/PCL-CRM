@@ -46,7 +46,8 @@ import {workspaceRoute,taskWorkspace} from './staff-task-workspace.mjs?v=2026111
 import {workspaceContext,workspaceRecordMatches,workspaceScopeHash,switchesWorkspaceSection} from './staff-workspace-navigation.mjs?v=20261125-v1&tax=1';
 import {returnLabel,chooseReturn,createReturnStore,safeReturnHash} from './staff-return-state.mjs?v=20261119-nav-v1';
 import {clientProfile} from './staff-client-profile.mjs?v=20261121-und-v1&rev=20261119-nav&vault=20261122-v1&fold=20261125-v1&status=20261127-v1&glance=20261130-v5&vault=20261130-v1&tabs5=1&itax=1&returns=1&addr=1';
-import {isFront,hasFront,sectionFront,listFrame,listLabel} from './staff-section-front.mjs?v=20261229-refs';
+import {isFront as sectionIsFront,hasFront,sectionFront,listFrame,listLabel} from './staff-section-front.mjs?v=20261229-refs';
+import {pettyCashOnly,PETTY_CASH_PAGE} from './staff-petty-access.mjs?v=1';
 import {pageFrame} from './staff-page-frame.mjs?v=20261227-r3';
 import {SETTINGS_TABS,PAGE_TITLES} from './staff-settings-layout.mjs?v=20261228-groups&letters=1';
 import {foldInstructions,bindPanels} from './staff-page-tidy.mjs?v=20261227-tidy-v1';
@@ -257,6 +258,7 @@ async function loadNow({waitForPresence=false,workspaceModules=[],backendRelease
  if(initialLead&&data.access_context&&canOpenWorkspace('leads'))initialLeadPages.set(data,initialLead);
  if(initialFinance&&data.access_context&&canOpenWorkspace('finance')&&!data.me.restricted_rights?.includes('invoice.view'))initialFinancePages.set(data,initialFinance);
  if(timeReads.size&&data.access_context&&data.me.category_code==='ASSISTANT'&&canArea('time_hr'))initialTimePages.set(data,timeReads);
+ route.front=isFront(route,address,data.me.category_code);
  if(canOpenWorkspace(route.view)&&!route.front)await prepareAreaCode(route.view,requestedTab);
  applyWorkspaceRoute();
  if(initialDocuments&&Array.isArray(data.workspace_sections)&&pagedDocuments(currentRoute())&&!currentRoute().front)getDocumentPage(initialDocuments);
@@ -536,7 +538,7 @@ function nav(){const catalog=WORKSPACE_AREAS,cards=catalog.filter(item=>canArea(
   people=leaf('time',AREA_NAMES.time,'◷')&&{...leaf('time',AREA_NAMES.time,'◷'),subs:[team].filter(Boolean)},
   // Navigation step 3: the five approved headings (SIDEBAR_SECTIONS). Leads & Pipeline is its own item under Clients; Audit & Assurance holds Forensic files;
   // People & Time replaces Time & Attendance and Team & HR (Workload is its sub-page for leaders); Staff & Access and Settings sit under Administration.
-  sideItems=[{view:'home',title:AREA_NAMES.home,icon:'⌂',subs:[]},lead,leaf('clients',AREA_NAMES.clients,'▦'),parent('documents',AREA_NAMES.documents,'▤',modLinks('documents')),parent('communications',AREA_NAMES.communications,'◉',modLinks('communications')),parent('projects',AREA_NAMES.projects,'▣',modLinks('projects')),parent('tax',AREA_NAMES.tax,'%',modLinks('tax')),parent('audit',AREA_NAMES.audit,'✓',modLinks('audit')),leaf('finance',AREA_NAMES.finance,'£'),people,compliance,staffLeaf,settingsLeaf].filter(Boolean),
+  sideItems=[{view:'home',title:AREA_NAMES.home,icon:'⌂',subs:[]},lead,leaf('clients',AREA_NAMES.clients,'▦'),parent('documents',AREA_NAMES.documents,'▤',modLinks('documents')),parent('communications',AREA_NAMES.communications,'◉',modLinks('communications')),parent('projects',AREA_NAMES.projects,'▣',modLinks('projects')),parent('tax',AREA_NAMES.tax,'%',modLinks('tax')),parent('audit',AREA_NAMES.audit,'✓',modLinks('audit')),leaf('finance',AREA_NAMES.finance,'£')||(pettyCashOnly(data.me)?{...PETTY_CASH_PAGE}:null),people,compliance,staffLeaf,settingsLeaf].filter(Boolean),
   pageKey=currentRoute().page||'',toolActive=item=>{const key=toolPageFor('suite',item.suite);return !!key&&!!pageKey&&(key===pageKey||key===TOOL_PAGES[pageKey].parent&&!MODULE_LINKS.some(m=>toolPageFor('suite',m.action)===pageKey));},
   sideActive=item=>item.suite?toolActive(item):view===item.view&&!(item.subs||[]).some(x=>x.suite&&toolActive(x))||(item.view==='projects'&&view==='task')||(item.view==='clients'&&view==='clientfile'),
   itemKey=i=>i.key||i.view,hasSubs=i=>(i.subs||[]).length>0,
@@ -970,7 +972,10 @@ async function paintMyReviews(){const box=$('#homeMyReviews');if(!box)return;let
 const crumbParents={team:'time',clientfile:'clients',task:'projects'};
 const crumbLabels={...Object.fromEntries(['compliance','clients','projects','tax','time','team','documents','communications','audit','leads','finance','staff','firms'].map(k=>[k,AREA_NAMES[k]]))};
 const workspaceAreas={clientfile:'clients',task:'projects',tax:'projects',time:'time_hr',team:'time_hr',finance:'billing_wip',staff:'staff_access',firms:'settings'};
+// The holder of a petty cash float opens that page directly: there is no Finance & Billing front page for them.
+const isFront=(route,hash,role)=>sectionIsFront(route,hash,role)&&!(route?.view==='finance'&&!route.page&&pettyCashOnly(data?.me));
 function canOpenWorkspace(target){
+ if(target==='finance'&&pettyCashOnly(data.me))return true;
  if(target==='home')return true;
  if(target==='compliance')return true; // Open to everyone; the server checks each of its pages.
  if(!Object.hasOwn(workspaceAreas,target)&&!Object.hasOwn(crumbLabels,target))return false;
@@ -986,7 +991,7 @@ function workspaceContextBar(route,context){
  const {client,project}=context,isIntern=data.me.category_code==='INTERN';
  const links=[
   client&&!isIntern&&canOpenWorkspace('clientfile')&&view!=='clientfile'?'<button type="button" data-client-open="'+esc(client.client_id)+'">Client profile</button>':'',
-  ...[['documents',AREA_NAMES.documents],['finance',AREA_NAMES.finance],['tax',AREA_NAMES.tax]].map(([area,label])=>canOpenWorkspace(area)&&view!==area?`<button type="button" data-context-view="${area}">${esc(label)}</button>`:''),
+  ...[['documents',AREA_NAMES.documents],['finance',AREA_NAMES.finance],['tax',AREA_NAMES.tax]].map(([area,label])=>canOpenWorkspace(area)&&view!==area&&!(area==='finance'&&pettyCashOnly(data.me))?`<button type="button" data-context-view="${area}">${esc(label)}</button>`:''),
   // Navigation step 6: the Related strip also reaches this client's communications (the client file's Activity tab).
   client&&!isIntern&&canOpenWorkspace('clientfile')&&!(view==='clientfile'&&clientTab==='activity')?'<button type="button" data-client-open="'+esc(client.client_id)+'" data-client-tab="activity">'+esc(AREA_NAMES.communications)+'</button>':''
  ].join('');
@@ -1025,7 +1030,7 @@ function paintCrumbs(){
   // A list names its section first, then itself. A list opened for one client or project keeps those two in front of the section.
   const [group,item]=String(tabOf(view)[0]||'').split(' / ');
   const list=route.front||data.me.category_code==='ADMIN'&&view==='communications'?'':view==='firms'?(data.me.category_code==='ADMIN'?'':PAGE_TITLES[item]||SETTINGS_TABS.find(t=>t.code===group)?.label||''):view==='time'&&timePage==='all'?'':listLabel(view,group);
-  trail=[...(view==='team'?[areaLink(parent)]:[]),...(route.scoped?parts:[]),...(list?[hasFront(view,data.me.category_code)&&!route.scoped?areaLink(view):`<span>${esc(section)}</span>`]:[])];
+  trail=[...(view==='team'?[areaLink(parent)]:[]),...(route.scoped?parts:[]),...(list&&!(view==='finance'&&pettyCashOnly(data.me))?[hasFront(view,data.me.category_code)&&!route.scoped?areaLink(view):`<span>${esc(section)}</span>`]:[])];
   page=list||crumbLabels[view];
  }
  el.hidden=false;
@@ -1099,7 +1104,7 @@ function detailReturn(context=null){
  if(route.scoped)return context?.project?`<div class="detail-return"><button type="button" data-open-project="${esc(context.project.project_id)}">Back to project</button></div>`
   :context?.client&&canOpenWorkspace('clientfile')?`<div class="detail-return"><button type="button" data-client-open="${esc(context.client.client_id)}">Back to client</button></div>`:'';
  if(view==='audit'&&route.id)return '<div class="detail-return"><button type="button" data-audit-back>Back to Audit engagements</button></div>';
- if(!route.front&&hasFront(view,data.me.category_code))return `<div class="detail-return"><button type="button" data-view="${view}" data-front-back="1">Back to ${esc(AREA_NAMES[view])}</button></div>`;
+ if(!route.front&&hasFront(view,data.me.category_code)&&!(view==='finance'&&pettyCashOnly(data.me)))return `<div class="detail-return"><button type="button" data-view="${view}" data-front-back="1">Back to ${esc(AREA_NAMES[view])}</button></div>`;
  const up=crumbParents[view]&&canOpenWorkspace(crumbParents[view])?crumbParents[view]:'home';
  return `<div class="detail-return"><button type="button" data-view="${up}" data-area-back="1">Back to ${esc(up==='home'?AREA_NAMES.home:crumbLabels[up]||AREA_NAMES[up]||up)}</button></div>`;
 }

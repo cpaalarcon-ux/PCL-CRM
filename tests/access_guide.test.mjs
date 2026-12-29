@@ -79,7 +79,7 @@ test('every routed staff action has an access area and unknown actions fail clos
  assert.match(api,/if\(firmId&&!access\.firm_ids\.includes\(firmId\)\|\|off\.includes\('lead\.view'\)\)deny\(\)/);
  assert.match(api,/sectionAllowed\('finance_registers',a\.category_code,areas,off\)\|\|off\.includes\('invoice\.view'\)\)deny\(\)/);
  assert.match(api,/sectionAllowed\('document_register',a\.category_code,areas,off\)\|\|off\.includes\('files\.view'\)\)deny\(\)/);
- assert.match(api,/const requestArea=areaForStaffAction\(String\(p\.action\|\|''\)\);if\(!requestArea\)deny\(\);await requireStaffArea\(tx,a,requestArea\)/);
+ assert.match(api,/const requestArea=areaForStaffAction\(String\(p\.action\|\|''\)\);if\(!requestArea\)deny\(\);await requireStaffArea\(tx,a,requestArea,String\(p\.action\|\|''\)\)/);
  assert.match(api,/if\(target\.staff_id===a\.staff_id\)/);
  assert.match(api,/STAFF_AREA_ACCESS_CHANGED/);
 });

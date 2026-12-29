@@ -52,7 +52,7 @@ test('effective rights narrow only: denied rights and unticked areas remove, not
 test('the server refuses a switched-off function and the save is narrow-only, reasoned and audited',()=>{
   const idx=read(`${dir}/index.ts`);
   assert.match(idx,/async function requireStaffRight/);
-  assert.match(idx,/await requireStaffArea\(tx,a,requestArea\);await requireStaffRight\(tx,a,String\(p\.action\|\|''\)\)/);
+  assert.match(idx,/await requireStaffArea\(tx,a,requestArea,String\(p\.action\|\|''\)\);await requireStaffRight\(tx,a,String\(p\.action\|\|''\)\)/);
   assert.match(idx,/Individual access can only narrow this role/);
   assert.match(idx,/STAFF_RIGHT_ACCESS_CHANGED/);
   assert.match(idx,/restricted_rights/);

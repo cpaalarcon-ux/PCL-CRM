@@ -4,6 +4,13 @@ import {day,round} from './suite-rules.mjs';
 // Register only: nothing here posts a journal. The database functions repeat every rule below.
 const ACTIONS=['petty_cash_overview','petty_cash_float_open','petty_cash_float_close','firm_expense_add','firm_expense_decide','firm_expense_reverse','petty_cash_topup_request','petty_cash_topup_decide','petty_cash_count_add','invoice_unbilled_costs',
  'petty_cash_plan_add','petty_cash_plan_change','petty_cash_plan_pay','petty_cash_plan_skip','petty_cash_budget_change','petty_cash_budget_state','petty_cash_budget_decide'];
+// What the person who holds a float may do without the Finance & Billing area. Opening, closing, approving and reversing are not in the list.
+// The database functions check again that the float is theirs.
+export const CUSTODIAN_ACTIONS=['petty_cash_overview','firm_expense_add','petty_cash_topup_request','petty_cash_count_add','petty_cash_plan_add','petty_cash_plan_change','petty_cash_plan_pay','petty_cash_plan_skip','petty_cash_budget_change','petty_cash_budget_state'];
+export async function custodianMayUse(tx:any,a:any,action:string,deniedAreas:string[]){
+ if(!CUSTODIAN_ACTIONS.includes(action)||deniedAreas.includes('billing_wip'))return false;
+ return (await tx`select exists(select 1 from erp_private.petty_cash_floats where custodian_id=${a.staff_id} and status='Active') ok`)[0].ok===true;
+}
 export const EXPENSE_CATEGORIES=['Transport','Government fees and searches','Stamp duty','Stationery and printing','Courier and postage','Communication','Meals and refreshments','Other'];
 export const PAYMENT_METHODS=['Petty cash','Bank transfer','Cheque','Client paid directly'];
 const nairobi=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi'}).format(new Date());
@@ -31,30 +38,32 @@ export async function pettyCashAction(tx:any,a:any,p:any):Promise<any>{
  }
  if(p.action==='petty_cash_overview'){
   const now=nairobi();
-  const floats=await tx`select f.float_id,f.firm_id,fm.firm_code,f.name,f.float_amount,f.status,f.custodian_id,s.full_name custodian_name,f.funding_reference,f.opened_at,
+  const leader=(await tx`select erp_private.is_leader() ok`)[0].ok===true,partner=a.category_code==='PARTNER';
+  const allFloats=await tx`select f.float_id,f.firm_id,fm.firm_code,f.name,f.float_amount,f.status,f.custodian_id,s.full_name custodian_name,f.funding_reference,f.opened_at,
     erp_private.petty_cash_balance(f.float_id) balance,erp_private.petty_cash_unreplenished(f.float_id) unreplenished,
     (select coalesce(sum(e.amount),0) from erp_private.firm_expenses e where e.float_id=f.float_id and e.status='Submitted') waiting,
     (select coalesce(sum(p.amount),0) from erp_private.petty_cash_plans p where p.float_id=f.float_id and p.status='Planned' and p.due_date<=${addDays(now,7)}::date) planned,
     (select t.topup_id from erp_private.petty_cash_topups t where t.float_id=f.float_id and t.status='Requested') open_topup_id,
     (select c.counted_on||'|'||c.counted_amount||'|'||c.variance from erp_private.petty_cash_counts c where c.float_id=f.float_id order by c.counted_at desc limit 1) last_count
     from erp_private.petty_cash_floats f join erp_private.firms fm using(firm_id) left join erp_private.staff_members s on s.staff_id=f.custodian_id order by fm.firm_code,f.status,f.name`;
-  const expenses=await tx`select e.expense_id,e.firm_id,e.client_id,c.company_name client_name,e.expense_date,e.category,e.description,e.amount,e.payment_method,e.float_id,e.payment_reference,e.billable,e.status,e.prepared_by,p.full_name prepared_by_name,e.decided_by,d.full_name decided_by_name,e.decision_note,e.topup_id,e.reverse_reason
-    from erp_private.firm_expenses e left join erp_private.clients c using(client_id) left join erp_private.staff_members p on p.staff_id=e.prepared_by left join erp_private.staff_members d on d.staff_id=e.decided_by order by e.expense_date desc,e.prepared_at desc limit 300`;
-  const topups=await tx`select t.topup_id,t.float_id,t.amount,t.status,t.requested_by,r.full_name requested_by_name,t.requested_at,d.full_name decided_by_name,t.decided_at,t.funding_reference,t.decision_note from erp_private.petty_cash_topups t left join erp_private.staff_members r on r.staff_id=t.requested_by left join erp_private.staff_members d on d.staff_id=t.decided_by order by t.requested_at desc limit 100`;
-  const leader=(await tx`select erp_private.is_leader() ok`)[0].ok===true,partner=a.category_code==='PARTNER';
+  // Anyone who is not a Manager or Partner sees the floats they hold, and only what belongs to those floats.
+  const floats=leader?allFloats:allFloats.filter((f:any)=>f.custodian_id===a.staff_id),held=new Set(floats.map((f:any)=>f.float_id)),mine=(rows:any[])=>leader?rows:rows.filter(r=>held.has(r.float_id));
+  const expenses=mine(await tx`select e.expense_id,e.firm_id,e.client_id,c.company_name client_name,e.expense_date,e.category,e.description,e.amount,e.payment_method,e.float_id,e.payment_reference,e.billable,e.status,e.prepared_by,p.full_name prepared_by_name,e.decided_by,d.full_name decided_by_name,e.decision_note,e.topup_id,e.reverse_reason
+    from erp_private.firm_expenses e left join erp_private.clients c using(client_id) left join erp_private.staff_members p on p.staff_id=e.prepared_by left join erp_private.staff_members d on d.staff_id=e.decided_by order by e.expense_date desc,e.prepared_at desc limit 300`);
+  const topups=mine(await tx`select t.topup_id,t.float_id,t.amount,t.status,t.requested_by,r.full_name requested_by_name,t.requested_at,d.full_name decided_by_name,t.decided_at,t.funding_reference,t.decision_note from erp_private.petty_cash_topups t left join erp_private.staff_members r on r.staff_id=t.requested_by left join erp_private.staff_members d on d.staff_id=t.decided_by order by t.requested_at desc limit 100`);
   const unbilled=expenses.filter((e:any)=>e.billable&&e.status==='Approved'&&e.payment_method!=='Client paid directly');
   // Open items, then the latest ones dealt with. A cost that was reversed later shows as such.
-  const plans=await tx`select p.plan_id,p.float_id,p.client_id,c.company_name client_name,p.category,p.description,p.payee,p.amount,p.due_date::text due_date,p.series_id,p.version,p.change_reason,p.status,p.skip_reason,e.status expense_status,e.amount expense_amount,
+  const plans=mine(await tx`select p.plan_id,p.float_id,p.client_id,c.company_name client_name,p.category,p.description,p.payee,p.amount,p.due_date::text due_date,p.series_id,p.version,p.change_reason,p.status,p.skip_reason,e.status expense_status,e.amount expense_amount,
     b.frequency,s.full_name created_by_name,h.full_name handled_by_name,p.handled_at
     from erp_private.petty_cash_plans p left join erp_private.clients c using(client_id) left join erp_private.firm_expenses e on e.expense_id=p.expense_id left join erp_private.petty_cash_budgets b on b.budget_id=p.series_id
     left join erp_private.staff_members s on s.staff_id=p.created_by left join erp_private.staff_members h on h.staff_id=p.handled_by
-    where p.status<>'Replaced' order by (p.status='Planned') desc,case when p.status='Planned' then p.due_date end,p.handled_at desc nulls last limit 300`;
-  const budgets=await tx`select b.budget_id,b.series_id,b.version,b.float_id,b.client_id,c.company_name client_name,b.category,b.description,b.payee,b.amount,b.frequency,b.first_due::text first_due,b.ends_on::text ends_on,b.status,b.change_reason,b.prepared_by,p.full_name prepared_by_name,d.full_name decided_by_name,b.decision_note,b.state_reason,
+    where p.status<>'Replaced' order by (p.status='Planned') desc,case when p.status='Planned' then p.due_date end,p.handled_at desc nulls last limit 300`);
+  const budgets=mine(await tx`select b.budget_id,b.series_id,b.version,b.float_id,b.client_id,c.company_name client_name,b.category,b.description,b.payee,b.amount,b.frequency,b.first_due::text first_due,b.ends_on::text ends_on,b.status,b.change_reason,b.prepared_by,p.full_name prepared_by_name,d.full_name decided_by_name,b.decision_note,b.state_reason,
     old.amount old_amount,old.frequency old_frequency,
     (select array_agg(x.occurrence_date::text) from erp_private.petty_cash_plans x where x.series_id=b.series_id and x.status in('Requested','Skipped')) done,
     (select coalesce(sum(e.amount),0) from erp_private.petty_cash_plans x join erp_private.firm_expenses e on e.expense_id=x.expense_id where x.series_id=b.series_id and e.status='Approved' and e.expense_date>=date_trunc('month',${now}::date)) paid_this_month
     from erp_private.petty_cash_budgets b left join erp_private.clients c using(client_id) left join erp_private.staff_members p on p.staff_id=b.prepared_by left join erp_private.staff_members d on d.staff_id=b.decided_by left join erp_private.petty_cash_budgets old on old.budget_id=b.supersedes_id
-    where b.status<>'Replaced' order by array_position(array['Waiting','Active','Paused','Rejected','Ended'],b.status),b.category,b.description limit 300`;
+    where b.status<>'Replaced' order by array_position(array['Waiting','Active','Paused','Rejected','Ended'],b.status),b.category,b.description limit 300`);
   const months=Array.from({length:12},(_,n)=>payment(now.slice(0,8)+'01','Monthly',n).slice(0,7));
   for(const f of floats)Object.assign(f,weekPosition(f));
   for(const b of budgets){
@@ -63,8 +72,8 @@ export async function pettyCashAction(tx:any,a:any,p:any):Promise<any>{
    // The budget for each of the next 12 months, this month in full.
    if(b.status==='Active'){const dates=paymentsBetween(b,months[0]+'-01',months[11]+'-31');b.months=months.map(m=>round(dates.filter(on=>on.startsWith(m)).length*Number(b.amount)));}
   }
-  const counts=await tx`select c.count_id,c.float_id,c.counted_on::text counted_on,c.counted_amount,c.book_balance,c.variance,c.note,s.full_name counted_by_name from erp_private.petty_cash_counts c left join erp_private.staff_members s on s.staff_id=c.counted_by order by c.counted_at desc limit 100`;
-  return {today:now,week_end:addDays(now,7),months,plans,budgets,counts,frequencies:FREQUENCIES,me:a.staff_id,can_manage:leader,can_decide:partner,floats,expenses,topups,categories:EXPENSE_CATEGORIES,methods:PAYMENT_METHODS,
+  const counts=mine(await tx`select c.count_id,c.float_id,c.counted_on::text counted_on,c.counted_amount,c.book_balance,c.variance,c.note,s.full_name counted_by_name from erp_private.petty_cash_counts c left join erp_private.staff_members s on s.staff_id=c.counted_by order by c.counted_at desc limit 100`);
+  return {today:now,week_end:addDays(now,7),months,plans,budgets,counts,frequencies:FREQUENCIES,me:a.staff_id,can_manage:leader,can_decide:partner,floats,expenses,topups,categories:EXPENSE_CATEGORIES,methods:leader?PAYMENT_METHODS:['Petty cash'],
    firms:leader?await tx`select firm_id,firm_code from erp_private.firms where erp_private.firm_allowed(firm_id) order by firm_code`:[],
    staff:leader?await tx`select staff_id,full_name from erp_private.staff_members where access_status='Active' order by full_name`:[],
    unbilled_total:round(unbilled.reduce((s:number,e:any)=>s+Number(e.amount),0)),unbilled_count:unbilled.length};
