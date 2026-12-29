@@ -16,6 +16,8 @@ const STAGING = JSON.parse(fs.readFileSync(path.join(root, 'environments/staging
 const ENTRY = ['staff-pilot.html', 'verify.html', 'letter.html'];
 // Files that are loaded by name from code but are not found by following imports.
 const EXTRA = ['_headers', 'vendor/pdfmake-LICENSE.txt', 'vendor/Roboto-LICENSE.txt'];
+// The installed-app description: each environment is its own app, opening its own staff page.
+const APP_MANIFEST = 'staff-app.webmanifest';
 const TEXT = /\.(html|js|mjs|css|json|csv|txt)$/i;
 const FOLLOW = /\.(html|js|mjs|css)$/i;
 const REF = /['"`(=]\s*((?:\.{1,2}\/|\/)?[A-Za-z0-9_\-./]+\.(?:mjs|js|css|png|webp|svg|ico|json|csv|xlsx|html))(?:\?[^'"`)\s]*)?['"`)]/g;
@@ -118,6 +120,12 @@ export function build({env, out, file = '', commit}) {
       fs.writeFileSync(to, t);
     } else fs.copyFileSync(path.join(root, rel), to);
   }
+  // Icons are named only inside the manifest, so they are copied from there.
+  const manifest = JSON.parse(fs.readFileSync(path.join(root, APP_MANIFEST), 'utf8'));
+  if (production) Object.assign(manifest, {id: staffPath, name: 'PCL Nexus', short_name: 'PCL Nexus', start_url: staffPath, scope: staffPath});
+  fs.mkdirSync(path.join(dist, 'assets'), {recursive: true});
+  for (const icon of manifest.icons) fs.copyFileSync(path.join(root, icon.src), path.join(dist, icon.src));
+  fs.writeFileSync(path.join(dist, APP_MANIFEST), JSON.stringify(manifest, null, 2) + '\n');
   fs.writeFileSync(path.join(dist,'release-info.json'),JSON.stringify(release)+'\n');
   fs.writeFileSync(path.join(dist, '_redirects'), `/ ${staffPath} 302\n`);
   if (production) {
