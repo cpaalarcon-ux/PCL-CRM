@@ -2,12 +2,26 @@ import {fail,text,uuid,choice} from './validation.mjs';
 import {day,round} from './suite-rules.mjs';
 // Petty cash floats, firm and client costs, and top-ups. See migration 20261219220000_petty_cash.sql for the rules.
 // Register only: nothing here posts a journal. The database functions repeat every rule below.
-const ACTIONS=['petty_cash_overview','petty_cash_float_open','petty_cash_float_close','firm_expense_add','firm_expense_decide','firm_expense_reverse','petty_cash_topup_request','petty_cash_topup_decide','petty_cash_count_add','invoice_unbilled_costs'];
+const ACTIONS=['petty_cash_overview','petty_cash_float_open','petty_cash_float_close','firm_expense_add','firm_expense_decide','firm_expense_reverse','petty_cash_topup_request','petty_cash_topup_decide','petty_cash_count_add','invoice_unbilled_costs',
+ 'petty_cash_plan_add','petty_cash_plan_change','petty_cash_plan_pay','petty_cash_plan_skip','petty_cash_budget_change','petty_cash_budget_state','petty_cash_budget_decide'];
 export const EXPENSE_CATEGORIES=['Transport','Government fees and searches','Stamp duty','Stationery and printing','Courier and postage','Communication','Meals and refreshments','Other'];
 export const PAYMENT_METHODS=['Petty cash','Bank transfer','Cheque','Client paid directly'];
 const nairobi=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi'}).format(new Date());
 const money=(v:any,what:string)=>{const n=round(Number(v));if(!Number.isFinite(n)||!(n>0))fail(400,`Enter the ${what} as an amount above zero.`);if(n>10000000)fail(400,`The ${what} is too large.`);return n;};
 const optUuid=(v:any)=>v===undefined||v===null||v===''?null:uuid(v);
+
+// Expected payments and recurring budgets: planning only, see 20270311100000_petty_cash_forecast.sql.
+export const FREQUENCIES=['Monthly','Quarterly','Annually'];
+const STEP:any={Monthly:1,Quarterly:3,Annually:12},iso=(d:Date)=>d.toISOString().slice(0,10);
+export const addDays=(from:string,n:number)=>iso(new Date(Date.parse(from+'T00:00:00Z')+n*86400000));
+// The nth payment, counted from the first date; a day the month does not have becomes its last day (as the database does).
+export function payment(first:string,frequency:string,n:number){const [y,m,d]=first.split('-').map(Number),at=m-1+STEP[frequency]*n;return iso(new Date(Date.UTC(y,at,Math.min(d,new Date(Date.UTC(y,at+1,0)).getUTCDate()))));}
+export function paymentsBetween(b:any,from:string,to:string){const out:string[]=[];for(let n=0;;n++){const on=payment(b.first_due,b.frequency,n);if(on>to||(b.ends_on&&on>b.ends_on))return out;if(on>=from)out.push(on);}}
+// Cash the float has for the next 7 days: its balance, less costs waiting for approval, less the items still in the list (overdue ones included).
+export function weekPosition(f:any){
+ const balance=Number(f.balance),float=Number(f.float_amount),waiting=Number(f.waiting),planned=Number(f.planned),left=round(balance-waiting-planned),shortfall=Math.max(0,-left);
+ return {left,shortfall,over_float:Math.max(0,round(waiting+planned-float)),state:shortfall>0?'Short':left<float*0.2&&planned+waiting>0?'Near':'Covered'};
+}
 
 export async function pettyCashAction(tx:any,a:any,p:any):Promise<any>{
  if(!ACTIONS.includes(p.action))return undefined;
@@ -16,8 +30,11 @@ export async function pettyCashAction(tx:any,a:any,p:any):Promise<any>{
   return {costs:await tx`select e.expense_id,e.expense_date,e.category,e.description,e.amount from erp_private.firm_expenses e where e.client_id=${cid} and e.billable and e.status='Approved' and e.payment_method<>'Client paid directly' and e.billed_invoice_id is null order by e.expense_date,e.prepared_at`};
  }
  if(p.action==='petty_cash_overview'){
+  const now=nairobi();
   const floats=await tx`select f.float_id,f.firm_id,fm.firm_code,f.name,f.float_amount,f.status,f.custodian_id,s.full_name custodian_name,f.funding_reference,f.opened_at,
     erp_private.petty_cash_balance(f.float_id) balance,erp_private.petty_cash_unreplenished(f.float_id) unreplenished,
+    (select coalesce(sum(e.amount),0) from erp_private.firm_expenses e where e.float_id=f.float_id and e.status='Submitted') waiting,
+    (select coalesce(sum(p.amount),0) from erp_private.petty_cash_plans p where p.float_id=f.float_id and p.status='Planned' and p.due_date<=${addDays(now,7)}::date) planned,
     (select t.topup_id from erp_private.petty_cash_topups t where t.float_id=f.float_id and t.status='Requested') open_topup_id,
     (select c.counted_on||'|'||c.counted_amount||'|'||c.variance from erp_private.petty_cash_counts c where c.float_id=f.float_id order by c.counted_at desc limit 1) last_count
     from erp_private.petty_cash_floats f join erp_private.firms fm using(firm_id) left join erp_private.staff_members s on s.staff_id=f.custodian_id order by fm.firm_code,f.status,f.name`;
@@ -26,7 +43,28 @@ export async function pettyCashAction(tx:any,a:any,p:any):Promise<any>{
   const topups=await tx`select t.topup_id,t.float_id,t.amount,t.status,t.requested_by,r.full_name requested_by_name,t.requested_at,d.full_name decided_by_name,t.decided_at,t.funding_reference,t.decision_note from erp_private.petty_cash_topups t left join erp_private.staff_members r on r.staff_id=t.requested_by left join erp_private.staff_members d on d.staff_id=t.decided_by order by t.requested_at desc limit 100`;
   const leader=(await tx`select erp_private.is_leader() ok`)[0].ok===true,partner=a.category_code==='PARTNER';
   const unbilled=expenses.filter((e:any)=>e.billable&&e.status==='Approved'&&e.payment_method!=='Client paid directly');
-  return {me:a.staff_id,can_manage:leader,can_decide:partner,floats,expenses,topups,categories:EXPENSE_CATEGORIES,methods:PAYMENT_METHODS,
+  // Open items, then the latest ones dealt with. A cost that was reversed later shows as such.
+  const plans=await tx`select p.plan_id,p.float_id,p.client_id,c.company_name client_name,p.category,p.description,p.payee,p.amount,p.due_date::text due_date,p.series_id,p.version,p.change_reason,p.status,p.skip_reason,e.status expense_status,e.amount expense_amount,
+    b.frequency,s.full_name created_by_name,h.full_name handled_by_name,p.handled_at
+    from erp_private.petty_cash_plans p left join erp_private.clients c using(client_id) left join erp_private.firm_expenses e on e.expense_id=p.expense_id left join erp_private.petty_cash_budgets b on b.budget_id=p.series_id
+    left join erp_private.staff_members s on s.staff_id=p.created_by left join erp_private.staff_members h on h.staff_id=p.handled_by
+    where p.status<>'Replaced' order by (p.status='Planned') desc,case when p.status='Planned' then p.due_date end,p.handled_at desc nulls last limit 300`;
+  const budgets=await tx`select b.budget_id,b.series_id,b.version,b.float_id,b.client_id,c.company_name client_name,b.category,b.description,b.payee,b.amount,b.frequency,b.first_due::text first_due,b.ends_on::text ends_on,b.status,b.change_reason,b.prepared_by,p.full_name prepared_by_name,d.full_name decided_by_name,b.decision_note,b.state_reason,
+    old.amount old_amount,old.frequency old_frequency,
+    (select array_agg(x.occurrence_date::text) from erp_private.petty_cash_plans x where x.series_id=b.series_id and x.status in('Requested','Skipped')) done,
+    (select coalesce(sum(e.amount),0) from erp_private.petty_cash_plans x join erp_private.firm_expenses e on e.expense_id=x.expense_id where x.series_id=b.series_id and e.status='Approved' and e.expense_date>=date_trunc('month',${now}::date)) paid_this_month
+    from erp_private.petty_cash_budgets b left join erp_private.clients c using(client_id) left join erp_private.staff_members p on p.staff_id=b.prepared_by left join erp_private.staff_members d on d.staff_id=b.decided_by left join erp_private.petty_cash_budgets old on old.budget_id=b.supersedes_id
+    where b.status<>'Replaced' order by array_position(array['Waiting','Active','Paused','Rejected','Ended'],b.status),b.category,b.description limit 300`;
+  const months=Array.from({length:12},(_,n)=>payment(now.slice(0,8)+'01','Monthly',n).slice(0,7));
+  for(const f of floats)Object.assign(f,weekPosition(f));
+  for(const b of budgets){
+   const done=new Set(b.done||[]);delete b.done;
+   b.next_due=['Active','Paused','Waiting'].includes(b.status)?paymentsBetween(b,now,addDays(now,1100)).find(on=>!done.has(on))||null:null;
+   // The budget for each of the next 12 months, this month in full.
+   if(b.status==='Active'){const dates=paymentsBetween(b,months[0]+'-01',months[11]+'-31');b.months=months.map(m=>round(dates.filter(on=>on.startsWith(m)).length*Number(b.amount)));}
+  }
+  const counts=await tx`select c.count_id,c.float_id,c.counted_on::text counted_on,c.counted_amount,c.book_balance,c.variance,c.note,s.full_name counted_by_name from erp_private.petty_cash_counts c left join erp_private.staff_members s on s.staff_id=c.counted_by order by c.counted_at desc limit 100`;
+  return {today:now,week_end:addDays(now,7),months,plans,budgets,counts,frequencies:FREQUENCIES,me:a.staff_id,can_manage:leader,can_decide:partner,floats,expenses,topups,categories:EXPENSE_CATEGORIES,methods:PAYMENT_METHODS,
    firms:leader?await tx`select firm_id,firm_code from erp_private.firms where erp_private.firm_allowed(firm_id) order by firm_code`:[],
    staff:leader?await tx`select staff_id,full_name from erp_private.staff_members where access_status='Active' order by full_name`:[],
    unbilled_total:round(unbilled.reduce((s:number,e:any)=>s+Number(e.amount),0)),unbilled_count:unbilled.length};
@@ -45,6 +83,16 @@ export async function pettyCashAction(tx:any,a:any,p:any):Promise<any>{
  if(p.action==='firm_expense_reverse'){await tx`select erp_private.firm_expense_reverse(${uuid(p.expense_id)}::uuid,${text(p.reason,500)})`;return {ok:true};}
  if(p.action==='petty_cash_topup_request')return {topup_id:(await tx`select erp_private.petty_cash_topup_request(${uuid(p.request_id)}::uuid,${uuid(p.float_id)}::uuid) id`)[0].id};
  if(p.action==='petty_cash_topup_decide')return {status:(await tx`select erp_private.petty_cash_topup_decide(${uuid(p.topup_id)}::uuid,${choice(p.decision,['Approve','Reject'])},${text(p.funding_reference||'',120,false)||null},${text(p.note||'',1000,false)||null},${text(p.override_reason||'',500,false)||null}) s`)[0].s};
+ if(p.action==='petty_cash_plan_add'){
+  const frequency=p.frequency?choice(p.frequency,FREQUENCIES):null;
+  return (await tx`select erp_private.petty_cash_plan_add(${uuid(p.request_id)}::uuid,${uuid(p.float_id)}::uuid,${optUuid(p.client_id)}::uuid,${choice(p.category,EXPENSE_CATEGORIES)},${text(p.description,200)},${text(p.payee||'',80,false)||null},${money(p.amount,'amount')}::numeric,${day(p.due_date)}::date,${frequency},${frequency&&p.ends_on?day(p.ends_on):null}::date) r`)[0].r;
+ }
+ if(p.action==='petty_cash_plan_change')return {plan_id:(await tx`select erp_private.petty_cash_plan_change(${uuid(p.request_id)}::uuid,${uuid(p.plan_id)}::uuid,${choice(p.category,EXPENSE_CATEGORIES)},${text(p.description,200)},${text(p.payee||'',80,false)||null},${money(p.amount,'amount')}::numeric,${day(p.due_date)}::date,${text(p.reason,500)}) id`)[0].id};
+ if(p.action==='petty_cash_plan_pay')return {expense_id:(await tx`select erp_private.petty_cash_plan_pay(${uuid(p.request_id)}::uuid,${uuid(p.plan_id)}::uuid,${money(p.amount,'amount')}::numeric,${day(p.expense_date)}::date,${p.billable===true}) id`)[0].id};
+ if(p.action==='petty_cash_plan_skip'){await tx`select erp_private.petty_cash_plan_skip(${uuid(p.plan_id)}::uuid,${text(p.reason,500)})`;return {ok:true};}
+ if(p.action==='petty_cash_budget_change')return {budget_id:(await tx`select erp_private.petty_cash_budget_change(${uuid(p.request_id)}::uuid,${uuid(p.budget_id)}::uuid,${choice(p.category,EXPENSE_CATEGORIES)},${text(p.description,200)},${text(p.payee||'',80,false)||null},${money(p.amount,'amount')}::numeric,${choice(p.frequency,FREQUENCIES)},${day(p.next_due)}::date,${p.ends_on?day(p.ends_on):null}::date,${text(p.reason,500)}) id`)[0].id};
+ if(p.action==='petty_cash_budget_state')return {status:(await tx`select erp_private.petty_cash_budget_state(${uuid(p.budget_id)}::uuid,${choice(p.step,['Pause','Resume','End','Withdraw'])},${text(p.reason,500)}) s`)[0].s};
+ if(p.action==='petty_cash_budget_decide')return {status:(await tx`select erp_private.petty_cash_budget_decide(${uuid(p.budget_id)}::uuid,${choice(p.decision,['Approve','Reject'])},${text(p.note||'',1000,false)||null},${text(p.override_reason||'',500,false)||null}) s`)[0].s};
  const counted=Number(p.counted_amount);if(!Number.isFinite(counted)||counted<0)fail(400,'Enter the amount counted.');
  return {count_id:(await tx`select erp_private.petty_cash_count_add(${uuid(p.float_id)}::uuid,${round(counted)}::numeric,${text(p.note||'',500,false)||null}) id`)[0].id};
 }
