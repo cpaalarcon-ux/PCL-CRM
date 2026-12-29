@@ -33,7 +33,7 @@ export const OBLIGATION_RULES=Object.freeze({
  'Instalment tax':{label:'Income Tax – Instalment tax',head:'Income Tax',frequency:'Quarterly (4 per year)',due:'tracked',rule:'25% of the lower of this year’s estimated tax and 110% of last year’s tax, by the 20th day of the 4th, 6th, 9th and 12th months of the client’s financial year. See the instalment planner under Payments.'},
  'Advance tax':{label:'Advance Tax (commercial vehicles)',head:'Income Tax',frequency:'Annual / before transfer',due:'tracked',rule:'Paid by 20 January each year, or before the vehicle is registered or transferred.'},
 });
-export const ITAX_TABS=Object.freeze(['Profile & obligations','Returns','Payments','Ledger','Certificates','Notices','Reports']);
+export const ITAX_TABS=Object.freeze(['Profile & obligations','Returns','Payments','KRA ledger','Ledger','Certificates','Notices','Reports']);
 export const PERIOD_STATES=Object.freeze({
  not_open:'Period not ended',not_started:'Not started',overdue:'Overdue',draft:'Draft',submitted:'Submitted for review',returned:'Returned to preparer',
  approved:'Approved, awaiting filing',filed_on_time:'Filed on time',filed_late:'Filed late',

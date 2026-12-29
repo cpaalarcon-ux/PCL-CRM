@@ -6,12 +6,13 @@
 import {createClientTaxReportUI} from './staff-client-tax-report.mjs?v=20261227-ctr-v2';
 import {createVatReconUI} from './staff-vat-recon.mjs?v=20270221-vatrecon-v2';
 import {createTaxLedgerUI} from './staff-tax-ledger.mjs?v=20261228-v1';
+import {createKraLedgerUI} from './staff-kra-ledger.mjs?v=20261229-v1';
 import {pageTabs} from './staff-page-frame.mjs?v=20261227-r3';
 const defaultEsc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 // The tabs of the Tax & Returns page. Filing packs and KRA notices are drawn by their own modules under this card; the names are saved in page addresses.
 const [CALENDAR,CLIENT,PACKS,NOTICES,ALERTS,VAT]=['Compliance calendar','Client tax area','Filing packs','KRA notices','Alerts','VAT reconciliation'];
 export const AREA_TABS=Object.freeze([CALENDAR,CLIENT,PACKS,NOTICES,ALERTS,VAT]);
-export const ITAX_TABS=Object.freeze(['Profile & obligations','Returns','Payments','Ledger','Certificates','Notices','Reports']);
+export const ITAX_TABS=Object.freeze(['Profile & obligations','Returns','Payments','KRA ledger','Ledger','Certificates','Notices','Reports']);
 const MONTH=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 export const monthLabel=k=>`${MONTH[Number(String(k).slice(5,7))-1]||''} ${String(k).slice(0,4)}`.trim();
 export const shiftMonth=(k,n)=>{let [y,m]=String(k).slice(0,7).split('-').map(Number);m+=n;while(m<1){m+=12;y-=1;}while(m>12){m-=12;y+=1;}return `${y}-${String(m).padStart(2,'0')}`;};
@@ -244,7 +245,7 @@ export function paymentsTabHtml(x,{esc=defaultEsc,canLink=false,linkRow='',unlin
   <h4>Returns and payments</h4>${returns}${pages(x.return_page,x.returns.length,'pay-return-page','Tax payment return pages')}
   <h4>Tax payments from the bank</h4>${x.payments.length?`<div class="scroll"><table><thead><tr><th>Date</th><th>Bank line</th><th>Tax account</th><th>Paid (KES)</th><th>Linked to</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p class="muted">No bank line in this window is mapped to a tax account. Map tax payments on the bank lines first (Bank close).</p>'}
   ${pages(x.bank_page,x.payments.length,'pay-bank-page','Tax bank payment pages')}
-  <p class="muted">A payment is a bank line mapped to a tax account and posted through the bank close. Linking it to a return records which return it pays and its PRN; it never posts anything, so a payment is never counted twice.</p>`;
+  <p class="muted">A payment is a bank line mapped to a tax account and posted through the bank close. Linking it to a return records which return it pays and its PRN; it never posts anything, so a payment is never counted twice. Payments entered from the client’s KRA ledger are listed under KRA ledger, and count in the returns above.</p>`;
 }
 
 // Reports tab (step 6): week, month, quarter, financial year or custom dates. Two columns only: This period and Year to date from
@@ -300,9 +301,10 @@ export function instalmentHtml(x,{esc=defaultEsc,estimate=''}={}){
   <p class="muted">${esc(x.note||'Payments are the posted debits to the instalment tax account (10140) in the year.')}</p>`;
 }
 
-export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOptions=()=>[],firm=()=>'',canPrepare=()=>false,canAmend=()=>false,canLink=()=>false,canPenalty=()=>false,prepare=async()=>{},onRouteChange=()=>{},canItaxCheck=()=>false,canReconcile=()=>false,canSignOff=()=>false,reportOutputs=null,canVat=()=>true,doc=globalThis.document}={}){
+export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOptions=()=>[],firm=()=>'',canPrepare=()=>false,canAmend=()=>false,canLink=()=>false,canPenalty=()=>false,prepare=async()=>{},onRouteChange=()=>{},canItaxCheck=()=>false,canReconcile=()=>false,canSignOff=()=>false,canKraLedger=()=>false,reportOutputs=null,canVat=()=>true,doc=globalThis.document}={}){
  const vatRecon=createVatReconUI({request,esc,can:canVat});
  const ledger=createTaxLedgerUI({request,esc,canRecord:canReconcile,canDecide:canSignOff,onChange:()=>{if(tab===CLIENT&&itab==='Ledger')redraw();}});
+ const kraLedger=createKraLedgerUI({request,esc,doc,canEnter:canKraLedger,onChange:()=>{if(tab===CLIENT&&itab==='KRA ledger')redraw();}});
  const clientReport=createClientTaxReportUI({request,esc,outputs:reportOutputs});
  const nowMonth=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi'}).format(new Date()).slice(0,7);
  let tab=CALENDAR,itab='Returns',clientId='',year='',month=nowMonth(),selected='',area=null,calendar=null;const forms=new Map();let pay=null,linkRow='',unlinkId='';let rep=null,rq={basis:'month',on:'',from:'',to:''};let alerts=null,sent=null,penaltyOpen=false;let inst=null,estimate='',picking=false;
@@ -346,6 +348,7 @@ export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOpti
    if(pay?.key!==key)void loadPayments(key);
    const ik=`${clientId}|${area.financial_year.ends_on}|${estimate}`;body+=instalmentHtml(inst&&inst.key===ik?inst.data:null,{esc,estimate});if(!inst||inst.key!==ik)void loadInstalments();}
   else if(itab==='Reports'){const key=`${clientId}|${JSON.stringify(rq)}`;body=reportHtml(rep&&rep.key===key?rep.data:null,{esc,...rq})+'<section class="card section-space" data-client-tax-report></section>';if(!rep||rep.key!==key)void loadReport();}
+  else if(itab==='KRA ledger')body=kraLedger.html(clientId,Number(area.financial_year.ends_on.slice(0,4)));
   else if(itab==='Ledger')body=ledger.html(clientId,Number(area.financial_year.ends_on.slice(0,4)),{checkButton:canItaxCheck()?`<button type="button" data-itax-record="${esc(clientId)}">Record an iTax check</button>`:''})+ledgerHtml(area,{esc,canPenalty:canPenalty(),penaltyOpen});
   else if(itab==='Certificates')body=certificatesHtml(area,{esc});
   else body=noticesHtml(area,{esc,button});
@@ -360,6 +363,7 @@ export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOpti
   const body=tab===CALENDAR?(calendar?calendarHtml(calendar,{esc}):'<p class="muted">Loading the compliance calendar…</p>'):tab===ALERTS?alertsHtml(alerts,{esc,sent}):tab===VAT?'<div data-vat-recon data-unfolded></div>':tab===CLIENT?clientBody():'';
   h.innerHTML=`${tabBar('tab',AREA_TABS,tab)}<div id="taxAreaBody" role="tabpanel">${body}</div>`;
   ledger.bind(h,showError);
+  kraLedger.bind(h,showError);
   mountClientReport(h);
   const vat=tab===VAT&&h.querySelector('[data-vat-recon]');if(vat)vatRecon.mount(vat);
   h.querySelector('[data-taxarea-calendar-search]')?.addEventListener('submit',e=>{e.preventDefault();calendarQuery=String(new FormData(e.target).get('query')||'').trim();calendarPage=0;void paint();});
@@ -482,6 +486,6 @@ export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOpti
  doc?.addEventListener?.('click',async e=>{const b=e.target.closest?.('[data-taxarea]');if(!b||!host()?.contains(b))return;try{await handle(b.dataset.taxarea,b.dataset.id);}catch(err){fail(err);}});
  doc?.addEventListener?.('pcl:itax-check-saved',e=>{if(e.detail?.client_id!==clientId||!host())return;area=null;areaPending=null;void paint();});
  // A saved change elsewhere (a new period, a review) makes the cached view stale.
- const refresh=()=>{area=null;areaPending=null;calendar=null;calendarPending=null;forms.clear();pay=null;rep=null;alerts=null;sent=null;inst=null;ledger.refresh();clientReport.refresh();vatRecon.refresh();};
+ const refresh=()=>{area=null;areaPending=null;calendar=null;calendarPending=null;forms.clear();pay=null;rep=null;alerts=null;sent=null;inst=null;ledger.refresh();kraLedger.refresh();clientReport.refresh();vatRecon.refresh();};
  return {shell,paint,handle,refresh,loadForm,state:()=>({tab,itab,clientId,year,month,selected})};
 }

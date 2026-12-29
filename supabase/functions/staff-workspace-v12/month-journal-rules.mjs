@@ -33,7 +33,7 @@ export function matchTransfers(rows,glOf){
 // One plan per bank account. rows: every unarchived statement line of the client's project from three days before the month to three days after it, with `claimed` set
 // when a journal already holds the line. entered: entries other than these drafts that already move a bank's ledger account in the month, [{account_code,reference}].
 // salesAccounts and purchaseAccounts are the accounts the month's sales and purchases post to, so a bank line that would count them twice is named.
-export function bankPlans({rows=[],banks=[],month,entered=[],salesAccounts=[],purchaseAccounts=[],confirmed=[]}){
+export function bankPlans({rows=[],banks=[],month,entered=[],salesAccounts=[],purchaseAccounts=[],confirmed=[],kra=[]}){
  const {start,end}=monthDays(month),glOf=new Map(banks.map(b=>[b.bank_account_id,String(b.gl_code||'')])),open=rows.filter(r=>!r.claimed),inMonth=r=>rowDay(r)>=start&&rowDay(r)<=end;
  const {byOut,byIn}=matchTransfers(open,glOf),sales=new Set(salesAccounts.map(String)),bought=new Set(purchaseAccounts.map(String)),plans=[];
  const loose=open.filter(r=>inMonth(r)&&!glOf.get(r.bank_account_id));
@@ -49,6 +49,8 @@ export function bankPlans({rows=[],banks=[],month,entered=[],salesAccounts=[],pu
   if(unmapped.length)problems.push(`${plural(unmapped.length,'line')} not mapped to an account yet, for example ${eg(unmapped)}.`);
   if(own.length)problems.push(`${plural(own.length,'line')} mapped to this bank's own account (${gl}).`);
   if(unpaired.length)problems.push(`${plural(unpaired.length,'transfer')} with no matching line on the other bank within three days, for example ${eg(unpaired)}. Import the other statement, or map both lines to each other's bank.`);
+  const twice=use.map(r=>kra.find(k=>k.bank_row_id===r.row_id)).filter(Boolean);
+  if(twice.length)problems.push(`${plural(twice.length,'line')} ${twice.length===1?'looks':'look'} like a tax payment that is already in a KRA payment journal, for example ${twice[0].paid_on} (${twice[0].reference}). Say in the client's tax area, under KRA ledger, whether it is the same payment.`);
   const others=[...new Set(entered.filter(e=>String(e.account_code)===gl).map(e=>e.reference))],needs=use.length>0&&others.length>0&&!confirmed.includes(b.bank_account_id);
   if(others.length&&use.length)(needs?problems:notes).push(`This bank already has ${plural(others.length,'other entry','other entries')} this month: ${others.slice(0,4).join(', ')}${others.length>4?' and more':''}. ${needs?'Check that they are not the same payments, or the bank would be counted twice.':'Staff confirmed they are not the same payments.'}`);
   const late=use.filter(r=>byOut.has(r.row_id)&&rowDay(byOut.get(r.row_id))>end);
