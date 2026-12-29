@@ -58,6 +58,13 @@ for(const role of roles){
   if(criticalOnly){
    const denied=[{action:'workspace_record',kind:'document',record_id:'00000000-0000-4000-8000-000000000000'}];
    if(role==='INTERN')denied.push({action:'tax_calendar_read',month:'2026-12'},{action:'vat_recon_firm'},{action:'vat_case_queue'},{action:'tax_ledger_read',client_id:'00000000-0000-4000-8000-000000000000'},...(reportRead?[reportRead]:[]));
+   // Approval evidence register. Every reference below is made up, so a leader's full-size preview must be refused
+   // because the records do not exist (403), not because of its size (413). A preview never saves anything.
+   const fakeId=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
+   const evidenceBatch={schema_version:1,batch_ref:'UAT-PREVIEW-ONLY',review_date:'2026-12-29',source_ref:'Fictional acceptance check',rows:Array.from({length:100},(_,n)=>({section_id:fakeId(n+1),event_id:fakeId(n+1001),expected_revision:'1',expected_section_digest:'0'.repeat(32),outcome:'held',basis:'insufficient_evidence',note:'Fictional acceptance check. '.repeat(20).trim(),evidence:[],expected_kyc_revision:null}))};
+   denied.push({action:'client_setup_evidence_preview',batch:evidenceBatch});
+   if(!['PARTNER','MANAGER'].includes(role))denied.push({action:'client_setup_evidence_list'});
+   else{const register=await post({action:'client_setup_evidence_list'},login.access_token);if(!Array.isArray(register.rows)||typeof register.more!=='boolean')throw Error('Approval evidence register response invalid');}
    if(!['PARTNER','MANAGER'].includes(role))denied.push({action:'workspace_section',section:'finance_registers'},{action:'workspace_section',sections:['timesheet_register','finance_registers']},{action:'workspace_section',section:'finance_registers',kind:'invoice_page',page:0});
    for(const payload of denied){
     const r=await fetch(api,{method:'POST',headers:{'Content-Type':'application/json',apikey:key,Origin:origin,Authorization:'Bearer '+login.access_token,'x-erp-activity-age-ms':'0'},body:JSON.stringify(payload),signal:AbortSignal.timeout(20000)});

@@ -1,0 +1,14 @@
+# Onboarding approval evidence register
+
+This is an append-only supplementary audit record, not a second approval. Existing approval events, submission state, review status and KYC records remain unchanged. The register is available to authorized Managers and Partners through Clients and through a client’s setup review. Normal firm and client scope and the existing setup, compliance and KYC permissions still apply. Managers can document only their own approval events; Partners may document approval events within their access scope.
+
+## Recording evidence
+
+1. Open the Approval evidence register. Select a current section/event, enter the review date, source reference and actual basis, and select only supporting records reviewed. Alternatively import a confidential JSON packet (schema version 1) with `batch_ref`, `review_date`, `source_ref`, and `rows`. Each row anchors the exact section ID, current revision and content digest, event ID, outcome, basis, note, KYC revision and referenced evidence IDs/revisions. Never put actual client packets in source control.
+2. Preview. The server retrieves and validates the referenced event and record metadata, including section/version consistency and evidence ownership. The verified-existing-records basis requires current independent KYC, matching certified/original physical identity references, and enhanced due diligence where indicated. Other evidence is recorded as a reviewer source statement; the system does not attest to physical documents it has not seen. Held and edited-excluded outcomes preserve their existing status.
+3. Confirm **Record evidence only**. The server revalidates all rows in the write transaction; an exact retry is idempotent, a conflicting retry or stale reference is blocked. The register records the authenticated recorder and actual recording time, distinct from original review time and reviewer. Use a new batch reference for a later, separate review; do not alter a prior register row.
+4. Reconcile the register against the original events. Export the scoped register using the existing CSV/PDF controls; handle exports as confidential client records. Missing evidence, EDD or discrepancies require separate follow-up; a note is not clearance or approval.
+
+## Release acceptance
+
+Run the mandatory protected checks and staging database migration and verified fixture tests. Validate Partner, Manager, Supervisor, Assistant and Intern access, firm/client isolation, read-only preview, exact idempotent retry, stale/foreign reference rejection, immutable events and register, and exports. Do not use real client data in staging fixtures. Deploy only through the protected production release workflow. After deployment, import a separately retained confidential packet using the authenticated authorized Partner, inspect the preview, and recheck counts and source anchors before and after recording. A mismatch must stop the batch; no approval or KYC state should change.

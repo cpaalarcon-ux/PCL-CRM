@@ -18,7 +18,8 @@ import {createServiceSetupUI} from './staff-service-setup.mjs?v=20261121-wiz-v1&
 import {runHtml} from './staff-onboarding-run.mjs?v=20261128-v3&clientqueue=20261130-v1';
 import {queueHtml as acceptQueueHtml,packHtml as acceptPackHtml} from './staff-acceptance.mjs?v=20261128-v1';
 import {lettersHtml,linkHtml,linkDoneHtml} from './staff-engagement-letters.mjs?v=20261128-v1';
-import {panelHtml,queueHtml,collectSubmit,collectDecisions,readyHtml,readyDoneHtml} from './staff-setup-review.mjs?v=20261116-setupreview-v1&rev=20261119-nav&all=20261126-v1&names=20261127-v1&ready=20261127-v1';
+import {panelHtml,queueHtml,collectSubmit,collectDecisions,readyHtml,readyDoneHtml} from './staff-setup-review.mjs?v=20261116-setupreview-v1&rev=20261119-nav&all=20261126-v1&names=20261127-v1&ready=20261127-v1&approval-evidence=1';
+import {evidenceRegisterHtml,evidencePreviewHtml,collectManualEvidence,readEvidenceFile,evidenceExportRows,EVIDENCE_HEADERS} from './staff-setup-evidence.mjs?v=1';
 import {bulkSubmitHtml,collectBulk,bulkResultHtml,showScreen,tickShown,untickAll,BULK_MAX} from './staff-setup-bulk.mjs?v=20261126-v1&min=20261127-v1&screen=20261127-v1';
 import {setupChecklistHtml} from './staff-setup-checklist.mjs?v=20261125-checklist-v1&intake=1&nostock=20261211';
 import {queueHtml as tasksQueueHtml,queueBody as tasksQueueBody,configurationHtml,filterTasks,fullTaskDetail} from './staff-setup-tasks.mjs?v=20261116-choices-v1&details=1&groups=1&stock=1';
@@ -80,7 +81,7 @@ export function createImprovementUI(ctx){
    ${clock.extended_at?`<p>Original due date ${esc(shortDate(clock.original_due_on))}. A Partner granted the 30-day extension.</p>`:''}
    ${clock.missing?.length?`<p>Outstanding: ${clock.missing.map(key=>esc(labels.get(key)||key)).join(', ')}.</p>`:''}
    ${clock.can_extend?'<form id="setupOnboardingExtend"><label>Reason for extension <input name="reason" required minlength="10" maxlength="1000"></label><button type="submit">Extend once by 30 days</button></form>':''}</section>`:'';
-  show('Setup review',clockCard+panelHtml(r,{esc,shortDate})+`<div class="actions"><button type="button" data-v3="client" data-id="${esc(id)}">Back to setup checklist</button></div>`);
+  show('Setup review',clockCard+panelHtml(r,{esc,shortDate})+(leader()?'<div class="actions">'+button('setup-evidence','Approval evidence register',id)+'</div>':'')+`<div class="actions"><button type="button" data-v3="client" data-id="${esc(id)}">Back to setup checklist</button></div>`);
   const extension=$('#setupOnboardingExtend');
   if(extension)extension.onsubmit=async e=>{
    e.preventDefault();
@@ -233,10 +234,45 @@ export function createImprovementUI(ctx){
   if(f)f.onsubmit=async e=>{e.preventDefault();const body=collectBulk(f);if(!body.client_ids.length){notice('Tick at least one client.',true);return;}if(body.client_ids.length>BULK_MAX){notice(`Choose at most ${BULK_MAX} clients at a time. ${body.client_ids.length} are ticked.`,true);return;}if(!body.sections.length){notice('Tick at least one section.',true);return;}
    try{const out=await request({action:'client_setup_section_submit_many',...body});show('Submitted for review',bulkResultHtml(out,esc));}catch(err){notice(err.message,true);}};
  }
+ async function setupEvidenceRegister(clientId='',batchRef=''){
+  if(!leader()){notice('Only a Manager or Partner can access approval evidence.',true);return;}
+  const query={action:'client_setup_evidence_list',...(clientId?{client_id:clientId}:{}),...(batchRef?{batch_ref:batchRef}:{})};
+  const r=await request(query),candidates=clientId?await request({action:'client_setup_evidence_candidates',client_id:clientId}):null;
+  const title='Approval evidence register'+(candidates?' · '+candidates.client.company_name:'');
+  const localDay=new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+  show(title,listTransferHtml()+evidenceRegisterHtml(r,{esc,shortDate,clientId,batch:batchRef,candidates,today:localDay}));
+  const host=$('#editorBody');
+  bindListTransfer(host,{title:'Onboarding approval evidence register',headers:EVIDENCE_HEADERS,rows:()=>evidenceExportRows(r.rows),notice});
+  const filter=host.querySelector('#setupEvidenceFilter');
+  if(filter)filter.onsubmit=async e=>{e.preventDefault();try{await setupEvidenceRegister(clientId,String(new FormData(filter).get('batch_ref')||'').trim());}catch(err){notice(err.message,true);}};
+  const importForm=host.querySelector('#setupEvidenceImport');
+  if(importForm)importForm.onsubmit=async e=>{e.preventDefault();const btn=importForm.querySelector('button[type=submit]');btn.disabled=true;
+   try{const batch=await readEvidenceFile(importForm.elements.namedItem('file').files[0]);await setupEvidencePreview(batch,clientId,batchRef);}catch(err){notice(err.message,true);}finally{if(btn.isConnected)btn.disabled=false;}};
+  const manual=host.querySelector('#setupEvidenceManual');
+  if(manual){
+   const select=manual.elements.namedItem('section_id'),basis=manual.querySelector('#setupEvidenceBasis');
+   const update=()=>{const c=candidates.candidates.find(x=>x.section_id===select.value),excluded=c?.outcome==='edited_excluded';basis.hidden=c?.outcome!=='approval_documented';
+    for(const b of manual.querySelectorAll('input[name=evidence]')){if(excluded)b.checked=false;b.disabled=excluded;}};
+   select.onchange=update;update();
+   manual.onsubmit=async e=>{e.preventDefault();const btn=manual.querySelector('button[type=submit]');btn.disabled=true;try{await setupEvidencePreview(collectManualEvidence(manual,candidates),clientId,batchRef);}catch(err){notice(err.message,true);}finally{if(btn.isConnected)btn.disabled=false;}};
+  }
+ }
+ async function setupEvidencePreview(batch,clientId,batchRef){
+  const pv=await request({action:'client_setup_evidence_preview',batch});
+  show('Check approval evidence before recording',evidencePreviewHtml(pv,batch,{esc,shortDate}));
+  const host=$('#editorBody'),confirm=host.querySelector('#setupEvidenceConfirm'),apply=host.querySelector('#setupEvidenceApply'),back=host.querySelector('#setupEvidenceBack');
+  confirm.onchange=()=>{apply.disabled=!confirm.checked;};
+  back.onclick=()=>setupEvidenceRegister(clientId,batchRef).catch(err=>notice(err.message,true));
+  apply.onclick=async()=>{if(!confirm.checked)return;apply.disabled=true;confirm.disabled=true;back.disabled=true;
+   try{const r=await request({action:'client_setup_evidence_record',batch,confirmed:true});
+    notice('Recorded '+r.new_count+' evidence entries; '+r.existing_count+' already recorded. No approvals changed.');await setupEvidenceRegister(clientId,batch.batch_ref);}
+   catch(err){notice(err.message,true);apply.disabled=false;confirm.disabled=false;back.disabled=false;}
+  };
+ }
  async function setupQueue(){
   const q=await request({action:'client_setup_review_queue'});
   const title='Review pending setup',reviewKey='Review reference';
-  show(title,listTransferHtml({importLabel:'Import review selection (CSV)'})+queueHtml(q,{esc,shortDate}));
+  show(title,'<div class="actions">'+button('setup-evidence','Approval evidence register')+'</div>'+listTransferHtml({importLabel:'Import review selection (CSV)'})+queueHtml(q,{esc,shortDate}));
   const host=$('#editorBody');
   bindListTransfer(host,{title,headers:['Client','Section','Source','Submitted by','Submitted on','Review status',reviewKey],
    rows:()=>q.clients.flatMap(c=>c.sections.map(s=>[c.company_name,s.label,s.source_kind,s.submitted_by_name,shortDate(s.submitted_at),s.edited_since_submission?'Changed since submission':s.mine&&!q.sole_partner?'Needs a different reviewer':'Pending review',c.client_id+'|'+s.code])),
@@ -366,7 +402,7 @@ function period(){const id=clientData.client.client_id;show('Add verified report
  function readiness(pid){show('KRA return export readiness',form(select('kind','Return type',['VAT3','IT1','IT2P','IT2C','P10'])+field('starts_on','Period start *','','date','required')+field('ends_on','Period end *','','date','required'),'Check readiness'),send('v3_export_readiness',{project_id:pid}),r=>show('Return export readiness',`<p class="info">${esc(r.label)}</p><ul>${r.issues.map(x=>`<li>${esc(x)}</li>`).join('')}</ul><p>No portal submission or KRA import file has been generated.</p>`));}
  document.addEventListener('click',async e=>{const b=e.target.closest('[data-v3]');if(!b)return;b.disabled=true;try{const a=b.dataset.v3,id=b.dataset.id;
   if(['identity','vat-cats','activity','period','partners','stock-policy','stock-policy-step'].includes(a)&&clientData?.client?.client_id!==id)await loadClient(id);
-  if(a==='team'){await team.open(id,b.dataset.project||'');}if(a==='client')await client(id);if(a==='setup-review')await setupReview(id);if(a==='setup-queue')await setupQueue();if(a==='setup-approve-ready')await setupApproveReady();if(a==='setup-bulk')await setupBulk();if(a==='onboarding-run')await onboardingRun();if(a==='engagement-letters')await engagementLetters();if(a==='setup-tasks')await setupTasks();if(a==='setup-assignments')await setupAssignments();if(a==='bulk-setup')await bulk.open(b.dataset.op||'');if(a==='onboarding-match')await onboarding.open();if(a==='outstanding-items')await onboarding.register();if(a==='categories')await categories.open(id);if(a==='returns')await choices.returns(id);if(a==='exceptions')await choices.exceptions(id);if(a==='skip-step')await afterStep(id,b.dataset.key);if(a==='master')await grid.open(id);if(a==='master-list')await master.open(id);if(a==='aml')await aml.open(id);if(a==='aml-queue')await aml.openOverview();if(a==='setup')await setup.open(id);if(master.isAction(a))await master.handle(a,id,b.dataset.key);if(a==='identity')identity();if(a==='vat-cats')vatCats();if(a==='chart')await chart(id);if(a==='activity')activity();if(a==='activity-review')reviewActivity(id);if(a==='period')period();if(a==='partners')partners();if(a==='stock-policy')policy();if(a==='stock-method')await client(id,{stockSetup:true});if(a==='stock-policy-step')policy({step:true});if(a==='project')await project(id);if(a==='stock-vat')stockVat();if(a==='stock-new')stockNew();if(a==='stock-open')await stockOpen(b.dataset.project,id);if(a==='stock-edit')stockEdit();
+  if(a==='team'){await team.open(id,b.dataset.project||'');}if(a==='client')await client(id);if(a==='setup-review')await setupReview(id);if(a==='setup-queue')await setupQueue();if(a==='setup-evidence')await setupEvidenceRegister(id||'');if(a==='setup-approve-ready')await setupApproveReady();if(a==='setup-bulk')await setupBulk();if(a==='onboarding-run')await onboardingRun();if(a==='engagement-letters')await engagementLetters();if(a==='setup-tasks')await setupTasks();if(a==='setup-assignments')await setupAssignments();if(a==='bulk-setup')await bulk.open(b.dataset.op||'');if(a==='onboarding-match')await onboarding.open();if(a==='outstanding-items')await onboarding.register();if(a==='categories')await categories.open(id);if(a==='returns')await choices.returns(id);if(a==='exceptions')await choices.exceptions(id);if(a==='skip-step')await afterStep(id,b.dataset.key);if(a==='master')await grid.open(id);if(a==='master-list')await master.open(id);if(a==='aml')await aml.open(id);if(a==='aml-queue')await aml.openOverview();if(a==='setup')await setup.open(id);if(master.isAction(a))await master.handle(a,id,b.dataset.key);if(a==='identity')identity();if(a==='vat-cats')vatCats();if(a==='chart')await chart(id);if(a==='activity')activity();if(a==='activity-review')reviewActivity(id);if(a==='period')period();if(a==='partners')partners();if(a==='stock-policy')policy();if(a==='stock-method')await client(id,{stockSetup:true});if(a==='stock-policy-step')policy({step:true});if(a==='project')await project(id);if(a==='stock-vat')stockVat();if(a==='stock-new')stockNew();if(a==='stock-open')await stockOpen(b.dataset.project,id);if(a==='stock-edit')stockEdit();
   if(a==='stock-submit'){const {pid,record:c}=stockData;await request({action:'v3_stock_submit',project_id:pid,control_id:c.control_id,revision:c.revision});await stockOpen(pid,c.control_id);}
   if(a==='stock-review'){const {pid,record:c}=stockData;show('Independent stock review',form(select('status','Decision',['Approved','Returned'],'Returned')+area('review_note','Review conclusion and evidence')+select('variance_evidence_id','Independent variance evidence if applicable',docs(pid))+'<p class="info full">Approval retains the source snapshot. A margin estimate remains provisional after approval and cannot certify annual stock.</p>'),send('v3_stock_review',{project_id:pid,control_id:c.control_id,revision:c.revision}),()=>stockOpen(pid,c.control_id));}
   if(a==='category-decide')await categoryDecide(id);if(a==='bank')await bank(b.dataset.project,id);if(a==='bank-defer')bankDefer();if(a==='bank-add')bankAdd();

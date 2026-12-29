@@ -38,6 +38,7 @@ const groups=[
  ['onboardbatch','clients','Client onboarding batches (MLRO template)',staff,{view:['onboarding_batch_read','onboarding_batch_pdf'],create:['onboarding_template_propose'],review:['onboarding_batch_check'],mlro:['onboarding_batch_checks_save','onboarding_batch_ratings_save','onboarding_batch_accept','onboarding_batch_sign']},{review:[...leaders,'SUPERVISOR'],mlro:[...leaders,'SUPERVISOR']}],
  ['clientvault','clients','KRA credential vault',staff,{view:['client_vault_list','client_vault_reveal'],edit:['client_vault_update','client_vault_permissions']},{edit:leaders}],
  ['clientpipeline','clients','Client set-up status',leaders,{view:['client_setup_pipeline_read'],edit:[]}],
+ ['setupevidence','clients','Onboarding approval evidence register',leaders,{view:['client_setup_evidence_list','client_setup_evidence_candidates','client_setup_evidence_preview'],review:['client_setup_evidence_record']}],
  ['clientonboard','clients','Client onboarding allocation',leaders,{view:['client_onboarding_alloc_read','client_onboarding_alloc_clients'],edit:['client_onboarding_alloc_assign','client_onboarding_alloc_remove','client_onboarding_alloc_move']}],
  ['setupassign','clients','Client setup assignments',staff,{view:['client_setup_assignments_read'],create:['client_setup_assignments_open'],edit:['client_setup_assignment_progress']},{create:leaders}],
  ['clientteam','clients','Client team',staff,{view:['client_team_read','client_team_defaults'],edit:['client_team_add','client_team_end','client_team_handover']},{edit:leaders}],
@@ -169,6 +170,7 @@ export function rightsForRequest(p,area){
   const family=families.find(([,scope,,,prefixes])=>scope===area&&prefixes.some(prefix=>action.startsWith(prefix)))||otherAreas.find(([,scope])=>scope===area);
   if(family)r=byCode.get(key(family[0],operationOf(action)));
  }
+ if(r&&String(action).startsWith('client_setup_evidence_'))return [...new Set([r.view,r.code,'clientsetup.view','kycfile.view','compliance.view',...(action==='client_setup_evidence_record'?['clientsetup.review']:[])])];
  return r?[...new Set([r.view,r.code,...(['payment_add','advance_apply','billing_receipt_add','billing_receipt_options','billing_withholding_add'].includes(action)?['invoice.view']:action==='fee_schedule_generate_due'?['invoice.view','invoice.create']:[])])]:[];
 }
 export const canUseAction=(restricted,p,area)=>rightsForRequest(p,area).every(code=>!restricted?.includes(code));
@@ -205,4 +207,3 @@ export function filterActionWorkspace(workspace,restricted){
  if(restricted.includes('client.view'))out.clients=(out.clients||[]).map(c=>({client_id:c.client_id,company_name:c.company_name,details_visible:false}));
  return out;
 }
-

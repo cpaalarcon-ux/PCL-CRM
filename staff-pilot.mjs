@@ -40,7 +40,7 @@ import {createMonthJournalsUI} from './staff-month-journals.mjs?v=20270305-v4';
 import {createSalesEntryUI} from './staff-sales-entry.mjs?v=20270305-v1';
 import {createNoActivityUI} from './staff-no-activity.mjs?v=20270305-v1';
 import {createEtimsWeekUI} from './staff-etims-week.mjs?v=20270301-v3';
-import {createImprovementUI} from './staff-improvements.mjs?v=20261119-drafts2-v1&nostock=20261211&itax=1&returns=1&addr=1&onb=20261209-onb&screen=20261211-v1&team=20261212-v2&bulk=20261126-v1&names=20261127-v1&min=20261127-v1&screen=20261127-v1&ready=20261127-v1&charts=20261128-v1&letters=20261128-v1&ops=20261128-v1&run=20261128-v3&batch=20261128-v1&accept=20261128-v1&glance=20261130-v5&setup=20261130-v2&clientqueue=20261130-v1&subopt=20261130-v2&listtransfer=2&setupassignments=1&intake=1&activity-review=1&readiness=1&monthly-tax=1&self-approval=1&provisional=1&onboarding-match=1&track=1&groups=1&itaxarea=1&stock=1';
+import {createImprovementUI} from './staff-improvements.mjs?v=20261119-drafts2-v1&nostock=20261211&itax=1&returns=1&addr=1&onb=20261209-onb&screen=20261211-v1&team=20261212-v2&bulk=20261126-v1&names=20261127-v1&min=20261127-v1&screen=20261127-v1&ready=20261127-v1&charts=20261128-v1&letters=20261128-v1&ops=20261128-v1&run=20261128-v3&batch=20261128-v1&accept=20261128-v1&glance=20261130-v5&setup=20261130-v2&clientqueue=20261130-v1&subopt=20261130-v2&listtransfer=2&setupassignments=1&intake=1&activity-review=1&readiness=1&monthly-tax=1&self-approval=1&provisional=1&onboarding-match=1&track=1&groups=1&itaxarea=1&stock=1&approval-evidence=1';
 import {createProcedureUI} from './staff-procedures.mjs?v=20261121-folder-v1&oi=20270227&contacts=1';
 import {workspaceRoute,taskWorkspace} from './staff-task-workspace.mjs?v=20261119-nav-v1&rev=20261119-2904&single=20261125-v1&tax=1&codes=1&more=1&etims=2';
 import {workspaceContext,workspaceRecordMatches,workspaceScopeHash,switchesWorkspaceSection} from './staff-workspace-navigation.mjs?v=20261125-v1&tax=1';
@@ -88,10 +88,10 @@ import {scheduleChecks,verifiedClientTaxProfile} from './staff-client-obligation
 
 import {createSetupGuideUI} from './staff-setup-guide.mjs?v=20261118-ready-v1&subopt=20261130-v2';
 import {currentReportingMonth,previousReportingMonthStart,monthEndDate} from './staff-reporting-calendar.mjs?v=20261102-reporting-calendar-v1';
-import {tabsFor,normaliseTab,STAFF_TABS,tabBarHtml,bindTabKeys,reachLine,emptyPeople,roleSummaryHtml,filterBarHtml,bindStaffFilter,accessPaneHtml,approvalsPaneHtml} from './staff-access-screen.mjs?v=20261211-screen&approvals=1';
-import {renderAccessGuide,categoryProfileBlock} from './staff-access-guide.mjs?v=20261106-rights-v1&reset=20261122-v1&cat=20261209-profile&month=1&vat=2&letters=2&refs=1&petty=1';
+import {tabsFor,normaliseTab,STAFF_TABS,tabBarHtml,bindTabKeys,reachLine,emptyPeople,roleSummaryHtml,filterBarHtml,bindStaffFilter,accessPaneHtml,approvalsPaneHtml} from './staff-access-screen.mjs?v=20261211-screen&approvals=1&approval-evidence=1';
+import {renderAccessGuide,categoryProfileBlock} from './staff-access-guide.mjs?v=20261106-rights-v1&reset=20261122-v1&cat=20261209-profile&month=1&vat=2&letters=2&refs=1&petty=1&approval-evidence=1';
 import {STAFF_ACCESS_AREAS,defaultStaffAreas,effectiveStaffAreas} from './staff-access-control.mjs?v=20261105-check-v1';
-import {ACTION_RIGHTS,canUseAction,hasVisibleActionGroup} from './staff-action-rights.mjs?v=20261122-workload-v1&comms=20261215-v1&rf=20261209-review-floor&setupassignments=1&ownerpin=1&lines=20261227&accounts=1&office=1&vat=2&taxrecon=1&typed=1&letters=2&refs=1&petty=1';
+import {ACTION_RIGHTS,canUseAction,hasVisibleActionGroup} from './staff-action-rights.mjs?v=20261122-workload-v1&comms=20261215-v1&rf=20261209-review-floor&setupassignments=1&ownerpin=1&lines=20261227&accounts=1&office=1&vat=2&taxrecon=1&typed=1&letters=2&refs=1&petty=1&approval-evidence=1';
 import {STAFF_RIGHTS} from './staff-rights-catalog.mjs?v=20261118-approval-board-v1&ownerpin=1&prior-period=5&credit-note-review=1';
 const API='https://yfjiculexbzpkvtapudk.supabase.co/functions/v1/staff-workspace-v12';
 const KEY='sb_publishable_ibWMisivJ2reyfJl1eHP9A_HFuFY3Hc';
@@ -713,7 +713,7 @@ function clients(){
  const rows=leaderView?(clientPage?.rows||[]).map(r=>r.client||byId.get(r.client_id)).filter(Boolean):filtered().clients.filter(c=>!isArchived(c)).sort((a,b)=>String(a.company_name||'').localeCompare(String(b.company_name||'')));
  if(isLeader())void ensureCardFacts(rows.map(c=>c.client_id));
  const toClassify=unclassified(rows).length;
- const reviewTools=leaderView?'<button type="button" data-setup-pipeline>Set-up progress</button><button type="button" data-v3="setup-tasks">Set-up to-do list</button><button type="button" data-v3="setup-approve-ready">Approve ready set-up</button><button type="button" data-v3="bulk-setup">Bulk set-up</button><button type="button" data-suite="routing-map-open">Firm-wide account mappings</button>':'';
+ const reviewTools=leaderView?'<button type="button" data-setup-pipeline>Set-up progress</button><button type="button" data-v3="setup-tasks">Set-up to-do list</button><button type="button" data-v3="setup-evidence">Approval evidence register</button><button type="button" data-v3="setup-approve-ready">Approve ready set-up</button><button type="button" data-v3="bulk-setup">Bulk set-up</button><button type="button" data-suite="routing-map-open">Firm-wide account mappings</button>':'';
  const setupTools=`<div class="client-setup-tools" id="clientSetupTools">
   <div class="client-tools-grid">
    <section><h3>Import and confirm</h3><div class="actions">
@@ -2053,6 +2053,7 @@ window.addEventListener('hashchange',()=>{
  void moveWorkspace(hash,{fromHistory:true,reference,back}).catch(error=>notice(error.message,true));
 });
 document.dispatchEvent(new document.defaultView.Event('pcl-staff-pilot-ready'));
+
 
 
 
