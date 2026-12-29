@@ -1,11 +1,50 @@
-// PCL Messenger service worker. It only handles push notifications: it caches nothing and never touches page requests.
+// PCL Nexus service worker: Messenger push notifications, and the "You are offline" screen.
+// It stores that one screen and nothing else. No page, script, client record or server answer is ever kept on the device, and
+// requests to the ERP server never pass through here.
 // The browser wakes it when the server sends a push, even with no ERP tab open (Chrome, Edge, Firefox; Safari on Mac;
 // on iPhone and iPad only once PCL Nexus is added to the Home Screen).
 /* global self, clients */
 'use strict';
 
-self.addEventListener('install', () => { self.skipWaiting(); });
+const OFFLINE_CACHE = 'pcl-nexus-offline-screen';
+const OFFLINE_PAGE = '/staff-offline.html';
+const OFFLINE_FILES = [OFFLINE_PAGE, '/staff-offline.css', '/staff-offline.js', '/assets/pcl-nexus-app-192.png'];
+const pathOf = url => new URL(url, self.location.origin).pathname;
+// Only the staff workspace gets the offline screen. The public letter pages keep the browser's own message.
+const STAFF_PAGE = /^\/(?:staff(?:-pilot)?(?:\.html)?)?$/;
+
+// Kept under the plain path, as a fresh copy: the host answers "page.html" with a redirect, and a browser refuses
+// to show a stored redirect as a page.
+async function storeOfflineScreen() {
+  const cache = await caches.open(OFFLINE_CACHE);
+  await Promise.all(OFFLINE_FILES.map(async file => {
+    const response = await fetch(file, {cache: 'no-store'});
+    if (!response.ok) throw new Error('Offline screen file not available');
+    await cache.put(pathOf(file), new Response(await response.blob(), {headers: {'Content-Type': response.headers.get('Content-Type') || ''}}));
+  }));
+}
+
+self.addEventListener('install', event => {
+  self.skipWaiting();
+  // Push notifications must keep working even if the offline screen could not be stored.
+  event.waitUntil(storeOfflineScreen().catch(() => {}));
+});
 self.addEventListener('activate', event => { event.waitUntil(self.clients.claim()); });
+
+self.addEventListener('fetch', event => {
+  const {request} = event;
+  if (request.method !== 'GET') return;
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin) return;
+  const page = request.mode === 'navigate' && STAFF_PAGE.test(url.pathname);
+  if (!page && !(request.mode !== 'navigate' && OFFLINE_FILES.some(file => pathOf(file) === url.pathname))) return;
+  // Always the network first; the stored screen is used only when there is no answer at all.
+  event.respondWith(fetch(request).catch(async error => {
+    const stored = await caches.match(page ? pathOf(OFFLINE_PAGE) : url.pathname, {cacheName: OFFLINE_CACHE});
+    if (stored) return stored;
+    throw error;
+  }));
+});
 
 const ICON = 'assets/pcl-nexus-icon-128.png';
 const BADGE = 'assets/pcl-nexus-favicon.png';

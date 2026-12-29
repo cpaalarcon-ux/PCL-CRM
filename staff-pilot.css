@@ -303,6 +303,8 @@ body.workspace-active>footer{flex:0 0 auto;padding:7px 18px;border-top:1px solid
  body.nav-open{overflow:hidden}
 }
 @media(prefers-reduced-motion:reduce){.workspace-sidebar{transition:none!important}}
+.sidebar-install{flex:0 0 auto;width:100%;min-height:42px;margin-top:auto;border:1px solid var(--sidebar-line);background:transparent;color:var(--sidebar-text);font-size:13px}.sidebar-install:hover{background:var(--sidebar-hover)}.sidebar-nav:has(+.sidebar-install:not([hidden])){margin-bottom:18px}
+.connection-bar{position:fixed;z-index:70;left:50%;bottom:18px;transform:translateX(-50%);width:max-content;max-width:calc(100vw - 24px);padding:12px 18px;border-radius:10px;background:var(--green);color:#fff;box-shadow:0 10px 30px rgba(15,23,42,.3)}.connection-bar.offline{background:var(--red)}
 
 /* Cards / List / Kanban display modes (staff-items-view.mjs) */
 .items-bar{display:flex;align-items:center;justify-content:flex-end;gap:10px;margin:8px 0 4px}
@@ -1086,3 +1088,5 @@ body[data-page=projects] .workspace-context strong,body[data-page=clientfile] .w
 .client-inbox{height:min(72dvh,820px);min-height:420px;margin-top:12px;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#f8faf9}.client-inbox .messenger-manage{display:none}
 .detail-return>a{font-weight:700}#pettyCash h3{margin:22px 0 8px}
 .tool-page .filters,.tool-page .actions,.tool-page [data-timeline-search]{align-items:flex-end}.tool-page .filters>button,.tool-page .actions>button,.tool-page [data-timeline-search]>button{flex:0 0 auto;align-self:flex-end}
+/* Installed app on a phone: open straight at the sign-in form. */
+@media(display-mode:standalone) and (max-width:768px){.login-intro{display:none}}
