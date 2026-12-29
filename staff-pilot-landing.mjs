@@ -1,3 +1,4 @@
+import {homeIdentity} from './staff-home-identity.mjs?v=1';
 import {controlAllowed,controlMonths,controlSources,controlPanel,loadControlSources} from './staff-operational-control.mjs';
 import {homeFinanceHtml,homeFinanceAllowed,homeFinanceRequest} from './staff-home-finance.mjs';
 import {createWorkspaceAccessMonitor,clearOwnedWorkspaceCaches,showAccessReload,sameAccessContext,reloadFresh,showReleaseBar} from './staff-workspace-access-monitor.mjs';
@@ -130,7 +131,7 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
   if(!opening&&session.active)try{attendance=(await request({action:'presence_heartbeat'})).attendance;}catch{/* Presence can recover on the next heartbeat. */}
  }
  function paintWorkSummary(failed=false){
-  $('#content').innerHTML=paintWork(data.my_work,{pending:!failed&&data.my_work_pending,failed})+(homeFinanceAllowed(data.me)?`<section class="card" id="landingFinance"><h2>Finance register summary</h2>${homeFinanceHtml(financeSummary,financeFailed)}${link('#view=finance','Open Finance &amp; Billing','link')}</section>`:'')+(controlAllowed(data.me)?controlPanel(controlSources(data.me,data.firm_id,months),controlState,months,controlOpened):'');
+  $('#content').innerHTML=homeIdentity(data.me,esc)+paintWork(data.my_work,{pending:!failed&&data.my_work_pending,failed})+(homeFinanceAllowed(data.me)?`<section class="card" id="landingFinance"><h2>Finance register summary</h2>${homeFinanceHtml(financeSummary,financeFailed)}${link('#view=finance','Open Finance &amp; Billing','link')}</section>`:'')+(controlAllowed(data.me)?controlPanel(controlSources(data.me,data.firm_id,months),controlState,months,controlOpened):'');
  }
  function paintControl(){
   const box=$('#landingControl');if(!box||opening)return;
