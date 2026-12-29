@@ -29,9 +29,9 @@ export function filterConversations(list, filter, query) {
 
 export function createSocial({esc, request, notice, data, onBack, onInbound = () => {}, onChange = () => {}}) {
  const state = {view: 'list', list: [], selected: null, thread: null, filter: 'All', query: '', accounts: null, editing: null, access: null, accessAccount: null, accessStaff: null, setup: null, hasAccess: false, canManage: false, sending: false, savingAccount: false, error: '', loaded: false,
-  template: {id: '', values: []}, optIn: {}, media: new Map(), opening: new Set(), templates: null, templatesAccount: null, sample: null, busy: false};
+  template: {id: '', values: []}, optIn: {}, restarting: false, media: new Map(), opening: new Set(), templates: null, templatesAccount: null, sample: null, busy: false};
  let layoutRef = null, painted = null;
- function clearThread() {for (const m of state.media.values()) URL.revokeObjectURL(m.url);state.media.clear();state.opening.clear();state.template = {id: '', values: []};state.optIn = {};}
+ function clearThread() {for (const m of state.media.values()) URL.revokeObjectURL(m.url);state.media.clear();state.opening.clear();state.template = {id: '', values: []};state.optIn = {};state.restarting = false;}
  const me = () => data()?.me || {};
  const clients = () => (data()?.clients || []).filter(c => !c.deleted_at && c.details_visible !== false);
 
@@ -77,23 +77,25 @@ export function createSocial({esc, request, notice, data, onBack, onInbound = ()
  }
  // Outside Meta's 24 hours: restart the chat with an approved template, for a person who agreed to WhatsApp messages.
  function restartPane(c, r) {
+  const start = label => `<div class="messenger-actions"><button type="button" class="messenger-primary" data-social="restart">${label}</button></div>`, close = '<button type="button" data-social="restart">Close</button>';
   const note = `<p class="messenger-note">${esc(windowNote(c.window))}</p>`, error = `<p class="messenger-error" role="alert">${esc(state.error)}</p>`;
   if (!r) return note + '<p class="messenger-note">Ask the person to message the firm again.</p>';
   if (r.opt_in === 'Opted out') return note + '<p class="messenger-note">This person asked to stop WhatsApp messages from the firms. Use another way to reach them.</p>';
-  if (r.opt_in !== 'Opted in') return note + (r.may_record ? `<form id="socialOptIn" class="social-account-form"><b>Record this person’s WhatsApp opt-in first</b>
+  if (r.opt_in !== 'Opted in') return note + (r.may_record ? !state.restarting ? '<p class="messenger-note">A template can restart the chat once this person’s WhatsApp opt-in is recorded.</p>' + start('Record WhatsApp opt-in') : `<form id="socialOptIn" class="social-account-form social-restart"><b>Record this person’s WhatsApp opt-in first</b>
     <p class="messenger-note">Meta allows a template only for a person who agreed to WhatsApp messages from the firm. Record it only if they did.</p>
     <label>How they agreed <input name="method" required minlength="3" maxlength="200" value="${esc(state.optIn.method || '')}" placeholder="For example: signed engagement form"></label>
     <label>Date <input type="date" name="given_on" required max="${esc(today())}" value="${esc(state.optIn.given_on || today())}"></label>
     <label>Where it is recorded <input name="evidence" required minlength="3" maxlength="500" value="${esc(state.optIn.evidence || '')}" placeholder="For example: page 4, filed in Documents"></label>
-    <div class="messenger-actions"><button type="submit" class="messenger-primary"${state.busy ? ' disabled' : ''}>Save opt-in</button></div>${error}</form>`
+    <div class="messenger-actions"><button type="submit" class="messenger-primary"${state.busy ? ' disabled' : ''}>Save opt-in</button>${close}</div>${error}</form>`
    : '<p class="messenger-note">No WhatsApp opt-in is recorded for this person. A Supervisor, Manager or Partner records it before a template can be sent.</p>');
   if (!r.templates.length) return note + '<p class="messenger-note">No template is switched on for this account. A Partner does this under Apps & Channels, Message templates.</p>';
+  if (!state.restarting) return note + start('Restart the chat with a template');
   const t = r.templates.find(x => x.template_id === state.template.id) || r.templates[0], values = state.template.id === t.template_id ? state.template.values : [];
-  return `${note}<form id="socialTemplate" class="social-account-form" data-template="${esc(t.template_id)}"><label>Restart the chat with <select name="template" data-social-template>${r.templates.map(x => `<option value="${esc(x.template_id)}"${x === t ? ' selected' : ''}>${esc(x.name.replaceAll('_', ' ') + ' (' + x.language + ')')}</option>`).join('')}</select></label>
-   ${t.variables.map((v, i) => `<label>${esc(/^\d+$/.test(v) ? 'Blank ' + v : v.replaceAll('_', ' '))} <input data-social-blank="${i}" required maxlength="200" value="${esc(values[i] || '')}"></label>`).join('')}
+  return `<form id="socialTemplate" class="social-account-form social-restart" data-template="${esc(t.template_id)}"><label>Restart the chat with <select name="template" data-social-template>${r.templates.map(x => `<option value="${esc(x.template_id)}"${x === t ? ' selected' : ''}>${esc(x.name.replaceAll('_', ' ') + ' (' + x.language + ')')}</option>`).join('')}</select></label>
    <div><small>The person receives</small><p class="social-text social-preview" id="socialPreview" aria-live="polite">${esc(templatePreview(t, values))}</p></div>
+   <div class="social-blanks">${t.variables.map((v, i) => `<label>${esc(/^\d+$/.test(v) ? 'Blank ' + v : v.replaceAll('_', ' '))} <input data-social-blank="${i}" required maxlength="200" value="${esc(values[i] || '')}"></label>`).join('')}</div>
    <p class="messenger-note">Meta charges the firm for this message. When the person answers, you can write normally for 24 hours.</p>
-   <div class="messenger-actions"><button type="submit" class="messenger-primary"${state.busy ? ' disabled' : ''}>Send template</button></div>${error}</form>`;
+   <div class="messenger-actions"><button type="submit" class="messenger-primary"${state.busy ? ' disabled' : ''}>Send template</button>${close}</div>${error}</form>`;
  }
  function threadPane() {
   const t = state.thread;
@@ -303,7 +305,7 @@ export function createSocial({esc, request, notice, data, onBack, onInbound = ()
   state.template = {id: template_id, values};state.busy = true;state.error = '';paint();
   try {
    const r = await request({action: 'social_template_send', conversation_id: id, template_id, values});
-   if (state.selected === id) {if (r.ok) {state.template = {id: '', values: []};notice('Template sent.');} else state.error = r.error || 'The template was not sent.';}
+   if (state.selected === id) {if (r.ok) {state.template = {id: '', values: []};state.restarting = false;notice('Template sent.');} else state.error = r.error || 'The template was not sent.';}
   } catch (e) {if (state.selected === id) state.error = e.message;}
   state.busy = false;await loadThread(state.selected, true);await refreshListOnly();
  }
@@ -330,6 +332,7 @@ export function createSocial({esc, request, notice, data, onBack, onInbound = ()
    catch (e) {state.error = e.message;}
    state.busy = false;return paint();
   }
+  if (a === 'restart') {state.restarting = !state.restarting;state.error = '';paint();if (state.restarting) layoutRef.querySelector('.social-restart input')?.focus();return;}
   if (a === 'file-open') return openFile(id);
   if (a === 'file-keep') return keepFile(id);
   if (a === 'access-manage') {state.view = 'access';state.error = '';if (!state.accounts) await showAccounts();return loadAccess(state.accounts?.[0]?.account_id || '');}

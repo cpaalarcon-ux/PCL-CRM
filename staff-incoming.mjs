@@ -5,7 +5,7 @@ import {windowPages} from './staff-tool-pages.mjs?v=1';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const day=v=>v?String(v).slice(0,10):'';
 export const SOURCES=['WhatsApp','Email','Hand delivered','Post or courier'];
-export const INCOMING_NOTE='Who may accept a file, how identity (KYC) files are routed, who may handle Restricted files and how long archived files are kept are defaults. A Partner has not yet confirmed them. Nothing is ever deleted: a rejected file is archived with a reason. WhatsApp keeps a file for 7 days, so retrieve attachments from the pending queue before then. They wait there for authorised reviewers. Email, hand-delivered and posted files are still logged manually.';
+export const INCOMING_NOTE='Who may accept a file, how identity (KYC) files are routed, who may handle Restricted files and how long archived files are kept are defaults. A Partner has not yet confirmed them. Nothing is ever deleted: a rejected file is archived with a reason. WhatsApp attachments appear in the pending retrieval queue for authorised reviewers. WhatsApp keeps them for 7 days, so retrieve them before then. Email, hand-delivered and posted files are still logged manually.';
 export const STATUS_TONE={Received:'info','Needs Review':'warn','Accepted and Linked':'ok',Archived:'muted'};
 export const MATCH_TONE={'One match':'ok','No match':'warn','Several matches':'warn','Chosen by staff':'info'};
 const ROLE_WORDS={SUPERVISOR:'Supervisor and above',MANAGER:'Manager and above',PARTNER:'Partner only',LEADERS_ONLY:'Managers and Partners only',SAME_QUEUE:'Same queue (a Supervisor accepts into KYC Pending)'};

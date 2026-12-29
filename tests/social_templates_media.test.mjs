@@ -175,7 +175,7 @@ test('screen: opt-in, template form, files and Meta-app replies; typing survives
     {message_id:'m3',direction:'Outbound',kind:'text',body:'Phone',status:'Sent',sent_from:'Meta app',sent_at:shut}]};
   const ui=createSocial({esc:s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';'),notice(){},data:()=>({me:{category_code:'MANAGER'},clients:[]}),onBack(){},request:async p=>{sent.push(p);return p.action==='social_list'?{conversations:[],has_access:true}:p.action==='social_messages'?structuredClone(thread):p.action==='social_template_send'?{ok:true}:{};}});
   ui.bind(dom.window.document);ui.paint(host);await ui.open('c1');
-  assert.ok(host.querySelector('#socialOptIn'));assert.match(host.textContent,/Firm, sent outside Nexus/);assert.equal(host.querySelector('#socialMessages img'),null,'a file name is text, never markup');assert.match(host.textContent,/not a virus scan/);
+  assert.equal(host.querySelector('#socialOptIn'),null,'the form opens only when asked for');host.querySelector('[data-social="restart"]').click();assert.ok(host.querySelector('#socialOptIn'));assert.match(host.textContent,/Firm, sent outside Nexus/);assert.equal(host.querySelector('#socialMessages img'),null,'a file name is text, never markup');assert.match(host.textContent,/not a virus scan/);
   thread.restart.opt_in='Opted in';await ui.refresh();
   const input=host.querySelector('[data-social-blank]');input.focus();input.value='Ann';input.dispatchEvent(new dom.window.Event('input',{bubbles:true}));
   assert.equal(host.querySelector('#socialPreview').textContent,'Hello Ann.');
