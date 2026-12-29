@@ -178,7 +178,7 @@ export function createSuiteUI(ctx){
  const taxRoles=createTaxRolesUI({...ctx,button,area,check});
  const dueBacklog=createDueBacklogUI({...ctx,button,area,check});
  const resources=createResourcesUI(ctx);
- const internalCodes=createInternalCodesUI({request,esc,modal});
+ const internalCodes=createInternalCodesUI({request,esc,modal,page:ctx.page});
  // Tax & Returns working area, step 1 (17 Dec 2026): compliance calendar and the iTax-style client tax area (read only).
  // "Prepare this return" opens the existing New tax period form, filled in for the chosen client, obligation and period.
  let taxArea=null,taxAreaLoad=null;
@@ -345,6 +345,8 @@ export function createSuiteUI(ctx){
  }
  async function paintFinance(){
   const bar=$('.finance-area>.subnav'),on=bar?.querySelector('.primary');if(on&&bar.scrollWidth>bar.clientWidth)bar.scrollLeft=Math.max(0,on.offsetLeft-bar.offsetLeft-20);
+  const petty=$('#pettyCash');
+  if(petty){if(!petty.dataset.state)await pettyCash().catch(error=>{petty.dataset.state='failed';petty.innerHTML=`<p class="error" role="alert">${esc(error.message)}</p>${button('petty-cash','Try again')}`;});return;}
   if($('[data-client-accounts]')){await accounts.paint();return;}
   if($('[data-billing-office]')){await office.paint();return;}
   if($('[data-payment-refs]')){await paymentRefs.paint();return;}
@@ -415,7 +417,7 @@ export function createSuiteUI(ctx){
     +`<h3 class="section-space">Advance refunds and transfers</h3><p class="muted">Refunds and transfers are recorded once and cannot be edited. A transfer creates a matching advance in the receiving firm. A Partner or Manager with finance access records them.</p>`+table(['Voucher','Date','Type','From advance','Amount','Reference','Reason'],(s().advance_movements||[]).filter(m=>(!firm||m.firm_id===firm)&&(!advanceIds||advanceIds.has(m.advance_id))).map(m=>{const from=advances.find(x=>x.advance_id===m.advance_id),to=m.to_advance_id?advances.find(x=>x.advance_id===m.to_advance_id):null;return [esc(m.voucher_number),shortDate(m.movement_date),esc(m.kind)+(m.method?`<small>${esc(m.method)}</small>`:''),`${esc(from?.receipt_number||'')}<small>${esc(firmName(m.firm_id))}</small>`,money(m.amount),esc(m.reference),esc(m.reason)+(to?`<small>To ${esc(to.receipt_number)} · ${esc(firmName(to.firm_id))}</small>`:'')];}));
   }
   if(financeTab==='Statements')body=intro('One statement for a client, from one firm or all of them: every line, only what is owed, or only what is settled. Download it, print it or send it. Billing brought over from the previous system is included.')+`<div class="actions">${button('statement','Generate statement','','class="primary"')}${button('prior-billing','Billing from the previous system')}</div>`;
-  if(financeTab==='Petty cash')body=intro('Petty cash floats, costs paid for clients and the firm, and top-ups. A float is a fixed amount; its balance is that amount less approved costs plus approved top-ups. A Partner approves each cost and each top-up. This is a register: nothing is posted to a ledger.')+`<div class="actions">${button('petty-cash','Open petty cash','','class="primary"')}</div>`;
+  if(financeTab==='Petty cash')body=intro('Petty cash floats, costs paid for clients and the firm, and top-ups. A float is a fixed amount; its balance is that amount less approved costs plus approved top-ups. A Partner approves each cost and each top-up. This is a register: nothing is posted to a ledger.')+'<div id="pettyCash" data-unfolded><p role="status">Loading petty cash…</p></div>';
   if(financeTab==='Budgets & WIP'){primary=!scope&&partner()?button('budget','+ Add fee / budget version','','class="primary"'):'';body=intro('Approved time is costed using the staff rate applicable on the work date. Missing rates are shown as incomplete. Remaining agreed fees are shown separately from costs.')+`<div class="actions">${!scope?button('wip','Open profitability report'):''}</div>`+table(['Project','Effective date','Agreed fee','Budget hours','Budget cost','Billing'],s().budgets.filter(b=>inScope(b)&&ctx.filtered().projects.some(p=>p.project_id===b.project_id)).map(b=>[esc(projectName(b.project_id)),shortDate(b.effective_from),money(b.agreed_fee),esc(b.budgeted_hours),money(b.budgeted_cost),button('task-billing','Billed by task',b.project_id)]));}
   const kpis=['Invoices','Credit notes','Payments'].includes(financeTab)&&tabsAllowed.includes('Invoices')?financeKpis(invoices,payments,creditNotes,priorInvoices):'';
   return `<section class="card finance-area">${financeHead(firm,{primary,note:priorLoading?' · loading previous-system billing…':''})}${financeTabs(tabsAllowed)}${kpis}${body}</section>`;
@@ -439,6 +441,8 @@ export function createSuiteUI(ctx){
   if(communicationPage)communicationPage={...communicationPage,result:null,error:'',pending:false};
  }
  async function paintCommunications(){
+  const inbox=$('[data-client-inbox]');
+  if(inbox){ctx.mountClientInbox?.(inbox);return;}
   if($('[data-official-letters]')){try{const first=!lettersUI,ui=await loadLetters();if(first)ctx.render();else await ui.paint();}catch(e){notice(e.message,true);}return;}
   if(!$('[data-paged-communications]'))return;
   const state=getCommunicationPage();
@@ -468,11 +472,11 @@ export function createSuiteUI(ctx){
   const sections=intern?['Staff Support']:['My Follow-ups','Client Inbox','Client Correspondence','Letters','Client Requests','Staff Support'].filter(tab=>tab!=='My Follow-ups'||allowed);
   if(!sections.includes(commsTab))commsTab=sections[0];
   const action=commsTab==='Client Correspondence'?button('communication-new','Log communication','','class="primary"')
-   :commsTab==='Client Inbox'?button('client-inbox-open','Open Client Inbox','','class="primary"'):commsTab==='Staff Support'?button('ticket-new','+ New ticket','','class="primary"'):'';
+   :commsTab==='Staff Support'?button('ticket-new','+ New ticket','','class="primary"'):'';
   const shownTabs=intern?sections:siblingTabs('communications',commsTab,sections);
   const header=`${listFrame('communications',commsTab,{title:NAV_NAMES.communications,esc,primaryHtml:action,moreHtml:'<button type="button" data-messenger-open>Open PCL Messenger</button>'})}${shownTabs.length>1?tabs('comms-tab',shownTabs,commsTab,tabNames('communications',shownTabs)):''}`;
   if(commsTab==='My Follow-ups')return `<section class="card">${header}${followups.view()}</section>`;
-  if(commsTab==='Client Inbox')return `<section class="card">${header}<div class="info"><p>WhatsApp, Facebook and Instagram client messages are handled separately from internal staff chats. Access is granted by account and staff member. Open the inbox to read or reply on accounts assigned to you.</p></div><p class="muted">Google Workspace / Gmail will be connected later. X direct messages remain unavailable until the firm authorizes an X developer connection.</p></section>`;
+  if(commsTab==='Client Inbox')return `<section class="card">${header}<p class="muted">WhatsApp, Facebook and Instagram messages from clients, on the accounts assigned to you. Email and X are not connected.</p><div class="client-inbox messenger-layout" data-client-inbox><p role="status">Loading client messages…</p></div></section>`;
   if(commsTab==='Letters')return `<section class="card">${header}${lettersUI?lettersUI.view():'<div data-official-letters><p role="status">Loading letters…</p></div>'}</section>`;
   if(commsTab==='Client Requests')return `<section class="card">${header}${clientSupport.view()}</section>`;
   const state=ctx.readCommunicationPage&&Array.isArray(d().workspace_sections)?getCommunicationPage():null;
@@ -758,12 +762,18 @@ export function createSuiteUI(ctx){
  const priorSummary=s=>s?`${s.lines} lines for ${s.clients} clients: ${s.invoices} invoices (${money(s.invoiced)}), ${s.credit_notes} credit notes (${money(s.credited)}), ${s.payments} payments (${money(s.paid)}). Still due: <b>${money(s.still_due)}</b> on ${s.open_invoices} invoices.`:'';
  const priorIssues=out=>`<p class="notice error" role="alert">${esc(out.message)}</p>`+priorTable(['Line','Column','Problem'],(out.errors||[]).map(e=>`<tr><td>${e.row||''}</td><td>${esc(e.field||'')}</td><td>${esc(e.message)}</td></tr>`));
 
- async function pettyCash(message=''){const r=await request({action:'petty_cash_overview'}),byFloat=new Map(r.floats.map(f=>[f.float_id,f]));
+ // The register is drawn on the Petty cash page of Finance & Billing. Each entry form is a window over it.
+ async function pettyCash(message=''){
+  const page=$('#pettyCash');
+  if(!page){await ctx.navigate('finance','Petty cash');return;}
+  page.dataset.state='loading';
+  const r=await request({action:'petty_cash_overview'}),byFloat=new Map(r.floats.map(f=>[f.float_id,f]));
   const floats=r.floats.map(f=>{const open=f.open_topup_id,mine=f.custodian_id===r.me;return `<tr><td>${esc(f.name)}<small>${esc(f.firm_code)} · ${esc(f.custodian_name||'')} · ${badge(f.status)}</small></td><td>${money(f.float_amount)}</td><td><b>${money(f.balance)}</b></td><td>${money(f.unreplenished)}<small>top-up due</small></td><td>${f.last_count?esc(f.last_count.split('|')[0])+`<small>difference ${money(f.last_count.split('|')[2])}</small>`:''}</td><td>${f.status==='Active'?`${button('petty-expense-new','Record cost',f.float_id)} ${open?'<small>Top-up waiting</small>':Number(f.unreplenished)>0?button('petty-topup','Request top-up',f.float_id):''} ${button('petty-count','Cash count',f.float_id)} ${r.can_manage?button('petty-float-close','Close',f.float_id):''}`:''}</td></tr>`;});
   const rows=r.expenses.slice(0,60).map(e=>{const mine=e.prepared_by===r.me,acts=e.status==='Submitted'&&r.can_decide?`${button('petty-expense-decide','Approve',e.expense_id,'data-decision="Approve"')} ${button('petty-expense-decide','Reject',e.expense_id,'data-decision="Reject"')}${mine?'<small>your own: a Partner needs a reason</small>':''}`:e.status==='Approved'&&!e.topup_id&&r.can_manage?button('petty-expense-reverse','Reverse',e.expense_id):'';
    return `<tr><td>${esc(shortDate(e.expense_date))}</td><td>${esc(e.category)}<small>${esc(e.description)}</small></td><td>${e.client_name?esc(e.client_name):'Firm'}${e.billable?'<small>recharge to client</small>':''}</td><td>${esc(e.payment_method)}${e.float_id&&byFloat.get(e.float_id)?`<small>${esc(byFloat.get(e.float_id).name)}</small>`:''}</td><td>${money(e.amount)}</td><td>${badge(e.status)}<small>${esc(e.prepared_by_name||'')}${e.decided_by_name?' → '+esc(e.decided_by_name):''}</small></td><td>${acts}</td></tr>`;});
   const tops=r.topups.slice(0,20).map(t=>`<tr><td>${esc(shortDate(t.requested_at))}</td><td>${money(t.amount)}</td><td>${badge(t.status)}<small>${esc(t.requested_by_name||'')}${t.decided_by_name?' → '+esc(t.decided_by_name):''}</small></td><td>${t.status==='Requested'&&r.can_decide?`${button('petty-topup-decide','Approve',t.topup_id,'data-decision="Approve"')} ${button('petty-topup-decide','Reject',t.topup_id,'data-decision="Reject"')}`:esc(t.funding_reference||'')}</td></tr>`);
-  modal('Petty cash',`${message?`<p class="notice" role="status">${esc(message)}</p>`:''}<p class="info">Costs wait for approval and move the balance only when approved. A top-up restores exactly the approved costs not yet covered. Costs paid directly by the client never touch a float. Unbilled costs to recharge: <b>${money(r.unbilled_total)}</b> (${r.unbilled_count}).</p><div class="actions">${r.can_manage?'<button type="button" class="primary" data-suite="petty-float-new">Open a float</button> ':''}${button('petty-expense-new','Record a cost')}</div><h3>Floats</h3>${floats.length?`<div class="scroll"><table><thead><tr><th>Float</th><th>Amount</th><th>Balance</th><th>Top-up due</th><th>Last count</th><th></th></tr></thead><tbody>${floats.join('')}</tbody></table></div>`:empty('No float yet.')}<h3>Costs</h3>${rows.length?`<div class="scroll"><table><thead><tr><th>Date</th><th>Cost</th><th>Client</th><th>Paid from</th><th>Amount</th><th>Status</th><th></th></tr></thead><tbody>${rows.join('')}</tbody></table></div>`:empty('No costs recorded yet.')}<h3>Top-ups</h3>${tops.length?`<div class="scroll"><table><thead><tr><th>Requested</th><th>Amount</th><th>Status</th><th></th></tr></thead><tbody>${tops.join('')}</tbody></table></div>`:empty('No top-ups yet.')}`);
+  page.dataset.state='ready';
+  page.innerHTML=`${message?`<p class="notice" role="status">${esc(message)}</p>`:''}<p class="info">Costs wait for approval and move the balance only when approved. A top-up restores exactly the approved costs not yet covered. Costs paid directly by the client never touch a float. Unbilled costs to recharge: <b>${money(r.unbilled_total)}</b> (${r.unbilled_count}).</p><div class="actions">${r.can_manage?'<button type="button" class="primary" data-suite="petty-float-new">Open a float</button> ':''}${button('petty-expense-new','Record a cost')}</div><h3>Floats</h3>${floats.length?`<div class="scroll"><table><thead><tr><th>Float</th><th>Amount</th><th>Balance</th><th>Top-up due</th><th>Last count</th><th></th></tr></thead><tbody>${floats.join('')}</tbody></table></div>`:empty('No float yet.')}<h3>Costs</h3>${rows.length?`<div class="scroll"><table><thead><tr><th>Date</th><th>Cost</th><th>Client</th><th>Paid from</th><th>Amount</th><th>Status</th><th></th></tr></thead><tbody>${rows.join('')}</tbody></table></div>`:empty('No costs recorded yet.')}<h3>Top-ups</h3>${tops.length?`<div class="scroll"><table><thead><tr><th>Requested</th><th>Amount</th><th>Status</th><th></th></tr></thead><tbody>${tops.join('')}</tbody></table></div>`:empty('No top-ups yet.')}`;
   pettyData=r;}
  let pettyData=null;
  async function priorBilling(message=''){const r=await request({action:'prior_billing_batches'});
@@ -1435,6 +1445,6 @@ export function createSuiteUI(ctx){
   adoptFinanceRecord(kind,record,related);
   return kind==='creditnote'?creditOpen(id):paymentOpen(id);
  }
- return {docReview,chat,finance,paintFinance,invalidateInvoicePage,communications,prepareCommunications,paintCommunications,invalidateCommunicationPage,settings,hr,paintPeople,invalidatePeoplePage,button,taxList,taxReturns,prepareTaxArea,paintTaxDue,invalidateTaxCasePage,openTaxReference,myApprovalsCard:()=>myApprovals.card(),ownerMatrixCard:()=>taxRoles.leadsCard()+ownerMatrix.card(),rightsCard,paintSettings,tabOf,setTab,reviewImportRows,openFinanceReference,openReference,openInvoiceReference:invoice,kra,incoming,forensic,deadlines};
+ return {openPage:(action,id)=>act(action,id),docReview,chat,finance,paintFinance,invalidateInvoicePage,communications,prepareCommunications,paintCommunications,invalidateCommunicationPage,settings,hr,paintPeople,invalidatePeoplePage,button,taxList,taxReturns,prepareTaxArea,paintTaxDue,invalidateTaxCasePage,openTaxReference,myApprovalsCard:()=>myApprovals.card(),ownerMatrixCard:()=>taxRoles.leadsCard()+ownerMatrix.card(),rightsCard,paintSettings,tabOf,setTab,reviewImportRows,openFinanceReference,openReference,openInvoiceReference:invoice,kra,incoming,forensic,deadlines};
 }
 

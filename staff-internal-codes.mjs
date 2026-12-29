@@ -3,6 +3,7 @@
 // Who may see or change a code is decided by the server (compliance-level access, not per project). Codes stay masked until "Show" is
 // pressed, hide again after 30 seconds or when the window loses focus, and are never kept in the page after the dialog closes.
 // Saving here changes the ERP record only; the real iTax password is changed on iTax.
+import {windowPages} from './staff-tool-pages.mjs?v=1';
 const MASK='••••••••';
 const MAX_BYTES=1024;
 const defaultEsc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -37,7 +38,7 @@ export const registerShell=`<div class="internal-codes" data-internal-codes>
  <div class="scroll"><table><thead><tr><th>Client name</th><th>KRA PIN</th><th>Internal code</th><th>Last changed</th><th>Action</th></tr></thead><tbody data-code-rows></tbody></table></div>
 </div>`;
 
-export function createInternalCodesUI({request,esc=defaultEsc,doc=globalThis.document,modal}={}){
+export function createInternalCodesUI({request,esc=defaultEsc,doc=globalThis.document,modal,page=windowPages(modal)}={}){
  const win=doc?.defaultView;
  let closeOpen=()=>{};
 
@@ -170,7 +171,7 @@ export function createInternalCodesUI({request,esc=defaultEsc,doc=globalThis.doc
 
  // Suite actions: the register window (sidebar, Tax & Returns page, Resources) and one client's code (task and tax review shortcut).
  async function handle(action,id){
-  if(action==='internal-codes-open'){modal('Internal codes (iTax)','<div id="internalCodesHost"></div>');mountRegister(doc.getElementById('internalCodesHost'));return true;}
+  if(action==='internal-codes-open'){if(!await page.open('internal-codes'))return true;page.draw('internal-codes','','Internal codes (iTax)','<div id="internalCodesHost"></div>');const host=doc.getElementById('internalCodesHost');if(host)mountRegister(host);return true;}
   if(action==='internal-code'){await openForClient(id);return true;}
   return false;
  }

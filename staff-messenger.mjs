@@ -40,7 +40,9 @@ export function createMessenger(ctx){
  const prefs=loadPrefs(),beeper=createBeeper(window),calls=createCalls({request,notice,beeper,ringPrefs:()=>callRingPrefs(prefs),onChange:()=>paintBadge(),host:()=>panel()?.open?panel():document.body}),groupCalls=createGroupCalls({request,notice,esc,host:()=>panel()?.open?panel():document.body}),viewingId=()=>state.open&&state.view==='thread'&&document.visibilityState==='visible'?state.selected:null;
  // Choices are kept per person on this browser; they are picked up as soon as we know who is signed in.
  function adoptPrefs(){const id=d()?.me?.staff_id;if(!id||id===prefsFor)return;for(const k of Object.keys(prefs))delete prefs[k];Object.assign(prefs,loadPrefs(undefined,id));prefsFor=id;}
- const openSocialInbox=id=>{if(!d()||!social.allowed())return;toggle(true);void showList('social').then(()=>id&&social.open(id));};
+ // The Client Inbox page of Communications, when it is on screen. Client messages then open there and not in the side panel.
+ const inboxPage=()=>document.querySelector('[data-client-inbox]');
+ const openSocialInbox=id=>{if(!d()||!social.allowed())return;if(inboxPage()){if(id)void social.open(id);return;}toggle(true);void showList('social').then(()=>id&&social.open(id));};
  const toaster=createToasts({doc:document,win:window,onOpen:id=>{if(String(id).startsWith('social:'))return openSocialInbox(String(id).slice(7));toggle(true);return openChannel(id);}});
  // Background push (works with the ERP closed). In a browser without service workers the old in-page desktop alert is used.
  const push=createPush({request,win:window,onOpenChat:id=>{if(!d())return;toggle(true);return openChannel(id);},onOpenSocial:async id=>{if(!d()||!social.allowed())return;toggle(true);await showList('social');return social.open(id);}});
@@ -51,7 +53,7 @@ export function createMessenger(ctx){
  },onInbound:items=>{
   if(prefs.sound&&!dndActive(prefs))beeper.play(Date.now(),false,prefs.msgVolume);
   const alerts=items.map(c=>({channelId:'social:'+c.conversation_id,title:`${c.channel} · ${c.account_name}`,sender:c.contact_name||`${c.channel} contact`,snippet:snippetOf(c.last_body)}));
-  if(shouldToast(prefs,{panelOpen:state.open&&state.tab==='social'})&&(!push.active()||!document.hidden))toaster.show(alerts);
+  if(shouldToast(prefs,{panelOpen:state.open&&state.tab==='social'||!!inboxPage()})&&(!push.active()||!document.hidden))toaster.show(alerts);
   else if(!push.active()&&shouldDesktop(prefs,{permission:window.Notification?.permission,hidden:document.hidden}))toaster.desktop(alerts);
  }});social.bind();
  const inMessenger=()=>state.open&&document.visibilityState==='visible';
@@ -762,8 +764,19 @@ export function createMessenger(ctx){
  }
  function openClientInbox(id=null){
   if(!social.allowed()){notice('Client Inbox is not available to this account.',true);return;}
+  if(inboxPage()){if(id)void social.open(id);return;}
   state.tab='social';state.view='list';toggle(true);
   void showList('social').then(()=>id&&social.open(id));
+ }
+ // Draws the inbox on its page. A repaint of the page keeps the conversation that was open.
+ function mountClientInbox(host){
+  if(host.dataset.mounted)return;
+  if(!social.allowed()){host.innerHTML='<p class="messenger-empty">Client Inbox is not available to this account.</p>';return;}
+  host.dataset.mounted='1';
+  if(state.tab==='social'){if(state.open)toggle(false);state.tab='chats';state.view='list';}
+  const reopen=social.state.view==='thread'&&social.state.thread;
+  social.paint(host);
+  if(!reopen)void social.openInbox();
  }
  async function openAppsChannels(){
   if(d()?.me?.category_code!=='PARTNER'){notice('Only a Partner can manage Apps & Channels.',true);return;}
@@ -866,7 +879,7 @@ export function createMessenger(ctx){
   Object.assign(state,{open:false,view:'list',tab:'chats',channels:[],selected:null,thread:null,groups:[],directory:[],contacts:[],query:'',filter:'All',page:0,hasMore:false,paged:false});picked=new Set();editing=null;
   const host=document.querySelector('#messenger');if(host){host.replaceChildren();delete host.dataset.ready;}
  }
- return {start,stop,signOutPush:()=>push.disable(),open:()=>{if(state.tab==='social'){state.tab='chats';state.view='list';}toggle(true);},openClientInbox,openAppsChannels,unread:unreadTotal,isMounted:()=>mounted,createFromMessage,
+ return {start,stop,signOutPush:()=>push.disable(),open:()=>{if(state.tab==='social'){state.tab='chats';state.view='list';}toggle(true);},openClientInbox,mountClientInbox,openAppsChannels,unread:unreadTotal,isMounted:()=>mounted,createFromMessage,
   openMessage:(channel,message)=>{toggle(true);return openChannel(channel,message);}};
 }
 
