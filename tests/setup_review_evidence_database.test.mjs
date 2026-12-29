@@ -16,7 +16,7 @@ test('approval evidence is a scoped, append-only register, never a second approv
  await db.exec(`create role anon;create role authenticated;create role service_role;create schema auth;create table auth.users(id uuid primary key);create table auth.sessions(id uuid primary key,user_id uuid references auth.users);create function auth.jwt() returns jsonb language sql stable as $$ select coalesce(nullif(current_setting('request.jwt.claims',true),'')::jsonb,'{}'::jsonb) $$;create function auth.uid() returns uuid language sql stable as $$ select (auth.jwt()->>'sub')::uuid $$;`);
  for(const f of fs.readdirSync(root+'/supabase/migrations').sort())await db.exec(fs.readFileSync(root+'/supabase/migrations/'+f,'utf8').replace('CREATE EXTENSION IF NOT EXISTS pg_cron;','').replace(/SELECT cron.schedule[^\n]+/g,''));
  await tx`insert into erp_private.firms(firm_id,firm_code,legal_name) values(${F},'EVIDQA','Fictional evidence firm'),(${F2},'EVIDQB','Different fictional firm')`;
- for(const [role,cat,f] of [['PARTNER','PARTNER',F],['MANAGER','MANAGER',F],['ASSISTANT','ASSISTANT',F],['INTERN','INTERN',F],['OTHER','MANAGER',F2]]){
+ for(const [role,cat,f] of [['PARTNER','PARTNER',F],['MANAGER','MANAGER',F],['ASSISTANT','ASSISTANT',F],['SUPERVISOR','SUPERVISOR',F],['INTERN','INTERN',F],['OTHER','MANAGER',F2]]){
   const a=actors[role]={staff_id:id(),auth_user_id:id(),session:id(),category_code:cat};
   await tx`insert into auth.users(id) values(${a.auth_user_id})`;await tx`insert into auth.sessions(id,user_id) values(${a.session},${a.auth_user_id})`;
   await tx`insert into erp_private.staff_members(staff_id,auth_user_id,staff_identifier,login_id,full_name,category_code,employment_type,contract_end_date,access_status,sessions_invalid_before) values(${a.staff_id},${a.auth_user_id},${role},${role.toLowerCase()},${'Fictional '+role},${cat},'Permanent','2030-12-31','Active',now()-interval '1 day')`;
@@ -49,6 +49,7 @@ test('approval evidence is a scoped, append-only register, never a second approv
  const preview=await ev('PARTNER',{action:'client_setup_evidence_preview',batch});
  assert.equal(preview.new_count,3);assert.equal(await counts(),0);assert.equal(preview.rows.length,3);
  await assert.rejects(()=>ev('ASSISTANT',{action:'client_setup_evidence_list'}),/Manager or Partner/);
+ await assert.rejects(()=>ev('SUPERVISOR',{action:'client_setup_evidence_list'}),/Manager or Partner/);
  await assert.rejects(()=>ev('INTERN',{action:'client_setup_evidence_list'}),/Manager or Partner/);
  await assert.rejects(()=>ev('OTHER',{action:'client_setup_evidence_candidates',client_id:C}),/unavailable/);
  await assert.rejects(()=>ev('MANAGER',{action:'client_setup_evidence_preview',batch:{...batch,rows:[approved]}}),/only their own approval/);
@@ -72,4 +73,29 @@ test('approval evidence is a scoped, append-only register, never a second approv
  await assert.rejects(()=>as('PARTNER',()=>tx`update erp_private.client_setup_review_evidence set note='tampered'`),/permission denied|never edited/);
  await assert.rejects(()=>as('PARTNER',()=>tx`delete from erp_private.client_setup_review_evidence`),/permission denied|delete/);
  assert.equal(await counts(),3);assert.deepEqual(await state(),prior);
+ // The verified-records basis: accepted only while the KYC record and the physical-file reference really support it.
+ const P1=id();
+ await tx`insert into erp_private.client_kyc_evidence(evidence_id,client_id,document_type,evidence_form,covered_items,document_reference,evidence_date,physical_location,copy_type,sighted_by,sighted_at,recorded_by)
+  values(${P1},${C},'REGISTRATION_IDENTITY','physical',array['REGISTRATION_IDENTITY'],'FICTIONAL-REG-01',${today}::date,'Fictional permanent file','Certified copy',${actors.MANAGER.staff_id},${today}::date,${actors.MANAGER.staff_id})`;
+ const kycRev=async()=>(await tx`select revision::text r from erp_private.client_compliance where client_id=${C}`)[0].r;
+ const proofRev=async()=>(await tx`select revision::text r from erp_private.client_kyc_evidence where evidence_id=${P1}`)[0].r;
+ // The guards on the KYC record are not under test here, so the fixture is written with triggers off.
+ const kyc=async fields=>{await db.exec('set session_replication_role=replica');try{await db.exec(`update erp_private.client_compliance set ${fields},revision=revision+1 where client_id='${C}'`);}finally{await db.exec('set session_replication_role=origin');}};
+ await tx`insert into erp_private.client_compliance(client_id,entity_type) values(${C},'Company') on conflict(client_id) do nothing`;
+ const good=`verified_by='${actors.PARTNER.staff_id}',verified_at=now(),review_due='${today}'::date+365,risk_rating='Low',is_pep=false,conflict_checked=true,edd_approved_at=null,updated_at=now()`;
+ const verified=async()=>({...batch,batch_ref:'QA-EVIDENCE-02',rows:[{...approved,basis:'verified_existing_records',note:'Fictional KYC record and certified file reference agree with the approved identity.',evidence:[{evidence_id:P1,revision:await proofRev()}],expected_kyc_revision:await kycRev()}]});
+ const refused=async(fields,why)=>{await kyc(good);await kyc(fields);await assert.rejects(async()=>ev('PARTNER',{action:'client_setup_evidence_preview',batch:await verified()}),/do not establish current independent KYC/,why);};
+ await refused('verified_by=null,verified_at=null','not verified');
+ await refused(`verified_by='${actors.MANAGER.staff_id}'`,'verified by the person who submitted the section');
+ await refused(`review_due='${today}'::date-1`,'KYC review overdue');
+ await refused('conflict_checked=false','conflict check missing');
+ await refused('is_pep=true','PEP without enhanced due diligence approval');
+ await refused("risk_rating='High'",'high risk without enhanced due diligence approval');
+ await kyc(good);
+ const current=await verified();
+ await assert.rejects(()=>ev('PARTNER',{action:'client_setup_evidence_preview',batch:{...current,rows:[{...current.rows[0],expected_kyc_revision:'999'}]}}),/KYC record changed/);
+ assert.equal((await ev('PARTNER',{action:'client_setup_evidence_preview',batch:current})).new_count,1);assert.equal(await counts(),3);
+ const rec=await ev('PARTNER',{action:'client_setup_evidence_record',batch:current,confirmed:true});
+ assert.equal(rec.new_count,1);assert.equal(rec.rows[0].snapshot.evidence[0].document_reference,'FICTIONAL-REG-01');assert.equal(rec.rows[0].snapshot.kyc.verified_by_name,'Fictional PARTNER');
+ assert.equal(await counts(),4);assert.deepEqual(await state(),prior,'recording verified evidence leaves the approval and its events unchanged');
 });
