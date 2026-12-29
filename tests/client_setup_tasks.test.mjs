@@ -96,7 +96,7 @@ test('screens: buttons, the routing map leaves Settings, and the Configure link 
  const imp=rd('staff-improvements.mjs'),pilot=rd('staff-pilot.mjs'),suite=rd('staff-suite.mjs'),rmap=rd('staff-routing-map.mjs'),layout=rd('staff-settings-layout.mjs');
  assert.match(imp,/action:'client_setup_tasks_read'/);assert.match(imp,/a==='setup-tasks'\)await setupTasks\(\)/);assert.match(imp,/\$\{configurationHtml\(cfg,\{esc\}\)\}/);
  assert.match(rd('staff-client-profile.mjs'),/data-suite=\"routing-map-open\" data-id=\"\$\{id\}\"`,'Routing map'\)/);
- assert.equal((pilot.match(/data-v3="setup-tasks"/g)||[]).length,1,'in the set-up tools');assert.match(rd('staff-section-front.mjs'),/\{data:\{'data-v3':'setup-tasks'\},label:'Set-up to-do list',text:'[^']+'\}/,'on the Clients front page for everyone with client access');
+ assert.equal((pilot.match(/data-v3="setup-tasks"/g)||[]).length,1,'in the set-up tools');assert.match(rd('staff-section-front.mjs'),/\{page:'setup-tasks',label:'Set-up to-do list',text:'[^']+'\}/,'on the Clients front page for everyone with client access');
  assert.match(pilot,/if\(b\.dataset\.clientOpen\)\{await navigateWorkspace\('clientfile',b\.dataset\.clientOpen,\{tab:b\.dataset\.clientTab\}\)/);
  assert.doesNotMatch(suite,/routingMapCard/);assert.doesNotMatch(layout,/routingMapCard/);assert.doesNotMatch(rmap,/settingsCard|id:'routingMapCard'/);
  assert.match(rmap,/async function handle\(action,id\)/);assert.match(rmap,/if\(id\)\{if\(\$\('#editor'\)\?\.open\)\$\('#editor'\)\.close\(\);await open\(id\);return true;\}/);

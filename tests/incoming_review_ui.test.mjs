@@ -73,7 +73,7 @@ test('handler: only incoming- actions; requests and the accept payload',async()=
  const ui=createIncomingUI({$:()=>null,field:()=>'',select:()=>'',form:()=>'',modal:(t,h,s,a)=>{shown=t+' '+h;submit=s;after=a;},request:async p=>{sent.push(p);return resp[p.action]||{ok:true};},notice:()=>{},button,area:()=>'',today:()=>'2026-11-10',data:()=>({me:me('SUPERVISOR')})});
  assert.equal(await ui.handle('kra-open','x'),false);assert.equal(await ui.handle('finance-tab','x'),false);assert.equal(await ui.handle('aup-open','x'),false);
  assert.equal(await ui.handle('incoming-open'),true);assert.deepEqual(sent[0],{action:'incoming_list',archived:false});assert.match(shown,/Incoming review/);
- await ui.handle('incoming-archived');assert.deepEqual(sent.at(-1),{action:'incoming_list',archived:true});assert.match(shown,/filed and archived/);
+ await ui.handle('incoming-archived');assert.deepEqual(sent.at(-1),{action:'incoming_list',archived:true});assert.match(shown,/Filed and archived files/);
  await ui.handle('incoming-item','i1');assert.match(shown,/Incoming file · Synthetic test attachment/);
  await ui.handle('incoming-accept','i1');assert.deepEqual(sent.at(-1),{action:'incoming_options',client_id:'c1'});assert.match(shown,/Accept and link/);
  // The accept form sends explicit booleans, and "create a communication" is dropped when an existing communication is chosen.

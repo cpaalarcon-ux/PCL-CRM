@@ -75,7 +75,7 @@ const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURICom
   await first.route('https://yfjiculexbzpkvtapudk.supabase.co/**',answer);
   for(const [group,suite,check] of [
    ['tax','kra-open',async()=>{await first.waitForFunction(()=>location.hash==='#view=tax&taxSection=KRA+notices');await first.locator('#taxKraPane:not([hidden])').waitFor();assert.equal(await first.locator('#editor[open]').count(),0,'KRA notices is a page tab, not a window');}],
-   ['compliance','concern-new',async()=>{await first.locator('#editor[open]').waitFor();}]
+   ['compliance','concern-new',async()=>{await first.waitForURL(/#view=compliance&page=concern$/);await first.locator('#toolPage [data-concern-form]').waitFor();assert.equal(await first.locator('#editor[open]').count(),0,'Raise a concern is a page, not a window');assert.equal(await first.locator('#sideNav [data-suite=concern-new]').getAttribute('aria-current'),'page');}]
   ]){
    await first.goto(`http://127.0.0.1:${server.address().port}/staff-pilot#view=home`); // Only the first round signs in; the second keeps that session.
    if(group==='tax'){await first.fill('[name=login_id]','training.partner');await first.fill('#loginForm [name=password]','fictional-training-only');await first.click('#loginForm button');}else await first.reload();
@@ -131,9 +131,9 @@ const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURICom
  assert.equal(await card.evaluate(el=>el.scrollWidth<=el.clientWidth+1),true,'the client workspace fits on a phone');
  await page.setViewportSize({width:1440,height:1050});
  await page.locator('[data-front-back]').click();
- const queueButton=page.getByRole('button',{name:/^Onboarding queue/});
+ const queueButton=page.getByRole('link',{name:/^Onboarding queue/});
  await queueButton.click();
- const queue=page.locator('#editorBody');
+ const queue=page.locator('#toolPage');
  await queue.getByText('1 waiting · 1 active').waitFor();
  assert.equal(await queue.getByText('Confirm letters').count(),0,'empty stages stay out of the queue');
  await queue.locator('summary').click();
@@ -141,7 +141,10 @@ const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURICom
  await page.waitForURL(/#client=/);
  assert.equal(await page.getByRole('tab',{name:'Overview'}).getAttribute('aria-selected'),'true');
  await page.getByRole('heading',{name:'Activation minimum'}).waitFor();
+ assert.equal(await page.locator('[data-return-back]').innerText(),'Back to Onboarding queue');
  await page.locator('[data-return-back]').click();
+ await queue.getByText('1 waiting · 1 active').waitFor();
+ await page.locator('[data-front-back]').click();
  await front(page,'proposals');
  const proposals=page.locator('#proposalsCard');
  await proposals.waitFor();
@@ -284,8 +287,8 @@ const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURICom
  await page.getByRole('heading',{name:'Testing & go-live readiness'}).waitFor();
  await page.locator('#closeEditor').click();
  await page.click('#sideNav [data-view=home]');await page.waitForSelector('#sideNav [data-view=home][aria-current]');await page.click('#sideNav [data-view=time]');
- await page.locator('[data-timing-log]').click();
- const log=await page.locator('#editorBody').textContent();
+ await page.getByRole('link',{name:/^Timing log/}).click();await page.locator('#timingSettings').waitFor();
+ const log=await page.locator('#toolPage').textContent();
  for(const label of ['Sign-in to Home','Open workspace area','Save to updated screen','Typical (p50)','Slow (p95)','New sign-in','First open','Repeat open'])assert.ok(log.includes(label),label);
  assert.deepEqual(errors,[]);
  assert.deepEqual(errors,[]);

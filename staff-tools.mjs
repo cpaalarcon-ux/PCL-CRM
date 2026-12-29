@@ -1,5 +1,6 @@
 // Build 2835: search across clients, engagements, projects, tasks and trial-balance accounts; a month calendar of due dates; the payroll access log; and the register that
 // measures the 95% target. Every figure and every rule is the server's (search-calendar-actions.ts, payroll-access-log.ts, target-measure-actions.ts).
+import {windowPages} from './staff-tool-pages.mjs?v=1';
 const e0=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export const TARGET_NOTE='A reduction is a measure of minutes against your own baseline. It is not a promise. It appears only after three periods, beside rework, first-pass review and missed deadlines.';
 export const LOG_NOTE='Each time someone opens payroll identity or salary data (the payroll register, a payroll run, the client confirmation or a payroll file) a line is added here. Lines cannot be edited or removed.';
@@ -33,7 +34,7 @@ export function calendarDays(days,esc=e0){
  return days.length?days.map(d=>`<h3>${esc(d.date)}</h3><div class="scroll"><table><tbody>${d.items.map(i=>`<tr><td><span class="badge ${i.overdue?'bad':KIND_TONE[i.kind]||'muted'}">${esc(i.label)}</span>${i.overdue?' <small class="warn">overdue</small>':''}</td><td><b>${esc(i.title)}</b><small> ${esc(i.client)}${i.status?' · '+esc(i.status):''}</small></td><td>${i.project_id?`<button type="button" data-search-project="${esc(i.project_id)}">Open</button>`:''}</td></tr>`).join('')}</tbody></table></div>`).join(''):'<p class="muted">Nothing falls due this month.</p>';
 }
 export function createToolsUI(ctx){
- const {$,esc,field,select,form,modal,request,notice}=ctx,d=()=>ctx.data(),cat=()=>d().me?.category_code;
+ const {$,esc,field,select,form,modal,request,notice}=ctx,d=()=>ctx.data(),cat=()=>d().me?.category_code,page=ctx.page||windowPages(modal);
  const show=(title,html,save,done)=>modal(title,html,save,done,{refreshWorkspace:false});
  async function search(q=''){
   show('Search',`<div id="toolsSearch" class="filters"><label class="full">Search everything, or try /due, /status NAME, /client NAME<input name="q" type="search" value="${esc(q)}" maxlength="80" autocomplete="off"></label><button type="button" data-tools-go="search">Search</button></div><div id="toolsSearchOut">${q?'':'<p class="muted">Type at least 2 characters.</p>'}</div>`,null,null);
@@ -51,19 +52,21 @@ export function createToolsUI(ctx){
   const b=$('#editorBody');if(b)b.onclick=async ev=>{const x=ev.target.closest('[data-tools="cal"]');if(!x)return;try{await calendar(x.dataset.id);}catch(err){notice(err.message,true);}};
  }
  async function payLog(filters={}){
+  if(!await page.open('payroll-access'))return;
   const r=await request({action:'payroll_access_log_read',...filters});
   const list=r.rows.length?`<div class="scroll"><table><thead><tr><th>When</th><th>Who</th><th>Opened</th><th>Client · engagement</th><th>Detail</th></tr></thead><tbody>${r.rows.map(x=>`<tr><td>${esc(x.read_at.slice(0,16).replace('T',' '))} UTC</td><td>${esc(x.read_by_name)}</td><td>${esc(x.surface)}</td><td>${esc(x.company_name)}<small> ${esc(x.project_name)}</small></td><td>${esc(x.detail||'')}</td></tr>`).join('')}</tbody></table></div>`:'<p class="muted">No reads recorded for these dates.</p>';
-  show('Payroll access log',`<p class="info full">${esc(LOG_NOTE)}</p><div id="logFilter" class="filters">${field('from','From',filters.from||'','date')}${field('to','To',filters.to||'','date')}<button type="button">Show</button></div><p>${r.total} read${r.total===1?'':'s'}${r.total>=r.limit?` (latest ${r.limit} shown)`:''}${r.by_person.length?' · '+r.by_person.map(p=>`${esc(p.name)} ${p.reads}`).join(', '):''}</p>`+list,null,null);
-  const f=$('#logFilter');if(f)f.querySelector('button').onclick=async()=>{try{await payLog({from:f.querySelector('[name=from]').value||undefined,to:f.querySelector('[name=to]').value||undefined});}catch(err){notice(err.message,true);}};
+  const host=page.draw('payroll-access','','Payroll access log',`<p class="info full">${esc(LOG_NOTE)}</p><div id="logFilter" class="filters">${field('from','From',filters.from||'','date')}${field('to','To',filters.to||'','date')}<button type="button">Show</button></div><p>${r.total} read${r.total===1?'':'s'}${r.total>=r.limit?` (latest ${r.limit} shown)`:''}${r.by_person.length?' · '+r.by_person.map(p=>`${esc(p.name)} ${p.reads}`).join(', '):''}</p>`+list);
+  const f=host?.querySelector('#logFilter');if(f)f.querySelector('button').onclick=async()=>{try{await payLog({from:f.querySelector('[name=from]').value||undefined,to:f.querySelector('[name=to]').value||undefined});}catch(err){notice(err.message,true);}};
  }
  const pct=v=>v==null?'–':v+'%',mins=v=>Number(v).toLocaleString('en-KE',{maximumFractionDigits:1});
  async function target(){
+  if(!await page.open('target'))return;
   const r=await request({action:'target_measure_read'}),s=r.summary;
   const rows=s.rows.length?`<div class="scroll"><table><thead><tr><th>Activity</th><th>Before (min)</th><th>Now (min)</th><th>Periods</th><th>Reduction</th><th>Accuracy</th><th>State</th></tr></thead><tbody>${s.rows.map(x=>`<tr><td>${esc(x.activity)}</td><td>${x.baseline_entries?mins(x.baseline_minutes):'–'}</td><td>${x.current_entries?mins(x.current_minutes):'–'}</td><td>${x.periods}/${r.periods_needed}</td><td>${pct(x.reduction_pct)}</td><td>${esc(x.accuracy_note||'–')}</td><td><span class="badge ${x.state==='Target reached'?'good':x.state==='Below target'?'bad':'warn'}">${esc(x.state)}</span></td></tr>`).join('')}</tbody></table></div>`:'<p class="muted">Nothing recorded yet. Start with a baseline: how long the activity took before the ERP.</p>';
   const overall=s.overall?`<p><b>Overall:</b> ${mins(s.overall.baseline_minutes)} min before, ${mins(s.overall.current_minutes)} min now across ${s.overall.activities} activit${s.overall.activities===1?'y':'ies'}: <b>${s.overall.reduction_pct}% reduction</b> (target ${s.target}%).</p>`:`<p class="muted">An overall figure appears when at least one activity has three periods of current entries.</p>`;
   const hist=r.entries.length?`<div class="scroll"><table><thead><tr><th>Entered</th><th>Activity</th><th>Kind</th><th>Month</th><th>Minutes</th><th>Method</th><th></th></tr></thead><tbody>${r.entries.slice(0,60).map(x=>`<tr><td>${esc(x.recorded_at.slice(0,10))}<small> ${esc(x.recorded_by_name)}</small></td><td>${esc(x.activity)}<small> ${esc(x.company_name||'firm-wide')}</small></td><td>${esc(x.kind)}</td><td>${esc(x.period_label)}</td><td>${mins(x.minutes)}${x.kind==='Current'?`<small> ${x.first_pass?'passed first time':'needed rework'}${x.rework_minutes?`, ${mins(x.rework_minutes)} min rework`:''}${x.missed_deadline?', missed deadline':''}</small>`:''}</td><td>${esc(x.method)}</td><td>${x.status==='Active'?`<button type="button" data-tools="void" data-id="${esc(x.measurement_id)}">Void</button>`:`<small class="warn">Voided: ${esc(x.void_reason)}</small>`}</td></tr>`).join('')}</tbody></table></div>`:'';
-  show('95% measurement register',`<p class="info full">${esc(TARGET_NOTE)}</p>${overall}<div class="actions"><button type="button" data-tools="record" data-id="Baseline">Record a baseline</button><button type="button" data-tools="record" data-id="Current">Record a period</button></div>${rows}<h3>Entries</h3>${hist}`,null,null);
-  const b=$('#editorBody');if(b)b.onclick=async ev=>{const x=ev.target.closest('[data-tools]');if(!x)return;try{
+  const b=page.draw('target','','95% register',`<p class="info full">${esc(TARGET_NOTE)}</p>${overall}<div class="actions"><button type="button" data-tools="record" data-id="Baseline">Record a baseline</button><button type="button" data-tools="record" data-id="Current">Record a period</button></div>${rows}<h3>Entries</h3>${hist}`);
+  if(b)b.onclick=async ev=>{const x=ev.target.closest('[data-tools]');if(!x)return;try{
    if(x.dataset.tools==='record')record(r,x.dataset.id);
    else if(x.dataset.tools==='void')show('Void this entry',form('<label class="full">Why is it voided? * <textarea name="reason" required minlength="10" maxlength="500"></textarea></label>','Void'),f=>request({action:'target_measure_void',measurement_id:x.dataset.id,reason:f.get('reason')}),()=>target());
   }catch(err){notice(err.message,true);}};

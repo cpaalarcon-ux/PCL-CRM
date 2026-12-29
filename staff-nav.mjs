@@ -1,7 +1,7 @@
 // Navigation. The menu groups were settled in Step 9; this file lists the built modules that get a sub-link under their parent,
 // and holds the small pure helpers for the collapsible menu and the count badge (so they can be tested without a browser).
 // A module is listed with built:true only when its screen exists, so there are no dead menu items.
-// Each link opens the module's own screen (a window), so it needs no new page. Roles mirror the roles that can open the screen.
+// Each link opens the module's own page (TOOL_PAGES below). Roles mirror the roles that can open the screen.
 //
 // Build 2680 (the user's instruction of 10 Nov): service workflows live under one parent, "Engagements & Delivery". It is a group with no page of
 // its own. "Projects & Tasks" keeps the project and task manager. A link that gets a count carries badge:'<key>'.
@@ -97,4 +97,47 @@ export function rollupBadge(subs,badges){
  let waiting=0,overdue=0;
  for(const s of subs||[]){if(!s.badge)continue;const b=badges?.[s.badge];waiting+=Number(b?.waiting||0);overdue+=Number(b?.overdue||0);}
  return badgeView(waiting,overdue);
+}
+
+// ---- Tool pages (29 Dec 2026): screens that used to be pop-up windows. Each has its own address, #view=<section>&page=<page>[&item=<record>],
+// so it can be bookmarked, refreshed and left with Back. Forms stay windows over the page. The server decides again who may read each one.
+// views: the sections a page may sit in, best first. parent: the page Back leads to. open: the button that has always opened the screen.
+const LEAD_AND_ASSISTANT=[...LEADERS,'ASSISTANT'],TOP_ROLES=['PARTNER','MANAGER'];
+export const TOOL_PAGES=Object.freeze({
+ incoming:{views:['documents'],title:'Incoming review',roles:LEADERS,open:['suite','incoming-open']},
+ 'incoming-filed':{views:['documents'],title:'Filed and archived files',roles:LEADERS,parent:'incoming',open:['suite','incoming-archived']},
+ 'incoming-settings':{views:['documents'],title:'Incoming review settings',roles:LEADERS,parent:'incoming',open:['suite','incoming-settings']},
+ 'incoming-file':{views:['documents'],title:'Incoming file',roles:LEADERS,parent:'incoming',item:true,open:['suite','incoming-item']},
+ resources:{views:['documents'],title:'Resources',roles:[...LEADERS,'ASSISTANT','INTERN'],open:['suite','resources-open']},
+ timeline:{views:['communications','documents'],title:'Client timeline',roles:LEADERS,open:['suite','incoming-timeline-pick']},
+ 'client-timeline':{views:['communications','documents'],title:'Client timeline',roles:LEADERS,parent:'timeline',item:true,open:['suite','incoming-timeline']},
+ 'internal-codes':{views:['tax'],title:'Internal codes (iTax)',roles:LEAD_AND_ASSISTANT,open:['suite','internal-codes-open']},
+ 'setup-tasks':{views:['clients'],title:'Set-up to-do list',roles:LEAD_AND_ASSISTANT,open:['v3','setup-tasks']},
+ onboarding:{views:['clients'],title:'Onboarding queue',roles:TOP_ROLES,open:['v3','onboarding-run']},
+ forensic:{views:['audit'],title:'Forensic files',roles:LEAD_AND_ASSISTANT,open:['suite','forensic-open']},
+ 'forensic-file':{views:['audit'],title:'Forensic file',roles:LEAD_AND_ASSISTANT,parent:'forensic',item:true,open:['suite','forensic-case']},
+ target:{views:['time'],title:'95% register',roles:LEADERS,open:['suite','tools-target']},
+ timing:{views:['time'],title:'Timing log',roles:EVERYONE,open:['timing','']},
+ overview:{views:['compliance'],title:'Compliance overview',roles:EVERYONE,open:['suite','compliance-open']},
+ concern:{views:['compliance'],title:'Raise a concern',roles:EVERYONE,parent:'overview',open:['suite','concern-new']},
+ restricted:{views:['compliance'],title:'Restricted reports',roles:EVERYONE,parent:'overview',open:['suite','sar-list']},
+ 'restricted-report':{views:['compliance'],title:'Restricted report',roles:EVERYONE,parent:'restricted',item:true,open:['suite','sar-read']},
+ 'restricted-log':{views:['compliance'],title:'Who has looked at restricted reports',roles:EVERYONE,parent:'restricted',open:['suite','sar-log']},
+ 'payroll-access':{views:['compliance'],title:'Payroll access log',roles:TOP_ROLES,parent:'overview',open:['suite','tools-paylog']}
+});
+const ITEM=/^[A-Za-z0-9_-]{1,64}$/;
+// The page named in an address, or null. Compliance & Risk has no list of its own, so its plain address is the overview.
+export function readToolPage(view,page,item=''){
+ const key=Object.hasOwn(TOOL_PAGES,page||'')?page:view==='compliance'?'overview':'',spec=TOOL_PAGES[key];
+ if(!spec||!spec.views.includes(view))return null;
+ if(!spec.item)return {page:key,item:''};
+ return ITEM.test(item||'')?{page:key,item}:null;
+}
+export const toolPageFor=(kind,action)=>Object.keys(TOOL_PAGES).find(key=>TOOL_PAGES[key].open[0]===kind&&TOOL_PAGES[key].open[1]===action)||'';
+// The address of a page in the first of its sections this person can open, staying in the section they are in when it can. Empty when there is none.
+export function toolPageHash(key,{role,canOpen=()=>true,item='',from='',returnTo=''}={}){
+ const spec=TOOL_PAGES[key];
+ if(!spec||!spec.roles.includes(role))return '';
+ const views=spec.views.filter(canOpen),view=views.includes(from)?from:views[0];
+ return view?'#'+new URLSearchParams({view,page:key,...(spec.item?{item}:{}),...(returnTo?{returnTo:String(returnTo).replace(/^#/,'')}:{})}):'';
 }

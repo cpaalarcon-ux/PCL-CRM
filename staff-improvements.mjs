@@ -31,8 +31,9 @@ import {createServiceCategoriesUI} from './staff-service-categories.mjs?v=202611
 import {nextSetupStep} from './staff-setup-order.mjs?v=20261119-stock-v1';
 import {booksPackHtml,booksGapBanner,approvalModalHtml,bindReasonGate,missingItems,chartProvisionalHtml,BOOKS_PACK_CONFIRM} from './staff-books-pack.mjs?v=20261119-stock-v1&provisional=1&track=1';
 import {SELF_APPROVAL_WARNING,SELF_APPROVAL_CONFIRM} from './staff-self-approval.mjs?v=20261215-v1';
+import {windowPages} from './staff-tool-pages.mjs?v=1';
 export function createImprovementUI(ctx){
- const {$,esc,field,select,form,modal,request,notice,shortDate,today,projectName}=ctx,d=()=>ctx.data(),me=()=>d().me,leader=()=>['PARTNER','MANAGER'].includes(me().category_code),reviewer=()=>['PARTNER','MANAGER','SUPERVISOR'].includes(me().category_code);
+ const {$,esc,field,select,form,modal,request,notice,shortDate,today,projectName}=ctx,page=ctx.page||windowPages(modal),d=()=>ctx.data(),me=()=>d().me,leader=()=>['PARTNER','MANAGER'].includes(me().category_code),reviewer=()=>['PARTNER','MANAGER','SUPERVISOR'].includes(me().category_code);
  const money=v=>v==null?'Not supplied':new Intl.NumberFormat('en-KE',{style:'currency',currency:'KES'}).format(Number(v)),button=(a,l,id='',extra='')=>`<button type="button" data-v3="${a}" data-id="${esc(id)}" ${extra}>${esc(l)}</button>`,area=(n,l,v='')=>`<label class="full">${esc(l)}<textarea name="${n}" maxlength="4000" required>${esc(v)}</textarea></label>`,table=(h,rows)=>`<div class="scroll"><table><thead><tr>${h.map(x=>`<th>${esc(x)}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map(v=>`<td>${v??''}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
  const day=v=>String(v||'').slice(0,10),close=()=>{if($('#editor').open)$('#editor').close();},show=(...a)=>{close();modal(...a);},send=(action,extra={})=>f=>request({action,...extra,...Object.fromEntries(f)}),docs=pid=>d().documents.filter(x=>x.project_id===pid).map(x=>[x.document_id,x.file_name]);
  const readinessQueue=createReadinessQueue({$,esc,request,show,notice});
@@ -130,10 +131,12 @@ export function createImprovementUI(ctx){
   };});
  }
  async function setupTasks(){
+  if(!await page.open('setup-tasks'))return;
   const res=await request({action:'client_setup_tasks_read'});
   const title='Set-up to-do list',clientKey='Client ID';
-  show(title,'<div class="actions"><button type="button" data-v3="setup-assignments">Client setup assignments</button><button type="button" data-v3="readiness-queue">Client readiness queue</button></div>'+listTransferHtml({importLabel:'Import client selection (CSV)'})+tasksQueueHtml(res,{esc}));
-  const host=$('#editorBody'),filters=()=>({search:host.querySelector('#setupTaskSearch').value,who:host.querySelector('#setupTaskWho').value});
+  const host=page.draw('setup-tasks','',title,listTransferHtml({importLabel:'Import client selection (CSV)'})+tasksQueueHtml(res,{esc}),{moreHtml:'<button type="button" data-v3="setup-assignments">Client setup assignments</button><button type="button" data-v3="readiness-queue">Client readiness queue</button>'});
+  if(!host)return;
+  const filters=()=>({search:host.querySelector('#setupTaskSearch').value,who:host.querySelector('#setupTaskWho').value});
   const refresh=bindListTransfer(host,{title,headers:['Client','What is not finished','Details','Your part','Items',clientKey],
    rows:()=>filterTasks(res.tasks,filters()).map(t=>[t.company_name,t.title,fullTaskDetail(t),t.who==='Reviewer'?'Review':'Prepare',t.count||1,t.client_id]),
    importColumn:clientKey,onImport:ids=>setupBulk(ids),notice});
@@ -151,10 +154,11 @@ export function createImprovementUI(ctx){
  }
 
  async function onboardingRun(){
+  if(!await page.open('onboarding'))return;
   const r=await request({action:'client_setup_onboarding_run'});
   const title='Onboarding queue',clientKey='Client ID';
-  show(title,listTransferHtml({importLabel:'Import client selection (CSV)'})+runHtml(r,{esc}));
-  const host=$('#editorBody');
+  const host=page.draw('onboarding','',title,listTransferHtml({importLabel:'Import client selection (CSV)'})+runHtml(r,{esc}));
+  if(!host)return;
   const stages=new Map((r.stages||[]).map(s=>[s.key,s]));
   bindListTransfer(host,{title,headers:['Client','Next step','Details',clientKey],
    rows:()=> (r.rows||[]).filter(x=>x.stage!=='DONE').map(x=>[x.company_name,stages.get(x.stage)?.label||x.stage,stages.get(x.stage)?.help||'',x.client_id]),
@@ -370,5 +374,5 @@ function period(){const id=clientData.client.client_id;show('Add verified report
   if(a==='readiness')readiness(id);
   if(a==='readiness-queue')await readinessQueue.open();
  }catch(err){if($('#editor').open)$('#editorNotice').textContent=err.message;else notice(err.message,true);}finally{b.disabled=false;}});
- return {client,project,bank,chart,paintClientTab,resumeActivityDraft,mountAllocations:host=>onboardingAlloc.mount(host),openTeam:(id,projectId)=>team.open(id,projectId)};
+ return {client,project,bank,chart,paintClientTab,resumeActivityDraft,mountAllocations:host=>onboardingAlloc.mount(host),openTeam:(id,projectId)=>team.open(id,projectId),openPage:action=>action==='setup-tasks'?setupTasks():onboardingRun()};
 }

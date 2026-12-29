@@ -3,7 +3,7 @@ import {homeFinanceHtml,homeFinanceAllowed,homeFinanceRequest} from './staff-hom
 import {createWorkspaceAccessMonitor,clearOwnedWorkspaceCaches,showAccessReload,sameAccessContext,reloadFresh,showReleaseBar} from './staff-workspace-access-monitor.mjs';
 import {retryWorkspaceRead,WORKSPACE_READ_TIMEOUTS} from './staff-workspace-read-policy.mjs';
 import {createStaffSession,watchStaffActivity} from './staff-session.mjs?v=20261103-idle-timeout-v1';
-import {WORKSPACE_AREAS,roleCanOpenAreaView,WORKSPACE_ROLES,SIDEBAR_SECTIONS,GROUP_COMPLIANCE,AREA_NAMES,moduleLinks,readOpen,writeOpen} from './staff-nav.mjs?v=20261211-people-v1&codes=1';
+import {WORKSPACE_AREAS,roleCanOpenAreaView,WORKSPACE_ROLES,SIDEBAR_SECTIONS,GROUP_COMPLIANCE,AREA_NAMES,moduleLinks,readOpen,writeOpen,toolPageFor,toolPageHash} from './staff-nav.mjs?v=20261211-people-v1&codes=1';
 import {clearWorkspaceTiming,recordAreaOpening,recordWorkspaceTiming} from './staff-workspace-timing.mjs?v=20261125-v2';
 
 const $=selector=>document.querySelector(selector);
@@ -272,7 +272,7 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
   if(control.id==='navBackdrop'){setNav(false);return;}
   if(control.dataset.landingToggle){toggleMenuGroup(control);return;}
   if(control.dataset.landingView){void openSection('#view='+control.dataset.landingView);return;}
-  if(control.dataset.landingSuite){if(control.dataset.landingSuite==='kra-open')void openSection('#view=tax&taxSection=KRA+notices');else void openSection('#view=home',false,false,control.dataset.landingSuite);return;}
+  if(control.dataset.landingSuite){if(control.dataset.landingSuite==='kra-open')void openSection('#view=tax&taxSection=KRA+notices');else{const areas=data.me.allowed_areas,to=toolPageHash(toolPageFor('suite',control.dataset.landingSuite),{role:data.me.category_code,canOpen:v=>v==='compliance'||areas.includes(WORKSPACE_AREAS.find(a=>a.view===v)?.area)});if(to)void openSection(to);else void openSection('#view=home',false,false,control.dataset.landingSuite);}return;}
   if(control.hasAttribute('data-landing-messenger')){void startMessenger(true);return;}
   if(control.hasAttribute('data-landing-control-load')){void loadControl();return;}
   if(control.hasAttribute('data-landing-finance-retry')){void loadFinanceSummary();return;}

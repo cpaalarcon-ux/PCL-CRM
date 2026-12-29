@@ -1,6 +1,7 @@
 // Resources (build 2796, templates listed by area in build 2801), under Documents. The chart-of-accounts search and the two upload templates, open to every staff member who can open Documents.
 // It reads and downloads only. Changes to the chart of accounts are made by Managers and Partners in Settings. Pure view plus a small handler.
 import {roleGuidesCard} from './staff-role-guides.mjs?v=20261227-v3';
+import {windowPages} from './staff-tool-pages.mjs?v=1';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export const TEMPLATES=[
  {area:'Opening balances',file:'/Opening_TB_Upload_Template.xlsx',label:'Opening TB',about:'A new client\'s opening trial balance (six columns). Staged, then reviewed and posted by a different Manager or Partner.'},
@@ -24,7 +25,7 @@ export function resourcesView(canChange=false,role='',prefs={}){
   `<section class="card settings-card" id="templatesCard"><div class="section-head"><div class="settings-card-text"><h2>Upload templates</h2><p class="muted">Choose the template you need, fill it in, then upload it from the client\'s engagement. Templates carry headings and lists only, never client data. Leave unused cells blank; do not type N/A.</p></div></div><table class="table"><thead><tr><th>Area</th><th>Template</th><th>Used for</th><th></th></tr></thead><tbody>${TEMPLATES.map(t=>`<tr><td>${esc(t.area)}</td><td>${esc(t.label)}</td><td>${esc(t.about)}</td><td><a class="button" href="${esc(t.file)}" download>Download</a></td></tr>`).join('')}</tbody></table></section></div>`;
 }
 export function createResourcesUI(ctx){
- const {modal}=ctx;
+ const {modal}=ctx,page=ctx.page||windowPages(modal);
  async function handle(action){
   if(action==='reminders-save'){
    const v=id=>document.querySelector(id);
@@ -32,8 +33,9 @@ export function createResourcesUI(ctx){
    ctx.notice('Your reminder choices are saved. Nothing is sent until sending is connected.');return true;
   }
   if(action!=='resources-open')return false;
+  if(!await page.open('resources'))return true;
   let prefs={};try{prefs=(await ctx.request({action:'reminder_prefs'})).prefs||{};}catch{}
-  modal('Resources',resourcesView(['PARTNER','MANAGER'].includes(ctx.data().me?.category_code),ctx.data().me?.category_code||'',prefs));
+  page.draw('resources','','Resources',resourcesView(['PARTNER','MANAGER'].includes(ctx.data().me?.category_code),ctx.data().me?.category_code||'',prefs));
   return true;
  }
  return {handle};
