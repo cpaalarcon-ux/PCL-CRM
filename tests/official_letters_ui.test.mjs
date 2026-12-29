@@ -38,3 +38,11 @@ test('the public page knows every answer, reads only a well-formed code, and has
  const headers=read('_headers').split('\n\n').find(b=>b.startsWith('/verify*'));assert.match(headers,/default-src 'none'/);assert.match(headers,/frame-ancestors 'none'/);assert.match(headers,/no-store/);
 });
 test('letter statuses read as plain words; the QR is an image of the address',()=>{assert.equal(letterStatusLabel('Revoked'),'Withdrawn');assert.match(letterQrSvg('https://x.example/verify#abc'),/^<svg/);});
+test('a code and link are shown once, a failed sending never looks sent, and monitoring escapes names',async()=>{
+ const issued=opened({status:'Issued',issued_at:'2026-12-28T10:00:00Z',issued_by:'p',final_file_id:'x',issued_sha256:'b'.repeat(64),retention_until:'2033-12-28'},{send:['Email']});
+ issued.correspondence_open.dispatches=[{dispatch_id:'d1',channel:'Email',destination:'a@example.com',status:'Failed',problem:'Nothing was sent.',sent_on:'2026-12-28',sent_by:'p',sent_with:'Nexus',revision:1},{dispatch_id:'d2',channel:'Email',destination:'a@example.com',status:'Queued',created_at:'2026-12-28T10:00:00Z',sent_on:'2026-12-28',sent_by:'p',sent_with:'Nexus',revision:1},{dispatch_id:'d3',channel:'Email',destination:'a@example.com',status:'Accepted',sent_on:'2026-12-28',sent_by:'p',sent_with:'Nexus',revision:1}];
+ const s=screen({...issued,correspondence_monitor:{from:'2026-12-22',to:'2026-12-28',staff:[{name:'<b>X</b>',overdue:2}],clients:[]},correspondence_channels:{channels:[],accounts:[],templates:{document:'Dear {{1}}',link:'Open {{4}}'}}});
+ await s.ui.handle('olt-open','l1');const h=s.page.modal.html;assert.match(h,/\[Failed\]/);assert.match(h,/Nothing was sent/);assert.match(h,/\[Unknown\]/,'a sending with no answer after ten minutes is uncertain');assert.match(h,/\[Provider accepted\]/);assert.ok(!/\[Delivered\]/.test(h));
+ await s.ui.handle('olt-monitor');assert.ok(!s.page.modal.html.includes('<b>X</b>'));assert.match(s.page.modal.html,/No client letters/);
+ await s.ui.handle('olt-channels');assert.match(s.page.modal.html,/Dear \{\{1\}\}/);assert.equal(s.calls.at(-1).action,'correspondence_channels');
+});

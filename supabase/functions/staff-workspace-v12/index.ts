@@ -85,7 +85,7 @@ import {taxInstalmentAction} from './tax-instalment-actions.ts';
 import {workspaceAction} from './workspace-actions.ts';
 import {workbookAction} from './workbook-actions.ts';
 import {suiteRead,suiteAction,setPdfLib} from './suite-actions.ts';
-import {lettersAction,uploadLetterPdf,verifyLetter} from './letters-actions.ts';
+import {lettersAction,uploadLetterPdf,verifyLetter,deliverLetter,openLetterLink} from './letters-actions.ts';
 import * as PDFLib from 'pdf-lib';
 setPdfLib(PDFLib);
 setPhysicalPdfLib(PDFLib);
@@ -1427,6 +1427,11 @@ Deno.serve(async(req:Request)=>{
    const visitor=networkAddress(req.headers);await limit('letter-verify:'+visitor,40,sql,'Too many checks from this connection. Wait 15 minutes, or call the firm.');
    result=await verifyLetter(sql,p,await sha('letter-visitor:'+visitor));
   }
+  // A restricted link to a letter: the link, and the access code the firm gave by phone. Its own limit; every try is recorded.
+  else if(p.action==='letter_link_open'){
+   const visitor=networkAddress(req.headers);await limit('letter-link:'+visitor,20,sql,'Too many tries from this connection. Wait 15 minutes, or call the firm.');
+   result=await openLetterLink(sql,p,await sha('letter-visitor:'+visitor),admin.storage.from(BUCKET));
+  }
   else if(p.action==='setup')result=await setup(p);
   else if(p.action==='setup_status')result=await setupStatus(p);
   else if(p.action==='request_partner_recovery')result=requestPartnerRecovery(p);
@@ -1482,6 +1487,8 @@ Deno.serve(async(req:Request)=>{
    // Refused and recorded: the entry is saved before the refusal is returned.
    if(result?.letter_refused)fail(403,result.letter_refused);
    if(result?.integrity_failed)fail(409,result.error);
+   // The queued entry is saved by now; only then does the letter go out, once.
+   if(p.action==='correspondence_dispatch')result=await deliverLetter(sql,result,{storage:admin.storage.from(BUCKET),mail:CLIENT_MAIL,env:(name:string)=>Deno.env.get(name),off:IS_STAGING_PROJECT});
    if(['discussion_send','discussion_request_review'].includes(p.action)&&!result?.duplicate)sendQueuedPushes();
   }
   const serializationStarted=performance.now(),responseBody=JSON.stringify(result);
