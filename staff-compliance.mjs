@@ -1,47 +1,65 @@
 // Compliance & Risk (build 2865). Anyone can raise a concern to the MLRO and is shown only its reference. The MLRO reads and decides restricted reports;
 // every look at them is recorded by the database, and a refused attempt is recorded too. The annual compliance report is a dated obligation per firm.
 // The server and the database enforce every rule again; this file only shows what they allow.
+import {windowPages} from './staff-tool-pages.mjs?v=1';
 export function createComplianceUI(ctx){
- const {esc,field,select,form,modal,request,notice,shortDate,button,area}=ctx,d=()=>ctx.data();
+ const {esc,field,select,form,modal,request,notice,shortDate,button,area}=ctx,d=()=>ctx.data(),page=ctx.page||windowPages(modal);
  const day=v=>String(v||'').slice(0,10);
  const long=v=>v?shortDate(v):'';
  const statusTone={Received:'warn','Under review':'warn','Reported to FRC':'good','Closed without report':'neutral',Note:'neutral'};
  const statusText=s=>s==='Reported to FRC'?'Reported to the Financial Reporting Centre':s;
  const badge=(s)=>`<span class="badge ${statusTone[s]||''}">${esc(statusText(s))}</span>`;
- const denied=r=>{modal('Restricted area',`<p class="info full">${esc(r.note)}</p>`);return true;};
+ const denied=(r,key='restricted',id='')=>{page.draw(key,id,'Restricted area',`<p class="info full">${esc(r.note)}</p>`);return true;};
  function annualTable(x,mlro){
   if(!x||!x.reports.length)return '<p class="muted">No annual compliance report is open yet. One is opened for each firm on 1 January, due on 31 January.</p>';
   return `<div class="scroll"><table><thead><tr><th>Firm</th><th>Covers</th><th>Due</th><th>With</th><th>State</th><th></th></tr></thead><tbody>${x.reports.map(r=>`<tr><td>${esc(r.firm_name)}</td><td>${esc(r.covers_year)}</td><td>${esc(long(r.due_on))}</td><td>${esc(r.assigned_name||'No MLRO appointed')}</td><td>${r.status==='Submitted'?`<span class="badge good">Submitted ${esc(long(r.submitted_on))}</span><small>${esc(r.receipt_reference||'')}</small>`:`<span class="badge ${r.overdue?'bad':'warn'}">${esc(r.status)}</span><small>${r.overdue?'Overdue by '+esc(Math.abs(r.days_left))+' day(s)':esc(r.days_left)+' day(s) left'}</small>`}</td><td>${mlro&&r.status!=='Submitted'?`${r.status==='Open'?button('annual-prepare','Mark prepared',r.annual_id)+' ':''}${button('annual-submit','Record submission',r.annual_id)}`:''}</td></tr>`).join('')}</tbody></table></div><p class="muted">${esc(x.rule)}</p>`;
  }
  const leader=()=>['PARTNER','MANAGER'].includes(d().me?.category_code);
  async function open(){
+  if(!await page.open('overview'))return;
   const menu=await request({action:'sar_menu'});
   const annual=await request({action:'sar_annual_read'}).catch(()=>null);
   const mlro=!!menu.mlro;
-  modal('Compliance & Risk',`<h3>Raise a concern</h3><p class="info full">If you see something that looks unusual or suspicious, tell the MLRO. You will be given a reference. The MLRO decides what happens next, and you will not be told. Do not discuss it with the client or with colleagues.</p><div class="actions">${button('concern-new','Raise a concern to the MLRO')}</div>${mlro?`<h3>MLRO</h3><div class="actions"><button type="button" data-v3="aml-queue" data-id="">MLRO workspace</button>${button('sar-list','Restricted reports')}${button('sar-log','Who has looked at restricted reports')}</div>`:''}${annual?`<h3>Annual compliance report</h3>${annualTable(annual,mlro)}${mlro?`<div class="actions">${button('annual-add','Add a past year')}</div>`:''}`:''}${leader()?`<h3>Access to payroll data</h3><p class="muted">Who opened payroll identity or salary data, and when.</p><div class="actions">${button('tools-paylog','Payroll access log')}</div>`:''}`);
+  page.draw('overview','','Compliance overview',`<h3>Raise a concern</h3><p class="info full">If you see something that looks unusual or suspicious, tell the MLRO. You will be given a reference. The MLRO decides what happens next, and you will not be told. Do not discuss it with the client or with colleagues.</p><div class="actions">${button('concern-new','Raise a concern to the MLRO')}</div>${mlro?`<h3>MLRO</h3><div class="actions"><button type="button" data-v3="aml-queue" data-id="">MLRO workspace</button>${button('sar-list','Restricted reports')}${button('sar-log','Who has looked at restricted reports')}</div>`:''}${annual?`<h3>Annual compliance report</h3>${annualTable(annual,mlro)}${mlro?`<div class="actions">${button('annual-add','Add a past year')}</div>`:''}`:''}${leader()?`<h3>Access to payroll data</h3><p class="muted">Who opened payroll identity or salary data, and when.</p><div class="actions">${button('tools-paylog','Payroll access log')}</div>`:''}`);
  }
- function concernNew(){
+ // The concern is written on the page itself. The reference then takes the form's place; nothing typed is kept.
+ async function concernNew(){
+  if(!await page.open('concern'))return;
   const clients=(d().clients||[]).map(c=>[c.client_id,c.company_name]);
-  modal('Raise a concern to the MLRO',form(`<p class="info full">Give facts: who, what, when, and why it seemed unusual. Do not tell the client or anyone else. You will be given a reference only.</p>${select('client_id','About which client (if any)',clients,'','Not about one client')}${area('summary','What did you see? *','',true)}`,'Send to the MLRO'),
-   f=>request({action:'concern_raise',client_id:f.get('client_id')||undefined,summary:f.get('summary')}),
-   r=>{modal('Passed to the MLRO',`<p class="info full">Your reference is <b>${esc(r.ref)}</b>.</p><p class="full">${esc(r.note)}</p>`);},{refreshWorkspace:false,successMessage:'Sent to the MLRO.'});
+  const host=page.draw('concern','','Raise a concern',`<form class="form-grid" data-concern-form><p class="info full">Give facts: who, what, when, and why it seemed unusual. Do not tell the client or anyone else. You will be given a reference only.</p>${select('client_id','About which client (if any)',clients,'','Not about one client')}${area('summary','What did you see? *','',true)}<p class="error full" role="alert" data-concern-error hidden></p><button type="submit" class="primary full">Send to the MLRO</button></form>`);
+  const f=host?.querySelector('[data-concern-form]');if(!f)return;
+  f.onsubmit=async e=>{
+   e.preventDefault();
+   const send=f.querySelector('button[type=submit]'),problem=f.querySelector('[data-concern-error]');if(send.disabled)return;
+   send.disabled=true;problem.hidden=true;
+   try{
+    const r=await request({action:'concern_raise',client_id:f.elements.client_id.value||undefined,summary:f.elements.summary.value});
+    host.innerHTML=`<p class="info full" role="status">Passed to the MLRO. Your reference is <b>${esc(r.ref)}</b>.</p><p class="full">${esc(r.note)}</p>`;
+   }catch(error){problem.textContent=error.message;problem.hidden=false;send.disabled=false;}
+  };
  }
  async function list(){
+  if(!await page.open('restricted'))return true;
   const r=await request({action:'sar_list'});if(r.denied)return denied(r);
-  modal('Restricted reports',`<p class="info full">Every time this list or a report is opened, the database records who looked and when.</p>${r.reports.length?`<div class="scroll"><table><thead><tr><th>Reference</th><th>Client</th><th>Raised</th><th>By</th><th>State</th><th></th></tr></thead><tbody>${r.reports.map(x=>`<tr><td>${esc(x.report_ref)}</td><td>${esc(x.company_name||'')}</td><td>${esc(long(x.raised_at))}</td><td>${esc(x.raised_by_name||'')}</td><td>${badge(x.status)}</td><td>${button('sar-read','Open',x.report_id)}</td></tr>`).join('')}</tbody></table></div>`:'<p class="muted">No concern has been raised.</p>'}`);
+  page.draw('restricted','','Restricted reports',`<p class="info full">Every time this list or a report is opened, the database records who looked and when.</p>${r.reports.length?`<div class="scroll"><table><thead><tr><th>Reference</th><th>Client</th><th>Raised</th><th>By</th><th>State</th><th></th></tr></thead><tbody>${r.reports.map(x=>`<tr><td>${esc(x.report_ref)}</td><td>${esc(x.company_name||'')}</td><td>${esc(long(x.raised_at))}</td><td>${esc(x.raised_by_name||'')}</td><td>${badge(x.status)}</td><td>${button('sar-read','Open',x.report_id)}</td></tr>`).join('')}</tbody></table></div>`:'<p class="muted">No concern has been raised.</p>'}`);
   return true;
  }
  async function read(id){
-  const r=await request({action:'sar_read',report_id:id});if(r.denied)return denied(r);
+  if(!await page.open('restricted-report',id))return true;
+  const r=await request({action:'sar_read',report_id:id});if(r.denied)return denied(r,'restricted-report',id);
   const rep=r.report,ended=r.events.some(e=>['Reported to FRC','Closed without report'].includes(e.event_type));
-  modal('Restricted report · '+rep.report_ref,`<p><b>${esc(rep.company_name||'No client named')}</b> · raised ${esc(long(rep.raised_at))} by ${esc(rep.raised_by_name||'')}</p><p class="full" style="white-space:pre-wrap">${esc(rep.summary)}</p><h4>History</h4><ul>${r.events.map(e=>`<li>${badge(e.event_type)} ${esc(long(e.at))} · ${esc(e.actor_name||'')}${e.note?'<br>'+esc(e.note):''}${e.frc_reference?`<br>FRC reference ${esc(e.frc_reference)}, reported ${esc(long(e.reported_on))}`:''}</li>`).join('')}</ul>${ended?'<p class="info full">This report is concluded and is not changed.</p>':form(`${select('event_type','What happened? *',[['Under review','I am reviewing it'],['Note','Add a note'],['Reported to FRC','Reported to the Financial Reporting Centre'],['Closed without report','Closed without a report']],'','Choose…')}${area('note','Note (needed for a note, and to close without a report)')}${field('frc_reference','Reference from the Financial Reporting Centre (when reported)','','text','maxlength="100"')}${field('reported_on','Date reported (when reported)','','date',`max="${new Date(Date.now()+3*3600000).toISOString().slice(0,10)}"`)}`,'Record')}`,
-   f=>request({action:'sar_event',report_id:id,event_type:f.get('event_type'),note:f.get('note')||undefined,frc_reference:f.get('frc_reference')||undefined,reported_on:f.get('reported_on')||undefined}),
-   async r2=>{if(r2.denied)denied(r2);else await read(id);},{refreshWorkspace:false,successMessage:'Recorded.'});
+  page.draw('restricted-report',id,'Restricted report · '+rep.report_ref,`<p><b>${esc(rep.company_name||'No client named')}</b> · raised ${esc(long(rep.raised_at))} by ${esc(rep.raised_by_name||'')}</p><p class="full" style="white-space:pre-wrap">${esc(rep.summary)}</p><h4>History</h4><ul>${r.events.map(e=>`<li>${badge(e.event_type)} ${esc(long(e.at))} · ${esc(e.actor_name||'')}${e.note?'<br>'+esc(e.note):''}${e.frc_reference?`<br>FRC reference ${esc(e.frc_reference)}, reported ${esc(long(e.reported_on))}`:''}</li>`).join('')}</ul>${ended?'<p class="info full">This report is concluded and is not changed.</p>':`<div class="actions">${button('sar-event','Record what happened',id,'class="primary"')}</div>`}`);
   return true;
  }
+ function event(id){
+  modal('Record what happened',form(`${select('event_type','What happened? *',[['Under review','I am reviewing it'],['Note','Add a note'],['Reported to FRC','Reported to the Financial Reporting Centre'],['Closed without report','Closed without a report']],'','Choose…')}${area('note','Note (needed for a note, and to close without a report)')}${field('frc_reference','Reference from the Financial Reporting Centre (when reported)','','text','maxlength="100"')}${field('reported_on','Date reported (when reported)','','date',`max="${new Date(Date.now()+3*3600000).toISOString().slice(0,10)}"`)}`,'Record'),
+   f=>request({action:'sar_event',report_id:id,event_type:f.get('event_type'),note:f.get('note')||undefined,frc_reference:f.get('frc_reference')||undefined,reported_on:f.get('reported_on')||undefined}),
+   async r2=>{if(r2.denied)denied(r2);else await read(id);},{refreshWorkspace:false,successMessage:'Recorded.'});
+ }
  async function log(){
-  const r=await request({action:'sar_log'});if(r.denied)return denied(r);
-  modal('Who has looked at restricted reports',`<p class="info full">Newest first. This list is itself recorded when opened.</p><div class="scroll"><table><thead><tr><th>When</th><th>Who</th><th>What</th><th>Report</th></tr></thead><tbody>${r.log.map(x=>`<tr><td>${esc(String(x.at).slice(0,16).replace('T',' '))}</td><td>${esc(x.actor_name||'')}</td><td>${esc(x.action)}${x.detail?' · '+esc(x.detail):''}</td><td>${esc(x.report_ref||'')}</td></tr>`).join('')}</tbody></table></div>`);
+  if(!await page.open('restricted-log'))return true;
+  const r=await request({action:'sar_log'});if(r.denied)return denied(r,'restricted-log');
+  page.draw('restricted-log','','Who has looked at restricted reports',`<p class="info full">Newest first. This list is itself recorded when opened.</p><div class="scroll"><table><thead><tr><th>When</th><th>Who</th><th>What</th><th>Report</th></tr></thead><tbody>${r.log.map(x=>`<tr><td>${esc(String(x.at).slice(0,16).replace('T',' '))}</td><td>${esc(x.actor_name||'')}</td><td>${esc(x.action)}${x.detail?' · '+esc(x.detail):''}</td><td>${esc(x.report_ref||'')}</td></tr>`).join('')}</tbody></table></div>`);
   return true;
  }
  function annualPrepare(id){
@@ -56,9 +74,10 @@ export function createComplianceUI(ctx){
  }
  async function handle(action,id){
   if(action==='compliance-open'){await open();return true;}
-  if(action==='concern-new'){concernNew();return true;}
+  if(action==='concern-new'){await concernNew();return true;}
   if(action==='sar-list')return await list();
   if(action==='sar-read')return await read(id);
+  if(action==='sar-event'){event(id);return true;}
   if(action==='sar-log')return await log();
   if(action==='annual-prepare'){annualPrepare(id);return true;}
   if(action==='annual-submit'){annualSubmit(id);return true;}

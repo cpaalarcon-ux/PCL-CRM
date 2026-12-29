@@ -1,6 +1,7 @@
 // Step 8: Incoming Review and linked documents (the internal side). The rules live in the database
 // (20261109265000_incoming_review.sql) and the server (incoming-actions.ts); this file draws the screens and sends the requests.
 // Live WhatsApp and mailbox connections need outside accounts and are not part of this step: staff log a received file by hand.
+import {windowPages} from './staff-tool-pages.mjs?v=1';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const day=v=>v?String(v).slice(0,10):'';
 export const SOURCES=['WhatsApp','Email','Hand delivered','Post or courier'];
@@ -42,10 +43,11 @@ export function bannerText(counts){
  return `${n} incoming file${n===1?'':'s'} waiting${r?`, ${r} need${r===1?'s':''} a closer look`:''}`;
 }
 
-export function queueView({r,me,button,archived}){
+// page: the note and the buttons are in the page's own top, so they are left out here.
+export function queueView({r,me,button,archived,page=false}){
  const items=r.items||[],leader=leaderRole(me);
- let html=`<p class="info full">${esc(INCOMING_NOTE)}</p>`;
- html+=`<div class="actions full">${button('incoming-log','+ Log a received file','','class="primary"')} ${button('incoming-open','Waiting',archived?'':'',!archived?'class="primary"':'')} ${button('incoming-archived','Filed and archived','',archived?'class="primary"':'')} ${button('incoming-settings','Settings')}</div>`;
+ let html=page?'':`<p class="info full">${esc(INCOMING_NOTE)}</p>`;
+ if(!page)html+=`<div class="actions full">${button('incoming-log','+ Log a received file','','class="primary"')} ${button('incoming-open','Waiting',archived?'':'',!archived?'class="primary"':'')} ${button('incoming-archived','Filed and archived','',archived?'class="primary"':'')} ${button('incoming-settings','Settings')}</div>`;
  if(!archived)html+=`<p class="muted full">${esc(bannerText(r.counts))}.</p>`;
  if(!archived&&r.whatsapp?.length)html+=`<section class="card full"><h3>WhatsApp attachments awaiting retrieval</h3><p>These messages are recorded; the file must be retrieved before it can be reviewed or filed. Link and confirm the receiving client first. A Manager or Partner retrieves unclassified files; shared-client cases require manual handling.</p>${r.whatsapp.map(j=>`<div class="home-exception-row"><div><b>${esc(j.file_name||'WhatsApp attachment')}</b><small>${esc(j.client_name||'Client not confirmed')} · ${esc(day(j.created_at))}</small></div>${leader?button('incoming-whatsapp-import','Retrieve for review',j.message_id):''}</div>`).join('')}</section>`;
  if(!items.length)return html+`<p class="muted full">${archived?'Nothing has been filed or archived yet.':r.whatsapp?.length?'No other incoming files are waiting.':'No incoming files are waiting.'}</p>`;
@@ -102,19 +104,27 @@ export function linksView({links=[],document,button}){
 }
 
 export function createIncomingUI(ctx){
- const {$,field,select,form,modal,request,notice,button,area,today}=ctx,d=()=>ctx.data();
+ const {$,field,select,form,modal,request,notice,button,area,today}=ctx,d=()=>ctx.data(),page=ctx.page||windowPages(modal);
  let archivedView=false,cur=null,clients=null,options=null,linkDoc=null;
  const checkbox=(name,label,checked=false)=>`<label class="full"><input type="checkbox" name="${name}" value="true"${checked?' checked':''}> ${esc(label)}</label>`;
- const showQueue=async(archived=archivedView)=>{archivedView=archived;const r=await request({action:'incoming_list',archived});modal(archived?'Incoming files: filed and archived':'Incoming review',queueView({r,me:d().me,button,archived}));};
+ const showQueue=async(archived=archivedView)=>{
+  archivedView=archived;const key=archived?'incoming-filed':'incoming';
+  if(!await page.open(key))return;
+  const r=await request({action:'incoming_list',archived});
+  page.draw(key,'',archived?'Filed and archived files':'Incoming review',queueView({r,me:d().me,button,archived,page:!!ctx.page}),{
+   help:{steps:['Open a file and check who sent it.','Choose the client, then press Accept and link to file it.','A file that is not wanted is archived with a reason. Nothing is deleted.'],note:INCOMING_NOTE},
+   ...(ctx.page?{primaryHtml:archived?'':button('incoming-log','+ Log a received file','','class="primary"'),moreHtml:(archived?'':button('incoming-archived','Filed and archived'))+button('incoming-settings','Settings')}:{})});
+ };
  const loadClients=async()=>{if(!clients)clients=(await request({action:'incoming_clients'})).clients||[];return clients;};
  const showItem=async id=>{
+  if(!await page.open('incoming-file',id))return;
   const r=await request({action:'incoming_list',archived:false}),a=await request({action:'incoming_list',archived:true});
   const item=[...(r.items||[]),...(a.items||[])].find(x=>x.item_id===id);
   if(!item){notice('That incoming file is no longer available to you.',true);return showQueue();}
   cur=item;
   const waiting=['Received','Needs Review'].includes(item.status);
   const cand=waiting&&['No match','Several matches'].includes(item.match_result)?(await request({action:'incoming_candidates',item_id:id})).candidates:[];
-  modal('Incoming file · '+item.subject,itemView({item,candidates:cand,clients:waiting?await loadClients():[],me:d().me,button}));
+  page.draw('incoming-file',id,'Incoming file · '+item.subject,itemView({item,candidates:cand,clients:waiting?await loadClients():[],me:d().me,button}));
  };
  const send=(title,body,action,extra,label='Save',after)=>modal(title,form(body,label),f=>request({action,...extra,...Object.fromEntries(f)}),after||(()=>showItem(cur.item_id)));
  function logForm(){
@@ -179,18 +189,27 @@ export function createIncomingUI(ctx){
   const show=()=>{const k=fm.elements.kind.value;for(const [n,when] of [['communication_id','communication'],['project_id','project'],['task_id','task'],['kra_case_id','kra_case'],['period_start','period'],['period_end','period']]){const l=fm.elements[n].closest('label');if(l)l.hidden=k!==when;}};
   fm.elements.kind.addEventListener('change',show);show();
  }
+ const timelineNote='<p class="muted full">Emails, WhatsApp messages, letters, calls, meetings and notes, with the documents that came with them or were filed for the client. You see only what your role allows.</p>';
+ // The client can be changed on the page itself, so looking at several clients needs no way back.
+ const clientPicker=(list,chosen='')=>`<form class="filters" data-timeline-search>${select('client_id','Client *',list.map(c=>[c.client_id,c.company_name]),chosen,'Choose…')}<button type="submit" class="primary">Open the timeline</button></form>`;
+ function bindPicker(host){
+  const pick=host?.querySelector('[data-timeline-search]');if(!pick)return;
+  pick.onsubmit=e=>{e.preventDefault();const id=pick.elements.client_id.value;if(!id){notice('Choose a client first.',true);return;}showTimeline(id).catch(error=>notice(error.message,true));};
+ }
  async function showTimeline(clientId){
-  const r=await request({action:'client_timeline',client_id:clientId});
-  modal('Client timeline',`<p class="muted full">Emails, WhatsApp messages, letters, calls, meetings and notes, with the documents that came with them or were filed for the client. You see only what your role allows.</p>`+timelineView({events:r.events,button}));
+  if(!await page.open('client-timeline',clientId))return;
+  const [r,list]=await Promise.all([request({action:'client_timeline',client_id:clientId}),ctx.page?loadClients():[]]),name=list.find(c=>c.client_id===clientId)?.company_name;
+  bindPicker(page.draw('client-timeline',clientId,'Client timeline'+(name?' · '+name:''),(ctx.page?clientPicker(list,clientId):'')+timelineNote+timelineView({events:r.events,button})));
  }
  async function pickTimeline(){
-  const list=await loadClients();
-  modal('Client timeline',form(select('client_id','Client *',list.map(c=>[c.client_id,c.company_name]),'','Choose…'),'Open the timeline'),f=>Promise.resolve(Object.fromEntries(f)),r=>showTimeline(r.client_id));
+  if(!await page.open('timeline'))return;
+  bindPicker(page.draw('timeline','','Client timeline',clientPicker(await loadClients())+timelineNote));
  }
  async function settings(){
+  if(!await page.open('incoming-settings'))return;
   const r=await request({action:'incoming_settings_read'}),partner=d().me?.category_code==='PARTNER';
   cur={...(cur||{}),settings:r.settings};
-  modal('Incoming review settings',`<p class="info full">${esc(INCOMING_NOTE)}</p><div class="scroll full"><table id="incomingSettings"><thead><tr><th>Setting</th><th>Value</th><th>Status</th><th></th></tr></thead><tbody>${(r.settings||[]).map(s=>`<tr><td>${esc(s.label)}</td><td>${esc(settingValue(s))}</td><td>${badge(settingStatus(s),s.rule_status==='Confirmed'?'ok':'warn')}${s.source_note?'<br><small>'+esc(s.source_note)+'</small>':''}</td><td>${partner?button('incoming-setting-set','Change',s.setting_key)+(s.rule_status==='Suggested'?' '+button('incoming-setting-confirm','Confirm',s.setting_key):''):''}</td></tr>`).join('')}</tbody></table></div><p class="muted full">${partner?'Changing a value withdraws any confirmation. Confirming needs a written source.':'Only a Partner can change or confirm these.'} The Forensic level is not offered until the forensic file exists.</p><div class="actions full">${button('incoming-open','Back to the queue')}</div>`);
+  page.draw('incoming-settings','','Incoming review settings',`<p class="info full">${esc(INCOMING_NOTE)}</p><div class="scroll full"><table id="incomingSettings"><thead><tr><th>Setting</th><th>Value</th><th>Status</th><th></th></tr></thead><tbody>${(r.settings||[]).map(s=>`<tr><td>${esc(s.label)}</td><td>${esc(settingValue(s))}</td><td>${badge(settingStatus(s),s.rule_status==='Confirmed'?'ok':'warn')}${s.source_note?'<br><small>'+esc(s.source_note)+'</small>':''}</td><td>${partner?button('incoming-setting-set','Change',s.setting_key)+(s.rule_status==='Suggested'?' '+button('incoming-setting-confirm','Confirm',s.setting_key):''):''}</td></tr>`).join('')}</tbody></table></div><p class="muted full">${partner?'Changing a value withdraws any confirmation. Confirming needs a written source.':'Only a Partner can change or confirm these.'} The Forensic level is not offered until the forensic file exists.</p><div class="actions full">${button('incoming-open','Back to the queue')}</div>`);
  }
  const SETTING_CHOICES={accept_min_role:['SUPERVISOR','MANAGER','PARTNER'],restricted_min_role:['MANAGER','PARTNER'],kyc_route:['LEADERS_ONLY','SAME_QUEUE']};
  async function handle(action,id){
