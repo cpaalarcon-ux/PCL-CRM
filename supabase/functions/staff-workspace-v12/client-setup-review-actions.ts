@@ -1,4 +1,5 @@
 import {fail,uuid,text} from './validation.mjs';
+import {setupReviewEvidenceAction} from './setup-review-evidence-actions.mjs';
 import {mandatoryState,buildClientTasks,clientConfigurationItems,TASK_ORDER} from './client-setup-tasks-rules.mjs';
 import {clientReadiness} from './work-ready-rules.mjs';
 import {today} from './suite-actions.ts';
@@ -49,6 +50,7 @@ async function readClient(tx:any,cid:string){
 }
 
 export async function clientSetupReviewAction(tx:any,a:any,p:any):Promise<any>{
+ if(String(p.action||'').startsWith('client_setup_evidence_'))return setupReviewEvidenceAction(tx,a,p);
  if(!ACTIONS.includes(p.action))return undefined;
  if(['INTERN','ADMIN'].includes(a.category_code))fail(403,'Client set-up review is kept by staff with client access.');
 
@@ -253,3 +255,4 @@ export async function clientSetupReviewAction(tx:any,a:any,p:any):Promise<any>{
  }
  return undefined;
 }
+

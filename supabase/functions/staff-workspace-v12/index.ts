@@ -125,6 +125,7 @@ import {clientMasterAction} from './client-master-actions.ts';
 import {amlAction} from './aml-actions.ts';
 import {clientSetupAssignmentAction} from './client-setup-assignment-actions.ts';
 import {clientSetupReviewAction} from './client-setup-review-actions.ts';
+import {REQUEST_MAX,requestTooLarge} from './request-size.mjs';
 import {readinessQueueAction,readinessWorkbook} from './readiness-queue-actions.ts';
 import {clientChoicesAction} from './client-choices-actions.ts';
 import {bulkSetupAction} from './bulk-setup-actions.ts';
@@ -1422,9 +1423,9 @@ Deno.serve(async(req:Request)=>{
    if(req.headers.get('x-erp-upload-kind')==='master') {const form=await req.formData(),dataset=String(form.get('dataset')||''),area=dataset==='Staff'?'staff_access':'clients';const result=await scoped(id,async(tx,a)=>{await requireStaffArea(tx,a,area);await requireActionRight(tx,a,{action:dataset==='Staff'?'master_staff_import':'client_master_import'});return masterImport(tx,a,form);});return new Response(JSON.stringify(result),{headers});}
    const result=await upload(req,id);return new Response(JSON.stringify(result),{headers});
   }
-  const body=await req.text();if(body.length>60000)fail(413,'The request is too large.');
+  const body=await req.text();if(body.length>REQUEST_MAX)fail(413,'The request is too large.');
   let p;try{p=JSON.parse(body);}catch{fail(400,'Invalid request.');}if(!p||typeof p!=='object')fail(400,'Invalid request.');
-  if(body.length>30000&&p.action!=='settings_approval_batch_approve')fail(413,'The request is too large.');
+  if(requestTooLarge(body.length,p.action))fail(413,'The request is too large.');
   if(WORKSPACE_TRACE_STAGING){
    const traceAction=workspaceTraceAction(p);
    try{if(traceAction){trace=createWorkspaceReadTrace(traceAction,{started:requestStarted});trace.record('rate_limit',rateMs,true);headers['X-PCL-UAT-Trace']=trace.id;}}catch{/* diagnostics only */}
