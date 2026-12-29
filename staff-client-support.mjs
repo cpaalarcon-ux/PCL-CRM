@@ -46,7 +46,7 @@ export function createClientSupportUI(ctx){
  function view(){
   if(!loaded){queueMicrotask(load);return '<p class="muted">Loading client support tickets…</p>';}
   const me=d().me;
-  return `<div class="section-head"><p>Requests clients make of the firm. This is separate from the Staff Support tab, which is for staff IT and system requests.</p>${['INTERN','ADMIN'].includes(me.category_code)?'':button('csup-new','+ New client ticket','','class="primary"')}</div>${ticketsView({tickets,me,button})}${physical.view()}${servicesView({services,me,button})}`;
+  return `<div class="section-head"><p class="muted">Requests clients make of the firm. Staff IT and system requests go to Staff support.</p>${['INTERN','ADMIN'].includes(me.category_code)?'':button('csup-new','+ New client ticket','','class="primary"')}</div>${ticketsView({tickets,me,button})}${physical.view()}${servicesView({services,me,button})}`;
  }
  const refresh=async()=>{loaded=false;await Promise.all([load(),physical.refresh()]);};
  const placeOptions=()=>{

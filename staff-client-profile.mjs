@@ -1,5 +1,6 @@
 // Client profile tabs reuse scoped workspace records. Credential details are fetched only when KRA access opens.
 import {workspaceHeader} from './staff-workspace-header.mjs?v=20261119-nav-v1';
+import {pageFrame} from './staff-page-frame.mjs?v=20261227-r3';
 import {docRequestShell} from './staff-doc-requests.mjs?v=20261109-dr-v1';
 import {lifecycleBar,routingCard,lifecycleBadge,commAccessCard,commExternalAllowed} from './staff-client-lifecycle.mjs?v=20261109-ptm-v1&rev=20261119-nav&status=20261127-v1';
 import {clientSpine,spineHtml} from './staff-setup-spine.mjs?v=20261118-ready-v1';
@@ -79,7 +80,7 @@ export function clientProfile(ctx){
     <section class="card section-space" id="clientDueCard"><h3>What is due and our work</h3><p>${projectsOpen.length} open project${projectsOpen.length===1?'':'s'} · ${openTasks.length} open task${openTasks.length===1?'':'s'}</p>
      ${dueSoon.length?`<div class="scroll"><table><thead><tr><th>Due</th><th>Task</th><th>Person</th></tr></thead><tbody>${dueSoon.map(t=>`<tr><td>${String(t.due_at).slice(0,10)<today?'<span class="missing">Overdue</span> ':''}${esc(shortDate(t.due_at))}</td><td>${btn(`data-open-task="${esc(t.task_id)}"`,t.task_name,'link')}</td><td>${esc(staffName(t.assigned_to))}</td></tr>`).join('')}</tbody></table></div>`:'<p class="empty">Nothing due in the next 30 days.</p>'}
      ${btn('data-cprofile-tab="projects"','Open Work')}</section>
-   </div>${leader?`<div class="actions section-space">${btn(`data-client="${id}"`,'Edit client details')}${btn(`data-setup-guide="${id}"`,'Continue set-up','primary')}${btn(`data-client-accounts="${id}"`,'Client accounts')}</div>`:''}${host('glance')}`;
+   </div>${host('glance')}`;
   },
   contacts:()=>{
    if(register)return profileRegisterPage();
@@ -138,9 +139,12 @@ export function clientProfile(ctx){
  const groups=PROFILE_GROUPS.map(([g,l,keys])=>[g,l,keys.filter(k=>shown.some(([s])=>s===k))]).filter(([,,keys])=>keys.length),curGroup=groupOf(cur),inGroup=(groups.find(([g])=>g===curGroup)?.[2]||[]);
  const label=k=>shown.find(([s])=>s===k)?.[1]||k;
  const tabs=`<div class="tabs" role="tablist" aria-label="Client file sections">${groups.map(([g,l,keys])=>`<button type="button" role="tab" id="cptab-${g}" aria-selected="${g===curGroup}" aria-controls="cppane" data-cprofile-tab="${keys[0]}" data-cprofile-group="${g}" class="${g===curGroup?'on':''}">${esc(l)}</button>`).join('')}</div>${inGroup.length>1?`<div class="subtabs actions" role="group" aria-label="${esc(groups.find(([g])=>g===curGroup)[1])} sections">${inGroup.map(k=>`<button type="button" data-cprofile-tab="${k}" class="${k===cur?'on':'secondary'}"${k===cur?' aria-current="true"':''}>${esc(label(k))}</button>`).join('')}</div>`:''}`;
- return `<div class="workspace-breadcrumb" role="navigation" aria-label="Client breadcrumb"><a href="#view=clients" data-workspace-view="clients">Clients</a><span aria-hidden="true">/</span><span aria-current="page">${esc(c.company_name)}</span></div>
- ${workspaceHeader({client:c.company_name,status:status?.label||'',esc})}
- <section class="card client-profile" aria-labelledby="clientProfileTitle"><div class="section-head"><div><span class="eyebrow">CLIENT FILE</span><h2 id="clientProfileTitle" tabindex="-1">${esc(c.company_name)}</h2>${seen?`<p class="muted">${esc([c.kra_pin||'KRA PIN missing',structureLabel?structureLabel(c,esc).replace(/<[^>]*>/g,''):'',c.year_end_month&&c.year_end_day?'Year end '+String(c.year_end_day).padStart(2,'0')+'/'+String(c.year_end_month).padStart(2,'0'):'',c.owner_staff_id?'Client owner '+staffName(c.owner_staff_id):''].filter(Boolean).join(' · '))}</p>`:''}</div>${(()=>{const comp=register?.result?.kyc_check||(suite.compliance||[]).find(x=>x.client_id===c.client_id);
- const pending=register&&!register.result;
- return `<button type="button" class="badge ${comp?.verified_at?'good':'warn'}" data-cprofile-tab="documents">${comp?.verified_at?'KYC verified':pending?'KYC status':'KYC not verified'}</button>`;})()}${status?`<span class="badge ${esc(status.tone)}" data-client-status="${id}"${status.reasons?.length?` title="${esc(status.reasons.join('. '))}"`:''}>${esc(status.label)}</span>`:''}${lifecycleBadge(c,esc)}</div>${leader?lifecycleBar(c,ctx.category,esc,shortDate):''}${tabs}<div id="cppane" role="tabpanel" aria-labelledby="cptab-${curGroup}" data-section="${cur}" class="section-space">${pane}</div></section>`;
+ // The same page top as a project: the trail and Back come from the page shell; workspaceHeader is the line that stays in view while the page is scrolled.
+ const comp=register?.result?.kyc_check||(suite.compliance||[]).find(x=>x.client_id===c.client_id),pending=register&&!register.result;
+ const notes=`<button type="button" class="badge ${comp?.verified_at?'good':'warn'}" data-cprofile-tab="documents">${comp?.verified_at?'KYC verified':pending?'KYC status':'KYC not verified'}</button>${status?`<span class="badge ${esc(status.tone)}" data-client-status="${id}"${status.reasons?.length?` title="${esc(status.reasons.join('. '))}"`:''}>${esc(status.label)}</span>`:''}${lifecycleBadge(c,esc)}`;
+ const facts=seen?[c.kra_pin||'KRA PIN missing',structureLabel?structureLabel(c,esc).replace(/<[^>]*>/g,''):'',c.year_end_month&&c.year_end_day?'Year end '+String(c.year_end_day).padStart(2,'0')+'/'+String(c.year_end_month).padStart(2,'0'):'',c.owner_staff_id?'Client owner '+staffName(c.owner_staff_id):''].filter(Boolean).join(' · '):'';
+ return `${workspaceHeader({client:c.company_name,status:status?.label||'',esc})}
+ <section class="card client-profile" aria-labelledby="clientProfileTitle">${pageFrame({title:c.company_name,titleId:'clientProfileTitle',noteHtml:notes,summary:facts,esc,
+  ...(leader?{primary:{label:'Continue set-up',data:{'data-setup-guide':c.client_id}},more:[{label:'Edit client details',data:{'data-client':c.client_id}},{label:'Client accounts',data:{'data-client-accounts':c.client_id}}]}:{}),
+  help:{steps:['Overview shows who the client is and what is due.','Know your client holds contacts, KYC evidence and the AML record.','Set-up holds the client year, the accounts and the tax profile.','Work lists the projects and open tasks. Activity lists messages and changes.']}})}${leader?lifecycleBar(c,ctx.category,esc,shortDate):''}${tabs}<div id="cppane" role="tabpanel" aria-labelledby="cptab-${curGroup}" data-section="${cur}" class="section-space">${pane}</div></section>`;
 }

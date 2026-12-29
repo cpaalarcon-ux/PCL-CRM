@@ -8,7 +8,7 @@ import {canUseAction} from './staff-action-rights.mjs?v=20261227-followup&vat=2&
 import {formatDay} from './invoice-narration.mjs?v=20261107-annualpack-v3';
 import {createInvoiceForm} from './staff-invoice-form.mjs?v=20261227-copy';
 import {createClientAccountsUI,METHODS as PAYMENT_METHODS} from './staff-client-accounts.mjs?v=20261227-followup&groups=1';
-import {siblingTabs} from './staff-section-front.mjs?v=20261228-v1';
+import {siblingTabs,listFrame,listLabel} from './staff-section-front.mjs?v=20261228-v1';
 import {createBillingOfficeUI,OFFICE_TABS} from './staff-billing-office.mjs?v=20261227-followup&groups=1';
 import {exceptionsNotice} from './staff-client-choices.mjs?v=20261116-choices-v1';
 import {configureLinksHtml} from './staff-configure-links.mjs?v=20261117-links-v1';
@@ -255,7 +255,11 @@ export function createSuiteUI(ctx){
  const paymentTabs={'Receipts':'receipts','Advances received':'advances','Refunds and transfers':'advance_movements'};
  let paymentTab='Receipts',financeScope=null;
  // Opened from the section's front page, a list shows only the tabs of its own group. One client's or project's billing has no front page, so it keeps them all.
- const financeTabs=allowed=>{const shown=financeScope?allowed:siblingTabs('finance',financeTab,allowed);return shown.length>1?tabs('finance-tab',shown,financeTab):'';};
+ // A tab, the page title and the front page use one name for one list.
+ const tabNames=(view,list)=>Object.fromEntries(list.map(t=>[t,listLabel(view,t)||t]));
+ // The top of every finance list: its own name, the firm it covers, one main button and a More menu.
+ const financeHead=(firm,{primary='',more='',note=''}={})=>listFrame('finance',financeTab,{title:NAV_NAMES.finance,esc,summary:`KES · ${firm?firmName(firm):'All firms you can see'}${note}`,primaryHtml:primary,moreHtml:more});
+ const financeTabs=allowed=>{const shown=financeScope?allowed:siblingTabs('finance',financeTab,allowed);return shown.length>1?tabs('finance-tab',shown,financeTab,tabNames('finance',shown)):'';};
  const financeRegisterKey=()=>financeTab==='Payments'?paymentTabs[paymentTab]:financeRegisterKeys[financeTab];
  let invoiceRegister=null,priorDetail=null,legacyFinanceLoading=null;
  function invoiceRegisterState(){
@@ -280,8 +284,8 @@ export function createSuiteUI(ctx){
    button(row.historical?'prior-invoice-page-open':'invoice-view','Open',row.id)
   ]}));
   const range=page?.rows.length?`${page.page*page.page_size+1}–${page.page*page.page_size+page.rows.length}`:'0';
-  return `<section class="card finance-area" data-invoice-register><div class="section-head"><div><h2>${esc(NAV_NAMES.finance)}</h2><p class="muted">KES · ${state.firm?esc(firmName(state.firm)):'All firms you can see'}</p></div>${primary}</div>
-   ${page?financeKpis([],[],[],[],page.summary):''}${financeTabs(tabsAllowed)}
+  return `<section class="card finance-area" data-invoice-register>${financeHead(state.firm,{primary})}
+   ${financeTabs(tabsAllowed)}${page?financeKpis([],[],[],[],page.summary):''}
    <form class="filters" data-invoice-register-search><label>Search invoices<input type="search" name="query" value="${esc(state.query)}" maxlength="150" placeholder="Invoice number, client or reference"></label><button type="submit">Search</button></form>
    ${state.error?`<p role="alert">${esc(state.error)}</p>${button('invoice-register-retry','Retry')}`:page?listTable(['Invoice','Client / firm','Date','Total','Balance','Status',''],rows,'No matching invoices.')
     +`<div class="actions" aria-label="Invoice pages"><span>${range} of ${page.total} invoices</span>${button('invoice-register-page','Previous page',page.page-1,page.page===0?'disabled':'')}${button('invoice-register-page','Next page',page.page+1,page.has_more?'':'disabled')}</div>`:'<p role="status">Loading invoices…</p>'}</section>`;
@@ -324,11 +328,12 @@ export function createSuiteUI(ctx){
   ]);
   const {heads,cells}=layouts.get(state.register);
   const primary=!state.scope&&state.register==='recurring_fees'&&partner()?button('fee-new','+ Set up recurring fee','','class="primary"')
-   :!state.scope&&financeTab==='Payments'&&financeWrite()?button('advance-new','Record advance for a project')+button('acct-receive','+ Receive money','','class="primary"')
-   :!state.scope&&state.register==='project_budgets'?button('wip','Open profitability report')+(partner()?button('budget','+ Add fee / budget version','','class="primary"'):''):'';
+   :!state.scope&&financeTab==='Payments'&&financeWrite()?button('acct-receive','+ Receive money','','class="primary"')
+   :!state.scope&&state.register==='project_budgets'&&partner()?button('budget','+ Add fee / budget version','','class="primary"'):'';
+  const more=state.scope?'':financeTab==='Payments'&&financeWrite()?button('advance-new','Record advance for a project'):state.register==='project_budgets'?button('wip','Open profitability report'):'';
   const range=page?.rows.length?`${page.page*page.page_size+1}–${page.page*page.page_size+page.rows.length}`:'0';
   return `<section class="card finance-area" data-invoice-register data-finance-register="${esc(state.register)}">
-   <div class="section-head"><div><h2>${esc(NAV_NAMES.finance)}</h2><p class="muted">KES · ${state.firm?esc(firmName(state.firm)):'All firms you can see'}</p></div>${primary}</div>
+   ${financeHead(state.firm,{primary,more})}
    ${financeTabs(tabsAllowed)}${financeTab==='Payments'?tabs('finance-payment-tab',Object.keys(paymentTabs),paymentTab):''}
    <form class="filters" data-invoice-register-search><label>Search ${esc(financeTab.toLowerCase())}<input type="search" name="query" value="${esc(state.query)}" maxlength="150"></label><button type="submit">Search</button></form>
    ${state.error?`<p role="alert">${esc(state.error)}</p>${button('invoice-register-retry','Retry')}`:page?
@@ -368,7 +373,7 @@ export function createSuiteUI(ctx){
   if(financeRegisterKey()&&ctx.readFinanceInvoicePage&&Array.isArray(d().workspace_sections))return financeTab==='Invoices'?invoiceRegisterHtml(tabsAllowed):otherFinanceRegisterHtml(tabsAllowed);
   const hasFinancialRecords=['Invoices','Credit notes','Payments','Recurring fees'].includes(financeTab);
   if(hasFinancialRecords&&Array.isArray(d().workspace_sections)&&!d().workspace_sections.includes('finance_registers')){
-   return `<section class="card finance-area"><h2>${esc(NAV_NAMES.finance)}</h2>${financeTabs(tabsAllowed)}<p data-finance-register-loading role="status">Loading finance register…</p></section>`;
+   return `<section class="card finance-area">${financeHead(ctx.firm())}${financeTabs(tabsAllowed)}<p data-finance-register-loading role="status">Loading finance register…</p></section>`;
   }
   if(['Invoices','Credit notes','Payments'].includes(financeTab))loadPrior();
   const firm=ctx.firm(),invoices=s().invoices.filter(i=>(!firm||i.firm_id===firm)&&inScope(i));
@@ -409,7 +414,7 @@ export function createSuiteUI(ctx){
   if(financeTab==='Petty cash')body=intro('Petty cash floats, costs paid for clients and the firm, and top-ups. A float is a fixed amount; its balance is that amount less approved costs plus approved top-ups. A Partner approves each cost and each top-up. This is a register: nothing is posted to a ledger.')+`<div class="actions">${button('petty-cash','Open petty cash','','class="primary"')}</div>`;
   if(financeTab==='Budgets & WIP'){primary=!scope&&partner()?button('budget','+ Add fee / budget version','','class="primary"'):'';body=intro('Approved time is costed using the staff rate applicable on the work date. Missing rates are shown as incomplete. Remaining agreed fees are shown separately from costs.')+`<div class="actions">${!scope?button('wip','Open profitability report'):''}</div>`+table(['Project','Effective date','Agreed fee','Budget hours','Budget cost','Billing'],s().budgets.filter(b=>inScope(b)&&ctx.filtered().projects.some(p=>p.project_id===b.project_id)).map(b=>[esc(projectName(b.project_id)),shortDate(b.effective_from),money(b.agreed_fee),esc(b.budgeted_hours),money(b.budgeted_cost),button('task-billing','Billed by task',b.project_id)]));}
   const kpis=['Invoices','Credit notes','Payments'].includes(financeTab)&&tabsAllowed.includes('Invoices')?financeKpis(invoices,payments,creditNotes,priorInvoices):'';
-  return `<section class="card finance-area"><div class="section-head"><div><h2>${esc(NAV_NAMES.finance)}</h2><p class="muted">KES · ${firm?esc(firmName(firm)):'All firms you can see'}${priorLoading?' · loading previous-system billing…':''}</p></div><div class="actions">${primary}</div></div>${kpis}${financeTabs(tabsAllowed)}${body}</section>`;
+  return `<section class="card finance-area">${financeHead(firm,{primary,note:priorLoading?' · loading previous-system billing…':''})}${financeTabs(tabsAllowed)}${kpis}${body}</section>`;
  }
  const followups=createFollowupsUI({esc,request,firm:ctx.firm,scope:()=>d().access_context||d(),today,openTask:ctx.openTask,openMessage:ctx.openMessage,
   openCorrespondence:openReference,openTicket:clientSupport.openTicket,createFromMessage:ctx.createFromMessage});
@@ -455,13 +460,15 @@ export function createSuiteUI(ctx){
  function communications(){
   const role=d().me.category_code,intern=role==='INTERN';
   const allowed=canUseAction(d().me.restricted_rights,{action:'communication_followup_list'});
-  if(role==='ADMIN')return `<section class="card"><div class="section-head"><div><h2>PCL Messenger</h2><p class="muted">Manage staff group membership.</p></div><button type="button" class="primary" data-messenger-open>Open PCL Messenger</button></div></section>`;
+  if(role==='ADMIN')return `<section class="card">${pageFrame({title:'PCL Messenger',summary:'Manage staff group membership.',primary:{label:'Open PCL Messenger',data:{'data-messenger-open':''}},esc})}</section>`;
   const sections=intern?['Staff Support']:['My Follow-ups','Client Inbox','Client Correspondence','Letters','Client Requests','Staff Support'].filter(tab=>tab!=='My Follow-ups'||allowed);
   if(!sections.includes(commsTab))commsTab=sections[0];
-  const action=commsTab==='Client Correspondence'?button('communication-new','Log communication','','class="primary"'):'';
-  const header=`<div class="section-head"><h2>${esc(NAV_NAMES.communications)}</h2><div class="actions">${action}<button type="button" data-messenger-open>Open PCL Messenger</button></div></div>${tabs('comms-tab',intern?sections:siblingTabs('communications',commsTab,sections),commsTab)}`;
+  const action=commsTab==='Client Correspondence'?button('communication-new','Log communication','','class="primary"')
+   :commsTab==='Client Inbox'?button('client-inbox-open','Open Client Inbox','','class="primary"'):commsTab==='Staff Support'?button('ticket-new','+ New ticket','','class="primary"'):'';
+  const shownTabs=intern?sections:siblingTabs('communications',commsTab,sections);
+  const header=`${listFrame('communications',commsTab,{title:NAV_NAMES.communications,esc,primaryHtml:action,moreHtml:'<button type="button" data-messenger-open>Open PCL Messenger</button>'})}${shownTabs.length>1?tabs('comms-tab',shownTabs,commsTab,tabNames('communications',shownTabs)):''}`;
   if(commsTab==='My Follow-ups')return `<section class="card">${header}${followups.view()}</section>`;
-  if(commsTab==='Client Inbox')return `<section class="card">${header}<div class="info"><b>Client Inbox</b><p>WhatsApp, Facebook and Instagram client messages are handled separately from internal staff chats. Access is granted by account and staff member. Open the inbox to read or reply on accounts assigned to you.</p></div><div class="actions">${button('client-inbox-open','Open Client Inbox','','class="primary"')}</div><p class="muted">Google Workspace / Gmail will be connected later. X direct messages remain unavailable until the firm authorizes an X developer connection.</p></section>`;
+  if(commsTab==='Client Inbox')return `<section class="card">${header}<div class="info"><p>WhatsApp, Facebook and Instagram client messages are handled separately from internal staff chats. Access is granted by account and staff member. Open the inbox to read or reply on accounts assigned to you.</p></div><p class="muted">Google Workspace / Gmail will be connected later. X direct messages remain unavailable until the firm authorizes an X developer connection.</p></section>`;
   if(commsTab==='Letters')return `<section class="card">${header}${lettersUI?lettersUI.view():'<div data-official-letters><p role="status">Loading letters…</p></div>'}</section>`;
   if(commsTab==='Client Requests')return `<section class="card">${header}${clientSupport.view()}</section>`;
   const state=ctx.readCommunicationPage&&Array.isArray(d().workspace_sections)?getCommunicationPage():null;
@@ -474,15 +481,16 @@ export function createSuiteUI(ctx){
   const list=state?.result.rows||s().communications.filter(c=>!ctx.firm()||c.firm_id===ctx.firm());
   return `<section class="card" ${paged}>${header}${search}<p class="muted">Record calls, emails, meetings, visits and letters you receive. Logging a communication does not send an email. Prepare outgoing letters in Letters. Open a record to review its details.</p>${editor()?button('incoming-timeline-pick','Client timeline'):''}${table(['Date / reference','Client / firm','Subject / purpose','Follow-up','Status','Action'],list.map(c=>[`${shortDate(c.communication_date)}<small>${esc(c.reference)}${c.channel!=='Letter'?' · '+esc(c.channel)+(c.direction?' ('+esc(c.direction.toLowerCase())+')':''):''}</small>`,`${esc(clientName(c.client_id))}<small>${esc(firmName(c.firm_id))}</small>`,`${esc(c.subject)}<small>${esc(c.purpose)}</small>`,shortDate(c.followup_date),badge(c.status),button('communication-view','Open record',c.communication_id)+button('communication-edit','Edit',c.communication_id)]),'Status')}${!list.length?empty('No communications yet. Log a client call, email or meeting.'):''}${pagination}</section>`;
  }
- function support(rows=s().tickets){return `<div class="section-head"><p>Raise an internal support request and track its first-response deadline. Notifications remain inside the ERP.</p>${button('ticket-new','+ New ticket')}</div>${table(['Ticket','Subject','Assigned to','Priority / response due','Status','Action'],rows.map(t=>[esc('ALC-'+t.ticket_number),esc(t.subject),esc(staffName(t.assigned_to)),`${badge(t.priority)}<small>${new Date(t.sla_due_at).toLocaleString('en-GB',{timeZone:'Africa/Nairobi'})}</small>${!t.first_response_at&&new Date(t.sla_due_at)<new Date()?'<span class="missing">Response overdue</span>':''}`,badge(t.status),button('ticket','Open',t.ticket_id)]))}`;}
- function adminSettings(){return `<section class="card"><div class="section-head"><h2>System settings</h2></div><p class="muted">A System Administrator keeps the application lists and reference material up to date. You do not see or change client records, and you cannot approve anything. Tax rules, chart of accounts changes and release decisions stay with Managers and Partners.</p><div class="actions"><button type="button" data-v6="sector">+ Add sector</button>${button('references','Private reference documents')}${button('release-read','Go-live readiness (read only)')}</div></section><section class="card section-space"><h3>Sectors</h3>${(d().sectors||[]).map(x=>`<span class="badge">${esc(x.name)}</span>`).join(' ')||empty('No sectors yet.')}</section>`;}
+ function support(rows=s().tickets){return `<p class="muted">Raise an internal support request and track its first-response deadline. Notifications remain inside the ERP.</p>${table(['Ticket','Subject','Assigned to','Priority / response due','Status','Action'],rows.map(t=>[esc('ALC-'+t.ticket_number),esc(t.subject),esc(staffName(t.assigned_to)),`${badge(t.priority)}<small>${new Date(t.sla_due_at).toLocaleString('en-GB',{timeZone:'Africa/Nairobi'})}</small>${!t.first_response_at&&new Date(t.sla_due_at)<new Date()?'<span class="missing">Response overdue</span>':''}`,badge(t.status),button('ticket','Open',t.ticket_id)]))}`;}
+ function adminSettings(){return `<section class="card">${pageFrame({title:NAV_NAMES.firms,esc})}<p class="muted">A System Administrator keeps the application lists and reference material up to date. You do not see or change client records, and you cannot approve anything. Tax rules, chart of accounts changes and release decisions stay with Managers and Partners.</p><div class="actions"><button type="button" data-v6="sector">+ Add sector</button>${button('references','Private reference documents')}${button('release-read','Go-live readiness (read only)')}</div></section><section class="card section-space"><h3>Sectors</h3>${(d().sectors||[]).map(x=>`<span class="badge">${esc(x.name)}</span>`).join(' ')||empty('No sectors yet.')}</section>`;}
  // Settings holds only what applies to the whole firm or the whole ERP: six groups, one line per setting.
  function setSettingsTab(code,item=''){settingsTab=resolveTab(code);settingsItem=Object.hasOwn(PAGE_TITLES,item)&&tabForCard(item)===settingsTab?item:'';settingsQuery='';}
  const leadOnly=()=>['PARTNER','MANAGER'].includes(d().me.category_code);
  const openPage=id=>`<button type="button" data-suite="settings-item" data-id="${id}">Open</button>`;
  // pages: screens drawn by the page shell (holidays, policies, what Healthy means). goLive: its own card, with its own button.
+ const settingsHead=()=>pageFrame({title:NAV_NAMES.firms,esc,help:{steps:['Choose a group on the left, or type a word in Find a setting.','Press Open beside a setting to read or change it.'],note:'Settings holds what applies to the whole firm. A change to an approved rule starts a new draft, which a different person approves.'}});
  function settings({pages={},goLive=()=>''}={}){if(d().me.category_code==='ADMIN')return adminSettings();
-  if(frame.open())return frame.bar()+frame.page();
+  const head=settingsHead();if(frame.open())return head+frame.bar()+frame.page();
   const lead=leadOnly(),boss=partner(),firms=d().firms,pending=(d().policies||[]).filter(p=>p.status!=='Signed_Off').length;
   const line=(id,title,purpose,{actions=openPage(id),state=settingsHub.state(CARD_HUB_KEY[id]),audience=''}={})=>settingsCard({id,title,purpose,audience,state,actions});
   const open=(action)=>button(action,'Open');
@@ -514,7 +522,7 @@ export function createSuiteUI(ctx){
    auditRulesCard:()=>auditRules.view(),taxRatesCard:()=>taxConfig.rates(),billingSettingsCard:()=>office.settingsPage(),
    staffRatesCard:()=>`<section class="card"><div class="section-head"><h2>Staff cost and billing rates</h2>${button('staff-rate','+ Add rate period')}</div>${table(['Staff','Effective dates','Cost / hour','Billable / hour'],s().staff_rates.map(r=>[esc(staffName(r.staff_id)),`${shortDate(r.effective_from)} – ${shortDate(r.effective_to)}`,money(r.cost_rate),money(r.billable_rate)]))}</section>`};
   const shown=settingsRowsNow.find(p=>p.id===settingsItem&&p.tab===settingsTab);
-  return frame.bar()+layoutView({active:settingsTab,rows:settingsRowsNow,page:shown?{html:screens[shown.id]?.()||''}:null,query:settingsQuery,elsewhere:elsewhereRows(d().me.category_code),button});}
+  return head+frame.bar()+layoutView({active:settingsTab,rows:settingsRowsNow,page:shown?{html:screens[shown.id]?.()||''}:null,query:settingsQuery,elsewhere:elsewhereRows(d().me.category_code),button});}
  const paintSettings=()=>office.paint();
  const rightsCard=()=>rightsView({me:d().me.category_code});
  bindSettingsPage(document,{rows:()=>settingsRowsNow,elsewhere:()=>elsewhereRows(d()?.me.category_code),setQuery:q=>{settingsQuery=q;},button});
@@ -547,12 +555,16 @@ export function createSuiteUI(ctx){
  // An Intern has no front page for this section, so an Intern keeps every tab.
  const hrNames={'My HR':'My leave and attendance',Credentials:'Credentials and CPD'};
  const hrTabs=allowed=>d().me.category_code==='INTERN'?allowed:siblingTabs('time',timeTab,allowed);
+ // The top of a People & Time list. An Intern or Admin sees the lists on one page, so there the lists have second-level titles.
+ const hrHead=(primary='',more='')=>listFrame('time',timeTab,{title:hrNames[timeTab]||timeTab,esc,primaryHtml:primary,moreHtml:more,heading:hrPart()?'h2':'h1',...(hrPart()?{help:{}}:{})});
+ const hrPart=()=>['INTERN','ADMIN'].includes(d().me.category_code);
  function pagedHR(){
   const me=d().me.staff_id,leaderTabs=leader()?['My HR','Leave approvals','Team planner','Credentials']:['My HR','Credentials'];
   if(!leaderTabs.includes(timeTab))timeTab='My HR';
   const state=getPeoplePage(),page=state.result,detailTabs=Object.keys(peopleTabs[timeTab]),open=page?.clock;
-  const actions=timeTab==='My HR'?`<div class="actions">${page?(!open?button('clock-in','Clock in'):open.clock_in&&!open.clock_out?button('clock-out','Clock out'):badge(open.status+' · '+(open.clock_out?'Clocked out':'Today'))):''}${button('leave-new','+ Request leave')}${button('credential-new','+ Add credential / CPD')}</div>`
-   :timeTab==='Team planner'?`<div class="actions">${button('roster','Schedule assignment')}${button('performance','Record engagement feedback')}</div>`:timeTab==='Credentials'?button('credential-new','+ Add credential / CPD'):'';
+  const main='class="primary"',clock=page?(!open?button('clock-in','Clock in'):open.clock_in&&!open.clock_out?button('clock-out','Clock out'):badge(open.status+' · '+(open.clock_out?'Clocked out':'Today'))):'';
+  const head=timeTab==='My HR'?hrHead(clock+button('leave-new','+ Request leave','',main),button('credential-new','+ Add credential / CPD'))
+   :timeTab==='Team planner'?hrHead(button('roster','Schedule assignment','',main),button('performance','Record engagement feedback')):hrHead(timeTab==='Credentials'?button('credential-new','+ Add credential / CPD','',main):'');
   let body='';
   if(page){
    const rows=page.rows;
@@ -575,8 +587,8 @@ export function createSuiteUI(ctx){
    ]));
   }
   const range=page?.rows.length?`${page.page*page.page_size+1}–${page.page*page.page_size+page.rows.length}`:'0';
-  return `<section class="card section-space" data-people-page><h2>${esc(hrNames[timeTab]||timeTab)}</h2>${tabs('hr-tab',hrTabs(leaderTabs),timeTab,hrNames)}
-   ${detailTabs.length>1?tabs('hr-register',detailTabs,peopleTab):''}${actions}
+  return `<section class="card section-space" data-people-page>${head}${tabs('hr-tab',hrTabs(leaderTabs),timeTab,hrNames)}
+   ${detailTabs.length>1?tabs('hr-register',detailTabs,peopleTab):''}
    ${state.error?`<p role="alert">${esc(state.error)}</p>${button('people-retry','Retry')}`:page?body
     +`<div class="actions" aria-label="HR register pages"><span>${range} of ${page.total} records</span>${button('people-page','Previous page',page.page-1,page.page===0?'disabled':'')}${button('people-page','Next page',page.page+1,page.has_more?'':'disabled')}</div>`
     :'<p role="status">Loading HR records…</p>'}</section>`;
@@ -584,7 +596,7 @@ export function createSuiteUI(ctx){
  function hr(){
   if(ctx.readPeoplePage&&Array.isArray(d().workspace_sections))return pagedHR();
   const me=d().me.staff_id,open=s().attendance.find(x=>x.staff_id===me&&date(x.work_date)===today()),mine=s().leave.filter(l=>l.staff_id===me),team=leader();
-  return `<section class="card section-space"><h2>${esc(hrNames[timeTab]||timeTab)}</h2>${tabs('hr-tab',hrTabs(team?['My HR','Leave approvals','Team planner','Credentials']:['My HR','Credentials']),timeTab,hrNames)}${timeTab==='My HR'?`<div class="actions">${!open?button('clock-in','Clock in'):open.clock_in&&!open.clock_out?button('clock-out','Clock out'):badge(open.status+' · '+(open.clock_out?'Clocked out':'Today'))}${button('leave-new','+ Request leave')}${button('credential-new','+ Add credential / CPD')}</div><h3 class="section-space">My leave</h3>${table(['Dates','Type','Working days','Status','Review'],mine.map(l=>[`${shortDate(l.starts_on)} – ${shortDate(l.ends_on)}`,esc(l.leave_type),l.working_days,badge(l.status),esc(l.review_note||'')]))}<h3 class="section-space">My attendance</h3>${attendanceRows(s().attendance.filter(t=>t.staff_id===me))}`:timeTab==='Leave approvals'?table(['Staff','Dates','Type / busy season','Status','Action'],s().leave.map(l=>[esc(staffName(l.staff_id)),`${shortDate(l.starts_on)} – ${shortDate(l.ends_on)}`,esc(l.leave_type)+(l.busy_season?'<small>Partner approval required</small>':''),badge(l.status),l.status==='Pending'&&l.staff_id!==me?button('leave-review','Review',l.leave_id):''])):timeTab==='Team planner'?`<div class="actions">${button('roster','Schedule assignment')}${button('performance','Record engagement feedback')}</div>${table(['Staff','Project / firm','Dates','Allocation'],d().assignments.filter(a=>a.start_date).map(a=>[esc(staffName(a.staff_id)),`${esc(projectName(a.project_id))}<small>${esc(firmName(d().projects.find(p=>p.project_id===a.project_id)?.handling_firm_id))}</small>`,`${shortDate(a.start_date)} – ${shortDate(a.end_date)}`,esc(a.allocation_percentage)+'%']))}<h3 class="section-space">Team attendance</h3>${attendanceRows(s().attendance)}`:`${button('credential-new','+ Add credential / CPD')}${table(['Staff','Credential','Status','Hours / expiry','Verification'],s().credentials.map(c=>[esc(staffName(c.staff_id)),`${esc(c.credential_type)}<small>${esc(c.description)}</small>`,badge(c.status),`${esc(c.cpd_hours)} CPD hours<small>${shortDate(c.expiry_date)}</small>`,c.verified_by?esc(staffName(c.verified_by)):team&&c.staff_id!==me?button('credential-verify','Verify',c.credential_id):'Awaiting verification']))}`}</section>`;
+  return `<section class="card section-space">${hrHead()}${tabs('hr-tab',hrTabs(team?['My HR','Leave approvals','Team planner','Credentials']:['My HR','Credentials']),timeTab,hrNames)}${timeTab==='My HR'?`<div class="actions">${!open?button('clock-in','Clock in'):open.clock_in&&!open.clock_out?button('clock-out','Clock out'):badge(open.status+' · '+(open.clock_out?'Clocked out':'Today'))}${button('leave-new','+ Request leave')}${button('credential-new','+ Add credential / CPD')}</div><h3 class="section-space">My leave</h3>${table(['Dates','Type','Working days','Status','Review'],mine.map(l=>[`${shortDate(l.starts_on)} – ${shortDate(l.ends_on)}`,esc(l.leave_type),l.working_days,badge(l.status),esc(l.review_note||'')]))}<h3 class="section-space">My attendance</h3>${attendanceRows(s().attendance.filter(t=>t.staff_id===me))}`:timeTab==='Leave approvals'?table(['Staff','Dates','Type / busy season','Status','Action'],s().leave.map(l=>[esc(staffName(l.staff_id)),`${shortDate(l.starts_on)} – ${shortDate(l.ends_on)}`,esc(l.leave_type)+(l.busy_season?'<small>Partner approval required</small>':''),badge(l.status),l.status==='Pending'&&l.staff_id!==me?button('leave-review','Review',l.leave_id):''])):timeTab==='Team planner'?`<div class="actions">${button('roster','Schedule assignment')}${button('performance','Record engagement feedback')}</div>${table(['Staff','Project / firm','Dates','Allocation'],d().assignments.filter(a=>a.start_date).map(a=>[esc(staffName(a.staff_id)),`${esc(projectName(a.project_id))}<small>${esc(firmName(d().projects.find(p=>p.project_id===a.project_id)?.handling_firm_id))}</small>`,`${shortDate(a.start_date)} – ${shortDate(a.end_date)}`,esc(a.allocation_percentage)+'%']))}<h3 class="section-space">Team attendance</h3>${attendanceRows(s().attendance)}`:`${button('credential-new','+ Add credential / CPD')}${table(['Staff','Credential','Status','Hours / expiry','Verification'],s().credentials.map(c=>[esc(staffName(c.staff_id)),`${esc(c.credential_type)}<small>${esc(c.description)}</small>`,badge(c.status),`${esc(c.cpd_hours)} CPD hours<small>${shortDate(c.expiry_date)}</small>`,c.verified_by?esc(staffName(c.verified_by)):team&&c.staff_id!==me?button('credential-verify','Verify',c.credential_id):'Awaiting verification']))}`}</section>`;
  }
  const attendanceRows=rows=>table(['Staff / date','Location','Clock in / out','Status','Action'],rows.slice(0,60).map(t=>[`${esc(staffName(t.staff_id))}<small>${shortDate(t.work_date)}</small>`,esc(t.location),`${t.clock_in?new Date(t.clock_in).toLocaleTimeString('en-GB',{timeZone:'Africa/Nairobi'}):'—'} / ${t.clock_out?new Date(t.clock_out).toLocaleTimeString('en-GB',{timeZone:'Africa/Nairobi'}):'—'}`,badge(t.status)+(t.review_required?'<small class="missing">Estimated attendance — review required</small>':''),leader()&&t.staff_id!==d().me.staff_id&&t.clock_in?button('attendance-correct','Correct with reason',t.attendance_id):'']),'Status');
  // Navigation step 6: the open tab of each page, so the page address can carry it.
