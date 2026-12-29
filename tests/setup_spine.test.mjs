@@ -104,7 +104,7 @@ test('the guide uses the spine names, counts the client and the project separate
  for(const h of ['Know the client','Build the books','Start the work'])assert.match(g,new RegExp('setup-phase[^>]*>'+h));
  for(const label of ['1 · Client profile & financial year','2 · KYC & contacts','3 · Tax profile','4a · Chart of accounts','4b · General account mappings','5 · Opening trial balance','6 · Purchases, sales, payroll & assets','7 · VAT, Income Tax & Source and Application','8 · Project release & handover'])assert.ok(g.includes("step('"+label),label);
  assert.match(g,/a==='kyc'\)ctx\.openSuite\('compliance',id\)/);assert.match(g,/a==='tax-profile'\)ctx\.openSuite\('tax-profile',id\)/);
- assert.match(read('staff-pilot.mjs'),/openSuite:\(name,id\)=>/);
+ assert.match(read('staff-pilot.mjs'),/openSuite:pressSuite\}/);
 });
 
 test('this build changes presentation only: no new server action, approval or posting',()=>{
