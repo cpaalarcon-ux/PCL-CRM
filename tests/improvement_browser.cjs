@@ -150,6 +150,10 @@ const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURICom
  await page.locator('[data-front-back]').click();
  await front(page,'register');
  await clientRow.waitFor();
+ // Back from a client opened in the register returns to the register, not to Home.
+ await page.locator('#clientRegister [data-client-open]').first().click();await page.waitForURL(/#client=/);
+ assert.equal(await page.locator('[data-return-back]').innerText(),'Back to Clients');
+ await page.locator('[data-return-back]').click();await page.waitForFunction(()=>/view=clients&tab=register/.test(location.hash));await clientRow.waitFor();
  const registerRequests=calls.filter(c=>c.action==='client_register_page').length;
  await page.locator('.client-card').first().waitFor();
  await register.getByRole('button',{name:'Register-only volume client',exact:true}).waitFor();

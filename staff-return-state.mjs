@@ -1,11 +1,13 @@
 // Smart Back: where a detail screen was opened from, and the list state to put back when the person returns.
 // A returnTo value is only ever one of this app's own in-page routes; anything else is dropped, so it can never send a person to another site.
-const VIEW=/^[a-z][a-z_]{1,29}$/,ID=/^[A-Za-z0-9_-]{1,64}$/;
+const VIEW=/^[a-z][a-z_]{1,29}$/,ID=/^[A-Za-z0-9_-]{1,64}$/,TAB=/^[A-Za-z0-9 &\/-]{1,60}$/;
 export function safeReturnHash(raw){
  const text=String(raw||'').trim().replace(/^#/,'');
- if(!text||text.length>120||/[^\w\-=&%.]/.test(text))return '';
+ if(!text||text.length>120||/[^\w\-=&%.+]/.test(text))return '';
  let params;try{params=new URLSearchParams(text);}catch{return '';}
  const keys=[...params.keys()];
+ // A list opened from a section's front page carries its tab, for example view=clients&tab=register. Back must open that list, not Home.
+ if(keys.length===2&&keys[0]==='view'&&keys[1]==='tab'&&VIEW.test(params.get('view'))&&TAB.test(params.get('tab')))return '#'+params;
  if(keys.length!==1)return '';
  const key=keys[0],value=params.get(key)||'';
  if(key==='view')return VIEW.test(value)?'#view='+value:'';
@@ -18,8 +20,8 @@ export function returnLabel(hash){
  if(h.startsWith('#project='))return 'Back to the project';
  if(h.startsWith('#task='))return 'Back to the task';
  if(h.startsWith('#client='))return 'Back to the client';
- if(h==='#view=clients')return 'Back to Clients';
- if(h==='#view=projects')return 'Back to Projects & Tasks';
+ if(/^#view=clients(&|$)/.test(h))return 'Back to Clients';
+ if(/^#view=projects(&|$)/.test(h))return 'Back to Projects & Tasks';
  return 'Back to the list';
 }
 // A list screen becomes a "from" only when the person is going deeper; detail to detail keeps the original place.
