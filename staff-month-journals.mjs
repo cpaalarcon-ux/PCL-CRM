@@ -4,7 +4,7 @@
 import {pageFrame} from './staff-page-frame.mjs?v=20261227-r3';
 import {createMonthAdjustUI,risksSection} from './staff-month-adjust.mjs?v=20270223-v1';
 import {packPane} from './staff-month-pack.mjs?v=20270228-v1';
-import {monthName,dayName} from './staff-month-work.mjs?v=20270305-month-v11';
+import {monthName,dayName} from './staff-month-work.mjs?v=20270319-month-v12&pf=1';
 const money=n=>n==null?'':Number(n).toLocaleString('en-KE',{minimumFractionDigits:2,maximumFractionDigits:2});
 const count=(n,w,many=w+'s')=>`${n} ${n===1?w:many}`;
 const TONE={Ready:'ok',Blocked:'bad',Drafted:'none','Nothing to draft':'none'};

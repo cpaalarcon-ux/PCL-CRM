@@ -190,6 +190,8 @@ import {monthPackAction} from './month-pack-actions.ts';
 import {monthAdjustAction} from './month-adjust-actions.ts';
 import {salesEntryAction} from './sales-entry-actions.ts';
 import {noActivityAction} from './no-activity-actions.ts';
+import {catchUpAction} from './catch-up-actions.ts';
+import {prefilingAction} from './prefiling-actions.ts';
 import {monthVatAction} from './month-vat-actions.ts';
 import {etimsWeekAction} from './etims-week-actions.ts';
 import {clientSetupPipelineAction} from './client-setup-pipeline-actions.ts';
@@ -1062,6 +1064,8 @@ async function action(id:any,p:any){
   const monthAdjust=await monthAdjustAction(tx,a,p);if(monthAdjust!==undefined)return monthAdjust;
   const salesEntry=await salesEntryAction(tx,a,p);if(salesEntry!==undefined)return salesEntry;
   const noActivity=await noActivityAction(tx,a,p);if(noActivity!==undefined)return noActivity;
+  const catchUp=await catchUpAction(tx,a,p,String(p.action).startsWith('catch_up_')?await loadActorRights():[]);if(catchUp!==undefined)return catchUp;
+  const prefiling=await prefilingAction(tx,a,p,admin.storage.from(BUCKET),()=>PDFLib);if(prefiling!==undefined)return prefiling;
   const monthVat=await monthVatAction(tx,a,p,admin.storage.from(BUCKET),p.action==='month_vat_read'||p.action==='month_vat_confirm'?await loadActorRights():[]);if(monthVat!==undefined)return monthVat;
   const etimsWeek=await etimsWeekAction(tx,a,p,admin.storage.from(BUCKET));if(etimsWeek!==undefined)return etimsWeek;
   const setupPipeline=await clientSetupPipelineAction(tx,a,p);if(setupPipeline!==undefined)return setupPipeline;

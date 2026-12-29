@@ -39,7 +39,7 @@ test('a bulk tax review records one decision on every selected row under the rev
  // Rights: a preparer cannot review.
  await assert.rejects(()=>review('ASSISTANT',[a1,a2]),/Supervisor, Manager or Partner/);
  // Maker is not checker: the Manager imported M1, so a batch that includes it is refused whole and names it; nothing is recorded.
- await assert.rejects(()=>review('MANAGER',[a1,a2,m1]),/Another reviewer must review rows you imported\. Nothing was reviewed\. Rows you imported: Purchases 4/);
+ await assert.rejects(()=>review('MANAGER',[a1,a2,m1]),/Another reviewer must review rows you imported or whose paper evidence you confirmed\. Nothing was reviewed\. Your rows: Purchases 4/);
  assert.equal((await reviews()).length,0);
  // One decision on three rows, each under the Supervisor's own name.
  const ok=await review('SUPERVISOR',[a1,a2,a3]);assert.equal(ok.count,3);

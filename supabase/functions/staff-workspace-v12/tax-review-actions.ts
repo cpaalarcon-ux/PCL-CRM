@@ -19,6 +19,12 @@ import {sourceTotals,rulesStatus,rowFingerprint,appliedRateSummary} from './snap
 import {overrideRequested,recordSelfApproval} from './self-approval.ts';
 import {readPagedWorkspaceProjects} from './workspace-read.ts';
 import {annualReturnWarnings} from './etims-week-actions.ts';
+import {ANNUAL,addBack,afterSplit,basisCovers,strictYear} from './prefiling-rules.mjs';
+// The latest comparison of the year's purchases with the client's eTIMS exports: the lines it did not find, and the revision they had then.
+export async function missingFromExport(tx:any,projectId:string,start:string,end:string){
+ const c=(await tx`select check_id,documents,months,missing,checked_at,erp_private.staff_name(checked_by) checked_by_name from erp_private.etims_support_checks where project_id=${projectId}::uuid and starts_on=${start}::date and ends_on=${end}::date order by checked_at desc limit 1`)[0]||null;
+ return {check:c,missing:new Map((c?.missing||[]).map((x:any)=>[x.row_id,x.revision]))};
+}
 const dateText=(v:any)=>v instanceof Date?v.toISOString().slice(0,10):String(v).slice(0,10);
 const editor=(a:any)=>{if(!['PARTNER','MANAGER','SUPERVISOR'].includes(a.category_code))fail(403,'A Supervisor, Manager or Partner must review this work.');};
 const fresh=(r:any,p:any)=>{if(String(r.revision)!==revision(p.revision))fail(409,'This record changed. Refresh before saving.');};
@@ -83,9 +89,14 @@ export async function taxSummary(tx:any,c:any){
   where b.project_id=${c.project_id} and b.archived_at is null and d.archived_at is null and d.deleted_at is null and b.period_start<=${c.ends_on} and b.period_end>=${c.starts_on} and b.rejected_count>0
   and not exists(select 1 from erp_private.workbook_rows r where r.batch_id=b.batch_id) and not exists(select 1 from erp_private.workbook_rejections x where x.batch_id=b.batch_id and x.raw_values ? '_pending_purchase') order by b.created_at`;
  if(pending_information.total&&!open_items?.covered&&['VAT','Company','Individual','Partnership'].includes(c.kind)){const ag=ageingReport(pending_information.rows,new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi'}).format(new Date()));issues.push(`${pending_information.total} credit note(s) are Pending information and excluded from this working: net KES ${pending_information.net.toFixed(2)}, VAT KES ${pending_information.vat.toFixed(2)}, gross KES ${pending_information.gross.toFixed(2)}${ag.overdue.count?`; ${ag.overdue.count} older than ${ag.alert_days} days`:''}. Supply original invoice details and reupload before submitting this tax case; the totals are incomplete until then.`);}
+ // From 2026 an annual return adds back each expense with no eTIMS support, so an unapproved ground does not hold it.
+ const strict=ANNUAL.includes(c.kind)&&strictYear(dateText(c.ends_on));let unsupported:any=null;
  if(['VAT','Company','Individual','Partnership'].includes(c.kind)){
   const codes=[...new Set(rows.filter((r:any)=>r.dataset==='Non-eTIMS'&&r.review_details?.basis_code).map((r:any)=>String(r.review_details.basis_code)))];
-  if(codes.length){
+  const grounds=new Map<string,any>(codes.length?(await tx`select basis_code,status,effective_from,effective_to from erp_private.non_etims_bases where basis_code=any(${tx.array(codes)}::text[])`).map((b:any)=>[b.basis_code,b]):[]);
+  if(strict)unsupported=addBack(rows.filter((r:any)=>!leftOpen.has(r.row_id)),grounds,(await missingFromExport(tx,c.project_id,dateText(c.starts_on),dateText(c.ends_on))).missing);
+  if(unsupported)unsupported=afterSplit(unsupported,(await tx`select stock_total,unsold,status from erp_private.stock_addback_splits where project_id=${c.project_id} and ends_on=${dateText(c.ends_on)}::date order by prepared_at desc limit 1`)[0]||null);
+  else if(codes.length){
    const states=new Map((await tx`select basis_code,status from erp_private.non_etims_bases where basis_code=any(${tx.array(codes)}::text[])`).map((b:any)=>[b.basis_code,b.status]));
    const unapproved=rows.filter((r:any)=>r.dataset==='Non-eTIMS'&&r.review_details?.basis_code&&states.get(String(r.review_details.basis_code))!=='Active');
    if(unapproved.length){const net=unapproved.reduce((s:number,r:any)=>s+Number(r.normalized?.amount||0),0),vat=unapproved.reduce((s:number,r:any)=>s+Number(r.normalized?.vat||0),0);issues.push(`${unapproved.length} non-eTIMS row(s) rely on a legal basis a Partner has not approved (still in testing, or retired): net KES ${net.toFixed(2)}, VAT KES ${vat.toFixed(2)}. A Partner must approve the basis, or the rows must be mapped on an approved one.`);}
@@ -207,7 +218,7 @@ export async function taxSummary(tx:any,c:any){
   if(annualLedger.profit_before_tax===null||annualLedger.profit_before_tax===undefined)issues.push('Accounting profit is unavailable. Post the verified annual ledger before calculating income tax.');
   if(c.kind==='Partnership'&&!c.inputs.partners?.length)issues.push('Add partner profit-sharing percentages.');
   if(['addbacks','deductions','losses','credits','other_reliefs'].some(k=>Number(c.inputs[k]||0)!==0)&&!String(c.inputs.tax_adjustment_basis||'').trim())issues.push('Explain every nonzero tax adjustment, loss, relief or credit and cite the supporting evidence.');
-  if(rate&&annualLedger.profit_before_tax!==null&&annualLedger.profit_before_tax!==undefined&&(c.kind!=='Partnership'||c.inputs.partners?.length)){const reliefs=c.kind==='Individual'?Number(rate.parameters.personal_relief||0)+Number(c.inputs.other_reliefs||0):0;result=incomeCalculation(c.kind,{...c.inputs,accounting_profit:annualLedger.profit_before_tax,reliefs,credit_brought_forward:carried.opening},rate.parameters);if(c.kind!=='Partnership')result.credit_movement=creditMovement({opening:carried.opening,net:result.balance,carry:carried.carry});if(c.kind==='Individual')result.personal_relief=Number(rate.parameters.personal_relief||0);}
+  if(rate&&annualLedger.profit_before_tax!==null&&annualLedger.profit_before_tax!==undefined&&(c.kind!=='Partnership'||c.inputs.partners?.length)){const reliefs=c.kind==='Individual'?Number(rate.parameters.personal_relief||0)+Number(c.inputs.other_reliefs||0):0;const own=Number(c.inputs.addbacks||0),auto=unsupported?.net||0;result=incomeCalculation(c.kind,{...c.inputs,addbacks:round(own+auto),accounting_profit:annualLedger.profit_before_tax,reliefs,credit_brought_forward:carried.opening},rate.parameters);if(auto)result.etims_addback={total:auto,unsold:unsupported.unsold,other_addbacks:own,lines:unsupported.lines.length,stock_total:unsupported.stock_total};if(c.kind!=='Partnership')result.credit_movement=creditMovement({opening:carried.opening,net:result.balance,carry:carried.carry});if(c.kind==='Individual')result.personal_relief=Number(rate.parameters.personal_relief||0);}
  }else if(useSchedule){
   if(whtLines.length&&needed.every(k=>rules[k])){
    const groups=new Map<string,any>();for(const x of whtLines){const g=groups.get(x.payment_code)||{payment_code:x.payment_code,payment_label:x.payment_label,rate:Number(x.rate),lines:0,taxable_payment:0,gross_tax:0};g.lines++;g.taxable_payment=money2(g.taxable_payment+Number(x.taxable_amount));g.gross_tax=money2(g.gross_tax+Number(x.tax_withheld));groups.set(x.payment_code,g);}
@@ -229,7 +240,7 @@ export async function taxSummary(tx:any,c:any){
  const source_checklist=sourceChecklist({kind:c.kind,batches,bankPending:salesReview?.result?.bank_status==='Bank pending',annualBankDocLinked});
  // Build 2841: approved client-specific exceptions to the rules used here are shown beside them. They change no rate and no figure.
  const appliedKeys=new Set(applied.map((r:any)=>r.rate_key)),client_exceptions=(await tx`select exception_id,rate_key,kind,effective_from,effective_to,reason,legal_basis from erp_private.client_tax_exceptions where client_id=${project.client_id} and status='Active' and effective_from<=${c.ends_on} and coalesce(effective_to,'9999-12-31')>=${c.starts_on} order by rate_key`).filter((x:any)=>appliedKeys.has(x.rate_key)).map((x:any)=>({exception_id:x.exception_id,rate_key:x.rate_key,kind:x.kind,effective_from:dateText(x.effective_from),effective_to:x.effective_to?dateText(x.effective_to):null,reason:x.reason,legal_basis:x.legal_basis}));
- return {result,open_items,credit_carry:carried.carry,pending_credit:pendingCredit,client_exceptions,source_checklist,pending_information,issues:[...new Set(issues)],rows,batches,findings,rate,applied_rates:applied,profile,reconciliation:salesReview,source_application,source_count:batches.reduce((s:number,b:any)=>s+b.source_count,0),rejected_count:rejected,rejected_uploads,unreviewed,unmapped};
+ return {result,unsupported,open_items,credit_carry:carried.carry,pending_credit:pendingCredit,client_exceptions,source_checklist,pending_information,issues:[...new Set(issues)],rows,batches,findings,rate,applied_rates:applied,profile,reconciliation:salesReview,source_application,source_count:batches.reduce((s:number,b:any)=>s+b.source_count,0),rejected_count:rejected,rejected_uploads,unreviewed,unmapped};
 }
 
 // Numbered, immutable computation snapshots (20261110274000_computation_snapshots.sql). The server records what the reviewer is shown at the moment of submission and again at lock;
@@ -280,6 +291,7 @@ export async function taxAction(tx:any,a:any,p:any):Promise<any>{
    where row_id=${r.row_id} and status='APPROVED' and treatment='RECONCILED_FILED_VAT'`).length)
    fail(409,'This credit is reconciled to a filed VAT return. See the approved replacement in Prior-period adjustments.');
   if(r.uploaded_by===a.staff_id)fail(403,'Another reviewer must review rows you imported.');
+  if(r.review_details?.paper?.seen_by===a.staff_id)fail(403,'You confirmed the paper evidence of this line, so another reviewer must review it.');
   if(r.normalized?.vat_correction?.prepared_by===a.staff_id)fail(403,'Another reviewer must review the VAT correction you prepared.');
   if(!one(await tx`select erp_private.tax_period_open(${r.project_id}::uuid,${r.period_start}::date,${r.period_end}::date) as open`).open)fail(400,'Return the submitted case before changing a row decision. Locked cases cannot change.');
   const priorCredit=priorPeriodCredit(r.dataset,r.normalized,r.period_start);
@@ -339,8 +351,8 @@ export async function taxAction(tx:any,a:any,p:any):Promise<any>{
   const rows=await tx`select r.row_id,r.source_row,r.dataset,r.project_id,b.uploaded_by from erp_private.workbook_rows r join erp_private.workbook_batches b using(batch_id) where r.row_id=any(${tx.array(ids)}::uuid[]) and b.archived_at is null`;
   if(rows.length!==ids.length)fail(403,'All selected rows must be available to your account.');
   if(new Set(rows.map((r:any)=>r.project_id)).size!==1)fail(400,'Select rows from one project.');
-  const mine=rows.filter((r:any)=>r.uploaded_by===a.staff_id);
-  if(mine.length)fail(403,`Another reviewer must review rows you imported. Nothing was reviewed. Rows you imported: ${mine.map((r:any)=>r.dataset+' '+r.source_row).slice(0,10).join(', ')}${mine.length>10?'…':''}. Remove them from the selection.`);
+  const mine=rows.filter((r:any)=>r.uploaded_by===a.staff_id||r.review_details?.paper?.seen_by===a.staff_id);
+  if(mine.length)fail(403,`Another reviewer must review rows you imported or whose paper evidence you confirmed. Nothing was reviewed. Your rows: ${mine.map((r:any)=>r.dataset+' '+r.source_row).slice(0,10).join(', ')}${mine.length>10?'…':''}. Remove them from the selection.`);
   const cost=(r:any)=>['Purchases','Expenditure','Non-eTIMS'].includes(r.dataset);
   if(rows.some(cost)&&rows.some((r:any)=>!cost(r)))fail(400,'Select purchase and expenditure rows together, or sales and other rows together: their decisions differ.');
   const byId=new Map(items.map((x:any)=>[String(x.row_id),x]));
@@ -379,7 +391,7 @@ export async function taxAction(tx:any,a:any,p:any):Promise<any>{
  await tx`select pg_advisory_xact_lock(hashtextextended(${c.project_id+':tax'},0))`;
  fresh(c,p);
  if(p.action==='tax_save'||p.action==='tax_preview'){
-  if(!['Draft','Returned'].includes(c.status))fail(400,'Only a draft or returned case can be changed.');if(c.prepared_by!==a.staff_id)fail(403,'The assigned preparer must update the computation.');
+  if(!['Draft','Returned'].includes(c.status))fail(400,'Only a draft or returned case can be changed.');if(c.prepared_by!==a.staff_id&&(!ANNUAL.includes(c.kind)||c.amendment_no>0))fail(403,'The assigned preparer must update the computation.');
   let inputs=p.inputs;if(!inputs||typeof inputs!=='object'||Array.isArray(inputs)||JSON.stringify(inputs).length>20000)fail(400,'Invalid computation inputs.');
   // Strip arbitrary metadata; computed results and approvals never come from browser input.
   const allowed=c.kind==='VAT'?['apportionment_ratio','apportionment_basis','opening_credit','opening_credit_basis','credit_carry_excluded','credit_carry_reason','withholding_credit','reverse_charge','adjustments','adjustment_basis','bank_reconciliation','rejection_resolution','return_tied']:c.kind==='PAYE'?['employees','return_tied','period_import_id']:['addbacks','deductions','losses','credit_carry_excluded','credit_carry_reason','credit_carry_basis','partners','other_reliefs','credits','tax_adjustment_basis','return_tied','gross_receipts','proceeds','acquisition_cost','improvement_cost','transfer_cost','payment_code','taxable_payment','use_schedule','eligibility_confirmed','evidence_reference','loan_balance','actual_interest_rate','gross_pay','headcount','employees','annual_bank_review_document_id','loan_statements_document_id','loan_statements_not_applicable_confirmed','other_expenses_document_id','other_expenses_not_applicable_confirmed','stock_movement_document_id','stock_movement_not_applicable_confirmed','daily_sales_register_document_id','daily_purchases_register_document_id','no_sales_for_period','no_purchases_for_period'];
@@ -405,7 +417,9 @@ export async function taxAction(tx:any,a:any,p:any):Promise<any>{
   }
   const rid=null; // Applicable versions are resolved on the server from client, tax and period.
   const next={...c,inputs,source_document_id:source,rate_id:rid};const s=await taxSummary(tx,next);
-  if(p.action==='tax_preview')return {kind:c.kind,result:s.result,credit_carry:s.credit_carry||null,pending_credit:s.pending_credit||null,client_exceptions:s.client_exceptions||[],annual_warnings:await annualReturnWarnings(tx,c),issues:s.issues,applied_rates:s.applied_rates,profile:s.profile,source_application:s.source_application};
+  if(p.action==='tax_preview')return {kind:c.kind,result:s.result,unsupported:s.unsupported||null,credit_carry:s.credit_carry||null,pending_credit:s.pending_credit||null,client_exceptions:s.client_exceptions||[],annual_warnings:await annualReturnWarnings(tx,c),issues:s.issues,applied_rates:s.applied_rates,profile:s.profile,source_application:s.source_application};
+  // Until the client accepts the return in writing, the team can change the annual draft. The names are kept, and nobody who changed it can approve it.
+  if(c.prepared_by!==a.staff_id){const was=c.inputs||{},changed=[...new Set([...Object.keys(was),...Object.keys(inputs)])].filter(k=>JSON.stringify(was[k]??null)!==JSON.stringify((inputs as any)[k]??null));if((c.source_document_id||null)!==source)changed.push('source_document_id');await tx`insert into erp_private.tax_case_edits(case_id,project_id,staff_id,changed) values(${c.case_id},${c.project_id},${a.staff_id},${tx.array(changed)}::text[])`;}
   await tx`update erp_private.tax_cases set inputs=${tx.json(inputs)},source_document_id=${source},rate_id=${s.rate?.rate_id||null},result=${tx.json(s.result)},status='Draft',review_note=null where case_id=${c.case_id}`;return {ok:true,issues:s.issues};
  }
  if(p.action==='tax_submit'){

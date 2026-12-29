@@ -1,5 +1,7 @@
 import {fail,uuid,text,choice,date,revision} from './validation.mjs';
 import {nextProcedureStage,profiles} from './procedure-rules.mjs';
+import {prefilingOpen} from './prefiling-actions.ts';
+import {ANNUAL} from './prefiling-rules.mjs';
 const one=(r:any[])=>{if(!r.length)fail(403,'This task or procedure is unavailable.');return r[0];};
 const today=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi'}).format(new Date());
 const day=(v:any)=>v instanceof Date?v.toISOString().slice(0,10):String(v||'').slice(0,10);
@@ -45,6 +47,14 @@ export async function procedureAction(tx:any,a:any,p:any,taxAction:any){
    details.internal_review={reviewer_id:a.staff_id,at:new Date().toISOString(),note};
    if(op==='return')details.submission_note=null;
   }
+  if(op==='client-change'){
+   // The return is the client's own assessment: until it is accepted in writing, a change the client asks for sends the reviewed draft back to the preparer.
+   if(note.length<10)fail(400,'Write what the client asked to change (at least 10 characters).');
+   if(!c||c.status!=='Locked'||!['Company','Individual','Partnership'].includes(c.kind))fail(400,'Only a reviewed annual income tax return is changed this way.');
+   await tx`insert into erp_private.tax_client_changes(case_id,task_id,project_id,request,recorded_by) values(${c.case_id},${t.task_id},${t.project_id},${note},${a.staff_id})`;
+   await tx`update erp_private.tax_cases set status='Returned' where case_id=${c.case_id}`;
+   details.client_change={at:new Date().toISOString(),by:a.staff_id,note};details.submission_note=null;
+  }
   if(op==='client-approval'){
    if(!w.contact_id||!details.authority_reference||!details.cutoff_on||!details.protocol||w.profile==='Tax filing'&&!details.statutory_due_on)fail(400,'Record the authorised representative, authority basis, secure protocol, agreed cutoff and verified filing deadline.');
    const approved=date(p.approved_on);if(!approved||approved>today()||approved<day(details.internal_review?.at))fail(400,'Approval must follow internal review and cannot be future-dated.');
@@ -56,6 +66,7 @@ export async function procedureAction(tx:any,a:any,p:any,taxAction:any){
    if(c?.result?.testing_only&&p.testing_simulation_confirmed!==true)fail(400,'Testing rates require an explicitly confirmed simulated filing. Do not file these figures with KRA.');
    if(project.status!=='Active')fail(400,'Activate the engagement with verified onboarding and signed EL before recording a filing.');
    if(!c||c.status!=='Locked'||!w.approval_document_id)fail(400,'Independent review and written client approval are required.');
+   if((ANNUAL as string[]).includes(c.kind)&&!c.result?.testing_only){const open=await prefilingOpen(tx,a,c.project_id,c.ends_on);if(open.length)fail(400,'Before filing: '+open.join(' '));}
    const filed=date(p.filing_date);if(!filed||filed>today()||filed<day(c.ends_on)||filed<details.approval?.approved_on)fail(400,'Check the actual filing date against the period and client approval.');
    // The filing record is the evidence: the iTax acknowledgment number with the locked KRA acknowledgment PDF, or an exception approved by a Manager or Partner who did not prepare or review the return.
    const exception=p.acknowledgement_exception===true,reason=text(p.exception_reason||'',2000,false),itax=text(p.itax_reference||'',100,false),prn=text(p.prn||'',100,false),noPrn=text(p.no_prn_reason||'',1000,false);
@@ -87,7 +98,7 @@ export async function procedureAction(tx:any,a:any,p:any,taxAction:any){
   await tx`update erp_private.task_procedures set stage=${target},details=${tx.json(details)},closed_by=${target==='Closed'?a.staff_id:null},closed_at=${target==='Closed'?new Date():null} where task_id=${t.task_id}`;
   const status=target==='Closed'?'Completed':target==='Pending client documents'?'Blocked':target==='Pending preparer'?'In Progress':'In Review';
   await tx`update erp_private.tasks set status=${status},blocked_reason=${target==='Pending client documents'?note:null},filing_date=coalesce(${details.filing?.filing_date||null}::date,filing_date) where task_id=${t.task_id}`;
-  const recipient=op==='submit'?w.reviewer_id:['return','approve'].includes(op)?t.assigned_to:null;
+  const recipient=op==='submit'?w.reviewer_id:['return','approve','client-change'].includes(op)?t.assigned_to:null;
   if(recipient)await tx`insert into erp_private.notifications(recipient_id,task_id,message,event_key) values(${recipient},${t.task_id},${t.task_name+': '+target+'. '+note},${crypto.randomUUID()})`;
  }
  await tx`insert into erp_private.procedure_events(task_id,actor_id,action,from_stage,to_stage,message) values(${t.task_id},${a.staff_id},${op},${w.stage},${target},${note})`;

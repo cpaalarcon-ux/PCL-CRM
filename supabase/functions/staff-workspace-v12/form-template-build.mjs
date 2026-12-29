@@ -98,12 +98,13 @@ function nonEtims(book,ctx){
  book.definedNames.add(`Lists!$A$1:$A$${D09_CATEGORIES.length}`,'NonEtimsCategories');
 }
 function payroll(book,ctx){
- dataSheet(book,'Payroll',[['Employee name',28],['KRA PIN',16],['ID number',16],['Residency',15,TEXT,{list:['Resident','Non-Resident']}],['Employment type',16,TEXT,{list:['Permanent','Casual','Contract']}],['Phone number',16],['Date paid',14,DAY],...['Basic pay','Allowances','Taxable benefits','Gross pay','Taxable pay (source)','PAYE (source)','NSSF employee','NSSF employer','SHIF employee','Housing levy employee','Housing levy employer','NITA employer','Other deductions','Net pay'].map(h=>[h,15,MONEY])],{last:600,freezeCols:2});
+ dataSheet(book,'Payroll',[['Employee name',28],['KRA PIN',16],['ID number',16],['Residency',15,TEXT,{list:['Resident','Non-Resident']}],['Employment type',16,TEXT,{list:['Permanent','Casual','Contract']}],['Phone number',16],['Date paid',14,DAY],['Days worked',13,MONEY],['Daily rate',13,MONEY],['Expected days',14,MONEY],['Work started',14,DAY],['Work ended',14,DAY],['Casual status',18,TEXT,{list:['True casual','Converted to term']}],...['Basic pay','Allowances','Taxable benefits','Gross pay','Taxable pay (source)','PAYE (source)','NSSF employee','NSSF employer','SHIF employee','Housing levy employee','Housing levy employer','NITA employer','Other deductions','Net pay'].map(h=>[h,15,MONEY])],{last:600,freezeCols:2});
  guide(book,'Monthly payroll',[
   ['Use','One row for each employee for the month. The ERP calculates PAYE, NSSF, SHIF and housing levy itself, and keeps your figures beside its own so that differences show.'],
   ['Gross pay','Cash gross pay for the month: basic pay plus allowances. Do not add a totals row.'],
   ['Employment type','Permanent, Casual or Contract. A blank type is flagged.'],
-  ['Casual staff','They need an ID number, a phone number and a date paid.'],
+  ['Casual staff','They need an ID number, a phone number, a date paid, the days worked, the daily rate and the date the work started. Housing levy and NITA always apply, PAYE when the pay is taxable, NSSF and SHIF after 30 calendar days of work in a row or when the work is expected to take 90 days or more. Before that a Manager decides NSSF and SHIF in the ERP.'],
+  ['Casual status','Leave it blank and the ERP works it out. Choose Converted to term when you know the work has become a term contract.'],
   ['KRA PIN','Required for permanent and contract staff. PIN, ID and phone numbers are text, so leading zeros stay.'],
   ['Check before you upload','Net pay equals gross pay less PAYE, NSSF, SHIF, housing levy and other deductions of the employee. The employer columns are not deducted from pay.'],
   ['Due date','PAYE and the other payroll returns are due on the 9th of the next month.'],BLANK],ctx);

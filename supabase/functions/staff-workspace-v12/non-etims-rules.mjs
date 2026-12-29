@@ -38,11 +38,11 @@ export const basisText=(basis)=>`${basis.label} (${basis.basis_code}) — ${basi
  * Review details for a row mapped on an exception basis.
  * `basis` is the chosen row of non_etims_bases; `doc` the linked document (or null); `input` the staff entry.
  */
-export function exceptionDetails(basis,input,doc,{matches=[],actor,at}){
+export function exceptionDetails(basis,input,doc,{matches=[],actor,at,paper=null}){
  const reference=String(input.evidence_reference||'').trim();
- if(!doc&&reference.length<3)return {error:'Attach the evidence document, or enter the receipt or evidence reference.'};
+ if(!doc&&!paper&&reference.length<3)return {error:'Attach the evidence document, name the paper file, or enter the receipt or evidence reference.'};
  const out={legal_category:basis.legal_category,basis_code:basis.basis_code,basis_status:basis.status,legal_basis:basisText(basis),
-  evidence:doc?`${doc.file_name}${reference?' · '+reference:''}`:reference,evidence_reference:reference||null,evidence_document_id:doc?.document_id||null};
+  evidence:[doc?.file_name,paper&&`Paper file ${paper.file_ref}`,reference].filter(Boolean).join(' · '),...(paper?{paper:{...paper,seen_at:at}}:{}),evidence_reference:reference||null,evidence_document_id:doc?.document_id||null};
  if(matches.length){
   const reason=String(input.duplicate_reason||'').trim();
   if(reason.length<MIN_REASON)return {error:`This looks like a duplicate of ${matches.length} other row(s): ${matches.slice(0,3).map(m=>`${m.dataset} row ${m.source_row}`).join(', ')}. Enter a reason of at least ${MIN_REASON} characters to keep it.`,duplicates:matches};
