@@ -2,7 +2,7 @@
 // This is deliberately a guide, not an authorization engine. The edge function
 // and database policies remain the source of truth for every request.
 // The action matrix below is computed from the same rights catalogue the server uses, so it cannot drift from the access screen.
-import {ACTION_RIGHTS} from './staff-action-rights.mjs?v=20261227-invoices&vat=2&taxrecon=1&typed=1&letters=1&refs=1';
+import {ACTION_RIGHTS} from './staff-action-rights.mjs?v=20261227-invoices&vat=2&taxrecon=1&typed=1&letters=2&social=2&refs=1&petty=1&approval-evidence=1';
 import {STAFF_ACCESS_AREAS,defaultStaffAreas} from './staff-access-control.mjs';
 export const ACCESS_ROLES=[
  {code:'PARTNER',label:'Engagement Partner',scope:'All active handling firms and their authorised client work.',work:'Firm-level oversight, client and project controls, and final engagement decisions.',limit:'Partner-only actions include activating chart accounts and approving the audit framework and final audit file.'},

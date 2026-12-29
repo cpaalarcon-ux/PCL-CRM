@@ -4,6 +4,7 @@
 // Unsigned or wrongly signed posts are refused before anything is read into the database.
 import {validSignature, verifyHandshake, parseWebhook, socialPushPayload} from './social-rules.mjs';
 import {sendPush} from './web-push.mjs';
+import {isStop} from './letter-delivery.mjs';
 
 export const META_WEBHOOK_PATH = /\/meta-webhook\/?$/;
 const MAX_BODY = 1024 * 1024;
@@ -59,10 +60,17 @@ export function socialStore(sql) {
    };
    // Store the message and queue entry atomically; the same verified Meta
    // event may be retried without adding a duplicate attachment.
-   return event.media?sql.begin(save):save(sql);
+   const id=await (event.media?sql.begin(save):save(sql));
+   // "STOP" to one firm stops WhatsApp from all the firms. Repeated deliveries of the same message are recorded once.
+   if(event.channel==='WhatsApp'&&event.kind==='text'&&isStop(event.body))await sql`select erp_private.whatsapp_stop(${event.contact||null},${event.user||null},${event.meta_id},${event.at}::timestamptz)`;
+   return id;
   }
+  if (event.type === 'echo') await sql`select erp_private.social_echo(${event.channel},${event.account},${event.contact||null},${event.user||null},${event.meta_id},${event.kind},${event.body},${event.at}::timestamptz)`;
   if (event.type === 'identity') await sql`select erp_private.social_user_changed(${event.account},${event.previous},${event.user})`;
-  if (event.type === 'status') await sql`select erp_private.social_status(${event.meta_id},${event.status},${event.error})`;
+  if (event.type === 'status') {
+   await sql`select erp_private.social_status(${event.meta_id},${event.status},${event.error})`;
+   await sql`select erp_private.letter_receipt(${event.meta_id},${event.status},${event.error})`;
+  }
   return null;
  };
 }

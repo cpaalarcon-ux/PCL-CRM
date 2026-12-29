@@ -4,6 +4,8 @@
 import {letterPdf} from './letter-pdf.mjs';
 import {certificatePdf,certificateRecord} from './letter-certificate.mjs';
 import {checkFinalPdf} from './pdf-safety.mjs';
+import {newLink,tokenHash,codeHash,linkUrl,waRecipient,waValid,longNumbers,sendLetterEmail,sendLetterWhatsApp,TEMPLATES} from './letter-delivery.mjs';
+import {openClientPassword} from './credential-vault-crypto.mjs';
 import {fail,text,uuid,choice,date,revision,fileType} from './validation.mjs';
 import {day} from './suite-rules.mjs';
 import {pdfLib} from './suite-actions.ts';
@@ -12,6 +14,7 @@ const KINDS=['Client','Third party for a client','Third party for the firm'];
 const CATEGORIES=['Government or regulator','Bank','Legal practitioner','Supplier or customer','Professional adviser','Other'];
 const CLASSES=['Routine','Sensitive','Legal'];
 const CHANNELS=['Email','WhatsApp','Client portal','Hand delivery','Courier','Regulatory portal'];
+const STATUSES=['Sent','Delivered','Read','Acknowledged','Failed','Unknown'];
 const PERMISSIONS=['Sign letters','Issue routine letters','Issue sensitive and legal letters','Send by email','Send by WhatsApp','Send by other channels','View letters sent by email','View letters sent by WhatsApp','View letters sent by other channels'];
 const BASES=['Consent','Contract','Legal obligation','Vital interests','Public interest task','Public authority task','Legitimate interests','Historical, statistical or research purpose'];
 const roleLabels:any={PARTNER:'Engagement Partner',MANAGER:'Manager',SUPERVISOR:'Supervisor',ASSISTANT:'Assistant'};
@@ -87,20 +90,21 @@ async function saveContact(tx:any,a:any,p:any,v:any,firm:string,client:string|nu
 }
 
 async function list(tx:any,a:any,p:any){
- const size=25,page=Number.isInteger(p.page)&&p.page>=0&&p.page<4000?p.page:0,query=text(p.query||'',150,false),firm=p.firm_id?uuid(p.firm_id):null,view=choice(p.view||'all',['all','drafts','review','signature','sent','waiting','overdue','failed','closed']);
+ const size=25,page=Number.isInteger(p.page)&&p.page>=0&&p.page<4000?p.page:0,query=text(p.query||'',150,false),firm=p.firm_id?uuid(p.firm_id):null,view=choice(p.view||'all',['all','drafts','review','signature','unsent','sent','waiting','overdue','failed','closed']);
  // One read of what this person may see; the counts and the page come from the same rows.
  const [r]=await tx`with seen as materialized(
-   select l.*,c.company_name,(select jsonb_build_object('channel',d.channel,'status',d.status,'sent_on',d.sent_on) from erp_private.letter_dispatches d where d.letter_id=l.letter_id order by d.created_at desc limit 1) last_dispatch
+   select l.*,c.company_name,(select jsonb_build_object('channel',d.channel,'status',case when d.status='Queued' and d.created_at<now()-interval '10 minutes' then 'Unknown' else d.status end,'sent_on',d.sent_on) from erp_private.letter_dispatches d where d.letter_id=l.letter_id order by d.created_at desc limit 1) last_dispatch
    from erp_private.letters l left join erp_private.clients c on c.client_id=l.client_id where (${firm}::uuid is null or l.firm_id=${firm}::uuid)
   ),marked as(select s.*,case when s.status in('Draft') then 'drafts' when s.status='In review' then 'review' when s.status='Reviewed' then 'signature' when s.status in('Superseded','Revoked','Cancelled') then 'closed' end queue,
    s.status='Issued' and s.response_on is null and s.followup_date is not null waiting,s.status='Issued' and s.response_on is null and s.followup_date<${today()}::date overdue,
-   s.status='Issued' and s.last_dispatch->>'status' in('Failed','Unknown') failed,date_trunc('month',(s.last_dispatch->>'sent_on')::date)=date_trunc('month',${today()}::date) and s.last_dispatch->>'status'<>'Failed' sent_month from seen s),
-  filtered as(select * from marked m where (${view}='all' or m.queue=${view} or (${view}='sent' and m.sent_month) or (${view}='waiting' and m.waiting) or (${view}='overdue' and m.overdue) or (${view}='failed' and m.failed))
+   s.status='Issued' and coalesce(s.last_dispatch->>'status','Awaiting dispatch')='Awaiting dispatch' unsent,
+   s.status='Issued' and s.last_dispatch->>'status' in('Failed','Unknown') failed,date_trunc('month',(s.last_dispatch->>'sent_on')::date)=date_trunc('month',${today()}::date) and s.last_dispatch->>'status' not in('Failed','Awaiting dispatch') sent_month from seen s),
+  filtered as(select * from marked m where (${view}='all' or m.queue=${view} or (${view}='sent' and m.sent_month) or (${view}='unsent' and m.unsent) or (${view}='waiting' and m.waiting) or (${view}='overdue' and m.overdue) or (${view}='failed' and m.failed))
    and (${query}='' or position(lower(${query}) in lower(concat_ws(' ',m.reference,m.subject,m.recipient_name,m.company_name,m.external_reference)))>0))
   select (select count(*)::int from filtered) total,
-   (select jsonb_build_object('drafts',count(*) filter(where queue='drafts'),'review',count(*) filter(where queue='review'),'signature',count(*) filter(where queue='signature'),'sent',count(*) filter(where sent_month),'failed',count(*) filter(where failed),'waiting',count(*) filter(where waiting),'overdue',count(*) filter(where overdue)) from marked) counts,
+   (select jsonb_build_object('drafts',count(*) filter(where queue='drafts'),'review',count(*) filter(where queue='review'),'signature',count(*) filter(where queue='signature'),'sent',count(*) filter(where sent_month),'unsent',count(*) filter(where unsent),'failed',count(*) filter(where failed),'waiting',count(*) filter(where waiting),'overdue',count(*) filter(where overdue)) from marked) counts,
    coalesce((select jsonb_agg(jsonb_build_object('letter_id',x.letter_id,'reference',x.reference,'version',x.version,'firm_id',x.firm_id,'recipient_kind',x.recipient_kind,'recipient_name',x.recipient_name,'company_name',x.company_name,'subject',x.subject,'confidentiality',x.confidentiality,'letter_date',x.letter_date,'status',x.status,
-    'self_reviewed',x.review_waived_reason is not null,'legal_hold',x.legal_hold,'followup_date',x.followup_date,'response_on',x.response_on,'overdue',x.overdue,'last_dispatch',x.last_dispatch) order by x.letter_date desc,x.created_at desc,x.letter_id)
+    'self_reviewed',x.review_waived_reason is not null,'legal_hold',x.legal_hold,'followup_date',x.followup_date,'response_on',x.response_on,'overdue',x.overdue,'owner',erp_private.staff_name(x.prepared_by),'last_dispatch',x.last_dispatch) order by x.letter_date desc,x.created_at desc,x.letter_id)
     from (select * from filtered order by letter_date desc,created_at desc,letter_id limit ${size} offset ${page*size}) x),'[]'::jsonb) rows`;
  return {...r,page,page_size:size,view,query,firm_id:firm,has_more:(page+1)*size<r.total};
 }
@@ -116,10 +120,15 @@ async function open(tx:any,a:any,p:any,site:string){
   (await tx`select count(*)::int total,count(*) filter(where result='Integrity mismatch')::int mismatches,max(checked_at) last_at from erp_private.letter_checks where letter_id=${l.letter_id}`)[0]];
  const send:string[]=[];if(l.status==='Issued')for(const ch of CHANNELS)if((await tx`select erp_private.letter_may_send(${l.firm_id}::uuid,${ch}) ok`)[0].ok)send.push(ch);
  const contact=l.directory_id?(await tx`select next_check_on::text,status from erp_private.letter_directory where directory_id=${l.directory_id}`)[0]||null:null;
- const wa=l.recipient_phone&&/^[1-9][0-9]{7,14}$/.test(digits(l.recipient_phone))?(await tx`select erp_private.whatsapp_opt_in_state(${digits(l.recipient_phone)},${l.firm_id}::uuid) s`)[0].s:null;
+ // WhatsApp: the number on the letter, and for a client also the chats linked to it on this firm's number (a username hides the phone).
+ const number=waRecipient(l.recipient_phone),[ch]=await tx`select to_jsonb(c) c from erp_private.letter_channels c where c.firm_id=${l.firm_id}`,auto=ch?.c||{};
+ const chats=l.recipient_kind==='Client'&&auto.whatsapp_account_id?await tx`select contact_id,contact_name from erp_private.social_conversations where account_id=${auto.whatsapp_account_id} and client_id=${l.client_id} order by last_message_at desc limit 20`:[];
+ const people_wa:any[]=[];for(const x of [{contact_id:number,contact_name:l.recipient_person||l.recipient_name},...chats])if(waValid(x.contact_id)&&!people_wa.some(y=>y.contact_id===x.contact_id))
+  people_wa.push({...x,opt_in:(await tx`select erp_private.whatsapp_opt_in_state(${x.contact_id},${l.firm_id}::uuid) s`)[0].s});
+ const wa=people_wa.find(x=>x.contact_id===number)?.opt_in||null,links=l.issued_at?await tx`select link_id,expires_at,wrong_codes,opens,last_opened_at,acknowledged_at,closed_at,created_at,created_by,revision from erp_private.letter_links where letter_id=${l.letter_id} order by created_at desc`:[];
  const me=a.staff_id,mine=[l.prepared_by,l.signatory_id].includes(me),lead=['PARTNER','MANAGER'].includes(a.category_code);
  const {verify_code:_,certificate,...shown}=l;
- return {letter:{...shown,certificate_ready:!!certificate,verify_url:verifyUrl(site,l)},files,dispatches,people,reviewers,versions,checks,contact,whatsapp:wa,
+ return {letter:{...shown,certificate_ready:!!certificate,verify_url:verifyUrl(site,l)},files,dispatches,people,reviewers,versions,checks,contact,whatsapp:wa,whatsapp_people:people_wa,links,nexus_sends:{Email:!!auto.email_on,WhatsApp:!!auto.whatsapp_on},
   can:{edit:OPEN.includes(l.status)&&(lead||l.prepared_by===me),review:l.status==='In review'&&reviewers.some((r:any)=>r.staff_id===me),waive:a.category_code==='PARTNER'&&mine&&['Draft','In review'].includes(l.status),
    upload:l.status==='Reviewed',issue:l.status==='Reviewed'&&!!l.final_file_id&&may.issue&&(l.prepared_by!==me||a.category_code==='PARTNER'),
    withdraw:['Issued','Superseded'].includes(l.status)&&(a.category_code==='PARTNER'||a.category_code==='MANAGER'&&l.confidentiality==='Routine'&&l.issued_by===me),
@@ -201,17 +210,96 @@ async function issue(tx:any,a:any,p:any,storage:any,release:string){
  return {ok:true,letter_id:l.letter_id,sha256:kept.sha256};
 }
 
-async function dispatch(tx:any,a:any,p:any){
- const l=await letter(tx,p.letter_id),rid=uuid(p.request_id),done=await tx`select dispatch_id from erp_private.letter_dispatches where request_id=${rid}`;if(done.length)return {ok:true,dispatch_id:done[0].dispatch_id};
- const channel=choice(p.channel,CHANNELS),destination=text(p.destination,300),reason=optional(p.override_reason,500),problems:string[]=[];
- const differs=channel==='Email'?destination.toLowerCase()!==String(l.recipient_email||'').toLowerCase():channel==='WhatsApp'?digits(destination)!==digits(l.recipient_phone):false;
+// Records a sending. With sent_with "Nexus" the entry is only queued here; index.ts sends it after this is saved, so a letter is never
+// sent without a record and a repeated request finds the first one.
+async function dispatch(tx:any,a:any,p:any,site:string){
+ const l=await letter(tx,p.letter_id),rid=uuid(p.request_id),done=await tx`select dispatch_id,status from erp_private.letter_dispatches where request_id=${rid}`;if(done.length)return {ok:true,dispatch_id:done[0].dispatch_id,status:done[0].status,repeated:true};
+ const channel=choice(p.channel,CHANNELS),nexus=p.sent_with==='Nexus',asLink=p.format==='Link',evidence=optional(p.evidence,500),reason=optional(p.override_reason,500),problems:string[]=[];
+ let destination=text(p.destination,300);if(channel==='WhatsApp'){destination=waRecipient(destination);if(!waValid(destination))fail(400,'Give the WhatsApp number with its country code, for example 254712345678.');}
+ if(nexus&&!['Email','WhatsApp'].includes(channel))fail(400,'Nexus sends by email or WhatsApp. Record any other way of sending.');
+ if(nexus&&channel==='Email')destination=String(email(destination));
+ if(!nexus&&!asLink&&channel==='Courier'&&!evidence)fail(400,'Give the courier and its tracking number.');
+ if(!nexus&&!asLink&&channel==='Regulatory portal'&&!evidence)fail(400,'Give the submission or acknowledgement number of the portal.');
+ if(!nexus&&!asLink&&channel==='Hand delivery'&&!evidence)fail(400,'Say what shows the delivery, for example the stamped copy.');
+ if(!asLink&&l.confidentiality!=='Routine'&&['Email','WhatsApp'].includes(channel))fail(400,'A sensitive or legal letter goes as a restricted link, not as an attachment.');
+ if(channel==='WhatsApp'&&!asLink){
+  if(longNumbers(l.subject)||longNumbers(l.body)||longNumbers(l.external_reference))fail(400,'This letter seems to hold a full account, ID or PIN number, which WhatsApp does not allow. Send a restricted link instead.');
+  if(p.no_long_numbers!==true&&p.no_long_numbers!=='on')fail(400,'Confirm that the letter shows no full account, card or ID number.');
+ }
+ const known=channel==='WhatsApp'&&l.client_id&&l.recipient_kind==='Client'&&(await tx`select 1 from erp_private.social_conversations v join erp_private.letter_channels c on c.whatsapp_account_id=v.account_id and c.firm_id=${l.firm_id} where v.client_id=${l.client_id} and v.contact_id=${destination}`).length>0;
+ const differs=channel==='Email'?destination.toLowerCase()!==String(l.recipient_email||'').toLowerCase():channel==='WhatsApp'?!known&&destination!==waRecipient(l.recipient_phone):false;
  if(differs)problems.push(`this is not the ${channel==='Email'?'email address':'number'} on the letter’s recipient record`);
  if(l.recipient_kind!=='Client'&&!l.recipient_checked_on)problems.push('nobody has recorded checking the recipient’s details');
  if(l.directory_id&&(await tx`select 1 from erp_private.letter_directory where directory_id=${l.directory_id} and (status<>'Active' or next_check_on<${today()}::date)`).length)problems.push('the saved contact is archived or overdue for an accuracy check');
- if((await tx`select 1 from erp_private.letter_dispatches where letter_id=${l.letter_id} and channel=${channel} and lower(destination)=lower(${destination}) and status<>'Failed'`).length)problems.push('it was already sent to this address by this channel');
+ // Two people sending the same letter at the same moment wait for each other here.
+ await tx`select pg_advisory_xact_lock(hashtextextended(${'letter-send:'+l.letter_id},0))`;
+ const before=(await tx`select status from erp_private.letter_dispatches where letter_id=${l.letter_id} and channel=${channel} and lower(destination)=lower(${destination}) and status<>'Failed'`).map((x:any)=>x.status);
+ if(before.length)problems.push(before.some((s:string)=>['Queued','Unknown'].includes(s))?'an earlier sending to this address has no certain result, so the recipient may already have it':'it was already sent to this address by this channel');
  if(problems.length&&(!reason||reason.length<10))fail(409,`Check before sending: ${problems.join('; ')}. Correct it, or write why it is right to send (at least 10 characters).`);
- const [d]=await tx`insert into erp_private.letter_dispatches(request_id,letter_id,channel,destination,sent_on,status,evidence,override_reason,sent_by) values(${rid},${l.letter_id},${channel},${destination},${day(p.sent_on)},'Sent',${optional(p.evidence,500)},${problems.length?reason:null},${a.staff_id}) returning dispatch_id`;
- return {ok:true,dispatch_id:d.dispatch_id};
+ let link:any=null,made:any=null;
+ if(asLink){
+  if(!site)fail(500,'The public web address is not set up, so a link cannot be made.');
+  const days=Number(p.link_days||7);if(!Number.isInteger(days)||days<1||days>30)fail(400,'A link works for 1 to 30 days.');
+  made=newLink();
+  const [k]=await tx`insert into erp_private.letter_links(letter_id,token_hash,code_hash,expires_at,created_by) values(${l.letter_id},${await tokenHash(made.token)},${await codeHash(made.token,made.code)},now()+make_interval(days=>${days}),${a.staff_id}) returning link_id`;link=k.link_id;
+ }
+ const status=nexus?'Queued':asLink?'Awaiting dispatch':'Sent',sentOn=nexus||asLink?today():day(p.sent_on);
+ const [d]=await tx`insert into erp_private.letter_dispatches(request_id,letter_id,channel,destination,sent_on,status,evidence,override_reason,sent_by,sent_with,link_id) values(${rid},${l.letter_id},${channel},${destination},${sentOn},${status},${nexus||asLink?null:evidence},${problems.length?reason:null},${a.staff_id},${nexus?'Nexus':'Staff'},${link}) returning dispatch_id`;
+ return {ok:true,dispatch_id:d.dispatch_id,status,...(made?{access_code:made.code,...(nexus?{send_url:linkUrl(site,made.token)}:{link_url:linkUrl(site,made.token)})}:{})};
+}
+
+// The second half of a sending from Nexus, after the queued entry is saved. db is the server's own connection. The claim hands the entry out once.
+export async function deliverLetter(db:any,out:any,{storage,mail,env,off=false,fetcher=fetch}:{storage:any,mail:any,env:(n:string)=>string|undefined,off?:boolean,fetcher?:typeof fetch}){
+ const {send_url,...answer}=out;if(out.status!=='Queued'||out.repeated)return answer;
+ const [{j}]=await db`select erp_private.letter_send_claim(${out.dispatch_id}::uuid) j`;if(!j)return answer;
+ let r:any;
+ try{r=await deliver(j,send_url,{storage,mail,env,off,fetcher});}catch(e){console.error('letter sending failed',{type:(e as any)?.name||'Error'});r={status:'Unknown',problem:'Nexus met an error while sending. Check with the recipient before you send it again.'};}
+ await db`select erp_private.letter_send_result(${out.dispatch_id}::uuid,${r.status},${r.provider_id||null},${r.problem||null})`;
+ return {...answer,status:r.status,...(r.problem?{problem:r.problem}:{})};
+}
+async function deliver(j:any,url:string,{storage,mail,env,off,fetcher}:any){
+ if(off)return {status:'Failed',problem:'This is the test system. It does not send letters.'};
+ let file:any=null;
+ if(!j.as_link){
+  const got=await storage.download(j.object_key);if(got.error||!got.data)return {status:'Failed',problem:'The stored PDF could not be read. Nothing was sent.'};
+  const bytes=new Uint8Array(await got.data.arrayBuffer());if(await hash(bytes)!==j.sha256)return {status:'Failed',problem:'The stored PDF no longer matches the issued letter. Nothing was sent. Tell the Partner.'};
+  file={bytes,base64:base64(bytes),name:pdfName(j)};
+ }
+ if(j.channel==='Email')return await sendLetterEmail(mail,j,url,file,fetcher);
+ if(!j.token_ciphertext||!j.external_id)return {status:'Failed',problem:'The firm’s WhatsApp account is switched off or has no access token. Nothing was sent.'};
+ let token='';
+ try{token=await openClientPassword(env('PCL_CLIENT_VAULT_KEY_'+j.token_key_version),j.firm_id,`META_TOKEN:WhatsApp:${j.external_id}`,j.token_key_version,{nonce:j.token_nonce,ciphertext:j.token_ciphertext});}
+ catch{return {status:'Failed',problem:'The saved WhatsApp token could not be opened. Nothing was sent. Ask a Partner to check the connected account.'};}
+ return await sendLetterWhatsApp(token,j,url,file,env('META_GRAPH_VERSION'),fetcher);
+}
+
+// The restricted link, opened without a sign-in. Both the link and the code are needed; the answer for a wrong one says nothing about the letter.
+export async function openLetterLink(db:any,p:any,visitor:string,storage:any){
+ const token=typeof p.token==='string'&&/^[0-9a-f]{48}$/.test(p.token)?p.token:'',code=String(p.code||'').replace(/[^0-9]/g,'').slice(0,12);if(!token)return {state:'Unavailable'};
+ const [{r}]=await db`select erp_private.letter_link_open(${await tokenHash(token)},${await codeHash(token,code)},${visitor}) r`;if(r.state!=='Open')return {state:r.state};
+ const shown={state:'Open',reference:r.reference,firm:r.firm,verify_code:r.verify_code};
+ if(p.acknowledge===true){await db`select erp_private.letter_link_served(${r.link_id}::uuid,${visitor},true)`;return {...shown,acknowledged:true};}
+ const got=await storage.download(r.object_key);if(got.error||!got.data)fail(502,'The letter could not be read. Try again, or call the firm.');
+ const bytes=new Uint8Array(await got.data.arrayBuffer());if(await hash(bytes)!==r.sha256)fail(409,'The letter could not be shown. Call the firm.');
+ await db`select erp_private.letter_link_served(${r.link_id}::uuid,${visitor},false)`;
+ return {...shown,file_name:pdfName(r),mime_type:'application/pdf',base64:base64(bytes)};
+}
+
+async function monitor(tx:any,a:any,p:any){
+ if(!['PARTNER','MANAGER','SUPERVISOR'].includes(a.category_code))fail(403,'Supervisors, Managers and Partners see letter monitoring.');
+ const firm=p.firm_id?uuid(p.firm_id):null,to=date(p.to)||today(),from=date(p.from)||new Date(Date.parse(to+'T00:00:00Z')-6*864e5).toISOString().slice(0,10);
+ if(from>to||Date.parse(to)-Date.parse(from)>366*864e5)fail(400,'Choose a period of up to one year.');
+ const [r]=await tx`with l as materialized(select x.*,c.company_name,erp_private.staff_name(x.prepared_by) owner,(select case when d.status='Queued' and d.created_at<now()-interval '10 minutes' then 'Unknown' else d.status end from erp_private.letter_dispatches d where d.letter_id=x.letter_id order by d.created_at desc limit 1) last_status,
+    (select min(d.sent_on) from erp_private.letter_dispatches d where d.letter_id=x.letter_id and d.status not in('Failed','Awaiting dispatch','Queued')) first_sent
+   from erp_private.letters x left join erp_private.clients c on c.client_id=x.client_id where ${firm}::uuid is null or x.firm_id=${firm}::uuid),
+  m as(select l.*,(issued_at at time zone 'Africa/Nairobi')::date between ${from}::date and ${to}::date issued_in,first_sent between ${from}::date and ${to}::date sent_in,response_on between ${from}::date and ${to}::date answered_in,
+    status in('Draft','In review','Reviewed') open_,status='Issued' and coalesce(last_status,'Awaiting dispatch')='Awaiting dispatch' unsent,status='Issued' and last_status in('Failed','Unknown') failed,
+    status='Issued' and response_on is null and followup_date is not null waiting,status='Issued' and response_on is null and followup_date<${today()}::date overdue,case when first_sent is not null and response_on>=first_sent then response_on-first_sent end days from l),
+  by_staff as(select owner name,count(*) filter(where open_)::int open_,count(*) filter(where issued_in)::int issued,count(*) filter(where sent_in)::int sent,count(*) filter(where unsent)::int unsent,count(*) filter(where failed)::int failed,count(*) filter(where waiting)::int waiting,count(*) filter(where overdue)::int overdue,count(*) filter(where answered_in)::int answered from m group by owner),
+  by_client as(select company_name name,count(*) filter(where sent_in)::int sent,count(*) filter(where unsent)::int unsent,count(*) filter(where failed)::int failed,count(*) filter(where waiting)::int waiting,count(*) filter(where overdue)::int overdue,count(*) filter(where answered_in)::int answered,round(avg(days) filter(where answered_in),1)::text days from m where client_id is not null group by client_id,company_name)
+  select coalesce((select jsonb_agg(to_jsonb(s) order by s.overdue desc,s.failed desc,s.name) from by_staff s where open_+issued+sent+unsent+failed+waiting+overdue+answered>0),'[]'::jsonb) staff,
+   coalesce((select jsonb_agg(to_jsonb(c) order by c.overdue desc,c.failed desc,c.name) from(select * from by_client where sent+unsent+failed+waiting+overdue+answered>0 order by overdue desc,failed desc,name limit 200) c),'[]'::jsonb) clients`;
+ return {...r,from,to};
 }
 
 export async function lettersAction(tx:any,a:any,p:any,{storage,site,release=''}:{storage:any,site:string,release?:string}){
@@ -284,15 +372,43 @@ async function run(tx:any,a:any,p:any,storage:any,site:string,release:string):Pr
   const l=await letter(tx,p.letter_id,true);current(l,p);const on=choice(p.hold,['on','off'])==='on';
   await tx`update erp_private.letters set legal_hold=${on},legal_hold_reason=${text(p.reason,500)} where letter_id=${l.letter_id}`;return {ok:true};
  }
- case 'correspondence_dispatch':return await dispatch(tx,a,p);
+ case 'correspondence_dispatch':return await dispatch(tx,a,p,site);
+ case 'correspondence_link_close':{
+  const l=await letter(tx,p.letter_id),rows=await tx`update erp_private.letter_links set closed_by=${a.staff_id},closed_at=now() where link_id=${uuid(p.link_id)} and letter_id=${l.letter_id} and closed_at is null returning link_id`;if(!rows.length)fail(409,'This link has already ended.');
+  await audit(tx,a,'LETTER_LINK_CLOSED',l.letter_id,{link_id:rows[0].link_id});return {ok:true};
+ }
+ case 'correspondence_monitor':return await monitor(tx,a,p);
+ case 'correspondence_channels':{
+  if(a.category_code!=='PARTNER')fail(403,'A Partner manages how letters are sent.');
+  return {channels:(await tx`select to_jsonb(c) c from erp_private.letter_channels c`).map((r:any)=>r.c),accounts:await tx`select account_id,firm_id,display_name from erp_private.social_accounts where channel='WhatsApp' and is_active order by display_name`,templates:TEMPLATES};
+ }
+ case 'correspondence_channel_save':{
+  if(a.category_code!=='PARTNER')fail(403,'A Partner manages how letters are sent.');
+  const on=(v:any)=>v===true||v==='on',firm=uuid(p.firm_id),v={email_on:on(p.email_on),email_from:email(p.email_from),email_reply_to:email(p.email_reply_to),whatsapp_on:on(p.whatsapp_on),account:p.whatsapp_account_id?uuid(p.whatsapp_account_id):null,help:phone(p.help_phone),
+   doc:optional(p.document_template,512),link:optional(p.link_template,512),language:optional(p.template_language,10),approved:date(p.templates_approved_on),purpose:optional(p.template_purpose,300)};
+  if(v.email_on&&!(v.email_from&&v.email_reply_to))fail(400,'Give the sending address and the reply address before you switch email on.');
+  for(const t of [v.doc,v.link])if(t&&!/^[a-z0-9_]{1,512}$/.test(t))fail(400,'Copy the template name exactly as Meta shows it: small letters, numbers and underscores.');
+  if(v.language&&!/^[a-z]{2,3}(_[A-Z]{2})?$/.test(v.language))fail(400,'Give the template language as Meta shows it, for example en or en_GB.');
+  if(v.whatsapp_on){
+   const missing=[[v.account,'the WhatsApp account'],[v.help,'the phone number people can call'],[v.doc,'the document template'],[v.link,'the link template'],[v.language,'the template language'],[v.approved,'the date Meta approved the templates'],[v.purpose&&v.purpose.length>=5,'the purpose of the templates'],[on(p.confirm_texts),'your confirmation that the texts at Meta are the ones shown here']].filter(x=>!x[0]).map(x=>x[1]);
+   if(missing.length)fail(400,`WhatsApp stays off until this is complete: ${missing.join(', ')}.`);
+  }
+  if(p.revision){
+   const rows=await tx`update erp_private.letter_channels set email_on=${v.email_on},email_from=${v.email_from},email_reply_to=${v.email_reply_to},whatsapp_on=${v.whatsapp_on},whatsapp_account_id=${v.account},help_phone=${v.help},document_template=${v.doc},link_template=${v.link},template_language=${v.language},templates_approved_on=${v.approved},template_purpose=${v.purpose},updated_by=${a.staff_id} where firm_id=${firm} and revision=${revision(p.revision)} returning firm_id`;
+   if(!rows.length)fail(409,'These settings changed. Refresh before saving.');return {ok:true};
+  }
+  const rows=await tx`insert into erp_private.letter_channels(firm_id,email_on,email_from,email_reply_to,whatsapp_on,whatsapp_account_id,help_phone,document_template,link_template,template_language,templates_approved_on,template_purpose,updated_by)
+   values(${firm},${v.email_on},${v.email_from},${v.email_reply_to},${v.whatsapp_on},${v.account},${v.help},${v.doc},${v.link},${v.language},${v.approved},${v.purpose},${a.staff_id}) on conflict(firm_id) do nothing returning firm_id`;
+  if(!rows.length)fail(409,'These settings changed. Refresh before saving.');return {ok:true};
+ }
  case 'correspondence_dispatch_status':{
-  const l=await letter(tx,p.letter_id),status=choice(p.status,['Sent','Delivered','Read','Acknowledged','Failed','Unknown']),evidence=optional(p.evidence,500);
+  const l=await letter(tx,p.letter_id),status=choice(p.status,STATUSES),evidence=optional(p.evidence,500);
   if(['Delivered','Read','Acknowledged'].includes(status)&&!evidence)fail(400,'Say what shows this: a delivery note, a stamped copy, a read receipt or a reply. Sending alone is not evidence of delivery.');
   const rows=await tx`update erp_private.letter_dispatches set status=${status},evidence=${evidence} where dispatch_id=${uuid(p.dispatch_id)} and letter_id=${l.letter_id} and revision=${revision(p.revision)} returning dispatch_id`;if(!rows.length)fail(409,'This entry changed. Refresh before saving.');return {ok:true};
  }
  case 'correspondence_contacts':{
   const firm=uuid(p.firm_id),rows=(await tx`select to_jsonb(d)||jsonb_build_object('client_id',case when d.client_id is null or erp_private.client_allowed(d.client_id) then d.client_id end,'overdue',d.next_check_on<${today()}::date,
-    'whatsapp',case when regexp_replace(coalesce(d.phone,''),'[^0-9]','','g') ~ '^[1-9][0-9]{7,14}$' then erp_private.whatsapp_opt_in_state(regexp_replace(d.phone,'[^0-9]','','g'),d.firm_id) end) x
+    'whatsapp',case when erp_private.whatsapp_recipient(d.phone) ~ '^[1-9][0-9]{7,14}$' then erp_private.whatsapp_opt_in_state(erp_private.whatsapp_recipient(d.phone),d.firm_id) end) x
    from erp_private.letter_directory d where d.firm_id=${firm} and (d.status='Active' or ${p.archived===true}) order by lower(d.organisation),lower(coalesce(d.contact_name,'')) limit 500`).map((r:any)=>r.x);
   return {contacts:rows,signatories:await tx`select * from erp_private.letter_signatories(${firm})`,can_edit:a.category_code!=='ASSISTANT'};
  }
@@ -305,7 +421,7 @@ async function run(tx:any,a:any,p:any,storage:any,site:string,release:string):Pr
   const rows=await tx`update erp_private.letter_directory set status='Archived' where directory_id=${uuid(p.directory_id)} and revision=${revision(p.revision)} and status='Active' returning directory_id`;if(!rows.length)fail(409,'This contact changed. Refresh before saving.');return {ok:true};
  }
  case 'correspondence_consent':{
-  const number=digits(p.phone),kind=choice(p.kind,['Opt-in','Opt-out']),on=day(p.given_on);if(!/^[1-9][0-9]{7,14}$/.test(number))fail(400,'Give the WhatsApp number with its country code, for example 254712345678.');if(on>today())fail(400,'The date cannot be in the future.');
+  const number=waRecipient(p.phone),kind=choice(p.kind,['Opt-in','Opt-out']),on=day(p.given_on);if(!waValid(number))fail(400,'Give the WhatsApp number with its country code, for example 254712345678.');if(on>today())fail(400,'The date cannot be in the future.');
   await tx`insert into erp_private.whatsapp_consents(phone_digits,kind,firm_id,method,given_on,evidence,recorded_by) values(${number},${kind},${kind==='Opt-in'?uuid(p.firm_id):null},${text(p.method,200)},${on},${text(p.evidence,500)},${a.staff_id})`;return {ok:true};
  }
  case 'correspondence_permissions':{
@@ -340,9 +456,12 @@ export async function uploadLetterPdf(tx:any,a:any,form:FormData,storage:any,dev
  for(const [key,label] of [['check_reference','the reference and letter date'],['check_signature','the signature and signatory'],['check_qr','the QR, by scanning it']])if(form.get(key)!=='on')fail(400,`Confirm that you checked ${label} on the PDF.`);
  const name=text((file as File).name,200),bytes=new Uint8Array(await (file as File).arrayBuffer());if(fileType(name,bytes)!=='application/pdf')fail(400,'The signed letter must be a PDF.');
  const signed=day(form.get('signed_on') as any);if(signed>today()||signed<String(l.letter_date).slice(0,10))fail(400,'The signing date is between the letter date and today.');
- const {pages}=await checkFinalPdf(bytes,pdfLib()),sha256=await hash(bytes),id=crypto.randomUUID(),key=`letters/${l.firm_id}/${l.letter_id}/${id}.pdf`;
+ const method=choice(form.get('signing_method')||'Signed on paper',['Signed on paper','Digital certificate']),{pages,signatures,covers_all}=await checkFinalPdf(bytes,pdfLib()),provider=method==='Digital certificate'?text(form.get('signature_provider')||'',160):null;
+ if(signatures&&!covers_all)fail(400,'This PDF was changed after it was digitally signed. Upload the file exactly as it was signed.');
+ if(method==='Digital certificate'&&!signatures)fail(400,'This PDF holds no digital signature. Upload the file from the signing service, or choose “Signed on paper”.');
+ const sha256=await hash(bytes),id=crypto.randomUUID(),key=`letters/${l.firm_id}/${l.letter_id}/${id}.pdf`;
  await tx`insert into erp_private.letter_files(file_id,letter_id,object_key,file_name,file_size_bytes,sha256,page_count,checks,device,uploaded_by) values(${id},${l.letter_id},${key},${name},${bytes.length},${sha256},${pages},
-  ${tx.json({type:'PDF',active_content:'none found',antivirus:'not run',reference_checked:true,signature_checked:true,qr_scanned:true})}::jsonb,${device.slice(0,400)||null},${a.staff_id})`;
+  ${tx.json({type:'PDF',active_content:'none found',antivirus:'not run',reference_checked:true,signature_checked:true,qr_scanned:true,signing:{method,provider,digital_signatures:signatures}})}::jsonb,${device.slice(0,400)||null},${a.staff_id})`;
  await tx`update erp_private.letters set final_file_id=${id},signed_on=${signed} where letter_id=${l.letter_id}`;
  const put=await storage.upload(key,bytes,{contentType:'application/pdf',upsert:false});if(put.error)fail(502,'The file could not be stored. Nothing was saved. Try again.');kept.push(key);
  return {ok:true,sha256,pages};

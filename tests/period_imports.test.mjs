@@ -311,7 +311,17 @@ test('Period imports: summary-only storage, overlap replacement, independent rev
   const [shown]=await as('MANAGER',()=>tx`select prior_period_treatment,prior_period_status,original_invoice_date::text d from erp_private.purchase_ledger_items where row_id=${r1.row_id}`);
   assert.equal(shown.prior_period_treatment,'ALREADY_IN_OPENING_TB');assert.equal(shown.prior_period_status,'PROPOSED');assert.equal(shown.d,'2025-08-04');
   await assert.rejects(()=>run('MANAGER',{action:'workbook_prior_period_decide',adjustment_id:flagged.adjustment_id,decision:'APPROVED',reason:'Fictional own approval attempt'}),/Another reviewer/);
+  // The final report waits for a proposed adjustment, and stops waiting for the line once it is approved: not unmapped, not unposted, no VAT to confirm.
+  const waits=async()=>{const r=await ledger('ASSISTANT',{action:'ledger_read',period_id:ppaPeriod.period_id});return {...r.unmapped,unposted:r.pending_sources.filter(x=>x.row_id===r1.row_id).length,vat:/VAT/.test(r.purchase_check.blocking.join(' '))?r.purchase_check.blocking.join(' '):'',issues:r.issues.join(' ')};};
+  const vatAs=async(row,to)=>{await db.exec('set session_replication_role=replica');await tx`update erp_private.workbook_rows set normalized=jsonb_set(normalized,'{vat_category}',to_jsonb(${to}::text)) where row_id=${row.row_id}`;await db.exec('reset session_replication_role');};
+  const waiting=await waits();assert.equal(waiting.unposted,1);
   const approved=await run('PARTNER',{action:'workbook_prior_period_decide',adjustment_id:flagged.adjustment_id,decision:'APPROVED',reason:'Fictional: agreed to the opening TB note'});
+  const settled=await waits();assert.equal(settled.count,waiting.count-1);assert.equal(settled.value,waiting.value+100);assert.equal(settled.unposted,0);
+  await vatAs(r1,'Unconfirmed');
+  assert.equal((await waits()).vat,settled.vat);
+  await vatAs(r3,'Unconfirmed');
+  assert.notEqual((await waits()).vat,settled.vat,'an ordinary line still needs its VAT confirmed');
+  await vatAs(r1,'16%');await vatAs(r3,'16%');
   assert.equal(approved.status,'APPROVED');
   await assert.rejects(()=>run('PARTNER',{action:'workbook_prior_period_decide',adjustment_id:flagged.adjustment_id,decision:'REJECTED',reason:'Fictional second decision'}),/already been decided/);
   assert.equal((await run('PARTNER',{action:'workbook_prior_period_list',project_id:P})).opening_vat_bf_adjustment,0);

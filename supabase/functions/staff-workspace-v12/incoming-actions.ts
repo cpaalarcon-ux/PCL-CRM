@@ -25,10 +25,10 @@ export async function incomingAction(tx:any,a:any,p:any):Promise<any>{
   const archived=p.archived===true;
   const items=await tx`select * from erp_private.incoming_list(${archived})`;
   const counts=await tx`select erp_private.incoming_counts() c`;
-  const whatsapp=archived?[]:await tx`select j.message_id,j.file_name,j.mime_type,j.created_at,c.contact_name,cl.company_name client_name
+  const whatsapp=archived?[]:await tx`select j.message_id,j.file_name,j.mime_type,j.created_at,m.sent_at+interval '7 days' available_until,c.contact_name,cl.company_name client_name
    from erp_private.social_attachment_jobs j join erp_private.social_messages m using(message_id)
    join erp_private.social_conversations c using(conversation_id) left join erp_private.clients cl on cl.client_id=c.client_id and erp_private.client_allowed(cl.client_id)
-   where j.imported_item_id is null order by j.created_at,j.message_id limit 100`;
+   where j.imported_item_id is null and m.kind in('document','image') and m.sent_at>now()-interval '30 days' order by j.created_at,j.message_id limit 100`;
   return {items,whatsapp,counts:counts[0].c,settings:await tx`select setting_key,label,int_value,text_value,rule_status,source_note,confirmed_at,revision from erp_private.incoming_settings order by setting_key`};
  }
  if(p.action==='incoming_badge'){
@@ -171,6 +171,14 @@ export async function incomingAction(tx:any,a:any,p:any):Promise<any>{
    title:c.subject,status:c.status,issued:c.issued,project_id:c.project_id,documents:(byComm.get(c.communication_id)||[]).map((d:any)=>({document_id:d.document_id,file_name:d.file_name,category:d.category}))}));
   const letters=await tx`select letter_id,reference,version,subject,status,issued_at,project_id from erp_private.letters where client_id=${client} and issued_at is not null order by issued_at desc limit 200`;
   for(const l of letters)events.push({kind:'Letter',id:l.letter_id,at:l.issued_at,created_at:l.issued_at,reference:l.version>1?`${l.reference} v${l.version}`:l.reference,channel:'Letter',direction:'Outgoing',sender_address:null,title:l.subject,status:l.status,issued:true,project_id:l.project_id,documents:[]} as any);
+  // Chats in the Client Inbox: one line per chat and day with the number of messages, never their text. The person sees only the accounts granted to them.
+  const chats=await tx`select c.conversation_id,c.contact_name,s.channel,s.display_name account_name,(m.sent_at at time zone 'Africa/Nairobi')::date::text as day,max(m.sent_at) last_at,
+    count(*) filter(where m.direction='Inbound')::int received,count(*) filter(where m.direction='Outbound')::int sent
+   from erp_private.social_conversations c join erp_private.social_accounts s using(account_id) join erp_private.social_messages m using(conversation_id)
+   where c.client_id=${client} and m.status not in('Failed','Unknown','Sending') and not exists(select 1 from erp_private.staff_right_restrictions x where x.staff_id=${a.staff_id} and x.right_code='social.view')
+   group by c.conversation_id,c.contact_name,s.channel,s.display_name,5 order by last_at desc limit 200`;
+  for(const c of chats)events.push({kind:'Chat',id:c.conversation_id,at:c.day,created_at:c.last_at,reference:null,channel:c.channel,direction:null,sender_address:null,
+   title:`Chat with ${c.contact_name||'this contact'}`,status:`${c.received} received, ${c.sent} sent · ${c.account_name}`,issued:false,project_id:null,documents:[]} as any);
   const loose=docs.filter((d:any)=>!d.communication_id&&!links.some((l:any)=>l.document_id===d.document_id));
   for(const d of loose)events.push({kind:'Document',id:d.document_id,at:d.uploaded_at,created_at:d.uploaded_at,reference:null,channel:null,direction:null,sender_address:null,title:d.file_name,status:d.archived?'Archived':'Filed',
    issued:false,project_id:d.project_id,documents:[{document_id:d.document_id,file_name:d.file_name,category:d.category}],source_type:d.source_type,category:d.category,confidentiality:d.confidentiality} as any);

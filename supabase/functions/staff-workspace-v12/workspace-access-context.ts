@@ -17,6 +17,7 @@ export async function readWorkspaceAccessContext(tx:any,a:any,includeLanding=fal
   array(select area_code from erp_private.staff_area_restrictions where staff_id=${a.staff_id} order by area_code) denied_areas,
   array(select right_code from erp_private.staff_right_restrictions where staff_id=${a.staff_id} order by right_code) denied_rights,
   array(select firm_id from visible_firms order by firm_id) firm_ids,
+  exists(select 1 from erp_private.petty_cash_floats where custodian_id=${a.staff_id} and status='Active') petty_custodian,
   case when ${includeLanding}::boolean then coalesce((select jsonb_agg(f order by f.firm_code)
    from visible_firms f),'[]'::jsonb) end landing_firms,
   case when ${includeLanding}::boolean then (select enabled from visible_uat) end landing_uat_scope,
@@ -32,5 +33,5 @@ export async function readWorkspaceAccessContext(tx:any,a:any,includeLanding=fal
    (select coalesce(jsonb_agg(project_id order by project_id),'[]'::jsonb) from reviewer_schedules),
    (select coalesce(jsonb_agg(jsonb_build_array(task_id,project_id) order by task_id),'[]'::jsonb) from erp_private.tasks where deleted_at is null and status='In Review' and exists(select 1 from reviewer_schedules ps where ps.project_id=erp_private.tasks.project_id))
   )::text) scope_stamp`;
- return {staff_id:a.staff_id,category_code:a.category_code,allowed_areas:effectiveStaffAreas(a.category_code,g.denied_areas),restricted_rights:g.denied_rights,firm_ids:g.firm_ids,scope_stamp:g.scope_stamp,...(includeLanding?{landing:{denied_areas:g.denied_areas,denied_rights:g.denied_rights,firms:g.landing_firms,uat_client_scope:g.landing_uat_scope}}:{})};
+ return {staff_id:a.staff_id,category_code:a.category_code,allowed_areas:effectiveStaffAreas(a.category_code,g.denied_areas),restricted_rights:g.denied_rights,firm_ids:g.firm_ids,scope_stamp:g.scope_stamp,...(g.petty_custodian===true&&!g.denied_areas.includes('billing_wip')?{petty_custodian:true}:{}),...(includeLanding?{landing:{denied_areas:g.denied_areas,denied_rights:g.denied_rights,firms:g.landing_firms,uat_client_scope:g.landing_uat_scope}}:{})};
 }

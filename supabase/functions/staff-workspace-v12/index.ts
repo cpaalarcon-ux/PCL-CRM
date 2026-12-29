@@ -3,6 +3,7 @@ import {peoplePageRights,readPeoplePage} from './people-pages.ts';
 import {financeRegisterRights,readFinanceRegisterPage} from './finance-register-page.ts';
 import {operationalControlRead} from './operational-control-actions.ts';
 import {retrieveWhatsAppMedia} from './whatsapp-media.mjs';
+import {checkReceivedFile} from './received-file-safety.mjs';
 import {readFinanceInvoicePage} from './finance-invoice-page.ts';
 import {yearEndMonth,yearEndDayFor,YEAR_END_MESSAGE} from './year-end-rules.mjs';
 import JSZip from 'jszip';
@@ -85,7 +86,7 @@ import {taxInstalmentAction} from './tax-instalment-actions.ts';
 import {workspaceAction} from './workspace-actions.ts';
 import {workbookAction} from './workbook-actions.ts';
 import {suiteRead,suiteAction,setPdfLib} from './suite-actions.ts';
-import {lettersAction,uploadLetterPdf,verifyLetter} from './letters-actions.ts';
+import {lettersAction,uploadLetterPdf,verifyLetter,deliverLetter,openLetterLink} from './letters-actions.ts';
 import * as PDFLib from 'pdf-lib';
 setPdfLib(PDFLib);
 setPhysicalPdfLib(PDFLib);
@@ -124,6 +125,7 @@ import {clientMasterAction} from './client-master-actions.ts';
 import {amlAction} from './aml-actions.ts';
 import {clientSetupAssignmentAction} from './client-setup-assignment-actions.ts';
 import {clientSetupReviewAction} from './client-setup-review-actions.ts';
+import {REQUEST_MAX,requestTooLarge} from './request-size.mjs';
 import {readinessQueueAction,readinessWorkbook} from './readiness-queue-actions.ts';
 import {clientChoicesAction} from './client-choices-actions.ts';
 import {bulkSetupAction} from './bulk-setup-actions.ts';
@@ -176,7 +178,7 @@ import {priorReconciliationAction} from './prior-reconciliation-actions.ts';
 import {priorBillingAction,priorBillingStage} from './prior-billing-actions.ts';
 import {paymentRefAction,paymentRefUpload} from './payment-ref-actions.ts';
 import {clientMailConfig,sendDueNotices} from './client-mail.mjs';
-import {pettyCashAction} from './petty-cash-actions.ts';
+import {pettyCashAction,custodianMayUse} from './petty-cash-actions.ts';
 import {kycEvidenceBatchStage} from './kyc-evidence-batch-actions.ts';
 import {kycProfileBatchStage} from './kyc-profile-batch-actions.ts';
 import {creditBatchStage} from './credit-batch-actions.ts';
@@ -316,9 +318,10 @@ async function requireActionRight(tx:any,a:any,p:any,restricted?:string[]){
  if(blocked)fail(403,`Your access to “${actionRightLabel(blocked)}” has been switched off.`);
 }
 const accessStamp=(areas:string[],rights:string[])=>JSON.stringify([[...areas].sort(),[...rights].sort()]);
-async function requireStaffArea(tx:any,a:any,area:string){
+async function requireStaffArea(tx:any,a:any,area:string,action=''){
  const denied=await restrictedAreas(tx,a.staff_id);
- if(!staffAreaCanUse(a.category_code,denied,area))deny();
+ // The holder of a petty cash float may use the petty cash steps for it without the Finance & Billing area.
+ if(!staffAreaCanUse(a.category_code,denied,area)&&!(area==='billing_wip'&&await custodianMayUse(tx,a,action,denied)))deny();
 }
 async function canManageStaffRecord(tx:any,a:any,target:any){
  if(target.staff_id===a.staff_id)fail(403,'Ask another Engagement Partner to manage your own access.');
@@ -531,15 +534,27 @@ async function incomingWhatsAppImport(id:any,p:any){
   leader(a);
   const [r]=await tx`select erp_private.social_attachment_for_import(${message}::uuid) r`;
   const row=r.r;if(row.imported_item_id)return {item_id:row.imported_item_id,duplicate:true};
-  const file=await retrieveWhatsAppMedia(row);
+  const file=await retrieveWhatsAppMedia(row),safety=await checkReceivedFile(file,{pdf:PDFLib,zip:JSZip});
   const item=crypto.randomUUID(),key='incoming/'+item+'.'+file.ext;
-  await tx`select erp_private.incoming_register(${item},'WhatsApp',${row.contact_name||null},${/^\d+$/.test(row.contact_id)?'+'+row.contact_id:row.contact_id},${row.received_at},'WhatsApp attachment',${row.body||''},${file.name},${key},${file.bytes.length},${file.sha},${file.mime},false,${row.client_id})`;
+  await tx`select erp_private.incoming_register(${item},'WhatsApp',${row.contact_name||null},${/^\d+$/.test(row.contact_id)?'+'+row.contact_id:row.contact_id},${row.received_at},${'WhatsApp attachment'+(safety.checked?'':', '+safety.note)},${row.body||''},${file.name},${key},${file.bytes.length},${file.sha},${file.mime},false,${row.client_id})`;
   await tx`select erp_private.incoming_set_handling(${item}::uuid,'Restricted',false)`;
   await bucket();const stored=await admin.storage.from(BUCKET).upload(key,file.bytes,{contentType:file.mime,upsert:false});
   if(stored.error)fail(502,'The WhatsApp file could not be stored. Retry the pending item.');
   uploaded=key;await tx`select erp_private.social_attachment_finish(${message}::uuid,${item}::uuid)`;
   return {item_id:item,duplicate:false};
  });}catch(error){if(uploaded)await admin.storage.from(BUCKET).remove([uploaded]);throw error;}
+}
+// Open one photo, recording or document from a Client Inbox chat. It comes from WhatsApp each time and is not stored.
+async function socialMediaOpen(id:any,p:any){
+ const row=await scoped(id,async(tx,a)=>{
+  await requireStaffArea(tx,a,'communications');await requireActionRight(tx,a,p);
+  const [r]=await tx`select erp_private.social_media_open(${uuid(p.message_id)}::uuid) r`;
+  if(!['audio','video'].includes(r.r.kind))await requireStaffArea(tx,a,'documents');
+  return r.r;
+ });
+ const file=await retrieveWhatsAppMedia(row,{play:['audio','video'].includes(row.kind)});
+ await checkReceivedFile(file,{pdf:PDFLib,zip:JSZip});
+ return file;
 }
 async function incomingDownload(id:any,p:any){
  return await scoped(id,async(tx,a)=>{
@@ -720,6 +735,7 @@ async function action(id:any,p:any){
   if(p.action==='workspace_landing'){
    const {landing:landingData,...access}=await measureWorkspaceRead(a.category_code,'landing_context',()=>readWorkspaceAccessContext(tx,a,true),{trace:id.trace});
    const landing=await readWorkspaceLanding(tx,a,typeof p.firm_id==='string'?p.firm_id:undefined,landingData,p.defer_my_work===true);
+   if(access.petty_custodian)(landing.me as any).petty_custodian=true;
    return {...landing,access_context:{...access,commit:release.commit,build:release.build}};
   }
   if(p.action==='workspace_record'){
@@ -995,7 +1011,7 @@ async function action(id:any,p:any){
    await measure('policies',async()=>{w.policies=await policiesRead(tx);});
    w.proposals=areas.includes('clients')&&['ASSISTANT','SUPERVISOR','MANAGER','PARTNER'].includes(a.category_code)&&(sections===null||sections.has('client_proposals')&&sectionAllowed('client_proposals',a.category_code,areas,off))?await measure('proposals',()=>proposalsRead(tx)):[];
    const [finance]=areas.includes('billing_wip')?await measure('finance_capability',()=>tx`select erp_private.has_capability('FINANCE') enabled`):[null];
-   w.me={...w.me,restricted_rights:off,finance_enabled:!!finance?.enabled};
+   w.me={...w.me,restricted_rights:off,finance_enabled:!!finance?.enabled,...(access.petty_custodian?{petty_custodian:true}:{})};
    w.client_vault_access=await measure('vault_access',()=>clientVaultAccess(tx,a.staff_id,areas,off));
    return {...filterActionWorkspace(scopeWorkspaceRecords(filterWorkspaceAccess(w,areas),a.category_code,a.staff_id),off),release:'v12-uat-individual-area-access-v2',access_context:{...access,commit:release.commit,build:release.build},workspace_modules:modules===null?['work_history','document_history']:[...modules],...(sections===null?{}:{workspace_sections:[...sections]})};
    });
@@ -1016,7 +1032,7 @@ async function action(id:any,p:any){
   let actorRights:Promise<string[]>|undefined;
   const loadActorRights=()=>actorRights??=restrictedRights(tx,a.staff_id);
   const run=async(p:any):Promise<any>=>{
-  const requestArea=areaForStaffAction(String(p.action||''));if(!requestArea)deny();await requireStaffArea(tx,a,requestArea);await requireStaffRight(tx,a,String(p.action||''));
+  const requestArea=areaForStaffAction(String(p.action||''));if(!requestArea)deny();await requireStaffArea(tx,a,requestArea,String(p.action||''));await requireStaffRight(tx,a,String(p.action||''));
   await requireActionRight(tx,a,p,await loadActorRights());
   if(['task_offline_list','task_offline_apply'].includes(p.action)){
    if(!IS_STAGING_PROJECT&&Deno.env.get('PCL_OFFLINE_PILOT')!=='true')fail(403,'Offline drafts are not enabled in this workspace.');
@@ -1407,9 +1423,9 @@ Deno.serve(async(req:Request)=>{
    if(req.headers.get('x-erp-upload-kind')==='master') {const form=await req.formData(),dataset=String(form.get('dataset')||''),area=dataset==='Staff'?'staff_access':'clients';const result=await scoped(id,async(tx,a)=>{await requireStaffArea(tx,a,area);await requireActionRight(tx,a,{action:dataset==='Staff'?'master_staff_import':'client_master_import'});return masterImport(tx,a,form);});return new Response(JSON.stringify(result),{headers});}
    const result=await upload(req,id);return new Response(JSON.stringify(result),{headers});
   }
-  const body=await req.text();if(body.length>60000)fail(413,'The request is too large.');
+  const body=await req.text();if(body.length>REQUEST_MAX)fail(413,'The request is too large.');
   let p;try{p=JSON.parse(body);}catch{fail(400,'Invalid request.');}if(!p||typeof p!=='object')fail(400,'Invalid request.');
-  if(body.length>30000&&p.action!=='settings_approval_batch_approve')fail(413,'The request is too large.');
+  if(requestTooLarge(body.length,p.action))fail(413,'The request is too large.');
   if(WORKSPACE_TRACE_STAGING){
    const traceAction=workspaceTraceAction(p);
    try{if(traceAction){trace=createWorkspaceReadTrace(traceAction,{started:requestStarted});trace.record('rate_limit',rateMs,true);headers['X-PCL-UAT-Trace']=trace.id;}}catch{/* diagnostics only */}
@@ -1424,6 +1440,11 @@ Deno.serve(async(req:Request)=>{
   else if(p.action==='letter_verify'){
    const visitor=networkAddress(req.headers);await limit('letter-verify:'+visitor,40,sql,'Too many checks from this connection. Wait 15 minutes, or call the firm.');
    result=await verifyLetter(sql,p,await sha('letter-visitor:'+visitor));
+  }
+  // A restricted link to a letter: the link, and the access code the firm gave by phone. Its own limit; every try is recorded.
+  else if(p.action==='letter_link_open'){
+   const visitor=networkAddress(req.headers);await limit('letter-link:'+visitor,20,sql,'Too many tries from this connection. Wait 15 minutes, or call the firm.');
+   result=await openLetterLink(sql,p,await sha('letter-visitor:'+visitor),admin.storage.from(BUCKET));
   }
   else if(p.action==='setup')result=await setup(p);
   else if(p.action==='setup_status')result=await setupStatus(p);
@@ -1464,6 +1485,10 @@ Deno.serve(async(req:Request)=>{
     });
     return new Response(JSON.stringify(out),{headers});
    }
+   if(p.action==='social_media_open'){
+    const file=await socialMediaOpen(id,p);
+    return new Response(file.bytes,{headers:{...headers,'Content-Type':file.mime,'Content-Disposition':`attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`}});
+   }
    if(p.action==='discussion_attachment_download'){
     const file=await scoped(id,async(tx,a)=>{
      await requireStaffArea(tx,a,'communications');
@@ -1480,6 +1505,8 @@ Deno.serve(async(req:Request)=>{
    // Refused and recorded: the entry is saved before the refusal is returned.
    if(result?.letter_refused)fail(403,result.letter_refused);
    if(result?.integrity_failed)fail(409,result.error);
+   // The queued entry is saved by now; only then does the letter go out, once.
+   if(p.action==='correspondence_dispatch')result=await deliverLetter(sql,result,{storage:admin.storage.from(BUCKET),mail:CLIENT_MAIL,env:(name:string)=>Deno.env.get(name),off:IS_STAGING_PROJECT});
    if(['discussion_send','discussion_request_review'].includes(p.action)&&!result?.duplicate)sendQueuedPushes();
   }
   const serializationStarted=performance.now(),responseBody=JSON.stringify(result);

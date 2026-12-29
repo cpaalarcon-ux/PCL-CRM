@@ -58,7 +58,7 @@ test('individual access restrictions only narrow the current role baseline',()=>
 
 test('every routed staff action has an access area and unknown actions fail closed',()=>{
  const dir=new URL('../supabase/functions/staff-workspace-v12/',import.meta.url);
- const actions=new Set(),sharedActions=new Set(['release_info','login','refresh_session','setup','setup_status','request_partner_recovery','second_factor_start','second_factor_verify','second_factor_recover','second_factor_status','second_factor_codes','session_activity','workspace','workspace_landing','workspace_context','workspace_section','workspace_record','logout','letter_verify']); // letter_verify answers the public page behind a letter's QR, before sign-in
+ const actions=new Set(),sharedActions=new Set(['release_info','login','refresh_session','setup','setup_status','request_partner_recovery','second_factor_start','second_factor_verify','second_factor_recover','second_factor_status','second_factor_codes','session_activity','workspace','workspace_landing','workspace_context','workspace_section','workspace_record','logout','letter_verify','letter_link_open']); // letter_verify answers the public page behind a letter's QR, before sign-in
  for(const name of fs.readdirSync(dir).filter(x=>/\.(?:ts|mjs)$/.test(x))){
   const source=fs.readFileSync(new URL(name,dir),'utf8');
   for(const match of source.matchAll(/(?:p|payload|body)\.action\s*===?\s*['"]([A-Za-z0-9_-]+)['"]/g))actions.add(match[1]);
@@ -79,7 +79,7 @@ test('every routed staff action has an access area and unknown actions fail clos
  assert.match(api,/if\(firmId&&!access\.firm_ids\.includes\(firmId\)\|\|off\.includes\('lead\.view'\)\)deny\(\)/);
  assert.match(api,/sectionAllowed\('finance_registers',a\.category_code,areas,off\)\|\|off\.includes\('invoice\.view'\)\)deny\(\)/);
  assert.match(api,/sectionAllowed\('document_register',a\.category_code,areas,off\)\|\|off\.includes\('files\.view'\)\)deny\(\)/);
- assert.match(api,/const requestArea=areaForStaffAction\(String\(p\.action\|\|''\)\);if\(!requestArea\)deny\(\);await requireStaffArea\(tx,a,requestArea\)/);
+ assert.match(api,/const requestArea=areaForStaffAction\(String\(p\.action\|\|''\)\);if\(!requestArea\)deny\(\);await requireStaffArea\(tx,a,requestArea,String\(p\.action\|\|''\)\)/);
  assert.match(api,/if\(target\.staff_id===a\.staff_id\)/);
  assert.match(api,/STAFF_AREA_ACCESS_CHANGED/);
 });

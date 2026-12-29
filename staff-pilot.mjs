@@ -27,7 +27,7 @@ const routeSections=route=>(route.view==='clientfile'?clientProfileReadPlan(rout
  return true;
 });
 const routeModules=route=>modulesForView(route.view).filter(key=>!route.front&&!(pagedDocuments(route)&&key==='document_history')&&!(['clients','communications','projects','time','team'].includes(route.view)&&key==='work_history')&&!(route.view==='clientfile'&&key==='work_history'&&!clientProfileReadPlan(route.profileTab).workHistory));
-import {addClientButton,proposalsCard,proposeButtons,bindProposals} from './staff-proposals.mjs?v=20261109-kyc-v1&kycev=20261129-v1&kycgroups=20261130-v1&create-client=20261128-v2&batch=20261125-v3&fold=20261125-v1&pick=20261126-v1&clientqueue=20261130-v1&subopt=20261130-v2&readiness=1';
+import {addClientButton,yearEndMonthField,proposalsCard,proposeButtons,bindProposals} from './staff-proposals.mjs?v=20261109-kyc-v1&kycev=20261129-v1&kycgroups=20261130-v1&create-client=20261128-v2&batch=20261125-v3&fold=20261125-v1&pick=20261126-v1&clientqueue=20261130-v1&subopt=20261130-v2&readiness=1&ye=1';
 import {policyCard,otherPoliciesCard,goLiveCard,bindGoLive,policyWarnings,assistantLockBanner,assistantEntryOpen,bindPolicies} from './staff-policies.mjs?v=20261109-dr-v1&groups=1';
 import {createContentSwap} from './staff-content-swap.mjs?v=20261125-scroll-v1&fold=20261125-v1&single=20261125-v1';
 import {foldRecordLists,observeRecordLists} from './staff-record-lists.mjs?v=20270221-v2';
@@ -40,13 +40,14 @@ import {createMonthJournalsUI} from './staff-month-journals.mjs?v=20270305-v4';
 import {createSalesEntryUI} from './staff-sales-entry.mjs?v=20270305-v1';
 import {createNoActivityUI} from './staff-no-activity.mjs?v=20270305-v1';
 import {createEtimsWeekUI} from './staff-etims-week.mjs?v=20270301-v3';
-import {createImprovementUI} from './staff-improvements.mjs?v=20261119-drafts2-v1&nostock=20261211&itax=1&returns=1&addr=1&onb=20261209-onb&screen=20261211-v1&team=20261212-v2&bulk=20261126-v1&names=20261127-v1&min=20261127-v1&screen=20261127-v1&ready=20261127-v1&charts=20261128-v1&letters=20261128-v1&ops=20261128-v1&run=20261128-v3&batch=20261128-v1&accept=20261128-v1&glance=20261130-v5&setup=20261130-v2&clientqueue=20261130-v1&subopt=20261130-v2&listtransfer=2&setupassignments=1&intake=1&activity-review=1&readiness=1&monthly-tax=1&self-approval=1&provisional=1&onboarding-match=1&track=1&groups=1&itaxarea=1&stock=1';
-import {createProcedureUI} from './staff-procedures.mjs?v=20261121-folder-v1&oi=20270227';
+import {createImprovementUI} from './staff-improvements.mjs?v=20261119-drafts2-v1&nostock=20261211&itax=1&returns=1&addr=1&onb=20261209-onb&screen=20261211-v1&team=20261212-v2&bulk=20261126-v1&names=20261127-v1&min=20261127-v1&screen=20261127-v1&ready=20261127-v1&charts=20261128-v1&letters=20261128-v1&ops=20261128-v1&run=20261128-v3&batch=20261128-v1&accept=20261128-v1&glance=20261130-v5&setup=20261130-v2&clientqueue=20261130-v1&subopt=20261130-v2&listtransfer=2&setupassignments=1&intake=1&activity-review=1&readiness=1&monthly-tax=1&self-approval=1&provisional=1&onboarding-match=1&track=1&groups=1&itaxarea=1&stock=1&approval-evidence=1';
+import {createProcedureUI} from './staff-procedures.mjs?v=20261121-folder-v1&oi=20270227&contacts=1';
 import {workspaceRoute,taskWorkspace} from './staff-task-workspace.mjs?v=20261119-nav-v1&rev=20261119-2904&single=20261125-v1&tax=1&codes=1&more=1&etims=2';
 import {workspaceContext,workspaceRecordMatches,workspaceScopeHash,switchesWorkspaceSection} from './staff-workspace-navigation.mjs?v=20261125-v1&tax=1';
 import {returnLabel,chooseReturn,createReturnStore,safeReturnHash} from './staff-return-state.mjs?v=20261119-nav-v1';
 import {clientProfile} from './staff-client-profile.mjs?v=20261121-und-v1&rev=20261119-nav&vault=20261122-v1&fold=20261125-v1&status=20261127-v1&glance=20261130-v5&vault=20261130-v1&tabs5=1&itax=1&returns=1&addr=1';
-import {isFront,hasFront,sectionFront,listFrame,listLabel} from './staff-section-front.mjs?v=20261229-refs';
+import {isFront as sectionIsFront,hasFront,sectionFront,listFrame,listLabel} from './staff-section-front.mjs?v=20261229-refs';
+import {pettyCashOnly,PETTY_CASH_PAGE} from './staff-petty-access.mjs?v=1';
 import {pageFrame} from './staff-page-frame.mjs?v=20261227-r3';
 import {SETTINGS_TABS,PAGE_TITLES} from './staff-settings-layout.mjs?v=20261228-groups&letters=1';
 import {foldInstructions,bindPanels} from './staff-page-tidy.mjs?v=20261227-tidy-v1';
@@ -59,6 +60,7 @@ import {DEFAULT_QUERY,queryToRequest,toolbar as registerBar,pager as registerPag
 import {createPresenceUI} from './staff-presence.mjs?v=20261109-hol-v1&bar=1';
 import {validateForm,watchForm,applyServerError,summary as fieldSummary} from './staff-field-errors.mjs?v=20261105-check-v1';
 import {setMyWork,loadMyWorkMode} from './staff-my-work.mjs?v=20261121-coa-v1';
+import {homeIdentity} from './staff-home-identity.mjs?v=1';
 import {renderDashboard,drillHome} from './staff-dashboard.mjs?v=20261119-queue-v1&fold=20261125-v1&approvals=1&calm=1';
 import {createLoadQueue} from './staff-load-queue.mjs?v=20261205-load-queue';
 import {createAreaLoader} from './staff-area-loader.mjs';
@@ -72,13 +74,13 @@ import {watchSetupLinks,setupExpiryText} from './staff-setup-links.mjs';
 import {createWorkspaceUI} from './staff-workspace-v6.mjs?v=20261119-drafts2-v1&rev=20261119-2906&workload=20261122-v1&bulk=20261122-v1&team=20261212-v2&fold=20261125-v1&single=20261125-v1&hours=20261126-v2&status=20261127-v1&monthwork=2&workpage=1&transaction-import=1&itax-purchases=1&prior-period=5&credit-note-review=1&wn=1&intake=1&activity-defaults=1&people=1&monthly-tax=1&work=20270201&etims=1&typed=1&letters=1';
 import {globalMessenger,bindGlobalMessenger,releaseGlobalMessenger} from './staff-global-messenger.mjs';
 import {postMessengerFile} from './staff-messenger-upload.mjs?v=20261119-workspace';
-import {createSuiteUI} from './staff-suite.mjs?v=20261119-fixes-v1&rev=20261119-legal&access=20261119-2906&wf=20261206-invoice-review&cn=20261207-credit-notes&rs=20261208-reset&bf=20261210-starter-proposals&review=20261122-v1&bulk=20261122-v1&imp=20261124-v1&fold=20261125-v1&single=20261125-v1&oi=20270227&followups=1&status=20261127-v1&vault=20261130-v1&prior=20261127-v1&retention=2&team=1&guides=2&ownerpin=1&disc=1&costs=1&credit-claim=1&letter=1&nav=20261211-related&calm=1&codes=1&finance-records=1&comms=20261215-v1&invoice-summary=20261217-v1&vatapp=1&carry=1&lines=20261227&accounts=1&office=1&work=20270201&annual=1&review-tabs=1&settings-groups=1&front=20261228&letters=1&refs=1&taxarea=20261217-v12';
+import {createSuiteUI} from './staff-suite.mjs?v=20261119-fixes-v1&rev=20261119-legal&access=20261119-2906&wf=20261206-invoice-review&cn=20261207-credit-notes&rs=20261208-reset&bf=20261210-starter-proposals&review=20261122-v1&bulk=20261122-v1&imp=20261124-v1&fold=20261125-v1&single=20261125-v1&oi=20270227&followups=1&status=20261127-v1&vault=20261130-v1&prior=20261127-v1&retention=2&team=1&guides=2&ownerpin=1&disc=1&costs=1&credit-claim=1&letter=1&nav=20261211-related&calm=1&codes=1&finance-records=1&comms=20261215-v1&invoice-summary=20261217-v1&vatapp=1&carry=1&lines=20261227&accounts=1&office=1&work=20270201&annual=1&review-tabs=1&settings-groups=1&front=20261228&letters=2&social=2&refs=1&faults=1&petty=1&taxarea=20261217-v12';
 import {createWorkQueueUI} from './staff-work-queue.mjs?v=20261119-draft-v1&rev=20261119-2903';
 import {ask,createDraftUI,applyFields,TAX_ASIDE_PREFIX} from './staff-drafts.mjs?v=20261119-drafts2-v1&rev=20261119-2905&single=20261125-v1';
 import {createToolPages,plainPlace} from './staff-tool-pages.mjs?v=1';
 import {watchStickyBar} from './staff-sticky-bar.mjs?v=20261119-sticky-v1';
 import {uploadChoices} from './staff-pilot-upload.mjs';
-import {incomingCardHtml} from './staff-incoming.mjs?v=20261110-taxrole-v3&letters=1';
+import {incomingCardHtml} from './staff-incoming.mjs?v=20261110-taxrole-v3&letters=1&social=2';
 import {moduleLinks,GROUP_ENGAGEMENTS,GROUP_COMPLIANCE,readOpen,writeOpen,openForView,badgeView,badgeHtml,rollupBadge,MODULE_LINKS,TOOL_PAGES,toolPageFor,WORKSPACE_AREAS,roleCanOpenAreaView,WORKSPACE_ROLES as roles,AREA_NAMES,SIDEBAR_SECTIONS} from './staff-nav.mjs?v=20261211-people-v1&codes=1';
 import {statusPolicyCard} from './staff-work-ready.mjs?v=20261118-ready-v1';
 import {clientProgress,nextStep,clientStatus,cardStatus,stateCounts,clientCard,chipRow} from './staff-client-cards.mjs?v=20261119-tabs-v1&rev=20261119-nav&register=20261125-v1&status=20261127-v1';
@@ -87,10 +89,10 @@ import {scheduleChecks,verifiedClientTaxProfile} from './staff-client-obligation
 
 import {createSetupGuideUI} from './staff-setup-guide.mjs?v=20261118-ready-v1&subopt=20261130-v2';
 import {currentReportingMonth,previousReportingMonthStart,monthEndDate} from './staff-reporting-calendar.mjs?v=20261102-reporting-calendar-v1';
-import {tabsFor,normaliseTab,STAFF_TABS,tabBarHtml,bindTabKeys,reachLine,emptyPeople,roleSummaryHtml,filterBarHtml,bindStaffFilter,accessPaneHtml,approvalsPaneHtml} from './staff-access-screen.mjs?v=20261211-screen&approvals=1';
-import {renderAccessGuide,categoryProfileBlock} from './staff-access-guide.mjs?v=20261106-rights-v1&reset=20261122-v1&cat=20261209-profile&month=1&vat=2&refs=1';
+import {tabsFor,normaliseTab,STAFF_TABS,tabBarHtml,bindTabKeys,reachLine,emptyPeople,roleSummaryHtml,filterBarHtml,bindStaffFilter,accessPaneHtml,approvalsPaneHtml} from './staff-access-screen.mjs?v=20261211-screen&approvals=1&social=2&approval-evidence=1';
+import {renderAccessGuide,categoryProfileBlock} from './staff-access-guide.mjs?v=20261106-rights-v1&reset=20261122-v1&cat=20261209-profile&month=1&vat=2&letters=2&social=2&refs=1&petty=1&approval-evidence=1';
 import {STAFF_ACCESS_AREAS,defaultStaffAreas,effectiveStaffAreas} from './staff-access-control.mjs?v=20261105-check-v1';
-import {ACTION_RIGHTS,canUseAction,hasVisibleActionGroup} from './staff-action-rights.mjs?v=20261122-workload-v1&comms=20261215-v1&rf=20261209-review-floor&setupassignments=1&ownerpin=1&lines=20261227&accounts=1&office=1&vat=2&taxrecon=1&typed=1&letters=1&refs=1';
+import {ACTION_RIGHTS,canUseAction,hasVisibleActionGroup} from './staff-action-rights.mjs?v=20261122-workload-v1&comms=20261215-v1&rf=20261209-review-floor&setupassignments=1&ownerpin=1&lines=20261227&accounts=1&office=1&vat=2&taxrecon=1&typed=1&letters=2&social=2&refs=1&petty=1&approval-evidence=1';
 import {STAFF_RIGHTS} from './staff-rights-catalog.mjs?v=20261118-approval-board-v1&ownerpin=1&prior-period=5&credit-note-review=1';
 const API='https://yfjiculexbzpkvtapudk.supabase.co/functions/v1/staff-workspace-v12';
 const KEY='sb_publishable_ibWMisivJ2reyfJl1eHP9A_HFuFY3Hc';
@@ -257,6 +259,7 @@ async function loadNow({waitForPresence=false,workspaceModules=[],backendRelease
  if(initialLead&&data.access_context&&canOpenWorkspace('leads'))initialLeadPages.set(data,initialLead);
  if(initialFinance&&data.access_context&&canOpenWorkspace('finance')&&!data.me.restricted_rights?.includes('invoice.view'))initialFinancePages.set(data,initialFinance);
  if(timeReads.size&&data.access_context&&data.me.category_code==='ASSISTANT'&&canArea('time_hr'))initialTimePages.set(data,timeReads);
+ route.front=isFront(route,address,data.me.category_code);
  if(canOpenWorkspace(route.view)&&!route.front)await prepareAreaCode(route.view,requestedTab);
  applyWorkspaceRoute();
  if(initialDocuments&&Array.isArray(data.workspace_sections)&&pagedDocuments(currentRoute())&&!currentRoute().front)getDocumentPage(initialDocuments);
@@ -536,7 +539,7 @@ function nav(){const catalog=WORKSPACE_AREAS,cards=catalog.filter(item=>canArea(
   people=leaf('time',AREA_NAMES.time,'◷')&&{...leaf('time',AREA_NAMES.time,'◷'),subs:[team].filter(Boolean)},
   // Navigation step 3: the five approved headings (SIDEBAR_SECTIONS). Leads & Pipeline is its own item under Clients; Audit & Assurance holds Forensic files;
   // People & Time replaces Time & Attendance and Team & HR (Workload is its sub-page for leaders); Staff & Access and Settings sit under Administration.
-  sideItems=[{view:'home',title:AREA_NAMES.home,icon:'⌂',subs:[]},lead,leaf('clients',AREA_NAMES.clients,'▦'),parent('documents',AREA_NAMES.documents,'▤',modLinks('documents')),parent('communications',AREA_NAMES.communications,'◉',modLinks('communications')),parent('projects',AREA_NAMES.projects,'▣',modLinks('projects')),parent('tax',AREA_NAMES.tax,'%',modLinks('tax')),parent('audit',AREA_NAMES.audit,'✓',modLinks('audit')),leaf('finance',AREA_NAMES.finance,'£'),people,compliance,staffLeaf,settingsLeaf].filter(Boolean),
+  sideItems=[{view:'home',title:AREA_NAMES.home,icon:'⌂',subs:[]},lead,leaf('clients',AREA_NAMES.clients,'▦'),parent('documents',AREA_NAMES.documents,'▤',modLinks('documents')),parent('communications',AREA_NAMES.communications,'◉',modLinks('communications')),parent('projects',AREA_NAMES.projects,'▣',modLinks('projects')),parent('tax',AREA_NAMES.tax,'%',modLinks('tax')),parent('audit',AREA_NAMES.audit,'✓',modLinks('audit')),pettyCashOnly(data.me)?{...PETTY_CASH_PAGE}:null,leaf('finance',AREA_NAMES.finance,'£'),people,compliance,staffLeaf,settingsLeaf].filter(Boolean),
   pageKey=currentRoute().page||'',toolActive=item=>{const key=toolPageFor('suite',item.suite);return !!key&&!!pageKey&&(key===pageKey||key===TOOL_PAGES[pageKey].parent&&!MODULE_LINKS.some(m=>toolPageFor('suite',m.action)===pageKey));},
   sideActive=item=>item.suite?toolActive(item):view===item.view&&!(item.subs||[]).some(x=>x.suite&&toolActive(x))||(item.view==='projects'&&view==='task')||(item.view==='clients'&&view==='clientfile'),
   itemKey=i=>i.key||i.view,hasSubs=i=>(i.subs||[]).length>0,
@@ -561,7 +564,7 @@ $('#sideNav').innerHTML=groupHtml(sideItems[0])+sections.map(([title,keys])=>{
 
 const empty=t=>`<div class="empty">${esc(t)}</div>`;
 function taskRows(tasks,opts={}){return tasks.length?tasks.map(t=>{let due=t.due_at&&new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi'}).format(new Date(t.due_at));let overdue=due&&due<today()&&!['Completed','Cancelled'].includes(t.status);const workflow=data.task_procedures?.find(w=>w.task_id===t.task_id),taskStage=workflow&&workflow.profile!=='Supporting task'?workflow.stage:t.status;return `<div class="task task-selectable ${overdue?'overdue':''}" data-task-row="${t.task_id}"><div><a class="task-title" href="#task=${t.task_id}" data-open-task="${t.task_id}">${opts.inProject?'':overdue?'⚠ ':''}${esc(opts.inProject?String(t.task_name).replace(/ · \d{4}-W\d{2}.*$| · \d{4}-\d{2}-\d{2}$/,''):t.task_name)}</a>${(()=>{const preparer=workflow?.prepared_by||t.assigned_to,reviewer=workflow?.reviewer_id&&workflow.reviewer_id!==preparer?workflow.reviewer_id:null,people=`<span class="task-person"><i>Preparer</i> ${esc(staffName(preparer)||'Unassigned')}</span>${reviewer?`<span class="task-person"><i>Reviewer</i> ${esc(staffName(reviewer))}</span>`:''}${t.assigned_to&&t.assigned_to!==preparer&&t.assigned_to!==reviewer?`<span class="task-person"><i>With</i> ${esc(staffName(t.assigned_to))}</span>`:''}`;return opts.inProject?`<small class="task-meta">${people}<span>Due ${esc(shortDate(t.due_at))}</span>${overdue?'<span class="pill-late">Overdue</span>':''}</small>`:`<small class="task-meta"><a class="project-title" href="#project=${t.project_id}" data-open-project="${t.project_id}">${esc(projectName(t.project_id))}</a>${people}<span>Due ${esc(shortDate(t.due_at))}</span></small>`;})()}${t.blocked_reason?`<small>${esc(t.blocked_reason)}</small>`:''}</div><div class="actions task-row-actions">${badge(taskStage)} <button class="${opts.inProject?'primary':''}" data-task="${t.task_id}">${opts.inProject?'Open':'Open task workspace'}</button><button data-task-edit="${t.task_id}">${opts.inProject?'Status':'Update status'}</button> ${!['Completed','Cancelled'].includes(t.status)?`<button data-v6="escalate" data-id="${t.task_id}">${opts.inProject?'Forward':'Forward / Escalate'}</button>`:''}</div></div>`;}).join(''):empty('No tasks in this section.');}
-function home(){if(data.me.category_code==='ADMIN')return `<section class="card"><h2>System Administrator</h2><p>You run the system, not the clients. Use <b>Staff &amp; access</b> to create, edit and disable Supervisor, Assistant and Intern logins, and the <b>Chat</b> button at the top to create chat groups and choose who is in them. Use <b>Settings</b> to add sectors, upload private reference documents and see go-live readiness.</p><p class="muted">You cannot open client records, ledgers, tax or documents, you cannot approve anything, and you cannot read anyone’s chats.</p></section>`+renderAccessGuide(data.me.category_code,esc);return '<div class="actions home-tools"><button type="button" data-suite="tools-calendar">Calendar</button></div>'+policyWarnings(data,esc)+renderDashboard({data,firm,today:today(),esc,shortDate,taskRows,empty,clientName,projectName,workQueue:()=>workQueue.card(),myApprovals:()=>suite.myApprovalsCard()})+renderAccessGuide(data.me.category_code,esc);}
+function home(){if(data.me.category_code==='ADMIN')return homeIdentity(data.me,esc)+`<section class="card"><h2>System Administrator</h2><p>You run the system, not the clients. Use <b>Staff &amp; access</b> to create, edit and disable Supervisor, Assistant and Intern logins, and the <b>Chat</b> button at the top to create chat groups and choose who is in them. Use <b>Settings</b> to add sectors, upload private reference documents and see go-live readiness.</p><p class="muted">You cannot open client records, ledgers, tax or documents, you cannot approve anything, and you cannot read anyone’s chats.</p></section>`+renderAccessGuide(data.me.category_code,esc);return '<div class="actions home-tools"><button type="button" data-suite="tools-calendar">Calendar</button></div>'+homeIdentity(data.me,esc)+policyWarnings(data,esc)+renderDashboard({data,firm,today:today(),esc,shortDate,taskRows,empty,clientName,projectName,workQueue:()=>workQueue.card(),myApprovals:()=>suite.myApprovalsCard()})+renderAccessGuide(data.me.category_code,esc);}
 
 
 function bindWorkspaceSearch(){const input=$('#workspaceSearch');if(!input)return;input.oninput=()=>{const q=input.value.trim().toLowerCase(),out=$('#workspaceSearchResults');if(q.length<2){out.replaceChildren();out.hidden=true;return;}const matches=[];
@@ -711,7 +714,7 @@ function clients(){
  const rows=leaderView?(clientPage?.rows||[]).map(r=>r.client||byId.get(r.client_id)).filter(Boolean):filtered().clients.filter(c=>!isArchived(c)).sort((a,b)=>String(a.company_name||'').localeCompare(String(b.company_name||'')));
  if(isLeader())void ensureCardFacts(rows.map(c=>c.client_id));
  const toClassify=unclassified(rows).length;
- const reviewTools=leaderView?'<button type="button" data-setup-pipeline>Set-up progress</button><button type="button" data-v3="setup-tasks">Set-up to-do list</button><button type="button" data-v3="setup-approve-ready">Approve ready set-up</button><button type="button" data-v3="bulk-setup">Bulk set-up</button><button type="button" data-suite="routing-map-open">Firm-wide account mappings</button>':'';
+ const reviewTools=leaderView?'<button type="button" data-setup-pipeline>Set-up progress</button><button type="button" data-v3="setup-tasks">Set-up to-do list</button><button type="button" data-v3="setup-evidence">Approval evidence register</button><button type="button" data-v3="setup-approve-ready">Approve ready set-up</button><button type="button" data-v3="bulk-setup">Bulk set-up</button><button type="button" data-suite="routing-map-open">Firm-wide account mappings</button>':'';
  const setupTools=`<div class="client-setup-tools" id="clientSetupTools">
   <div class="client-tools-grid">
    <section><h3>Import and confirm</h3><div class="actions">
@@ -970,8 +973,11 @@ async function paintMyReviews(){const box=$('#homeMyReviews');if(!box)return;let
 const crumbParents={team:'time',clientfile:'clients',task:'projects'};
 const crumbLabels={...Object.fromEntries(['compliance','clients','projects','tax','time','team','documents','communications','audit','leads','finance','staff','firms'].map(k=>[k,AREA_NAMES[k]]))};
 const workspaceAreas={clientfile:'clients',task:'projects',tax:'projects',time:'time_hr',team:'time_hr',finance:'billing_wip',staff:'staff_access',firms:'settings'};
+// The holder of a petty cash float opens that page directly: there is no Finance & Billing front page for them.
+const isFront=(route,hash,role)=>sectionIsFront(route,hash,role)&&!(route?.view==='finance'&&!route.page&&pettyCashOnly(data?.me));
 function canOpenWorkspace(target){
  if(target==='home')return true;
+ if(target==='finance'&&pettyCashOnly(data.me))return true;
  if(target==='compliance')return true; // Open to everyone; the server checks each of its pages.
  if(!Object.hasOwn(workspaceAreas,target)&&!Object.hasOwn(crumbLabels,target))return false;
  return roleCanOpenAreaView(data.me.category_code,target)&&canArea(workspaceAreas[target]||target)&&(target!=='team'||['PARTNER','MANAGER','SUPERVISOR'].includes(data.me.category_code));
@@ -986,7 +992,7 @@ function workspaceContextBar(route,context){
  const {client,project}=context,isIntern=data.me.category_code==='INTERN';
  const links=[
   client&&!isIntern&&canOpenWorkspace('clientfile')&&view!=='clientfile'?'<button type="button" data-client-open="'+esc(client.client_id)+'">Client profile</button>':'',
-  ...[['documents',AREA_NAMES.documents],['finance',AREA_NAMES.finance],['tax',AREA_NAMES.tax]].map(([area,label])=>canOpenWorkspace(area)&&view!==area?`<button type="button" data-context-view="${area}">${esc(label)}</button>`:''),
+  ...[['documents',AREA_NAMES.documents],['finance',AREA_NAMES.finance],['tax',AREA_NAMES.tax]].map(([area,label])=>canOpenWorkspace(area)&&view!==area&&!(area==='finance'&&pettyCashOnly(data.me))?`<button type="button" data-context-view="${area}">${esc(label)}</button>`:''),
   // Navigation step 6: the Related strip also reaches this client's communications (the client file's Activity tab).
   client&&!isIntern&&canOpenWorkspace('clientfile')&&!(view==='clientfile'&&clientTab==='activity')?'<button type="button" data-client-open="'+esc(client.client_id)+'" data-client-tab="activity">'+esc(AREA_NAMES.communications)+'</button>':''
  ].join('');
@@ -1025,7 +1031,7 @@ function paintCrumbs(){
   // A list names its section first, then itself. A list opened for one client or project keeps those two in front of the section.
   const [group,item]=String(tabOf(view)[0]||'').split(' / ');
   const list=route.front||data.me.category_code==='ADMIN'&&view==='communications'?'':view==='firms'?(data.me.category_code==='ADMIN'?'':PAGE_TITLES[item]||SETTINGS_TABS.find(t=>t.code===group)?.label||''):view==='time'&&timePage==='all'?'':listLabel(view,group);
-  trail=[...(view==='team'?[areaLink(parent)]:[]),...(route.scoped?parts:[]),...(list?[hasFront(view,data.me.category_code)&&!route.scoped?areaLink(view):`<span>${esc(section)}</span>`]:[])];
+  trail=[...(view==='team'?[areaLink(parent)]:[]),...(route.scoped?parts:[]),...(list&&!(view==='finance'&&pettyCashOnly(data.me))?[hasFront(view,data.me.category_code)&&!route.scoped?areaLink(view):`<span>${esc(section)}</span>`]:[])];
   page=list||crumbLabels[view];
  }
  el.hidden=false;
@@ -1099,7 +1105,7 @@ function detailReturn(context=null){
  if(route.scoped)return context?.project?`<div class="detail-return"><button type="button" data-open-project="${esc(context.project.project_id)}">Back to project</button></div>`
   :context?.client&&canOpenWorkspace('clientfile')?`<div class="detail-return"><button type="button" data-client-open="${esc(context.client.client_id)}">Back to client</button></div>`:'';
  if(view==='audit'&&route.id)return '<div class="detail-return"><button type="button" data-audit-back>Back to Audit engagements</button></div>';
- if(!route.front&&hasFront(view,data.me.category_code))return `<div class="detail-return"><button type="button" data-view="${view}" data-front-back="1">Back to ${esc(AREA_NAMES[view])}</button></div>`;
+ if(!route.front&&hasFront(view,data.me.category_code)&&!(view==='finance'&&pettyCashOnly(data.me)))return `<div class="detail-return"><button type="button" data-view="${view}" data-front-back="1">Back to ${esc(AREA_NAMES[view])}</button></div>`;
  const up=crumbParents[view]&&canOpenWorkspace(crumbParents[view])?crumbParents[view]:'home';
  return `<div class="detail-return"><button type="button" data-view="${up}" data-area-back="1">Back to ${esc(up==='home'?AREA_NAMES.home:crumbLabels[up]||AREA_NAMES[up]||up)}</button></div>`;
 }
@@ -1206,7 +1212,7 @@ async function editClient(c={}){
  };
   const clientTaxProfile=verifiedClientTaxProfile(data,c.client_id,start),catchupEnabled=!!(schedule?.catchup_starts_on||storedTaxDraft?.catchup_starts_on),tax=`<fieldset class="full"><legend>Tax service defaults</legend><label><input type="checkbox" name="tax_selected" ${existing||storedTaxDraft?'checked':''}>KRA Tax Compilation and Compliance</label><p class="muted">Set the recurring service once. The draft project and client year support the opening TB import. Reports and task release remain gated until the opening balance is posted or confirmed not applicable and engagement checks are complete. Monthly work starts on a reporting-month boundary; quarterly and annual work follow the saved financial year-end.</p><div id="clientTaxSteps">${setupGuide(existing?.handling_firm_id||storedTaxDraft?.firm_id||'')}</div><div id="clientTaxSetup" class="form-grid">${select('tax_firm','Handling firm *',clientHandlingFirms.map(f=>[f.firm_id,f.firm_code]),existing?.handling_firm_id||storedTaxDraft?.firm_id)}${!clientHandlingFirms.length&&c.client_id?'<p class="info full">Link a handling firm to this client first. Only linked firms are available for recurring work.</p>':''}${select('tax_frequency','Work frequency *',['Once-off','Weekly','Monthly','Weekly + Monthly','Weekly + Monthly + Annually','Quarterly','Annually'],schedule?.frequency||'Monthly')}${field('tax_start','Recurring work starts *',start,'date',catchupTaskReleased?'disabled':'')}${field('tax_end','Schedule runs through *',end,'date')}<p class="muted full" id="clientReportingCalendarHint">Current reporting month: ${reportingMonth.label} (${shortDate(reportingMonth.starts_on)}–${shortDate(reportingMonth.ends_on)}). Quarterly and annual tasks follow ${reportingMonth.financial_year_end?`the saved client year-end ${reportingMonth.financial_year_end}`:'the saved client financial year-end'}.</p>${select('tax_preparer','Default preparer *',[],schedule?.assigned_to)}${select('tax_reviewer','Independent reviewer *',[],schedule?.reviewer_id)}<label class="full"><input name="tax_enabled" type="checkbox" ${schedule?.enabled!==false?'checked':''}>Generate future recurring work</label><fieldset class="full"><legend>Catch up prior periods · optional</legend><label class="full"><input name="tax_catchup_enabled" type="checkbox" ${catchupEnabled?'checked':''} ${catchupTaskReleased?'disabled':''}>Create one upload task for earlier missing months</label><div id="clientTaxCatchupRange" class="form-grid" ${catchupEnabled?'':'hidden'}>${field('tax_catchup_start_month','First missing month *',schedule?.catchup_starts_on?.slice(0,7)||storedTaxDraft?.catchup_starts_on?.slice(0,7)||'','month',`${catchupEnabled?'required':''} ${catchupTaskReleased?'disabled':''}`)}<p class="muted full" id="clientTaxCatchupEnd"></p></div><p class="muted full">The last catch-up month is set to the month before recurring work starts. Preview will show one catch-up task plus recurring tasks from the selected reporting month. Imports and reports remain separated by period.</p>${catchupTaskReleased?'<p class="info full">The catch-up task has been released. Its month range is locked so its scope cannot change.</p>':''}</fieldset><fieldset class="full"><legend>Work to schedule</legend><div id="clientScheduleServices" class="form-grid">${scheduleChecks('tax_obligations',schedule?.obligations||[],clientTaxProfile,esc)}</div></fieldset><div class="full"><button type="button" id="previewClientSchedule" ${!c.client_id||!currentOpeningReady?'disabled':''}>Preview task plan</button><div id="clientSchedulePreview" class="muted" role="status">${!c.client_id?'Save the client first, then finish client setup before previewing.':!currentOpeningReady?'Choose the handling firm and complete the client financial year before previewing.':'Preview does not save or create tasks.'}</div></div><p class="info full">Keep the service schedule open for later periods. Use Pause or End to stop future tasks.</p></div></fieldset>`;
 
- modal(c.client_id?'Edit client':'Add existing client',form(field('company_name','Company name *',c.company_name,'text','required maxlength="200"')+field('kra_pin','KRA PIN',c.kra_pin,'text','maxlength="11"')+field('primary_sector','Primary sector · search or choose',c.primary_sector||'','text','list="sectorOptions" maxlength="100"')+`<datalist id="sectorOptions">${data.sectors.map(s=>`<option value="${esc(s.name)}">${esc(data.sectors.find(p=>p.sector_id===s.parent_id)?.name||'')}</option>`).join('')}</datalist>`+select('branch_location','Branch',branches,c.branch_location,'Missing — add later')+legalStructureFields({client:c,rows:structureRows(data),isLeader:isLeader(),esc,options})+firmChecks(data.client_firms?.filter(l=>l.client_id===c.client_id).map(l=>l.firm_id)||[])+tax,c.client_id?'Save changes':'Save client profile'),f=>{
+ modal(c.client_id?'Edit client':'Add existing client',form(field('company_name','Company name *',c.company_name,'text','required maxlength="200"')+field('kra_pin','KRA PIN',c.kra_pin,'text','maxlength="11"')+field('primary_sector','Primary sector · search or choose',c.primary_sector||'','text','list="sectorOptions" maxlength="100"')+`<datalist id="sectorOptions">${data.sectors.map(s=>`<option value="${esc(s.name)}">${esc(data.sectors.find(p=>p.sector_id===s.parent_id)?.name||'')}</option>`).join('')}</datalist>`+select('branch_location','Branch',branches,c.branch_location,'Missing — add later')+(c.client_id?'':yearEndMonthField())+legalStructureFields({client:c,rows:structureRows(data),isLeader:isLeader(),esc,options})+firmChecks(data.client_firms?.filter(l=>l.client_id===c.client_id).map(l=>l.firm_id)||[])+tax,c.client_id?'Save changes':'Save client profile'),f=>{
   const firmId=existing?.handling_firm_id||f.get('tax_firm'),currentOpeningReady=identityReady&&projectSetupReadyFor(firmId);
   const createProject=!existing&&f.has('tax_selected')&&currentOpeningReady;
   const catchupOn=catchupTaskReleased?!!schedule?.catchup_starts_on:f.has('tax_catchup_enabled'),catchupMonth=catchupTaskReleased?schedule?.catchup_starts_on?.slice(0,7)||'':String(f.get('tax_catchup_start_month')||'');
@@ -1638,7 +1644,7 @@ const setupGuide=createSetupGuideUI({$,esc,modal,request,notice,shortDate,loadDo
  openSuite:pressSuite});
 
 presence=createPresenceUI({$,esc,modal,form,field,select,request,load,notice,logout:async()=>{if(await drafts.beforeSignOut({editorEdited:editorEdited&&$('#editor').open})){await messenger.signOutPush();signedOut('Signed out.');}},logTime:(id,taskId,suggest)=>v6.editTime(id,taskId,suggest),data:()=>data});
-procedures=createProcedureUI({$,esc,field,select,form,modal,request,notice,today,data:()=>data});
+procedures=createProcedureUI({ensureWorkspaceSection,$,esc,field,select,form,modal,request,notice,today,data:()=>data});
 const bootedByLightweightAuth=document.documentElement.dataset.staffPilotAuthBoot==='true';
 let setupWatcher={hasSetup:false};
 if(!bootedByLightweightAuth){
@@ -2048,6 +2054,7 @@ window.addEventListener('hashchange',()=>{
  void moveWorkspace(hash,{fromHistory:true,reference,back}).catch(error=>notice(error.message,true));
 });
 document.dispatchEvent(new document.defaultView.Event('pcl-staff-pilot-ready'));
+
 
 
 

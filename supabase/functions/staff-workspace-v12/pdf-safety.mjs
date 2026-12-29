@@ -28,5 +28,19 @@ export async function checkFinalPdf(bytes,lib){
   }else if(v instanceof PDFArray)for(let i=0;i<v.size();i++)walk(v.get(i),depth+1);
  };
  for(const [,object] of doc.context.enumerateIndirectObjects())walk(object,0);
- return {pages};
+ return {pages,...signed(bytes,doc,lib)};
+}
+// Digital signatures inside the PDF: how many, and whether the last one covers the file to its final byte. This shows that nothing was
+// added after signing. It does not check who holds the certificate; a PDF reader or the certificate provider does that.
+function signed(bytes,doc,{PDFDict,PDFArray,PDFName,PDFNumber}){
+ let signatures=0,covers_all=false;
+ for(const [,o] of doc.context.enumerateIndirectObjects()){
+  const dicts=o instanceof PDFDict?[o,o.lookup(PDFName.of('V'))]:[];
+  for(const d of dicts){
+   const range=d instanceof PDFDict&&d.get(PDFName.of('Contents'))?d.lookup(PDFName.of('ByteRange')):null;if(!(range instanceof PDFArray)||range.size()!==4||(d!==o&&o.get(PDFName.of('V'))!==d))continue;
+   const n=[0,1,2,3].map(i=>{const x=range.lookup(i);return x instanceof PDFNumber?x.asNumber():NaN;});signatures++;
+   if(n[0]===0&&n[1]>0&&n[2]>n[1]&&n[2]+n[3]===bytes.length)covers_all=true;
+  }
+ }
+ return {signatures,covers_all};
 }
