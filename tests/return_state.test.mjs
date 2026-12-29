@@ -9,6 +9,14 @@ test('returnTo is only ever one of the app\'s own routes, never another address'
  for(const bad of ['https://evil.example/','//evil.example','javascript:alert(1)','#view=home&x=1','#project=../x','#project=','#view=Home','#unknown=1','#view=home%0d%0a','http://x/#view=home','','#'+'a'.repeat(200)])assert.equal(safeReturnHash(bad),'',String(bad));
  assert.equal(safeReturnHash(null),'');
 });
+test('a list opened by its tab is a place to return to, so a client opened from the register goes back to the register',()=>{
+ for(const [from,to] of [['#view=clients&tab=register','#view=clients&tab=register'],['#view=communications&tab=Client%20Inbox','#view=communications&tab=Client+Inbox'],['#view=time&tab=My+HR+%2F+Attendance','#view=time&tab=My+HR+%2F+Attendance']]){
+  assert.equal(safeReturnHash(from),to);assert.equal(chooseReturn({currentHash:from,currentIsDetail:false,nextIsDetail:true}),to);
+  const p=new URLSearchParams({client:'c1',returnTo:to.slice(1)});assert.equal(workspaceRoute('#'+p).returnTo,to,'the place survives in the address');
+ }
+ assert.equal(returnLabel('#view=clients&tab=register'),'Back to Clients');assert.equal(returnLabel('#view=clientsx'),'Back to the list');
+ for(const bad of ['#view=clients&tab=','#view=clients&tab=%3Cb%3E','#tab=register&view=clients','#view=clients&tab=a&tab=b','#view=clients&tab=x&y=1','#view=clients&tab=http%3A%2F%2Fx'])assert.equal(safeReturnHash(bad),'',bad);
+});
 test('workspaceRoute reads a valid returnTo and drops a bad one',()=>{
  assert.deepEqual(workspaceRoute('#task=abc&returnTo=project%3Dp1'),{view:'task',id:'abc',returnTo:'#project=p1'});
  assert.deepEqual(workspaceRoute('#task=abc&returnTo=https%3A%2F%2Fevil.example'),{view:'task',id:'abc'});

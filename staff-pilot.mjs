@@ -44,7 +44,7 @@ import {createImprovementUI} from './staff-improvements.mjs?v=20261119-drafts2-v
 import {createProcedureUI} from './staff-procedures.mjs?v=20261121-folder-v1&oi=20270227';
 import {workspaceRoute,taskWorkspace} from './staff-task-workspace.mjs?v=20261119-nav-v1&rev=20261119-2904&single=20261125-v1&tax=1&codes=1&more=1&etims=2';
 import {workspaceContext,workspaceRecordMatches,workspaceScopeHash,switchesWorkspaceSection} from './staff-workspace-navigation.mjs?v=20261125-v1&tax=1';
-import {returnLabel,chooseReturn,createReturnStore} from './staff-return-state.mjs?v=20261119-nav-v1';
+import {returnLabel,chooseReturn,createReturnStore,safeReturnHash} from './staff-return-state.mjs?v=20261119-nav-v1';
 import {clientProfile} from './staff-client-profile.mjs?v=20261121-und-v1&rev=20261119-nav&vault=20261122-v1&fold=20261125-v1&status=20261127-v1&glance=20261130-v5&vault=20261130-v1&tabs5=1&itax=1&returns=1&addr=1';
 import {isFront,hasFront,sectionFront,listFrame,listLabel} from './staff-section-front.mjs?v=20261228-v1';
 import {pageFrame} from './staff-page-frame.mjs?v=20261227-r3';
@@ -2028,7 +2028,7 @@ window.addEventListener('hashchange',()=>{
  const reference=communicationReference(location.hash);
  const hash=reference?'#view=communications':location.hash;
  const route=workspaceRoute(hash);
- const back=!!route&&currentRoute().returnTo===hash;
+ const back=!!route&&currentRoute().returnTo===(safeReturnHash(hash)||hash);
  void moveWorkspace(hash,{fromHistory:true,reference,back}).catch(error=>notice(error.message,true));
 });
 document.dispatchEvent(new document.defaultView.Event('pcl-staff-pilot-ready'));
