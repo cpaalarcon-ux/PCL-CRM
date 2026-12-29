@@ -58,8 +58,8 @@ export async function readFinanceRegisterPage(tx:any, {
    from erp_private.client_receipts r left join erp_private.clients cl using(client_id) where ${belongs(tx`r.firm_id`,tx`r.client_id`)}
    union all
    select d.doc_id,d.doc_date,d.reference,d.client_id,d.firm_id,cl.company_name,'Received',
-    d.total_amount,null,d.method,null,'historical',d.doc_id
-   from erp_private.prior_billing_documents d join erp_private.clients cl using(client_id)
+    d.total_amount,null,d.method,case when x.ref_id is not null then concat_ws(' · ','Nexus reference '||x.nexus_reference,x.payment_reference) end,'historical',d.doc_id
+   from erp_private.prior_billing_documents d join erp_private.clients cl using(client_id) left join erp_private.payment_refs x on x.doc_id=d.doc_id
    where ${previous} and d.kind='Payment' and ${belongs(tx`d.firm_id`,tx`d.client_id`)}`;
   break;
  case 'advances':

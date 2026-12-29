@@ -1,4 +1,4 @@
-import {siblingTabs,listFrame} from './staff-section-front.mjs?v=20261228-v1';
+import {siblingTabs,listFrame} from './staff-section-front.mjs?v=20261229-refs';
 export function createLeadsUI(ctx){
  const {esc,field,select,form,modal,notice,badge,shortDate,firmName,clientName}=ctx;
  const d=()=>ctx.data(),modern=()=>typeof ctx.readPage==='function'&&Array.isArray(d()?.workspace_sections),stages=['New Lead','Contacted','Scoping & KYC','Proposal Sent','Negotiation','Accepted','Lost','Converted'];
