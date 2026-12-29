@@ -1,10 +1,10 @@
 import {openItemsPanel,openItemsForm} from './staff-open-items.mjs?v=20270227-open-items-v1';
 import {reviewTabsHtml,bindReviewTabs,rowBarHtml} from './staff-review-tabs.mjs?v=20261228-v1';
 import {sectionForSuiteAction} from './staff-section-data.mjs';
-import {createFollowupsUI} from './staff-communication-followups.mjs?v=3';
+import {createFollowupsUI} from './staff-communication-followups.mjs?v=4';
 import {AREA_NAMES as NAV_NAMES} from './staff-nav.mjs?v=20261211-people-v1&codes=1';
 import {workspaceRecordMatches} from './staff-workspace-navigation.mjs?v=20261125-v1&tax=1';
-import {canUseAction} from './staff-action-rights.mjs?v=20261227-followup&vat=2&taxrecon=1&typed=1&letters=1&refs=1';
+import {canUseAction} from './staff-action-rights.mjs?v=20261227-followup&vat=2&taxrecon=1&typed=1&letters=2&refs=1';
 import {formatDay} from './invoice-narration.mjs?v=20261107-annualpack-v3';
 import {createInvoiceForm} from './staff-invoice-form.mjs?v=20261227-copy';
 import {createClientAccountsUI,METHODS as PAYMENT_METHODS} from './staff-client-accounts.mjs?v=20261229-refs';
@@ -69,7 +69,7 @@ const suitePermissions={
  'communication-view':'communication_resolve','communication-qr':'communication_qr','letter-pdf':'communication_letter_pdf',
  'olt-new':'correspondence_save','olt-edit':{action:'correspondence_save',letter_id:true},'olt-replace':'correspondence_save','olt-open':'correspondence_open','olt-file':'correspondence_file','olt-draft':'correspondence_draft_pdf','olt-directory':'correspondence_contacts',
  'olt-submit':'correspondence_submit','olt-return':'correspondence_return','olt-cancel':'correspondence_cancel','olt-response':'correspondence_response','olt-review':'correspondence_review','olt-waive':'correspondence_waive_review','olt-upload':'correspondence_upload','olt-issue':'correspondence_issue',
- 'olt-withdraw':'correspondence_withdraw','olt-hold':'correspondence_hold','olt-send':'correspondence_dispatch','olt-delivery':'correspondence_dispatch_status','olt-certificate':'correspondence_certificate','olt-contact':'correspondence_contact_save','olt-contact-check':'correspondence_contact_check','olt-contact-archive':'correspondence_contact_archive','olt-consent':'correspondence_consent',
+ 'olt-withdraw':'correspondence_withdraw','olt-hold':'correspondence_hold','olt-send':'correspondence_dispatch','olt-delivery':'correspondence_dispatch_status','olt-link-close':'correspondence_link_close','olt-monitor':'correspondence_monitor','olt-channels':'correspondence_channels','olt-channel':'correspondence_channel_save','olt-certificate':'correspondence_certificate','olt-contact':'correspondence_contact_save','olt-contact-check':'correspondence_contact_check','olt-contact-archive':'correspondence_contact_archive','olt-consent':'correspondence_consent',
  'olt-permissions':'correspondence_permissions','olt-permission-add':'correspondence_permission_add','olt-permission-end':'correspondence_permission_end','olt-signatory':'correspondence_settings_save',
  'contact-new':'contact_save','owner-new':'owner_add','owner-pin-edit':'owner_pin_amend',
  'internal-codes-open':'internal_code_list',
@@ -149,7 +149,7 @@ export function createSuiteUI(ctx){
  }};
  // Official letters are downloaded the first time the Letters tab is opened.
  let lettersUI=null,lettersLoad=null;
- const loadLetters=()=>lettersLoad??=import('./staff-letters.mjs?v=1').then(({createLettersUI})=>lettersUI=createLettersUI({ctx,button,area,check,table,clientOptions})).catch(error=>{lettersLoad=null;throw error;});
+ const loadLetters=()=>lettersLoad??=import('./staff-letters.mjs?v=2').then(({createLettersUI})=>lettersUI=createLettersUI({ctx,button,area,check,table,clientOptions})).catch(error=>{lettersLoad=null;throw error;});
  const complianceUi=createComplianceUI({...ctx,button,area,check});
  const deadlines=createDeadlineUI({...ctx,button,area,check});
  const hubCtx={...ctx,openSection:(o,s)=>openSection(o,s)};
@@ -423,7 +423,7 @@ export function createSuiteUI(ctx){
   return `<section class="card finance-area">${financeHead(firm,{primary,note:priorLoading?' · loading previous-system billing…':''})}${financeTabs(tabsAllowed)}${kpis}${body}</section>`;
  }
  const followups=createFollowupsUI({esc,request,firm:ctx.firm,scope:()=>d().access_context||d(),today,openTask:ctx.openTask,openMessage:ctx.openMessage,
-  openCorrespondence:openReference,openTicket:clientSupport.openTicket,createFromMessage:ctx.createFromMessage});
+  openCorrespondence:openReference,openTicket:clientSupport.openTicket,openLetter:async id=>(await loadLetters()).handle('olt-open',id),createFromMessage:ctx.createFromMessage});
  function prepareCommunications(tab){
   if((tab||commsTab)==='My Follow-ups'&&!['INTERN','ADMIN'].includes(d().me.category_code)&&
    canUseAction(d().me.restricted_rights,{action:'communication_followup_list'}))followups.prepare();
