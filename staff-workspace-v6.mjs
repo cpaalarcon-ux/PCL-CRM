@@ -2,7 +2,7 @@ import {pageFrame} from './staff-page-frame.mjs?v=20261227-r3';
 import {modeSwitch,loadMode,saveMode,normalizeMode,groupColumns,kanban,listTable} from './staff-items-view.mjs?v=20261107-annualpack-v3';
 import {createPeriodPackUI} from './staff-period-packs.mjs?v=20261115-packs-v1';
 import {createPeriodImportUI} from './staff-period-imports.mjs?v=20261118-months-v1&rev=20261119-nav&template=2&sole=1&typed=1&letters=1';
-import {createWithholdingUI} from './staff-withholding.mjs?v=20261116-whtvat-v1';
+import {createWithholdingUI} from './staff-withholding.mjs?v=20261116-whtvat-v1&rev=20270310-inherit';
 import {createCreditAgeingUI} from './staff-credit-ageing.mjs?v=20261107-annualpack-v3&credit-upload=1';
 import {createStandardPurchaseImportUI} from './staff-standard-purchases.mjs?v=20261119-alias-v1&rev=20261119-legal&transaction-import=1&approved-purchase-map=1&itax-purchases=1&etims-compare=1&activity-defaults=1&check=1&month=20270225';
 import {createPurchaseLedgerUI} from './staff-purchase-ledgers.mjs?v=20261027-aligned&credit-link=1';
