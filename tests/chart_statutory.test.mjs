@@ -23,14 +23,14 @@ test('VAT and payroll accounts follow the client\'s verified tax obligations',as
  const has=(r,c)=>r.accounts.some(x=>x.code===c);
  // nothing verified yet: the statutory accounts are still proposed
  let r=await read();
- assert.deepEqual(r.statutory,{VAT:'unconfirmed',PAYE:'unconfirmed'});
+ assert.deepEqual(r.statutory,{VAT:'unconfirmed',PAYE:'unconfirmed',WHTVAT:'unconfirmed'});
  assert.ok(has(r,'21000')&&has(r,'10160')&&has(r,'21600')&&has(r,'21603')&&has(r,'60050'));
  assert.equal(r.accounts.find(x=>x.code==='21000').layer,'Statutory');
  // a verified profile where VAT applies and payroll does not
  const prof=(await tx`insert into erp_private.client_tax_profiles(client_id,entity_type,residency,regime,obligations,effective_from,effective_to,notes,status,created_by,verified_by,verified_at) values(${C},'Company','Resident','Standard',${tx.array(['VAT'])}::text[],'2026-01-01','2026-12-31','Fictional profile','Verified',${actors.MANAGER.staff_id},${actors.PARTNER.staff_id},now()) returning profile_id`)[0].profile_id;
  await tx`insert into erp_private.client_tax_obligations(client_id,profile_id,obligation_code,effective_from,effective_to,registered,applicable,client_status,handling_firm_ids) values(${C},${prof},'VAT','2026-01-01','2026-12-31','YES','YES','ACTIVE',${'{'+F+'}'}::uuid[])`;
  r=await read();
- assert.deepEqual(r.statutory,{VAT:'yes',PAYE:'no'});
+ assert.deepEqual(r.statutory,{VAT:'yes',PAYE:'no',WHTVAT:'no'});
  assert.ok(has(r,'21000')&&has(r,'10160'),'VAT accounts stay for a VAT-registered client');
  assert.ok(!has(r,'21600')&&!has(r,'21601')&&!has(r,'21602')&&!has(r,'21603')&&!has(r,'21604')&&!has(r,'60050')&&!has(r,'20020'),'payroll accounts leave the chart when the client has no payroll obligation');
  assert.ok(has(r,'60000'),'ordinary salary expense is not a statutory account');
@@ -40,7 +40,7 @@ test('VAT and payroll accounts follow the client\'s verified tax obligations',as
  // VAT not applicable: VAT accounts go; PAYE applicable through NSSF alone keeps the whole payroll group
  await tx`update erp_private.client_tax_obligations set applicable='NO',registered='NO' where obligation_code='VAT' and client_id=${C}`;
  await tx`insert into erp_private.client_tax_obligations(client_id,profile_id,obligation_code,effective_from,effective_to,registered,applicable,client_status,handling_firm_ids) values(${C},${prof},'NSSF','2026-01-01','2026-12-31','YES','YES','ACTIVE',${'{'+F+'}'}::uuid[])`;
- r=await read();assert.deepEqual(r.statutory,{VAT:'no',PAYE:'yes'});
+ r=await read();assert.deepEqual(r.statutory,{VAT:'no',PAYE:'yes',WHTVAT:'no'});
  assert.ok(!has(r,'21000')&&!has(r,'10160')&&!has(r,'21020'));assert.ok(has(r,'21600')&&has(r,'21603'));
  // an approved chart made before payroll applied is out of date once it does
  const before=r.accounts.map(x=>x.code).filter(c=>!['21600','21601','21602','21603','21604','60050','60060','60070','20020','21610','21611','21612'].includes(c));
@@ -51,7 +51,7 @@ test('VAT and payroll accounts follow the client\'s verified tax obligations',as
 
 test('statutory tags only remove accounts when the obligation is known not to apply',()=>{
  const accounts=[{code:'10000',status:'Active'},{code:'21000',status:'Active',statutory_tags:['VAT']},{code:'21600',status:'Active',statutory_tags:['PAYE']}];
- assert.deepEqual(proposeAccounts(accounts,'Limited company',[],{VAT:'no',PAYE:'yes'}).map(x=>x.code),['10000','21600']);
+ assert.deepEqual(proposeAccounts(accounts,'Limited company',[],{VAT:'no',PAYE:'yes',WHTVAT:'no'}).map(x=>x.code),['10000','21600']);
  assert.deepEqual(proposeAccounts(accounts,'Limited company',[],{VAT:'unconfirmed',PAYE:'no'}).map(x=>x.code),['10000','21000']);
  assert.deepEqual(proposeAccounts(accounts,'Limited company',[]).map(x=>x.code),['10000','21000','21600'],'no statutory information keeps everything');
 });
