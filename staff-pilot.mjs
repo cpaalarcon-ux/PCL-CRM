@@ -75,10 +75,11 @@ import {postMessengerFile} from './staff-messenger-upload.mjs?v=20261119-workspa
 import {createSuiteUI} from './staff-suite.mjs?v=20261119-fixes-v1&rev=20261119-legal&access=20261119-2906&wf=20261206-invoice-review&cn=20261207-credit-notes&rs=20261208-reset&bf=20261210-starter-proposals&review=20261122-v1&bulk=20261122-v1&imp=20261124-v1&fold=20261125-v1&single=20261125-v1&oi=20270227&followups=1&status=20261127-v1&vault=20261130-v1&prior=20261127-v1&retention=2&team=1&guides=2&ownerpin=1&disc=1&costs=1&credit-claim=1&letter=1&nav=20261211-related&calm=1&codes=1&finance-records=1&comms=20261215-v1&invoice-summary=20261217-v1&vatapp=1&carry=1&lines=20261227&accounts=1&office=1&work=20270201&annual=1&review-tabs=1&settings-groups=1&front=20261228&letters=1&taxarea=20261217-v12';
 import {createWorkQueueUI} from './staff-work-queue.mjs?v=20261119-draft-v1&rev=20261119-2903';
 import {ask,createDraftUI,applyFields,TAX_ASIDE_PREFIX} from './staff-drafts.mjs?v=20261119-drafts2-v1&rev=20261119-2905&single=20261125-v1';
+import {createToolPages,plainPlace} from './staff-tool-pages.mjs?v=1';
 import {watchStickyBar} from './staff-sticky-bar.mjs?v=20261119-sticky-v1';
 import {uploadChoices} from './staff-pilot-upload.mjs';
 import {incomingCardHtml} from './staff-incoming.mjs?v=20261110-taxrole-v3&letters=1';
-import {moduleLinks,GROUP_ENGAGEMENTS,GROUP_COMPLIANCE,readOpen,writeOpen,openForView,badgeView,badgeHtml,rollupBadge,WORKSPACE_AREAS,roleCanOpenAreaView,WORKSPACE_ROLES as roles,AREA_NAMES,SIDEBAR_SECTIONS} from './staff-nav.mjs?v=20261211-people-v1&codes=1';
+import {moduleLinks,GROUP_ENGAGEMENTS,GROUP_COMPLIANCE,readOpen,writeOpen,openForView,badgeView,badgeHtml,rollupBadge,MODULE_LINKS,TOOL_PAGES,toolPageFor,WORKSPACE_AREAS,roleCanOpenAreaView,WORKSPACE_ROLES as roles,AREA_NAMES,SIDEBAR_SECTIONS} from './staff-nav.mjs?v=20261211-people-v1&codes=1';
 import {statusPolicyCard} from './staff-work-ready.mjs?v=20261118-ready-v1';
 import {clientProgress,nextStep,clientStatus,cardStatus,stateCounts,clientCard,chipRow} from './staff-client-cards.mjs?v=20261119-tabs-v1&rev=20261119-nav&register=20261125-v1&status=20261127-v1';
 import {structureRows,legalStructureFields,bindLegalStructure,structureLabel,structureFilter,unclassified,classifyTable,bindClassifyTable,classifyItems} from './staff-legal-structure.mjs?v=20261110-taxrole-v3&subopt=20261130-v2';
@@ -177,7 +178,7 @@ function openTimingLog(){
  }).join('');
  const routeOptions=options([['automatic','Automatic'],['mumbai','Mumbai']],readRoutePreference(),
   defaultReadRoute()==='mumbai'?'Rollout default (Mumbai)':'Rollout default (Automatic)');
- modal('Workspace timings',
+ toolPages.draw('timing','','Timing log',
   '<p>Area timings end at the first view. The Clients register read is measured separately. Targets and timings clear on sign-out.</p>'+
   `<div class="filters"><label>Settings and Financial Reports read routing for this browser<select id="staffReadRoute">${routeOptions}</select></label></div>`+
   `<div class="filters" id="timingSettings"><label>Action<select id="timingAction">${options(Object.entries(measuredActions),selectedAction)}</select></label>${targetInput}<button type="button" id="timingSet">Set target</button></div>`+
@@ -536,10 +537,11 @@ function nav(){const catalog=WORKSPACE_AREAS,cards=catalog.filter(item=>canArea(
   // Navigation step 3: the five approved headings (SIDEBAR_SECTIONS). Leads & Pipeline is its own item under Clients; Audit & Assurance holds Forensic files;
   // People & Time replaces Time & Attendance and Team & HR (Workload is its sub-page for leaders); Staff & Access and Settings sit under Administration.
   sideItems=[{view:'home',title:AREA_NAMES.home,icon:'⌂',subs:[]},lead,leaf('clients',AREA_NAMES.clients,'▦'),parent('documents',AREA_NAMES.documents,'▤',modLinks('documents')),parent('communications',AREA_NAMES.communications,'◉',modLinks('communications')),parent('projects',AREA_NAMES.projects,'▣',modLinks('projects')),parent('tax',AREA_NAMES.tax,'%',modLinks('tax')),parent('audit',AREA_NAMES.audit,'✓',modLinks('audit')),leaf('finance',AREA_NAMES.finance,'£'),people,compliance,staffLeaf,settingsLeaf].filter(Boolean),
-  sideActive=item=>view===item.view||(item.view==='projects'&&view==='task')||(item.view==='clients'&&view==='clientfile'),
+  pageKey=currentRoute().page||'',toolActive=item=>{const key=toolPageFor('suite',item.suite);return !!key&&!!pageKey&&(key===pageKey||key===TOOL_PAGES[pageKey].parent&&!MODULE_LINKS.some(m=>toolPageFor('suite',m.action)===pageKey));},
+  sideActive=item=>item.suite?toolActive(item):view===item.view&&!(item.subs||[]).some(x=>x.suite&&toolActive(x))||(item.view==='projects'&&view==='task')||(item.view==='clients'&&view==='clientfile'),
   itemKey=i=>i.key||i.view,hasSubs=i=>(i.subs||[]).length>0,
   badgeFor=key=>badgeView(navBadges[key]?.waiting,navBadges[key]?.overdue),
-  btnHtml=(item,sub,extra='')=>item.suite?`<button class="side-item side-sub side-module" type="button" data-suite="${item.suite}" data-id=""><span class="side-icon" aria-hidden="true"></span><span class="side-label">${esc(item.title)}</span>${item.badge?badgeHtml(badgeFor(item.badge),esc):''}</button>`:`<button class="side-item${sub?' side-sub':''}" type="button" data-view="${item.view}"${sideActive(item)?' aria-current="page"':''}><span class="side-icon" aria-hidden="true">${sub?'':item.icon}</span><span class="side-label">${esc(item.title)}</span>${extra}</button>`,
+  btnHtml=(item,sub,extra='')=>item.suite?`<button class="side-item side-sub side-module" type="button" data-suite="${item.suite}" data-id=""${toolActive(item)?' aria-current="page"':''}><span class="side-icon" aria-hidden="true"></span><span class="side-label">${esc(item.title)}</span>${item.badge?badgeHtml(badgeFor(item.badge),esc):''}</button>`:`<button class="side-item${sub?' side-sub':''}" type="button" data-view="${item.view}"${sideActive(item)?' aria-current="page"':''}><span class="side-icon" aria-hidden="true">${sub?'':item.icon}</span><span class="side-label">${esc(item.title)}</span>${extra}</button>`,
   openSet=navOpenSet(data.me.staff_id,sideItems,sideActive),
   groupHtml=item=>{
    if(!hasSubs(item))return btnHtml(item,false);
@@ -966,10 +968,11 @@ async function paintMyReviews(){const box=$('#homeMyReviews');if(!box)return;let
  const head=box.querySelector('.section-head').outerHTML,row=x=>`<div class="home-exception-row"><div><b>${esc(x.client_name)}</b><small>${esc(x.title)} · submitted ${esc(shortDate(x.submitted_at))}${x.stage?` · <strong>${esc(x.stage)}</strong>`:''}${x.sent_to_me?' · <strong>sent to you</strong>':''}</small>${x.detail?`<span class="preserve-lines">${esc(x.detail)}</span>`:''}</div><button data-my-review="${esc(x.kind)}" data-id="${esc(x.id)}" data-client="${esc(x.client_id)}" data-project="${esc(x.project_id||'')}" data-period="${esc(x.period_id||'')}">${x.kind==='escalation'?'Answer':x.action==='check'?'Open to check':'Open to review'}</button></div>`;
  box.innerHTML=head.replace('</div></div>',`</div><span class="badge ${items.length?'warn':''}">${items.length}</span></div>`)+(items.map(row).join('')||`<p class="muted compact-empty">${data.me.category_code==='SUPERVISOR'?'Nothing is waiting for your check.':'Nothing is waiting for your review.'}</p>`);}
 const crumbParents={team:'time',clientfile:'clients',task:'projects'};
-const crumbLabels={...Object.fromEntries(['clients','projects','tax','time','team','documents','communications','audit','leads','finance','staff','firms'].map(k=>[k,AREA_NAMES[k]]))};
+const crumbLabels={...Object.fromEntries(['compliance','clients','projects','tax','time','team','documents','communications','audit','leads','finance','staff','firms'].map(k=>[k,AREA_NAMES[k]]))};
 const workspaceAreas={clientfile:'clients',task:'projects',tax:'projects',time:'time_hr',team:'time_hr',finance:'billing_wip',staff:'staff_access',firms:'settings'};
 function canOpenWorkspace(target){
  if(target==='home')return true;
+ if(target==='compliance')return true; // Open to everyone; the server checks each of its pages.
  if(!Object.hasOwn(workspaceAreas,target)&&!Object.hasOwn(crumbLabels,target))return false;
  return roleCanOpenAreaView(data.me.category_code,target)&&canArea(workspaceAreas[target]||target)&&(target!=='team'||['PARTNER','MANAGER','SUPERVISOR'].includes(data.me.category_code));
 }
@@ -1009,7 +1012,10 @@ function paintCrumbs(){
  if(client)parts.push(canOpenWorkspace('clientfile')?`<a href="#client=${esc(client.client_id)}" data-client-open="${esc(client.client_id)}">${esc(client.company_name)}</a>`:`<span>${esc(client.company_name)}</span>`);
  if(project)parts.push(`<a href="#project=${esc(project.project_id)}" data-open-project="${esc(project.project_id)}">${esc(project.project_name)}</a>`);
  let trail,page='';
- if(parent&&view!=='team'){
+ if(route.page){
+  const up=TOOL_PAGES[route.page].parent;
+  trail=[route.page==='overview'?'':areaLink(view),up&&up!=='overview'?`<a href="#view=${view}&amp;page=${up}">${esc(TOOL_PAGES[up].title)}</a>`:''];page=route.page==='overview'?crumbLabels.compliance:toolPages.title();
+ }else if(parent&&view!=='team'){
   trail=[areaLink(parent),...parts];
   if(view==='task')page=data.tasks.find(t=>t.task_id===selectedTask)?.task_name||'Task';
   else {trail.pop();page=client?.company_name||'Client';}
@@ -1048,7 +1054,7 @@ function render(){
  if(!canOpenWorkspace(view))view='home';
  const route=currentRoute(),context=data.me.category_code==='INTERN'?null:workspaceContext(route,data);
  const scopedUnavailable=route.scoped&&(!route.scope||!context);
- document.body.dataset.page=view;nav();$('#greeting').textContent=view==='task'?'Task workspace':view==='audit'?AREA_NAMES.audit:'My workspace';swapContent(detailReturn(context)+workspaceContextBar(route,context)+(scopedUnavailable?workspaceUnavailable():(route.front?()=>frontPage(view):{home,task:()=>taskWorkspace({data,taskId:selectedTask,esc,shortDate,badge,staffName,clientName,firmName}),leads:()=>leads?.render()||'<section class="card"><p role="status">Loading Leads &amp; Pipeline…</p></section>',clients,clientfile:renderClientProfile,projects:()=>missingProject?'<section class="card"><h2>Project workspace unavailable</h2><p>This project is not available in your current workspace.</p><button data-view="projects">Back to projects & tasks</button></section>':route.id?v6.projects():workPage.view({...v6.workActions(),projects:()=>v6.projects()}),tax:()=>suite.taxReturns(route.scope),audit:()=>audit?.render(route.id||'')||'<section class="card"><p role="status">Loading Audit &amp; Assurance…</p></section>',team:()=>teamUI?.render()||'<section class="card"><p role="status">Loading Team…</p></section>',time:()=>timePage==='My time'?v6.time():timePage==='Staff attendance'?staffAttendancePanel():timePage==='hr'?suite.hr():peopleHead()+staffAttendancePanel()+v6.time()+suite.hr(),staff,documents:()=>documents(route.scope),firms:()=>suite.settings({goLive:()=>goLiveCard(data,esc),pages:{policiesCard:()=>policyCard(data,esc,shortDate)+otherPoliciesCard(data,esc,shortDate),clientStatusCard:()=>statusPolicyCard(statusPolicy,{esc,fmt:shortDate}),holidaysCard:holidayCard}}),communications:suite.communications,finance:()=>suite.finance(route.scope)}[view])()),view,loadViewMode(globalThis.localStorage,view),route.id||(route.scope?route.scope.kind+'.'+route.scope.id:'')||(route.front?'front':hasFront(view,data.me.category_code)?String(tabOf(view)[0]):''));paintCrumbs();v6.bind();syncTabAddress();presence.paint();bell.paint();if(view==='time'&&!route.front){void paintStaffAttendance();if(['all','hr'].includes(timePage))void suite.paintPeople();}if(view==='tax')void suite.paintTaxDue();if(view==='finance'&&!route.front)void suite.paintFinance();if(view==='audit'&&!route.front)audit?.enter(route.id||'',route.auditTab||'Overview');if(view==='home'&&!['INTERN','ADMIN'].includes(data.me.category_code)&&(data.me.category_code!=='ASSISTANT'||$('#homeWorkQueueList')?.open))void workQueue.mount();if(view==='home'&&(isLeader()||data.me.category_code==='SUPERVISOR'))void paintMyReviews();if(view==='home'&&['PARTNER','MANAGER','SUPERVISOR'].includes(data.me.category_code))void v6.paintHandovers();if(view==='clientfile'&&clientTab==='credentials'&&$('#clientTabHost')?.dataset.tab==='credentials')mountClientVault($('#clientTabHost'),{clientId:selectedClient,request,esc,shortDate});if(view==='clientfile'&&clientTab==='documents')void paintDocRequests({request,esc,shortDate,data:()=>data});if(view==='clientfile'&&((isLeader()&&clientTab==='setup')||['overview','glance','tax','aml','understanding'].includes(clientTab)))void improvements.paintClientTab(['overview','glance'].includes(clientTab)?'glance':clientTab,selectedClient).catch(e=>{const h=$('#clientTabHost');if(h)h.innerHTML='<p class="error" role="alert">'+esc(e.message)+'</p>';});if(view==='home'&&data.me.category_code==='PARTNER'){void v6.paintPartnerEscalations();void suite.kra.paintBanner();}if(view==='documents'&&!route.scoped&&!route.front)void suite.incoming.paintCard();if(view==='documents'&&!route.front)void suite.docReview.paintStates();if(view==='home'&&['PARTNER','MANAGER'].includes(data.me.category_code)){void teamUI?.paintPool();void metricsUI?.paint();}if(view==='task')void v6.paintTaskHandovers(selectedTask);if(view==='clients'&&!route.front&&isLeader())void loadClientMappingReadiness();if(view==='staff'&&!route.front)afterStaffRender();if(view==='firms'&&suite.tabOf('firms')[0]==='access')void paintStatusPolicy();if(view==='task'&&procedures)void procedures.paint(selectedTask);if(view==='communications'&&!route.front){void suite.chat?.paint();void suite.paintCommunications();}const search=$('#search');if(search){
+ document.body.dataset.page=view;nav();$('#greeting').textContent=view==='task'?'Task workspace':view==='audit'?AREA_NAMES.audit:'My workspace';swapContent(detailReturn(context)+workspaceContextBar(route,context)+(scopedUnavailable?workspaceUnavailable():(route.page?()=>toolPages.shell(route):route.front?()=>frontPage(view):{home,task:()=>taskWorkspace({data,taskId:selectedTask,esc,shortDate,badge,staffName,clientName,firmName}),leads:()=>leads?.render()||'<section class="card"><p role="status">Loading Leads &amp; Pipeline…</p></section>',clients,clientfile:renderClientProfile,projects:()=>missingProject?'<section class="card"><h2>Project workspace unavailable</h2><p>This project is not available in your current workspace.</p><button data-view="projects">Back to projects & tasks</button></section>':route.id?v6.projects():workPage.view({...v6.workActions(),projects:()=>v6.projects()}),tax:()=>suite.taxReturns(route.scope),audit:()=>audit?.render(route.id||'')||'<section class="card"><p role="status">Loading Audit &amp; Assurance…</p></section>',team:()=>teamUI?.render()||'<section class="card"><p role="status">Loading Team…</p></section>',time:()=>timePage==='My time'?v6.time():timePage==='Staff attendance'?staffAttendancePanel():timePage==='hr'?suite.hr():peopleHead()+staffAttendancePanel()+v6.time()+suite.hr(),staff,documents:()=>documents(route.scope),firms:()=>suite.settings({goLive:()=>goLiveCard(data,esc),pages:{policiesCard:()=>policyCard(data,esc,shortDate)+otherPoliciesCard(data,esc,shortDate),clientStatusCard:()=>statusPolicyCard(statusPolicy,{esc,fmt:shortDate}),holidaysCard:holidayCard}}),communications:suite.communications,finance:()=>suite.finance(route.scope)}[view])()),view,loadViewMode(globalThis.localStorage,view),route.id||(route.scope?route.scope.kind+'.'+route.scope.id:'')||(route.page?'page.'+route.page+'.'+route.item:route.front?'front':hasFront(view,data.me.category_code)?String(tabOf(view)[0]):''));paintCrumbs();v6.bind();syncTabAddress();toolPages.paint();presence.paint();bell.paint();if(view==='time'&&!route.front){void paintStaffAttendance();if(['all','hr'].includes(timePage))void suite.paintPeople();}if(view==='tax')void suite.paintTaxDue();if(view==='finance'&&!route.front)void suite.paintFinance();if(view==='audit'&&!route.front)audit?.enter(route.id||'',route.auditTab||'Overview');if(view==='home'&&!['INTERN','ADMIN'].includes(data.me.category_code)&&(data.me.category_code!=='ASSISTANT'||$('#homeWorkQueueList')?.open))void workQueue.mount();if(view==='home'&&(isLeader()||data.me.category_code==='SUPERVISOR'))void paintMyReviews();if(view==='home'&&['PARTNER','MANAGER','SUPERVISOR'].includes(data.me.category_code))void v6.paintHandovers();if(view==='clientfile'&&clientTab==='credentials'&&$('#clientTabHost')?.dataset.tab==='credentials')mountClientVault($('#clientTabHost'),{clientId:selectedClient,request,esc,shortDate});if(view==='clientfile'&&clientTab==='documents')void paintDocRequests({request,esc,shortDate,data:()=>data});if(view==='clientfile'&&((isLeader()&&clientTab==='setup')||['overview','glance','tax','aml','understanding'].includes(clientTab)))void improvements.paintClientTab(['overview','glance'].includes(clientTab)?'glance':clientTab,selectedClient).catch(e=>{const h=$('#clientTabHost');if(h)h.innerHTML='<p class="error" role="alert">'+esc(e.message)+'</p>';});if(view==='home'&&data.me.category_code==='PARTNER'){void v6.paintPartnerEscalations();void suite.kra.paintBanner();}if(view==='documents'&&!route.scoped&&!route.front)void suite.incoming.paintCard();if(view==='documents'&&!route.front)void suite.docReview.paintStates();if(view==='home'&&['PARTNER','MANAGER'].includes(data.me.category_code)){void teamUI?.paintPool();void metricsUI?.paint();}if(view==='task')void v6.paintTaskHandovers(selectedTask);if(view==='clients'&&!route.front&&isLeader())void loadClientMappingReadiness();if(view==='staff'&&!route.front)afterStaffRender();if(view==='firms'&&suite.tabOf('firms')[0]==='access')void paintStatusPolicy();if(view==='task'&&procedures)void procedures.paint(selectedTask);if(view==='communications'&&!route.front){void suite.chat?.paint();void suite.paintCommunications();}const search=$('#search');if(search){
  bindClientChips();
  applyClientFilters();
  search.oninput=isLeader()?()=>{
@@ -1078,6 +1084,13 @@ function frontPage(v){
 function detailReturn(context=null){
  const route=currentRoute();
  if(route.returnTo&&(view==='clientfile'||view==='task'||view==='projects'&&route.id))return `<div class="detail-return"><button type="button" data-return-back="1">${esc(returnLabel(route.returnTo))}</button></div>`;
+ if(route.page){
+  const up=TOOL_PAGES[route.page].parent;
+  if(route.returnTo)return `<div class="detail-return"><button type="button" data-return-back="1">${esc(returnLabel(route.returnTo))}</button></div>`;
+  if(up)return `<div class="detail-return"><a href="#view=${view}&amp;page=${up}">Back to ${esc(up==='overview'?AREA_NAMES.compliance:TOOL_PAGES[up].title)}</a></div>`;
+  const to=view==='compliance'?'home':view;
+  return `<div class="detail-return"><button type="button" data-view="${to}" data-front-back="1">Back to ${esc(AREA_NAMES[to])}</button></div>`;
+ }
  if(view==='clientfile')return '<div class="detail-return"><button type="button" data-view="clients">Back to Clients</button></div>';
  if(view==='task'||view==='projects'&&route.id)return '<div class="detail-return"><button type="button" data-view="projects">Back to Projects & Tasks</button></div>';
  // Every other area has a Back button too (11 Dec 2026): to its parent area (Workload goes back to People & Time), otherwise to Home.
@@ -1373,7 +1386,7 @@ $('#editor').addEventListener('close',()=>{
  $('#editorBody').replaceChildren();
 });
 bindItemViews({storage:globalThis.localStorage,getView:()=>view,render});
-document.addEventListener('click',e=>{if(e.target.closest('#openTimingLog,[data-timing-log]'))openTimingLog();});
+document.addEventListener('click',e=>{if(e.target.closest('#openTimingLog,[data-timing-log]'))void toolPages.open('timing').then(here=>{if(here)openTimingLog();});});
 document.addEventListener('toggle',event=>{
  const panel=event.target;
  if(panel.id==='homeWorkQueueList'&&panel.open&&panel.isConnected&&view==='home'&&data?.me.category_code==='ASSISTANT'&&!panel.querySelector('[data-wq-bound]'))void workQueue.mount();
@@ -1521,7 +1534,10 @@ function openSales(id,month,ends){return salesEntry.open(id,month||today().slice
 const noActivity=createNoActivityUI({esc,modal,request,notice,openMonth:id=>monthWork.open(id)});
 const monthJournals=createMonthJournalsUI({esc,modal,request,notice,openMonth:id=>monthWork.open(id),openJournal:(project,period,id)=>v6.openJournal(project,period,id).catch(e=>notice(e.message||'The journal could not be opened.',true))});
 const etimsWeek=createEtimsWeekUI({esc,modal,request,notice,document,importWorkbook:(id,settings)=>v6.importWorkbook(id,settings),openMonth:id=>monthWork.open(id)});
-const improvements=createImprovementUI({$,esc,field,select,form,modal,request,notice,shortDate,today,projectName,data:()=>data,drafts:()=>drafts});
+// Screens that used to be windows and are now pages of their section (staff-tool-pages.mjs). Declared before the modules that draw on them.
+const toolPages=createToolPages({esc,modal,role:()=>data?.me.category_code,route:()=>currentRoute(),hash:()=>activeWorkspaceHash,canOpen:view=>canOpenWorkspace(view),move:hash=>moveWorkspace(hash),onTitle:()=>paintCrumbs(),
+ run:(kind,action,item)=>kind==='suite'?suite.openPage(action,item):kind==='v3'?improvements.openPage(action):openTimingLog()});
+const improvements=createImprovementUI({page:toolPages,$,esc,field,select,form,modal,request,notice,shortDate,today,projectName,data:()=>data,drafts:()=>drafts});
 const v6=createWorkspaceUI({drafts:()=>drafts,readTimesheetPage,$,esc,field,select,form,modal,request,load,notice,shortDate,badge,taskRows,projectName,staffName,clientName,firmName,today,empty,data:()=>data,firm:()=>firm,filtered,render,openProjectTab:tab=>changeWorkspaceTab(tab,'Tasks'),showProjects:()=>workPage.setTab('projects'),openProject:id=>navigateWorkspace('projects',id),reviewImportRows:(rows,onReturn)=>suite.reviewImportRows(rows,onReturn),openClientSettings:improvements.client,openClientChart:improvements.chart,openClientAccounts:(id,options)=>clientAccountSetup(id,options)});
 // Resuming a saved draft reopens its own form. Every opener only refills what the person typed; the server checks the person's access again when the form is saved.
 drafts.register('ledger_journal',d=>v6.resumeJournalDraft(d));
@@ -1612,7 +1628,7 @@ async function openKraPage(){
  return true;
 }
 const pressSuite=(name,id='')=>{const b=document.createElement('button');b.type='button';b.hidden=true;b.dataset.suite=name;b.dataset.id=id;document.body.appendChild(b);b.click();b.remove();};
-const suite=createSuiteUI({openKraPage,upload,$,esc,ensureWorkspaceSection,readFinanceInvoicePage,readTaxCasePage,readTaxLocation,saveTaxLocation,readExactFinanceRecord,readCommunicationPage,readPeoplePage,openRecordLink:(kind,id)=>moveWorkspace('#'+new URLSearchParams({[kind]:id})),openMessage:messenger.openMessage,openClientInbox:messenger.openClientInbox,openAppsChannels:messenger.openAppsChannels,createFromMessage:messenger.createFromMessage,field,select,form,modal,request,load,notice,shortDate,badge,projectName,staffName,clientName,firmName,today,empty,data:()=>data,firm:()=>firm,filtered,render,openChartAccount:(code,options)=>v6.openCatalog(code,options),openTask:id=>navigateWorkspace('task',id),navigate:(next,tab)=>tab?moveWorkspace('#'+new URLSearchParams({view:next,tab})):navigateWorkspace(next),currentHash:()=>location.hash,goHash:h=>moveWorkspace(h)});
+const suite=createSuiteUI({page:toolPages,openKraPage,upload,$,esc,ensureWorkspaceSection,readFinanceInvoicePage,readTaxCasePage,readTaxLocation,saveTaxLocation,readExactFinanceRecord,readCommunicationPage,readPeoplePage,openRecordLink:(kind,id)=>moveWorkspace('#'+new URLSearchParams({[kind]:id})),openMessage:messenger.openMessage,openClientInbox:messenger.openClientInbox,mountClientInbox:messenger.mountClientInbox,openAppsChannels:messenger.openAppsChannels,createFromMessage:messenger.createFromMessage,field,select,form,modal,request,load,notice,shortDate,badge,projectName,staffName,clientName,firmName,today,empty,data:()=>data,firm:()=>firm,filtered,render,openChartAccount:(code,options)=>v6.openCatalog(code,options),openTask:id=>navigateWorkspace('task',id),navigate:(next,tab)=>tab?moveWorkspace('#'+new URLSearchParams({view:next,tab})):navigateWorkspace(next),currentHash:()=>location.hash,goHash:h=>moveWorkspace(h)});
 bindProposals({esc,field,select,options,form,modal,request,load,notice,data:()=>data,currentFirm:()=>firm});
 bindPolicies({esc,form,modal,request,data:()=>data});
 bindDocRequests({esc,form,field,select,modal,request,data:()=>data,notice,shortDate,today,load});
@@ -1789,7 +1805,7 @@ function inlineWorkspaceFormChanged(){
  return [...document.querySelectorAll('#content form')].some(form=>changedWorkspaceForms.has(form));
 }
 function workspaceLabel(route){
- const area=route.view==='clientfile'?AREA_NAMES.clients:route.view==='task'?AREA_NAMES.projects:crumbLabels[route.view]||AREA_NAMES.home;
+ const area=route.view==='clientfile'?AREA_NAMES.clients:route.view==='task'?AREA_NAMES.projects:route.page?TOOL_PAGES[route.page].title:crumbLabels[route.view]||AREA_NAMES.home;
  const context=workspaceContext(route,data);
  const label=context?.project?.project_name||context?.client?.company_name;
  return label?`${area} (${label})`:area;
@@ -1975,7 +1991,7 @@ function navigateWorkspace(next,id='',{tab,period,scope}={}){
  if(id&&data){
   const cur=currentRoute(),sameProject=cur.view==='projects'&&cur.id,curDetail=cur.view==='task'||cur.view==='clientfile'||!!sameProject;
   const carried=cur.returnTo?'#'+cur.returnTo:'';
-  const origin=next==='task'&&sameProject?'#project='+cur.id:chooseReturn({currentHash:activeWorkspaceHash,currentIsDetail:curDetail,carried,nextIsDetail:true});
+  const origin=next==='task'&&sameProject?'#project='+cur.id:chooseReturn({currentHash:cur.page?plainPlace(activeWorkspaceHash):activeWorkspaceHash,currentIsDetail:curDetail,carried,nextIsDetail:true});
   if(origin&&origin!=='#'+key+'='+id){
    params.set('returnTo',origin.slice(1));
    if(!curDetail||next==='task'&&sameProject)opener={hash:origin,selector:openerSelector(next,id)};

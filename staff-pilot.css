@@ -1080,3 +1080,9 @@ body[data-page=projects] .workspace-context strong,body[data-page=clientfile] .w
 #taxReturnsPage tbody th{background:none;color:var(--text);font-size:inherit;font-weight:600;letter-spacing:0;text-transform:none}#taxReturnsPage .tax-recon tbody th{font-weight:400}#taxReturnsPage .tax-recon tr.total>*{font-weight:700}#taxReturnsPage .filters input,#taxReturnsPage .filters select{margin-bottom:0}#taxReturnsPage .scroll+p,#taxReturnsPage .scroll+.muted,#taxReturnsPage .actions+.muted{margin-top:12px}#taxPeriodsCard td a+button{margin-left:12px}
 #taxReturnsPage .filters label{margin:0}.tax-period .badge{margin:0;padding:2px 10px;line-height:1.5}
 .letter-actions{margin-bottom:14px}
+/* Tool pages: screens that used to be windows (staff-tool-pages.mjs), and the Client Inbox on its page. */
+.tool-page-body>:first-child{margin-top:0}.tool-page-body h3{margin:22px 0 8px}.tool-page-body .scroll{margin-top:10px}
+.detail-return>a{pointer-events:auto;min-height:28px;padding:4px;color:var(--green);font-size:13px;text-decoration:underline}
+.client-inbox{height:min(72dvh,820px);min-height:420px;margin-top:12px;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#f8faf9}.client-inbox .messenger-manage{display:none}
+.detail-return>a{font-weight:700}#pettyCash h3{margin:22px 0 8px}
+.tool-page .filters,.tool-page .actions,.tool-page [data-timeline-search]{align-items:flex-end}.tool-page .filters>button,.tool-page .actions>button,.tool-page [data-timeline-search]>button{flex:0 0 auto;align-self:flex-end}

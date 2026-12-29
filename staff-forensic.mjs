@@ -1,6 +1,7 @@
 // Forensic restricted file. The rules live in the database (20261110266000_forensic_file.sql) and the server (forensic-actions.ts, index.ts);
 // this file draws the screens and sends the requests. A forensic file is visible only to the people on its access list.
 // Other Partners and administrators do not see it, and it appears in no "All work" view. It has its own list, opened from the menu.
+import {windowPages} from './staff-tool-pages.mjs?v=1';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const day=v=>v?String(v).slice(0,10):'';
 const when=v=>v?String(v).replace('T',' ').slice(0,16):'';
@@ -89,11 +90,11 @@ export function settingsView({r,button}){
 }
 
 export function createForensicUI(ctx){
- const {$,field,select,form,modal,request,notice,button,area,today}=ctx,d=()=>ctx.data();
+ const {$,field,select,form,modal,request,notice,button,area,today}=ctx,d=()=>ctx.data(),page=ctx.page||windowPages(modal);
  let cur=null,settingsCache=null;
  const checkbox=(name,label,checked=false)=>`<label class="full"><input type="checkbox" name="${name}" value="true"${checked?' checked':''}> ${esc(label)}</label>`;
- const showList=async()=>{const r=await request({action:'forensic_list'});modal('Forensic files',listView({r,me:d().me,button}));};
- const showCase=async id=>{cur=await request({action:'forensic_get',case_id:id});modal('Forensic file · '+cur.case.case_ref,caseView({g:cur,button}));};
+ const showList=async()=>{if(!await page.open('forensic'))return;const r=await request({action:'forensic_list'});page.draw('forensic','','Forensic files',listView({r,me:d().me,button}));};
+ const showCase=async id=>{if(!await page.open('forensic-file',id))return;cur=await request({action:'forensic_get',case_id:id});page.draw('forensic-file',id,'Forensic file · '+cur.case.case_ref,caseView({g:cur,button}));};
  const send=(title,body,action,extra,label='Save',map=f=>Object.fromEntries(f))=>modal(title,form(body,label),f=>request({action,case_id:cur.case.case_id,...extra,...map(f)}),()=>showCase(cur.case.case_id));
  async function newForm(){
   const r=await request({action:'forensic_clients'}),combos=[];

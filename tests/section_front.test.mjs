@@ -36,7 +36,7 @@ test('the page draws links with a help icon, and shows a count only when it is k
  const draw=counts=>new JSDOM(sectionFront('documents',{title:'Documents',esc,role:'PARTNER',counts})).window.document;
  const doc=draw({incoming:{count:3,text:'3 waiting, 1 overdue',bad:true}});
  assert.equal(doc.querySelector('.page-help summary').getAttribute('aria-label'),'Instructions for Documents');
- assert.equal(doc.querySelector('[data-suite="incoming-open"] .badge.bad').textContent,'3 waiting, 1 overdue');
+ assert.equal(doc.querySelector('a.front-link[href="#view=documents&page=incoming"] .badge.bad').textContent,'3 waiting, 1 overdue');
  assert.equal(draw({}).querySelector('.badge'),null);
  const link=doc.querySelector('a.front-link[href*="Import"]');
  assert.equal(new URLSearchParams(link.getAttribute('href').slice(1)).get('tab'),'Import Sources');
