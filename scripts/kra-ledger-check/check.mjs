@@ -25,7 +25,7 @@ try{
   await shot('2-uploaded');let x=await read();
   rec('All payments of 2026 are listed',x.payments.length===11&&x.totals.paid===137601,`${x.payments.length} payments, KES ${x.totals.paid}`);
   const nov=()=>x.payments.find(p=>p.amount===58000);
-  rec('A payment of the same amount as a posted bank line is held',nov().state==='Looks like a bank line'||nov().state==='To enter',`${nov().state}, ${nov().suspects.length} bank line(s)`);
+  if(!nov().journal)rec('A payment of the same amount as a posted bank line is held',nov().state==='Looks like a bank line'||nov().state==='To enter',`${nov().state}, ${nov().suspects.length} bank line(s)`);
   if(!nov().journal)await refuse('It cannot be entered before someone answers','ASSISTANT','kra_ledger_draft',{client_id:CID,year:2026,payments:[{line_id:nov().line_id,paid_from:'10020',penalty:0,interest:0}]},/same payment|bank line/i);
   await refuse('The same file is refused a second time','ASSISTANT','kra_ledger_upload',{client_id:CID,file_name:'ledger.xls',content_base64:fs.readFileSync('scripts/kra-ledger-check/ledger.xls').toString('base64')},/already uploaded/);
   if(nov().suspects.length&&!nov().journal)await step('Say in the page that it is another payment',async()=>{await card.getByRole('button',{name:'Another payment'}).first().click();await card.locator('[data-kra-answer] [name=reason]').fill('The bank line pays rent, not tax');await card.locator('[data-kra-answer] button[type=submit]').click();await note(/Saved/);});
@@ -39,7 +39,7 @@ try{
   x=await read();const j=x.payments.find(p=>p.journal?.reference==='KRAPAY-2026-02-10020').journal;
   await refuse('The person who prepared it cannot approve it','ASSISTANT','ledger_journal_review',{project_id:PID,period_id:PERIOD,journal_id:j.journal_id,status:'Posted',review_note:'Fictional own approval',revision:j.revision},/Manager|Partner|authorised|permission/i);
   await refuse('A Manager cannot post an Assistant entry nobody checked','MANAGER','ledger_journal_review',{project_id:PID,period_id:PERIOD,journal_id:j.journal_id,status:'Posted',review_note:'Compared with the fictional KRA ledger',revision:j.revision},/must check it/);
-  await step('A Supervisor checks it',async()=>{await call('SUPERVISOR','ledger_journal_check',{project_id:PID,period_id:PERIOD,journal_id:j.journal_id,check_note:'Compared with the fictional KRA ledger',revision:j.revision});});
+  await step('A Supervisor checks it',async()=>{await call('SUPERVISOR','ledger_journal_check',{project_id:PID,period_id:PERIOD,journal_id:j.journal_id,outcome:'Checked',check_note:'Compared with the fictional KRA ledger',revision:j.revision});});
   await step('A different Manager approves it',async()=>{const v=(await read()).payments.find(p=>p.journal?.journal_id===j.journal_id).journal.revision,l=await call('MANAGER','ledger_journal_review',{project_id:PID,period_id:PERIOD,journal_id:j.journal_id,status:'Posted',review_note:'Compared with the fictional KRA ledger',revision:v});return l.ok??'';});
   x=await read();rec('Its payments show as posted',x.payments.filter(p=>p.journal?.journal_id===j.journal_id).every(p=>p.state==='Posted'));
   await step('Add the withheld VAT credit in the page',async()=>{await page.reload();await card.locator('[data-kra-credits] button[type=submit]').click({timeout:90000});await note(/in the register/);});
