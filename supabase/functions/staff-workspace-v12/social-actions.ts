@@ -1,8 +1,9 @@
 // Client Inbox: staff read and answer the firm's WhatsApp, Facebook Page and Instagram messages.
 // Accounts are the firm's own (one Meta app for the firm); a conversation can be linked to a client so it sits on that client's record.
 // Tokens are sealed with the client credential vault key before they reach the database and are never sent back to a browser.
-import {fail, text, uuid, choice} from './validation.mjs';
+import {fail, text, uuid, choice, date} from './validation.mjs';
 import {validVaultKeyVersion, sealClientPassword, openClientPassword} from './credential-vault-crypto.mjs';
+import {SAMPLE_TEMPLATE, templatesUrl, readTemplate, checkValues, renderTemplate, templateRequest, readTemplateResult} from './social-templates.mjs';
 import {SOCIAL_CHANNELS, checkReplyText, sendRequest, readSendResult, replyWindow, graphVersion} from './social-rules.mjs';
 
 type Env = (name: string) => string | undefined;
@@ -12,7 +13,8 @@ const versionKey = (env: Env, version: string) => validVaultKeyVersion(version) 
 // What the token is sealed to: the firm, the channel and the account ID. A token cannot be moved to another account row.
 const tokenPurpose = (channel: string, external: string) => `META_TOKEN:${channel}:${external}`;
 const SOCIAL_ACTIONS = ['social_list', 'social_messages', 'social_send', 'social_conversation_update', 'social_accounts_read', 'social_account_save',
- 'social_access_read', 'social_access_set', 'social_access_revoke'];
+ 'social_access_read', 'social_access_set', 'social_access_revoke',
+ 'social_template_send', 'social_opt_in_add', 'social_templates_read', 'social_templates_refresh', 'social_template_switch'];
 const iso = (v: any) => v ? (v instanceof Date ? v.toISOString() : String(v)) : null;
 
 export function socialConfig(env: Env = defaultEnv) {
@@ -22,6 +24,55 @@ export function socialConfig(env: Env = defaultEnv) {
   webhook: (env('META_APP_SECRET') || '').length >= 16 && (env('META_WEBHOOK_VERIFY_TOKEN') || '').length >= 16,
   version: graphVersion(env('META_GRAPH_VERSION')),
  };
+}
+
+const openToken = (env: Env, row: any) => openClientPassword(versionKey(env, row.token_key_version), row.firm_id,
+ tokenPurpose(row.channel, row.external_id), row.token_key_version, {nonce: row.token_nonce, ciphertext: row.token_ciphertext});
+// Send one recorded message and record what Meta answered. No answer is kept as Unknown: it may have gone.
+async function deliver(tx: any, row: any, req: {url: string, body: any}, read: (status: number, json: any) => any, env: Env, fetchImpl: typeof fetch) {
+ let token = '';
+ try { token = await openToken(env, row); } catch {
+  await tx`select erp_private.social_outbound_result(${row.message_id}::uuid,null,false,${'The saved Meta token could not be opened. Check the vault keys.'})`;
+  return {ok: false, message_id: row.message_id, error: 'The saved Meta token could not be opened. Ask your administrator to check the vault keys.'};
+ }
+ let result: {ok: boolean, meta_id?: string, error?: string};
+ try {
+  const res = await fetchImpl(req.url, {method: 'POST', headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + token},
+   body: JSON.stringify(req.body), signal: AbortSignal.timeout(15000)});
+  result = read(res.status, await res.json().catch(() => null));
+ } catch {
+  await tx`select erp_private.social_outbound_unknown(${row.message_id}::uuid)`;
+  return {ok: false, message_id: row.message_id, error: 'Meta did not answer, so this may or may not have gone. Check with the person before sending it again.'};
+ } finally { token = ''; }
+ await tx`select erp_private.social_outbound_result(${row.message_id}::uuid,${result.ok ? result.meta_id! : null},${result.ok},${result.ok ? null : result.error!})`;
+ return result.ok ? {ok: true, message_id: row.message_id} : {ok: false, message_id: row.message_id, error: result.error};
+}
+
+async function refreshTemplates(tx: any, account: string, env: Env, fetchImpl: typeof fetch) {
+ const [row] = await tx`select * from erp_private.social_template_source(${account}::uuid)`;
+ if (!row) fail(400, 'This WhatsApp account is switched off or has no access token.');
+ if (!row.business_account_id) fail(400, 'Add the WhatsApp Business Account ID to this account first. Meta keeps templates under that ID.');
+ let token = '';
+ try { token = await openToken(env, {...row, channel: 'WhatsApp'}); } catch { fail(503, 'The saved Meta token could not be opened. Ask your administrator to check the vault keys.'); }
+ const found = new Map<string, any>();
+ let url = templatesUrl(row.business_account_id, env('META_GRAPH_VERSION'));
+ for (let page = 0; page < 10; page++) {
+  let status = 0, json: any = null;
+  try { const res = await fetchImpl(url, {headers: {Authorization: 'Bearer ' + token}, redirect: 'error', signal: AbortSignal.timeout(15000)});status = res.status;json = await res.json(); }
+  catch { fail(502, 'Meta could not be reached. Nothing was changed. Try again in a moment.'); }
+  if (status !== 200 || !Array.isArray(json?.data)) {
+   const code = Number(json?.error?.code);
+   fail(502, code === 190 ? 'The Meta access token has expired or was revoked. Save a new token for this account.'
+    : [10, 200].includes(code) ? 'The Meta token may not read templates. It needs the whatsapp_business_management permission.' : 'Meta did not return the templates. Check the WhatsApp Business Account ID.');
+  }
+  for (const t of json.data) {const r = readTemplate(t);if (r) found.set(r.name + ' ' + r.language, r);}
+  const after = json.paging?.next && json.paging?.cursors?.after;
+  if (!after) break;
+  // A list that was cut short would switch off templates that still exist.
+  if (page === 9) fail(400, 'This account has more templates than Nexus can read. Remove old ones in WhatsApp Manager.');
+  url = templatesUrl(row.business_account_id, env('META_GRAPH_VERSION')) + '&after=' + encodeURIComponent(String(after));
+ }
+ await tx`select erp_private.social_templates_store(${account}::uuid,${tx.json ? tx.json([...found.values()]) : JSON.stringify([...found.values()])}::jsonb)`;
 }
 
 export async function socialAction(tx: any, a: any, p: any, opts: {env?: Env, fetchImpl?: typeof fetch} = {}): Promise<any> {
@@ -40,18 +91,27 @@ export async function socialAction(tx: any, a: any, p: any, opts: {env?: Env, fe
  }
  if (p.action === 'social_messages') {
   const id = uuid(p.conversation_id);
-  const [c] = await tx`select c.conversation_id,c.contact_id,c.contact_name,c.client_id,cl.company_name client_name,c.last_inbound_at,a.channel,a.display_name account_name,a.is_active account_active,
+  const [c] = await tx`select c.conversation_id,c.account_id,c.contact_id,c.contact_name,c.client_id,cl.company_name client_name,c.last_inbound_at,a.channel,a.display_name account_name,a.is_active account_active,
     erp_private.social_account_allowed(a.account_id,true) can_reply
    from erp_private.social_conversations c join erp_private.social_accounts a using(account_id)
    left join erp_private.clients cl on cl.client_id=c.client_id and erp_private.client_allowed(cl.client_id)
    where c.conversation_id=${id}`;
   if (!c) fail(404, 'This conversation is not available to your account.');
-  const messages = await tx`select m.message_id,m.direction,m.kind,m.body,m.status,m.error,m.sent_at,s.full_name sent_by_name
+  const messages = await tx`select m.message_id,m.direction,m.kind,m.body,m.status,m.error,m.sent_at,m.sent_from,s.full_name sent_by_name
    from erp_private.social_messages m left join erp_private.staff_members s on s.staff_id=m.sent_by
    where m.conversation_id=${id} order by m.sent_at desc,m.created_at desc limit 200`;
   if (p.mark_read !== false) await tx`select erp_private.social_mark_read(${id}::uuid)`;
-  return {conversation: {...c, last_inbound_at: iso(c.last_inbound_at), window: replyWindow(c.last_inbound_at)},
-   messages: messages.reverse().map((m: any) => ({...m, sent_at: iso(m.sent_at)}))};
+  const window = replyWindow(c.last_inbound_at), whatsapp = c.channel === 'WhatsApp';
+  const files = new Map(whatsapp ? (await tx`select * from erp_private.social_media_list(${id}::uuid)`).map((f: any) => [f.message_id, f]) : []);
+  // Outside the 24 hours: the templates staff may use, and whether this person agreed to WhatsApp messages from the firm.
+  const restart = whatsapp && !window.open && c.can_reply && c.account_active ? {
+   opt_in: (await tx`select erp_private.social_opt_in_state(${id}::uuid) s`)[0].s,
+   may_record: ['PARTNER', 'MANAGER', 'SUPERVISOR'].includes(a.category_code),
+   templates: await tx`select template_id,name,language,header,body,footer,variables from erp_private.social_templates where account_id=${c.account_id} and is_on order by name,language`,
+  } : null;
+  return {conversation: {...c, last_inbound_at: iso(c.last_inbound_at), window}, restart,
+   messages: messages.reverse().map((m: any) => {const f: any = files.get(m.message_id);
+    return {...m, sent_at: iso(m.sent_at), file: f ? {name: f.file_name, available_until: iso(f.available_until), may_open: f.may_open, imported: f.imported} : null};})};
  }
  if (p.action === 'social_conversation_update') {
   const id = uuid(p.conversation_id), client = p.client_id ? uuid(p.client_id) : null;
@@ -67,27 +127,35 @@ export async function socialAction(tx: any, a: any, p: any, opts: {env?: Env, fe
   if (problem) fail(400, problem);
   const body = String(p.body).trim();
   const [row] = await tx`select * from erp_private.social_outbound_begin(${id}::uuid,${body})`;
-  let token = '';
-  try {
-   token = await openClientPassword(versionKey(env, row.token_key_version), row.firm_id,
-    tokenPurpose(row.channel, row.external_id), row.token_key_version, {nonce: row.token_nonce, ciphertext: row.token_ciphertext});
-  } catch {
-   await tx`select erp_private.social_outbound_result(${row.message_id}::uuid,null,false,${'The saved Meta token could not be opened. Check the vault keys.'})`;
-   return {ok: false, message_id: row.message_id, error: 'The saved Meta token could not be opened. Ask your administrator to check the vault keys.'};
+  return await deliver(tx, row, sendRequest({channel: row.channel, external_id: row.external_id, contact_id: row.contact_id, text: body, version: env('META_GRAPH_VERSION')}), readSendResult, env, fetchImpl);
+ }
+ if (p.action === 'social_template_send') {
+  const id = uuid(p.conversation_id);
+  const [t] = await tx`select t.* from erp_private.social_templates t join erp_private.social_conversations c using(account_id) where t.template_id=${uuid(p.template_id)} and c.conversation_id=${id} and t.is_on`;
+  if (!t) fail(404, 'This template is not switched on for this account.');
+  const checked: any = checkValues(t, p.values);
+  if (checked.error) fail(400, checked.error);
+  const [row] = await tx`select * from erp_private.social_template_begin(${id}::uuid,${t.template_id}::uuid,${renderTemplate(t, checked.values)})`;
+  return await deliver(tx, row, templateRequest({external_id: row.external_id, contact_id: row.contact_id, template: t, values: checked.values, version: env('META_GRAPH_VERSION')}), readTemplateResult, env, fetchImpl);
+ }
+ if (p.action === 'social_opt_in_add') {
+  const method = text(p.method, 200), evidence = text(p.evidence, 500), given = date(String(p.given_on || ''));
+  if (!given) fail(400, 'Enter the date the person agreed.');
+  if (method.length < 3 || evidence.length < 3) fail(400, 'Say how the person agreed and where it is recorded.');
+  await tx`select erp_private.social_opt_in_add(${uuid(p.conversation_id)}::uuid,${method},${given}::date,${evidence})`;
+  return {ok: true};
+ }
+ if (p.action === 'social_templates_read' || p.action === 'social_templates_refresh' || p.action === 'social_template_switch') {
+  if (a.category_code !== 'PARTNER') fail(403, 'Only a Partner can manage WhatsApp templates.');
+  const account = uuid(p.account_id);
+  if (p.action === 'social_template_switch') {
+   if (typeof p.is_on !== 'boolean') fail(400, 'Choose on or off.');
+   await tx`select erp_private.social_template_switch(${uuid(p.template_id)}::uuid,${p.is_on})`;
   }
-  const req = sendRequest({channel: row.channel, external_id: row.external_id, contact_id: row.contact_id, text: body, version: env('META_GRAPH_VERSION')});
-  let result: {ok: boolean, meta_id?: string, error?: string};
-  try {
-   const res = await fetchImpl(req.url, {method: 'POST', headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + token},
-    body: JSON.stringify(req.body), signal: AbortSignal.timeout(15000)});
-   result = readSendResult(res.status, await res.json().catch(() => null));
-  } catch {
-   result = {ok: false, error: 'Meta could not be reached. Try again in a moment.'};
-  } finally {
-   token = '';
-  }
-  await tx`select erp_private.social_outbound_result(${row.message_id}::uuid,${result.ok ? result.meta_id! : null},${result.ok},${result.ok ? null : result.error!})`;
-  return result.ok ? {ok: true, message_id: row.message_id} : {ok: false, message_id: row.message_id, error: result.error};
+  if (p.action === 'social_templates_refresh') await refreshTemplates(tx, account, env, fetchImpl);
+  const templates = await tx`select template_id,name,language,category,meta_status,header,body,footer,variables,problem,is_on,refreshed_at from erp_private.social_templates
+   where account_id=${account} order by is_on desc,(problem is null) desc,name,language`;
+  return {templates: templates.map((t: any) => ({...t, refreshed_at: iso(t.refreshed_at)})), sample: SAMPLE_TEMPLATE};
  }
  // The database returns only accounts the current staff member is allowed to see; only a Partner connects or changes one.
  if (p.action === 'social_accounts_read') {

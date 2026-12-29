@@ -1,7 +1,7 @@
 // One authenticated Messenger instance per browser document. Navigation swaps
 // only its request/data adapters, never the private realtime subscription,
 // open conversations or in-memory composer drafts.
-import {createMessenger} from './staff-messenger.mjs?v=20270101-comms-v1&followups=3&gcall=1&groups=1&jc=1&toast=1&sounds=1&push=4&social=account-scope-1&words=1';
+import {createMessenger} from './staff-messenger.mjs?v=20270101-comms-v1&followups=3&gcall=1&groups=1&jc=1&toast=1&sounds=1&push=4&social=account-scope-1&words=1&templates=1';
 let active=null,instance=null,identity=null;
 export function globalMessenger(){
  if(!instance)instance=createMessenger({

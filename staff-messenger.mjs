@@ -9,7 +9,7 @@ import {createGroupCalls} from './staff-group-call.mjs?v=1';
 // manages groups and members but never reads a chat they are not in.
 import {observeMessengerThread} from './staff-messenger-thread.mjs?v=20261119-workspace';
 import {openFollowupForm,openCardDialog} from './staff-communication-followups.mjs?v=4';
-import {createSocial} from './staff-messenger-social.mjs?v=20261215-account-form-stability';
+import {createSocial} from './staff-messenger-social.mjs?v=20261215-account-form-stability&templates=1';
 
 const filters=['All','Unread','Direct','Groups'];
 const fileTypes='',blockedTypes=/\.(exe|msi|bat|cmd|com|scr|pif|js|mjs|jse|vbs|vbe|wsf|wsh|ps1|sh|jar|dll|sys|apk|app|dmg|iso|lnk|reg|hta|cpl|docm|xlsm|pptm|dotm)$/i;
@@ -49,7 +49,7 @@ export function createMessenger(ctx){
  // Client Inbox: the firm's WhatsApp, Facebook and Instagram messages. It paints the whole layout while open.
  const social=createSocial({esc,request,notice,data:d,onBack:()=>toggle(false),onChange:()=>{
   paintBadge();const title=document.querySelector('#messengerTitle');
-  if(title&&state.tab==='social')title.textContent=['accounts','access'].includes(social.state.view)?'Apps & Channels':'Client Inbox';
+  if(title&&state.tab==='social')title.textContent=['accounts','access','templates'].includes(social.state.view)?'Apps & Channels':'Client Inbox';
  },onInbound:items=>{
   if(prefs.sound&&!dndActive(prefs))beeper.play(Date.now(),false,prefs.msgVolume);
   const alerts=items.map(c=>({channelId:'social:'+c.conversation_id,title:`${c.channel} · ${c.account_name}`,sender:c.contact_name||`${c.channel} contact`,snippet:snippetOf(c.last_body)}));
@@ -295,7 +295,7 @@ export function createMessenger(ctx){
   const layout=document.querySelector('#messengerLayout');
   if(!layout||!state.open)return;
   threadDisplay?.close();threadDisplay=null;
-  if(state.tab==='social'){imageObserver?.disconnect();document.querySelector('#messengerTitle').textContent=['accounts','access'].includes(social.state.view)?'Apps & Channels':'Client Inbox';social.paint(layout);document.querySelector('#messengerSound').innerHTML=soundButton();paintCallSound();return;}
+  if(state.tab==='social'){imageObserver?.disconnect();document.querySelector('#messengerTitle').textContent=['accounts','access','templates'].includes(social.state.view)?'Apps & Channels':'Client Inbox';social.paint(layout);document.querySelector('#messengerSound').innerHTML=soundButton();paintCallSound();return;}
   document.querySelector('#messengerTitle').textContent='PCL Messenger';
   imageObserver?.disconnect();
   const isThread=state.view==='thread';

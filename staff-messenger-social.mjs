@@ -13,10 +13,14 @@ export const contactLabel = c => String(c?.contact_name || '').trim() || (c?.cha
 export function windowNote(w, now = Date.now()) {
  if (!w?.closes_at) return 'This person has not written yet, so a reply cannot be sent.';
  const left = new Date(w.closes_at).getTime() - now;
- if (left <= 0) return 'More than 24 hours have passed since this person last wrote. Meta only allows a reply within 24 hours; ask them to message the firm again.';
+ if (left <= 0) return 'More than 24 hours have passed since this person last wrote, so Meta does not allow a normal reply.';
  const h = Math.floor(left / 3600000), m = Math.max(1, Math.floor(left % 3600000 / 60000));
  return `Reply window closes in ${h ? h + ' h ' : ''}${m} min.`;
 }
+// The text of a template with what staff have typed so far; a blank not filled in yet shows as a line.
+export const templatePreview = (t, values = []) => [t.header, t.body.replace(/\{\{\s*([A-Za-z0-9_]+)\s*\}\}/g, (_, k) => String(values[t.variables.indexOf(k)] || '').replace(/\s+/g, ' ').trim() || '____'), t.footer].filter(Boolean).join('\n\n');
+const today = () => new Intl.DateTimeFormat('en-CA', {timeZone: nairobi}).format(new Date());
+const FILE_WORD = {image: 'Show photo', audio: 'Play voice note', video: 'Play video', document: 'Download'};
 export function filterConversations(list, filter, query) {
  const q = String(query || '').trim().toLowerCase();
  return (list || []).filter(c => (filter === 'All' || filter === 'Unread' && Number(c.unread) || c.channel === filter)
@@ -24,8 +28,10 @@ export function filterConversations(list, filter, query) {
 }
 
 export function createSocial({esc, request, notice, data, onBack, onInbound = () => {}, onChange = () => {}}) {
- const state = {view: 'list', list: [], selected: null, thread: null, filter: 'All', query: '', accounts: null, editing: null, access: null, accessAccount: null, accessStaff: null, setup: null, hasAccess: false, canManage: false, sending: false, savingAccount: false, error: '', loaded: false};
- let layoutRef = null;
+ const state = {view: 'list', list: [], selected: null, thread: null, filter: 'All', query: '', accounts: null, editing: null, access: null, accessAccount: null, accessStaff: null, setup: null, hasAccess: false, canManage: false, sending: false, savingAccount: false, error: '', loaded: false,
+  template: {id: '', values: []}, optIn: {}, restarting: false, media: new Map(), opening: new Set(), templates: null, templatesAccount: null, sample: null, busy: false};
+ let layoutRef = null, painted = null;
+ function clearThread() {for (const m of state.media.values()) URL.revokeObjectURL(m.url);state.media.clear();state.opening.clear();state.template = {id: '', values: []};state.optIn = {};state.restarting = false;}
  const me = () => data()?.me || {};
  const clients = () => (data()?.clients || []).filter(c => !c.deleted_at && c.details_visible !== false);
 
@@ -52,9 +58,44 @@ export function createSocial({esc, request, notice, data, onBack, onInbound = ()
    <div class="messenger-scroll" id="socialBody">${items.map(row).join('') || `<p class="messenger-empty">${esc(empty)}</p>`}</div>`;
  }
  function bubble(m) {
-  const own = m.direction === 'Outbound';
-  const status = own ? ` · ${esc(m.status)}${m.status === 'Failed' && m.error ? ': ' + esc(m.error) : ''}` : '';
-  return `<div class="messenger-bubble ${own ? 'own' : ''}${m.status === 'Failed' ? ' social-failed' : ''}">${own && m.sent_by_name ? `<span class="messenger-author">${esc(m.sent_by_name)}</span>` : ''}<p>${esc(m.body)}</p><small>${esc(stamp(m.sent_at))}${status}</small></div>`;
+  const own = m.direction === 'Outbound', trouble = ['Failed', 'Unknown'].includes(m.status);
+  const status = own ? ` · ${esc(m.status === 'Unknown' ? 'Not confirmed' : m.status)}${trouble && m.error ? ': ' + esc(m.error) : ''}` : '';
+  const author = !own ? '' : m.sent_from === 'Meta app' ? 'Firm, sent outside Nexus' : m.sent_by_name ? m.sent_by_name + (m.kind === 'template' ? ' · template' : '') : '';
+  return `<div class="messenger-bubble ${own ? 'own' : ''}${trouble ? ' social-failed' : ''}">${author ? `<span class="messenger-author">${esc(author)}</span>` : ''}<p class="social-text">${esc(m.body)}</p>${m.file ? fileBlock(m) : ''}<small>${esc(stamp(m.sent_at))}${status}</small></div>`;
+ }
+ function fileBlock(m) {
+  const f = m.file, seen = state.media.get(m.message_id), boss = ['PARTNER', 'MANAGER'].includes(me().category_code), keep = ['image', 'document'].includes(m.kind);
+  const name = f.name && m.kind === 'document' ? `<b>${esc(f.name)}</b>` : '';
+  const saved = f.imported ? '<small>Saved in Incoming review.</small>' : '';
+  if (seen) return `<div class="social-file">${m.kind === 'image' ? `<img src="${esc(seen.url)}" alt="Photo from the client">` : m.kind === 'audio' ? `<audio controls src="${esc(seen.url)}"></audio>` : `<video controls playsinline src="${esc(seen.url)}"></video>`}${saved}</div>`;
+  if (!f.may_open) return `<div class="social-file">${name}<small>A Manager or Partner opens photos and documents.</small>${saved}</div>`;
+  const gone = new Date(f.available_until).getTime() <= Date.now();
+  if (gone) return `<div class="social-file">${name}<small>${f.imported ? '' : 'WhatsApp no longer keeps this file. Ask the person to send it again.'}</small>${saved}</div>`;
+  const busy = state.opening.has(m.message_id) ? ' disabled' : '';
+  return `<div class="social-file">${name}<div class="messenger-actions"><button type="button" data-social="file-open" data-id="${esc(m.message_id)}"${busy}>${busy ? 'Opening…' : FILE_WORD[m.kind] || 'Download'}</button>${keep && boss && !f.imported ? `<button type="button" data-social="file-keep" data-id="${esc(m.message_id)}"${busy}>Save to Incoming review</button>` : ''}</div>
+   ${saved || `<small>WhatsApp keeps it until ${esc(stamp(f.available_until))}.</small>`}${m.kind === 'document' ? '<small>Nexus refuses macros and scripts, but this is not a virus scan. Open it only if you expected it. A file with a password cannot be checked.</small>' : ''}</div>`;
+ }
+ // Outside Meta's 24 hours: restart the chat with an approved template, for a person who agreed to WhatsApp messages.
+ function restartPane(c, r) {
+  const start = label => `<div class="messenger-actions"><button type="button" class="messenger-primary" data-social="restart">${label}</button></div>`, close = '<button type="button" data-social="restart">Close</button>';
+  const note = `<p class="messenger-note">${esc(windowNote(c.window))}</p>`, error = `<p class="messenger-error" role="alert">${esc(state.error)}</p>`;
+  if (!r) return note + '<p class="messenger-note">Ask the person to message the firm again.</p>';
+  if (r.opt_in === 'Opted out') return note + '<p class="messenger-note">This person asked to stop WhatsApp messages from the firms. Use another way to reach them.</p>';
+  if (r.opt_in !== 'Opted in') return note + (r.may_record ? !state.restarting ? '<p class="messenger-note">A template can restart the chat once this person’s WhatsApp opt-in is recorded.</p>' + start('Record WhatsApp opt-in') : `<form id="socialOptIn" class="social-account-form social-restart"><b>Record this person’s WhatsApp opt-in first</b>
+    <p class="messenger-note">Meta allows a template only for a person who agreed to WhatsApp messages from the firm. Record it only if they did.</p>
+    <label>How they agreed <input name="method" required minlength="3" maxlength="200" value="${esc(state.optIn.method || '')}" placeholder="For example: signed engagement form"></label>
+    <label>Date <input type="date" name="given_on" required max="${esc(today())}" value="${esc(state.optIn.given_on || today())}"></label>
+    <label>Where it is recorded <input name="evidence" required minlength="3" maxlength="500" value="${esc(state.optIn.evidence || '')}" placeholder="For example: page 4, filed in Documents"></label>
+    <div class="messenger-actions"><button type="submit" class="messenger-primary"${state.busy ? ' disabled' : ''}>Save opt-in</button>${close}</div>${error}</form>`
+   : '<p class="messenger-note">No WhatsApp opt-in is recorded for this person. A Supervisor, Manager or Partner records it before a template can be sent.</p>');
+  if (!r.templates.length) return note + '<p class="messenger-note">No template is switched on for this account. A Partner does this under Apps & Channels, Message templates.</p>';
+  if (!state.restarting) return note + start('Restart the chat with a template');
+  const t = r.templates.find(x => x.template_id === state.template.id) || r.templates[0], values = state.template.id === t.template_id ? state.template.values : [];
+  return `<form id="socialTemplate" class="social-account-form social-restart" data-template="${esc(t.template_id)}"><label>Restart the chat with <select name="template" data-social-template>${r.templates.map(x => `<option value="${esc(x.template_id)}"${x === t ? ' selected' : ''}>${esc(x.name.replaceAll('_', ' ') + ' (' + x.language + ')')}</option>`).join('')}</select></label>
+   <div><small>The person receives</small><p class="social-text social-preview" id="socialPreview" aria-live="polite">${esc(templatePreview(t, values))}</p></div>
+   <div class="social-blanks">${t.variables.map((v, i) => `<label>${esc(/^\d+$/.test(v) ? 'Blank ' + v : v.replaceAll('_', ' '))} <input data-social-blank="${i}" required maxlength="200" value="${esc(values[i] || '')}"></label>`).join('')}</div>
+   <p class="messenger-note">Meta charges the firm for this message. When the person answers, you can write normally for 24 hours.</p>
+   <div class="messenger-actions"><button type="submit" class="messenger-primary"${state.busy ? ' disabled' : ''}>Send template</button>${close}</div>${error}</form>`;
  }
  function threadPane() {
   const t = state.thread;
@@ -68,14 +109,14 @@ export function createSocial({esc, request, notice, data, onBack, onInbound = ()
    ${open && c.can_reply ? `<form id="socialSend" class="messenger-composer"><p class="messenger-note">${esc(windowNote(c.window))}</p><div class="messenger-compose-row">
     <textarea name="body" rows="2" maxlength="4096" placeholder="Reply on ${esc(c.channel)}" aria-label="Reply"></textarea><button type="submit" class="messenger-primary"${state.sending ? ' disabled' : ''}>Send</button></div>
     <p class="messenger-error" role="alert">${esc(state.error)}</p></form>`
-   : `<p class="messenger-note">${esc(!c.can_reply ? 'Reply access has not been granted for this account.' : c.account_active ? windowNote(c.window) : 'This account is switched off. A Partner can switch it on under Apps & Channels.')}</p>`}`;
+   : !c.can_reply || !c.account_active ? `<p class="messenger-note">${esc(!c.can_reply ? 'Reply access has not been granted for this account.' : 'This account is switched off. A Partner can switch it on under Apps & Channels.')}</p>` : restartPane(c, t.restart)}`;
  }
  function accountsPane() {
   const list = state.accounts || [];
   const setup = state.setup || {};
   const warn = [!setup.webhook ? 'The server does not have the Meta app secret and webhook verify token yet, so messages cannot arrive.' : '',
    !setup.vault ? 'The credential vault key is not configured, so tokens cannot be saved.' : ''].filter(Boolean);
-  const rows = list.map(a => `<article class="messenger-group"><div class="messenger-row-top"><b>${CHANNEL_ICON[a.channel] || ''} ${esc(a.display_name)}</b>${state.canManage ? `<button type="button" data-social="account-edit" data-id="${esc(a.account_id)}">Edit</button>` : ''}</div>
+  const rows = list.map(a => `<article class="messenger-group"><div class="messenger-row-top"><b>${CHANNEL_ICON[a.channel] || ''} ${esc(a.display_name)}</b>${state.canManage ? `<span>${a.channel === 'WhatsApp' ? `<button type="button" data-social="templates" data-id="${esc(a.account_id)}">Message templates</button> ` : ''}<button type="button" data-social="account-edit" data-id="${esc(a.account_id)}">Edit</button></span>` : ''}</div>
    <small>${esc(a.channel)} · ${esc(a.firm_code)} · ID ${esc(a.external_id)} · ${a.is_active ? 'On' : 'Off'} · ${a.has_token ? 'Token saved ' + esc(stamp(a.token_set_at)) + (a.token_set_by_name ? ' by ' + esc(a.token_set_by_name) : '') : 'No token'}</small></article>`).join('');
   return head('Apps & Channels', 'Manage client communication connections', 'back') + `<div class="messenger-scroll">
    ${warn.map(w => `<p class="messenger-note" role="status">${esc(w)}</p>`).join('')}
@@ -103,6 +144,18 @@ export function createSocial({esc, request, notice, data, onBack, onInbound = ()
     <div class="messenger-actions"><button type="submit" class="messenger-primary"${selected ? '' : ' disabled'}>Save staff access</button><button type="button" data-social="back">Back</button></div><p class="messenger-error" role="alert">${esc(state.error)}</p></form>
    <h3>Current and expired grants</h3>${grants || '<p class="messenger-empty">No staff grants for this account.</p>'}
    ${staff.some(s => s.access_id) ? '<label>Reason for revoking <input id="socialRevokeReason" minlength="3" maxlength="1000" placeholder="Why access is being removed"></label>' : ''}</div>`;
+ }
+ function templatesPane() {
+  const account = (state.accounts || []).find(a => a.account_id === state.templatesAccount), list = state.templates || [];
+  const rows = list.map(t => `<article class="messenger-group"><div class="messenger-row-top"><b>${esc(t.name)}</b>${t.is_on || !t.problem && t.meta_status === 'APPROVED' ? `<button type="button" data-social="template-switch" data-id="${esc(t.template_id)}" aria-pressed="${t.is_on}"${state.busy ? ' disabled' : ''}>${t.is_on ? 'Switch off' : 'Switch on'}</button>` : ''}</div>
+   <small>${t.is_on ? 'On' : 'Off'} · ${esc(t.language)} · Meta: ${esc(t.meta_status.toLowerCase())}${t.problem ? ' · Not usable here. ' + esc(t.problem) : ''}</small><p class="social-text social-preview">${esc([t.header, t.body, t.footer].filter(Boolean).join('\n\n'))}</p></article>`).join('');
+  const s = state.sample;
+  return head('Message templates', account ? account.display_name : '', 'accounts') + `<div class="messenger-scroll">
+   <p class="messenger-note">Staff use a template to restart a WhatsApp chat after 24 hours. Meta approves each text first, then you switch it on here.</p>
+   <div class="messenger-actions"><button type="button" class="messenger-primary" data-social="templates-refresh"${state.busy ? ' disabled' : ''}>${state.busy ? 'Working…' : 'Get templates from Meta'}</button></div>
+   <p class="messenger-error" role="alert">${esc(state.error)}</p>
+   ${rows || `<p class="messenger-empty">${state.templates ? 'No templates yet. Press Get templates from Meta.' : 'Loading…'}</p>`}
+   ${s ? `<details class="messenger-group"><summary>A first template you can submit to Meta</summary><p>In WhatsApp Manager, open Message templates and create one with these details.</p><p>Name: <b>${esc(s.name)}</b><br>Category: ${esc(s.category)}<br>Language: ${esc(s.language)}</p><p class="social-text social-preview">${esc(s.body)}</p><p>Blank 1 is the person’s name, 2 is the firm, 3 is the subject. Meta decides whether to approve it.</p></details>` : ''}</div>`;
  }
  function accountForm(a) {
   const firms = data()?.firms || [];
@@ -140,19 +193,27 @@ export function createSocial({esc, request, notice, data, onBack, onInbound = ()
   // Timer refreshes must not replace an account form while someone is typing. Replacing the
   // node also steals focus, which makes the fields appear to jump.
   if (!force && state.view === 'accounts' && state.editing && accountFormElement) {onChange();return;}
+  // A recording that is playing is not cut off by the timer.
+  if (!force && state.view === 'thread' && [...(host.querySelectorAll?.('#socialMessages audio,#socialMessages video') || [])].some(x => !x.paused && !x.ended)) {onChange();return;}
   if (captureDraft && accountFormElement && state.editing) captureAccountDraft(accountFormElement);
   const accessTokenDraft = state.editing?.access_token || '';
   host.classList.toggle('messenger-show-detail', state.view !== 'list');
-  const detail = state.view === 'thread' ? threadPane() : state.view === 'accounts' ? accountsPane() : state.view === 'access' ? accessPane()
+  const detail = state.view === 'thread' ? threadPane() : state.view === 'accounts' ? accountsPane() : state.view === 'access' ? accessPane() : state.view === 'templates' ? templatesPane()
    : '<div class="messenger-placeholder"><h3>Select a WhatsApp, Facebook or Instagram conversation</h3></div>';
   const draft = host.querySelector('#socialSend textarea')?.value || '';
-  host.innerHTML = `<aside class="messenger-list" aria-label="Client conversations">${listPane()}</aside><section class="messenger-detail" aria-label="Client conversation">${detail}</section>`;
+  const html = `<aside class="messenger-list" aria-label="Client conversations">${listPane()}</aside><section class="messenger-detail" aria-label="Client conversation">${detail}</section>`;
+  // Nothing new in an open chat: leave the page alone, so typing in a template or reading an earlier message is not disturbed.
+  if (!force && state.view === 'thread' && painted?.host === host && painted.html === html && host.querySelector('#socialMessages')) {onChange();return;}
+  const focus = state.view === 'thread' && globalThis.document?.activeElement?.closest?.('#socialTemplate,#socialOptIn,#socialSend') ? document.activeElement : null;
+  const focusAt = focus && host.contains(focus) ? {pick: focus.dataset.socialBlank !== undefined ? `[data-social-blank="${focus.dataset.socialBlank}"]` : `#${focus.form?.id} [name="${focus.name}"]`, at: ['text', 'textarea'].includes(focus.type) ? focus.selectionStart : null} : null;
+  host.innerHTML = html;painted = {host, html};
   const accessTokenField = host.querySelector('#socialAccount [name=access_token]');
   if (accessTokenField && accessTokenDraft) accessTokenField.value = accessTokenDraft;
   // Keep a typed token in the password input only; do not retain it in module state after repaint.
   if (state.editing && Object.hasOwn(state.editing, 'access_token')) delete state.editing.access_token;
   const ta = host.querySelector('#socialSend textarea');
   if (ta && draft) ta.value = draft;
+  if (focusAt) {const again = host.querySelector(focusAt.pick);again?.focus();if (focusAt.at !== null) again?.setSelectionRange?.(focusAt.at, focusAt.at);}
   const box = host.querySelector('#socialMessages');
   if (box) box.scrollTop = box.scrollHeight;
   onChange();
@@ -189,7 +250,7 @@ export function createSocial({esc, request, notice, data, onBack, onInbound = ()
   onChange();
  }
  async function open(id) {
-  state.view = 'thread';state.selected = id;state.thread = null;state.error = '';paint();
+  clearThread();state.view = 'thread';state.selected = id;state.thread = null;state.error = '';paint();
   await loadThread(id);
   layoutRef?.querySelector('#socialSend textarea')?.focus();
  }
@@ -212,13 +273,68 @@ export function createSocial({esc, request, notice, data, onBack, onInbound = ()
   catch (e) { notice(e.message, true); }
   paint();
  }
+ async function showTemplates(id, refresh = false) {
+  state.view = 'templates';state.templatesAccount = id;state.error = '';state.busy = true;if (!refresh) state.templates = null;paint();
+  try {const r = await request({action: refresh ? 'social_templates_refresh' : 'social_templates_read', account_id: id});if (state.templatesAccount !== id) return;state.templates = r.templates || [];state.sample = r.sample || null;if (refresh) notice('The templates are up to date.');}
+  catch (e) {state.error = e.message;state.templates ||= [];}
+  finally {state.busy = false;}
+  if (state.view === 'templates') paint();
+ }
+ async function openFile(id) {
+  const m = state.thread?.messages.find(x => x.message_id === id), chat = state.selected;
+  if (!m?.file || state.opening.has(id)) return;
+  state.opening.add(id);paint();
+  try {
+   const blob = await request({action: 'social_media_open', message_id: id}, {blob: true}), url = URL.createObjectURL(blob);
+   if (m.kind === 'document') {
+    const a = document.createElement('a');a.href = url;a.download = m.file.name || 'WhatsApp file';a.click();setTimeout(() => URL.revokeObjectURL(url), 60000);
+   } else if (state.selected === chat) state.media.set(id, {url}); else URL.revokeObjectURL(url);
+  } catch (e) {notice(e.message, true);}
+  state.opening.delete(id);paint();
+ }
+ async function keepFile(id) {
+  if (state.opening.has(id)) return;
+  state.opening.add(id);paint();
+  try {await request({action: 'incoming_whatsapp_import', message_id: id});notice('Saved to Incoming review as a restricted file. Review it there before filing.');}
+  catch (e) {notice(e.message, true);}
+  state.opening.delete(id);await loadThread(state.selected, true);
+ }
+ async function sendTemplate(form) {
+  if (state.busy) return;
+  const id = state.selected, template_id = form.dataset.template, values = [...form.querySelectorAll('[data-social-blank]')].map(x => x.value);
+  state.template = {id: template_id, values};state.busy = true;state.error = '';paint();
+  try {
+   const r = await request({action: 'social_template_send', conversation_id: id, template_id, values});
+   if (state.selected === id) {if (r.ok) {state.template = {id: '', values: []};state.restarting = false;notice('Template sent.');} else state.error = r.error || 'The template was not sent.';}
+  } catch (e) {if (state.selected === id) state.error = e.message;}
+  state.busy = false;await loadThread(state.selected, true);await refreshListOnly();
+ }
+ async function saveOptIn(form) {
+  if (state.busy) return;
+  const id = state.selected;state.optIn = Object.fromEntries(new FormData(form));state.busy = true;state.error = '';paint();
+  try {await request({action: 'social_opt_in_add', conversation_id: id, ...state.optIn});state.optIn = {};notice('WhatsApp opt-in saved.');}
+  catch (e) {if (state.selected === id) state.error = e.message;}
+  state.busy = false;await loadThread(state.selected, true);
+ }
  async function click(b) {
   const a = b.dataset.social, id = b.dataset.id;
   if (a === 'back-chats') return onBack();
-  if (a === 'back') {state.view = 'list';state.selected = null;state.thread = null;state.editing = null;state.error = '';paint();return;}
+  if (a === 'back') {clearThread();state.view = 'list';state.selected = null;state.thread = null;state.editing = null;state.error = '';paint();return;}
   if (a === 'filter') {state.filter = id;for (const t of layoutRef.querySelectorAll('[data-social="filter"]')) t.setAttribute('aria-pressed', String(t.dataset.id === id));paintList();return;}
   if (a === 'open') return open(id);
   if (a === 'accounts') return showAccounts();
+  if (a === 'templates') return showTemplates(id);
+  if (a === 'templates-refresh') return showTemplates(state.templatesAccount, true);
+  if (a === 'template-switch') {
+   if (state.busy) return;
+   const t = state.templates.find(x => x.template_id === id);state.busy = true;state.error = '';paint();
+   try {state.templates = (await request({action: 'social_template_switch', account_id: state.templatesAccount, template_id: id, is_on: !t.is_on})).templates || [];}
+   catch (e) {state.error = e.message;}
+   state.busy = false;return paint();
+  }
+  if (a === 'restart') {state.restarting = !state.restarting;state.error = '';paint();if (state.restarting) layoutRef.querySelector('.social-restart input')?.focus();return;}
+  if (a === 'file-open') return openFile(id);
+  if (a === 'file-keep') return keepFile(id);
   if (a === 'access-manage') {state.view = 'access';state.error = '';if (!state.accounts) await showAccounts();return loadAccess(state.accounts?.[0]?.account_id || '');}
   if (a === 'access-revoke') {
    const reason = layoutRef?.querySelector('#socialRevokeReason')?.value || '';
@@ -301,12 +417,24 @@ export function createSocial({esc, request, notice, data, onBack, onInbound = ()
   doc.addEventListener('submit', e => {
    if (!layoutRef?.contains(e.target)) return;
    if (e.target.id === 'socialSend') {e.preventDefault();void send(e.target);}
+   if (e.target.id === 'socialTemplate') {e.preventDefault();void sendTemplate(e.target);}
+   if (e.target.id === 'socialOptIn') {e.preventDefault();void saveOptIn(e.target);}
    if (e.target.id === 'socialLink') {e.preventDefault();void saveLink(e.target);}
    if (e.target.id === 'socialAccount') {e.preventDefault();void saveAccount(e.target);}
    if (e.target.id === 'socialAccess') {e.preventDefault();void saveAccess(e.target);}
   });
-  doc.addEventListener('input', e => {if (e.target.id === 'socialSearch' && layoutRef?.contains(e.target)) {state.query = e.target.value;paintList();}});
+  doc.addEventListener('input', e => {if (e.target.id === 'socialSearch' && layoutRef?.contains(e.target)) {state.query = e.target.value;paintList();return;}
+   const form = e.target.form;
+   if (!form || !layoutRef?.contains(form)) return;
+   // What is typed is kept, so a refresh of the chat does not lose it.
+   if (form.id === 'socialOptIn') state.optIn = Object.fromEntries(new FormData(form));
+   if (form.id === 'socialTemplate' && e.target.dataset.socialBlank !== undefined) {
+    const t = state.thread?.restart?.templates.find(x => x.template_id === form.dataset.template);if (!t) return;
+    state.template = {id: t.template_id, values: [...form.querySelectorAll('[data-social-blank]')].map(x => x.value)};
+    form.querySelector('#socialPreview').textContent = templatePreview(t, state.template.values);
+   }});
   doc.addEventListener('change', e => {
+   if (e.target.matches?.('[data-social-template]')) {state.template = {id: e.target.value, values: []};state.error = '';paint(layoutRef, {force: true});return;}
    if (e.target.matches?.('[data-social-access-account]')) {void loadAccess(e.target.value);return;}
    if (e.target.matches?.('[data-social-access-staff]')) {state.accessStaff = e.target.value;paint();return;}
    if (e.target.matches?.('#socialAccess [name=can_reply]') && e.target.checked) {const read=layoutRef?.querySelector('#socialAccess [name=can_read]');if(read)read.checked=true;}
@@ -319,7 +447,7 @@ export function createSocial({esc, request, notice, data, onBack, onInbound = ()
   });
   doc.addEventListener('keydown', e => {if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.target.matches?.('#socialSend textarea')) {e.preventDefault();e.target.form.requestSubmit();}});
  }
- function reset() {badgeEpoch++;badgePending=null;badgeUnread=0;Object.assign(state, {view: 'list', list: [], selected: null, thread: null, filter: 'All', query: '', accounts: null, editing: null, access: null, accessAccount: null, accessStaff: null, setup: null, hasAccess: false, canManage: false, sending: false, savingAccount: false, error: '', loaded: false});layoutRef = null;}
+ function reset() {clearThread();painted=null;badgeEpoch++;badgePending=null;badgeUnread=0;Object.assign(state, {view: 'list', list: [], selected: null, thread: null, filter: 'All', query: '', accounts: null, editing: null, access: null, accessAccount: null, accessStaff: null, setup: null, hasAccess: false, canManage: false, sending: false, savingAccount: false, error: '', loaded: false, templates: null, templatesAccount: null, sample: null, busy: false});layoutRef = null;}
  return {paint, refresh, refreshBadge, open, openInbox, openAccounts: showAccounts, bind, reset, unread, allowed: () => socialAllowed(me().category_code), state};
 }
 
