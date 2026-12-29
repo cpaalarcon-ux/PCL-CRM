@@ -5,7 +5,7 @@ import {chromium} from 'playwright';
 import {call,signIn,refuse,rec,results,S} from './lib.mjs';
 const CID='74c83031-0d79-4c93-9a4c-ff6aceec9dbb',PID='d7a87f8d-e0d5-4fd7-88d0-362d67ce3b90',PERIOD='de405fba-a15f-4260-8f6c-7bf58ed0f0a9';
 const PAGE=process.env.M_ORIGIN+'/staff-pilot',RUN=process.env.MODE==='run';fs.mkdirSync('pictures',{recursive:true});
-await signIn(['ASSISTANT','MANAGER']);
+await signIn(['ASSISTANT','SUPERVISOR','MANAGER']);
 const read=(role='ASSISTANT')=>call(role,'kra_ledger_read',{client_id:CID,year:2026});
 const step=async(name,f)=>{try{rec(name,true,String(await f()??''));}catch(e){rec(name,false,e.message.split('\n').slice(0,3).join(' '));throw e;}};
 const browser=await chromium.launch(),errors=[];
@@ -26,18 +26,21 @@ try{
   rec('All payments of 2026 are listed',x.payments.length===11&&x.totals.paid===137601,`${x.payments.length} payments, KES ${x.totals.paid}`);
   const nov=()=>x.payments.find(p=>p.amount===58000);
   rec('A payment of the same amount as a posted bank line is held',nov().state==='Looks like a bank line'||nov().state==='To enter',`${nov().state}, ${nov().suspects.length} bank line(s)`);
-  await refuse('It cannot be entered before someone answers','ASSISTANT','kra_ledger_draft',{client_id:CID,year:2026,payments:[{line_id:nov().line_id,paid_from:'10020',penalty:0,interest:0}]},/same payment|bank line/i);
+  if(!nov().journal)await refuse('It cannot be entered before someone answers','ASSISTANT','kra_ledger_draft',{client_id:CID,year:2026,payments:[{line_id:nov().line_id,paid_from:'10020',penalty:0,interest:0}]},/same payment|bank line/i);
   await refuse('The same file is refused a second time','ASSISTANT','kra_ledger_upload',{client_id:CID,file_name:'ledger.xls',content_base64:fs.readFileSync('scripts/kra-ledger-check/ledger.xls').toString('base64')},/already uploaded/);
-  if(nov().suspects.length)await step('Say in the page that it is another payment',async()=>{await card.getByRole('button',{name:'Another payment'}).first().click();await card.locator('[data-kra-answer] [name=reason]').fill('The bank line pays rent, not tax');await card.locator('[data-kra-answer] button[type=submit]').click();await note(/Saved/);});
+  if(nov().suspects.length&&!nov().journal)await step('Say in the page that it is another payment',async()=>{await card.getByRole('button',{name:'Another payment'}).first().click();await card.locator('[data-kra-answer] [name=reason]').fill('The bank line pays rent, not tax');await card.locator('[data-kra-answer] button[type=submit]').click();await note(/Saved/);});
   // The payment with a penalty or interest needs accounts that are still Draft in the catalogue, so its suggestion is left for a person.
-  await step('Draft the payment journals in the page',async()=>{await card.locator('[data-kra-from]').selectOption('10020');
+  const feb=()=>x.payments.find(p=>p.journal?.reference==='KRAPAY-2026-02-10020')?.journal;
+  if(!feb())await step('Draft the payment journals in the page',async()=>{await card.locator('[data-kra-from]').selectOption('10020');
    for(const b of await card.locator('input[name=pay]').all()){const row=page.locator('tr',{has:b}),filled=await row.locator('input.kra-part').evaluateAll(l=>l.some(i=>Number(i.value)>0));if(filled)await b.uncheck();}
    await card.locator('[data-kra=draft]').click();await note(/draft journal/);return card.locator('.page-alert').first().innerText();});
   await shot('3-drafted');
-  await step('Send one journal for approval in the page',async()=>{await card.locator('.card',{hasText:'KRAPAY-2026-02-10020'}).locator('[data-kra=submit]').click();await note(/Sent/);});
+  x=await read();if(feb()?.status==='Draft')await step('Send one journal for approval in the page',async()=>{await card.locator('.card',{hasText:'KRAPAY-2026-02-10020'}).locator('[data-kra=submit]').click();await note(/Sent/);});
   x=await read();const j=x.payments.find(p=>p.journal?.reference==='KRAPAY-2026-02-10020').journal;
   await refuse('The person who prepared it cannot approve it','ASSISTANT','ledger_journal_review',{project_id:PID,period_id:PERIOD,journal_id:j.journal_id,status:'Posted',review_note:'Fictional own approval',revision:j.revision},/Manager|Partner|authorised|permission/i);
-  await step('A different Manager approves it',async()=>{const l=await call('MANAGER','ledger_journal_review',{project_id:PID,period_id:PERIOD,journal_id:j.journal_id,status:'Posted',review_note:'Compared with the fictional KRA ledger',revision:j.revision});return l.ok??'';});
+  await refuse('A Manager cannot post an Assistant entry nobody checked','MANAGER','ledger_journal_review',{project_id:PID,period_id:PERIOD,journal_id:j.journal_id,status:'Posted',review_note:'Compared with the fictional KRA ledger',revision:j.revision},/must check it/);
+  await step('A Supervisor checks it',async()=>{await call('SUPERVISOR','ledger_journal_check',{project_id:PID,period_id:PERIOD,journal_id:j.journal_id,check_note:'Compared with the fictional KRA ledger',revision:j.revision});});
+  await step('A different Manager approves it',async()=>{const v=(await read()).payments.find(p=>p.journal?.journal_id===j.journal_id).journal.revision,l=await call('MANAGER','ledger_journal_review',{project_id:PID,period_id:PERIOD,journal_id:j.journal_id,status:'Posted',review_note:'Compared with the fictional KRA ledger',revision:v});return l.ok??'';});
   x=await read();rec('Its payments show as posted',x.payments.filter(p=>p.journal?.journal_id===j.journal_id).every(p=>p.state==='Posted'));
   await step('Add the withheld VAT credit in the page',async()=>{await page.reload();await card.locator('[data-kra-credits] button[type=submit]').click({timeout:90000});await note(/in the register/);});
   rec('The credit waits for a second person',(await read()).credits.find(c=>c.type==='WHT_VAT').status==='PENDING');
