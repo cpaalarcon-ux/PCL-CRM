@@ -51,6 +51,7 @@ const groups=[
  ['linecorrect','projects','Corrections of one imported line',staff,{view:['month_correct_read'],create:['month_correct_request'],review:['month_correct_decide']}],
  ['salesentry','projects','Typed weekly sales and withholding certificates',staff,{view:['sales_entry_read'],create:['sales_entry_save','sales_certificate_add'],edit:['sales_certificate_in_sales'],review:['sales_certificate_void']},{review:leaders}],
  ['noactivity','projects','Periods with no transactions',staff,{view:['no_activity_read','no_activity_check'],create:['no_activity_prepare','no_activity_withdraw'],review:['no_activity_decide','no_activity_end']},{review:[...leaders,'SUPERVISOR']}],
+ ['catchup','projects','Catch up a year for many clients',staff,{view:['catch_up_read','catch_up_imports','catch_up_mappings'],submit:['catch_up_imports_submit'],review:['catch_up_imports_decide']},{review:[...leaders,'SUPERVISOR']}],
  ['etimsweek','projects','Weekly eTIMS update',staff,{view:['etims_week_read'],create:['etims_week_check','etims_week_template','etims_week_filled'],edit:['etims_week_resolve'],review:['etims_week_approve']},{review:[...leaders,'SUPERVISOR']}],
  ['etimsprefill','projects','Suggested purchase codes for a client',leaders,{edit:['etims_week_suggestions']}],
  ['workpage','projects','Work page',staff,{view:['work_read','work_people','work_understanding'],create:['work_pull_request','work_pull_withdraw'],edit:['work_reassign','work_release'],review:['work_pull_decide']},{edit:[...leaders,'SUPERVISOR'],review:[...leaders,'SUPERVISOR']}],
