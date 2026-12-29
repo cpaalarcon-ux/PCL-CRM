@@ -3,6 +3,7 @@ import {peoplePageRights,readPeoplePage} from './people-pages.ts';
 import {financeRegisterRights,readFinanceRegisterPage} from './finance-register-page.ts';
 import {operationalControlRead} from './operational-control-actions.ts';
 import {retrieveWhatsAppMedia} from './whatsapp-media.mjs';
+import {checkReceivedFile} from './received-file-safety.mjs';
 import {readFinanceInvoicePage} from './finance-invoice-page.ts';
 import {yearEndMonth,yearEndDayFor,YEAR_END_MESSAGE} from './year-end-rules.mjs';
 import JSZip from 'jszip';
@@ -531,15 +532,27 @@ async function incomingWhatsAppImport(id:any,p:any){
   leader(a);
   const [r]=await tx`select erp_private.social_attachment_for_import(${message}::uuid) r`;
   const row=r.r;if(row.imported_item_id)return {item_id:row.imported_item_id,duplicate:true};
-  const file=await retrieveWhatsAppMedia(row);
+  const file=await retrieveWhatsAppMedia(row),safety=await checkReceivedFile(file,{pdf:PDFLib,zip:JSZip});
   const item=crypto.randomUUID(),key='incoming/'+item+'.'+file.ext;
-  await tx`select erp_private.incoming_register(${item},'WhatsApp',${row.contact_name||null},${/^\d+$/.test(row.contact_id)?'+'+row.contact_id:row.contact_id},${row.received_at},'WhatsApp attachment',${row.body||''},${file.name},${key},${file.bytes.length},${file.sha},${file.mime},false,${row.client_id})`;
+  await tx`select erp_private.incoming_register(${item},'WhatsApp',${row.contact_name||null},${/^\d+$/.test(row.contact_id)?'+'+row.contact_id:row.contact_id},${row.received_at},${'WhatsApp attachment'+(safety.checked?'':', '+safety.note)},${row.body||''},${file.name},${key},${file.bytes.length},${file.sha},${file.mime},false,${row.client_id})`;
   await tx`select erp_private.incoming_set_handling(${item}::uuid,'Restricted',false)`;
   await bucket();const stored=await admin.storage.from(BUCKET).upload(key,file.bytes,{contentType:file.mime,upsert:false});
   if(stored.error)fail(502,'The WhatsApp file could not be stored. Retry the pending item.');
   uploaded=key;await tx`select erp_private.social_attachment_finish(${message}::uuid,${item}::uuid)`;
   return {item_id:item,duplicate:false};
  });}catch(error){if(uploaded)await admin.storage.from(BUCKET).remove([uploaded]);throw error;}
+}
+// Open one photo, recording or document from a Client Inbox chat. It comes from WhatsApp each time and is not stored.
+async function socialMediaOpen(id:any,p:any){
+ const row=await scoped(id,async(tx,a)=>{
+  await requireStaffArea(tx,a,'communications');await requireActionRight(tx,a,p);
+  const [r]=await tx`select erp_private.social_media_open(${uuid(p.message_id)}::uuid) r`;
+  if(!['audio','video'].includes(r.r.kind))await requireStaffArea(tx,a,'documents');
+  return r.r;
+ });
+ const file=await retrieveWhatsAppMedia(row,{play:['audio','video'].includes(row.kind)});
+ await checkReceivedFile(file,{pdf:PDFLib,zip:JSZip});
+ return file;
 }
 async function incomingDownload(id:any,p:any){
  return await scoped(id,async(tx,a)=>{
@@ -1467,6 +1480,10 @@ Deno.serve(async(req:Request)=>{
      return keepAttachment(tx,a,p,admin.storage.from(BUCKET),sha);
     });
     return new Response(JSON.stringify(out),{headers});
+   }
+   if(p.action==='social_media_open'){
+    const file=await socialMediaOpen(id,p);
+    return new Response(file.bytes,{headers:{...headers,'Content-Type':file.mime,'Content-Disposition':`attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`}});
    }
    if(p.action==='discussion_attachment_download'){
     const file=await scoped(id,async(tx,a)=>{

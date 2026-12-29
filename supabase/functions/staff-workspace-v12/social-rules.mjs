@@ -44,25 +44,45 @@ const clip = (v, n) => typeof v === 'string' ? v.slice(0, n) : '';
 const when = ts => {const n = Number(ts);return Number.isFinite(n) && n > 0 ? new Date(n < 1e12 ? n * 1000 : n).toISOString() : new Date().toISOString();};
 const KINDS = ['text', 'image', 'audio', 'video', 'document', 'sticker', 'location', 'contacts', 'reaction', 'button', 'interactive'];
 const kindOf = t => KINDS.includes(t) ? t : 'other';
-// What staff see for a message the inbox cannot show in full yet (media is not downloaded in this first build).
+// What staff see for a message that has no text of its own.
 export function placeholder(kind) {
  return {image: '[Photo]', audio: '[Voice note or audio]', video: '[Video]', document: '[Document]', sticker: '[Sticker]', location: '[Location]',
   contacts: '[Contact card]', reaction: '[Reaction]', other: '[Message type not shown in the ERP yet]'}[kind] || '';
+}
+
+// The words of one WhatsApp message: its text, button, reaction or caption.
+function messageText(m) {
+ const kind = kindOf(m?.type);
+ return kind === 'text' ? clip(m.text?.body, 4096) : kind === 'button' ? clip(m.button?.text, 4096)
+  : kind === 'interactive' ? clip(m.interactive?.button_reply?.title || m.interactive?.list_reply?.title, 4096)
+  : kind === 'reaction' ? clip(m.reaction?.emoji, 20) : clip(m?.[kind]?.caption, 4096);
 }
 
 // Turn one webhook body into a flat list of events the database understands. Unknown shapes are skipped, never thrown.
 // {type:'message', channel, account, contact, name, meta_id, kind, body, at}
 // {type:'status', channel, meta_id, status, error}
 // {type:'identity', channel, account, previous, user}  a WhatsApp user ID was replaced after the person changed number
+// {type:'echo', channel, account, contact, user, meta_id, kind, body, at}  a reply the firm sent from Meta's own apps
 // A WhatsApp message has contact (the phone number), user (the user ID), or both.
 export function parseWebhook(body) {
  const out = [];
  if (!body || typeof body !== 'object' || !Array.isArray(body.entry)) return out;
  if (body.object === 'whatsapp_business_account') {
   for (const entry of body.entry.slice(0, 50)) for (const change of (Array.isArray(entry?.changes) ? entry.changes : []).slice(0, 50)) {
-   if (change?.field !== 'messages') continue;
+   if (!['messages', 'smb_message_echoes'].includes(change?.field)) continue;
    const v = change.value || {}, account = digits(v.metadata?.phone_number_id);
    if (!account) continue;
+   if (change.field === 'smb_message_echoes') {
+    // Sent from the WhatsApp Business app on the phone. An edit or a deletion there is added as its own line; the first text is kept.
+    for (const m of (Array.isArray(v.message_echoes) ? v.message_echoes : []).slice(0, 100)) {
+     const contact = digits(m?.to), user = whatsappUserId(m?.to_user_id) || whatsappUserId(m?.to), id = clip(m?.id, 200);
+     if (!contact && !user || !id) continue;
+     const text = m.type === 'revoke' ? '[An earlier message was deleted in the WhatsApp Business app]'
+      : m.type === 'edit' ? ('Edited: ' + (messageText(m.edit?.message) || placeholder(kindOf(m.edit?.message?.type)))).slice(0, 4096) : messageText(m) || placeholder(kindOf(m.type));
+     out.push({type: 'echo', channel: 'WhatsApp', account, contact, user, meta_id: id, kind: kindOf(m.type), body: text, at: when(m.timestamp)});
+    }
+    continue;
+   }
    const names = new Map();
    for (const c of Array.isArray(v.contacts) ? v.contacts : []) {
     const name = clip(c?.profile?.name, 120) || (c?.profile?.username ? '@' + clip(c.profile.username, 119) : '');
@@ -75,12 +95,10 @@ export function parseWebhook(body) {
     if (m?.type === 'system' && previous && next) out.push({type: 'identity', channel: 'WhatsApp', account, previous, user: next});
     if (!contact && !user || !id) continue;
     const kind = kindOf(m.type);
-    const text = kind === 'text' ? clip(m.text?.body, 4096) : kind === 'button' ? clip(m.button?.text, 4096)
-     : kind === 'interactive' ? clip(m.interactive?.button_reply?.title || m.interactive?.list_reply?.title, 4096)
-     : kind === 'reaction' ? clip(m.reaction?.emoji, 20) : clip(m[kind]?.caption, 4096);
+    const text = messageText(m);
     out.push({type: 'message', channel: 'WhatsApp', account, contact, user, name: names.get(m.from) || names.get(user) || '', meta_id: id, kind,
      body: text || placeholder(kind), at: when(m.timestamp),
-     ...(['document','image'].includes(kind)&&/^\d{5,30}$/.test(String(m[kind]?.id||''))?{media:{id:String(m[kind].id),filename:clip(m[kind].filename,180),mime:clip(m[kind].mime_type,120),sha256:clip(m[kind].sha256,100)}}:{})});
+     ...(['document','image','audio','video'].includes(kind)&&/^\d{5,30}$/.test(String(m[kind]?.id||''))?{media:{id:String(m[kind].id),filename:clip(m[kind].filename,180),mime:clip(m[kind].mime_type,120),sha256:clip(m[kind].sha256,100)}}:{})});
    }
    for (const s of (Array.isArray(v.statuses) ? v.statuses : []).slice(0, 100)) {
     const status = {sent: 'Sent', delivered: 'Delivered', read: 'Read', failed: 'Failed'}[s?.status];
@@ -99,12 +117,12 @@ export function parseWebhook(body) {
    if (!account) continue;
    for (const e of (Array.isArray(entry.messaging) ? entry.messaging : []).slice(0, 100)) {
     const m = e?.message;
-    // Echoes are the business's own messages coming back; replies sent from the ERP are already recorded.
-    if (!m || m.is_echo || m.is_deleted) continue;
-    const contact = digits(String(e.sender?.id ?? '')), id = clip(m.mid, 300);
+    if (!m || m.is_deleted) continue;
+    // An echo is the business's own message coming back: sender and recipient change places. The database skips the ones sent from Nexus.
+    const echo = m.is_echo === true, contact = digits(String((echo ? e.recipient : e.sender)?.id ?? '')), id = clip(m.mid, 300);
     if (!contact || contact === account || !id) continue;
     const kind = m.text ? 'text' : kindOf(m.attachments?.[0]?.type === 'file' ? 'document' : m.attachments?.[0]?.type);
-    out.push({type: 'message', channel, account, contact, name: '', meta_id: id, kind, body: clip(m.text, 4096) || placeholder(kind), at: when(e.timestamp)});
+    out.push({type: echo ? 'echo' : 'message', channel, account, contact, ...(echo ? {user: null} : {name: ''}), meta_id: id, kind, body: clip(m.text, 4096) || placeholder(kind), at: when(e.timestamp)});
    }
   }
  }

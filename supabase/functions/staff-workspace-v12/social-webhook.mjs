@@ -65,6 +65,7 @@ export function socialStore(sql) {
    if(event.channel==='WhatsApp'&&event.kind==='text'&&isStop(event.body))await sql`select erp_private.whatsapp_stop(${event.contact||null},${event.user||null},${event.meta_id},${event.at}::timestamptz)`;
    return id;
   }
+  if (event.type === 'echo') await sql`select erp_private.social_echo(${event.channel},${event.account},${event.contact||null},${event.user||null},${event.meta_id},${event.kind},${event.body},${event.at}::timestamptz)`;
   if (event.type === 'identity') await sql`select erp_private.social_user_changed(${event.account},${event.previous},${event.user})`;
   if (event.type === 'status') {
    await sql`select erp_private.social_status(${event.meta_id},${event.status},${event.error})`;
