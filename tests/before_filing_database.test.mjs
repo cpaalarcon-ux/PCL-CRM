@@ -4,7 +4,7 @@ import test from 'node:test';import assert from 'node:assert/strict';import fs f
 import {mapAllAccounts,readyForLedger} from './helpers/client-mappings.mjs';
 const require=createRequire(import.meta.url),{PGlite}=require(require.resolve('@electric-sql/pglite',{paths:[process.env.PCL_TEST_MODULES||process.cwd()]}));
 globalThis.Deno=globalThis.Deno||{env:{get:k=>k==='SUPABASE_URL'?'https://yfjiculexbzpkvtapudk.supabase.co':''}};
-const FN='../supabase/functions/staff-workspace-v12/',{prefilingAction}=await import(FN+'prefiling-actions.ts'),{periodImportAction}=await import(FN+'period-import-actions.ts'),{taxSummary}=await import(FN+'tax-review-actions.ts'),{ledgerAction}=await import(FN+'ledger-actions.ts'),{procedureAction}=await import(FN+'procedure-actions.ts');
+const FN='../supabase/functions/staff-workspace-v12/',{prefilingAction}=await import(FN+'prefiling-actions.ts'),{periodImportAction}=await import(FN+'period-import-actions.ts'),{taxSummary}=await import(FN+'tax-review-actions.ts'),{ledgerAction}=await import(FN+'ledger-actions.ts'),{yearLedger}=await import(FN+'year-ledger.ts'),{procedureAction}=await import(FN+'procedure-actions.ts');
 const PDFLib=require(path.resolve(import.meta.dirname,'../supabase/functions/staff-workspace-v6/node_modules/pdf-lib'));
 const root=path.resolve(import.meta.dirname,'..'),db=new PGlite(),id=()=>crypto.randomUUID(),FIRM=id(),C=id(),P=id(),T=id(),actors={},files=new Map();
 const tx=async(parts,...v)=>(await db.query(parts.reduce((s,p,i)=>s+p+(i<v.length?'$'+(i+1):''),''),v)).rows;tx.json=x=>JSON.stringify(x);tx.array=x=>'{'+x.map(y=>JSON.stringify(String(y))).join(',')+'}';
@@ -65,6 +65,7 @@ test('a made-up 2026 client from casual payroll to a return that may be filed',a
  const L=(await as('MANAGER',a=>ledgerAction(tx,a,{action:'ledger_period_create',project_id:P,starts_on:'2025-07-01',ends_on:END},{}))).period_id,J=id();
  await system(async()=>{await tx`insert into erp_private.ledger_journals(journal_id,period_id,project_id,kind,journal_date,reference,description,status,generated,prepared_by,last_prepared_by,reviewed_by,posted_at) values(${J},${L},${P},'Sales','2026-06-30','F-1','Fictional year','Posted',false,${actors.ASSISTANT.staff_id},${actors.ASSISTANT.staff_id},${actors.MANAGER.staff_id},now())`;
   let n=0;for(const [code,dr,cr] of [['10010',900000,0],['40000',0,900000],['50000',400000,0],['10010',0,400000],['61000',40000,0],['10010',0,40000],['10190',60000,0],['50100',0,60000]])await tx`insert into erp_private.ledger_lines(journal_id,project_id,line_no,account_code,debit,credit) values(${J},${P},${++n},${code},${dr},${cr})`;});
+ const own=await as('MANAGER',a=>ledgerAction(tx,a,{action:'ledger_read',period_id:L,project_id:P},{})),mine=await yearLedger(tx,P,'2025-07-01',END);assert.deepEqual([mine.tb,mine.profit],[own.tb,own.profit],'the same figures as the ledger page');
  r=await read();assert.deepEqual([r.sheet.profit,r.sheet.ledger_profit,r.sheet.difference],[520000,520000,0]);
  assert.equal((await pre('ASSISTANT','return_compare',{figures:{'1.1':'900000','2.2.1':'390,000'}})).differences.find(d=>d.row==='2.2.1').difference,-10000);
 

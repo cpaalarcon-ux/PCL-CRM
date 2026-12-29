@@ -958,8 +958,3 @@ export async function ledgerAction(tx:any,a:any,p:any,storage:any){
  }
  fail(404,'Unknown client working-paper action.');
 }
-// The posted ledger of one financial year for the checks before filing: the trial balance and the profit. Read only.
-export async function yearLedger(tx:any,projectId:string,start:string,end:string):Promise<any>{
- const l=(await tx`select * from erp_private.ledger_periods where project_id=${projectId} and starts_on=${start} and ends_on=${end}`)[0];if(!l)return null;
- const r:any=await report(tx,l,day(l.ends_on));return {tb:r.tb,profit:r.profit};
-}
