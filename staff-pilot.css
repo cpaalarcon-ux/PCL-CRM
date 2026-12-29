@@ -1102,3 +1102,4 @@ body[data-page=projects] .workspace-context strong,body[data-page=clientfile] .w
 
 .bf-steps{list-style:none;padding:0;display:grid;gap:12px}.bf-steps>li{margin:0}#bfPane{display:grid;gap:16px}#bfPane>*{min-width:0;margin:0}
 #bfPane li>small,#bfPane .page-alert small{display:block}
+.kra-parts{display:flex;gap:8px;justify-content:flex-end}.kra-parts label{margin:0}input.kra-part{width:6rem;min-height:36px;padding:4px 8px;margin:2px 0 0}

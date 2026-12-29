@@ -1,7 +1,7 @@
 // Tax payments linked to returns (Tax & Returns working area, step 3, 17 Dec 2026).
 // tax_payments_read lists the client's bank lines mapped to tax accounts in the financial year (and the seven months after it, when
 // annual tax is paid), the returns of the year and how much of each is paid. tax_payment_link and tax_payment_unlink record which return
-// a bank line pays. Nothing here posts a journal or changes a bank line: the payment is already in the books through the bank close.
+// a bank line pays. A payment entered from the client's KRA ledger is linked there (kra-ledger-actions.ts) and counts in the returns here. Nothing here posts a journal or changes a bank line: the payment is already in the books through the bank close.
 import {fail,uuid} from './validation.mjs';
 import {one} from './suite-actions.ts';
 import {financialYear,iso} from './tax-area-rules.mjs';
@@ -20,6 +20,7 @@ async function bankTaxRows(tx:any,cid:string,from:string,to:string,{ids=null,pag
    and w.account_code=any(${tx.array([...TAX_ACCOUNTS])}::text[]) and coalesce(nullif(w.normalized->>'debit','')::numeric,0)>0
    and (${ids?tx.array(ids):null}::uuid[] is null or w.row_id=any(${ids?tx.array(ids):null}::uuid[]))
    and coalesce(nullif(w.normalized->>'date',''),b.period_end::text) between ${from} and ${to}
+   and not exists(select 1 from erp_private.kra_payment_records k where k.bank_row_id=w.row_id and k.kind='Bank line' and k.withdrawn_at is null and erp_private.kra_payment_journal(k.line_id) is not null)
   ), requested as (
    select * from visible order by date desc,row_id limit ${page===null?2000:paymentPageSize} offset ${(page??0)*paymentPageSize}
   ), linked as (

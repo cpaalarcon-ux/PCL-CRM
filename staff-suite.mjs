@@ -4,7 +4,7 @@ import {sectionForSuiteAction} from './staff-section-data.mjs';
 import {createFollowupsUI} from './staff-communication-followups.mjs?v=4';
 import {AREA_NAMES as NAV_NAMES} from './staff-nav.mjs?v=20261211-people-v1&codes=1';
 import {workspaceRecordMatches} from './staff-workspace-navigation.mjs?v=20261125-v1&tax=1';
-import {canUseAction} from './staff-action-rights.mjs?v=20261227-followup&vat=2&taxrecon=1&typed=1&letters=2&social=2&refs=1&petty=1&pf=1';
+import {canUseAction} from './staff-action-rights.mjs?v=20261227-followup&vat=2&taxrecon=1&typed=1&letters=2&social=2&refs=1&petty=1&pf=1&kl=1';
 import {formatDay} from './invoice-narration.mjs?v=20261107-annualpack-v3';
 import {createInvoiceForm} from './staff-invoice-form.mjs?v=20261227-copy';
 import {createClientAccountsUI,METHODS as PAYMENT_METHODS} from './staff-client-accounts.mjs?v=20261229-refs';
@@ -187,7 +187,7 @@ export function createSuiteUI(ctx){
  let taxArea=null,taxAreaLoad=null;
  function prepareTaxArea(){
   if(taxArea)return Promise.resolve(taxArea);
-  taxAreaLoad??=import('./staff-tax-area.mjs?v=20261217-taxarea-v14').then(({createTaxAreaUI})=>{
+  taxAreaLoad??=import('./staff-tax-area.mjs?v=20261217-taxarea-v15').then(({createTaxAreaUI})=>{
    taxArea=createTaxAreaUI({
     request,esc,button,clientOptions,firm:ctx.firm,onRouteChange:state=>{ctx.saveTaxLocation?.(state);showTaxPane(state.tab,true);},
     canPrepare:()=>d().me.category_code!=='INTERN',canAmend:leader,
@@ -197,7 +197,7 @@ export function createSuiteUI(ctx){
      share:async(r,file)=>{const m=shareMessage(r.messageKind,{...r.text,money});try{await sharePdf(file.blob,file.fileName,{title:m.subject,text:m.body});}catch(error){if(error?.name!=='AbortError')throw Error('This device could not share the PDF. Use Email or WhatsApp instead.');}}},
     canVat:action=>canUseAction(d().me.restricted_rights,{action}),
     canLink:()=>!['INTERN','ADMIN'].includes(d().me.category_code)&&suiteAllowed('tax-payment-link'),
-    canItaxCheck:()=>canUseAction(d().me.restricted_rights,{action:'itax_check_save'}),canReconcile:()=>canUseAction(d().me.restricted_rights,{action:'tax_ledger_record'}),
+    canItaxCheck:()=>canUseAction(d().me.restricted_rights,{action:'itax_check_save'}),canKraLedger:()=>!['INTERN','ADMIN'].includes(d().me.category_code)&&canUseAction(d().me.restricted_rights,{action:'kra_ledger_draft'}),canReconcile:()=>canUseAction(d().me.restricted_rights,{action:'tax_ledger_record'}),
     canSignOff:()=>leader()&&canUseAction(d().me.restricted_rights,{action:'tax_ledger_decide'}),
     canPenalty:()=>!['INTERN','ADMIN'].includes(d().me.category_code)&&suiteAllowed('tax-penalty-create'),
     prepare:async period=>{

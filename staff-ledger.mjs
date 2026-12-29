@@ -1,5 +1,5 @@
 import {createClientYearSaveFlow,suggestClientFinancialYear} from './staff-client-year-save-flow.mjs';
-import {canUseAction} from './staff-action-rights.mjs?v=20261119-2906';
+import {canUseAction} from './staff-action-rights.mjs?v=20261119-2906&kl=1';
 import {createBankTotalsUI} from './staff-bank-totals.mjs?v=20261114-banktotals-v1&rev=20261119-nav';
 import {applyFields} from './staff-drafts.mjs?v=20261119-drafts2-v1';
 import {withdrawButton,canWithdraw,bindWithdraw} from './staff-withdraw.mjs?v=20261107-annualpack-v3';
