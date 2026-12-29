@@ -3,7 +3,7 @@ import {homeFinanceHtml,homeFinanceAllowed,homeFinanceRequest} from './staff-hom
 import {createWorkspaceAccessMonitor,clearOwnedWorkspaceCaches,showAccessReload,sameAccessContext,reloadFresh,showReleaseBar} from './staff-workspace-access-monitor.mjs';
 import {retryWorkspaceRead,WORKSPACE_READ_TIMEOUTS} from './staff-workspace-read-policy.mjs';
 import {createStaffSession,watchStaffActivity} from './staff-session.mjs?v=20261103-idle-timeout-v1';
-import {WORKSPACE_AREAS,roleCanOpenAreaView,WORKSPACE_ROLES} from './staff-nav.mjs?v=20261211-people-v1&codes=1';
+import {WORKSPACE_AREAS,roleCanOpenAreaView,WORKSPACE_ROLES,SIDEBAR_SECTIONS,GROUP_COMPLIANCE,AREA_NAMES,moduleLinks,readOpen,writeOpen} from './staff-nav.mjs?v=20261211-people-v1&codes=1';
 import {clearWorkspaceTiming,recordAreaOpening,recordWorkspaceTiming} from './staff-workspace-timing.mjs?v=20261125-v2';
 
 const $=selector=>document.querySelector(selector);
@@ -170,6 +170,29 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
    if(data===before&&!opening&&!events.signal.aborted&&!accessBlocked)paintWorkSummary(true);
   }finally{if(workRead===before)workRead=null;}
  }
+ // The same headings, order and links as the menu of the full workspace. Counts and restricted links appear once a section has been opened.
+ function menuSections(areas){
+  const {me}=data,canArea=area=>me.allowed_areas.includes(area),open=readOpen(localStorage,me.staff_id);
+  const icon=x=>`<span class="side-icon" aria-hidden="true">${x}</span>`,label=x=>`<span class="side-label">${esc(x)}</span>`;
+  const item=key=>{
+   const area=areas.find(a=>a.view===key),group=key===GROUP_COMPLIANCE.key?GROUP_COMPLIANCE:null;
+   if(!area&&!group)return '';
+   const subs=moduleLinks(me,key,canArea).map(x=>`<button class="side-item side-sub" type="button" data-landing-suite="${x.suite}">${icon('')}${label(x.title)}</button>`);
+   if(key==='time'&&['PARTNER','MANAGER','SUPERVISOR'].includes(me.category_code))subs.push(`<button class="side-item side-sub" type="button" data-landing-view="team">${icon('')}${label(AREA_NAMES.team)}</button>`);
+   const main=area?link(url('view',key),icon(area.icon)+label(area.title),'side-item'):'';
+   if(!subs.length)return main;
+   const on=open.has(key),toggle=`type="button" data-landing-toggle="${key}" aria-expanded="${on}" aria-controls="side-sub-${key}"`;
+   return `<div class="side-group${group?' side-group-only':''}"><div class="side-row">${group?`<button class="side-item side-parent" ${toggle}>${icon(group.icon)}${label(group.title)}</button>`:`${main}<button class="side-chevron" ${toggle} aria-label="${on?'Hide':'Show'} ${esc(area.title)} links"><span aria-hidden="true">${on?'▾':'▸'}</span></button>`}</div><div class="side-subs" id="side-sub-${key}"${on?'':' hidden'}>${subs.join('')}</div></div>`;
+  };
+  return SIDEBAR_SECTIONS.map(([title,keys])=>{const links=keys.map(item).join('');return links?`<section aria-label="${title}"><h3 class="sidebar-section-title">${title}</h3>${links}</section>`:'';}).join('');
+ }
+ function toggleMenuGroup(button){
+  const key=button.dataset.landingToggle,open=readOpen(localStorage,data.me.staff_id),on=!open.has(key);
+  if(on)open.add(key);else open.delete(key);
+  writeOpen(localStorage,data.me.staff_id,open);
+  button.setAttribute('aria-expanded',String(on));$('#side-sub-'+key).hidden=!on;
+  if(button.matches('.side-chevron')){button.setAttribute('aria-label',`${on?'Hide':'Show'} ${AREA_NAMES[key]} links`);button.firstElementChild.textContent=on?'▾':'▸';}
+ }
  function paint(){
   const {me,firms,firm_id,uat_client_scope}=data,areas=WORKSPACE_AREAS.filter(item=>me.allowed_areas.includes(item.area)&&roleCanOpenAreaView(me.category_code,item.view));
   $('#roleLabel').textContent=`${WORKSPACE_ROLES[me.category_code]} · ${me.login_id}`;
@@ -183,11 +206,11 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
   // Navigation step 6: Home has no "All areas" card grid; the sidebar is the way into each area.
   $('#areasLauncher').hidden=areas.length>0;
   $('#areasHome').hidden=true;
-  $('#sideNav').innerHTML=`<a class="side-item" href="#view=home" aria-current="page"><span class="side-icon" aria-hidden="true">⌂</span><span class="side-label">Home</span></a>`+areas.map(a=>link(url('view',a.view),`<span class="side-icon" aria-hidden="true">${a.icon}</span><span class="side-label">${esc(a.title)}</span>`,'side-item')).join('');
+  $('#sideNav').innerHTML=`<a class="side-item" href="#view=home" aria-current="page"><span class="side-icon" aria-hidden="true">⌂</span><span class="side-label">Home</span></a>`+menuSections(areas);
   $('#nav').innerHTML=areas.length?'':'<p class="empty">No workspace areas are assigned to this account.</p>';
   paintWorkSummary();
  }
- async function openSection(hash,signOut=false,openMessenger=false){
+ async function openSection(hash,signOut=false,openMessenger=false,openSuite=''){
   if(opening||events.signal.aborted||accessBlocked||!session.check())return;
   const sectionStarted=performance.now();
   const route=new URLSearchParams(hash.slice(1));
@@ -204,7 +227,7 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
   const previousHash=location.hash;
   if(previousHash!==hash)history.pushState(null,'',hash);
   try{
-   await openFullWorkspace({firmId:data.firm_id||'',signOut,openMessenger,roleHint:data.me.category_code,backendRelease:data.access_context,leadAccess:data.me.allowed_areas.includes('leads')&&!data.me.restricted_rights?.includes('lead.view'),financeAccess:data.me.allowed_areas.includes('billing_wip')&&!data.me.restricted_rights?.includes('invoice.view')});
+   await openFullWorkspace({firmId:data.firm_id||'',signOut,openMessenger,openSuite,roleHint:data.me.category_code,backendRelease:data.access_context,leadAccess:data.me.allowed_areas.includes('leads')&&!data.me.restricted_rights?.includes('lead.view'),financeAccess:data.me.allowed_areas.includes('billing_wip')&&!data.me.restricted_rights?.includes('invoice.view')});
    if(!signOut)recordAreaOpening({started:sectionStarted,role:data.me.category_code,area});
    if(!events.signal.aborted)dispose();
   }catch(error){
@@ -222,7 +245,7 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
    const retry=document.createElement('button');
    retry.type='button';
    retry.textContent='Retry workspace area';
-   retry.onclick=()=>{if(needsRefresh){history.replaceState(null,'',hash);reloadFresh(window);}else void openSection(hash,signOut,openMessenger);};
+   retry.onclick=()=>{if(needsRefresh){history.replaceState(null,'',hash);reloadFresh(window);}else void openSection(hash,signOut,openMessenger,openSuite);};
    $('#notice').append(' ',retry);
   }
  }
@@ -241,12 +264,15 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
  notice('');
  const options={capture:true,signal:events.signal};
  document.addEventListener('click',event=>{
-  const control=event.target.closest?.('[data-open-workspace],[data-landing-signout],[data-landing-messenger],[data-landing-work-retry],[data-landing-finance-retry],[data-landing-control-load],#navToggle,#navBackdrop,#areasHome,#sideNav a[aria-current]');
+  const control=event.target.closest?.('[data-open-workspace],[data-landing-suite],[data-landing-view],[data-landing-toggle],[data-landing-signout],[data-landing-messenger],[data-landing-work-retry],[data-landing-finance-retry],[data-landing-control-load],#navToggle,#navBackdrop,#areasHome,#sideNav a[aria-current]');
   if(!control||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
   event.preventDefault();
   event.stopImmediatePropagation();
   if(control.id==='navToggle'){setNav(!document.body.classList.contains('nav-open'));return;}
   if(control.id==='navBackdrop'){setNav(false);return;}
+  if(control.dataset.landingToggle){toggleMenuGroup(control);return;}
+  if(control.dataset.landingView){void openSection('#view='+control.dataset.landingView);return;}
+  if(control.dataset.landingSuite){if(control.dataset.landingSuite==='kra-open')void openSection('#view=tax&taxSection=KRA+notices');else void openSection('#view=home',false,false,control.dataset.landingSuite);return;}
   if(control.hasAttribute('data-landing-messenger')){void startMessenger(true);return;}
   if(control.hasAttribute('data-landing-control-load')){void loadControl();return;}
   if(control.hasAttribute('data-landing-finance-retry')){void loadFinanceSummary();return;}

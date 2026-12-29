@@ -12,9 +12,9 @@ test('the open tab is written into the address without adding a Back step, and r
  assert.match(app,/if\(addressTab&&view==='staff'\)staffTab=addressTab;else if\(view==='clients'\)[^\n]+else if\(addressTab&&view!=='clientfile'&&view!=='documents'\)suite\?\.setTab\?\.\(view,addressTab\);/);
  const su=rd('staff-suite.mjs');assert.match(su,/const tabOf=v=>v==='firms'\?\[settingsItem\?`\$\{settingsTab\} \/ \$\{settingsItem\}`:settingsTab,'firm'\]/);assert.match(su,/function setTab\(v,t\)\{if\(v==='firms'\)\{const \[code,item\]=t\.split\(' \/ '\);setSettingsTab\(code,item\);\}/);
 });
-test('the Related strip reaches documents, invoices, tax periods and communications for the same client',()=>{
+test('the Related strip reaches documents, finance, tax and communications for the same client',()=>{
  const app=rd('staff-pilot.mjs');
- assert.match(app,/\[\['documents',AREA_NAMES\.documents\],\['finance','Invoices'\],\['tax','Tax periods'\]\]/);
+ assert.match(app,/\[\['documents',AREA_NAMES\.documents\],\['finance',AREA_NAMES\.finance\],\['tax',AREA_NAMES\.tax\]\]/);
  assert.match(app,/data-client-tab="activity">'\+esc\(AREA_NAMES\.communications\)/);
  assert.match(app,/<span class="muted">Related:<\/span>/);
  assert.deepEqual(readWorkspaceScope('tax','client.c1'),{kind:'client',id:'c1'},'Tax & Returns opens already filtered to the client');

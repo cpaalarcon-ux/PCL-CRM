@@ -53,10 +53,10 @@ export const hasFront=(view,role)=>Object.hasOwn(SECTION_FRONTS,view)&&!['INTERN
 export function isFront(route,hash,role){
  return hasFront(route?.view,role)&&!route.id&&!route.scoped&&!route.record&&!new URLSearchParams(String(hash||'').replace(/^#/,'')).get('tab');
 }
-// On a list page only the tabs of the same group are drawn; the front page leads to the others.
+// On a list page only the tabs of the same group are drawn, in the order of the front page; the front page leads to the others.
 export function siblingTabs(view,tab,tabs){
  const group=(SECTION_FRONTS[view]?.groups||[]).find(([,links])=>links.some(x=>x.tab===tab));
- return group?tabs.filter(t=>group[1].some(x=>x.tab===t)):tabs;
+ return group?group[1].map(x=>x.tab).filter(t=>tabs.includes(t)):tabs;
 }
 const attrs=(o,esc)=>Object.entries(o).filter(([k])=>/^data-[a-z0-9-]+$/.test(k)).map(([k,v])=>` ${k}="${esc(v)}"`).join('');
 export function sectionFront(view,{title,esc,role,restricted=[],flags={},counts={},primary=null}){

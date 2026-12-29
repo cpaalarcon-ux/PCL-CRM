@@ -432,13 +432,10 @@ try {
         return hash.get('view')||(hash.has('client')?'clients':hash.has('project')||hash.has('task')?'projects':'home');
       });
       const sectionButton=view=>page.locator('#sideNav button[data-view='+JSON.stringify(view)+']').first();
-      const confirmSection=()=>page.getByRole('button',{name:'Switch area',exact:true}).click({timeout:15000});
       const openSection=async view=>{
         const landingLink=page.locator('#sideNav [data-open-workspace][href="#view='+view+'"]');
         if(await landingLink.count()){await landingLink.click({timeout:15000});return;}
-        const previous=await selectedSection();
         await sectionButton(view).click();
-        if(previous!=='home'&&previous!==view)await confirmSection();
         // The menu returns an open list to the section's page of links.
         if(hasFront(view,role))await loadedFront(view);
       };
@@ -543,20 +540,23 @@ try {
         }
         await openSection(first);await loaded(first);
         await openSection(second);await loaded(second);
+        // A field typed in and not saved is the only reason to ask. This one exists only in the test page and is never sent.
+        await page.evaluate(()=>{const field=document.createElement('textarea');field.id='uatUnsavedField';document.querySelector('#content').append(field);field.value='typed, not saved';field.dispatchEvent(new Event('input',{bubbles:true}));});
         await sectionButton(first).click();
-        const stay=page.getByRole('button',{name:'Stay here',exact:true});
+        const stay=page.getByRole('button',{name:'Keep editing',exact:true});
         await stay.waitFor({timeout:15000});
         if(await selectedSection()!==second)throw Error('Unconfirmed navigation changed the workspace address');
         await stay.click();
+        await page.evaluate(()=>document.querySelector('#uatUnsavedField')?.remove());
         await loaded(second);
         if(hasFront(second,role)){await page.evaluate(()=>history.back());await loadedFront(second);}
-        await page.evaluate(()=>history.back());await confirmSection();await loaded(first);
-        await page.evaluate(()=>history.forward());await confirmSection();await loaded(second);
+        await page.evaluate(()=>history.back());await loaded(first);
+        await page.evaluate(()=>history.forward());await loaded(second);
         if(ld.me.can_open_messenger){
           if(!await page.locator('#messengerPanel[open]').count())throw Error('Changing sections closed the global Messenger');
           await page.locator('#messengerPanel [data-msgr="close"]').click();
         }
-        console.log('PASS '+role+': confirm and cancel switches, Back and Forward, and independent Messenger.');
+        console.log('PASS '+role+': sections open without a question, unsaved typing is protected, Back and Forward, and independent Messenger.');
       }
       // Proposals are a sub-register, not a requirement for the Clients landing.
       if(views.includes('clients')){

@@ -30,7 +30,7 @@ export function createLeadsUI(ctx){
   });
  }
  const btn=(a,l,id='')=>`<button type="button" data-lead="${a}" data-id="${esc(id)}">${esc(l)}</button>`;
- const stageLabel=s=>s==='Converted'?'Client linked':s;
+ const stageLabel=s=>({Inbox:'New leads',Converted:'Client linked'})[s]||s;
  let stage='Inbox';
  function sourceLabel(x){
   if(!x.public_source_url)return '';

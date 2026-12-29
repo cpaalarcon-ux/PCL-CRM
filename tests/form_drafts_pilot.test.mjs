@@ -37,10 +37,18 @@ test('a draft form shows its status line, saves and returns to the queue, asks b
  const save=calls.filter(c=>c.action==='form_draft_save').pop();
  assert.ok(save,'the draft was sent to the server');assert.equal(save.form_kind,'client_edit');assert.equal(save.subject_key,'client:new');assert.equal(save.explicit,true);assert.equal(save.payload.fields.company_name,'Fictional Draft Trading Ltd');
  assert.equal(JSON.stringify(save.payload).match(/password|token|secret/i),null,'no secret in what was sent');
- const switchArea=document.querySelector('dialog.leave-dialog [data-leave=switch]');
- assert.ok(switchArea,'returning to Home prompts after the draft was saved');
- switchArea.click();await pause(80);
+ assert.equal(document.querySelector('dialog.leave-dialog'),null,'a saved draft goes back to Home without a question');
  assert.equal(editor().open,false,'the form closed');assert.equal(document.querySelector('#greeting').textContent,'My workspace','back on Home, where the queue is');
+ // A clean section opens without a question. Typing outside a form that was not saved is protected, and a search box is not unsaved work.
+ const ask=()=>document.querySelector('dialog.leave-dialog'),field=(html)=>{const box=document.createElement('div');box.innerHTML=html;document.querySelector('#content').append(box);const el=box.querySelector('input,textarea');el.value='typed';el.dispatchEvent(new dom.window.Event('input',{bubbles:true}));return el;};
+ await click('#sideNav [data-view="clients"]');await click('#sideNav [data-view="documents"]');await pause(80);
+ assert.equal(ask(),null);assert.equal(location.hash,'#view=documents');
+ field('<form data-letters-search><input name="query" type="search"></form>');field('<input class="search">');
+ await click('#sideNav [data-view="clients"]');await pause(80);assert.equal(ask(),null,'a search is not unsaved work');assert.equal(location.hash,'#view=clients');
+ const loose=field('<textarea></textarea>');
+ await click('#sideNav [data-view="documents"]');assert.ok(ask(),'unsaved typing asks first');assert.match(ask().textContent,/have not been saved/);
+ ask().querySelector('[data-leave=stay]').click();await pause();assert.equal(location.hash,'#view=clients');assert.equal(loose.isConnected,true);
+ loose.value='';await click('#sideNav [data-view="home"]');await pause(80);assert.equal(ask(),null,'a field put back to what was loaded is not unsaved');
  // 2. closing with unsaved changes asks first
  await click('[data-view="clients"]');await click('[data-new="client"]');
  typeCompany('Another unsaved name');
