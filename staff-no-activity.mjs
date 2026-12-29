@@ -1,7 +1,7 @@
 // Periods with no transactions, for many clients at once (screen). One person ticks the clients, what had no transactions and the weeks, months or year, and gives one
 // reason. Nexus leaves out every period that has data. Another person approves the list. The database holds every rule.
 import {pageFrame} from './staff-page-frame.mjs?v=20261227-r3';
-import {monthName,dayName} from './staff-month-work.mjs?v=20270305-month-v11';
+import {monthName,dayName} from './staff-month-work.mjs?v=20270305-month-v11&pf=1';
 const HELP={title:'How to record periods with no transactions',steps:['Tick the clients and what they did not have: sales, purchases, a bank statement or payroll.',
  'Choose weeks of one month, whole months, or a whole financial year of each client. Payroll goes by months.',
  'Write why there was nothing and who confirmed it, then press Check the list. Nexus leaves out each period that has data and tells you why.',

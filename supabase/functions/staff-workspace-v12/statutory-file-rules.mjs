@@ -46,7 +46,7 @@ export function identifierIssues(x){
 export function joinPayroll({employees=[],calculated=[],people=[]}){
  const calc=new Map(calculated.map(c=>[c.source_row,c])),byPin=new Map(),byId=new Map();
  for(const p of people){if(p.kra_pin)byPin.set(String(p.kra_pin).toUpperCase(),p);if(p.national_id)byId.set(clean(p.national_id),p);}
- return employees.map(e=>({e,c:calc.get(e.source_row)||null,p:(e.pin&&byPin.get(String(e.pin).toUpperCase()))||(e.employee_id&&byId.get(clean(e.employee_id)))||null,casual:e.employment_type==='Casual'}));
+ return employees.map(e=>({e,c:calc.get(e.source_row)||null,p:(e.pin&&byPin.get(String(e.pin).toUpperCase()))||(e.employee_id&&byId.get(clean(e.employee_id)))||null,casual:e.employment_type==='Casual'&&e.casual_status!=='Converted to term'}));
 }
 const missing=(p,fields)=>fields.filter(([k])=>!clean(p?.[k])).map(([,l])=>l);
 function gaps(rows){return rows.map(r=>`${r.name}: ${r.missing.join(', ')} ${r.missing.length>1?'are':'is'} missing from the payroll register.`);}
@@ -54,7 +54,7 @@ function gaps(rows){return rows.map(r=>`${r.name}: ${r.missing.join(', ')} ${r.m
 export function buildNssf({joined}){
  const rows=[],issues=[],gapRows=[],t={employee:0,employer:0,gross:0};
  for(const {e,c,p,casual} of joined){
-  if(casual)continue;
+  if(casual&&e.nssf_applies!==true)continue;
   if(!c){issues.push(`${e.name||'A line'} (row ${e.source_row}) has no calculation in the confirmed summary.`);continue;}
   if(!p){gapRows.push({name:e.name,missing:['not on the payroll register (surname, other names, NSSF number)']});continue;}
   const need=missing({...p,kra_pin:p.kra_pin||e.pin,national_id:p.national_id||e.employee_id},[['payroll_number','payroll number'],['surname','surname'],['other_names','other names'],['national_id','ID number'],['kra_pin','KRA PIN'],['nssf_number','NSSF number']]);
@@ -67,7 +67,7 @@ export function buildNssf({joined}){
 export function buildShif({joined}){
  const rows=[],issues=[],gapRows=[],t={shif:0,gross:0};
  for(const {e,c,p,casual} of joined){
-  if(casual)continue;
+  if(casual&&e.shif_applies!==true)continue;
   if(!c){issues.push(`${e.name||'A line'} (row ${e.source_row}) has no calculation in the confirmed summary.`);continue;}
   if(!p){gapRows.push({name:e.name,missing:['not on the payroll register (names, ID type, SHA number, phone)']});continue;}
   const need=missing({...p,kra_pin:p.kra_pin||e.pin,national_id:p.national_id||e.employee_id},[['payroll_number','payroll number'],['other_names','other names'],['surname','surname'],['id_type','ID type'],['national_id','ID number'],['kra_pin','KRA PIN'],['sha_number','SHA (SHIF) number'],['phone','phone']]);

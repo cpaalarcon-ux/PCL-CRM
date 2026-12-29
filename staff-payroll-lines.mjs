@@ -23,6 +23,9 @@ export function lineFieldset(i,x,esc){
  ${num('gross','Gross cash pay for the month *')}${num('taxable_benefits','Taxable benefits')}${num('other_pension','Other pension contribution')}${num('mortgage_interest','Mortgage interest')}${num('postretirement_medical','Post-retirement medical')}${num('other_deductions','Other deductions from pay')}
  <label>Phone (casual)<input data-col="phone" maxlength="20" value="${v('phone')}"></label>
  <label>Date paid (casual)<input data-col="date_paid" type="date" value="${v('date_paid')}"></label>
+ <div class="full grid" data-for-type="Casual">${num('days_worked','Days worked in the month')}${num('daily_rate','Daily rate')}${num('expected_days','Expected days of work')}
+ <label>Work started on<input data-col="work_from" type="date" value="${v('work_from')}"></label><label>Work ended on, if it ended<input data-col="work_to" type="date" value="${v('work_to')}"></label>
+ <label>Status<select data-col="casual_status"><option value="">Work it out from the dates</option><option ${x.casual_status==='Converted to term'?'selected':''}>Converted to term</option></select></label><p class="muted full">Housing levy and NITA apply to every casual worker, and PAYE when the pay is taxable. NSSF and SHIF start when the work reaches 30 calendar days in a row or is expected to take 90 days or more. Before that a Manager decides them.</p></div>
  <label>Evidence for this line *<input data-col="evidence_reference" required maxlength="300" placeholder="Payslip no., payment proof or signed register" value="${v('evidence_reference')}"></label>
  <label data-for-rel="Director|Shareholder|Family member">Board resolution, contract or agreement<input data-col="approval_reference" maxlength="300" value="${v('approval_reference')}"></label>
  <label data-for-rel="Family member">Duties performed and basis of the pay<input data-col="related_basis" maxlength="500" value="${v('related_basis')}"></label>
@@ -34,5 +37,6 @@ export function collectLines(root){
 export function syncRelationship(fs){
  const rel=fs.querySelector('[data-col="relationship"]').value,help=fs.querySelector('[data-rel-help]');
  if(help)help.textContent=RELATIONSHIP_HELP[rel]||'';
+ const type=fs.querySelector('[data-col="employment_type"]')?.value;for(const el of fs.querySelectorAll('[data-for-type]'))el.hidden=el.dataset.forType!==type;
  for(const el of fs.querySelectorAll('[data-for-rel]'))el.hidden=!el.dataset.forRel.split('|').includes(rel);
 }

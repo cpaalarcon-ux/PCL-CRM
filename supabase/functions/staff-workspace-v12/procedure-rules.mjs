@@ -12,6 +12,9 @@ export function nextProcedureStage(w,operation,actor,owner){
   if(!reviewer||w.reviewer_id&&w.reviewer_id!==actor.staff_id&&!['PARTNER','MANAGER'].includes(actor.category_code))fail(403,'An independent assigned reviewer or Manager must review this work.');
   return operation==='return'?'Pending preparer':w.profile==='Compilation review'?'Delivered - pending closure':'Awaiting client approval';
  }
+ if(operation==='client-change'&&w.stage==='Awaiting client approval'&&w.profile==='Tax filing'){
+  if(!['PARTNER','MANAGER'].includes(actor.category_code))fail(403,'A Manager or Partner records the change the client asked for.');return 'Pending preparer';
+ }
  if(operation==='client-approval'&&w.stage==='Awaiting client approval')return w.profile==='Tax filing'?'Ready to file':'Ready to deliver';
  if(operation==='file'&&w.stage==='Ready to file'&&w.profile==='Tax filing')return 'Filed - pending payment';
  if(operation==='deliver'&&w.stage==='Ready to deliver')return 'Delivered - pending closure';

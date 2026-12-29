@@ -1098,3 +1098,6 @@ body[data-page=projects] .workspace-context strong,body[data-page=clientfile] .w
 /* The line under the page title says the same thing, so it steps aside on Home. */
 #workspace:has(.home-identity) #roleLabel{display:none}
 @media(max-width:600px){.home-identity dl{grid-template-columns:1fr;gap:8px}}
+
+.bf-steps{list-style:none;padding:0;display:grid;gap:12px}.bf-steps>li{margin:0}#bfPane{display:grid;gap:16px}#bfPane>*{min-width:0;margin:0}
+#bfPane li>small,#bfPane .page-alert small{display:block}

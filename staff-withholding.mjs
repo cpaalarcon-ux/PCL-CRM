@@ -1,4 +1,4 @@
-import {guideBanner,GUIDE} from './staff-guide-text.mjs?v=20261107-annualpack-v3';
+import {guideBanner,GUIDE} from './staff-guide-text.mjs?v=20261107-annualpack-v3&pf=1';
 import {createWhtVatUI} from './staff-whtvat.mjs?v=20261116-whtvat-v1&rev=20270310-inherit';
 // Withholding schedule: tax withheld on payments for one month. Purchase rows marked on the purchases screen appear here automatically;
 // payments that are not purchases (dividends, interest, royalties, rent to non-residents and similar) are added here. The withholding

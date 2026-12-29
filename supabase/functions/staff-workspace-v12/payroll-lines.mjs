@@ -48,8 +48,8 @@ export function manualPayrollRows(lines){
   const employment_type=types[typeText]??'Unknown';
   const r={source_row:i,name,pin,employee_id:clean(raw.employee_id),resident:raw.resident==='Resident'?true:raw.resident==='Non-resident'?false:null,employment_type,
    phone:clean(raw.phone).replace(/[\s-]/g,''),date_paid:clean(raw.date_paid)||null,relationship:clean(raw.relationship),approval_reference:clean(raw.approval_reference),related_basis:clean(raw.related_basis),
-   evidence_reference:clean(raw.evidence_reference),manual:true};
-  for(const [k,src] of [['basic','basic'],['allowances','allowances'],['gross','gross'],['benefits','taxable_benefits'],['other_pension','other_pension'],['postretirement_medical','postretirement_medical'],['mortgage_interest','mortgage_interest'],['other_deductions','other_deductions']]){
+   evidence_reference:clean(raw.evidence_reference),work_from:clean(raw.work_from)||null,work_to:clean(raw.work_to)||null,casual_status:/^converted/i.test(clean(raw.casual_status))?'Converted to term':'',manual:true};
+  for(const [k,src] of [['basic','basic'],['allowances','allowances'],['gross','gross'],['benefits','taxable_benefits'],['other_pension','other_pension'],['postretirement_medical','postretirement_medical'],['mortgage_interest','mortgage_interest'],['other_deductions','other_deductions'],['days_worked','days_worked'],['daily_rate','daily_rate'],['expected_days','expected_days']]){
    const v=money(raw[src]);if(Number.isNaN(v)){errors.push(`${src.replaceAll('_',' ')} must be a number.`);r[k]=null;}else r[k]=v;
   }
   if(r.gross==null&&r.basic!=null)r.gross=Math.round(((r.basic||0)+(r.allowances||0))*100)/100;
@@ -62,6 +62,9 @@ export function manualPayrollRows(lines){
    if(!r.employee_id)errors.push('A casual worker needs an ID number.');else if(ids.has(r.employee_id))errors.push('Duplicate ID number.');ids.add(r.employee_id);
    if(!/^\+?\d{9,13}$/.test(r.phone))errors.push('A casual worker needs a phone number.');
    if(!r.date_paid||!/^\d{4}-\d{2}-\d{2}$/.test(r.date_paid))errors.push('A casual worker needs the date paid (YYYY-MM-DD).');
+   if(r.days_worked!=null&&(r.days_worked===0||r.days_worked>31))errors.push('Days worked must be between 1 and 31.');
+   for(const [k,l] of [['work_from','started'],['work_to','ended']])if(r[k]&&!/^\d{4}-\d{2}-\d{2}$/.test(r[k]))errors.push(`Enter the date the work ${l} as YYYY-MM-DD.`);
+   if(r.work_from&&r.work_to&&r.work_to<r.work_from)errors.push('The work cannot end before it started.');
   }
   if(r.gross==null||r.gross<0)errors.push('Gross pay is missing or invalid.');
   for(const [k,v] of Object.entries(r))if(typeof v==='number'&&v<0)errors.push(`${k.replaceAll('_',' ')} cannot be negative.`);

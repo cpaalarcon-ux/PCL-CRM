@@ -1,5 +1,5 @@
 // Tax rules and release checks use the same authenticated, scoped API as the workspace.
-import {createNonEtimsUI} from './staff-non-etims.mjs?v=20261119-fixes-v1&rev=20261119-legal';
+import {createNonEtimsUI} from './staff-non-etims.mjs?v=20261119-fixes-v1&rev=20261119-legal&pf=1';
 import {profileObligationChecks} from './staff-client-obligations.mjs?v=20261106-othertax-v1';
 import {createExciseScheduleUI} from './staff-excise-schedule.mjs?v=20261112-excise-v4&rev=20261119-nav';
 import {SELF_APPROVAL_WARNING,SELF_APPROVAL_CONFIRM} from './staff-self-approval.mjs?v=20261215-v1';

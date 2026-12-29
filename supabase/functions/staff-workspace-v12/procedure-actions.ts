@@ -45,6 +45,14 @@ export async function procedureAction(tx:any,a:any,p:any,taxAction:any){
    details.internal_review={reviewer_id:a.staff_id,at:new Date().toISOString(),note};
    if(op==='return')details.submission_note=null;
   }
+  if(op==='client-change'){
+   // The return is the client's own assessment: until it is accepted in writing, a change the client asks for sends the reviewed draft back to the preparer.
+   if(note.length<10)fail(400,'Write what the client asked to change (at least 10 characters).');
+   if(!c||c.status!=='Locked'||!['Company','Individual','Partnership'].includes(c.kind))fail(400,'Only a reviewed annual income tax return is changed this way.');
+   await tx`insert into erp_private.tax_client_changes(case_id,task_id,project_id,request,recorded_by) values(${c.case_id},${t.task_id},${t.project_id},${note},${a.staff_id})`;
+   await tx`update erp_private.tax_cases set status='Returned' where case_id=${c.case_id}`;
+   details.client_change={at:new Date().toISOString(),by:a.staff_id,note};details.submission_note=null;
+  }
   if(op==='client-approval'){
    if(!w.contact_id||!details.authority_reference||!details.cutoff_on||!details.protocol||w.profile==='Tax filing'&&!details.statutory_due_on)fail(400,'Record the authorised representative, authority basis, secure protocol, agreed cutoff and verified filing deadline.');
    const approved=date(p.approved_on);if(!approved||approved>today()||approved<day(details.internal_review?.at))fail(400,'Approval must follow internal review and cannot be future-dated.');
@@ -87,7 +95,7 @@ export async function procedureAction(tx:any,a:any,p:any,taxAction:any){
   await tx`update erp_private.task_procedures set stage=${target},details=${tx.json(details)},closed_by=${target==='Closed'?a.staff_id:null},closed_at=${target==='Closed'?new Date():null} where task_id=${t.task_id}`;
   const status=target==='Closed'?'Completed':target==='Pending client documents'?'Blocked':target==='Pending preparer'?'In Progress':'In Review';
   await tx`update erp_private.tasks set status=${status},blocked_reason=${target==='Pending client documents'?note:null},filing_date=coalesce(${details.filing?.filing_date||null}::date,filing_date) where task_id=${t.task_id}`;
-  const recipient=op==='submit'?w.reviewer_id:['return','approve'].includes(op)?t.assigned_to:null;
+  const recipient=op==='submit'?w.reviewer_id:['return','approve','client-change'].includes(op)?t.assigned_to:null;
   if(recipient)await tx`insert into erp_private.notifications(recipient_id,task_id,message,event_key) values(${recipient},${t.task_id},${t.task_name+': '+target+'. '+note},${crypto.randomUUID()})`;
  }
  await tx`insert into erp_private.procedure_events(task_id,actor_id,action,from_stage,to_stage,message) values(${t.task_id},${a.staff_id},${op},${w.stage},${target},${note})`;
