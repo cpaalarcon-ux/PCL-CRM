@@ -41,7 +41,7 @@ export const SECTION_FRONTS=Object.freeze({
    ['Billing',[{tab:'Invoices',label:'Invoices',text:'Prepare, check, post and send',right:'invoice.view'},{tab:'Credit notes',label:'Credit notes',text:'Corrections to posted invoices',right:'creditnote.view'},{tab:'Recurring fees',label:'Recurring fees',text:'Fees raised on a schedule',right:'fee.view'}]],
    ['Money received',[{tab:'Payments',label:'Payments',text:'Receipts, advances and refunds',right:'receipt.view'},{tab:'Client accounts',label:'Client accounts',text:'What each client owes',right:'receipt.view'},{tab:'Statements',label:'Statements',text:'Send a client its statement',right:'statement.view'},{tab:'Debt collection',label:'Debt collection',text:'Follow up overdue balances',right:'collection.view'}]],
    ['Costs and reports',[{tab:'Petty cash',label:'Petty cash',text:'Office spending',right:'pettycash.view'},{tab:'Budgets & WIP',label:'Budgets & WIP',text:'Project budgets and unbilled work',right:'wip.view'},{tab:'Dashboard',label:'Billing dashboard',text:'Totals at a glance',right:'billingreport.view'},{tab:'Reports',label:'Reports',text:'Billing and collection reports',right:'billingreport.view'}]],
-   ['Records',[{tab:'Previous system',label:'Previous system',text:'Invoices brought from Odoo',right:'priorbilling.view'}]]
+   ['Records',[{tab:'Previous system',label:'Previous system',text:'Invoices brought from Odoo',right:'priorbilling.view'},{tab:'Payment references',label:'Payment references',text:'Odoo payments and their Nexus references',right:'paymentref.view'}]]
   ]}
 });
 const seen=(x,ctx)=>(!x.roles||x.roles.includes(ctx.role))&&!(x.right&&ctx.restricted.includes(x.right))&&(!x.flag||ctx.flags?.[x.flag]===true);

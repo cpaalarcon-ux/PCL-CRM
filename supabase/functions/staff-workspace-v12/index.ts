@@ -174,6 +174,8 @@ import {billingReportAction} from './billing-reports.ts';
 import {billingFollowUpAction} from './billing-follow-up-actions.ts';
 import {priorReconciliationAction} from './prior-reconciliation-actions.ts';
 import {priorBillingAction,priorBillingStage} from './prior-billing-actions.ts';
+import {paymentRefAction,paymentRefUpload} from './payment-ref-actions.ts';
+import {clientMailConfig,sendDueNotices} from './client-mail.mjs';
 import {pettyCashAction} from './petty-cash-actions.ts';
 import {kycEvidenceBatchStage} from './kyc-evidence-batch-actions.ts';
 import {kycProfileBatchStage} from './kyc-profile-batch-actions.ts';
@@ -217,6 +219,18 @@ const WORKSPACE_TRACE_STAGING=IS_STAGING_PROJECT||url==='https://hvtgweqbkhkqfzc
 const SITE_ORIGIN=(Deno.env.get('PCL_SITE_ORIGIN')||(IS_STAGING_PROJECT?'https://backend-staging-foundation.pcl-crm.pages.dev':'')).replace(/\/+$/,'');
 const SETUP_BASE=SITE_ORIGIN?SITE_ORIGIN+(IS_STAGING_PROJECT?'/staff-pilot.html':'/staff'):'';
 const PARTNER_RECOVERY=partnerRecoveryConfig(name=>Deno.env.get(name),SITE_ORIGIN,IS_STAGING_PROJECT);
+// Messages to clients that a person scheduled for a date. Off until PCL_CLIENT_EMAIL_FROM is set; never on in staging.
+const CLIENT_MAIL=clientMailConfig((name:string)=>Deno.env.get(name),IS_STAGING_PROJECT);
+let noticesChecked=0;
+// Looked at every five minutes while anyone is using Nexus, after the reply, so nobody waits for it. The database hands each due message out once.
+function sendScheduledNotices(){
+ if(!CLIENT_MAIL||Date.now()-noticesChecked<300000)return;noticesChecked=Date.now();
+ const work=sendDueNotices({config:CLIENT_MAIL,
+  take:async(n:number)=>await sql`select * from erp_private.payment_ref_notice_take(${n}::integer)`,
+  record:async(id:string,result:string,problem:string)=>{await sql`select erp_private.payment_ref_notice_result(${id}::uuid,${result},${problem})`;},
+  log:(m:string,x:any)=>console.error(m,x)}).catch(()=>{console.error('client email dispatch failed');});
+ const rt=(globalThis as any).EdgeRuntime;if(rt?.waitUntil)rt.waitUntil(work);
+}
 const ORIGINS=(Deno.env.get('PCL_ALLOWED_ORIGINS')||'').split(',').map(x=>x.trim()).filter(Boolean);
 const ORIGIN_LIST:string[]=workspaceOrigins(ORIGINS,IS_STAGING_PROJECT);
 const sha=async(s:string|Uint8Array)=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',typeof s==='string'?new TextEncoder().encode(s).buffer:new Uint8Array(s).buffer))).map(x=>x.toString(16).padStart(2,'0')).join('');
@@ -1077,6 +1091,7 @@ async function action(id:any,p:any){
   const procedure=await procedureAction(tx,a,p,taxAction);if(procedure!==undefined)return procedure;
   for(const act of [clientAccountAction,billingReportAction,billingFollowUpAction,priorReconciliationAction]){const done=await act(tx,a,p);if(done!==undefined)return done;}
   const prior=await priorBillingAction(tx,a,p);if(prior!==undefined)return prior;
+  const refs=await paymentRefAction(tx,a,p,{sending:!!CLIENT_MAIL});if(refs!==undefined)return refs;
   const petty=await pettyCashAction(tx,a,p);if(petty!==undefined)return petty;
   const suite=await suiteAction(tx,a,p);if(suite!==undefined)return suite;
   const dueDate=await dueDateAction(tx,a,p);if(dueDate!==undefined)return dueDate;
@@ -1372,6 +1387,7 @@ Deno.serve(async(req:Request)=>{
    if(req.headers.get('x-erp-upload-kind')==='onboarding_template'){const form=await req.formData();const result=await scoped(id,async(tx,a)=>{await requireStaffArea(tx,a,'clients');await requireActionRight(tx,a,{action:'onboarding_template_propose'});return onboardingTemplateStage(tx,a,form);});return new Response(JSON.stringify(result),{headers});}
    if(req.headers.get('x-erp-upload-kind')==='client_batch'){const form=await req.formData();const result=await scoped(id,async(tx,a)=>{await requireStaffArea(tx,a,'clients');await requireActionRight(tx,a,{action:'client_batch_propose'});return clientBatchStage(tx,a,form);});return new Response(JSON.stringify(result),{headers});}
    if(req.headers.get('x-erp-upload-kind')==='prior_billing'){const form=await req.formData();const result=await scoped(id,async(tx,a)=>{await requireStaffArea(tx,a,'billing_wip');await requireActionRight(tx,a,{action:'prior_billing_stage'});return priorBillingStage(tx,a,form);});return new Response(JSON.stringify(result),{headers});}
+   if(req.headers.get('x-erp-upload-kind')==='payment_ref'){const form=await req.formData();const result=await scoped(id,async(tx,a)=>{await requireStaffArea(tx,a,'billing_wip');await requireActionRight(tx,a,{action:'payment_ref_upload'});return paymentRefUpload(tx,a,form);});return new Response(JSON.stringify(result),{headers});}
    if(req.headers.get('x-erp-upload-kind')==='credit_batch'){const form=await req.formData();const result=await scoped(id,async(tx,a)=>{await requireStaffArea(tx,a,'projects');await requireActionRight(tx,a,{action:'tax_credit_add'});return creditBatchStage(tx,a,form);});return new Response(JSON.stringify(result),{headers});}
    if(req.headers.get('x-erp-upload-kind')==='kyc_profile_batch'){const form=await req.formData();const result=await scoped(id,async(tx,a)=>{await requireStaffArea(tx,a,'clients');await requireActionRight(tx,a,{action:'compliance_save'});return kycProfileBatchStage(tx,a,form);});return new Response(JSON.stringify(result),{headers});}
    if(req.headers.get('x-erp-upload-kind')==='kyc_evidence_batch'){const form=await req.formData();const result=await scoped(id,async(tx,a)=>{await requireStaffArea(tx,a,'clients');await requireActionRight(tx,a,{action:'compliance_evidence_save'});return kycEvidenceBatchStage(tx,a,form);});return new Response(JSON.stringify(result),{headers});}
@@ -1414,6 +1430,7 @@ Deno.serve(async(req:Request)=>{
   else if(p.action==='refresh_session')result=await refreshSession(req,p);
   else{
    const id=await identity(req,trace);
+   sendScheduledNotices();
    if(p.action==='operational_control_read'){
     const out=await scoped(id,async(tx,a)=>{
      leader(a);
