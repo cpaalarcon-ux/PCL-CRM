@@ -21,7 +21,7 @@ test('webhook signature and handshake',async()=>{
  assert.equal(verifyHandshake(q(`hub.mode=subscribe&hub.verify_token=short&hub.challenge=1`),'short'),null,'a weak verify token is never accepted');
 });
 
-test('webhook parsing: WhatsApp messages, media, statuses; Facebook and Instagram DMs; echoes skipped',()=>{
+test('webhook parsing: WhatsApp messages, media, statuses; Facebook and Instagram DMs; replies sent from Meta apps',()=>{
  const wa=parseWebhook({object:'whatsapp_business_account',entry:[{changes:[{field:'messages',value:{metadata:{phone_number_id:'1098765432'},contacts:[{wa_id:'254700000001',profile:{name:'Fictional A'}}],
   messages:[{from:'254700000001',id:'wamid.1',timestamp:'1765700000',type:'text',text:{body:'Hi'}},{from:'254700000001',id:'wamid.2',timestamp:'1765700001',type:'image',image:{caption:'Receipt'}},{from:'254700000001',id:'wamid.3',type:'audio',audio:{}}],
   statuses:[{id:'wamid.OUT',status:'failed',errors:[{code:131047,title:'Re-engagement message'}]},{id:'wamid.X',status:'weird'}]}}]}]});
@@ -29,7 +29,7 @@ test('webhook parsing: WhatsApp messages, media, statuses; Facebook and Instagra
  assert.equal(wa[0].at,new Date(1765700000*1000).toISOString());
  const fb=parseWebhook({object:'page',entry:[{id:'5550001112',messaging:[{sender:{id:'7788990011'},recipient:{id:'5550001112'},timestamp:1765700000000,message:{mid:'m1',text:'Hello'}},
   {sender:{id:'5550001112'},recipient:{id:'7788990011'},message:{mid:'m2',text:'echo',is_echo:true}},{sender:{id:'7788990011'},delivery:{mids:['m3']}}]}]});
- assert.deepEqual(fb.map(e=>[e.channel,e.account,e.contact,e.body]),[['Facebook','5550001112','7788990011','Hello']]);
+ assert.deepEqual(fb.map(e=>[e.type,e.channel,e.account,e.contact,e.body]),[['message','Facebook','5550001112','7788990011','Hello'],['echo','Facebook','5550001112','7788990011','echo']],'an echo belongs to the person it was sent to');
  const ig=parseWebhook({object:'instagram',entry:[{id:'17841400000000',messaging:[{sender:{id:'12345678901'},recipient:{id:'17841400000000'},timestamp:1765700000000,message:{mid:'ig1',attachments:[{type:'image'}]}}]}]});
  assert.deepEqual(ig.map(e=>[e.channel,e.kind,e.body]),[['Instagram','image','[Photo]']]);
  assert.deepEqual(parseWebhook(null),[]);assert.deepEqual(parseWebhook({object:'user',entry:[{}]}),[]);
