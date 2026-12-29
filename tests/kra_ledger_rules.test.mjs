@@ -46,6 +46,11 @@ test('the page asks for the account only, and compares a bank line when there is
  const s={bank_row_id:'b1',paid_on:'2026-02-21',amount:3000,description:'KRA'},three=['a','b','c'].map(i=>line({line_id:i,amount:1000,reference:'R',suspects:[s],state:'Looks like a bank line'}));
  assert.deepEqual(matchLines(view(three),'a','b1'),['a','b','c'],'one bank line for several entries of one payment');assert.deepEqual(matchLines(view([line({suspects:[{...s,amount:10001}]})]),'l1','b1'),['l1']);assert.match(kraLedgerHtml(view(three),{canEnter:true}),/data-kra="same"/);
  assert.match(kraLedgerHtml(view([line({state:'Draft journal',journal:{journal_id:'j',reference:'KRAPAY',status:'Draft',revision:'1',paid_from:'10020',can_change:true}})]),{canEnter:true}),/Send for approval/);
+ // A browser drops a form inside a form, so the small forms in the rows would never be sent (found signed in on the test system, 30 December 2026).
+ const done=line({state:'Already in the books',recorded:{record_id:'r1',reason:'Entered before',by:'A'}});
+ for(const [open,list,sent] of [['not:l1:b1',[line({suspects:[s],state:'Looks like a bank line'})],'data-kra-answer="Not the same"'],['books:l1',[line()],'data-kra-answer="In the books"'],['back:r1',[done],'data-kra-withdraw="r1"']]){
+  const html=kraLedgerHtml(view(list),{canEnter:true,open});assert.ok(html.includes(sent),open);let depth=0;for(const t of html.match(/<\/?form\b/g)){depth+=t==='<form'?1:-1;assert.ok(depth===0||depth===1,'no form inside a form: '+open);}
+ }
  const calls=[],ui=createKraLedgerUI({request:async b=>{calls.push(b);return view([]);}});assert.match(ui.html('c',2026),/Loading/);ui.html('c',2026);assert.deepEqual(calls,[{action:'kra_ledger_read',client_id:'c',year:2026}],'one read for one client and year');
 });
 test('wiring: every action has a right, the twin files are the same, and the tab is reachable',()=>{
