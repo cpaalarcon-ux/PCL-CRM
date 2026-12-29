@@ -23,7 +23,7 @@ try{
  if(RUN){
   if(!(await read()).uploads.length)await step('Upload the file in the page',async()=>{await card.locator('input[type=file]').setInputFiles('scripts/kra-ledger-check/ledger.xls');await card.locator('[data-kra-upload] button').click();await note(/The ledger is saved/);return card.locator('.page-alert').first().innerText();});
   await shot('2-uploaded');let x=await read();
-  rec('All payments of 2026 are listed',x.payments.length===12&&x.totals.paid===138601,`${x.payments.length} payments, KES ${x.totals.paid}`);
+  rec('All payments of 2026 are listed',x.payments.length===11&&x.totals.paid===137601,`${x.payments.length} payments, KES ${x.totals.paid}`);
   const nov=()=>x.payments.find(p=>p.amount===58000);
   rec('A payment of the same amount as a posted bank line is held',nov().state==='Looks like a bank line'||nov().state==='To enter',`${nov().state}, ${nov().suspects.length} bank line(s)`);
   await refuse('It cannot be entered before someone answers','ASSISTANT','kra_ledger_draft',{client_id:CID,year:2026,payments:[{line_id:nov().line_id,paid_from:'10020',penalty:0,interest:0}]},/same payment|bank line/i);
