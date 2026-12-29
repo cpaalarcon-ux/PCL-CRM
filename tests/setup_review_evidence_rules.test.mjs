@@ -1,5 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {evidenceBatch,sameEvidenceRow} from '../supabase/functions/staff-workspace-v12/setup-review-evidence-rules.mjs';
+import {requestTooLarge,REQUEST_MAX} from '../supabase/functions/staff-workspace-v12/request-size.mjs';
 import {rightsForRequest} from '../staff-action-rights.mjs';
 import {evidencePreviewHtml,evidenceRegisterHtml,evidenceExportRows,readEvidenceFile} from '../staff-setup-evidence.mjs';
 import {collectDecisions} from '../staff-setup-review.mjs';
@@ -42,4 +43,13 @@ test('selected approval notes cannot be confused with return comments',()=>{
  const host={querySelectorAll:()=>[{checked:true,dataset:{pick:section+'|identity'}}],querySelector:s=>({value:s==='#setupApprovalNote'?'Actual reviewed source':'Return comment only'})};
  assert.equal(collectDecisions(host,'Approved')[0].decisions[0].note,'Actual reviewed source');
  assert.equal(collectDecisions(host,'Returned')[0].decisions[0].note,'Return comment only');
+});
+test('a full batch of 100 sections fits in one request, and no other action gets a larger limit',()=>{
+ const full={...batch,rows:Array.from({length:100},()=>({...row,section_id:id(),event_id:id(),note:'n'.repeat(2000),evidence:Array.from({length:20},()=>({evidence_id:id(),revision:'12'}))}))};
+ assert.equal(evidenceBatch(full).rows.length,100);
+ const size=JSON.stringify({action:'client_setup_evidence_record',batch:full,confirmed:true}).length;
+ assert.ok(size<=REQUEST_MAX,`${size} characters`);
+ for(const action of ['client_setup_evidence_preview','client_setup_evidence_record'])assert.equal(requestTooLarge(size,action),false);
+ for(const action of ['client_setup_section_decide','client_setup_evidence_list',undefined,'constructor']){assert.equal(requestTooLarge(30000,action),false);assert.equal(requestTooLarge(30001,action),true);}
+ assert.equal(requestTooLarge(60000,'settings_approval_batch_approve'),false);assert.equal(requestTooLarge(60001,'settings_approval_batch_approve'),true);
 });
