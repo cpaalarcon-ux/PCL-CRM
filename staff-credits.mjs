@@ -30,6 +30,8 @@ export function panelView({credits,caseRec,claimed,me,button,links}){
  const total=(claimed||[]).map(c=>`${esc(CREDIT_LABELS[c.credit_type]||c.credit_type)}: <b>${kes(c.claim_total)}</b> (${c.entries})`).join(' · ');
  return `<section class="card section-space" id="creditPanel"><div class="section-head"><h3>Tax credits${side==='VAT'?' (VAT)':' (income tax)'}</h3>${button('credit-add','+ Add a credit',caseRec.project_id)}</div><p class="muted">Each credit is checked against the client's iTax ledger by a different person. A credit can be claimed only when the two figures agree, or a Manager or Partner has approved the difference with a reason. A credit is claimed once, and only in a return of its own tax.</p>${open?`<p class="warn"><b>${open}</b> credit ${open===1?'entry needs':'entries need'} the iTax check or a decision before this return can be submitted.</p>`:''}${total?`<p>Claimed in this return — ${total}</p>`:''}${tbl}</section>`;
 }
+// Client credit notes use credit-new, credit-edit, credit-submit and so on, so only the tax credit actions are answered here.
+export const TAX_CREDIT_ACTIONS=Object.freeze(['credit-add','credit-links','credit-itax','credit-approve','credit-reject','credit-claim','credit-release']);
 export function createCreditUI(ctx){
  const {field,select,form,modal,request,button,area}=ctx,d=()=>ctx.data();
  let cur=null,list=[],links={},wht=null;
@@ -43,7 +45,7 @@ export function createCreditUI(ctx){
  }
  const back=()=>ctx.openTax&&cur?ctx.openTax(cur.case_id):undefined;
  async function handle(action,id){
-  if(!action.startsWith('credit-'))return false;
+  if(!TAX_CREDIT_ACTIONS.includes(action))return false;
   const e=list.find(x=>x.credit_id===id);
   if(action==='credit-add'){
    const side=appliesToKind(cur.kind),docs=d().documents.filter(x=>x.project_id===cur.project_id).map(x=>[x.document_id,x.file_name]);
