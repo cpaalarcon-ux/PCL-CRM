@@ -65,3 +65,9 @@ test('bulk approval holds back a payroll with casual workers from before the rul
  const ok={casual_status:'True casual',nssf_applies:false,shif_applies:true};
  assert.deepEqual(pay(ok),[]);assert.match(pay({}).join(),/before the rule for casual workers changed/);assert.match(pay({...ok,casual_review:'Third month in a row'}).join(),/needs a Manager/);
 });
+
+test('from 2026 an insurance premium without an eTIMS invoice is added back, whatever ground was chosen',()=>{
+ const bases=new Map([['G',{status:'Active'}]]),line=(code,date,dataset='Non-eTIMS')=>R.unsupportedReason({row_id:'i',revision:1,dataset,route:2,account_code:code,normalized:{amount:100,date},review_details:{basis_code:'G'}},bases);
+ for(const code of ['60090','61080'])assert.match(line(code,'2026-04-01'),/insurance premium needs an eTIMS invoice/);
+ assert.equal(line('61000','2026-04-01'),'','other costs keep their approved ground');assert.equal(line('61080','2025-12-31'),'','2025 stays as it was');assert.equal(line('61080','2026-04-01','Purchases'),'','a premium with its invoice is allowed');
+});

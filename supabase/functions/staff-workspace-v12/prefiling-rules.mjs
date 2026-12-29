@@ -13,6 +13,9 @@ export function basisCovers(basis,date){
  if(!basis||basis.status!=='Active')return false;const d=day(date);
  return !(basis.effective_from&&d<day(basis.effective_from))&&!(basis.effective_to&&d>day(basis.effective_to));
 }
+// Insurance premiums need the insurer's eTIMS invoice from the 2026 year of income, whatever ground was chosen (Partner, 29 December 2026). KRA's guide of May 2026 is less strict,
+// so a Tax Lead can ask for this list to change. 60090 employee medical insurance, 61080 business insurance.
+export const INSURANCE_ACCOUNTS=['60090','61080'];
 /**
  * Why one cost line has no eTIMS support, or '' when it is supported or cannot be judged yet.
  * bases: Map of basis_code to the ground. missing: Map of row_id to the revision found missing from the client's eTIMS export.
@@ -23,6 +26,7 @@ export function unsupportedReason(r,bases,missing=new Map()){
  // A credit note lowers the cost, so it never needs support of its own.
  if(Number(r.normalized?.amount||0)<=0)return '';
  if(r.dataset==='Non-eTIMS'){
+  if(INSURANCE_ACCOUNTS.includes(String(r.account_code||''))&&day(r.normalized?.date)>='2026-01-01')return 'An insurance premium needs an eTIMS invoice from the insurer.';
   const code=r.review_details?.basis_code;if(!code)return 'No legal ground was chosen.';
   const b=bases.get(String(code));if(basisCovers(b,r.normalized?.date))return '';
   return b?.status==='Active'?`The ground ${code} does not cover the date of this line.`:`The ground ${code} is not approved.`;
