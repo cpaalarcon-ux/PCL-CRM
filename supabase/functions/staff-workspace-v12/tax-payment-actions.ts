@@ -23,8 +23,9 @@ async function bankTaxRows(tx:any,cid:string,from:string,to:string,{ids=null,pag
   ), requested as (
    select * from visible order by date desc,row_id limit ${page===null?2000:paymentPageSize} offset ${(page??0)*paymentPageSize}
   ), linked as (
-   select sum(round(l.amount*100)) amount from erp_private.tax_payment_links l join visible v on v.row_id=l.bank_row_id
-   where ${page!==null} and l.client_id=${cid} and l.removed_at is null
+   select sum(round(l.amount*100)) amount from (select bank_row_id,amount from erp_private.tax_payment_links where client_id=${cid} and removed_at is null
+    union all select bank_row_id,amount from erp_private.wht_vat_remittances where client_id=${cid} and removed_at is null) l join visible v on v.row_id=l.bank_row_id
+   where ${page!==null}
   ) select coalesce((select jsonb_agg(r order by r.date desc,r.row_id) from requested r),'[]'::jsonb) rows,
    case when ${page!==null} then (select count(*)::int from visible) end total,
    case when ${page!==null} then (select coalesce(sum(round(debit*100)),0)/100 from visible)::float8 end paid,
@@ -50,7 +51,9 @@ export async function taxPaymentAction(tx:any,a:any,p:any):Promise<any>{
    where pr.client_id=${cid} and tc.deleted_at is null and erp_private.project_allowed(tc.project_id) and tc.ends_on>=${fy.starts_on}::date and tc.starts_on<=${fy.ends_on}::date`;
   const links=await tx`select link_id,case_id,bank_row_id,amount,prn,linked_at from erp_private.tax_payment_links where client_id=${cid} and removed_at is null
    and (case_id=any(${tx.array(cases.map((c:any)=>c.case_id))}::uuid[]) or bank_row_id=any(${tx.array(bankRows.map((row:any)=>row.row_id))}::uuid[]))`;
-  const register=paymentRegister({bankRows,links,cases}),allReturns=register.returns;
+  // Payments of VAT withheld from suppliers are linked to a month of that schedule; the register shows them as linked and they pay no return.
+  const schedule=bankRows.length?await tx`select link_id,bank_row_id,amount,prn,linked_at,to_char(period_month,'YYYY-MM') as month from erp_private.wht_vat_remittances where client_id=${cid} and removed_at is null and bank_row_id=any(${tx.array(bankRows.map((row:any)=>row.row_id))}::uuid[])`:[];
+  const register=paymentRegister({bankRows,links:[...links,...schedule],cases}),allReturns=register.returns;
   const pagination=(page:number,total:number)=>({page,page_size:paymentPageSize,total,has_more:(page+1)*paymentPageSize<total});
   if(bankPage!==null)Object.assign(register.totals,{paid:bank.paid,unlinked:bank.unlinked});
   return {client_id:cid,financial_year:fy,window:{from:fy.starts_on,to},...register,
@@ -64,7 +67,7 @@ export async function taxPaymentAction(tx:any,a:any,p:any):Promise<any>{
    where tc.case_id=${caseId} and tc.deleted_at is null and erp_private.project_allowed(tc.project_id) and erp_private.client_allowed(pr.client_id)`);
   const row=(await bankTaxRows(tx,c.client_id,'1900-01-01','2999-12-31',{ids:[rowId]})).rows[0];
   if(!row)fail(400,'Choose a bank line of this client that pays tax (mapped to a tax account and paid out).');
-  const linked=(await tx`select coalesce(sum(amount),0) as s from erp_private.tax_payment_links where bank_row_id=${rowId} and removed_at is null`)[0].s;
+  const linked=(await tx`select coalesce((select sum(amount) from erp_private.tax_payment_links where bank_row_id=${rowId} and removed_at is null),0)+coalesce((select sum(amount) from erp_private.wht_vat_remittances where bank_row_id=${rowId} and removed_at is null),0) as s`)[0].s;
   const prn=typeof p.prn==='string'&&p.prn.trim()?p.prn.trim():null;
   const problem=linkProblem({kind:c.kind,accountCode:row.account_code,amount:p.amount,unlinked:Number(row.debit)-Number(linked),prn});
   if(problem)fail(400,problem);

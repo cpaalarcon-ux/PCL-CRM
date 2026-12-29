@@ -85,10 +85,16 @@ test('references are clean and unique per date',()=>{
  assert.equal(referenceFor({pin:'p000000000x',asOf:'2026-01-31',seq:1}),'CTR-P000000000X-20260131-01');
  assert.match(referenceFor({pin:'',clientId:'0a1b2c3d-0000-4000-8000-000000000000',asOf:'2026-01-31',seq:112}),CTR_REFERENCE);
 });
+test('VAT withheld from suppliers is shown only for a client that withholds it: withheld, paid to KRA and still to pay',()=>{
+ const w=win('month','2026-02-01','2026-02-28'),plain=layout(build(facts({lines:january()}),w));assert.equal(cells(plain,'04','VAT withheld from suppliers'),undefined);
+ const whtvat={held:[{month:'2025-12',withheld:5},{month:'2026-01',withheld:2000},{month:'2026-02',withheld:300}],remitted:[{month:'2026-01',amount:2000},{month:'2026-02',amount:100}],open:2},m=build(facts({lines:january(),whtvat}),w),p=layout(m);
+ assert.deepEqual(['VAT withheld from suppliers','Less withheld VAT paid to KRA','Withheld VAT still to pay'].map(k=>cells(p,'04',k).slice(0,2)),[['300','2,300'],['100','2,100'],['200','205']]);
+ const total=x=>Number(cells(x,'06','Total still to pay')[4].replace(/,/g,''));assert.equal(total(p)-total(plain),205);assert.match(m.provisional_reasons.join(' '),/2 withholding VAT line\(s\) are not matched/);
+});
 test('a full year stays on one A4 page, even with every note',async()=>{
  const lines=[],imports=[];for(let i=1;i<=12;i++){const e=monthEnd(`2026-${String(i).padStart(2,'0')}-01`);if(i%2)lines.push(line(e,'Sales','40000',-1234567890));else imports.push(week(e.slice(0,8)+'01',e,1000));lines.push(line(e,'Payroll','21600',-100));}
  lines.push(line('2026-06-30','Adjustment','21606',-900));
- const m=build(facts({lines,imports,obligations:['VAT','PAYE','Housing levy','NITA','NSSF','SHIF']}),win('year','2026-01-01','2026-12-31'),{name:'Fictional Wholesale and Retail Distribution Company of East Africa Limited (Mombasa Road Branch)'});
+ const m=build(facts({lines,imports,whtvat:{held:[{month:'2026-12',withheld:9}],remitted:[],open:0},obligations:['VAT','PAYE','Housing levy','NITA','NSSF','SHIF']}),win('year','2026-01-01','2026-12-31'),{name:'Fictional Wholesale and Retail Distribution Company of East Africa Limited (Mombasa Road Branch)'});
  const page=layout(m);assert.equal(page.sections[5].rows.length,14);
  const bytes=await clientTaxReportPdf(page,pdfLib,{reference:'CTR-P000000000X-20261231-01',fingerprint:'a'.repeat(64),mark:markOf(m,false),confirmed:false,issuedAt:'2026-12-31T00:00:00Z'});
  const doc=await pdfLib.PDFDocument.load(bytes);assert.equal(doc.getPageCount(),1);const s=doc.getPage(0).getSize();assert.ok(Math.abs(s.width-595.28)<1&&Math.abs(s.height-841.89)<1);

@@ -33,7 +33,7 @@ test('the chart only uses facts in force on its date, and statutory tags come fr
  assert.deepEqual((await read('2026-03-31')).packs,['Construction','Wholesale'],'the last day still counts');
 
  // ---- 1. dates: a verified profile and its obligations count only while in force ----
- assert.deepEqual((await read('2026-02-01')).statutory,{VAT:'unconfirmed',PAYE:'unconfirmed'},'no verified profile yet');
+ assert.deepEqual((await read('2026-02-01')).statutory,{VAT:'unconfirmed',PAYE:'unconfirmed',WHTVAT:'unconfirmed'},'no verified profile yet');
  const profile=await addProfile('2026-09-01','2026-12-31');
  await oblige(profile,'VAT','2026-10-01','2026-12-31');
  assert.equal((await read('2026-02-01')).statutory.VAT,'unconfirmed','a profile verified only from September does not make a February chart "verified"');
@@ -46,9 +46,9 @@ test('the chart only uses facts in force on its date, and statutory tags come fr
 
  // ---- 2. tags are data: the map is seeded, only tags in use are reported, new tags need no code ----
  const map=await tx`select tag,array_agg(obligation_code order by obligation_code) codes from erp_private.statutory_tag_obligations group by tag order by tag`;
- assert.deepEqual(map.map(m=>m.tag),['EXCISE','INSTALMENT','NCA','PAYE','SEPT','TOT','TOURISM','VAT','WHT']);
+ assert.deepEqual(map.map(m=>m.tag),['EXCISE','INSTALMENT','NCA','PAYE','SEPT','TOT','TOURISM','VAT','WHT','WHTVAT']);
  assert.deepEqual(map.find(m=>m.tag==='PAYE').codes,['Housing levy','NITA','NSSF','PAYE','SHIF']);
- assert.deepEqual(Object.keys((await read('2026-10-01')).statutory).sort(),['PAYE','VAT'],'a tag no account carries yet is not reported');
+ assert.deepEqual(Object.keys((await read('2026-10-01')).statutory).sort(),['PAYE','VAT','WHTVAT'],'a tag no account carries yet is not reported');
  await assert.rejects(()=>as('MANAGER',()=>tx`insert into erp_private.account_catalog(code,name,account_group,category_code,statement,catalog_version,status,statutory_tags) values('99001','Fictional unknown tag','Expenditure','EXP01','Profit or loss','v','Draft',${'{FOO}'})`),/Unknown statutory tag/);
  await as('PARTNER',()=>tx`insert into erp_private.account_catalog(code,name,account_group,category_code,statement,catalog_version,status,statutory_tags) values('99002','Fictional TOT payable','Tax / statutory liabilities','LIAB','Statement of financial position','v','Active',${'{TOT}'})`);
  r=await read('2026-10-01');

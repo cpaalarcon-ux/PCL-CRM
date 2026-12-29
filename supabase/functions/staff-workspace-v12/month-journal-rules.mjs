@@ -101,6 +101,7 @@ export function tieOut({kind,snapshot={},net={},total=0,summaryGross=null,charge
  if(kind==='Stock'&&snapshot.movement!=null)return result(Math.abs(cents(snapshot.movement)),cents(total),'Change in counted stock');
  if(kind==='Depreciation'&&charge!=null)return result(cents(charge),cents(total),'Charge in the asset register');
  if(snapshot.kind==='Adjustment plan')return result(Number(snapshot.cents),cents(total),snapshot.part==='reversal'?`Reverses ${snapshot.of}`:`Adjustment: ${snapshot.title}`);
+ if(snapshot.kind==='Withholding VAT')return result((snapshot.lines||[]).reduce((n,l)=>n+cents(l.vat),0),-at('21030'),'VAT withheld on the schedule');
  return null;
 }
 export const CHANGE_MIN=10000,CHANGE_PERCENT=25;

@@ -59,10 +59,15 @@ async function factsFor(tx:any,l:any,w:any){
   where pr.client_id=${cid} and b.archived_at is null and not r.is_split_parent and r.dataset in ('Purchases','Expenditure','Non-eTIMS')
    and coalesce(nullif(r.normalized->>'date',''),b.period_start::text)>=${from} and coalesce(nullif(r.normalized->>'date',''),b.period_end::text)<=${to})
   select count(*)::int n from r where not exists(select 1 from erp_private.ledger_sources s join erp_private.ledger_journals j on j.journal_id=s.journal_id where s.source_kind='Workbook row' and s.source_key=r.k and j.status='Posted')`)[0].n;
+ // VAT the client withheld from its suppliers as an appointed agent, by payment month, and what was paid to KRA. Empty for every other client.
+ const held=await tx`select to_char(period_month,'YYYY-MM') as month,sum(vat_whole)::float8 as withheld from erp_private.wht_vat_agent_lines where client_id=${cid} and status='Active' and payment_date<=${w.as_of}::date group by 1 order by 1`;
+ const remitted=(await tx`select to_char(r.period_month,'YYYY-MM') as month,r.amount::float8 as amount,coalesce(nullif(x.normalized->>'date',''),b.period_end::text) as paid_on from erp_private.wht_vat_remittances r join erp_private.workbook_rows x on x.row_id=r.bank_row_id join erp_private.workbook_batches b on b.batch_id=x.batch_id
+  where r.client_id=${cid} and r.removed_at is null order by r.linked_at,r.link_id`).filter((r:any)=>String(r.paid_on).slice(0,10)<=w.as_of);
+ const openHeld=(await tx`select count(*)::int as n from erp_private.wht_vat_upload_lines where client_id=${cid} and state in('Held','Exception','Awaiting confirmation') and payment_date<=${w.as_of}::date`)[0].n;
  const c=(await tx`select company_name,kra_pin,legal_entity_type,vat_categories_sold from erp_private.clients where client_id=${cid}`)[0]||{};
  const firm=(await tx`select legal_name from erp_private.firms where firm_id=${l.handling_firm_id}`)[0]?.legal_name||'';
  return {client:{name:c.company_name||'Client',pin:c.kra_pin,legal_form:c.legal_entity_type},firm,
-  facts:{waiting,lines,imports,rolls,cases,payments,dues,obligations,revenue:Object.fromEntries(cross.map((x:any)=>[x.revenue_account,x.vat_category])),sells:c.vat_categories_sold||[],noStock:holdsNoStock(activities,w.as_of)}};
+  facts:{waiting,...(held.length||openHeld?{whtvat:{held,remitted,open:openHeld}}:{}),lines,imports,rolls,cases,payments,dues,obligations,revenue:Object.fromEntries(cross.map((x:any)=>[x.revenue_account,x.vat_category])),sells:c.vat_categories_sold||[],noStock:holdsNoStock(activities,w.as_of)}};
 }
 type Gate=(tx:any,l:any,kind:string,asOf:string)=>Promise<any>;
 async function build(tx:any,l:any,w:any,gateFor:Gate){
