@@ -3,6 +3,7 @@ import {homeFinanceHtml,homeFinanceAllowed,homeFinanceRequest} from './staff-hom
 import {createWorkspaceAccessMonitor,clearOwnedWorkspaceCaches,showAccessReload,sameAccessContext,reloadFresh,showReleaseBar} from './staff-workspace-access-monitor.mjs';
 import {retryWorkspaceRead,WORKSPACE_READ_TIMEOUTS} from './staff-workspace-read-policy.mjs';
 import {createStaffSession,watchStaffActivity} from './staff-session.mjs?v=20261103-idle-timeout-v1';
+import {pettyCashOnly,PETTY_CASH_PAGE} from './staff-petty-access.mjs?v=1';
 import {WORKSPACE_AREAS,roleCanOpenAreaView,WORKSPACE_ROLES,SIDEBAR_SECTIONS,GROUP_COMPLIANCE,AREA_NAMES,moduleLinks,readOpen,writeOpen,toolPageFor,toolPageHash} from './staff-nav.mjs?v=20261211-people-v1&codes=1';
 import {clearWorkspaceTiming,recordAreaOpening,recordWorkspaceTiming} from './staff-workspace-timing.mjs?v=20261125-v2';
 
@@ -195,6 +196,7 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
  }
  function paint(){
   const {me,firms,firm_id,uat_client_scope}=data,areas=WORKSPACE_AREAS.filter(item=>me.allowed_areas.includes(item.area)&&roleCanOpenAreaView(me.category_code,item.view));
+  if(pettyCashOnly(me))areas.push(PETTY_CASH_PAGE);
   $('#roleLabel').textContent=`${WORKSPACE_ROLES[me.category_code]} · ${me.login_id}`;
   $('#greeting').textContent='My workspace';
   $('#account').innerHTML=`<span>${esc(me.full_name)}</span><button type="button" data-landing-signout>Sign out</button>`;

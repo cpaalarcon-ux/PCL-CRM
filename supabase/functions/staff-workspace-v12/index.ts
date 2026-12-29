@@ -177,7 +177,7 @@ import {priorReconciliationAction} from './prior-reconciliation-actions.ts';
 import {priorBillingAction,priorBillingStage} from './prior-billing-actions.ts';
 import {paymentRefAction,paymentRefUpload} from './payment-ref-actions.ts';
 import {clientMailConfig,sendDueNotices} from './client-mail.mjs';
-import {pettyCashAction} from './petty-cash-actions.ts';
+import {pettyCashAction,custodianMayUse} from './petty-cash-actions.ts';
 import {kycEvidenceBatchStage} from './kyc-evidence-batch-actions.ts';
 import {kycProfileBatchStage} from './kyc-profile-batch-actions.ts';
 import {creditBatchStage} from './credit-batch-actions.ts';
@@ -317,9 +317,10 @@ async function requireActionRight(tx:any,a:any,p:any,restricted?:string[]){
  if(blocked)fail(403,`Your access to “${actionRightLabel(blocked)}” has been switched off.`);
 }
 const accessStamp=(areas:string[],rights:string[])=>JSON.stringify([[...areas].sort(),[...rights].sort()]);
-async function requireStaffArea(tx:any,a:any,area:string){
+async function requireStaffArea(tx:any,a:any,area:string,action=''){
  const denied=await restrictedAreas(tx,a.staff_id);
- if(!staffAreaCanUse(a.category_code,denied,area))deny();
+ // The holder of a petty cash float may use the petty cash steps for it without the Finance & Billing area.
+ if(!staffAreaCanUse(a.category_code,denied,area)&&!(area==='billing_wip'&&await custodianMayUse(tx,a,action,denied)))deny();
 }
 async function canManageStaffRecord(tx:any,a:any,target:any){
  if(target.staff_id===a.staff_id)fail(403,'Ask another Engagement Partner to manage your own access.');
@@ -733,6 +734,7 @@ async function action(id:any,p:any){
   if(p.action==='workspace_landing'){
    const {landing:landingData,...access}=await measureWorkspaceRead(a.category_code,'landing_context',()=>readWorkspaceAccessContext(tx,a,true),{trace:id.trace});
    const landing=await readWorkspaceLanding(tx,a,typeof p.firm_id==='string'?p.firm_id:undefined,landingData,p.defer_my_work===true);
+   if(access.petty_custodian)(landing.me as any).petty_custodian=true;
    return {...landing,access_context:{...access,commit:release.commit,build:release.build}};
   }
   if(p.action==='workspace_record'){
@@ -1008,7 +1010,7 @@ async function action(id:any,p:any){
    await measure('policies',async()=>{w.policies=await policiesRead(tx);});
    w.proposals=areas.includes('clients')&&['ASSISTANT','SUPERVISOR','MANAGER','PARTNER'].includes(a.category_code)&&(sections===null||sections.has('client_proposals')&&sectionAllowed('client_proposals',a.category_code,areas,off))?await measure('proposals',()=>proposalsRead(tx)):[];
    const [finance]=areas.includes('billing_wip')?await measure('finance_capability',()=>tx`select erp_private.has_capability('FINANCE') enabled`):[null];
-   w.me={...w.me,restricted_rights:off,finance_enabled:!!finance?.enabled};
+   w.me={...w.me,restricted_rights:off,finance_enabled:!!finance?.enabled,...(access.petty_custodian?{petty_custodian:true}:{})};
    w.client_vault_access=await measure('vault_access',()=>clientVaultAccess(tx,a.staff_id,areas,off));
    return {...filterActionWorkspace(scopeWorkspaceRecords(filterWorkspaceAccess(w,areas),a.category_code,a.staff_id),off),release:'v12-uat-individual-area-access-v2',access_context:{...access,commit:release.commit,build:release.build},workspace_modules:modules===null?['work_history','document_history']:[...modules],...(sections===null?{}:{workspace_sections:[...sections]})};
    });
@@ -1029,7 +1031,7 @@ async function action(id:any,p:any){
   let actorRights:Promise<string[]>|undefined;
   const loadActorRights=()=>actorRights??=restrictedRights(tx,a.staff_id);
   const run=async(p:any):Promise<any>=>{
-  const requestArea=areaForStaffAction(String(p.action||''));if(!requestArea)deny();await requireStaffArea(tx,a,requestArea);await requireStaffRight(tx,a,String(p.action||''));
+  const requestArea=areaForStaffAction(String(p.action||''));if(!requestArea)deny();await requireStaffArea(tx,a,requestArea,String(p.action||''));await requireStaffRight(tx,a,String(p.action||''));
   await requireActionRight(tx,a,p,await loadActorRights());
   if(['task_offline_list','task_offline_apply'].includes(p.action)){
    if(!IS_STAGING_PROJECT&&Deno.env.get('PCL_OFFLINE_PILOT')!=='true')fail(403,'Offline drafts are not enabled in this workspace.');
