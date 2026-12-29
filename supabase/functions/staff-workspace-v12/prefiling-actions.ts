@@ -66,6 +66,8 @@ async function readYear(tx:any,a:any,x:any){
  const tests=yearOfIncome(x.ends)===PILOT_YEAR?await tx`select t.test_id,t.test_type,t.status,t.fit,t.kra_response,t.tested_on::text,t.tested_by,erp_private.staff_name(t.prepared_by) prepared_by_name,erp_private.staff_name(t.tested_by) tested_by_name,erp_private.staff_name(t.reviewed_by) reviewed_by_name,t.review_note,d.file_name from erp_private.kra_return_tests t left join erp_private.documents d using(document_id) where t.project_id=${x.project_id} and t.ends_on=${x.ends}::date order by t.prepared_at desc limit 20`:[];
  return {facts,x,rows,u,runs,pay,sheet,range,notes,taxCase,edits,changes,list,gate:filingGate(facts,list) as any[],pack,fingerprint,salesRows,tests};
 }
+/** What still stops the filing of this year, with the figures as they are now. An approval given for other figures does not count. */
+export async function prefilingOpen(tx:any,a:any,project_id:string,ends_on:any){return (await readYear(tx,a,await yearOf(tx,{project_id,ends_on:day(ends_on)}))).gate.filter((g:any)=>!g.met).map((g:any)=>g.why) as string[];}
 export async function prefilingAction(tx:any,a:any,p:any,storage:any,pdfLib?:()=>any):Promise<any>{
  if(!ACTIONS.includes(p.action))return undefined;
  if(!['PARTNER','MANAGER','SUPERVISOR','ASSISTANT'].includes(a.category_code))fail(403,'Accounting staff make the checks before filing.');

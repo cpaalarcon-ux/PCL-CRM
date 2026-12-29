@@ -4,7 +4,7 @@ import test from 'node:test';import assert from 'node:assert/strict';import fs f
 import {mapAllAccounts,readyForLedger} from './helpers/client-mappings.mjs';
 const require=createRequire(import.meta.url),{PGlite}=require(require.resolve('@electric-sql/pglite',{paths:[process.env.PCL_TEST_MODULES||process.cwd()]}));
 globalThis.Deno=globalThis.Deno||{env:{get:k=>k==='SUPABASE_URL'?'https://yfjiculexbzpkvtapudk.supabase.co':''}};
-const FN='../supabase/functions/staff-workspace-v12/',{prefilingAction}=await import(FN+'prefiling-actions.ts'),{periodImportAction}=await import(FN+'period-import-actions.ts'),{taxSummary}=await import(FN+'tax-review-actions.ts'),{ledgerAction}=await import(FN+'ledger-actions.ts');
+const FN='../supabase/functions/staff-workspace-v12/',{prefilingAction}=await import(FN+'prefiling-actions.ts'),{periodImportAction}=await import(FN+'period-import-actions.ts'),{taxSummary}=await import(FN+'tax-review-actions.ts'),{ledgerAction}=await import(FN+'ledger-actions.ts'),{procedureAction}=await import(FN+'procedure-actions.ts');
 const PDFLib=require(path.resolve(import.meta.dirname,'../supabase/functions/staff-workspace-v6/node_modules/pdf-lib'));
 const root=path.resolve(import.meta.dirname,'..'),db=new PGlite(),id=()=>crypto.randomUUID(),FIRM=id(),C=id(),P=id(),T=id(),actors={},files=new Map();
 const tx=async(parts,...v)=>(await db.query(parts.reduce((s,p,i)=>s+p+(i<v.length?'$'+(i+1):''),''),v)).rows;tx.json=x=>JSON.stringify(x);tx.array=x=>'{'+x.map(y=>JSON.stringify(String(y))).join(',')+'}';
@@ -116,6 +116,25 @@ test('a made-up 2026 client from casual payroll to a return that may be filed',a
  r=await read();assert.equal(gate(r,'pilot'),true);assert.equal(gate(r,'client'),true);await fileIt();// goes through (and is rolled back)
  // The client's own year end: a year that has not ended is never recorded as filed.
  await system(()=>tx`update erp_private.tax_cases set ends_on='2098-06-30' where case_id=${K}`);await assert.rejects(fileIt,/year ends on 30 Jun 2098/);await system(()=>tx`update erp_private.tax_cases set ends_on=${END} where case_id=${K}`);
+ // ---- The whole list done: the sales comparisons and the stock count have their own tests, so the fixture sets them. Then a Partner approves the pack and the return is filed.
+ await db.exec("update erp_private.projects set status='Active'").catch(async()=>{await system(()=>tx`update erp_private.projects set status='Active' where project_id=${P}`);});
+ const contact=id();await system(async()=>{await tx`insert into erp_private.client_contacts(contact_id,client_id,full_name) values(${contact},${C},'Fictional Director')`;await tx`update erp_private.documents set is_locked=true where document_id=${proof}`;
+  await tx`update erp_private.task_procedures set contact_id=${contact},details=${tx.json({approval:{approved_on:'2026-12-01',contact_id:contact}})} where task_id=${T}`;});
+ const file=(x={})=>as('ASSISTANT',async a=>procedureAction(tx,a,{action:'procedure_action',operation:'file',task_id:T,revision:String((await tx`select revision from erp_private.task_procedures where task_id=${T}`)[0].revision),message:'Fictional filing',filing_date:'2026-12-29',itax_reference:'KRA-TEST-1',no_prn_reason:'Fictional: no payment is due',filing_document_id:proof,...x},null));
+ await assert.rejects(file,/Before filing: Still open: .*Closing stock/,'an approval and an override do not replace the open checks');
+ await system(async()=>{for(let m=0;m<12;m++){const s=new Date(Date.UTC(2025,6+m,1)).toISOString().slice(0,10),e=new Date(Date.UTC(2025,7+m,0)).toISOString().slice(0,10);await tx`insert into erp_private.sales_reconciliations(project_id,review_type,starts_on,ends_on,result,status,prepared_by,reviewed_by) values(${P},'Monthly',${s},${e},${tx.json({etims:{gross:75000},pos:{gross:75000},bank_deposits:75000,residual_gross:0})},'Locked',${actors.ASSISTANT.staff_id},${actors.MANAGER.staff_id})`;}
+  await tx`insert into erp_private.stock_controls(project_id,activity_id,policy_id,stock_class,starts_on,ends_on,status,prepared_by,reviewed_by) values(${P},${id()},${id()},'Fictional goods','2026-06-01',${END},'Approved',${actors.ASSISTANT.staff_id},${actors.MANAGER.staff_id})`;
+  await tx`insert into erp_private.period_imports(project_id,client_id,document_id,kind,source_type,coverage_mode,starts_on,ends_on,payload,source_hash,status,prepared_by) values(${P},${C},${D0},'Sales','ETIMS','LEGACY','2025-07-01',${END},'{}','fictional-sales','Confirmed',${actors.ASSISTANT.staff_id})`;
+  await tx`insert into erp_private.workbook_batches(project_id,document_id,sheet_name,header_row,dataset,period_start,period_end,column_map,source_count,new_count,duplicate_count,rejected_count,uploaded_by) values(${P},${D0},'B',1,'Bank','2025-07-01',${END},'{}',1,1,0,0,${actors.ASSISTANT.staff_id})`;});
+ await assert.rejects(file,/Before filing: .*Explain the gross margin/);await pre('ASSISTANT','note',{item:'margin',note:'Fictional: one high-margin contract this year'});
+ r=await read('PARTNER');assert.equal(gate(r,'reconcile'),true);assert.equal(r.pack.state,'Changed');assert.ok(r.pack.can_approve);await assert.rejects(file,/Figures changed after the approval/,'an approval of other figures does not file the return');
+ await assert.rejects(()=>pre('PARTNER','pack_approve',{fingerprint:'b'.repeat(64),note:'Fictional conclusion'}),/figures changed since you opened/);
+ await pre('PARTNER','pack_approve',{fingerprint:r.pack.fingerprint,note:'Fictional: all checks were read'});r=await read('PARTNER');assert.equal(r.pack.state,'Approved');assert.ok(r.gate.every(g=>g.met));
+ assert.doesNotMatch((await pre('ASSISTANT','pack')).file_name,/DRAFT/,'an approved pack loses the DRAFT mark');
+ // A record that changes after the approval sends the pack back to the Partner, also when the return is filed from the task.
+ await pre('ASSISTANT','payment_save',{month:'2026-02',head:'nita',paid:'100',document_id:proof,reference:'PRN 124'});assert.equal((await read()).pack.state,'Changed');await assert.rejects(file,/Figures changed after the approval/);
+ r=await read('PARTNER');await pre('PARTNER','pack_approve',{fingerprint:r.pack.fingerprint,note:'Fictional: the payment was read'});
+ await file();assert.equal((await tx`select status from erp_private.tax_cases where case_id=${K}`)[0].status,'Filed');assert.equal((await read()).pack.state,'Approved');
  // People outside the client's work see nothing.
  await assert.rejects(()=>read('OUTSIDER'),/unavailable/);assert.deepEqual((await as('OUTSIDER',a=>prefilingAction(tx,a,{action:'prefiling_clients'},storage))).clients,[]);
 });
