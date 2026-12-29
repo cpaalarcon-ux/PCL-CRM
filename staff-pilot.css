@@ -1086,3 +1086,8 @@ body[data-page=projects] .workspace-context strong,body[data-page=clientfile] .w
 .client-inbox{height:min(72dvh,820px);min-height:420px;margin-top:12px;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#f8faf9}.client-inbox .messenger-manage{display:none}
 .detail-return>a{font-weight:700}#pettyCash h3{margin:22px 0 8px}
 .tool-page .filters,.tool-page .actions,.tool-page [data-timeline-search]{align-items:flex-end}.tool-page .filters>button,.tool-page .actions>button,.tool-page [data-timeline-search]>button{flex:0 0 auto;align-self:flex-end}
+/* Home: name, category and staff number of the person signed in. */
+.home-identity{margin:0 0 12px;padding:12px 14px}.home-identity dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:0}.home-identity dt{color:var(--muted);font-size:12px}.home-identity dd{margin:2px 0 0;font-weight:700;overflow-wrap:anywhere}
+/* The line under the page title says the same thing, so it steps aside on Home. */
+#workspace:has(.home-identity) #roleLabel{display:none}
+@media(max-width:600px){.home-identity dl{grid-template-columns:1fr;gap:8px}}
