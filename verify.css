@@ -9,3 +9,7 @@ p{margin:0 0 12px}.note{color:var(--muted);font-size:14px}
 dl{margin:16px 0 0;display:grid;grid-template-columns:minmax(110px,auto) 1fr;gap:8px 16px}dt{color:var(--muted)}dd{margin:0;font-weight:700;overflow-wrap:anywhere}
 label{display:block;font-weight:700;margin-bottom:6px}input{font:inherit;max-width:100%}
 #fileResult{font-weight:700;margin-top:12px}
+button{font:inherit;font-weight:700;background:var(--green);color:#fff;border:0;border-radius:8px;padding:11px 18px;margin:10px 0;cursor:pointer}button:disabled{opacity:.6}
+#receipt{background:#fff;color:var(--green);border:1px solid var(--green)}#code{display:block;font-size:22px;letter-spacing:3px;width:220px;padding:8px 10px;border:1px solid var(--muted);border-radius:8px}#message{font-weight:700;margin:12px 0}#message:empty{margin:0}
+:focus-visible{outline:3px solid #d99a00;outline-offset:2px}
+#result+.note{margin-top:18px}

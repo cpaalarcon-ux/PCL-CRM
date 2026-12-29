@@ -14,7 +14,7 @@ const sha=async b=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',b))].
 async function pdf(textLine='Signed letter',change=()=>{}){const d=await PDFLib.PDFDocument.create();d.addPage([300,300]).drawText(textLine);change(d);return new Uint8Array(await d.save());}
 
 test('a file that can run something or carry another file is refused as a final letter',async()=>{
- assert.deepEqual(await checkFinalPdf(await pdf(),PDFLib),{pages:1});
+ assert.deepEqual(await checkFinalPdf(await pdf(),PDFLib),{pages:1,signatures:0,covers_all:false});
  await assert.rejects(async()=>checkFinalPdf(await pdf('x',d=>d.addJavaScript('a','app.alert(1)')),PDFLib),/script, an attachment/);
  const attached=await PDFLib.PDFDocument.create();attached.addPage();await attached.attach(new Uint8Array([1,2,3]),'x.bin');
  await assert.rejects(async()=>checkFinalPdf(new Uint8Array(await attached.save()),PDFLib),/script, an attachment/);
@@ -114,7 +114,7 @@ test('official letters from draft to withdrawal',async t=>{
  await call('Manager','dispatch_status',{letter_id:L,dispatch_id:sent.dispatch_id,revision:'1',status:'Failed'});assert.equal((await call('Manager','list',{view:'failed'})).total,1);await denied('Assistant',L);
 
  // WhatsApp: an opt-in names one firm; an opt-out to one firm stops all.
- const wa=(who='Partner')=>send(who,{channel:'WhatsApp',destination:'+254 700 000 001'});await assert.rejects(()=>wa(),/no current WhatsApp opt-in/);
+ const wa=(who='Partner')=>send(who,{channel:'WhatsApp',destination:'+254 700 000 001',no_long_numbers:true});await assert.rejects(()=>wa(),/no current WhatsApp opt-in/);
  const consent=(kind,firm)=>call('Manager','consent',{phone:'+254 700 000 001',kind,firm_id:firm,method:'Signed form',given_on:today,evidence:'Form 12'});
  await consent('Opt-in',F2);await assert.rejects(()=>wa(),/no current WhatsApp opt-in/);await consent('Opt-in',F);await wa();
  await as('Outside',a=>lettersAction(tx,a,{action:'correspondence_consent',phone:'254700000001',kind:'Opt-out',method:'Phone call',given_on:today,evidence:'Call note'},{storage,site:SITE}));await assert.rejects(()=>wa(),/no current WhatsApp opt-in/);

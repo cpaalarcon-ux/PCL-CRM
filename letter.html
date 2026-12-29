@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer">
+<title>Open a letter</title><link rel="icon" type="image/png" href="assets/pcl-nexus-favicon.png"><link rel="stylesheet" href="verify.css"></head>
+<body><main>
+ <h1>Open your letter</h1>
+ <section id="result">
+  <form id="open"><label for="code">Access code</label><p id="hint">Enter the 8-digit code the firm gave you by phone.</p>
+   <input id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="12" aria-describedby="hint" required>
+   <button type="submit">Open letter</button></form>
+  <p id="message" role="status"></p>
+  <div id="done" hidden><button type="button" id="save">Download the letter</button>
+   <p><a id="check" href="verify">Check that this letter is genuine</a></p>
+   <button type="button" id="receipt">Confirm that I received it</button></div>
+ </section>
+ <p class="note">The firm never asks for a password, a PIN or a payment on this page. In doubt, call the firm on a number you already have.</p>
+</main><noscript><p>Turn on JavaScript to open this letter, or call the firm.</p></noscript>
+<script type="module" src="letter.mjs"></script></body></html>

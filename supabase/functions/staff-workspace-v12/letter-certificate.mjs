@@ -17,7 +17,7 @@ export function certificateRecord({letter,file,people,firm,issued_at,release}){
    {step:'Signed PDF uploaded',by:person(file.uploaded_by),at:file.uploaded_at},
    {step:'Letter issued and locked',by:person(letter.issued_by),at:issued_at},
   ],
-  signatory:person(letter.signatory_id),signed_on:letter.signed_on?String(letter.signed_on).slice(0,10):null,
+  signatory:person(letter.signatory_id),signing:file.checks?.signing||null,signed_on:letter.signed_on?String(letter.signed_on).slice(0,10):null,
   system:{name:'PCL Nexus',description:'The firm\'s practice management system: a web application with a PostgreSQL database and private file storage hosted by Supabase.',release:release||'not recorded',upload_device:file.device||'not recorded'},
  };
 }
@@ -39,7 +39,7 @@ export async function certificatePdf(c,{signatory,fault,exported_at,exported_by,
  para('This certificate covers the copy or printout of that file produced with it.');
  head('2. How the record was produced');
  for(const p of c.production)para(`${p.step}: ${who(p.by)}, ${p.at?when(p.at):'time not recorded'}.${p.note?' Reason recorded: '+p.note:''}`,{gap:2});
- y-=3;para(`Signatory of the letter: ${who(c.signatory)}.${c.signed_on?' Signed on '+day(c.signed_on)+'.':''}`);
+ y-=3;para(`Signatory of the letter: ${who(c.signatory)}.${c.signed_on?' Signed on '+day(c.signed_on)+'.':''}${c.signing?.method==='Digital certificate'?` Signed with a digital certificate (${c.signing.provider}); the signature covers the whole file.`:''}`);
  head('3. The system and device');
  para(`${c.system.name}. ${c.system.description} Release: ${c.system.release}.`);para(`Device used to upload the signed PDF, as its browser described itself: ${c.system.upload_device}.`);
  head('4. Statement of the responsible person');
