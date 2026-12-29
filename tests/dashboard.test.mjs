@@ -8,7 +8,7 @@ test('the Audit & assurance area uses its existing route, and a shared breadcrum
  const dash=readFileSync(root+'staff-dashboard.mjs','utf8'),html=readFileSync(root+'staff-pilot.html','utf8'),app=readFileSync(root+'staff-pilot.mjs','utf8'),ledger=readFileSync(root+'staff-ledger.mjs','utf8');
  const navSrc=readFileSync(root+'staff-nav.mjs','utf8');assert.match(navSrc,/view:'audit',title:AREA_NAMES\.audit,area:'audit'/);assert.match(navSrc,/audit:'Audit & Assurance'/);
  assert.match(html,/<nav id="crumbs"[^>]+aria-label="Breadcrumb"/);
- assert.match(app,/function paintCrumbs\(\)/);assert.match(app,/paintCrumbs\(\);\$\('#greeting'\)/);
+ assert.match(app,/function paintCrumbs\(\)/);assert.match(app,/paintCrumbs\(\);v6\.bind\(\)/);
  assert.match(ledger,/workspace-breadcrumb[^`]+Client accounting/);
  assert.match(app,/data-period="\$\{esc\(x\.period_id\|\|''\)\}"/);assert.match(app,/myReview==='journal'/);
 });

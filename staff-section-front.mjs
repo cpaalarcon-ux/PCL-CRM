@@ -48,6 +48,11 @@ const seen=(x,ctx)=>(!x.roles||x.roles.includes(ctx.role))&&!(x.right&&ctx.restr
 export function frontGroups(view,ctx){
  return (SECTION_FRONTS[view]?.groups||[]).map(([title,links])=>[title,links.filter(x=>seen(x,ctx))]).filter(([,links])=>links.length);
 }
+// The name of the list that is open, as the front page writes it. The page title, the trail and the front page always read the same.
+const OTHER_LISTS=Object.freeze({time:{'My HR':'My leave and attendance'}});
+export const listLabel=(view,tab)=>{const code=String(tab||'').split(' / ')[0];return (SECTION_FRONTS[view]?.groups||[]).flatMap(([,links])=>links).find(x=>x.tab===code)?.label||OTHER_LISTS[view]?.[code]||'';};
+// The top of a list page: the list's own name, the section's instructions behind the icon, one main button and a More menu.
+export function listFrame(view,tab,{title='',help,esc,...rest}){return pageFrame({title:listLabel(view,tab)||title,help:help||SECTION_FRONTS[view]?.help,esc,...rest});}
 export const hasFront=(view,role)=>Object.hasOwn(SECTION_FRONTS,view)&&!['INTERN','ADMIN'].includes(role);
 // The front page is the section's plain address. An address with a tab, a record or a client or project scope opens that list directly, so saved links keep working.
 export function isFront(route,hash,role){

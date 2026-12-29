@@ -58,7 +58,7 @@ test('the page paints the host after every render of the tab, for Managers and P
 test('names: the card menu says Set-up and opens the tab; the old seven-name window title is gone',()=>{
  const c=rd('staff-client-cards.mjs');assert.match(c,/data-client-open="\$\{id\}" data-client-tab="setup"`,'Set-up'\]/);assert.doesNotMatch(c,/Entity and activities/);
  assert.doesNotMatch(rd('staff-improvements.mjs'),/Client setup · activities, obligations & reporting/);
- assert.match(rd('staff-client-profile.mjs'),/'Continue set-up','primary'/);
+ assert.match(rd('staff-client-profile.mjs'),/primary:\{label:'Continue set-up'/);
 });
 
 test('presentation only: no new server action and nothing posts or approves',()=>{

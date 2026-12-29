@@ -40,7 +40,7 @@ test('a list becomes the place to return to; detail to detail keeps the original
  assert.equal(chooseReturn({currentHash:'#task=t1',currentIsDetail:true,carried:'#view=home',nextIsDetail:true}),'#view=home');
  assert.equal(chooseReturn({currentHash:'#task=t1',currentIsDetail:true,carried:'https://evil.example',nextIsDetail:true}),'');
  assert.equal(chooseReturn({currentHash:'#view=home',currentIsDetail:false,nextIsDetail:false}),'');
- assert.match(returnLabel('#view=home'),/Home/);assert.match(returnLabel('#project=p1'),/project/);assert.match(returnLabel('#view=clients'),/clients/);
+ assert.match(returnLabel('#view=home'),/Home/);assert.match(returnLabel('#project=p1'),/project/);assert.match(returnLabel('#view=clients'),/Clients/);
 });
 test('the saved list state survives a reload, is bounded, and tolerates broken storage',()=>{
  const mem=new Map(),storage={getItem:k=>mem.get(k)??null,setItem:(k,v)=>mem.set(k,v)},store=createReturnStore(storage,{max:3});

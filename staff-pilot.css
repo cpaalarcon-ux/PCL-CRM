@@ -1036,15 +1036,26 @@ body[data-page=projects] .workspace-context strong,body[data-page=clientfile] .w
 :is(.project-tabs,.client-profile .tabs,.audit-tabs,.ledger-tabs,.messenger-tabs){display:flex;flex-wrap:nowrap;gap:2px;border-bottom:1px solid var(--line);overflow-x:auto;padding:0}
 :is(.project-tabs,.client-profile .tabs,.audit-tabs,.ledger-tabs) button{flex:0 0 auto;background:none;border:0;border-bottom:3px solid transparent;border-radius:0;padding:10px 16px;color:#5d6d65;font-weight:600;white-space:nowrap;box-shadow:none}
 :is(.project-tabs,.client-profile .tabs,.audit-tabs,.ledger-tabs) button:is(.on,.active,.primary,[aria-selected=true],[aria-pressed=true],[aria-current]){background:none;color:var(--green);border-bottom-color:var(--green)}
-@media(max-width:1280px){.workspace-topbar{flex-wrap:wrap}.workspace-topbar .header-tools{flex:0 1 auto}}
 @media(max-width:760px){.workspace-topbar .workspace-search{flex:1 1 100%;max-width:none;order:3}.workspace-topbar .presence-hub{flex-wrap:wrap}.presence-more .page-more-body{left:0;right:auto}}
 .section-title{display:flex;align-items:center;gap:6px;min-width:0}.section-title>:first-child{margin:0}
 .subnav{display:flex;flex-wrap:wrap;gap:0 2px;margin:10px 0 16px;border-bottom:1px solid var(--line)}
 .subnav>button,.subnav>button.primary{background:none;border:0;border-bottom:3px solid transparent;border-radius:0;padding:10px 14px;color:#5d6d65;font-weight:600;box-shadow:none}
 .subnav>button:hover{color:var(--green)}.subnav>button:is(.primary,.active,.on,[aria-selected=true],[aria-pressed=true]){color:var(--green);border-bottom-color:var(--green)}
-.detail-return:has([data-area-back]){position:static;justify-content:flex-end;margin-top:-30px;pointer-events:none}.detail-return:has([data-area-back])>button{pointer-events:auto}
+/* One page layout (29 Dec 2026): the trail names every page, and Back always sits at its right end. The bar stays in view while the page scrolls. */
+.workspace-breadcrumb#crumbs{display:flex;flex-wrap:nowrap;align-items:center;gap:6px;min-height:24px;margin-right:230px}.workspace-breadcrumb#crumbs[hidden]{display:none}
+#crumbs>*{flex:0 0 auto}#crumbs>:is(a,span):not([aria-hidden]){flex:0 1 auto;min-width:3ch;max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.detail-return{justify-content:flex-end;margin-top:-30px;background:transparent;pointer-events:none}.detail-return>button{pointer-events:auto}
+.detail-return:not(.stuck) .workspace-header{display:none}.detail-return.has-header:not(.stuck){border-bottom-color:transparent}
+.detail-return.stuck{background:var(--bg);box-shadow:0 -24px 0 var(--bg);pointer-events:auto;flex-wrap:nowrap}.detail-return.stuck .workspace-header{order:-1;flex-wrap:nowrap}
+.page-head h1{min-width:0;overflow-wrap:anywhere}.page-head h2{margin:0;font-size:18px}.page-head h1 .badge{vertical-align:middle}
+.followup-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between}
+/* Set-up tools read as lists of links, like the front page of a section. */
+.client-tools-grid{padding:0}.client-tools-grid .actions{display:grid;gap:0}.client-tools-grid .actions button{width:100%;min-height:40px;padding:8px 4px;border:0;border-top:1px solid var(--line);border-radius:0;background:none;color:var(--green);font-weight:600;box-shadow:none}.client-tools-grid .actions button:hover{text-decoration:underline}
 .workspace-topbar .workspace-search{min-width:300px}.workspace-topbar .firm-picker{flex:0 1 210px;font-size:0;gap:0}.workspace-topbar .firm-picker select{font-size:13px}.workspace-topbar .header-tools{flex:0 0 auto;flex-wrap:nowrap;gap:8px}.workspace-topbar #account>span{max-width:130px;overflow:hidden;text-overflow:ellipsis}
-@media(max-width:1280px){.workspace-topbar .header-tools{flex-wrap:wrap}}@media(max-width:760px){.workspace-topbar .workspace-search{min-width:0}.detail-return:has([data-area-back]){margin-top:0;justify-content:flex-start}}
+@media(max-width:1500px){.workspace-topbar{gap:8px;padding-inline:20px}.workspace-topbar .workspace-search{min-width:160px}.workspace-topbar .firm-picker{flex:0 1 150px;min-width:110px}.workspace-topbar #account>span{max-width:90px}}
+@media(max-width:1360px){.workspace-topbar #account>span{display:none}}
+@media(max-width:1240px){.workspace-topbar{flex-wrap:wrap}.workspace-topbar .header-tools{flex:0 1 auto;flex-wrap:wrap}}
+@media(max-width:760px){.workspace-topbar .workspace-search{min-width:0}.workspace-breadcrumb#crumbs{margin-right:0;flex-wrap:wrap}.detail-return{margin-top:0;justify-content:flex-start}.detail-return.stuck .workspace-header{order:0}}
 .pcl-tab{flex:0 0 auto}.workspace-topbar .search-all{width:40px;padding:0;font-size:20px;line-height:1}
 .release-bar{position:fixed;z-index:60;right:18px;bottom:18px;display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;max-width:min(560px,calc(100vw - 36px));padding:12px 16px;border:1px solid var(--line);border-left:4px solid var(--green);border-radius:10px;background:#fff;box-shadow:0 10px 30px rgba(15,23,42,.22)}.release-bar p{flex:1 1 240px;margin:0}
 @media(max-width:760px){.workspace-topbar #account>span{display:none}}

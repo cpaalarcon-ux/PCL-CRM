@@ -18,8 +18,8 @@ export function returnLabel(hash){
  if(h.startsWith('#project='))return 'Back to the project';
  if(h.startsWith('#task='))return 'Back to the task';
  if(h.startsWith('#client='))return 'Back to the client';
- if(h==='#view=clients')return 'Back to clients';
- if(h==='#view=projects')return 'Back to projects & tasks';
+ if(h==='#view=clients')return 'Back to Clients';
+ if(h==='#view=projects')return 'Back to Projects & Tasks';
  return 'Back to the list';
 }
 // A list screen becomes a "from" only when the person is going deeper; detail to detail keeps the original place.

@@ -25,6 +25,6 @@ test('top bar and Home: no All areas grid, Calendar on Home, Continue setup on C
  const html=rd('staff-pilot.html'),app=rd('staff-pilot.mjs');
  assert.doesNotMatch(html,/data-suite="tools-calendar"|data-suite="roll-continue"/,'not on the top bar any more');
  assert.match(app,/<div class="actions home-tools"><button type="button" data-suite="tools-calendar">Calendar<\/button><\/div>/);
- assert.match(app,/<h2>Set-up tools<\/h2><div class="actions"><button type="button" data-suite="roll-continue">Continue setup<\/button><\/div>/);
+ assert.match(app,/listFrame\('clients','tools',\{esc,primary:\{label:'Continue setup',data:\{'data-suite':'roll-continue'\}\}/);
  assert.match(app,/\$\('#areasLauncher'\)\.hidden=true;/);assert.match(app,/\$\('#areasHome'\)\.hidden=true;/);
 });

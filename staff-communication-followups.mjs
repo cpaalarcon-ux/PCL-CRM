@@ -75,9 +75,8 @@ export function createFollowupsUI({esc,request,firm,scope=()=>null,today,openTas
  }
  function view(){
   queueMicrotask(()=>void refresh(document.querySelector('#communicationFollowups'),true));
-  return `<section id="communicationFollowups" aria-labelledby="followupHeading">
-   <div class="section-head"><h3 id="followupHeading">My Follow-ups</h3><button type="button" data-followup-action="refresh">Refresh</button></div>
-   <div class="actions followup-filters" role="group" aria-label="Follow-up views" data-followup-filters></div>
+  return `<section id="communicationFollowups" aria-label="My follow-ups">
+   <div class="followup-bar"><div class="actions followup-filters" role="group" aria-label="Follow-up views" data-followup-filters></div><button type="button" data-followup-action="refresh">Refresh</button></div>
    <p role="status" data-followup-status>Loading follow-ups…</p><ul class="followup-items" data-followup-items></ul></section>`;
  }
  document.addEventListener('click',async event=>{

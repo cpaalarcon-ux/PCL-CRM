@@ -13,7 +13,7 @@ test('the Work page has one main button and one More menu, with the same permiss
 });
 
 test('a project page keeps one main button, its other actions under More, and its tabs straight under the title',()=>{
- assert.match(v6,/pageFrame\(\{crumbs:/);assert.match(v6,/const activate=leader\(\)&&p\.status==='Draft'/);
+ assert.match(v6,/pageFrame\(\{title:p\.project_name/);assert.match(v6,/const activate=leader\(\)&&p\.status==='Draft'/);
  assert.match(v6,/label:'Period pack',data:\{'data-pack':'project'/);assert.match(v6,/label:'Generate due tasks'/);
  assert.match(v6,/tone:'bad',text:`Onboarding hold since/,'a hold is always in view');
 });

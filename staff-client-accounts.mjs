@@ -1,5 +1,6 @@
 // Client accounts: what each client owes each firm, money received, tax withheld, and requests a Partner decides.
 // The server repeats every check; this file only helps the person fill the forms in.
+import {listFrame} from './staff-section-front.mjs?v=20261228-v1';
 const round=n=>Math.round((Number(n)+Number.EPSILON)*100)/100;
 export const METHODS=['Cash','M-Pesa','Bank','Cheque','Card','Other'];
 export const EVIDENCE=['M-Pesa reference','Cheque number','Bank transfer reference','Cash receipt number','Upload document'];
@@ -43,7 +44,7 @@ export function createClientAccountsUI({ctx,financeForm,button,val,money,table,a
  function html(header){
   const st=listState(),r=st.result,w=st.waiting,rows=w?requestRows(w):[];
   const range=r?.rows.length?`${r.page*r.page_size+1}–${r.page*r.page_size+r.rows.length}`:'0';
-  return `<section class="card finance-area" data-client-accounts><div class="section-head"><div><h2>Finance &amp; Billing</h2><p class="muted">KES · ${st.firm?esc(firmName(st.firm)):'All firms you can see'}</p></div>${financeWrite()?button('acct-receive','+ Receive money','','class="primary"'):''}</div>${header}
+  return `<section class="card finance-area" data-client-accounts>${listFrame('finance','Client accounts',{esc,summary:`KES · ${st.firm?firmName(st.firm):'All firms you can see'}`,primaryHtml:financeWrite()?button('acct-receive','+ Receive money','','class="primary"'):''})}${header}
    ${rows.length?`<details class="settings-fold section-space" open><summary>Waiting for approval (${rows.length})</summary>${table(['Request','Client / firm','Amount','Reason','Action'],rows)}</details>`:''}
    <form class="filters" data-account-search><label>Search client<input type="search" name="query" value="${esc(st.query)}" maxlength="150" placeholder="Client or firm"></label><label>Show<select name="show">${SHOW.map(x=>`<option${x===st.show?' selected':''}>${x}</option>`).join('')}</select></label><button type="submit">Search</button></form>
    ${st.error?`<p role="alert">${esc(st.error)}</p>${button('acct-retry','Retry')}`:!r?'<p role="status">Loading client accounts…</p>':r.rows.length?`<details class="settings-fold section-space" open><summary>Client accounts</summary>`+table(['Client / firm','Open invoices','Overdue','Not yet due','Unused credit','Net amount due',''],[...r.rows.map(x=>[`<b>${esc(x.company_name)}</b><small>${esc(x.firm_code)}</small>`,`${money(x.open)}<small>${x.open_count} invoice${x.open_count===1?'':'s'}</small>`,Number(x.overdue)>0?`<span class="overdue-text">${money(x.overdue)}</span>`:money(0),money(x.not_yet_due),money(x.unused_credit),Number(x.net_due)<0?`${money(-x.net_due)}<small>Credit available</small>`:`<b>${money(x.net_due)}</b>`,button('acct-open','Open',x.client_id,`data-firm="${esc(x.firm_id)}"`)]),

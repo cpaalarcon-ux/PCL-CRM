@@ -1,5 +1,6 @@
 // Finance & Billing: Dashboard, Debt collection, Reports and Previous system. Billing settings is drawn here too and opens from Settings.
 // Every figure comes from the server, from the same balances as the client accounts. This file shows them and helps the person act on them.
+import {listFrame} from './staff-section-front.mjs?v=20261228-v1';
 import {METHODS,EVIDENCE,EVIDENCE_FOR,netLabel} from './staff-client-accounts.mjs?v=20261227-followup';
 export const OFFICE_TABS=['Dashboard','Debt collection','Reports','Previous system'];
 // Which filters each report uses. A filter that would change nothing is not shown.
@@ -44,7 +45,7 @@ export function createBillingOfficeUI({ctx,financeForm,button,val,money,table,ar
 
  function html(tab,header,title='Finance & Billing'){
   const st=stateOf(tab),r=st.result,body={Dashboard:dashboard,'Debt collection':collection,Reports:reports,'Previous system':previous,'Billing settings':settings}[tab];
-  return `<section class="card finance-area" data-billing-office="${esc(tab)}"><div class="section-head"><div><h2>${esc(title)}</h2>${tab==='Billing settings'?'':`<p class="muted">KES · ${st.firm?esc(firmName(st.firm)):'All firms you can see'}</p>`}</div></div>${header}${tab==='Debt collection'?collectionFilters(r):tab==='Reports'?reportFilters():tab==='Previous system'?priorFilters():''}
+  return `<section class="card finance-area" data-billing-office="${esc(tab)}">${tab==='Billing settings'?`<div class="section-head"><h2>${esc(title)}</h2></div>`:listFrame('finance',tab,{esc,summary:`KES · ${st.firm?firmName(st.firm):'All firms you can see'}`})}${header}${tab==='Debt collection'?collectionFilters(r):tab==='Reports'?reportFilters():tab==='Previous system'?priorFilters():''}
    ${st.error?`<p role="alert">${esc(st.error)}</p>${button('bill-retry','Retry',tab)}`:r?body(r):'<p role="status">Loading…</p>'}</section>`;
  }
  // The same screen, opened from Settings > Billing & rates.

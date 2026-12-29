@@ -111,7 +111,7 @@ test('Configure this setting: statutory blockers name the setting, and the retur
  const bar=F.returnBar({label:'the statutory file',where:'Settings → Services & file layouts'});assert.match(bar,/id="configureReturn"/);assert.match(bar,/data-suite="configure-return"/);assert.match(bar,/Return to the statutory file/);assert.equal(F.returnBar(null),'');
  assert.match(rd(fx+'statutory-file-rules.mjs'),/Settings, Services & file layouts/);
  const suite=rd('staff-suite.mjs'),pilot=rd('staff-pilot.mjs');
- assert.match(suite,/createSettingsFrameUI\(\{\.\.\.ctx,setSettingsTab/);assert.match(suite,/if\(frame\.open\(\)\)return frame\.bar\(\)\+frame\.page\(\)/);assert.match(suite,/await frame\.handle\(action,id\)/);assert.match(rd('staff-my-approvals.mjs'),/btn\('settings-activity'/,'the checks and recent changes open from Home, My approvals');
+ assert.match(suite,/createSettingsFrameUI\(\{\.\.\.ctx,setSettingsTab/);assert.match(suite,/if\(frame\.open\(\)\)return head\+frame\.bar\(\)\+frame\.page\(\)/);assert.match(suite,/await frame\.handle\(action,id\)/);assert.match(rd('staff-my-approvals.mjs'),/btn\('settings-activity'/,'the checks and recent changes open from Home, My approvals');
  assert.match(pilot,/navigate:\(next,tab\)=>tab\?moveWorkspace\(/);assert.match(pilot,/goHash:h=>/);assert.match(pilot,/currentHash:\(\)=>location\.hash/);
  assert.match(rd('staff-settings-frame.mjs'),/ctx\.goHash\(h\|\|'#view=home'\)/);assert.match(rd('staff-settings-frame.mjs'),/await ctx\.navigate\('firms'\)/);
 });
