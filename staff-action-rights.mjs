@@ -27,6 +27,7 @@ const groups=[
  ['billingsetup','billing_wip','Billing settings',leaders,{view:['billing_settings'],edit:['billing_account_add','billing_account_state']},{edit:partner}],
  ['pettycash','billing_wip','Petty cash and firm costs',leaders,{view:['petty_cash_overview'],create:['petty_cash_float_open','firm_expense_add','petty_cash_topup_request','petty_cash_count_add'],approve:['firm_expense_decide','petty_cash_topup_decide'],reverse:['firm_expense_reverse'],close:['petty_cash_float_close']},{approve:partner,close:partner}],
  ['priorbilling','billing_wip','Billing from the previous system',leaders,{view:['prior_billing_batches','prior_billing_client','prior_billing_pdf','prior_billing_list','billing_prior_accounts','billing_prior_compare'],create:['prior_billing_stage','prior_receipt_add','billing_prior_correct','billing_prior_reconcile','billing_prior_reopen'],approve:['prior_billing_decide'],reverse:['prior_receipt_reverse']},{approve:['PARTNER']}],
+ ['paymentref','billing_wip','Payment references from the previous system',leaders,{view:['payment_ref_list','payment_ref_read','payment_ref_notices'],export:['payment_ref_export'],create:['payment_ref_template','payment_ref_upload'],edit:['payment_ref_correct'],notify:['payment_ref_notice_options','payment_ref_notice_schedule','payment_ref_notice_decide']}],
  ['journal','projects','Journals and opening balances',staff,{
   view:['month_journals_read','month_pack_read','ledger_journal_read','ledger_account_read','ledger_year_close_read','record_comment_list'],
   create:['ledger_journal_save','ledger_year_close_prepare','record_comment_add','ledger_opening_propose','ledger_import_commit','ledger_generate_sources','month_journals_draft','ledger_period_import_create','ledger_payroll_create','ledger_payroll_journal_create','ledger_depreciation_create','ledger_stock_propose','ledger_withholding_create','ledger_tax_transfer_create','ledger_tax_penalty_create','ledger_supplier_build'],
@@ -132,7 +133,7 @@ const operationOf=action=>{
 const captions={
  view:'View',export:'Download',create:'Create / record',edit:'Edit',submit:'Submit',review:'Check / return',post:'Post / activate',approve:'Approve',
  void:'Void',etims:'Record eTIMS reference',reset:'Reset to draft',writeoff:'Write off a balance',apply:'Apply advance',reverse:'Reverse',move:'Refund / transfer',
- send:'Record sending',directory:'Keep the third-party directory',
+ notify:'Schedule messages to clients',send:'Record sending',directory:'Keep the third-party directory',
  generate:'Generate invoice drafts',grant:'Grant / revoke',manage:'Manage groups',group:'Create and manage chat groups',setup:'Issue setup link',connect:'Connect accounts',
 };
 
