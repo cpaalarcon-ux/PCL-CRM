@@ -2,7 +2,7 @@
 // in the sales they determined, tick what informed them and send them to another person. Withholding certificates are entered on the second tab and can be counted as sales
 // once. The server and the database hold every rule.
 import {pageFrame} from './staff-page-frame.mjs?v=20261227-r3';
-import {monthName,dayName} from './staff-month-work.mjs?v=20270305-month-v11&pf=1';
+import {monthName,dayName} from './staff-month-work.mjs?v=20270319-month-v12&pf=1';
 const HELP={title:'How to key in the sales',steps:['Choose the date up to which you know the sales. The figure always runs from the first day of the month.',
  'The last figure is filled in, already net of credit notes. Enter what was sold and what was credited since then. You can also type the determined sales yourself: Nexus shows the reviewer any difference.',
  'For a contractor or a professional, enter the withholding certificates first. A certificate with no eTIMS invoice can be ticked here, and it counts once.',

@@ -59,3 +59,9 @@ test('wiring: every action has a right, the twin files are the same, and the pag
  const actions=[...new Set(src.match(/const ACTIONS=\[([^\]]+)\]/)[1].match(/prefiling_\w+/g))],rights=rd('staff-action-rights.mjs');assert.equal(actions.length,17);for(const a of actions)assert.ok(rights.includes(`'${a}'`),a);
  assert.match(rd(fn+'index.ts'),/prefilingAction\(tx,a,p/);assert.match(rd('staff-pilot.mjs'),/data-before-filing/);assert.match(rd('staff-month-work.mjs'),/data-mw-prefiling/);
 });
+
+test('bulk approval holds back a payroll with casual workers from before the rule, or with a worker to check',async()=>{
+ const {heldReasons}=await import('../supabase/functions/staff-workspace-v12/catch-up-rules.mjs'),pay=e=>heldReasons({kind:'Payroll',payload:{calculated:[{}],employees:[{employment_type:'Casual',...e}]}});
+ const ok={casual_status:'True casual',nssf_applies:false,shif_applies:true};
+ assert.deepEqual(pay(ok),[]);assert.match(pay({}).join(),/before the rule for casual workers changed/);assert.match(pay({...ok,casual_review:'Third month in a row'}).join(),/needs a Manager/);
+});

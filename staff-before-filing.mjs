@@ -1,7 +1,7 @@
 // Before filing (screen): the nine checks of one client's year before its income tax return is filed, with the copy sheet for KRA's company return, the expenses that are
 // added back and the payroll deductions due and paid. The server reads the records; this page changes no purchase, files nothing and never writes into KRA's file.
 import {pageFrame} from './staff-page-frame.mjs?v=20261227-r3';
-import {monthName,dayName} from './staff-month-work.mjs?v=20270305-month-v11&pf=1';
+import {monthName,dayName} from './staff-month-work.mjs?v=20270305-month-v12&pf=1';
 const HELP={title:'How to check a year before filing',steps:['Choose the client and the financial year. The nine checks show what is done and what is still needed.',
  'Under Expenses without eTIMS, compare the recorded purchases with the client\'s own eTIMS export. From 2026 a line with no eTIMS support is added back in the tax computation. The return is not held.',
  'Under KRA return, copy the figures into KRA\'s own file, or type the figures of the draft return to see the differences.',

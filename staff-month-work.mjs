@@ -89,7 +89,7 @@ export function createMonthWorkUI(ctx){
   const r=st.read,alerts=[];
   if(r.exceptions.length)alerts.push({tone:'bad',text:'Late: '+r.exceptions.map(e=>`${e.client_name} ${monthName(e.month_start)} (${e.flag.toLowerCase()})`).join('; ')});
   if((r.not_opened||[]).length)alerts.push({tone:'wait',text:'Not opened this month: '+r.not_opened.map(g=>`${g.client_name}. ${g.reason}`).join(' ')});
-  modal('Monthly work',pageFrame({title:st.projectId?projectName(st.projectId):'Monthly work',help:HELP,alerts,esc,primary:st.projectId&&lead(r)?{label:'Open a month',data:{'data-mw-open':'1'}}:null,more:[{label:'Record no transactions',data:{'data-mw-nothing':'1'}},{label:'Before filing: check a year',data:{'data-mw-prefiling':'1'}}],
+  modal('Monthly work',pageFrame({title:st.projectId?projectName(st.projectId):'Monthly work',help:HELP,alerts,esc,primary:st.projectId&&lead(r)?{label:'Open a month',data:{'data-mw-open':'1'}}:null,more:[{label:'Record no transactions',data:{'data-mw-nothing':'1'}},{label:'Catch up a year for many clients',data:{'data-mw-catchup':'1'}},{label:'Before filing: check a year',data:{'data-mw-prefiling':'1'}}],
    tabs:{active:st.tab,attribute:'data-mw-tab',panel:'mwPane',tabs:[{code:'tasks',label:'Tasks',count:0},{code:'items',label:'Exceptions',count:r.months.filter(m=>!m.closed).reduce((n,m)=>n+Number(m.exceptions||0),0)},{code:'control',label:'Control centre',count:0}]}})+`<div id="mwPane" role="tabpanel">${st.tab==='control'?controlPane(r):st.tab==='items'?itemsPane(r):tasksPane(r)}</div>`,null,null,{refreshWorkspace:false});wire();
  }
  async function load(){st.read=await request({action:'month_work_read',project_id:st.projectId});st.checks={};if(st.tab==='control')await loadControl();else if(st.tab==='items')await loadItems();else{paint();const first=st.projectId&&st.read.months.find(m=>!m.closed);if(first)await loadCheck(first.work_period_id);}}
@@ -128,7 +128,7 @@ export function createMonthWorkUI(ctx){
     async f=>request({action:'month_work_open',project_id,month:f.get('month'),preparer_id:f.get('preparer_id')}),load,{refreshWorkspace:false,successMessage:'The month is open.'});});
   click('tab',code=>{if(code==='control')return void loadControl();if(code==='items')return void loadItems();st.tab='tasks';paint();});
   click('etims',id=>void ctx.openEtims(id));
-  click('sales',key=>{const [project,month,ends]=key.split('|');void ctx.openSales(project,month,ends);});click('nothing',()=>void ctx.openNoActivity());click('prefiling',()=>void ctx.openBeforeFiling());
+  click('sales',key=>{const [project,month,ends]=key.split('|');void ctx.openSales(project,month,ends);});click('nothing',()=>void ctx.openNoActivity());click('catchup',()=>void ctx.openCatchUp());click('prefiling',()=>void ctx.openBeforeFiling());
   click('journals',key=>{const [project,month]=key.split('|');void ctx.openJournals(project,month);});
   click('control',key=>void loadControl(key));click('items',id=>void loadItems(id));click('show',v=>{st.show=v;paint();});
   each('[data-mw-items-pick]',s=>s.onchange=()=>void loadItems(s.value));

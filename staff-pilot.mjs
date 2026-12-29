@@ -35,11 +35,12 @@ import {applyItemViews,bindItemViews,loadViewMode,viewSwitch} from './staff-item
 import {bankRemovalHtml,isConnectionDrop,connectionDropMessage,alreadyImportedNote} from './staff-upload-retry.mjs?v=20261119-upload-v1';
 import {createOnboardingBatchUI} from './staff-onboarding-batch.mjs?v=20261214-ob-v1&pf=1';
 import {createSetupPipelineUI} from './staff-setup-pipeline.mjs?v=20261125-pipe-v1';
-import {createMonthWorkUI} from './staff-month-work.mjs?v=20270305-month-v11&pf=1';
-import {createMonthJournalsUI} from './staff-month-journals.mjs?v=20270305-v4&pf=1';
-import {createSalesEntryUI} from './staff-sales-entry.mjs?v=20270305-v1&pf=1';
+import {createMonthWorkUI} from './staff-month-work.mjs?v=20270319-month-v12&pf=1';
+import {createMonthJournalsUI} from './staff-month-journals.mjs?v=20270319-v5&pf=1';
+import {createSalesEntryUI} from './staff-sales-entry.mjs?v=20270319-v2&pf=1';
+import {createNoActivityUI} from './staff-no-activity.mjs?v=20270319-v2&pf=1';
+import {createCatchUpUI} from './staff-catch-up.mjs?v=20270319-v1';
 import {createBeforeFilingUI} from './staff-before-filing.mjs?v=20270320-v1';
-import {createNoActivityUI} from './staff-no-activity.mjs?v=20270305-v1&pf=1';
 import {createEtimsWeekUI} from './staff-etims-week.mjs?v=20270301-v3';
 import {createImprovementUI} from './staff-improvements.mjs?v=20261119-drafts2-v1&nostock=20261211&itax=1&returns=1&addr=1&onb=20261209-onb&screen=20261211-v1&team=20261212-v2&bulk=20261126-v1&names=20261127-v1&min=20261127-v1&screen=20261127-v1&ready=20261127-v1&charts=20261128-v1&letters=20261128-v1&ops=20261128-v1&run=20261128-v3&batch=20261128-v1&accept=20261128-v1&glance=20261130-v5&setup=20261130-v2&clientqueue=20261130-v1&subopt=20261130-v2&listtransfer=2&setupassignments=1&intake=1&activity-review=1&readiness=1&monthly-tax=1&self-approval=1&provisional=1&onboarding-match=1&track=1&groups=1&itaxarea=1&stock=1&approval-evidence=1';
 import {createProcedureUI} from './staff-procedures.mjs?v=20261121-folder-v1&oi=20270227&contacts=1&pf=1';
@@ -1535,13 +1536,14 @@ const workQueue=createWorkQueueUI({$,esc,form,modal,request,notice,shortDate,dat
 const onboardingBatches=createOnboardingBatchUI({esc,modal,request,form,field,options,notice,data:()=>data});
 const workPage=createWorkPageUI({esc,request,notice,modal,form,render:()=>{if(data&&view==='projects'&&!currentRoute().id){syncTabAddress();render();}},me:()=>data.me,snapshot:()=>data,openTask:id=>navigateWorkspace('task',id),document});
 const setupPipeline=createSetupPipelineUI({esc,modal,request});
-const monthWork=createMonthWorkUI({esc,modal,request,notice,form,field,select,projectName,assistants:()=>(data.staff||[]).filter(x=>x.category_code==='ASSISTANT'&&x.access_status==='Active'),openEtims:id=>etimsWeek.open(id).catch(e=>notice(e.message||'The eTIMS update could not be loaded.',true)),openJournals:(id,month)=>monthJournals.open(id,month).catch(e=>notice(e.message||'The journals could not be loaded.',true)),openSales,openBeforeFiling:()=>beforeFiling.open().catch(e=>notice(e.message||'The checks could not be loaded.',true)),openNoActivity:()=>noActivity.open().catch(e=>notice(e.message||'The page could not be loaded.',true))});
+const monthWork=createMonthWorkUI({esc,modal,request,notice,form,field,select,projectName,assistants:()=>(data.staff||[]).filter(x=>x.category_code==='ASSISTANT'&&x.access_status==='Active'),openEtims:id=>etimsWeek.open(id).catch(e=>notice(e.message||'The eTIMS update could not be loaded.',true)),openJournals:(id,month)=>monthJournals.open(id,month).catch(e=>notice(e.message||'The journals could not be loaded.',true)),openSales,openNoActivity:()=>noActivity.open().catch(e=>notice(e.message||'The page could not be loaded.',true)),openBeforeFiling:()=>beforeFiling.open().catch(e=>notice(e.message||'The checks could not be loaded.',true)),openCatchUp:()=>catchUp.open().catch(e=>notice(e.message||'The page could not be loaded.',true))});
 const salesEntry=createSalesEntryUI({esc,modal,request,notice,openMonth:id=>monthWork.open(id),openSummary:(id,summary)=>v6.openPeriodImport(id,summary).catch(e=>notice(e.message||'The summary could not be opened.',true))});
 function openSales(id,month,ends){return salesEntry.open(id,month||today().slice(0,7),ends).catch(e=>notice(e.message||'The sales could not be loaded.',true));}
 const beforeFiling=createBeforeFilingUI({esc,modal,request,notice,openMonth:id=>monthWork.open(id)});
 document.addEventListener('click',e=>{const b=e.target.closest('[data-before-filing]');if(b){const [project,ends]=b.dataset.beforeFiling.split('|');void beforeFiling.open(project,ends).catch(x=>notice(x.message||'The checks could not be loaded.',true));}});
 const noActivity=createNoActivityUI({esc,modal,request,notice,openMonth:id=>monthWork.open(id)});
 const monthJournals=createMonthJournalsUI({esc,modal,request,notice,openMonth:id=>monthWork.open(id),openJournal:(project,period,id)=>v6.openJournal(project,period,id).catch(e=>notice(e.message||'The journal could not be opened.',true))});
+const catchUp=createCatchUpUI({esc,modal,request,notice,openMonth:id=>monthWork.open(id),openSummary:(id,summary)=>v6.openPeriodImport(id,summary).catch(e=>notice(e.message||'The summary could not be opened.',true)),openJournals:(id,month)=>monthJournals.open(id,month).catch(e=>notice(e.message||'The journals could not be loaded.',true))});
 const etimsWeek=createEtimsWeekUI({esc,modal,request,notice,document,importWorkbook:(id,settings)=>v6.importWorkbook(id,settings),openMonth:id=>monthWork.open(id)});
 // Screens that used to be windows and are now pages of their section (staff-tool-pages.mjs). Declared before the modules that draw on them.
 const toolPages=createToolPages({esc,modal,role:()=>data?.me.category_code,route:()=>currentRoute(),hash:()=>activeWorkspaceHash,canOpen:view=>canOpenWorkspace(view),move:hash=>moveWorkspace(hash),onTitle:()=>paintCrumbs(),
