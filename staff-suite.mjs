@@ -182,7 +182,7 @@ export function createSuiteUI(ctx){
  let taxArea=null,taxAreaLoad=null;
  function prepareTaxArea(){
   if(taxArea)return Promise.resolve(taxArea);
-  taxAreaLoad??=import('./staff-tax-area.mjs?v=20261217-taxarea-v13').then(({createTaxAreaUI})=>{
+  taxAreaLoad??=import('./staff-tax-area.mjs?v=20261217-taxarea-v14').then(({createTaxAreaUI})=>{
    taxArea=createTaxAreaUI({
     request,esc,button,clientOptions,firm:ctx.firm,onRouteChange:state=>{ctx.saveTaxLocation?.(state);showTaxPane(state.tab,true);},
     canPrepare:()=>d().me.category_code!=='INTERN',canAmend:leader,

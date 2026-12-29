@@ -222,6 +222,13 @@ export function payrollMonths(facts,from,to){
 }
 
 // window: {basis,starts_on,ends_on,as_of,ytd_starts_on,fy_ends_on}. as_of is the last day covered (the period end, or an earlier day while it is still running).
+// VAT withheld from suppliers (account 21030), by payment month: the month of the last day, the year to date and everything still owed to KRA. Null when the client withholds none.
+export function withheldFromSuppliers(facts,w){
+ const x=facts.whtvat;if(!x)return null;
+ const month=w.as_of.slice(0,7),from=w.ytd_starts_on.slice(0,7),part=(list,key,ok)=>kes(list.filter(r=>ok(r.month)).reduce((n,r)=>n+cents(r[key]),0)),is=m=>m===month,ytd=m=>m>=from,all=()=>true;
+ const both=ok=>({withheld:part(x.held,'withheld',ok),remitted:part(x.remitted,'amount',ok)}),now=both(is),year=both(ytd),total=both(all);
+ return {month:{...now,balance:kes(cents(now.withheld)-cents(now.remitted))},ytd:{...year,balance:kes(cents(total.withheld)-cents(total.remitted))},open:Number(x.open||0)};
+}
 export function buildModel({client,firm,window:w,facts,checks=[]}){
  const now=periodFigures(facts,w.starts_on,w.as_of),ytd=periodFigures(facts,w.ytd_starts_on,w.as_of),pw=previousWindow(w),prev=pw?periodFigures(facts,pw.from,pw.to):null;
  const company=/company|limited|ltd|branch/i.test(String(client.legal_form||'')),owners=/partner|proprietor|individual/i.test(String(client.legal_form||''));
@@ -238,6 +245,8 @@ export function buildModel({client,firm,window:w,facts,checks=[]}){
  if(now.part)reasons.push('It covers part of a month, so sales come from reviewed weekly updates that are not yet in the ledger.');
  if(uncovered.length)reasons.push(`No reviewed sales for ${uncovered.join(', ')}.`);
  if(facts.waiting)reasons.push(`${facts.waiting} purchase or expense invoice(s) are not posted yet, so costs and input VAT may be incomplete.`);
+ const wht_vat=withheldFromSuppliers(facts,w);
+ if(wht_vat?.open)reasons.push(`${wht_vat.open} withholding VAT line(s) are not matched to a purchase yet, so VAT withheld from suppliers may be incomplete.`);
  if(open.length)reasons.push('Some report checks are open.');
  if(now.gross===null||ytd.gross===null)reasons.push('Stock is not counted at the end of the dates, so gross profit, profit and tax are not available.');
  const money=n=>Number(n).toLocaleString('en-KE',{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -246,7 +255,7 @@ export function buildModel({client,firm,window:w,facts,checks=[]}){
  if(differences.length)reasons.push('Filed returns differ from the ledger. '+differences.join(' '));
  return {version:CTR_VERSION,client:{name:client.name,pin:client.pin||null,legal_form:client.legal_form||null},firm:firm||'',window:w,
   now,ytd,previous:prev,tax_basis,profit:{now:profitColumn(now,{basis:tax_basis}),previous:prev&&profitColumn(prev,{basis:tax_basis}),ytd:profitColumn(ytd,{basis:tax_basis})},
-  vat,payroll,vat_ledger:kes(cents(balance(['21000','21020','10160','10170']))+vat.reduce((n,v)=>n+cents(v.unposted),0)),vat_unposted:vat.some(v=>cents(v.unposted)!==0),unposted_months:unposted,waiting:Number(facts.waiting||0),wht_held:balance(['21606']),
+  vat,payroll,vat_ledger:kes(cents(balance(['21000','21020','10160','10170']))+vat.reduce((n,v)=>n+cents(v.unposted),0)),vat_unposted:vat.some(v=>cents(v.unposted)!==0),unposted_months:unposted,waiting:Number(facts.waiting||0),wht_held:balance(['21606']),...(wht_vat?{wht_vat}:{}),
   uncovered,open_checks:open,provisional:reasons.length>0,provisional_reasons:reasons,differences,
   notes:[...new Set([...now.notes,...ytd.notes.map(n=>now.notes.includes(n)?n:'Year to date: '+n)])]};
 }
@@ -273,7 +282,7 @@ export function layout(m){
  const line=(label,key,total)=>row(label,['',num(P.now[key]),P.previous?num(P.previous[key]):'',P.previous&&P.now[key]!==null&&P.previous[key]!==null?num(minus(P.now[key],P.previous[key])):'',num(P.ytd[key])],total);
  const taxLabel={posted:'Less income tax provision',estimate:'Less income tax, estimated at 30%',owners:'Income tax, charged on the owners',none:'Income tax, not worked out'}[m.tax_basis];
  const taxRow=['owners','none'].includes(m.tax_basis)?row(taxLabel,['','n.a.','','','n.a.']):line(taxLabel,'tax');
- const V=m.vat,v=V.at(-1),vs=k=>add(V.map(x=>x[k])),two=(label,k,total)=>row(label,[num(v[k]),num(vs(k)),'','',''],total);
+ const V=m.vat,v=V.at(-1),vs=k=>add(V.map(x=>x[k])),two=(label,k,total)=>row(label,[num(v[k]),num(vs(k)),'','',''],total),held=(label,k,total)=>row(label,[num(m.wht_vat.month[k]),num(m.wht_vat.ytd[k]),'','',''],total);
  const pr=m.payroll,last=pr.at(-1),paySum=(i,k)=>add(pr.map(x=>x[i][k])),all=(list,k)=>add(list.map(x=>x[k]));
  const record=V.map((x,i)=>{const list=pr[i].filter(p=>p.tracked),n=list.length,f=list.filter(p=>p.filed_ok).length,d=list.filter(p=>p.paid_ok).length;
   return row(showMonth(x.month),[tick(x.filed,x.filed_ok),tick(x.paid_text,x.paid_ok),n?tick(`${f} of ${n}`,f===n):'',n?tick(`${d} of ${n}`,d===n):'',num(add([x.balance,...pr[i].map(p=>p.balance)]))]);});
@@ -292,11 +301,12 @@ export function layout(m){
    {no:'03',title:'Profit and tax',heads:['',`Selected ${word}`,'Previous period','Change','Year to date'],rows:[line('Gross profit','gross'),line('Add other income','other_income'),line('Less total expenditure','expenses'),line('Profit before tax','before_tax',true),taxRow,
     line(m.tax_basis==='owners'?'Net profit':'Net profit after tax','net',true),row('Net profit ratio, on total income',['',pct(P.now.ratio),P.previous?pct(P.previous.ratio):'','',pct(P.ytd.ratio)],true)]},
    {no:'04',title:'VAT',heads:[month,fyTo,'Filed','Paid','Pay by'],rows:[two('Output VAT','output'),two('Less eligible input VAT','input'),two('Less VAT withheld by customers','withheld'),two('Net VAT','net',true),
-    row('VAT to pay, after credit brought forward',[num(v.amount),num(vs('amount')),tick(v.filed,v.filed_ok),tick(v.paid_text,v.paid_ok),showDate(v.pay_by)]),two('Less VAT paid','paid'),two('VAT still to pay','balance',true),row(m.vat_unposted?'VAT balance, ledger plus reviewed sales':'VAT balance in the ledger',['',num(m.vat_ledger),'','',''])]},
+    row('VAT to pay, after credit brought forward',[num(v.amount),num(vs('amount')),tick(v.filed,v.filed_ok),tick(v.paid_text,v.paid_ok),showDate(v.pay_by)]),two('Less VAT paid','paid'),two('VAT still to pay','balance',true),row(m.vat_unposted?'VAT balance, ledger plus reviewed sales':'VAT balance in the ledger',['',num(m.vat_ledger),'','','']),
+    ...m.wht_vat?[held('VAT withheld from suppliers','withheld'),held('Less withheld VAT paid to KRA','remitted'),held('Withheld VAT still to pay','balance',true)]:[]]},
    {no:'05',title:'Payroll',heads:[month,fyTo,'Filed','Paid','Pay by'],rows:[...last.map((x,i)=>row(x.label,[num(x.amount),num(paySum(i,'amount')),tick(x.filed,x.filed_ok),tick(x.paid_text,x.paid_ok),showDate(x.pay_by)])),
     row('Total payroll',[num(all(last,'amount')),num(add(pr.map(x=>all(x,'amount')))),'','',''],true),row('Less payroll paid',[num(all(last,'paid')),num(add(pr.map(x=>all(x,'paid')))),'','','']),row('Payroll still to pay',[num(all(last,'balance')),num(add(pr.map(x=>all(x,'balance')))),'','',''],true)]},
    {no:'06',title:'Filing and payment record',heads:['VAT filed','VAT paid','Payroll filed','Payroll paid','Still to pay'],rows:[...record,
     ...cents(m.wht_held)>0?[row(`Withholding tax held at ${showDate(w.as_of)}`,['','','','',num(m.wht_held)])]:[],
-    row('Total still to pay',['','','','',num(add([...V.map(x=>x.balance),...pr.flat().map(x=>x.balance),Math.max(0,m.wht_held)]))],true)]}],
+    row('Total still to pay',['','','','',num(add([...V.map(x=>x.balance),...pr.flat().map(x=>x.balance),Math.max(0,m.wht_held),Math.max(0,m.wht_vat?.ytd.balance||0)]))],true)]}],
   notes};
 }
