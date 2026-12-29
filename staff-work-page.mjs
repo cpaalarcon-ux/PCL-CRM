@@ -68,7 +68,7 @@ export function createWorkPageUI(ctx){
   const tabs=workTabs(me().category_code);if(!tabs.some(([k])=>k===st.tab))st.tab=tabs[0][0];
   if(st.tab!=='projects'&&(seen!==snapshot()||st.key!==keyNow())){seen=snapshot();void load();}
   const counts=st.read?.counts||{},late=st.read&&st.read.tab===st.tab?st.read.cards.filter(c=>c.overdue).length:0;
-  return `<section class="card" id="workPage">${pageFrame({title:'Work',help:HELP,esc,primary,more,moreHtml,
+  return `<section class="card" id="workPage">${pageFrame({title:'Projects & Tasks',help:HELP,esc,primary,more,moreHtml,
     alerts:late&&['mine','team'].includes(st.tab)?[{tone:'bad',text:`${late} ${late===1?'task on this list is':'tasks on this list are'} overdue.`}]:[],
     tabs:{active:st.tab,attribute:'data-wk-tab',panel:'workPane',tabs:tabs.map(([code,label])=>({code,label,count:counts[code]||0}))}})}
    <div id="workPane" role="tabpanel" aria-label="${esc(tabs.find(([k])=>k===st.tab)[1])}">${st.tab==='projects'?projects():pane()}</div></section>`;

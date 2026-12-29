@@ -3,7 +3,7 @@
 export const STAFF_ACCESS_AREAS = Object.freeze([
   {code:'clients',label:'Clients',view:'clients'},
   {code:'projects',label:'Projects & tasks',view:'projects'},
-  {code:'time_hr',label:'Time & HR',view:'time'},
+  {code:'time_hr',label:'People & Time',view:'time'},
   {code:'documents',label:'Documents',view:'documents'},
   {code:'communications',label:'Communications',view:'communications'},
   {code:'billing_wip',label:'Billing & WIP',view:'finance'},

@@ -48,8 +48,8 @@ test('Home opens calm: one urgent line, compliance alerts in a closed folder, an
  const m=fixture();m.me.category_code='MANAGER';assert.doesNotMatch(renderDashboard(opts(m)),/homeComplianceAlerts/,'only Partners see the KRA flags');
  const r=fixture();r.me.category_code='MANAGER';r.me.allowed_areas=['clients','documents'];const rh=renderDashboard(opts(r));
  for(const id of ['homeMetricsFold','homePoolList','homeDocumentAlerts','homeReconAlerts'])assert.ok(!rh.includes(`id="${id}"`),id+' is hidden without its area');
- assert.doesNotMatch(rh,/Open Time &amp; HR/,'the time card needs People & Time');
+ assert.doesNotMatch(rh,/Open People &amp; Time/,'the time card needs People & Time');
  const full=fixture();full.me.category_code='MANAGER';full.me.allowed_areas=['clients','projects','billing_wip','time_hr','documents'];const fh=renderDashboard(opts(full));
  for(const id of ['homeMetricsFold','homePoolList','homeDocumentAlerts'])assert.ok(fh.includes(`id="${id}"`),id+' shows with its area');
- assert.match(fh,/Open Time &amp; HR/);
+ assert.match(fh,/Open People &amp; Time/);
 });

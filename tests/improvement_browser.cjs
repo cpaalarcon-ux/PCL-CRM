@@ -30,7 +30,7 @@ const permitIdentitySave=new Promise(resolve=>{finishIdentity=resolve;});
 const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURIComponent(req.url.split('?')[0]));if(!path.extname(f))f+='.html';if(!f.startsWith(siteRoot)||!fs.existsSync(f)){res.writeHead(404);res.end();return;}res.setHeader('Content-Type',f.endsWith('.mjs')?'application/javascript':f.endsWith('.css')?'text/css':f.endsWith('.html')?'text/html':'application/octet-stream');res.end(fs.readFileSync(f));});
 (async()=>{await new Promise(r=>server.listen(0,'127.0.0.1',r));const browser=await chromium.launch({...(process.env.PCL_BROWSER_EXECUTABLE?{executablePath:process.env.PCL_BROWSER_EXECUTABLE}:{}),headless:true,args:['--no-sandbox']});try{
  const page=await browser.newPage({viewport:{width:1440,height:1050}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
- await page.route('https://yfjiculexbzpkvtapudk.supabase.co/**',async route=>{const body=route.request().postDataJSON()||{},a=body.action;calls.push(body);let r={ok:true};
+ const answer=async route=>{const body=route.request().postDataJSON()||{},a=body.action;calls.push(body);let r={ok:true};
  if(a==='login')r={access_token:'fictional-training-token',refresh_token:'fictional-refresh',expires_at:Date.now()/1000+3600,session_id:'training'};
  if(a==='workspace_landing')r={me:{...data.me,can_open_messenger:true,allowed_areas:['clients','projects','time_hr','documents','communications','audit','leads','staff_access','settings','billing_wip']},firms:data.firms,firm_id:null,my_work:{open_count:0,overdue_count:0,tasks:[]}};
  if(a==='discussion_badge'||a==='social_badge')r={unread:0};
@@ -56,9 +56,35 @@ const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURICom
  if(a==='v3_suggestions')r={confidence:'Low confidence',reason:'Supplier alone does not establish use.',can_accept:false};
  if(a==='v3_export_readiness')r={ready:false,label:'Readiness checklist only',issues:['A verified official return-template adapter has not been installed.']};if(a==='v3_activities_preview')r={change_id:id(83),revision:1,preview:{version_id:id(84),version_label:'Training dependency map',version_status:'Testing',activities_to_add:[{activity_name:'Training activity'}],activities_to_end:[{activity_name:'Training wholesale',effective_to:'2026-12-31'}],dependencies_to_add:[],dependencies_already_enabled:[],dependencies_to_end:[]}};
  await route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'*'},body:JSON.stringify(r)});
- });
+ };
+ await page.route('https://yfjiculexbzpkvtapudk.supabase.co/**',answer);
  await page.goto(`http://127.0.0.1:${server.address().port}/staff-pilot`);await page.fill('[name=login_id]','training.partner');await page.fill('#loginForm [name=password]','fictional-training-only');await page.click('#loginForm button');await page.waitForSelector('#workspace:not([hidden])');
  assert.equal(calls.some(c=>c.action==='workspace'),false,'opening Home does not fetch the full workspace');
+ // The first menu carries the approved headings and opens its groups without reading the workspace.
+ assert.deepEqual(await page.locator('#sideNav .sidebar-section-title').allTextContents(),['Clients','Work','Firm','Administration']);
+ assert.equal(await page.locator('#side-sub-compliance').isVisible(),false);
+ await page.click('#sideNav [data-landing-toggle=compliance]');
+ assert.equal(await page.locator('#side-sub-compliance [data-landing-suite=concern-new]').isVisible(),true);
+ assert.equal(await page.locator('#sideNav [data-landing-suite=kra-open]').count(),1);
+ await page.click('#sideNav [data-landing-toggle=compliance]');
+ assert.equal(calls.some(c=>c.action==='workspace'),false,'opening a menu group reads nothing');
+ // A link in a closed group works from the first page: a separate page, so the rest of this run keeps its own state.
+ {
+  const first=await browser.newPage({viewport:{width:1440,height:1050}});
+  first.on('pageerror',e=>errors.push(e.message));
+  await first.route('https://yfjiculexbzpkvtapudk.supabase.co/**',answer);
+  for(const [group,suite,check] of [
+   ['tax','kra-open',async()=>{await first.waitForFunction(()=>location.hash==='#view=tax&taxSection=KRA+notices');await first.locator('#taxKraPane:not([hidden])').waitFor();assert.equal(await first.locator('#editor[open]').count(),0,'KRA notices is a page tab, not a window');}],
+   ['compliance','concern-new',async()=>{await first.locator('#editor[open]').waitFor();}]
+  ]){
+   await first.goto(`http://127.0.0.1:${server.address().port}/staff-pilot#view=home`); // Only the first round signs in; the second keeps that session.
+   if(group==='tax'){await first.fill('[name=login_id]','training.partner');await first.fill('#loginForm [name=password]','fictional-training-only');await first.click('#loginForm button');}else await first.reload();
+   const toggle=first.locator(`#sideNav .side-row [data-landing-toggle=${group}]`);await toggle.waitFor();
+   if(await toggle.getAttribute('aria-expanded')!=='true')await toggle.click();
+   await first.click(`#sideNav [data-landing-suite=${suite}]`);await check();
+  }
+  await first.close();calls.length=0;
+ }
  await page.waitForSelector('#messengerButton');
  assert.equal(calls.some(c=>c.action==='discussion_list'),false,'login does not request conversation previews');
  await page.getByRole('button',{name:'PCL Messenger',exact:true}).click();
@@ -76,7 +102,7 @@ const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURICom
  await page.getByRole('button',{name:/Overdue 1/}).focus();
  await page.keyboard.press('Enter');
  assert.equal(await page.getByRole('button',{name:/Overdue 1/}).getAttribute('aria-pressed'),'true');
- await page.locator('#sideNav [data-view=home]').click();await page.getByRole('button',{name:'Switch area',exact:true}).click();
+ await page.locator('#sideNav [data-view=home]').click();
  // Navigation completes asynchronously; a second switch while pending is intentionally ignored.
  await page.waitForSelector('#sideNav [data-view=home][aria-current]');
  await page.locator('#sideNav [data-view=clients]').click();
@@ -139,10 +165,9 @@ const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURICom
  assert.equal(await page.locator('[data-cprofile-group="setup"]').count(),1,'an in-flight save keeps the current workspace open');
  assert.equal(await page.locator('dialog.leave-dialog').count(),0,'the switch waits for the save result');
  finishIdentity();
- await page.getByRole('button',{name:'Switch area',exact:true}).click();
  await page.waitForSelector('#sideNav [data-view=staff][aria-current]');
  assert.equal(await page.locator('dialog.leave-dialog[open]').count(),0,'confirmed clean navigation closes the prompt');
- await page.waitForFunction(()=>!document.querySelector('#editor [aria-busy="true"]'),null,{timeout:20000});if(await page.locator('#closeEditor').isVisible())await page.click('#closeEditor');await page.click('#sideNav [data-view=home]');await page.getByRole('button',{name:'Switch area',exact:true}).click();await page.waitForSelector('#sideNav [data-view=home][aria-current]');await page.click('#sideNav [data-view=clients]');await front(page,'register');await page.locator('.client-card').getByRole('button',{name:'Example Trading Limited'}).click();await page.locator('[data-cprofile-group="setup"]').click();await page.waitForSelector('[data-v3=activity]');await page.click('[data-v3=activity]');await page.waitForSelector('[data-new-activity]');await page.selectOption('[name=activity_code]',{index:1});await page.fill('[data-new-activity] [name=evidence]','Fictional activity evidence');await page.check('[name=end_activity_ids]');await page.fill('[name=end_on]',await page.locator('[name=end_on]').getAttribute('min')||'2026-12-31');await page.fill('[name=end_reason]','Fictional activity replaced');await page.click('#editorSave');await page.waitForFunction(()=>!document.querySelector('#editor [aria-busy="true"]'),null,{timeout:20000});await page.getByRole('heading',{name:'Review activity impact',exact:true}).waitFor({timeout:5000});
+ await page.waitForFunction(()=>!document.querySelector('#editor [aria-busy="true"]'),null,{timeout:20000});if(await page.locator('#closeEditor').isVisible())await page.click('#closeEditor');await page.click('#sideNav [data-view=home]');await page.waitForSelector('#sideNav [data-view=home][aria-current]');await page.click('#sideNav [data-view=clients]');await front(page,'register');await page.locator('.client-card').getByRole('button',{name:'Example Trading Limited'}).click();await page.locator('[data-cprofile-group="setup"]').click();await page.waitForSelector('[data-v3=activity]');await page.click('[data-v3=activity]');await page.waitForSelector('[data-new-activity]');await page.selectOption('[name=activity_code]',{index:1});await page.fill('[data-new-activity] [name=evidence]','Fictional activity evidence');await page.check('[name=end_activity_ids]');await page.fill('[name=end_on]',await page.locator('[name=end_on]').getAttribute('min')||'2026-12-31');await page.fill('[name=end_reason]','Fictional activity replaced');await page.click('#editorSave');await page.waitForFunction(()=>!document.querySelector('#editor [aria-busy="true"]'),null,{timeout:20000});await page.getByRole('heading',{name:'Review activity impact',exact:true}).waitFor({timeout:5000});
  const preview=calls.find(x=>x.action==='v3_activities_preview');
  assert.ok(preview,'activity preview request is sent');
  assert.deepEqual(preview.end_activity_ids,[activity.activity_id]);
@@ -158,30 +183,32 @@ const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURICom
  await page.locator('#editor').waitFor({state:'hidden'});
  assert.deepEqual(errors,[],'activity preview and submission raise no page error');
  if(await page.locator('#closeEditor').isVisible())await page.click('#closeEditor');
- await page.click('#sideNav [data-view=home]');await page.getByRole('button',{name:'Switch area',exact:true}).click();await page.waitForSelector('#sideNav [data-view=home][aria-current]');await page.click('#sideNav [data-view=clients]');await front(page,'register');await page.locator('.client-card').getByRole('button',{name:'Example Trading Limited'}).click();await page.locator('[data-cprofile-group="setup"]').click();await page.click('[data-v3=chart]');await page.waitForSelector('[name=exception_reason_0]');assert.match(await page.locator('#editorBody').innerText(),/Proposed chart: 2 accounts/);await page.fill('[name=exception_reason_0]','Client runs a canteen subject to the levy');await page.fill('#editForm [name=note]','Fictional chart proposal');await page.click('#editorSave');await page.waitForFunction(()=>!document.querySelector('#editor [aria-busy="true"]'),null,{timeout:20000});await page.waitForFunction(()=>true);await page.waitForTimeout(150);const proposal=calls.find(x=>x.action==='v3_client_chart_propose');assert.ok(proposal,'chart proposal is sent');assert.deepEqual(proposal.extra_accounts,[{code:'21608',reason:'Client runs a canteen subject to the levy'}]);assert.equal(proposal.effective_from,'2026-01-01');assert.deepEqual(errors,[],'client chart screen raises no page error');await page.waitForFunction(()=>/VAT categories this client sells/.test(document.querySelector('#editorTitle')?.textContent||''));assert.equal(await page.locator('#editor').evaluate(e=>e.open),true,'the chart proposal advances to the next setup step');await page.click('#closeEditor');await page.waitForSelector('[data-cprofile-group="setup"]');assert.equal(await page.locator('#editor').evaluate(e=>e.open),false);assert.equal(await page.evaluate(()=>document.querySelector('[inert]')?.outerHTML.slice(0,80)||null),null,'nothing is left inert');await page.click('#sideNav [data-view=home]');await page.getByRole('button',{name:'Switch area',exact:true}).click();await page.waitForSelector('#sideNav [data-view=home][aria-current]');await page.click('#sideNav [data-view=projects]');await page.waitForSelector('#workPage',{state:'attached',timeout:10000});assert.match(await page.locator('#content').innerText(),/Work/i,'the page stays usable after the chart decision');
- await page.click('#sideNav [data-view=home]');await page.getByRole('button',{name:'Switch area',exact:true}).click();await page.waitForSelector('#sideNav [data-view=home][aria-current]');await page.click('#sideNav [data-view=projects]');await page.click('[data-wk-tab=projects]');await page.click('[data-open-project]');await page.click('[data-v6=project-tab][data-tab="Imports"]');await page.click('[data-v6=rows]');await page.check('#purchaseAll');await page.click('[data-accounting=bulk-2]');await page.waitForTimeout(150);assert.equal(await page.locator('#editor.accounting-drawer [name=category]').count(),1,'native queued close must retain the new drawer');await page.selectOption('[name=category]','EXP01');await page.selectOption('[name=account_code]','61010');await page.click('#editorSave');await page.waitForFunction(()=>!document.querySelector('#editor [aria-busy="true"]'),null,{timeout:20000});await page.waitForSelector('[data-accounting=select-matching]');assert.equal(calls.find(x=>x.action==='workbook_map_bulk').rows.length,3);
+ await page.click('#sideNav [data-view=home]');await page.waitForSelector('#sideNav [data-view=home][aria-current]');await page.click('#sideNav [data-view=clients]');await front(page,'register');await page.locator('.client-card').getByRole('button',{name:'Example Trading Limited'}).click();await page.locator('[data-cprofile-group="setup"]').click();await page.click('[data-v3=chart]');await page.waitForSelector('[name=exception_reason_0]');assert.match(await page.locator('#editorBody').innerText(),/Proposed chart: 2 accounts/);await page.fill('[name=exception_reason_0]','Client runs a canteen subject to the levy');await page.fill('#editForm [name=note]','Fictional chart proposal');await page.click('#editorSave');await page.waitForFunction(()=>!document.querySelector('#editor [aria-busy="true"]'),null,{timeout:20000});await page.waitForFunction(()=>true);await page.waitForTimeout(150);const proposal=calls.find(x=>x.action==='v3_client_chart_propose');assert.ok(proposal,'chart proposal is sent');assert.deepEqual(proposal.extra_accounts,[{code:'21608',reason:'Client runs a canteen subject to the levy'}]);assert.equal(proposal.effective_from,'2026-01-01');assert.deepEqual(errors,[],'client chart screen raises no page error');await page.waitForFunction(()=>/VAT categories this client sells/.test(document.querySelector('#editorTitle')?.textContent||''));assert.equal(await page.locator('#editor').evaluate(e=>e.open),true,'the chart proposal advances to the next setup step');await page.click('#closeEditor');await page.waitForSelector('[data-cprofile-group="setup"]');assert.equal(await page.locator('#editor').evaluate(e=>e.open),false);assert.equal(await page.evaluate(()=>document.querySelector('[inert]')?.outerHTML.slice(0,80)||null),null,'nothing is left inert');await page.click('#sideNav [data-view=home]');await page.waitForSelector('#sideNav [data-view=home][aria-current]');await page.click('#sideNav [data-view=projects]');await page.waitForSelector('#workPage',{state:'attached',timeout:10000});assert.match(await page.locator('#content').innerText(),/Work/i,'the page stays usable after the chart decision');
+ await page.click('#sideNav [data-view=home]');await page.waitForSelector('#sideNav [data-view=home][aria-current]');await page.click('#sideNav [data-view=projects]');await page.click('[data-wk-tab=projects]');await page.click('[data-open-project]');await page.click('[data-v6=project-tab][data-tab="Imports"]');await page.click('[data-v6=rows]');await page.check('#purchaseAll');await page.click('[data-accounting=bulk-2]');await page.waitForTimeout(150);assert.equal(await page.locator('#editor.accounting-drawer [name=category]').count(),1,'native queued close must retain the new drawer');await page.selectOption('[name=category]','EXP01');await page.selectOption('[name=account_code]','61010');await page.click('#editorSave');await page.waitForFunction(()=>!document.querySelector('#editor [aria-busy="true"]'),null,{timeout:20000});await page.waitForSelector('[data-accounting=select-matching]');assert.equal(calls.find(x=>x.action==='workbook_map_bulk').rows.length,3);
  await page.click('[data-accounting=select-matching]');await page.waitForFunction(()=>document.querySelector('#purchaseSelection')?.textContent.includes('All 205'));await page.click('[data-accounting=bulk-1]');await page.waitForTimeout(100);assert.match(await page.locator('#editorTitle').innerText(),/205 purchase/);assert.equal(await page.locator('#editor [name=activity_id]').inputValue(),activity.activity_id,'single-activity client is pre-tagged');await page.selectOption('[name=stock_class]','Merchandise held for resale');await page.selectOption('[name=account_code]','50000');await page.click('#editorSave');await page.waitForFunction(()=>!document.querySelector('#editor [aria-busy="true"]'),null,{timeout:20000});await page.waitForSelector('[data-v3=project]');const bulk=calls.filter(x=>x.action==='workbook_map_bulk').at(-1);assert.equal(bulk.selection_id,id(82));assert.equal(bulk.rows,undefined);assert.equal(bulk.stock_class,'Merchandise held for resale');
  await page.click('#editor [data-v3=project]');await page.click('[data-v3=readiness]');await page.selectOption('[name=kind]','VAT3');await page.fill('[name=starts_on]','2026-09-01');await page.fill('[name=ends_on]','2026-09-30');await page.click('#editorSave');await page.waitForFunction(()=>!document.querySelector('#editor [aria-busy="true"]'),null,{timeout:20000});await page.waitForFunction(()=>document.querySelector('#editorBody')?.textContent.includes('official return-template'));assert.match(await page.locator('#editorBody').innerText(),/No portal submission/);await page.screenshot({path:path.join(out,'readiness.png')});await page.locator('#closeEditor').click();
- await page.click('#sideNav [data-view=home]');await page.getByRole('button',{name:'Switch area',exact:true}).click();await page.waitForSelector('#sideNav [data-view=home][aria-current]');await page.click('#sideNav [data-view=staff]');await front(page,'people');
+ await page.click('#sideNav [data-view=home]');await page.waitForSelector('#sideNav [data-view=home][aria-current]');await page.click('#sideNav [data-view=staff]');await front(page,'people');
  const staffRoster=page.locator('table[aria-label="Staff roster"]');
  await staffRoster.waitFor({state:'attached'});
  assert.equal(await staffRoster.isVisible(),true,'the staff roster is open on its own page');
  const confirmation=page.locator('dialog.leave-dialog');
  const staffHash=await page.evaluate(()=>location.hash);
+ // A field outside a form that was typed in and not saved is protected.
+ await page.evaluate(()=>{const field=document.createElement('textarea');field.id='unsavedField';document.querySelector('#content').append(field);});
+ await page.fill('#unsavedField','typed, not saved');
  await page.locator('#sideNav button[data-view=clients]').click();
- await confirmation.getByRole('button',{name:'Stay here'}).click();
+ await confirmation.getByRole('button',{name:'Keep editing'}).click();
  assert.equal(await page.evaluate(()=>location.hash),staffHash,'cancel leaves the current section open');
+ assert.equal(await page.locator('#unsavedField').inputValue(),'typed, not saved');
  await page.locator('#sideNav button[data-view=clients]').click();
- await confirmation.getByRole('button',{name:'Switch area'}).click();
+ await confirmation.getByRole('button',{name:'Leave without saving'}).click();
  await page.locator('#sectionFront').waitFor();
  assert.equal(await confirmation.count(),0,'the confirmed section is the only active section');
  await page.evaluate(()=>history.back());
- await confirmation.getByRole('button',{name:'Switch area'}).click();
  await page.waitForSelector('#sideNav [data-view=staff][aria-current]');
  assert.equal(await page.evaluate(()=>location.hash),staffHash,'browser Back restores the correct section URL');
  assert.equal(await confirmation.count(),0);
  await page.evaluate(()=>history.forward());
- await confirmation.getByRole('button',{name:'Switch area'}).click();
  await page.waitForSelector('#sectionFront');
  assert.equal(await page.locator('#sectionFront').isVisible(),true,'browser Forward restores Clients');
  await page.locator('#content [data-new=client]').click();
@@ -195,17 +222,15 @@ const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURICom
  await staffRoster.waitFor({state:'attached'});
  assert.equal(await page.locator('#editor').isVisible(),false);
  assert.ok(calls.some(c=>c.action==='form_draft_save'&&c.payload.fields.company_name==='Test client draft'));
- await page.click('#sideNav [data-view=home]');await page.getByRole('button',{name:'Switch area',exact:true}).click();await page.waitForSelector('#sideNav [data-view=home][aria-current]');await page.click('#sideNav [data-view=projects]');
+ await page.click('#sideNav [data-view=home]');await page.waitForSelector('#sideNav [data-view=home][aria-current]');await page.click('#sideNav [data-view=projects]');
  await page.click('[data-wk-tab=projects]');
  await page.click('[data-open-project]');
  await page.locator('[data-context-view=documents]').click();
- await confirmation.getByRole('button',{name:'Switch area'}).click();
  await page.locator('.doc-roster').waitFor({state:'attached'});
- assert.equal(await confirmation.count(),0,'linked Documents opens after confirmation');
+ assert.equal(await confirmation.count(),0,'linked Documents opens without a question');
  assert.equal(await page.getByText('Unrelated bank document.pdf').count(),0);
  assert.equal(await page.getByText('Training_Purchases.xlsx').count(),1);
  await page.locator('[data-context-view=finance]').click();
- await confirmation.getByRole('button',{name:'Switch area'}).click();
  await page.locator('#content td').filter({hasText:'INV/FA/2026/00001'}).waitFor({state:'attached'});
  assert.equal(await page.locator('#content td').filter({hasText:'INV/UNRELATED/2026'}).count(),0);
  assert.equal(await confirmation.count(),0);
@@ -222,20 +247,19 @@ const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURICom
  await page.locator('#content td').filter({hasText:'INV/FA/2026/00001'}).waitFor({state:'attached'});
  assert.equal(await page.locator('#content td').filter({hasText:'INV/UNRELATED/2026'}).count(),0,'browser Back restores project scope');
  await page.getByRole('button',{name:'Back to project',exact:true}).first().click();
- await confirmation.getByRole('button',{name:'Switch area'}).click();
  await page.locator('[data-v6=project-tab][data-tab="Tasks"]').waitFor();
- await page.click('#sideNav [data-view=home]');await page.getByRole('button',{name:'Switch area',exact:true}).click();
+ await page.click('#sideNav [data-view=home]');
  await page.waitForFunction(()=>location.hash==='#view=home'||location.hash==='');
  assert.equal(await page.locator('#logout').isVisible(),true,'leaving an area keeps the session signed in');
  await page.evaluate(()=>{location.hash='view=documents&scope=project.unavailable';});
  await page.getByRole('heading',{name:'Workspace unavailable'}).waitFor();
  assert.equal(await page.locator('.doc-roster').count(),0,'an unavailable scope does not open the firm-wide register');
- await page.click('#sideNav [data-view=home]');await page.getByRole('button',{name:'Switch area',exact:true}).click();
+ await page.click('#sideNav [data-view=home]');
  await page.waitForFunction(()=>location.hash==='#view=home'||location.hash==='');
  await page.evaluate(id=>{location.hash='client='+id;},savedLinkClient.client_id);
  await page.getByRole('heading',{name:'Saved-link volume client',exact:true}).waitFor();
  assert.ok(calls.some(c=>c.action==='client_register_page'&&c.client_id===savedLinkClient.client_id));
- await page.click('#sideNav [data-view=home]');await page.getByRole('button',{name:'Switch area',exact:true}).click();await page.waitForSelector('#sideNav [data-view=home][aria-current]');
+ await page.click('#sideNav [data-view=home]');await page.waitForSelector('#sideNav [data-view=home][aria-current]');
  // Go-live checklist: an unchanged entry is explained, a saved one returns to the checklist.
  await page.evaluate(()=>{location.hash='view=firms&tab=accounting+%2F+taxRatesCard';});
  await page.locator('[data-suite=release-read]').first().waitFor({state:'attached'});
@@ -255,7 +279,7 @@ const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURICom
  await page.locator('[data-suite=release-edit]').click();await page.locator('#closeEditor').click();
  await page.getByRole('heading',{name:'Testing & go-live readiness'}).waitFor();
  await page.locator('#closeEditor').click();
- await page.click('#sideNav [data-view=home]');await page.getByRole('button',{name:'Switch area',exact:true}).click();await page.waitForSelector('#sideNav [data-view=home][aria-current]');await page.click('#sideNav [data-view=time]');
+ await page.click('#sideNav [data-view=home]');await page.waitForSelector('#sideNav [data-view=home][aria-current]');await page.click('#sideNav [data-view=time]');
  await page.locator('[data-timing-log]').click();
  const log=await page.locator('#editorBody').textContent();
  for(const label of ['Sign-in to Home','Open workspace area','Save to updated screen','Typical (p50)','Slow (p95)','New sign-in','First open','Repeat open'])assert.ok(log.includes(label),label);
