@@ -16,7 +16,8 @@ function handler(req,res){
  let file=path.join(dir,path.normalize(url.pathname));if(!path.extname(file))file+='.html';
  if(!fs.existsSync(file)||fs.statSync(file).isDirectory()){res.writeHead(404);return res.end();}
  res.setHeader('Content-Type',mime[path.extname(file)]||'application/octet-stream');
- for(const rule of rules)if(rule.path.endsWith('*')?url.pathname.startsWith(rule.path.slice(0,-1)):url.pathname===rule.path)for(const [k,v] of rule.headers)res.setHeader(k,v);
+ // Rules run in order: "*" stands for any text, "! Name" takes off what an earlier rule set, and a header set twice is joined.
+ for(const rule of rules)if(rule.match.test(url.pathname))for(const [k,v] of rule.headers){if(k.startsWith('! '))res.removeHeader(k.slice(2));else res.setHeader(k,res.hasHeader(k)&&k!=='Content-Type'?res.getHeader(k)+', '+v:v);}
  res.end(fs.readFileSync(file));
 }
 const online=async()=>{server=http.createServer(handler);await new Promise(r=>server.listen(port,'127.0.0.1',r));port=server.address().port;};
@@ -24,7 +25,7 @@ const offline=()=>new Promise(r=>{server.close(r);server.closeAllConnections();}
 (async()=>{
  const {build}=await import('../scripts/build-site.mjs'),{defaultStaffAreas}=await import('../staff-access-control.mjs');
  dir=build({env:'production',out,commit}).out;
- rules=fs.readFileSync(path.join(dir,'_headers'),'utf8').replace(/\r\n/g,'\n').split(/\n\s*\n/).map(b=>b.trim().split('\n')).filter(b=>b[0]).map(([p,...h])=>({path:p.trim(),headers:h.map(l=>{const i=l.indexOf(':');return [l.slice(0,i).trim(),l.slice(i+1).trim()];})}));
+ rules=fs.readFileSync(path.join(dir,'_headers'),'utf8').replace(/\r\n/g,'\n').split(/\n\s*\n/).map(b=>b.trim().split('\n')).filter(b=>b[0]).map(([p,...h])=>({match:new RegExp('^'+p.trim().split('*').map(t=>t.replace(/[.+?^${}()|[\]\\]/g,'\\$&')).join('.*')+'$'),headers:h.map(l=>l.trim()).map(l=>{if(l.startsWith('! '))return [l,''];const i=l.indexOf(':');return [l.slice(0,i).trim(),l.slice(i+1).trim()];})}));
  await online();const origin='http://127.0.0.1:'+port;let browser;
  try{
   browser=await chromium.launch({headless:true,...(process.env.PCL_BROWSER_EXECUTABLE?{executablePath:process.env.PCL_BROWSER_EXECUTABLE}:{}),args:['--no-sandbox']});
