@@ -1,4 +1,5 @@
 // Connected V3 controls. Every command is authorised again on the server.
+import {nameAndNumber} from './staff-numbers.mjs';
 import {familyOf} from './staff-legal-structure.mjs?v=20261110-taxrole-v3&subopt=20261130-v2';
 import {applyFields} from './staff-drafts.mjs?v=20261119-drafts2-v1';
 import {stockMethodChoices,stockCountChoices,stockPolicyStartDate,stockActivities} from './staff-stock-policy.mjs?v=20261211-no-stock';
@@ -304,7 +305,7 @@ export function createImprovementUI(ctx){
  }
  async function paintClientTab(tab,id){const host=$('#clientTabHost');if(host&&tab==='details'&&host.dataset.id===id){await details.paint(host,id);return;}if(host&&tab==='aml'&&host.dataset.id===id){await compliance.paintScope(host,id);return;}if(host&&tab==='understanding'&&host.dataset.id===id){await understanding.paint(host,id);return;}if(host&&tab==='glance'&&host.dataset.id===id){await glance.paint(host,id);return;}if(tab==='tax'){const ih=$('#clientItaxHost'),rh=$('#clientReturnsHost');await Promise.all([ih?.dataset.id===id?itax.paint(ih,id):null,rh?.dataset.id===id?returnsStrip.paint(rh,id):null]);}if(!host||!['setup','tax'].includes(tab))return;const r=await loadClient(id),cfg=tab==='setup'?await request({action:'client_setup_tasks_read',client_id:id}).catch(()=>null):null;
   const now=$('#clientTabHost');if(!now||now.dataset.tab!==tab||now.dataset.id!==id)return;now.innerHTML=clientParts(r,cfg,id)[tab];}
-const reviewerPick=list=>`<label class="full">Send to reviewer<select name="requested_reviewer_id"><option value="">Any Manager or Partner</option>${(list||[]).map(x=>`<option value="${esc(x.staff_id)}">${esc(x.full_name)} · ${esc(x.category_code==='PARTNER'?'Partner':'Manager')}</option>`).join('')}</select></label><p class="info full">Choose the Manager or Partner who knows this client or has time to review it. Leave it as "Any" and the first available one takes it. A Partner can always step in.</p>`;
+const reviewerPick=list=>`<label class="full">Send to reviewer<select name="requested_reviewer_id"><option value="">Any Manager or Partner</option>${(list||[]).map(x=>`<option value="${esc(x.staff_id)}">${esc(nameAndNumber(x))}</option>`).join('')}</select></label><p class="info full">Choose the Manager or Partner who knows this client or has time to review it. Leave it as "Any" and the first available one takes it. A Partner can always step in.</p>`;
 // Missing stock settings never block approval. Pressing Approve opens a modal that lists them and asks for a reason; Confirm Approval stays disabled until it is long enough.
 function gateProvisional(r,id){
  const f=$('#editForm');if(!f||!missingItems(r.books_pack).length)return;

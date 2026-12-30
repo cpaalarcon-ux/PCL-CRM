@@ -1,5 +1,6 @@
 // Build .108: View Staff. The database decides who may be viewed; the screens only show it.
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';import {createRequire} from 'node:module';
+import {addStaffNumbers} from '../supabase/functions/staff-workspace-v12/staff-numbers.ts';
 import {hasPicker,pickerOptions,targetOf,attendanceTitle,teamTitle,narrowTasks,attendanceCards,DEFAULT,aggregateLabel} from '../staff-view-staff.mjs';
 const require=createRequire(import.meta.url),{PGlite}=require(require.resolve('@electric-sql/pglite',{paths:[process.env.PCL_TEST_MODULES||process.cwd()]}));
 const root=path.resolve(import.meta.dirname,'..'),rd=f=>fs.readFileSync(path.join(root,f),'utf8'),fx='supabase/functions/staff-workspace-v12/';
@@ -54,6 +55,9 @@ test('the database allows exactly the people each role may view',async t=>{
  assert.deepEqual(await ids('MANAGER',actors.ASSISTANT2.staff_id),sort('ASSISTANT2'));
  await assert.rejects(()=>ids('PARTNER',actors.ADMIN.staff_id),/not available/);await assert.rejects(()=>ids('PARTNER',actors.GONE.staff_id),/not available/);
  // The dropdown list matches the scope.
+ // The staff number beside a name is the login number in capitals, read for the people already listed.
+ const named=await addStaffNumbers(tx,'presence_team',{people:[{staff_id:actors.ASSISTANT1.staff_id,category_code:'ASSISTANT'}]}),login=(await tx`select login_id from erp_private.staff_members where staff_id=${actors.ASSISTANT1.staff_id}`)[0].login_id;
+ assert.equal(named.people[0].staff_number,login.toUpperCase());
  const opts=role=>as(role,()=>tx`select staff_id from erp_private.view_staff_options()`).then(r=>r.map(x=>x.staff_id).sort());
  assert.deepEqual(await opts('SUPERVISOR'),sort('SUPERVISOR','ASSISTANT1'));assert.deepEqual(await opts('PARTNER'),everyone);assert.deepEqual(await opts('ASSISTANT2'),sort('ASSISTANT2'));
 });
