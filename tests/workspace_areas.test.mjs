@@ -91,7 +91,8 @@ test('the sidebar is built from the same permission-filtered catalog as the laun
   assert.match(app, /by=v=>catalog\.find\(item=>item\.view===v&&canArea\(item\.area\)&&roleCanOpenAreaView\(data\.me\.category_code,item\.view\)\)/);
   assert.match(app, /sideItems=\[\{view:'home',title:AREA_NAMES\.home,icon:'⌂',subs:\[\]\}/);
   assert.match(app, /\$\('#sideNav'\)\.innerHTML=groupHtml\(sideItems\[0\]\)\+sections\.map/);
-  assert.match(app, /const links=sideItems\.filter\(item=>keys\.includes\(itemKey\(item\)\)\)/);
+  assert.match(app, /const links=menuItems\.filter\(item=>keys\.includes\(itemKey\(item\)\)\)/);
+  assert.match(app, /menuItems=sideItems\.map\(withLinks\)/, 'the left menu adds only links the person may open');
   assert.match(app, /const sections=SIDEBAR_SECTIONS;/);
   for(const section of ['Clients','Work','Firm','Administration'])assert.ok(navigation.includes("['"+section+"',"),section);
   assert.match(html, /<aside id="workspaceSidebar"[^>]*aria-label="Main navigation">/);

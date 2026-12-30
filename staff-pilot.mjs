@@ -48,7 +48,8 @@ import {workspaceRoute,taskWorkspace} from './staff-task-workspace.mjs?v=2026111
 import {workspaceContext,workspaceRecordMatches,workspaceScopeHash,switchesWorkspaceSection} from './staff-workspace-navigation.mjs?v=20261125-v1&tax=1';
 import {returnLabel,chooseReturn,createReturnStore,safeReturnHash} from './staff-return-state.mjs?v=20261119-nav-v1';
 import {clientProfile} from './staff-client-profile.mjs?v=20261121-und-v1&rev=20261119-nav&vault=20261122-v1&fold=20261125-v1&status=20261127-v1&glance=20261130-v5&vault=20261130-v1&tabs5=1&itax=1&returns=1&addr=1';
-import {isFront as sectionIsFront,hasFront,sectionFront,listFrame,listLabel} from './staff-section-front.mjs?v=20261229-refs';
+import {topMenuHtml,paintTopMenu,bindTopMenu,clientStripHtml} from './staff-top-menu.mjs';
+import {isFront as sectionIsFront,hasFront,frontGroups,sectionFront,listFrame,listLabel} from './staff-section-front.mjs?v=20261229-refs';
 import {pettyCashOnly,PETTY_CASH_PAGE} from './staff-petty-access.mjs?v=1';
 import {pageFrame} from './staff-page-frame.mjs?v=20261227-r3';
 import {SETTINGS_TABS,PAGE_TITLES} from './staff-settings-layout.mjs?v=20261228-groups&letters=1';
@@ -83,7 +84,7 @@ import {createToolPages,plainPlace} from './staff-tool-pages.mjs?v=1';
 import {watchStickyBar} from './staff-sticky-bar.mjs?v=20261119-sticky-v1';
 import {uploadChoices} from './staff-pilot-upload.mjs';
 import {incomingCardHtml} from './staff-incoming.mjs?v=20261110-taxrole-v3&letters=1&social=2';
-import {moduleLinks,GROUP_ENGAGEMENTS,GROUP_COMPLIANCE,readOpen,writeOpen,openForView,badgeView,badgeHtml,rollupBadge,MODULE_LINKS,TOOL_PAGES,toolPageFor,WORKSPACE_AREAS,roleCanOpenAreaView,WORKSPACE_ROLES as roles,AREA_NAMES,SIDEBAR_SECTIONS} from './staff-nav.mjs?v=20261211-people-v1&codes=1';
+import {toolPageHash as toolHash,moduleLinks,GROUP_ENGAGEMENTS,GROUP_COMPLIANCE,readOpen,writeOpen,openForView,badgeView,badgeHtml,rollupBadge,MODULE_LINKS,TOOL_PAGES,toolPageFor,WORKSPACE_AREAS,roleCanOpenAreaView,WORKSPACE_ROLES as roles,AREA_NAMES,SIDEBAR_SECTIONS} from './staff-nav.mjs?v=20261211-people-v1&codes=1';
 import {statusPolicyCard} from './staff-work-ready.mjs?v=20261118-ready-v1';
 import {clientProgress,nextStep,clientStatus,cardStatus,stateCounts,clientCard,chipRow} from './staff-client-cards.mjs?v=20261119-tabs-v1&rev=20261119-nav&register=20261125-v1&status=20261127-v1';
 import {structureRows,legalStructureFields,bindLegalStructure,structureLabel,structureFilter,unclassified,classifyTable,bindClassifyTable,classifyItems} from './staff-legal-structure.mjs?v=20261110-taxrole-v3&subopt=20261130-v2';
@@ -495,7 +496,9 @@ const firmName=id=>data.firms.find(x=>x.firm_id===id)?.firm_code||'';
 let navBadges={},navOpen=new Set(),navOpenFor='',navLastView='',navBadgeAt=0,navBadgeBusy=false;
 function navOpenSet(staffId,items,isActive){
  if(navOpenFor!==staffId){navOpen=readOpen(globalThis.localStorage,staffId);navOpenFor=staffId;navLastView='';}
- if(navLastView!==view){navLastView=view;const next=openForView(navOpen,items,isActive);if(next.size!==navOpen.size){navOpen=next;writeOpen(globalThis.localStorage,staffId,navOpen);}}
+ if(navLastView!==view){navLastView=view;
+  // The lists of a section fold away again when the person leaves it, so the left menu stays short.
+  const kept=new Set([...navOpen].filter(k=>!items.some(i=>(i.key||i.view)===k&&(i.subs||[]).some(x=>x.href)))),next=openForView(kept,items,isActive);if([...next].join()!==[...navOpen].join()){navOpen=next;writeOpen(globalThis.localStorage,staffId,navOpen);}}
  return navOpen;
 }
 function toggleNavGroup(key){
@@ -544,11 +547,16 @@ function nav(){const catalog=WORKSPACE_AREAS,cards=catalog.filter(item=>canArea(
   // People & Time replaces Time & Attendance and Team & HR (Workload is its sub-page for leaders); Staff & Access and Settings sit under Administration.
   sideItems=[{view:'home',title:AREA_NAMES.home,icon:'⌂',subs:[]},lead,leaf('clients',AREA_NAMES.clients,'▦'),parent('documents',AREA_NAMES.documents,'▤',modLinks('documents')),parent('communications',AREA_NAMES.communications,'◉',modLinks('communications')),parent('projects',AREA_NAMES.projects,'▣',modLinks('projects')),parent('tax',AREA_NAMES.tax,'%',modLinks('tax')),parent('audit',AREA_NAMES.audit,'✓',modLinks('audit')),pettyCashOnly(data.me)?{...PETTY_CASH_PAGE}:null,leaf('finance',AREA_NAMES.finance,'£'),people,compliance,staffLeaf,settingsLeaf].filter(Boolean),
   pageKey=currentRoute().page||'',toolActive=item=>{const key=toolPageFor('suite',item.suite);return !!key&&!!pageKey&&(key===pageKey||key===TOOL_PAGES[pageKey].parent&&!MODULE_LINKS.some(m=>toolPageFor('suite',m.action)===pageKey));},
+  // A section with a link page lists the same links in the left menu, so every list is one press away from any other.
+  frontSubs=v=>hasFront(v,data.me.category_code)?frontGroups(v,{role:data.me.category_code,restricted:data.me.restricted_rights||[],flags:{forensic:navFlags.forensic===true,picker:hasPicker(viewStaffOpts)}}).flatMap(([,links])=>links).filter(x=>x.tab||x.page).map(x=>({view:v,title:x.label,badge:x.key||'',href:x.tab?`#view=${v}&tab=${encodeURIComponent(x.tab)}`:toolHash(x.page,{role:data.me.category_code,from:v,canOpen:y=>y===v}),on:frontOn(v,x)})):[],
+  frontOn=(v,x)=>{const route=currentRoute();if(view==='clientfile')return v==='clients'&&x.tab==='register';if(view!==v||route.front&&!route.page)return false;return route.page?!!x.page&&[route.page,TOOL_PAGES[route.page].parent].includes(x.page):x.tab===String(tabOf(v)[0]||'').split(' / ')[0];},
   sideActive=item=>item.suite?toolActive(item):view===item.view&&!(item.subs||[]).some(x=>x.suite&&toolActive(x))||(item.view==='projects'&&view==='task')||(item.view==='clients'&&view==='clientfile'),
   itemKey=i=>i.key||i.view,hasSubs=i=>(i.subs||[]).length>0,
   badgeFor=key=>badgeView(navBadges[key]?.waiting,navBadges[key]?.overdue),
-  btnHtml=(item,sub,extra='')=>item.suite?`<button class="side-item side-sub side-module" type="button" data-suite="${item.suite}" data-id=""${toolActive(item)?' aria-current="page"':''}><span class="side-icon" aria-hidden="true"></span><span class="side-label">${esc(item.title)}</span>${item.badge?badgeHtml(badgeFor(item.badge),esc):''}</button>`:`<button class="side-item${sub?' side-sub':''}" type="button" data-view="${item.view}"${sideActive(item)?' aria-current="page"':''}><span class="side-icon" aria-hidden="true">${sub?'':item.icon}</span><span class="side-label">${esc(item.title)}</span>${extra}</button>`,
-  openSet=navOpenSet(data.me.staff_id,sideItems,sideActive),
+  btnHtml=(item,sub,extra='')=>item.href?`<a class="side-item side-sub" href="${esc(item.href)}"${item.on?' aria-current="true"':''}><span class="side-icon" aria-hidden="true"></span><span class="side-label">${esc(item.title)}</span>${item.badge?badgeHtml(badgeFor(item.badge),esc):''}</a>`:item.suite?`<button class="side-item side-sub side-module" type="button" data-suite="${item.suite}" data-id=""${toolActive(item)?' aria-current="page"':''}><span class="side-icon" aria-hidden="true"></span><span class="side-label">${esc(item.title)}</span>${item.badge?badgeHtml(badgeFor(item.badge),esc):''}</button>`:`<button class="side-item${sub?' side-sub':''}" type="button" data-view="${item.view}"${sideActive(item)?' aria-current="page"':''}><span class="side-icon" aria-hidden="true">${sub?'':item.icon}</span><span class="side-label">${esc(item.title)}</span>${extra}</button>`,
+  withLinks=item=>{const links=item.group?[]:frontSubs(item.view);return links.length?{...item,subs:[...links,...(item.subs||[]).filter(x=>!x.suite)]}:item;},
+  menuItems=sideItems.map(withLinks),sectionOn=keys=>menuItems.some(item=>keys.includes(itemKey(item))&&(sideActive(item)||(item.subs||[]).some(x=>!x.href&&sideActive(x)))),
+  openSet=navOpenSet(data.me.staff_id,menuItems,item=>!item.href&&sideActive(item)),
   groupHtml=item=>{
    if(!hasSubs(item))return btnHtml(item,false);
    const k=itemKey(item),open=openSet.has(k),roll=open?'':badgeHtml(rollupBadge(item.subs,navBadges),esc),
@@ -558,9 +566,12 @@ function nav(){const catalog=WORKSPACE_AREAS,cards=catalog.filter(item=>canArea(
   };
 const sections=SIDEBAR_SECTIONS;
 $('#sideNav').innerHTML=groupHtml(sideItems[0])+sections.map(([title,keys])=>{
- const links=sideItems.filter(item=>keys.includes(itemKey(item)));
- return links.length?`<section aria-label="${title}"><h3 class="sidebar-section-title">${title}</h3>${links.map(groupHtml).join('')}</section>`:'';
+ const links=menuItems.filter(item=>keys.includes(itemKey(item)));
+ return links.length?`<section aria-label="${title}"${sectionOn(keys)?' data-current':''}><h3 class="sidebar-section-title">${title}</h3>${links.map(groupHtml).join('')}</section>`:'';
 }).join('');
+ document.body.toggleAttribute('data-section-open',sections.some(([,keys])=>sectionOn(keys)));
+ const topLink=item=>{const to=item.group?item.subs[0]:item;return {html:`<button type="button" ${to.suite?`data-suite="${to.suite}" data-id=""`:`data-view="${to.view}"`}${sideActive(item)||(item.subs||[]).some(x=>!x.href&&sideActive(x))?' aria-current="true"':''}>${esc(item.title)}${badgeHtml(rollupBadge(item.subs,navBadges),esc)}</button>`};};
+ paintTopMenu($('#topNav'),topMenuHtml(`<button type="button" class="top-item" data-view="home"${view==='home'?' aria-current="page"':''}>${esc(AREA_NAMES.home)}</button>`,sections.map(([title,keys])=>{const items=menuItems.filter(item=>keys.includes(itemKey(item)));return {title,current:sectionOn(keys),links:items.map(topLink),badge:badgeHtml(rollupBadge(items.flatMap(i=>i.subs||[]),navBadges),esc)};}),{esc}));
  // Navigation step 6: the "All areas" card grid and its top-bar button are gone from the full workspace; the sidebar does the same job
  // (on phones the menu button opens it). The light landing page keeps its own list.
  $('#areasLauncher').hidden=true;$('#nav').innerHTML=cards?'':'<p class="empty">No workspace areas are assigned to this account. Ask your Manager to check access.</p>';$('#areasHome').hidden=true;if(!cards)$('#areasLauncher').hidden=view!=='home';refreshNavBadges();}
@@ -1009,7 +1020,13 @@ function documentUploadScope(){
  const {client,project}=workspaceContext(route,data)||{};
  return {scope:route.scope,client_id:client?.client_id||project?.client_id,project_id:project?.project_id,firm_id:project?.handling_firm_id};
 }
+function paintClientStrip(){
+ const el=$('#clientStrip');if(!el)return;
+ const client=data.me.category_code==='INTERN'?null:workspaceContext(currentRoute(),data)?.client;
+ el.innerHTML=clientStripHtml(client,{esc,structure:client?.details_visible?String(client.legal_entity_type||''):''});el.hidden=!client;
+}
 function paintCrumbs(){
+ paintClientStrip();
  const el=$('#crumbs');
  if(!el)return;
  const parent=crumbParents[view],section=crumbLabels[parent||view];
@@ -1416,6 +1433,7 @@ document.addEventListener('click',e=>{if(e.target.closest?.('[data-staff-att]'))
 document.addEventListener('change',e=>{const t=e.target,k=t.dataset?.creg;if(!k)return;clientQuery[k]=t.type==='checkbox'?t.checked:k==='size'?Number(t.value):t.value;if(k!=='size'||true)clientQuery.page=0;clientPage=null;render();});
 document.addEventListener('submit',async e=>{const f=e.target.closest?.('form[data-comm-form]');if(!f)return;e.preventDefault();const b=f.querySelector('button[type=submit]');if(savingWorkspaceForms.has(f))return;b.disabled=true;const finish=trackWorkspaceSave(f);let saved=false;try{await request({action:'client_comm_access_save',client_id:f.dataset.commForm,level:f.elements.level.value,reason:f.elements.reason.value});changedWorkspaceForms.delete(f);await load();saved=true;notice('Communication access saved.');}catch(err){notice(err.message,true);}finally{b.disabled=false;finish(saved);}});
 document.addEventListener('submit',async e=>{const f=e.target.closest?.('form[data-routing-form]');if(!f)return;e.preventDefault();const b=f.querySelector('button[type=submit]');if(savingWorkspaceForms.has(f))return;b.disabled=true;const finish=trackWorkspaceSave(f);let saved=false;try{await request({action:'client_routing_save',client_id:f.dataset.routingForm,doc_request_contact_id:f.elements.doc_request_contact_id.value||null,report_delivery_contact_id:f.elements.report_delivery_contact_id.value||null});changedWorkspaceForms.delete(f);await load();saved=true;notice('Contact routing saved.');}catch(err){notice(err.message,true);}finally{b.disabled=false;finish(saved);}});
+bindTopMenu($('#topNav'));
 $('#navToggle')?.addEventListener('click',()=>setNavDrawer(!document.body.classList.contains('nav-open')));
 $('#navBackdrop')?.addEventListener('click',()=>setNavDrawer(false));
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&document.body.classList.contains('nav-open')){setNavDrawer(false);$('#navToggle')?.focus();}});

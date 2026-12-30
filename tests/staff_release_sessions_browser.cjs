@@ -46,7 +46,7 @@ const server=http.createServer((req,res)=>{
     await page.goto('http://127.0.0.1:'+server.address().port+'/staff-pilot');
     await page.fill('[name="login_id"]','fictional-user');await page.fill('#loginForm [name="password"]','fictional-password');
     await page.locator('#loginForm button[type=submit]').click();
-    const area=page.locator('#sideNav [data-open-workspace]').first();await area.waitFor();
+    await page.locator('#topNav [data-top-menu]').first().click();const area=page.locator('#topNav .top-list [data-open-workspace]').first();await area.waitFor();
     assert.equal(await page.locator('html').getAttribute('data-release-commit'),first);
     active=next; // Browser remains signed in with the old release.
     await area.click();

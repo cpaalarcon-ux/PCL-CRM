@@ -5,6 +5,7 @@ import {createWorkspaceAccessMonitor,clearOwnedWorkspaceCaches,showAccessReload,
 import {retryWorkspaceRead,WORKSPACE_READ_TIMEOUTS} from './staff-workspace-read-policy.mjs';
 import {createStaffSession,watchStaffActivity} from './staff-session.mjs?v=20261103-idle-timeout-v1';
 import {pettyCashOnly,PETTY_CASH_PAGE} from './staff-petty-access.mjs?v=1';
+import {topMenuHtml,paintTopMenu,bindTopMenu,closeTopMenu} from './staff-top-menu.mjs';
 import {WORKSPACE_AREAS,roleCanOpenAreaView,WORKSPACE_ROLES,SIDEBAR_SECTIONS,GROUP_COMPLIANCE,AREA_NAMES,moduleLinks,readOpen,writeOpen,toolPageFor,toolPageHash} from './staff-nav.mjs?v=20261211-people-v1&codes=1';
 import {clearWorkspaceTiming,recordAreaOpening,recordWorkspaceTiming} from './staff-workspace-timing.mjs?v=20261125-v2';
 
@@ -188,6 +189,17 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
   };
   return SIDEBAR_SECTIONS.map(([title,keys])=>{const links=keys.map(item).join('');return links?`<section aria-label="${title}"><h3 class="sidebar-section-title">${title}</h3>${links}</section>`:'';}).join('');
  }
+ // Home is the only page here, so no heading is open and the left menu waits (it is still the drawer on a phone).
+ function paintTop(areas){
+  const {me}=data,canArea=area=>me.allowed_areas.includes(area);
+  const item=key=>{
+   if(key===GROUP_COMPLIANCE.key){const first=moduleLinks(me,key,canArea)[0];return first?{html:`<button type="button" data-landing-suite="${first.suite}">${esc(GROUP_COMPLIANCE.title)}</button>`}:null;}
+   const area=areas.find(a=>a.view===key);return area?{html:link(url('view',key),esc(area.title),'')}:null;
+  };
+  document.body.removeAttribute('data-section-open');
+  paintTopMenu($('#topNav'),topMenuHtml(`<a class="top-item" href="#view=home" aria-current="page">${AREA_NAMES.home}</a>`,SIDEBAR_SECTIONS.map(([title,keys])=>({title,links:keys.map(item).filter(Boolean)})),{esc}));
+  bindTopMenu($('#topNav'));
+ }
  function toggleMenuGroup(button){
   const key=button.dataset.landingToggle,open=readOpen(localStorage,data.me.staff_id),on=!open.has(key);
   if(on)open.add(key);else open.delete(key);
@@ -210,10 +222,12 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
   $('#areasLauncher').hidden=areas.length>0;
   $('#areasHome').hidden=true;
   $('#sideNav').innerHTML=`<a class="side-item" href="#view=home" aria-current="page"><span class="side-icon" aria-hidden="true">⌂</span><span class="side-label">Home</span></a>`+menuSections(areas);
+  paintTop(areas);
   $('#nav').innerHTML=areas.length?'':'<p class="empty">No workspace areas are assigned to this account.</p>';
   paintWorkSummary();
  }
  async function openSection(hash,signOut=false,openMessenger=false,openSuite=''){
+  closeTopMenu($('#topNav'));
   if(opening||events.signal.aborted||accessBlocked||!session.check())return;
   const sectionStarted=performance.now();
   const route=new URLSearchParams(hash.slice(1));
