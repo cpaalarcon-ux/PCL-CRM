@@ -13,14 +13,14 @@ function mount(role,answers){
  return {ui,doc,calls,modals,notes,paint,click,wait};
 }
 test('tabs follow the role',()=>{
- assert.deepEqual(workTabs('ASSISTANT').map(t=>t[0]),['mine','queue','projects']);
- assert.deepEqual(workTabs('SUPERVISOR').map(t=>t[0]),['mine','queue','approvals','projects']);
+ assert.deepEqual(workTabs('ASSISTANT').map(t=>t[0]),['mine','queue','escalations','projects']);
+ assert.deepEqual(workTabs('SUPERVISOR').map(t=>t[0]),['mine','queue','approvals','escalations','projects']);
  assert.deepEqual(workTabs('INTERN').map(t=>t[0]),['projects']);
  assert.equal(periodText('2026-12-01','2026-12-31'),'December 2026');assert.equal(periodText('2026-12-07','2026-12-13'),'7 Dec to 13 Dec 2026');
 });
 test('an Assistant sees unassigned work and asks for it; nothing is taken at once',async()=>{
  const m=mount('ASSISTANT',tab=>tab==='unassigned'?{cards:[card(1),card(2,{my_request:'r2'})],total:2,my_requests:[{status:'Declined',task_name:'Old task',decision_note:'Given to a colleague.'}]}:{});
- m.paint();await m.wait();await m.click('[data-wk-tab="queue"]');assert.deepEqual([...m.doc.querySelectorAll('[data-wk-list]')].map(b=>b.dataset.wkList),['unassigned','escalations'],'an Assistant has no Team list');assert.equal(m.calls.at(-1).tab,'unassigned');
+ m.paint();await m.wait();await m.click('[data-wk-tab="queue"]');assert.equal(m.doc.querySelector('[data-wk-list]'),null,'an Assistant has only the Unassigned list');assert.equal(m.calls.at(-1).tab,'unassigned');
  assert.match(m.doc.body.textContent,/P000000000A/);assert.match(m.doc.body.textContent,/Nobody yet/);assert.match(m.doc.body.textContent,/December 2026/);assert.match(m.doc.body.textContent,/Given to a colleague/);
  assert.equal(m.doc.querySelector('[data-wk="assign"]'),null);assert.ok(m.doc.querySelector('[data-wk="withdraw"][data-id="r2"]'));
  await m.click('[data-wk="ask"][data-id="t1"]');await m.modals[0].submit(new Map([['note','I know them']]));
@@ -53,5 +53,5 @@ test('Approvals shows where reviewed work stands, and who may close it',async()=
  const m=mount('MANAGER',()=>({}));const base=m.ui;m.paint();await m.wait();await m.click('[data-wk-tab="approvals"]');
  assert.deepEqual([...m.doc.querySelectorAll('[data-wk-stage]')].map(b=>b.dataset.wkStage),['','check','returned','client','closure','closed']);
  await m.click('[data-wk-stage="closure"]');assert.deepEqual(m.calls.at(-1),{action:'work_review_stage',stage:'closure'});assert.ok(base);
- await m.click('[data-wk-tab="queue"]');await m.click('[data-wk-list="escalations"]');assert.equal(m.calls.at(-1).action,'work_read','the escalation list loads itself');
+ await m.click('[data-wk-tab="escalations"]');assert.equal(m.calls.at(-1).action,'work_review_stage','the escalation list loads itself');
 });

@@ -10,7 +10,7 @@ export function caseSteps(c,me){
  if(['Raised','Reopened'].includes(c.status)&&c.can_decide&&!c.acknowledged_at)s.push(['acknowledge','I am on it']);
  if(['Raised','Acknowledged','Reopened'].includes(c.status)&&c.can_decide)s.unshift(['decide','Record the decision']);
  if(['Decision recorded','Action assigned'].includes(c.status)&&c.can_decide)s.push(['assign',c.status==='Action assigned'?'Change the action':'Give someone an action']);
- if(c.can_close)s.push(['resolve','Confirm it is done']);
+ if(c.can_close)s.unshift(['resolve','Confirm it is done']);
  if(['Decision recorded','Action assigned','Resolved'].includes(c.status)&&(c.can_decide||raised))s.push(['reopen','Reopen']);
  if(['Raised','Acknowledged'].includes(c.status)&&c.can_decide)s.push(['duplicate','Mark as a duplicate']);
  return s;
@@ -57,7 +57,7 @@ export function createEscalationsUI(ctx){
    <label>How urgent *<select name="severity" required>${SEVERITIES.map(s=>opt(s,SEVERITY_LABELS[s])).join('')}</select></label>
    <label class="full">What needs a decision, and why *<textarea name="reason" required minlength="10" maxlength="1000" placeholder="For example: the client disputes this invoice. Do we record it now or wait for the credit note?"></textarea></label>
    <p class="info full">${task?'The task stays with the person doing it and its due date does not change.':'Nothing on the project changes.'} You are told when it is answered.</p>`,'Escalate'),
-   f=>request({action:'task_case_open',project_id:project.project_id,task_id:task?.task_id||null,route:f.get('route'),send_to:f.get('route')==='Manager'?f.get('send_to')||null:null,category:f.get('category'),severity:f.get('severity'),reason:f.get('reason')}),()=>load(),{refreshWorkspace:false,successMessage:'Escalated. Follow it under Projects & Tasks, Work Queue, Escalations.'});
+   f=>request({action:'task_case_open',project_id:project.project_id,task_id:task?.task_id||null,route:f.get('route'),send_to:f.get('route')==='Manager'?f.get('send_to')||null:null,category:f.get('category'),severity:f.get('severity'),reason:f.get('reason')}),()=>load(),{refreshWorkspace:false,successMessage:'Escalated. Follow it under Projects & Tasks, Escalations.'});
   const f=doc?.querySelector('#editForm'),sync=()=>{const box=f.querySelector('[data-send-to]');if(box)box.hidden=f.elements.route.value!=='Manager';};if(f){f.elements.route.addEventListener('change',sync);sync();}
  }
  const send=(c,step,extra={})=>request({action:'task_case_act',case_id:c.case_id,revision:String(c.revision),step,...extra});

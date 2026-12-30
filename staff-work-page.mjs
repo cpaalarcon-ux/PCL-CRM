@@ -2,15 +2,15 @@
 // who reviews it and when it is due, with one icon for what to know about the client and one for the task instructions.
 // The lists, who may see them and every change are decided by the server and the database.
 import {pageFrame} from './staff-page-frame.mjs?v=20261227-r3';
-const TABS=[['mine','My work'],['queue','Work Queue'],['approvals','Approvals'],['projects','Projects']];
+const TABS=[['mine','My work'],['queue','Work Queue'],['approvals','Approvals'],['escalations','Escalations'],['projects','Projects']];
 const HELP={title:'How the Work page runs',steps:['My work lists what you hold or review, earliest due date first.','Work Queue holds the team\'s work and, under Unassigned, work nobody holds yet. An Assistant asks to take it, and a Supervisor, Manager or Partner approves.',
  'Supervisors, Managers and Partners reassign work or leave it unassigned with a reason, which stays in the task history.','Escalations lists every question somebody raised for a decision, with the time to answer by. The task itself never moves.','Under Approvals, each stage shows where reviewed work stands. The person who closes work neither prepared nor reviewed it.','Projects holds the engagements, schedules and period work.'],note:'The client icon shows what to know before starting. The document icon shows the task instructions.'};
 const LEADS=['PARTNER','MANAGER','SUPERVISOR'];
 const MONTHS=['January','February','March','April','May','June','July','August','September','October','November','December'];
 export const workTabs=role=>role==='INTERN'?TABS.slice(-1):TABS.filter(([k])=>LEADS.includes(role)||k!=='approvals');
-// The lists inside Work Queue. Each keeps its own address (tab=team, tab=unassigned, tab=escalations), so earlier links still open the same list.
-export const queueLists=role=>role==='INTERN'?[]:[...LEADS.includes(role)?[['team','Team']]:[],['unassigned','Unassigned'],['escalations','Escalations']];
-const tabFor=list=>['team','unassigned','escalations'].includes(list)?'queue':list;
+// The lists inside Work Queue. Each keeps its own address (tab=team, tab=unassigned), so earlier links still open the same list.
+export const queueLists=role=>role==='INTERN'?[]:LEADS.includes(role)?[['team','Team'],['unassigned','Unassigned']]:[['unassigned','Unassigned']];
+const tabFor=list=>['team','unassigned'].includes(list)?'queue':list;
 const iso=v=>v?String(v).slice(0,10):'';
 export function periodText(from,to){
  const a=iso(from),b=iso(to);if(!a)return '';

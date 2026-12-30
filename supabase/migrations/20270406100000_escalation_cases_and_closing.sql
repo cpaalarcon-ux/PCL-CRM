@@ -253,7 +253,7 @@ BEGIN
    AND (s.category_code='PARTNER' OR EXISTS(SELECT 1 FROM erp_private.staff_firm_access f WHERE f.staff_id=s.staff_id AND f.firm_id=c.handling_firm_id AND f.deleted_at IS NULL));
   IF nm IS NULL THEN RAISE EXCEPTION 'Choose an active member of staff of this firm for the action' USING ERRCODE='23514'; END IF;
   UPDATE erp_private.escalation_cases SET status='Action assigned',action_text=why,action_owner_id=p_owner,action_due=p_due WHERE case_id=p_case;target:='Action assigned';
-  INSERT INTO erp_private.notifications(recipient_id,task_id,message,event_key) VALUES(p_owner,NULL,a.full_name||' asked you to act on escalation '||c.case_no||' by '||to_char(p_due,'DD Mon YYYY')||': '||left(why,300)||' Open Projects & Tasks, Work Queue, Escalations.','case-action:'||p_case::text||':'||(c.revision+1)::text) ON CONFLICT DO NOTHING;
+  INSERT INTO erp_private.notifications(recipient_id,task_id,message,event_key) VALUES(p_owner,NULL,a.full_name||' asked you to act on escalation '||c.case_no||' by '||to_char(p_due,'DD Mon YYYY')||': '||left(why,300)||' Open Projects & Tasks, Escalations.','case-action:'||p_case::text||':'||(c.revision+1)::text) ON CONFLICT DO NOTHING;
  WHEN 'resolve' THEN
   IF c.status NOT IN ('Decision recorded','Action assigned') THEN RAISE EXCEPTION 'Someone else must record a decision before this can be closed' USING ERRCODE='23514'; END IF;
   IF NOT (can OR a.staff_id=c.raised_by) THEN RAISE EXCEPTION 'The person who raised it, or a person who can decide it, confirms the result' USING ERRCODE='42501'; END IF;
@@ -306,7 +306,7 @@ DECLARE c record;n integer:=0;
 BEGIN
  FOR c IN SELECT x.*,cl.company_name FROM erp_private.escalation_cases x JOIN erp_private.clients cl ON cl.client_id=x.client_id WHERE x.status IN ('Raised','Reopened') AND x.acknowledged_by IS NULL AND x.late_alerted_at IS NULL AND x.answer_by<now() FOR UPDATE OF x SKIP LOCKED LOOP
   INSERT INTO erp_private.notifications(recipient_id,task_id,message,event_key)
-  SELECT s.staff_id,NULL,'Escalation '||c.case_no||' for '||c.company_name||' ('||c.severity||') was not answered in time. Open Projects & Tasks, Work Queue, Escalations.','case-late:'||c.case_id::text||':'||c.reopened::text||':'||s.staff_id::text
+  SELECT s.staff_id,NULL,'Escalation '||c.case_no||' for '||c.company_name||' ('||c.severity||') was not answered in time. Open Projects & Tasks, Escalations.','case-late:'||c.case_id::text||':'||c.reopened::text||':'||s.staff_id::text
   FROM erp_private.staff_members s WHERE s.access_status='Active' AND s.deleted_at IS NULL AND s.staff_id<>c.raised_by
    AND (s.category_code='PARTNER' OR c.route='Manager' AND s.category_code='MANAGER' AND EXISTS(SELECT 1 FROM erp_private.staff_firm_access f WHERE f.staff_id=s.staff_id AND f.firm_id=c.handling_firm_id AND f.deleted_at IS NULL))
   ON CONFLICT DO NOTHING;

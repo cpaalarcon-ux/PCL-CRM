@@ -331,7 +331,7 @@ const workCards=`<div class="work-board">
   $('#editForm').elements.assigned_to.required=true;
  }
 
- // Escalate for a decision: the task or project stays where it is. The case is followed under Work Queue, Escalations.
+ // Escalate for a decision: the task or project stays where it is. The case is followed under Projects & Tasks, Escalations.
  async function raiseCase(taskId,projectId){
   const t=taskId?d().tasks.find(x=>x.task_id===taskId):null,pid=t?t.project_id:projectId,p=d().projects.find(x=>x.project_id===pid);if(!p)return;
   await ctx.escalations().raise({task:t,project:p,clientName:clientName(p.client_id)});
