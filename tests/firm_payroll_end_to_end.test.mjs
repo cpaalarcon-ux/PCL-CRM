@@ -30,7 +30,7 @@ test('the firm’s own payroll and consultant fees',async t=>{
  assert.deepEqual((await pay('mia','home')).firms,[]);assert.equal((await pay('ann','home')).firms[0].partner,true);
  const give=(who,permissions,by='ann',x={})=>pay(by,'grant',{firm_id:F,staff_id:actors[who].staff_id,permissions,reason:'Fictional duty for the test',...x});
  for(const by of ['mia','gus'])await assert.rejects(()=>give('mia',['Prepare'],by),/A Partner of the firm/);
- await assert.rejects(()=>give('ian',['Prepare']),/Interns cannot hold/);await assert.rejects(()=>give('adm',['Records']),/Interns cannot hold/);await assert.rejects(()=>give('sue',['Approve']),/Manager or Partner approves/);await assert.rejects(()=>give('gus',['Check']),/person of this firm/);
+ await assert.rejects(()=>give('ian',['Prepare']),/Interns cannot hold/);await assert.rejects(()=>give('adm',['Records']),/Interns cannot hold/);await assert.rejects(()=>give('sue',['Approve']),/Manager or Partner approves/);await assert.rejects(()=>give('amy',['Check']),/Supervisor, Manager or Partner checks/);await assert.rejects(()=>give('gus',['Check']),/person of this firm/);
  await give('mia',['Records','Prepare']);await give('max',['Check']);await give('ann',['Approve']);await give('sue',['Payment']);await give('amy',['Journal']);
  await assert.rejects(()=>as('mia',a=>tx`insert into erp_private.firm_pay_grants(firm_id,staff_id,permission,reason,granted_by) values(${F},${a.staff_id},'Approve','Trying to help myself',${a.staff_id})`),DB);
 

@@ -224,6 +224,7 @@ BEGIN
  END IF;
  SELECT * INTO s FROM erp_private.staff_members m WHERE m.staff_id=NEW.staff_id AND m.access_status='Active' AND m.deleted_at IS NULL;
  IF s.staff_id IS NULL OR s.category_code NOT IN('PARTNER','MANAGER','SUPERVISOR','ASSISTANT') OR NOT EXISTS(SELECT 1 FROM erp_private.staff_firm_access x WHERE x.staff_id=s.staff_id AND x.firm_id=NEW.firm_id AND x.deleted_at IS NULL) THEN RAISE EXCEPTION 'Payroll permission goes to an active person of this firm. Administrators and Interns cannot hold it.' USING ERRCODE='23514'; END IF;
+ IF NEW.permission='Check' AND s.category_code='ASSISTANT' THEN RAISE EXCEPTION 'A Supervisor, Manager or Partner checks pay.' USING ERRCODE='23514'; END IF;
  IF NEW.permission='Approve' AND s.category_code NOT IN('PARTNER','MANAGER') THEN RAISE EXCEPTION 'A Manager or Partner approves pay.' USING ERRCODE='23514'; END IF;
  IF NEW.granted_by IS DISTINCT FROM a.staff_id OR NEW.ended_at IS NOT NULL THEN RAISE EXCEPTION 'Say who gives the permission.' USING ERRCODE='23514'; END IF;
  NEW.granted_at:=now();RETURN NEW;
