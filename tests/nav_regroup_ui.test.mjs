@@ -46,11 +46,11 @@ test('AUP has no list screen so no link; a module that is not built lists no rol
   assert.ok(!MODULE_LINKS.some(m=>!m.built&&m.roles.length),'an unbuilt module must not list roles');
 });
 test('every link points at an action its screen really handles',()=>{
-  const kra=rd('staff-kra.mjs'),inc=rd('staff-incoming.mjs'),fo=rd('staff-forensic.mjs'),res=rd('staff-resources.mjs'),cmp=rd('staff-compliance.mjs'),codes=rd('staff-internal-codes.mjs'),lib=rd('staff-library.mjs');
+  const kra=rd('staff-kra.mjs'),inc=rd('staff-incoming.mjs'),fo=rd('staff-forensic.mjs'),res=rd('staff-resources.mjs'),cmp=rd('staff-compliance.mjs'),codes=rd('staff-internal-codes.mjs'),lib=rd('staff-library.mjs'),pay=rd('staff-firm-pay.mjs');
   assert.match(kra,/action==='kra-open'/);
   assert.match(inc,/action==='incoming-open'/);
   assert.match(inc,/action==='incoming-timeline-pick'/);
-  for(const m of MODULE_LINKS.filter(x=>x.built))assert.ok(kra.includes(`'${m.action}'`)||inc.includes(`'${m.action}'`)||fo.includes(`'${m.action}'`)||res.includes(`'${m.action}'`)||cmp.includes(`'${m.action}'`)||codes.includes(`'${m.action}'`)||lib.includes(`'${m.action}'`),m.key);
+  for(const m of MODULE_LINKS.filter(x=>x.built))assert.ok(kra.includes(`'${m.action}'`)||inc.includes(`'${m.action}'`)||fo.includes(`'${m.action}'`)||res.includes(`'${m.action}'`)||cmp.includes(`'${m.action}'`)||codes.includes(`'${m.action}'`)||lib.includes(`'${m.action}'`)||pay.includes(`'${m.action}'`),m.key);
 });
 test('the sidebar draws the links as sub-items that open the module, never as a page or a current page',()=>{
   const app=rd('staff-pilot.mjs');
@@ -69,7 +69,7 @@ test('navigation step 3: the sidebar follows the five approved headings in order
   assert.deepEqual(Object.fromEntries(SIDEBAR_SECTIONS),{Clients:['leads','clients','documents','communications'],Work:['projects','tax','audit'],Firm:['finance','time','compliance'],Administration:['staff','firms']});
   assert.match(app,/const sections=SIDEBAR_SECTIONS;/);
   assert.match(app,/sideItems=\[\{view:'home',title:AREA_NAMES\.home,icon:'⌂',subs:\[\]\},lead,leaf\('clients'/);
-  assert.match(app,/people=leaf\('time',AREA_NAMES\.time,'◷'\)&&\{\.\.\.leaf\('time',AREA_NAMES\.time,'◷'\),subs:\[team\]\.filter\(Boolean\)\}/,'Workload is the sub-page of People & Time');
+  assert.match(app,/people=parent\('time',AREA_NAMES\.time,'◷',\[\.\.\.modLinks\('time'\),team\]\)/,'Pay and payroll and Workload are the sub-pages of People & Time');
 });
 test('the menu names come from the one list',()=>{
   const app=rd('staff-pilot.mjs'),nav=rd('staff-nav.mjs');

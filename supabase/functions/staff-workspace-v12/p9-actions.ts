@@ -1,6 +1,6 @@
 import {fail,uuid,text,revision,choice} from './validation.mjs';
 import {logPayrollRead} from './payroll-access-log.ts';
-import {buildP9,p9Csv,p9FileName,p9PdfName,P9_COLUMNS,P9_LAYOUT} from './p9-rules.mjs';
+import {buildP9,p9Csv,p9FileName,p9PdfName,P9_COLUMNS,P9_LAYOUT,p9DueOn} from './p9-rules.mjs';
 import {p9Pdf} from './p9-pdf.mjs';
 // P9 tax deduction cards for a calendar year, from the confirmed payroll months only and kept for five years.
 // Checking never changes anything. Submitting keeps the whole set for a second person; a different Manager or Partner releases it as a numbered version after the
@@ -76,7 +76,7 @@ export async function p9Action(tx:any,a:any,p:any,pdf:()=>any=()=>fail(500,'The 
   const downloads=await tx`select max(d.downloaded_at) as downloaded_at,d.purpose,d.given_to,erp_private.staff_label(d.downloaded_by) by_name,count(*)::int cards,case when count(*)=1 then max(c.employee_name) end employee_name from erp_private.p9_downloads d join erp_private.p9_cards c using(card_id) where d.set_id=${s.set_id} group by d.purpose,d.given_to,d.downloaded_by,date_trunc('hour',d.downloaded_at) order by 1 desc limit 20`;
   const before=s.version===null?(await tx`select version,total_paye,total_chargeable_pay,employee_count from erp_private.p9_sets where client_id=${s.client_id} and tax_year=${s.tax_year} and status='Released'`)[0]||null:null;
   const {sources,content_sha256,...set}=s;
-  return {...set,...names,version_before:before,keep_until:s.keep_until?day(s.keep_until):null,up_to_date:await current(s),mine:s.prepared_by===a.staff_id,columns,
+  return {...set,...names,due_on:p9DueOn(s.tax_year),version_before:before,keep_until:s.keep_until?day(s.keep_until):null,up_to_date:await current(s),mine:s.prepared_by===a.staff_id,columns,
    can_review:s.status==='In review'&&isLead&&s.prepared_by!==a.staff_id,can_download:s.status==='Released',can_archive:isLead,can_clear:a.category_code==='PARTNER'&&!!s.keep_until&&day(s.keep_until)<new Date(Date.now()+3*3600000).toISOString().slice(0,10)&&cards.some((c:any)=>!c.cleared_at),
    downloads,cards:cards.map(({card,...c}:any)=>({...c,...(card?{detail:shown(card)}:{})}))};
  }
@@ -152,7 +152,7 @@ export async function p9Action(tx:any,a:any,p:any,pdf:()=>any=()=>fail(500,'The 
  const built=await build(tx,cid,year,empty);
  const released=(await tx`select set_id,version,content_sha256 from erp_private.p9_sets where client_id=${cid} and tax_year=${year} and status='Released'`)[0]||null,open=(await tx`select set_id from erp_private.p9_sets where client_id=${cid} and tax_year=${year} and status='In review'`)[0]||null;
  const old=new Map<string,string>(released?(await tx`select employee_pin,content_sha256 from erp_private.p9_cards where set_id=${released.set_id}`).map((c:any)=>[c.employee_pin,c.content_sha256]):[]);
- if(p.action==='statutory_file_p9_prepare')return {year,client:built.client,ready:built.ready,issues:built.issues,notes:built.notes,coverage:built.coverage,no_pin:built.no_pin,columns,open_set_id:open?.set_id||null,released_version:released?.version||null,same_as_released:!!released&&released.content_sha256===built.sha,
+ if(p.action==='statutory_file_p9_prepare')return {year,client:built.client,ready:built.ready,issues:built.issues,notes:built.notes,look:built.look,due_on:built.due_on,coverage:built.coverage,no_pin:built.no_pin,columns,open_set_id:open?.set_id||null,released_version:released?.version||null,same_as_released:!!released&&released.content_sha256===built.sha,
   totals:Object.fromEntries(Object.entries(built.totals).map(([k,v])=>[k,money(v as number)])),employees:built.employees.map((e:any)=>({...shown(e.card),issues:e.issues,changed:released?old.get(e.pin)!==e.sha:null})),left_out:[...old.keys()].filter(k=>!built.employees.some((e:any)=>e.pin===k)).length};
  // statutory_file_p9_submit
  if(project.status==='Archived')fail(400,'Archived projects retain read-only history.');

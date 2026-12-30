@@ -43,6 +43,7 @@ import {resolveTab,tabForCard,CARD_HUB_KEY,PAGE_TITLES,ELSEWHERE,settingRows,els
 import {createAuditRulesUI} from './staff-settings-audit-rules.mjs?v=20261228-groups';
 import {createSettingsFrameUI} from './staff-settings-frame.mjs?v=20261118-approval-board-v1&groups=1';
 import {createStatementReviewUI} from './staff-statement-review.mjs?v=20261118-approval-board-v1&bulk=20261122-v1';
+import {createReadinessUI} from './staff-settings-readiness.mjs';
 import {createOwnerMatrixUI} from './staff-owner-matrix.mjs?v=20261117-actions-v1';
 import {createMyApprovalsUI} from './staff-my-approvals.mjs?v=20261118-approval-board-v1&tax=20261125-v1&rev=20261119-nav&bf=20261210-starter-proposals&review=20261122-v1&bulk=20261122-v1&groups=1';
 import {createResourcesUI} from './staff-resources.mjs?v=20261214-codes-v1&item-search=1&template=2&guides=3&groups=1';
@@ -77,6 +78,7 @@ const suitePermissions={
  'olt-withdraw':'correspondence_withdraw','olt-hold':'correspondence_hold','olt-send':'correspondence_dispatch','olt-delivery':'correspondence_dispatch_status','olt-link-close':'correspondence_link_close','olt-monitor':'correspondence_monitor','olt-channels':'correspondence_channels','olt-channel':'correspondence_channel_save','olt-certificate':'correspondence_certificate','olt-contact':'correspondence_contact_save','olt-contact-check':'correspondence_contact_check','olt-contact-archive':'correspondence_contact_archive','olt-consent':'correspondence_consent',
  'olt-permissions':'correspondence_permissions','olt-permission-add':'correspondence_permission_add','olt-permission-end':'correspondence_permission_end','olt-signatory':'correspondence_settings_save',
  'slib-open':'library_list','slib-item':'library_open','slib-new':'library_save','slib-next':'library_save','slib-edit':'library_save','slib-file':'library_upload','slib-submit':'library_submit','slib-cancel':'library_cancel','slib-return':'library_return','slib-publish':'library_publish','slib-withdraw':'library_withdraw','slib-archive':'library_archive','slib-owner':'library_owner','slib-history':'library_history','slib-readers':'library_readers','slib-hold':'library_hold','slib-grant':'library_grant','slib-grant-end':'library_grant_end','slib-print':'library_print','slib-download':'library_download',
+ 'fpay-open':'firm_pay_home','fpay-my-slip':'firm_pay_own_slip','fpay-my-slip-pdf':'firm_pay_own_slip','fpay-my-p9':'firm_pay_own_p9','fpay-my-fee':'firm_pay_own_fee','fpay-my-cert':'firm_pay_own_file','fpay-file':'firm_pay_file','fpay-person-new':'firm_pay_person_save','fpay-person-edit':'firm_pay_person_save','fpay-person-approve':'firm_pay_person_approve','fpay-rate-new':'firm_pay_rate_propose','fpay-rate-yes':'firm_pay_rate_decide','fpay-rate-no':'firm_pay_rate_decide','fpay-run-new':'firm_pay_run_start','fpay-run-amend':'firm_pay_run_start','fpay-line':'firm_pay_run','fpay-line-edit':'firm_pay_run_save','fpay-line-pdf':'firm_pay_slip','fpay-run-send':'firm_pay_run_submit','fpay-run-cancel':'firm_pay_run_cancel','fpay-run-check':'firm_pay_run_check','fpay-run-approve':'firm_pay_run_approve','fpay-run-return':'firm_pay_run_return','fpay-run-paid':'firm_pay_run_paid','fpay-run-journal':'firm_pay_run_journal','fpay-return-file':'firm_pay_return_file','fpay-filed':'firm_pay_return_record','fpay-taxpaid':'firm_pay_return_record','fpay-p9-check':'firm_pay_p9_prepare','fpay-p9-send':'firm_pay_p9_submit','fpay-p9-release':'firm_pay_p9_decide','fpay-p9-return':'firm_pay_p9_decide','fpay-p9-card':'firm_pay_p9_card','fpay-grant':'firm_pay_grant','fpay-grant-end':'firm_pay_grant_end','fpay-con-new':'firm_pay_consultant_save','fpay-con-edit':'firm_pay_consultant_save','fpay-con-file':'firm_pay_file_upload','fpay-con-approve':'firm_pay_consultant_approve','fpay-con-end':'firm_pay_consultant_end','fpay-claim-new':'firm_pay_claim_save','fpay-claim-edit':'firm_pay_claim_save','fpay-claim-invoice':'firm_pay_file_upload','fpay-claim-proof':'firm_pay_file_upload','fpay-claim-certfile':'firm_pay_file_upload','fpay-claim-confirm':'firm_pay_claim_confirmation','fpay-claim-send':'firm_pay_claim_step','fpay-claim-check':'firm_pay_claim_step','fpay-claim-approve':'firm_pay_claim_step','fpay-claim-return':'firm_pay_claim_step','fpay-claim-cancel':'firm_pay_claim_step','fpay-claim-paid':'firm_pay_claim_record','fpay-claim-posted':'firm_pay_claim_record','fpay-claim-tax':'firm_pay_claim_record','fpay-claim-cert':'firm_pay_claim_record',
  'contact-new':'contact_save','contact-edit':'contact_save','contacts-open':'contact_index_list','ctc-archive':'contact_index_archive','ctc-restore':'contact_index_restore','ctc-decide':'contact_index_decide','ctc-letter':'correspondence_save',
  'plg-new':'party_log_save','plg-edit':'party_log_save','plg-lead':'party_log_list','plg-letter':'correspondence_save','owner-new':'owner_add','owner-pin-edit':'owner_pin_amend',
  'internal-codes-open':'internal_code_list',
@@ -162,6 +164,7 @@ export function createSuiteUI(ctx){
  let contactsLoad=null,partyLogUI=null,partyLogLoad=null;
  const loadContacts=()=>contactsLoad??=import('./staff-contacts.mjs?v=1').then(({createContactsUI})=>createContactsUI({ctx,button,table,check,clientOptions,compose})).catch(error=>{contactsLoad=null;throw error;});
  let libraryLoad=null;const loadLibrary=()=>libraryLoad??=import('./staff-library.mjs?v=1').then(({createLibraryUI})=>createLibraryUI({ctx,button,table,area,check})).catch(error=>{libraryLoad=null;throw error;});
+ let firmPayLoad=null;const loadFirmPay=()=>firmPayLoad??=import('./staff-firm-pay.mjs?v=1').then(({createFirmPayUI})=>createFirmPayUI({ctx,button,table,area,check})).catch(error=>{firmPayLoad=null;throw error;});
  const loadPartyLog=()=>partyLogLoad??=import('./staff-party-log.mjs?v=1').then(({createPartyLogUI})=>partyLogUI=createPartyLogUI({ctx,button,area,table})).catch(error=>{partyLogLoad=null;throw error;});
  const complianceUi=createComplianceUI({...ctx,button,area,check});
  const deadlines=createDeadlineUI({...ctx,button,area,check});
@@ -169,6 +172,7 @@ export function createSuiteUI(ctx){
  const settingsHub=createSettingsHubUI(hubCtx);
  const stmtReview=createStatementReviewUI(ctx);
  const ownerMatrix=createOwnerMatrixUI({...ctx,hubRefresh:()=>{settingsHub.refresh();}});
+ const readiness=createReadinessUI(hubCtx);
  const myApprovals=createMyApprovalsUI({...ctx,openSection,canEditTax:()=>canUseAction(d().me.restricted_rights,{action:'rate_save'},'settings'),openTaxRule:taxConfig.openReviewRule,openStatementReview:stmtReview.open});
  // Where an Open button goes (build 2839): a Settings tab, the grouped statement-line review, or the area that holds the setting.
  const AREA_NAMES={projects:NAV_NAMES.projects,clients:NAV_NAMES.clients,documents:NAV_NAMES.documents,audit:NAV_NAMES.audit};
@@ -520,11 +524,13 @@ export function createSuiteUI(ctx){
   const line=(id,title,purpose,{actions=openPage(id),state=settingsHub.state(CARD_HUB_KEY[id]),audience=''}={})=>settingsCard({id,title,purpose,audience,state,actions});
   const open=(action)=>button(action,'Open');
   const pieces=[
+   ['readinessCard',lead&&line('readinessCard',PAGE_TITLES.readinessCard,'What is ready, what is open, who looks after it and who approves it.'),'owner outstanding review checklist go live'],
    ['handlingFirmsCard',boss&&line('handlingFirmsCard',PAGE_TITLES.handlingFirmsCard,'Registered names, invoice prefixes and contact details.',{state:`<span class="badge">${firms.length} firm${firms.length===1?'':'s'}</span>`}),'company branch'],
    ['staffNamesCard',canSeeStaffNames(d().me)&&line('staffNamesCard',PAGE_TITLES.staffNamesCard,'Each person’s staff number, name and category. For Partners, and the Managers they allow.'),'people role login pcl who'],
    ['firmSizeCard',lead&&line('firmSizeCard','Firm size','How many practitioners each firm has. It decides whether the sole-practice rules apply.',{actions:'<button type="button" data-v3="categories" data-id="practice">Open</button>'}),'practice practitioners sole'],
    ['holidaysCard',boss&&line('holidaysCard',PAGE_TITLES.holidaysCard,'Days when task timers and alerts pause.'),'calendar gazette'],
    ['goLiveCard',goLive(),'start review timer'],
+   ['jobsCard',lead&&line('jobsCard',PAGE_TITLES.jobsCard,'Whether the work Nexus does by itself ran on time.'),'automatic cron background scheduler failed health'],
    ['policiesCard',lead&&line('policiesCard',PAGE_TITLES.policiesCard,'Assistant data entry, assignments, leave and security.',{state:pending?`<span class="badge warn">${pending} to sign</span>`:'<span class="badge ok">All signed</span>'}),'compliance sign'],
    ['clientStatusCard',lead&&line('clientStatusCard',PAGE_TITLES.clientStatusCard,'What a client needs before its card shows Healthy.'),'client status chart'],
    ['incomingRulesCard',lead&&line('incomingRulesCard','Incoming file rules','Who may accept a file, and how long a file may wait.',{actions:open('incoming-settings')}),'documents upload retention'],
@@ -543,7 +549,7 @@ export function createSuiteUI(ctx){
    ['appsChannelsCard',boss&&line('appsChannelsCard','Apps & Channels','WhatsApp, Facebook and Instagram accounts, and who may reply.',{actions:button('social-apps','Open')}),'messenger connect']
   ].map(([id,html,words])=>({id,tab:tabForCard(id),html:html||'',words}));
   settingsRowsNow=settingRows(pieces);
-  const screens={...pages,
+  const screens={...pages,readinessCard:()=>readiness.readiness(),jobsCard:()=>readiness.jobs(),
    handlingFirmsCard:()=>`<section class="card"><div class="section-head"><h2>Handling firms</h2><button data-new="firm">+ Add firm</button></div>${table(['Firm','Registered name','Invoice prefix','Action'],firms.map(f=>[esc(f.firm_code),esc(f.legal_name),esc(f.invoice_prefix||'INV/'+f.firm_code),button('firm','Edit details',f.firm_id)]))}</section>`,
    staffNamesCard:()=>staffNamesView({me:d().me,staff:d().staff||[],esc}),auditRulesCard:()=>auditRules.view(),taxRatesCard:()=>taxConfig.rates(),billingSettingsCard:()=>office.settingsPage(),
    staffRatesCard:()=>`<section class="card"><div class="section-head"><h2>Staff cost and billing rates</h2>${button('staff-rate','+ Add rate period')}</div>${table(['Staff','Effective dates','Cost / hour','Billable / hour'],s().staff_rates.map(r=>[esc(staffName(r.staff_id)),`${shortDate(r.effective_from)} – ${shortDate(r.effective_to)}`,money(r.cost_rate),money(r.billable_rate)]))}</section>`};
@@ -1213,7 +1219,7 @@ export function createSuiteUI(ctx){
   if(await accounts.handle(action,id,b))return;
   if(await office.handle(action,id,b))return;
   if(await paymentRefs.handle(action,id))return;
-  if(await frame.handle(action,id))return;if(await myApprovals.handle(action,id)){if(action==='ap-approve-selected'&&myApprovals.approved()){settingsHub.refresh();ctx.render();}return;}if(await ownerMatrix.handle(action,id))return;if(await stmtReview.handle(action,id))return;if(action==='settings-tab'){setSettingsTab(id);ctx.render();return;}if(action==='settings-item'){setSettingsTab(tabForCard(id),id);ctx.render();return;}if(action==='settings-elsewhere'){const x=ELSEWHERE[Number(id)];if(x)await openSection(x.go,x);return;}if(action==='finance-tab'){financeTab=id;paymentTab='Receipts';ctx.render();return;}if(action==='comms-tab'){commsTab=id;ctx.render();return;}if(action==='hr-tab'&&Object.hasOwn(peopleTabs,id)){timeTab=id;peopleTab='';ctx.render();return;}
+  if(await frame.handle(action,id))return;if(await myApprovals.handle(action,id)){if(action==='ap-approve-selected'&&myApprovals.approved()){settingsHub.refresh();ctx.render();}return;}if(await ownerMatrix.handle(action,id))return;if(await readiness.handle(action,id))return;if(await stmtReview.handle(action,id))return;if(action==='settings-tab'){setSettingsTab(id);ctx.render();return;}if(action==='settings-item'){setSettingsTab(tabForCard(id),id);ctx.render();return;}if(action==='settings-elsewhere'){const x=ELSEWHERE[Number(id)];if(x)await openSection(x.go,x);return;}if(action==='finance-tab'){financeTab=id;paymentTab='Receipts';ctx.render();return;}if(action==='comms-tab'){commsTab=id;ctx.render();return;}if(action==='hr-tab'&&Object.hasOwn(peopleTabs,id)){timeTab=id;peopleTab='';ctx.render();return;}
   if(action==='remove-invoice-line'){invoiceForm.removeLine(b.closest('[data-invoice-line]'));return;}
   if(action==='add-unbilled-costs'){
    const {client_id}=invoiceForm.head();if(!client_id){notice('Choose the project or client first.');return;}
@@ -1319,6 +1325,7 @@ export function createSuiteUI(ctx){
   if(action==='prior-receipt-reverse'){accounts.ask('Reverse receipt '+(b.dataset.ref||''),accounts.alone('reversal')+accounts.reason(),{action:'prior_receipt_reverse',receipt_id:id,request_id:crypto.randomUUID()},{done:'The receipt is reversed.'});return;}
   if(action==='letter-new'||action.startsWith('olt-')){const ui=await loadLetters();if(action==='letter-new')return ui.handle('olt-new');await ui.handle(action,id);return;}
   if(action.startsWith('plg-')){await (await loadPartyLog()).handle(action,id,{compose});return;}
+  if(action.startsWith('fpay-')){await (await loadFirmPay()).handle(action,id);return;}
   if(action.startsWith('slib-')){await (await loadLibrary()).handle(action,id);return;}
   if(action==='contacts-open'||action==='contact-new'||action==='contact-edit'||action.startsWith('ctc-')){await (await loadContacts()).handle(action,id);return;}
   if(action==='communication-new'||action==='communication-edit'){editCommunication(id||null);return;}

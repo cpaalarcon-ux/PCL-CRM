@@ -58,3 +58,8 @@ test('the reviewer list for charts and client reports shows name and number, and
  const sql=db([{staff_id:'a',staff_number:'PCL0002'}]),out=await addStaffNumbers(sql,'ledger_read',{reviewers:[{staff_id:'a',full_name:'Ann',category_code:'PARTNER'}],journals:[{staff_id:'z',full_name:'Zed'}]});
  assert.deepEqual(sql.asked,[['a']]);assert.equal(out.reviewers[0].staff_number,'PCL0002');assert.equal(out.journals[0].staff_number,undefined);
 });
+test('payroll, P9 and library pages choose and show staff by name and number only',()=>{
+ for(const a of ['firm_pay_grants','firm_pay_people','firm_pay_consultants','library_options','library_recipients'])assert.ok(STAFF_NUMBER_ACTIONS.has(a),a);
+ for(const f of ['staff-firm-pay-work.mjs','staff-firm-pay-fees.mjs','staff-library-publish.mjs']){const s=read(f);assert.match(s,/nameAndNumber\(s\)/,f);assert.doesNotMatch(s,/full_name|staff_identifier/,f);}
+ for(const f of ['firm-pay-actions.ts','library-actions.ts','p9-actions.ts'])assert.doesNotMatch(read('supabase/functions/staff-workspace-v12/'+f),/erp_private\.staff_name\(/,f);
+});
