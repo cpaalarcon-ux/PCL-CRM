@@ -49,10 +49,11 @@ export function manualPayrollRows(lines){
   const r={source_row:i,name,pin,employee_id:clean(raw.employee_id),resident:raw.resident==='Resident'?true:raw.resident==='Non-resident'?false:null,employment_type,
    phone:clean(raw.phone).replace(/[\s-]/g,''),date_paid:clean(raw.date_paid)||null,relationship:clean(raw.relationship),approval_reference:clean(raw.approval_reference),related_basis:clean(raw.related_basis),
    evidence_reference:clean(raw.evidence_reference),work_from:clean(raw.work_from)||null,work_to:clean(raw.work_to)||null,casual_status:/^converted/i.test(clean(raw.casual_status))?'Converted to term':'',manual:true};
-  for(const [k,src] of [['basic','basic'],['allowances','allowances'],['gross','gross'],['benefits','taxable_benefits'],['other_pension','other_pension'],['postretirement_medical','postretirement_medical'],['mortgage_interest','mortgage_interest'],['other_deductions','other_deductions'],['days_worked','days_worked'],['daily_rate','daily_rate'],['expected_days','expected_days']]){
+  for(const [k,src] of [['basic','basic'],['allowances','allowances'],['gross','gross'],['benefits','taxable_benefits'],['quarters','quarters'],['other_pension','other_pension'],['postretirement_medical','postretirement_medical'],['mortgage_interest','mortgage_interest'],['other_deductions','other_deductions'],['days_worked','days_worked'],['daily_rate','daily_rate'],['expected_days','expected_days']]){
    const v=money(raw[src]);if(Number.isNaN(v)){errors.push(`${src.replaceAll('_',' ')} must be a number.`);r[k]=null;}else r[k]=v;
   }
   if(r.gross==null&&r.basic!=null)r.gross=Math.round(((r.basic||0)+(r.allowances||0))*100)/100;
+  if(r.quarters){r.quarters_type=clean(raw.quarters_type);if(r.quarters>(r.benefits||0))errors.push('The value of quarters is part of the taxable benefits, so it cannot be more than them.');if(!r.quarters_type)errors.push('Choose the type of housing.');}else delete r.quarters;
   if(!name)errors.push('Name is missing.');
   if(employment_type==='Unknown')errors.push('Employment type must be Permanent, Casual or Contract.');
   const casual=employment_type==='Casual';

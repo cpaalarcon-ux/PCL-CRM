@@ -19,7 +19,7 @@ export const SECTION_FRONTS=Object.freeze({
  documents:{help:{steps:['Check each incoming file, choose its client and file it.','Upload evidence against the client and task it supports.','Import sources hold sales, purchases and opening TB workbooks.'],note:'If you upload the wrong file, open its list and follow Uploaded the wrong file?'},
   groups:[
    ['Files',[{page:'incoming',key:'incoming',label:'Incoming review',text:'Received files waiting for a client'},{tab:'Evidence',label:'Evidence and reports',text:'Private client files'},{tab:'Import Sources',label:'Import sources',text:'Sales, purchases and opening TB workbooks'},{tab:'Archived sources',label:'Archived sources',text:'Import files put away'}]],
-   ['Reference',[{page:'resources',label:'Resources',text:'Chart of accounts and upload templates'},{page:'timeline',label:'Client timeline',text:'Messages and files for one client'}]]
+   ['Reference',[{page:'library',label:'Shared library',text:'Firm policies, guidance and publications to read',right:'library.view'},{page:'resources',label:'Resources',text:'Chart of accounts and upload templates'},{page:'timeline',label:'Client timeline',text:'Messages and files for one client'}]]
   ]},
  communications:{help:{steps:['Start with My follow-ups: it lists what is due, overdue or waiting on a client.','Record calls, meetings and emails under Client correspondence.','Use Staff support for help with the ERP.']},
   groups:[
