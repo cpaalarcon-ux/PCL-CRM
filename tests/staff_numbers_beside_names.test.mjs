@@ -40,3 +40,6 @@ test('the everyday pages no longer print a title beside a name',()=>{
  const index=read('supabase/functions/staff-workspace-v12/index.ts');assert.match(index,/result=await addStaffNumbers\(sql,/);
  for(const a of ['discussion_candidates','presence_team','project_team','task_workload_candidates'])assert.ok(STAFF_NUMBER_ACTIONS.has(a),a);
 });
+test('the database writes a person by the same rule: the titles it passes over are the page’s titles',()=>{
+ const sql=read('supabase/migrations/20270331100000_shared_library.sql').match(/!~\* '\^\(([A-Z|]+)\)\$'/)[1],page=read('staff-numbers.mjs').match(/TITLES=\/\^\(\?:([A-Z|]+)\)\$\/i/)[1];assert.equal(sql,page);
+});

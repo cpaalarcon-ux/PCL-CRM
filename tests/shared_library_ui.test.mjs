@@ -42,12 +42,12 @@ test('a draft asks for its PDF first; the uploader cannot publish; a legal hold 
 });
 const desk=(s,v,x={})=>createLibraryPublishUI({...s.tools,time:String,again:async()=>{},go:async(...a)=>{s.calls.push({go:a});},current:()=>opened(v),version:()=>v,...x});
 test('publishing shows the readers and sends the number that was shown',async()=>{
- const s=setup({library_recipients:{total:1,rows:[{full_name:'A <i>Reader</i>'}]}},'PARTNER'),v=ver({status:'In review',uploaded_by:'m'});await desk(s,v).handle('slib-publish','v1');
+ const s=setup({library_recipients:{total:1,rows:[{full_name:'A <i>Reader</i>',category_code:'MANAGER'}]}},'PARTNER'),v=ver({status:'In review',uploaded_by:'m'});await desk(s,v).handle('slib-publish','v1');
  assert.match(s.body().textContent,/1 person can read this: A <i>Reader<\/i>/);assert.equal(s.form().elements.checked.required,true);s.form().elements.self_reason.value='No other Partner today';await s.send();const p=s.calls.at(-1);assert.deepEqual([p.action,p.readers,p.revision,p.self_reason],['library_publish',1,'4','No other Partner today']);
  const none=setup({library_recipients:{total:0,rows:[]}});await desk(none,ver({status:'In review'})).handle('slib-publish','v1');assert.equal(none.form().querySelector('button').disabled,true);
 });
 test('adding a document sends the chosen readers, and the PDF goes up before its pages',async()=>{
- const s=setup({library_options:{firms:[{firm_id:'f',firm_code:'FA',legal_name:'Firm A'}],people:[{staff_id:'m',staff_identifier:'S1',full_name:'Me',category_code:'MANAGER',has_team:true}]},library_save:{item_id:'i1',version_id:'v1',revision:'1'}}),ui=desk(s,ver());await ui.handle('slib-new');
+ const s=setup({library_options:{firms:[{firm_id:'f',firm_code:'FA',legal_name:'Firm A'}],people:[{staff_id:'m',staff_number:'PCL0001',full_name:'Me',category_code:'MANAGER',has_team:true}]},library_save:{item_id:'i1',version_id:'v1',revision:'1'}}),ui=desk(s,ver());await ui.handle('slib-new');
  const el=s.form().elements;el.title.value='New policy';el.category.value='Restricted internal publications';el.category.onchange();assert.equal(el.classification.value,'Confidential');for(const b of s.form().querySelectorAll('[name="aud"]'))if(['Firm|f','Team|m'].includes(b.value))b.checked=true;el.no_personal_records.checked=true;await s.send();
  const p=s.calls.findLast(c=>c.action==='library_save');assert.deepEqual(p.audience,[{kind:'Firm',value:'f'},{kind:'Team',value:'m'}]);assert.equal(p.no_personal_records,true);assert.ok(p.request_id&&!('aud' in p));await pause(40);assert.deepEqual(s.calls.at(-1).go,['i1','v1']);
 

@@ -235,6 +235,20 @@ CREATE POLICY library_grants_end ON erp_private.library_grants FOR UPDATE TO erp
 CREATE POLICY library_events_read ON erp_private.library_events FOR SELECT TO erp_api USING((erp_private.actor()).category_code='PARTNER' OR (erp_private.is_leader() AND EXISTS(SELECT 1 FROM erp_private.library_items i WHERE i.item_id=library_events.item_id AND i.owner_id=(erp_private.actor()).staff_id)));
 CREATE POLICY library_events_add ON erp_private.library_events FOR INSERT TO erp_api WITH CHECK(staff_id=(erp_private.actor()).staff_id AND (action='Refused' OR erp_private.library_may_see((erp_private.actor()).staff_id,version_id)));
 
+-- Staff on pages: one name and the staff number, such as "Esther · PCL0002", never a category. The same rule as staff-numbers.mjs.
+CREATE FUNCTION erp_private.staff_label(p_staff_id uuid) RETURNS text LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path TO '' AS $$
+DECLARE full_name text:=erp_private.staff_name(p_staff_id);number text;one text;
+BEGIN
+ IF full_name IS NULL THEN RETURN NULL; END IF;
+ SELECT upper(s.login_id) INTO number FROM erp_private.staff_members s WHERE s.staff_id=p_staff_id;
+ IF coalesce(number,'')='' THEN RETURN full_name; END IF;
+ SELECT w INTO one FROM regexp_split_to_table(btrim(full_name),'\s+') WITH ORDINALITY x(w,n) WHERE length(regexp_replace(w,'[.,]','','g'))>1
+  AND regexp_replace(w,'[.,]','','g') !~* '^(CPA|FCPA|CPS|CS|CIFA|CISA|MR|MRS|MS|MISS|DR|PROF|ENG|ADV|HON|REV|PST|PASTOR|SIR|MADAM|MADAME)$' ORDER BY n LIMIT 1;
+ RETURN coalesce(one,full_name)||' · '||number;
+END $$;
+REVOKE ALL ON FUNCTION erp_private.staff_label(uuid) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION erp_private.staff_label(uuid) TO erp_api;
+
 REVOKE ALL ON FUNCTION erp_private.library_in_audience(uuid,uuid,jsonb),erp_private.library_may_see(uuid,uuid),erp_private.library_item_open(uuid,uuid),erp_private.library_recipients(uuid,jsonb),erp_private.library_granted(uuid,uuid,text),
  erp_private.library_item_guard(),erp_private.library_version_guard(),erp_private.library_page_guard(),erp_private.library_grant_guard(),erp_private.library_event_item() FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION erp_private.library_may_see(uuid,uuid),erp_private.library_item_open(uuid,uuid),erp_private.library_recipients(uuid,jsonb),erp_private.library_granted(uuid,uuid,text),
