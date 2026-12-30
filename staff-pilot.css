@@ -1161,3 +1161,8 @@ html[data-test-site] :is(.top-brand,.brand,.sidebar-brand strong)::after{content
 .slib-choices{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:4px 12px;padding:6px 0 10px;max-height:260px;overflow:auto}.slib-audience label{display:flex;gap:8px;align-items:center}
 .slib-print canvas{display:block;width:100%;height:auto;margin-bottom:12px}
 @media print{.slib-print canvas{break-after:page;margin:0}dialog:has(.slib-print) [role=status]{display:none}}
+
+/* Payroll and P9: the twelve months of each client's payroll, and the P9 cards. */
+.cpay-month{text-align:center;padding-inline:4px}.cpay-mark{min-width:24px;justify-content:center;text-align:center;padding:2px 6px}.cpay-none{color:var(--muted)}.cpay-open{white-space:nowrap}.cpay th[scope=row]{min-width:190px;text-align:left}.cpay th small{display:block;font-weight:400}.cpay-key{font-size:13px;color:var(--muted)}
+.p9 td,.p9 th{padding:5px 7px;white-space:nowrap;font-size:12px}[data-p9-host] input[data-p9-reason]{display:block;width:100%;min-width:220px;margin-top:4px}[data-p9-host] small{display:block}.p9-sum{margin:12px 0}
+[data-p9-host] label.full{display:block;margin:12px 0}[data-p9-host] textarea{display:block;width:100%;min-height:72px;margin-top:4px}

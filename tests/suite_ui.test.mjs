@@ -70,7 +70,7 @@ test('connected navigation, activation controls, tax bands and invoice form are 
  for(const page of ['leads','clients','projects','tax','time','documents','communications','finance','staff','firms']){await click(`[data-view="${page}"]`);assert.ok(document.querySelector('#content').textContent.trim(),page);}
  // Navigation step 2: Tax & Returns is its own page with the tax periods, KRA notices and this month's KRA dates (not tasks).
  await click('[data-view="tax"]');{const c=document.querySelector('#content');assert.match(c.querySelector('h1').textContent,/Tax & Returns/);
-  assert.deepEqual([...c.querySelectorAll('#taxAreaCard .pcl-tab')].map(b=>b.textContent),['Calendar','Client tax area','Filing packs','KRA notices','Alerts','VAT reconciliation'],'one row of tabs');
+  assert.deepEqual([...c.querySelectorAll('#taxAreaCard .pcl-tab')].map(b=>b.textContent),['Calendar','Client tax area','Filing packs','Payroll and P9','KRA notices','Alerts','VAT reconciliation'],'one row of tabs');
   assert.ok(c.querySelector('#taxPeriodsCard [data-suite="tax-new"]')||c.querySelector('[data-suite="tax-new"]'),'a new tax period can be started');assert.equal(c.querySelector('#taxKraPane').hidden,true,'one tab is open at a time');
   assert.ok(calls.some(x=>x.action==='calendar_read'));assert.match(c.querySelector('#taxDueMonth').textContent,/VAT 2026-11-01 to 2026-11-30/);assert.doesNotMatch(c.querySelector('#taxDueMonth').textContent,/Fictional task not about tax/);
   assert.equal(document.querySelector('#sideNav [data-view="tax"]').getAttribute('aria-current'),'page');assert.ok(document.querySelector('#sideNav [data-suite="kra-open"]'),'KRA notices is the sub-link under Tax & Returns');}

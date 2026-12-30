@@ -9,13 +9,14 @@ const calc=(n,x={})=>({source_row:n,gross:100000,taxable_benefits:0,employee_nss
 const month=(m,rows,calcs,rules=[LIM])=>({month:m,import_id:'i'+m,employees:rows,calculated:calcs,rules});
 const reg={surname:'Fictional',other_names:'Person One'};
 const people=[{kra_pin:'A000000001Z',...reg}];
+const none=l=>l.map(i=>({month:`2026-${String(i).padStart(2,'0')}`,reason:'The business was closed'}));
 const all12=(rows,calcs)=>Array.from({length:12},(_,i)=>month(`2026-${String(i+1).padStart(2,'0')}`,rows,calcs));
 test('a card copies the KRA columns A to O in order, with E in three parts, and the total row and footer',()=>{
  assert.deepEqual(R.P9_COLUMNS.map(c=>c[0]),['A','B','C','D','E1','E2','E3','E','F','G','H','I','J','K','L','M','N','O']);
  const r=R.buildP9({year:2026,months:all12([emp(1,'A000000001Z')],[calc(1)]),people,client:{name:'Fictional Client',pin:'P000000001A'}});
  assert.deepEqual(r.issues,[]);assert.equal(r.employees.length,1);
  const e=r.employees[0],m=e.rows[0];
- assert.equal(m.A,10000000);assert.equal(m.D,10000000);assert.equal(m.E2,216000);assert.equal(m.E3,3000000);assert.equal(m.E,216000);assert.equal(m.E1,null);
+ assert.equal(m.A,10000000);assert.equal(m.D,10000000);assert.equal(m.E2,216000);assert.equal(m.E3,3000000);assert.equal(m.E,216000);assert.equal(m.E1,3000000,'30% of the month, worked out because this older month did not store it');
  assert.equal(m.J,641000,'E+F+G+H+I');assert.equal(m.K,9359000,'D minus J');assert.equal(m.O,1860000,'L minus M minus N');
  assert.equal(e.totals.K,9359000*12);assert.equal(e.totals.O,1860000*12);
  const csv=R.p9Csv({...e,year:2026},r.client);assert.match(csv,/Total chargeable pay \(Col\. K\),1123080\.00/);assert.match(csv,/Total tax \(Col\. O\),223200\.00/);assert.match(csv,/Employee PIN,A000000001Z/);assert.equal(csv.split('\r\n').filter(l=>/^(January|February|December),/.test(l)).length,3);
@@ -51,7 +52,7 @@ test('a month with no confirmed payroll blocks the cards unless the preparer say
  const some=[month('2026-01',[emp(1,'A000000001Z')],[calc(1)]),month('2026-02',[emp(2,'A000000002Z')],[calc(2)])];
  const r=R.buildP9({year:2026,months:some,people:[],client:{name:'C',pin:'P000000001A'}});
  assert.ok(r.issues.some(x=>/March 2026: there is no confirmed payroll/.test(x)));
- const r2=R.buildP9({year:2026,months:some,people:[{kra_pin:'A000000001Z',...reg},{kra_pin:'A000000002Z',...reg}],client:{name:'C',pin:'P000000001A'},emptyMonths:['2026-03','2026-04','2026-05','2026-06','2026-07','2026-08','2026-09','2026-10','2026-11','2026-12']});
+ const r2=R.buildP9({year:2026,months:some,people:[{kra_pin:'A000000001Z',...reg},{kra_pin:'A000000002Z',...reg}],client:{name:'C',pin:'P000000001A'},emptyMonths:none([3,4,5,6,7,8,9,10,11,12])});
  assert.deepEqual(r2.issues,[]);const one=r2.employees.find(e=>e.pin==='A000000001Z');
  assert.equal(one.rows[0].O>0,true);assert.equal(one.rows[1],null,'not on February payroll: blank, not zero');assert.equal(one.months_on_payroll,1);
  assert.equal(r2.coverage.filter(c=>c.status==='Confirmed as no payroll').length,10);
@@ -59,17 +60,17 @@ test('a month with no confirmed payroll blocks the cards unless the preparer say
 test('missing register names and a person with no PIN are reported; PAYE of people without a PIN is accounted for, not dropped',()=>{
  const rows=[emp(1,'A000000001Z'),emp(2,'',{employment_type:'Casual',name:'Casual Worker'})],calcs=[calc(1),calc(2,{paye:300,gross:30000,taxable:28000,allowed_deductions:2000,gross_tax:2700,personal_relief:2400})];
  const r=R.buildP9({year:2026,months:all12(rows,calcs),people:[{kra_pin:'A000000001Z',surname:'',other_names:''}],client:{name:'C',pin:'P000000001A'}});
- assert.ok(r.issues.some(x=>/surname and other names are missing/.test(x)));assert.ok(r.notes.some(x=>/Casual Worker has no KRA PIN/.test(x)));assert.equal(r.employees.length,1);
- assert.equal(r.issues.some(x=>/the cards carry PAYE/.test(x)),false,'PAYE without a PIN is part of the month total');
+ assert.ok(r.issues.some(x=>/surname and other names are missing/.test(x)));assert.deepEqual([r.no_pin.length,r.no_pin[0].name,r.no_pin[0].months.length,r.no_pin[0].paye],[1,'Casual Worker',12,3600]);assert.equal(r.employees.length,1);
+ assert.equal(r.issues.some(x=>/carry PAYE of/.test(x)),false,'PAYE without a PIN is part of the month total');
  // a line that was dropped would under-declare: the month total no longer matches the cards
- const bad=R.buildP9({year:2026,months:[{...month('2026-01',[emp(1,'A000000001Z')],[calc(1),calc(9)]),employees:[emp(1,'A000000001Z')]}],people,client:{name:'C',pin:'P000000001A'},emptyMonths:Array.from({length:11},(_,i)=>`2026-${String(i+2).padStart(2,'0')}`)});
- assert.ok(bad.issues.some(x=>/January 2026: the cards carry PAYE of 18600\.00 and the confirmed summary 37200\.00/.test(x)));
+ const bad=R.buildP9({year:2026,months:[{...month('2026-01',[emp(1,'A000000001Z')],[calc(1),calc(9)]),employees:[emp(1,'A000000001Z')]}],people,client:{name:'C',pin:'P000000001A'},emptyMonths:none([2,3,4,5,6,7,8,9,10,11,12])});
+ assert.ok(bad.issues.some(x=>/January 2026: the cards and the people with no PIN carry PAYE of 18600\.00 and the confirmed summary 37200\.00/.test(x)));
 });
 test('the card text and the printable page escape names and carry one page per employee',()=>{
  const r=R.buildP9({year:2026,months:all12([emp(1,'A000000001Z',{name:'=HYPERLINK("x")'})],[calc(1)]),people:[{kra_pin:'A000000001Z',surname:'<b>Bad</b>',other_names:'Name'}],client:{name:'C',pin:'P000000001A'}});
  const csv=R.p9Csv({...r.employees[0],year:2026},r.client);assert.match(csv,/'<b>Bad<\/b>|<b>Bad<\/b>/);
- const x={year:2026,client:r.client,columns:R.P9_COLUMNS.map(([letter,label])=>({letter,label})),employees:r.employees.map(e=>({...e,totals:Object.fromEntries(Object.entries(e.totals).map(([k,v])=>[k,v/100])),rows:e.rows.map(row=>row&&Object.fromEntries(Object.entries(row).map(([k,v])=>[k,v===null?null:v/100])))}))};
- const html=U.p9PrintHtml(x,esc);assert.doesNotMatch(html,/<b>Bad<\/b>/);assert.match(html,/&lt;b&gt;Bad/);assert.equal((html.match(/class="p9page"/g)||[]).length,1);assert.match(html,/Total tax \(Col\. O\)/);
+ const card={...r.employees[0],rows:r.employees[0].rows,totals:r.employees[0].totals},html=U.cardTable(card,R.P9_COLUMNS.map(([letter,label])=>({letter,label:label+'<i>'})),esc);assert.doesNotMatch(html,/<i>/);
+ const set=U.setHtml({status:'Released',version:1,tax_year:2026,client_name:'<b>C</b>',cards:[{card_id:'c',employee_name:'<b>Bad</b>',employee_pin:'A000000001Z',months_on_payroll:1}],columns:[],coverage:[],can_download:true,up_to_date:true},{esc});assert.doesNotMatch(set,/<b>(Bad|C)<\/b>/);assert.match(set,/PDF for this employee/);assert.match(set,/Never send it to an employee/);
 });
 test('the ZIP writer produces a valid archive of stored entries with correct checksums',async()=>{
  const files=[{name:'a.csv',text:'hello,world\r\n'},{name:'b é.csv',text:'x'.repeat(5000)}];
@@ -86,10 +87,23 @@ test('the ZIP writer produces a valid archive of stored entries with correct che
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'p9zip-')),f=path.join(dir,'t.zip');fs.writeFileSync(f,z);
  try{const out=execFileSync('python3',['-c','import zipfile,sys;z=zipfile.ZipFile(sys.argv[1]);print(z.testzip());print(sorted(z.namelist()))',f]).toString();assert.match(out,/^None/);}catch(e){if(e.code!=='ENOENT')throw e;}
 });
-test('the panels show the intro, the months and the release only when ready',()=>{
- const p=U.p9Panel({years:[{year:2026,confirmed_months:12}],released:[]},esc);assert.match(p,/Prepare 2026 cards/);assert.match(p,/columns A to O/);
- const base={year:2026,client:{name:'C'},issues:[],notes:['n'],coverage:[{month:'2026-01',status:'Confirmed payroll'}],employees:[{name:'E',pin:'A000000001Z',months_on_payroll:12,totals:{K:1,O:2}}],columns:[],ready:true};
- assert.match(U.p9Result(base,esc),/Release and download \(ZIP\)/);
- const blocked=U.p9Result({...base,ready:false,issues:['March 2026: no confirmed payroll'],coverage:[{month:'2026-03',status:'No confirmed payroll'}]},esc);
- assert.doesNotMatch(blocked,/Release and download/);assert.match(blocked,/Not ready to release/);assert.match(blocked,/class="p9Empty" value="2026-03"/);
+test('value of quarters is column C, taken out of the other benefits, and the tax stays the same',()=>{
+ const c=calc(1,{taxable_benefits:30000,quarters:20000,taxable:123590,pension_income_cap:39000}),m=R.monthRow({e:emp(1,'A000000001Z'),c,limits:LIM.parameters});
+ assert.deepEqual([m.B,m.C,m.D],[1000000,2000000,13000000]);assert.deepEqual(m.issues,[]);
+ assert.ok(R.monthRow({e:emp(1,'A000000001Z'),c:{...c,quarters:40000},limits:LIM.parameters}).issues.some(x=>/value of quarters/.test(x)));
+});
+test('an older month that allowed more pension than 30% of pay is named, so its payroll is amended first',()=>{
+ const c=calc(1,{gross:9000,employee_nssf:540,employee_ahl:135,shif:300,allowed_deductions:4975,taxable:4025,gross_tax:0,personal_relief:0,paye:0});
+ assert.ok(R.monthRow({e:emp(1,'A000000001Z',{other_pension:4000}),c,limits:LIM.parameters}).issues.some(x=>/above 30% of pensionable income \(E1, 2700\.00\)/.test(x)));
+});
+test('a PIN on two lines of one month stops the cards',()=>{
+ const r=R.buildP9({year:2026,months:all12([emp(1,'A000000001Z'),{...emp(2,'A000000001Z')}],[calc(1),calc(2)]),people,client:{name:'C',pin:'P000000001A'}});
+ assert.ok(r.issues.some(x=>/on two lines of the payroll/.test(x)));
+});
+test('the check view asks for a reason for a blank month, lists people with no PIN, and sends only complete cards',()=>{
+ const base={year:2026,client:{name:'C'},issues:[],notes:['n'],coverage:[{month:'2026-01',status:'Confirmed payroll',employees:2,paye:5,p10:'Agrees'}],employees:[{name:'E',pin:'A000000001Z',months_on_payroll:12,totals:{K:1,O:2},issues:[]}],columns:[],no_pin:[],totals:{paye:5,paye_without_pin:0,payroll_paye:5},ready:true};
+ assert.match(U.checkHtml(base,{esc}),/Send for checking/);assert.doesNotMatch(U.checkHtml(base,{esc,can:a=>a!=='statutory_file_p9_submit'}),/Send for checking/);
+ const blocked=U.checkHtml({...base,ready:false,issues:['March 2026: no confirmed payroll'],coverage:[{month:'2026-03',status:'No confirmed payroll'}],no_pin:[{name:'N',months:['2026-01'],gross:1,paye:0}]},{esc});
+ assert.doesNotMatch(blocked,/Send for checking/);assert.match(blocked,/Not ready/);assert.match(blocked,/data-p9-reason="2026-03"/);assert.match(blocked,/People with no KRA PIN \(1\)/);
+ assert.match(U.checkHtml({...base,released_version:1},{esc}),/Why a new version is needed/);
 });
