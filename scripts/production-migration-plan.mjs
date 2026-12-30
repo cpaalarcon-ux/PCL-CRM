@@ -1,9 +1,12 @@
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 
-const APPROVED_OUT_OF_ORDER_MIGRATIONS = new Set([
-  '20261231130000_partner_self_approval_override.sql',
-]);
+// One recovery only: the exact and complete pending set that may include an older migration.
+// The apply step in production-backend-deploy.yml also pins the contents and the production tip.
+const APPROVED_RECOVERY = [
+  '20270401200000_assistant_task_clock.sql',
+  '20270405100000_activity_start_date_corrections.sql',
+];
 
 function migrationName(file) {
   return String(file).trim().split(/[\\/]/).at(-1);
@@ -26,8 +29,8 @@ export function productionMigrationPlan(lastApplied, pendingFiles) {
   const older = pending.filter(file => file.slice(0,14) <= last);
   if (!older.length) return {includeAll:false, pending, outOfOrder:null};
 
-  if (pending.length === 1 && older.length === 1 && APPROVED_OUT_OF_ORDER_MIGRATIONS.has(pending[0])) {
-    return {includeAll:true, pending, outOfOrder:pending[0]};
+  if (older.length === 1 && older[0] === APPROVED_RECOVERY[0] && pending.join() === APPROVED_RECOVERY.join()) {
+    return {includeAll:true, pending, outOfOrder:older[0]};
   }
 
   throw new Error(`${older.join(', ')} is older than the last applied production migration. Stop and reconcile by hand.`);
