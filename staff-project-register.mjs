@@ -7,7 +7,7 @@ export function createProjectRegister(ctx){
  const {esc,request,render,firm=()=>'',firms=()=>[],staffName,shortDate,badge,today,snapshot,document:doc=globalThis.document}=ctx;
  let storage=null;try{storage=globalThis.localStorage;}catch{/* the display choice is only a convenience */}
  const blank=()=>({search:'',firm_id:'',service:'',year:'',status:'current'});
- let st={filters:blank(),offset:0,read:null,key:'',busy:false,error:''},seen=null,ticket=0,mode=loadViewMode(storage,'projects');
+ let st={filters:blank(),offset:0,read:null,key:'',busy:false,error:''},seen=null,ticket=0,topFirm=firm(),mode=loadViewMode(storage,'projects');
  const wanted=()=>({...st.filters,firm_id:firm()||st.filters.firm_id});
  const keyNow=()=>JSON.stringify([wanted(),st.offset]);
  // While a list loads, the rows already on the page stay, so the page keeps its place when the person comes back to it.
@@ -42,6 +42,7 @@ export function createProjectRegister(ctx){
   return `<div class="pr-table" data-unfolded>${listTable(['Client and project','Financial year and schedule','Preparer and reviewer','Status','Next step'],items.map(p=>[name(p),two(period(p)),two(people(p)),state(p),nextCell(p)]))}</div>`;
  }
  function view(){
+  if(topFirm!==firm()){topFirm=firm();st.offset=0;}
   if(seen!==snapshot()||st.key!==keyNow()){seen=snapshot();void load();}
   const r=st.read;
   if(st.error)return `${filters()}<p class="page-alert bad" role="alert">${esc(st.error)}</p><button type="button" data-pr="retry">Try again</button>`;
