@@ -5,7 +5,7 @@ const require=createRequire(import.meta.url),{JSDOM}=require(require.resolve('js
 const dom=new JSDOM('<main id="content"></main><dialog id="editor"><h2 id="title"></h2><p id="editorNotice"></p><div id="editorBody"></div></dialog>',{url:'https://example.test/staff-pilot'});
 globalThis.document=dom.window.document;globalThis.FormData=dom.window.FormData;
 dom.window.HTMLDialogElement.prototype.showModal=function(){this.open=true;};dom.window.HTMLDialogElement.prototype.close=function(){this.open=false;};
-const {createWorkspaceUI}=await import('../staff-workspace-v6.mjs');
+const {createWorkspaceUI,projectTabsFor}=await import('../staff-workspace-v6.mjs');
 const {taskWorkspace}=await import('../staff-task-workspace.mjs');
 const $=s=>document.querySelector(s),esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const todayStr=new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi'}).format(new Date());
@@ -41,10 +41,12 @@ test('an unavailable saved project link shows a scoped denial without loading th
 });
 test('Open is the default view: closed tasks are hidden, and the cards count open, overdue and due-this-week work',()=>{
  mount('MANAGER');const html=$('#content').innerHTML;
- assert.match(html,/class="project-stats"/);
- const stat=label=>new RegExp(`<small>${label}</small><strong>(\\d+)</strong>`).exec(html)[1];
+ document.querySelector('[data-v6="project-tab"][data-tab="Overview"]').click();const figures=$('#content').innerHTML;
+ assert.match(figures,/class="project-stats"/);
+ const stat=label=>new RegExp(`<small>${label}</small><strong>(\\d+)</strong>`).exec(figures)[1];
  assert.equal(stat('Open tasks'),'3');assert.equal(stat('Overdue'),'1');assert.equal(stat('Due this week'),'1');
- assert.match(html,/Next deadline<\/small><strong>/);
+ assert.match(figures,/Next deadline<\/small><strong>/);
+ document.querySelector('[data-v6="project-tab"][data-tab="Tasks"]').click();
  assert.deepEqual([...document.querySelectorAll('.task-row')].map(r=>r.textContent.split(' · ')[0]).sort(),['PAYE','Turnover tax','VAT']);
  assert.doesNotMatch(html,/completed-table/,'the completed table is not on the default view');
  assert.match(html,/data-filter="Completed"[^>]*>Completed<span class="n">2<\/span>/);assert.match(html,/data-filter="All"[^>]*>Open<span class="n">3<\/span>/);
@@ -74,15 +76,28 @@ test('the server-side payload carries who closed a task, and the build label mov
 
 test('tabs: Tasks opens first; each other tab shows only its own group of buttons; an Intern sees no import or accounting tab',()=>{
  mount('MANAGER');const tabs=()=>[...document.querySelectorAll('[data-v6="project-tab"]')].map(b=>b.dataset.tab);
- assert.deepEqual(tabs(),['Tasks','Schedule','Imports','Accounting & tax','Reports & team','Client notes & access']);
+ assert.deepEqual(tabs(),['Overview','Tasks','Documents','Accounting','Tax & Returns','Activity']);
  assert.equal(document.querySelector('.pcl-tab.on').dataset.tab,'Tasks');assert.ok(document.querySelector('[data-filter="Completed"]'));assert.equal(document.querySelector('[data-v6="rows"]'),null);
  const open=name=>document.querySelector(`[data-v6="project-tab"][data-tab="${name}"]`).click();
- open('Imports');assert.ok(document.querySelector('[data-v6="rows"]'));assert.ok(document.querySelector('[data-period-import]'));assert.ok(document.querySelector('[data-purchase-ledger]'));assert.equal(document.querySelector('[data-ledger="open"]'),null);assert.equal(document.querySelector('[data-filter="Completed"]'),null);
- open('Accounting & tax');assert.ok(document.querySelector('[data-ledger="open"]'));assert.ok(document.querySelector('[data-accounting="reconciliations"]'));assert.equal(document.querySelector('[data-v6="rows"]'),null);
- open('Schedule');assert.ok(document.querySelector('[data-v6="project"]'));assert.ok(document.querySelector('[data-v6="preview"]'));assert.ok(document.querySelector('[data-v6="schedule-cancel"]'),'End recurrence is in the Schedule tab for a leader');assert.match($('#content').innerHTML,/How recurring work is scheduled/);
- open('Reports & team');assert.ok(document.querySelector('[data-v6="report"]'));assert.ok(document.querySelector('[data-chat-project]'));
+ open('Documents');assert.ok(document.querySelector('[data-context-view="documents"]'));assert.ok(document.querySelector('[data-v6="rows"]'));assert.ok(document.querySelector('[data-period-import]'));assert.ok(document.querySelector('[data-purchase-ledger]'));assert.equal(document.querySelector('[data-ledger="open"]'),null);assert.equal(document.querySelector('[data-filter="Completed"]'),null);
+ open('Accounting');assert.ok(document.querySelector('[data-ledger="open"]'));assert.ok(document.querySelector('[data-accounting="reconciliations"]'));assert.ok(document.querySelector('[data-v6="report"]'));assert.equal(document.querySelector('[data-v6="rows"]'),null);
+ open('Overview');assert.ok(document.querySelector('[data-v6="project"]'));assert.ok(document.querySelector('[data-v6="preview"]'));assert.ok(document.querySelector('[data-v6="schedule-cancel"]'),'End recurrence is in Overview for a leader');assert.match($('#content').innerHTML,/How recurring work is scheduled/);
+ assert.match($('#content').innerHTML,/class="project-stats"/,'the figures are in Overview');
+ open('Tax & Returns');assert.ok(document.querySelector('[data-context-view="tax"]'));
+ open('Activity');assert.ok(document.querySelector('[data-chat-project]'));assert.ok($('#wnPanel'));
  open('Tasks');assert.ok(document.querySelector('[data-filter="Completed"]'));
- assert.match($('#content').innerHTML,/class="project-stats"/,'the figures sit under the task list');
+});
+test('the tabs follow the service and what the person may open, and earlier tab links still open the right tab',()=>{
+ assert.deepEqual(projectTabsFor({service_code:'AUD-STAT'}),['Overview','Tasks','Documents','Accounting','Audit','Activity']);
+ assert.deepEqual(projectTabsFor({service_code:'ACC-BOOK'}),['Overview','Tasks','Documents','Accounting','Activity']);
+ assert.deepEqual(projectTabsFor({service_code:'TAX-COMP'},area=>area!=='tax'),['Overview','Tasks','Documents','Accounting','Activity']);
+ const m=mount('MANAGER');
+ for(const [before,now] of Object.entries({Schedule:'Overview',Imports:'Documents','Accounting & tax':'Accounting','Reports & team':'Accounting','Client notes & access':'Activity',Audit:'Tasks',Unknown:'Tasks'})){
+  m.ui.setState({tabProject:'p1',projectTab:before});m.ctx.render();
+  assert.equal(document.querySelector('.pcl-tab.on').dataset.tab,now,before);assert.equal(m.ui.getState().projectTab,now,'the address then names the new tab');
+ }
+ m.data.projects[0].service_code='AUD-STAT';m.ui.setState({projectTab:'Audit'});m.ctx.render();
+ assert.equal($('#projectPane a').getAttribute('href'),'#audit=p1&returnTo=project%3Dp1');
 });
 test('Interns see their own task list but no project tabs, including bookmarked tabs; Supervisors retain all six',()=>{
  const m=mount('INTERN');
@@ -92,7 +107,7 @@ test('Interns see their own task list but no project tabs, including bookmarked 
  assert.equal(document.querySelectorAll('[data-v6="project-tab"]').length,0);
  assert.doesNotMatch($('#content').textContent,/UAT Fictional Test Ltd|Turnover tax|VAT ·|PAYE ·/);
  assert.deepEqual(m.calls,[],'task-only view must not request a parent project');
- for(const tab of ['Tasks','Schedule','Imports','Accounting & tax','Reports & team','Client notes & access']){
+ for(const tab of ['Overview','Tasks','Documents','Accounting','Tax & Returns','Activity','Schedule','Imports']){
   m.ui.setState({selected:'p1',tabProject:'p1',projectTab:tab});
   m.ctx.render();
   assert.equal($('#content h2').textContent,'Project workspace unavailable');

@@ -22,6 +22,9 @@ export const SIDEBAR_SECTIONS=Object.freeze([
  ['Firm',['finance','time','compliance']],
  ['Administration',['staff','firms']]
 ]);
+// Tax & Returns is listed under Projects & Tasks (30 Dec 2026), because each tax period belongs to a project. It keeps its own page, address and links.
+export const NESTED_UNDER=Object.freeze({tax:'projects'});
+export const nestedLink=(key,html)=>html&&NESTED_UNDER[key]?`<div class="side-nested" data-under="${NESTED_UNDER[key]}">${html}</div>`:html;
 // Tax uses the Projects navigation area, but the server's tax actions exclude Interns.
 // Keep the UI in agreement with those action rights without removing Projects & Tasks.
 export const roleCanOpenAreaView=(role,view)=>view!=='tax'||role!=='INTERN';

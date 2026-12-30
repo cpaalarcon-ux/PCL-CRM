@@ -5,7 +5,7 @@
 export const staffNumber=me=>String(me?.login_id||'').toUpperCase();
 export const staffNumberHtml=(me,esc)=>staffNumber(me)?`<span class="staff-number"><span class="sr-only">Signed in with staff number </span>${esc(staffNumber(me))}</span>`:'';
 export function topMenuHtml(home,sections,{esc,me}){
- const link=x=>`<li>${x.html}</li>`;
+ const link=x=>`<li${x.under?' class="top-nested"':''}>${x.html}</li>`;
  return `<span class="top-brand"><img src="assets/pcl-nexus-icon-128.png" width="30" height="30" alt=""><b>PCL Nexus</b></span>${home}${sections.filter(s=>s.links.length).map((s,i)=>
   `<div class="top-group"><button type="button" class="top-item" data-top-menu="${i}" aria-expanded="false" aria-controls="top-list-${i}"${s.current?' aria-current="true"':''}>${esc(s.title)}${s.badge||''}<span class="top-caret" aria-hidden="true">▾</span></button><ul class="top-list" id="top-list-${i}" aria-label="${esc(s.title)}" hidden>${s.links.map(link).join('')}</ul></div>`).join('')}${staffNumberHtml(me,esc)}`;
 }
