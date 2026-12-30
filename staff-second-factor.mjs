@@ -1,5 +1,6 @@
 // Two-step sign-in screens: the step after the password, and the panel under Staff & access → Access & rights.
 // The server and database decide who needs the step; nothing here grants access.
+import {numberOf} from './staff-numbers.mjs';
 import qrcode from './vendor/qrcode-generator-2.0.4.mjs';
 
 const esc=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
@@ -113,7 +114,7 @@ export async function mountSecondFactorPanel(host,{request,renewSession}){
   host.innerHTML=`${heading}<p>${s.enrolled?`<span class="badge good">On for your account</span> You enter a code from your phone when you sign in. Recovery codes left: ${esc(s.recovery_codes_left)}.`:`<span class="badge warn">Off for your account</span> ${on?'You will be asked to set it up the next time you sign in.':'Set it up to protect your account with a code from your phone.'}`}</p>
   <div class="actions">${s.enrolled?'<button type="button" data-new-codes>Get new recovery codes</button>':'<button type="button" class="primary" data-set-up>Set up now</button>'}${s.can_manage?`<button type="button" data-policy>${on?'Stop requiring it':'Require it for Partners and Managers'}</button>`:''}</div>
   <p class="muted">${on?`Required for every Partner and Manager since ${esc(day(s.required_since))}.`:'Not yet required. People who set it up are always asked for a code.'}</p>
-  ${s.can_manage?`<div class="scroll"><table><thead><tr><th>Person</th><th>Role</th><th>Two-step sign-in</th><th></th></tr></thead><tbody>${staff.map(x=>`<tr><td>${esc(x.full_name)}</td><td>${esc(ROLE[x.category_code]||x.category_code)}</td><td>${x.enrolled?'<span class="badge good">Set up</span>':'<span class="badge warn">Not set up</span>'}</td><td>${x.enrolled&&x.staff_id!==s.staff_id?`<button type="button" data-reset="${esc(x.staff_id)}">Reset lost phone</button>`:''}</td></tr>`).join('')}</tbody></table></div>`:''}
+  ${s.can_manage?`<div class="scroll"><table><thead><tr><th>Person</th><th>Staff number</th><th>Two-step sign-in</th><th></th></tr></thead><tbody>${staff.map(x=>`<tr><td>${esc(x.full_name)}</td><td>${esc(numberOf(x))}</td><td>${x.enrolled?'<span class="badge good">Set up</span>':'<span class="badge warn">Not set up</span>'}</td><td>${x.enrolled&&x.staff_id!==s.staff_id?`<button type="button" data-reset="${esc(x.staff_id)}">Reset lost phone</button>`:''}</td></tr>`).join('')}</tbody></table></div>`:''}
   <div data-second-factor-confirm></div>${line}`;
   say(message);
   const own=host.querySelector('[data-set-up]');if(own)act(own,setUp);

@@ -1,5 +1,6 @@
 // Bulk client set-up screen (build 2842): one set-up choice applied to many clients, with a preview, a check of every row, the rows that pass applied and the rest listed
 // separately with the reason. Each row goes through the same single-client rules on the server; a bulk run approves nothing and posts nothing.
+import {nameAndNumber} from './staff-numbers.mjs';
 const e0=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
 // What the form submits, as the request the server expects. Pure, so the screen and its tests agree on one shape.
@@ -41,8 +42,8 @@ export function optionsHtml(opts,{esc=e0}={}){
    ${sel('template_id','Approved service template',(opts.templates||[]).map(t=>[t.template_id,`${t.name} (version ${t.version}${t.effective_from?', from '+t.effective_from:''}${t.last_reviewed?', reviewed '+t.last_reviewed:''})`]),'Choose')}
    <label>Service<select name="service_code" required><option value="">Choose the template first</option></select></label>
    <label>Period starts<input type="date" name="period_start" required></label><label>Period ends<input type="date" name="period_end" required></label>
-   ${sel('responsible_staff','Assistant (task owner)',staff.filter(s=>s.category_code==='ASSISTANT').map(s=>[s.staff_id,`${s.full_name} (${String(s.category_code).toLowerCase()})`]),'Choose')}
-   ${sel('reviewer_staff','Reviewer (a different person)',staff.filter(s=>['PARTNER','MANAGER','SUPERVISOR'].includes(s.category_code)).map(s=>[s.staff_id,`${s.full_name} (${String(s.category_code).toLowerCase()})`]),'Choose')}
+   ${sel('responsible_staff','Assistant (task owner)',staff.filter(s=>s.category_code==='ASSISTANT').map(s=>[s.staff_id,nameAndNumber(s)]),'Choose')}
+   ${sel('reviewer_staff','Reviewer (a different person)',staff.filter(s=>['PARTNER','MANAGER','SUPERVISOR'].includes(s.category_code)).map(s=>[s.staff_id,nameAndNumber(s)]),'Choose')}
    <label class="full">Scope<textarea name="scope" required minlength="10" maxlength="2000"></textarea></label>
    <p class="muted full">The template and the client’s confirmed profile decide which tasks are made. A client without an approved chart of accounts, or already set up for an overlapping period, is listed below with the reason.</p>
   </fieldset>
@@ -51,8 +52,8 @@ export function optionsHtml(opts,{esc=e0}={}){
    ${sel('service_code','Service',(opts.services||[]).map(s=>[s.service_code,s.service_name]),'Choose')}
    <label>How often<select name="frequency"><option value="">Usual for the service (monthly for tax, once for others)</option>${['Once-off','Weekly','Monthly','Weekly + Monthly','Weekly + Monthly + Annually','Quarterly','Annually'].map(f=>`<option>${f}</option>`).join('')}</select></label>
    <label>Work starts (first day of a month)<input type="date" name="starts_on" required></label><label>Work runs through<input type="date" name="ends_on" required></label>
-   ${sel('responsible_staff','Assistant (task owner)',staff.filter(s=>s.category_code==='ASSISTANT').map(s=>[s.staff_id,`${s.full_name} (${String(s.category_code).toLowerCase()})`]),'Choose')}
-   ${sel('reviewer_staff','Reviewer (a different person)',staff.filter(s=>['PARTNER','MANAGER','SUPERVISOR'].includes(s.category_code)).map(s=>[s.staff_id,`${s.full_name} (${String(s.category_code).toLowerCase()})`]),'Choose')}
+   ${sel('responsible_staff','Assistant (task owner)',staff.filter(s=>s.category_code==='ASSISTANT').map(s=>[s.staff_id,nameAndNumber(s)]),'Choose')}
+   ${sel('reviewer_staff','Reviewer (a different person)',staff.filter(s=>['PARTNER','MANAGER','SUPERVISOR'].includes(s.category_code)).map(s=>[s.staff_id,nameAndNumber(s)]),'Choose')}
    <p class="muted full">For tax work, only the taxes in the client’s verified tax profile are scheduled. The others are added on the project once the profile is verified. A provisional chart is enough for a draft project.</p>
   </fieldset>
   <fieldset class="full" data-op="PAYROLL_RETURNS" hidden><legend>Payroll returns</legend>
@@ -82,7 +83,7 @@ export function optionsHtml(opts,{esc=e0}={}){
    <p class="muted full">Sections with something recorded are sent. A client that does not meet the minimum is listed below with what is missing. Nothing is approved here.</p>
   </fieldset>
   <fieldset class="full" data-op="ENGAGEMENT_TEAM" hidden><legend>Add a person to engagement teams</legend>
-   ${sel('team_staff','Person to add',staff.map(s=>[s.staff_id,`${s.full_name} (${String(s.category_code).toLowerCase()})`]),'Choose')}
+   ${sel('team_staff','Person to add',staff.map(s=>[s.staff_id,nameAndNumber(s)]),'Choose')}
    <p class="muted full">The person is added to every open engagement of each ticked client, if they are eligible for that firm. Others are listed below.</p>
   </fieldset>
   <fieldset class="full" data-op="CHART_PROPOSE" hidden><legend>Client chart of accounts: prepare</legend>

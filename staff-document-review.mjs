@@ -1,5 +1,6 @@
 // Per-document review state, time-limited access grants and the malware-scan request on the Documents screen.
 // The rules live in the database (20261110275000_document_review.sql); this file draws the screens and hides buttons the server would refuse.
+import {nameAndNumber} from './staff-numbers.mjs';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const day=v=>v?String(v).slice(0,10):'';
 const when=v=>v?new Date(v).toLocaleString('en-KE',{timeZone:'Africa/Nairobi',dateStyle:'medium',timeStyle:'short'}):'';
@@ -73,7 +74,7 @@ export function createDocumentReviewUI(ctx){
   }
   if(action==='docrev-grant'){
    const g=await request({action:'document_grantees',document_id:id}),t=new Date(Date.now()+86400000).toISOString().slice(0,10),max=new Date(Date.now()+29*86400000).toISOString().slice(0,10);
-   modal('Give access to one document',form(`<p class="full">${esc(cur.document.file_name)}. The person sees only this file, only until the date you choose (at most 30 days).</p>`+select('grantee_id','Who needs access? *',g.staff.map(x=>[x.staff_id,`${x.full_name} (${x.category_code.toLowerCase()})`]),'','Choose…')+field('expires_on','Last day of access *',t,'date',`required min="${t}" max="${max}"`)+area('reason','Why does this person need it? * (at least 10 characters)','',true),'Give access'),
+   modal('Give access to one document',form(`<p class="full">${esc(cur.document.file_name)}. The person sees only this file, only until the date you choose (at most 30 days).</p>`+select('grantee_id','Who needs access? *',g.staff.map(x=>[x.staff_id,nameAndNumber(x)]),'','Choose…')+field('expires_on','Last day of access *',t,'date',`required min="${t}" max="${max}"`)+area('reason','Why does this person need it? * (at least 10 characters)','',true),'Give access'),
     f=>request({action:'document_grant_add',document_id:id,grantee_id:f.get('grantee_id'),expires_on:f.get('expires_on'),reason:f.get('reason')}),()=>show(cur.document.document_id));
    return true;
   }
