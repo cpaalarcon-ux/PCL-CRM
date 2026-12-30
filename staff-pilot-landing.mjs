@@ -1,12 +1,11 @@
-import {homeIdentity} from './staff-home-identity.mjs?v=1';
 import {controlAllowed,controlMonths,controlSources,controlPanel,loadControlSources} from './staff-operational-control.mjs';
 import {homeFinanceHtml,homeFinanceAllowed,homeFinanceRequest} from './staff-home-finance.mjs';
 import {createWorkspaceAccessMonitor,clearOwnedWorkspaceCaches,showAccessReload,sameAccessContext,reloadFresh,showReleaseBar} from './staff-workspace-access-monitor.mjs';
 import {retryWorkspaceRead,WORKSPACE_READ_TIMEOUTS} from './staff-workspace-read-policy.mjs';
 import {createStaffSession,watchStaffActivity} from './staff-session.mjs?v=20261103-idle-timeout-v1';
 import {pettyCashOnly,PETTY_CASH_PAGE} from './staff-petty-access.mjs?v=1';
-import {topMenuHtml,paintTopMenu,bindTopMenu,closeTopMenu} from './staff-top-menu.mjs';
-import {WORKSPACE_AREAS,roleCanOpenAreaView,WORKSPACE_ROLES,SIDEBAR_SECTIONS,GROUP_COMPLIANCE,AREA_NAMES,moduleLinks,readOpen,writeOpen,toolPageFor,toolPageHash} from './staff-nav.mjs?v=20261211-people-v1&codes=1';
+import {topMenuHtml,staffNumberHtml,paintTopMenu,bindTopMenu,closeTopMenu} from './staff-top-menu.mjs';
+import {WORKSPACE_AREAS,roleCanOpenAreaView,SIDEBAR_SECTIONS,GROUP_COMPLIANCE,AREA_NAMES,moduleLinks,readOpen,writeOpen,toolPageFor,toolPageHash} from './staff-nav.mjs?v=20261211-people-v1&codes=1';
 import {clearWorkspaceTiming,recordAreaOpening,recordWorkspaceTiming} from './staff-workspace-timing.mjs?v=20261125-v2';
 
 const $=selector=>document.querySelector(selector);
@@ -132,7 +131,7 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
   if(!opening&&session.active)try{attendance=(await request({action:'presence_heartbeat'})).attendance;}catch{/* Presence can recover on the next heartbeat. */}
  }
  function paintWorkSummary(failed=false){
-  $('#content').innerHTML=homeIdentity(data.me,esc)+paintWork(data.my_work,{pending:!failed&&data.my_work_pending,failed})+(homeFinanceAllowed(data.me)?`<section class="card" id="landingFinance"><h2>Finance register summary</h2>${homeFinanceHtml(financeSummary,financeFailed)}${link('#view=finance','Open Finance &amp; Billing','link')}</section>`:'')+(controlAllowed(data.me)?controlPanel(controlSources(data.me,data.firm_id,months),controlState,months,controlOpened):'');
+  $('#content').innerHTML=paintWork(data.my_work,{pending:!failed&&data.my_work_pending,failed})+(homeFinanceAllowed(data.me)?`<section class="card" id="landingFinance"><h2>Finance register summary</h2>${homeFinanceHtml(financeSummary,financeFailed)}${link('#view=finance','Open Finance &amp; Billing','link')}</section>`:'')+(controlAllowed(data.me)?controlPanel(controlSources(data.me,data.firm_id,months),controlState,months,controlOpened):'');
  }
  function paintControl(){
   const box=$('#landingControl');if(!box||opening)return;
@@ -197,7 +196,7 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
    const area=areas.find(a=>a.view===key);return area?{html:link(url('view',key),esc(area.title),'')}:null;
   };
   document.body.removeAttribute('data-section-open');
-  paintTopMenu($('#topNav'),topMenuHtml(`<a class="top-item" href="#view=home" aria-current="page">${AREA_NAMES.home}</a>`,SIDEBAR_SECTIONS.map(([title,keys])=>({title,links:keys.map(item).filter(Boolean)})),{esc}));
+  paintTopMenu($('#topNav'),topMenuHtml(`<a class="top-item" href="#view=home" aria-current="page">${AREA_NAMES.home}</a>`,SIDEBAR_SECTIONS.map(([title,keys])=>({title,links:keys.map(item).filter(Boolean)})),{esc,me:data.me}));
   bindTopMenu($('#topNav'));
  }
  function toggleMenuGroup(button){
@@ -210,9 +209,8 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
  function paint(){
   const {me,firms,firm_id}=data,areas=WORKSPACE_AREAS.filter(item=>me.allowed_areas.includes(item.area)&&roleCanOpenAreaView(me.category_code,item.view));
   if(pettyCashOnly(me))areas.push(PETTY_CASH_PAGE);
-  $('#roleLabel').textContent=`${WORKSPACE_ROLES[me.category_code]} · ${me.login_id}`;
   $('#greeting').textContent='My workspace';
-  $('#account').innerHTML=`<span>${esc(me.full_name)}</span><button type="button" data-landing-signout>Sign out</button>`;
+  $('#account').innerHTML=`${staffNumberHtml(me,esc)}<button type="button" data-landing-signout>Sign out</button>`;
   if(!messenger?.isMounted())$('#messenger').innerHTML=me.can_open_messenger?'<button type="button" class="messenger-button" data-landing-messenger>PCL Messenger</button>':'';
   $('#firmFilter').replaceChildren(new Option('All authorised firms',''),...firms.map(f=>new Option(`${f.firm_code} · ${f.legal_name}`,f.firm_id)));
   $('#firmFilter').value=firm_id||'';
