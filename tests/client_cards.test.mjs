@@ -188,3 +188,13 @@ test('Review N tasks opens the client file on its Projects & Tasks tab, and the 
  assert.match(profile,/data-client-status="\$\{id\}"/);
  assert.ok(PROFILE_TABS.some(([k])=>k==='projects'));
 });
+
+test('the main button waits while the set-up answer loads, so it cannot change under a click',()=>{
+ const loading=card(done(),{wr:null});
+ assert.match(loading,/class="primary cc-main" disabled>Checking set-up…</);
+ assert.match(loading,/<h3><button class="link" data-client-open="c1">/,'the name still opens the file');
+ assert.match(loading,/role="menuitem" data-client-open="c1">Open client file</,'so does the menu');
+ assert.match(card(done(),{wr:undefined}),/cc-main" data-client-open="c1">Open client file</,'if the answer cannot be read the button works by the old rule');
+ const pilot=readFileSync(new URL('../staff-pilot.mjs',import.meta.url),'utf8');
+ assert.match(pilot,/cardFacts\.at=Date\.now\(\);workReadyFailed=true;/,'a failed read releases the buttons');
+});
