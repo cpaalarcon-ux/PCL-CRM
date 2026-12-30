@@ -1175,3 +1175,9 @@ html[data-test-site] :is(.top-brand,.brand,.sidebar-brand strong)::after{content
 .cpay-month{text-align:center;padding-inline:4px}.cpay-mark{min-width:24px;justify-content:center;text-align:center;padding:2px 6px}.cpay-none{color:var(--muted)}.cpay-open{white-space:nowrap}.cpay th[scope=row]{min-width:190px;text-align:left}.cpay th small{display:block;font-weight:400}.cpay-key{font-size:13px;color:var(--muted)}
 .p9 td,.p9 th{padding:5px 7px;white-space:nowrap;font-size:12px}[data-p9-host] input[data-p9-reason]{display:block;width:100%;min-width:220px;margin-top:4px}[data-p9-host] small{display:block}.p9-sum{margin:12px 0}
 [data-p9-host] label.full{display:block;margin:12px 0}[data-p9-host] textarea{display:block;width:100%;min-height:72px;margin-top:4px}
+
+/* Pay and payroll: own payslips, the firm's payroll and consultant fees. */
+.fpay .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.fpay h2{margin:20px 0 10px}.fpay-firm label{max-width:360px}.fpay td>button+button{margin-left:6px}.fpay-lines{width:100%}.fpay-lines td,.fpay-lines th{padding:5px 0;text-align:left}.fpay-lines th{font-size:inherit;letter-spacing:0;text-transform:none;color:inherit;background:none}.fpay-lines .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;padding-left:16px}
+.fpay-slip{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px 32px;margin:12px 0}.fpay-slip h4{margin:0 0 6px}
+.fpay-facts{display:flex;flex-wrap:wrap;gap:12px 28px;margin:16px 0}.fpay-facts small{display:block}.fpay-facts b{overflow-wrap:anywhere}
+.fpay-pairs>div{display:grid;grid-template-columns:minmax(0,1fr) minmax(90px,150px);gap:8px;margin-bottom:6px}.fpay-questions label{display:grid;gap:4px;margin-bottom:8px}

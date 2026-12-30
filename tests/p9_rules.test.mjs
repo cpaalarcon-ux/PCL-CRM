@@ -107,3 +107,11 @@ test('the check view asks for a reason for a blank month, lists people with no P
  assert.doesNotMatch(blocked,/Send for checking/);assert.match(blocked,/Not ready/);assert.match(blocked,/data-p9-reason="2026-03"/);assert.match(blocked,/People with no KRA PIN \(1\)/);
  assert.match(U.checkHtml({...base,released_version:1},{esc}),/Why a new version is needed/);
 });
+test('2026: cards are due by the end of February, and small non-cash benefits are pointed out, never changed',async()=>{
+ assert.equal(R.p9DueOn(2026),'2027-02-28');assert.equal(R.p9DueOn(2027),'2028-02-29');assert.equal(R.p9DueOn(2025),null);
+ assert.equal(R.smallBenefit('2026-01',5000,0),5000);assert.equal(R.smallBenefit('2026-01',5000.01,0),0);assert.equal(R.smallBenefit('2026-01',0,0),0);assert.equal(R.smallBenefit('2024-11',3000,0),0);assert.equal(R.smallBenefit('2026-01',20000,20000),0,'housing alone is not a small benefit');
+ const small=calc(1,{taxable_benefits:3000,taxable:96590}),r=R.buildP9({year:2026,months:all12([emp(1,'A000000001Z')],[small]),people,client:{name:'Fictional Client',pin:'P000000001A'}});
+ assert.deepEqual(r.issues,[]);assert.equal(r.look.length,1);assert.match(r.look[0],/^Employee 1: .*every month.*KES 5,000 or less/);assert.equal(r.employees[0].rows[0].B,300000,'the pay is not changed');assert.equal(r.due_on,'2027-02-28');
+ const G=await import('../supabase/functions/staff-workspace-v12/payroll-register-rules.mjs'),d=G.draftLines([{person_id:'p',name:'Employee 1',started_on:'2025-01-01',status:'Active'}],[{person_id:'p',effective_from:'2025-01-01',gross:100000,taxable_benefits:3000,quarters:0}],'2026-03');
+ assert.equal(d.lines[0].taxable_benefits,3000);assert.match(d.warnings[0].detail,/KES 5,000 or less/);
+});
