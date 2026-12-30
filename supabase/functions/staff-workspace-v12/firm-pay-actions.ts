@@ -3,7 +3,7 @@ import {keys,pickRate} from './tax-registry.mjs';
 import {preferredRates,stagingRates} from './testing-rates.mjs';
 import {PERMISSIONS,classify,personIssues,rateIssues,buildRun,joinedRun,feeFigures,addWorkingDays} from './firm-pay-rules.mjs';
 import {buildNssf,buildShif,buildP10,toCsv,LAYOUTS} from './statutory-file-rules.mjs';
-import {buildP9,p9PdfName,P9_COLUMNS} from './p9-rules.mjs';
+import {buildP9,p9PdfName,p9DueOn,P9_COLUMNS} from './p9-rules.mjs';
 import {p9Pdf} from './p9-pdf.mjs';
 import {payslipPdf,feePdf} from './firm-pay-pdf.mjs';
 import {checkFinalPdf} from './pdf-safety.mjs';
@@ -226,12 +226,12 @@ export async function firmPayAction(tx:any,a:any,p:any,pdf:()=>any=()=>fail(500,
   const sets=await tx`select s.*,erp_private.staff_label(s.prepared_by) prepared_by_name,erp_private.staff_label(s.reviewed_by) reviewed_by_name,s.keep_until::text from erp_private.firm_p9_sets s where s.firm_id=${f} order by s.tax_year desc,s.prepared_at desc limit 40`,cards=await tx`select card_id,set_id,card from erp_private.firm_p9_cards where firm_id=${f} order by employee_name`,ok=(await tx`select erp_private.firm_pay_may(${f}::uuid,'Approve') ok`)[0].ok;
   await seen(tx,f,'P9 cards',null);
   const live=await tx`select run_id,month,content_sha256 from erp_private.firm_pay_runs where firm_id=${f} and status='Approved' order by month`;
-  return {years:[...new Set(live.map((r:any)=>Number(day(r.month)!.slice(0,4))))].sort((x:any,y:any)=>y-x),sets:sets.map((s:any)=>({...cut(s,'sources','content_sha256'),revision:String(s.revision),up_to_date:JSON.stringify(s.sources.map((x:any)=>x.run_id))===JSON.stringify(live.filter((r:any)=>Number(day(r.month)!.slice(0,4))===Number(s.tax_year)).map((r:any)=>r.run_id)),can_review:s.status==='In review'&&ok&&s.prepared_by!==a.staff_id,cards:cards.filter((c:any)=>c.set_id===s.set_id).map((c:any)=>({card_id:c.card_id,...cardShown(c.card)}))}))};
+  return {years:[...new Set(live.map((r:any)=>Number(day(r.month)!.slice(0,4))))].sort((x:any,y:any)=>y-x),sets:sets.map((s:any)=>({...cut(s,'sources','content_sha256'),due_on:p9DueOn(s.tax_year),revision:String(s.revision),up_to_date:JSON.stringify(s.sources.map((x:any)=>x.run_id))===JSON.stringify(live.filter((r:any)=>Number(day(r.month)!.slice(0,4))===Number(s.tax_year)).map((r:any)=>r.run_id)),can_review:s.status==='In review'&&ok&&s.prepared_by!==a.staff_id,cards:cards.filter((c:any)=>c.set_id===s.set_id).map((c:any)=>({card_id:c.card_id,...cardShown(c.card)}))}))};
  }
  if(act==='p9_prepare'||act==='p9_submit'){
   const f=uuid(p.firm_id);await must(tx,f,'Prepare');const y=Number(p.year);if(!Number.isInteger(y)||y<2015||y>2100)fail(400,'Choose the year.');
   const empty=(Array.isArray(p.empty_months)?p.empty_months:[]).slice(0,12).map((m:any)=>({month:String(m?.month||''),reason:text(String(m?.reason||''),300,false)})),b=await p9Built(tx,await firmOf(tx,f),y,empty),was=(await tx`select set_id,version,content_sha256 from erp_private.firm_p9_sets where firm_id=${f} and tax_year=${y} and status='Released'`)[0];
-  if(act==='p9_prepare')return {year:y,ready:b.ready,issues:b.issues,coverage:b.coverage,cards:b.cards.map((c:any)=>cardShown(c.card)),released_version:was?.version||null,same:!!was&&was.content_sha256===b.sha};
+  if(act==='p9_prepare')return {year:y,ready:b.ready,issues:b.issues,look:b.look,due_on:b.due_on,coverage:b.coverage,cards:b.cards.map((c:any)=>cardShown(c.card)),released_version:was?.version||null,same:!!was&&was.content_sha256===b.sha};
   if(!b.ready)fail(409,'The cards are not ready: '+b.issues.slice(0,3).join(' '));if(was?.content_sha256===b.sha)fail(409,'These cards are already released. Nothing has changed.');
   if((await tx`select 1 from erp_private.firm_p9_sets where firm_id=${f} and tax_year=${y} and status='In review'`).length)fail(409,'Cards for this year already wait for a check.');
   const why=was?reason(p.change_reason,10,'Say why a new version is needed (at least 10 characters).',500):null;

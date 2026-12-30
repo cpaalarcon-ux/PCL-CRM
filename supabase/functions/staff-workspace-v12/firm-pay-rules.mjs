@@ -1,6 +1,7 @@
 // The firm's own payroll and consultant fees (30 Dec 2026). Pure rules: no database and no clock. The statutory figures come from the same
 // calculation as client payroll (payrollFromRules) and the approved rules of the month; nothing here holds a tax rate of its own.
 import {payrollFromRules} from './tax-registry.mjs';
+import {smallBenefit} from './p9-rules.mjs';
 import {HOUSING_TYPES,joinPayroll,identifierIssues} from './statutory-file-rules.mjs';
 import {payrollTotals,journalPlan} from './payroll-journal-rules.mjs';
 export const PERMISSIONS=['Records','Prepare','Check','Approve','Journal','Payment'];
@@ -83,6 +84,7 @@ export function buildRun({month,people=[],rates=[],inputs={},rules,missingRules=
   const taken=[...(Number(rate.other_pension)?[{name:'Pension contribution',amount:Number(rate.other_pension)}]:[]),...deductions],other=taken.reduce((s,d)=>s+cents(d.amount),0),net=gross-cents(c.paye)-cents(c.employee_nssf)-cents(c.shif)-cents(c.employee_ahl)-other;
   if(net<0){bad('the deductions are more than the pay.');continue;}
   if(net*3<gross)look('takes home less than one third of the pay. The Employment Act limits deductions to two thirds.');
+  if(smallBenefit(month,rate.taxable_benefits,rate.quarters))look('has taxed non-cash benefits of KES 5,000 or less. Benefits up to that amount are normally not taxed: check whether they belong in the taxable pay.');
   if(p.disability)look('has a disability exemption certificate. The exemption is not applied automatically: ask the Tax Lead.');
   const calculated={...c,source_row:row,other_deductions:shillings(other),net_pay:shillings(net)},was=old.get(p.person_id);
   if(before&&!was)look('is new on this payroll.');else if(was&&cents(was.calculated.gross)!==gross)look(`gross pay was ${shillings(cents(was.calculated.gross)).toFixed(2)} last time and is ${shillings(gross).toFixed(2)} now.`);

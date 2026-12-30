@@ -60,8 +60,8 @@ test('employees: own record is not offered for change; pay is proposed with its 
 });
 test('P9 cards: blank months need a reason, which can be copied; then they are sent',async()=>{
  const cov=['01','02'].map(m=>({month:'2026-'+m,status:'No confirmed payroll'}));let ready=false;
- const s=setup({firm_pay_home:{firms:[FIRM(['Prepare'])],own:NONE},firm_pay_p9:{years:[2026],sets:[]},firm_pay_p9_prepare:()=>({year:2026,ready,issues:ready?[]:['January 2026: say why'],coverage:ready?[]:cov,cards:[{name:'One',pin:'A1',months:10,chargeable_pay:1,paye:1}]})});
- await s.ui.handle('fpay-open');await s.tab('p9');await s.ui.handle('fpay-p9-check');const inputs=[...s.main().querySelectorAll('[data-p9-month]')];assert.equal(inputs.length,2);assert.ok(!s.offers().includes('fpay-p9-send'));inputs[0].value='Not trading yet';inputs[0].oninput();s.main().querySelector('[data-p9-copy]').click();ready=true;await s.ui.handle('fpay-p9-check');
+ const s=setup({firm_pay_home:{firms:[FIRM(['Prepare'])],own:NONE},firm_pay_p9:{years:[2026],sets:[]},firm_pay_p9_prepare:()=>({year:2026,due_on:'2027-02-28',look:['One: small <benefits>'],ready,issues:ready?[]:['January 2026: say why'],coverage:ready?[]:cov,cards:[{name:'One',pin:'A1',months:10,chargeable_pay:1,paye:1}]})});
+ await s.ui.handle('fpay-open');await s.tab('p9');await s.ui.handle('fpay-p9-check');const inputs=[...s.main().querySelectorAll('[data-p9-month]')];assert.equal(inputs.length,2);assert.match(s.main().textContent,/must have their card by 2027-02-28/);assert.match(s.main().innerHTML,/One: small &lt;benefits&gt;/);assert.ok(!s.offers().includes('fpay-p9-send'));inputs[0].value='Not trading yet';inputs[0].oninput();s.main().querySelector('[data-p9-copy]').click();ready=true;await s.ui.handle('fpay-p9-check');
  assert.deepEqual(s.last('firm_pay_p9_prepare').empty_months,[{month:'2026-01',reason:'Not trading yet'},{month:'2026-02',reason:'Not trading yet'}]);await s.ui.handle('fpay-p9-send');await s.send();assert.equal(s.last('firm_pay_p9_submit').empty_months.length,2);
 });
 test('permissions name a person and each step; without a choice nothing is sent',async()=>{
@@ -82,4 +82,11 @@ test('a consultant fee moves one step at a time, and proof comes before the paym
 });
 test('a refused read is explained on the page',async()=>{
  const s=setup({firm_pay_home:{firms:[FIRM(['Check'])],own:NONE},firm_pay_runs:Error('A Partner <ended> it.')});await s.ui.handle('fpay-open');await s.tab('runs');assert.match(s.main().querySelector('[role=alert]').textContent,/A Partner <ended> it\./);
+});
+test('small non-cash benefits are pointed out to the checker, and the pay is not changed',async()=>{
+ const {buildRun}=await import('../supabase/functions/staff-workspace-v12/firm-pay-rules.mjs'),P=parameters=>({parameters});
+ const rules={KE_PAYE_MONTHLY:P({personal_relief:2400,bands:[{up_to:null,rate:10}]}),KE_PAYROLL_LIMITS:P({pension_monthly_cap:30000,mortgage_monthly_cap:30000,medical_monthly_cap:15000,insurance_rate:15,insurance_monthly_cap:5000}),KE_NSSF:P({upper_limit:108000,lower_limit:9000,employee_rate:6,employer_rate:6}),KE_SHIF:P({rate:2.75,minimum:300}),KE_AHL_EMPLOYEE:P({rate:1.5}),KE_AHL_EMPLOYER:P({rate:1.5}),KE_NITA:P({fixed_amount:50})};
+ const run=benefits=>buildRun({month:'2026-11',rules,people:[{person_id:'p',state:'Approved',surname:'Fictional',other_names:'One',started_on:'2025-01-01',employment_type:'Permanent',resident:true,kra_pin:'A000000001Z',national_id:'1',pay_method:'Bank',pay_bank:'Bank',pay_account:'12345678'}],rates:[{person_id:'p',status:'Approved',effective_from:'2025-01-01',basic:100000,allowances:[],taxable_benefits:benefits,quarters:0,other_pension:0,mortgage_interest:0,postretirement_medical:0,insurance_premium:0}]});
+ const small=run(4000);assert.deepEqual(small.issues,[]);assert.ok(small.warnings.some(w=>/KES 5,000 or less/.test(w)));assert.equal(small.lines[0].calculated.taxable_benefits,4000);
+ assert.ok(!run(5001).warnings.some(w=>/KES 5,000/.test(w)));assert.ok(!run(0).warnings.some(w=>/KES 5,000/.test(w)));
 });
