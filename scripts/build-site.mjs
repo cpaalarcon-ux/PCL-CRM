@@ -80,6 +80,42 @@ export function stampModuleReferences(source, rel, files, commit) {
     });
 }
 
+// How long a browser may keep a page file (code and styles only; the pages themselves, release-info.json and every server
+// answer are never kept). Each file is requested as "name?release=<commit>", so a new release asks for new addresses and
+// nothing from the previous one is used. Within a release a kept copy opens at once and, after five minutes, is checked
+// again in the background: a wrong copy taken while a release was going out is replaced by itself.
+export const PAGE_FILE_CACHE = 'private, max-age=300, stale-while-revalidate=604800';
+const PAGE_FILE = /\.(?:mjs|js|css)$/;
+
+// The source _headers stores nothing, because source files have no release in their address. A build has, so it gets the
+// rule above. Cloudflare joins the values when two rules set the same header on one address, so the general rules come
+// first and every later rule that sets Cache-Control takes the earlier value off with "! Cache-Control".
+export function builtHeaders(source, staffPath) {
+  const blocks = source.split(/\n\s*\n/).map(b => b.trim()).filter(Boolean).map(b => {
+    const [url, ...lines] = b.split('\n');
+    return {url: url.trim(), lines: lines.map(l => l.trim()).filter(Boolean)};
+  });
+  const staff = blocks.find(b => b.url === '/staff-pilot*');
+  if (!staff) throw new Error('_headers has no rule for the staff page. Refusing to build.');
+  const isCache = l => l.startsWith('Cache-Control:');
+  const show = (url, lines) => [url, ...lines.map(l => '  ' + l)].join('\n');
+  const own = lines => lines.flatMap(l => isCache(l) ? ['! Cache-Control', l] : [l]);
+  const out = ['/*.mjs', '/*.js', '/*.css'].map(url => show(url, ['Cache-Control: ' + PAGE_FILE_CACHE]));
+  for (const b of blocks) {
+    if (b === staff) continue;
+    // A rule that only says "do not store this one page file" is what the general rule replaces.
+    if (PAGE_FILE.test(b.url) && b.lines.length === 1 && b.lines[0] === 'Cache-Control: no-store') continue;
+    out.push(show(b.url, own(b.lines)));
+  }
+  // The page itself is never kept, under any of its addresses: a reload after a release must show the new page.
+  // /staff-pilot* also covers the page's own scripts, so only its other headers stay on the pattern.
+  if (staffPath !== '/staff-pilot') out.push(show(staffPath, own(staff.lines)), show(staffPath + '.html', own(staff.lines)));
+  out.push(show(staff.url, staff.lines.filter(l => !isCache(l))));
+  if (staffPath === '/staff-pilot') for (const url of [staffPath, staffPath + '.html']) out.push(show(url, own(staff.lines.filter(isCache))));
+  out.push(show('/release-info.json', ['Cache-Control: no-store']));
+  return out.join('\n\n') + '\n';
+}
+
 export function build({env, out, file = '', commit}) {
   const cfg = loadEnvironment(env, file);
   const production = env === 'production';
@@ -103,16 +139,9 @@ export function build({env, out, file = '', commit}) {
         t=t.replace(/data-build="[^"]+"/,`data-build="${release.build}" data-release-commit="${release.commit}"`);
       }
       if (FOLLOW.test(rel)) t=stampModuleReferences(t,rel,reachableFiles,release.commit);
-      if (rel === '_headers') t += '\n\n/*.mjs\n  Cache-Control: no-store\n\n/*.js\n  Cache-Control: no-store\n\n/*.css\n  Cache-Control: no-store\n\n/release-info.json\n  Cache-Control: no-store\n';
+      if (rel === '_headers') t = builtHeaders(t, staffPath);
       if (production && rel === 'staff-pilot.html') {
         t = t.replace(' data-test-site>', '>'); // the small Test mark belongs to the test system only
-      }
-      if (production && rel === '_headers') {
-        // Reuse the staff page security headers on the new URL, and keep the old asset rules.
-        const [staffHeaders] = t.split('\n\n', 1);
-        // The page is also reachable as /staff.html: it must never be kept in a cache
-        // either, or a reload after a release can show the previous release's page.
-        for (const page of [staffPath, staffPath + '.html']) t += '\n' + staffHeaders.replace('/staff-pilot*', page) + '\n';
       }
       if (production && rel === 'staff-communication-qr.mjs') {
         t = t.replace("new URL('/staff-pilot',origin)", `new URL('${staffPath}',origin)`);

@@ -146,6 +146,16 @@
     if(url.searchParams.get('release')===commit)return false;
     url.searchParams.set('release',commit);location.replace(url.toString());return true;
   }
+  // The browser keeps this release's page files. If the workspace files could not open, a kept copy may be the
+  // reason, so fetch each one again past the kept copies: the next try then starts from what is published.
+  async function renewPageFiles() {
+    if(!validCommit(pageCommit))return;
+    const files=new Set(performance.getEntriesByType('resource').map(e=>e.name).filter(name=>{
+      const url=new URL(name);
+      return url.origin===location.origin&&/\.(?:mjs|js|css)$/.test(url.pathname)&&url.searchParams.get('release')===pageCommit;
+    }));
+    await Promise.allSettled([...files].map(url=>fetch(url,{cache:'reload',credentials:'same-origin',signal:AbortSignal.timeout(15000)})));
+  }
   function showReleaseWarning() {
     const element=$('#releaseCheck');
     if(element){element.textContent='A PCL Nexus update is available. Save any open work, then refresh this page. If the warning remains, contact your ERP Manager.';element.hidden=false;}
@@ -158,7 +168,7 @@
     await ensureCurrentRelease(backendRelease);
     try {
     fullWorkspace ??= await import('./staff-pilot.mjs?v=20261114-setupguide-v1&rev=20261119-2906&comms=20261215-v1&upd=20261124-v1&swap=20261124-v1&reset=20261122-v1&vault=20261122-v1&create-client=20261122-v1&review=20261122-v1&bulk=20261122-v1&starter=20261210-v1&screen=20261211-v1&routing=20261124-mumbai-v1&landing=20261125-v2&fold=20261125-v1&single=20261125-v1&ownerbatch=20261125-v1&register=20261125-v2&hours=20261126-v2&agora=1&lead=20261127-v1&followups=1&status=20261127-v1&subopt=20261127-v1&clientqueue=20261130-v2&subopt=20261130-v2&prior=20261127-v1&listtransfer=2&monthwork=2&transaction-import=1&setupassignments=1&retention=2&ownerpin=1&ownerpin=1&credit-claim=1&prior-period=5&credit-note-review=1&intake=1&activity-review=1&lead-archive=1&toast=1&sounds=1&push=3&readiness=1&lead-qualification=1&lead-documents=1&monthly-tax=1&invoice-summary=20261217-v1&petty=1&taxarea=9&typed=1&letters=2&social=2&refs=1&faults=1&approval-evidence=1&catchup=1&pf=1&kl=1');
-    } catch(cause) { throw Object.assign(new Error('Workspace module failed',{cause}),{phase:'module-import'}); }
+    } catch(cause) { await renewPageFiles(); throw Object.assign(new Error('Workspace module failed',{cause}),{phase:'module-import'}); }
     await ensureCurrentRelease(backendRelease);
     try { await fullWorkspace.activateStaffWorkspace(options); }
     catch(cause) {
