@@ -15,7 +15,7 @@ export function followupQueues(items,today){
  };
 }
 
-export function createFollowupsUI({esc,request,firm,scope=()=>null,today,openTask,openMessage,openCorrespondence,openTicket,openLetter,createFromMessage}){
+export function createFollowupsUI({esc,request,firm,scope=()=>null,today,openTask,openMessage,openCorrespondence,openTicket,openLetter,openLog,createFromMessage}){
  let selected='today';
  const itemsByPanel=new WeakMap();
  let prepared=null,inFlight=null;
@@ -36,7 +36,7 @@ export function createFollowupsUI({esc,request,firm,scope=()=>null,today,openTas
   const groups=followupQueues(rows,today()),items=groups[selected].slice().sort((a,b)=>
    Number(!!b.overdue)-Number(!!a.overdue)||(a.due_on||'9999').localeCompare(b.due_on||'9999')||a.title.localeCompare(b.title));
   const control=(action,label,id='')=>`<button type="button" data-followup-action="${action}" data-id="${esc(id)}">${label}</button>`;
-  const source=item=>item.message_id||item.opaque_reference||item.kind==='request_ticket'||item.kind==='letter';
+  const source=item=>item.message_id||item.opaque_reference||item.kind==='request_ticket'||item.kind==='letter'||item.kind==='party_log';
   root.querySelector('[data-followup-filters]').innerHTML=queues.map(([key,label])=>`<button type="button" data-followup-action="filter" data-id="${key}" aria-pressed="${key===selected}">${label} <span>${groups[key].length}</span></button>`).join('');
   root.querySelector('[data-followup-status]').textContent=items.length?`${items.length} open ${items.length===1?'item':'items'}`:'No follow-ups in this view.';
   root.querySelector('[data-followup-items]').innerHTML=items.map(item=>`<li class="followup-row">
@@ -98,6 +98,7 @@ export function createFollowupsUI({esc,request,firm,scope=()=>null,today,openTas
    else if(item.opaque_reference)await openCorrespondence(item.opaque_reference);
    else if(item.kind==='request_ticket')await openTicket(id);
    else if(item.kind==='letter')await openLetter(id);
+   else if(item.kind==='party_log')await openLog(id);
   }catch(error){root.querySelector('[data-followup-status]').textContent=error.message||'The source is unavailable.';}
  });
  return {view,prepare};

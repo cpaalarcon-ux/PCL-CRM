@@ -1,5 +1,6 @@
 import {fail,text,uuid,revision} from './validation.mjs';
 import {one,leader} from './suite-actions.ts';
+import {linkLeadContact} from './contact-index-actions.ts';
 import {intakeChecklist,confirmedIntake,leadQualificationChecks} from './lead-intake-rules.mjs';
 
 const actions=['lead_intake_read','lead_promotion_preview','lead_promotion_confirm','lead_archive'];
@@ -99,9 +100,9 @@ export async function leadIntakeAction(tx:any,a:any,p:any,run?:(input:any)=>Prom
   ) values(${cid},'registration_number',${lead.registration_number},'Prior record',${identity.reference},${a.staff_id})
   on conflict (client_id,field_key) where status in ('Recorded','Verified') do nothing`;
  const contact=confirmed.find(row=>row.key==='contacts');
- if(run&&contact&&lead.contact_name&&(lead.email||lead.phone)&&!(await tx`select contact_id from erp_private.client_contacts
-  where client_id=${cid} and deleted_at is null limit 1`).length){
-  await run({action:'contact_save',client_id:cid,full_name:lead.contact_name,email_address:lead.email,phone_number:lead.phone});
+ if(run&&contact&&(lead.email||lead.phone)){
+  const day=new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi'}).format(new Date());
+  await linkLeadContact(tx,a,lead,cid,async()=>(await run({action:'contact_save',client_id:cid,full_name:lead.contact_name,email_address:lead.email,phone_number:lead.phone,verified_on:day,verified_source:`Lead handoff: ${contact.reference}`.slice(0,300)}))?.contact_id||null);
  }
  return {handoff:saved};
 }
