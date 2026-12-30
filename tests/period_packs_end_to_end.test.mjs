@@ -34,7 +34,7 @@ test('period packs: states instead of zeros, blocked reasons, carried-forward is
  // Tasks for the month: one overdue, one blocked with its reason.
  await tx`insert into erp_private.project_work_periods(work_period_id,project_id,period_kind,starts_on,ends_on) values(${WP},${P},'Monthly','2026-09-01','2026-09-30')`;
  await db.exec('set session_replication_role=replica');
- await tx`insert into erp_private.tasks(task_id,project_id,assigned_to,task_name,due_at,status,blocked_reason) values(${T2},${P},${actors.ASSISTANT.staff_id},'Upload September sales','2026-09-10T17:00:00+03:00','Pending',null),(${T3},${P},${actors.ASSISTANT.staff_id},'Reconcile bank','2026-12-30T17:00:00+03:00','Blocked','Waiting for the statement from the client')`;
+ await tx`insert into erp_private.tasks(task_id,project_id,assigned_to,task_name,due_at,status,blocked_reason) values(${T2},${P},${actors.ASSISTANT.staff_id},'Upload September sales','2026-09-10T17:00:00+03:00','Pending',null),(${T3},${P},${actors.ASSISTANT.staff_id},'Reconcile bank','2099-12-30T17:00:00+03:00','Blocked','Waiting for the statement from the client')`;
  await tx`insert into erp_private.work_period_tasks(task_id,work_period_id) values(${T2},${WP}),(${T3},${WP})`;
  await db.exec('set session_replication_role=origin');
  const tk=await pk('MANAGER',{action:'period_pack_read',project_id:P,month:'2026-09'});
