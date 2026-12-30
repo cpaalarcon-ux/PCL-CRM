@@ -545,7 +545,7 @@ function nav(){const catalog=WORKSPACE_AREAS,cards=catalog.filter(item=>canArea(
   modLinks=v=>moduleLinks(data.me,v,canArea,navFlags),
   parent=(v,title,icon,subs)=>{const it=leaf(v,title,icon);return it?{...it,subs:subs.filter(Boolean)}:null;},
   compliance=(()=>{const subs=modLinks('compliance');return subs.length?{key:GROUP_COMPLIANCE.key,view:GROUP_COMPLIANCE.key,group:true,title:GROUP_COMPLIANCE.title,icon:GROUP_COMPLIANCE.icon,subs}:null;})(),
-  people=leaf('time',AREA_NAMES.time,'◷')&&{...leaf('time',AREA_NAMES.time,'◷'),subs:[team].filter(Boolean)},
+  people=parent('time',AREA_NAMES.time,'◷',[...modLinks('time'),team]),
   // Navigation step 3: the five approved headings (SIDEBAR_SECTIONS). Leads & Pipeline is its own item under Clients; Audit & Assurance holds Forensic files;
   // People & Time replaces Time & Attendance and Team & HR (Workload is its sub-page for leaders); Staff & Access and Settings sit under Administration.
   sideItems=[{view:'home',title:AREA_NAMES.home,icon:'⌂',subs:[]},lead,leaf('clients',AREA_NAMES.clients,'▦'),parent('documents',AREA_NAMES.documents,'▤',modLinks('documents')),parent('communications',AREA_NAMES.communications,'◉',modLinks('communications')),parent('projects',AREA_NAMES.projects,'▣',modLinks('projects')),parent('tax',AREA_NAMES.tax,'%',modLinks('tax')),parent('audit',AREA_NAMES.audit,'✓',modLinks('audit')),pettyCashOnly(data.me)?{...PETTY_CASH_PAGE}:null,leaf('finance',AREA_NAMES.finance,'£'),people,compliance,staffLeaf,settingsLeaf].filter(Boolean),
