@@ -1,19 +1,19 @@
 // Client team. A Manager or Partner names more than one person for a client: the preparer(s), the reviewer(s), the MLROs, and an owner for
 // each standard workstream (sales, purchases, bank statements, payroll, VAT and turnover tax filing, income tax). A project of the client can
 // name its own owners, which replace the client's for that project. The server and the database apply the rules; this screen only asks.
+import {numberOf,shortName,nameAndNumber} from './staff-numbers.mjs';
 export function createClientTeamUI(ctx){
  const {$,esc,modal,request,notice,shortDate}=ctx;
  const fresh=(clientId='',projectId='')=>({clientId,projectId,read:null});
  let st=fresh();
- const CAT={PARTNER:'Partner',MANAGER:'Manager',SUPERVISOR:'Supervisor',ASSISTANT:'Assistant'};
  const body=()=>$('#editorBody');
  const scoped=m=>(m.project_id||'')===st.projectId;
  // Separation of duties: whoever prepares the work is not offered as its reviewer or MLRO, and the other way round.
  const MAKER=['PREPARER','WORKSTREAM_OWNER'],CHECKER=['REVIEWER','MLRO'];
  const conflicts=(r,role,staffId)=>r.members.some(m=>m.staff_id===staffId&&((MAKER.includes(role)&&CHECKER.includes(m.role))||(CHECKER.includes(role)&&MAKER.includes(m.role))));
  const personOptions=(r,role,taken)=>r.candidates.filter(c=>!taken.has(c.staff_id)&&!conflicts(r,role,c.staff_id)&&(role!=='REVIEWER'||c.category_code!=='ASSISTANT')&&(role!=='MLRO'||c.is_mlro))
-  .map(c=>`<option value="${esc(c.staff_id)}">${esc(c.full_name)} · ${esc(CAT[c.category_code]||c.category_code)}</option>`).join('');
- const memberRow=(m,edit)=>`<li><b>${esc(m.staff_name)}</b> <span class="muted">${esc(CAT[m.category_code]||m.category_code)} · since ${esc(shortDate(m.assigned_at))}${m.note?' · '+esc(m.note):''}</span>${edit?` <button type="button" data-team="end" data-id="${esc(m.team_member_id)}" aria-label="End ${esc(m.staff_name)}">End</button>`:''}</li>`;
+  .map(c=>`<option value="${esc(c.staff_id)}">${esc(nameAndNumber(c))}</option>`).join('');
+ const memberRow=(m,edit)=>`<li><b>${esc(shortName(m))}</b> <span class="muted">${numberOf(m)?esc(numberOf(m))+' · ':''}since ${esc(shortDate(m.assigned_at))}${m.note?' · '+esc(m.note):''}</span>${edit?` <button type="button" data-team="end" data-id="${esc(m.team_member_id)}" aria-label="End ${esc(nameAndNumber(m))}">End</button>`:''}</li>`;
  const addRow=(r,role,workstream,taken,label)=>{
   const opts=personOptions(r,role,taken);
   const none=role==='MLRO'?'No one else holds the MLRO right. A Partner gives it under Staff & access → Additional rights.':'No one else to add.';
@@ -28,7 +28,7 @@ export function createClientTeamUI(ctx){
    const own=r.members.filter(m=>m.role==='WORKSTREAM_OWNER'&&m.workstream===w.code&&scoped(m));
    const inherited=st.projectId&&!own.length?r.members.filter(m=>m.role==='WORKSTREAM_OWNER'&&m.workstream===w.code&&!m.project_id):[];
    const owners=own.length?`<ul>${own.map(m=>memberRow(m,edit)).join('')}</ul>${own.length>1?'<p class="muted">The first person named receives the tasks. The others can be added to a task by a Manager.</p>':''}`
-    :inherited.length?`<p class="muted">Client default: ${inherited.map(m=>esc(m.staff_name)).join(', ')}</p>`:'<p class="muted">No owner. Tasks go to the project preparer.</p>';
+    :inherited.length?`<p class="muted">Client default: ${inherited.map(m=>esc(nameAndNumber(m))).join(', ')}</p>`:'<p class="muted">No owner. Tasks go to the project preparer.</p>';
    return `<tr><td><b>${esc(w.label)}</b><br><span class="muted">${esc(w.covers)}</span></td><td>${owners}${edit?addRow(r,'WORKSTREAM_OWNER',w.code,new Set(own.map(m=>m.staff_id)),'Choose owner for '+w.label):''}</td></tr>`;
   }).join('');
   return `<section class="team-role"><h4>Workstream owners</h4><p class="muted">One person can handle sales and purchases, another bank statements, another payroll. Scheduled tasks for that work are given to the owner.</p><div class="scroll"><table><thead><tr><th>Workstream</th><th>Owner</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
@@ -38,11 +38,11 @@ export function createClientTeamUI(ctx){
  function handoverPart(r){
   if(!r.can_edit)return '';
   const holders=r.holders||[],people=new Map();
-  for(const h of holders)people.set(h.staff_id,{name:h.staff_name,n:(people.get(h.staff_id)?.n||0)+h.tasks});
+  for(const h of holders)people.set(h.staff_id,{name:nameAndNumber(h),n:(people.get(h.staff_id)?.n||0)+h.tasks});
   if(!people.size)return '<section class="team-role"><h4>Hand over open tasks</h4><p class="muted">No tasks waiting to start. Tasks that are already in progress or in review are never moved from here.</p></section>';
   const from=[...people.entries()].map(([id,x])=>`<option value="${esc(id)}">${esc(x.name)} · ${esc(x.n)} not started</option>`).join('');
   const checkers=new Set(r.members.filter(m=>CHECKER.includes(m.role)).map(m=>m.staff_id));
-  const to=r.candidates.filter(c=>!checkers.has(c.staff_id)).map(c=>`<option value="${esc(c.staff_id)}">${esc(c.full_name)} · ${esc(CAT[c.category_code]||c.category_code)}</option>`).join('');
+  const to=r.candidates.filter(c=>!checkers.has(c.staff_id)).map(c=>`<option value="${esc(c.staff_id)}">${esc(nameAndNumber(c))}</option>`).join('');
   const ws=r.workstreams.map(w=>`<option value="${esc(w.code)}">${esc(w.label)}</option>`).join('');
   return `<section class="team-role"><h4>Hand over open tasks</h4><p class="muted">Use this when someone leaves the team, goes on leave, or a new owner should take work that has already been created. Only tasks that have not started move. The count is shown first.</p>
    <div class="grid"><label>From<select name="hoFrom"><option value="">Choose a person…</option>${from}</select></label>
