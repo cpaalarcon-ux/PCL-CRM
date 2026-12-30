@@ -1,13 +1,16 @@
-// The Work page: My work, Team, Unassigned, Approvals and Projects in one place. Each card shows the client and PIN, service, period, status, who has it,
+// The Work page: My work, Work Queue (Team and Unassigned), Approvals and Projects in one place. Each card shows the client and PIN, service, period, status, who has it,
 // who reviews it and when it is due, with one icon for what to know about the client and one for the task instructions.
 // The lists, who may see them and every change are decided by the server and the database.
 import {pageFrame} from './staff-page-frame.mjs?v=20261227-r3';
-const TABS=[['mine','My work'],['team','Team'],['unassigned','Unassigned'],['approvals','Approvals'],['projects','Projects']];
-const HELP={title:'How the Work page runs',steps:['My work lists what you hold or review, earliest due date first.','Unassigned lists work nobody holds yet. An Assistant asks to take it, and a Supervisor, Manager or Partner approves.',
+const TABS=[['mine','My work'],['queue','Work Queue'],['approvals','Approvals'],['projects','Projects']];
+const HELP={title:'How the Work page runs',steps:['My work lists what you hold or review, earliest due date first.','Work Queue holds the team\'s work and, under Unassigned, work nobody holds yet. An Assistant asks to take it, and a Supervisor, Manager or Partner approves.',
  'Supervisors, Managers and Partners reassign work or leave it unassigned with a reason, which stays in the task history.','Projects holds the engagements, schedules and period work.'],note:'The client icon shows what to know before starting. The document icon shows the task instructions.'};
 const LEADS=['PARTNER','MANAGER','SUPERVISOR'];
 const MONTHS=['January','February','March','April','May','June','July','August','September','October','November','December'];
-export const workTabs=role=>role==='INTERN'?TABS.slice(-1):TABS.filter(([k])=>LEADS.includes(role)||!['team','approvals'].includes(k));
+export const workTabs=role=>role==='INTERN'?TABS.slice(-1):TABS.filter(([k])=>LEADS.includes(role)||k!=='approvals');
+// The lists inside Work Queue. Each keeps its own address (tab=team, tab=unassigned), so earlier links still open the same list.
+export const queueLists=role=>role==='INTERN'?[]:LEADS.includes(role)?[['team','Team'],['unassigned','Unassigned']]:[['unassigned','Unassigned']];
+const tabFor=list=>['team','unassigned'].includes(list)?'queue':list;
 const iso=v=>v?String(v).slice(0,10):'';
 export function periodText(from,to){
  const a=iso(from),b=iso(to);if(!a)return '';
@@ -63,15 +66,16 @@ export function createWorkPageUI(ctx){
    +(r.cards.length?`<ul class="wk-list">${r.cards.map(c=>card(c,r)).join('')}</ul>`:reqs.length?'':`<p class="empty">${esc(EMPTY[r.tab])}</p>`)
    +(r.total>r.page_size?`<div class="actions wk-pages"><span>${from} to ${to} of ${r.total}</span>${r.offset?btn('page','-1','Previous'):''}${to<r.total?btn('page','1','Next'):''}</div>`:'');
  }
- // Draws the page. `projects` is the engagement list, drawn only while its tab is open.
- function view({projects,primary=null,more=[],moreHtml=''}){
-  const tabs=workTabs(me().category_code);if(!tabs.some(([k])=>k===st.tab))st.tab=tabs[0][0];
+ // Draws the page. `projects` is the engagement list, drawn only while its tab is open; `actions` gives the main button and the More menu of a list.
+ function view({projects,actions=null}){
+  const role=me().category_code,tabs=workTabs(role),lists=queueLists(role);if(!tabs.some(([k])=>k===tabFor(st.tab))||tabFor(st.tab)==='queue'&&!lists.some(([k])=>k===st.tab))st.tab=tabs[0][0];
+  const active=tabFor(st.tab);const {primary=null,more=[],moreHtml=''}=actions?.(st.tab)||{};
   if(st.tab!=='projects'&&(seen!==snapshot()||st.key!==keyNow())){seen=snapshot();void load();}
   const counts=st.read?.counts||{},late=st.read&&st.read.tab===st.tab?st.read.cards.filter(c=>c.overdue).length:0;
   return `<section class="card" id="workPage">${pageFrame({title:'Projects & Tasks',help:HELP,esc,primary,more,moreHtml,
     alerts:late&&['mine','team'].includes(st.tab)?[{tone:'bad',text:`${late} ${late===1?'task on this list is':'tasks on this list are'} overdue.`}]:[],
-    tabs:{active:st.tab,attribute:'data-wk-tab',panel:'workPane',tabs:tabs.map(([code,label])=>({code,label,count:counts[code]||0}))}})}
-   <div id="workPane" role="tabpanel" aria-label="${esc(tabs.find(([k])=>k===st.tab)[1])}">${st.tab==='projects'?projects():pane()}</div></section>`;
+    tabs:{active,attribute:'data-wk-tab',panel:'workPane',tabs:tabs.map(([code,label])=>({code,label,count:code==='queue'?counts.unassigned||0:counts[code]||0}))}})}
+   <div id="workPane" role="tabpanel" aria-label="${esc(tabs.find(([k])=>k===active)[1])}">${active==='queue'&&lists.length>1?`<div class="wk-switch" role="group" aria-label="Work Queue list">${lists.map(([k,l])=>`<button type="button" class="chip${k===st.tab?' on':''}" aria-pressed="${k===st.tab}" data-wk-list="${k}">${esc(l)}${counts[k]?`<span class="n">${counts[k]}</span>`:''}</button>`).join('')}</div>`:''}${st.tab==='projects'?projects():pane()}</div></section>`;
  }
  const find=id=>st.read?.cards.find(c=>c.task_id===id);
  const run=async(payload,done)=>{try{await request(payload);notice(done);}catch(e){notice(e.message||'That could not be saved.',true);}await load();};
@@ -105,9 +109,13 @@ export function createWorkPageUI(ctx){
   if(name==='release')return modal('Leave task unassigned',form(`<p class="full"><strong>${esc(c.task_name)}</strong><br>It leaves ${esc(c.assignee_name||'the current holder')} and goes to the Unassigned list.</p>${reason('Reason')}`,'Leave unassigned'),
    f=>request({action:'work_release',task_id:id,revision:String(c.revision),reason:f.get('reason')}),()=>load(),{refreshWorkspace:false,successMessage:'The task is on the Unassigned list.'});
  }
- function setTab(tab){if(!workTabs(me().category_code).some(([k])=>k===tab)||tab===st.tab)return false;st.tab=tab;st.filters=blank();st.offset=0;return true;}
+ function setTab(tab){
+  const role=me().category_code,lists=queueLists(role).map(([k])=>k);
+  if(tab==='queue'||tab==='team'&&!lists.includes('team'))tab=lists.includes(st.tab)?st.tab:lists[0];
+  if(!tab||!workTabs(role).some(([k])=>k===tabFor(tab))||tab===st.tab)return false;st.tab=tab;st.filters=blank();st.offset=0;return true;}
  doc?.addEventListener('click',e=>{
-  const t=e.target.closest?.('[data-wk-tab]');if(t){if(setTab(t.dataset.wkTab)){render();doc.querySelector(`[data-wk-tab="${st.tab}"]`)?.focus();}return;}
+  const t=e.target.closest?.('[data-wk-tab]');if(t){if(setTab(t.dataset.wkTab)){render();doc.querySelector(`[data-wk-tab="${tabFor(st.tab)}"]`)?.focus();}return;}
+  const l=e.target.closest?.('[data-wk-list]');if(l){if(setTab(l.dataset.wkList)){render();doc.querySelector(`[data-wk-list="${st.tab}"]`)?.focus();}return;}
   const b=e.target.closest?.('#workPage [data-wk]');if(!b||b.disabled)return;
   b.disabled=true;Promise.resolve(act(b.dataset.wk,b.dataset.id)).catch(x=>notice(x.message||'That could not be opened.',true)).finally(()=>{b.disabled=false;});
  });

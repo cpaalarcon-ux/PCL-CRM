@@ -6,21 +6,21 @@ const card=(n,o={})=>({task_id:'t'+n,task_name:'Bank capture '+n,description:'Lo
 function mount(role,answers){
  const dom=new JSDOM('<div id="content"></div>'),doc=dom.window.document;globalThis.FormData=dom.window.FormData;
  const calls=[],modals=[],notes=[],data={me:{category_code:role}};let ui;
- const paint=()=>{doc.querySelector('#content').innerHTML=ui.view({projects:()=>'<p id="register">Projects</p>'});};
+ const paint=()=>{doc.querySelector('#content').innerHTML=ui.view({projects:()=>'<p id="register">Projects</p>',actions:tab=>({primary:{label:'Main '+tab,data:{}}})});};
  ui=createWorkPageUI({esc:x=>String(x??'').replace(/[&<>"]/g,c=>`&#${c.charCodeAt(0)};`),document:doc,render:paint,me:()=>data.me,snapshot:()=>data,openTask:id=>calls.push({open:id}),notice:m=>notes.push(m),form:b=>`<form>${b}</form>`,
   modal:(title,html,submit)=>modals.push({title,html,submit}),request:async p=>{calls.push(p);return p.action==='work_read'?{tab:p.tab,lead:role!=='ASSISTANT',cards:[],counts:{},requests:[],my_requests:[],people:[],services:[],offset:0,page_size:50,total:0,...answers(p.tab)}:p.action==='work_people'?{people:[{staff_id:'s9',full_name:'Assistant Nine',open_tasks:2,on_leave:true}]}:{ok:true};}});
  const wait=()=>new Promise(r=>setTimeout(r,5)),click=async s=>{const b=doc.querySelector(s);assert.ok(b,s);b.click();await wait();};
- return {doc,calls,modals,notes,paint,click,wait};
+ return {ui,doc,calls,modals,notes,paint,click,wait};
 }
 test('tabs follow the role',()=>{
- assert.deepEqual(workTabs('ASSISTANT').map(t=>t[0]),['mine','unassigned','projects']);
- assert.deepEqual(workTabs('SUPERVISOR').map(t=>t[0]),['mine','team','unassigned','approvals','projects']);
+ assert.deepEqual(workTabs('ASSISTANT').map(t=>t[0]),['mine','queue','projects']);
+ assert.deepEqual(workTabs('SUPERVISOR').map(t=>t[0]),['mine','queue','approvals','projects']);
  assert.deepEqual(workTabs('INTERN').map(t=>t[0]),['projects']);
  assert.equal(periodText('2026-12-01','2026-12-31'),'December 2026');assert.equal(periodText('2026-12-07','2026-12-13'),'7 Dec to 13 Dec 2026');
 });
 test('an Assistant sees unassigned work and asks for it; nothing is taken at once',async()=>{
  const m=mount('ASSISTANT',tab=>tab==='unassigned'?{cards:[card(1),card(2,{my_request:'r2'})],total:2,my_requests:[{status:'Declined',task_name:'Old task',decision_note:'Given to a colleague.'}]}:{});
- m.paint();await m.wait();await m.click('[data-wk-tab="unassigned"]');
+ m.paint();await m.wait();await m.click('[data-wk-tab="queue"]');assert.equal(m.doc.querySelector('[data-wk-list]'),null,'an Assistant has only the Unassigned list');assert.equal(m.calls.at(-1).tab,'unassigned');
  assert.match(m.doc.body.textContent,/P000000000A/);assert.match(m.doc.body.textContent,/Nobody yet/);assert.match(m.doc.body.textContent,/December 2026/);assert.match(m.doc.body.textContent,/Given to a colleague/);
  assert.equal(m.doc.querySelector('[data-wk="assign"]'),null);assert.ok(m.doc.querySelector('[data-wk="withdraw"][data-id="r2"]'));
  await m.click('[data-wk="ask"][data-id="t1"]');await m.modals[0].submit(new Map([['note','I know them']]));
@@ -29,7 +29,7 @@ test('an Assistant sees unassigned work and asks for it; nothing is taken at onc
 });
 test('a leader reassigns with a reason and sees leave; requests are approved from Approvals',async()=>{
  const m=mount('MANAGER',tab=>tab==='team'?{cards:[card(1,{assignee_name:'Assistant One',overdue:true,can_reassign:true,status:'Blocked',held_reason:'No statements'})],total:1}:tab==='approvals'?{requests:[{request_id:'q1',task_name:'Bank capture',client_name:'Fictional Ltd',requester_name:'Assistant Two',open_tasks:3,on_leave:true}]}:{});
- m.paint();await m.wait();await m.click('[data-wk-tab="team"]');
+ m.paint();await m.wait();await m.click('[data-wk-tab="queue"]');assert.equal(m.calls.at(-1).tab,'team');
  assert.match(m.doc.querySelector('.page-alert.bad').textContent,/1 task on this list is overdue/);assert.match(m.doc.body.textContent,/Blocked: No statements/);
  await m.click('[data-wk="assign"]');assert.match(m.modals[0].html,/on leave/);
  const f=new Map([['staff_id','s9'],['reason','Balancing the team']]);await m.modals[0].submit(f);
@@ -37,4 +37,14 @@ test('a leader reassigns with a reason and sees leave; requests are approved fro
  await m.click('[data-wk-tab="approvals"]');assert.match(m.doc.body.textContent,/approved leave today/);
  await m.click('[data-wk="approve"]');assert.ok(m.calls.some(c=>c.action==='work_pull_decide'&&c.approve===true&&c.request_id==='q1'));
  await m.click('[data-wk-tab="projects"]');assert.ok(m.doc.querySelector('#register'));
+});
+test('Work Queue switches between Team and Unassigned, earlier addresses open the same list, and the main button follows the list',async()=>{
+ const m=mount('SUPERVISOR',()=>({counts:{team:4,unassigned:2}}));m.paint();await m.wait();
+ assert.equal(m.ui.setTab('unassigned'),true,'an earlier link to Unassigned');m.paint();await m.wait();
+ assert.equal(m.doc.querySelector('[data-wk-tab="queue"]').getAttribute('aria-selected'),'true');
+ assert.equal(m.doc.querySelector('[data-wk-list="unassigned"]').getAttribute('aria-pressed'),'true');assert.equal(m.ui.tab(),'unassigned');
+ await m.click('[data-wk-list="team"]');assert.equal(m.calls.at(-1).tab,'team');assert.equal(m.ui.tab(),'team');
+ assert.match(m.doc.body.textContent,/Main team/);await m.click('[data-wk-tab="projects"]');assert.match(m.doc.body.textContent,/Main projects/);
+ const a=mount('ASSISTANT',()=>({}));a.paint();await a.wait();a.ui.setTab('team');assert.equal(a.ui.tab(),'unassigned','an Assistant never asks for the Team list');
+ const i=mount('INTERN',()=>({}));i.paint();assert.equal(i.ui.setTab('queue'),false);assert.equal(i.ui.tab(),'projects');
 });

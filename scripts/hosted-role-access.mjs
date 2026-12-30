@@ -223,12 +223,12 @@ async function measureFictionalYearSave(){
     if(ld.me?.category_code!=='PARTNER'||!ld.uat_client_scope||!ld.access_context)throw Error('No fictional staging scope');
     await page.locator('body.workspace-active #topNav .top-item').first().waitFor({timeout:45000});
     phase='dedicated fictional project';
-    const url=new URL(pageURL);url.hash=new URLSearchParams({project:fixture.projectId,tab:'Accounting & tax'}).toString();
+    const url=new URL(pageURL);url.hash=new URLSearchParams({project:fixture.projectId,tab:'Accounting'}).toString();
     const workspace=page.waitForResponse(r=>isAction(r,'workspace'),{timeout:60000});
     await page.goto(url.toString());await requireBrowserIdentity(page);
     const wd=await (await workspace).json();
     if(!wd.uat_client_scope||wd.me?.category_code!=='PARTNER'||!wd.clients?.some(c=>c.client_id===fixture.clientId&&c.company_name===fixture.name)||!wd.projects?.some(p=>p.project_id===fixture.projectId&&p.client_id===fixture.clientId))throw Error('Fixture identity mismatch');
-    const tab=page.locator('[data-v6="project-tab"][data-tab="Accounting & tax"]');
+    const tab=page.locator('[data-v6="project-tab"][data-tab="Accounting"]');
     await tab.waitFor({timeout:60000});
     if(await tab.getAttribute('aria-selected')!=='true')await tab.click();
     phase='check all existing client accounting years';

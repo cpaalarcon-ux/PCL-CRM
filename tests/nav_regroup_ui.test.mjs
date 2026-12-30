@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {MODULE_LINKS,NO_LINK_MODULES,SIDEBAR_SECTIONS,moduleLinks,readOpen,writeOpen,openForView,badgeView,badgeHtml,rollupBadge,NAV_STORE_KEY} from '../staff-nav.mjs';
+import {NESTED_UNDER,nestedLink,MODULE_LINKS,NO_LINK_MODULES,SIDEBAR_SECTIONS,moduleLinks,readOpen,writeOpen,openForView,badgeView,badgeHtml,rollupBadge,NAV_STORE_KEY} from '../staff-nav.mjs';
 const rd=f=>readFileSync(new URL('../'+f,import.meta.url),'utf8');
 const me=c=>({category_code:c});
 test('built modules get one link under their parent, for the right roles',()=>{
@@ -170,4 +170,10 @@ test('page headings and breadcrumbs read the same name list as the sidebar',()=>
   assert.match(app,/const crumbLabels=\{\.\.\.Object\.fromEntries\(\[[^\]]+\]\.map\(k=>\[k,AREA_NAMES\[k\]\]\)\)/);
   assert.match(app,/view==='audit'\?AREA_NAMES\.audit:'My workspace'/);
   assert.doesNotMatch(app,/'Audit files'|'Audit & assurance'/);
+});
+test('Tax & Returns is listed under Projects & Tasks in both menus and keeps its own page',()=>{
+ assert.deepEqual({...NESTED_UNDER},{tax:'projects'});
+ assert.equal(nestedLink('tax','<a>x</a>'),'<div class="side-nested" data-under="projects"><a>x</a></div>');
+ assert.equal(nestedLink('audit','<a>x</a>'),'<a>x</a>');assert.equal(nestedLink('tax',''),'');
+ const work=SIDEBAR_SECTIONS.find(([t])=>t==='Work')[1];assert.equal(work.indexOf('tax'),work.indexOf('projects')+1,'it sits straight after its parent');
 });
