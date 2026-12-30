@@ -10,7 +10,8 @@ import {fail,text,uuid,choice,date,revision,fileType} from './validation.mjs';
 import {day} from './suite-rules.mjs';
 import {pdfLib} from './suite-actions.ts';
 
-const KINDS=['Client','Third party for a client','Third party for the firm'];
+const KINDS=['Client','Third party for a client','Third party for the firm','Prospective client'];
+const forClient=(kind:string)=>kind===KINDS[0]||kind===KINDS[1];
 const CATEGORIES=['Government or regulator','Bank','Legal practitioner','Supplier or customer','Professional adviser','Other'];
 const CLASSES=['Routine','Sensitive','Legal'];
 const CHANNELS=['Email','WhatsApp','Client portal','Hand delivery','Courier','Regulatory portal'];
@@ -51,7 +52,13 @@ async function letterNumber(tx:any,firm:string,when:string){
 }
 
 // The recipient as it will stand on the letter. Later changes to the contact do not reach letters already prepared.
-async function recipient(tx:any,p:any,kind:string,firm:string,client:string|null){
+async function recipient(tx:any,p:any,kind:string,firm:string,client:string|null,lead:string|null){
+ if(lead){
+  const [l]=await tx`select company_name,contact_name,email,phone from erp_private.leads where lead_id=${lead} and firm_id=${firm} and deleted_at is null`;if(!l)fail(403,'This lead is not available to your account.');
+  if(!l.contact_name)fail(400,'Add the contact person on the lead before writing to it.');
+  const checked=date(p.recipient_checked_on);if(checked&&checked>today())fail(400,'The date you checked the details cannot be in the future.');
+  return {contact_id:null,directory_id:null,recipient_category:null,recipient_name:l.company_name,recipient_person:l.contact_name,recipient_designation:optional(p.recipient_designation,120),recipient_address:optional(p.recipient_address,300),recipient_email:l.email||null,recipient_phone:l.phone||null,recipient_checked_on:checked,recipient_check_note:optional(p.recipient_check_note,300)};
+ }
  if(kind==='Client'){
   const [c]=await tx`select company_name from erp_private.clients where client_id=${client}`;if(!c)fail(403,'This client is not available to your account.');
   const contact=p.contact_id?(await tx`select contact_id,full_name,job_title,email_address,phone_number from erp_private.client_contacts where contact_id=${uuid(p.contact_id)} and client_id=${client} and deleted_at is null`)[0]:null;
@@ -127,24 +134,27 @@ async function open(tx:any,a:any,p:any,site:string){
   people_wa.push({...x,opt_in:(await tx`select erp_private.whatsapp_opt_in_state(${x.contact_id},${l.firm_id}::uuid) s`)[0].s});
  const wa=people_wa.find(x=>x.contact_id===number)?.opt_in||null,links=l.issued_at?await tx`select link_id,expires_at,wrong_codes,opens,last_opened_at,acknowledged_at,closed_at,created_at,created_by,revision from erp_private.letter_links where letter_id=${l.letter_id} order by created_at desc`:[];
  const me=a.staff_id,mine=[l.prepared_by,l.signatory_id].includes(me),lead=['PARTNER','MANAGER'].includes(a.category_code);
+ // The signed engagement letters kept in the physical file have their own older register. They are named here, never renumbered.
+ const engagement=l.recipient_kind==='Client'?await tx`select reference,signed_on::text,expires_on::text from erp_private.client_letter_records where client_id=${l.client_id} and superseded_at is null order by signed_on desc nulls last,reference limit 5`:[];
  const {verify_code:_,certificate,...shown}=l;
- return {letter:{...shown,certificate_ready:!!certificate,verify_url:verifyUrl(site,l)},files,dispatches,people,reviewers,versions,checks,contact,whatsapp:wa,whatsapp_people:people_wa,links,nexus_sends:{Email:!!auto.email_on,WhatsApp:!!auto.whatsapp_on},
+ return {letter:{...shown,certificate_ready:!!certificate,verify_url:verifyUrl(site,l)},files,dispatches,people,reviewers,versions,checks,contact,engagement,whatsapp:wa,whatsapp_people:people_wa,links,nexus_sends:{Email:!!auto.email_on,WhatsApp:!!auto.whatsapp_on},
   can:{edit:OPEN.includes(l.status)&&(lead||l.prepared_by===me),review:l.status==='In review'&&reviewers.some((r:any)=>r.staff_id===me),waive:a.category_code==='PARTNER'&&mine&&['Draft','In review'].includes(l.status),
    upload:l.status==='Reviewed',issue:l.status==='Reviewed'&&!!l.final_file_id&&may.issue&&(l.prepared_by!==me||a.category_code==='PARTNER'),
    withdraw:['Issued','Superseded'].includes(l.status)&&(a.category_code==='PARTNER'||a.category_code==='MANAGER'&&l.confidentiality==='Routine'&&l.issued_by===me),
    replace:['Issued','Revoked'].includes(l.status)&&!l.superseded_by&&!versions.some((v:any)=>OPEN.includes(v.status)),hold:!!l.issued_at&&a.category_code==='PARTNER',send}};
 }
 
-async function save(tx:any,a:any,p:any){
- const firm=uuid(p.firm_id),kind=choice(p.recipient_kind,KINDS),client=kind===KINDS[2]?null:uuid(p.client_id),project=client&&p.project_id?uuid(p.project_id):null,when=day(p.letter_date);
+async function save(tx:any,a:any,p:any,can:Can){
+ const firm=uuid(p.firm_id),kind=choice(p.recipient_kind,KINDS),client=forClient(kind)?uuid(p.client_id):null,lead=kind===KINDS[3]?uuid(p.lead_id):null,project=client&&p.project_id?uuid(p.project_id):null,when=day(p.letter_date);
  if(when>today())fail(400,'Use today or a past date for the letter.');
+ if(lead&&!await can('lead_intake_read'))fail(403,'Leads are not open to your account.');
  if(client&&!(await tx`select 1 from erp_private.client_firm_links where client_id=${client} and firm_id=${firm} and deleted_at is null`).length)fail(400,'This client is not linked to the issuing firm.');
  if(project&&!(await tx`select 1 from erp_private.projects where project_id=${project} and client_id=${client} and handling_firm_id=${firm} and deleted_at is null`).length)fail(400,'The project must belong to the client and the issuing firm.');
- const v:any={...await recipient(tx,p,kind,firm,client),external_reference:optional(p.external_reference,120),previous_reference:optional(p.previous_reference,120),subject:text(p.subject,200),purpose:text(p.purpose,1000),body:text(p.body||'',8000,false)||null,
+ const v:any={...await recipient(tx,p,kind,firm,client,lead),cc:optional(p.cc,300),authority_note:kind===KINDS[1]?optional(p.authority_note,500):null,external_reference:optional(p.external_reference,120),previous_reference:optional(p.previous_reference,120),subject:text(p.subject,200),purpose:text(p.purpose,1000),body:text(p.body||'',8000,false)||null,
   confidentiality:choice(p.confidentiality||'Routine',CLASSES),letter_date:when,followup_date:date(p.followup_date),signatory_id:uuid(p.signatory_id)};
  if(v.followup_date&&v.followup_date<when)fail(400,'The follow-up date comes after the letter date.');
  // "Should Nexus retain this contact for future correspondence?" The default is no.
- if(kind!=='Client'&&!v.directory_id&&p.keep_contact==='save'){
+ if((kind===KINDS[1]||kind===KINDS[2])&&!v.directory_id&&p.keep_contact==='save'){
   if(!['PARTNER','MANAGER','SUPERVISOR'].includes(a.category_code))fail(403,'Ask a Supervisor, Manager or Partner to save this contact. You can use it for this letter only.');
   v.directory_id=(await saveContact(tx,a,{confirm_duplicate:p.confirm_duplicate},contactValues({category:v.recipient_category,organisation:v.recipient_name,contact_name:v.recipient_person,designation:v.recipient_designation,postal_address:v.recipient_address,email:v.recipient_email,phone:v.recipient_phone,
    source:p.recipient_check_note,verified_on:p.recipient_checked_on,reuse_purpose:p.reuse_purpose,lawful_basis:p.lawful_basis,notice_given:p.notice_given,notice_on:p.notice_on,next_check_on:p.next_check_on}),firm,client)).directory_id;
@@ -153,9 +163,9 @@ async function save(tx:any,a:any,p:any){
   const l=await letter(tx,p.letter_id,true);current(l,p);mayEdit(a,l);
   if(l.issued_at)fail(409,'This letter has been issued and is locked. Prepare a new version for any change.');
   if(l.status!=='Draft')fail(409,'Return the letter to draft before changing it. It then needs a new review.');
-  if(l.firm_id!==firm||l.recipient_kind!==kind||l.client_id!==client||l.project_id!==project)fail(400,'The firm, client and kind of recipient do not change. Cancel this letter and prepare another.');
+  if(l.firm_id!==firm||l.recipient_kind!==kind||l.client_id!==client||l.project_id!==project||l.lead_id!==lead)fail(400,'The firm, client and kind of recipient do not change. Cancel this letter and prepare another.');
   await tx`update erp_private.letters set contact_id=${v.contact_id},directory_id=${v.directory_id},recipient_category=${v.recipient_category},recipient_name=${v.recipient_name},recipient_person=${v.recipient_person},recipient_designation=${v.recipient_designation},recipient_address=${v.recipient_address},recipient_email=${v.recipient_email},recipient_phone=${v.recipient_phone},recipient_checked_on=${v.recipient_checked_on},recipient_check_note=${v.recipient_check_note},
-   external_reference=${v.external_reference},previous_reference=${v.previous_reference},subject=${v.subject},purpose=${v.purpose},body=${v.body},confidentiality=${v.confidentiality},letter_date=${v.letter_date},followup_date=${v.followup_date},signatory_id=${v.signatory_id} where letter_id=${l.letter_id}`;
+   external_reference=${v.external_reference},previous_reference=${v.previous_reference},subject=${v.subject},purpose=${v.purpose},body=${v.body},confidentiality=${v.confidentiality},letter_date=${v.letter_date},followup_date=${v.followup_date},signatory_id=${v.signatory_id},cc=${v.cc},authority_note=${v.authority_note} where letter_id=${l.letter_id}`;
   return {letter_id:l.letter_id,reference:l.reference};
  }
  const rid=uuid(p.request_id),done=await tx`select letter_id,reference from erp_private.letters where request_id=${rid}`;if(done.length)return done[0];
@@ -165,8 +175,8 @@ async function save(tx:any,a:any,p:any){
   if(when.slice(0,4)!==String(old.letter_date).slice(0,4))fail(400,'A new version keeps the reference, so its date must be in the same year. For another year, prepare a new letter and give this reference as the previous one.');
   version=Number((await tx`select max(version) v from erp_private.letters where reference=${reference}`)[0].v)+1;
  }else reference=await letterNumber(tx,firm,when);
- return (await tx`insert into erp_private.letters(request_id,reference,version,replaces_id,firm_id,recipient_kind,client_id,project_id,contact_id,directory_id,recipient_category,recipient_name,recipient_person,recipient_designation,recipient_address,recipient_email,recipient_phone,recipient_checked_on,recipient_check_note,external_reference,previous_reference,subject,purpose,body,confidentiality,letter_date,followup_date,signatory_id,prepared_by)
-  values(${rid},${reference},${version},${replaces},${firm},${kind},${client},${project},${v.contact_id},${v.directory_id},${v.recipient_category},${v.recipient_name},${v.recipient_person},${v.recipient_designation},${v.recipient_address},${v.recipient_email},${v.recipient_phone},${v.recipient_checked_on},${v.recipient_check_note},${v.external_reference},${v.previous_reference},${v.subject},${v.purpose},${v.body},${v.confidentiality},${v.letter_date},${v.followup_date},${v.signatory_id},${a.staff_id}) returning letter_id,reference`)[0];
+ return (await tx`insert into erp_private.letters(request_id,reference,version,replaces_id,firm_id,recipient_kind,client_id,project_id,contact_id,directory_id,recipient_category,recipient_name,recipient_person,recipient_designation,recipient_address,recipient_email,recipient_phone,recipient_checked_on,recipient_check_note,external_reference,previous_reference,subject,purpose,body,confidentiality,letter_date,followup_date,signatory_id,prepared_by,lead_id,cc,authority_note)
+  values(${rid},${reference},${version},${replaces},${firm},${kind},${client},${project},${v.contact_id},${v.directory_id},${v.recipient_category},${v.recipient_name},${v.recipient_person},${v.recipient_designation},${v.recipient_address},${v.recipient_email},${v.recipient_phone},${v.recipient_checked_on},${v.recipient_check_note},${v.external_reference},${v.previous_reference},${v.subject},${v.purpose},${v.body},${v.confidentiality},${v.letter_date},${v.followup_date},${v.signatory_id},${a.staff_id},${lead},${v.cc},${v.authority_note}) returning letter_id,reference`)[0];
 }
 
 async function draftPdf(tx:any,a:any,l:any,site:string){
@@ -177,7 +187,7 @@ async function draftPdf(tx:any,a:any,l:any,site:string){
  if(!firm||!signer)fail(400,'The letter needs its firm and signatory records.');
  const lib=pdfLib();if(!lib)fail(500,'Letter PDF generation is not available.');
  const bytes=await letterPdf({reference:l.reference,version:l.version,subject:l.subject,purpose:l.purpose,details:l.body,firm,addressed_to:l.recipient_name,address:l.recipient_address,their_reference:l.external_reference,attention:[l.recipient_person,l.recipient_designation].filter(Boolean).join(', '),
-  letter_date_text:new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(String(l.letter_date).slice(0,10)+'T00:00:00Z')),signatory_name:signer.full_name,signatory_role:roleLabels[signer.category_code]||'',issued_at:l.updated_at,
+  letter_date_text:new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(String(l.letter_date).slice(0,10)+'T00:00:00Z')),signatory_name:signer.full_name,signatory_role:roleLabels[signer.category_code]||'',issued_at:l.updated_at,cc:l.cc,
   verify:site.replace(/^https:\/\//,'')+'/verify',draft:l.status!=='Reviewed',qr_text:verifyUrl(site,l)},lib);
  await audit(tx,a,l.status==='Reviewed'?'LETTER_PRINTED_FOR_SIGNATURE':'LETTER_DRAFT_PRINTED',l.letter_id);
  return {file_name:pdfName(l,l.status==='Reviewed'?'_for_signature':'_draft'),mime_type:'application/pdf',base64:base64(bytes)};
@@ -302,17 +312,18 @@ async function monitor(tx:any,a:any,p:any){
  return {...r,from,to};
 }
 
-export async function lettersAction(tx:any,a:any,p:any,{storage,site,release=''}:{storage:any,site:string,release?:string}){
+type Can=(action:string)=>Promise<boolean>;
+export async function lettersAction(tx:any,a:any,p:any,{storage,site,release='',can=async()=>true}:{storage:any,site:string,release?:string,can?:Can}){
  if(typeof p.action!=='string'||!p.action.startsWith('correspondence_'))return undefined;
- try{return await run(tx,a,p,storage,site,release);}
+ try{return await run(tx,a,p,storage,site,release,can);}
  catch(e){if(!(e instanceof Refused))throw e;await audit(tx,a,'LETTER_ACCESS_DENIED',e.record,{action:p.action});return {letter_refused:e.message};}
 }
-async function run(tx:any,a:any,p:any,storage:any,site:string,release:string):Promise<any>{
+async function run(tx:any,a:any,p:any,storage:any,site:string,release:string,can:Can):Promise<any>{
  if(!['PARTNER','MANAGER','SUPERVISOR','ASSISTANT'].includes(a.category_code))fail(403,'Official letters are not part of your role.');
  switch(p.action){
  case 'correspondence_list':return await list(tx,a,p);
  case 'correspondence_open':return await open(tx,a,p,site);
- case 'correspondence_save':return await save(tx,a,p);
+ case 'correspondence_save':return await save(tx,a,p,can);
  case 'correspondence_draft_pdf':return await draftPdf(tx,a,await letter(tx,p.letter_id),site);
  case 'correspondence_submit':{
   const l=await letter(tx,p.letter_id,true);current(l,p);mayEdit(a,l);if(l.status!=='Draft')fail(409,'Only a draft is sent for review.');

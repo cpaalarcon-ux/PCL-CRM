@@ -3,7 +3,7 @@
 import qrcode from './vendor/qrcode-generator-2.0.4.mjs';
 
 export const LETTER_VIEWS=[['all','All letters'],['drafts','Drafts'],['review','Awaiting review'],['signature','Awaiting signature'],['unsent','Issued, not sent'],['sent','Sent this month'],['failed','Failed or uncertain'],['waiting','Awaiting a response'],['overdue','Overdue follow-ups'],['closed','Withdrawn and replaced']];
-const KINDS=['Client','Third party for a client','Third party for the firm'];
+const KINDS=['Client','Third party for a client','Third party for the firm','Prospective client'];
 const CATEGORIES=['Government or regulator','Bank','Legal practitioner','Supplier or customer','Professional adviser','Other'];
 const BASES=['Consent','Contract','Legal obligation','Vital interests','Public interest task','Public authority task','Legitimate interests','Historical, statistical or research purpose'];
 const STATUS={'In review':'In Review',Reviewed:'Reviewed, awaiting signed PDF',Issued:'Issued',Superseded:'Replaced',Revoked:'Withdrawn'};
@@ -28,7 +28,7 @@ export function createLettersUI({ctx,button,area,check,table,clientOptions}){
    `<div class="actions subnav" aria-label="Letter lists">${LETTER_VIEWS.map(([key,label])=>button('olt-view',key in r.counts?`${label} (${r.counts[key]})`:label,key,`aria-pressed="${key===state.view}" class="${key===state.view?'primary':''}"`)).join('')}</div>`+
    (r.rows.length?table(['Reference / date','Recipient','Subject','Sent','Follow-up','Status',''],r.rows.map(x=>[
     `<b>${esc(x.reference)}</b>${x.version>1?` v${esc(x.version)}`:''}<small>${esc(shortDate(x.letter_date))} · ${esc(firmName(x.firm_id))}</small>`,
-    `${esc(x.recipient_name)}<small>${x.recipient_kind==='Client'?'Client':x.company_name?'Third party, for '+esc(x.company_name):'Third party, for the firm'}</small>`,
+    `${esc(x.recipient_name)}<small>${x.recipient_kind==='Client'?'Client':x.recipient_kind===KINDS[3]?'Prospective client':x.company_name?'Third party, for '+esc(x.company_name):'Third party, for the firm'}</small>`,
     `${esc(x.subject)}${x.confidentiality!=='Routine'?`<small>${esc(x.confidentiality)}</small>`:''}`,
     x.last_dispatch?`${esc(x.last_dispatch.channel)}<small>${esc(x.last_dispatch.status)} · ${esc(shortDate(x.last_dispatch.sent_on))}</small>`:'',
     x.response_on?`Answered ${esc(shortDate(x.response_on))}`:x.followup_date?`${esc(shortDate(x.followup_date))}${x.overdue?'<small class="missing">Overdue</small>':''}`:'',
@@ -67,10 +67,10 @@ export function createLettersUI({ctx,button,area,check,table,clientOptions}){
   const row=(k,v)=>v?`<p><b>${esc(k)}:</b> ${v}</p>`:'';
   const signing=shown.files.find(f=>f.file_id===l.final_file_id)?.checks?.signing;
   const warn=shown.contact&&(shown.contact.status!=='Active'||shown.contact.next_check_on<today())?'<p class="info error" role="alert">This saved contact is archived or overdue for an accuracy check. Check the details before sending.</p>':'';
-  modal(`${l.reference}${l.version>1?' · version '+l.version:''}`,`<p class="info">${next(l,can)}</p>${l.review_waived_reason?`<p class="info error" role="alert"><b>No second person reviewed this letter.</b> Reason: ${esc(l.review_waived_reason)}</p>`:''}${warn}<div class="actions letter-actions">${steps}</div>
-   ${row('From',esc(firmName(l.firm_id)))}${row('To',esc([l.recipient_name,l.recipient_person,l.recipient_designation].filter(Boolean).join(', ')))}${row('Kind of recipient',esc([l.recipient_kind,l.recipient_category].filter(Boolean).join(' · ')))}${row('Address',esc(l.recipient_address))}${row('Email',esc(l.recipient_email))}${row('Phone',l.recipient_phone?esc(l.recipient_phone)+(shown.whatsapp?` <small>WhatsApp: ${esc(shown.whatsapp)}</small>`:''):'')}
+  modal(`${l.reference}${l.version>1?' · version '+l.version:''}`,`<p class="letter-facts"><b>${esc(l.reference)}</b> <span>Version ${esc(l.version)}</span> <span>${esc(firmName(l.firm_id))}</span> ${badge(letterStatusLabel(l.status))}</p><p class="info">${next(l,can)}</p>${l.review_waived_reason?`<p class="info error" role="alert"><b>No second person reviewed this letter.</b> Reason: ${esc(l.review_waived_reason)}</p>`:''}${warn}<div class="actions letter-actions">${steps}</div>
+   ${row('From',esc(firmName(l.firm_id)))}${row('To',esc([l.recipient_name,l.recipient_person,l.recipient_designation].filter(Boolean).join(', ')))}${row('Kind of recipient',esc([l.recipient_kind,l.recipient_category].filter(Boolean).join(' · ')))}${row('Copy to',esc(l.cc))}${l.recipient_kind===KINDS[1]?row('Authority to act for the client',l.authority_note?esc(l.authority_note):'<span class="missing">Not recorded</span>'):''}${row('Address',esc(l.recipient_address))}${row('Email',esc(l.recipient_email))}${row('Phone',l.recipient_phone?esc(l.recipient_phone)+(shown.whatsapp?` <small>WhatsApp: ${esc(shown.whatsapp)}</small>`:''):'')}
    ${l.recipient_kind!=='Client'?row('Details checked',l.recipient_checked_on?`${esc(shortDate(l.recipient_checked_on))}${l.recipient_check_note?' · '+esc(l.recipient_check_note):''}`:'<span class="missing">Not recorded</span>'):''}
-   ${row('Letter date',esc(shortDate(l.letter_date)))}${row('Confidentiality',esc(l.confidentiality))}${row('Their reference',esc(l.external_reference))}${row('Previous reference',esc(l.previous_reference))}
+   ${row('Letter date',esc(shortDate(l.letter_date)))}${row('Confidentiality',esc(l.confidentiality))}${row('Their reference',esc(l.external_reference))}${row('Previous reference',esc(l.previous_reference))}${shown.engagement?.length?row('Signed engagement letters on file',shown.engagement.map(e=>esc(e.reference)+(e.signed_on?' ('+esc(shortDate(e.signed_on))+')':'')).join(', ')+' <small>Kept in their own register, with their own references.</small>'):''}
    <h3>${esc(l.subject)}</h3>${row('Purpose',esc(l.purpose))}${l.body?`<div class="preserve-lines letter-body">${esc(l.body)}</div>`:'<p class="muted">The text is on the Word letterhead.</p>'}
    ${open?`<section class="qr-tools section-space" aria-label="Verification QR"><div><h3>Verification QR</h3><p class="muted">Print this on the letter before it is signed, with the reference beside it. It opens the firm's public page, which never shows the recipient or the subject.</p>${l.verify_url?`<figure class="communication-qr" role="group" aria-label="Verification QR for ${esc(l.reference)}">${letterQrSvg(l.verify_url)}<figcaption>${esc(l.reference)}</figcaption></figure>`:'<p class="missing">The public web address is not set up.</p>'}</div><div class="actions">${l.verify_url?step('olt-qr','Download QR for Word (PNG)'):''}${l.body?step('olt-draft',l.status==='Reviewed'?'Print for signature (PDF)':'Preview draft (PDF)'):''}</div></section>`
     :l.issued_at?`<p class="muted">Checked on the public page ${shown.checks.total} time(s)${shown.checks.mismatches?`, <b class="missing">${shown.checks.mismatches} with a PDF that did not match</b>`:''}.</p>`:''}
@@ -92,33 +92,44 @@ export function createLettersUI({ctx,button,area,check,table,clientOptions}){
  const opts=(items,value,blank)=>`<option value="">${esc(blank)}</option>`+items.map(([k,v])=>`<option value="${esc(k)}"${k===value?' selected':''}>${esc(v)}</option>`).join('');
 
  async function edit(l={},replacing=false){
-  const fixed=!!l.letter_id,rid=crypto.randomUUID(),kept=fixed||l.reference;
+  // l is a letter to change, or, for a new one, only what the person chose elsewhere (a client, lead or contact).
+  const fixed=!!l.letter_id,rid=crypto.randomUUID(),kept=fixed||l.reference;let leads=[];
   if(ctx.ensureWorkspaceSection)await ctx.ensureWorkspaceSection('contact_register',{persistForView:true}).catch(()=>{});
   modal(replacing?`New version of ${l.reference}`:fixed?`Edit ${l.reference}`:'New letter',form(
    `<p class="info full">${replacing?'The new version keeps the reference. The earlier one stays valid until this one is issued.':fixed?`Reference ${esc(l.reference)}. The firm, client and kind of recipient do not change.`:'Nexus gives the letter its own reference when you save, such as ACPA/COR/2026/00001.'}</p>`+
    select('firm_id','Issuing firm *',d().firms.map(f=>[f.firm_id,f.firm_code+' · '+f.legal_name]),l.firm_id||ctx.firm()||(d().firms.length===1?d().firms[0].firm_id:''))+select('recipient_kind','Who is the letter to? *',role()==='ASSISTANT'?KINDS.slice(0,2):KINDS,l.recipient_kind||'Client')+
-   `<div class="full form-grid" data-part="client">${select('client_id','Client *',clientOptions(),l.client_id)}${select('project_id','Project (optional)',[],'')}</div><div class="full form-grid" data-part="contact">${select('contact_id','Client contact (optional)',[],'')}</div>
-   <div class="full form-grid" data-part="third">${select('directory_id','Saved contact',[],'')}<div class="full form-grid" data-part="once">${select('recipient_category','Kind of organisation *',CATEGORIES,l.recipient_category||'')}${field('recipient_name','Organisation *',l.recipient_kind!=='Client'&&l.recipient_name||'','text','maxlength="200"')}${field('recipient_person','Contact name',l.recipient_kind!=='Client'&&l.recipient_person||'','text','maxlength="160"')}${field('recipient_designation','Designation',l.recipient_kind!=='Client'&&l.recipient_designation||'','text','maxlength="120"')}${field('recipient_email','Official email',l.recipient_kind!=='Client'&&l.recipient_email||'','email','maxlength="200"')}${field('recipient_phone','Phone or WhatsApp, with country code',l.recipient_kind!=='Client'&&l.recipient_phone||'','tel','maxlength="30"')}${field('recipient_checked_on','Details checked on',DAY(l.recipient_checked_on),'date')}${field('recipient_check_note','How they were checked',l.recipient_check_note||'','text','maxlength="300" placeholder="For example: the bank’s website"')}
+   `<div class="full form-grid" data-part="client">${select('client_id','Client *',clientOptions(),l.client_id)}${select('project_id','Project (optional)',[],'')}</div><div class="full form-grid" data-part="contact">${select('contact_id','Client contact (optional)',[],'')}</div><div class="full form-grid" data-part="lead">${select('lead_id','Lead *',[],'')}<p class="muted full">Nexus takes the name, email and phone from the lead. No client is created.</p></div>
+   <div class="full form-grid" data-part="third">${select('directory_id','Saved contact',[],'')}<div class="full form-grid" data-part="once">${select('recipient_category','Kind of organisation *',CATEGORIES,l.recipient_category||'')}${field('recipient_name','Organisation *',l.recipient_kind!=='Client'&&l.recipient_name||'','text','maxlength="200"')}${field('recipient_person','Contact name',l.recipient_kind!=='Client'&&l.recipient_person||'','text','maxlength="160"')}${field('recipient_designation','Designation',l.recipient_kind!=='Client'&&l.recipient_designation||'','text','maxlength="120"')}${field('recipient_email','Official email',l.recipient_kind!=='Client'&&l.recipient_email||'','email','maxlength="200"')}${field('recipient_phone','Phone or WhatsApp, with country code',l.recipient_kind!=='Client'&&l.recipient_phone||'','tel','maxlength="30"')}
     ${role()==='ASSISTANT'?'<p class="muted full">These details are used for this letter only. Ask a Supervisor to save a contact for reuse.</p>':select('keep_contact','Should Nexus retain this contact for future correspondence?',[['once','No, use it for this letter only'],['save','Yes, save it in this firm’s directory']],'once')}
-    <div class="full form-grid" data-part="keep">${area('reuse_purpose','What will it be reused for? *')}${select('lawful_basis','Lawful basis (Data Protection Act, section 30) *',BASES,'')}${field('notice_given','How the person was told (section 29) *','','text','maxlength="500"')}${field('notice_on','Told on *','','date')}${field('next_check_on','Next accuracy check (empty: in 12 months)','','date')}${check('confirm_duplicate','Save anyway if a similar contact exists')}</div></div></div>`+
-   field('recipient_address','Address on the letter',l.recipient_address||'','text','maxlength="300"')+select('confidentiality','Confidentiality *',[['Routine','Routine'],['Sensitive','Sensitive: a Partner issues it'],['Legal','Legal: a Partner issues it']],l.confidentiality||'Routine')+
+    <div class="full form-grid" data-part="keep">${area('reuse_purpose','What will it be reused for? *')}${select('lawful_basis','Lawful basis (Data Protection Act, section 30) *',BASES,'')}${field('notice_given','How the person was told (section 29) *','','text','maxlength="500"')}${field('notice_on','Told on *','','date')}${field('next_check_on','Next accuracy check (empty: in 12 months)','','date')}${check('confirm_duplicate','Save anyway if a similar contact exists')}</div></div></div>
+   <div class="full form-grid" data-part="checked">${field('recipient_checked_on','Details checked on',DAY(l.recipient_checked_on),'date')}${field('recipient_check_note','How they were checked',l.recipient_check_note||'','text','maxlength="300" placeholder="For example: the bank’s website, or a phone call"')}</div>
+   <div class="full" data-part="authority"><label>Our authority to act for this client (needed before the review)<input name="authority_note" value="${esc(l.authority_note||'')}" maxlength="500" placeholder="For example: signed engagement letter, or a letter of authority and its date"></label></div>`+
+   field('recipient_address','Address on the letter',l.recipient_address||'','text','maxlength="300"')+field('cc','Copy to (optional)',l.cc||'','text','maxlength="300"')+select('confidentiality','Confidentiality *',[['Routine','Routine'],['Sensitive','Sensitive: a Partner issues it'],['Legal','Legal: a Partner issues it']],l.confidentiality||'Routine')+
    field('letter_date','Letter date *',replacing?today():DAY(l.letter_date)||today(),'date','required')+select('signatory_id','Signatory *',[],'')+field('subject','Subject *',l.subject||'','text','required maxlength="200"')+field('purpose','Purpose *',l.purpose||'','text','required maxlength="1000"')+
    field('external_reference','Their reference',l.external_reference||'','text','maxlength="120"')+field('previous_reference','Previous reference',l.previous_reference||'','text','maxlength="120"')+field('followup_date','Follow-up date',DAY(l.followup_date),'date')+area('body','Letter text (leave empty if you use the Word letterhead)',l.body||''),'Save letter'),
-   f=>{const p=Object.fromEntries(f);for(const [k,v] of Object.entries({firm_id:l.firm_id,recipient_kind:l.recipient_kind,client_id:l.client_id||undefined,project_id:l.project_id||undefined}))if(kept)p[k]=v;
+   f=>{const p=Object.fromEntries(f);for(const [k,v] of Object.entries({firm_id:l.firm_id,recipient_kind:l.recipient_kind,client_id:l.client_id||undefined,project_id:l.project_id||undefined,lead_id:l.lead_id||undefined}))if(kept)p[k]=v;
     return request({action:'correspondence_save',...p,request_id:rid,...(replacing?{replaces_id:l.letter_id}:fixed?{letter_id:l.letter_id,revision:l.revision}:{})});},
    async r=>{refresh();await open(r.letter_id);},{refreshWorkspace:false,successMessage:'Letter saved.',onBack:fixed?()=>open(l.letter_id):null});
   const frm=$('#editForm'),el=n=>frm.elements[n],part=(n,on)=>{const x=frm.querySelector(`[data-part="${n}"]`);if(x)x.hidden=!on;};
-  if(kept)for(const n of ['firm_id','recipient_kind','client_id','project_id'])el(n).disabled=true;
+  if(kept)for(const n of ['firm_id','recipient_kind','client_id','project_id','lead_id'])el(n).disabled=true;
   el('body').maxLength=8000;let saved={contacts:[],signatories:[]};
   const layout=()=>{
-   const kind=el('recipient_kind').value,client=kind==='Client',third=!client,once=third&&!el('directory_id').value,keep=once&&el('keep_contact')?.value==='save';
-   part('client',kind!==KINDS[2]);part('contact',client);part('third',third);part('once',once);part('keep',keep);
-   el('client_id').required=kind!==KINDS[2];el('recipient_name').required=once;el('recipient_category').required=once;for(const n of ['reuse_purpose','lawful_basis','notice_given','notice_on','recipient_checked_on','recipient_check_note'])if(el(n))el(n).required=keep;
+   const kind=el('recipient_kind').value,client=kind===KINDS[0],lead=kind===KINDS[3],about=client||kind===KINDS[1],third=!client&&!lead,once=third&&!el('directory_id').value,keep=once&&el('keep_contact')?.value==='save';
+   part('client',about);part('contact',client);part('lead',lead);part('checked',once||lead);part('authority',kind===KINDS[1]);part('third',third);part('once',once);part('keep',keep);
+   el('client_id').required=about;el('lead_id').required=lead&&!kept;el('recipient_name').required=once;el('recipient_category').required=once;for(const n of ['reuse_purpose','lawful_basis','notice_given','notice_on','recipient_checked_on','recipient_check_note'])if(el(n))el(n).required=keep;
+   if(lead&&!leads.length)void byLead().catch(e=>notice(e.message,true));
+  };
+  const byLead=async()=>{
+   const firm=kept?l.firm_id:el('firm_id').value;
+   if(kept){leads=[{lead_id:l.lead_id,company_name:l.recipient_name,contact_name:l.recipient_person}];}
+   else{if(!firm)return;const got=await request({action:'party_log_options',firm_id:firm});if($('#editForm')!==frm||el('firm_id').value!==firm)return;leads=got.leads;}
+   el('lead_id').innerHTML=opts(leads.map(x=>[x.lead_id,[x.company_name,x.contact_name||'no contact name yet'].join(' · ')]),l.lead_id,leads.length?'Choose lead…':'No open leads in this firm');
   };
   const byClient=()=>{
    const firm=kept?l.firm_id:el('firm_id').value,cid=kept?l.client_id:el('client_id').value;
    el('project_id').innerHTML=opts(d().projects.filter(p=>p.client_id===cid&&p.handling_firm_id===firm).map(p=>[p.project_id,p.project_name]),l.project_id,'No project');
-   el('contact_id').innerHTML=opts(contacts().filter(c=>c.client_id===cid).map(c=>[c.contact_id,c.full_name+(c.job_title?' · '+c.job_title:'')]),l.contact_id,'Address to the client');
+   const people=contacts().filter(c=>c.client_id===cid);if(l.contact_id&&l.recipient_person&&cid===l.client_id&&!people.some(c=>c.contact_id===l.contact_id))people.push({contact_id:l.contact_id,full_name:l.recipient_person});
+   el('contact_id').innerHTML=opts(people.map(c=>[c.contact_id,c.full_name+(c.job_title?' · '+c.job_title:'')]),l.contact_id,'Address to the client');
   };
   const byFirm=async()=>{
    const firm=kept?l.firm_id:el('firm_id').value;byClient();if(!firm)return;
@@ -127,7 +138,7 @@ export function createLettersUI({ctx,button,area,check,table,clientOptions}){
    el('signatory_id').innerHTML=opts(saved.signatories.map(s=>[s.staff_id,s.full_name]),l.signatory_id||(saved.signatories.length===1?saved.signatories[0].staff_id:''),'Choose signatory…');layout();
   };
   for(const n of ['firm_id','signatory_id','recipient_kind','confidentiality'])el(n).required=true;
-  el('firm_id').onchange=()=>void byFirm().catch(e=>notice(e.message,true));el('client_id').onchange=byClient;for(const n of ['recipient_kind','directory_id','keep_contact'])if(el(n))el(n).onchange=layout;
+  el('firm_id').onchange=()=>{leads=[];void byFirm().catch(e=>notice(e.message,true));};el('client_id').onchange=byClient;for(const n of ['recipient_kind','directory_id','keep_contact'])if(el(n))el(n).onchange=layout;
   layout();await byFirm();
  }
 
@@ -289,5 +300,7 @@ export function createLettersUI({ctx,button,area,check,table,clientOptions}){
   return true;
  }
  function search(formElement){state.query=String(new FormData(formElement).get('query')||'').trim();state.page=0;refresh();}
- return {view,paint,handle,search,open};
+ // A new letter to somebody chosen on another page.
+ const compose=to=>edit({firm_id:to.firm_id||'',recipient_kind:KINDS.includes(to.recipient_kind)?to.recipient_kind:'Client',client_id:to.client_id||null,contact_id:to.contact_id||null,lead_id:to.lead_id||null,directory_id:to.directory_id||null,recipient_person:to.person||''});
+ return {view,paint,handle,search,open,compose};
 }
