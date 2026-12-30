@@ -1,6 +1,6 @@
 import {fail,text,uuid,revision} from './validation.mjs';
 import {purchaseAccountsFor,holdsNoStock,stockAccountClosed,noStockReason} from './no-stock-rules.mjs';
-import {stockTranslation} from './import-control-rules.mjs';
+import {stockTranslation,STOCK_PAIRS} from './import-control-rules.mjs';
 import {proposalIssues,PAYROLL_CODES,payrollSide,cleanCode,MODULES,aliasKey,aliasIssues,resolveRouting} from './routing-map-rules.mjs';
 
 // The approved routing map (build 2802, Partner approval and versions from 2803): read it, a Manager or Partner proposes mappings (one or many), a Partner who did not propose approves, and a Manager or Partner ends or withdraws them.
@@ -28,11 +28,22 @@ export async function routingMapAction(tx:any,a:any,p:any):Promise<any>{
  }
  // Files that use the stock code of the other stock method (31 Dec 2026), such as 50000 for a client on Perpetual stock. The same goods have one standard account under the client's method, so a Manager
  // proposes "50000 in the file goes to 10190" once for this client, from the first invoice it is needed for, and a different Partner approves it. The file and the source line keep the code they came with.
- const translations=async()=>(await tx`select upper(btrim(r.normalized->>'routing_code')) routing_code,btrim(r.normalized->>'tb_code') tb_code,count(*)::int as rows,min(coalesce(nullif(r.normalized->>'date',''),b.period_start::text)) first_date,max(coalesce(nullif(r.normalized->>'date',''),b.period_start::text)) last_date,coalesce(sum(nullif(r.normalized->>'amount','')::numeric),0) net
-   from erp_private.workbook_rows r join erp_private.workbook_batches b using(batch_id) where r.client_id=${cid} and b.archived_at is null and r.account_code is null and r.parent_row_id is null
-    and r.review_details->'auto_map_note'->>'code'='STOCK_METHOD_DIFFERS' group by 1,2 order by 3 desc,1,2`)
-  // The mapping run holds only lines with a Periodic code for a client on Perpetual stock, so the account wanted is always the inventory account.
-  .map((x:any)=>({routing_code:x.routing_code,tb_code:x.tb_code,to_code:stockTranslation(x.tb_code,'Perpetual'),rows:x.rows,first_date:String(x.first_date).slice(0,10),last_date:String(x.last_date).slice(0,10),net:Number(x.net)}));
+ // Lines checked before the rule had its own name carry the older note MAPPING_REFUSED; for those the client's stock method on the invoice date is read again.
+ const translations=async()=>{
+  const found=await tx`select upper(btrim(r.normalized->>'routing_code')) routing_code,btrim(r.normalized->>'tb_code') tb_code,left(coalesce(nullif(r.normalized->>'date',''),b.period_start::text),10) at,bool_or(r.review_details->'auto_map_note'->>'code'='STOCK_METHOD_DIFFERS') named,count(*)::int as rows,coalesce(sum(nullif(r.normalized->>'amount','')::numeric),0) net
+   from erp_private.workbook_rows r join erp_private.workbook_batches b using(batch_id) where r.client_id=${cid} and b.archived_at is null and r.account_code is null and r.parent_row_id is null and not r.is_split_parent
+    and r.review_details->'auto_map_note'->>'code' in ('STOCK_METHOD_DIFFERS','MAPPING_REFUSED') group by 1,2,3,r.review_details->'auto_map_note'->>'code' order by 3`;
+  if(!found.length)return [];
+  const acts=await tx`select activity_id,effective_from,effective_to from erp_private.client_activities where client_id=${cid}`,dated=await tx`select v.activity_id,v.inventory_method,v.effective_from from erp_private.stock_policy_versions v join erp_private.client_activities a using(activity_id) where a.client_id=${cid} order by v.effective_from desc`,general=(await tx`select inventory_method from erp_private.accounting_policies where client_id=${cid}`)[0]?.inventory_method;
+  const methodOn=(at:string)=>{const on=acts.filter((x:any)=>day(x.effective_from)<=at&&(!x.effective_to||day(x.effective_to)>=at)),own=on.length===1?dated.filter((v:any)=>v.activity_id===on[0].activity_id):[];return own.length?own.find((v:any)=>day(v.effective_from)<=at)?.inventory_method:general;};
+  const out=new Map<string,any>();
+  for(const x of found){
+   if(!x.named&&!(STOCK_PAIRS.some(q=>q[0]===x.tb_code)&&methodOn(x.at)==='Perpetual'))continue;
+   const k=x.routing_code+'|'+x.tb_code,g=out.get(k)||{routing_code:x.routing_code,tb_code:x.tb_code,to_code:stockTranslation(x.tb_code,'Perpetual'),rows:0,first_date:x.at,last_date:x.at,net:0};
+   g.rows+=x.rows;g.net=Math.round((g.net+Number(x.net))*100)/100;g.last_date=x.at;out.set(k,g);
+  }
+  return [...out.values()].sort((x,y)=>y.rows-x.rows);
+ };
  if(p.action==='routing_map_translate_propose'){
   const rc=cleanCode(p.routing_code),tb=String(p.tb_code||'').trim(),hit=(await translations()).find((x:any)=>cleanCode(x.routing_code)===rc&&x.tb_code===tb);
   if(!hit)fail(409,'No line of this client waits for this change now. Refresh the routing map.');

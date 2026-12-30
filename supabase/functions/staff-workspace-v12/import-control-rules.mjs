@@ -45,10 +45,13 @@ export function monthSummary(rows,months){
 
 // 4. A source sheet against Nexus, line by line. file: [{row,invoice,party,date,net,vat}] as read from the stored file (vat null when the file gives none).
 // Every line of the file ends in exactly one group, so the groups always add up to the file.
+const noIdentity=f=>!String(f.invoice||'').trim()&&!String(f.pin||'').trim()&&!String(f.party||'').trim()&&!f.date;
 export function compareSource({file,active,refused,elsewhere}){
  const here=new Map((active||[]).map(r=>[Number(r.source_row),r])),no=new Map((refused||[]).map(r=>[Number(r.source_row),r])),other=new Map((elsewhere||[]).map(r=>[Number(r.source_row),r]));
- const names=['imported','different','waiting','refused','earlier','missing'],groups=Object.fromEntries(names.map(k=>[k,{lines:0,net:0}])),lines=[],total={lines:0,net:0,vat:0,vat_missing:0,unreadable:0};
+ const names=['imported','different','waiting','refused','earlier','missing'],groups=Object.fromEntries(names.map(k=>[k,{lines:0,net:0}])),lines=[],total={lines:0,net:0,vat:0,vat_missing:0,unreadable:0},aside={lines:0,net:0,rows:[]};
  for(const f of file||[]){
+  // A line with an amount but no supplier, number or date is a total or an empty line of the sheet, not a purchase. It is counted apart, so that a total is never added to its own lines.
+  if(!here.has(Number(f.row))&&noIdentity(f)){aside.lines++;aside.net+=cents(f.net)||0;if(aside.rows.length<50)aside.rows.push(Number(f.row));continue;}
   const net=cents(f.net),vat=cents(f.vat);total.lines++;if(net==null)total.unreadable++;else total.net+=net;if(vat==null)total.vat_missing++;else total.vat+=vat;
   const a=here.get(Number(f.row)),r=no.get(Number(f.row)),o=other.get(Number(f.row));let group,reason='';
   if(a){const same=cents(a.net)===net&&(vat==null||cents(a.vat)===vat);group=same?'imported':'different';if(!same)reason='The amount in Nexus is not the amount in the file.';}
@@ -61,6 +64,7 @@ export function compareSource({file,active,refused,elsewhere}){
  }
  const extra=[...here.values()];
  for(const k of names)groups[k].net/=100;
+ aside.net/=100;
  const agrees=!groups.different.lines&&!groups.missing.lines&&!extra.length&&!total.unreadable;
- return {total:{...total,net:total.net/100,vat:total.vat/100},groups,extra:{lines:extra.length,net:extra.reduce((s,r)=>s+(cents(r.net)||0),0)/100},agrees,complete:agrees&&!groups.waiting.lines&&!groups.refused.lines,lines:lines.slice(0,300),more:Math.max(0,lines.length-300)};
+ return {total:{...total,net:total.net/100,vat:total.vat/100},groups,extra:{lines:extra.length,net:extra.reduce((s,r)=>s+(cents(r.net)||0),0)/100},aside,agrees,complete:agrees&&!groups.waiting.lines&&!groups.refused.lines,lines:lines.slice(0,300),more:Math.max(0,lines.length-300)};
 }

@@ -24,9 +24,9 @@ test('the rules: stock codes, months, register states and the comparison always 
  assert.equal(rules.registerState({}).state,'Not imported');assert.equal(rules.registerState({...b,refused_open:1}).state,'Lines refused');assert.equal(rules.registerState({...b,pending:1}).state,'Waiting for details');assert.equal(rules.registerState(b).state,'Complete');
  assert.equal(rules.registerState({...b,active:1}).state,'Counts differ');assert.equal(rules.registerState({...b,batch_archived:true}).state,'Removed');
  const months=rules.monthSummary([{period_start:'2026-01-01',dataset:'Purchases',state:'Complete',active:2,net:10,vat:1}],['2026-01','2026-02']);assert.deepEqual(months.map(x=>x.state),['In','No source']);
- const c=rules.compareSource({file:[{row:2,net:10,vat:1.6},{row:3,net:5,vat:null},{row:4,net:7,vat:0},{row:5,net:1,vat:0},{row:6,net:2,vat:0}],active:[{source_row:2,net:'10',vat:'1.6'},{source_row:3,net:'6',vat:null},{source_row:9,net:'4',vat:'0'}],refused:[{source_row:4,reason:'No PIN'}],elsewhere:[{source_row:5,net:1,reason:'Other file'}]});
+ const c=rules.compareSource({file:[...[{row:2,net:10,vat:1.6},{row:3,net:5,vat:null},{row:4,net:7,vat:0},{row:5,net:1,vat:0},{row:6,net:2,vat:0}].map(x=>({...x,invoice:'I-'+x.row})),{row:7,net:25,vat:null}],active:[{source_row:2,net:'10',vat:'1.6'},{source_row:3,net:'6',vat:null},{source_row:9,net:'4',vat:'0'}],refused:[{source_row:4,reason:'No PIN'}],elsewhere:[{source_row:5,net:1,reason:'Other file'}]});
  assert.deepEqual(Object.fromEntries(Object.entries(c.groups).map(([k,g])=>[k,g.lines])),{imported:1,different:1,waiting:0,refused:1,earlier:1,missing:1});
- assert.equal(Object.values(c.groups).reduce((s,g)=>s+g.net,0),c.total.net);assert.equal(c.extra.lines,1);assert.equal(c.agrees,false);
+ assert.equal(Object.values(c.groups).reduce((s,g)=>s+g.net,0),c.total.net);assert.equal(c.total.net,25);assert.deepEqual(c.aside,{lines:1,net:25,rows:[7]},'a total line is not a purchase');assert.equal(c.extra.lines,1);assert.equal(c.agrees,false);
 });
 
 test('from an upload to a mapped month, with nothing hidden and nothing saved by a check',async t=>{
@@ -45,17 +45,17 @@ test('from an upload to a mapped month, with nothing hidden and nothing saved by
  const line=(invoice,net,{vat=(net*.16).toFixed(2),date='2026-01-10',codes=['STOCK','50000'],orig=['','']}={})=>['Local','P000000001A','Fictional supplier',date,invoice,'Fictional goods','',net,vat,'',...orig,...codes].join(',');
  const doc=async(name,lines)=>{const D=id(),key='qa/'+D;files.set(key,purchaseUploadHeaders.map(h=>h.includes(',')?`"${h}"`:h).join(',')+'\n'+lines.map(l=>{const v=l.split(',');if(v[9]==='')v[9]=(Number(v[7])+Number(v[8])).toFixed(2);return v.join(',');}).join('\n')+'\n');
   await tx`insert into erp_private.documents(document_id,client_id,handling_firm_id,project_id,task_id,category,file_name,object_key,file_size_bytes,sha256,mime_type,uploaded_by) values(${D},${C},${F},${P},${T},'Import Sources',${name},${key},100,${D.replaceAll('-','').padEnd(64,'a')},'text/csv',${actors.ASSISTANT.staff_id})`;return D;};
- const jan=await doc('Fictional January.csv',[line('A-1',1000),line('A-2',2000),line('BAD',500,{vat:'1.00'}),line('CN-1',-100)]),feb=await doc('Fictional February.csv',[line('A-1',1000,{date:'2026-01-10'}),line('A-2',2500),line('B-1',300,{date:'2026-02-03'})]);
+ const jan=await doc('Fictional January.csv',[line('A-1',1000),line('A-2',2000),line('BAD',500,{vat:'1.00'}),line('CN-1',-100),',,,,,,,3400,,3400,,,,']),feb=await doc('Fictional February.csv',[line('A-1',1000,{date:'2026-01-10'}),line('A-2',2500),line('B-1',300,{date:'2026-02-03'})]);
  const unused=await doc('Fictional March.csv',[line('M-1',10,{date:'2026-03-01'})]);
  const args=(D,m,extra={})=>({document_id:D,upload_format:'PCL-PURCHASES-1',header_row:1,vat_category:'16%',period_start:`2026-0${m}-01`,period_end:`2026-0${m}-28`,confirmed_client_id:C,allow_pending_credit_details:true,...extra});
 
  // 1. The rehearsal answers like the import and keeps nothing.
  const dry=await ctl('ASSISTANT',{...args(jan,1),action:'workbook_dry_run'});
- assert.equal(dry.rehearsal,true);assert.deepEqual([dry.sheets[0].new_count,dry.sheets[0].rejected_count,dry.sheets[0].pending_count],[2,1,1]);assert.equal(dry.sheets[0].batch_id,undefined);
+ assert.equal(dry.rehearsal,true);assert.deepEqual([dry.sheets[0].new_count,dry.sheets[0].rejected_count,dry.sheets[0].pending_count],[2,2,1]);assert.equal(dry.sheets[0].batch_id,undefined);
  for(const table of ['workbook_rows','workbook_batches','workbook_rejections','workbook_import_requests','mapping_runs'])assert.equal(await n1(`select count(*)::int n from erp_private.${table}`),0,table+' is untouched');
  assert.equal(await n1(`select count(*)::int n from erp_private.document_access_events`),1,'reading the file is still recorded');
  await assert.rejects(ctl('ASSISTANT',{...args(jan,1,{confirmed_client_id:P}),action:'workbook_dry_run'}),/Confirm the legal client/);
- const real=await load('ASSISTANT',{...args(jan,1),action:'workbook_commit'});assert.deepEqual([real.new_count,real.rejected_count,real.pending_count],[2,1,1],'the import does what the rehearsal said');
+ const real=await load('ASSISTANT',{...args(jan,1),action:'workbook_commit'});assert.deepEqual([real.new_count,real.rejected_count,real.pending_count],[2,2,1],'the import does what the rehearsal said');
 
  // 2. A second file with a line already imported, one that conflicts and one that is new: both values are shown.
  const second=(await ctl('ASSISTANT',{...args(feb,1),action:'workbook_dry_run'})).sheets[0];
@@ -79,6 +79,8 @@ test('from an upload to a mapped month, with nothing hidden and nothing saved by
  const rows=()=>tx`select * from erp_private.workbook_rows order by normalized->>'invoice'`;
  let all=await rows();assert.equal(all.length,3);assert.equal(all[0].review_details.auto_map_note.code,'STOCK_METHOD_DIFFERS');assert.match(all[0].review_details.auto_map_note.reason,/10190/);
  const map=(role,p)=>as(role,a=>routingMapAction(tx,a,{client_id:C,...p})),waiting=()=>as('PARTNER',a=>firmRoutingAction(tx,a,{action:'routing_map_firm_waiting'}));
+ // Lines checked before the rule had its own name carry an older note; they are found by the stock method on the invoice date.
+ await tx`update erp_private.workbook_rows set review_details=jsonb_set(review_details,'{auto_map_note}',${tx.json({code:'MAPPING_REFUSED',reason:'Use the inventory account'})}::jsonb) where normalized->>'invoice' in ('A-1','B-1')`;all=await rows();
  const queue=await map('MANAGER',{action:'routing_map_suggestions'});assert.deepEqual(queue.translations.map(x=>[x.tb_code,x.to_code,x.rows,x.net]),[['50000','10190',3,3300]]);assert.match(translationPanel(queue),/Propose this change/);
  assert.equal((await waiting()).projects.length,0,'nothing is ready before the approval');
  await assert.rejects(map('ASSISTANT',{action:'routing_map_translate_propose',routing_code:'STOCK',tb_code:'50000'}),/Manager or Partner proposes/);

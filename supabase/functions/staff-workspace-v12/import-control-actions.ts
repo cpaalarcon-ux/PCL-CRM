@@ -82,7 +82,9 @@ export async function importControlAction(tx:any,a:any,p:any,storage:any):Promis
     coalesce(sum(nullif(r.normalized->>'amount','')::numeric) filter (where r.account_code is null and not erp_private.prior_year_settled(r.row_id)),0) unmapped_net,count(*) filter (where r.account_code is null and not erp_private.prior_year_settled(r.row_id))::int unmapped
    from erp_private.workbook_rows r where r.project_id=${project.project_id} and r.dataset in ('Purchases','Expenditure','Non-eTIMS') and not r.is_split_parent group by 1),
   no as materialized (select x.batch_id,upper(btrim(x.raw_values->>'2: Supplier PIN')) pin,upper(ltrim(btrim(x.raw_values->>'5: Invoice number'),'|')) invoice,erp_private.risk_amount(replace(x.raw_values->>'8: Net amount',',','')) net
-   from erp_private.workbook_rejections x join b using(batch_id) where b.archived_at is null and not x.raw_values ? '_pending_purchase'),
+   from erp_private.workbook_rejections x join b using(batch_id) where b.archived_at is null and not x.raw_values ? '_pending_purchase'
+    -- A total or an empty line of the sheet (no supplier, number or date) is not a purchase that still has to come in.
+    and (not x.raw_values ? '5: Invoice number' or btrim(concat(x.raw_values->>'2: Supplier PIN',x.raw_values->>'3: Supplier name',x.raw_values->>'4: Invoice date',x.raw_values->>'5: Invoice number'))<>'')),
   mine as materialized (select distinct upper(btrim(r.normalized->>'party_pin')) pin,upper(ltrim(btrim(r.normalized->>'invoice'),'|')) invoice,(r.normalized->>'amount')::numeric net from erp_private.workbook_rows r join erp_private.workbook_batches w using(batch_id)
    where r.client_id=${project.client_id} and w.archived_at is null and r.parent_row_id is null and r.dataset in ('Purchases','Expenditure','Non-eTIMS') and exists(select 1 from no) and coalesce(r.normalized->>'amount','')<>''),
   refused as materialized (select no.batch_id,count(*) filter (where mine.invoice is null)::int refused_open from no left join mine on mine.pin=no.pin and mine.invoice=no.invoice and mine.net=no.net group by 1)
