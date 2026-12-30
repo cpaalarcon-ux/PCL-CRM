@@ -42,6 +42,7 @@ import {holidayAction} from './holiday-actions.ts';
 import {workloadAction} from './workload-actions.ts';
 import {teamQueueAction} from './team-queue-actions.ts';
 import {workAction} from './work-actions.ts';
+import {projectRegisterAction} from './project-register-actions.ts';
 import {clientVaultAction,clientVaultAccess} from './client-vault-actions.ts';
 import {clientLifecycleAction} from './client-lifecycle-actions.ts';
 import {kycProposalAction} from './kyc-upload-actions.ts';
@@ -1078,6 +1079,7 @@ async function action(id:any,p:any){
   const setupPipeline=await clientSetupPipelineAction(tx,a,p);if(setupPipeline!==undefined)return setupPipeline;
   const teamQueue=await teamQueueAction(tx,a,p);if(teamQueue!==undefined)return teamQueue;
   const work=await workAction(tx,a,p);if(work!==undefined)return work;
+  const projectRegister=await projectRegisterAction(tx,a,p);if(projectRegister!==undefined)return projectRegister;
   const workload=await workloadAction(tx,a,p);if(workload!==undefined)return workload;
   const vault=await clientVaultAction(tx,a,p);if(vault!==undefined)return vault;
   const policy=await policyAction(tx,a,p);if(policy!==undefined)return policy;

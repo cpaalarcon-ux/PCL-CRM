@@ -286,6 +286,15 @@ export async function workspaceAction(tx:any,a:any,p:any,{draftOnly=false}={}):P
   if((assignee.category_code!=='ASSISTANT'&&!internAssignment)||assignee.access_status!=='Active')fail(400,'Tasks are assigned to active Assistants only, except explicitly assigned Intern tasks by a Manager or Partner.');
   if(!due)fail(400,'Choose a due date.');const project=one(await tx`select client_id,handling_firm_id,status from erp_private.projects where project_id=${pid}`);
   if(project.status==='Archived')fail(400,'Choose an open project.');
+  // The period the work covers, and how it is finished. A tax filing is set up on the task page, where its tax computation is linked.
+  const from=date(p.period_start),to=date(p.period_end);if(!!from!==!!to)fail(400,'Enter both the first and the last day of the period, or leave both blank.');
+  if(from&&to&&to<from)fail(400,'The period must end on or after the day it starts.');if(from&&to&&Date.parse(to)-Date.parse(from)>=367*864e5)fail(400,'One task covers at most one year.');
+  const profile=choice(p.profile||'Supporting task',['Supporting task','Compilation review','Service deliverable']),reviewer=profile==='Supporting task'?null:p.reviewer_id?uuid(p.reviewer_id):null;
+  if(profile!=='Supporting task'){
+   if(!reviewer||reviewer===sid)fail(400,'Choose a Supervisor, Manager or Partner who is not doing the work as the reviewer.');
+   one(await tx`select staff_id from erp_private.assignment_candidates() where staff_id=${reviewer} and firm_id=${project.handling_firm_id} and category_code in ('PARTNER','MANAGER','SUPERVISOR')`);
+   if(assignee.category_code==='INTERN')fail(400,'An Intern prepares supporting tasks only. Choose an Assistant for reviewed work.');
+  }
   // Every task has an expected time. The creator chooses a task type, which carries standard hours they are not shown.
   // Someone who may see expected hours can enter the hours directly instead.
   const sees=await seesTimeBudget(tx),direct=sees&&p.expected_hours!==undefined&&p.expected_hours!==null&&p.expected_hours!==''?expectedHours(p.expected_hours):null;
@@ -295,7 +304,8 @@ export async function workspaceAction(tx:any,a:any,p:any,{draftOnly=false}={}):P
   if(typeId&&!(await tx`select 1 from erp_private.task_type_names() where standard_id=${typeId}`).length)fail(400,'Choose a task type from the list.');
   const gate=await projectTaskGate(tx,pid);if(!gate.ready)fail(400,gate.reason);if(!open)await assign(tx,pid,project.handling_firm_id,sid);
   const taskId=crypto.randomUUID();if(open)await tx`select set_config('erp.task_release',${taskId},true)`;
-  const made=one(await tx`insert into erp_private.tasks(task_id,project_id,assigned_to,task_name,description,due_at,requires_document,task_type_id) values(${taskId},${pid},${sid},${text(p.task_name,200)},${text(p.description||'',2000,false)},${due+'T17:00:00+03:00'},${p.requires_document===true},${typeId}) returning task_id`);
+  const made=one(await tx`insert into erp_private.tasks(task_id,project_id,assigned_to,task_name,description,due_at,requires_document,task_type_id,period_start,period_end) values(${taskId},${pid},${sid},${text(p.task_name,200)},${text(p.description||'',2000,false)},${due+'T17:00:00+03:00'},${p.requires_document===true},${typeId},${from},${to}) returning task_id`);
+  if(reviewer)one(await tx`update erp_private.task_procedures set profile=${profile},reviewer_id=${reviewer} where task_id=${made.task_id} returning task_id`);
   if(open)await tx`select set_config('erp.task_release','',true)`;
   if(direct!==null)await setTaskHours(tx,a,made.task_id,direct,'Expected hours entered when the task was created.');
   return made;
