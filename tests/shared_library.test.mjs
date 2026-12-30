@@ -102,7 +102,7 @@ test('shared library: who may read, publish, download and see the record',async 
 
  // The record cannot be changed, and names refusals from outside the firm.
  const log=await call('Manager','history',{item_id:d.item_id,pages:true}),acts=log.rows.map(x=>x.action+':'+x.person);
- for(const x of ['Opened:Fictional Assistant','Page:Fictional Assistant','Downloaded:Fictional Assistant','Refused:Fictional OutsideStaff'])assert.ok(acts.includes(x),x);
+ for(const x of ['Opened:Fictional · ASSISTANT','Page:Fictional · ASSISTANT','Downloaded:Fictional · ASSISTANT','Refused:Fictional · OUTSIDESTAFF'])assert.ok(acts.includes(x),x);
  await assert.rejects(()=>call('Manager2','history',{item_id:d.item_id}),/Partners and the owner/);await assert.rejects(()=>call('Assistant','history',{item_id:d.item_id}),/Manager or Partner/);
  await assert.rejects(()=>tx`update erp_private.library_events set action='Opened'`);await assert.rejects(()=>tx`delete from erp_private.library_events`);
  await assert.rejects(()=>as('Assistant',()=>tx`insert into erp_private.library_events(version_id,staff_id,action) values(${V},${S('Loose')},'Opened')`),e=>e.code==='42501');

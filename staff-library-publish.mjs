@@ -1,4 +1,5 @@
 // Shared library, for Managers and Partners: prepare a version, draw its pages, choose the readers, publish and look after it.
+import {nameAndNumber} from './staff-numbers.mjs';
 const CATEGORIES=['Firm policies and procedures','Technical and professional guidance','Restricted internal publications'],CLASSES=[['General','General: any member of staff may see it'],['Internal','Internal: for the people chosen below'],['Confidential','Confidential: a Partner publishes it']];
 const ROLES=[['PARTNER','Partners'],['MANAGER','Managers'],['SUPERVISOR','Supervisors'],['ASSISTANT','Assistants'],['INTERN','Interns']];
 const WIDTH=1190,TALL=2600,PIXELS=4e6;
@@ -22,7 +23,7 @@ export function createLibraryPublishUI({ctx,button,table,area,check,time,again,g
  const load=async()=>options??=await request({action:'library_options'});
  const stay=(success,then=again)=>[async r=>{await then(r);},{refreshWorkspace:false,successMessage:success}];
  const plus=(day,years)=>{const x=new Date(day+'T00:00:00Z');x.setUTCFullYear(x.getUTCFullYear()+years);return x.toISOString().slice(0,10);};
- const people=list=>list.map(s=>[s.staff_id,`${s.full_name} · ${s.staff_identifier}`]);
+ const people=list=>list.map(s=>[s.staff_id,nameAndNumber(s)]);
  const audienceOf=f=>f.getAll('aud').map(x=>{const [kind,value]=x.split('|');return value?{kind,value}:{kind};});
 
  function audienceHtml(chosen=[]){
@@ -31,7 +32,7 @@ export function createLibraryPublishUI({ctx,button,table,area,check,time,again,g
   return `<fieldset class="full slib-audience"><legend>Who may read this *</legend>${box('All staff','','All staff of every firm')}${group('Firm','Everyone in a firm',options.firms.map(f=>[f.firm_id,f.firm_code+' · '+f.legal_name]))}${group('Role','A role in the issuing firm',ROLES)}${group('Team','A person and their team',people(options.people.filter(p=>p.has_team)))}${group('Person','Named people',people(options.people))}
    <div class="actions"><button type="button" data-readers>Show who can read it</button></div><div data-readers-list role="status"></div></fieldset>`;
  }
- const names=r=>r.total?`<p><b>${r.total} ${r.total===1?'person':'people'}</b> can read this: ${r.rows.map(x=>esc(x.full_name)).join(', ')}.</p>`:'<p class="missing">Nobody would be able to read this.</p>';
+ const names=r=>r.total?`<p><b>${r.total} ${r.total===1?'person':'people'}</b> can read this: ${r.rows.map(x=>esc(nameAndNumber(x))).join(', ')}.</p>`:'<p class="missing">Nobody would be able to read this.</p>';
  function bindAudience(firm){
   const f=$('#editForm'),out=f.querySelector('[data-readers-list]');
   f.querySelector('[data-readers]').onclick=async()=>{const audience=audienceOf(new FormData(f));out.textContent='';if(!audience.length){out.textContent='Tick at least one group or person.';return;}const id=firm();if(!id){out.textContent='Choose the issuing firm first.';return;}try{out.innerHTML=names(await request({action:'library_recipients',firm_id:id,audience}));}catch(e){out.textContent=e.message;}};
