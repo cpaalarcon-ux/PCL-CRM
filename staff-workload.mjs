@@ -1,3 +1,4 @@
+import {nameAndNumber} from './staff-numbers.mjs';
 const pageSize = 100;
 const titles = {tasks:'Tasks', pool:'Unassigned pool', projects:'Projects'};
 const statusOptions = ['Pending','In Progress','Waiting on client','Paused','Blocked'];
@@ -141,7 +142,7 @@ export function openWorkload({host, request, leader, mode, firm, project, refres
    return;
   }
   const fields = action==='assign' ? `<label>Staff member <select name="staff_id" required><option value="">Choose staff</option>
-   ${people.map(person => `<option value="${esc(person.staff_id)}">${esc(person.full_name)} (${esc(person.category_code)})${person.on_leave?' · On leave':''}</option>`).join('')}</select></label>
+   ${people.map(person => `<option value="${esc(person.staff_id)}">${esc(nameAndNumber(person))}${person.on_leave?' · On leave':''}</option>`).join('')}</select></label>
    <label class="full">Reason <textarea name="reason" minlength="10" maxlength="1000" required></textarea></label>
    <label class="full" data-leave hidden><input type="checkbox" name="confirm_leave"> This person is on approved leave. Assign the selected work anyway.</label>`
    : action==='status' ? `<label>New status <select name="status">${statusOptions.map(status => `<option>${esc(status)}</option>`).join('')}</select></label>

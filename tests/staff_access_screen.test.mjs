@@ -55,9 +55,8 @@ test('Staff & access is one page with four tabs, a filterable People list and in
  assert.ok(document.querySelector('[data-new="staff"]'),'Add staff sits in the page header on the People tab');
  assert.doesNotMatch(document.body.textContent,/direct reports/,'the old reporting-line wording is gone');
  // Filters hide rows without a request.
- const sel=document.querySelector('#staffRole');sel.value='ASSISTANT';sel.dispatchEvent(new dom.window.Event('change',{bubbles:true}));
- assert.deepEqual(rowsShown(),['QA-A1']);assert.match(document.querySelector('#staffShown').textContent,/Showing 1 of 4/);
- sel.value='';sel.dispatchEvent(new dom.window.Event('change',{bubbles:true}));
+ assert.equal(document.querySelector('#staffRole'),null,'no filter by category');assert.doesNotMatch(document.querySelector('.staff-roster').textContent,/Audit Supervisor|Audit Assistant|Engagement Partner/,'no category beside a person');
+ assert.match(document.querySelector('#staffShown').textContent,/Showing 4 of 4/);
  const q=document.querySelector('#staffQ');q.value='intern';q.dispatchEvent(new dom.window.Event('input',{bubbles:true}));assert.deepEqual(rowsShown(),['QA-I1']);
  q.value='nobody';q.dispatchEvent(new dom.window.Event('input',{bubbles:true}));assert.equal(document.querySelector('#staffNone').hidden,false,'an empty result says so');
  q.value='';q.dispatchEvent(new dom.window.Event('input',{bubbles:true}));

@@ -2,6 +2,7 @@
 // Messages arrive from Meta by webhook on the server. Staff answer here; Meta only allows a free reply within 24 hours of the person's
 // last message, so the composer closes after that. A conversation can be linked to a client so it sits on the client's record.
 // Partners connect accounts under Settings > Connections. Tokens are sealed on the server and never returned to browsers.
+import {nameAndNumber} from './staff-numbers.mjs';
 const CHANNEL_ICON = {WhatsApp: '🟢', Facebook: '🔵', Instagram: '🟣'};
 const SOCIAL_FILTERS = ['All', 'Unread', 'WhatsApp', 'Facebook', 'Instagram'];
 const nairobi = 'Africa/Nairobi';
@@ -130,7 +131,7 @@ export function createSocial({esc, request, notice, data, onBack, onInbound = ()
  function accessPane() {
   const accounts = state.accounts || [], selectedAccount = state.accessAccount || accounts[0]?.account_id || '';
   const staff = state.access?.staff || [], selected = staff.find(s => s.staff_id === state.accessStaff) || staff[0];
-  const choices = staff.map(s => `<option value="${esc(s.staff_id)}"${s.staff_id === selected?.staff_id ? ' selected' : ''}>${esc(s.full_name)} · ${esc(s.category_code)}${s.can_read ? s.expired ? ' · Expired' : s.can_reply ? ' · Reply access' : ' · Read only' : ' · No access'}</option>`).join('');
+  const choices = staff.map(s => `<option value="${esc(s.staff_id)}"${s.staff_id === selected?.staff_id ? ' selected' : ''}>${esc(nameAndNumber(s))}${s.can_read ? s.expired ? ' · Expired' : s.can_reply ? ' · Reply access' : ' · Read only' : ' · No access'}</option>`).join('');
   const grants = staff.filter(s => s.access_id).map(s => `<article class="messenger-group"><div class="messenger-row-top"><b>${esc(s.full_name)}</b><small>${s.expired ? 'Expired' : s.can_reply ? 'Can read and reply' : s.can_read ? 'Read only' : 'Access not active'} · ends ${esc(s.expires_on || '')}</small></div>
    <small>${esc(s.reason || '')}</small><div class="messenger-actions"><button type="button" data-social="access-revoke" data-id="${esc(s.access_id)}">${s.expired ? 'Remove expired grant' : 'Revoke access'}</button></div></article>`).join('');
   return head('Manage Client Inbox access', 'Grant access to a specific account and staff member', 'back') + `<div class="messenger-scroll">

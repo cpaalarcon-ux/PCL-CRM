@@ -1,6 +1,7 @@
 // Forensic restricted file. The rules live in the database (20261110266000_forensic_file.sql) and the server (forensic-actions.ts, index.ts);
 // this file draws the screens and sends the requests. A forensic file is visible only to the people on its access list.
 // Other Partners and administrators do not see it, and it appears in no "All work" view. It has its own list, opened from the menu.
+import {numberOf,shortName,nameAndNumber} from './staff-numbers.mjs';
 import {windowPages} from './staff-tool-pages.mjs?v=1';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const day=v=>v?String(v).slice(0,10):'';
@@ -42,7 +43,7 @@ export function listView({r,me,button}){
 export function accessView(g,button){
  const lead=isLead(g);
  return `<h3>People who can see this file</h3><div class="scroll"><table><thead><tr><th>Person</th><th>Access</th><th>Added</th><th></th></tr></thead><tbody>${(g.access||[]).map(x=>
-  `<tr${x.removed_at?' class="muted"':''}><td>${esc(x.full_name)}<br><small>${esc(x.category_code)}</small></td><td>${esc(x.level)}${x.removed_at?' · removed '+esc(day(x.removed_at))+': '+esc(x.removed_reason):''}</td><td>${esc(day(x.added_at))}<br><small>by ${esc(x.added_by_name)}</small></td>`
+  `<tr${x.removed_at?' class="muted"':''}><td>${esc(shortName(x))}<br><small>${esc(numberOf(x))}</small></td><td>${esc(x.level)}${x.removed_at?' · removed '+esc(day(x.removed_at))+': '+esc(x.removed_reason):''}</td><td>${esc(day(x.added_at))}<br><small>by ${esc(x.added_by_name)}</small></td>`
   +`<td>${lead&&!x.removed_at&&x.level!=='Lead'?button('forensic-access-level','Change',x.staff_id)+' '+button('forensic-access-remove','Remove',x.staff_id):''}</td></tr>`).join('')}</tbody></table></div>`
   +(lead?`<div class="actions">${button('forensic-access-add','+ Add a person')}${button('forensic-lead-transfer','Hand over the lead')}</div>`:'');
 }
@@ -152,7 +153,7 @@ export function createForensicUI(ctx){
   if(action==='forensic-access-add'){
    const r=await request({action:'forensic_staff_options',case_id:cur.case.case_id});
    if(!(r.staff||[]).length){notice('There is nobody else who can be added.',true);return true;}
-   send('Add a person',select('staff_id','Person *',r.staff.map(s=>[s.staff_id,`${s.full_name} (${s.category_code})`]),'','Choose…')+select('level','Access *',[['Investigator',LEVEL_WORDS.Investigator],['Viewer',LEVEL_WORDS.Viewer]],'Viewer')+'<p class="info full">Only staff who work in this file’s firm can be added. Administrators and Interns cannot.</p>','forensic_access_add',{},'Add');
+   send('Add a person',select('staff_id','Person *',r.staff.map(s=>[s.staff_id,nameAndNumber(s)]),'','Choose…')+select('level','Access *',[['Investigator',LEVEL_WORDS.Investigator],['Viewer',LEVEL_WORDS.Viewer]],'Viewer')+'<p class="info full">Only staff who work in this file’s firm can be added. Administrators and Interns cannot.</p>','forensic_access_add',{},'Add');
    return true;
   }
   if(action==='forensic-access-level'){send('Change access',select('level','Access *',[['Investigator',LEVEL_WORDS.Investigator],['Viewer',LEVEL_WORDS.Viewer]],'Viewer'),'forensic_access_level',{staff_id:id},'Change');return true;}
