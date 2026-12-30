@@ -42,6 +42,13 @@ $$;
 REVOKE ALL ON FUNCTION erp_private.is_working_day(date),erp_private.add_working_days(date,integer),erp_private.add_working_hours(timestamptz,numeric),erp_private.escalation_hours(text) FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION erp_private.is_working_day(date),erp_private.add_working_days(date,integer),erp_private.add_working_hours(timestamptz,numeric),erp_private.escalation_hours(text) TO erp_api;
 
+-- A person as the pages show them: the name on record and the staff number (the sign-in number), never a category.
+CREATE FUNCTION erp_private.staff_tag(p_staff uuid) RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$
+ SELECT jsonb_build_object('full_name',s.full_name,'staff_number',upper(s.login_id)) FROM erp_private.staff_members s WHERE s.staff_id=p_staff AND (erp_private.actor()).staff_id IS NOT NULL
+$$;
+REVOKE ALL ON FUNCTION erp_private.staff_tag(uuid) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION erp_private.staff_tag(uuid) TO erp_api;
+
 CREATE TABLE erp_private.escalation_cases(
  case_id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
  case_no bigint GENERATED ALWAYS AS IDENTITY UNIQUE,
@@ -280,19 +287,19 @@ BEGIN
 END $$;
 
 CREATE FUNCTION erp_private.escalation_case_list(p_closed boolean) RETURNS TABLE(case_id uuid,case_no bigint,route text,firm_name text,client_id uuid,client_name text,project_id uuid,project_name text,task_id uuid,task_name text,period_start date,period_end date,
- category text,severity text,status text,reason text,raised_by uuid,raiser_name text,sent_to_name text,original_due_at timestamptz,created_at timestamptz,answer_by timestamptz,late boolean,working_hours numeric,acknowledged_name text,acknowledged_at timestamptz,
- decision text,decided_name text,decided_at timestamptz,action_text text,action_owner_id uuid,action_owner_name text,action_due date,closed_name text,closed_at timestamptz,closing_note text,duplicate_no bigint,reopened integer,can_decide boolean,can_close boolean,revision bigint)
+ category text,severity text,status text,reason text,raised_by uuid,raiser_name jsonb,sent_to_name jsonb,original_due_at timestamptz,created_at timestamptz,answer_by timestamptz,late boolean,working_hours numeric,acknowledged_name jsonb,acknowledged_at timestamptz,
+ decision text,decided_name jsonb,decided_at timestamptz,action_text text,action_owner_id uuid,action_owner_name jsonb,action_due date,closed_name jsonb,closed_at timestamptz,closing_note text,duplicate_no bigint,reopened integer,can_decide boolean,can_close boolean,revision bigint)
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path='' AS $$
 DECLARE a erp_private.staff_members:=erp_private.actor();
 BEGIN
  IF a.staff_id IS NULL THEN RETURN; END IF;
- RETURN QUERY SELECT c.case_id,c.case_no,c.route,f.legal_name,c.client_id,cl.company_name,c.project_id,p.project_name,c.task_id,t.task_name,t.period_start,t.period_end,c.category,c.severity,c.status,coalesce(m.reason,q.reason),c.raised_by,rs.full_name,ss.full_name,
-  c.original_due_at,c.created_at,c.answer_by,c.acknowledged_by IS NULL AND c.status IN ('Raised','Reopened') AND c.answer_by<now(),round(erp_private.working_seconds(c.created_at,coalesce(c.closed_at,now()))/3600,1),ak.full_name,c.acknowledged_at,
-  c.decision,ds.full_name,c.decided_at,c.action_text,c.action_owner_id,ao.full_name,c.action_due,cb.full_name,c.closed_at,c.closing_note,dup.case_no,c.reopened,d.can,
+ RETURN QUERY SELECT c.case_id,c.case_no,c.route,f.legal_name,c.client_id,cl.company_name,c.project_id,p.project_name,c.task_id,t.task_name,t.period_start,t.period_end,c.category,c.severity,c.status,coalesce(m.reason,q.reason),c.raised_by,erp_private.staff_tag(c.raised_by),erp_private.staff_tag(c.sent_to),
+  c.original_due_at,c.created_at,c.answer_by,c.acknowledged_by IS NULL AND c.status IN ('Raised','Reopened') AND c.answer_by<now(),round(erp_private.working_seconds(c.created_at,coalesce(c.closed_at,now()))/3600,1),erp_private.staff_tag(c.acknowledged_by),c.acknowledged_at,
+  c.decision,erp_private.staff_tag(c.decided_by),c.decided_at,c.action_text,c.action_owner_id,erp_private.staff_tag(c.action_owner_id),c.action_due,erp_private.staff_tag(c.closed_by),c.closed_at,c.closing_note,dup.case_no,c.reopened,d.can,
   c.status IN ('Decision recorded','Action assigned') AND (d.can OR c.raised_by=a.staff_id) AND c.action_owner_id IS DISTINCT FROM a.staff_id,c.revision
  FROM erp_private.escalation_cases c JOIN erp_private.clients cl ON cl.client_id=c.client_id JOIN erp_private.projects p ON p.project_id=c.project_id JOIN erp_private.firms f ON f.firm_id=c.handling_firm_id
- LEFT JOIN erp_private.tasks t ON t.task_id=c.task_id JOIN erp_private.staff_members rs ON rs.staff_id=c.raised_by LEFT JOIN erp_private.staff_members ss ON ss.staff_id=c.sent_to
- LEFT JOIN erp_private.staff_members ak ON ak.staff_id=c.acknowledged_by LEFT JOIN erp_private.staff_members ds ON ds.staff_id=c.decided_by LEFT JOIN erp_private.staff_members ao ON ao.staff_id=c.action_owner_id LEFT JOIN erp_private.staff_members cb ON cb.staff_id=c.closed_by
+ LEFT JOIN erp_private.tasks t ON t.task_id=c.task_id 
+ 
  LEFT JOIN erp_private.escalation_cases dup ON dup.case_id=c.duplicate_of LEFT JOIN erp_private.escalations m ON c.route='Manager' AND m.escalation_id=c.escalation_id LEFT JOIN erp_private.partner_escalations q ON c.route='Partner' AND q.escalation_id=c.escalation_id
  CROSS JOIN LATERAL(SELECT erp_private.escalation_case_decider(c.route,c.raised_by,c.sent_to,c.handling_firm_id,c.answer_by,c.acknowledged_by) can) d
  WHERE cl.deleted_at IS NULL AND p.deleted_at IS NULL AND (NOT erp_private.uat_scope_enabled() OR cl.is_uat_fixture)
@@ -340,7 +347,7 @@ GRANT EXECUTE ON FUNCTION erp_private.task_linked_waiting(uuid) TO erp_api;
 CREATE TRIGGER procedure_closing_gate BEFORE UPDATE OF stage ON erp_private.task_procedures FOR EACH ROW EXECUTE FUNCTION erp_private.procedure_closing_gate();
 
 -- 3. The review stages: where each piece of reviewed work stands, counted from the same rows the lists show. Row access is the caller's own.
-CREATE FUNCTION erp_private.review_stage_cards(p_stage text) RETURNS TABLE(stage_group text,task_id uuid,task_name text,client_name text,kra_pin text,service_name text,period_start date,period_end date,stage text,assignee_name text,reviewer_name text,due_at timestamptz,overdue boolean,since timestamptz,waiting_days numeric,late boolean,can_act boolean,total_count bigint)
+CREATE FUNCTION erp_private.review_stage_cards(p_stage text) RETURNS TABLE(stage_group text,task_id uuid,task_name text,client_name text,kra_pin text,service_name text,period_start date,period_end date,stage text,assignee_name jsonb,reviewer_name jsonb,due_at timestamptz,overdue boolean,since timestamptz,waiting_days numeric,late boolean,can_act boolean,total_count bigint)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$
  WITH me AS (SELECT a.staff_id,a.category_code FROM erp_private.actor() a WHERE a.category_code IN ('PARTNER','MANAGER','SUPERVISOR')),
  x AS (SELECT t.task_id,t.task_name,c.company_name,c.kra_pin,p.service_code,t.period_start,t.period_end,w.stage,w.profile,w.details,w.prepared_by,w.reviewer_id,w.closed_at,t.assigned_to,t.due_at,me.staff_id mid,me.category_code mcat,
@@ -350,11 +357,11 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$
   WHERE t.deleted_at IS NULL AND t.status<>'Cancelled' AND p.deleted_at IS NULL AND p.status='Active' AND c.deleted_at IS NULL AND w.profile<>'Supporting task'
    AND (w.stage<>'Closed' OR w.closed_at>now()-interval '30 days') AND (NOT erp_private.uat_scope_enabled() OR c.is_uat_fixture) AND erp_private.task_allowed(t.task_id)),
  y AS (SELECT x.*,coalesce(x.closed_at,(SELECT max(e.created_at) FROM erp_private.procedure_events e WHERE e.task_id=x.task_id AND e.action<>'comment')) since FROM x WHERE x.grp=p_stage)
- SELECT y.grp,y.task_id,y.task_name,y.company_name,y.kra_pin,coalesce(v.service_name,y.service_code),y.period_start,y.period_end,y.stage,h.full_name,r.full_name,y.due_at,y.grp<>'closed' AND y.due_at<now(),y.since,
+ SELECT y.grp,y.task_id,y.task_name,y.company_name,y.kra_pin,coalesce(v.service_name,y.service_code),y.period_start,y.period_end,y.stage,erp_private.staff_tag(y.assigned_to),erp_private.staff_tag(y.reviewer_id),y.due_at,y.grp<>'closed' AND y.due_at<now(),y.since,
   round(erp_private.working_seconds(y.since,now())/32400,1),y.grp='check' AND erp_private.working_seconds(y.since,now())>32400*erp_private.review_days(y.period_start,y.period_end),
   CASE y.grp WHEN 'check' THEN y.mid IS DISTINCT FROM y.prepared_by AND (y.reviewer_id IS NULL OR y.reviewer_id=y.mid OR y.mcat<>'SUPERVISOR')
    WHEN 'closure' THEN y.mcat<>'SUPERVISOR' AND y.mid IS DISTINCT FROM y.prepared_by AND y.mid::text IS DISTINCT FROM y.details->'internal_review'->>'reviewer_id' ELSE false END,count(*) OVER()
- FROM y LEFT JOIN erp_private.staff_members h ON h.staff_id=y.assigned_to LEFT JOIN erp_private.staff_members r ON r.staff_id=y.reviewer_id LEFT JOIN erp_private.services v ON v.service_code=y.service_code
+ FROM y LEFT JOIN erp_private.services v ON v.service_code=y.service_code
  ORDER BY CASE WHEN y.grp='closed' THEN NULL ELSE y.since END,y.closed_at DESC,y.task_id LIMIT 200
 $$;
 REVOKE ALL ON FUNCTION erp_private.review_stage_cards(text),erp_private.review_days(date,date),erp_private.reminder_days(date,date) FROM PUBLIC,anon,authenticated,service_role;

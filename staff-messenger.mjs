@@ -1,3 +1,4 @@
+import {numberOf,shortName} from './staff-numbers.mjs';
 import {createClient} from './vendor/supabase-discussion.mjs';
 import {expiryNote,RINGTONES,callRingPrefs,loadPrefs,savePrefs,incomingChats,shouldBeep,titleWithCount,createBeeper,tickFor,toastItems,shouldToast,shouldDesktop,dndActive,dndUntil,dndLabel,DEFAULT_MESSAGE_VOLUME,snippetOf} from './staff-messenger-alerts.mjs?v=20261210-sounds-v1';
 import {createToasts} from './staff-toasts.mjs?v=20261210-toast-v1';
@@ -76,7 +77,6 @@ export function createMessenger(ctx){
  const label=c=>c.display_title||c.title||'Conversation';
  const icon=c=>c.kind==='Group'?'👥':c.kind==='Direct'?initials(label(c)):c.kind==='Task'?'☑':'▤';
  const kindLabel=c=>({Direct:'One-to-one',Group:'Group',Task:'Task discussion',Project:'Project discussion'}[c.kind]||c.kind);
- const roleLabel=code=>({PARTNER:'Engagement Partner',MANAGER:'Manager',SUPERVISOR:'Audit Supervisor',ASSISTANT:'Audit Assistant',INTERN:'Intern',ADMIN:'System Administrator'}[code]||code);
  const unreadTotal=()=>(state.paged||!baselined?badgeUnread??0:state.channels.reduce((n,c)=>n+Number(c.unread||0),0))+social.unread();
  function mount(){
   const host=document.querySelector('#messenger');if(!host)return;
@@ -320,8 +320,8 @@ export function createMessenger(ctx){
  }
  function paintContacts(q){
   const box=document.querySelector('#messengerContacts');if(!box)return;q=q.trim().toLowerCase();
-  const rows=state.contacts.filter(s=>!q||s.full_name.toLowerCase().includes(q));
-  box.innerHTML=rows.map(s=>`<button type="button" class="messenger-row" data-msgr="start" data-id="${esc(s.staff_id)}"><span class="messenger-avatar" aria-hidden="true">${esc(initials(s.full_name))}</span><span class="messenger-row-main"><span class="messenger-row-top"><b>${esc(s.full_name)}</b></span><span class="messenger-row-bottom"><span class="messenger-preview">${esc(roleLabel(s.category_code))}</span></span></span></button>`).join('')||'<p class="messenger-empty">No colleague matches.</p>';
+  const rows=state.contacts.filter(s=>!q||(s.full_name+' '+numberOf(s)).toLowerCase().includes(q));
+  box.innerHTML=rows.map(s=>`<button type="button" class="messenger-row" data-msgr="start" data-id="${esc(s.staff_id)}"><span class="messenger-avatar" aria-hidden="true">${esc(initials(s.full_name))}</span><span class="messenger-row-main"><span class="messenger-row-top"><b>${esc(shortName(s))}</b></span><span class="messenger-row-bottom"><span class="messenger-preview">${esc(numberOf(s))}</span></span></span></button>`).join('')||'<p class="messenger-empty">No colleague matches.</p>';
  }
  let picked=new Set(),editing=null;
  function groupForm(){
@@ -330,7 +330,7 @@ export function createMessenger(ctx){
  }
  function paintPick(q){
   const box=document.querySelector('#messengerPick');if(!box)return;q=q.trim().toLowerCase();
-  box.innerHTML=state.directory.filter(s=>!q||s.full_name.toLowerCase().includes(q)).map(s=>`<label class="messenger-pick"><input type="checkbox" value="${esc(s.staff_id)}" ${picked.has(s.staff_id)?'checked':''}><span class="messenger-avatar" aria-hidden="true">${esc(initials(s.full_name))}</span><span><b>${esc(s.full_name)}</b><small>${esc(roleLabel(s.category_code))}</small></span></label>`).join('')||'<p class="messenger-empty">No staff match.</p>';
+  box.innerHTML=state.directory.filter(s=>!q||(s.full_name+' '+numberOf(s)).toLowerCase().includes(q)).map(s=>`<label class="messenger-pick"><input type="checkbox" value="${esc(s.staff_id)}" ${picked.has(s.staff_id)?'checked':''}><span class="messenger-avatar" aria-hidden="true">${esc(initials(s.full_name))}</span><span><b>${esc(shortName(s))}</b><small>${esc(numberOf(s))}</small></span></label>`).join('')||'<p class="messenger-empty">No staff match.</p>';
  }
  const newClient=()=>createClient('https://yfjiculexbzpkvtapudk.supabase.co','sb_publishable_ibWMisivJ2reyfJl1eHP9A_HFuFY3Hc',{auth:{persistSession:false,autoRefreshToken:false}});
  // My own call topic: a ring or hang-up reaches me at once. Polling in start() covers the time realtime is not connected.

@@ -1,3 +1,4 @@
+import {nameAndNumber} from './staff-numbers.mjs';
 import {pendingTaxMonthsHtml} from './staff-obligation-check.mjs?v=20261214-monthly-tax';
 // Client-type templates, service set-up (build 2810) and roll-forward (build 2811).
 // The type of client decides what the client file asks for. It never selects a service: a Supervisor, Manager or Partner chooses the service, period, scope,
@@ -46,7 +47,7 @@ export function createServiceSetupUI(ctx){
   const firms=o.firms.map(f=>[f.firm_id,f.legal_name]);
   const firmName=new Map(o.firms.map(f=>[f.firm_id,f.legal_name]));
   const staff=o.staff.filter(s=>firmName.has(s.firm_id));
-  const option=s=>[s.staff_id+'|'+s.firm_id,`${s.full_name} (${s.category_code.toLowerCase()}) · ${firmName.get(s.firm_id)}`];
+  const option=s=>[s.staff_id+'|'+s.firm_id,`${nameAndNumber(s)} · ${firmName.get(s.firm_id)}`];
   const assistants=staff.filter(s=>s.category_code==='ASSISTANT').map(option),reviewers=staff.filter(s=>['PARTNER','MANAGER','SUPERVISOR'].includes(s.category_code)).map(option);
   const projects=[['','A new draft project']].concat(o.projects.map(p=>[p.project_id,`${p.project_name} (${p.status})`]));
   // Build 2869: the set-up is a short wizard. Defaults are suggestions the person can change; nothing is filled from a guess about scope or reviewer.

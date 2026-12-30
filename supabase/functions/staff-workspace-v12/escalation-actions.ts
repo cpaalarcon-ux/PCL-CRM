@@ -46,7 +46,8 @@ async function caseAction(tx:any,a:any,p:any){
   const cases=await tx`select * from erp_private.escalation_case_list(${p.closed===true})`;
   return {cases,closed:p.closed===true};
  }
- if(p.action==='task_case_events')return {events:await tx`select e.step,e.note,e.created_at,s.full_name from erp_private.escalation_case_events e left join erp_private.staff_members s on s.staff_id=e.actor_id where e.case_id=${uuid(p.case_id)} order by e.created_at,e.event_id limit 200`};
+ if(p.action==='task_case_events')return {events:await tx`select e.step,e.note,e.created_at,erp_private.staff_tag(e.actor_id) actor from erp_private.escalation_case_events e where e.case_id=${uuid(p.case_id)} order by e.created_at,e.event_id limit 200`};
+ if(p.action==='task_case_owners')return {people:await tx`select distinct c.staff_id,c.full_name from erp_private.assignment_candidates() c join erp_private.projects p on p.handling_firm_id=c.firm_id where p.project_id=${uuid(p.project_id)} and c.category_code in ('PARTNER','MANAGER','SUPERVISOR','ASSISTANT') order by c.full_name,c.staff_id limit 300`};
  if(p.action==='task_case_people'){
   const people=await tx`select * from erp_private.escalation_people(${uuid(p.project_id)}::uuid)`,[s]=await tx`select erp_private.sole_active_partner() sole`;
   return {people,sole_partner:s.sole===true};

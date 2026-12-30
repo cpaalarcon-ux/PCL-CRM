@@ -8,21 +8,21 @@ const {areaForStaffAction}=await import('../supabase/functions/staff-workspace-v
 import {caseCard,caseSteps,createEscalationsUI} from '../staff-escalations.mjs';import {stageLabel} from '../staff-procedure-stage.mjs';
 const root=path.resolve(import.meta.dirname,'..'),rd=f=>fs.readFileSync(path.join(root,f),'utf8');
 const esc=x=>String(x??'').replace(/[&<>"]/g,c=>`&#${c.charCodeAt(0)};`);
-const base={case_id:'c1',case_no:7,route:'Manager',client_name:'Fictional Ltd',project_id:'p1',project_name:'Books',task_id:'t1',task_name:'Map purchases',category:'Other',severity:'Urgent',status:'Raised',reason:'<b>Decide</b> please',raised_by:'a',raiser_name:'Ann',created_at:'2026-12-30T06:00:00Z',answer_by:'2026-12-30T08:00:00Z',late:true,can_decide:true,can_close:false,revision:3,working_hours:4};
+const base={case_id:'c1',case_no:7,route:'Manager',client_name:'Fictional Ltd',project_id:'p1',project_name:'Books',task_id:'t1',task_name:'Map purchases',category:'Other',severity:'Urgent',status:'Raised',reason:'<b>Decide</b> please',raised_by:'a',raiser_name:{full_name:'CPA Ann Fictional',staff_number:'PCL0099'},created_at:'2026-12-30T06:00:00Z',answer_by:'2026-12-30T08:00:00Z',late:true,can_decide:true,can_close:false,revision:3,working_hours:4};
 test('screens: steps follow the case, text is escaped, and the choices match the server',()=>{
  assert.deepEqual(caseSteps(base,{staff_id:'m'}).map(x=>x[0]),['decide','acknowledge','duplicate']);
  assert.deepEqual(caseSteps({...base,can_decide:false},{staff_id:'a'}),[],'the person who raised it cannot decide it');
  assert.deepEqual(caseSteps({...base,status:'Decision recorded',can_decide:false,can_close:true},{staff_id:'a'}).map(x=>x[0]),['resolve','reopen']);
- const h=caseCard(base,{esc,me:{staff_id:'m'}});assert.doesNotMatch(h,/<b>Decide/);assert.match(h,/Late/);
+ const h=caseCard(base,{esc,me:{staff_id:'m'}});assert.doesNotMatch(h,/<b>Decide/);assert.match(h,/Late/);assert.match(h,/Ann · PCL0099/);assert.doesNotMatch(h,/Fictional,/);
  assert.equal(rd('staff-escalation-rules.mjs'),rd('supabase/functions/staff-workspace-v12/escalation-rules.mjs'));
- for(const a of ['task_case_list','task_case_open','task_case_act','task_case_people','task_case_events','work_review_stage'])assert.equal(areaForStaffAction(a),'projects',a);
+ for(const a of ['task_case_list','task_case_open','task_case_act','task_case_people','task_case_events','task_case_owners','work_review_stage'])assert.equal(areaForStaffAction(a),'projects',a);
  assert.equal(stageLabel({stage:'Delivered - pending closure',profile:'Compilation review'}),'Reviewed, pending closure');assert.equal(stageLabel({stage:'Delivered - pending closure',profile:'Service deliverable'}),'Delivered - pending closure');
 });
 test('raising from a task sends the choices, and the only Partner is sent to a Manager',async()=>{
  const doc=new JSDOM('<form id="editForm"><select name="route"><option value="Manager">m</option></select><label data-send-to></label></form>').window.document,calls=[],modals=[];
- const mount=(role,sole)=>createEscalationsUI({esc,document:doc,render(){},notice(){},form:b=>b,me:()=>({category_code:role}),snapshot:()=>1,today:()=>'2026-12-30',openTask(){},modal:(t,h,f)=>modals.push({t,h,f}),request:async p=>{calls.push(p);return p.action==='task_case_people'?{people:[{staff_id:'m1',full_name:'Manager One',on_leave:true}],sole_partner:sole}:{cases:[],closed:false};}});
+ const mount=(role,sole)=>createEscalationsUI({esc,document:doc,render(){},notice(){},form:b=>b,me:()=>({category_code:role}),snapshot:()=>1,today:()=>'2026-12-30',openTask(){},modal:(t,h,f)=>modals.push({t,h,f}),request:async p=>{calls.push(p);return p.action==='task_case_people'?{people:[{staff_id:'m1',full_name:'Manager One',staff_number:'PCL0098',on_leave:true}],sole_partner:sole}:{cases:[],closed:false};}});
  await mount('PARTNER',true).raise({project:{project_id:'p1',project_name:'Books'},clientName:'Fictional Ltd'});
- assert.match(modals[0].h,/independent view/);assert.doesNotMatch(modals[0].h,/Another Partner/);assert.match(modals[0].h,/Manager One \(on leave\)/);
+ assert.match(modals[0].h,/independent view/);assert.doesNotMatch(modals[0].h,/Another Partner/);assert.match(modals[0].h,/Manager · PCL0098 \(on leave\)/);
  await modals[0].f(new Map([['route','Manager'],['send_to','m1'],['category','Other'],['severity','High'],['reason','Please decide this one']]));
  assert.deepEqual(calls.at(-1),{action:'task_case_open',project_id:'p1',task_id:null,route:'Manager',send_to:'m1',category:'Other',severity:'High',reason:'Please decide this one'});
  await mount('ASSISTANT',true).raise({project:{project_id:'p1',project_name:'Books'},clientName:'F'});assert.doesNotMatch(modals.at(-1).h,/value="Partner"/);
@@ -85,6 +85,8 @@ test('the register and the closing rule on a real database layer',async t=>{
  const steps=(await go('MANAGER',{action:'task_case_events',case_id:c1})).events.map(e=>e.step);assert.deepEqual(steps,['Raised','Acknowledged','Decision recorded','Action assigned','Reopened','Decision recorded','Resolved']);
  assert.equal((await as('ASSISTANT2',()=>tx`select * from erp_private.escalation_case_events where case_id=${c1}`)).length,0);
 
+ const owners=(await go('MANAGER',{action:'task_case_owners',project_id:P})).people.map(x=>x.staff_id);assert.ok(owners.includes(S('ASSISTANT'))&&!owners.includes(S('INTERN')));
+ assert.deepEqual((await get('MANAGER',c1,true)).raiser_name,{full_name:'Fictional ASSISTANT',staff_number:'ASSISTANT'});
  // A named Supervisor answers; the Partner route is for Partners; the only Partner asks a Manager; a duplicate closes both records.
  const c2=(await open('ASSISTANT',{send_to:S('SUPERVISOR')})).case_id;await act('SUPERVISOR',c2,'decide');assert.equal((await get('ASSISTANT',c2)).status,'Decision recorded');
  const c3=(await open('SUPERVISOR',{route:'Partner',severity:'Urgent'})).case_id;assert.equal(await get('MANAGER',c3),undefined);

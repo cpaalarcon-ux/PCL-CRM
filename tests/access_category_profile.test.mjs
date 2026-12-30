@@ -57,7 +57,7 @@ test('the Edit access screen shows the category summary and marks Check / return
  assert.match(document.querySelector('#content').textContent,/Actions by role and area/,'the Access & rights tab shows the action matrix');
  document.querySelector('[data-staff-tab="people"]').click();await pause2();
  const edit=document.querySelector(`[data-rights="${asst.staff_id}"]`);assert.ok(edit,'the Assistant row has an Edit access button');edit.click();await pause2(120);
- const body=document.querySelector('#editorBody');assert.match(body.textContent,/Audit Assistant: what this category can do/);assert.match(body.textContent,/Independent check:.*reserved for a Supervisor, Manager or Partner/);
+ const body=document.querySelector('#editorBody');assert.match(body.textContent,/What this person’s access covers/);assert.doesNotMatch(body.textContent,/Role: |Audit Assistant:/,'the person’s category is not shown');assert.match(body.textContent,/Independent check:.*reserved for a Supervisor, Manager or Partner/);
  const reviewBoxes=[...body.querySelectorAll('fieldset.access-actions label')].filter(l=>/Check \/ return/.test(l.textContent));assert.ok(reviewBoxes.length>5,'Check / return appears in many groups');
  for(const l of reviewBoxes){assert.equal(l.querySelector('input').disabled,true,'the box is not ticked or editable');assert.equal(l.querySelector('input').checked,false);assert.match(l.textContent,/Reserved for Supervisors, Managers and Partners/);}
  const create=[...body.querySelectorAll('fieldset.access-actions label')].find(l=>/Create \/ record/.test(l.textContent)&&!l.classList.contains('muted'));assert.ok(create,'the preparer’s Create / record box stays ticked');
