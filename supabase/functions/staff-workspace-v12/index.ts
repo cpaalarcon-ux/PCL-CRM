@@ -42,6 +42,7 @@ import {holidayAction} from './holiday-actions.ts';
 import {workloadAction} from './workload-actions.ts';
 import {teamQueueAction} from './team-queue-actions.ts';
 import {workAction} from './work-actions.ts';
+import {projectRegisterAction} from './project-register-actions.ts';
 import {clientVaultAction,clientVaultAccess} from './client-vault-actions.ts';
 import {clientLifecycleAction} from './client-lifecycle-actions.ts';
 import {kycProposalAction} from './kyc-upload-actions.ts';
@@ -137,6 +138,7 @@ import {onboardingMatchAction,onboardingMatchStage} from './onboarding-match-act
 import {practiceTemplateAction} from './practice-template-actions.ts';
 import {statutoryFileAction} from './statutory-file-actions.ts';
 import {p9Action} from './p9-actions.ts';
+import {firmPayAction,firmPayFile,firmPayUpload} from './firm-pay-actions.ts';
 import {wordingLibraryAction} from './wording-actions.ts';
 import {kraCsvAction} from './kra-csv-actions.ts';
 import {vatReconAction} from './vat-recon-actions.ts';
@@ -1077,6 +1079,7 @@ async function action(id:any,p:any){
   const setupPipeline=await clientSetupPipelineAction(tx,a,p);if(setupPipeline!==undefined)return setupPipeline;
   const teamQueue=await teamQueueAction(tx,a,p);if(teamQueue!==undefined)return teamQueue;
   const work=await workAction(tx,a,p);if(work!==undefined)return work;
+  const projectRegister=await projectRegisterAction(tx,a,p);if(projectRegister!==undefined)return projectRegister;
   const workload=await workloadAction(tx,a,p);if(workload!==undefined)return workload;
   const vault=await clientVaultAction(tx,a,p);if(vault!==undefined)return vault;
   const policy=await policyAction(tx,a,p);if(policy!==undefined)return policy;
@@ -1171,6 +1174,7 @@ async function action(id:any,p:any){
   const practiceTemplates=await practiceTemplateAction(tx,a,p);if(practiceTemplates!==undefined)return practiceTemplates;
   const statutoryFile=await statutoryFileAction(tx,a,p);if(statutoryFile!==undefined)return statutoryFile;
   const p9=await p9Action(tx,a,p,()=>PDFLib);if(p9!==undefined)return p9;
+  const firmPay=await firmPayAction(tx,a,p,()=>PDFLib);if(firmPay!==undefined)return firmPay;
  const wl=await wordingLibraryAction(tx,a,p);if(wl!==undefined)return wl;
   const vatRecon=await vatReconAction(tx,a,p);if(vatRecon!==undefined)return vatRecon;
   const vatCase=await vatCaseAction(tx,a,p);if(vatCase!==undefined)return vatCase;
@@ -1412,6 +1416,11 @@ Deno.serve(async(req:Request)=>{
      return new Response(JSON.stringify(result),{headers});
     }catch(e){if(kept.length)await admin.storage.from(BUCKET).remove(kept);throw e;}
    }
+   if(req.headers.get('x-erp-upload-kind')==='firm-pay'){
+    const form=await req.formData(),kept:string[]=[];await bucket();
+    try{return new Response(JSON.stringify(await scoped(id,async(tx,a)=>{await requireStaffArea(tx,a,'time_hr');await requireActionRight(tx,a,{action:'firm_pay_file_upload'});return firmPayUpload(tx,a,form,admin.storage.from(BUCKET),PDFLib,kept);})),{headers});}
+    catch(e){if(kept.length)await admin.storage.from(BUCKET).remove(kept);throw e;}
+   }
    if(req.headers.get('x-erp-upload-kind')==='messenger'){
     const file=await readAttachmentUpload(await req.formData()),digest=await sha(file.bytes);
     await limit('messenger-upload:'+id.claims.sub,60);
@@ -1517,6 +1526,10 @@ Deno.serve(async(req:Request)=>{
     const file:any=await scoped(id,async(tx,a)=>{await requireStaffArea(tx,a,'documents');await requireActionRight(tx,a,p);return libraryFile(tx,a,p,admin.storage.from(BUCKET));});
     if(file.library_refused)fail(403,file.library_refused);
     return new Response(file.blob,{headers:{...headers,'Cache-Control':'no-store','Content-Type':file.mime,...(file.download?{'Content-Disposition':`attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`}:{})}});
+   }
+   if(p.action==='firm_pay_file'||p.action==='firm_pay_own_file'){
+    const file=await scoped(id,async(tx,a)=>{await requireStaffArea(tx,a,'time_hr');await requireActionRight(tx,a,p);return firmPayFile(tx,a,p,admin.storage.from(BUCKET));});
+    return new Response(file.blob,{headers:{...headers,'Cache-Control':'no-store','Content-Type':'application/octet-stream','Content-Disposition':`attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`}});
    }
    if(p.action==='discussion_attachment_download'){
     const file=await scoped(id,async(tx,a)=>{

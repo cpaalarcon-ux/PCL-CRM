@@ -1153,6 +1153,15 @@ html[data-test-site] :is(.top-brand,.brand,.sidebar-brand strong)::after{content
 @media(min-width:769px) and (max-width:960px){.top-menu .top-item{padding:0 10px}.top-brand{margin-right:8px}.top-brand b{display:none}}
 .top-menu>*{flex-shrink:0}
 .letter-facts{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;margin:0 0 12px}
+.project-fact small{color:var(--muted);margin-right:3px}.project-fact{padding-right:8px}
+/* The project register and the work calendar (staff-project-register.mjs, staff-work-calendar.mjs). */
+.pr-bar{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between}.pr-table small,.pr-card small{display:block;color:var(--muted)}.pr-table td:first-child{min-width:220px}.pr-next.bad{color:var(--red);font-weight:600}.pr-next.wait{color:#8a5a00;font-weight:600}.pr-next small{font-weight:400}
+.pr-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:12px;margin:14px 0}.pr-card{border:1px solid var(--line);border-radius:10px;padding:14px 16px;background:#fff;display:grid;gap:8px;align-content:start}.pr-card p{margin:0}.pr-card a{color:var(--green)}
+.cal-bar{display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center;justify-content:space-between;margin:6px 0 12px}.cal-bar .wk-switch{margin:0}.cal-move{display:flex;flex-wrap:wrap;gap:10px;align-items:center}.cal-move h2{margin:0;font-size:18px;min-width:9em;text-align:center}.cal-bar label{margin:0}.cal-bar select{margin:4px 0 0}
+.cal-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:10px;overflow:hidden}.cal-head{background:#f1f5f9;padding:6px 8px;font-size:12px;color:var(--muted)}.cal-cell{background:#fff;min-height:66px;padding:6px 8px;font-size:12px}.cal-cell.out{background:#f8faf9;color:#8b968f}.cal-cell.now .cal-n{background:var(--green);color:#fff;border-radius:999px;padding:1px 6px}.cal-cell.on{box-shadow:inset 0 0 0 2px var(--green)}
+.cal-cell:has(>button){padding:0}.cal-cell>button{display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;width:100%;height:100%;min-height:66px;padding:6px 8px;border:0;border-radius:0;background:none;text-align:left;font-size:12px;color:inherit;box-shadow:none}.cal-cell>button:hover{background:#edf5f0}.cal-due,.cal-law{display:block;margin-top:3px;color:var(--green);font-weight:600}.cal-due.late{color:var(--red)}.cal-law{color:#5b3b8c}
+.cal-day{font-size:15px;margin:18px 0 8px}.cal-list{list-style:none;margin:0;padding:0;display:grid;gap:8px}.cal-item{display:flex;flex-wrap:wrap;gap:6px 20px;justify-content:space-between;border:1px solid var(--line);border-radius:10px;padding:10px 14px;background:#fff}.cal-item.late{border-color:#e3a8a0}.cal-item small{display:block;color:var(--muted)}.cal-item a{color:var(--green)}.cal-item.law .cal-kind{color:#5b3b8c;font-weight:600}
+@media(max-width:760px){.cal-cell,.cal-cell>button{min-height:52px;padding:4px}.cal-due,.cal-law{font-size:10px;overflow-wrap:anywhere}.cal-item{flex-direction:column}}
 
 /* Shared library: pages are pictures on a canvas; text on them cannot be selected. */
 .slib-pages{display:grid;gap:16px;justify-items:center;background:var(--panel,#f4f6f8);padding:16px;border-radius:8px;margin:16px 0;user-select:none;-webkit-user-select:none}
@@ -1166,3 +1175,9 @@ html[data-test-site] :is(.top-brand,.brand,.sidebar-brand strong)::after{content
 .cpay-month{text-align:center;padding-inline:4px}.cpay-mark{min-width:24px;justify-content:center;text-align:center;padding:2px 6px}.cpay-none{color:var(--muted)}.cpay-open{white-space:nowrap}.cpay th[scope=row]{min-width:190px;text-align:left}.cpay th small{display:block;font-weight:400}.cpay-key{font-size:13px;color:var(--muted)}
 .p9 td,.p9 th{padding:5px 7px;white-space:nowrap;font-size:12px}[data-p9-host] input[data-p9-reason]{display:block;width:100%;min-width:220px;margin-top:4px}[data-p9-host] small{display:block}.p9-sum{margin:12px 0}
 [data-p9-host] label.full{display:block;margin:12px 0}[data-p9-host] textarea{display:block;width:100%;min-height:72px;margin-top:4px}
+
+/* Pay and payroll: own payslips, the firm's payroll and consultant fees. */
+.fpay .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.fpay h2{margin:20px 0 10px}.fpay-firm label{max-width:360px}.fpay td>button+button{margin-left:6px}.fpay-lines{width:100%}.fpay-lines td,.fpay-lines th{padding:5px 0;text-align:left}.fpay-lines th{font-size:inherit;letter-spacing:0;text-transform:none;color:inherit;background:none}.fpay-lines .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;padding-left:16px}
+.fpay-slip{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px 32px;margin:12px 0}.fpay-slip h4{margin:0 0 6px}
+.fpay-facts{display:flex;flex-wrap:wrap;gap:12px 28px;margin:16px 0}.fpay-facts small{display:block}.fpay-facts b{overflow-wrap:anywhere}
+.fpay-pairs>div{display:grid;grid-template-columns:minmax(0,1fr) minmax(90px,150px);gap:8px;margin-bottom:6px}.fpay-questions label{display:grid;gap:4px;margin-bottom:8px}

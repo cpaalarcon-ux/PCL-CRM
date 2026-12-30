@@ -40,6 +40,18 @@ test('the everyday pages no longer print a title beside a name',()=>{
  const index=read('supabase/functions/staff-workspace-v12/index.ts');assert.match(index,/result=await addStaffNumbers\(sql,/);
  for(const a of ['discussion_candidates','presence_team','project_team','task_workload_candidates'])assert.ok(STAFF_NUMBER_ACTIONS.has(a),a);
 });
+test('project and task lists name people once with their number, and only the assignment list of the workspace is looked up',async()=>{
+ const sql=db([{staff_id:'a',staff_number:'PCL0002'}]);
+ const out=await addStaffNumbers(sql,'workspace',{candidates:[{staff_id:'a',full_name:'Ann',category_code:'ASSISTANT'}],staff:[{staff_id:'z',full_name:'Zed'}]});
+ assert.deepEqual(sql.asked,[['a']]);assert.equal(out.candidates[0].staff_number,'PCL0002');
+ for(const a of ['work_read','work_people'])assert.ok(STAFF_NUMBER_ACTIONS.has(a),a);
+ for(const f of ['staff-work-page.mjs','staff-workspace-v6.mjs'])assert.doesNotMatch(read(f),/esc\([a-z]\.(?:full_name|assignee_name|reviewer_name|requester_name)\)|\[[xs]\.staff_id,[xs]\.full_name\]/,f);
+});
 test('the database writes a person by the same rule: the titles it passes over are the page’s titles',()=>{
  const sql=read('supabase/migrations/20270331100000_shared_library.sql').match(/!~\* '\^\(([A-Z|]+)\)\$'/)[1],page=read('staff-numbers.mjs').match(/TITLES=\/\^\(\?:([A-Z|]+)\)\$\/i/)[1];assert.equal(sql,page);
+});
+test('payroll, P9 and library pages choose and show staff by name and number only',()=>{
+ for(const a of ['firm_pay_grants','firm_pay_people','firm_pay_consultants','library_options','library_recipients'])assert.ok(STAFF_NUMBER_ACTIONS.has(a),a);
+ for(const f of ['staff-firm-pay-work.mjs','staff-firm-pay-fees.mjs','staff-library-publish.mjs']){const s=read(f);assert.match(s,/nameAndNumber\(s\)/,f);assert.doesNotMatch(s,/full_name|staff_identifier/,f);}
+ for(const f of ['firm-pay-actions.ts','library-actions.ts','p9-actions.ts'])assert.doesNotMatch(read('supabase/functions/staff-workspace-v12/'+f),/erp_private\.staff_name\(/,f);
 });
