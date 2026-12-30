@@ -1,7 +1,8 @@
 import {choice,date,fail,revision,text,uuid} from './validation.mjs';
 // The Work page: own work, team work, work nobody holds yet, and approvals. Row access and every change are decided by the database functions.
-const ACTIONS=['work_read','work_people','work_understanding','work_pull_request','work_pull_withdraw','work_pull_decide','work_reassign','work_release'];
+const ACTIONS=['work_read','work_review_stage','work_people','work_understanding','work_pull_request','work_pull_withdraw','work_pull_decide','work_reassign','work_release'];
 const TABS=['mine','team','unassigned','approvals'];
+const STAGES=['check','returned','client','closure','closed'];
 const LEADS=['PARTNER','MANAGER','SUPERVISOR'];
 const PAGE=50;
 // A month (2026-12) as its first and last day, or nothing when no period is asked for.
@@ -32,6 +33,12 @@ export async function workAction(tx:any,a:any,p:any):Promise<any>{
   const named=new Map<string,string>();for(const [id,name] of [...cards.flatMap((c:any)=>[[c.assigned_to,c.assignee_name],[c.reviewer_id,c.reviewer_name]]),...requests.map((q:any)=>[q.requested_by,q.requester_name])])if(id&&name)named.set(id,name);
   const names=[...named].map(([staff_id,full_name])=>({staff_id,full_name}));
   return {tab,lead,staff:names,cards,total:Number(cards[0]?.total_count||0),counts,requests,my_requests:mine,people,services,offset,page_size:PAGE};
+ }
+ if(p.action==='work_review_stage'){
+  if(!lead)fail(403,'This list is for Supervisors, Managers and Partners.');
+  const stage=choice(p.stage,STAGES),firm=p.firm_id?uuid(p.firm_id):null,counts:any={};
+  for(const s of STAGES)counts[s]=Number((await tx`select total_count from erp_private.review_stage_cards(${s},${firm}::uuid) limit 1`)[0]?.total_count||0);
+  return {stage,counts,cards:await tx`select * from erp_private.review_stage_cards(${stage},${firm}::uuid)`};
  }
  if(p.action==='work_pull_withdraw'){await tx`select erp_private.task_pull_withdraw(${uuid(p.request_id)}::uuid)`;return {ok:true};}
  if(p.action==='work_pull_decide'){

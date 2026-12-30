@@ -15,7 +15,9 @@ const STAGING = JSON.parse(fs.readFileSync(path.join(root, 'environments/staging
 // letter.html opens a restricted link to one letter, with an access code. Also outside the staff app.
 const ENTRY = ['staff-pilot.html', 'verify.html', 'letter.html'];
 // Files that are loaded by name from code but are not found by following imports.
-const EXTRA = ['_headers', 'vendor/pdfmake-LICENSE.txt', 'vendor/Roboto-LICENSE.txt'];
+const EXTRA = ['_headers', 'vendor/pdfmake-LICENSE.txt', 'vendor/Roboto-LICENSE.txt', 'vendor/pdfjs-4.10.38/LICENSE.txt',
+  // Fonts the PDF reader asks for by name when a PDF does not carry its own.
+  ...fs.readdirSync(path.join(root, 'vendor/pdfjs-4.10.38/standard_fonts')).map(f => 'vendor/pdfjs-4.10.38/standard_fonts/' + f)];
 // The installed-app description: each environment is its own app, opening its own staff page.
 const APP_MANIFEST = 'staff-app.webmanifest';
 const TEXT = /\.(html|js|mjs|css|json|csv|txt)$/i;

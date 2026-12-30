@@ -3,7 +3,7 @@
 export const STAFF_NUMBER_ACTIONS=new Set(['workspace','work_read','work_people','discussion_candidates','discussion_staff_directory','client_team_read','project_team','project_team_add','project_team_remove',
  'presence_team','task_team_workload','task_handover_candidates','task_workload_candidates','v3_review_candidates','v3_client_chart_read','client_onboarding_alloc_read',
  'document_grantees','bulk_setup_options','engagement_setup_options','forensic_get','forensic_staff_options',
- 'view_staff_options','social_access_read','tax_manager_read','second_factor_status']);
+ 'firm_pay_grants','firm_pay_people','firm_pay_consultants','library_options','library_recipients','view_staff_options','social_access_read','tax_manager_read','second_factor_status','task_recipients','task_case_people','task_case_owners','settings_overview_readiness']);
 const people=(value:any,found:any[]=[]):any[]=>{
  if(Array.isArray(value))for(const x of value)people(x,found);
  else if(value&&typeof value==='object'&&!(value instanceof Date)){

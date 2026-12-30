@@ -27,6 +27,8 @@ export const LAYOUTS={
 };
 export const KINDS=Object.keys(LAYOUTS);
 export const SHEET_M_COLUMNS=['PIN of Employee','Name of Employee','Employee Contribution (A)','Employer Contribution (B)','Total (A+B)'];
+// How the P10 names the housing an employer gives. Value of quarters is part of the taxable benefits.
+export const HOUSING_TYPES=["Employer's Owned House","Employer's Rented House",'Agriculture Farm','House to Non full time service Director'];
 export const ID_TYPES=['National ID','Passport','Alien ID'];
 export const P10_EMPLOYEE_TYPES=['Primary Employee','Secondary Employee'];
 // The identifiers the register must hold. Validation mirrors the table's CHECK constraints so the screen can say what is wrong before the database does.
@@ -92,14 +94,15 @@ export function buildP10({joined,sheetM=false}){
   if(!p)notInRegister++;
   const type=p?.p10_employee_type||'Primary Employee',pwd=p?.disability===true,cert=pwd?clean(p?.exemption_certificate):'';
   if(pwd&&!cert)issues.push(`${e.name}: a person with a disability needs the exemption certificate number in the register.`);
-  const cash=cents(c.gross),other=cents(c.taxable_benefits);
-  rows.push([pin,clean(e.name),e.resident===true?'Resident':'Non-Resident',type,pwd?'Yes':'No',cert,money(cash),0,0,0,'Benefit not given',0,money(other),money(cash+other),money(cents(c.shif)),money(cents(c.employee_nssf)),money(cents(e.other_pension)),money(cents(e.postretirement_medical)),money(cents(e.mortgage_interest)),money(cents(c.employee_ahl)),money(cents(c.taxable)),money(cents(c.personal_relief)),money(cents(c.insurance_relief)),money(paye),money(paye),0]);
+  const cash=cents(c.gross),housing=cents(c.quarters),other=cents(c.taxable_benefits)-housing;
+  if(housing&&!HOUSING_TYPES.includes(e.quarters_type))issues.push(`${e.name}: choose the type of housing in the payroll. The P10 needs it with the value of quarters.`);
+  rows.push([pin,clean(e.name),e.resident===true?'Resident':'Non-Resident',type,pwd?'Yes':'No',cert,money(cash),0,0,0,housing?clean(e.quarters_type):'Benefit not given',money(housing),money(other),money(cash+housing+other),money(cents(c.shif)),money(cents(c.employee_nssf)),money(cents(e.other_pension)),money(cents(e.postretirement_medical)),money(cents(e.mortgage_interest)),money(cents(c.employee_ahl)),money(cents(c.taxable)),money(cents(c.personal_relief)),money(cents(c.insurance_relief)),money(paye),money(paye),0]);
   t.emp++;t.paye+=paye;t.housing_in_rows+=cents(c.employee_ahl);t.ahl_rows_employer=(t.ahl_rows_employer||0)+cents(c.employer_ahl);
   if(sheetM)sheet.push([pin,clean(e.name),money(cents(c.employee_ahl)),money(cents(c.employer_ahl)),money(cents(c.employee_ahl)+cents(c.employer_ahl))]);
  }
  if(notInRegister)notes.push(`${notInRegister} ${notInRegister===1?'person is':'people are'} not on the payroll register, so Primary Employee and no disability are used for them. Add them to the register to set these properly.`);
  if(t.no_pin_people)notes.push(`${t.no_pin_people} ${t.no_pin_people===1?'person has':'people have'} no KRA PIN. They are not Section B rows; their PAYE is Section E item 5.`);
- notes.push('Car benefit, meals, non-cash benefits and housing benefit are not held separately in the register. All taxable benefits are reported under Other Benefits (G), and Type of Housing is Benefit not given. Split them in the P10 if the client has them.');
+ notes.push('Housing Benefit (F) is the value of quarters in the payroll. Car benefit, meals and other non-cash benefits are not held separately, so they are reported under Other Benefits (G). Split them in the P10 if the client has them.');
  notes.push('Taxable pay, relief and PAYE columns are the ERP\'s own figures. The KRA workbook recalculates them: compare its result with these before filing.');
  const nitaExpected=t.nita_members*5000;
  if(t.nita!==nitaExpected)issues.push(`The NITA levy in the summary (${money(t.nita).toFixed(2)}) is not KES 50 per member for ${t.nita_members} members (${money(nitaExpected).toFixed(2)}). The P10 computes members × 50, so correct the NITA rate or the summary first.`);

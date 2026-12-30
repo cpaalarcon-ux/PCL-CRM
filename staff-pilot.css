@@ -1162,3 +1162,22 @@ html[data-test-site] :is(.top-brand,.brand,.sidebar-brand strong)::after{content
 .cal-cell:has(>button){padding:0}.cal-cell>button{display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;width:100%;height:100%;min-height:66px;padding:6px 8px;border:0;border-radius:0;background:none;text-align:left;font-size:12px;color:inherit;box-shadow:none}.cal-cell>button:hover{background:#edf5f0}.cal-due,.cal-law{display:block;margin-top:3px;color:var(--green);font-weight:600}.cal-due.late{color:var(--red)}.cal-law{color:#5b3b8c}
 .cal-day{font-size:15px;margin:18px 0 8px}.cal-list{list-style:none;margin:0;padding:0;display:grid;gap:8px}.cal-item{display:flex;flex-wrap:wrap;gap:6px 20px;justify-content:space-between;border:1px solid var(--line);border-radius:10px;padding:10px 14px;background:#fff}.cal-item.late{border-color:#e3a8a0}.cal-item small{display:block;color:var(--muted)}.cal-item a{color:var(--green)}.cal-item.law .cal-kind{color:#5b3b8c;font-weight:600}
 @media(max-width:760px){.cal-cell,.cal-cell>button{min-height:52px;padding:4px}.cal-due,.cal-law{font-size:10px;overflow-wrap:anywhere}.cal-item{flex-direction:column}}
+
+/* Shared library: pages are pictures on a canvas; text on them cannot be selected. */
+.slib-pages{display:grid;gap:16px;justify-items:center;background:var(--panel,#f4f6f8);padding:16px;border-radius:8px;margin:16px 0;user-select:none;-webkit-user-select:none}
+.slib-pages figure{margin:0;width:min(100%,900px)}.slib-pages canvas{display:block;width:100%;height:auto;background:#fff;border:1px solid var(--line)}.slib-pages figcaption{font-size:.85em;margin-top:4px}
+.slib-facts{display:flex;flex-wrap:wrap;gap:12px 28px;margin:16px 0}.slib-facts small{display:block}
+.slib-choices{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:4px 12px;padding:6px 0 10px;max-height:260px;overflow:auto}.slib-audience label{display:flex;gap:8px;align-items:center}
+.slib-print canvas{display:block;width:100%;height:auto;margin-bottom:12px}
+@media print{.slib-print canvas{break-after:page;margin:0}dialog:has(.slib-print) [role=status]{display:none}}
+
+/* Payroll and P9: the twelve months of each client's payroll, and the P9 cards. */
+.cpay-month{text-align:center;padding-inline:4px}.cpay-mark{min-width:24px;justify-content:center;text-align:center;padding:2px 6px}.cpay-none{color:var(--muted)}.cpay-open{white-space:nowrap}.cpay th[scope=row]{min-width:190px;text-align:left}.cpay th small{display:block;font-weight:400}.cpay-key{font-size:13px;color:var(--muted)}
+.p9 td,.p9 th{padding:5px 7px;white-space:nowrap;font-size:12px}[data-p9-host] input[data-p9-reason]{display:block;width:100%;min-width:220px;margin-top:4px}[data-p9-host] small{display:block}.p9-sum{margin:12px 0}
+[data-p9-host] label.full{display:block;margin:12px 0}[data-p9-host] textarea{display:block;width:100%;min-height:72px;margin-top:4px}
+
+/* Pay and payroll: own payslips, the firm's payroll and consultant fees. */
+.fpay .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.fpay h2{margin:20px 0 10px}.fpay-firm label{max-width:360px}.fpay td>button+button{margin-left:6px}.fpay-lines{width:100%}.fpay-lines td,.fpay-lines th{padding:5px 0;text-align:left}.fpay-lines th{font-size:inherit;letter-spacing:0;text-transform:none;color:inherit;background:none}.fpay-lines .num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;padding-left:16px}
+.fpay-slip{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px 32px;margin:12px 0}.fpay-slip h4{margin:0 0 6px}
+.fpay-facts{display:flex;flex-wrap:wrap;gap:12px 28px;margin:16px 0}.fpay-facts small{display:block}.fpay-facts b{overflow-wrap:anywhere}
+.fpay-pairs>div{display:grid;grid-template-columns:minmax(0,1fr) minmax(90px,150px);gap:8px;margin-bottom:6px}.fpay-questions label{display:grid;gap:4px;margin-bottom:8px}

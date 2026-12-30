@@ -1,5 +1,7 @@
 import {fail,uuid} from './validation.mjs';
 import {AREAS,buildOverview,present,checksFor,actionsFor,configurationFields,versionsOf} from './settings-state-rules.mjs';
+import {buildReadiness,buildJobs} from './settings-readiness-rules.mjs';
+import {settingsHubAction,openOwners} from './settings-hub-actions.ts';
 
 // Settings overview and record page (build 2837): read only. It lists the firm-wide configuration records with one shared reading of their state,
 // the feeds on the Settings overview, and the pages behind each record (overview, configuration, versions and approvals, change history).
@@ -8,8 +10,14 @@ const READERS=['PARTNER','MANAGER'];
 const today=()=>new Date(Date.now()+3*3600*1000).toISOString().slice(0,10); // Nairobi calendar day
 async function register(tx:any){const r=(await tx`select erp_private.settings_register() as r`)[0]?.r;return Array.isArray(r)?r:[];}
 export async function settingsOverviewAction(tx:any,a:any,p:any):Promise<any>{
- if(p.action!=='settings_overview_read'&&p.action!=='settings_record_read')return undefined;
+ if(!['settings_overview_read','settings_record_read','settings_overview_readiness','settings_overview_jobs'].includes(p.action))return undefined;
  if(!READERS.includes(a.category_code))fail(403,'The settings overview is for Managers and Partners.');
+ if(p.action==='settings_overview_jobs')return buildJobs(await tx`select * from erp_private.scheduled_job_runs()`);
+ if(p.action==='settings_overview_readiness'){
+  const hub=await settingsHubAction(tx,a,{action:'settings_hub_read'}),owners=await openOwners(tx);
+  const facts=(await tx`select erp_private.settings_readiness_facts() as f`)[0]?.f||{};
+  return buildReadiness({hub,overview:buildOverview(await register(tx),[],today()),owners,facts,goLive:facts.go_live||null,today:today()});
+ }
  const records=await register(tx),t=today();
  if(p.action==='settings_overview_read'){
   const changes=await tx`select occurred_at,area,record_id,action,actor_name,status_before,status_after,changed_fields from erp_private.settings_changes(null,null,60)`;

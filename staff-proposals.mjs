@@ -1,6 +1,7 @@
 // Propose-and-approve for client onboarding. An Assistant or Supervisor's entry waits here. For an Assistant's entry a Supervisor, Manager or
 // Partner checks it first; then a Manager or Partner who is neither the proposer nor the checker approves it. The server and the database
 // enforce the same rules; this file only shows the queue and the buttons.
+import {impactHtml} from './staff-activity-dates.mjs?v=1';
 import {canUseAction} from './staff-action-rights.mjs?v=20261119-2906&pf=1&kl=1';
 import {assistantEntryOpen} from './staff-policies.mjs?v=20261109-dr-v1&groups=1';
 import {legalStructureFields,structureRows} from './staff-legal-structure.mjs?v=20261110-taxrole-v3&subopt=20261130-v2';
@@ -30,12 +31,14 @@ export function proposalActions(p,me){
  const lead=['PARTNER','MANAGER'].includes(me.category_code),checker=['SUPERVISOR','MANAGER','PARTNER'].includes(me.category_code);
  if(mine)out.push('withdraw');
  if(!mine&&checker&&p.status==='Proposed')out.push('check');
- if(!mine&&lead&&p.checked_by!==me.staff_id&&p.status==='Checked')out.push('approve');
+ if(!mine&&lead&&p.checked_by!==me.staff_id&&p.status==='Checked'&&(p.action!=='activity_date_correct'||!p.payload?.impact?.needs_partner||me.category_code==='PARTNER'))out.push('approve');
  if(!mine&&checker)out.push('return');
  return out;
 }
 const OWNER_BATCH_ACTIONS=['owner_add','owner_share_amend','contact_save'];
 const LABEL={check:'Check',approve:'Approve and apply',return:'Return',withdraw:'Withdraw'};
+const niceDay=v=>String(v||'').slice(0,10).split('-').reverse().join('/');
+const dateDetails=(p,esc)=>p?.action!=='activity_date_correct'?'':`<details><summary>What it affects and the proof</summary>${impactHtml(p.payload?.impact,{esc,shortDate:niceDay})}<p><b>Proof of the correct date:</b> ${esc(p.payload?.evidence||'')}</p></details>`;
 const readinessDetails=(p,esc)=>{
  if(p?.action!=='readiness_confirmation')return '';
  const v=p.payload||{};
@@ -96,7 +99,7 @@ export function proposalsCard(data,esc=v=>String(v??''),nameOf=()=>''){
   const trail=[`Proposed by ${esc(p.proposed_by_name||nameOf(p.proposed_by)||'a colleague')}`,p.checked_by?`checked by ${esc(p.checked_by_name||nameOf(p.checked_by)||'a colleague')}`:'',p.decided_by?`${p.status==='Returned'?'returned':'approved'} by ${esc(p.decided_by_name||nameOf(p.decided_by)||'a colleague')}`:''].filter(Boolean).join(' · ');
   const note=p.decision_note?`<small class="muted">Note: ${esc(p.decision_note)}</small>`:p.check_note?`<small class="muted">Check note: ${esc(p.check_note)}</small>`:p.reason?`<small class="muted">Reason: ${esc(p.reason)}</small>`:'';
   const pick=acts&&(proposalActions(p,data.me).includes('check')||proposalActions(p,data.me).includes('approve'))?`<input type="checkbox" data-pick="${esc(p.proposal_id)}" data-pick-for="${proposalActions(p,data.me).includes('approve')?'approve':'check'}" aria-label="Tick ${esc(p.summary)}">`:'';
-  return `<tr><td class="pick">${pick}</td><td><b>${esc(p.summary)}</b>${p.company_name?`<small class="muted">${esc(p.company_name)}</small>`:''}${note}${p.action==='readiness_confirmation'?`<details><summary>Values and evidence</summary>${readinessDetails(p,esc)}</details>`:''}</td><td><span class="badge ${p.status==='Approved'?'good':p.status==='Returned'||p.status==='Withdrawn'?'warn':'info'}">${esc(p.status)}</span></td><td><small>${trail}</small></td><td class="actions">${acts}${file}</td></tr>`;
+  return `<tr><td class="pick">${pick}</td><td><b>${esc(p.summary)}</b>${p.company_name?`<small class="muted">${esc(p.company_name)}</small>`:''}${note}${p.action==='readiness_confirmation'?`<details><summary>Values and evidence</summary>${readinessDetails(p,esc)}</details>`:''}${dateDetails(p,esc)}</td><td><span class="badge ${p.status==='Approved'?'good':p.status==='Returned'||p.status==='Withdrawn'?'warn':'info'}">${esc(p.status)}</span></td><td><small>${trail}</small></td><td class="actions">${acts}${file}</td></tr>`;
  }).join('');
  const waiting=list.filter(p=>OPEN.includes(p.status)).length;
  return `<details class="settings-fold" id="proposalsCard" data-preserve-open>
@@ -108,7 +111,7 @@ export function proposalsCard(data,esc=v=>String(v??''),nameOf=()=>''){
 }
 export function proposeButtons(clientId,role,suiteButton,esc=v=>String(v??'')){
  if(!canPropose(role))return '';
- return `<button type="button" class="secondary" data-propose="client" data-id="${esc(clientId)}">Propose details change</button>`+`<button type="button" class="secondary" data-propose="kyc" data-id="${esc(clientId)}">Propose KYC file</button>`+suiteButton('contact-new','Propose contact',clientId)+suiteButton('owner-new','Propose owner',clientId);
+ return `<button type="button" class="secondary" data-propose="client" data-id="${esc(clientId)}">Propose details change</button>`+`<button type="button" class="secondary" data-propose="kyc" data-id="${esc(clientId)}">Propose KYC file</button>`+suiteButton('contact-new','Propose contact',clientId)+suiteButton('owner-new','Propose owner',clientId)+`<button type="button" class="secondary" data-v3="activity-dates" data-id="${esc(clientId)}">Correct an activity start date</button>`;
 }
 function syncPick(){
  const bar=document.getElementById('pickBar');if(!bar)return;

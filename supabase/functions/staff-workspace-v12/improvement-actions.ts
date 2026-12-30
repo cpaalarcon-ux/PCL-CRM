@@ -1,3 +1,4 @@
+import {activityDateAction} from './activity-date-actions.ts';
 import {fail,uuid,text,choice,date,revision} from './validation.mjs';
 import {syncClientSector} from './activity-sectors.ts';
 import {clientChartAction,requireChartAccount,chartCatalogue} from './client-chart.ts';
@@ -63,6 +64,7 @@ export async function improvementAction(tx:any,a:any,p:any,storage?:any){
  if(!String(p.action).startsWith('v3_'))return undefined;
  if(a.category_code==='INTERN')fail(403,'Client configuration and working-paper controls are unavailable to Interns.');
  {const dependencyResult=await dependencyTaskAction(tx,a,p);if(dependencyResult!==undefined)return dependencyResult;}
+ {const dateResult=await activityDateAction(tx,a,p);if(dateResult!==undefined)return dateResult;}
  {const chartResult=await clientChartAction(tx,a,p);if(chartResult!==undefined)return chartResult;}
  if(p.action==='v3_client_mapping_readiness'){
   leader(a);
@@ -87,7 +89,7 @@ export async function improvementAction(tx:any,a:any,p:any,storage?:any){
    const client=one(await tx`select client_id,company_name from erp_private.clients where client_id=${cid} and deleted_at is null`),endIds=[...new Set((Array.isArray(p.end_activity_ids)?p.end_activity_ids:[]).map((x:any)=>uuid(x)))],rows=normaliseActivityRows(p.activities,endIds.length>0),endOn=p.end_on?date(p.end_on):null,endReason=text(p.end_reason||'',2000,false);
    if(!rows.length&&!endIds.length)fail(400,'Add at least one dated activity or choose an existing activity to end.');
    if(endIds.length!== (Array.isArray(p.end_activity_ids)?p.end_activity_ids.length:0))fail(400,'An activity to end was selected more than once.');
-   if(endIds.length&&(!endOn||endOn<isoDay(new Date())||!endReason.trim()))fail(400,'Choose today or a future end date and explain why each selected activity ends. Backdated changes require a separate Partner period-reopen action.');
+   if(endIds.length&&(!endOn||endOn<isoDay(new Date())||!endReason.trim()))fail(400,'Choose today or a future end date and explain why each selected activity ends. To correct a start date that was recorded wrongly, use Correct a start date.');
    if(!endIds.length&&endOn)fail(400,'Choose at least one existing activity to end, or clear the end date.');
    const old=await tx`select * from erp_private.client_activities where client_id=${cid} and (effective_to is null or effective_to>=current_date) order by effective_from,activity_id`;
    const ending=old.filter((x:any)=>endIds.includes(x.activity_id));if(ending.length!==endIds.length)fail(409,'One or more selected activities are no longer active for this client. Refresh and try again.');

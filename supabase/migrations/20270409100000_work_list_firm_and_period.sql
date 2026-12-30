@@ -22,3 +22,20 @@ RETURNS TABLE(task_id uuid,task_name text,description text,client_id uuid,client
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$
  SELECT * FROM erp_private.work_cards(p_tab,p_search,p_staff,p_due,p_service,p_offset,p_task,NULL::uuid,NULL::date,NULL::date)
 $$;
+
+-- The review stages and the escalation register follow the firm chosen at the top of the page. Their own text gets one more condition,
+-- on the day this runs, so every rule about who sees a row stays as it is. Without a firm they answer as before.
+DO $patch$
+DECLARE s text:=pg_get_functiondef('erp_private.review_stage_cards(text)'::regprocedure);
+ e text:=pg_get_functiondef('erp_private.escalation_case_list(boolean)'::regprocedure);
+ s1 text:='(p_stage text)';s2 text:='AND erp_private.task_allowed(t.task_id)';e1 text:='(p_closed boolean)';e2 text:='WHERE cl.deleted_at IS NULL AND p.deleted_at IS NULL';
+BEGIN
+ IF length(s)-length(replace(s,s1,''))<>length(s1) OR length(s)-length(replace(s,s2,''))<>length(s2) OR length(e)-length(replace(e,e1,''))<>length(e1) OR length(e)-length(replace(e,e2,''))<>length(e2) THEN
+  RAISE EXCEPTION 'The review stages or the escalation register have an unexpected shape; the firm filter was not added.'; END IF;
+ DROP FUNCTION erp_private.review_stage_cards(text);
+ DROP FUNCTION erp_private.escalation_case_list(boolean);
+ EXECUTE replace(replace(s,s1,'(p_stage text, p_firm uuid DEFAULT NULL::uuid)'),s2,s2||' AND (p_firm IS NULL OR p.handling_firm_id=p_firm)');
+ EXECUTE replace(replace(e,e1,'(p_closed boolean, p_firm uuid DEFAULT NULL::uuid)'),e2,e2||' AND (p_firm IS NULL OR c.handling_firm_id=p_firm)');
+END $patch$;
+REVOKE ALL ON FUNCTION erp_private.review_stage_cards(text,uuid),erp_private.escalation_case_list(boolean,uuid) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION erp_private.review_stage_cards(text,uuid),erp_private.escalation_case_list(boolean,uuid) TO erp_api;

@@ -13,8 +13,8 @@ function mount(role,answers,extra={}){
  return {ui,doc,calls,modals,notes,paint,click,wait};
 }
 test('tabs follow the role',()=>{
- assert.deepEqual(workTabs('ASSISTANT').map(t=>t[0]),['mine','queue','projects','calendar']);
- assert.deepEqual(workTabs('SUPERVISOR').map(t=>t[0]),['mine','queue','approvals','projects','calendar']);
+ assert.deepEqual(workTabs('ASSISTANT').map(t=>t[0]),['mine','queue','escalations','projects','calendar']);
+ assert.deepEqual(workTabs('SUPERVISOR').map(t=>t[0]),['mine','queue','approvals','escalations','projects','calendar']);
  assert.deepEqual(workTabs('INTERN').map(t=>t[0]),['projects']);
  assert.equal(periodText('2026-12-01','2026-12-31'),'December 2026');assert.equal(periodText('2026-12-07','2026-12-13'),'7 Dec to 13 Dec 2026');
 });
@@ -61,4 +61,10 @@ test('the lists filter by firm and period, and the firm chosen at the top of the
  top='f1';m.paint();await m.wait();assert.equal(m.calls.at(-1).firm_id,'f1');
  const s=m.doc.querySelector('[name="firm_id"]');assert.ok(s.disabled);assert.equal(s.value,'f1');
  const one=mount('MANAGER',()=>({}),{firms:()=>[{firm_id:'f1',legal_name:'Firm One'}]});one.paint();await one.wait();assert.equal(one.doc.querySelector('[name="firm_id"]'),null,'nothing to choose with one firm');
+});
+test('Approvals shows where reviewed work stands, and who may close it',async()=>{
+ const m=mount('MANAGER',()=>({}));const base=m.ui;m.paint();await m.wait();await m.click('[data-wk-tab="approvals"]');
+ assert.deepEqual([...m.doc.querySelectorAll('[data-wk-stage]')].map(b=>b.dataset.wkStage),['','check','returned','client','closure','closed']);
+ await m.click('[data-wk-stage="closure"]');assert.deepEqual(m.calls.at(-1),{action:'work_review_stage',stage:'closure',firm_id:''});assert.ok(base);
+ await m.click('[data-wk-tab="escalations"]');assert.equal(m.calls.at(-1).action,'work_review_stage','the escalation list loads itself');
 });

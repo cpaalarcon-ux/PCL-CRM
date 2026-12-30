@@ -52,8 +52,9 @@ test('build 2869: the service set-up is three steps with a suggested period and 
  await ui.open('c1');
  const f=document.getElementById('editForm');assert.ok(f);
  const steps=[...f.querySelectorAll('.wz-step')];assert.deepEqual(steps.map(s=>s.dataset.title),['Service','Period and scope','People']);
- const y=new Date(Date.now()+3*3600000).getUTCFullYear();
- assert.equal(f.elements.period_start.value,`${y-1}-01-01`);assert.equal(f.elements.period_end.value,`${y-1}-12-31`);assert.match(shown.html,/data-period-hint/);assert.match(shown.html,/Suggested from the client's year-end/);
+ // The last year that has ended in Kenya: on 31 December that is the current year.
+ const now=new Date(Date.now()+3*3600000),lastDay=now.getUTCMonth()===11&&now.getUTCDate()===31,y=now.getUTCFullYear()-(lastDay?0:1);
+ assert.equal(f.elements.period_start.value,`${y}-01-01`);assert.equal(f.elements.period_end.value,`${y}-12-31`);assert.match(shown.html,/data-period-hint/);assert.match(shown.html,/Suggested from the client's year-end/);
  assert.equal(f.elements.responsible.value,'','a signed-in Manager is not a task owner');assert.equal(f.elements.reviewer.value,'','the reviewer is not chosen for the person');
  assert.equal(f.elements.scope.value,'','the scope is never filled in for the person');
  // Only people of the chosen firm are offered.

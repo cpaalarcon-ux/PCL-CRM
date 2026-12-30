@@ -20,7 +20,8 @@ export function lineFieldset(i,x,esc){
  <p class="muted full" data-rel-help></p>
  <label>Employment type<select data-col="employment_type">${opt(['Permanent','Contract','Casual'],x.employment_type||'Permanent')}</select></label>
  <label>Residence<select data-col="resident"><option value="">Decide in the preview</option>${opt(['Resident','Non-resident'],x.resident)}</select></label>
- ${num('gross','Gross cash pay for the month *')}${num('taxable_benefits','Taxable benefits')}${num('other_pension','Other pension contribution')}${num('mortgage_interest','Mortgage interest')}${num('postretirement_medical','Post-retirement medical')}${num('other_deductions','Other deductions from pay')}
+ ${num('gross','Gross cash pay for the month *')}${num('taxable_benefits','Taxable benefits, all together')}${num('quarters','Of these benefits, value of housing (quarters)')}
+ <label>Type of housing<select data-col="quarters_type"><option value="">No housing given</option>${opt(["Employer's Owned House","Employer's Rented House",'Agriculture Farm','House to Non full time service Director'],x.quarters_type)}</select></label>${num('other_pension','Other pension contribution')}${num('mortgage_interest','Mortgage interest')}${num('postretirement_medical','Post-retirement medical')}${num('other_deductions','Other deductions from pay')}
  <label>Phone (casual)<input data-col="phone" maxlength="20" value="${v('phone')}"></label>
  <label>Date paid (casual)<input data-col="date_paid" type="date" value="${v('date_paid')}"></label>
  <div class="full grid" data-for-type="Casual">${num('days_worked','Days worked in the month')}${num('daily_rate','Daily rate')}${num('expected_days','Expected days of work')}

@@ -19,7 +19,7 @@ export const SECTION_FRONTS=Object.freeze({
  documents:{help:{steps:['Check each incoming file, choose its client and file it.','Upload evidence against the client and task it supports.','Import sources hold sales, purchases and opening TB workbooks.'],note:'If you upload the wrong file, open its list and follow Uploaded the wrong file?'},
   groups:[
    ['Files',[{page:'incoming',key:'incoming',label:'Incoming review',text:'Received files waiting for a client'},{tab:'Evidence',label:'Evidence and reports',text:'Private client files'},{tab:'Import Sources',label:'Import sources',text:'Sales, purchases and opening TB workbooks'},{tab:'Archived sources',label:'Archived sources',text:'Import files put away'}]],
-   ['Reference',[{page:'resources',label:'Resources',text:'Chart of accounts and upload templates'},{page:'timeline',label:'Client timeline',text:'Messages and files for one client'}]]
+   ['Reference',[{page:'library',label:'Shared library',text:'Firm policies, guidance and publications to read',right:'library.view'},{page:'resources',label:'Resources',text:'Chart of accounts and upload templates'},{page:'timeline',label:'Client timeline',text:'Messages and files for one client'}]]
   ]},
  communications:{help:{steps:['Start with My follow-ups: it lists what is due, overdue or waiting on a client.','Record calls, meetings and emails under Client correspondence.','Use Staff support for help with the ERP.']},
   groups:[
@@ -31,7 +31,7 @@ export const SECTION_FRONTS=Object.freeze({
   groups:[['Audit files',[{tab:'register',label:'Audit engagements',text:'Open an audit file and its checks'},{page:'forensic',label:'Forensic files',text:'Restricted files you were added to',flag:'forensic'}]]]},
  time:{help:{steps:['Log time against your own tasks. Submitted time goes to a Manager, and approved time is locked.','Clock in and request leave under My leave and attendance.']},
   groups:[
-   ['Mine',[{tab:'My time',label:'My time',text:'Log hours and see your week'},{tab:'My HR',label:'My leave and attendance',text:'Clock in, request leave'},{tab:'Credentials',label:'Credentials and CPD',text:'Certificates and training hours'}]],
+   ['Mine',[{tab:'My time',label:'My time',text:'Log hours and see your week'},{tab:'My HR',label:'My leave and attendance',text:'Clock in, request leave'},{page:'pay',label:'Pay and payroll',text:'Your payslips, P9 cards and payments',right:'firmpay.view'},{tab:'Credentials',label:'Credentials and CPD',text:'Certificates and training hours'}]],
    ['Team',[{tab:'Leave approvals',label:'Leave approvals',text:'Requests waiting for a decision',roles:TOP},{tab:'Team planner',label:'Team planner',text:'Fieldwork and assignments',roles:TOP},{tab:'Staff attendance',label:'Staff attendance',text:'Who is in today',flag:'picker'},{data:{'data-view':'team'},label:'Workload',text:'Open work for each person',roles:LEAD}]],
    ['Checks',[{page:'target',label:'95% register',text:'Minutes per activity before and after the ERP'},{page:'timing',label:'Timing log',text:'How long screens take to open'}]]
   ]},
