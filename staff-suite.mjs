@@ -2,6 +2,7 @@ import {openItemsPanel,openItemsForm} from './staff-open-items.mjs?v=20270227-op
 import {reviewTabsHtml,bindReviewTabs,rowBarHtml} from './staff-review-tabs.mjs?v=20261228-v1';
 import {sectionForSuiteAction} from './staff-section-data.mjs';
 import {createFollowupsUI} from './staff-communication-followups.mjs?v=4';
+import {staffNamesView,canSeeStaffNames} from './staff-names-list.mjs';
 import {AREA_NAMES as NAV_NAMES} from './staff-nav.mjs?v=20261211-people-v1&codes=1';
 import {workspaceRecordMatches} from './staff-workspace-navigation.mjs?v=20261125-v1&tax=1';
 import {canUseAction} from './staff-action-rights.mjs?v=20261227-followup&vat=2&taxrecon=1&typed=1&letters=2&social=2&refs=1&petty=1&pf=1&kl=1';
@@ -507,6 +508,7 @@ export function createSuiteUI(ctx){
   const open=(action)=>button(action,'Open');
   const pieces=[
    ['handlingFirmsCard',boss&&line('handlingFirmsCard',PAGE_TITLES.handlingFirmsCard,'Registered names, invoice prefixes and contact details.',{state:`<span class="badge">${firms.length} firm${firms.length===1?'':'s'}</span>`}),'company branch'],
+   ['staffNamesCard',canSeeStaffNames(d().me)&&line('staffNamesCard',PAGE_TITLES.staffNamesCard,'Each person’s staff number, name and category. For Partners, and the Managers they allow.'),'people role login pcl who'],
    ['firmSizeCard',lead&&line('firmSizeCard','Firm size','How many practitioners each firm has. It decides whether the sole-practice rules apply.',{actions:'<button type="button" data-v3="categories" data-id="practice">Open</button>'}),'practice practitioners sole'],
    ['holidaysCard',boss&&line('holidaysCard',PAGE_TITLES.holidaysCard,'Days when task timers and alerts pause.'),'calendar gazette'],
    ['goLiveCard',goLive(),'start review timer'],
@@ -530,7 +532,7 @@ export function createSuiteUI(ctx){
   settingsRowsNow=settingRows(pieces);
   const screens={...pages,
    handlingFirmsCard:()=>`<section class="card"><div class="section-head"><h2>Handling firms</h2><button data-new="firm">+ Add firm</button></div>${table(['Firm','Registered name','Invoice prefix','Action'],firms.map(f=>[esc(f.firm_code),esc(f.legal_name),esc(f.invoice_prefix||'INV/'+f.firm_code),button('firm','Edit details',f.firm_id)]))}</section>`,
-   auditRulesCard:()=>auditRules.view(),taxRatesCard:()=>taxConfig.rates(),billingSettingsCard:()=>office.settingsPage(),
+   staffNamesCard:()=>staffNamesView({me:d().me,staff:d().staff||[],esc}),auditRulesCard:()=>auditRules.view(),taxRatesCard:()=>taxConfig.rates(),billingSettingsCard:()=>office.settingsPage(),
    staffRatesCard:()=>`<section class="card"><div class="section-head"><h2>Staff cost and billing rates</h2>${button('staff-rate','+ Add rate period')}</div>${table(['Staff','Effective dates','Cost / hour','Billable / hour'],s().staff_rates.map(r=>[esc(staffName(r.staff_id)),`${shortDate(r.effective_from)} – ${shortDate(r.effective_to)}`,money(r.cost_rate),money(r.billable_rate)]))}</section>`};
   const shown=settingsRowsNow.find(p=>p.id===settingsItem&&p.tab===settingsTab);
   return head+frame.bar()+layoutView({active:settingsTab,rows:settingsRowsNow,page:shown?{html:screens[shown.id]?.()||''}:null,query:settingsQuery,elsewhere:elsewhereRows(d().me.category_code),button});}
