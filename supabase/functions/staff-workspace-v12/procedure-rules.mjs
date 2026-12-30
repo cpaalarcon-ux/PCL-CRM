@@ -24,3 +24,13 @@ export function nextProcedureStage(w,operation,actor,owner){
  }
  fail(400,'Complete the preceding procedure step first.');
 }
+
+// How long the task's period is, and who does each step (30 Dec 2026). Annual work is checked by a Manager or Partner; the database refuses anyone else (annual_check_gate).
+const span=(from,to)=>from&&to?Math.round((Date.parse(String(to).slice(0,10))-Date.parse(String(from).slice(0,10)))/86400000):null;
+export function cadenceOf(from,to){const n=span(from,to);return n===null||Number.isNaN(n)?'Once-off':n<=7?'Weekly':n<=31?'Monthly':n<=95?'Quarterly':'Annual';}
+export const isAnnual=(from,to)=>cadenceOf(from,to)==='Annual';
+export function approvalSteps(from,to,profile){
+ const cadence=cadenceOf(from,to);
+ if(profile==='Supporting task')return {cadence,steps:'the preparer completes it. It needs no check, and completing it approves nothing.'};
+ return {cadence,steps:`the preparer submits it, ${cadence==='Annual'?'a Manager or Partner':'a Supervisor, Manager or Partner'} who did not prepare it checks it, and a third person, a Manager or Partner, closes it.`};
+}

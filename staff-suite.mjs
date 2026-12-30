@@ -43,6 +43,7 @@ import {resolveTab,tabForCard,CARD_HUB_KEY,PAGE_TITLES,ELSEWHERE,settingRows,els
 import {createAuditRulesUI} from './staff-settings-audit-rules.mjs?v=20261228-groups';
 import {createSettingsFrameUI} from './staff-settings-frame.mjs?v=20261118-approval-board-v1&groups=1';
 import {createStatementReviewUI} from './staff-statement-review.mjs?v=20261118-approval-board-v1&bulk=20261122-v1';
+import {createReadinessUI} from './staff-settings-readiness.mjs';
 import {createOwnerMatrixUI} from './staff-owner-matrix.mjs?v=20261117-actions-v1';
 import {createMyApprovalsUI} from './staff-my-approvals.mjs?v=20261118-approval-board-v1&tax=20261125-v1&rev=20261119-nav&bf=20261210-starter-proposals&review=20261122-v1&bulk=20261122-v1&groups=1';
 import {createResourcesUI} from './staff-resources.mjs?v=20261214-codes-v1&item-search=1&template=2&guides=3&groups=1';
@@ -167,6 +168,7 @@ export function createSuiteUI(ctx){
  const settingsHub=createSettingsHubUI(hubCtx);
  const stmtReview=createStatementReviewUI(ctx);
  const ownerMatrix=createOwnerMatrixUI({...ctx,hubRefresh:()=>{settingsHub.refresh();}});
+ const readiness=createReadinessUI(hubCtx);
  const myApprovals=createMyApprovalsUI({...ctx,openSection,canEditTax:()=>canUseAction(d().me.restricted_rights,{action:'rate_save'},'settings'),openTaxRule:taxConfig.openReviewRule,openStatementReview:stmtReview.open});
  // Where an Open button goes (build 2839): a Settings tab, the grouped statement-line review, or the area that holds the setting.
  const AREA_NAMES={projects:NAV_NAMES.projects,clients:NAV_NAMES.clients,documents:NAV_NAMES.documents,audit:NAV_NAMES.audit};
@@ -517,11 +519,13 @@ export function createSuiteUI(ctx){
   const line=(id,title,purpose,{actions=openPage(id),state=settingsHub.state(CARD_HUB_KEY[id]),audience=''}={})=>settingsCard({id,title,purpose,audience,state,actions});
   const open=(action)=>button(action,'Open');
   const pieces=[
+   ['readinessCard',lead&&line('readinessCard',PAGE_TITLES.readinessCard,'What is ready, what is open, who looks after it and who approves it.'),'owner outstanding review checklist go live'],
    ['handlingFirmsCard',boss&&line('handlingFirmsCard',PAGE_TITLES.handlingFirmsCard,'Registered names, invoice prefixes and contact details.',{state:`<span class="badge">${firms.length} firm${firms.length===1?'':'s'}</span>`}),'company branch'],
    ['staffNamesCard',canSeeStaffNames(d().me)&&line('staffNamesCard',PAGE_TITLES.staffNamesCard,'Each person’s staff number, name and category. For Partners, and the Managers they allow.'),'people role login pcl who'],
    ['firmSizeCard',lead&&line('firmSizeCard','Firm size','How many practitioners each firm has. It decides whether the sole-practice rules apply.',{actions:'<button type="button" data-v3="categories" data-id="practice">Open</button>'}),'practice practitioners sole'],
    ['holidaysCard',boss&&line('holidaysCard',PAGE_TITLES.holidaysCard,'Days when task timers and alerts pause.'),'calendar gazette'],
    ['goLiveCard',goLive(),'start review timer'],
+   ['jobsCard',lead&&line('jobsCard',PAGE_TITLES.jobsCard,'Whether the work Nexus does by itself ran on time.'),'automatic cron background scheduler failed health'],
    ['policiesCard',lead&&line('policiesCard',PAGE_TITLES.policiesCard,'Assistant data entry, assignments, leave and security.',{state:pending?`<span class="badge warn">${pending} to sign</span>`:'<span class="badge ok">All signed</span>'}),'compliance sign'],
    ['clientStatusCard',lead&&line('clientStatusCard',PAGE_TITLES.clientStatusCard,'What a client needs before its card shows Healthy.'),'client status chart'],
    ['incomingRulesCard',lead&&line('incomingRulesCard','Incoming file rules','Who may accept a file, and how long a file may wait.',{actions:open('incoming-settings')}),'documents upload retention'],
@@ -540,7 +544,7 @@ export function createSuiteUI(ctx){
    ['appsChannelsCard',boss&&line('appsChannelsCard','Apps & Channels','WhatsApp, Facebook and Instagram accounts, and who may reply.',{actions:button('social-apps','Open')}),'messenger connect']
   ].map(([id,html,words])=>({id,tab:tabForCard(id),html:html||'',words}));
   settingsRowsNow=settingRows(pieces);
-  const screens={...pages,
+  const screens={...pages,readinessCard:()=>readiness.readiness(),jobsCard:()=>readiness.jobs(),
    handlingFirmsCard:()=>`<section class="card"><div class="section-head"><h2>Handling firms</h2><button data-new="firm">+ Add firm</button></div>${table(['Firm','Registered name','Invoice prefix','Action'],firms.map(f=>[esc(f.firm_code),esc(f.legal_name),esc(f.invoice_prefix||'INV/'+f.firm_code),button('firm','Edit details',f.firm_id)]))}</section>`,
    staffNamesCard:()=>staffNamesView({me:d().me,staff:d().staff||[],esc}),auditRulesCard:()=>auditRules.view(),taxRatesCard:()=>taxConfig.rates(),billingSettingsCard:()=>office.settingsPage(),
    staffRatesCard:()=>`<section class="card"><div class="section-head"><h2>Staff cost and billing rates</h2>${button('staff-rate','+ Add rate period')}</div>${table(['Staff','Effective dates','Cost / hour','Billable / hour'],s().staff_rates.map(r=>[esc(staffName(r.staff_id)),`${shortDate(r.effective_from)} – ${shortDate(r.effective_to)}`,money(r.cost_rate),money(r.billable_rate)]))}</section>`};
@@ -1210,7 +1214,7 @@ export function createSuiteUI(ctx){
   if(await accounts.handle(action,id,b))return;
   if(await office.handle(action,id,b))return;
   if(await paymentRefs.handle(action,id))return;
-  if(await frame.handle(action,id))return;if(await myApprovals.handle(action,id)){if(action==='ap-approve-selected'&&myApprovals.approved()){settingsHub.refresh();ctx.render();}return;}if(await ownerMatrix.handle(action,id))return;if(await stmtReview.handle(action,id))return;if(action==='settings-tab'){setSettingsTab(id);ctx.render();return;}if(action==='settings-item'){setSettingsTab(tabForCard(id),id);ctx.render();return;}if(action==='settings-elsewhere'){const x=ELSEWHERE[Number(id)];if(x)await openSection(x.go,x);return;}if(action==='finance-tab'){financeTab=id;paymentTab='Receipts';ctx.render();return;}if(action==='comms-tab'){commsTab=id;ctx.render();return;}if(action==='hr-tab'&&Object.hasOwn(peopleTabs,id)){timeTab=id;peopleTab='';ctx.render();return;}
+  if(await frame.handle(action,id))return;if(await myApprovals.handle(action,id)){if(action==='ap-approve-selected'&&myApprovals.approved()){settingsHub.refresh();ctx.render();}return;}if(await ownerMatrix.handle(action,id))return;if(await readiness.handle(action,id))return;if(await stmtReview.handle(action,id))return;if(action==='settings-tab'){setSettingsTab(id);ctx.render();return;}if(action==='settings-item'){setSettingsTab(tabForCard(id),id);ctx.render();return;}if(action==='settings-elsewhere'){const x=ELSEWHERE[Number(id)];if(x)await openSection(x.go,x);return;}if(action==='finance-tab'){financeTab=id;paymentTab='Receipts';ctx.render();return;}if(action==='comms-tab'){commsTab=id;ctx.render();return;}if(action==='hr-tab'&&Object.hasOwn(peopleTabs,id)){timeTab=id;peopleTab='';ctx.render();return;}
   if(action==='remove-invoice-line'){invoiceForm.removeLine(b.closest('[data-invoice-line]'));return;}
   if(action==='add-unbilled-costs'){
    const {client_id}=invoiceForm.head();if(!client_id){notice('Choose the project or client first.');return;}

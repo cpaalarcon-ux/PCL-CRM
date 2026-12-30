@@ -1,5 +1,5 @@
 import {fail,uuid,text,choice,date,revision} from './validation.mjs';
-import {nextProcedureStage,profiles} from './procedure-rules.mjs';
+import {nextProcedureStage,profiles,approvalSteps,isAnnual} from './procedure-rules.mjs';
 import {prefilingOpen} from './prefiling-actions.ts';
 import {ANNUAL} from './prefiling-rules.mjs';
 const one=(r:any[])=>{if(!r.length)fail(403,'This task or procedure is unavailable.');return r[0];};
@@ -8,7 +8,8 @@ const day=(v:any)=>v instanceof Date?v.toISOString().slice(0,10):String(v||'').s
 export async function procedureAction(tx:any,a:any,p:any,taxAction:any){
  if(!['procedure_read','procedure_action'].includes(p.action))return undefined;
  const t=one(await tx`select * from erp_private.tasks where task_id=${uuid(p.task_id)} and deleted_at is null`),project=one(await tx`select * from erp_private.projects where project_id=${t.project_id} and deleted_at is null`),w=one(await tx`select * from erp_private.task_procedures where task_id=${t.task_id} for update`);
- if(p.action==='procedure_read')return {waiting:a.category_code==='INTERN'?null:(await tx`select * from erp_private.task_linked_waiting(${t.task_id}::uuid)`)[0]||null,filing:a.category_code==='INTERN'?null:(await tx`select * from erp_private.tax_filings where case_id=${w.case_id}`)[0]||null,record:a.category_code==='INTERN'?{...w,contact_id:null,approval_document_id:null,filing_document_id:null,payment_document_id:null,details:{query:w.profile==='Supporting task'?w.details.query:null}}:w,events:await tx`select * from erp_private.procedure_events where task_id=${t.task_id} order by created_at desc limit 100`};
+ const annual=isAnnual(t.period_start&&day(t.period_start),t.period_end&&day(t.period_end));
+ if(p.action==='procedure_read')return {approval:approvalSteps(t.period_start&&day(t.period_start),t.period_end&&day(t.period_end),w.profile),waiting:a.category_code==='INTERN'?null:(await tx`select * from erp_private.task_linked_waiting(${t.task_id}::uuid)`)[0]||null,filing:a.category_code==='INTERN'?null:(await tx`select * from erp_private.tax_filings where case_id=${w.case_id}`)[0]||null,record:a.category_code==='INTERN'?{...w,contact_id:null,approval_document_id:null,filing_document_id:null,payment_document_id:null,details:{query:w.profile==='Supporting task'?w.details.query:null}}:w,events:await tx`select * from erp_private.procedure_events where task_id=${t.task_id} order by created_at desc limit 100`};
  if(a.category_code==='INTERN'&&(w.profile!=='Supporting task'||p.operation==='setup'))fail(403,'A staff preparer must handle client approvals and filing.');
  if(String(w.revision)!==revision(p.revision))fail(409,'This workflow changed. Refresh the task workspace first.');
  if(['Completed','Cancelled'].includes(t.status)||w.stage==='Closed')fail(400,'Closed or cancelled work cannot change.');
@@ -21,7 +22,8 @@ export async function procedureAction(tx:any,a:any,p:any,taxAction:any){
   const profile=choice(p.profile,profiles);if(profile!==w.profile&&!editor)fail(403,'A Supervisor or Manager must change the service procedure.');
   const reviewer=p.reviewer_id?uuid(p.reviewer_id):null;if(profile!=='Supporting task'){
    if(!reviewer||reviewer===t.assigned_to)fail(400,'Choose another Supervisor, Manager or Partner.');
-   one(await tx`select staff_id from erp_private.assignment_candidates() where staff_id=${reviewer} and firm_id=${project.handling_firm_id} and category_code in('PARTNER','MANAGER','SUPERVISOR')`);
+   const r=one(await tx`select staff_id,category_code from erp_private.assignment_candidates() where staff_id=${reviewer} and firm_id=${project.handling_firm_id} and category_code in('PARTNER','MANAGER','SUPERVISOR')`);
+   if(annual&&r.category_code==='SUPERVISOR')fail(400,'Annual work is checked by a Manager or Partner. Choose one as the reviewer.');
   }
   const cid=p.case_id?uuid(p.case_id):null;if(profile==='Tax filing'){if(!project.service_code.startsWith('TAX-'))fail(400,'Use a tax engagement for a statutory tax filing.');if(!cid)fail(400,'Link this period’s tax computation.');one(await tx`select case_id from erp_private.tax_cases where case_id=${cid} and project_id=${t.project_id} and deleted_at is null`);}else if(cid)fail(400,'Only a tax filing procedure links a tax computation.');
   const contact=p.contact_id?uuid(p.contact_id):null;if(contact)one(await tx`select contact_id from erp_private.client_contacts where contact_id=${contact} and client_id=${project.client_id} and deleted_at is null`);
@@ -31,11 +33,13 @@ export async function procedureAction(tx:any,a:any,p:any,taxAction:any){
   details={...details,protocol,protocol_note:text(p.protocol_note||'',2000,false),authority_reference:text(p.authority_reference||'',1000,false),cutoff_on:cutoff,statutory_due_on:statutory,requested_on:requested,received_on:received,setup_note:note};
   await tx`update erp_private.task_procedures set profile=${profile},case_id=${cid},reviewer_id=${reviewer},contact_id=${contact},details=${tx.json(details)} where task_id=${t.task_id}`;
  }else{
+  if(annual&&['approve','return'].includes(op)&&!manager)fail(403,'Annual work is checked by a Manager or Partner.');
   target=nextProcedureStage(w,op,a,t.assigned_to);
   const evidence=async(value:any,pdf=false)=>{const id=uuid(value),d=one(await tx`select * from erp_private.documents where document_id=${id} and project_id=${t.project_id} and client_id=${project.client_id} and handling_firm_id=${project.handling_firm_id} and deleted_at is null`);if(pdf&&d.mime_type!=='application/pdf')fail(400,'Save the written approval or acknowledgment as PDF evidence.');if(!d.is_locked)await tx`update erp_private.documents set is_locked=true where document_id=${id}`;return id;};
   const c=w.case_id?(await tx`select * from erp_private.tax_cases where case_id=${w.case_id} and project_id=${t.project_id} for update`)[0]:null;
   if(op==='submit'){
    if(!w.reviewer_id||w.reviewer_id===a.staff_id)fail(400,'Choose an independent reviewer first.');
+   if(annual&&(await tx`select 1 from erp_private.assignment_candidates() where staff_id=${w.reviewer_id} and category_code='SUPERVISOR'`).length)fail(400,'Annual work is checked by a Manager or Partner. Choose one as the reviewer under Set up work procedure.');
    if(t.requires_document&&!one(await tx`select exists(select 1 from erp_private.documents where task_id=${t.task_id} and deleted_at is null) ok`).ok)fail(400,'Upload the required task documents.');
    if(!details.received_on)fail(400,'Record when the agreed client records were received.');
    if(w.profile==='Tax filing'){if(!c)fail(400,'Link the correct tax computation.');if(['Draft','Returned'].includes(c.status))await taxAction(tx,a,{action:'tax_submit',case_id:c.case_id,revision:c.revision});else if(!['Submitted','Locked'].includes(c.status))fail(400,'Choose a draft or submitted tax period.');}
