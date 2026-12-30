@@ -27,6 +27,10 @@ test('an Assistant sees unassigned work and asks for it; nothing is taken at onc
  assert.deepEqual(m.calls.at(-1),{action:'work_pull_request',task_id:'t1',note:'I know them'});
  await m.click('[data-wk="how"][data-id="t1"]');assert.match(m.modals.at(-1).html,/&#60;b&#62;all/,'instructions are shown as text');
 });
+test('people show as one name and the staff number',async()=>{
+ const m=mount('MANAGER',()=>({cards:[card(1,{assigned_to:'s1',assignee_name:'Esther Fictional',reviewer_id:'s2',reviewer_name:'Reviewer One'})],total:1,staff:[{staff_id:'s1',full_name:'Esther Fictional',staff_number:'PCL9002'}]}));m.paint();await m.wait();
+ assert.match(m.doc.querySelector('.wk-card').textContent,/WithEsther · PCL9002/);assert.match(m.doc.querySelector('.wk-card').textContent,/Reviewer One/);
+});
 test('a leader reassigns with a reason and sees leave; requests are approved from Approvals',async()=>{
  const m=mount('MANAGER',tab=>tab==='team'?{cards:[card(1,{assignee_name:'Assistant One',overdue:true,can_reassign:true,status:'Blocked',held_reason:'No statements'})],total:1}:tab==='approvals'?{requests:[{request_id:'q1',task_name:'Bank capture',client_name:'Fictional Ltd',requester_name:'Assistant Two',open_tasks:3,on_leave:true}]}:{});
  m.paint();await m.wait();await m.click('[data-wk-tab="queue"]');assert.equal(m.calls.at(-1).tab,'team');
