@@ -1,10 +1,13 @@
 // The top menu (30 Dec 2026): Home and the four headings of SIDEBAR_SECTIONS across the top, each opening the list of its pages, as on the KRA portal.
 // The left menu then shows only the heading that is open. Under 769px the top menu is hidden and the drawer holds every heading, as before.
 // This file only draws and opens lists; each link is a button or address the workspace already handles.
-export function topMenuHtml(home,sections,{esc}){
+// The staff number (the PCL number used to sign in) is the only thing the pages show about who is signed in; no name or category.
+export const staffNumber=me=>String(me?.login_id||'').toUpperCase();
+export const staffNumberHtml=(me,esc)=>staffNumber(me)?`<span class="staff-number"><span class="sr-only">Signed in with staff number </span>${esc(staffNumber(me))}</span>`:'';
+export function topMenuHtml(home,sections,{esc,me}){
  const link=x=>`<li>${x.html}</li>`;
  return `<span class="top-brand"><img src="assets/pcl-nexus-icon-128.png" width="30" height="30" alt=""><b>PCL Nexus</b></span>${home}${sections.filter(s=>s.links.length).map((s,i)=>
-  `<div class="top-group"><button type="button" class="top-item" data-top-menu="${i}" aria-expanded="false" aria-controls="top-list-${i}"${s.current?' aria-current="true"':''}>${esc(s.title)}${s.badge||''}<span class="top-caret" aria-hidden="true">▾</span></button><ul class="top-list" id="top-list-${i}" aria-label="${esc(s.title)}" hidden>${s.links.map(link).join('')}</ul></div>`).join('')}`;
+  `<div class="top-group"><button type="button" class="top-item" data-top-menu="${i}" aria-expanded="false" aria-controls="top-list-${i}"${s.current?' aria-current="true"':''}>${esc(s.title)}${s.badge||''}<span class="top-caret" aria-hidden="true">▾</span></button><ul class="top-list" id="top-list-${i}" aria-label="${esc(s.title)}" hidden>${s.links.map(link).join('')}</ul></div>`).join('')}${staffNumberHtml(me,esc)}`;
 }
 const buttons=nav=>[...nav.querySelectorAll('[data-top-menu]')],listOf=(nav,b)=>nav.querySelector('#'+b.getAttribute('aria-controls'));
 export function closeTopMenu(nav,except=null){

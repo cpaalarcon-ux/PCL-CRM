@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import {JSDOM} from 'jsdom';
-import {topMenuHtml,paintTopMenu,bindTopMenu,closeTopMenu,clientStripHtml} from '../staff-top-menu.mjs';
+import {topMenuHtml,paintTopMenu,bindTopMenu,closeTopMenu,clientStripHtml,staffNumberHtml} from '../staff-top-menu.mjs';
 import {SIDEBAR_SECTIONS} from '../staff-nav.mjs';
 const rd=f=>fs.readFileSync(new URL('../'+f,import.meta.url),'utf8'),esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const links=(...names)=>names.map(n=>({html:`<button type="button" data-view="${n}">${n}</button>`}));
@@ -42,4 +42,13 @@ test('both first page and full workspace draw the top menu from the approved hea
  const app=rd('staff-pilot.mjs'),landing=rd('staff-pilot-landing.mjs');
  for(const code of [app,landing]){assert.match(code,/paintTopMenu\(\$\('#topNav'\)/);assert.match(code,/bindTopMenu\(\$\('#topNav'\)\)/);}
  assert.match(app,/category_code==='INTERN'\?null:workspaceContext/);
+});
+
+test('the staff number ends the top bar, and no page names the person signed in or their category',()=>{
+ const me={full_name:'Asha Example',category_code:'ASSISTANT',login_id:'pcl0099'},html=topMenuHtml('',[{title:'Clients',links:links('clients')}],{esc,me});
+ assert.match(html,/PCL0099<\/span>$/);assert.doesNotMatch(html,/Asha|Assistant/i);assert.equal(staffNumberHtml({},esc),'');
+ for(const f of ['staff-pilot.mjs','staff-pilot-landing.mjs']){const t=rd(f);
+  assert.match(t,/#account'\)\.innerHTML=`\$\{staffNumberHtml\((data\.)?me,esc\)\}<button/,f+' shows the number beside Sign out on a phone');
+  assert.doesNotMatch(t,/roleLabel|homeIdentity|esc\((data\.)?me\.full_name\)/,f);}
+ assert.doesNotMatch(rd('staff-pilot.html'),/roleLabel/);
 });

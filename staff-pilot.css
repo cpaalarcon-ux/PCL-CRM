@@ -1056,14 +1056,12 @@ body[data-page=projects] .workspace-context strong,body[data-page=clientfile] .w
 .followup-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between}
 /* Set-up tools read as lists of links, like the front page of a section. */
 .client-tools-grid{padding:0}.client-tools-grid .actions{display:grid;gap:0}.client-tools-grid .actions button{width:100%;min-height:40px;padding:8px 4px;border:0;border-top:1px solid var(--line);border-radius:0;background:none;color:var(--green);font-weight:600;box-shadow:none}.client-tools-grid .actions button:hover{text-decoration:underline}
-.workspace-topbar .workspace-search{min-width:300px}.workspace-topbar .firm-picker{flex:0 1 210px;font-size:0;gap:0}.workspace-topbar .firm-picker select{font-size:13px}.workspace-topbar .header-tools{flex:0 0 auto;flex-wrap:nowrap;gap:8px}.workspace-topbar #account>span{max-width:130px;overflow:hidden;text-overflow:ellipsis}
-@media(max-width:1500px){.workspace-topbar{gap:8px;padding-inline:20px}.workspace-topbar .workspace-search{min-width:160px}.workspace-topbar .firm-picker{flex:0 1 150px;min-width:110px}.workspace-topbar #account>span{max-width:90px}}
-@media(max-width:1360px){.workspace-topbar #account>span{display:none}}
+.workspace-topbar .workspace-search{min-width:300px}.workspace-topbar .firm-picker{flex:0 1 210px;font-size:0;gap:0}.workspace-topbar .firm-picker select{font-size:13px}.workspace-topbar .header-tools{flex:0 0 auto;flex-wrap:nowrap;gap:8px}
+@media(max-width:1500px){.workspace-topbar{gap:8px;padding-inline:20px}.workspace-topbar .workspace-search{min-width:160px}.workspace-topbar .firm-picker{flex:0 1 150px;min-width:110px}}
 @media(max-width:1240px){.workspace-topbar{flex-wrap:wrap}.workspace-topbar .header-tools{flex:0 1 auto;flex-wrap:wrap}}
 @media(max-width:760px){.workspace-topbar .workspace-search{min-width:0}.workspace-breadcrumb#crumbs{margin-right:0;flex-wrap:wrap}.detail-return{margin-top:0;justify-content:flex-start}.detail-return.stuck .workspace-header{order:0}}
 .pcl-tab{flex:0 0 auto}.workspace-topbar .search-all{width:40px;padding:0;font-size:20px;line-height:1}
 .release-bar{position:fixed;z-index:60;right:18px;bottom:18px;display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;max-width:min(560px,calc(100vw - 36px));padding:12px 16px;border:1px solid var(--line);border-left:4px solid var(--green);border-radius:10px;background:#fff;box-shadow:0 10px 30px rgba(15,23,42,.22)}.release-bar p{flex:1 1 240px;margin:0}
-@media(max-width:760px){.workspace-topbar #account>span{display:none}}
 
 .record-facts strong small{display:block;font-size:.78em;font-weight:400;text-transform:none;letter-spacing:0;color:var(--muted)}#editor .form-grid>#receiptInvoices,#editor .form-grid>#receiptDuplicate,#editor .form-grid>#monthCheck{min-width:0}#editor .form-grid:has(>#monthCheck)>button[type=submit]{position:static;box-shadow:none}td button[data-suite^=acct-]+button{margin-left:6px}.overdue-text{color:var(--red)}
 
@@ -1093,11 +1091,6 @@ body[data-page=projects] .workspace-context strong,body[data-page=clientfile] .w
 .tool-page .filters,.tool-page .actions,.tool-page [data-timeline-search]{align-items:flex-end}.tool-page .filters>button,.tool-page .actions>button,.tool-page [data-timeline-search]>button{flex:0 0 auto;align-self:flex-end}
 /* Installed app on a phone: open straight at the sign-in form. */
 @media(display-mode:standalone) and (max-width:768px){.login-intro{display:none}}
-/* Home: name, category and staff number of the person signed in. */
-.home-identity{margin:0 0 12px;padding:12px 14px}.home-identity dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:0}.home-identity dt{color:var(--muted);font-size:12px}.home-identity dd{margin:2px 0 0;font-weight:700;overflow-wrap:anywhere}
-/* The line under the page title says the same thing, so it steps aside on Home. */
-#workspace:has(.home-identity) #roleLabel{display:none}
-@media(max-width:600px){.home-identity dl{grid-template-columns:1fr;gap:8px}}
 
 .bf-steps{list-style:none;padding:0;display:grid;gap:12px}.bf-steps>li{margin:0}#bfPane{display:grid;gap:16px}#bfPane>*{min-width:0;margin:0}
 #bfPane li>small,#bfPane .page-alert small{display:block}
@@ -1146,3 +1139,9 @@ body.workspace-active{display:flex;flex-direction:column;height:100dvh;overflow:
 /* The only mark that tells the test system from live Nexus. The build takes data-test-site off the live page. */
 html[data-test-site] :is(.top-brand,.brand,.sidebar-brand strong)::after{content:'Test';margin-left:8px;padding:2px 7px;border-radius:999px;background:var(--gold);color:#1f2937;font-size:11px;font-weight:700;line-height:1.4}
 @media(max-width:768px){html[data-test-site] .workspace-topbar-start::after{content:'Test';align-self:center;padding:2px 7px;border-radius:999px;background:var(--gold);color:#1f2937;font-size:11px;font-weight:700}}
+
+/* Staff number: far right of the top menu. Under 769px, where the top menu is hidden, it stands beside Sign out. */
+.staff-number{font-size:13px;font-weight:700;white-space:nowrap}
+@media(min-width:769px){.top-menu .staff-number{align-self:center;margin-left:auto;padding-left:16px;letter-spacing:.02em}#account .staff-number{display:none}}
+@media(min-width:769px) and (max-width:960px){.top-menu .top-item{padding:0 10px}.top-brand{margin-right:8px}.top-brand b{display:none}}
+.top-menu>*{flex-shrink:0}
