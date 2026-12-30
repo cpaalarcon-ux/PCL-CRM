@@ -116,6 +116,7 @@ export const TOOL_PAGES=Object.freeze({
  'client-timeline':{views:['communications','documents'],title:'Client timeline',roles:LEADERS,parent:'timeline',item:true,open:['suite','incoming-timeline']},
  'internal-codes':{views:['tax'],title:'Internal codes (iTax)',roles:LEAD_AND_ASSISTANT,open:['suite','internal-codes-open']},
  'setup-tasks':{views:['clients'],title:'Set-up to-do list',roles:LEAD_AND_ASSISTANT,open:['v3','setup-tasks']},
+ contacts:{views:['clients'],title:'Contacts',roles:LEAD_AND_ASSISTANT,open:['suite','contacts-open']},
  onboarding:{views:['clients'],title:'Onboarding queue',roles:TOP_ROLES,open:['v3','onboarding-run']},
  forensic:{views:['audit'],title:'Forensic files',roles:LEAD_AND_ASSISTANT,open:['suite','forensic-open']},
  'forensic-file':{views:['audit'],title:'Forensic file',roles:LEAD_AND_ASSISTANT,parent:'forensic',item:true,open:['suite','forensic-case']},

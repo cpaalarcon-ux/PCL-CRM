@@ -391,7 +391,7 @@ export async function readCommunicationPage(tx:any, {
   select t.*,t.created_at sort_date,t.ticket_id sort_id from erp_private.support_tickets t
   where t.deleted_at is null and (${projects===null} or t.project_id is null or t.project_id=any(${projects||[]}::uuid[]))
   and (${query}='' or position(lower(${query}) in lower(concat_ws(' ',t.ticket_number::text,t.subject,t.status,t.priority)))>0)`:tx`
-  select c.*,c.communication_date sort_date,c.communication_id sort_id from erp_private.communications c
+  select c.*,(select o.reference from erp_private.letters o where o.letter_id=c.letter_id) letter_reference,c.communication_date sort_date,c.communication_id sort_id from erp_private.communications c
   left join erp_private.clients cl using(client_id)
   where c.deleted_at is null and (${firm}::uuid is null or c.firm_id=${firm}::uuid)
   and (${register}<>'letters' or c.channel='Letter')

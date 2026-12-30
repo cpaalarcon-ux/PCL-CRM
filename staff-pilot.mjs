@@ -254,7 +254,7 @@ async function loadNow({waitForPresence=false,workspaceModules=[],backendRelease
   throw Object.assign(Error('Refresh to open the current workspace release.'),{code:'RELEASE_MISMATCH'});
  if(accessBlocked)return;if(!previous&&landingRoleHint&&next.me?.category_code!==landingRoleHint)throw Error('Your role changed. Refresh to open your authorised workspace.');if(previous?.access_context&&releaseOnlyChange({...previous.access_context,scope_stamp:'any'},{...next.access_context,scope_stamp:'any'})){announceRelease(true);return;}if(previous?.access_context&&!sameAccessIdentity(previous.access_context,next.access_context)){lockWorkspaceAccess();return;}data=next;documentPage=null;if(data.access_context)void clearOwnedWorkspaceCaches(data.access_context.build);sectionLoadedAt=new Map([...(data.workspace_modules||[]),...(data.workspace_sections||[])].map(key=>[key,Date.now()]));registerExtras.clear();clientProfileRequest=null;syncViewStaff();clientPage=null;clientMappingReadiness=null;clientMappingReadinessRequest=null;document.body.classList.add('workspace-active');$('#signin').hidden=true;$('#workspace').hidden=false;$('#account').innerHTML=`${staffNumberHtml(data.me,esc)}<button id="logout">Sign out</button>`;$('#logout').onclick=()=>presence.requestLogout();bindGlobalMessenger(messengerContext,canArea('communications')&&canUseAction(data.me.restricted_rights,{action:'discussion_list'}));
  $('#greeting').textContent='My workspace';
- $('#firmFilter').innerHTML=options(data.firms.map(x=>[x.firm_id,x.firm_code+' · '+x.legal_name]),firm,'All authorised firms');
+ $('#firmFilter').innerHTML=options(data.firms.map(x=>[x.firm_id,x.firm_code+' · '+x.legal_name]),firm,'All firms');
  $('.firm-picker').hidden=data.me.category_code==='INTERN';
  const reference=activeWorkspaceHash===null?communicationReference(location.hash):null;
  if(reference)writeWorkspaceAddress('#view=communications',true,0);
@@ -710,14 +710,14 @@ async function ensureCardFacts(ids){
  if(!isLeader()||!ids.length||cardFacts.busy)return;
  const key=ids.slice().sort().join(',');
  if(cardFacts.key===key&&Date.now()-cardFacts.at<60000)return;
- cardFacts.busy=true;if(cardFacts.key!==key)workReadyLoaded=false;
+ cardFacts.busy=true;if(cardFacts.key!==key)workReadyLoaded=workReadyFailed=false;
  try{
   const list=ids.slice(0,500),f=await request({action:'client_card_flags',client_ids:list});let w=new Map();
   if(['PARTNER','MANAGER'].includes(data.me.category_code)&&canArea('billing_wip')){try{const r=await request({action:'client_card_wip',client_ids:list});w=new Map(r.rows.map(x=>[x.client_id,x]));}catch{/* the cards simply show no WIP */}}
   try{const r=await request({action:'client_work_ready',client_ids:list});workReady=new Map(r.rows.map(x=>[x.client_id,x]));workReadyChart=!!r.require_chart;workReadyLoaded=true;workReadyFailed=false;}catch{workReadyFailed=true;/* the cards fall back to the five-step rule */}
   cardFlags=new Map(f.rows.map(r=>[r.client_id,r]));cardWip=w;cardFacts.key=key;cardFacts.at=Date.now();
   if(view==='clients')repaintClientCards();else if(view==='clientfile')render();
- }catch{cardFacts.key=key;cardFacts.at=Date.now();}
+ }catch{cardFacts.key=key;cardFacts.at=Date.now();workReadyFailed=true;/* the main buttons wait for this answer, so let them go */if(view==='clients')repaintClientCards();}
  finally{cardFacts.busy=false;}
 }
 function clients(){
@@ -1588,7 +1588,7 @@ let teamUI=null,holidaysUI=null,metricsUI=null,holidayRouteLoad=null;
 const bell=createBell({esc,request,notice,shortDate,load,openTask:id=>navigateWorkspace('task',id),data:()=>data});
 let leads=null,audit=null,auditActor=null;
 const areaLoader=createAreaLoader({
- leads:()=>import('./staff-leads.mjs?v=20261205-leads-staff&intake=1&lead-archive=1&lead-qualification=1&lead-documents=1&front=20261229'),
+ leads:()=>import('./staff-leads.mjs?v=20261205-leads-staff&intake=1&lead-archive=1&lead-qualification=1&lead-documents=1&front=20261229&log=1'),
  audit:()=>import('./staff-audit.mjs?v=20261110-taxrole-v3&rev=20261119-nav&vault=20261130-v2&front=20261229'),
  team:()=>import('./staff-team.mjs?v=20261122-workload-v1&people=1'),
  metrics:()=>import('./staff-metrics.mjs?v=20261109-hol-v1'),
@@ -1610,7 +1610,7 @@ async function prepareAreaCode(area,tab){
  if(area==='leads'&&!leads){
   const {createLeadsUI}=await areaLoader.load(area);
   if(!data||!canOpenWorkspace(area))return;
-  leads??=createLeadsUI({esc,field,select,form,modal,request,notice,badge,shortDate,firmName,clientName,today,data:()=>data,firm:()=>firm,view:()=>view,readPage:readLeadPage,canConvert:()=>isLeader(),canEdit:()=>data&&data.me.category_code!=='ASSISTANT',render});
+  leads??=createLeadsUI({esc,field,select,form,modal,request,notice,badge,shortDate,firmName,clientName,today,data:()=>data,firm:()=>firm,view:()=>view,readPage:readLeadPage,canConvert:()=>isLeader(),canEdit:()=>data&&data.me.category_code!=='ASSISTANT',canLog:()=>!!data&&canUseAction(data.me.restricted_rights,{action:'party_log_list'}),render});
  }
  if(area==='audit'&&(!audit||auditActor!==data?.me.staff_id)){
   const {createAuditUI}=await areaLoader.load(area);

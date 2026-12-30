@@ -48,6 +48,8 @@ const PREFIX_AREAS=[
   [/^tax_instalment_plan_read$/, 'projects'],
   [/^tax_payment(?:s_read|_link|_unlink)$/, 'projects'],
   [/^flag_/, 'clients'],
+  [/^contact_index_/, 'clients'],
+  [/^party_log_/, 'communications'],
   [/^year_end_/, 'clients'],
   [/^setup_import_/, 'clients'],
   [/^letter_ref_/, 'clients'],
