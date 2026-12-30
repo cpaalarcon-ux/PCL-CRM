@@ -26,7 +26,7 @@ function mount(role,{initialProject,request}={}){
  const ui=createWorkspaceUI(ctx);
  if(initialProject)ui.selectProject(initialProject);
  ctx.render();
- if(!initialProject&&role!=='INTERN'){const sel=$('#content [name=project]');sel.innerHTML='<option value="p1">x</option>';sel.value='p1';sel.onchange({target:sel});}
+ if(!initialProject&&role!=='INTERN'){ui.selectProject('p1');ctx.render();}
  return {ui,ctx,calls,data};
 }
 test('an unavailable saved project link shows a scoped denial without loading the project register',async()=>{
@@ -61,7 +61,7 @@ test('the Completed chip lists closed tasks with prepared, reviewed and closed-b
  assert.ok(html.indexOf('Oct')<html.length,'grouped by period');
  document.querySelector('[data-v6="correction"][data-task="t-done"]').click();
  assert.equal($('#title').textContent,'Create task');assert.match($('#editorBody').innerHTML,/Correction · PAYE/);assert.match($('#editorBody').innerHTML,/audit-locked/);assert.match($('#editorBody').innerHTML,/t-done/,'the original task is referenced');
- assert.deepEqual(m.calls.filter(c=>!['project_hub_page','project_detail_read','task_types_list'].includes(c.action)),[],'nothing is changed on the original task (loading the project board is read-only)');
+ assert.deepEqual(m.calls.filter(c=>!['project_register','project_detail_read','task_types_list'].includes(c.action)),[],'nothing is changed on the original task (loading the project register is read-only)');
 });
 test('Overdue chip shows only late open work; switching back to Open restores the list',()=>{
  mount('SUPERVISOR');document.querySelector('[data-filter="Overdue"]').click();
