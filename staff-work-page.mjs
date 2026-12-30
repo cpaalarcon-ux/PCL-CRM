@@ -4,13 +4,13 @@
 import {pageFrame} from './staff-page-frame.mjs?v=20261227-r3';
 const TABS=[['mine','My work'],['queue','Work Queue'],['approvals','Approvals'],['projects','Projects']];
 const HELP={title:'How the Work page runs',steps:['My work lists what you hold or review, earliest due date first.','Work Queue holds the team\'s work and, under Unassigned, work nobody holds yet. An Assistant asks to take it, and a Supervisor, Manager or Partner approves.',
- 'Supervisors, Managers and Partners reassign work or leave it unassigned with a reason, which stays in the task history.','Projects holds the engagements, schedules and period work.'],note:'The client icon shows what to know before starting. The document icon shows the task instructions.'};
+ 'Supervisors, Managers and Partners reassign work or leave it unassigned with a reason, which stays in the task history.','Escalations lists every question somebody raised for a decision, with the time to answer by. The task itself never moves.','Under Approvals, each stage shows where reviewed work stands. The person who closes work neither prepared nor reviewed it.','Projects holds the engagements, schedules and period work.'],note:'The client icon shows what to know before starting. The document icon shows the task instructions.'};
 const LEADS=['PARTNER','MANAGER','SUPERVISOR'];
 const MONTHS=['January','February','March','April','May','June','July','August','September','October','November','December'];
 export const workTabs=role=>role==='INTERN'?TABS.slice(-1):TABS.filter(([k])=>LEADS.includes(role)||k!=='approvals');
-// The lists inside Work Queue. Each keeps its own address (tab=team, tab=unassigned), so earlier links still open the same list.
-export const queueLists=role=>role==='INTERN'?[]:LEADS.includes(role)?[['team','Team'],['unassigned','Unassigned']]:[['unassigned','Unassigned']];
-const tabFor=list=>['team','unassigned'].includes(list)?'queue':list;
+// The lists inside Work Queue. Each keeps its own address (tab=team, tab=unassigned, tab=escalations), so earlier links still open the same list.
+export const queueLists=role=>role==='INTERN'?[]:[...LEADS.includes(role)?[['team','Team']]:[],['unassigned','Unassigned'],['escalations','Escalations']];
+const tabFor=list=>['team','unassigned','escalations'].includes(list)?'queue':list;
 const iso=v=>v?String(v).slice(0,10):'';
 export function periodText(from,to){
  const a=iso(from),b=iso(to);if(!a)return '';
@@ -18,16 +18,22 @@ export function periodText(from,to){
  const last=new Date(Date.UTC(Number(a.slice(0,4)),Number(a.slice(5,7)),0)).toISOString().slice(0,10);
  return a.endsWith('-01')&&b===last?`${MONTHS[Number(a.slice(5,7))-1]} ${a.slice(0,4)}`:`${day(a)}${b&&b!==a?` to ${day(b)}`:''} ${(b||a).slice(0,4)}`;
 }
+// The stages under Approvals. The first list is everything waiting for this person, with the requests to take work.
+export const STAGES=[['','All to review'],['check','To check'],['returned','Returned'],['client','With the client'],['closure','To close'],['closed','Closed, last 30 days']];
 export const dueDay=v=>v?new Intl.DateTimeFormat('en-GB',{timeZone:'Africa/Nairobi',day:'numeric',month:'short',year:'numeric'}).format(new Date(v)):'No due date';
 export function createWorkPageUI(ctx){
- const {esc,request,notice,modal,form,render,me,snapshot,openTask,document:doc=globalThis.document}=ctx;
+ const {esc,request,notice,modal,form,render,me,snapshot,openTask,escalations=null,document:doc=globalThis.document}=ctx;
  const blank=()=>({search:'',staff_id:'',due_before:'',service:''});
- let st={tab:'mine',filters:blank(),offset:0,read:null,key:'',busy:false,error:''},seen=null,ticket=0;
+ let st={tab:'mine',stage:'',staged:null,filters:blank(),offset:0,read:null,key:'',busy:false,error:''},seen=null,ticket=0;
  const lead=()=>LEADS.includes(me().category_code);
- const keyNow=()=>JSON.stringify([st.tab,st.filters,st.offset]);
+ const keyNow=()=>JSON.stringify([st.tab,st.filters,st.offset,st.stage]);
  const btn=(act,id,label,cls='')=>`<button type="button"${cls?` class="${cls}"`:''} data-wk="${act}" data-id="${esc(id)}">${esc(label)}</button>`;
  async function load(){
   const mine=++ticket,key=keyNow();st.key=key;st.busy=true;st.error='';
+  if(st.tab==='approvals'&&st.stage){
+   try{const r=await request({action:'work_review_stage',stage:st.stage});if(mine!==ticket)return;st.staged=r;}catch(e){if(mine!==ticket)return;st.staged=null;st.error=e.message||'The review list could not be loaded.';}
+   st.busy=false;return render();
+  }
   try{const r=await request({action:'work_read',tab:st.tab,...st.filters,offset:st.offset});if(mine!==ticket)return;st.read=r;}
   catch(e){if(mine!==ticket)return;st.read=null;st.error=e.message||'The work list could not be loaded.';}
   st.busy=false;render();
@@ -55,7 +61,20 @@ export function createWorkPageUI(ctx){
    <label>Service<select name="service">${opt('','All services',f.service)}${(r?.services||[]).map(s=>opt(s.service_code,s.service_name,f.service)).join('')}</select></label>
    <label>Due by<input type="date" name="due_before" value="${esc(f.due_before)}"></label><button type="submit">Filter</button>${Object.values(f).some(Boolean)?btn('clear','','Clear'):''}</form>`;
  }
+ const stageRow=c=>`<li class="wk-card${c.late||c.overdue?' late':''}"><div class="wk-main"><h3>${esc(c.task_name)}</h3><p>${esc(c.client_name)}${c.kra_pin?` <span class="muted">${esc(c.kra_pin)}</span>`:''}</p></div>
+  <dl><div><dt>Service</dt><dd>${esc(c.service_name||'')}</dd></div><div><dt>Period</dt><dd>${esc(periodText(c.period_start,c.period_end)||'Not set')}</dd></div><div><dt>Prepared by</dt><dd>${esc(c.assignee_name||'Nobody yet')}</dd></div><div><dt>Reviewer</dt><dd>${esc(c.reviewer_name||'Not named')}</dd></div><div><dt>${c.stage_group==='closed'?'Closed':'Due'}</dt><dd>${esc(dueDay(c.stage_group==='closed'?c.since:c.due_at))}${c.overdue?' <strong class="wk-late">Overdue</strong>':''}</dd></div>${c.stage_group==='closed'?'':`<div><dt>Waiting</dt><dd>${esc(Number(c.waiting_days||0))} working days${c.late?' <strong class="wk-late">Too long</strong>':''}</dd></div>`}</dl>
+  ${['check','closure'].includes(c.stage_group)&&!c.can_act?`<p class="page-alert wait">${c.stage_group==='closure'?'Another Manager or Partner closes this: someone who neither prepared nor reviewed it.':'Another reviewer checks this.'}</p>`:''}<div class="wk-actions">${btn('open',c.task_id,c.can_act?c.stage_group==='closure'?'Open and close':'Open and review':'Open',c.can_act?'primary':'')}</div></li>`;
+ const stageBar=()=>`<div class="wk-switch" role="group" aria-label="Review stage">${STAGES.map(([k,l])=>`<button type="button" class="chip${k===st.stage?' on':''}" aria-pressed="${k===st.stage}" data-wk-stage="${k}">${esc(l)}${k&&k!=='closed'&&st.staged?.counts?.[k]?`<span class="n">${esc(st.staged.counts[k])}</span>`:''}</button>`).join('')}</div>`;
  function pane(){
+  if(st.tab==='escalations')return escalations?escalations.pane():'';
+  return (st.tab==='approvals'?stageBar():'')+list();
+ }
+ function list(){
+  if(st.tab==='approvals'&&st.stage){
+   if(st.error)return `<p class="page-alert bad" role="alert">${esc(st.error)}</p>${btn('retry','','Try again')}`;
+   const s=st.staged?.stage===st.stage?st.staged:null;if(!s)return '<p class="muted" role="status">Loading work…</p>';
+   return s.cards.length?`<ul class="wk-list">${s.cards.map(stageRow).join('')}</ul>${Number(s.cards[0].total_count)>s.cards.length?`<p class="muted">The first ${s.cards.length} of ${esc(s.cards[0].total_count)} are shown.</p>`:''}`:'<p class="empty">Nothing is at this stage.</p>';
+  }
   const r=st.read&&st.read.tab===st.tab?st.read:null;
   if(st.error)return `<p class="page-alert bad" role="alert">${esc(st.error)}</p>${btn('retry','','Try again')}`;
   if(!r)return '<p class="muted" role="status">Loading work…</p>';
@@ -70,7 +89,7 @@ export function createWorkPageUI(ctx){
  function view({projects,actions=null}){
   const role=me().category_code,tabs=workTabs(role),lists=queueLists(role);if(!tabs.some(([k])=>k===tabFor(st.tab))||tabFor(st.tab)==='queue'&&!lists.some(([k])=>k===st.tab))st.tab=tabs[0][0];
   const active=tabFor(st.tab);const {primary=null,more=[],moreHtml=''}=actions?.(st.tab)||{};
-  if(st.tab!=='projects'&&(seen!==snapshot()||st.key!==keyNow())){seen=snapshot();void load();}
+  if(!['projects','escalations'].includes(st.tab)&&(seen!==snapshot()||st.key!==keyNow())){seen=snapshot();void load();}
   const counts=st.read?.counts||{},late=st.read&&st.read.tab===st.tab?st.read.cards.filter(c=>c.overdue).length:0;
   return `<section class="card" id="workPage">${pageFrame({title:'Projects & Tasks',help:HELP,esc,primary,more,moreHtml,
     alerts:late&&['mine','team'].includes(st.tab)?[{tone:'bad',text:`${late} ${late===1?'task on this list is':'tasks on this list are'} overdue.`}]:[],
@@ -112,10 +131,11 @@ export function createWorkPageUI(ctx){
  function setTab(tab){
   const role=me().category_code,lists=queueLists(role).map(([k])=>k);
   if(tab==='queue'||tab==='team'&&!lists.includes('team'))tab=lists.includes(st.tab)?st.tab:lists[0];
-  if(!tab||!workTabs(role).some(([k])=>k===tabFor(tab))||tab===st.tab)return false;st.tab=tab;st.filters=blank();st.offset=0;return true;}
+  if(!tab||!workTabs(role).some(([k])=>k===tabFor(tab))||tab===st.tab)return false;st.tab=tab;st.stage='';st.filters=blank();st.offset=0;return true;}
  doc?.addEventListener('click',e=>{
   const t=e.target.closest?.('[data-wk-tab]');if(t){if(setTab(t.dataset.wkTab)){render();doc.querySelector(`[data-wk-tab="${tabFor(st.tab)}"]`)?.focus();}return;}
   const l=e.target.closest?.('[data-wk-list]');if(l){if(setTab(l.dataset.wkList)){render();doc.querySelector(`[data-wk-list="${st.tab}"]`)?.focus();}return;}
+  const g=e.target.closest?.('[data-wk-stage]');if(g){st.stage=g.dataset.wkStage;render();doc.querySelector(`[data-wk-stage="${st.stage}"]`)?.focus();return;}
   const b=e.target.closest?.('#workPage [data-wk]');if(!b||b.disabled)return;
   b.disabled=true;Promise.resolve(act(b.dataset.wk,b.dataset.id)).catch(x=>notice(x.message||'That could not be opened.',true)).finally(()=>{b.disabled=false;});
  });

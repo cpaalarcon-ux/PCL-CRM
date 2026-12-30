@@ -20,7 +20,7 @@ test('tabs follow the role',()=>{
 });
 test('an Assistant sees unassigned work and asks for it; nothing is taken at once',async()=>{
  const m=mount('ASSISTANT',tab=>tab==='unassigned'?{cards:[card(1),card(2,{my_request:'r2'})],total:2,my_requests:[{status:'Declined',task_name:'Old task',decision_note:'Given to a colleague.'}]}:{});
- m.paint();await m.wait();await m.click('[data-wk-tab="queue"]');assert.equal(m.doc.querySelector('[data-wk-list]'),null,'an Assistant has only the Unassigned list');assert.equal(m.calls.at(-1).tab,'unassigned');
+ m.paint();await m.wait();await m.click('[data-wk-tab="queue"]');assert.deepEqual([...m.doc.querySelectorAll('[data-wk-list]')].map(b=>b.dataset.wkList),['unassigned','escalations'],'an Assistant has no Team list');assert.equal(m.calls.at(-1).tab,'unassigned');
  assert.match(m.doc.body.textContent,/P000000000A/);assert.match(m.doc.body.textContent,/Nobody yet/);assert.match(m.doc.body.textContent,/December 2026/);assert.match(m.doc.body.textContent,/Given to a colleague/);
  assert.equal(m.doc.querySelector('[data-wk="assign"]'),null);assert.ok(m.doc.querySelector('[data-wk="withdraw"][data-id="r2"]'));
  await m.click('[data-wk="ask"][data-id="t1"]');await m.modals[0].submit(new Map([['note','I know them']]));
@@ -47,4 +47,11 @@ test('Work Queue switches between Team and Unassigned, earlier addresses open th
  assert.match(m.doc.body.textContent,/Main team/);await m.click('[data-wk-tab="projects"]');assert.match(m.doc.body.textContent,/Main projects/);
  const a=mount('ASSISTANT',()=>({}));a.paint();await a.wait();a.ui.setTab('team');assert.equal(a.ui.tab(),'unassigned','an Assistant never asks for the Team list');
  const i=mount('INTERN',()=>({}));i.paint();assert.equal(i.ui.setTab('queue'),false);assert.equal(i.ui.tab(),'projects');
+});
+
+test('Approvals shows where reviewed work stands, and who may close it',async()=>{
+ const m=mount('MANAGER',()=>({}));const base=m.ui;m.paint();await m.wait();await m.click('[data-wk-tab="approvals"]');
+ assert.deepEqual([...m.doc.querySelectorAll('[data-wk-stage]')].map(b=>b.dataset.wkStage),['','check','returned','client','closure','closed']);
+ await m.click('[data-wk-stage="closure"]');assert.deepEqual(m.calls.at(-1),{action:'work_review_stage',stage:'closure'});assert.ok(base);
+ await m.click('[data-wk-tab="queue"]');await m.click('[data-wk-list="escalations"]');assert.equal(m.calls.at(-1).action,'work_read','the escalation list loads itself');
 });

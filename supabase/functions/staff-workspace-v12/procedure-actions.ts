@@ -8,7 +8,7 @@ const day=(v:any)=>v instanceof Date?v.toISOString().slice(0,10):String(v||'').s
 export async function procedureAction(tx:any,a:any,p:any,taxAction:any){
  if(!['procedure_read','procedure_action'].includes(p.action))return undefined;
  const t=one(await tx`select * from erp_private.tasks where task_id=${uuid(p.task_id)} and deleted_at is null`),project=one(await tx`select * from erp_private.projects where project_id=${t.project_id} and deleted_at is null`),w=one(await tx`select * from erp_private.task_procedures where task_id=${t.task_id} for update`);
- if(p.action==='procedure_read')return {filing:a.category_code==='INTERN'?null:(await tx`select * from erp_private.tax_filings where case_id=${w.case_id}`)[0]||null,record:a.category_code==='INTERN'?{...w,contact_id:null,approval_document_id:null,filing_document_id:null,payment_document_id:null,details:{query:w.profile==='Supporting task'?w.details.query:null}}:w,events:await tx`select * from erp_private.procedure_events where task_id=${t.task_id} order by created_at desc limit 100`};
+ if(p.action==='procedure_read')return {waiting:a.category_code==='INTERN'?null:(await tx`select * from erp_private.task_linked_waiting(${t.task_id}::uuid)`)[0]||null,filing:a.category_code==='INTERN'?null:(await tx`select * from erp_private.tax_filings where case_id=${w.case_id}`)[0]||null,record:a.category_code==='INTERN'?{...w,contact_id:null,approval_document_id:null,filing_document_id:null,payment_document_id:null,details:{query:w.profile==='Supporting task'?w.details.query:null}}:w,events:await tx`select * from erp_private.procedure_events where task_id=${t.task_id} order by created_at desc limit 100`};
  if(a.category_code==='INTERN'&&(w.profile!=='Supporting task'||p.operation==='setup'))fail(403,'A staff preparer must handle client approvals and filing.');
  if(String(w.revision)!==revision(p.revision))fail(409,'This workflow changed. Refresh the task workspace first.');
  if(['Completed','Cancelled'].includes(t.status)||w.stage==='Closed')fail(400,'Closed or cancelled work cannot change.');
@@ -86,6 +86,8 @@ export async function procedureAction(tx:any,a:any,p:any,taxAction:any){
   }
   if(op==='deliver'){if(project.status!=='Active')fail(400,'Activate the engagement before recording external delivery.');const doc=await evidence(p.deliverable_document_id);details.delivery={at:new Date().toISOString(),note,delivered_on:today()};await tx`update erp_private.task_procedures set deliverable_document_id=${doc} where task_id=${t.task_id}`;}
   if(op==='close'){
+   const [open]=w.profile==='Tax filing'?[null]:await tx`select * from erp_private.task_linked_waiting(${t.task_id}::uuid)`;
+   if(open&&(open.journals||open.reports))fail(400,`This work cannot be closed yet: ${open.journals} journal${open.journals===1?'':'s'} and ${open.reports} report${open.reports===1?'':'s'} of the same period still wait for approval.`);
    if(p.evidence_verified!==true)fail(400,'Confirm that you reviewed the filing/delivery evidence and payment position.');
    if(w.profile==='Tax filing'){
     const outcome=choice(p.payment_outcome,['Paid','Not payable']);if(outcome==='Paid'){const doc=await evidence(p.payment_document_id);await tx`update erp_private.task_procedures set payment_document_id=${doc} where task_id=${t.task_id}`;}else if(note.length<10)fail(400,'Document why no payment is payable against the approved computation.');details.payment_outcome=outcome;

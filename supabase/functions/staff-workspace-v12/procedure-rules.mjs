@@ -19,7 +19,8 @@ export function nextProcedureStage(w,operation,actor,owner){
  if(operation==='file'&&w.stage==='Ready to file'&&w.profile==='Tax filing')return 'Filed - pending payment';
  if(operation==='deliver'&&w.stage==='Ready to deliver')return 'Delivered - pending closure';
  if(operation==='close'&&['Filed - pending payment','Delivered - pending closure'].includes(w.stage)){
-  if(!manager)fail(403,'An independent Manager or Partner must verify evidence and close the work.');return 'Closed';
+  if(!manager)fail(403,'An independent Manager or Partner must verify evidence and close the work.');
+  if(w.details?.internal_review?.reviewer_id===actor.staff_id)fail(403,'You reviewed this work, so another Manager or Partner must close it.');return 'Closed';
  }
  fail(400,'Complete the preceding procedure step first.');
 }
