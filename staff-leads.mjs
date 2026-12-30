@@ -57,7 +57,7 @@ export function createLeadsUI(ctx){
      <td>${badge(x.archived_at?'Archived':stageLabel(x.stage))} ${badge(x.temperature)}
       ${!x.client_id&&x.public_source_url?badge(x.intake?.brs_verification?'BRS verified':'BRS pending'):''}
       ${!x.client_id&&x.intake?.court_review?badge(x.intake.court_review.reviewed_by?'Court matter cleared':'Partner review pending'):''}</td><td>${shortDate(x.followup_date)}${x.followup_date&&x.followup_date.slice(0,10)<=ctx.today()&&!['Lost','Converted'].includes(x.stage)?'<span class="missing">Follow-up due</span>':''}</td>
-     <td>${btn('docs','Documents',x.lead_id)}${x.client_id?`<small>Linked to ${esc(clientName(x.client_id))}</small>`+(ctx.canConvert?.()?btn('convert','Promotion preview',x.lead_id)+(!x.archived_at&&x.stage==='Converted'?btn('archive','Archive lead',x.lead_id):''):''):(ctx.canEdit?.()?btn('edit','Open / edit',x.lead_id):'')+(ctx.canConvert?.()?btn('convert','Promote to Client',x.lead_id):'')}</td>
+     <td>${btn('docs','Documents',x.lead_id)}${ctx.canLog?.()?`<button type="button" data-suite="plg-lead" data-id="${esc(x.lead_id)}">Letters and calls</button>`:''}${x.client_id?`<small>Linked to ${esc(clientName(x.client_id))}</small>`+(ctx.canConvert?.()?btn('convert','Promotion preview',x.lead_id)+(!x.archived_at&&x.stage==='Converted'?btn('archive','Archive lead',x.lead_id):''):''):(ctx.canEdit?.()?btn('edit','Open / edit',x.lead_id):'')+(ctx.canConvert?.()?btn('convert','Promote to Client',x.lead_id):'')}</td>
     </tr>`).join('')}</tbody></table></div> ${pager}${!rows.length&&(!paged||ready)?'<p class="info">No leads in this view.</p>':''}</section>`;
  }
  function qualificationFields(x){

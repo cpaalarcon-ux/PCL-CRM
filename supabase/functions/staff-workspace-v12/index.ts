@@ -28,6 +28,8 @@ import {META_WEBHOOK_PATH,handleMetaWebhook,socialStore,socialNotify} from './so
 import {requestBucket,beforeSignInBucket,networkAddress,REQUEST_LIMIT_MESSAGE,SIGN_IN_LIMIT_PER_ADDRESS,SIGN_IN_LIMIT_PER_LOGIN} from './request-limit-rules.mjs';
 import {offlineDraftAction} from './offline-draft-actions.ts';
 import {communicationFollowupAction} from './communication-followup-actions.ts';
+import {contactIndexAction} from './contact-index-actions.ts';
+import {partyLogAction} from './party-log-actions.ts';
 import {discardAttachment,downloadAttachment,readAttachmentUpload,storeAttachment,sweepAttachments,extendAttachment,keepAttachment} from './messenger-attachments.ts';
 import {BULK_MIME_TYPES} from './bulk-file-rules.mjs';
 import {taxPeriodAction} from './tax-period-actions.ts';
@@ -1082,7 +1084,11 @@ async function action(id:any,p:any){
   const push=await pushAction(tx,a,p,PUSH);if(push!==undefined)return push;
   if(p.action==='social_badge')return socialUnreadBadge(tx);
   const social=await socialAction(tx,a,p);if(social!==undefined)return social;
-  const official=await lettersAction(tx,a,p,{storage:admin.storage.from(BUCKET),site:SITE_ORIGIN,release:release.commit||release.build});if(official!==undefined)return official;
+  // May this person also use another area's records? Asked by lists that bring several areas together.
+  let otherAreas:Promise<string[]>|undefined;const mayUse=async(action:string)=>{const area=areaForStaffAction(action);return !!area&&staffAreaCanUse(a.category_code,await (otherAreas??=restrictedAreas(tx,a.staff_id)),area)&&canUseAction(await loadActorRights(),{action},area);};
+  const contactIndex=await contactIndexAction(tx,a,p,mayUse);if(contactIndex!==undefined)return contactIndex;
+  const partyLog=await partyLogAction(tx,a,p,{can:mayUse,number:nextNumber});if(partyLog!==undefined)return partyLog;
+  const official=await lettersAction(tx,a,p,{can:mayUse,storage:admin.storage.from(BUCKET),site:SITE_ORIGIN,release:release.commit||release.build});if(official!==undefined)return official;
   let discussionAreas:Promise<string[]>|undefined;
   const discussion=await discussionAction(tx,a,p,async area=>{
    if(!staffAreaCanUse(a.category_code,await (discussionAreas??=restrictedAreas(tx,a.staff_id)),area))return false;

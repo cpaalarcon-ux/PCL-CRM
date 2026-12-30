@@ -1145,3 +1145,4 @@ html[data-test-site] :is(.top-brand,.brand,.sidebar-brand strong)::after{content
 @media(min-width:769px){.top-menu .staff-number{align-self:center;margin-left:auto;padding-left:16px;letter-spacing:.02em}#account .staff-number{display:none}}
 @media(min-width:769px) and (max-width:960px){.top-menu .top-item{padding:0 10px}.top-brand{margin-right:8px}.top-brand b{display:none}}
 .top-menu>*{flex-shrink:0}
+.letter-facts{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;margin:0 0 12px}

@@ -1,7 +1,7 @@
 import {openItemsPanel,openItemsForm} from './staff-open-items.mjs?v=20270227-open-items-v1';
 import {reviewTabsHtml,bindReviewTabs,rowBarHtml} from './staff-review-tabs.mjs?v=20261228-v1';
 import {sectionForSuiteAction} from './staff-section-data.mjs';
-import {createFollowupsUI} from './staff-communication-followups.mjs?v=4';
+import {createFollowupsUI} from './staff-communication-followups.mjs?v=5';
 import {staffNamesView,canSeeStaffNames} from './staff-names-list.mjs';
 import {AREA_NAMES as NAV_NAMES} from './staff-nav.mjs?v=20261211-people-v1&codes=1';
 import {workspaceRecordMatches} from './staff-workspace-navigation.mjs?v=20261125-v1&tax=1';
@@ -75,7 +75,8 @@ const suitePermissions={
  'olt-submit':'correspondence_submit','olt-return':'correspondence_return','olt-cancel':'correspondence_cancel','olt-response':'correspondence_response','olt-review':'correspondence_review','olt-waive':'correspondence_waive_review','olt-upload':'correspondence_upload','olt-issue':'correspondence_issue',
  'olt-withdraw':'correspondence_withdraw','olt-hold':'correspondence_hold','olt-send':'correspondence_dispatch','olt-delivery':'correspondence_dispatch_status','olt-link-close':'correspondence_link_close','olt-monitor':'correspondence_monitor','olt-channels':'correspondence_channels','olt-channel':'correspondence_channel_save','olt-certificate':'correspondence_certificate','olt-contact':'correspondence_contact_save','olt-contact-check':'correspondence_contact_check','olt-contact-archive':'correspondence_contact_archive','olt-consent':'correspondence_consent',
  'olt-permissions':'correspondence_permissions','olt-permission-add':'correspondence_permission_add','olt-permission-end':'correspondence_permission_end','olt-signatory':'correspondence_settings_save',
- 'contact-new':'contact_save','owner-new':'owner_add','owner-pin-edit':'owner_pin_amend',
+ 'contact-new':'contact_save','contact-edit':'contact_save','contacts-open':'contact_index_list','ctc-archive':'contact_index_archive','ctc-restore':'contact_index_restore','ctc-decide':'contact_index_decide','ctc-letter':'correspondence_save',
+ 'plg-new':'party_log_save','plg-edit':'party_log_save','plg-lead':'party_log_list','plg-letter':'correspondence_save','owner-new':'owner_add','owner-pin-edit':'owner_pin_amend',
  'internal-codes-open':'internal_code_list',
  'invoice-print':'invoice_pdf','invoice-email':'invoice_pdf','invoice-whatsapp':'invoice_pdf','invoice-share':'invoice_pdf',
  'credit-open':'credit_note_pdf','credit-print':'credit_note_pdf','credit-email':'credit_note_pdf','credit-whatsapp':'credit_note_pdf','credit-share':'credit_note_pdf',
@@ -153,7 +154,12 @@ export function createSuiteUI(ctx){
  }};
  // Official letters are downloaded the first time the Letters tab is opened.
  let lettersUI=null,lettersLoad=null;
- const loadLetters=()=>lettersLoad??=import('./staff-letters.mjs?v=2').then(({createLettersUI})=>lettersUI=createLettersUI({ctx,button,area,check,table,clientOptions})).catch(error=>{lettersLoad=null;throw error;});
+ const loadLetters=()=>lettersLoad??=import('./staff-letters.mjs?v=3').then(({createLettersUI})=>lettersUI=createLettersUI({ctx,button,area,check,table,clientOptions})).catch(error=>{lettersLoad=null;throw error;});
+ const compose=async to=>(await loadLetters()).compose(to);
+ // Contacts and the log of calls with leads and third parties are downloaded the first time they are opened.
+ let contactsLoad=null,partyLogUI=null,partyLogLoad=null;
+ const loadContacts=()=>contactsLoad??=import('./staff-contacts.mjs?v=1').then(({createContactsUI})=>createContactsUI({ctx,button,table,check,clientOptions,compose})).catch(error=>{contactsLoad=null;throw error;});
+ const loadPartyLog=()=>partyLogLoad??=import('./staff-party-log.mjs?v=1').then(({createPartyLogUI})=>partyLogUI=createPartyLogUI({ctx,button,area,table})).catch(error=>{partyLogLoad=null;throw error;});
  const complianceUi=createComplianceUI({...ctx,button,area,check});
  const deadlines=createDeadlineUI({...ctx,button,area,check});
  const hubCtx={...ctx,openSection:(o,s)=>openSection(o,s)};
@@ -427,7 +433,7 @@ export function createSuiteUI(ctx){
   return `<section class="card finance-area">${financeHead(firm,{primary,note:priorLoading?' · loading previous-system billing…':''})}${financeTabs(tabsAllowed)}${kpis}${body}</section>`;
  }
  const followups=createFollowupsUI({esc,request,firm:ctx.firm,scope:()=>d().access_context||d(),today,openTask:ctx.openTask,openMessage:ctx.openMessage,
-  openCorrespondence:openReference,openTicket:clientSupport.openTicket,openLetter:async id=>(await loadLetters()).handle('olt-open',id),createFromMessage:ctx.createFromMessage});
+  openCorrespondence:openReference,openTicket:clientSupport.openTicket,openLetter:async id=>(await loadLetters()).handle('olt-open',id),openLog:async id=>(await loadPartyLog()).handle('plg-open',id),createFromMessage:ctx.createFromMessage});
  function prepareCommunications(tab){
   if((tab||commsTab)==='My Follow-ups'&&!['INTERN','ADMIN'].includes(d().me.category_code)&&
    canUseAction(d().me.restricted_rights,{action:'communication_followup_list'}))followups.prepare();
@@ -448,6 +454,7 @@ export function createSuiteUI(ctx){
   const inbox=$('[data-client-inbox]');
   if(inbox){ctx.mountClientInbox?.(inbox);return;}
   if($('[data-official-letters]')){try{const first=!lettersUI,ui=await loadLetters();if(first)ctx.render();else await ui.paint();}catch(e){notice(e.message,true);}return;}
+  if($('[data-party-log]')){try{const first=!partyLogUI,ui=await loadPartyLog();if(first)ctx.render();else await ui.paint();}catch(e){notice(e.message,true);}return;}
   if(!$('[data-paged-communications]'))return;
   const state=getCommunicationPage();
   if(state.pending||state.result||state.error)return;
@@ -473,15 +480,17 @@ export function createSuiteUI(ctx){
   const role=d().me.category_code,intern=role==='INTERN';
   const allowed=canUseAction(d().me.restricted_rights,{action:'communication_followup_list'});
   if(role==='ADMIN')return `<section class="card">${pageFrame({title:'PCL Messenger',summary:'Manage staff group membership.',primary:{label:'Open PCL Messenger',data:{'data-messenger-open':''}},esc})}</section>`;
-  const sections=intern?['Staff Support']:['My Follow-ups','Client Inbox','Client Correspondence','Letters','Client Requests','Staff Support'].filter(tab=>tab!=='My Follow-ups'||allowed);
+  const sections=intern?['Staff Support']:['My Follow-ups','Client Inbox','Client Correspondence','Leads & Third Parties','Letters','Client Requests','Staff Support'].filter(tab=>(tab!=='My Follow-ups'||allowed)&&(tab!=='Leads & Third Parties'||canUseAction(d().me.restricted_rights,{action:'party_log_list'})));
   if(!sections.includes(commsTab))commsTab=sections[0];
   const action=commsTab==='Client Correspondence'?button('communication-new','Log communication','','class="primary"')
+   :commsTab==='Leads & Third Parties'?button('plg-new','Record a call or message','','class="primary"')
    :commsTab==='Staff Support'?button('ticket-new','+ New ticket','','class="primary"'):'';
   const shownTabs=intern?sections:siblingTabs('communications',commsTab,sections);
   const header=`${listFrame('communications',commsTab,{title:NAV_NAMES.communications,esc,primaryHtml:action,moreHtml:'<button type="button" data-messenger-open>Open PCL Messenger</button>'})}${shownTabs.length>1?tabs('comms-tab',shownTabs,commsTab,tabNames('communications',shownTabs)):''}`;
   if(commsTab==='My Follow-ups')return `<section class="card">${header}${followups.view()}</section>`;
   if(commsTab==='Client Inbox')return `<section class="card">${header}<p class="muted">WhatsApp, Facebook and Instagram messages from clients, on the accounts assigned to you. Email and X are not connected.</p><div class="client-inbox messenger-layout" data-client-inbox><p role="status">Loading client messages…</p></div></section>`;
   if(commsTab==='Letters')return `<section class="card">${header}${lettersUI?lettersUI.view():'<div data-official-letters><p role="status">Loading letters…</p></div>'}</section>`;
+  if(commsTab==='Leads & Third Parties')return `<section class="card">${header}${partyLogUI?partyLogUI.view():'<div data-party-log><p role="status">Loading the log…</p></div>'}</section>`;
   if(commsTab==='Client Requests')return `<section class="card">${header}${clientSupport.view()}</section>`;
   const state=ctx.readCommunicationPage&&Array.isArray(d().workspace_sections)?getCommunicationPage():null;
   const paged=state?'data-paged-communications':'';
@@ -724,9 +733,9 @@ export function createSuiteUI(ctx){
    select('client_id','Client *',clientOptions(),c.client_id)+select('firm_id','Handling firm *',[],c.firm_id)+select('project_id','Project (optional)',[],c.project_id)+select('contact_id','Recipient / client contact (optional)',[],c.contact_id)+
    (select('channel','Channel',['Letter','Email','WhatsApp','Call','Meeting','Visit','Internal note'],c.channel||'Email')+select('direction','Direction (required for WhatsApp; a letter is Incoming)',['Incoming','Outgoing'],c.direction||'','Not recorded')+field('sender_address','Sender phone or email (for a message received)',c.sender_address||'','text','maxlength="200"'))+
    field('communication_date','Communication date *',date(c.communication_date)||today(),'date','required')+field('subject','Subject *',c.subject||'','text','required maxlength="200"')+field('purpose','Purpose *',c.purpose||'','text','required maxlength="1000"')+select('signatory_id','Staff / signatory *',[],c.signatory_id||d().me.staff_id)+field('followup_date','Follow-up date',date(c.followup_date),'date')+
-   field('meeting_link','Google Meet / Teams / Zoom link',c.meeting_link||'','url')+select('status','Status',['Open','Waiting','Closed'],c.status||'Open')+area('details','Details / meeting minutes *',c.details||'',true)+
+   field('meeting_link','Google Meet / Teams / Zoom link',c.meeting_link||'','url')+select('status','Status',['Open','Waiting','Closed'],c.status||'Open')+area('details','Details / meeting minutes *',c.details||'',true)+field('letter_reference','About an official letter (its reference)',c.letter_reference||'','text','maxlength="60" placeholder="For example: ACPA/COR/2026/00001"')+
    `<p class="muted full">For a virtual meeting, paste its provider link. This records the communication without sending an invitation. To write a letter, use the Letters tab.</p>`,'Save communication'),
-   f=>request({action:'communication_save',...val(f),communication_id:id,revision:c.revision,request_id:requestId}));
+   f=>{const p=val(f);if(id&&p.letter_reference===(c.letter_reference||''))delete p.letter_reference;return request({action:'communication_save',...p,communication_id:id,revision:c.revision,request_id:requestId});});
   const frm=$('#editForm'),el=n=>frm.elements[n];
   for(const k of ['client_id','firm_id','signatory_id','channel','status'])el(k).required=true;
   el('details').maxLength=8000;
@@ -753,7 +762,7 @@ export function createSuiteUI(ctx){
  function showCommunication(c){
   if(c.channel!=='Letter'||c.direction==='Incoming'){
    const contact=s().contacts.find(x=>x.contact_id===c.contact_id);
-   printContent(`${c.channel} · ${c.reference}`,`<h2>${esc(c.subject)}</h2><p><b>Client:</b> ${esc(clientName(c.client_id))}<br><b>Handling firm:</b> ${esc(firmName(c.firm_id))}<br><b>Date:</b> ${shortDate(c.communication_date)}${contact?`<br><b>Contact:</b> ${esc(contact.full_name)}`:''}${c.followup_date?`<br><b>Follow-up:</b> ${shortDate(c.followup_date)}`:''}</p><p><b>Purpose:</b> ${esc(c.purpose)}</p><div class="preserve-lines">${esc(c.details)}</div>${c.meeting_link?`<p><a href="${esc(c.meeting_link)}" target="_blank" rel="noopener noreferrer">Open meeting link</a></p>`:''}<p class="section-space"><b>Status:</b> ${esc(c.status)}</p>`);
+   printContent(`${c.channel} · ${c.reference}`,`<h2>${esc(c.subject)}</h2><p><b>Client:</b> ${esc(clientName(c.client_id))}<br><b>Handling firm:</b> ${esc(firmName(c.firm_id))}<br><b>Date:</b> ${shortDate(c.communication_date)}${contact?`<br><b>Contact:</b> ${esc(contact.full_name)}`:''}${c.letter_reference?`<br><b>Official letter:</b> ${esc(c.letter_reference)}`:''}${c.followup_date?`<br><b>Follow-up:</b> ${shortDate(c.followup_date)}`:''}</p><p><b>Purpose:</b> ${esc(c.purpose)}</p><div class="preserve-lines">${esc(c.details)}</div>${c.meeting_link?`<p><a href="${esc(c.meeting_link)}" target="_blank" rel="noopener noreferrer">Open meeting link</a></p>`:''}<p class="section-space"><b>Status:</b> ${esc(c.status)}</p>`);
    return;
   }
   const q=communicationQr(c.opaque_reference,location.origin),firm=d().firms.find(f=>f.firm_id===c.firm_id)||{},contact=s().contacts.find(x=>x.contact_id===c.contact_id),person=d().staff.find(x=>x.staff_id===c.signatory_id)||d().candidates.find(x=>x.staff_id===c.signatory_id),roles={PARTNER:'Engagement Partner',MANAGER:'Manager',SUPERVISOR:'Supervisor',ASSISTANT:'Assistant',INTERN:'Intern'};
@@ -1305,6 +1314,8 @@ export function createSuiteUI(ctx){
   if(action==='prior-receipt'){accounts.receive({client_id:b.dataset.client,firm_id:b.dataset.firm,item:id,amount:b.dataset.left});return;}
   if(action==='prior-receipt-reverse'){accounts.ask('Reverse receipt '+(b.dataset.ref||''),accounts.alone('reversal')+accounts.reason(),{action:'prior_receipt_reverse',receipt_id:id,request_id:crypto.randomUUID()},{done:'The receipt is reversed.'});return;}
   if(action==='letter-new'||action.startsWith('olt-')){const ui=await loadLetters();if(action==='letter-new')return ui.handle('olt-new');await ui.handle(action,id);return;}
+  if(action.startsWith('plg-')){await (await loadPartyLog()).handle(action,id,{compose});return;}
+  if(action==='contacts-open'||action==='contact-new'||action==='contact-edit'||action.startsWith('ctc-')){await (await loadContacts()).handle(action,id);return;}
   if(action==='communication-new'||action==='communication-edit'){editCommunication(id||null);return;}
   if(action==='communication-view'||action==='communication-qr'){const c=communicationRecord(id);if(!c)throw Error('Refresh the workspace and reopen this communication.');if(c.channel==='Letter'&&c.direction!=='Incoming')await request({action:'communication_qr',communication_id:id});showCommunication(c);return;}
   if(action==='letter-pdf'){const x=await request({action:'communication_letter_pdf',communication_id:id});savePdf(x);return;}
@@ -1313,7 +1324,6 @@ export function createSuiteUI(ctx){
   if(action==='qr-copy'){const input=$('#editorBody .qr-actions input[readonly]');if(!input)throw Error('Open the letter preview before copying its staff link.');try{await navigator.clipboard.writeText(input.value);notice('Staff-only ERP link copied. Sign-in and record permission are still required.');}catch{input.focus();input.select();notice('Select and copy the staff-only ERP link. Sign-in and record permission are still required.',true);}return;}
   if(action==='import-clients'||action==='import-staff'){await master(action==='import-clients'?'Clients':'Staff');return;}
   if(action==='compliance'){compliance(id);return;}if(action==='kyc-upload'){ctx.upload({client_id:id,category:'Permanent File'});return;}if(action==='engagement'){await ctx.ensureWorkspaceSection?.('document_register',{persistForView:true});await engagement(id);return;}if(action==='project-team'){await projectTeam(id);return;}if(action==='project-team-add'||action==='project-team-remove'){await projectTeamChange(action,id,b);return;}if(action==='engagement-upload'){const p=d().projects.find(x=>x.project_id===id);ctx.upload({client_id:p.client_id,firm_id:p.handling_firm_id,project_id:id,category:'Signed Engagement Letters'});return;}
-  if(action==='contact-new'){actionForm('Add client contact',field('full_name','Full name *','','text','required')+field('job_title','Position')+select('role_in_decision','Client contact role',['Decision Maker','Influencer','Billing Contact','Day-to-Day Contact'],'')+field('email_address','Email','','email')+field('phone_number','Phone'),'contact_save',{client_id:id});return;}
   if(action==='owner-new'){actionForm('Add beneficial owner / controller',field('full_name','Natural person full name *','','text','required')+field('identity_reference','Identity evidence reference *','','text','required')+field('kra_pin','KRA PIN')+field('ownership_percentage','Ownership %','','number','required min="0" max="100" step="0.0001"')+area('control_basis','Ownership / control basis *','',true),'owner_add',{client_id:id});return;}
   if(action==='owner-pin-edit'){
    const owner=s().owners.find(o=>o.owner_id===id);
@@ -1420,6 +1430,7 @@ export function createSuiteUI(ctx){
  }catch(error){notice(error.message,true);}});
  document.addEventListener('click',async e=>{const b=e.target.closest('[data-suite]');if(!b||b.dataset.suite==='master-preview')return;try{b.disabled=true;await act(b.dataset.suite,b.dataset.id,b);}catch(err){if($('#editor').open)$('#editorNotice').textContent=err.message;else notice(err.message,true);}finally{b.disabled=false;}});
  document.addEventListener('submit',e=>{
+  if(e.target.matches?.('[data-party-log-search]')){e.preventDefault();partyLogUI?.search(e.target);return;}
   if(e.target.matches?.('[data-letters-search]')){e.preventDefault();lettersUI?.search(e.target);return;}
   if(e.target.matches?.('[data-communications-page-search]')){
    e.preventDefault();const state=getCommunicationPage();state.query=String(new FormData(e.target).get('query')||'').trim();state.page=0;
