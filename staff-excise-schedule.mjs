@@ -11,7 +11,7 @@ export const EXCISE_NOTE='A working for review only. It feeds no return or filin
 // The result as the person sees it: the testing banner first, then anything to fix, then the lines.
 export function resultView(result,{esc=esc0,table}){
  if(!result)return '';
- const banner=result.not_for_filing?`<p class="info full"><b>TESTING — NOT FOR FILING.</b> This working uses a rule that is approved for staging tests only, or that is still waiting for the Tax Lead's written confirmation.</p>`:'';
+ const banner=result.not_for_filing?`<p class="info full"><b>TESTING — NOT FOR FILING.</b> This working uses a rule that is approved for tests only, or that is still waiting for the Tax Lead's written confirmation.</p>`:'';
  const checkMsg=result.sales_check?.message;const notices=(result.notices||[]).filter(n=>!/^TESTING - NOT FOR FILING/.test(n)&&n!==checkMsg);
  const issues=(result.issues||[]).length?`<div class="info full error" role="alert"><b>To fix before review</b><ul>${result.issues.map(i=>`<li>${esc(i)}</li>`).join('')}</ul></div>`:'';
  const rows=(result.lines||[]).map(l=>[`${esc(l.label||l.rate_key)}<small>${esc(l.rate_key)}${l.product_code?' · '+esc(l.product_code):''}</small>`,esc(l.from===l.to?day(l.from):day(l.from)+' – '+day(l.to)),l.basis==='Amount per unit'?`${esc(l.quantity??'')} ${esc(l.unit||'')} × KES ${money(l.rate_per_unit)}`:l.basis==='Percentage of value'?`KES ${money(l.value)} × ${esc(l.rate)}%`:'—',l.duty==null?'—':'KES '+money(l.duty)]);

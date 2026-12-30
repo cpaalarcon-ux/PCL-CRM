@@ -8,7 +8,7 @@ const release=JSON.parse(fs.readFileSync(new URL('../supabase/functions/staff-wo
 
 test('draft project explains that retained UAT tasks do not mean the project is active',()=>{
  assert.match(projectUi,/Held until activation/,'the status steps show that tasks are held while Draft');
- assert.match(projectUi,/Earlier UAT carry-over/);
+ assert.match(projectUi,/Earlier tasks carried over/);
  assert.match(projectUi,/Draft: no new tasks are released yet/);
  assert.match(projectUi,/they do not activate the project or release new tasks/);
  assert.match(projectUi,/financial outputs are not ready/);

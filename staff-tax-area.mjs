@@ -74,7 +74,7 @@ export function exciseHtml(p,esc=defaultEsc){
  if(!x)return '<p class="info">No excise schedule for this month yet. Prepare it on the excise schedule screen: pick each excise rule and enter the quantity sold or the value of sales. A different Manager or Partner reviews it.</p>';
  return `<h4>Excise schedule</h4><dl class="facts"><dt>Excise duty for the month</dt><dd>KES ${esc(fmtMoney(x.total_duty))}</dd><dt>Schedule</dt><dd>${esc(x.schedule_status)}${x.schedule_status==='Reviewed'?'':' (needs review by a different Manager or Partner)'}</dd>
   <dt>Return task</dt><dd>${x.task_id?esc(x.task_status||'Open'):'Not created yet'}</dd></dl>
-  ${x.rules_status!=='CONFIRMED'?'<p class="info"><b>TESTING — NOT FOR FILING.</b> A rule in this schedule is for staging tests only or still waits for the Tax Lead’s written confirmation.</p>':''}
+  ${x.rules_status!=='CONFIRMED'?'<p class="info"><b>TESTING — NOT FOR FILING.</b> A rule in this schedule is for tests only or still waits for the Tax Lead’s written confirmation.</p>':''}
   <p class="muted">The month counts as filed when its return task is completed. The rates come only from the dated excise rules.</p>`;
 }
 

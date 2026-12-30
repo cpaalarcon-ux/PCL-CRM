@@ -208,7 +208,7 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
   if(button.matches('.side-chevron')){button.setAttribute('aria-label',`${on?'Hide':'Show'} ${AREA_NAMES[key]} links`);button.firstElementChild.textContent=on?'▾':'▸';}
  }
  function paint(){
-  const {me,firms,firm_id,uat_client_scope}=data,areas=WORKSPACE_AREAS.filter(item=>me.allowed_areas.includes(item.area)&&roleCanOpenAreaView(me.category_code,item.view));
+  const {me,firms,firm_id}=data,areas=WORKSPACE_AREAS.filter(item=>me.allowed_areas.includes(item.area)&&roleCanOpenAreaView(me.category_code,item.view));
   if(pettyCashOnly(me))areas.push(PETTY_CASH_PAGE);
   $('#roleLabel').textContent=`${WORKSPACE_ROLES[me.category_code]} · ${me.login_id}`;
   $('#greeting').textContent='My workspace';
@@ -217,7 +217,6 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
   $('#firmFilter').replaceChildren(new Option('All authorised firms',''),...firms.map(f=>new Option(`${f.firm_code} · ${f.legal_name}`,f.firm_id)));
   $('#firmFilter').value=firm_id||'';
   $('.firm-picker').hidden=me.category_code==='INTERN';
-  $('#uatScopeNotice').hidden=!uat_client_scope;
   // Navigation step 6: Home has no "All areas" card grid; the sidebar is the way into each area.
   $('#areasLauncher').hidden=areas.length>0;
   $('#areasHome').hidden=true;

@@ -15,7 +15,7 @@ for(const env of Object.keys(outs))build({env,out:outs[env],commit});
 test.after(()=>{for(const out of Object.values(outs))fs.rmSync(path.join(root,out),{recursive:true,force:true});});
 const pngSize=file=>{const b=fs.readFileSync(file);return b.readUInt32BE(16)+'x'+b.readUInt32BE(20);};
 
-for(const [env,start,name] of [['production','/staff','PCL Nexus'],['staging','/staff-pilot','PCL Nexus (Staging)']])
+for(const [env,start,name] of [['production','/staff','PCL Nexus'],['staging','/staff-pilot','PCL Nexus (Test)']])
  test(`the ${env} app opens its own staff page and has every icon it names`,()=>{
   const dist=path.join(root,outs[env]),m=JSON.parse(fs.readFileSync(path.join(dist,'staff-app.webmanifest'),'utf8'));
   assert.equal(m.name,name);assert.equal(m.display,'standalone');
