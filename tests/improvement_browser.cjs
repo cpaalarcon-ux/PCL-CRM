@@ -49,6 +49,8 @@ const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURICom
  if(a==='v3_client_mapping_readiness'){await new Promise(resolve=>setTimeout(resolve,300));r=[];}
  if(a==='client_glance')r={client:data.clients[0],minimum:{identity:'Missing',owners_kyc:'Missing',activities:'Missing',year_end:'Missing'},ready_for_activation:false,next_actions:[],obligations:[],activities:[],owners:0};
  if(a==='client_setup_onboarding_run')r={total:2,counts:{KYC:1,DONE:1},stages:[{key:'KYC',label:'Verify KYC',action:'bulk-setup',op:'KYC_VERIFY',help:'Complete the KYC file.'},{key:'DONE',label:'Active'},{key:'LETTER',label:'Confirm letters'}],rows:[{client_id:cid,company_name:'Example Trading Limited',stage:'KYC'},{client_id:overflowClient.client_id,company_name:overflowClient.company_name,stage:'DONE'}]};
+ if(a==='project_register')r={as_at:'2026-10-26T06:15:00Z',total:1,offset:0,page_size:25,services:[],items:[{...project,company_name:'Example Trading Limited',firm_code:'FA',service_name:'Tax compilation',has_schedule:false,open:3,overdue:0,unassigned:0,in_review:1,next_due:null,financial_year:null,next:{state:'Not started',tone:'wait',text:'Set the schedule and team.'}}]};
+ if(a==='work_calendar')r={as_at:'2026-10-26T06:15:00Z',month:body.month,scope:body.scope,today:'2026-10-26',lead:true,services:[],total:0,items:[]};
  if(a==='client_card_flags'||a==='client_card_wip'||a==='client_work_ready')r={rows:[]};
  if(a==='workspace')r=data;if(a==='client_register_page'){
   if(body.client_id)r={client:body.client_id===savedLinkClient.client_id?savedLinkClient:overflowClient};

@@ -1,14 +1,16 @@
-// The Work page: My work, Work Queue (Team and Unassigned), Approvals and Projects in one place. Each card shows the client and PIN, service, period, status, who has it,
+// The Work page: My work, Work Queue (Team and Unassigned), Approvals, Projects and Calendar in one place. Each card shows the client and PIN, service, period, status, who has it,
 // who reviews it and when it is due, with one icon for what to know about the client and one for the task instructions.
 // The lists, who may see them and every change are decided by the server and the database.
 import {nameAndNumber} from './staff-numbers.mjs';
 import {pageFrame} from './staff-page-frame.mjs?v=20261227-r3';
-const TABS=[['mine','My work'],['queue','Work Queue'],['approvals','Approvals'],['escalations','Escalations'],['projects','Projects']];
+const TABS=[['mine','My work'],['queue','Work Queue'],['approvals','Approvals'],['escalations','Escalations'],['projects','Projects'],['calendar','Calendar']];
 const HELP={title:'How the Work page runs',steps:['My work lists what you hold or review, earliest due date first.','Work Queue holds the team\'s work and, under Unassigned, work nobody holds yet. An Assistant asks to take it, and a Supervisor, Manager or Partner approves.',
- 'Supervisors, Managers and Partners reassign work or leave it unassigned with a reason, which stays in the task history.','Escalations lists every question somebody raised for a decision, with the time to answer by. The task itself never moves.','Under Approvals, each stage shows where reviewed work stands. The person who closes work neither prepared nor reviewed it.','Projects holds the engagements, schedules and period work.'],note:'The client icon shows what to know before starting. The document icon shows the task instructions.'};
+ 'Supervisors, Managers and Partners reassign work or leave it unassigned with a reason, which stays in the task history.','Escalations lists every question somebody raised for a decision, with the time to answer by. The task itself never moves.','Under Approvals, each stage shows where reviewed work stands. The person who closes work neither prepared nor reviewed it.','Projects lists every engagement you may open, with its next step. Calendar shows open work by due day.'],note:'The client icon shows what to know before starting. The document icon shows the task instructions.'};
+// These tabs load and draw their own lists.
+const OWN=['projects','calendar','escalations'];
 const LEADS=['PARTNER','MANAGER','SUPERVISOR'];
 const MONTHS=['January','February','March','April','May','June','July','August','September','October','November','December'];
-export const workTabs=role=>role==='INTERN'?TABS.slice(-1):TABS.filter(([k])=>LEADS.includes(role)||k!=='approvals');
+export const workTabs=role=>role==='INTERN'?TABS.filter(([k])=>k==='projects'):TABS.filter(([k])=>LEADS.includes(role)||k!=='approvals');
 // The lists inside Work Queue. Each keeps its own address (tab=team, tab=unassigned), so earlier links still open the same list.
 export const queueLists=role=>role==='INTERN'?[]:LEADS.includes(role)?[['team','Team'],['unassigned','Unassigned']]:[['unassigned','Unassigned']];
 const tabFor=list=>['team','unassigned'].includes(list)?'queue':list;
@@ -26,6 +28,7 @@ export function createWorkPageUI(ctx){
  const {esc,request,notice,modal,form,render,me,snapshot,openTask,escalations=null,document:doc=globalThis.document}=ctx;
  const blank=()=>({search:'',staff_id:'',due_before:'',service:''});
  let st={tab:'mine',stage:'',staged:null,filters:blank(),offset:0,read:null,key:'',busy:false,error:''},seen=null,ticket=0;
+ const who=(id,name)=>nameAndNumber((st.read?.staff||[]).find(s=>s.staff_id===id)||{full_name:name});
  const lead=()=>LEADS.includes(me().category_code);
  const keyNow=()=>JSON.stringify([st.tab,st.filters,st.offset,st.stage]);
  const btn=(act,id,label,cls='')=>`<button type="button"${cls?` class="${cls}"`:''} data-wk="${act}" data-id="${esc(id)}">${esc(label)}</button>`;
@@ -48,17 +51,17 @@ export function createWorkPageUI(ctx){
   <div class="wk-main"><h3>${esc(c.task_name)}</h3><p>${esc(c.client_name)}${c.kra_pin?` <span class="muted">${esc(c.kra_pin)}</span>`:''}</p></div>
   <div class="wk-icons"><button type="button" class="wk-icon" data-wk="client" data-id="${esc(c.task_id)}" title="What to know about the client" aria-label="What to know about ${esc(c.client_name)}"><span aria-hidden="true">i</span></button><button type="button" class="wk-icon" data-wk="how" data-id="${esc(c.task_id)}" title="Task instructions" aria-label="Instructions for ${esc(c.task_name)}"><span aria-hidden="true">≡</span></button></div>
   <dl><div><dt>Service</dt><dd>${esc(c.service_name||'')}</dd></div><div><dt>Period</dt><dd>${esc(periodText(c.period_start,c.period_end)||'Not set')}</dd></div><div><dt>Status</dt><dd>${esc(c.status==='Pending'?'Not started':c.status)}</dd></div>
-   <div><dt>With</dt><dd>${esc(c.assignee_name||'Nobody yet')}</dd></div><div><dt>Reviewer</dt><dd>${esc(c.reviewer_name||'Not named')}</dd></div><div><dt>Due</dt><dd>${esc(dueDay(c.due_at))}${c.overdue?' <strong class="wk-late">Overdue</strong>':''}</dd></div></dl>
+   <div><dt>With</dt><dd>${esc(who(c.assigned_to,c.assignee_name)||'Nobody yet')}</dd></div><div><dt>Reviewer</dt><dd>${esc(who(c.reviewer_id,c.reviewer_name)||'Not named')}</dd></div><div><dt>Due</dt><dd>${esc(dueDay(c.due_at))}${c.overdue?' <strong class="wk-late">Overdue</strong>':''}</dd></div></dl>
   ${c.held_reason&&['Blocked','Paused','Waiting on client'].includes(c.status)?`<p class="page-alert ${c.status==='Blocked'?'bad':'wait'}" role="status">${esc(c.status)}: ${esc(c.held_reason)}</p>`:''}
   <div class="wk-actions">${actions(c,r)}</div></li>`;
- const requestRow=q=>`<li class="wk-card"><div class="wk-main"><h3>${esc(q.requester_name)} asks to take ${esc(q.task_name)}</h3><p>${esc(q.client_name)}${q.kra_pin?` <span class="muted">${esc(q.kra_pin)}</span>`:''}</p></div>
+ const requestRow=q=>`<li class="wk-card"><div class="wk-main"><h3>${esc(who(q.requested_by,q.requester_name))} asks to take ${esc(q.task_name)}</h3><p>${esc(q.client_name)}${q.kra_pin?` <span class="muted">${esc(q.kra_pin)}</span>`:''}</p></div>
   <dl><div><dt>Due</dt><dd>${esc(dueDay(q.due_at))}</dd></div><div><dt>Asked on</dt><dd>${esc(dueDay(q.requested_at))}</dd></div><div><dt>Open tasks now</dt><dd>${esc(q.open_tasks)}</dd></div>${q.note?`<div><dt>Note</dt><dd>${esc(q.note)}</dd></div>`:''}</dl>
   ${q.on_leave?'<p class="page-alert wait" role="status">This person is on approved leave today.</p>':''}<div class="wk-actions">${btn('approve',q.request_id,'Approve','primary')}${btn('decline',q.request_id,'Decline')}</div></li>`;
  const EMPTY={mine:'You have no open work.',team:'No work matches these filters.',unassigned:'Every task has someone. New unassigned work appears here.',approvals:'Nothing is waiting for your approval.'};
  function filters(r){
   const f=st.filters,opt=(v,l,on)=>`<option value="${esc(v)}"${v===on?' selected':''}>${esc(l)}</option>`;
   return `<form class="wk-filters" data-wk-filters><label>Client, PIN or task<input type="search" id="wkSearch" name="search" maxlength="140" value="${esc(f.search)}"></label>
-   ${r?.lead&&st.tab==='team'?`<label>Assistant<select name="staff_id">${opt('','All Assistants',f.staff_id)}${r.people.map(p=>opt(p.staff_id,p.full_name,f.staff_id)).join('')}</select></label>`:''}
+   ${r?.lead&&st.tab==='team'?`<label>Assistant<select name="staff_id">${opt('','All Assistants',f.staff_id)}${r.people.map(p=>opt(p.staff_id,nameAndNumber(p),f.staff_id)).join('')}</select></label>`:''}
    <label>Service<select name="service">${opt('','All services',f.service)}${(r?.services||[]).map(s=>opt(s.service_code,s.service_name,f.service)).join('')}</select></label>
    <label>Due by<input type="date" name="due_before" value="${esc(f.due_before)}"></label><button type="submit">Filter</button>${Object.values(f).some(Boolean)?btn('clear','','Clear'):''}</form>`;
  }
@@ -86,16 +89,16 @@ export function createWorkPageUI(ctx){
    +(r.cards.length?`<ul class="wk-list">${r.cards.map(c=>card(c,r)).join('')}</ul>`:reqs.length?'':`<p class="empty">${esc(EMPTY[r.tab])}</p>`)
    +(r.total>r.page_size?`<div class="actions wk-pages"><span>${from} to ${to} of ${r.total}</span>${r.offset?btn('page','-1','Previous'):''}${to<r.total?btn('page','1','Next'):''}</div>`:'');
  }
- // Draws the page. `projects` is the engagement list, drawn only while its tab is open; `actions` gives the main button and the More menu of a list.
- function view({projects,actions=null}){
+ // Draws the page. `projects` is the engagement list and `calendar` the due days, each drawn only while its tab is open; `actions` gives the main button and the More menu of a list.
+ function view({projects,calendar=()=>'',actions=null}){
   const role=me().category_code,tabs=workTabs(role),lists=queueLists(role);if(!tabs.some(([k])=>k===tabFor(st.tab))||tabFor(st.tab)==='queue'&&!lists.some(([k])=>k===st.tab))st.tab=tabs[0][0];
   const active=tabFor(st.tab);const {primary=null,more=[],moreHtml=''}=actions?.(st.tab)||{};
-  if(!['projects','escalations'].includes(st.tab)&&(seen!==snapshot()||st.key!==keyNow())){seen=snapshot();void load();}
+  if(!OWN.includes(st.tab)&&(seen!==snapshot()||st.key!==keyNow())){seen=snapshot();void load();}
   const counts=st.read?.counts||{},late=st.read&&st.read.tab===st.tab?st.read.cards.filter(c=>c.overdue).length:0;
   return `<section class="card" id="workPage">${pageFrame({title:'Projects & Tasks',help:HELP,esc,primary,more,moreHtml,
     alerts:late&&['mine','team'].includes(st.tab)?[{tone:'bad',text:`${late} ${late===1?'task on this list is':'tasks on this list are'} overdue.`}]:[],
     tabs:{active,attribute:'data-wk-tab',panel:'workPane',tabs:tabs.map(([code,label])=>({code,label,count:code==='queue'?counts.unassigned||0:counts[code]||0}))}})}
-   <div id="workPane" role="tabpanel" aria-label="${esc(tabs.find(([k])=>k===active)[1])}">${active==='queue'&&lists.length>1?`<div class="wk-switch" role="group" aria-label="Work Queue list">${lists.map(([k,l])=>`<button type="button" class="chip${k===st.tab?' on':''}" aria-pressed="${k===st.tab}" data-wk-list="${k}">${esc(l)}${counts[k]?`<span class="n">${counts[k]}</span>`:''}</button>`).join('')}</div>`:''}${st.tab==='projects'?projects():pane()}</div></section>`;
+   <div id="workPane" role="tabpanel" aria-label="${esc(tabs.find(([k])=>k===active)[1])}">${active==='queue'&&lists.length>1?`<div class="wk-switch" role="group" aria-label="Work Queue list">${lists.map(([k,l])=>`<button type="button" class="chip${k===st.tab?' on':''}" aria-pressed="${k===st.tab}" data-wk-list="${k}">${esc(l)}${counts[k]?`<span class="n">${counts[k]}</span>`:''}</button>`).join('')}</div>`:''}${st.tab==='projects'?projects():st.tab==='calendar'?calendar():pane()}</div></section>`;
  }
  const find=id=>st.read?.cards.find(c=>c.task_id===id);
  const run=async(payload,done)=>{try{await request(payload);notice(done);}catch(e){notice(e.message||'That could not be saved.',true);}await load();};
@@ -103,7 +106,7 @@ export function createWorkPageUI(ctx){
  async function assign(c){
   const {people}=await request({action:'work_people',task_id:c.task_id});
   if(!people.length){notice('No active Assistant in this firm can take the task.',true);return;}
-  modal(c.assigned_to?'Reassign task':'Assign task',form(`<p class="full"><strong>${esc(c.task_name)}</strong><br>${esc(c.client_name)}</p><label class="full">Assistant<select name="staff_id" required><option value="">Choose an Assistant</option>${people.map(p=>`<option value="${esc(p.staff_id)}">${esc(p.full_name)} (${esc(p.open_tasks)} open${p.on_leave?', on leave':''})</option>`).join('')}</select></label>${people.some(p=>p.on_leave)?'<label class="full check"><input type="checkbox" name="confirm_leave"> Assign even if this person is on leave</label>':''}${reason('Reason')}`,c.assigned_to?'Reassign':'Assign'),
+  modal(c.assigned_to?'Reassign task':'Assign task',form(`<p class="full"><strong>${esc(c.task_name)}</strong><br>${esc(c.client_name)}</p><label class="full">Assistant<select name="staff_id" required><option value="">Choose an Assistant</option>${people.map(p=>`<option value="${esc(p.staff_id)}">${esc(nameAndNumber(p))} (${esc(p.open_tasks)} open${p.on_leave?', on leave':''})</option>`).join('')}</select></label>${people.some(p=>p.on_leave)?'<label class="full check"><input type="checkbox" name="confirm_leave"> Assign even if this person is on leave</label>':''}${reason('Reason')}`,c.assigned_to?'Reassign':'Assign'),
    f=>request({action:'work_reassign',task_id:c.task_id,revision:String(c.revision),staff_id:f.get('staff_id'),reason:f.get('reason'),confirm_leave:f.has('confirm_leave')}),()=>load(),{refreshWorkspace:false,successMessage:'The task was assigned.'});
  }
  async function client(c){
@@ -126,7 +129,7 @@ export function createWorkPageUI(ctx){
   if(name==='assign')return assign(c);
   if(name==='ask')return modal('Ask to take this work',form(`<p class="full"><strong>${esc(c.task_name)}</strong><br>${esc(c.client_name)}. Due ${esc(dueDay(c.due_at))}.</p><label class="full">Note for the reviewer (optional)<textarea name="note" rows="2" maxlength="500"></textarea></label>`,'Send request'),
    f=>request({action:'work_pull_request',task_id:id,note:f.get('note')||''}),()=>load(),{refreshWorkspace:false,successMessage:'Request sent. You will be told when it is answered.'});
-  if(name==='release')return modal('Leave task unassigned',form(`<p class="full"><strong>${esc(c.task_name)}</strong><br>It leaves ${esc(c.assignee_name||'the current holder')} and goes to the Unassigned list.</p>${reason('Reason')}`,'Leave unassigned'),
+  if(name==='release')return modal('Leave task unassigned',form(`<p class="full"><strong>${esc(c.task_name)}</strong><br>It leaves ${esc(who(c.assigned_to,c.assignee_name)||'the current holder')} and goes to the Unassigned list.</p>${reason('Reason')}`,'Leave unassigned'),
    f=>request({action:'work_release',task_id:id,revision:String(c.revision),reason:f.get('reason')}),()=>load(),{refreshWorkspace:false,successMessage:'The task is on the Unassigned list.'});
  }
  function setTab(tab){

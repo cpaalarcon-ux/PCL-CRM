@@ -30,6 +30,7 @@ import {offlineDraftAction} from './offline-draft-actions.ts';
 import {communicationFollowupAction} from './communication-followup-actions.ts';
 import {contactIndexAction} from './contact-index-actions.ts';
 import {partyLogAction} from './party-log-actions.ts';
+import {libraryAction,libraryFile,libraryUpload} from './library-actions.ts';
 import {discardAttachment,downloadAttachment,readAttachmentUpload,storeAttachment,sweepAttachments,extendAttachment,keepAttachment} from './messenger-attachments.ts';
 import {BULK_MIME_TYPES} from './bulk-file-rules.mjs';
 import {taxPeriodAction} from './tax-period-actions.ts';
@@ -41,6 +42,7 @@ import {holidayAction} from './holiday-actions.ts';
 import {workloadAction} from './workload-actions.ts';
 import {teamQueueAction} from './team-queue-actions.ts';
 import {workAction} from './work-actions.ts';
+import {projectRegisterAction} from './project-register-actions.ts';
 import {clientVaultAction,clientVaultAccess} from './client-vault-actions.ts';
 import {clientLifecycleAction} from './client-lifecycle-actions.ts';
 import {kycProposalAction} from './kyc-upload-actions.ts';
@@ -1076,6 +1078,7 @@ async function action(id:any,p:any){
   const setupPipeline=await clientSetupPipelineAction(tx,a,p);if(setupPipeline!==undefined)return setupPipeline;
   const teamQueue=await teamQueueAction(tx,a,p);if(teamQueue!==undefined)return teamQueue;
   const work=await workAction(tx,a,p);if(work!==undefined)return work;
+  const projectRegister=await projectRegisterAction(tx,a,p);if(projectRegister!==undefined)return projectRegister;
   const workload=await workloadAction(tx,a,p);if(workload!==undefined)return workload;
   const vault=await clientVaultAction(tx,a,p);if(vault!==undefined)return vault;
   const policy=await policyAction(tx,a,p);if(policy!==undefined)return policy;
@@ -1089,6 +1092,7 @@ async function action(id:any,p:any){
   let otherAreas:Promise<string[]>|undefined;const mayUse=async(action:string)=>{const area=areaForStaffAction(action);return !!area&&staffAreaCanUse(a.category_code,await (otherAreas??=restrictedAreas(tx,a.staff_id)),area)&&canUseAction(await loadActorRights(),{action},area);};
   const contactIndex=await contactIndexAction(tx,a,p,mayUse);if(contactIndex!==undefined)return contactIndex;
   const partyLog=await partyLogAction(tx,a,p,{can:mayUse,number:nextNumber});if(partyLog!==undefined)return partyLog;
+  const library=await libraryAction(tx,a,p);if(library!==undefined)return library;
   const official=await lettersAction(tx,a,p,{can:mayUse,storage:admin.storage.from(BUCKET),site:SITE_ORIGIN,release:release.commit||release.build});if(official!==undefined)return official;
   let discussionAreas:Promise<string[]>|undefined;
   const discussion=await discussionAction(tx,a,p,async area=>{
@@ -1168,7 +1172,7 @@ async function action(id:any,p:any){
   const bulkSetup=await bulkSetupAction(tx,a,p);if(bulkSetup!==undefined)return bulkSetup;
   const practiceTemplates=await practiceTemplateAction(tx,a,p);if(practiceTemplates!==undefined)return practiceTemplates;
   const statutoryFile=await statutoryFileAction(tx,a,p);if(statutoryFile!==undefined)return statutoryFile;
-  const p9=await p9Action(tx,a,p);if(p9!==undefined)return p9;
+  const p9=await p9Action(tx,a,p,()=>PDFLib);if(p9!==undefined)return p9;
  const wl=await wordingLibraryAction(tx,a,p);if(wl!==undefined)return wl;
   const vatRecon=await vatReconAction(tx,a,p);if(vatRecon!==undefined)return vatRecon;
   const vatCase=await vatCaseAction(tx,a,p);if(vatCase!==undefined)return vatCase;
@@ -1401,6 +1405,15 @@ Deno.serve(async(req:Request)=>{
      return new Response(JSON.stringify(result),{headers});
     }catch(e){if(kept.length)await admin.storage.from(BUCKET).remove(kept);throw e;}
    }
+   if(req.headers.get('x-erp-upload-kind')==='library'){
+    const form=await req.formData(),kept:string[]=[],old:string[]=[];await bucket();
+    try{
+     const result=await scoped(id,async(tx,a)=>{await requireStaffArea(tx,a,'documents');await requireActionRight(tx,a,{action:'library_upload'});return libraryUpload(tx,a,form,admin.storage.from(BUCKET),PDFLib,kept,old);});
+     // The draft no longer points at these; a failure here leaves an unused private file, nothing more.
+     if(old.length)await admin.storage.from(BUCKET).remove(old).catch(()=>{});
+     return new Response(JSON.stringify(result),{headers});
+    }catch(e){if(kept.length)await admin.storage.from(BUCKET).remove(kept);throw e;}
+   }
    if(req.headers.get('x-erp-upload-kind')==='messenger'){
     const file=await readAttachmentUpload(await req.formData()),digest=await sha(file.bytes);
     await limit('messenger-upload:'+id.claims.sub,60);
@@ -1501,6 +1514,11 @@ Deno.serve(async(req:Request)=>{
    if(p.action==='social_media_open'){
     const file=await socialMediaOpen(id,p);
     return new Response(file.bytes,{headers:{...headers,'Content-Type':file.mime,'Content-Disposition':`attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`}});
+   }
+   if(p.action==='library_page'||p.action==='library_print'||p.action==='library_download'){
+    const file:any=await scoped(id,async(tx,a)=>{await requireStaffArea(tx,a,'documents');await requireActionRight(tx,a,p);return libraryFile(tx,a,p,admin.storage.from(BUCKET));});
+    if(file.library_refused)fail(403,file.library_refused);
+    return new Response(file.blob,{headers:{...headers,'Cache-Control':'no-store','Content-Type':file.mime,...(file.download?{'Content-Disposition':`attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`}:{})}});
    }
    if(p.action==='discussion_attachment_download'){
     const file=await scoped(id,async(tx,a)=>{
