@@ -21,7 +21,11 @@ export async function procedureAction(tx:any,a:any,p:any,taxAction:any){
   const profile=choice(p.profile,profiles);if(profile!==w.profile&&!editor)fail(403,'A Supervisor or Manager must change the service procedure.');
   const reviewer=p.reviewer_id?uuid(p.reviewer_id):null;if(profile!=='Supporting task'){
    if(!reviewer||reviewer===t.assigned_to)fail(400,'Choose another Supervisor, Manager or Partner.');
-   one(await tx`select staff_id from erp_private.assignment_candidates() where staff_id=${reviewer} and firm_id=${project.handling_firm_id} and category_code in('PARTNER','MANAGER','SUPERVISOR')`);
+   const chosen=one(await tx`select s.category_code,s.category_code<>'SUPERVISOR' or exists(select 1 from erp_private.projects x where x.project_id=${t.project_id} and x.owner_staff_id=s.staff_id)
+     or exists(select 1 from erp_private.project_assignments x where x.project_id=${t.project_id} and x.staff_id=s.staff_id and x.deleted_at is null) as can_open
+    from erp_private.assignment_candidates() s where s.staff_id=${reviewer} and s.firm_id=${project.handling_firm_id} and s.category_code in('PARTNER','MANAGER','SUPERVISOR')`);
+   // A Supervisor opens only the projects they are assigned to, so a reviewer who is not on the project could not open the work.
+   if(!chosen.can_open)fail(400,'This Supervisor is not on the project team. Ask a Manager or Partner to add them, or choose another reviewer.');
   }
   const cid=p.case_id?uuid(p.case_id):null;if(profile==='Tax filing'){if(!project.service_code.startsWith('TAX-'))fail(400,'Use a tax engagement for a statutory tax filing.');if(!cid)fail(400,'Link this period’s tax computation.');one(await tx`select case_id from erp_private.tax_cases where case_id=${cid} and project_id=${t.project_id} and deleted_at is null`);}else if(cid)fail(400,'Only a tax filing procedure links a tax computation.');
   const contact=p.contact_id?uuid(p.contact_id):null;if(contact)one(await tx`select contact_id from erp_private.client_contacts where contact_id=${contact} and client_id=${project.client_id} and deleted_at is null`);

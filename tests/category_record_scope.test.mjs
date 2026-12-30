@@ -35,14 +35,31 @@ for(const f of fs.readdirSync(root+'/supabase/migrations').sort()){const q=fs.re
  // Manager: every client and project of the firms they work in; nothing in another firm.
  assert.deepEqual(await reach('MANAGER'),{C1:true,C2:true,C3:true,C4:true,C5:false,C6:true});
  assert.equal((await projects('MANAGER')).length,2);
- // Supervisor: every project and task in the firms they work in (they review; Assistants do the work), plus the clients of those projects and onboarding allocations. Nothing in another firm.
- assert.deepEqual(await reach('SUPERVISOR'),{C1:false,C2:true,C3:true,C4:true,C5:false,C6:false},'a Supervisor reaches the clients of every project in their firm and allocated clients');
- assert.deepEqual((await projects('SUPERVISOR')).sort(),[P2,P3].sort(),'a Supervisor reaches every project in their firm, not the other firm');
- assert.equal(await tasks('SUPERVISOR'),2,'and every task inside those projects');
- assert.equal(await allowed('SUPERVISOR',C4),true);
- // A second Supervisor works in the same firm, so they see the same projects and tasks.
- assert.deepEqual((await projects('SUPERVISOR2')).sort(),[P2,P3].sort());
- assert.equal(await tasks('SUPERVISOR2'),2);
+ // Supervisor: only the projects they are assigned to with their tasks, the clients of those projects, and onboarding allocations (decision of 30 Dec 2026).
+ assert.deepEqual(await reach('SUPERVISOR'),{C1:false,C2:true,C3:true,C4:false,C5:false,C6:false},'a Supervisor reaches the clients of their projects and allocated clients');
+ assert.deepEqual(await projects('SUPERVISOR'),[P2],'not the rest of their firm');
+ assert.equal(await tasks('SUPERVISOR'),1,'and only the tasks inside that project');
+ assert.equal(await allowed('SUPERVISOR',C4),false);
+ // A second Supervisor in the same firm with no assignment sees no project or task.
+ assert.deepEqual(await projects('SUPERVISOR2'),[]);assert.equal(await tasks('SUPERVISOR2'),0);
+ assert.deepEqual(await reach('SUPERVISOR2'),{C1:false,C2:false,C3:false,C4:false,C5:false,C6:false});
+ // The Work page lists read tasks directly and keep the same limit, in every list and for every category.
+ const cards=async role=>{const out={};for(const tab of ['team','unassigned','approvals','mine'])out[tab]=(await rows(role,`select project_id from erp_private.work_cards($1,'',null,null,'',0)`,[tab])).map(x=>x.project_id).sort();return out;};
+ await db.exec('set session_replication_role=replica');
+ await tx`update erp_private.projects set status='Active' where project_id in(${P2},${P3})`;
+ await db.exec('set session_replication_role=origin');
+ assert.deepEqual((await cards('MANAGER')).team,[P2,P3].sort());assert.deepEqual((await cards('PARTNER')).team,[P2,P3].sort());
+ assert.deepEqual((await cards('SUPERVISOR')).team,[P2]);assert.deepEqual((await cards('SUPERVISOR2')).team,[]);
+ for(const role of ['ASSISTANT','INTERN','ADMIN'])assert.deepEqual((await cards(role)).team,[],role);
+ // The one-row check, the list check and the row rules agree for every category and project.
+ for(const role of Object.keys(actors))for(const p of [P2,P3]){
+  const [x]=await rows(role,'select erp_private.project_allowed($1::uuid) one,$1::uuid=any(erp_private.my_allowed_project_ids()) listed',[p]);
+  assert.equal(x.one,x.listed,role+' list check');assert.equal(x.one,(await projects(role)).includes(p),role+' row rule');
+ }
+ // A handover note goes to the Supervisors of that project only.
+ await as('ASSISTANT',()=>tx`select erp_private.handover_request(${P2}::uuid,null,'Fictional handover note for the project')`);
+ const told=(await tx`select recipient_id from erp_private.notifications where message like 'Handover requested%'`).map(x=>x.recipient_id);
+ assert.ok(told.includes(S)&&told.includes(M));assert.equal(told.includes(actors.SUPERVISOR2.staff_id),false);
  // Assistant: the client they own and the project they are assigned to; never the rest of the firm.
  assert.deepEqual(await reach('ASSISTANT'),{C1:true,C2:true,C3:false,C4:false,C5:false,C6:false});
  assert.deepEqual(await projects('ASSISTANT'),[P2]);
@@ -65,8 +82,13 @@ for(const f of fs.readdirSync(root+'/supabase/migrations').sort()){const q=fs.re
  assert.equal(await sees('SUPERVISOR',C3),false,'ending the allocation ends the Supervisor access');
  assert.equal(await sees('SUPERVISOR',C2),true,'the project assignment is untouched');
  await tx`update erp_private.project_assignments set deleted_at=now() where project_id=${P2} and staff_id=${S}`;
- assert.deepEqual(await reach('SUPERVISOR'),{C1:false,C2:true,C3:false,C4:true,C5:false,C6:false},'with no assignment and no allocation a Supervisor still reaches the clients of every project in their firm, and nothing else');
- assert.deepEqual((await projects('SUPERVISOR')).sort(),[P2,P3].sort());
+ assert.deepEqual(await reach('SUPERVISOR'),{C1:false,C2:false,C3:false,C4:false,C5:false,C6:false},'with no assignment and no allocation a Supervisor reaches nothing');
+ assert.deepEqual(await projects('SUPERVISOR'),[]);
+ // Whoever creates a project owns it, so a Supervisor can finish setting up a project they created.
+ await tx`update erp_private.projects set owner_staff_id=${actors.SUPERVISOR2.staff_id} where project_id=${P3}`;
+ assert.deepEqual(await projects('SUPERVISOR2'),[P3]);assert.equal(await tasks('SUPERVISOR2'),1);
+ await tx`update erp_private.projects set owner_staff_id=${M} where project_id=${P3}`;assert.deepEqual(await projects('SUPERVISOR2'),[]);
  await ax('PARTNER',{action:'client_onboarding_alloc_assign',staff_id:S,client_ids:[C4,C6],note:'Fictional RS reallocation'});
- assert.deepEqual(await reach('SUPERVISOR'),{C1:false,C2:true,C3:false,C4:true,C5:false,C6:true});
+ assert.deepEqual(await reach('SUPERVISOR'),{C1:false,C2:false,C3:false,C4:true,C5:false,C6:true});
+ assert.deepEqual(await projects('SUPERVISOR'),[],'an onboarding allocation opens the client, not its projects');
 });
