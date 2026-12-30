@@ -221,7 +221,7 @@ async function measureFictionalYearSave(){
     await page.locator('#loginForm button[type="submit"]').click();
     const ld=await (await landing).json();
     if(ld.me?.category_code!=='PARTNER'||!ld.uat_client_scope||!ld.access_context)throw Error('No fictional staging scope');
-    await page.locator('#workspace:not([hidden]) #sideNav [data-open-workspace]').first().waitFor({timeout:45000});
+    await page.locator('body.workspace-active #topNav .top-item').first().waitFor({timeout:45000});
     phase='dedicated fictional project';
     const url=new URL(pageURL);url.hash=new URLSearchParams({project:fixture.projectId,tab:'Accounting & tax'}).toString();
     const workspace=page.waitForResponse(r=>isAction(r,'workspace'),{timeout:60000});
@@ -385,7 +385,7 @@ try {
       await page.locator('#loginForm button[type="submit"]').click();
       const lr=await landing, ld=await lr.json();
       if(!lr.ok()||ld.me?.category_code!==role||!Array.isArray(ld.me.allowed_areas)||!ld.me.allowed_areas.length||!ld.access_context?.scope_stamp||!ld.uat_client_scope)throw Error('Role landing denied or incorrect');
-      await page.locator('#workspace:not([hidden]) #sideNav [data-open-workspace]').first().waitFor({timeout:30000});
+      await page.locator('body.workspace-active #topNav .top-item').first().waitFor({timeout:30000});
       const homeMs=Math.round(performance.now()-homeStart);
       if(landingAttempts!==1||logins!==1)throw Error('Unexpected sign-in or landing retry');
       timing(role,'home','home',homeMs);
@@ -394,7 +394,7 @@ try {
       const signedOutReleaseReads=publicReleaseReads;
       const views=await page.locator('#sideNav [data-open-workspace]').evaluateAll(elements=>elements.map(e=>new URLSearchParams(e.hash.slice(1)).get('view')).filter(Boolean));
       if(role==='INTERN'&&views.includes('tax'))throw Error('Intern must not be offered the Tax workspace');
-      const waitHome=()=>page.locator('#workspace:not([hidden]) #sideNav [data-open-workspace]').first().waitFor({timeout:45000});
+      const waitHome=()=>page.locator('body.workspace-active #topNav .top-item').first().waitFor({timeout:45000});
       // Most sections open on a page of links that reads nothing. The register checks
       // below need a list, so loaded() follows the link to the section's main list.
       const mainList={clients:'register',leads:'Inbox',documents:'Evidence',communications:'My Follow-ups',audit:'register',time:'My HR',staff:'people',finance:'Invoices'};

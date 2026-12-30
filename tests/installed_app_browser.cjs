@@ -68,7 +68,7 @@ const offline=()=>new Promise(r=>{server.close(r);server.closeAllConnections();}
   // 4
   await page.fill('[name="login_id"]','fictional-user');await page.fill('#loginForm [name="password"]','fictional-password');
   await page.locator('#loginForm button[type=submit]').click();
-  await page.getByText('Fictional Staff').first().waitFor({state:'attached'});await page.locator('#sideNav a').first().waitFor();
+  await page.getByText('Fictional Staff').first().waitFor({state:'attached'});await page.locator('#topNav .top-item').first().waitFor();
   await context.setOffline(true);await page.locator('#connectionBar.offline').waitFor();
   if(process.env.PCL_SHOTS)await page.screenshot({path:process.env.PCL_SHOTS+'/banner.png'});
   await context.setOffline(false);await page.getByText('You are back online').waitFor();

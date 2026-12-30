@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';
 import {stageOf,summarise,STAGES} from '../supabase/functions/staff-workspace-v12/onboarding-run-rules.mjs';
-import {runHtml} from '../staff-onboarding-run.mjs';
+import {runHtml,runActions} from '../staff-onboarding-run.mjs';
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const ok={identity:'Approved',registration:'Approved',ownership:'Approved',contacts:'Approved'};
 const base={sections:ok,chart:'Approved',kyc_verified:true,drafts:[{letter_ok:true}],active:0,opening_required:false,opening_posted:false};
@@ -30,7 +30,7 @@ test('the screen escapes names, offers a button only where there is work, and is
  assert.match(h,/data-run-op="KYC_VERIFY"/);assert.match(h,/data-run-op="ENGAGEMENT_ACTIVATE"/);assert.ok(!/data-run-op="ENGAGEMENT"/.test(h),'no button for a step with nobody waiting');
  const ui=fs.readFileSync(new URL('../staff-improvements.mjs',import.meta.url),'utf8');assert.match(ui,/client_setup_onboarding_run/);
  assert.match(fs.readFileSync(new URL('../staff-section-front.mjs',import.meta.url),'utf8'),/page:'onboarding'/);
- assert.match(fs.readFileSync(new URL('../staff-bulk-setup.mjs',import.meta.url),'utf8'),/open\(preset='',clientIds\)/);assert.match(h,/data-run-op="ONBOARD_RUN"/);assert.match(h,/data-run-client="a"/); assert.match(h,/data-run-stage="KYC"/);
+ assert.match(fs.readFileSync(new URL('../staff-bulk-setup.mjs',import.meta.url),'utf8'),/open\(preset='',clientIds\)/);assert.match(runActions(r).primaryHtml,/data-run-op="ONBOARD_RUN"/);assert.match(runActions(r).moreHtml,/data-run-go="acceptance"/);assert.match(h,/data-run-client="a"/); assert.match(h,/data-run-stage="KYC"/);
  const finished=runHtml({total:1,counts:{DONE:1},stages:STAGES},{esc});
- assert.match(finished,/0 waiting · 1 active/);assert.doesNotMatch(finished,/data-run-op="ONBOARD_RUN"/);
+ assert.match(finished,/0 waiting · 1 active/);assert.equal(runActions({counts:{DONE:1}}).primaryHtml,'');
 });

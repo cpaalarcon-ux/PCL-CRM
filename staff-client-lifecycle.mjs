@@ -26,7 +26,8 @@ export function lifecycleBadge(c,esc){
  return ` <span class="badge ${l==='Inactive'?'warn':'bad'}" data-lifecycle-badge="${esc(l)}">${esc(l)}</span>`;
 }
 
-export function lifecycleBar(c,category,esc,shortDate){
+// The status line stays on the page; the buttons that change the status sit in the More menu, away from the tabs.
+export function lifecycleParts(c,category,esc,shortDate){
  const acts=lifecycleActions(c,category),s=clientStatus(c),l=serviceLabel(c);
  const why=s==='Dormant'?c.archive_reason:s==='Inactive'?c.lifecycle_reason:'';
  const when=s==='Dormant'?c.archived_at:c.lifecycle_changed_at;
@@ -35,7 +36,11 @@ export function lifecycleBar(c,category,esc,shortDate){
  const id=esc(c.client_id);
  const btns=acts.map(a=>`<button type="button" class="${a==='Dormant'?'danger':''}" data-client-status="${a}" data-id="${id}" title="${a==='Dormant'||s==='Dormant'?'Who: Partner.':'Who: Partner or Manager.'}">${esc(STATUS_WORDS[a].verb)}</button>`).join('');
  const held=['PARTNER','MANAGER','SUPERVISOR'].includes(category)?`<button type="button" data-client-held="${id}" title="Who: Partner, Manager or Supervisor. Projects and tasks on hold, tasks needing new dates, and every status change.">Status history and held work</button>`:'';
- return `${note}${btns||held?`<div class="actions" aria-label="Client status">${btns}${held}</div>`:''}`;
+ return {note,buttons:held+btns};
+}
+export function lifecycleBar(...args){
+ const {note,buttons}=lifecycleParts(...args);
+ return `${note}${buttons?`<div class="actions" aria-label="Client status">${buttons}</div>`:''}`;
 }
 
 // The form for one change. A Dormant client coming back needs a choice about the earlier work.

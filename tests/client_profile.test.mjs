@@ -12,8 +12,8 @@ const base={me:{category_code:'MANAGER'},clients:[{client_id:'c1',company_name:'
   communications:[{client_id:'c1',communication_date:'2026-11-06',channel:'Call',subject:'Asked for bank statements'},{client_id:'c1',communication_date:'2026-11-07',channel:'Internal note',subject:'Chase Friday'},{client_id:'c2',communication_date:'2026-11-07',channel:'Call',subject:'Other client call'}],
   kyc_changes:[{client_id:'c1',recorded_at:'2026-11-04T00:00:00Z',change_reason:'Updated director list'}],tax_profiles:[{client_id:'c1',status:'Verified',effective_from:'2026-01-01',effective_to:null,entity_type:'Company',regime:'Standard'}]}};
 const ctx=(over={})=>({data:base,clientId:'c1',esc,shortDate:x=>String(x).slice(0,10),badge:s=>`<span class="badge">${esc(s)}</span>`,staffName:id=>'Fictional '+id,structureLabel:c=>c.legal_structure||'',leader:true,...over});
-test('five tabs, Overview first, and each section shows only this client’s records',()=>{
- assert.deepEqual(PROFILE_TABS.map(x=>x[1]),['Overview','Contacts','KYC documents','AML scope','Understanding the client','Client set-up','Tax profile','Projects & tasks','Communications & changes']);
+test('the tabs, Overview first, and each section shows only this client’s records',()=>{
+ assert.deepEqual(PROFILE_TABS.map(x=>x[1]),['Overview','Client details','Contacts','KYC documents','AML scope','Understanding the client','Client set-up','Tax profile','Projects & tasks','Communications & changes']);
  let h=clientProfile(ctx());for(const l of ['Overview','Know your client','Set-up','Work','Activity'])assert.match(h,new RegExp('>'+l+'<'));assert.match(h,/id="clientIdentityCard"/);assert.match(h,/id="clientDueCard"/);assert.match(h,/data-tab="glance"/,'At a glance is painted on Overview');assert.match(h,/A123456789Z/);assert.match(h,/aria-selected="true"[^>]*data-cprofile-tab="overview"/);
  assert.doesNotMatch(h,/clientReturnsHost|clientItaxHost|Directors, partners and owners/);
  h=clientProfile(ctx({tab:'contacts'}));assert.match(h,/Directors, partners and owners/);assert.match(h,/Wanjiru Kamau/);assert.match(h,/data-suite="compliance"/);

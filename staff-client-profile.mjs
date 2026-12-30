@@ -2,13 +2,13 @@
 import {workspaceHeader} from './staff-workspace-header.mjs?v=20261119-nav-v1';
 import {pageFrame} from './staff-page-frame.mjs?v=20261227-r3';
 import {docRequestShell} from './staff-doc-requests.mjs?v=20261109-dr-v1';
-import {lifecycleBar,routingCard,lifecycleBadge,commAccessCard,commExternalAllowed} from './staff-client-lifecycle.mjs?v=20261109-ptm-v1&rev=20261119-nav&status=20261127-v1';
+import {lifecycleParts,routingCard,lifecycleBadge,commAccessCard,commExternalAllowed} from './staff-client-lifecycle.mjs?v=20261109-ptm-v1&rev=20261119-nav&status=20261127-v1';
 import {clientSpine,spineHtml} from './staff-setup-spine.mjs?v=20261118-ready-v1';
 import {gatesHtml} from './staff-work-ready.mjs?v=20261118-ready-v1';
 // Navigation step 5 (11 Dec 2026): five tabs, in the order a client is taken on and served. Each tab holds one or more sections;
 // the section keys are the old tab keys, so every existing "open the client file on X" link still lands in the right place.
-export const PROFILE_TABS=[['overview','Overview'],['contacts','Contacts'],['documents','KYC documents'],['aml','AML scope'],['understanding','Understanding the client'],['setup','Client set-up'],['tax','Tax profile'],['projects','Projects & tasks'],['activity','Communications & changes']];
-export const PROFILE_GROUPS=[['overview','Overview',['overview']],['kyc','Know your client',['contacts','documents','aml','understanding']],['setup','Set-up',['setup','tax','credentials']],['work','Work',['projects']],['activity','Activity',['activity']]];
+export const PROFILE_TABS=[['overview','Overview'],['details','Client details'],['contacts','Contacts'],['documents','KYC documents'],['aml','AML scope'],['understanding','Understanding the client'],['setup','Client set-up'],['tax','Tax profile'],['projects','Projects & tasks'],['activity','Communications & changes']];
+export const PROFILE_GROUPS=[['overview','Overview',['overview']],['details','Client details',['details']],['kyc','Know your client',['contacts','documents','aml','understanding']],['setup','Set-up',['setup','tax','credentials']],['work','Work',['projects']],['activity','Activity',['activity']]];
 // Old keys that are now part of another section.
 export const PROFILE_ALIASES={glance:'overview'};
 export const groupOf=key=>PROFILE_GROUPS.find(g=>g[2].includes(PROFILE_ALIASES[key]||key))?.[0]||'overview';
@@ -20,7 +20,7 @@ export function clientProfile(ctx){
  if(!c)return `<section class="card"><h2>Client unavailable</h2><p>This client is not available in your current workspace. Refresh, or ask your Manager to check your assignment.</p>${back}</section>`;
  const id=esc(c.client_id),suite=d.suite||{},seen=!!c.details_visible;
  // Build 2848: the Set-up tab is for Managers and Partners (it holds the set-up screens that used to sit behind a card menu item).
- const shown=PROFILE_TABS.filter(([k])=>(k!=='setup'||leader)&&(!['aml','understanding'].includes(k)||!['INTERN','ADMIN'].includes(ctx.category||'')));
+ const shown=PROFILE_TABS.filter(([k])=>(k!=='setup'||leader)&&(!['details','aml','understanding'].includes(k)||!['INTERN','ADMIN'].includes(ctx.category||'')));
  if(d.client_vault_access?.includes(clientId)&&!shown.some(([k])=>k==='credentials'))shown.push(['credentials','KRA access']);
  const tab=PROFILE_ALIASES[askedTab]||askedTab,cur=shown.some(([k])=>k===tab)?tab:'overview';
  const host=name=>`<div id="clientTabHost" class="section-space" data-tab="${name}" data-id="${id}"><p class="muted">Loading…</p></div>`;
@@ -72,7 +72,7 @@ export function clientProfile(ctx){
    const pills=leader&&progress?`${wr?gatesHtml(wr,{esc,requireChart}):''}${spineHtml(clientSpine(progress),{esc})}${step?`<p><b>Next step:</b> ${esc(step.title)}${step.detail?` · ${esc(step.detail)}`:''}</p>`:''}`:'';
    if(!seen)return `${pills}<p class="info">Client details open once work for this client is allocated to you.</p>${host('glance')}`;
    return `${pills}<div class="client-overview-grid">
-    <section class="card section-space" id="clientIdentityCard"><div class="section-head"><h3>iTax identity</h3>${leader?btn(`data-cprofile-tab="setup"`,'Edit on Set-up','secondary'):''}</div>
+    <section class="card section-space" id="clientIdentityCard"><div class="section-head"><h3>iTax identity</h3>${shown.some(([k])=>k==='details')?btn(`data-cprofile-tab="details"`,'Update details','secondary'):''}</div>
      <div class="scroll"><table><tbody>${sectionA.map(row).join('')}</tbody></table></div>
      <div id="clientIdentityAddress" data-id="${id}"><p class="muted">Loading the address…</p></div>
 
@@ -126,6 +126,8 @@ export function clientProfile(ctx){
    return `<div class="section-space">${commAccessCard(c,role,esc)}</div>`+(items.length?'<div class="client-activity-list">'+items.map(i=>`<div class="task"><div><b>${esc(i.kind)}</b> · ${esc(i.text)}<small>${esc(shortDate(i.at))} · ${esc(i.note)}</small></div></div>`).join('')+'</div>':'<p class="empty">No communication or changes recorded for this client yet.</p>');
   },
   credentials:()=>host('credentials'),
+  // One page to see and update everything recorded about the client, in the order of the iTax taxpayer profile (staff-client-details.mjs).
+  details:()=>seen?host('details'):'<p class="info">Client details open once work for this client is allocated to you.</p>',
   aml:()=>host('aml'),
   glance:()=>host('glance'),
   understanding:()=>host('understanding'),
@@ -143,8 +145,9 @@ export function clientProfile(ctx){
  const comp=register?.result?.kyc_check||(suite.compliance||[]).find(x=>x.client_id===c.client_id),pending=register&&!register.result;
  const notes=`<button type="button" class="badge ${comp?.verified_at?'good':'warn'}" data-cprofile-tab="documents">${comp?.verified_at?'KYC verified':pending?'KYC status':'KYC not verified'}</button>${status?`<span class="badge ${esc(status.tone)}" data-client-status="${id}"${status.reasons?.length?` title="${esc(status.reasons.join('. '))}"`:''}>${esc(status.label)}</span>`:''}${lifecycleBadge(c,esc)}`;
  const facts=seen?[c.kra_pin||'KRA PIN missing',structureLabel?structureLabel(c,esc).replace(/<[^>]*>/g,''):'',c.year_end_month&&c.year_end_day?'Year end '+String(c.year_end_day).padStart(2,'0')+'/'+String(c.year_end_month).padStart(2,'0'):'',c.owner_staff_id?'Client owner '+staffName(c.owner_staff_id):''].filter(Boolean).join(' · '):'';
+ const life=leader?lifecycleParts(c,ctx.category,esc,shortDate):{note:'',buttons:''};
  return `${workspaceHeader({client:c.company_name,status:status?.label||'',esc})}
- <section class="card client-profile" aria-labelledby="clientProfileTitle">${pageFrame({title:c.company_name,titleId:'clientProfileTitle',noteHtml:notes,summary:facts,esc,
+ <section class="card client-profile" aria-labelledby="clientProfileTitle">${pageFrame({title:c.company_name,titleId:'clientProfileTitle',summaryHtml:`${notes}<span>${esc(facts)}</span>`,moreHtml:life.buttons,esc,
   ...(leader?{primary:{label:'Continue set-up',data:{'data-setup-guide':c.client_id}},more:[{label:'Edit client details',data:{'data-client':c.client_id}},{label:'Client accounts',data:{'data-client-accounts':c.client_id}}]}:{}),
-  help:{steps:['Overview shows who the client is and what is due.','Know your client holds contacts, KYC evidence and the AML record.','Set-up holds the client year, the accounts and the tax profile.','Work lists the projects and open tasks. Activity lists messages and changes.']}})}${leader?lifecycleBar(c,ctx.category,esc,shortDate):''}${tabs}<div id="cppane" role="tabpanel" aria-labelledby="cptab-${curGroup}" data-section="${cur}" class="section-space">${pane}</div></section>`;
+  help:{steps:['Overview shows who the client is and what is due.','Client details is one page, in the order of the iTax profile, to see and update what is recorded.','Know your client holds contacts, KYC evidence and the AML record.','Set-up holds the client year, the accounts and the tax profile.','Work lists the projects and open tasks. Activity lists messages and changes.']}})}${life.note}${tabs}<div id="cppane" role="tabpanel" aria-labelledby="cptab-${curGroup}" data-section="${cur}" class="section-space">${pane}</div></section>`;
 }

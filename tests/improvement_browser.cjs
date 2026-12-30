@@ -22,6 +22,13 @@ data.proposals=[{proposal_id:id(70),status:'Approved',summary:'Approved test cli
 const accounts=JSON.parse(fs.readFileSync(path.join(root,'supabase/functions/staff-workspace-v6/account-catalog.json'))).accounts.map(a=>({...a,status:'Active'}));
 const rows=[['TR-INV-001','Example supplier A',100000,16000],['TR-INV-002','Example supplier A',25000,4000],['TR-INV-003','Example supplier B',15000,2400]].map((a,i)=>({row_id:id(50+i),dataset:'Purchases',revision:1,source_row:i+9,sheet_name:'B02A',normalized:{date:'2026-10-21',invoice:a[0],party:a[1],party_pin:'A000000000A',description:'Training purchases',amount:a[2],vat:a[3]},raw_values:{Invoice:a[0]},warnings:[]}));
 let workflow={task_id:tid,project_id:pid,profile:'Supporting task',stage:'Pending preparer',details:{},revision:1};
+// Sections are opened from the top menu: the heading first, then the page in its list.
+const menu=async(page,view)=>{
+ if(view==='home')return page.click('#topNav [data-view=home]');
+ const link=`[data-view=${view}], a[href="#view=${view}"]`,group=page.locator('#topNav .top-group',{has:page.locator(link)}),head=group.locator('.top-item'),item=group.locator(link);
+ if(await head.getAttribute('aria-expanded')!=='true')await head.click();
+ await item.click();
+};
 const assert=require('node:assert/strict'),front=(page,tab)=>page.click(`a.front-link[href$="tab=${tab}"]`),calls=[],activity={activity_id:id(80),client_id:cid,pack_code:'Wholesale',activity_name:'Training wholesale',income_stream:'Business',effective_from:'2026-01-01',evidence:'Training source'},policy={policy_id:id(81),activity_id:id(80),inventory_method:'Periodic',effective_from:'2026-01-01',count_frequency:'Monthly',variance_threshold:100,valuation_basis:'Training count basis'};
 let identityRequested,finishIdentity;
 const releaseCheck={check_code:'TAX',title:'Sample computations signed off',owner_position:'Engagement Partner',status:'Not tested',evidence:'',reviewed_at:null,reviewed_by_name:null,revision:1};
@@ -62,15 +69,21 @@ const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURICom
  assert.equal(calls.some(c=>c.action==='workspace'),false,'opening Home does not fetch the full workspace');
  // The first menu carries the approved headings and opens its groups without reading the workspace.
  assert.deepEqual(await page.locator('#sideNav .sidebar-section-title').allTextContents(),['Clients','Work','Firm','Administration']);
+ assert.deepEqual((await page.locator('#topNav .top-item').allTextContents()).map(x=>x.replace('▾','')),['Home','Clients','Work','Firm','Administration']);
+ assert.equal(await page.locator('#workspaceSidebar').isVisible(),false,'Home has no left menu');
+ // On a phone every heading is in the drawer.
+ await page.setViewportSize({width:760,height:1050});await page.click('#navToggle');
+ assert.equal(await page.locator('#topNav').isVisible(),false);
  assert.equal(await page.locator('#side-sub-compliance').isVisible(),false);
  await page.click('#sideNav [data-landing-toggle=compliance]');
  assert.equal(await page.locator('#side-sub-compliance [data-landing-suite=concern-new]').isVisible(),true);
  assert.equal(await page.locator('#sideNav [data-landing-suite=kra-open]').count(),1);
  await page.click('#sideNav [data-landing-toggle=compliance]');
  assert.equal(calls.some(c=>c.action==='workspace'),false,'opening a menu group reads nothing');
+ await page.keyboard.press('Escape');await page.setViewportSize({width:1440,height:1050});
  // A link in a closed group works from the first page: a separate page, so the rest of this run keeps its own state.
  {
-  const first=await browser.newPage({viewport:{width:1440,height:1050}});
+  const first=await browser.newPage({viewport:{width:760,height:1050}});
   first.on('pageerror',e=>errors.push(e.message));
   await first.route('https://yfjiculexbzpkvtapudk.supabase.co/**',answer);
   for(const [group,suite,check] of [
@@ -79,6 +92,7 @@ const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURICom
   ]){
    await first.goto(`http://127.0.0.1:${server.address().port}/staff-pilot#view=home`); // Only the first round signs in; the second keeps that session.
    if(group==='tax'){await first.fill('[name=login_id]','training.partner');await first.fill('#loginForm [name=password]','fictional-training-only');await first.click('#loginForm button');}else await first.reload();
+   await first.locator('#navToggle').click();
    const toggle=first.locator(`#sideNav .side-row [data-landing-toggle=${group}]`);await toggle.waitFor();
    if(await toggle.getAttribute('aria-expanded')!=='true')await toggle.click();
    await first.click(`#sideNav [data-landing-suite=${suite}]`);await check();
@@ -92,20 +106,20 @@ const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURICom
  assert.equal(await page.evaluate(()=>location.hash),'#view=home','Messenger opens directly from Home');
  assert.equal(calls.some(c=>c.action==='workspace'),false,'Messenger does not fetch the full workspace');
  await page.getByRole('button',{name:'Return to ERP'}).click();
- await page.locator('#sideNav [data-view=communications], #sideNav a[href="#view=communications"]').first().click();
+ await menu(page,'communications');
  await page.locator('#sectionFront').waitFor();
  assert.equal(calls.some(c=>c.action==='communication_followup_list'),false,'the front page reads no list');
- await page.getByRole('link',{name:/^My follow-ups/}).click();
+ await page.locator('#content').getByRole('link',{name:/^My follow-ups/}).click();
  await page.getByRole('heading',{name:'My Follow-ups'}).waitFor();
  await page.getByRole('button',{name:/Waiting on client 1/}).click();
  await page.getByText('Chase the requested information',{exact:true}).waitFor();
  await page.getByRole('button',{name:/Overdue 1/}).focus();
  await page.keyboard.press('Enter');
  assert.equal(await page.getByRole('button',{name:/Overdue 1/}).getAttribute('aria-pressed'),'true');
- await page.locator('#sideNav [data-view=home]').click();
+ await menu(page,'home');
  // Navigation completes asynchronously; a second switch while pending is intentionally ignored.
- await page.waitForSelector('#sideNav [data-view=home][aria-current]');
- await page.locator('#sideNav [data-view=clients]').click();
+ await page.waitForSelector('#topNav [data-view=home][aria-current]');
+ await menu(page,'clients');
  await page.locator('#sectionFront').waitFor();
  assert.equal(calls.some(c=>c.action==='client_register_page'),false,'the Clients front page does not read the register');
  await page.setViewportSize({width:390,height:850});
@@ -131,12 +145,12 @@ const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURICom
  assert.equal(await card.evaluate(el=>el.scrollWidth<=el.clientWidth+1),true,'the client workspace fits on a phone');
  await page.setViewportSize({width:1440,height:1050});
  await page.locator('[data-front-back]').click();
- const queueButton=page.getByRole('link',{name:/^Onboarding queue/});
+ const queueButton=page.locator('#content').getByRole('link',{name:/^Onboarding queue/});
  await queueButton.click();
  const queue=page.locator('#toolPage');
  await queue.getByText('1 waiting · 1 active').waitFor();
  assert.equal(await queue.getByText('Confirm letters').count(),0,'empty stages stay out of the queue');
- await queue.locator('summary').click();
+ await queue.locator('summary',{hasText:'1 client'}).click();
  await queue.getByRole('button',{name:'Example Trading Limited',exact:true}).click();
  await page.waitForURL(/#client=/);
  assert.equal(await page.getByRole('tab',{name:'Overview'}).getAttribute('aria-selected'),'true');
@@ -174,7 +188,7 @@ const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURICom
  finishIdentity();
  await page.waitForSelector('#sideNav [data-view=staff][aria-current]');
  assert.equal(await page.locator('dialog.leave-dialog[open]').count(),0,'confirmed clean navigation closes the prompt');
- await page.waitForFunction(()=>!document.querySelector('#editor [aria-busy="true"]'),null,{timeout:20000});if(await page.locator('#closeEditor').isVisible())await page.click('#closeEditor');await page.click('#sideNav [data-view=home]');await page.waitForSelector('#sideNav [data-view=home][aria-current]');await page.click('#sideNav [data-view=clients]');await front(page,'register');await page.locator('.client-card').getByRole('button',{name:'Example Trading Limited'}).click();await page.locator('[data-cprofile-group="setup"]').click();await page.waitForSelector('[data-v3=activity]');await page.click('[data-v3=activity]');await page.waitForSelector('[data-new-activity]');await page.selectOption('[name=activity_code]',{index:1});await page.fill('[data-new-activity] [name=evidence]','Fictional activity evidence');await page.check('[name=end_activity_ids]');await page.fill('[name=end_on]',await page.locator('[name=end_on]').getAttribute('min')||'2026-12-31');await page.fill('[name=end_reason]','Fictional activity replaced');await page.click('#editorSave');await page.waitForFunction(()=>!document.querySelector('#editor [aria-busy="true"]'),null,{timeout:20000});await page.getByRole('heading',{name:'Review activity impact',exact:true}).waitFor({timeout:5000});
+ await page.waitForFunction(()=>!document.querySelector('#editor [aria-busy="true"]'),null,{timeout:20000});if(await page.locator('#closeEditor').isVisible())await page.click('#closeEditor');await menu(page,'home');await page.waitForSelector('#topNav [data-view=home][aria-current]');await menu(page,'clients');await front(page,'register');await page.locator('.client-card').getByRole('button',{name:'Example Trading Limited'}).click();await page.locator('[data-cprofile-group="setup"]').click();await page.waitForSelector('[data-v3=activity]');await page.click('[data-v3=activity]');await page.waitForSelector('[data-new-activity]');await page.selectOption('[name=activity_code]',{index:1});await page.fill('[data-new-activity] [name=evidence]','Fictional activity evidence');await page.check('[name=end_activity_ids]');await page.fill('[name=end_on]',await page.locator('[name=end_on]').getAttribute('min')||'2026-12-31');await page.fill('[name=end_reason]','Fictional activity replaced');await page.click('#editorSave');await page.waitForFunction(()=>!document.querySelector('#editor [aria-busy="true"]'),null,{timeout:20000});await page.getByRole('heading',{name:'Review activity impact',exact:true}).waitFor({timeout:5000});
  const preview=calls.find(x=>x.action==='v3_activities_preview');
  assert.ok(preview,'activity preview request is sent');
  assert.deepEqual(preview.end_activity_ids,[activity.activity_id]);
@@ -190,11 +204,11 @@ const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURICom
  await page.locator('#editor').waitFor({state:'hidden'});
  assert.deepEqual(errors,[],'activity preview and submission raise no page error');
  if(await page.locator('#closeEditor').isVisible())await page.click('#closeEditor');
- await page.click('#sideNav [data-view=home]');await page.waitForSelector('#sideNav [data-view=home][aria-current]');await page.click('#sideNav [data-view=clients]');await front(page,'register');await page.locator('.client-card').getByRole('button',{name:'Example Trading Limited'}).click();await page.locator('[data-cprofile-group="setup"]').click();await page.click('[data-v3=chart]');await page.waitForSelector('[name=exception_reason_0]');assert.match(await page.locator('#editorBody').innerText(),/Proposed chart: 2 accounts/);await page.fill('[name=exception_reason_0]','Client runs a canteen subject to the levy');await page.fill('#editForm [name=note]','Fictional chart proposal');await page.click('#editorSave');await page.waitForFunction(()=>!document.querySelector('#editor [aria-busy="true"]'),null,{timeout:20000});await page.waitForFunction(()=>true);await page.waitForTimeout(150);const proposal=calls.find(x=>x.action==='v3_client_chart_propose');assert.ok(proposal,'chart proposal is sent');assert.deepEqual(proposal.extra_accounts,[{code:'21608',reason:'Client runs a canteen subject to the levy'}]);assert.equal(proposal.effective_from,'2026-01-01');assert.deepEqual(errors,[],'client chart screen raises no page error');await page.waitForFunction(()=>/VAT categories this client sells/.test(document.querySelector('#editorTitle')?.textContent||''));assert.equal(await page.locator('#editor').evaluate(e=>e.open),true,'the chart proposal advances to the next setup step');await page.click('#closeEditor');await page.waitForSelector('[data-cprofile-group="setup"]');assert.equal(await page.locator('#editor').evaluate(e=>e.open),false);assert.equal(await page.evaluate(()=>document.querySelector('[inert]')?.outerHTML.slice(0,80)||null),null,'nothing is left inert');await page.click('#sideNav [data-view=home]');await page.waitForSelector('#sideNav [data-view=home][aria-current]');await page.click('#sideNav [data-view=projects]');await page.waitForSelector('#workPage',{state:'attached',timeout:10000});assert.match(await page.locator('#content').innerText(),/Work/i,'the page stays usable after the chart decision');
- await page.click('#sideNav [data-view=home]');await page.waitForSelector('#sideNav [data-view=home][aria-current]');await page.click('#sideNav [data-view=projects]');await page.click('[data-wk-tab=projects]');await page.click('[data-open-project]');await page.click('[data-v6=project-tab][data-tab="Imports"]');await page.click('[data-v6=rows]');await page.check('#purchaseAll');await page.click('[data-accounting=bulk-2]');await page.waitForTimeout(150);assert.equal(await page.locator('#editor.accounting-drawer [name=category]').count(),1,'native queued close must retain the new drawer');await page.selectOption('[name=category]','EXP01');await page.selectOption('[name=account_code]','61010');await page.click('#editorSave');await page.waitForFunction(()=>!document.querySelector('#editor [aria-busy="true"]'),null,{timeout:20000});await page.waitForSelector('[data-accounting=select-matching]');assert.equal(calls.find(x=>x.action==='workbook_map_bulk').rows.length,3);
+ await menu(page,'home');await page.waitForSelector('#topNav [data-view=home][aria-current]');await menu(page,'clients');await front(page,'register');await page.locator('.client-card').getByRole('button',{name:'Example Trading Limited'}).click();await page.locator('[data-cprofile-group="setup"]').click();await page.click('[data-v3=chart]');await page.waitForSelector('[name=exception_reason_0]');assert.match(await page.locator('#editorBody').innerText(),/Proposed chart: 2 accounts/);await page.fill('[name=exception_reason_0]','Client runs a canteen subject to the levy');await page.fill('#editForm [name=note]','Fictional chart proposal');await page.click('#editorSave');await page.waitForFunction(()=>!document.querySelector('#editor [aria-busy="true"]'),null,{timeout:20000});await page.waitForFunction(()=>true);await page.waitForTimeout(150);const proposal=calls.find(x=>x.action==='v3_client_chart_propose');assert.ok(proposal,'chart proposal is sent');assert.deepEqual(proposal.extra_accounts,[{code:'21608',reason:'Client runs a canteen subject to the levy'}]);assert.equal(proposal.effective_from,'2026-01-01');assert.deepEqual(errors,[],'client chart screen raises no page error');await page.waitForFunction(()=>/VAT categories this client sells/.test(document.querySelector('#editorTitle')?.textContent||''));assert.equal(await page.locator('#editor').evaluate(e=>e.open),true,'the chart proposal advances to the next setup step');await page.click('#closeEditor');await page.waitForSelector('[data-cprofile-group="setup"]');assert.equal(await page.locator('#editor').evaluate(e=>e.open),false);assert.equal(await page.evaluate(()=>document.querySelector('[inert]')?.outerHTML.slice(0,80)||null),null,'nothing is left inert');await menu(page,'home');await page.waitForSelector('#topNav [data-view=home][aria-current]');await menu(page,'projects');await page.waitForSelector('#workPage',{state:'attached',timeout:10000});assert.match(await page.locator('#content').innerText(),/Work/i,'the page stays usable after the chart decision');
+ await menu(page,'home');await page.waitForSelector('#topNav [data-view=home][aria-current]');await menu(page,'projects');await page.click('[data-wk-tab=projects]');await page.click('[data-open-project]');await page.click('[data-v6=project-tab][data-tab="Imports"]');await page.click('[data-v6=rows]');await page.check('#purchaseAll');await page.click('[data-accounting=bulk-2]');await page.waitForTimeout(150);assert.equal(await page.locator('#editor.accounting-drawer [name=category]').count(),1,'native queued close must retain the new drawer');await page.selectOption('[name=category]','EXP01');await page.selectOption('[name=account_code]','61010');await page.click('#editorSave');await page.waitForFunction(()=>!document.querySelector('#editor [aria-busy="true"]'),null,{timeout:20000});await page.waitForSelector('[data-accounting=select-matching]');assert.equal(calls.find(x=>x.action==='workbook_map_bulk').rows.length,3);
  await page.click('[data-accounting=select-matching]');await page.waitForFunction(()=>document.querySelector('#purchaseSelection')?.textContent.includes('All 205'));await page.click('[data-accounting=bulk-1]');await page.waitForTimeout(100);assert.match(await page.locator('#editorTitle').innerText(),/205 purchase/);assert.equal(await page.locator('#editor [name=activity_id]').inputValue(),activity.activity_id,'single-activity client is pre-tagged');await page.selectOption('[name=stock_class]','Merchandise held for resale');await page.selectOption('[name=account_code]','50000');await page.click('#editorSave');await page.waitForFunction(()=>!document.querySelector('#editor [aria-busy="true"]'),null,{timeout:20000});await page.waitForSelector('[data-v3=project]');const bulk=calls.filter(x=>x.action==='workbook_map_bulk').at(-1);assert.equal(bulk.selection_id,id(82));assert.equal(bulk.rows,undefined);assert.equal(bulk.stock_class,'Merchandise held for resale');
  await page.click('#editor [data-v3=project]');await page.click('[data-v3=readiness]');await page.selectOption('[name=kind]','VAT3');await page.fill('[name=starts_on]','2026-09-01');await page.fill('[name=ends_on]','2026-09-30');await page.click('#editorSave');await page.waitForFunction(()=>!document.querySelector('#editor [aria-busy="true"]'),null,{timeout:20000});await page.waitForFunction(()=>document.querySelector('#editorBody')?.textContent.includes('official return-template'));assert.match(await page.locator('#editorBody').innerText(),/No portal submission/);await page.screenshot({path:path.join(out,'readiness.png')});await page.locator('#closeEditor').click();
- await page.click('#sideNav [data-view=home]');await page.waitForSelector('#sideNav [data-view=home][aria-current]');await page.click('#sideNav [data-view=staff]');await front(page,'people');
+ await menu(page,'home');await page.waitForSelector('#topNav [data-view=home][aria-current]');await menu(page,'staff');await front(page,'people');
  const staffRoster=page.locator('table[aria-label="Staff roster"]');
  await staffRoster.waitFor({state:'attached'});
  assert.equal(await staffRoster.isVisible(),true,'the staff roster is open on its own page');
@@ -203,11 +217,11 @@ const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURICom
  // A field outside a form that was typed in and not saved is protected.
  await page.evaluate(()=>{const field=document.createElement('textarea');field.id='unsavedField';document.querySelector('#content').append(field);});
  await page.fill('#unsavedField','typed, not saved');
- await page.locator('#sideNav button[data-view=clients]').click();
+ await menu(page,'clients');
  await confirmation.getByRole('button',{name:'Keep editing'}).click();
  assert.equal(await page.evaluate(()=>location.hash),staffHash,'cancel leaves the current section open');
  assert.equal(await page.locator('#unsavedField').inputValue(),'typed, not saved');
- await page.locator('#sideNav button[data-view=clients]').click();
+ await menu(page,'clients');
  await confirmation.getByRole('button',{name:'Leave without saving'}).click();
  await page.locator('#sectionFront').waitFor();
  assert.equal(await confirmation.count(),0,'the confirmed section is the only active section');
@@ -229,7 +243,7 @@ const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURICom
  await staffRoster.waitFor({state:'attached'});
  assert.equal(await page.locator('#editor').isVisible(),false);
  assert.ok(calls.some(c=>c.action==='form_draft_save'&&c.payload.fields.company_name==='Test client draft'));
- await page.click('#sideNav [data-view=home]');await page.waitForSelector('#sideNav [data-view=home][aria-current]');await page.click('#sideNav [data-view=projects]');
+ await menu(page,'home');await page.waitForSelector('#topNav [data-view=home][aria-current]');await menu(page,'projects');
  await page.click('[data-wk-tab=projects]');
  await page.click('[data-open-project]');
  await page.locator('[data-context-view=documents]').click();
@@ -241,7 +255,7 @@ const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURICom
  await page.locator('#content td').filter({hasText:'INV/FA/2026/00001'}).waitFor({state:'attached'});
  assert.equal(await page.locator('#content td').filter({hasText:'INV/UNRELATED/2026'}).count(),0);
  assert.equal(await confirmation.count(),0);
- await page.locator('#sideNav button[data-view=finance]').click();
+ await menu(page,'finance');
  await page.waitForFunction(()=>location.hash==='#view=finance');
  await front(page,'Invoices');
  await page.locator('#content td').filter({hasText:'INV/UNRELATED/2026'}).waitFor({state:'attached'});
@@ -255,18 +269,18 @@ const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURICom
  assert.equal(await page.locator('#content td').filter({hasText:'INV/UNRELATED/2026'}).count(),0,'browser Back restores project scope');
  await page.getByRole('button',{name:'Back to project',exact:true}).first().click();
  await page.locator('[data-v6=project-tab][data-tab="Tasks"]').waitFor();
- await page.click('#sideNav [data-view=home]');
+ await menu(page,'home');
  await page.waitForFunction(()=>location.hash==='#view=home'||location.hash==='');
  assert.equal(await page.locator('#logout').isVisible(),true,'leaving an area keeps the session signed in');
  await page.evaluate(()=>{location.hash='view=documents&scope=project.unavailable';});
  await page.getByRole('heading',{name:'Workspace unavailable'}).waitFor();
  assert.equal(await page.locator('.doc-roster').count(),0,'an unavailable scope does not open the firm-wide register');
- await page.click('#sideNav [data-view=home]');
+ await menu(page,'home');
  await page.waitForFunction(()=>location.hash==='#view=home'||location.hash==='');
  await page.evaluate(id=>{location.hash='client='+id;},savedLinkClient.client_id);
  await page.getByRole('heading',{name:'Saved-link volume client',exact:true}).waitFor();
  assert.ok(calls.some(c=>c.action==='client_register_page'&&c.client_id===savedLinkClient.client_id));
- await page.click('#sideNav [data-view=home]');await page.waitForSelector('#sideNav [data-view=home][aria-current]');
+ await menu(page,'home');await page.waitForSelector('#topNav [data-view=home][aria-current]');
  // Go-live checklist: an unchanged entry is explained, a saved one returns to the checklist.
  await page.evaluate(()=>{location.hash='view=firms&tab=accounting+%2F+taxRatesCard';});
  await page.locator('[data-suite=release-read]').first().waitFor({state:'attached'});
@@ -286,8 +300,8 @@ const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURICom
  await page.locator('[data-suite=release-edit]').click();await page.locator('#closeEditor').click();
  await page.getByRole('heading',{name:'Testing & go-live readiness'}).waitFor();
  await page.locator('#closeEditor').click();
- await page.click('#sideNav [data-view=home]');await page.waitForSelector('#sideNav [data-view=home][aria-current]');await page.click('#sideNav [data-view=time]');
- await page.getByRole('link',{name:/^Timing log/}).click();await page.locator('#timingSettings').waitFor();
+ await menu(page,'home');await page.waitForSelector('#topNav [data-view=home][aria-current]');await menu(page,'time');
+ await page.locator('#content').getByRole('link',{name:/^Timing log/}).click();await page.locator('#timingSettings').waitFor();
  const log=await page.locator('#toolPage').textContent();
  for(const label of ['Sign-in to Home','Open workspace area','Save to updated screen','Typical (p50)','Slow (p95)','New sign-in','First open','Repeat open'])assert.ok(log.includes(label),label);
  assert.deepEqual(errors,[]);
