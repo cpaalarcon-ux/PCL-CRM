@@ -58,7 +58,7 @@ test('the Projects & tasks screen uses the shared switch for projects and tasks'
   assert.match(v6, /from '\.\/staff-items-view\.mjs\?v=/);
   assert.match(v6, /modeSwitch\(itemsView,esc\)/);
   assert.match(v6, /dataset\.v6==='items-view'/);
-  assert.match(v6, /projectItems\(/);
+  assert.match(v6, /createProjectRegister\(/, 'the projects themselves are listed by the project register, which has the same three displays');
   assert.match(v6, /normalizeMode\(itemsView\)==='kanban'\?`<details[^\n]*\$\{taskKanban\(tasks\)\}[^\n]*:groupedTasks\(tasks\)/);
   assert.match(css, /\.kanban-col>header\{[^}]*background:transparent[^}]*color:var\(--text\)/, 'column headers must not inherit the dark page header');
   for (const rule of ['.items-switch', '.kanban{', '.kanban-col', '.items-table']) assert.ok(css.includes(rule), rule);

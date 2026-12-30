@@ -18,9 +18,9 @@ test('built modules get one link under their parent, for the right roles',()=>{
   assert.deepEqual(moduleLinks(me('ADMIN'),'audit'),[]);
   for(const r of ['PARTNER','MANAGER','SUPERVISOR','ASSISTANT'])assert.deepEqual(moduleLinks(me(r),'projects'),[],'Projects & Tasks holds no module links: it is the project and task manager');
   // Communications: one link for leaders only. Documents: leaders also get Incoming review; Resources (build 2796, listed after Incoming review) is open to every role that has the Documents area.
-  for(const r of ['PARTNER','MANAGER','SUPERVISOR']){assert.equal(moduleLinks(me(r),'communications').length,1,r+' communications');assert.deepEqual(moduleLinks(me(r),'documents').map(x=>x.key),['incoming','resources'],r+' documents');}
+  for(const r of ['PARTNER','MANAGER','SUPERVISOR']){assert.equal(moduleLinks(me(r),'communications').length,1,r+' communications');assert.deepEqual(moduleLinks(me(r),'documents').map(x=>x.key),['incoming','resources','library'],r+' documents');}
   for(const r of ['ASSISTANT','INTERN','ADMIN'])assert.deepEqual(moduleLinks(me(r),'communications'),[],r+' communications');
-  for(const r of ['ASSISTANT','INTERN'])assert.deepEqual(moduleLinks(me(r),'documents').map(x=>x.key),['resources'],r+' documents');
+  for(const r of ['ASSISTANT','INTERN'])assert.deepEqual(moduleLinks(me(r),'documents').map(x=>x.key),['resources','library'],r+' documents');
   assert.deepEqual(moduleLinks(me('ADMIN'),'documents'),[],'ADMIN documents');
   assert.equal(moduleLinks(me('PARTNER'),'documents')[0].suite,'incoming-open');
   assert.equal(moduleLinks(me('PARTNER'),'communications')[0].suite,'incoming-timeline-pick');
@@ -46,11 +46,11 @@ test('AUP has no list screen so no link; a module that is not built lists no rol
   assert.ok(!MODULE_LINKS.some(m=>!m.built&&m.roles.length),'an unbuilt module must not list roles');
 });
 test('every link points at an action its screen really handles',()=>{
-  const kra=rd('staff-kra.mjs'),inc=rd('staff-incoming.mjs'),fo=rd('staff-forensic.mjs'),res=rd('staff-resources.mjs'),cmp=rd('staff-compliance.mjs'),codes=rd('staff-internal-codes.mjs');
+  const kra=rd('staff-kra.mjs'),inc=rd('staff-incoming.mjs'),fo=rd('staff-forensic.mjs'),res=rd('staff-resources.mjs'),cmp=rd('staff-compliance.mjs'),codes=rd('staff-internal-codes.mjs'),lib=rd('staff-library.mjs');
   assert.match(kra,/action==='kra-open'/);
   assert.match(inc,/action==='incoming-open'/);
   assert.match(inc,/action==='incoming-timeline-pick'/);
-  for(const m of MODULE_LINKS.filter(x=>x.built))assert.ok(kra.includes(`'${m.action}'`)||inc.includes(`'${m.action}'`)||fo.includes(`'${m.action}'`)||res.includes(`'${m.action}'`)||cmp.includes(`'${m.action}'`)||codes.includes(`'${m.action}'`),m.key);
+  for(const m of MODULE_LINKS.filter(x=>x.built))assert.ok(kra.includes(`'${m.action}'`)||inc.includes(`'${m.action}'`)||fo.includes(`'${m.action}'`)||res.includes(`'${m.action}'`)||cmp.includes(`'${m.action}'`)||codes.includes(`'${m.action}'`)||lib.includes(`'${m.action}'`),m.key);
 });
 test('the sidebar draws the links as sub-items that open the module, never as a page or a current page',()=>{
   const app=rd('staff-pilot.mjs');
