@@ -7,9 +7,9 @@ const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&g
 const data={me:{category_code:'MANAGER'},clients:[{client_id:'c1',company_name:'Fictional Alpha Ltd',kra_pin:'A123456789Z',details_visible:true}],projects:[],tasks:[],documents:[],firms:[],suite:{contacts:[],compliance:[],tax_profiles:[]}};
 const ctx=(over={})=>({data,clientId:'c1',esc,shortDate:x=>String(x).slice(0,10),badge:s=>esc(s),staffName:id=>id,structureLabel:()=>'',leader:true,...over});
 
-test('navigation step 5: five tabs hold the old sections, and old links still land in the right section',()=>{
- assert.deepEqual(PROFILE_GROUPS.map(g=>g[1]),['Overview','Know your client','Set-up','Work','Activity']);
- assert.deepEqual(PROFILE_GROUPS.map(g=>g[2]),[['overview'],['contacts','documents','aml','understanding'],['setup','tax','credentials'],['projects'],['activity']]);
+test('navigation step 5: the tabs hold the old sections, and old links still land in the right section',()=>{
+ assert.deepEqual(PROFILE_GROUPS.map(g=>g[1]),['Overview','Client details','Know your client','Set-up','Work','Activity']);
+ assert.deepEqual(PROFILE_GROUPS.map(g=>g[2]),[['overview'],['details'],['contacts','documents','aml','understanding'],['setup','tax','credentials'],['projects'],['activity']]);
  assert.equal(groupOf('glance'),'overview','At a glance is part of Overview');assert.equal(groupOf('aml'),'kyc');assert.equal(groupOf('tax'),'setup');assert.equal(groupOf('projects'),'work');
  const h=clientProfile(ctx({tab:'aml'}));assert.match(h,/aria-selected="true"[^>]*data-cprofile-group="kyc"/);assert.match(h,/class="subtabs actions"[^]*data-cprofile-tab="contacts"[^]*data-cprofile-tab="aml" class="on" aria-current="true"/);
  assert.match(clientProfile(ctx({tab:'glance'})),/aria-selected="true"[^>]*data-cprofile-group="overview"/);
@@ -51,7 +51,7 @@ test('the old long window is split in two and every entry point lands in the fil
 
 test('the page paints the host after every render of the tab, for Managers and Partners only, and shows a failure in place',()=>{
  const p=rd('staff-pilot.mjs');
- assert.match(p,/if\(view==='clientfile'&&\(\(isLeader\(\)&&clientTab==='setup'\)\|\|\['overview','glance','tax','aml','understanding'\]\.includes\(clientTab\)\)\)void improvements\.paintClientTab\(\['overview','glance'\]\.includes\(clientTab\)\?'glance':clientTab,selectedClient\)\.catch\(/);
+ assert.match(p,/if\(view==='clientfile'&&\(\(isLeader\(\)&&clientTab==='setup'\)\|\|\['overview','glance','details','tax','aml','understanding'\]\.includes\(clientTab\)\)\)void improvements\.paintClientTab\(\['overview','glance'\]\.includes\(clientTab\)\?'glance':clientTab,selectedClient\)\.catch\(/);
  assert.match(p,/staff-improvements\.mjs\?v=20261119-drafts2-v1/);
 });
 

@@ -48,3 +48,13 @@ test('production build never lets a cache keep /staff or /staff.html',async()=>{
   }
  }finally{fs.rmSync(out,{recursive:true,force:true});}
 });
+
+test('after a release, the button on a section that did not open updates Nexus and lands on that section',()=>{
+ let replaced='';
+ reloadFresh({location:{href:'https://example.test/staff#view=clients&page=setup-tasks',replace:u=>{replaced=u;}}},'#view=clients&tab=register');
+ assert.match(replaced,/^https:\/\/example\.test\/staff\?release=[0-9a-z]+#view=clients&tab=register$/);
+ const app=rd('staff-pilot.mjs');
+ assert.doesNotMatch(app,/Retry section|throw Error\('A Nexus update is available/,'trying again in the old page can never work');
+ assert.match(app,/retry\.textContent=update\?'Update now':'Try again'/);
+ assert.match(app,/if\(unsavedWork\(\)\)announceRelease\(true\);else reloadFresh\(window,hash\)/,'typed work is asked about first');
+});

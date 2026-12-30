@@ -44,7 +44,8 @@ export async function clearOwnedWorkspaceCaches(build,{storage=globalThis.localS
 // a changed query string loaded the new one). Reopen the same address, hash kept,
 // under a new query value: a new cache key, so the server's current page loads.
 export function freshPageUrl(href,stamp=Date.now().toString(36)){const url=new URL(href);url.searchParams.set('release',stamp);return url.toString();}
-export function reloadFresh(win=globalThis.window){win.location.replace(freshPageUrl(win.location.href));}
+// hash: the section the person asked for, when it is not the one on the page.
+export function reloadFresh(win=globalThis.window,hash=''){win.location.replace(freshPageUrl(hash?new URL(hash,win.location.href).toString():win.location.href));}
 export function showAccessReload(document,reason='Workspace access or release has changed.'){
  if(document.querySelector('#workspaceAccessLock'))return;
  const dialog=document.createElement('dialog');dialog.id='workspaceAccessLock';dialog.className='leave-dialog';

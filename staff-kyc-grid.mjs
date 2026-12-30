@@ -95,9 +95,9 @@ export function createKycGridUI(ctx,{show,openList}){
  }
  function html(){
   const x=st.x;
-  return `<div class="kg" data-kg-root><p class="kg-title"><b>${esc(x.client.legal_structure==='Individual'?'Individual':'Non-Individual')} taxpayer profile</b> · ${esc(x.client.company_name)}${x.client.legal_entity_type?' · '+esc(x.client.legal_entity_type):''}</p>${top()}<div class="kg-layout"><div class="kg-main" id="kgMain">${body()}</div>${side()}</div>${foot()}<p class="muted kg-note">${esc(x.note)} Move with Tab and Enter. A red cell never stops you moving on; set-up counts as done only when every mandatory cell is filled and verified.</p></div>`;
+  return `<div class="kg" data-kg-root${st.dirty.size?' data-unsaved':''}><p class="kg-title"><b>${esc(x.client.legal_structure==='Individual'?'Individual':'Non-Individual')} taxpayer profile</b> · ${esc(x.client.company_name)}${x.client.legal_entity_type?' · '+esc(x.client.legal_entity_type):''}</p>${top()}<div class="kg-layout"><div class="kg-main" id="kgMain">${body()}</div>${side()}</div>${foot()}<p class="muted kg-note">${esc(x.note)} Move with Tab and Enter. A red cell never stops you moving on; set-up counts as done only when every mandatory cell is filled and verified.</p></div>`;
  }
- function render(){show('Client details · '+st.x.client.company_name,html());const e=doc().querySelector('#editor');if(e)e.classList.add('ledger-dialog');}
+ function render(){if(st.host?.isConnected){st.host.innerHTML=html();return;}show('Client details · '+st.x.client.company_name,html());const e=doc().querySelector('#editor');if(e)e.classList.add('ledger-dialog');}
 
  // ---- live updates without redrawing (so the cursor stays where it is) ----
  function paintCell(k){
@@ -114,6 +114,7 @@ export function createKycGridUI(ctx,{show,openList}){
   if(nx)nx.textContent=s.next;
   if(dr)dr.textContent=st.dirty.size?`${st.dirty.size} unsaved cell${st.dirty.size===1?'':'s'}`:'No unsaved changes';
   if(sv)sv.disabled=!st.dirty.size;
+  doc().querySelector('[data-kg-root]')?.toggleAttribute('data-unsaved',!!st.dirty.size);
   // The reason box appears the first time a saved value is changed. Redraw only the footer.
   const need=[...st.dirty.keys()].some(k=>rowOf(k)?.fact),has=!!doc().querySelector('#kgReason');
   if(need!==has){const f=doc().querySelector('.kg-foot');if(f){const t=doc().createElement('div');t.innerHTML=foot();f.replaceWith(t.firstElementChild);}}
@@ -168,10 +169,18 @@ export function createKycGridUI(ctx,{show,openList}){
   notice(`Verified ${res.verified_count} cell${res.verified_count===1?'':'s'}.${res.skipped.length?` ${res.skipped.length} skipped: ${res.skipped.slice(0,3).map(s=>s.reason).join(' ')}`:''}`);
  }
 
- async function open(cid){
+ const open=cid=>openIn(null,cid);
+ async function openIn(host,cid){
   const x=await request({action:'client_master_read',client_id:cid});
-  st={cid,x,idx:indexRows(x.rows),dirty:new Map(),touched:new Set(),errors:new Map(),source:{kind:'Online register',ref:'KRA iTax taxpayer profile',docId:''},reason:''};
+  if(host&&!host.isConnected)return;
+  st={cid,host,x,idx:indexRows(x.rows),dirty:new Map(),touched:new Set(),errors:new Map(),source:{kind:'Online register',ref:'KRA iTax taxpayer profile',docId:''},reason:''};
   render();
+ }
+
+ // Drawn inside a page. What the person has typed and not saved is kept when the page around it is drawn again.
+ async function mount(host,cid){
+  if(st?.cid===cid&&st.dirty.size&&st.host){st.host=host;render();return;}
+  await openIn(host,cid);
  }
 
  // ---- events, registered once on the page ----
@@ -212,5 +221,5 @@ export function createKycGridUI(ctx,{show,openList}){
   else if(a==='list'&&openList)await openList(st.cid);
  });
 
- return {open,isAction:a=>a==='kyc-grid',_state:()=>st};
+ return {open,mount,isAction:a=>a==='kyc-grid',_state:()=>st};
 }

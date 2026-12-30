@@ -11,15 +11,16 @@ export function pageTabs({label,tabs=[],active='',attribute='data-page-tab',pane
  return `<div class="pcl-tabs" role="tablist" aria-label="${esc(label)}">${tabs.map(t=>`<button type="button" role="tab" class="pcl-tab${t.code===on?' on':''}" aria-selected="${t.code===on}" aria-controls="${esc(panel)}" tabindex="${t.code===on?0:-1}" ${attribute}="${esc(t.code)}"${attrs(data,esc)}>${esc(t.label)}${Number(t.count)>0?` <span class="pcl-tab-count">${Number(t.count)}</span>`:''}</button>`).join('')}</div>`;
 }
 // moreHtml, primaryHtml: buttons already drawn by another module. titleId: an id for the title. countHtml: a count beside the title. noteHtml: a badge or note beside the status.
+// summaryHtml: badges and facts on their own line under the title, so a badge that changes while it loads never moves the buttons or tabs.
 // heading:'h2' is for a part of a page that already has its title, for example one of the four parts of an Intern's People & Time page.
 // crumbs: [{label,data}] · status: text · help: {title,steps:[text],note} · primary: {label,data} · more: [{label,data}] · alerts: [{tone:'bad'|'wait',text}]
-export function pageFrame({crumbs=[],title,status='',summary='',help=null,primary=null,more=[],moreHtml='',primaryHtml='',alerts=[],tabs=null,titleId='',countHtml='',noteHtml='',heading='h1',esc=plain}){
+export function pageFrame({crumbs=[],title,status='',summary='',summaryHtml='',help=null,primary=null,more=[],moreHtml='',primaryHtml='',alerts=[],tabs=null,titleId='',countHtml='',noteHtml='',heading='h1',esc=plain}){
  const steps=help?.steps||[],H=heading==='h2'?'h2':'h1',trail=crumbs.map(c=>c.data?button(c,'page-crumb',esc):`<span>${esc(c.label)}</span>`).join('<span aria-hidden="true">/</span>');
  return `<section class="page-frame" aria-label="${esc(title)}">${trail?`<nav class="page-trail" aria-label="Where you are">${trail}</nav>`:''}`
   +`<div class="page-head"><${H}${titleId?` id="${esc(titleId)}" tabindex="-1"`:''}>${esc(title)}${countHtml?' '+countHtml:''}</${H}>${status?`<span class="status-badge tone-${statusTone(status)}">${esc(status)}</span>`:''}${noteHtml}`
   +(steps.length||help?.note?`<details class="page-help"><summary aria-label="Instructions for ${esc(title)}" title="Instructions"><span aria-hidden="true">?</span></summary><div class="page-help-body"><h2>${esc(help.title||'How this page works')}</h2>${steps.length?`<ol>${steps.map(s=>`<li>${esc(s)}</li>`).join('')}</ol>`:''}${help.note?`<p>${esc(help.note)}</p>`:''}</div></details>`:'')
   +`<div class="page-actions">${primary?button(primary,'primary',esc):''}${primaryHtml}${more.length||moreHtml?`<details class="page-more"><summary>More</summary><div class="page-more-body">${more.map(b=>button(b,'',esc)).join('')}${moreHtml}</div></details>`:''}</div></div>`
-  +(summary?`<p class="page-summary">${esc(summary)}</p>`:'')
+  +(summaryHtml?`<div class="page-summary page-facts">${summaryHtml}</div>`:summary?`<p class="page-summary">${esc(summary)}</p>`:'')
   +alerts.map(a=>`<p class="page-alert ${a.tone==='bad'?'bad':'wait'}" role="${a.tone==='bad'?'alert':'status'}">${esc(a.text)}</p>`).join('')
   +(tabs?pageTabs({label:title,esc,...tabs}):'')+'</section>';
 }

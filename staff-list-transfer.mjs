@@ -3,11 +3,11 @@
 import {listPdf} from './staff-list-pdf.mjs?v=1';
 
 export function listTransferHtml({importLabel=''}={}){
- return `<div class="actions">
+ return `<div class="actions list-transfer">
   <button type="button" data-list-csv>Export for Excel (CSV)</button>
   <button type="button" data-list-pdf>Download PDF</button>
-  ${importLabel?`<label>${importLabel}<input type="file" accept=".csv,text/csv" data-list-import aria-describedby="listImportHelp"></label>`:''}
- </div>${importLabel?'<p class="muted" id="listImportHelp">In the exported CSV, keep the rows you want and leave their reference columns intact. Import selects those rows for you to check.</p>':''}`;
+  ${importLabel?`<label class="file-button">${importLabel}<input type="file" accept=".csv,text/csv" data-list-import aria-describedby="listImportHelp"></label><details class="page-help section-help"><summary aria-label="How the import works" title="How the import works"><span aria-hidden="true">?</span></summary><div class="page-help-body"><p id="listImportHelp">Export the list first. In the exported CSV, keep the rows you want and leave their reference columns intact. Import selects those rows for you to check.</p></div></details>`:''}
+ </div>`;
 }
 
 export function listCsv(headers,rows){

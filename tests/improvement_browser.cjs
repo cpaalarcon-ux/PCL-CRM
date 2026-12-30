@@ -136,7 +136,7 @@ const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURICom
  const queue=page.locator('#toolPage');
  await queue.getByText('1 waiting · 1 active').waitFor();
  assert.equal(await queue.getByText('Confirm letters').count(),0,'empty stages stay out of the queue');
- await queue.locator('summary').click();
+ await queue.locator('summary',{hasText:'1 client'}).click();
  await queue.getByRole('button',{name:'Example Trading Limited',exact:true}).click();
  await page.waitForURL(/#client=/);
  assert.equal(await page.getByRole('tab',{name:'Overview'}).getAttribute('aria-selected'),'true');
