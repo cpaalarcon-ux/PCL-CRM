@@ -147,16 +147,14 @@ function failedColdTrace(role,view,ms,started,entries){
  console.log('PERF FAILED PATH '+JSON.stringify({role,view,ms,limit:performanceLimit(role,'cold',view),started_utc:new Date(started).toISOString(),records}));
 }
 
-// The authorised 2030, 2031, 2032, 2033 and 2034 writes already exist. On 29 December 2026 the owner authorised
-// exactly one additional fictional year for the final report fix, because it changes a save-critical
-// file (ledger-actions.ts). That is 2035 on this dedicated fictional staging client. Never retry a
-// write automatically or create any other year. Once saved, future runs are read-only.
-const yearFixture={clientId:'f1c4538f-f94f-4834-86e2-223ad034082d',projectId:'5de54ecc-7972-40d4-8ab9-1de0b5b950f1',name:'UAT Fictional Mlima Hardware Limited',starts:'2035-01-01',ends:'2035-12-31'};
-// Populate only from the actual, independently verified 2035 staging browser save.
-// The 2030 to 2034 timings are not evidence for the changed accounting code.
-// The authorised one-time 2035 save, observed in CI run 52495057756 (job 162403431864, 506 ms,
-// one write, independent read-back). Source hashes are checked again on every run.
-const recordedYearSaveEvidence={"ms":506,"commit":"281630ca2f93a71652d32fcd385f379853fd31d3","writes":1,"readback":true,"run":"52495057756","blobs":{"staff-client-year-save-flow.mjs":"8a60727eaf1f9ad2dea1fe3358de5489b5792715","staff-ledger.mjs":"bc55b466055ff422eccb6a11b3536991c86904bd","supabase/functions/staff-workspace-v12/ledger-actions.ts":"90b92c66b6b42f980117acde8650e1a548a4aec4"},"modalSha256":"eff8b481e869ea4bc7b79f987c906b79c3043ab0d60c4ed0d78f0c90276cfd9f","job":"162403431864"};
+// The authorised 2030 to 2035 writes already exist. On 30 December 2026 the owner authorised exactly one
+// additional fictional year for the reviewer list change (staff number instead of category), because it
+// changes a save-critical file (staff-ledger.mjs). That is 2036 on this dedicated fictional staging client.
+// Never retry a write automatically or create any other year. Once saved, future runs are read-only.
+const yearFixture={clientId:'f1c4538f-f94f-4834-86e2-223ad034082d',projectId:'5de54ecc-7972-40d4-8ab9-1de0b5b950f1',name:'UAT Fictional Mlima Hardware Limited',starts:'2036-01-01',ends:'2036-12-31'};
+// Populate only from the actual, independently verified 2036 staging browser save.
+// The 2030 to 2035 timings are not evidence for the changed accounting page.
+const recordedYearSaveEvidence=null;
 const runtimeEvidenceFile=process.env.GITHUB_ACTIONS==='true'&&process.env.RUNNER_TEMP&&process.env.PCL_YEAR_EVIDENCE_FILE===path.join(process.env.RUNNER_TEMP,'pcl-uat-year-evidence.json')?process.env.PCL_YEAR_EVIDENCE_FILE:null;
 const upstreamEvidenceFile=process.env.GITHUB_ACTIONS==='true'&&process.env.RUNNER_TEMP&&process.env.PCL_YEAR_UPSTREAM_FILE===path.join(process.env.RUNNER_TEMP,'pcl-upstream-year-proof','pcl-uat-year-evidence.json')?process.env.PCL_YEAR_UPSTREAM_FILE:null;
 let yearSaveEvidence=recordedYearSaveEvidence;
@@ -239,14 +237,14 @@ async function measureFictionalYearSave(){
     await page.locator('[data-ledger="open"][data-id="'+fixture.projectId+'"]').click();
     const before=await (await periods).json();
     if(!Array.isArray(before.periods)||!before.periods.length||before.periods.some(p=>p.client_id!==fixture.clientId||p.project_id!==fixture.projectId))throw Error('Unexpected financial-year scope');
-    for(const year of [2026,2027,2028,2029,2030,2031,2032,2033,2034]){
+    for(const year of [2026,2027,2028,2029,2030,2031,2032,2033,2034,2035]){
       const start=year+'-01-01',end=year+'-12-31';
       if(before.periods.filter(p=>String(p.starts_on).slice(0,10)===start&&String(p.ends_on).slice(0,10)===end).length!==1)throw Error('Fictional financial year missing or duplicated');
     }
     const existing=before.periods.filter(overlaps);
-    if(existing.length>1||existing.some(p=>String(p.starts_on).slice(0,10)!==fixture.starts||String(p.ends_on).slice(0,10)!==fixture.ends))throw Error('2035 overlap or incorrect dates');
+    if(existing.length>1||existing.some(p=>String(p.starts_on).slice(0,10)!==fixture.starts||String(p.ends_on).slice(0,10)!==fixture.ends))throw Error('2036 overlap or incorrect dates');
     const latest=String(before.client?.latest_client_period_end).slice(0,10);
-    if(latest!==(existing.length?fixture.ends:'2034-12-31'))throw Error('Unexpected latest fictional year');
+    if(latest!==(existing.length?fixture.ends:'2035-12-31'))throw Error('Unexpected latest fictional year');
     const chronological=before.periods.slice().sort((a,b)=>String(a.starts_on).localeCompare(String(b.starts_on)));
     if(chronological.some((p,i)=>i>0&&String(p.starts_on).slice(0,10)<=String(chronological[i-1].ends_on).slice(0,10)))throw Error('Overlapping accounting years');
     console.log('PASS existing fictional years read back exactly once with zero overlaps.');
@@ -260,19 +258,19 @@ async function measureFictionalYearSave(){
     phase='verify automatically suggested future year';
     await page.locator('#editor[open] #editForm [name="starts_on"]').waitFor({timeout:60000});
     await page.locator('#editor[open] #editForm [name="ends_on"]').waitFor({timeout:60000});
-    const next=existing.length?2036:2035;
+    const next=existing.length?2037:2036;
     const suggestedStart=await page.locator('#editForm [name="starts_on"]').inputValue(),suggestedEnd=await page.locator('#editForm [name="ends_on"]').inputValue();
     if(suggestedStart!==next+'-01-01'||suggestedEnd!==next+'-12-31'||writes)throw Error('Automatic next financial year suggestion is incorrect');
     console.log('PASS automatically suggested next fictional year '+next+'; no write yet.');
     if(existing.length){
-      phase='verify prior independent 2035 save evidence';
-      if(!verifiedHistoricalYearSave())throw Error('2035 already exists; require verified evidence from its original save, never repeat it');
+      phase='verify prior independent 2036 save evidence';
+      if(!verifiedHistoricalYearSave())throw Error('2036 already exists; require verified evidence from its original save, never repeat it');
       saveMeasured=true;
       if(runtimeEvidenceFile&&!fs.existsSync(runtimeEvidenceFile))fs.writeFileSync(runtimeEvidenceFile,JSON.stringify(yearSaveEvidence),{flag:'wx',mode:0o600});
       console.log('PASS prior one-time staging save '+yearSaveEvidence.ms+'ms (verified run '+(yearSaveEvidence.run||yearSaveEvidence.job)+'); unchanged save-critical code, exact independent current read-back; no repeated write.');
       return;
     }
-    phase='one-time authorised 2035 save';
+    phase='one-time authorised 2036 save';
     if(isolated||!candidateRequired||process.env.GITHUB_ACTIONS!=='true')throw Error('New year write requires the exact published CI staging candidate');
     await requirePublishedCandidate();
     await requireBrowserIdentity(page);

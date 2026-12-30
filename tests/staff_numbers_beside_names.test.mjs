@@ -2,6 +2,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';
 import {addStaffNumbers,STAFF_NUMBER_ACTIONS} from '../supabase/functions/staff-workspace-v12/staff-numbers.ts';
 import {nameAndNumber,numberOf,oneName,shortName} from '../staff-numbers.mjs';
+import {reviewerPick} from '../staff-reviewer-pick.mjs';
 import {attendanceCards} from '../staff-view-staff.mjs';
 const read=f=>readFileSync(new URL('../'+f,import.meta.url),'utf8'),esc=v=>String(v??'').replace(/[&<>"]/g,'_');
 const db=(rows,asked=[])=>Object.assign(async(parts,ids)=>{asked.push(ids);return rows;},{asked});
@@ -33,7 +34,7 @@ test('a person is written as name and number; without a number the name stands a
  const card=attendanceCards([{staff_id:'a',full_name:'Ann',staff_number:'PCL0002',category_code:'ASSISTANT',status:'Active'}],esc);assert.match(card,/PCL0002/);assert.doesNotMatch(card,/assistant/i);
 });
 test('the everyday pages no longer print a title beside a name',()=>{
- for(const f of ['staff-messenger','staff-client-team','staff-view-staff','staff-team','staff-improvements','staff-onboarding-alloc','staff-document-review','staff-workload','staff-workspace-v6','staff-service-setup','staff-bulk-setup','staff-forensic','staff-suite']){
+ for(const f of ['staff-messenger','staff-client-team','staff-view-staff','staff-team','staff-reviewer-pick','staff-onboarding-alloc','staff-document-review','staff-workload','staff-workspace-v6','staff-service-setup','staff-bulk-setup','staff-forensic','staff-suite']){
   const s=read(f+'.mjs');assert.match(s,/from '\.\/staff-numbers\.mjs'/,f);
   assert.doesNotMatch(s,/full_name\)?\}[^`\n]{0,40}\$\{(?:esc\()?(?:String\()?(?:roleLabel\()?\w+\.category_code/,f);
  }
@@ -49,4 +50,11 @@ test('project and task lists name people once with their number, and only the as
 });
 test('the database writes a person by the same rule: the titles it passes over are the page’s titles',()=>{
  const sql=read('supabase/migrations/20270331100000_shared_library.sql').match(/!~\* '\^\(([A-Z|]+)\)\$'/)[1],page=read('staff-numbers.mjs').match(/TITLES=\/\^\(\?:([A-Z|]+)\)\$\/i/)[1];assert.equal(sql,page);
+});
+test('the reviewer list for charts and client reports shows name and number, and only the reviewers of a ledger are looked up',async()=>{
+ const html=reviewerPick([{staff_id:'a',full_name:'CPA Ann Fictional',staff_number:'PCL0002',category_code:'PARTNER'}],esc);
+ assert.match(html,/<option value="a">Ann · PCL0002<\/option>/);assert.doesNotMatch(html,/· (?:Partner|Manager)</);assert.match(html,/Any Manager or Partner/);
+ for(const f of ['staff-ledger.mjs','staff-improvements.mjs']){assert.match(read(f),/from '\.\/staff-reviewer-pick\.mjs'/,f);assert.match(read(f),/reviewerPick\(r\.reviewers,esc\)/,f);assert.doesNotMatch(read(f),/'PARTNER'\?'Partner':'Manager'/,f);}
+ const sql=db([{staff_id:'a',staff_number:'PCL0002'}]),out=await addStaffNumbers(sql,'ledger_read',{reviewers:[{staff_id:'a',full_name:'Ann',category_code:'PARTNER'}],journals:[{staff_id:'z',full_name:'Zed'}]});
+ assert.deepEqual(sql.asked,[['a']]);assert.equal(out.reviewers[0].staff_number,'PCL0002');assert.equal(out.journals[0].staff_number,undefined);
 });
