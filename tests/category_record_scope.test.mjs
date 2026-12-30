@@ -56,6 +56,11 @@ for(const f of fs.readdirSync(root+'/supabase/migrations').sort()){const q=fs.re
   const [x]=await rows(role,'select erp_private.project_allowed($1::uuid) one,$1::uuid=any(erp_private.my_allowed_project_ids()) listed',[p]);
   assert.equal(x.one,x.listed,role+' list check');assert.equal(x.one,(await projects(role)).includes(p),role+' row rule');
  }
+ // A Supervisor who is not on the project cannot be named as its reviewer, because they could not open the work.
+ const {procedureAction}=await import('../supabase/functions/staff-workspace-v12/procedure-actions.ts');
+ await tx`insert into erp_private.task_procedures(task_id,project_id) values(${T2},${P2}) on conflict do nothing`;
+ const setup=async reviewer=>as('MANAGER',async a=>procedureAction(tx,a,{action:'procedure_action',operation:'setup',task_id:T2,profile:'Service deliverable',reviewer_id:reviewer,message:'Fictional setup',revision:String((await tx`select revision from erp_private.task_procedures where task_id=${T2}`)[0].revision)}));
+ await assert.rejects(()=>setup(actors.SUPERVISOR2.staff_id),/not on the project team/);
  // A handover note goes to the Supervisors of that project only.
  await as('ASSISTANT',()=>tx`select erp_private.handover_request(${P2}::uuid,null,'Fictional handover note for the project')`);
  const told=(await tx`select recipient_id from erp_private.notifications where message like 'Handover requested%'`).map(x=>x.recipient_id);
