@@ -25,20 +25,22 @@ export function periodText(from,to){
 export const STAGES=[['','All to review'],['check','To check'],['returned','Returned'],['client','With the client'],['closure','To close'],['closed','Closed, last 30 days']];
 export const dueDay=v=>v?new Intl.DateTimeFormat('en-GB',{timeZone:'Africa/Nairobi',day:'numeric',month:'short',year:'numeric'}).format(new Date(v)):'No due date';
 export function createWorkPageUI(ctx){
- const {esc,request,notice,modal,form,render,me,snapshot,openTask,escalations=null,document:doc=globalThis.document}=ctx;
- const blank=()=>({search:'',staff_id:'',due_before:'',service:''});
- let st={tab:'mine',stage:'',staged:null,filters:blank(),offset:0,read:null,key:'',busy:false,error:''},seen=null,ticket=0;
+ const {esc,request,notice,modal,form,render,me,snapshot,openTask,firm=()=>'',firms=()=>[],escalations=null,document:doc=globalThis.document}=ctx;
+ const blank=()=>({search:'',firm_id:'',staff_id:'',service:'',period:'',due_before:''});
+ let st={tab:'mine',stage:'',staged:null,filters:blank(),offset:0,read:null,key:'',busy:false,error:''},seen=null,ticket=0,topFirm=firm();
  const who=(id,name)=>nameAndNumber((st.read?.staff||[]).find(s=>s.staff_id===id)||{full_name:name});
  const lead=()=>LEADS.includes(me().category_code);
- const keyNow=()=>JSON.stringify([st.tab,st.filters,st.offset,st.stage]);
+ // The firm chosen at the top of the page wins over the one in the filters.
+ const wanted=()=>({...st.filters,firm_id:firm()||st.filters.firm_id});
+ const keyNow=()=>JSON.stringify([st.tab,wanted(),st.offset,st.stage]);
  const btn=(act,id,label,cls='')=>`<button type="button"${cls?` class="${cls}"`:''} data-wk="${act}" data-id="${esc(id)}">${esc(label)}</button>`;
  async function load(){
   const mine=++ticket,key=keyNow();st.key=key;st.busy=true;st.error='';
   if(st.tab==='approvals'&&st.stage){
-   try{const r=await request({action:'work_review_stage',stage:st.stage});if(mine!==ticket)return;st.staged=r;}catch(e){if(mine!==ticket)return;st.staged=null;st.error=e.message||'The review list could not be loaded.';}
+   try{const r=await request({action:'work_review_stage',stage:st.stage,firm_id:firm()});if(mine!==ticket)return;st.staged=r;}catch(e){if(mine!==ticket)return;st.staged=null;st.error=e.message||'The review list could not be loaded.';}
    st.busy=false;return render();
   }
-  try{const r=await request({action:'work_read',tab:st.tab,...st.filters,offset:st.offset});if(mine!==ticket)return;st.read=r;}
+  try{const r=await request({action:'work_read',tab:st.tab,...wanted(),offset:st.offset});if(mine!==ticket)return;st.read=r;}
   catch(e){if(mine!==ticket)return;st.read=null;st.error=e.message||'The work list could not be loaded.';}
   st.busy=false;render();
  }
@@ -59,10 +61,12 @@ export function createWorkPageUI(ctx){
   ${q.on_leave?'<p class="page-alert wait" role="status">This person is on approved leave today.</p>':''}<div class="wk-actions">${btn('approve',q.request_id,'Approve','primary')}${btn('decline',q.request_id,'Decline')}</div></li>`;
  const EMPTY={mine:'You have no open work.',team:'No work matches these filters.',unassigned:'Every task has someone. New unassigned work appears here.',approvals:'Nothing is waiting for your approval.'};
  function filters(r){
-  const f=st.filters,opt=(v,l,on)=>`<option value="${esc(v)}"${v===on?' selected':''}>${esc(l)}</option>`;
+  const f=st.filters,all=firms(),fixed=firm(),opt=(v,l,on)=>`<option value="${esc(v)}"${v===on?' selected':''}>${esc(l)}</option>`;
   return `<form class="wk-filters" data-wk-filters><label>Client, PIN or task<input type="search" id="wkSearch" name="search" maxlength="140" value="${esc(f.search)}"></label>
+   ${all.length>1?`<label>Firm<select name="firm_id"${fixed?' disabled title="Set by the firm chosen at the top of the page"':''}>${opt('','All firms',fixed||f.firm_id)}${all.map(x=>opt(x.firm_id,x.legal_name||x.firm_code,fixed||f.firm_id)).join('')}</select></label>`:''}
    ${r?.lead&&st.tab==='team'?`<label>Assistant<select name="staff_id">${opt('','All Assistants',f.staff_id)}${r.people.map(p=>opt(p.staff_id,nameAndNumber(p),f.staff_id)).join('')}</select></label>`:''}
    <label>Service<select name="service">${opt('','All services',f.service)}${(r?.services||[]).map(s=>opt(s.service_code,s.service_name,f.service)).join('')}</select></label>
+   <label>Period<input type="month" name="period" min="2020-01" max="2099-12" value="${esc(f.period)}"></label>
    <label>Due by<input type="date" name="due_before" value="${esc(f.due_before)}"></label><button type="submit">Filter</button>${Object.values(f).some(Boolean)?btn('clear','','Clear'):''}</form>`;
  }
  const stageRow=c=>`<li class="wk-card${c.late||c.overdue?' late':''}"><div class="wk-main"><h3>${esc(c.task_name)}</h3><p>${esc(c.client_name)}${c.kra_pin?` <span class="muted">${esc(c.kra_pin)}</span>`:''}</p></div>
@@ -86,13 +90,14 @@ export function createWorkPageUI(ctx){
   const reqs=r.tab==='approvals'?r.requests:[],from=r.offset+1,to=r.offset+r.cards.length;
   return filters(r)+answered.map(q=>`<p class="page-alert wait" role="status">Your request for ${esc(q.task_name)} was declined. ${esc(q.decision_note||'')}</p>`).join('')
    +(reqs.length?`<h2 class="wk-head">Requests to take work</h2><ul class="wk-list">${reqs.map(requestRow).join('')}</ul>${r.cards.length?'<h2 class="wk-head">Work to review</h2>':''}`:'')
-   +(r.cards.length?`<ul class="wk-list">${r.cards.map(c=>card(c,r)).join('')}</ul>`:reqs.length?'':`<p class="empty">${esc(EMPTY[r.tab])}</p>`)
+   +(r.cards.length?`<ul class="wk-list">${r.cards.map(c=>card(c,r)).join('')}</ul>`:reqs.length?'':`<p class="empty">${esc(Object.values(wanted()).some(Boolean)?EMPTY.team:EMPTY[r.tab])}</p>`)
    +(r.total>r.page_size?`<div class="actions wk-pages"><span>${from} to ${to} of ${r.total}</span>${r.offset?btn('page','-1','Previous'):''}${to<r.total?btn('page','1','Next'):''}</div>`:'');
  }
  // Draws the page. `projects` is the engagement list and `calendar` the due days, each drawn only while its tab is open; `actions` gives the main button and the More menu of a list.
  function view({projects,calendar=()=>'',actions=null}){
   const role=me().category_code,tabs=workTabs(role),lists=queueLists(role);if(!tabs.some(([k])=>k===tabFor(st.tab))||tabFor(st.tab)==='queue'&&!lists.some(([k])=>k===st.tab))st.tab=tabs[0][0];
   const active=tabFor(st.tab);const {primary=null,more=[],moreHtml=''}=actions?.(st.tab)||{};
+  if(topFirm!==firm()){topFirm=firm();st.offset=0;}
   if(!OWN.includes(st.tab)&&(seen!==snapshot()||st.key!==keyNow())){seen=snapshot();void load();}
   const counts=st.read?.counts||{},late=st.read&&st.read.tab===st.tab?st.read.cards.filter(c=>c.overdue).length:0;
   return `<section class="card" id="workPage">${pageFrame({title:'Projects & Tasks',help:HELP,esc,primary,more,moreHtml,

@@ -29,16 +29,18 @@ export function caseCard(c,{esc,me}){
   <div class="wk-actions">${first?b(first,'primary'):''}${c.task_id?`<button type="button" data-esc-task="${esc(c.task_id)}">Open the task</button>`:''}<details class="page-more"><summary aria-label="More actions for escalation ${esc(c.case_no)}">More</summary><div class="page-more-body">${rest.map(x=>b(x)).join('')}<button type="button" data-esc-step="history" data-id="${esc(c.case_id)}">History</button></div></details></div></li>`;
 }
 export function createEscalationsUI(ctx){
- const {esc,request,notice,modal,form,render,me,snapshot,openTask,today,document:doc=globalThis.document}=ctx;
+ const {esc,request,notice,modal,form,render,me,snapshot,openTask,today,firm=()=>'',document:doc=globalThis.document}=ctx;
  let st={closed:false,read:null,error:''},seen=null,ticket=0,wanted='';
  const note=(label,hint='')=>`<label class="full">${esc(label)} *<textarea name="note" rows="3" minlength="10" maxlength="1000" required placeholder="${esc(hint)}"></textarea></label>`;
+ // The firm chosen at the top of the page narrows the register too.
+ const keyNow=()=>JSON.stringify([st.closed,firm()]);
  async function load(){
-  const mine=++ticket;wanted=String(st.closed);st.error='';
-  try{const r=await request({action:'task_case_list',closed:st.closed});if(mine!==ticket)return;st.read=r;}catch(e){if(mine!==ticket)return;st.read=null;st.error=e.message||'The escalations could not be loaded.';}
+  const mine=++ticket;wanted=keyNow();st.error='';
+  try{const r=await request({action:'task_case_list',closed:st.closed,firm_id:firm()});if(mine!==ticket)return;st.read=r;}catch(e){if(mine!==ticket)return;st.read=null;st.error=e.message||'The escalations could not be loaded.';}
   render();
  }
  function pane(){
-  if(seen!==snapshot()||wanted!==String(st.closed)){seen=snapshot();void load();}
+  if(seen!==snapshot()||wanted!==keyNow()){seen=snapshot();void load();}
   const sw=`<div class="wk-switch" role="group" aria-label="Escalations shown">${[[false,'Open'],[true,'Closed']].map(([v,l])=>`<button type="button" class="chip${st.closed===v?' on':''}" aria-pressed="${st.closed===v}" data-esc-show="${v?'closed':'open'}">${l}</button>`).join('')}</div>`;
   if(st.error)return sw+`<p class="page-alert bad" role="alert">${esc(st.error)}</p><button type="button" data-esc-show="retry">Try again</button>`;
   const r=st.read&&st.read.closed===st.closed?st.read:null;if(!r)return sw+'<p class="muted" role="status">Loading escalations…</p>';

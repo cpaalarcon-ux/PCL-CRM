@@ -43,7 +43,7 @@ async function partnerEscalation(tx:any,a:any,p:any){
 async function caseAction(tx:any,a:any,p:any){
  if(!['PARTNER','MANAGER','SUPERVISOR','ASSISTANT'].includes(a.category_code))fail(403,'Escalations are for Partners, Managers, Supervisors and Assistants.');
  if(p.action==='task_case_list'){
-  const cases=await tx`select * from erp_private.escalation_case_list(${p.closed===true})`;
+  const cases=await tx`select * from erp_private.escalation_case_list(${p.closed===true},${p.firm_id?uuid(p.firm_id):null}::uuid)`;
   return {cases,closed:p.closed===true};
  }
  if(p.action==='task_case_events')return {events:await tx`select e.step,e.note,e.created_at,erp_private.staff_tag(e.actor_id) actor from erp_private.escalation_case_events e where e.case_id=${uuid(p.case_id)} order by e.created_at,e.event_id limit 200`};
