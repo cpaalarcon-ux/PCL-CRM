@@ -1,5 +1,6 @@
 // The payroll register (build 2804). Pure rules: who is on the payroll in a month, what recurring pay applies, how a month's draft is built from the
 // register, and what changed since the previous month. Variable items (casual date paid, other deductions, evidence for the month) are never carried forward.
+import {smallBenefit} from './p9-rules.mjs';
 import {RELATIONSHIPS} from './payroll-lines.mjs';
 import {HOUSING_TYPES} from './statutory-file-rules.mjs';
 const clean=v=>String(v??'').replace(/\s+/g,' ').trim();
@@ -72,6 +73,7 @@ export function draftLines(people,pays,ym,{changes=[],exclude=[]}={}){
   const pay=payFor(pays,p.person_id,b);
   if(!pay){skipped.push({person_id:p.person_id,name:p.name,reason:'No pay is recorded for this person from a date on or before this month.'});continue;}
   if(inact&&inact.state==='partial')warnings.push({person_id:p.person_id,name:p.name,detail:`Inactive from ${inact.start}${inact.end?' to '+inact.end:''} for part of this month. The pay is not prorated automatically: check the gross figure before saving.`});
+  if(smallBenefit(ym,pay.taxable_benefits,pay.quarters))warnings.push({person_id:p.person_id,name:p.name,detail:'The non-cash benefits are KES 5,000 or less a month. Benefits up to that amount are normally not taxed: check whether they belong in the taxable pay.'});
   lines.push({person_id:p.person_id,name:p.name,pin:p.kra_pin||'',employee_id:p.national_id||'',relationship:p.relationship,employment_type:p.employment_type,resident:p.resident||'',phone:p.phone||'',
    approval_reference:p.approval_reference||'',related_basis:p.related_basis||'',gross:pay.gross,taxable_benefits:pay.taxable_benefits,quarters:Number(pay.quarters||0)||'',quarters_type:pay.quarters_type||'',other_pension:pay.other_pension,mortgage_interest:pay.mortgage_interest,postretirement_medical:pay.postretirement_medical,
    other_deductions:'',date_paid:'',evidence_reference:'',pay_effective_from:day(pay.effective_from)});

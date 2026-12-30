@@ -53,6 +53,7 @@ export const MODULE_LINKS=[
  // Open to every role that can open Documents (Partner, Manager, Supervisor, Assistant, Intern): it only searches the chart and downloads templates.
  {key:'resources',parent:'documents',area:'documents',title:'Resources',action:'resources-open',built:true,roles:[...LEADERS,'ASSISTANT','INTERN'],note:'Chart of accounts search and upload templates (build 2796)'},
  {key:'library',parent:'documents',area:'documents',title:'Shared library',action:'slib-open',built:true,roles:[...LEADERS,'ASSISTANT','INTERN'],note:'Firm policies, guidance and restricted publications (30 Dec 2026)'},
+ {key:'pay',parent:'time',area:'time_hr',title:'Pay and payroll',action:'fpay-open',built:true,roles:[...LEADERS,'ASSISTANT','INTERN'],note:'Own payslips for everyone; the firm’s payroll for people a Partner named (30 Dec 2026)'},
  {key:'timeline',parent:'communications',area:'communications',title:'Client timeline',action:'incoming-timeline-pick',built:true,roles:LEADERS,note:'Messages and documents for one client (Step 8)'},
  // The link shows for every role that can be put on a file's list; it only opens the person's own list, which is empty unless they were added.
  {key:'forensic',parent:'audit',area:'audit',title:'Forensic files',action:'forensic-open',built:true,gate:'forensic',roles:[...LEADERS,'ASSISTANT'],note:'Forensic restricted file: visible only to its access list (built)'}
@@ -123,6 +124,7 @@ export const TOOL_PAGES=Object.freeze({
  onboarding:{views:['clients'],title:'Onboarding queue',roles:TOP_ROLES,open:['v3','onboarding-run']},
  forensic:{views:['audit'],title:'Forensic files',roles:LEAD_AND_ASSISTANT,open:['suite','forensic-open']},
  'forensic-file':{views:['audit'],title:'Forensic file',roles:LEAD_AND_ASSISTANT,parent:'forensic',item:true,open:['suite','forensic-case']},
+ pay:{views:['time'],title:'Pay and payroll',roles:[...LEADERS,'ASSISTANT','INTERN'],open:['suite','fpay-open']},
  target:{views:['time'],title:'95% register',roles:LEADERS,open:['suite','tools-target']},
  timing:{views:['time'],title:'Timing log',roles:EVERYONE,open:['timing','']},
  overview:{views:['compliance'],title:'Compliance overview',roles:EVERYONE,open:['suite','compliance-open']},

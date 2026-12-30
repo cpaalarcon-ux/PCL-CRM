@@ -22,6 +22,13 @@ export const P9_NOTE_QUARTERS='Value of quarters (C) is the housing the payroll 
 export const P9_NOTE_E1='E1 is 30% of the month\'s pensionable income. Older confirmed months did not store it, so it is worked out from the pay in the same payroll.';
 export const P9_NOTE_BASIC='Basic salary (A) is the cash pay in the payroll run (basic pay plus cash allowances).';
 
+// Income Tax (PAYE) Rules 2026 (Legal Notice 185, in force 18 September 2026): each employee gets the card by the end of February after the year.
+export const p9DueOn=year=>Number(year)>=2026?new Date(Date.UTC(Number(year)+1,2,0)).toISOString().slice(0,10):null;
+// Since December 2024 non-cash benefits of up to KES 5,000 a month are not taxed; above that the whole value is. Housing has its own rule and is left out here.
+// Nexus cannot know what the benefits are, so it only asks the preparer to look. It never changes the pay.
+export const SMALL_BENEFIT_LIMIT=5000;
+export const smallBenefit=(month,benefits,quarters)=>{const b=cents(benefits)-cents(quarters);return String(month)>='2024-12'&&b>0&&b<=SMALL_BENEFIT_LIMIT*100?money(b):0;};
+
 const limitsOf=rules=>{const r=(rules||[]).find(x=>x&&x.rate_key==='KE_PAYROLL_LIMITS');return r?.parameters||null;};
 
 // One person's card for one month, in cents, or {issues}. e is the payroll line, c its calculation.
@@ -47,7 +54,7 @@ const SUM_KEYS=['A','B','C','D','E2','E','F','G','H','I','J','K','L','M','N','O'
 // Returns {employees:[{pin,name,rows,totals,issues}],no_pin:[{name,months,paye}],issues,notes,coverage,totals}.
 export function buildP9({year,months=[],people=[],client={},emptyMonths=[],p10={}}){
  const issues=[],notes=[P9_NOTE_BASIC,P9_NOTE_QUARTERS,P9_NOTE_E1],byMonth=new Map(months.map(m=>[m.month,m])),people_=new Map();
- const coverage=[],noPin=new Map(),pinOf=new Map(),reasonOf=new Map(emptyMonths.map(m=>[m.month,clean(m.reason)]));let payrollPaye=0;
+ const coverage=[],noPin=new Map(),small=new Map(),pinOf=new Map(),reasonOf=new Map(emptyMonths.map(m=>[m.month,clean(m.reason)]));let payrollPaye=0;
  for(const p of people)if(p.kra_pin&&p.national_id)pinOf.set(clean(p.national_id),String(p.kra_pin).toUpperCase());
  for(const m of months)for(const e of m.employees||[])if(clean(e.pin)&&clean(e.employee_id))pinOf.set(clean(e.employee_id),clean(e.pin).toUpperCase());
  for(let i=1;i<=12;i++){
@@ -61,6 +68,7 @@ export function buildP9({year,months=[],people=[],client={},emptyMonths=[],p10={
   let inCards=0,outPaye=0;const totalPaye=payrollTotals(m.calculated).paye;
   for(const {e,c,p} of joined){
    if(!c){issues.push(`${e.name||'A line'} (${MONTHS[i-1]} ${year}, row ${e.source_row}) has no calculation in the confirmed summary.`);continue;}
+   if(smallBenefit(key,c.taxable_benefits,c.quarters))small.set(clean(e.name),[...(small.get(clean(e.name))||[]),MONTHS[i-1]]);
    const pin=clean(e.pin).toUpperCase();
    if(!pin){outPaye+=cents(c.paye);const id=clean(e.employee_id),k=id||clean(e.name).toUpperCase(),n=noPin.get(k)||{name:clean(e.name),id_ending:id.slice(-3),employment_type:e.employment_type||'',months:[],gross:0,paye:0,known_pin:!!pinOf.get(id)};n.months.push(key);n.gross+=cents(c.gross);n.paye+=cents(c.paye);noPin.set(k,n);continue;}
    const row=monthRow({e,c,limits});
@@ -92,7 +100,8 @@ export function buildP9({year,months=[],people=[],client={},emptyMonths=[],p10={
  if(no_pin.length)notes.push(`${no_pin.length} ${no_pin.length===1?'person has':'people have'} no KRA PIN, so no card can be made for them. They are listed below. Their PAYE is in the P10 under PAYE without PIN.`);
  const sum=k=>employees.reduce((a,e)=>a+e.totals[k],0),totals={chargeable_pay:sum('K'),paye:sum('O'),paye_without_pin:no_pin.reduce((a,n)=>a+cents(n.paye),0),payroll_paye:payrollPaye};
  if(!issues.length&&totals.paye+totals.paye_without_pin!==totals.payroll_paye)issues.push(`The year's cards and the people with no PIN carry PAYE of ${money(totals.paye+totals.paye_without_pin).toFixed(2)} and the confirmed payrolls ${money(payrollPaye).toFixed(2)}.`);
- return {year,no_pin,totals,client:{name:clean(client.name),pin:clean(client.pin).toUpperCase()},employees,issues:[...new Set(issues)],notes,coverage,ready:false};
+ const look=[...small].map(([name,m])=>`${name}: the non-cash benefits taxed in ${m.length===12?'every month':m.join(', ')} are KES 5,000 or less. Benefits up to that amount are normally not taxed. Check them, and amend the payroll if they should be left out.`);
+ return {year,look,due_on:p9DueOn(year),no_pin,totals,client:{name:clean(client.name),pin:clean(client.pin).toUpperCase()},employees,issues:[...new Set(issues)],notes,coverage,ready:false};
 }
 // Whole-shilling presentation is the card's own; amounts here stay exact to the cent. The CSV is one employee: header block, the twelve months, totals and the KRA footer.
 const f2=c=>c===null||c===undefined?'':money(c).toFixed(2);
