@@ -13,8 +13,8 @@ test('access card and role rules on screen',()=>{
  assert.doesNotMatch(commAccessCard(c,'SUPERVISOR',esc),/data-comm-form/);assert.match(commAccessCard(c,'ASSISTANT',esc),/locked for your role/);assert.equal(COMM_LEVELS.length,2);
 });
 test('wiring: escalate to Partner and access level',()=>{
- const v6=rd('staff-workspace-v6.mjs');assert.match(v6,/partner_escalation_raise/);assert.match(v6,/partner_escalation_answer/);assert.match(v6,/Escalated to Partners|Escalate to a Partner/);
- assert.match(rd('staff-task-workspace.mjs'),/data-v6="ask-partner"/);assert.match(rd('staff-task-workspace.mjs'),/\['SUPERVISOR','MANAGER','PARTNER'\]/);
+ const v6=rd('staff-workspace-v6.mjs');assert.match(rd('staff-escalations.mjs'),/task_case_open/);assert.match(v6,/partner_escalation_answer/);
+ assert.match(rd('staff-task-workspace.mjs'),/data-v6="raise"/);assert.match(rd('staff-escalations.mjs'),/\['SUPERVISOR','MANAGER','PARTNER'\]/);
  assert.match(rd('staff-dashboard.mjs'),/id="homePartnerEscalations"/);assert.match(rd('staff-pilot.mjs'),/paintPartnerEscalations/);assert.match(rd('staff-pilot.mjs'),/client_comm_access_save/);
  assert.match(rd(fx+'escalation-actions.ts'),/partner_escalation_/);assert.match(rd(fx+'client-lifecycle-actions.ts'),/client_comm_access_save/);assert.match(rd(fx+'suite-actions.ts'),/comm_external_allowed/);
 });
