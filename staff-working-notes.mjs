@@ -1,4 +1,4 @@
-// Project tab "Client notes & access": living notes about the client and the status of the KRA portal logins.
+// Project tab "Activity": living notes about the client and the status of the KRA portal logins.
 // Optional and never a gate. No password is kept anywhere. Pure markup; the requests live in staff-workspace-v6.mjs.
 export const SECTIONS=[
  ['business','What the business does and how it earns'],
