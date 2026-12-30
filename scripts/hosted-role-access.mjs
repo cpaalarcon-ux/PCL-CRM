@@ -154,7 +154,9 @@ function failedColdTrace(role,view,ms,started,entries){
 const yearFixture={clientId:'f1c4538f-f94f-4834-86e2-223ad034082d',projectId:'5de54ecc-7972-40d4-8ab9-1de0b5b950f1',name:'UAT Fictional Mlima Hardware Limited',starts:'2036-01-01',ends:'2036-12-31'};
 // Populate only from the actual, independently verified 2036 staging browser save.
 // The 2030 to 2035 timings are not evidence for the changed accounting page.
-const recordedYearSaveEvidence=null;
+// The authorised one-time 2036 save, observed in CI run 52847238500 (job 163596588037, 738 ms,
+// one write, independent read-back). Source hashes are checked again on every run.
+const recordedYearSaveEvidence={"ms":738,"commit":"c9d4e2195b24627eb0aa8d79eca8fc3fc4b8cd92","writes":1,"readback":true,"run":"52847238500","blobs":{"staff-client-year-save-flow.mjs":"8a60727eaf1f9ad2dea1fe3358de5489b5792715","staff-ledger.mjs":"e50d15f3fccdba133946d44690433b7973faf800","supabase/functions/staff-workspace-v12/ledger-actions.ts":"90b92c66b6b42f980117acde8650e1a548a4aec4"},"modalSha256":"eff8b481e869ea4bc7b79f987c906b79c3043ab0d60c4ed0d78f0c90276cfd9f","job":"163596588037"};
 const runtimeEvidenceFile=process.env.GITHUB_ACTIONS==='true'&&process.env.RUNNER_TEMP&&process.env.PCL_YEAR_EVIDENCE_FILE===path.join(process.env.RUNNER_TEMP,'pcl-uat-year-evidence.json')?process.env.PCL_YEAR_EVIDENCE_FILE:null;
 const upstreamEvidenceFile=process.env.GITHUB_ACTIONS==='true'&&process.env.RUNNER_TEMP&&process.env.PCL_YEAR_UPSTREAM_FILE===path.join(process.env.RUNNER_TEMP,'pcl-upstream-year-proof','pcl-uat-year-evidence.json')?process.env.PCL_YEAR_UPSTREAM_FILE:null;
 let yearSaveEvidence=recordedYearSaveEvidence;
