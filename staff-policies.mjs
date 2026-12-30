@@ -48,7 +48,7 @@ export function bindPolicies(ctx){
 export function goLiveCard(data,esc=v=>String(v??'')){
  if(data.me?.category_code!=='PARTNER')return '';
  const live=(data.policies||[]).find(p=>p.go_live_date)?.go_live_date;
- return `<div class="card" id="goLiveCard"><div class="section-head"><div><h2>Go-live date</h2><p class="muted">${live?`Set to <b>${esc(String(live).slice(0,10))}</b>. Each signed policy is reviewed 14 days after this date. A policy that is not signed again by its review date expires, and what depends on it is blocked.`:'Not set. While the system is in staging or UAT, policy review timers are paused and nothing expires.'}</p></div><button type="button" class="primary" data-golive="edit" data-date="${esc(live?String(live).slice(0,10):'')}">${live?'Change go-live date':'Set go-live date'}</button></div></div>`;
+ return `<div class="card" id="goLiveCard"><div class="section-head"><div><h2>Go-live date</h2><p class="muted">${live?`Set to <b>${esc(String(live).slice(0,10))}</b>. Each signed policy is reviewed 14 days after this date. A policy that is not signed again by its review date expires, and what depends on it is blocked.`:'Not set. Until a date is set, policy review timers are paused and nothing expires.'}</p></div><button type="button" class="primary" data-golive="edit" data-date="${esc(live?String(live).slice(0,10):'')}">${live?'Change go-live date':'Set go-live date'}</button></div></div>`;
 }
 export function bindGoLive(ctx){
  const {esc,form,modal,request,field}=ctx;

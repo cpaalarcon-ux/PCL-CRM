@@ -1,9 +1,9 @@
 // Build 2790: a tax rule with no figures (for example the Significant economic presence tax placeholder) cannot be put into staging test, and says why.
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';
 const root=path.resolve(import.meta.dirname,'..'),rd=f=>fs.readFileSync(path.join(root,f),'utf8'),fx='supabase/functions/staff-workspace-v12/';
-test('the screen offers "Enable staging test" only when the rule has figures',()=>{
+test('the screen offers "Enable test" only when the rule has figures',()=>{
  const ui=rd('staff-tax-config.mjs');
- assert.match(ui,/Object\.keys\(r\.parameters\|\|\{\}\)\.length\?button\('rate-test','Enable staging test',r\.rate_id\):'<small class="muted">No figures entered, so nothing to test yet\.<\/small>'/);
+ assert.match(ui,/Object\.keys\(r\.parameters\|\|\{\}\)\.length\?button\('rate-test','Enable test',r\.rate_id\):'<small class="muted">No figures entered, so nothing to test yet\.<\/small>'/);
  assert.match(ui,/Edit draft/,'Edit draft is still offered, so a labelled test figure can be entered by a person');
 });
 test('the server refuses a rule with no figures before it checks the note, with a plain reason, and invents no figure',()=>{

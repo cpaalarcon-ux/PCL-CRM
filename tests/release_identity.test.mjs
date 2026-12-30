@@ -8,9 +8,8 @@ test('page and server agree on the internal build and the public version',()=>{
  assert.equal(html.match(/data-build="([^"]+)"/)?.[1],release.build);
  assert.match(release.version,/^\d+\.\d+\.\d+$/);
  assert.equal(html.match(/data-version="([^"]+)"/)?.[1],release.version);
- const labels=[...html.matchAll(/Version (\d+\.\d+\.\d+)/g)].map(m=>m[1]);
- assert.equal(labels.length,3);
- assert.ok(labels.every(v=>v===release.version));
+ // The number stays on the page for the release check only; staff do not see it (30 Dec 2026).
+ assert.doesNotMatch(html,/Version \d/);
  assert.doesNotMatch(html,/build \d{4}-\d{2}-\d{2}\.\d+/i);
 });
 test('server exposes release_info before authentication and the page checks it without blocking sign-in',()=>{

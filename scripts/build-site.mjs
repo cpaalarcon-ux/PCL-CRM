@@ -105,7 +105,7 @@ export function build({env, out, file = '', commit}) {
       if (FOLLOW.test(rel)) t=stampModuleReferences(t,rel,reachableFiles,release.commit);
       if (rel === '_headers') t += '\n\n/*.mjs\n  Cache-Control: no-store\n\n/*.js\n  Cache-Control: no-store\n\n/*.css\n  Cache-Control: no-store\n\n/release-info.json\n  Cache-Control: no-store\n';
       if (production && rel === 'staff-pilot.html') {
-        t = t.replace(/<!-- staging-only -->[\s\S]*?<!-- \/staging-only -->/g, '');
+        t = t.replace(' data-test-site>', '>'); // the small Test mark belongs to the test system only
       }
       if (production && rel === '_headers') {
         // Reuse the staff page security headers on the new URL, and keep the old asset rules.
