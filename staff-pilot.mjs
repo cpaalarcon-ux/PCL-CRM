@@ -1588,7 +1588,7 @@ let teamUI=null,holidaysUI=null,metricsUI=null,holidayRouteLoad=null;
 const bell=createBell({esc,request,notice,shortDate,load,openTask:id=>navigateWorkspace('task',id),data:()=>data});
 let leads=null,audit=null,auditActor=null;
 const areaLoader=createAreaLoader({
- leads:()=>import('./staff-leads.mjs?v=20261205-leads-staff&intake=1&lead-archive=1&lead-qualification=1&lead-documents=1&front=20261229'),
+ leads:()=>import('./staff-leads.mjs?v=20261205-leads-staff&intake=1&lead-archive=1&lead-qualification=1&lead-documents=1&front=20261229&log=1'),
  audit:()=>import('./staff-audit.mjs?v=20261110-taxrole-v3&rev=20261119-nav&vault=20261130-v2&front=20261229'),
  team:()=>import('./staff-team.mjs?v=20261122-workload-v1&people=1'),
  metrics:()=>import('./staff-metrics.mjs?v=20261109-hol-v1'),
@@ -1610,7 +1610,7 @@ async function prepareAreaCode(area,tab){
  if(area==='leads'&&!leads){
   const {createLeadsUI}=await areaLoader.load(area);
   if(!data||!canOpenWorkspace(area))return;
-  leads??=createLeadsUI({esc,field,select,form,modal,request,notice,badge,shortDate,firmName,clientName,today,data:()=>data,firm:()=>firm,view:()=>view,readPage:readLeadPage,canConvert:()=>isLeader(),canEdit:()=>data&&data.me.category_code!=='ASSISTANT',render});
+  leads??=createLeadsUI({esc,field,select,form,modal,request,notice,badge,shortDate,firmName,clientName,today,data:()=>data,firm:()=>firm,view:()=>view,readPage:readLeadPage,canConvert:()=>isLeader(),canEdit:()=>data&&data.me.category_code!=='ASSISTANT',canLog:()=>!!data&&canUseAction(data.me.restricted_rights,{action:'party_log_list'}),render});
  }
  if(area==='audit'&&(!audit||auditActor!==data?.me.staff_id)){
   const {createAuditUI}=await areaLoader.load(area);

@@ -7,7 +7,7 @@ const LEAD=['PARTNER','MANAGER','SUPERVISOR'],TOP=['PARTNER','MANAGER'];
 export const SECTION_FRONTS=Object.freeze({
  clients:{help:{steps:['Add the client, then confirm identity, activities and year-end.','Complete KYC, verify the services and the signed engagement letter, then approve and activate.','Prepare opening balances in the client year. A different Manager or Partner reviews and posts them.']},
   groups:[
-   ['Clients',[{tab:'register',label:'Client register',text:'Find a client and open its file'},{tab:'proposals',label:'Proposed changes',text:'Client changes waiting for approval',right:'client.view'}]],
+   ['Clients',[{tab:'register',label:'Client register',text:'Find a client and open its file'},{page:'contacts',label:'Contacts',text:'Clients, leads and third parties in one list',right:'contacts.view'},{tab:'proposals',label:'Proposed changes',text:'Client changes waiting for approval',right:'client.view'}]],
    ['Set-up',[{page:'onboarding',label:'Onboarding queue',text:'The next step for each new client'},{page:'setup-tasks',label:'Set-up to-do list',text:'What is missing, client by client'},{tab:'tools',label:'Set-up tools',text:'Imports, bulk set-up, letters and approvals'}]]
   ]},
  leads:{help:{steps:['Record a new lead, or add one found in a public source.','Move it through the stages as the talks progress. A follow-up that is due is marked on the list.','Promote an accepted lead to a client when it is ready.']},
@@ -24,7 +24,7 @@ export const SECTION_FRONTS=Object.freeze({
  communications:{help:{steps:['Start with My follow-ups: it lists what is due, overdue or waiting on a client.','Record calls, meetings and emails under Client correspondence.','Use Staff support for help with the ERP.']},
   groups:[
    ['With clients',[{tab:'My Follow-ups',label:'My follow-ups',text:'What is due, overdue or waiting on a client',right:'followups.view'},{tab:'Client Inbox',label:'Client inbox',text:'WhatsApp, Facebook and Instagram'},{tab:'Client Requests',label:'Client requests',text:'What clients have asked for'}]],
-   ['Records',[{tab:'Client Correspondence',label:'Client correspondence',text:'Calls, meetings and emails'},{tab:'Letters',label:'Letters',text:'Prepare and find letters'},{page:'timeline',label:'Client timeline',text:'Messages and files for one client'}]],
+   ['Records',[{tab:'Client Correspondence',label:'Client correspondence',text:'Calls, meetings and emails'},{tab:'Leads & Third Parties',label:'Leads and third parties',text:'Calls and messages with leads, banks and others',right:'partylog.view'},{tab:'Letters',label:'Letters',text:'Prepare and find letters'},{page:'timeline',label:'Client timeline',text:'Messages and files for one client'}]],
    ['With staff',[{data:{'data-messenger-open':''},label:'PCL Messenger',text:'Chat with colleagues'},{tab:'Staff Support',label:'Staff support',text:'Ask for help with the ERP'}]]
   ]},
  audit:{help:{steps:["Complete the client's legal details and year-end.","Stage the prior-year opening TB and set up the client's account mappings.",'Create a statutory-audit project. It then appears under Audit engagements.','Set up the audit file and import the current-year TB for audit mapping.']},

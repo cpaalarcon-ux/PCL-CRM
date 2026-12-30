@@ -44,7 +44,7 @@ export async function letterPdf(l,{PDFDocument,StandardFonts,rgb}){
  para(`To: ${l.addressed_to}`,10.5,bold,0);if(l.address)para(l.address,10.5,font,0);if(l.their_reference)para(`Your reference: ${l.their_reference}`,10.5,font,0);if(l.attention)para(`Attention: ${l.attention}`,10.5,font,0);y-=10;
  para(l.subject,12.5,bold,6);if(!l.verify)para(`Purpose: ${l.purpose}`,10.5,font,8);
  for(const p of String(l.details||'').split(/\n{2,}/))para(p,10.5,font,8);
- need(l.verify?170:110);y-=l.verify?64:14;para(l.signatory_name,10.5,bold,0);if(l.signatory_role)para(l.signatory_role,10,font,0);para(l.firm.legal_name,10,font,0);
+ need(l.verify?170:110);y-=l.verify?64:14;para(l.signatory_name,10.5,bold,0);if(l.signatory_role)para(l.signatory_role,10,font,0);para(l.firm.legal_name,10,font,0);if(l.cc){y-=8;para(`Copy to: ${l.cc}`,9.5,font,0);}
  // Letter-details QR, bottom right of the last page.
  const m=qrMatrix(l.qr_text),cell=2.2,size=m.length*cell,qx=W-M-size,qy=M+10;
  page.drawRectangle({x:qx-6,y:qy-6,width:size+12,height:size+12,color:rgb(1,1,1)});

@@ -8,7 +8,7 @@ import {createGroupCalls} from './staff-group-call.mjs?v=1';
 // and the existing project / task discussions in one list. Messages stay immutable and private; a System Administrator
 // manages groups and members but never reads a chat they are not in.
 import {observeMessengerThread} from './staff-messenger-thread.mjs?v=20261119-workspace';
-import {openFollowupForm,openCardDialog} from './staff-communication-followups.mjs?v=4';
+import {openFollowupForm,openCardDialog} from './staff-communication-followups.mjs?v=5';
 import {createSocial} from './staff-messenger-social.mjs?v=20261215-account-form-stability&templates=1';
 
 const filters=['All','Unread','Direct','Groups'];
