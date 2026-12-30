@@ -1,5 +1,6 @@
 // Workload (People & Time): workload of the people the signed-in Supervisor, Manager or Partner oversees. A red badge shows above 15 active tasks.
 // It is an alert only; nothing is blocked. The count and the 15-task rule come from the database (erp_private.team_workload).
+import {numberOf,shortName} from './staff-numbers.mjs';
 import {pageFrame} from './staff-page-frame.mjs?v=20261227-r3';
 export function createTeamUI(ctx){
  const {esc,request,notice,badge}=ctx;
@@ -9,7 +10,7 @@ export function createTeamUI(ctx){
   if(!state){void load();return `<section class="card">${pageFrame({title:'Workload',esc})}<p class="muted">Loading workload…</p></section>`;}
   if(state.error)return `<section class="card">${pageFrame({title:'Workload',esc})}<p class="info">${esc(state.error)}</p></section>`;
   const limit=state.threshold||15,over=state.people.filter(x=>x.is_overloaded);
-  const rows=state.people.map(x=>`<tr><td><b>${esc(x.full_name)}</b><small>${esc(String(x.category_code||'').toLowerCase())}</small></td><td>${x.active_tasks}${x.is_overloaded?` <span class="badge bad" role="status">Overloaded (over ${limit})</span>`:''}</td><td>${x.overdue_tasks?`<span class="missing">${x.overdue_tasks} overdue</span>`:'0'}</td><td>${x.on_leave?badge('On leave today'):''}</td></tr>`).join('');
+  const rows=state.people.map(x=>`<tr><td><b>${esc(shortName(x))}</b><small>${esc(numberOf(x))}</small></td><td>${x.active_tasks}${x.is_overloaded?` <span class="badge bad" role="status">Overloaded (over ${limit})</span>`:''}</td><td>${x.overdue_tasks?`<span class="missing">${x.overdue_tasks} overdue</span>`:'0'}</td><td>${x.on_leave?badge('On leave today'):''}</td></tr>`).join('');
   return `<section class="card">${pageFrame({title:'Workload',esc,summary:ctx.viewTitle?ctx.viewTitle():'',more:[{label:'Refresh',data:{'data-team':'refresh'}}],help:{steps:['Active tasks are everything not yet completed or cancelled.',`A red badge shows when someone holds more than ${limit}. Partners are not flagged because they oversee many projects.`],note:'It is an alert for you to rebalance; nothing is blocked.'}})}${over.length?`<p class="info"><b>${over.length} ${over.length===1?'person is':'people are'} over ${limit} active tasks.</b> Use the handover wizard on the project to reallocate work.</p>`:''}<div class="scroll"><table><thead><tr><th>Person</th><th>Active tasks</th><th>Overdue</th><th>Leave</th></tr></thead><tbody>${rows||'<tr><td colspan="4">Nobody in your team is loaded yet.</td></tr>'}</tbody></table></div></section>`;
  }
  document.addEventListener('click',e=>{const b=e.target.closest('[data-team]');if(!b)return;state=null;ctx.render();});
