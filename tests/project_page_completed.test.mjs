@@ -15,7 +15,7 @@ const mk=(id,name,status,dueDay,extra={})=>({task_id:id,project_id:'p1',assigned
 function mount(role,{initialProject,request}={}){
  const data={me:{staff_id:'s-mgr',category_code:role},clients:[{client_id:'c1',company_name:'UAT Fictional Test Ltd'}],firms:[],services:[],candidates:[],
   projects:[{project_id:'p1',client_id:'c1',handling_firm_id:'f1',project_name:'KRA Tax Compliance — UAT Fictional Test Ltd',status:'Active',service_code:'TAX-COMP'}],
-  schedules:[{project_id:'p1',frequency:'Monthly',enabled:true,starts_on:'2026-01-01',ends_on:'2026-12-31'}],work_periods:[],work_period_tasks:[],
+  schedules:[{project_id:'p1',frequency:'Monthly',enabled:true,starts_on:'2026-01-01',ends_on:plus(60)}],work_periods:[],work_period_tasks:[],
   task_procedures:[{task_id:'t-done',project_id:'p1',profile:'Tax filing',stage:'Closed',prepared_by:'s-prep',reviewer_id:'s-rev',closed_by:'s-mgr',closed_at:'2026-11-06T10:00:00Z'}],
   tasks:[mk('t-late','Turnover tax · 2026-10-01','In Progress',plus(-2)),mk('t-week','VAT · 2026-10-01','In Review',plus(3)),mk('t-future','PAYE · 2026-11-01','Pending',plus(20)),mk('t-done','PAYE · 2026-10-01','Completed',plus(-10)),mk('t-done2','VAT · 2026-09-01','Completed',plus(-40),{period_start:'2026-09-01',period_end:'2026-09-30'})]};
  if(role==='INTERN')data.tasks.push(mk('t-intern','Fictional assigned task','Pending',plus(5),{assigned_to:data.me.staff_id,template_key:null}));
