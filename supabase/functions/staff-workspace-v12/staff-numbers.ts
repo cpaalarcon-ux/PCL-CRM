@@ -1,6 +1,6 @@
 // Staff numbers beside names (30 Dec 2026). The everyday pages show a colleague's staff number (the PCL number), not their title.
 // The number is added after an action has answered, and only to people that answer already names: nobody new becomes visible.
-export const STAFF_NUMBER_ACTIONS=new Set(['discussion_candidates','discussion_staff_directory','client_team_read','project_team','project_team_add','project_team_remove',
+export const STAFF_NUMBER_ACTIONS=new Set(['workspace','work_read','work_people','discussion_candidates','discussion_staff_directory','client_team_read','project_team','project_team_add','project_team_remove',
  'presence_team','task_team_workload','task_handover_candidates','task_workload_candidates','v3_review_candidates','v3_client_chart_read','client_onboarding_alloc_read',
  'document_grantees','bulk_setup_options','engagement_setup_options','forensic_get','forensic_staff_options',
  'library_options','library_recipients','view_staff_options','social_access_read','tax_manager_read','second_factor_status']);
@@ -14,7 +14,8 @@ const people=(value:any,found:any[]=[]):any[]=>{
 };
 export async function addStaffNumbers(sql:any,action:string,result:any){
  if(!STAFF_NUMBER_ACTIONS.has(action))return result;
- const rows=people(result);if(!rows.length)return result;
+ // The workspace answer is large: only its list of people to assign is looked at.
+ const rows=people(action==='workspace'?result?.candidates:result);if(!rows.length)return result;
  const ids=[...new Set(rows.map(x=>x.staff_id))];
  // The answer is already saved and allowed. If the numbers cannot be read, the names go out without them rather than the whole answer failing.
  let found:any[]=[];try{found=await sql`select staff_id,upper(login_id) as staff_number from erp_private.staff_members where staff_id=any(${ids}::uuid[]) and deleted_at is null`;}catch{/* names alone */}
