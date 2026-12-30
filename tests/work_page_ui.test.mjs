@@ -13,8 +13,8 @@ function mount(role,answers){
  return {ui,doc,calls,modals,notes,paint,click,wait};
 }
 test('tabs follow the role',()=>{
- assert.deepEqual(workTabs('ASSISTANT').map(t=>t[0]),['mine','queue','projects']);
- assert.deepEqual(workTabs('SUPERVISOR').map(t=>t[0]),['mine','queue','approvals','projects']);
+ assert.deepEqual(workTabs('ASSISTANT').map(t=>t[0]),['mine','queue','projects','calendar']);
+ assert.deepEqual(workTabs('SUPERVISOR').map(t=>t[0]),['mine','queue','approvals','projects','calendar']);
  assert.deepEqual(workTabs('INTERN').map(t=>t[0]),['projects']);
  assert.equal(periodText('2026-12-01','2026-12-31'),'December 2026');assert.equal(periodText('2026-12-07','2026-12-13'),'7 Dec to 13 Dec 2026');
 });
