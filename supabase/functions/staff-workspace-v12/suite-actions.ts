@@ -1,3 +1,4 @@
+import {checkedDetails,CHANNELS_PREFERRED} from './contact-index-actions.ts';
 import {letterPdf,letterDetails} from './letter-pdf.mjs';
 import {explainTag,listTimings} from './workspace-read-profile.mjs';
 import {invoicePdf,invoiceTotals,receiptPdf,statementPdf,executiveFileName} from './invoice-pdf.mjs';
@@ -151,7 +152,7 @@ export async function suiteRead(tx:any,areas:string[]|null=null,off:string[]=[],
  'credit_notes',case when ${financeRegisters&&finance}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.invoice_credit_notes where deleted_at is null order by credit_date desc,created_at desc limit 1000)x) else '[]'::jsonb end,
  'advance_movements',case when ${financeRegisters&&(!financeOnly||payments)}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.advance_movements order by movement_date desc,created_at desc limit 1000)x) else '[]'::jsonb end,
  'advances',case when ${financeRegisters&&(!financeOnly||payments)}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select a.*,erp_private.advance_balance(a.advance_id) as balance from erp_private.client_advances a order by a.received_date desc,a.created_at desc limit 1000)x) else '[]'::jsonb end,
- 'communications',case when ${commGroup&&comms}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.communications where deleted_at is null order by communication_date desc limit 500)x) else '[]'::jsonb end,
+ 'communications',case when ${commGroup&&comms}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select c.*,(select o.reference from erp_private.letters o where o.letter_id=c.letter_id) letter_reference from erp_private.communications c where c.deleted_at is null order by c.communication_date desc limit 500)x) else '[]'::jsonb end,
  'contacts',case when ${contactGroup&&contacts}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.client_contacts where deleted_at is null)x) else '[]'::jsonb end,
  'compliance',case when ${clientStatusGroup&&kyc}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.client_compliance where deleted_at is null)x) else '[]'::jsonb end,
  'owners',case when ${kycDetailGroup&&kyc}::boolean then (select coalesce(jsonb_agg(x),'[]') from (select * from erp_private.beneficial_owners where deleted_at is null)x) else '[]'::jsonb end,
@@ -449,7 +450,7 @@ export async function suiteAction(tx:any,a:any,p:any):Promise<any>{
   const c=one(await tx`select * from erp_private.invoice_credit_notes where credit_note_id=${uuid(p.credit_note_id)} and deleted_at is null`);await billing(tx,c,false);
   if(c.status==='Void')fail(400,'A void credit note has no PDF.');await lineGaps(tx,c.lines);c.lines=await withServiceNames(tx,c.lines);if(!PDFLib)fail(500,'PDF generation is not available.');
   const inv=one(await tx`select invoice_number from erp_private.invoices where invoice_id=${c.invoice_id}`),firm=one(await tx`select * from erp_private.firms where firm_id=${c.firm_id}`),client=one(await tx`select company_name,kra_pin from erp_private.clients where client_id=${c.client_id}`);
-  const contact=(await tx`select full_name from erp_private.client_contacts where client_id=${c.client_id} and role_in_decision='Billing Contact' order by created_at limit 1`)[0],logoRow=(await tx`select mime_type,data_base64 from erp_private.firm_logos where firm_id=${c.firm_id}`)[0];
+  const contact=(await tx`select full_name from erp_private.client_contacts where client_id=${c.client_id} and role_in_decision='Billing Contact' and deleted_at is null order by created_at limit 1`)[0],logoRow=(await tx`select mime_type,data_base64 from erp_private.firm_logos where firm_id=${c.firm_id}`)[0];
   const service=(await tx`select s.service_name from erp_private.projects p join erp_private.services s using(service_code) where p.project_id=${c.project_id}`)[0];
   const bytes=await invoicePdf({firm,service_name:service?.service_name,client:{name:client.company_name,pin:client.kra_pin,attention:contact?.full_name?'Attn: '+contact.full_name:''},etims:c.etims_credit_note_no?{etims_invoice_no:c.etims_credit_note_no,qr_url:null,etims_issued_on:c.etims_issued_on}:null,logo:logoRow?{mime_type:logoRow.mime_type,bytes:Uint8Array.from(atob(logoRow.data_base64),ch=>ch.charCodeAt(0))}:null,credit:{against:inv.invoice_number},invoice:{...c,invoice_number:c.credit_note_number,invoice_date:c.credit_date,due_date:null,status:c.status==='Issued'?'Posted':'Draft',description:c.reason,paid_amount:0,brought_forward:0}},PDFLib);
   let b='';for(let k=0;k<bytes.length;k+=16384)b+=String.fromCharCode(...bytes.subarray(k,k+16384));
@@ -590,7 +591,7 @@ export async function suiteAction(tx:any,a:any,p:any):Promise<any>{
   return {rows:linked,not_linked:Number(other.billed)};
  }
  if(p.action==='communication_resolve'){
-  const c=one(await tx`select * from erp_private.communications where opaque_reference=${uuid(p.opaque_reference)} and deleted_at is null`);
+  const c=one(await tx`select c.*,(select o.reference from erp_private.letters o where o.letter_id=c.letter_id) letter_reference from erp_private.communications c where opaque_reference=${uuid(p.opaque_reference)} and deleted_at is null`);
   await tx`insert into erp_private.audit_events(actor_auth_id,database_role,table_name,action,record_key,after_values) values(${a.auth_user_id},current_user,'communications','QR_ACCESS',${c.communication_id},'{}')`;
   return {communication:c};
  }
@@ -615,22 +616,35 @@ export async function suiteAction(tx:any,a:any,p:any):Promise<any>{
   if(pid)one(await tx`select project_id from erp_private.projects where project_id=${pid} and client_id=${cid} and handling_firm_id=${firm}`);
   const contact=p.contact_id?uuid(p.contact_id):null;if(contact)one(await tx`select contact_id from erp_private.client_contacts where contact_id=${contact} and client_id=${cid}`);
   const signatory=uuid(p.signatory_id);if(signatory!==a.staff_id)one(await tx`select staff_id from erp_private.assignment_candidates() where staff_id=${signatory} and firm_id=${firm}`);
+  // An entry about an official letter names that letter's reference; it does not get a second letter number.
+  const about=text(p.letter_reference||'',60,false).toUpperCase(),official=about?(await tx`select letter_id from erp_private.letters where reference=${about} and client_id=${cid} and firm_id=${firm} order by version desc limit 1`)[0]?.letter_id:null;if(about&&!official)fail(400,'No official letter for this client and firm has that reference.');
   const when=day(p.communication_date);if(when>today()&&p.channel!=='Meeting')fail(400,'Use today or a past date for a recorded communication.');
   const vals={subject:text(p.subject,200),purpose:text(p.purpose,1000),details:text(p.details,8000),channel:choice(p.channel,['Letter','Email','WhatsApp','Call','Meeting','Visit','Internal note']),direction:p.direction?choice(p.direction,['Incoming','Outgoing']):null,sender:p.sender_address?text(p.sender_address,200):null,followup:date(p.followup_date),link:safeUrl(p.meeting_link,true),status:choice(p.status||'Open',['Open','Waiting','Closed'])};
   if(vals.channel==='WhatsApp'&&!vals.direction)fail(400,'Say whether the WhatsApp message was incoming or outgoing.');
   if(vals.direction&&!['Letter','Email','WhatsApp','Call'].includes(vals.channel))fail(400,'A direction applies to a letter, email, WhatsApp message or call.');
   if(vals.channel!=='Internal note'){const [g]=await tx`select erp_private.comm_external_allowed(${cid}::uuid) ok`;if(!g.ok)fail(403,'External client communications are locked for you on this client. You can record an internal note instead, or ask a Supervisor, Manager or Partner.');}
   if(p.communication_id){const old=one(await tx`select * from erp_private.communications where communication_id=${uuid(p.communication_id)} for update`);current(old,p);if(old.issued_at)fail(409,'This letter has been issued and is locked. Record a new letter for any change.');if(old.client_id!==cid||old.firm_id!==firm||old.project_id!==pid)fail(400,'Create another communication to change its client or firm.');
-   await tx`update erp_private.communications set subject=${vals.subject},purpose=${vals.purpose},details=${vals.details},channel=${vals.channel},direction=${vals.direction},sender_address=${vals.sender},communication_date=${when},followup_date=${vals.followup},meeting_link=${vals.link},status=${vals.status},signatory_id=${signatory},contact_id=${contact} where communication_id=${old.communication_id}`;return {ok:true};}
+   await tx`update erp_private.communications set subject=${vals.subject},purpose=${vals.purpose},details=${vals.details},channel=${vals.channel},direction=${vals.direction},sender_address=${vals.sender},communication_date=${when},followup_date=${vals.followup},meeting_link=${vals.link},status=${vals.status},signatory_id=${signatory},contact_id=${contact},letter_id=case when ${p.letter_reference!==undefined} then ${official}::uuid else letter_id end where communication_id=${old.communication_id}`;return {ok:true};}
   if(vals.channel==='Letter'&&vals.direction!=='Incoming')fail(400,'Record a letter you received here, as Incoming. Prepare outgoing letters in Communications, Letters.');
   const rid=uuid(p.request_id),exists=await tx`select communication_id from erp_private.communications where request_id=${rid}`;if(exists.length)return exists[0];
-  const ref=await nextNumber(tx,firm,'COM',when);return one(await tx`insert into erp_private.communications(request_id,reference,client_id,firm_id,project_id,contact_id,channel,direction,sender_address,subject,purpose,details,communication_date,followup_date,meeting_link,signatory_id,owner_id,status)
-   values(${rid},${ref},${cid},${firm},${pid},${contact},${vals.channel},${vals.direction},${vals.sender},${vals.subject},${vals.purpose},${vals.details},${when},${vals.followup},${vals.link},${signatory},${a.staff_id},${vals.status}) returning communication_id,reference`);
+  const ref=await nextNumber(tx,firm,'COM',when);return one(await tx`insert into erp_private.communications(request_id,reference,client_id,firm_id,project_id,contact_id,channel,direction,sender_address,subject,purpose,details,communication_date,followup_date,meeting_link,signatory_id,owner_id,status,letter_id)
+   values(${rid},${ref},${cid},${firm},${pid},${contact},${vals.channel},${vals.direction},${vals.sender},${vals.subject},${vals.purpose},${vals.details},${when},${vals.followup},${vals.link},${signatory},${a.staff_id},${vals.status},${official}) returning communication_id,reference`);
  }
  if(p.action==='contact_save'){
   leader(a);const cid=uuid(p.client_id),email=text(p.email_address||'',200,false),role=p.role_in_decision?choice(p.role_in_decision,['Decision Maker','Influencer','Billing Contact','Day-to-Day Contact']):null;if(email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))fail(400,'Check the contact email.');
-  if(p.contact_id)one(await tx`update erp_private.client_contacts set full_name=${text(p.full_name,160)},email_address=${email},phone_number=${text(p.phone_number||'',40,false)},job_title=${text(p.job_title||'',100,false)},role_in_decision=${role} where contact_id=${uuid(p.contact_id)} and client_id=${cid} and revision=${revision(p.revision)} returning contact_id`);
-  else await tx`insert into erp_private.client_contacts(client_id,full_name,email_address,phone_number,job_title,role_in_decision) values(${cid},${text(p.full_name,160)},${email},${text(p.phone_number||'',40,false)},${text(p.job_title||'',100,false)},${role})`;return {ok:true};
+  // Fields that a caller does not send stay as they are: the batch upload and proposals send only the older ones.
+  const has=(k:string)=>p[k]!==undefined,checked=checkedDetails(p),channel=p.preferred_channel?choice(p.preferred_channel,CHANNELS_PREFERRED):null,main=p.is_primary===true||p.is_primary==='on',phone=text(p.phone_number||'',40,false),name=text(p.full_name,160),job=text(p.job_title||'',100,false),own=p.contact_id?uuid(p.contact_id):null;
+  if(p.check_duplicate&&p.confirm_duplicate!==true&&p.confirm_duplicate!=='on'){
+   const [twin]=await tx`select full_name from erp_private.client_contacts where client_id=${cid} and deleted_at is null and contact_id is distinct from ${own}::uuid and ((${email}<>'' and lower(btrim(email_address))=lower(${email})) or (erp_private.whatsapp_recipient(${phone})<>'' and erp_private.whatsapp_recipient(phone_number)=erp_private.whatsapp_recipient(${phone}))) limit 1`;
+   if(twin)fail(409,`${twin.full_name} already has this email or phone. Edit that contact, or tick “Save anyway” if two people share it.`);
+  }
+  if(main)await tx`update erp_private.client_contacts set is_primary=false where client_id=${cid} and is_primary and deleted_at is null and contact_id is distinct from ${own}::uuid`;
+  if(own){one(await tx`update erp_private.client_contacts set full_name=${name},email_address=${email},phone_number=${phone},job_title=${job},role_in_decision=${role},
+    is_primary=case when ${has('is_primary')||has('check_duplicate')} then ${main} else is_primary end,preferred_channel=case when ${has('preferred_channel')} then ${channel} else preferred_channel end,
+    verified_on=case when ${has('verified_on')} then ${checked.on}::date else verified_on end,verified_source=case when ${has('verified_on')} then ${checked.source} else verified_source end
+    where contact_id=${own} and client_id=${cid} and deleted_at is null and revision=${revision(p.revision)} returning contact_id`);return {ok:true,contact_id:own};}
+  const made=one(await tx`insert into erp_private.client_contacts(client_id,full_name,email_address,phone_number,job_title,role_in_decision,is_primary,preferred_channel,verified_on,verified_source) values(${cid},${name},${email},${phone},${job},${role},${main},${channel},${checked.on},${checked.source}) returning contact_id`);
+  return {ok:true,contact_id:made.contact_id};
  }
  if(p.action==='firm_details'){
   partner(a);if(typeof p.vat_registered!=='boolean')fail(400,'Confirm whether this firm is VAT registered.');const pin=text(p.kra_pin||'',11,false);if(pin&&!/^[A-Z][0-9]{9}[A-Z]$/.test(pin))fail(400,'Check the firm KRA PIN.');const prefix=text(p.invoice_prefix||'',40,false);if(prefix&&!/^[A-Z0-9/-]+$/.test(prefix))fail(400,'Use a prefix such as INV/PCL.');

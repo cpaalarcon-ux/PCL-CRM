@@ -21,7 +21,7 @@ test('every link leads to a tab that exists, and every tab has a link',()=>{
  const links=SECTION_FRONTS.finance.groups.flatMap(([,l])=>l);
  for(const [,label,right] of finance)assert.equal(links.find(x=>x.tab===label).right,right,label+' needs the same right as its tab');
  assert.deepEqual([...tabs('staff')].sort(),tabsFor('PARTNER').map(t=>t.code).sort());
- assert.deepEqual([...tabs('communications')].sort(),['Client Correspondence','Client Inbox','Client Requests','Letters','My Follow-ups','Staff Support']);
+ assert.deepEqual([...tabs('communications')].sort(),['Client Correspondence','Client Inbox','Client Requests','Leads & Third Parties','Letters','My Follow-ups','Staff Support']);
  assert.deepEqual([...tabs('leads')].sort(),['Accepted','All','Archived','Contacted','Converted','Inbox','Lost','Negotiation','Proposal Sent','Scoping & KYC']);
 });
 test('a link is hidden when the right is restricted or the role does not have it',()=>{

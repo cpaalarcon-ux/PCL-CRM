@@ -12,8 +12,8 @@ const one=(rows:any[])=>{
 
 export async function communicationFollowupAction(tx:any,a:any,p:any,run:(p:any)=>Promise<any>,can:(action:string)=>Promise<boolean>){
  if(!actions.has(p.action))return undefined;
- const [canDiscuss,canViewTasks,canCreate,canReadCorrespondence,canReadTickets,canReadLetters]=await Promise.all([
-  can('discussion_messages'),can('task_types_list'),can('task_create'),can('communication_resolve'),can('client_support_list'),can('correspondence_list'),
+ const [canDiscuss,canViewTasks,canCreate,canReadCorrespondence,canReadTickets,canReadLetters,canReadLog]=await Promise.all([
+  can('discussion_messages'),can('task_types_list'),can('task_create'),can('communication_resolve'),can('client_support_list'),can('correspondence_list'),can('party_log_list'),
  ]);
  const create=projectEditor(a)&&canCreate&&canViewTasks;
  const sourceAllowed=canDiscuss&&canViewTasks&&['ASSISTANT','SUPERVISOR','MANAGER','PARTNER'].includes(a.category_code);
@@ -25,7 +25,7 @@ export async function communicationFollowupAction(tx:any,a:any,p:any,run:(p:any)
   // Start with invoker-visible follow-ups and resolve their indexed keys. Prevent
   // the planner from scanning the entire RLS-protected task register for an empty
   // or small queue. Preserve all original predicates, role checks and row shape.
-  const [tasks,requests,correspondence,tickets,letters]=await Promise.all([
+  const [tasks,requests,correspondence,tickets,letters,log]=await Promise.all([
    canViewTasks?tx`
     select 'task' kind,t.task_id id,t.task_name title,c.company_name,t.status,s.full_name owner,
      case when not t.redate_needed then (t.due_at at time zone 'Africa/Nairobi')::date::text end due_on,
@@ -92,8 +92,15 @@ export async function communicationFollowupAction(tx:any,a:any,p:any,run:(p:any)
     where erp_private.letter_owner(l.prepared_by,l.issued_by)=${staff} and l.status='Issued' and l.response_on is null and l.followup_date is not null and (${firm}::uuid is null or l.firm_id=${firm})
     order by l.followup_date,l.letter_id
    `:[],
+   canReadLog&&sourceRole(a)?tx`
+    select 'party_log' kind,e.entry_id id,e.reference||' · '||e.subject title,coalesce(l.company_name,x.organisation) company_name,e.status,s.full_name owner,
+     e.followup_date::text due_on,(e.followup_date<(now() at time zone 'Africa/Nairobi')::date) overdue,(e.status='Waiting') waiting
+    from erp_private.party_communications e left join erp_private.leads l on l.lead_id=e.lead_id left join erp_private.letter_directory x on x.directory_id=e.directory_id left join erp_private.staff_members s on s.staff_id=e.owner_id
+    where e.owner_id=${staff} and e.status<>'Closed' and e.followup_date is not null and (${firm}::uuid is null or e.firm_id=${firm})
+    order by e.followup_date,e.entry_id
+   `:[],
   ]);
-  return {items:[...tasks,...requests,...correspondence,...tickets,...letters]};
+  return {items:[...tasks,...requests,...correspondence,...tickets,...letters,...log]};
  }
  if(p.action==='communication_followup_deadline'){
   if(!await can('communication_followup_deadline'))fail(403,'Your account cannot change follow-up deadlines.');

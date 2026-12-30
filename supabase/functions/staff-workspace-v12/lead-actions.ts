@@ -3,6 +3,7 @@ import {one,leader} from './suite-actions.ts';
 import {cleanScoping,leadFacts} from './lead-scoping-rules.mjs';
 import {leadQualificationChecks,publicSourceUrl} from './lead-intake-rules.mjs';
 import {leadIntakeAction} from './lead-intake-actions.ts';
+import {linkLeadContact} from './contact-index-actions.ts';
 import {leadDocumentAction,copyLeadDocuments} from './lead-document-actions.ts';
 export async function leadAction(tx:any,a:any,p:any,run?:(input:any)=>Promise<any>,storage?:any):Promise<any>{
  if(['lead_documents_read','lead_document_remove'].includes(p.action))return leadDocumentAction(tx,a,p);
@@ -111,10 +112,11 @@ export async function leadAction(tx:any,a:any,p:any,run?:(input:any)=>Promise<an
  }
  await tx`insert into erp_private.client_firm_links(client_id,firm_id) values(${cid},${old.firm_id}) on conflict(client_id,firm_id) do nothing`;
  one(await tx`select client_id from erp_private.client_firm_links where client_id=${cid} and firm_id=${old.firm_id} and deleted_at is null`);
- if(old.contact_name&&!p.client_id&&!old.public_source_url)await tx`insert into erp_private.client_contacts(client_id,full_name,email_address,phone_number) values(${cid},${old.contact_name},${old.email},${old.phone})`;
  if(!p.client_id&&!old.public_source_url)for(const f of leadFacts(old)){await tx`insert into erp_private.client_field_facts(client_id,field_key,value,source_kind,source_reference,recorded_by) values(${cid},${f.field_key},${f.value},'Client statement',${'Lead '+old.lead_id},${a.staff_id})`;}
  await tx`update erp_private.leads set stage='Converted',client_id=${cid},converted_at=now() where lead_id=${old.lead_id}`;
+ // A contact found in a public source is added only once the handoff confirms it.
+ const contact=old.public_source_url?null:await linkLeadContact(tx,a,old,cid!,async()=>one(await tx`insert into erp_private.client_contacts(client_id,full_name,email_address,phone_number) values(${cid},${old.contact_name},${old.email},${old.phone}) returning contact_id`).contact_id);
  // Partner decision 29 Nov 2026: lead documents are copied, never moved, into the client's Permanent File.
  const copied=await copyLeadDocuments(tx,a,old,cid,storage);
- return {client_id:cid,documents_copied:copied,message:'Client record prepared.'+(copied?` ${copied} lead document${copied===1?' was':'s were'} copied to the Permanent File.`:'')+' Complete KYC and the signed engagement letter before activating a project.'};
+ return {client_id:cid,documents_copied:copied,message:'Client record prepared.'+(copied?` ${copied} lead document${copied===1?' was':'s were'} copied to the Permanent File.`:'')+(contact==='To review'?' The lead’s contact differs from the client’s: decide it under Clients, Contacts, To review.':'')+' Complete KYC and the signed engagement letter before activating a project.'};
 }

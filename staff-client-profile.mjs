@@ -28,14 +28,14 @@ export function clientProfile(ctx){
  const projects=d.projects.filter(p=>p.client_id===c.client_id),pids=new Set(projects.map(p=>p.project_id));
  const open=t=>!['Completed','Cancelled'].includes(t.status),tasks=d.tasks.filter(t=>pids.has(t.project_id));
  const contacts=(suite.contacts||[]).filter(x=>x.client_id===c.client_id);
+ const contactHeads=['Name','Position','Role','Email','Phone','Checked',...(leader?['']:[])],contactRow=x=>`<tr><td>${esc(x.full_name)}${x.is_primary?' '+badge('Primary'):''}</td><td>${esc(x.job_title||'')}</td><td>${esc(x.role_in_decision||'')}</td><td>${esc(x.email_address||'')}</td><td>${esc(x.phone_number||'')}${x.preferred_channel?`<small>Prefers ${esc(x.preferred_channel)}</small>`:''}</td><td>${x.verified_on?esc(shortDate(x.verified_on))+`<small>${esc(x.verified_source||'')}</small>`:'<span class="muted">Not recorded</span>'}</td>${leader?`<td>${btn(`data-suite="contact-edit" data-id="${esc(x.contact_id)}"`,'Edit')}</td>`:''}</tr>`;
  const table=(heads,rows,empty)=>rows.length?`<div class="scroll"><table><thead><tr>${heads.map(h=>`<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>`:`<p class="empty">${esc(empty)}</p>`;
  function profileRegisterPage(){
   const scope=register,result=scope.result,rows=result?.rows||[];
   const topics=`<div class="actions" aria-label="Client file registers">${scope.available.map(([kind,label])=>btn(`data-client-file-register="${kind}" aria-current="${scope.register===kind}"`,label,scope.register===kind?'primary':'' )).join('')}</div>`;
   const search=scope.available.length?`<form class="filters" data-client-file-search><label>Search records<input type="search" name="query" maxlength="150" value="${esc(scope.query||'')}"></label><button type="submit">Search</button></form>`:'';
   let body='';
-  if(result&&scope.register==='contacts')body=table(['Name','Position','Role','Email','Phone'],
-   rows.map(x=>`<tr><td>${esc(x.full_name)}</td><td>${esc(x.job_title||'')}</td><td>${esc(x.role_in_decision||'')}</td><td>${esc(x.email_address||'')}</td><td>${esc(x.phone_number||'')}</td></tr>`),'No contacts match.')
+  if(result&&scope.register==='contacts')body=table(contactHeads,rows.map(contactRow),'No contacts match.')
     +`<div class="section-space">${routingCard(c,result.routing,leader&&scope.options,esc)}
      ${leader&&!scope.options?btn('data-client-file-routing','Edit contact routing'):''}</div>`;
   if(result&&scope.register==='owners')body=table(['Name','KRA PIN','Association','Share'],
@@ -56,7 +56,7 @@ export function clientProfile(ctx){
    <span>${range} of ${result.total} records</span>
    <button type="button" data-client-file-page="${result.page+1}" ${result.has_more?'':'disabled'}>Next page</button></nav>`:'';
   const error=scope.error?`<p role="alert">${esc(scope.error)}</p>${scope.available.length?btn(`data-client-file-page="${scope.page}"`,'Retry'):''}`:'';
-  const edit=leader?btn(`data-suite="compliance" data-id="${id}"`,scope.register==='contacts'?'Add or edit contacts':'Open KYC & evidence','primary'):'';
+  const edit=leader?scope.register==='contacts'?btn(`data-suite="contact-new" data-id="${id}"`,'Add contact','primary')+btn(`data-suite="compliance" data-id="${id}"`,'Edit owners and KYC'):btn(`data-suite="compliance" data-id="${id}"`,'Open KYC & evidence','primary'):'';
   return topics+search+edit+(error||(scope.pending?'<p role="status">Loading client records…</p>':body+pager));
  }
  const pane={
@@ -86,7 +86,7 @@ export function clientProfile(ctx){
    if(register)return profileRegisterPage();
    const owners=(suite.owners||[]).filter(o=>o.client_id===c.client_id),total=owners.reduce((t,o)=>t+Number(o.ownership_percentage||0),0);
    const ownerRows=owners.map(o=>`<tr><td>${esc(o.full_name)}</td><td>${esc(o.kra_pin||'Not recorded')}</td><td>${esc(o.control_basis||'')}</td><td>${esc(String(Number(o.ownership_percentage||0)))}%</td></tr>`);
-   return `<h4>Directors, partners and owners</h4>${owners.length?`<div class="scroll"><table><thead><tr><th>Name</th><th>KRA PIN</th><th>Association</th><th>Share</th></tr></thead><tbody>${ownerRows.join('')}</tbody></table></div><p class="${Math.abs(total-100)<0.001?'muted':'missing'}">Shares total ${esc(String(Math.round(total*100)/100))}%${Math.abs(total-100)<0.001?'':' (must total 100%)'}</p>`:'<p class="empty">No owners recorded yet. Add them under Know your client.</p>'}${table(['Name','Position','Role','Email','Phone'],contacts.map(x=>`<tr><td>${esc(x.full_name)}</td><td>${esc(x.job_title||'')}</td><td>${esc(x.role_in_decision||'')}</td><td>${esc(x.email_address||'')}</td><td>${esc(x.phone_number||'')}</td></tr>`),'No contacts recorded yet.')}${leader?`<div class="actions section-space">${btn(`data-suite="compliance" data-id="${id}"`,'Add or edit contacts','primary')}</div>`:''}<div class="section-space">${seen?routingCard(c,suite.contacts||[],leader,esc):''}</div>`;},
+   return `<h4>Directors, partners and owners</h4>${owners.length?`<div class="scroll"><table><thead><tr><th>Name</th><th>KRA PIN</th><th>Association</th><th>Share</th></tr></thead><tbody>${ownerRows.join('')}</tbody></table></div><p class="${Math.abs(total-100)<0.001?'muted':'missing'}">Shares total ${esc(String(Math.round(total*100)/100))}%${Math.abs(total-100)<0.001?'':' (must total 100%)'}</p>`:'<p class="empty">No owners recorded yet. Add them under Know your client.</p>'}${table(contactHeads,contacts.map(contactRow),'No contacts recorded yet.')}${leader?`<div class="actions section-space">${btn(`data-suite="contact-new" data-id="${id}"`,'Add contact','primary')+btn(`data-suite="compliance" data-id="${id}"`,'Edit owners and KYC')}</div>`:''}<div class="section-space">${seen?routingCard(c,suite.contacts||[],leader,esc):''}</div>`;},
   projects:()=>`${projects.length?'<div class="client-project-list">'+projects.map(p=>{const mine=tasks.filter(t=>t.project_id===p.project_id),o=mine.filter(open);return `<div class="task"><div><b>${esc(p.project_name)}</b><small>${esc(p.status||'')} · ${o.length} open of ${mine.length} tasks</small></div>${btn(`data-open-project="${esc(p.project_id)}"`,'Open project')}</div>`;}).join('')+'</div>':'<p class="empty">No project is linked to this client yet.</p>'}${tasks.filter(open).length?`<h3>Open tasks</h3>${table(['Task','Status','Due','Assigned to'],tasks.filter(open).slice(0,25).map(t=>`<tr><td>${btn(`data-open-task="${esc(t.task_id)}"`,t.task_name,'link')}</td><td>${badge(t.status)}</td><td>${esc(t.due_at?shortDate(t.due_at):'—')}</td><td>${esc(staffName(t.assigned_to))}</td></tr>`),'')}`:''}`,
   documents:()=>{
    if(register)return profileRegisterPage()+docRequestShell(c.client_id,d.me.category_code,esc);
