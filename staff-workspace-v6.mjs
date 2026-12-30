@@ -62,7 +62,6 @@ export function createWorkspaceUI(ctx){
  const schedule=id=>d().schedules.find(s=>s.project_id===id);
  const candidates=firm=>d().candidates.filter(s=>s.firm_id===firm);
  // The name in a record, or one name and the staff number when the person is on this list of staff.
- const named=(id,name)=>d().candidates?.some(s=>s.staff_id===id)?staffName(id):name;
  const opts=(items,value,blank='Choose…')=>`<option value="">${esc(blank)}</option>`+items.map(([v,l])=>`<option value="${esc(v)}" ${v===value?'selected':''}>${esc(l)}</option>`).join('');
   function syncProjectCaches(){
    if(cachedData===d())return;
