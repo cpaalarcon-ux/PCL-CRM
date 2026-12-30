@@ -46,6 +46,7 @@ import {reminderAction} from './reminder-actions.ts';
 import {projectTeamAction} from './project-team-actions.ts';
 import {documentRetentionAction} from './document-retention-actions.ts';
 import {viewStaffAction} from './view-staff-actions.ts';
+import {addStaffNumbers} from './staff-numbers.ts';
 import {documentRequestAction} from './document-request-actions.ts';
 import {clientRegisterAction} from './client-register-actions.ts';
 import {metricsAction} from './metrics-actions.ts';
@@ -1508,6 +1509,7 @@ Deno.serve(async(req:Request)=>{
     return new Response(file.blob,{headers:h});
    }
    result=await (trace?trace.measure('action_total',()=>action(id,p)):action(id,p));
+   result=await addStaffNumbers(sql,String(p.action||''),result);
    // Refused and recorded: the entry is saved before the refusal is returned.
    if(result?.letter_refused)fail(403,result.letter_refused);
    if(result?.integrity_failed)fail(409,result.error);

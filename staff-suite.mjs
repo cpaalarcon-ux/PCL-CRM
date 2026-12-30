@@ -1,3 +1,4 @@
+import {numberOf,shortName,nameAndNumber} from './staff-numbers.mjs';
 import {openItemsPanel,openItemsForm} from './staff-open-items.mjs?v=20270227-open-items-v1';
 import {reviewTabsHtml,bindReviewTabs,rowBarHtml} from './staff-review-tabs.mjs?v=20261228-v1';
 import {sectionForSuiteAction} from './staff-section-data.mjs';
@@ -998,8 +999,8 @@ export function createSuiteUI(ctx){
  function teamHtml(pid,r,canEdit){
   const gaps=r.gaps||[];
   return `<div class="info full"><b>${gaps.length?`Missing: ${gaps.map(g=>ROLE_LABEL[g]).join(', ')}`:'Team complete'}</b><p class="muted">Any number of people can be on a project, but it needs at least one Assistant, Supervisor, Manager and Partner. The project chat is for the people listed here.</p></div>`
-   +table(['Name','Role','Open tasks',''],(r.team||[]).map(m=>[esc(m.full_name)+(m.is_owner?' <small>(project owner)</small>':''),esc(ROLE_LABEL[m.category_code]||m.category_code),esc(m.open_tasks),canEdit&&!m.is_owner?`<button type="button" data-suite="project-team-remove" data-id="${esc(pid)}" data-staff="${esc(m.staff_id)}">Remove</button>`:'']))
-   +(canEdit?`<div class="actions full"><select id="teamPick" aria-label="Add a person"><option value="">Add a person…</option>${(r.candidates||[]).map(c=>`<option value="${esc(c.staff_id)}">${esc(c.full_name)} · ${esc(ROLE_LABEL[c.category_code]||c.category_code)}</option>`).join('')}</select><button type="button" data-suite="project-team-add" data-id="${esc(pid)}">Add to team</button></div>`:'');
+   +table(['Name','Staff number','Open tasks',''],(r.team||[]).map(m=>[esc(shortName(m))+(m.is_owner?' <small>(project owner)</small>':''),esc(numberOf(m)),esc(m.open_tasks),canEdit&&!m.is_owner?`<button type="button" data-suite="project-team-remove" data-id="${esc(pid)}" data-staff="${esc(m.staff_id)}">Remove</button>`:'']))
+   +(canEdit?`<div class="actions full"><select id="teamPick" aria-label="Add a person"><option value="">Add a person…</option>${(r.candidates||[]).map(c=>`<option value="${esc(c.staff_id)}">${esc(nameAndNumber(c))}</option>`).join('')}</select><button type="button" data-suite="project-team-add" data-id="${esc(pid)}">Add to team</button></div>`:'');
  }
  async function projectTeam(pid){
   const r=await request({action:'project_team',project_id:pid}),canEdit=['PARTNER','MANAGER','SUPERVISOR'].includes(d().me.category_code);

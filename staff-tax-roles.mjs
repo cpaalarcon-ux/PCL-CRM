@@ -1,6 +1,7 @@
 // Tax Leads (Staff & Access) and annual due-date rules (Settings). The rules live in the database (20270126100000_sole_practice_and_tax_leads.sql); this file draws the screen.
 // A Partner names Partners or Managers as Tax Leads, each with their taxes and dates. Managers can read.
 // Nothing on this screen approves a tax rule; approval stays on the tax rules screen, where the database checks this role again.
+import {numberOf} from './staff-numbers.mjs';
 import {settingsCard} from './staff-settings-cards.mjs?v=20261112-resources-v1&groups=1';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const day=v=>v?String(v).slice(0,10):'';
@@ -12,7 +13,7 @@ export const ruleStatus=r=>r.rule_status==='Confirmed'?`Confirmed${r.confirmed_a
 
 export function roleView({data,partner,button}){
  const live=(data.assignments||[]).filter(x=>!x.ended_at),past=(data.assignments||[]).filter(x=>x.ended_at).slice(0,10);
- const rows=live.map(x=>`<tr><td>${esc(x.staff_name)}<br><small>${x.category_code==='PARTNER'?'Partner':'Manager'}</small></td><td>${x.project_id?esc(x.company_name)+'<br><small>'+esc(x.project_name)+'</small>':'<b>All clients</b>'}</td><td>${x.tax_types?.length?esc(x.tax_types.join(', ')):'All taxes'}</td><td>${esc(day(x.starts_on))} to ${x.ends_on?esc(day(x.ends_on)):'no end date'}<br><small>${esc(leadState(x,data.today||''))}</small></td><td>${partner?button('taxrole-end','End',x.assignment_id):''}</td></tr>`).join('');
+ const rows=live.map(x=>`<tr><td>${esc(x.staff_name)}<br><small>${esc(numberOf(x))}</small></td><td>${x.project_id?esc(x.company_name)+'<br><small>'+esc(x.project_name)+'</small>':'<b>All clients</b>'}</td><td>${x.tax_types?.length?esc(x.tax_types.join(', ')):'All taxes'}</td><td>${esc(day(x.starts_on))} to ${x.ends_on?esc(day(x.ends_on)):'no end date'}<br><small>${esc(leadState(x,data.today||''))}</small></td><td>${partner?button('taxrole-end','End',x.assignment_id):''}</td></tr>`).join('');
  return `<p class="info full">${esc(ROLE_NOTE)}</p>
  <div class="section-head"><h3>Tax Leads</h3>${partner?button('taxrole-assign','+ Name a Tax Lead'):''}</div>
  ${live.length?`<div class="scroll"><table id="taxManagerTable"><thead><tr><th>Tax Lead</th><th>Clients</th><th>Taxes</th><th>Dates</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`:'<p class="muted">No Tax Lead has been named yet, so only Partners approve tax rules.</p>'}
@@ -39,7 +40,7 @@ export function createTaxRolesUI(ctx){
   if(action==='taxrole-open'){await open();return true;}
   if(action==='taxrole-rules'){await openRules();return true;}
   if(action==='taxrole-assign'){
-   const projects=ctx.filtered().projects.map(p=>[p.project_id,`${(d().clients.find(c=>c.client_id===p.client_id)||{}).company_name||''} · ${p.project_name}`]),people=(cur?.candidates||[]).map(m=>[m.staff_id,`${m.full_name} (${m.category_code==='PARTNER'?'Partner':'Manager'})`]);
+   const projects=ctx.filtered().projects.map(p=>[p.project_id,`${(d().clients.find(c=>c.client_id===p.client_id)||{}).company_name||''} · ${p.project_name}`]),people=(cur?.candidates||[]).map(m=>[m.staff_id,[m.full_name,numberOf(m)].filter(Boolean).join(' · ')]);
    const taxes=(cur?.tax_types||[]).map(t=>`<label class="check"><input type="checkbox" name="tax_types" value="${esc(t)}"> ${esc(t)}</label>`).join(' ');
    modal('Name a Tax Lead',form(select('staff_id','Partner or Manager *',people)+select('project_id','Clients *',[['ALL','All clients (can approve tax rules)'],...projects],'ALL')+`<fieldset class="full"><legend>Taxes (leave all blank for every tax)</legend>${taxes}</fieldset>`+field('starts_on','From *',cur?.today||'','date','required')+field('ends_on','To (blank = no end date)','','date')+area('reason','Why this person is the Tax Lead *','',true),'Save'),
     f=>request({action:'tax_manager_assign',project_id:f.get('project_id'),staff_id:f.get('staff_id'),tax_types:f.getAll('tax_types'),starts_on:f.get('starts_on'),ends_on:f.get('ends_on')||null,reason:f.get('reason')}),open);
