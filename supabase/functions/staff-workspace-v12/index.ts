@@ -90,6 +90,7 @@ import {taxAlertAction} from './tax-alert-actions.ts';
 import {taxInstalmentAction} from './tax-instalment-actions.ts';
 import {workspaceAction} from './workspace-actions.ts';
 import {workbookAction} from './workbook-actions.ts';
+import {importControlAction} from './import-control-actions.ts';
 import {suiteRead,suiteAction,setPdfLib,nextNumber} from './suite-actions.ts';
 import {lettersAction,uploadLetterPdf,verifyLetter,deliverLetter,openLetterLink} from './letters-actions.ts';
 import * as PDFLib from 'pdf-lib';
@@ -1230,6 +1231,7 @@ async function action(id:any,p:any){
   const workQueue=await workQueueAction(tx,a,p,admin.storage.from(BUCKET),p.action==='work_queue'||p.action==='work_queue_decide'?await loadActorRights():[]);
   if(workQueue!==undefined)return workQueue;
   const formDraft=await formDraftAction(tx,a,p);if(formDraft!==undefined)return formDraft;
+  const importControl=await importControlAction(tx,a,p,admin.storage.from(BUCKET));if(importControl!==undefined)return importControl;
   const accounting=await accountingAction(tx,a,p);if(accounting!==undefined)return accounting;
   const workbook=await workbookAction(tx,a,p,admin.storage.from(BUCKET));if(workbook!==undefined)return workbook;
   if(p.action==='task_status'){
