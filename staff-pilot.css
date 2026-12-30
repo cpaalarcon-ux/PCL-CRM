@@ -1146,3 +1146,11 @@ html[data-test-site] :is(.top-brand,.brand,.sidebar-brand strong)::after{content
 @media(min-width:769px) and (max-width:960px){.top-menu .top-item{padding:0 10px}.top-brand{margin-right:8px}.top-brand b{display:none}}
 .top-menu>*{flex-shrink:0}
 .letter-facts{display:flex;flex-wrap:wrap;gap:6px 16px;align-items:center;margin:0 0 12px}
+
+/* Shared library: pages are pictures on a canvas; text on them cannot be selected. */
+.slib-pages{display:grid;gap:16px;justify-items:center;background:var(--panel,#f4f6f8);padding:16px;border-radius:8px;margin:16px 0;user-select:none;-webkit-user-select:none}
+.slib-pages figure{margin:0;width:min(100%,900px)}.slib-pages canvas{display:block;width:100%;height:auto;background:#fff;border:1px solid var(--line)}.slib-pages figcaption{font-size:.85em;margin-top:4px}
+.slib-facts{display:flex;flex-wrap:wrap;gap:12px 28px;margin:16px 0}.slib-facts small{display:block}
+.slib-choices{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:4px 12px;padding:6px 0 10px;max-height:260px;overflow:auto}.slib-audience label{display:flex;gap:8px;align-items:center}
+.slib-print canvas{display:block;width:100%;height:auto;margin-bottom:12px}
+@media print{.slib-print canvas{break-after:page;margin:0}dialog:has(.slib-print) [role=status]{display:none}}

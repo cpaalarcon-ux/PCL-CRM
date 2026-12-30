@@ -49,6 +49,7 @@ export const MODULE_LINKS=[
  {key:'incoming',parent:'documents',area:'documents',title:'Incoming review',action:'incoming-open',built:true,roles:LEADERS,badge:'incoming',note:'Received files waiting for a client and a filing (Step 8)'},
  // Open to every role that can open Documents (Partner, Manager, Supervisor, Assistant, Intern): it only searches the chart and downloads templates.
  {key:'resources',parent:'documents',area:'documents',title:'Resources',action:'resources-open',built:true,roles:[...LEADERS,'ASSISTANT','INTERN'],note:'Chart of accounts search and upload templates (build 2796)'},
+ {key:'library',parent:'documents',area:'documents',title:'Shared library',action:'slib-open',built:true,roles:[...LEADERS,'ASSISTANT','INTERN'],note:'Firm policies, guidance and restricted publications (30 Dec 2026)'},
  {key:'timeline',parent:'communications',area:'communications',title:'Client timeline',action:'incoming-timeline-pick',built:true,roles:LEADERS,note:'Messages and documents for one client (Step 8)'},
  // The link shows for every role that can be put on a file's list; it only opens the person's own list, which is empty unless they were added.
  {key:'forensic',parent:'audit',area:'audit',title:'Forensic files',action:'forensic-open',built:true,gate:'forensic',roles:[...LEADERS,'ASSISTANT'],note:'Forensic restricted file: visible only to its access list (built)'}
@@ -109,6 +110,8 @@ export const TOOL_PAGES=Object.freeze({
  'incoming-settings':{views:['documents'],title:'Incoming review settings',roles:LEADERS,parent:'incoming',open:['suite','incoming-settings']},
  'incoming-file':{views:['documents'],title:'Incoming file',roles:LEADERS,parent:'incoming',item:true,open:['suite','incoming-item']},
  resources:{views:['documents'],title:'Resources',roles:[...LEADERS,'ASSISTANT','INTERN'],open:['suite','resources-open']},
+ library:{views:['documents'],title:'Shared library',roles:[...LEADERS,'ASSISTANT','INTERN'],open:['suite','slib-open']},
+ 'library-item':{views:['documents'],title:'Library document',roles:[...LEADERS,'ASSISTANT','INTERN'],parent:'library',item:true,open:['suite','slib-item']},
  timeline:{views:['communications','documents'],title:'Client timeline',roles:LEADERS,open:['suite','incoming-timeline-pick']},
  'client-timeline':{views:['communications','documents'],title:'Client timeline',roles:LEADERS,parent:'timeline',item:true,open:['suite','incoming-timeline']},
  'internal-codes':{views:['tax'],title:'Internal codes (iTax)',roles:LEAD_AND_ASSISTANT,open:['suite','internal-codes-open']},

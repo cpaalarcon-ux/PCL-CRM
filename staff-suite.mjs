@@ -75,6 +75,7 @@ const suitePermissions={
  'olt-submit':'correspondence_submit','olt-return':'correspondence_return','olt-cancel':'correspondence_cancel','olt-response':'correspondence_response','olt-review':'correspondence_review','olt-waive':'correspondence_waive_review','olt-upload':'correspondence_upload','olt-issue':'correspondence_issue',
  'olt-withdraw':'correspondence_withdraw','olt-hold':'correspondence_hold','olt-send':'correspondence_dispatch','olt-delivery':'correspondence_dispatch_status','olt-link-close':'correspondence_link_close','olt-monitor':'correspondence_monitor','olt-channels':'correspondence_channels','olt-channel':'correspondence_channel_save','olt-certificate':'correspondence_certificate','olt-contact':'correspondence_contact_save','olt-contact-check':'correspondence_contact_check','olt-contact-archive':'correspondence_contact_archive','olt-consent':'correspondence_consent',
  'olt-permissions':'correspondence_permissions','olt-permission-add':'correspondence_permission_add','olt-permission-end':'correspondence_permission_end','olt-signatory':'correspondence_settings_save',
+ 'slib-open':'library_list','slib-item':'library_open','slib-new':'library_save','slib-next':'library_save','slib-edit':'library_save','slib-file':'library_upload','slib-submit':'library_submit','slib-cancel':'library_cancel','slib-return':'library_return','slib-publish':'library_publish','slib-withdraw':'library_withdraw','slib-archive':'library_archive','slib-owner':'library_owner','slib-history':'library_history','slib-readers':'library_readers','slib-hold':'library_hold','slib-grant':'library_grant','slib-grant-end':'library_grant_end','slib-print':'library_print','slib-download':'library_download',
  'contact-new':'contact_save','contact-edit':'contact_save','contacts-open':'contact_index_list','ctc-archive':'contact_index_archive','ctc-restore':'contact_index_restore','ctc-decide':'contact_index_decide','ctc-letter':'correspondence_save',
  'plg-new':'party_log_save','plg-edit':'party_log_save','plg-lead':'party_log_list','plg-letter':'correspondence_save','owner-new':'owner_add','owner-pin-edit':'owner_pin_amend',
  'internal-codes-open':'internal_code_list',
@@ -159,6 +160,7 @@ export function createSuiteUI(ctx){
  // Contacts and the log of calls with leads and third parties are downloaded the first time they are opened.
  let contactsLoad=null,partyLogUI=null,partyLogLoad=null;
  const loadContacts=()=>contactsLoad??=import('./staff-contacts.mjs?v=1').then(({createContactsUI})=>createContactsUI({ctx,button,table,check,clientOptions,compose})).catch(error=>{contactsLoad=null;throw error;});
+ let libraryLoad=null;const loadLibrary=()=>libraryLoad??=import('./staff-library.mjs?v=1').then(({createLibraryUI})=>createLibraryUI({ctx,button,table,area,check})).catch(error=>{libraryLoad=null;throw error;});
  const loadPartyLog=()=>partyLogLoad??=import('./staff-party-log.mjs?v=1').then(({createPartyLogUI})=>partyLogUI=createPartyLogUI({ctx,button,area,table})).catch(error=>{partyLogLoad=null;throw error;});
  const complianceUi=createComplianceUI({...ctx,button,area,check});
  const deadlines=createDeadlineUI({...ctx,button,area,check});
@@ -1315,6 +1317,7 @@ export function createSuiteUI(ctx){
   if(action==='prior-receipt-reverse'){accounts.ask('Reverse receipt '+(b.dataset.ref||''),accounts.alone('reversal')+accounts.reason(),{action:'prior_receipt_reverse',receipt_id:id,request_id:crypto.randomUUID()},{done:'The receipt is reversed.'});return;}
   if(action==='letter-new'||action.startsWith('olt-')){const ui=await loadLetters();if(action==='letter-new')return ui.handle('olt-new');await ui.handle(action,id);return;}
   if(action.startsWith('plg-')){await (await loadPartyLog()).handle(action,id,{compose});return;}
+  if(action.startsWith('slib-')){await (await loadLibrary()).handle(action,id);return;}
   if(action==='contacts-open'||action==='contact-new'||action==='contact-edit'||action.startsWith('ctc-')){await (await loadContacts()).handle(action,id);return;}
   if(action==='communication-new'||action==='communication-edit'){editCommunication(id||null);return;}
   if(action==='communication-view'||action==='communication-qr'){const c=communicationRecord(id);if(!c)throw Error('Refresh the workspace and reopen this communication.');if(c.channel==='Letter'&&c.direction!=='Incoming')await request({action:'communication_qr',communication_id:id});showCommunication(c);return;}
