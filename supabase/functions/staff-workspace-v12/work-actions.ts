@@ -4,6 +4,12 @@ const ACTIONS=['work_read','work_people','work_understanding','work_pull_request
 const TABS=['mine','team','unassigned','approvals'];
 const LEADS=['PARTNER','MANAGER','SUPERVISOR'];
 const PAGE=50;
+// A month (2026-12) as its first and last day, or nothing when no period is asked for.
+const monthDays=(v:any):(string|null)[]=>{
+ if(!v)return [null,null];
+ if(typeof v!=='string'||!/^20[0-9]{2}-(0[1-9]|1[0-2])$/.test(v))fail(400,'Choose a month for the period.');
+ return [`${v}-01`,new Date(Date.UTC(Number(v.slice(0,4)),Number(v.slice(5,7)),0)).toISOString().slice(0,10)];
+};
 export async function workAction(tx:any,a:any,p:any):Promise<any>{
  if(!ACTIONS.includes(p.action))return undefined;
  const lead=LEADS.includes(a.category_code);
@@ -12,11 +18,12 @@ export async function workAction(tx:any,a:any,p:any):Promise<any>{
   const tab=choice(p.tab||'mine',TABS);
   if(!lead&&!['mine','unassigned'].includes(tab))fail(403,'This list is for Supervisors, Managers and Partners.');
   const offset=Math.min(100000,Math.max(0,Number.parseInt(p.offset,10)||0));
-  const search=text(p.search||'',140,false),service=text(p.service||'',40,false),staff=lead&&p.staff_id?uuid(p.staff_id):null,due=date(p.due_before);
-  const cards=await tx`select * from erp_private.work_cards(${tab},${search},${staff}::uuid,${due}::date,${service},${offset})`;
+  const search=text(p.search||'',140,false),service=text(p.service||'',40,false),staff=lead&&p.staff_id?uuid(p.staff_id):null,due=date(p.due_before),firm=p.firm_id?uuid(p.firm_id):null,[from,to]=monthDays(p.period);
+  const cards=await tx`select * from erp_private.work_cards(${tab},${search},${staff}::uuid,${due}::date,${service},${offset},null::uuid,${firm}::uuid,${from}::date,${to}::date)`;
+  // The numbers on the tabs follow the firm, and nothing else in the filters.
   const counts:any={};
-  for(const t of lead?TABS:['mine','unassigned'])counts[t]=Number((await tx`select total_count from erp_private.work_cards(${t},'',null,null,'',0) limit 1`)[0]?.total_count||0);
-  const requests=lead?await tx`select * from erp_private.work_pull_requests(false)`:[];
+  for(const t of lead?TABS:['mine','unassigned'])counts[t]=Number((await tx`select total_count from erp_private.work_cards(${t},'',null,null,'',0,null::uuid,${firm}::uuid,null::date,null::date) limit 1`)[0]?.total_count||0);
+  const requests=lead?await tx`select q.* from erp_private.work_pull_requests(false) q where ${firm}::uuid is null or exists(select 1 from erp_private.tasks t join erp_private.projects p on p.project_id=t.project_id where t.task_id=q.task_id and p.handling_firm_id=${firm}::uuid) order by q.requested_at desc`:[];
   counts.approvals=(counts.approvals||0)+requests.length;
   const mine=lead?[]:await tx`select * from erp_private.work_pull_requests(true)`;
   const people=lead?await tx`select distinct staff_id,full_name from erp_private.assignment_candidates() where category_code='ASSISTANT' order by full_name,staff_id limit 300`:[];

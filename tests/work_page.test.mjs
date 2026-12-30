@@ -58,6 +58,7 @@ test('unassigned work is requested and approved, moves carry a reason, and each 
  const r1=(await work('ASSISTANT',{action:'work_pull_request',task_id:T1,note:'I know this client'})).request_id,r2=(await work('ASSISTANT2',{action:'work_pull_request',task_id:T1})).request_id;
  await assert.rejects(()=>work('ASSISTANT',{action:'work_pull_request',task_id:T1}),/already asked/);
  assert.equal((await read('ASSISTANT','unassigned')).cards[0].my_request,r1);assert.equal((await row(T1)).assigned_to,null,'nothing moves before approval');
+ assert.equal((await read('SUPERVISOR','approvals',{firm_id:F})).requests.length,2);assert.equal((await read('SUPERVISOR','approvals',{firm_id:G})).counts.approvals,0,'requests follow the firm too');
  const ap=await read('SUPERVISOR','approvals');assert.equal(ap.requests.length,2);assert.deepEqual(ids(ap),[T2]);assert.equal(ap.counts.approvals,3);
  await assert.rejects(()=>work('ASSISTANT2',{action:'work_pull_decide',request_id:r1,approve:true}),/decides the request/);
  await assert.rejects(()=>work('OTHERSUP',{action:'work_pull_decide',request_id:r1,approve:true}),/decides the request/);
@@ -78,6 +79,14 @@ test('unassigned work is requested and approved, moves carry a reason, and each 
  assert.equal((await row(T1)).assigned_to,A2);assert.deepEqual((await tx`select reason from erp_private.task_events where task_id=${T1} and event_type='Reassigned'`).map(x=>x.reason),[why]);
  // Work in review is returned first, not moved.
  await assert.rejects(async()=>work('MANAGER',{action:'work_reassign',task_id:T2,staff_id:A,reason:why,revision:await rev(T2)}),/review/i);
+
+ // One firm, and one period: a task counts in every month its own period touches. The tabs' numbers follow the firm.
+ await tx`update erp_private.tasks set period_start='2027-01-01',period_end='2027-01-31' where task_id=${T1}`;
+ assert.deepEqual(ids(await read('MANAGER','team',{period:'2027-01'})),[T1]);assert.deepEqual(ids(await read('MANAGER','team',{period:'2027-02'})),[]);
+ await assert.rejects(()=>read('MANAGER','team',{period:'2027-13'}),/Choose a month/);
+ const all=await read('MANAGER','team'),one=await read('MANAGER','team',{firm_id:F}),none=await read('MANAGER','team',{firm_id:G});
+ assert.deepEqual(ids(one),ids(all));assert.deepEqual(one.counts,all.counts);assert.deepEqual(ids(none),[]);assert.equal(none.counts.team,0);
+ assert.equal((await tx`select count(*)::int n from pg_proc where proname='work_cards' and has_function_privilege('authenticated',oid,'execute')`)[0].n,0,'only the server may call the lists');
 
  // Creating a task unassigned on purpose.
  const open=(role,task)=>as(role,async()=>{await tx`select set_config('erp.task_release',${task},true)`;await tx`insert into erp_private.tasks(task_id,project_id,assigned_to,task_name) values(${task},${P},null,'Collect bank statements')`;});
