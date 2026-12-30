@@ -19,9 +19,9 @@ async function context(tx:any,p:any){
 }
 async function load(tx:any,clientId:string){
  const people=await tx`select person_id,name,kra_pin,national_id,employment_type,relationship,resident,phone,approval_reference,related_basis,surname,other_names,id_type,nssf_number,sha_number,payroll_number,p10_employee_type,disability,exemption_certificate,started_on,left_on,left_reason,status,revision,created_at,erp_private.reviewer_label(created_by) as created_by_name from erp_private.client_payroll_people where client_id=${clientId} order by name`;
- const pays=await tx`select pay_id,person_id,gross,taxable_benefits,other_pension,mortgage_interest,postretirement_medical,effective_from,reason,created_at,erp_private.reviewer_label(created_by) as created_by_name from erp_private.client_payroll_pay where client_id=${clientId} order by person_id,effective_from desc`;
+ const pays=await tx`select pay_id,person_id,gross,taxable_benefits,quarters,quarters_type,other_pension,mortgage_interest,postretirement_medical,effective_from,reason,created_at,erp_private.reviewer_label(created_by) as created_by_name from erp_private.client_payroll_pay where client_id=${clientId} order by person_id,effective_from desc`;
  const changes=await tx`select change_id,person_id,kind,starts_on,ends_on,reason,status,requested_by,requested_at,erp_private.reviewer_label(requested_by) as requested_by_name,decided_by,decided_at,erp_private.reviewer_label(decided_by) as decided_by_name,decision_note,returned_on,returned_at,erp_private.reviewer_label(returned_by) as returned_by_name,returned_reason,revision from erp_private.client_payroll_status_changes where client_id=${clientId} order by requested_at desc`;
- return {people:people.map((x:any)=>({...x,started_on:day(x.started_on),left_on:x.left_on?day(x.left_on):null})),pays:pays.map((x:any)=>({...x,gross:Number(x.gross),taxable_benefits:Number(x.taxable_benefits),other_pension:Number(x.other_pension),mortgage_interest:Number(x.mortgage_interest),postretirement_medical:Number(x.postretirement_medical),effective_from:day(x.effective_from)})),changes:changes.map((c:any)=>({...c,starts_on:day(c.starts_on),ends_on:c.ends_on?day(c.ends_on):null,returned_on:c.returned_on?day(c.returned_on):null,revision:String(c.revision)}))};
+ return {people:people.map((x:any)=>({...x,started_on:day(x.started_on),left_on:x.left_on?day(x.left_on):null})),pays:pays.map((x:any)=>({...x,gross:Number(x.gross),taxable_benefits:Number(x.taxable_benefits),quarters:Number(x.quarters),other_pension:Number(x.other_pension),mortgage_interest:Number(x.mortgage_interest),postretirement_medical:Number(x.postretirement_medical),effective_from:day(x.effective_from)})),changes:changes.map((c:any)=>({...c,starts_on:day(c.starts_on),ends_on:c.ends_on?day(c.ends_on):null,returned_on:c.returned_on?day(c.returned_on):null,revision:String(c.revision)}))};
 }
 async function affected(tx:any,clientId:string,eff:string){
  const imports=await tx`select import_id,status,starts_on,ends_on from erp_private.period_imports where client_id=${clientId} and kind='Payroll' and status in('Submitted','Confirmed')`;
@@ -66,8 +66,8 @@ export async function payrollRegisterAction(tx:any,a:any,p:any):Promise<any>{
   const person=one(await tx`insert into erp_private.client_payroll_people(client_id,name,kra_pin,national_id,employment_type,relationship,resident,phone,approval_reference,related_basis,started_on,created_by)
    values(${cid},${text(x.name,160)},${pin},${x.national_id?text(String(x.national_id),30):null},${type},${String(x.relationship||'Employee')},${x.resident||null},${x.phone?String(x.phone).replace(/[\s-]/g,''):null},${x.approval_reference?text(String(x.approval_reference),300):null},${x.related_basis?text(String(x.related_basis),500):null},${started},${a.staff_id}) returning person_id`);
   const eff=date(p.pay?.effective_from||started)!;
-  await tx`insert into erp_private.client_payroll_pay(person_id,client_id,gross,taxable_benefits,other_pension,mortgage_interest,postretirement_medical,effective_from,reason,created_by)
-   values(${person.person_id},${cid},${pay.values.gross},${pay.values.taxable_benefits},${pay.values.other_pension},${pay.values.mortgage_interest},${pay.values.postretirement_medical},${eff},${text(p.pay.reason,500)},${a.staff_id})`;
+  await tx`insert into erp_private.client_payroll_pay(person_id,client_id,gross,taxable_benefits,quarters,quarters_type,other_pension,mortgage_interest,postretirement_medical,effective_from,reason,created_by)
+   values(${person.person_id},${cid},${pay.values.gross},${pay.values.taxable_benefits},${pay.values.quarters},${pay.values.quarters_type},${pay.values.other_pension},${pay.values.mortgage_interest},${pay.values.postretirement_medical},${eff},${text(p.pay.reason,500)},${a.staff_id})`;
   return {person_id:person.person_id,affected_months:await affected(tx,cid,eff)};
  }
  if(p.action==='payroll_register_pay'){
@@ -77,8 +77,8 @@ export async function payrollRegisterAction(tx:any,a:any,p:any):Promise<any>{
   const pay=payIssues({...p,effective_from:eff||''});
   if(pay.issues.length)fail(400,pay.issues.join(' '));
   if(await tx`select 1 from erp_private.client_payroll_pay where person_id=${person.person_id} and effective_from=${eff}`.then((r:any)=>r.length))fail(409,'Pay already changes on that date. Choose a different effective date.');
-  await tx`insert into erp_private.client_payroll_pay(person_id,client_id,gross,taxable_benefits,other_pension,mortgage_interest,postretirement_medical,effective_from,reason,created_by)
-   values(${person.person_id},${cid},${pay.values.gross},${pay.values.taxable_benefits},${pay.values.other_pension},${pay.values.mortgage_interest},${pay.values.postretirement_medical},${eff},${text(p.reason,500)},${a.staff_id})`;
+  await tx`insert into erp_private.client_payroll_pay(person_id,client_id,gross,taxable_benefits,quarters,quarters_type,other_pension,mortgage_interest,postretirement_medical,effective_from,reason,created_by)
+   values(${person.person_id},${cid},${pay.values.gross},${pay.values.taxable_benefits},${pay.values.quarters},${pay.values.quarters_type},${pay.values.other_pension},${pay.values.mortgage_interest},${pay.values.postretirement_medical},${eff},${text(p.reason,500)},${a.staff_id})`;
   return {ok:true,affected_months:await affected(tx,cid,eff!),
    note:'A month that was already submitted or approved keeps the figures it was saved with. To use this change for such a month, withdraw or amend that month and prepare it again.'};
  }

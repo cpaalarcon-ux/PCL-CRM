@@ -1170,7 +1170,7 @@ async function action(id:any,p:any){
   const bulkSetup=await bulkSetupAction(tx,a,p);if(bulkSetup!==undefined)return bulkSetup;
   const practiceTemplates=await practiceTemplateAction(tx,a,p);if(practiceTemplates!==undefined)return practiceTemplates;
   const statutoryFile=await statutoryFileAction(tx,a,p);if(statutoryFile!==undefined)return statutoryFile;
-  const p9=await p9Action(tx,a,p);if(p9!==undefined)return p9;
+  const p9=await p9Action(tx,a,p,()=>PDFLib);if(p9!==undefined)return p9;
  const wl=await wordingLibraryAction(tx,a,p);if(wl!==undefined)return wl;
   const vatRecon=await vatReconAction(tx,a,p);if(vatRecon!==undefined)return vatRecon;
   const vatCase=await vatCaseAction(tx,a,p);if(vatCase!==undefined)return vatCase;
