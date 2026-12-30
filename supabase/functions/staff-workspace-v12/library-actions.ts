@@ -36,7 +36,7 @@ export async function libraryAction(tx:any,a:any,p:any){
       order by v.item_id,(v.status='Published' and v.effective_on>today.d),v.published_at desc nulls last,v.created_at desc),
     open as(select v.* from erp_private.library_versions v where ${view}='work' and v.status in('Draft','In review')),
     rows as materialized(select x.item_id,x.version_id,x.title,x.description,x.category,x.classification,x.version_label,x.effective_on::text,x.review_on::text,x.status,x.page_count,x.published_at,x.return_note,x.uploaded_by=${a.staff_id} mine,i.firm_id,i.state,i.legal_hold,
-       erp_private.staff_name(i.owner_id) owner,erp_private.staff_name(x.uploaded_by) uploader,x.effective_on>today.d upcoming,x.review_on<today.d review_overdue
+       erp_private.staff_label(i.owner_id) owner,erp_private.staff_label(x.uploaded_by) uploader,x.effective_on>today.d upcoming,x.review_on<today.d review_overdue
       from (select * from current union all select * from open) x join erp_private.library_items i on i.item_id=x.item_id,today
       where i.state=${view==='archived'?'Archived':'Active'} and (${firm}::uuid is null or i.firm_id=${firm}::uuid) and (${category}='' or x.category=${category}) and (${query}='' or position(lower(${query}) in lower(concat_ws(' ',x.title,x.description,x.version_label)))>0))
    select (select count(*)::int from rows) total,coalesce((select jsonb_agg(to_jsonb(z) order by z.category,lower(z.title),z.version_id) from(select * from rows order by category,lower(title),version_id limit ${size} offset ${page*size}) z),'[]'::jsonb) rows`;
@@ -46,22 +46,22 @@ export async function libraryAction(tx:any,a:any,p:any){
  if(p.action==='library_options'){
   leader(a);
   const [firms,people]=await Promise.all([tx`select firm_id,firm_code,legal_name from erp_private.firms f where deleted_at is null and erp_private.firm_allowed(firm_id) order by firm_code`,
-   tx`select staff_id,staff_identifier,full_name,category_code,exists(select 1 from erp_private.staff_members r where r.manager_id=s.staff_id and r.access_status='Active' and r.deleted_at is null) has_team from erp_private.staff_members s where access_status='Active' and deleted_at is null and category_code<>'ADMIN' order by lower(full_name),staff_id`]);
+   tx`select staff_id,full_name,category_code,exists(select 1 from erp_private.staff_members r where r.manager_id=s.staff_id and r.access_status='Active' and r.deleted_at is null) has_team from erp_private.staff_members s where access_status='Active' and deleted_at is null and category_code<>'ADMIN' order by lower(full_name),staff_id`]);
   return {firms,people,categories:LIBRARY_CATEGORIES,classifications:LIBRARY_CLASSES,max_pages:MAX_PAGES};
  }
  if(p.action==='library_recipients'){leader(a);const rows=await tx`select * from erp_private.library_recipients(${uuid(p.firm_id)},${tx.json(audience(p.audience))})`;return {total:rows.length,rows};}
  if(p.action==='library_open'){
-  const item=one(await tx`select i.*,erp_private.staff_name(i.owner_id) owner from erp_private.library_items i where item_id=${uuid(p.item_id)}`,GONE);
-  const versions=(await tx`select v.*,v.effective_on::text effective_on,v.review_on::text review_on,erp_private.staff_name(v.uploaded_by) uploader,erp_private.staff_name(v.approved_by) approver,erp_private.staff_name(v.closed_by) closer,
+  const item=one(await tx`select i.*,erp_private.staff_label(i.owner_id) owner from erp_private.library_items i where item_id=${uuid(p.item_id)}`,GONE);
+  const versions=(await tx`select v.*,v.effective_on::text effective_on,v.review_on::text review_on,erp_private.staff_label(v.uploaded_by) uploader,erp_private.staff_label(v.approved_by) approver,erp_private.staff_label(v.closed_by) closer,
     (select count(*)::int from erp_private.library_pages g where g.version_id=v.version_id and g.source_sha256=v.sha256) pages_ready from erp_private.library_versions v where item_id=${item.item_id} order by created_at desc`).map(clean);
   const [may]=await tx`select erp_private.library_granted(${a.staff_id},${item.item_id},'Download') download,erp_private.library_granted(${a.staff_id},${item.item_id},'Print') print`;
-  const grants=a.category_code==='PARTNER'?await tx`select g.*,g.expires_on::text expires_on,erp_private.staff_name(g.staff_id) person,erp_private.staff_name(g.granted_by) granted_by_name from erp_private.library_grants g where item_id=${item.item_id} order by g.ended_at nulls first,g.granted_at desc limit 200`:[];
+  const grants=a.category_code==='PARTNER'?await tx`select g.*,g.expires_on::text expires_on,erp_private.staff_label(g.staff_id) person,erp_private.staff_label(g.granted_by) granted_by_name from erp_private.library_grants g where item_id=${item.item_id} order by g.ended_at nulls first,g.granted_at desc limit 200`:[];
   const today=(await tx`select (now() at time zone 'Africa/Nairobi')::date::text d`)[0].d,live=versions.find((v:any)=>v.status==='Published'),before=live&&live.effective_on>today?versions.find((v:any)=>v.status==='Superseded'&&String(v.closed_at)===String(live.published_at)):null;
   return {item,versions,current_version_id:(before||live)?.version_id||null,may,grants,manages:lead&&(a.category_code==='PARTNER'||item.owner_id===a.staff_id||item.created_by===a.staff_id)};
  }
  if(p.action==='library_history'){
   leader(a);const id=uuid(p.item_id),size=50,page=Number.isInteger(p.page)&&p.page>=0&&p.page<4000?p.page:0;one(await tx`select 1 from erp_private.library_items i where item_id=${id} and (${a.category_code}='PARTNER' or owner_id=${a.staff_id})`,'The access record is open to Partners and the owner.');
-  const rows=await tx`select e.event_id,e.action,e.page_no,e.detail,e.created_at,v.version_label,erp_private.staff_name(e.staff_id) person from erp_private.library_events e join erp_private.library_versions v on v.version_id=e.version_id where e.item_id=${id} and (${on(p.pages)} or e.action<>'Page') order by e.created_at desc,e.event_id desc limit ${size+1} offset ${page*size}`;
+  const rows=await tx`select e.event_id,e.action,e.page_no,e.detail,e.created_at,v.version_label,erp_private.staff_label(e.staff_id) person from erp_private.library_events e join erp_private.library_versions v on v.version_id=e.version_id where e.item_id=${id} and (${on(p.pages)} or e.action<>'Page') order by e.created_at desc,e.event_id desc limit ${size+1} offset ${page*size}`;
   return {rows:rows.slice(0,size).map((r:any)=>({...r,event_id:String(r.event_id)})),page,has_more:rows.length>size};
  }
  if(p.action==='library_save'){
@@ -153,7 +153,7 @@ export async function libraryFile(tx:any,a:any,p:any,storage:any){
  const no=Number(p.page_no);if(!Number.isInteger(no)||no<1||no>v.page_count)fail(400,'That page does not exist.');
  const g=one(await tx`select object_key from erp_private.library_pages where version_id=${id} and page_no=${no} and source_sha256=${v.sha256}`,'This page is unavailable.');
  const got=await storage.download(g.object_key);if(got.error||!got.data)fail(404,'This page is unavailable.');
- const me=one(await tx`select staff_identifier from erp_private.staff_members where staff_id=${a.staff_id}`).staff_identifier;
+ const me=one(await tx`select upper(login_id) number from erp_private.staff_members where staff_id=${a.staff_id}`).number;
  if(no===1)await event(tx,a,id,what?'Printed':'Opened');if(!what)await event(tx,a,id,'Page',no);
  return {blob:markedPage(new Uint8Array(await got.data.arrayBuffer()),`${me} ${stamp()}`),name:'page',mime:'image/png'};
 }
