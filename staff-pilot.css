@@ -1162,3 +1162,11 @@ html[data-test-site] :is(.top-brand,.brand,.sidebar-brand strong)::after{content
 .cal-cell:has(>button){padding:0}.cal-cell>button{display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;width:100%;height:100%;min-height:66px;padding:6px 8px;border:0;border-radius:0;background:none;text-align:left;font-size:12px;color:inherit;box-shadow:none}.cal-cell>button:hover{background:#edf5f0}.cal-due,.cal-law{display:block;margin-top:3px;color:var(--green);font-weight:600}.cal-due.late{color:var(--red)}.cal-law{color:#5b3b8c}
 .cal-day{font-size:15px;margin:18px 0 8px}.cal-list{list-style:none;margin:0;padding:0;display:grid;gap:8px}.cal-item{display:flex;flex-wrap:wrap;gap:6px 20px;justify-content:space-between;border:1px solid var(--line);border-radius:10px;padding:10px 14px;background:#fff}.cal-item.late{border-color:#e3a8a0}.cal-item small{display:block;color:var(--muted)}.cal-item a{color:var(--green)}.cal-item.law .cal-kind{color:#5b3b8c;font-weight:600}
 @media(max-width:760px){.cal-cell,.cal-cell>button{min-height:52px;padding:4px}.cal-due,.cal-law{font-size:10px;overflow-wrap:anywhere}.cal-item{flex-direction:column}}
+
+/* Shared library: pages are pictures on a canvas; text on them cannot be selected. */
+.slib-pages{display:grid;gap:16px;justify-items:center;background:var(--panel,#f4f6f8);padding:16px;border-radius:8px;margin:16px 0;user-select:none;-webkit-user-select:none}
+.slib-pages figure{margin:0;width:min(100%,900px)}.slib-pages canvas{display:block;width:100%;height:auto;background:#fff;border:1px solid var(--line)}.slib-pages figcaption{font-size:.85em;margin-top:4px}
+.slib-facts{display:flex;flex-wrap:wrap;gap:12px 28px;margin:16px 0}.slib-facts small{display:block}
+.slib-choices{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:4px 12px;padding:6px 0 10px;max-height:260px;overflow:auto}.slib-audience label{display:flex;gap:8px;align-items:center}
+.slib-print canvas{display:block;width:100%;height:auto;margin-bottom:12px}
+@media print{.slib-print canvas{break-after:page;margin:0}dialog:has(.slib-print) [role=status]{display:none}}

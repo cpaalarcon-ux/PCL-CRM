@@ -47,3 +47,6 @@ test('project and task lists name people once with their number, and only the as
  for(const a of ['work_read','work_people'])assert.ok(STAFF_NUMBER_ACTIONS.has(a),a);
  for(const f of ['staff-work-page.mjs','staff-workspace-v6.mjs'])assert.doesNotMatch(read(f),/esc\([a-z]\.(?:full_name|assignee_name|reviewer_name|requester_name)\)|\[[xs]\.staff_id,[xs]\.full_name\]/,f);
 });
+test('the database writes a person by the same rule: the titles it passes over are the page’s titles',()=>{
+ const sql=read('supabase/migrations/20270331100000_shared_library.sql').match(/!~\* '\^\(([A-Z|]+)\)\$'/)[1],page=read('staff-numbers.mjs').match(/TITLES=\/\^\(\?:([A-Z|]+)\)\$\/i/)[1];assert.equal(sql,page);
+});
