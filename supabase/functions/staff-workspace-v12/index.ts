@@ -88,7 +88,7 @@ import {taxAlertAction} from './tax-alert-actions.ts';
 import {taxInstalmentAction} from './tax-instalment-actions.ts';
 import {workspaceAction} from './workspace-actions.ts';
 import {workbookAction} from './workbook-actions.ts';
-import {suiteRead,suiteAction,setPdfLib} from './suite-actions.ts';
+import {suiteRead,suiteAction,setPdfLib,nextNumber} from './suite-actions.ts';
 import {lettersAction,uploadLetterPdf,verifyLetter,deliverLetter,openLetterLink} from './letters-actions.ts';
 import * as PDFLib from 'pdf-lib';
 setPdfLib(PDFLib);

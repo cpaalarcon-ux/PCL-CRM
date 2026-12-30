@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 // Contacts page, letters to leads and the log of calls with leads and third parties: what the screens offer and send.
 import test from 'node:test';import assert from 'node:assert/strict';import {createRequire} from 'node:module';import {readFileSync} from 'node:fs';
 import {createContactsUI} from '../staff-contacts.mjs';import {createPartyLogUI,localTime} from '../staff-party-log.mjs';import {createLettersUI} from '../staff-letters.mjs';
@@ -54,4 +55,10 @@ test('a letter to a lead shows the lead, the check and no client; one for a clie
  assert.equal(el.lead_id.value,'l1');assert.deepEqual(['client','contact','lead','checked','third','authority'].map(part),[false,false,true,true,false,false]);assert.equal(el.client_id.required,false);
  el.recipient_kind.value='Third party for a client';el.recipient_kind.onchange();assert.deepEqual(['client','contact','lead','checked','third','authority'].map(part),[true,false,false,true,true,true]);
  el.recipient_kind.value='Client';el.recipient_kind.onchange();assert.deepEqual(['client','contact','lead','checked','third','authority'].map(part),[true,true,false,false,false,false]);
+});
+
+test('the server knows the numbering it hands to the leads and third parties log',()=>{
+ // A missing import here is a ReferenceError for every later action, and only the hosted server would show it.
+ const src=fs.readFileSync(new URL('../supabase/functions/staff-workspace-v12/index.ts',import.meta.url),'utf8');
+ assert.match(src,/partyLogAction\(tx,a,p,\{can:mayUse,number:nextNumber\}\)/);assert.match(src,/import \{[^}]*\bnextNumber\b[^}]*\} from '\.\/suite-actions\.ts'/);
 });
