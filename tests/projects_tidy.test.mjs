@@ -6,8 +6,8 @@ const rd=f=>readFileSync(new URL('../'+f,import.meta.url),'utf8');
 const v6=rd('staff-workspace-v6.mjs'),pilot=rd('staff-pilot.mjs'),css=rd('staff-pilot.css');
 
 test('the Work page has one main button and one More menu, with the same permission checks',()=>{
- const work=v6.match(/function workActions\(\)\{([^]*?)\n \}/)[1];
- assert.match(work,/primary:lead\?\{label:'New task'/);assert.match(work,/lead\?\[\{label:'New project',data:\{'data-v6':'project'\}\}/);
+ const work=v6.match(/function workActions\(tab='mine'\)\{([^]*?)\n \}/)[1];
+ assert.match(work,/tab==='projects'\?create\.reverse\(\):create/);assert.match(work,/primary:lead\?main:null/);assert.match(work,/\{label:'New project',data:\{'data-v6':'project'\}\}/);
  assert.match(work,/'data-svc':'templates'/);assert.match(work,/moreHtml:packs\.button\(\)/);
  assert.match(work,/leader\(\)\?\[\{label:'Archived work'/);assert.match(work,/leader\(\)\?\[\{label:'Manage workload'/);
 });

@@ -29,7 +29,7 @@ test('markup: optional wording, no password field, edit buttons only when allowe
 });
 test('wired: project tab, requests, rights, edge dispatch, migration has no secret column',()=>{
  const v6=fs.readFileSync(new URL('../staff-workspace-v6.mjs',import.meta.url),'utf8'),idx=fs.readFileSync(new URL('../supabase/functions/staff-workspace-v12/index.ts',import.meta.url),'utf8'),mig=fs.readFileSync(new URL('../supabase/migrations/20261224100000_client_working_notes_and_access.sql',import.meta.url),'utf8'),rights=fs.readFileSync(new URL('../staff-action-rights.mjs',import.meta.url),'utf8');
- for(const t of ["'Client notes & access'","working_notes_read","working_notes_save","access_status_save","loadWn"])assert.ok(v6.includes(t),t);
+ for(const t of ["'Activity'","working_notes_read","working_notes_save","access_status_save","loadWn"])assert.ok(v6.includes(t),t);
  assert.ok(idx.includes('workingNotesAction'));assert.ok(rights.includes("'working_notes_save'")&&rights.includes("'access_status_save'"));
  assert.doesNotMatch(mig,/\b(password|secret)\s+text/i);
  assert.equal(fs.readFileSync(new URL('../supabase/functions/staff-workspace-v12/staff-action-rights.mjs',import.meta.url),'utf8'),rights);
