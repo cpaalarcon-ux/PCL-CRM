@@ -212,7 +212,7 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
   $('#greeting').textContent='My workspace';
   $('#account').innerHTML=`${staffNumberHtml(me,esc)}<button type="button" data-landing-signout>Sign out</button>`;
   if(!messenger?.isMounted())$('#messenger').innerHTML=me.can_open_messenger?'<button type="button" class="messenger-button" data-landing-messenger>PCL Messenger</button>':'';
-  $('#firmFilter').replaceChildren(new Option('All authorised firms',''),...firms.map(f=>new Option(`${f.firm_code} · ${f.legal_name}`,f.firm_id)));
+  $('#firmFilter').replaceChildren(new Option('All firms',''),...firms.map(f=>new Option(`${f.firm_code} · ${f.legal_name}`,f.firm_id)));
   $('#firmFilter').value=firm_id||'';
   $('.firm-picker').hidden=me.category_code==='INTERN';
   // Navigation step 6: Home has no "All areas" card grid; the sidebar is the way into each area.
