@@ -28,7 +28,10 @@ export async function workAction(tx:any,a:any,p:any):Promise<any>{
   const mine=lead?[]:await tx`select * from erp_private.work_pull_requests(true)`;
   const people=lead?await tx`select distinct staff_id,full_name from erp_private.assignment_candidates() where category_code='ASSISTANT' order by full_name,staff_id limit 300`:[];
   const services=await tx`select service_code,service_name from erp_private.services order by service_name`;
-  return {tab,lead,cards,total:Number(cards[0]?.total_count||0),counts,requests,my_requests:mine,people,services,offset,page_size:PAGE};
+  // Everyone named on these lists, once each, so the page can show the staff number beside the name.
+  const named=new Map<string,string>();for(const [id,name] of [...cards.flatMap((c:any)=>[[c.assigned_to,c.assignee_name],[c.reviewer_id,c.reviewer_name]]),...requests.map((q:any)=>[q.requested_by,q.requester_name])])if(id&&name)named.set(id,name);
+  const names=[...named].map(([staff_id,full_name])=>({staff_id,full_name}));
+  return {tab,lead,staff:names,cards,total:Number(cards[0]?.total_count||0),counts,requests,my_requests:mine,people,services,offset,page_size:PAGE};
  }
  if(p.action==='work_pull_withdraw'){await tx`select erp_private.task_pull_withdraw(${uuid(p.request_id)}::uuid)`;return {ok:true};}
  if(p.action==='work_pull_decide'){

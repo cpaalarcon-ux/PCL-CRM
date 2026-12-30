@@ -59,7 +59,7 @@ test('unassigned work is requested and approved, moves carry a reason, and each 
  await assert.rejects(()=>work('ASSISTANT',{action:'work_pull_request',task_id:T1}),/already asked/);
  assert.equal((await read('ASSISTANT','unassigned')).cards[0].my_request,r1);assert.equal((await row(T1)).assigned_to,null,'nothing moves before approval');
  assert.equal((await read('SUPERVISOR','approvals',{firm_id:F})).requests.length,2);assert.equal((await read('SUPERVISOR','approvals',{firm_id:G})).counts.approvals,0,'requests follow the firm too');
- const ap=await read('SUPERVISOR','approvals');assert.equal(ap.requests.length,2);assert.deepEqual(ids(ap),[T2]);assert.equal(ap.counts.approvals,3);
+ const ap=await read('SUPERVISOR','approvals');assert.equal(ap.requests.length,2);assert.deepEqual(ids(ap),[T2]);assert.equal(ap.counts.approvals,3);assert.deepEqual(ap.staff.map(s=>s.staff_id).sort(),[A,A2].sort(),'everyone named on the list, once');
  await assert.rejects(()=>work('ASSISTANT2',{action:'work_pull_decide',request_id:r1,approve:true}),/decides the request/);
  await assert.rejects(()=>work('OTHERSUP',{action:'work_pull_decide',request_id:r1,approve:true}),/decides the request/);
  await assert.rejects(()=>work('MANAGER',{action:'work_pull_decide',request_id:r1,approve:false,note:'no'}),/Say why/);
