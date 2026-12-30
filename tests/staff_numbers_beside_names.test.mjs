@@ -43,3 +43,8 @@ test('the everyday pages no longer print a title beside a name',()=>{
 test('the database writes a person by the same rule: the titles it passes over are the page’s titles',()=>{
  const sql=read('supabase/migrations/20270331100000_shared_library.sql').match(/!~\* '\^\(([A-Z|]+)\)\$'/)[1],page=read('staff-numbers.mjs').match(/TITLES=\/\^\(\?:([A-Z|]+)\)\$\/i/)[1];assert.equal(sql,page);
 });
+test('payroll, P9 and library pages choose and show staff by name and number only',()=>{
+ for(const a of ['firm_pay_grants','firm_pay_people','firm_pay_consultants','library_options','library_recipients'])assert.ok(STAFF_NUMBER_ACTIONS.has(a),a);
+ for(const f of ['staff-firm-pay-work.mjs','staff-firm-pay-fees.mjs','staff-library-publish.mjs']){const s=read(f);assert.match(s,/nameAndNumber\(s\)/,f);assert.doesNotMatch(s,/full_name|staff_identifier/,f);}
+ for(const f of ['firm-pay-actions.ts','library-actions.ts','p9-actions.ts'])assert.doesNotMatch(read('supabase/functions/staff-workspace-v12/'+f),/erp_private\.staff_name\(/,f);
+});
