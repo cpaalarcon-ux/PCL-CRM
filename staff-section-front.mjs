@@ -1,7 +1,7 @@
 // Section front pages (28 Dec 2026): a section opens on a short page of links. Each link opens one list or tool on its own page, and only then is that list read.
 // A front page reads nothing itself. A count is shown only when the workspace already holds it, so a missing count never means zero.
 import {pageFrame} from './staff-page-frame.mjs?v=20261227-r3';
-import {TOOL_PAGES,toolPageHash} from './staff-nav.mjs?v=20261211-people-v1&codes=1';
+import {TOOL_PAGES,toolPageHash} from './staff-nav.mjs?v=20261211-people-v1&codes=1&tp=1';
 const LEAD=['PARTNER','MANAGER','SUPERVISOR'],TOP=['PARTNER','MANAGER'];
 // tab: opens #view=<view>&tab=<tab>. page: a page of TOOL_PAGES, whose own roles decide who sees the link. data: the button of an existing screen. right: hidden when that right is restricted. roles: who sees the link.
 export const SECTION_FRONTS=Object.freeze({

@@ -297,6 +297,7 @@ export function instalmentHtml(x,{esc=defaultEsc,estimate=''}={}){
  const basis=x.basis==='estimate'?'this year’s estimate':x.basis==='prior_110'?'110% of last year’s tax':'';
  return `<h4>Instalment tax planner</h4>${form}
   <p>${x.prior_return?`Last year’s tax (${esc(x.prior_return.kind)} return, ${esc(x.prior_return.status)}): KES ${n(x.prior_return.tax)} · 110%: KES ${n(x.prior_110)}`:'No filed or approved income tax return for last year in the ERP.'}${x.estimate!=null?` · Estimate: KES ${n(x.estimate)}`:''}</p>
+  <div class="actions"><button type="button" data-suite="tax-plan-open">Open tax planning</button></div>
   ${x.problem?`<p class="info">${esc(x.problem)}</p>`:`<p>Based on ${esc(basis)}: KES ${n(x.base)}, so each instalment is KES ${n(x.per_instalment)}.</p>
   <div class="scroll"><table><thead><tr><th>Instalment</th><th>Due</th><th>Amount (KES)</th><th>Required to date</th><th>Paid to date</th><th>Short</th><th>Status</th></tr></thead><tbody>${x.rows.map(r=>`<tr><th scope="row">${esc(String(r.no))} (month ${esc(String(r.month))})</th><td>${esc(r.due_on)}</td><td>${n(r.required)}</td><td>${n(r.cumulative_required)}</td><td>${n(r.paid_to_date)}</td><td>${n(r.shortfall)}</td><td><span class="badge ${tone[r.state]||''}">${esc(x.states?.[r.state]||r.state)}</span></td></tr>`).join('')}</tbody></table></div>`}
   <p class="muted">${esc(x.note||'Payments are the posted debits to the instalment tax account (10140) in the year.')}</p>`;
