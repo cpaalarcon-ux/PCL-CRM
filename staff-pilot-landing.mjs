@@ -213,7 +213,7 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
   const {me,firms,firm_id}=data,areas=WORKSPACE_AREAS.filter(item=>me.allowed_areas.includes(item.area)&&roleCanOpenAreaView(me.category_code,item.view));
   if(pettyCashOnly(me))areas.push(PETTY_CASH_PAGE);
   $('#greeting').textContent='My workspace';
-  $('#account').innerHTML=`${staffNumberHtml(me,esc)}${accountMenuHtml('data-landing-signout')}`;document.dispatchEvent(new Event('pcl-account-menu'));
+  $('#account').innerHTML=`${staffNumberHtml(me,esc)}${accountMenuHtml('data-landing-signout')}`;document.dispatchEvent(new document.defaultView.Event('pcl-account-menu'));
   if(!messenger?.isMounted())$('#messenger').innerHTML=me.can_open_messenger?'<button type="button" class="messenger-button" data-landing-messenger>PCL Messenger</button>':'';
   $('#firmFilter').replaceChildren(new Option('All firms',''),...firms.map(f=>new Option(`${f.firm_code} · ${f.legal_name}`,f.firm_id)));
   $('#firmFilter').value=firm_id||'';
