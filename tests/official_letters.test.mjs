@@ -72,7 +72,11 @@ test('official letters from draft to withdrawal',async t=>{
  await assert.rejects(()=>upload('Assistant',L,new Uint8Array(5)),/after the review/);
  await step('Assistant','submit',L,{reviewer_id:actors.Manager.staff_id});
  assert.ok((await tx`select 1 from erp_private.notifications where recipient_id=${actors.Manager.staff_id} and message like ${'%'+one.reference+'%'}`).length);
- await assert.rejects(()=>step('Partner','review',L,{decision:'Approve'}),/cannot be the person who prepared or signs/);await assert.rejects(()=>step('Supervisor','review',L,{decision:'Approve'}),/Manager or Partner reviews/);await assert.rejects(()=>step('Assistant','review',L,{decision:'Approve'}),/cannot be the person/);
+ await assert.rejects(()=>step('Partner','review',L,{decision:'Approve'}),/cannot be the person who prepared or signs/);
+ // A Supervisor who is not on the project cannot open the letter; on the project they see it, but a letter a Partner signs needs a Manager or Partner.
+ assert.match((await step('Supervisor','review',L,{decision:'Approve'})).letter_refused,/not available/);assert.equal((await row(L)).status,'In review');
+ await tx`insert into erp_private.project_assignments(project_id,staff_id,handling_firm_id,role_on_job) values(${P},${actors.Supervisor.staff_id},${F},'SUPERVISOR')`;
+ await assert.rejects(()=>step('Supervisor','review',L,{decision:'Approve'}),/Manager or Partner reviews/);await assert.rejects(()=>step('Assistant','review',L,{decision:'Approve'}),/cannot be the person/);
  await step('Manager','review',L,{decision:'Return',note:'Add the period.'});assert.equal((await row(L)).status,'Draft');
  await step('Assistant','save',L,{...base(),body:'Please send the January records by Friday.'});await step('Assistant','submit',L);await step('Manager','review',L,{decision:'Approve'});
  await assert.rejects(()=>step('Assistant','save',L,base()),/Return the letter to draft/);
