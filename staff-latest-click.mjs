@@ -11,3 +11,11 @@ export function createLatestClick({busy,going,move}){
   finished(stayed=false){const last=next;next=null;if(last&&!stayed)return move(last.hash,last.options);return null;},
  };
 }
+// A menu link is a plain address link. While a page is opening, its click is kept here before the browser changes the address,
+// so no extra Back step is made. At any other time the link works as usual.
+export function keepLinkClick(event,{busy,isPage,go}){
+ if(!busy()||event.defaultPrevented||event.button||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return false;
+ const link=event.target.closest?.('a[href^="#"]');
+ if(!link||link.target&&link.target!=='_self'||link.hasAttribute('download')||!isPage(link.hash))return false;
+ event.preventDefault();go(link.hash);return true;
+}
