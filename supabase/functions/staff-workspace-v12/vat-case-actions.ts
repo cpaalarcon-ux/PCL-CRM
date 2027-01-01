@@ -41,7 +41,9 @@ export async function vatCaseAction(tx:any,a:any,p:any):Promise<any>{
  const note=text(p.note||'',2000,false);
  if(p.action==='vat_case_queue'){
   // One read gives the count of every view; each keeps the meaning it had.
-  const q=workList('vat_cases',p,'mine',50),names={mine:'Mine',all:'All open',to_check:'To check',agent:'For the tax agent',evidence:'Waiting for evidence',approved:'Approved, not filed'} as Record<string,string>,view=names[q.view],page=q.out?0:Math.max(0,Math.min(1000,Number.isInteger(p.page)?p.page:0)),size=q.size,
+  const names={mine:'Mine',all:'All open',to_check:'To check',agent:'For the tax agent',evidence:'Waiting for evidence',approved:'Approved, not filed'} as Record<string,string>,
+   // A page opened before an update still sends the name of the view instead of its code.
+   q=workList('vat_cases',{...p,view:Object.keys(names).find(k=>names[k]===p.view)||p.view},'mine',50),view=names[q.view],page=q.out?0:Math.max(0,Math.min(1000,Number.isInteger(p.page)?p.page:0)),size=q.size,
    groups=({'Mine':[...OPEN],'To check':['Ready for approval'],'For the tax agent':['Waiting for tax agent'],'Waiting for evidence':['Awaiting evidence'],'Approved, not filed':['Approved','Submitted'],'All open':[...OPEN,'Ready for approval','Waiting for tax agent','Approved','Submitted']} as any),statuses=groups[view];
   const rows=await tx`select c.case_id,c.client_id,cl.company_name,to_char(c.period_month,'YYYY-MM') as month,c.finding->>'month' finding_month,c.rule,c.title,c.severity,c.status,c.amount::float8,c.treatment,c.checkpoint_on::text,c.limit_on::text,c.finding->>'invoice' invoice,c.finding->>'party' party,erp_private.staff_name(c.owner_staff_id) owner_name,count(*) over()::int total
    from erp_private.vat_recon_cases c join erp_private.clients cl using(client_id) where c.status=any(${tx.array(statuses)}::text[]) and c.amendment_id is null and (${view!=='Mine'} or c.owner_staff_id=${a.staff_id}) and cl.deleted_at is null

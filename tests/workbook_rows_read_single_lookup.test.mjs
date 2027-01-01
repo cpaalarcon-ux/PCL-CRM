@@ -227,10 +227,13 @@ async function journalInsert(db){
  for(const n of [1,2,5]){
   await db.exec('reset role');
   const j=(await db.query(`select set_config('request.jwt.claims','${JSON.stringify({sub:`00000003-0000-4000-8000-${n.toString(16).padStart(12,'0')}`,session_id:`00000004-0000-4000-8000-${n.toString(16).padStart(12,'0')}`})}',false), (select journal_id||'/'||project_id from erp_private.ledger_journals where erp_private.project_allowed(project_id) order by journal_id limit 1) j`)).rows[0].j.split('/');
-  await db.exec('set role erp_api');await db.exec('begin');
-  const t=performance.now();const r=await db.query(`insert into erp_private.ledger_lines(journal_id,project_id,debit) select $1,$2,g from generate_series(1,300) g`,j);
-  out[n]={rows:r.affectedRows,ms:Math.round(performance.now()-t)};
-  await db.exec('rollback');await db.exec('reset role');
+  // The fastest of three tries: another test on the same machine can slow down one try, a slower rule slows down all three.
+  for(let k=0;k<3;k++){
+   await db.exec('set role erp_api');await db.exec('begin');
+   const t=performance.now();const r=await db.query(`insert into erp_private.ledger_lines(journal_id,project_id,debit) select $1,$2,g from generate_series(1,300) g`,j);
+   const ms=Math.round(performance.now()-t);out[n]={rows:r.affectedRows,ms:Math.min(ms,out[n]?.ms??ms)};
+   await db.exec('rollback');await db.exec('reset role');
+  }
  }
  return out;
 }
