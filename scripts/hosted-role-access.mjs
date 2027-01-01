@@ -1,3 +1,4 @@
+import {checkListViews} from './staging-list-views.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
@@ -81,6 +82,9 @@ for(const role of roles){
     const file=(await list('invoice_export','outstanding')).file;
     if(file.rows!==(all.counts.outstanding??0)||!/^PCL_[A-Za-z_]+_\d{4}-\d{2}-\d{2}\.xlsx$/.test(file.file_name))throw Error('Finance list file is not the list shown');
     times.sort((x,y)=>x-y);console.log('PASS '+role+': Finance list views agree with their counts and file ('+all.total+' invoices); middle '+times[times.length>>1]+' ms, slowest '+slow[1]+' ms ('+slow[0]+')');
+    const lists=await checkListViews(payload=>post(payload,login.access_token,20000));
+    if(lists.wrong.length){console.error('FAIL '+role+': '+lists.wrong.join('; '));throw Error('A work list view does not answer or does not agree with its count');}
+    console.log('PASS '+role+': '+lists.views+' work list views agree with their counts; middle '+lists.middle+' ms, slowest '+lists.slowest.join(', ')+(lists.loose.length?'; no count to compare: '+lists.loose.join(', '):''));
    }else denied.push({action:'workspace_section',section:'finance_registers',kind:'invoice_export',page:0,filters:{view:'all'}},{action:'workspace_section',section:'finance_registers',kind:'finance_export',register:'receipts',page:0,filters:{view:'all'}});
    // Year completion and readiness registers: reads only, for Managers and Partners.
    for(const [action,year] of [['work_year_completion',2026],['work_year_readiness',2027]]){
