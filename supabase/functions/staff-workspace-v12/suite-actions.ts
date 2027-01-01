@@ -704,7 +704,7 @@ export async function suiteAction(tx:any,a:any,p:any):Promise<any>{
  if(p.action==='attendance_correct'){
   leader(a);const t=one(await tx`select * from erp_private.attendance where attendance_id=${uuid(p.attendance_id)} for update`);current(t,p);if(t.staff_id===a.staff_id)fail(403,'Another Manager must approve your correction.');if(t.status==='On leave')fail(400,'Leave records cannot be changed to working attendance.');
   const out=new Date(p.clock_out);if(!Number.isFinite(out.getTime())||out>new Date()||out<new Date(t.clock_in)||out.getTime()-new Date(t.clock_in).getTime()>24*3600000)fail(400,'Choose a valid clock-out within 24 hours of clock-in.');
-  // The first entry is kept beside the corrected one (20270511100000_attendance_corrections.sql).
+  // The first entry is kept beside the corrected one (20270530110000_attendance_corrections.sql).
   await tx`select erp_private.correction_by_manager(${t.attendance_id}::uuid,null::timestamptz,${out.toISOString()}::timestamptz,null::integer,${text(p.reason,1000)})`;return {ok:true};
  }
  if(p.action==='credential_add'){

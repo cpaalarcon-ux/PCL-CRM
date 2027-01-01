@@ -1,4 +1,4 @@
-// Weekly timesheets: the week of one person, compared with attendance, sent, checked, approved and locked. See 20270512100000_weekly_timesheets.sql.
+// Weekly timesheets: the week of one person, compared with attendance, sent, checked, approved and locked. See 20270530120000_weekly_timesheets.sql.
 import {GROUPS,groupTime} from './time-report-rules.mjs';
 import {fail,uuid,text,choice,date,revision} from './validation.mjs';
 export const INTERNAL_CODES=['Internal meeting','Training and CPD','Administration','Review and quality','Business development','Travel','Other internal work'];
