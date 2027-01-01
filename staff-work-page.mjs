@@ -64,7 +64,7 @@ export function createWorkPageUI(ctx){
   const f=st.filters,all=firms(),fixed=firm(),opt=(v,l,on)=>`<option value="${esc(v)}"${v===on?' selected':''}>${esc(l)}</option>`;
   return `<form class="wk-filters" data-wk-filters><label>Client, PIN or task<input type="search" id="wkSearch" name="search" maxlength="140" value="${esc(f.search)}"></label>
    ${all.length>1?`<label>Firm<select name="firm_id"${fixed?' disabled title="Set by the firm chosen at the top of the page"':''}>${opt('','All firms',fixed||f.firm_id)}${all.map(x=>opt(x.firm_id,x.legal_name||x.firm_code,fixed||f.firm_id)).join('')}</select></label>`:''}
-   ${r?.lead&&st.tab==='team'?`<label>Assistant<select name="staff_id">${opt('','All Assistants',f.staff_id)}${r.people.map(p=>opt(p.staff_id,nameAndNumber(p),f.staff_id)).join('')}</select></label>`:''}
+   ${r?.lead&&st.tab==='team'?`<label>Held by<select name="staff_id">${opt('','Everyone',f.staff_id)}${r.people.map(p=>opt(p.staff_id,nameAndNumber(p),f.staff_id)).join('')}</select></label>`:''}
    <label>Service<select name="service">${opt('','All services',f.service)}${(r?.services||[]).map(s=>opt(s.service_code,s.service_name,f.service)).join('')}</select></label>
    <label>Period<input type="month" name="period" min="2020-01" max="2099-12" value="${esc(f.period)}"></label>
    <label>Due by<input type="date" name="due_before" value="${esc(f.due_before)}"></label><button type="submit">Filter</button>${Object.values(f).some(Boolean)?btn('clear','','Clear'):''}</form>`;
