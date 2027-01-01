@@ -60,7 +60,7 @@ export function createPpeUI(ctx,{payload,show,onChange}){
    <h3>Assets</h3>${data.assets.length?data.assets.map(assetHtml).join(''):'<p class="muted">No assets are recorded for this client yet.</p>'}
    <h3>How the register works things out</h3><ul class="muted">${data.register.policy.map(p=>`<li>${esc(p)}</li>`).join('')}</ul>`);
  }
- const assetForm=(v={},origin='Added in the year')=>{
+ const assetForm=(v={},origin='Added in the year',submit='Declare for approval')=>{
   const bf=origin==='Brought forward';
   return form(`<p class="info full">${bf?'An asset that was already in use at the start of the first year the ERP holds. Enter the accumulated depreciation and tax written-down value at the brought-forward year end, as agreed to the prior-year schedule.':'An asset acquired in the period. Cost and dates come from the purchase invoice.'}</p>
    ${field('asset_name','Asset *',v.asset_name||'','text','required minlength="3" maxlength="160"')}
@@ -71,10 +71,15 @@ export function createPpeUI(ctx,{payload,show,onChange}){
    ${field('cost','Cost *',v.cost??'','number','required min="0.01" step="0.01"')}${field('business_percentage','Business use %',v.business_percentage??100,'number','min="0" max="100" step="0.01"')}
    <label class="full"><input type="checkbox" name="noncommercial_vehicle" ${v.noncommercial_vehicle?'checked':''}> A vehicle that is not commercial (the statutory cost cap applies to the tax figures)</label>
    ${bf?field('bf_as_of','Brought forward at (a financial year end) *',v.bf_as_of||'','date','required')+field('bf_accumulated_depreciation','Accumulated depreciation brought forward *',v.bf_accumulated_depreciation??'','number','required min="0" step="0.01"')+field('bf_tax_wdv','Tax written-down value brought forward *',v.bf_tax_wdv??'','number','required min="0" step="0.01"'):''}
-   <label class="full">What supports the cost and dates? * <textarea name="evidence" required minlength="10" maxlength="500">${esc(v.evidence||'')}</textarea></label>`,'Declare for approval');
+   <label class="full">What supports the cost and dates? * <textarea name="evidence" required minlength="10" maxlength="500">${esc(v.evidence||'')}</textarea></label>`,submit);
  };
  const read=f=>({asset_name:f.get('asset_name'),asset_account:f.get('asset_account'),class_code:f.get('class_code'),origin:f.get('origin'),acquired_on:f.get('acquired_on'),first_use_on:f.get('first_use_on'),cost:f.get('cost'),business_percentage:f.get('business_percentage'),noncommercial_vehicle:f.has('noncommercial_vehicle'),
   bf_as_of:f.get('bf_as_of')||undefined,bf_accumulated_depreciation:f.get('bf_accumulated_depreciation')||undefined,bf_tax_wdv:f.get('bf_tax_wdv')||undefined,evidence:f.get('evidence')});
+ const moved=(a,b)=>a===b?esc(shortDate(a)):`${esc(shortDate(a))} becomes <b>${esc(shortDate(b))}</b>`;
+ const changeHtml=x=>`<div class="full"><p>Date acquired: ${moved(x.dates.acquired_before,x.dates.acquired_after)}. Date first used: ${moved(x.dates.first_use_before,x.dates.first_use_after)}.</p>
+  ${x.years.length?table(['Year','Depreciation now','After','Tax allowance now','After','Already done'],x.years.map(y=>`<tr><td>${esc(shortDate(y.starts_on))} to ${esc(shortDate(y.ends_on))}</td>${money(y.charge_before)}${money(y.charge_after)}${money(y.allowance_before)}${money(y.allowance_after)}<td>${[y.closed?'Year closed: the change will be refused':'',y.posted_journals?`${Number(y.posted_journals)} posted journal${y.posted_journals===1?'':'s'} with depreciation`:'',...y.returns.map(r=>`${r.kind} return ${r.status==='Filed'?'filed':'approved'}`)].filter(Boolean).map(esc).join('<br>')||'Nothing'}</td></tr>`)):'<p>No accounting year in Nexus changes.</p>'}
+  ${x.warnings.map(w=>`<p class="missing">${esc(w)}</p>`).join('')}
+  <p class="info">Posted journals and filed returns stay as they are. Correct them separately where a figure above changes. A Manager or Partner approves the new version.</p></div>`;
  const declare=(extra={})=>f=>request({...payload('ledger_ppe_asset_declare'),...read(f),...extra});
  const done=msg=>async()=>{notice(msg);await open();onChange?.();};
  const assetOf=key=>data.assets.find(x=>x.asset_key===key);
@@ -114,7 +119,10 @@ export function createPpeUI(ctx,{payload,show,onChange}){
     async r=>{notice(`Declared ${r.declared} purchase${r.declared===1?'':'s'}. A Manager or Partner who did not declare them approves them.`);await open();onChange?.();});
   },
   'from-purchase'(id){const c=data.candidates.find(x=>x.source_row_id===id);show('Add to the register: '+c.asset_name,assetForm({asset_name:c.asset_name,asset_account:c.asset_account,acquired_on:c.acquired_on,first_use_on:c.acquired_on,cost:c.cost,evidence:'Purchase row in the ERP, supplier '+(c.supplier||'')}),declare({source_row_id:id}),done('Declared from the purchase. A Manager or Partner approves it.'));},
-  change(key){const a=assetOf(key),r=a.draft||a.approved||a.returned;show('New version of '+a.name,assetForm(r,r.origin),declare({asset_key:key}),done('Declared as a new version. A Manager or Partner approves it.'));},
+  change(key){const a=assetOf(key),r=a.draft||a.approved||a.returned;const sent=done('Declared as a new version. A Manager or Partner approves it.'),title='New version of '+a.name;
+   if(!a.approved){show(title,assetForm(r,r.origin),declare({asset_key:key}),sent);return;}
+   show(title,assetForm(r,r.origin,'See what it affects'),async f=>({values:read(f),...await request({...payload('ledger_ppe_change_preview'),...read(f),asset_key:key})}),
+    out=>show(title,form(changeHtml(out)+'<label class="full"><input type="checkbox" name="confirm_preview" required> I read what this change affects</label>','Declare for approval'),()=>request({...payload('ledger_ppe_asset_declare'),...out.values,asset_key:key}),sent),{refreshWorkspace:false});},
   async approve(id){
    const a=data.assets.find(x=>x.draft&&x.draft.record_id===id);
    if(a&&a.draft.declared_by_me){show('Approve an asset you declared',form('<p class="info full">You declared this. That is allowed only when you are your firm’s only Partner, and it is recorded that way.</p><label class="full"><input type="checkbox" name="sole" required> I am my firm’s only Partner.</label>','Approve'),

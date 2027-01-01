@@ -49,6 +49,12 @@ test('the PPE register: declare, approval by someone else, versions, disposal, e
  await run('MANAGER',{action:'ledger_ppe_asset_review',record_id:v2.record_id,decision:'Approved'});
  assert.equal((await run('ASSISTANT',{action:'ledger_ppe_read'})).register.totals.closing_cost,1200000);
  assert.deepEqual((await tx`select version,status from erp_private.ppe_assets where asset_key=${d1.asset_key} order by version`).map(r=>r.status),['Superseded','Approved']);
+ // ----- what a change affects is shown before it is declared, and nothing is saved
+ const look=o=>run('ASSISTANT',{...asset({cost:1200000,...o}),action:'ledger_ppe_change_preview',asset_key:d1.asset_key}),count=async()=>(await tx`select count(*)::int n from erp_private.ppe_assets`)[0].n,rows=await count();
+ assert.deepEqual((await look({first_use_on:'2026-05-08'})).years,[],'a first-use date inside the same year changes no figure');
+ const later=await look({first_use_on:'2027-01-05'});assert.equal(later.years.length,1);assert.equal(later.years[0].charge_before,300000);assert.equal(later.years[0].charge_after,0);assert.equal(later.years[0].closed,false);assert.equal(later.years[0].posted_journals,0);
+ assert.equal((await look({cost:1000000})).years[0].charge_after,250000);await assert.rejects(()=>look({cost:0}),/cost/);await assert.rejects(()=>run('ASSISTANT',{...asset(),action:'ledger_ppe_change_preview',asset_key:id()}),/no approved record/);
+ assert.equal(await count(),rows);
  // ----- the sole Partner may approve their own record, and it is recorded; a Manager may not
  const mine=await run('MANAGER',asset({asset_name:'Fictional laptop',asset_account:MOTOR,cost:300000}));
  await assert.rejects(()=>run('MANAGER',{action:'ledger_ppe_asset_review',record_id:mine.record_id,decision:'Approved'}),/Someone else approves/);

@@ -29,6 +29,7 @@ import {bankRegister,bankAccountAction} from './bank-accounts.ts';
 import {bankLineAction} from './bank-lines.ts';
 import {yearTbAction} from './year-tb-actions.ts';
 import {yearCloseAction} from './year-close-actions.ts';
+import {yearClosureAction} from './year-closure-actions.ts';
 import {statementVersionAction,isFsverAction} from './statement-version-actions.ts';
 import {statementMapAction,reportingRead,reportingSave,packReadinessFrom,statementsFrom,comparativesRead,comparativesSave,comparativesReview} from './annual-pack.ts';
 import {partnerSharesAction} from './partner-shares-actions.ts';
@@ -51,6 +52,8 @@ import {bankCloseChecks} from './bank-close.mjs';
 import {confirmPeriodImport} from './period-import-actions.ts';
 import {isPreparationParticipant,openingImportDecision} from './workflow-gate-rules.mjs';
 import {openingTbBlocks,OPENING_TB_MESSAGE} from './opening-tb-gate-rules.mjs';
+import {scheduledYear} from './project-register-rules.mjs';
+const nairobiDay=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi'}).format(new Date());
 // Partner decision 30 Nov 2026: a ledger-based service cannot post movements until the client's opening TB is posted.
 async function requireOpeningTb(tx:any,clientId:string,projectId:string,periodId:string,kind:string){
  const r=(await tx`select s.needs_opening_tb,c.opening_balance_status,exists(select 1 from erp_private.ledger_journals j where j.period_id=${periodId} and j.kind='Opening' and j.status='Posted') posted from erp_private.projects p join erp_private.clients c on c.client_id=p.client_id left join erp_private.services s on s.service_code=p.service_code where p.project_id=${projectId} and c.client_id=${clientId}`)[0];
@@ -415,7 +418,7 @@ export async function ledgerAction(tx:any,a:any,p:any,storage:any){
  }
  const pid=uuid(p.project_id),project=one(await tx`select * from erp_private.projects where project_id=${pid} and deleted_at is null`);
  const rates=await tx`select * from erp_private.asset_class_rates order by class_code,effective_from desc`;
- if(p.action==='ledger_periods')return {periods:await tx`select * from erp_private.ledger_periods where project_id=${pid} order by starts_on desc`,rates,accounts:await chartCatalogue(tx,await catalogue(tx),project.client_id,new Date().toISOString().slice(0,10)),activities:await tx`select activity_id,activity_name,pack_code,is_primary,effective_from,effective_to from erp_private.client_activities where client_id=${project.client_id} order by is_primary desc,activity_name`,client:(await tx`select c.legal_entity_type,c.year_end_month,c.year_end_day,(select max(l.ends_on) from erp_private.ledger_periods l where l.client_id=c.client_id) latest_client_period_end from erp_private.clients c where c.client_id=${project.client_id}`)[0]};
+ if(p.action==='ledger_periods')return {project_year:scheduledYear((await tx`select year_end_month,year_end_day from erp_private.clients where client_id=${project.client_id}`)[0],(await tx`select starts_on,ends_on from erp_private.project_schedules where project_id=${pid} and deleted_at is null`)[0],nairobiDay()),periods:await tx`select * from erp_private.ledger_periods where project_id=${pid} order by starts_on desc`,rates,accounts:await chartCatalogue(tx,await catalogue(tx),project.client_id,new Date().toISOString().slice(0,10)),activities:await tx`select activity_id,activity_name,pack_code,is_primary,effective_from,effective_to from erp_private.client_activities where client_id=${project.client_id} order by is_primary desc,activity_name`,client:(await tx`select c.legal_entity_type,c.year_end_month,c.year_end_day,(select max(l.ends_on) from erp_private.ledger_periods l where l.client_id=c.client_id) latest_client_period_end from erp_private.clients c where c.client_id=${project.client_id}`)[0]};
  await tx`select pg_advisory_xact_lock(hashtextextended(${pid+':client-ledger'},0))`;
  if(p.action==='ledger_period_create'){
   leader(a);const c=one(await tx`select * from erp_private.clients where client_id=${project.client_id}`);
@@ -432,6 +435,7 @@ export async function ledgerAction(tx:any,a:any,p:any,storage:any){
  if(p.action==='ledger_reporting_save')return await reportingSave(tx,a,l,p);
  {const yt=await yearTbAction(tx,a,l,p);if(yt!==undefined)return yt;}
  {const yc=await yearCloseAction(tx,a,l,p,newJournal);if(yc!==undefined)return yc;}
+ {const cl=await yearClosureAction(tx,a,l,p,{report:()=>report(tx,l,day(l.ends_on)),newJournal});if(cl!==undefined)return cl;}
  {const ps=await partnerSharesAction(tx,a,l,p);if(ps!==undefined)return ps;}
  {const na=await notesAction(tx,a,l,p,async(asOf:string)=>await statementsFrom(tx,l,(await reportSnapshot(tx,l,'Year end',asOf)).full),p.as_of?date(p.as_of):day(l.ends_on));if(na!==undefined)return na;}
  {const al=await auditLockAction(tx,a,l,p,async(asOf:string)=>await statementsFrom(tx,l,(await reportSnapshot(tx,l,'Year end',asOf)).full),p.as_of?date(p.as_of):day(l.ends_on));if(al!==undefined)return al;}
@@ -540,7 +544,9 @@ export async function ledgerAction(tx:any,a:any,p:any,storage:any){
   // Proposes this year's opening balances from the posted closing position of the year before it. Preview shows the lines and any difference to an opening journal that already exists;
   // save creates a Draft Opening journal (never posted here). A different Manager or Partner reviews and posts it through the usual opening journal steps.
   leader(a);
-  const src=one(await tx`select * from erp_private.ledger_periods where period_id=${uuid(p.source_period_id)} and client_id=${l.client_id}`);
+  // Without a chosen year the client's own year that ends the day before is used, also when it is kept in another project.
+  const src=p.source_period_id?one(await tx`select * from erp_private.ledger_periods where period_id=${uuid(p.source_period_id)} and client_id=${l.client_id}`):(await tx`select * from erp_private.ledger_periods where client_id=${l.client_id} and ends_on=${l.starts_on}::date-1`)[0];
+  if(!src)fail(404,'This client has no financial year in Nexus that ends the day before this one starts, or it belongs to a project you cannot open.');
   if(day(src.ends_on)>=day(l.starts_on)||new Date(Date.parse(day(src.ends_on))+86400000).toISOString().slice(0,10)!==day(l.starts_on))fail(400,'Choose the financial year that ends the day before this year starts.');
   const posted=await tx`select ln.account_code,ln.debit,ln.credit from erp_private.ledger_lines ln join erp_private.ledger_journals j using(journal_id) where j.period_id=${src.period_id} and j.status='Posted' and ln.account_code is not null`;
   if(!posted.length)fail(400,'The previous year has no posted entries to carry forward.');
@@ -551,11 +557,11 @@ export async function ledgerAction(tx:any,a:any,p:any,storage:any){
   const existingJ=await tx`select journal_id,status,reference from erp_private.ledger_journals where period_id=${l.period_id} and kind='Opening' and status<>'Reversed' order by created_at`;
   const existingLines=existingJ.length?await tx`select ln.account_code,ln.debit,ln.credit from erp_private.ledger_lines ln where ln.journal_id=any(${tx.array(existingJ.map((x:any)=>x.journal_id))}::uuid[]) and ln.account_code is not null`:[];
   const variance=existingJ.length?openingVariance(prop.lines,existingLines):[];
-  const base={ok:true,source_period_id:src.period_id,lines:prop.lines,total_debit:prop.total_debit,total_credit:prop.total_credit,profit_moved_to_retained:prop.profit_moved,retained_account:prop.retained_account,existing_opening:existingJ.map((x:any)=>({journal_id:x.journal_id,status:x.status,reference:x.reference})),variance};
+  const base={ok:true,source_period_id:src.period_id,source_ends_on:day(src.ends_on),source_closed:src.status==='Closed',lines:prop.lines,total_debit:prop.total_debit,total_credit:prop.total_credit,profit_moved_to_retained:prop.profit_moved,retained_account:prop.retained_account,existing_opening:existingJ.map((x:any)=>({journal_id:x.journal_id,status:x.status,reference:x.reference})),variance};
   if(p.mode!=='save')return {...base,saved:false};
   if(existingJ.length)fail(409,'An opening journal already exists for this year. Compare it with the proposal (differences are listed) and correct it through the opening journal steps.');
   if(p.confirm_proposal!==true)fail(400,'Confirm that these closing balances are the ones to carry forward.');
-  const items=normaliseLines(prop.lines,accounts,{allowUnmapped:true,opening:true,entityType:l.entity_type});
+  const items=normaliseLines(src.status==='Closed'?prop.lines.map((x:any)=>({...x,source_status:'Confirmed',source_reference:`Approved closing of the year to ${day(src.ends_on)}`})):prop.lines,accounts,{allowUnmapped:true,opening:true,entityType:l.entity_type});
   for(const code of [...new Set(items.filter((x:any)=>x.account_code).map((x:any)=>String(x.account_code)))]){
    let ok:any=await openingAccountApproved(tx,a,project.client_id,code,day(l.starts_on));
    if(!ok.ok&&ok.reason==='none'){
