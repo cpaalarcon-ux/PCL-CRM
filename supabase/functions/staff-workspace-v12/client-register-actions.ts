@@ -1,5 +1,7 @@
 // One page of the Client Register for Managers and Partners. The database function runs as the signed-in person, so row-level security still applies.
 import {fail,uuid,text} from './validation.mjs';
+import {workList} from './work-list-rules.mjs';
+import {staffTags} from './project-register-actions.ts';
 const ONE=(v:any,allowed:string[],label:string)=>{if(v===undefined||v===null||v==='')return null;const s=String(v);if(!allowed.includes(s))fail(400,`${label} is not recognised.`);return s;};
 // The extra facts on each client card: KRA notices near their deadline, files waiting in Incoming review and unbilled work in progress.
 // The database applies the visibility rules; this only checks the role and the size of the request.
@@ -45,14 +47,23 @@ export async function clientRegisterAction(tx:any,a:any,p:any){
   if(!client)fail(404,'This client is not available in your workspace.');
   return {client};
  }
- const size=[25,50,100].includes(Number(p.page_size))?Number(p.page_size):25,page=Math.max(0,Math.min(1000,Math.trunc(Number(p.page)||0)));
+ const list=workList('clients',{view:p.view,export:p.export},'all',25),size=[25,50,100].includes(Number(p.page_size))?Number(p.page_size):25,page=Math.max(0,Math.min(1000,Math.trunc(Number(p.page)||0)));
  const q=text(p.q||'',100,false).trim().replace(/[%_\\]/g,m=>'\\'+m);
  const days=p.deadline_days===undefined||p.deadline_days===null||p.deadline_days===''?null:Math.trunc(Number(p.deadline_days));
  if(days!==null&&!(days>=0&&days<=365))fail(400,'Next deadline must be between 0 and 365 days.');
  const sector=p.sector?text(p.sector,120,false).trim()||null:null;
- const readPage=(limit:number,offset:number)=>tx`select * from erp_private.client_register(${q},${p.firm_id?uuid(p.firm_id):null}::uuid,${sector},${ONE(p.service_status,['Active','Paused','Dormant'],'Client status')},${!!p.show_archived},${p.owner_staff_id?uuid(p.owner_staff_id):null}::uuid,${ONE(p.kyc,['complete','outstanding'],'KYC')},${ONE(p.tax,['verified','unverified'],'Tax profile')},${ONE(p.opening,['done','pending'],'Opening balance')},${ONE(p.projects,['none','some'],'Projects')},${days}::integer,${ONE(p.sort,['name','deadline','projects','overdue'],'Sort')||'name'},${limit},${offset})`;
- const rows=await readPage(size,page*size);
- const total=Number(rows[0]?.total??(page>0?(await readPage(1,0))[0]?.total:0)??0);
- const clients=new Map((await readRegisterClients(tx,rows.map((r:any)=>r.client_id))).map((client:any)=>[client.client_id,client]));
- return {total,page,page_size:size,pages:Math.max(1,Math.ceil(total/size)),rows:rows.map((r:any)=>{const {total:_t,...rest}=r;return {...rest,client:clients.get(r.client_id)};})};
+ // The views count inside the other filters, and the whole list is read once. Row access is the signed-in person's own.
+ const rows=await tx`with every as materialized (select w.*,row_number() over() place from erp_private.client_register(${q},${p.firm_id?uuid(p.firm_id):null}::uuid,${sector},${ONE(p.service_status,['Active','Paused','Dormant'],'Client status')},${!!p.show_archived},${p.owner_staff_id?uuid(p.owner_staff_id):null}::uuid,${ONE(p.kyc,['complete','outstanding'],'KYC')},${ONE(p.tax,['verified','unverified'],'Tax profile')},${ONE(p.opening,['done','pending'],'Opening balance')},${ONE(p.projects,['none','some'],'Projects')},${days}::integer,${ONE(p.sort,['name','deadline','projects','overdue'],'Sort')||'name'},20000,0) w),
+   counted as (select count(*)::int "all",count(*) filter(where overdue_tasks>0)::int overdue,count(*) filter(where not kyc_complete)::int kyc,count(*) filter(where not tax_verified)::int tax,count(*) filter(where not opening_done)::int opening,count(*) filter(where active_projects=0)::int no_project from every)
+  select page.*,to_jsonb(counted) view_counts from counted left join lateral (select * from every g where case ${list.view} when 'overdue' then g.overdue_tasks>0 when 'kyc' then not g.kyc_complete when 'tax' then not g.tax_verified when 'opening' then not g.opening_done when 'no_project' then g.active_projects=0 else true end
+    order by g.place limit ${list.out?list.size:size} offset ${list.out?0:page*size}) page on true order by page.place`;
+ const counts=typeof rows[0].view_counts==='string'?JSON.parse(rows[0].view_counts):rows[0].view_counts,total=counts[list.view],found=rows.filter((r:any)=>r.client_id);
+ if(list.out){
+  const {workListFile,kenyaDay,tag}=await import('./work-list-export.ts'),ids=found.map((r:any)=>r.client_id);
+  const facts=new Map((ids.length?await tx`select c.client_id,c.company_name,c.kra_pin,c.primary_sector,c.legal_structure,c.owner_staff_id,erp_private.client_status_of(c.service_status,c.record_status) client_status from erp_private.clients c where c.client_id=any(${tx.array(ids)}::uuid[])`:[]).map((c:any)=>[c.client_id,c])),names=await staffTags(tx,[...facts.values()].map((c:any)=>c.owner_staff_id));
+  return {file:await workListFile(tx,a,'clients',found.map((r:any)=>{const c:any=facts.get(r.client_id)||{};return {...r,...c,manager:tag(names.get(c.owner_staff_id)),next_deadline:kenyaDay(r.next_deadline),kyc:r.kyc_complete?'Complete':'Outstanding',tax:r.tax_verified?'Verified':'Not verified',opening:r.opening_done?'Done':'Pending'};}),
+   ['View: '+list.view.replaceAll('_',' '),p.service_status?'Status: '+p.service_status:'',sector?'Sector: '+sector:'',p.q?'Search: '+p.q:''])};
+ }
+ const clients=new Map((await readRegisterClients(tx,found.map((r:any)=>r.client_id))).map((client:any)=>[client.client_id,client]));
+ return {total,view_counts:counts,page,page_size:size,pages:Math.max(1,Math.ceil(total/size)),rows:found.map((r:any)=>{const {total:_t,view_counts:_v,place:_p,...rest}=r;return {...rest,client:clients.get(r.client_id)};})};
 }

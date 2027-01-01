@@ -1,7 +1,7 @@
 // Client Register for Managers and Partners: the query, the toolbar, the pager and the extra figures on each card.
 // The server returns one page at a time (erp_private.client_register); this file only builds the request and the screen pieces.
-export const DEFAULT_QUERY=()=>({q:'',service:'',owner:'',sector:'',kyc:'',tax:'',opening:'',projects:'',deadline:'',sort:'name',size:25,page:0,archived:false});
-export const queryToRequest=(q,firm)=>({action:'client_register_page',q:q.q||'',firm_id:firm||null,sector:q.sector||null,service_status:q.service||null,owner_staff_id:q.owner||null,kyc:q.kyc||null,tax:q.tax||null,opening:q.opening||null,projects:q.projects||null,deadline_days:q.deadline===''||q.deadline==null?null:Number(q.deadline),sort:q.sort||'name',page_size:q.size||25,page:q.page||0,show_archived:!!q.archived});
+export const DEFAULT_QUERY=()=>({q:'',service:'',owner:'',sector:'',kyc:'',tax:'',opening:'',projects:'',deadline:'',sort:'name',size:25,page:0,archived:false,view:'all'});
+export const queryToRequest=(q,firm)=>({action:'client_register_page',q:q.q||'',firm_id:firm||null,sector:q.sector||null,service_status:q.service||null,owner_staff_id:q.owner||null,kyc:q.kyc||null,tax:q.tax||null,opening:q.opening||null,projects:q.projects||null,deadline_days:q.deadline===''||q.deadline==null?null:Number(q.deadline),sort:q.sort||'name',page_size:q.size||25,page:q.page||0,show_archived:!!q.archived,view:q.view||'all'});
 export const filterCount=q=>['service','owner','sector','kyc','tax','opening','projects','deadline'].filter(k=>q[k]!==''&&q[k]!=null).length+(q.q?1:0)+(q.archived?1:0);
 const pick=(key,label,list,cur,esc)=>`<label>${esc(label)} <select data-creg="${key}"><option value=""${cur===''?' selected':''}>All</option>${list.map(([v,t])=>`<option value="${esc(v)}"${String(cur)===String(v)?' selected':''}>${esc(t)}</option>`).join('')}</select></label>`;
 export function toolbar(q,{sectors=[],owners=[]},esc){

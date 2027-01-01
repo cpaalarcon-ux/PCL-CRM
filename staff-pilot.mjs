@@ -58,6 +58,7 @@ import {foldInstructions,bindPanels} from './staff-page-tidy.mjs?v=20261227-tidy
 import {nameAndNumber} from './staff-numbers.mjs';
 import {createWorkPageUI} from './staff-work-page.mjs?v=20261227-work-v1&esc=1';
 import {createEscalationsUI} from './staff-escalations.mjs?v=1';
+import {createListKit,workFromAddress} from './staff-list-controls.mjs?v=1';
 import {stageLabel} from './staff-procedure-stage.mjs';
 import {createWorkCalendar} from './staff-work-calendar.mjs?v=20270401-r1';
 import {heldAfterSave,showHeldWork} from './staff-held-work.mjs';
@@ -245,7 +246,7 @@ async function loadNow({waitForPresence=false,workspaceModules=[],backendRelease
  const initialDocuments=!previous&&!route.front&&pagedDocuments(route)?startDocumentPage(documentPageParameters(route)):null;
  const initialLead=!previous&&!route.front&&route.view==='leads'&&(!requestedTab||requestedTab==='Inbox')&&landingLeadAccess
   ?startLeadPage({page:0,stage:'Inbox',query:'',firmId:firm||null}):null;
- const initialClients=!previous&&route.view==='clients'&&!route.front&&['PARTNER','MANAGER'].includes(landingRoleHint)
+ const initialClients=!previous&&route.view==='clients'&&!route.front&&!/[#&]list=/.test(location.hash)&&['PARTNER','MANAGER'].includes(landingRoleHint)
   ?startClientPage():null;
  const financePlan=route.front||/[#&]list=/.test(location.hash)?null:initialFinancePagePlan({previous,financeAccess:landingFinanceAccess,route,tab:requestedTab||suite.tabOf('finance')[0],firmId:firm});
  const initialFinance=financePlan?startFinanceInvoicePage(financePlan):null;
@@ -697,6 +698,8 @@ function startClientPage(){
  void read.catch(()=>{});
  return {key,read};
 }
+// The same views, saved views and Excel file as the other lists. The register keeps its own filters and pages.
+const clientKit=createListKit({list:'clients',esc,document,person:()=>data.me.staff_id,modal,form:(...a)=>form(...a),notice,get:()=>({...clientQuery,archived:clientQuery.archived?'true':''}),set:change=>{clientQuery={...clientQuery,...change,page:0};clientQuery.archived=clientQuery.archived===true||clientQuery.archived==='true';clientPage=null;render();},move:()=>{},exportFile:()=>request({...queryToRequest(clientQuery,firm),export:true})});
 async function fetchClientPage(initial=null){
  if(clientPageLoading)return;clientPageLoading=true;const snap=JSON.stringify([clientQuery,firm]),workspace=data;
  let page;
@@ -778,6 +781,7 @@ function clients(){
  });
  const counts=stateCounts(cards.map(x=>({status:isLeader()?cardStatus(x.progress,{flags:x.flags,meta:x.row,wr:x.wr}):{key:'all'},incomplete:x.wr?x.wr.progress.pct<100:undefined})));
  const body=cards.map(x=>x.card).join('');
+ saveListLocation(leaderView?clientKit.address():'');
  const layout=loadViewMode(globalThis.localStorage,'clients')==='cards'?'cards':'list';
  const total=leaderView?clientPage?.total:rows.length;
  return assistantLockBanner(data,esc)+`<div class="card client-workspace">
@@ -789,10 +793,10 @@ function clients(){
      <div class="actions">${structureFilter(structureRows(data),esc)}</div>
      ${leaderView?registerBar(clientQuery,{sectors:(data.sectors||[]).map(x=>x.name),owners:data.staff.filter(x=>['MANAGER','PARTNER'].includes(x.category_code)&&x.access_status!=='Inactive')},esc):''}
     </details>
-    ${leaderView?chipRow(counts,clientStateFilter,esc):''}
+    ${leaderView?clientKit.views(clientPage?.view_counts)+clientKit.tools({sort:false})+chipRow(counts,clientStateFilter,esc):''}
     <div class="client-grid">${body}</div>
     ${leaderView&&!clientPage?'<p class="muted" role="status">Loading clients…</p>':''}${leaderView&&clientPage?.error?`<p class="info">${esc(clientPage.error)}</p>`:''}${!rows.length&&(!leaderView||(clientPage&&!clientPage.error))?empty(leaderView?'No clients match these filters.':'No accessible clients yet. Your Manager can add incomplete existing profiles and complete the missing information later.'):''}
-    ${leaderView?registerPager(clientPage,esc):''}
+    ${leaderView?registerPager(clientPage,esc)+(clientPage?.total?`<div class="actions list-pages">${clientKit.exportButton()}</div>`:''):''}
    </div>
   </div>
  </div>`;
@@ -1829,7 +1833,7 @@ function saveTaxLocation(state){
 // The filters of the open Finance list are part of the address, so a refresh or a shared link shows the same list. Search words are left out.
 function readListLocation(){return new URLSearchParams(String(activeWorkspaceHash||location.hash).slice(1)).get('list')||'';}
 function saveListLocation(text){
- if(!activeWorkspaceHash||!['finance','projects'].includes(view)||currentRoute().id||currentRoute().record||currentRoute().front)return;
+ if(!activeWorkspaceHash||!['finance','projects','clients'].includes(view)||currentRoute().id||currentRoute().record||currentRoute().front)return;
  const params=new URLSearchParams(activeWorkspaceHash.slice(1));
  if((params.get('list')||'')===text)return;
  if(text)params.set('list',text);else params.delete('list');
@@ -2080,6 +2084,7 @@ function applyWorkspaceRoute({hash=activeWorkspaceHash??location.hash,tab,period
  view=route.view;missingProject=false;
  const addressTab=new URLSearchParams(String(hash).replace(/^#/,'')).get('tab')||'';
  if(addressTab&&view==='projects'&&!route.id)workPage.setTab(addressTab,true);else if(addressTab&&view==='staff')staffTab=addressTab;else if(view==='clients')clientsPage=['register','tools','proposals'].includes(addressTab)?addressTab:'register';else if(view==='leads'){if(changed&&addressTab)leads?.setStage(addressTab);}else if(view==='time'){timePage=!hasFront(view,data.me.category_code)?'all':['My time','Staff attendance'].includes(addressTab)?addressTab:'hr';if(addressTab&&timePage!=='My time'&&timePage!=='Staff attendance')suite?.setTab?.(view,addressTab);}else if(addressTab&&view!=='clientfile'&&view!=='documents')suite?.setTab?.(view,addressTab);
+ if(view==='clients'&&clientsPage==='register'&&changed){const kept=workFromAddress('clients',readListLocation());if(kept){clientQuery={...DEFAULT_QUERY(),...kept,archived:kept.archived==='true'};clientPage=null;}}
  selectedTask=view==='task'?route.id:'';
  if(view==='clientfile'){
   if(clientProfileRequest?.id!==route.id)clientProfileRequest=null;

@@ -29,3 +29,12 @@ BEGIN
   EXECUTE replace(d,'LIMIT 200','LIMIT 20000');
  END LOOP;
 END $patch$;
+
+-- The client register answered at most 100 clients at a time, so its views, counts and Excel file could not cover all of them. Row access is unchanged.
+DO $patch$
+DECLARE d text:=pg_get_functiondef('erp_private.client_register(text,uuid,text,text,boolean,uuid,text,text,text,text,integer,text,integer,integer)'::regprocedure);
+ lim text:='LEAST(COALESCE(p_limit,25),100)';
+BEGIN
+ IF length(d)-length(replace(d,lim,''))<>length(lim) THEN RAISE EXCEPTION 'client_register has an unexpected shape; the row limit was not opened.'; END IF;
+ EXECUTE replace(d,lim,'LEAST(COALESCE(p_limit,25),20000)');
+END $patch$;

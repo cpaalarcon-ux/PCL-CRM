@@ -6,9 +6,11 @@ export const WORK_VIEWS=Object.freeze({
  tasks:['all','overdue','week','not_started','in_progress','waiting','blocked','in_review'],
  stage:['all','late','overdue'],
  escalations:['all','decision','late','action','urgent'],
+ clients:['all','overdue','kyc','tax','opening','no_project'],
+ kra:['all','open','overdue','week','flagged','missing','responded','closed','cancelled'],
 });
 export const WORK_SORTS=Object.freeze({
- projects:['client','due','overdue','newest'],tasks:['due','client','newest'],stage:['waiting','due','client'],escalations:['answer','newest','client'],
+ projects:['client','due','overdue','newest'],tasks:['due','client','newest'],stage:['waiting','due','client'],escalations:['answer','newest','client'],clients:['name','deadline','projects','overdue'],kra:['deadline','newest','client'],
 });
 export const WORK_SIZES=Object.freeze([25,50,100]),WORK_EXPORT_LIMIT=20000;
 // The first sort of each list is the order it always had.

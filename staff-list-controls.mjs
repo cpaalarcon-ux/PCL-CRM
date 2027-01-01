@@ -98,11 +98,17 @@ export const WORK_LISTS=Object.freeze({
   sorts:[['due','Earliest due date'],['newest','Latest due date'],CLIENT_LAST]},
  stage:{what:'tasks',start:{view:'all',sort:'waiting',size:50},filters:[],views:[['all','All'],['late','Waiting too long'],['overdue','Overdue']],sorts:[['waiting','Waiting longest'],['due','Earliest due date'],CLIENT_LAST]},
  escalations:{what:'escalations',start:{view:'all',sort:'answer',size:50},filters:[],views:[['all','All open'],['decision','Waiting for a decision'],['late','Answer is late'],['action','Action under way'],['urgent','Urgent']],sorts:[['answer','Answer needed first'],['newest','Newest first'],CLIENT_LAST]},
+ clients:{what:'clients',start:{view:'all',sort:'name',size:25},filters:['service','owner','sector','kyc','tax','opening','projects','deadline','archived'],
+  views:[['all','All'],['overdue','Overdue work'],['kyc','KYC outstanding'],['tax','Tax profile not verified'],['opening','Opening balance pending'],['no_project','No active project']],
+  sorts:[['name','Name'],['deadline','Next deadline'],['projects','Most active projects'],['overdue','Most overdue tasks']]},
+ kra:{what:'notices',start:{view:'all',sort:'deadline',size:50},filters:['tax_head'],
+  views:[['all','All'],['open','Open'],['overdue','Deadline passed'],['week','Due in 7 days'],['flagged','With a flag'],['missing','Documents missing'],['responded','Responded'],['closed','Closed'],['cancelled','Cancelled']],
+  sorts:[['deadline','Earliest deadline'],['newest','Newest notice'],CLIENT_LAST]},
 });
 const option=(options,v,other)=>options.some(x=>x[0]===v)?v:other;
 export function cleanWork(list,raw={}){
  const c=WORK_LISTS[list],size=Number(raw.size);
- return {view:option(c.views,raw.view,c.start.view),sort:option(c.sorts,raw.sort,c.start.sort),size:SIZES.includes(size)?size:c.start.size,...Object.fromEntries(c.filters.map(k=>[k,/^[\w-]{0,60}$/.test(String(raw[k]||''))?String(raw[k]||''):'']))};
+ return {view:option(c.views,raw.view,c.start.view),sort:option(c.sorts,raw.sort,c.start.sort),size:SIZES.includes(size)?size:c.start.size,...Object.fromEntries(c.filters.map(k=>[k,/^[^|<>]{0,120}$/.test(String(raw[k]||''))?String(raw[k]||''):'']))};
 }
 export const workAddress=(list,f)=>{const base=cleanWork(list),parts=Object.entries(cleanWork(list,f)).filter(([k,v])=>v!==base[k]).map(([k,v])=>`${k}:${v}`);return parts.length?[list,...parts].join('|'):'';};
 export function workFromAddress(list,text){const [name,...parts]=String(text||'').split('|');return name===list?cleanWork(list,Object.fromEntries(parts.map(p=>[p.slice(0,p.indexOf(':')),p.slice(p.indexOf(':')+1)]))):null;}
@@ -118,14 +124,15 @@ export function createListKit({list,esc=plain,document:doc=globalThis.document,s
  const now=()=>cleanWork(list,get()),same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
  const views=(counts,hide=[])=>`<div class="list-views" role="group" aria-label="Quick views">${c.views.filter(([k])=>!hide.includes(k)).map(([k,l])=>`<button type="button" data-lk="view" data-list="${list}" data-id="${k}" aria-pressed="${k===get().view}">${esc(counts?`${l} (${number(counts[k])})`:l)}</button>`).join('')}</div>`;
  const choose=(name,label,options,value)=>`<label>${esc(label)}<select data-lk-pick="${name}" data-list="${list}">${options.map(([v,t])=>`<option value="${esc(v)}"${String(v)===String(value)?' selected':''}>${esc(t)}</option>`).join('')}</select></label>`;
- function tools(){
+ function tools({sort=true}={}){
   const all=saved(),f=now(),on=all.find(x=>same(x.filters,f))?.name||'',start=cleanWork(list);
-  return `<div class="list-filters" role="group" aria-label="Order and saved views">${choose('sort','Order',c.sorts,get().sort)}${all.length?choose('saved','My views',[['','Choose a view'],...all.map(x=>[x.name,x.name])],on):''}${same({...f,size:start.size},start)?'':`<button type="button" data-lk="save" data-list="${list}">Save this view</button>`}</div>`;
+  return `<div class="list-filters" role="group" aria-label="Order and saved views">${sort?choose('sort','Order',c.sorts,get().sort):''}${all.length?choose('saved','My views',[['','Choose a view'],...all.map(x=>[x.name,x.name])],on):''}${same({...f,size:start.size},start)?'':`<button type="button" data-lk="save" data-list="${list}">Save this view</button>`}</div>`;
  }
  function pages({offset,total,shown}){
   const size=get().size,b=(to,label,ok)=>`<button type="button" data-lk="move" data-list="${list}" data-id="${to}"${ok?'':' disabled'}>${label}</button>`;
-  return total?`<div class="actions list-pages" role="navigation" aria-label="Pages"><span>${offset+1} to ${offset+shown} of ${number(total)} ${c.what}</span>${total>shown?b(Math.max(0,offset-size),'Previous',offset>0)+b(offset+size,'Next',offset+shown<total):''}${choose('size','Rows per page',SIZES.map(n=>[n,n]),size)}<button type="button" data-lk="export" data-list="${list}">Export to Excel</button></div>`:'';
+  return total?`<div class="actions list-pages" role="navigation" aria-label="Pages"><span>${offset+1} to ${offset+shown} of ${number(total)} ${c.what}</span>${total>shown?b(Math.max(0,offset-size),'Previous',offset>0)+b(offset+size,'Next',offset+shown<total):''}${choose('size','Rows per page',SIZES.map(n=>[n,n]),size)}${exportButton()}</div>`:'';
  }
+ const exportButton=()=>`<button type="button" data-lk="export" data-list="${list}">Export to Excel</button>`;
  function save(){
   const all=saved(),f=now();
   modal('Save this view',form(`<label class="full">Name of the view *<input name="name" required maxlength="60"></label><p class="info full">The view keeps your filters and order on this device. Search words are not kept. Saving with a name you already use replaces that view.</p>${all.length?`<label class="full">Remove a saved view<select name="remove"><option value="">Keep them all</option>${all.map(x=>`<option>${esc(x.name)}</option>`).join('')}</select></label>`:''}`,'Save view'),
@@ -141,5 +148,5 @@ export function createListKit({list,esc=plain,document:doc=globalThis.document,s
   if(s.dataset.lkPick==='saved'){const v=saved().find(x=>x.name===s.value);if(v)set({...v.filters});}
   else set({[s.dataset.lkPick]:s.dataset.lkPick==='size'?Number(s.value):s.value});
  });
- return {views,tools,pages,now,start:()=>cleanWork(list),address:()=>workAddress(list,get())};
+ return {views,tools,pages,exportButton,now,start:()=>cleanWork(list),address:()=>workAddress(list,get())};
 }
