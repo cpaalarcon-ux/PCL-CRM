@@ -172,7 +172,7 @@ test('wiring: read-only actions, rights, access area, page and cache keys; intak
  assert.ok(!row.roles.includes('ADMIN'));assert.ok(row.roles.includes('INTERN')||row.roles.includes('ASSISTANT'));
  assert.equal(areaForStaffAction('tax_area_read'),'projects');assert.equal(areaForStaffAction('tax_calendar_read'),'projects');
  assert.equal(rd('staff-action-rights.mjs'),rd('supabase/functions/staff-workspace-v12/staff-action-rights.mjs'));
- const su=rd('staff-suite.mjs');assert.match(su,/staff-tax-area\.mjs\?v=20261217-taxarea-v\d+/);assert.match(su,/taxArea\?\.shell\(areaClient,ctx\.readTaxLocation\?\.\(\)\)/);assert.match(su,/void taxArea\.paint\(\)/);
+ const su=rd('staff-suite.mjs');assert.match(su,/staff-tax-area\.mjs\?v=20261217-taxarea-v\d+/);assert.match(su,/taxArea\?\.shell\(areaClient,ctx\.readTaxLocation\?\.\(\),/);assert.match(su,/void taxArea\.paint\(\)/);
  assert.match(rd('staff-pilot.mjs'),/staff-suite\.mjs\?v=20261119-fixes-v1[^']*&taxarea=20261217-v\d+'/);assert.match(rd('staff-pilot.html'),/taxarea=\d+/);assert.match(rd('staff-pilot-auth.js'),/taxarea=\d+/);
  for(const f of ['tax-area-actions.ts','tax-area-rules.mjs'])assert.doesNotMatch(rd('supabase/functions/staff-workspace-v12/'+f),/tax_import_core|kra_csv|crosswalk/,'no intake logic is touched or compared');
  assert.doesNotMatch(rd('staff-tax-area.mjs'),/pre-?filled|Difference/i,'no KRA pre-filled comparison anywhere');

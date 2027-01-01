@@ -5,6 +5,7 @@
 // touch data intake (Excel imports, direct entry, the credit register). Access follows the client and project access rules.
 import {choice,fail,uuid} from './validation.mjs';
 import {one} from './suite-actions.ts';
+import {scheduledYear} from './project-register-rules.mjs';
 import {PENALTY_SOURCE,PENALTY_HEADS} from './tax-tb-rules.mjs';
 import {PERIOD_STATES,ITAX_TABS,financialYear,obligationRegister,periodList,pageReturnPeriods,areaSummary,complianceCalendarPage,iso} from './tax-area-rules.mjs';
 
@@ -46,7 +47,13 @@ export async function taxAreaAction(tx:any,a:any,p:any):Promise<any>{
   const c=one(await tx`select client_id,company_name,trading_name,kra_pin,legal_entity_type,year_end_month,year_end_day from erp_private.clients
    where client_id=${cid} and deleted_at is null and erp_private.client_allowed(client_id)`);
   const ledgerYears=await tx`select period_id,project_id,starts_on,ends_on,erp_private.project_allowed(project_id) allowed from erp_private.ledger_periods where client_id=${cid} order by starts_on desc`;
-  const endYear=p.year==null||p.year===''?null:Number(p.year);
+  let endYear=p.year==null||p.year===''?null:Number(p.year);
+  // Opened from a project without a year: use that project's own year, but only for a project of this client that the person may open.
+  if(endYear===null&&p.project_id){
+   const schedule=(await tx`select s.starts_on,s.ends_on from erp_private.projects p join erp_private.project_schedules s on s.project_id=p.project_id and s.deleted_at is null
+    where p.project_id=${uuid(p.project_id)} and p.client_id=${cid} and p.deleted_at is null and erp_private.project_allowed(p.project_id)`)[0];
+   endYear=scheduledYear(c,schedule,today);
+  }
   if(endYear!==null&&!(Number.isInteger(endYear)&&endYear>=2020&&endYear<=2100))fail(400,'Choose a financial year between 2020 and 2100.');
   const fy=financialYear({yearEndMonth:c.year_end_month,yearEndDay:c.year_end_day,ledgerYears,onDate:today,endYear});
   const profile=forPane('Profile & obligations')?(await tx`select profile_id,entity_type,residency,regime,status,effective_from,effective_to from erp_private.client_tax_profiles

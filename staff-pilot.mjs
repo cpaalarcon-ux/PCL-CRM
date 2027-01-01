@@ -46,6 +46,7 @@ import {createEtimsWeekUI} from './staff-etims-week.mjs?v=20270301-v3';
 import {createImprovementUI} from './staff-improvements.mjs?v=20261119-drafts2-v1&dates=1&nostock=20261211&itax=1&returns=1&addr=1&onb=20261209-onb&screen=20261211-v1&team=20261212-v2&bulk=20261126-v1&names=20261127-v1&min=20261127-v1&screen=20261127-v1&ready=20261127-v1&charts=20261128-v1&letters=20261128-v1&ops=20261128-v1&run=20261128-v3&batch=20261128-v1&accept=20261128-v1&glance=20261130-v5&setup=20261130-v2&clientqueue=20261130-v1&subopt=20261130-v2&listtransfer=2&setupassignments=1&intake=1&activity-review=1&readiness=1&monthly-tax=1&self-approval=1&provisional=1&onboarding-match=1&track=1&groups=1&itaxarea=1&stock=1&approval-evidence=1';
 import {createProcedureUI} from './staff-procedures.mjs?v=20261121-folder-v1&oi=20270227&contacts=1&pf=1&esc=1';
 import {workspaceRoute,taskWorkspace} from './staff-task-workspace.mjs?v=20261119-nav-v1&rev=20261119-2904&single=20261125-v1&tax=1&codes=1&more=1&etims=2&esc=1';
+import {createLatestClick} from './staff-latest-click.mjs?v=20270501-v1';
 import {workspaceContext,workspaceRecordMatches,workspaceScopeHash,switchesWorkspaceSection} from './staff-workspace-navigation.mjs?v=20261125-v1&tax=1';
 import {returnLabel,chooseReturn,createReturnStore,safeReturnHash} from './staff-return-state.mjs?v=20261119-nav-v1';
 import {clientProfile} from './staff-client-profile.mjs?v=20261121-und-v1&rev=20261119-nav&vault=20261122-v1&fold=20261125-v1&status=20261127-v1&glance=20261130-v5&vault=20261130-v1&tabs5=1&itax=1&returns=1&addr=1';
@@ -79,10 +80,10 @@ import {createStaffSession,watchStaffActivity} from './staff-session.mjs?v=20261
 import {pendingTaxMonthsHtml} from './staff-obligation-check.mjs?v=20261214-monthly-tax';
 import {staffReadRequestUrl} from './staff-read-routing.mjs?v=20261124-mumbai-v1';
 import {watchSetupLinks,setupExpiryText} from './staff-setup-links.mjs';
-import {createWorkspaceUI} from './staff-workspace-v6.mjs?v=20261119-drafts2-v1&rev=20261119-2906&workload=20261122-v1&bulk=20261122-v1&team=20261212-v2&fold=20261125-v1&single=20261125-v1&hours=20261126-v2&status=20261127-v1&monthwork=2&workpage=1&transaction-import=1&itax-purchases=1&prior-period=5&credit-note-review=1&wn=1&intake=1&activity-defaults=1&people=1&monthly-tax=1&work=20270201&etims=1&typed=1&letters=1&pf=1&kl=1&esc=1&imp=20270410&exceptions=3&fy=1&years=1';
+import {createWorkspaceUI} from './staff-workspace-v6.mjs?v=20261119-drafts2-v1&rev=20261119-2906&workload=20261122-v1&bulk=20261122-v1&team=20261212-v2&fold=20261125-v1&single=20261125-v1&hours=20261126-v2&status=20261127-v1&monthwork=2&workpage=1&transaction-import=1&itax-purchases=1&prior-period=5&credit-note-review=1&wn=1&intake=1&activity-defaults=1&people=1&monthly-tax=1&work=20270201&etims=1&typed=1&letters=1&pf=1&kl=1&esc=1&imp=20270410&exceptions=3&fy=1&years=1&projyear=1';
 import {globalMessenger,bindGlobalMessenger,releaseGlobalMessenger} from './staff-global-messenger.mjs';
 import {postMessengerFile} from './staff-messenger-upload.mjs?v=20261119-workspace';
-import {createSuiteUI} from './staff-suite.mjs?v=20261119-fixes-v1&rev=20261119-legal&access=20261119-2906&wf=20261206-invoice-review&cn=20261207-credit-notes&sr=1&rs=20261208-reset&bf=20261210-starter-proposals&review=20261122-v1&bulk=20261122-v1&imp=20261124-v1&fold=20261125-v1&single=20261125-v1&oi=20270227&followups=1&status=20261127-v1&vault=20261130-v1&prior=20261127-v1&retention=2&team=1&guides=2&ownerpin=1&disc=1&costs=1&credit-claim=1&letter=1&nav=20261211-related&calm=1&codes=1&finance-records=1&comms=20261215-v1&invoice-summary=20261217-v1&vatapp=1&carry=1&lines=20261227&accounts=1&office=1&work=20270201&annual=1&review-tabs=1&settings-groups=1&front=20261228&letters=2&social=2&refs=1&faults=1&petty=1&pf=1&kl=1&map=20270410&taxarea=20261217-v13';
+import {createSuiteUI} from './staff-suite.mjs?v=20261119-fixes-v1&rev=20261119-legal&access=20261119-2906&wf=20261206-invoice-review&cn=20261207-credit-notes&sr=1&rs=20261208-reset&bf=20261210-starter-proposals&review=20261122-v1&bulk=20261122-v1&imp=20261124-v1&fold=20261125-v1&single=20261125-v1&oi=20270227&followups=1&status=20261127-v1&vault=20261130-v1&prior=20261127-v1&retention=2&team=1&guides=2&ownerpin=1&disc=1&costs=1&credit-claim=1&letter=1&nav=20261211-related&calm=1&codes=1&finance-records=1&comms=20261215-v1&invoice-summary=20261217-v1&vatapp=1&carry=1&lines=20261227&accounts=1&office=1&work=20270201&annual=1&review-tabs=1&settings-groups=1&front=20261228&letters=2&social=2&refs=1&faults=1&petty=1&pf=1&kl=1&map=20270410&taxarea=20261217-v14';
 import {createWorkQueueUI} from './staff-work-queue.mjs?v=20261119-draft-v1&rev=20261119-2903';
 import {ask,createDraftUI,applyFields,TAX_ASIDE_PREFIX} from './staff-drafts.mjs?v=20261119-drafts2-v1&rev=20261119-2905&single=20261125-v1';
 import {createToolPages,plainPlace} from './staff-tool-pages.mjs?v=1';
@@ -127,7 +128,7 @@ const scheduleThrough=s=>{const start=String(s?.starts_on||today()).slice(0,10),
 const shortDate=v=>v?new Intl.DateTimeFormat('en-GB',{timeZone:'Africa/Nairobi',day:'numeric',month:'short',year:'numeric'}).format(new Date(v)):'No date';
 const badge=v=>`<span class="badge ${['Completed','Active','Closed','Posted','Issued','Paid','Received'].includes(v)?'good':['Void','Reversed','Cancelled'].includes(v)?'bad':['Blocked','Inactive','Pending client documents'].includes(v)?'red':['In Review','Waiting on client','Paused','Pending setup','Approved for testing','Awaiting client approval','Pending supervisor review','Submitted','Checked'].includes(v)?'warn':''}">${esc(v)}</span>`;
 const options=(items,value,blank='Choose…')=>`<option value="">${esc(blank)}</option>`+items.map(x=>{let [v,l]=Array.isArray(x)?x:[x,x];return `<option value="${esc(v)}"${String(v)===String(value)?' selected':''}>${esc(l)}</option>`;}).join('');
-let lastRoute=null,activeWorkspaceHash=null,activeWorkspaceEntry=0,workspaceSwitchPending=false,accessBlocked=false;
+let lastRoute=null,activeWorkspaceHash=null,activeWorkspaceEntry=0,workspaceSwitchPending=false,workspaceGoing='',accessBlocked=false;
 function notice(message,error=false){$('#notice').textContent=message;$('#notice').className=error?'error':'';}
 function signedOut(message=''){session.end(message);}
 function showSignedOut(message=''){accessBlocked=false;if(typeof explicitSectionUse!=='undefined'){explicitSectionUse.clear();sectionLoadedAt.clear();}document.querySelector('#workspaceAccessLock')?.remove();$('#editor').style.visibility='';$('#editor').inert=false;drafts?.detach();drafts?.clearAsides();activeWorkspaceHash=null;lastRoute=null;documentPage=null;documentPageIndex=0;documentQuery='';documentScopeKey='';landingRoleHint=null;landingLeadAccess=false;landingFinanceAccess=false;if(typeof audit!=='undefined'){audit=null;auditActor=null;leads?.reset?.();leads=null;}if(typeof teamUI!=='undefined'){teamUI?.reset();teamUI=null;metricsUI=null;}clearWorkspaceTiming();timingTargets.clear();registerExtras.clear();clientProfileRequest=null;data=null;navFlags={forensic:false,mlro:false};forensicMenuAt=0;mlroMenuAt=0;navBadges={};navOpenFor='';navBadgeAt=0;cardFlags=new Map();cardWip=new Map();workReady=new Map();workReadyLoaded=false;workReadyFailed=false;cardFacts.key='';cardFacts.at=0;document.body.classList.remove('nav-open');presence?.clear();if(typeof bell!=='undefined')bell.paint();if(typeof holidaysUI!=='undefined'){holidaysUI?.reset();holidaysUI=null;}if(typeof suite!=='undefined')suite.chat?.clear();if(typeof messengerContext!=='undefined')releaseGlobalMessenger(messengerContext);document.body.classList.remove('workspace-active');$('#workspace').hidden=true;$('#signin').hidden=false;$('#account').replaceChildren();$('#content').replaceChildren();if($('#workspaceSearch'))$('#workspaceSearch').value='';if($('#workspaceSearchResults')){$('#workspaceSearchResults').replaceChildren();$('#workspaceSearchResults').hidden=true;}$('#editor').close();$('#editorBody').replaceChildren();if(message)notice(message,true);document.dispatchEvent(new CustomEvent('pcl-staff-session-ended',{detail:message}));}
@@ -1464,7 +1465,7 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button,a[d
  if(audit&&view==='audit'&&await audit.handle(b))return;
  if(b.hasAttribute('data-load-firm-holidays')){holidayRouteLoad=null;render();return;}
  if(b.hasAttribute('data-workspace-record')){
-  if(!e.metaKey&&!e.ctrlKey&&!e.altKey&&!e.shiftKey){e.preventDefault();await moveWorkspace(b.hash);}
+  if(!e.metaKey&&!e.ctrlKey&&!e.altKey&&!e.shiftKey){e.preventDefault();await latestClick.go(b.hash);}
   return;
  }
  if(b.dataset.openTask)navigateWorkspace('task',b.dataset.openTask);
@@ -1879,6 +1880,7 @@ function changeWorkspaceTab(tab,defaultTab){
  if(tab===defaultTab)params.delete('tab');else params.set('tab',tab);
  return moveWorkspace('#'+params,{tab,replace:true});
 }
+const latestClick=createLatestClick({busy:()=>workspaceSwitchPending,going:()=>workspaceGoing,move:(hash,options)=>moveWorkspace(hash,options)});
 async function moveWorkspace(hash,{fromHistory=false,tab,period,back=false,opener,reference,replace=false}={}){
  if(!data||accessBlocked)return false;
  if(workspaceSwitchPending){if(fromHistory)restoreWorkspaceAddress();return false;}
@@ -1899,9 +1901,10 @@ async function moveWorkspace(hash,{fromHistory=false,tab,period,back=false,opene
  const oldHash=activeWorkspaceHash,account=data.me.staff_id;
  const changed=hash!==oldHash,earlierError=$('#notice').className==='error'?$('#notice').textContent:'';
  if(!changed&&!tab&&!period&&!reference&&!$('#editor').open){render();if(to.record)await openRecordReference(to.record);return true;}
- workspaceSwitchPending=true;
+ workspaceSwitchPending=true;workspaceGoing=hash;let stayed=false;
  try{
   if(!await confirmWorkspaceSwitch(to)){
+   stayed=true;
    if(location.hash!==oldHash)restoreWorkspaceAddress();
    return false;
   }
@@ -2015,7 +2018,7 @@ async function moveWorkspace(hash,{fromHistory=false,tab,period,back=false,opene
   if(reference)await openCommunicationReference(reference);
   if(to.record)await openRecordReference(to.record);
   return true;
- }finally{workspaceSwitchPending=false;}
+ }finally{workspaceSwitchPending=false;workspaceGoing='';void latestClick.finished(stayed)?.catch(error=>notice(error.message,true));}
 }
 // Navigation step 6: the open tab is part of the page address (…&tab=…), so Back, refresh and a shared link open the same tab.
 // The address is replaced, not added to, so a tab change does not add a Back step. Default tabs are left out of the address.
@@ -2031,7 +2034,7 @@ function syncTabAddress(){
  activeWorkspaceHash='#'+p;writeWorkspaceAddress(activeWorkspaceHash,true,activeWorkspaceEntry);
 }
 function navigateWorkspace(next,id='',{tab,period,scope}={}){
- if(scope)return moveWorkspace(workspaceScopeHash(next,scope));
+ if(scope)return latestClick.go(workspaceScopeHash(next,scope));
  const key=id?(next==='task'?'task':next==='clientfile'?'client':'project'):'view';
  const params=new URLSearchParams(id?{[key]:id}:{view:next});
  let opener;
@@ -2044,7 +2047,7 @@ function navigateWorkspace(next,id='',{tab,period,scope}={}){
    if(!curDetail||next==='task'&&sameProject)opener={hash:origin,selector:openerSelector(next,id)};
   }
  }
- return moveWorkspace('#'+params,{tab,period,opener});
+ return latestClick.go('#'+params,{tab,period,opener});
 }
 function goBack(){
  const route=currentRoute();

@@ -310,7 +310,7 @@ export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOpti
  const kraLedger=createKraLedgerUI({request,esc,doc,canEnter:canKraLedger,onChange:()=>{if(tab===CLIENT&&itab==='KRA ledger')redraw();}});
  const clientReport=createClientTaxReportUI({request,esc,outputs:reportOutputs});
  const nowMonth=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi'}).format(new Date()).slice(0,7);
- let tab=CALENDAR,itab='Returns',clientId='',year='',month=nowMonth(),selected='',area=null,calendar=null;const forms=new Map();let pay=null,linkRow='',unlinkId='';let rep=null,rq={basis:'month',on:'',from:'',to:''};let alerts=null,sent=null,penaltyOpen=false;let inst=null,estimate='',picking=false;
+ let tab=CALENDAR,itab='Returns',clientId='',projectId='',year='',month=nowMonth(),selected='',area=null,calendar=null;const forms=new Map();let pay=null,linkRow='',unlinkId='';let rep=null,rq={basis:'month',on:'',from:'',to:''};let alerts=null,sent=null,penaltyOpen=false;let inst=null,estimate='',picking=false;
  let entryPage=0,calendarPage=0,calendarQuery='',calendarKey='',calendarPending=null,areaPending=null,bankPage=0,paymentReturnPage=0;
  const host=()=>doc?.querySelector?.('#taxAreaCard');
  const LABELS={[CALENDAR]:'Calendar'};
@@ -320,7 +320,9 @@ export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOpti
  const saveRoute=()=>onRouteChange({tab,itab,clientId,year,month});
  const clearPaymentPages=()=>{bankPage=0;paymentReturnPage=0;pay=null;linkRow='';unlinkId='';};
  const paymentKey=()=>JSON.stringify([clientId,area?.financial_year.ends_on,bankPage,paymentReturnPage]);
- function shell(scopeClientId='',saved=null){
+ // Opened from a project with no year chosen, the area shows that project's own financial year. Nexus works the year out from the project's schedule.
+ function shell(scopeClientId='',saved=null,scopeProjectId=''){
+  if(scopeProjectId!==projectId){projectId=scopeProjectId;if(!saved)year='';if(!year){area=null;entryPage=0;selected='';clearPaymentPages();}}
   if(saved){
    const nextTab=areaTabs().includes(saved.tab)?saved.tab:scopeClientId?CLIENT:CALENDAR;
    const nextPane=ITAX_TABS.includes(saved.itab)?saved.itab:'Returns';
@@ -417,7 +419,7 @@ export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOpti
  }
  function showError(f,err){let p=f.querySelector('.error');if(!p){p=doc.createElement('p');p.className='error';p.setAttribute('role','alert');f.append(p);}p.textContent=err?.message||'That did not work.';}
  function fail(e){const h=host();if(h)h.innerHTML=`${tabBar('tab',areaTabs(),tab)}<p class="error" role="alert">${esc(e?.message||'The tax working area could not be loaded.')}</p>`;}
- const areaKey=()=>JSON.stringify([clientId,year,itab,entryPage]);
+ const areaKey=()=>JSON.stringify([clientId,projectId,year,itab,entryPage]);
  const calendarRequestKey=()=>JSON.stringify([month,calendarPage,calendarQuery,firm()]);
  async function paint(){
   if(!host())return;
@@ -441,7 +443,7 @@ export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOpti
    if(areaPending?.key===key)return;
    const pending={key};areaPending=pending;
    try{
-    const result=await request({action:'tax_area_read',client_id:clientId,pane:itab,...(['Returns','Ledger','Notices'].includes(itab)?{page:entryPage}:{}),...(year?{year:Number(year)}:{})});
+    const result=await request({action:'tax_area_read',client_id:clientId,pane:itab,...(['Returns','Ledger','Notices'].includes(itab)?{page:entryPage}:{}),...(year?{year:Number(year)}:projectId?{project_id:projectId}:{})});
     if(areaPending!==pending||areaKey()!==key)return;
     area=result;
     if(itab==='Returns'&&!findPeriod(selected)){

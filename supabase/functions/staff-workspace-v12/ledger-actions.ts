@@ -51,6 +51,8 @@ import {bankCloseChecks} from './bank-close.mjs';
 import {confirmPeriodImport} from './period-import-actions.ts';
 import {isPreparationParticipant,openingImportDecision} from './workflow-gate-rules.mjs';
 import {openingTbBlocks,OPENING_TB_MESSAGE} from './opening-tb-gate-rules.mjs';
+import {scheduledYear} from './project-register-rules.mjs';
+const nairobiDay=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi'}).format(new Date());
 // Partner decision 30 Nov 2026: a ledger-based service cannot post movements until the client's opening TB is posted.
 async function requireOpeningTb(tx:any,clientId:string,projectId:string,periodId:string,kind:string){
  const r=(await tx`select s.needs_opening_tb,c.opening_balance_status,exists(select 1 from erp_private.ledger_journals j where j.period_id=${periodId} and j.kind='Opening' and j.status='Posted') posted from erp_private.projects p join erp_private.clients c on c.client_id=p.client_id left join erp_private.services s on s.service_code=p.service_code where p.project_id=${projectId} and c.client_id=${clientId}`)[0];
@@ -415,7 +417,7 @@ export async function ledgerAction(tx:any,a:any,p:any,storage:any){
  }
  const pid=uuid(p.project_id),project=one(await tx`select * from erp_private.projects where project_id=${pid} and deleted_at is null`);
  const rates=await tx`select * from erp_private.asset_class_rates order by class_code,effective_from desc`;
- if(p.action==='ledger_periods')return {periods:await tx`select * from erp_private.ledger_periods where project_id=${pid} order by starts_on desc`,rates,accounts:await chartCatalogue(tx,await catalogue(tx),project.client_id,new Date().toISOString().slice(0,10)),activities:await tx`select activity_id,activity_name,pack_code,is_primary,effective_from,effective_to from erp_private.client_activities where client_id=${project.client_id} order by is_primary desc,activity_name`,client:(await tx`select c.legal_entity_type,c.year_end_month,c.year_end_day,(select max(l.ends_on) from erp_private.ledger_periods l where l.client_id=c.client_id) latest_client_period_end from erp_private.clients c where c.client_id=${project.client_id}`)[0]};
+ if(p.action==='ledger_periods')return {project_year:scheduledYear((await tx`select year_end_month,year_end_day from erp_private.clients where client_id=${project.client_id}`)[0],(await tx`select starts_on,ends_on from erp_private.project_schedules where project_id=${pid} and deleted_at is null`)[0],nairobiDay()),periods:await tx`select * from erp_private.ledger_periods where project_id=${pid} order by starts_on desc`,rates,accounts:await chartCatalogue(tx,await catalogue(tx),project.client_id,new Date().toISOString().slice(0,10)),activities:await tx`select activity_id,activity_name,pack_code,is_primary,effective_from,effective_to from erp_private.client_activities where client_id=${project.client_id} order by is_primary desc,activity_name`,client:(await tx`select c.legal_entity_type,c.year_end_month,c.year_end_day,(select max(l.ends_on) from erp_private.ledger_periods l where l.client_id=c.client_id) latest_client_period_end from erp_private.clients c where c.client_id=${project.client_id}`)[0]};
  await tx`select pg_advisory_xact_lock(hashtextextended(${pid+':client-ledger'},0))`;
  if(p.action==='ledger_period_create'){
   leader(a);const c=one(await tx`select * from erp_private.clients where client_id=${project.client_id}`);
