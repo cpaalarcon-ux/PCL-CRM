@@ -1,3 +1,4 @@
+import {stockCodeChanges} from './import-control-rules.mjs';
 import {activityDateAction} from './activity-date-actions.ts';
 import {stockDateAction} from './stock-date-actions.ts';
 import {fail,uuid,text,choice,date,revision} from './validation.mjs';
@@ -152,6 +153,7 @@ export async function improvementAction(tx:any,a:any,p:any,storage?:any){
   if(!sourceName||!from||to&&to<from)fail(400,'Enter a source account name and a valid effective date range.');
   one(await tx`select client_id from erp_private.clients where client_id=${cid} and deleted_at is null`);
   const account=one(await tx`select code from erp_private.account_catalog where code=${target} and status='Active' and not is_legacy`);
+  if(sourceCode&&stockCodeChanges(sourceCode,account.code))fail(409,`${sourceCode} to ${account.code} is a change of stock code. Propose it in the client's routing map, where a Partner approves it before it is used.`);
   await requireChartAccount(tx,cid,account.code,from);
   await tx`select pg_advisory_xact_lock(hashtextextended(${cid+':client-accounts'},0))`;
   if((await tx`select mapping_id from erp_private.client_account_mappings where client_id=${cid} and coalesce(nullif(btrim(source_account_code),''),'name:'||lower(btrim(source_account_name)))=coalesce(${sourceCode},'name:'||lower(btrim(${sourceName}))) and status in ('Draft','Active') and effective_from<=coalesce(${to},'infinity'::date) and coalesce(effective_to,'infinity'::date)>=${from} limit 1`).length)fail(409,sourceCode?'A saved account setup already covers this source code and date. Choose a non-overlapping range or review the existing setup.':'A saved account setup already covers this source account name and date. Choose a non-overlapping range or review the existing setup.');
@@ -243,6 +245,7 @@ export async function improvementAction(tx:any,a:any,p:any,storage?:any){
   const categoryNames=[...new Set(String(p.stock_categories||'').split(/[\n;,]+/).map((x:string)=>x.trim()).filter(Boolean))];
   if(categoryNames.length>20)fail(400,'Enter at most 20 stock categories at a time.');
   for(const name of categoryNames){if(name.length<2||name.length>100||/^(?:n\/?a|not applicable|—|-)$/i.test(name))fail(400,'Enter the actual product or material category, 2 to 100 characters.');}
+  if(categoryNames.length&&!p.inventory_use)fail(400,'Choose what the new stock categories are used for.');
   const inventoryUse=choice(p.inventory_use||'Goods for resale',['Goods for resale','Construction raw materials','Other inventory']);
   const saved=one(await tx`insert into erp_private.stock_policy_versions(client_id,activity_id,inventory_method,valuation_basis,effective_from,count_frequency,variance_threshold,evidence,configured_by) values(${cid},${activity.activity_id},${choice(p.inventory_method,['Periodic','Perpetual'])},${basis},${from},${choice(p.count_frequency,['Weekly','Monthly','Annually'])},${threshold},${policyEvidence},${a.staff_id}) returning policy_id`);
   for(const name of categoryNames)await tx`insert into erp_private.stock_categories(client_id,activity_id,inventory_use,stock_class,created_by) values(${cid},${activity.activity_id},${inventoryUse},${name},${a.staff_id}) on conflict do nothing`;
