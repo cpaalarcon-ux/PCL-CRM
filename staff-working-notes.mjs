@@ -23,7 +23,7 @@ export function accessHtml(rows,{esc,canEdit}){
 export function notesHtml(d,{esc,canEdit}){
  const cur=d.current;
  const nudge=d.review?.state==='due'?`<p class="info">These notes were last updated more than 12 months ago. Please read them through and update anything that has changed.</p>`:'';
- const secs=cur?SECTIONS.filter(([k])=>cur.sections?.[k]).map(([k,l])=>`<h4>${esc(l)}</h4><p style="white-space:pre-wrap">${esc(cur.sections[k])}</p>`).join(''):'<p class="muted">No notes yet. They are optional: add what would help the next person who works on this client.</p>';
+ const secs=cur?SECTIONS.filter(([k])=>cur.sections?.[k]).map(([k,l])=>`<h4>${esc(l)}</h4><p class="keep-lines">${esc(cur.sections[k])}</p>`).join(''):'<p class="muted">No notes yet. They are optional: add what would help the next person who works on this client.</p>';
  const meta=cur?`<p class="muted">Version ${esc(cur.version_no)} · ${esc(cur.recorded_by_name||'')} · ${esc(day(cur.recorded_at))}${cur.change_note?' · '+esc(cur.change_note):''}</p>`:'';
  const hist=(d.history||[]).length?`<details><summary>Earlier versions (${d.history.length})</summary>${d.history.map(h=>`<p class="muted">Version ${esc(h.version_no)} · ${esc(h.recorded_by_name||'')} · ${esc(day(h.recorded_at))}${h.change_note?' · '+esc(h.change_note):''}</p>`).join('')}</details>`:'';
  return `<section><h4>Client working notes</h4>${nudge}${secs}${meta}${canEdit?`<div class="actions"><button type="button" class="primary" data-v6="wn-edit">${cur?'Update notes':'Add notes'}</button></div>`:''}${hist}</section>`;

@@ -873,7 +873,7 @@ export function createSuiteUI(ctx){
   const source=x.source_detail||{},lines=source.lines||[],orders=source.order_refs||[],allocations=source.allocations||[];
   if(!lines.length&&!orders.length&&!allocations.length&&!source.issuer_evidence&&!source.company&&!source.journal)return '';
   const sourceInfo=[source.company,source.journal,source.issuer_evidence].filter(Boolean).map(esc).join(' · ');
-  const descr=lines.map(l=>'<li style="white-space:pre-line">'+esc(l.description)+(l.net==null?'':' · '+money(l.net))+'</li>').join('');
+  const descr=lines.map(l=>'<li class="keep-lines">'+esc(l.description)+(l.net==null?'':' · '+money(l.net))+'</li>').join('');
   const applied=allocations.map(a=>'<li>'+esc(a.kind)+' '+esc(a.reference)+' · '+money(a.amount)+'</li>').join('');
   return '<details><summary>Previous-system evidence</summary>'+(sourceInfo?'<p>'+sourceInfo+'</p>':'')+
    (orders.length?'<p>Sales orders: '+orders.map(esc).join(', ')+'</p>':'')+
