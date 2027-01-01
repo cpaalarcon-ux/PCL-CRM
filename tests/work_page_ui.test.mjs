@@ -29,12 +29,16 @@ test('an Assistant sees unassigned work and asks for it; nothing is taken at onc
 });
 test('people show as one name and the staff number',async()=>{
  const m=mount('MANAGER',()=>({cards:[card(1,{assigned_to:'s1',assignee_name:'Esther Fictional',reviewer_id:'s2',reviewer_name:'Reviewer One'})],total:1,staff:[{staff_id:'s1',full_name:'Esther Fictional',staff_number:'PCL9002'}]}));m.paint();await m.wait();
- assert.match(m.doc.querySelector('.wk-card').textContent,/WithEsther · PCL9002/);assert.match(m.doc.querySelector('.wk-card').textContent,/Reviewer One/);
+ const row=()=>m.doc.querySelector('.wk-table tbody tr'),cell=n=>row().children[n].textContent;
+ assert.match(cell(2),/Esther · PCL9002/);assert.match(cell(2),/Reviewer: Reviewer One/);
+ // The same work as cards, and the choice is kept.
+ await m.click('[data-wk-show="cards"]');assert.equal(row(),null);assert.match(m.doc.querySelector('.wk-card').textContent,/WithEsther · PCL9002/);assert.match(m.doc.querySelector('.wk-card').textContent,/Reviewer One/);
+ await m.click('[data-wk-show="list"]');assert.equal(m.doc.querySelector('.wk-card'),null);assert.ok(row());
 });
 test('a leader reassigns with a reason and sees leave; requests are approved from Approvals',async()=>{
  const m=mount('MANAGER',tab=>tab==='team'?{cards:[card(1,{assignee_name:'Assistant One',overdue:true,can_reassign:true,status:'Blocked',held_reason:'No statements'})],total:1}:tab==='approvals'?{requests:[{request_id:'q1',task_name:'Bank capture',client_name:'Fictional Ltd',requester_name:'Assistant Two',open_tasks:3,on_leave:true}]}:{});
  m.paint();await m.wait();await m.click('[data-wk-tab="queue"]');assert.equal(m.calls.at(-1).tab,'team');
- assert.match(m.doc.querySelector('.page-alert.bad').textContent,/1 task on this list is overdue/);assert.match(m.doc.body.textContent,/Blocked: No statements/);
+ assert.match(m.doc.querySelector('.page-alert.bad').textContent,/1 task on this list is overdue/);assert.match(m.doc.querySelector('.wk-table tbody tr').children[3].textContent,/Blocked\s*No statements/);
  await m.click('[data-wk="assign"]');assert.match(m.modals[0].html,/on leave/);
  const f=new Map([['staff_id','s9'],['reason','Balancing the team']]);await m.modals[0].submit(f);
  assert.deepEqual(m.calls.at(-1),{action:'work_reassign',task_id:'t1',revision:'4',staff_id:'s9',reason:'Balancing the team',confirm_leave:false});

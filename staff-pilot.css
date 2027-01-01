@@ -1197,3 +1197,67 @@ html[data-test-site] :is(.top-brand,.brand,.sidebar-brand strong)::after{content
 /* Filter rows: a button is as tall as the boxes beside it and stands level with them. */
 :is(#exceptionFind,#setupEvidenceFilter,.filters:is([data-people-filter],[data-communications-page-search],[data-client-requests-search],[data-party-log-search],[data-library-search],[data-incoming-search],[data-account-search],[data-contacts-search],[data-office-search],[data-petty-costs],[data-refs-search],[data-tax-case-search],[data-vr-search],[data-taxarea-calendar-search]))>button{align-self:flex-end;margin-bottom:15px}#exceptionFind,#setupEvidenceFilter{align-items:flex-end}
 #taxReturnsPage .filters>button{margin-bottom:0}
+
+/* Compact workspace (1 Jan 2027): one line of views, one line of filters, then the records. Sizes change on a desktop only; on a phone the larger press targets stay. */
+/* Only a record page pins its bar. On a list nothing may cover the title, its buttons or the table headings. */
+.detail-return:not(.has-header){position:static;box-shadow:none}
+.side-fold,.side-group-name{display:none}
+.account-menu .page-more-body p{margin:6px 0 0;padding:8px 14px 4px;border-top:1px solid var(--line);font-size:12px;white-space:normal}.account-menu .page-more-body [hidden]{display:none}
+body.workspace-active>footer{display:none}
+.wk-table small{display:block;color:var(--muted)}.wk-table td:first-child{min-width:200px}.wk-row-actions{display:flex;flex-wrap:nowrap;gap:6px;align-items:center}
+.client-register-filters .cc-chips{margin:4px 0 8px}
+@media(min-width:769px){
+ .workspace-active .workspace-topbar{min-height:48px;padding-block:5px}
+ .workspace-active .workspace-topbar :is(button,summary,select,input){min-height:36px;height:36px;padding-block:0;box-sizing:border-box}
+ .workspace-active .workspace-topbar{flex-wrap:nowrap}.workspace-active .workspace-topbar .header-tools{flex:0 0 auto;flex-wrap:nowrap}.workspace-active .workspace-topbar .workspace-search{min-width:130px}
+ .workspace-topbar .page-more-body button{height:auto;padding-block:8px}.workspace-topbar #workspaceSearchResults button{height:auto}
+ .workspace-main-content{padding-top:10px;padding-bottom:20px}.workspace-breadcrumb#crumbs{margin-bottom:4px;min-height:22px}.detail-return{margin-top:-28px;padding-bottom:4px}.detail-return>:is(a,button){min-height:24px;padding-block:0}#projectRegister{display:contents}.list-filters:empty,.client-register-quick+*:empty{display:none}
+ #content>.card,#content>section>.card{padding:14px 18px 18px}
+ .page-frame{margin-bottom:10px}.page-head h1{font-size:22px}.page-help>summary{width:28px;height:28px}.page-actions button,.page-more>summary{min-height:38px;padding-block:6px}
+ .pcl-tabs{margin:6px 0 10px}.pcl-tab{min-height:38px;padding-block:7px}.subnav{margin:6px 0 10px}.subnav>button,.subnav>button.primary{padding-block:7px}.page-summary{margin-top:2px}.page-alert{padding-block:7px;margin-top:6px}
+ /* Views, search, filters and order follow each other and wrap only when they have to. */
+ .list-views,.wk-switch{display:inline-flex;vertical-align:bottom;gap:6px;margin:0 14px 8px 0}.list-views button,.list-views select,.wk-switch .chip{min-height:32px;padding:3px 11px;font-size:13px}.list-views select{width:150px;padding-right:6px}
+ form:is(.filters,.wk-filters):has(~.list-filters),.list-views~form:is(.filters,.wk-filters){display:inline-flex;flex-wrap:wrap;vertical-align:bottom;align-items:flex-end;gap:6px 8px;margin:0 8px 8px 0;max-width:100%}
+ form:is(.filters,.wk-filters):has(~.list-filters) label,.list-views~form:is(.filters,.wk-filters) label{flex:0 1 auto;width:134px;min-width:0;max-width:none;margin:0;font-size:11px}
+ form:is(.filters,.wk-filters):has(~.list-filters) label:has(input[type=search]),.list-views~form:is(.filters,.wk-filters) label:has(input[type=search]){width:190px}
+ form:is(.filters,.wk-filters):has(~.list-filters) :is(input,select,button),.list-views~form:is(.filters,.wk-filters) :is(input,select,button),.list-filters :is(select,input[type=date],button),.list-columns>summary{height:36px;min-height:36px;padding-block:0;margin-block:2px 0;box-sizing:border-box;font-size:13px}
+ form:is(.filters,.wk-filters):has(~.list-filters)>button,.list-views~form:is(.filters,.wk-filters)>button{align-self:flex-end;margin:0!important}
+ .list-filters{display:inline-flex;vertical-align:bottom;gap:6px 8px;margin:0 8px 8px 0;max-width:100%}.list-filters>label{flex:0 1 auto;width:134px;min-width:0;font-size:11px}form:is(.filters,.wk-filters):has(~.list-filters) select,.list-filters select{padding-inline:9px}.list-columns>summary{display:flex;align-items:center}.list-columns input[type=checkbox]{height:auto;min-height:0}
+ .list-active{margin:0 0 8px;padding:4px 10px}.list-active button{min-height:30px;padding-block:3px}.list-sum{margin:4px 0}
+ .list-show{float:right;margin:0 0 8px}.items-bar{margin:0 0 6px}.items-switch button{padding:5px 12px}.pr-bar{margin-bottom:6px}
+ .items-table-wrap{margin:0 0 10px;clear:both}.items-table td{padding:7px 12px}.items-table th{padding:7px 12px}.list-rows :is(td,th){padding-block:7px}.list-rows td>button,.list-rows td .actions button{min-height:32px;padding-block:3px}.wk-row-actions :is(button,summary){min-height:32px;padding-block:3px;padding-inline:11px;font-size:13px}.wk-row-actions .wk-icon{width:32px;height:32px;padding:0;flex:0 0 32px}.wk-row-actions .page-more-body{width:180px}
+ .finance-kpis{gap:8px;margin:4px 0 6px}.finance-kpis>div{flex-direction:row;flex-wrap:wrap;align-items:baseline;gap:0 8px;padding:6px 12px}.finance-kpis small:first-child{flex:1 1 100%}.finance-kpis strong{font-size:1.1em}
+ /* The month calendar of returns and the week of my time: a short heading, then the records. */
+ #taxAreaBody .section-head{margin:0 0 6px;align-items:center}#taxAreaBody .section-head :is(h3,p){margin:0}#taxAreaBody .section-head .actions{margin:0}#taxAreaBody .section-head .actions button{min-height:34px;padding-block:4px}#taxAreaBody .section-head+p{margin:0 0 8px}
+ #taxReturnsPage .scroll~*{margin-block:10px}#taxAreaBody p:has(>.badge){margin:0 0 4px}.tax-calendar :is(td,th) .badge{margin:0}.filters:has(#week){align-items:flex-end;gap:8px 12px}.filters:has(#week) label{flex:0 1 220px;min-width:0;margin:0}.filters:has(#week) :is(input,select){height:36px;min-height:36px;padding-block:0}
+ .week-grid{margin:8px 0}.week-grid>div{padding:6px 12px}.week-grid b{font-size:17px}
+ /* Clients as one line each. */
+ .client-register-quick{margin-bottom:0}.client-register-quick .search{max-width:320px;height:36px;padding-block:0}.client-register-filters{margin:4px 0 8px}
+ .client-register-list .client-grid{gap:0;border:1px solid var(--line);border-radius:10px;overflow:visible}.client-register-list .client-card:not([hidden]){border:0;border-radius:0;padding:7px 12px}.client-register-list .client-card:not([hidden])~.client-card{border-top:1px solid var(--line)}
+ .client-register-list .client-card:first-child{border-radius:10px 10px 0 0}.client-register-list .client-card:last-child:not([hidden]){border-radius:0 0 10px 10px}.client-register-list .cc-head{align-items:center}.client-register-list .cc-head h3{font-size:14px}.client-register-list .cc-head h3 .link{font-size:14px;min-height:0;padding:0}.client-register-list .cc-foot .cc-main,.client-register-list .cc-more summary{min-height:32px;height:32px;padding-block:3px;font-size:13px}
+ /* The left menu: smaller steps, names for the groups of a long section, and a fold to icons. */
+ .workspace-sidebar section[data-current]{position:relative}.side-fold{display:block;position:absolute;top:-6px;right:8px;width:30px;min-height:28px;padding:0;border:0;background:none;color:var(--muted);font-size:16px;line-height:1}.side-fold:hover{color:var(--green);background:#f1f7f4}
+ .side-group-name{display:block;margin:8px 0 2px;padding-left:30px;color:var(--muted);font-size:11px;font-weight:700}.workspace-sidebar .side-sub{min-height:30px;padding-block:4px}
+ body.side-rail .workspace-sidebar{flex-basis:60px;width:60px}
+ body.side-rail .workspace-sidebar :is(.sidebar-section-title,.side-subs,.side-chevron,.side-label,.sidebar-install){position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+ body.side-rail .workspace-sidebar :is(.side-subs,.side-chevron,.sidebar-install){display:none}
+ body.side-rail .workspace-sidebar section[data-current]{padding-top:34px}body.side-rail .side-fold{top:0;right:15px}
+ body.side-rail .workspace-sidebar .side-item{justify-content:center;min-height:42px;padding:0!important}body.side-rail .workspace-sidebar .side-item .side-icon{display:block;font-size:18px}
+ .workspace-sidebar .sidebar-install{display:none}
+ /* The left menu already lists the pages of Finance & Billing, so the same links are not drawn twice. With the menu folded they come back. */
+ body[data-section-open]:not(.side-rail) .finance-area>.subnav:has([data-suite=finance-tab]){display:none}
+}
+@media(min-width:1000px){.list-rows table:not(.rv-cards):not(.rv-kanban) thead th{top:-10px}}
+@media(min-width:1180px){
+ /* The headings of a table stay in view while its rows scroll. */
+ :is(#workPage,#projectRegister) .items-table-wrap{overflow:visible}:is(#workPage,#projectRegister) .items-table thead th{position:sticky;top:-10px;z-index:2}:is(#workPage,#projectRegister) .items-table thead th:first-child{border-top-left-radius:10px}:is(#workPage,#projectRegister) .items-table thead th:last-child{border-top-right-radius:10px}
+ .client-register-list .client-card:not([hidden]){grid-template-columns:minmax(0,1fr) 120px 170px 140px 230px;align-items:center;gap:2px 14px}
+ .client-register-list .client-card>div.cc-tags{grid-column:2;grid-row:1}.client-register-list .client-card>div.cc-figures{grid-column:3;grid-row:1;display:block;font-size:12px}.client-register-list .client-card>div.cc-figures>span{display:block}
+ .client-register-list .client-card>:is(span.cc-setup,div.cc-prog){grid-column:4;grid-row:1}.client-register-list .cc-prog-head{display:block}.client-register-list .cc-foot{grid-column:5}.client-register-list .client-card>div.cc-alerts{grid-column:1/-1;grid-row:2}
+}
+@media(max-width:768px){
+ /* On a phone the views slide sideways on one line, and the drop-downs stand two by two. */
+ .list-views{position:relative;flex-wrap:nowrap;overflow-x:auto;margin:8px 0;padding-bottom:4px}.list-views>*{flex:0 0 auto}.list-views select{width:auto}
+ .list-filters{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:6px 0}.list-filters>label{min-width:0}
+ form:is(.filters,.wk-filters):has(~.list-filters){display:grid;grid-template-columns:1fr 1fr;gap:8px;align-items:end;margin:6px 0}form:is(.filters,.wk-filters):has(~.list-filters) label{min-width:0;max-width:none;margin:0}form:is(.filters,.wk-filters):has(~.list-filters) label:has(input[type=search]){grid-column:1/-1}form:is(.filters,.wk-filters):has(~.list-filters) :is(input,select){max-width:100%;margin-bottom:0}
+}

@@ -3,7 +3,8 @@
 // The lists, who may see them and every change are decided by the server and the database.
 import {nameAndNumber} from './staff-numbers.mjs';
 import {pageFrame} from './staff-page-frame.mjs?v=20261227-r3';
-import {createListKit,workFromAddress} from './staff-list-controls.mjs?v=1';
+import {createListKit,workFromAddress,sendOnChoice} from './staff-list-controls.mjs?v=1';
+import {loadViewMode,saveViewMode,listTable} from './staff-items-view.mjs?v=20261107-annualpack-v3';
 const TABS=[['mine','My work'],['queue','Work Queue'],['approvals','Approvals'],['escalations','Escalations'],['projects','Projects'],['calendar','Calendar']];
 const HELP={title:'How the Work page runs',steps:['My work lists what you hold or review, earliest due date first.','Work Queue holds the team\'s work and, under Unassigned, work nobody holds yet. An Assistant asks to take it, and a Supervisor, Manager or Partner approves.',
  'Supervisors, Managers and Partners reassign work or leave it unassigned with a reason, which stays in the task history.','Escalations lists every question somebody raised for a decision, with the time to answer by. The task itself never moves.','Under Approvals, each stage shows where reviewed work stands. The person who closes work neither prepared nor reviewed it.','Projects lists every engagement you may open, with its next step. Calendar shows open work by due day.'],note:'The client icon shows what to know before starting. The document icon shows the task instructions.'};
@@ -29,6 +30,11 @@ export function createWorkPageUI(ctx){
  const {esc,request,notice,modal,form,render,me,snapshot,openTask,firm=()=>'',firms=()=>[],escalations=null,readListLocation=()=>'',saveListLocation=()=>{},document:doc=globalThis.document}=ctx;
  const FIELDS=['search','firm_id','staff_id','service','period','due_before'],blank=()=>({...Object.fromEntries(FIELDS.map(k=>[k,''])),view:'all',sort:'due',size:50}),plainStage=()=>({search:'',view:'all',sort:'waiting',size:50});
  let st={tab:'mine',stage:'',staged:null,filters:{...blank(),...workFromAddress('tasks',readListLocation())},stageFilters:plainStage(),offset:0,read:null,key:'',busy:false,error:''},seen=null,ticket=0,topFirm=firm();
+ // A table is the usual layout. On a narrow screen the same work is always shown as cards, so nothing is cut off.
+ let storage=null;try{storage=globalThis.localStorage;}catch{/* the display choice is only a convenience */}
+ let mode=loadViewMode(storage,'work')==='cards'?'cards':'list';
+ const narrow=()=>!!globalThis.matchMedia?.('(max-width:768px)').matches,asTable=()=>mode==='list'&&!narrow();
+ const switchBar=()=>narrow()?'':`<div class="list-show items-switch" role="group" aria-label="Show work as">${[['list','Table'],['cards','Cards']].map(([k,l])=>`<button type="button" data-wk-show="${k}" aria-pressed="${k===mode}"${k===mode?' class="active"':''}>${l}</button>`).join('')}</div>`;
  const who=(id,name)=>nameAndNumber((st.read?.staff||[]).find(s=>s.staff_id===id)||{full_name:name});
  const lead=()=>LEADS.includes(me().category_code);
  // The firm chosen at the top of the page wins over the one in the filters.
@@ -60,6 +66,22 @@ export function createWorkPageUI(ctx){
    <div><dt>With</dt><dd>${esc(who(c.assigned_to,c.assignee_name)||'Nobody yet')}</dd></div><div><dt>Reviewer</dt><dd>${esc(who(c.reviewer_id,c.reviewer_name)||'Not named')}</dd></div><div><dt>Due</dt><dd>${esc(dueDay(c.due_at))}${c.overdue?' <strong class="wk-late">Overdue</strong>':''}</dd></div></dl>
   ${c.held_reason&&['Blocked','Paused','Waiting on client'].includes(c.status)?`<p class="page-alert ${c.status==='Blocked'?'bad':'wait'}" role="status">${esc(c.status)}: ${esc(c.held_reason)}</p>`:''}
   <div class="wk-actions">${actions(c,r)}</div></li>`;
+ // The same facts and the same buttons as a card, one line for each task.
+ const icons=c=>`<button type="button" class="wk-icon" data-wk="client" data-id="${esc(c.task_id)}" title="What to know about the client" aria-label="What to know about ${esc(c.client_name)}"><span aria-hidden="true">i</span></button><button type="button" class="wk-icon" data-wk="how" data-id="${esc(c.task_id)}" title="Task instructions" aria-label="Instructions for ${esc(c.task_name)}"><span aria-hidden="true">≡</span></button>`;
+ const two=(a,b)=>`${a}${b?`<small>${b}</small>`:''}`,clientLine=c=>`${esc(c.client_name)}${c.kra_pin?` · ${esc(c.kra_pin)}`:''}`;
+ const lateMark=c=>c.overdue?' <strong class="wk-late">Overdue</strong>':'';
+ const taskTable=(cards,r)=>`<div class="wk-table" data-unfolded>${listTable(['Task and client','Service and period','With and reviewer','Status','Due','Next action'],cards.map(c=>[
+  two(`<b>${esc(c.task_name)}</b>`,clientLine(c)),two(esc(c.service_name||''),esc(periodText(c.period_start,c.period_end)||'Period not set')),
+  two(esc(who(c.assigned_to,c.assignee_name)||'Nobody yet'),`Reviewer: ${esc(who(c.reviewer_id,c.reviewer_name)||'not named')}`),
+  two(esc(c.status==='Pending'?'Not started':c.status),c.held_reason&&['Blocked','Paused','Waiting on client'].includes(c.status)?esc(c.held_reason):''),
+  `${esc(dueDay(c.due_at))}${lateMark(c)}`,`<div class="wk-row-actions">${actions(c,r)}${icons(c)}</div>`]))}</div>`;
+ const stageNote=c=>['check','closure'].includes(c.stage_group)&&!c.can_act?c.stage_group==='closure'?'Another Manager or Partner closes this: someone who neither prepared nor reviewed it.':'Another reviewer checks this.':'';
+ const stageTable=cards=>`<div class="wk-table" data-unfolded>${listTable(['Task and client','Service and period','Prepared by and reviewer','Waiting',cards[0]?.stage_group==='closed'?'Closed':'Due','Next action'],cards.map(c=>[
+  two(`<b>${esc(c.task_name)}</b>`,clientLine(c)),two(esc(c.service_name||''),esc(periodText(c.period_start,c.period_end)||'Period not set')),
+  two(esc(nameAndNumber(c.assignee_name)||'Nobody yet'),`Reviewer: ${esc(nameAndNumber(c.reviewer_name)||'not named')}`),
+  c.stage_group==='closed'?'—':`${esc(Number(c.waiting_days||0))} working days${c.late?' <strong class="wk-late">Too long</strong>':''}`,
+  `${esc(dueDay(c.stage_group==='closed'?c.since:c.due_at))}${lateMark(c)}`,
+  two(`<div class="wk-row-actions">${btn('open',c.task_id,c.can_act?c.stage_group==='closure'?'Open and close':'Open and review':'Open',c.can_act?'primary':'')}</div>`,esc(stageNote(c)))]))}</div>`;
  const requestRow=q=>`<li class="wk-card"><div class="wk-main"><h3>${esc(who(q.requested_by,q.requester_name))} asks to take ${esc(q.task_name)}</h3><p>${esc(q.client_name)}${q.kra_pin?` <span class="muted">${esc(q.kra_pin)}</span>`:''}</p></div>
   <dl><div><dt>Due</dt><dd>${esc(dueDay(q.due_at))}</dd></div><div><dt>Asked on</dt><dd>${esc(dueDay(q.requested_at))}</dd></div><div><dt>Open tasks now</dt><dd>${esc(q.open_tasks)}</dd></div>${q.note?`<div><dt>Note</dt><dd>${esc(q.note)}</dd></div>`:''}</dl>
   ${q.on_leave?'<p class="page-alert wait" role="status">This person is on approved leave today.</p>':''}<div class="wk-actions">${btn('approve',q.request_id,'Approve','primary')}${btn('decline',q.request_id,'Decline')}</div></li>`;
@@ -86,7 +108,7 @@ export function createWorkPageUI(ctx){
    const f=st.stageFilters,head=(st.stage==='closed'?'':stageKit.views(st.staged?.stage===st.stage?st.staged.views:null,st.stage==='check'?[]:['late']))+`<form class="wk-filters" data-wk-stage-search><label>Client, PIN or task<input type="search" name="search" maxlength="140" value="${esc(f.search)}"></label><button type="submit">Search</button>${f.search?btn('clear-stage','','Clear'):''}</form>`+stageKit.tools();
    if(st.error)return head+`<p class="page-alert bad" role="alert">${esc(st.error)}</p>${btn('retry','','Try again')}`;
    const s=st.staged?.stage===st.stage?st.staged:null;if(!s)return head+'<p class="muted" role="status">Loading work…</p>';
-   return head+(s.cards.length?`<ul class="wk-list">${s.cards.map(stageRow).join('')}</ul>${s.total===undefined?'':stageKit.pages({offset:s.offset,total:s.total,shown:s.cards.length})}`:`<p class="empty">${f.search||f.view!=='all'?'No work matches.':'Nothing is at this stage.'}</p>`);
+   return head+(s.cards.length?`${switchBar()}${asTable()?stageTable(s.cards):`<ul class="wk-list">${s.cards.map(stageRow).join('')}</ul>`}${s.total===undefined?'':stageKit.pages({offset:s.offset,total:s.total,shown:s.cards.length})}`:`<p class="empty">${f.search||f.view!=='all'?'No work matches.':'Nothing is at this stage.'}</p>`);
   }
   const r=st.read&&st.read.tab===st.tab?st.read:null;
   if(st.error)return `<p class="page-alert bad" role="alert">${esc(st.error)}</p>${btn('retry','','Try again')}`;
@@ -94,9 +116,9 @@ export function createWorkPageUI(ctx){
   const answered=r.tab==='unassigned'?(r.my_requests||[]).filter(q=>q.status==='Declined').slice(0,3):[];
   const reqs=r.tab==='approvals'?r.requests:[];
   const narrowed=FIELDS.some(k=>wanted()[k])||st.filters.view!=='all';
-  return tasksKit.views(r.views,st.tab==='approvals'?['not_started','in_progress','waiting','blocked','in_review']:st.tab==='unassigned'?['in_review']:[])+filters(r)+tasksKit.tools()+answered.map(q=>`<p class="page-alert wait" role="status">Your request for ${esc(q.task_name)} was declined. ${esc(q.decision_note||'')}</p>`).join('')
+  return tasksKit.views(r.views,st.tab==='approvals'?['not_started','in_progress','waiting','blocked','in_review']:st.tab==='unassigned'?['in_review']:[])+filters(r)+tasksKit.tools()+(r.cards.length?switchBar():'')+answered.map(q=>`<p class="page-alert wait" role="status">Your request for ${esc(q.task_name)} was declined. ${esc(q.decision_note||'')}</p>`).join('')
    +(reqs.length?`<h2 class="wk-head">Requests to take work</h2><ul class="wk-list">${reqs.map(requestRow).join('')}</ul>${r.cards.length?'<h2 class="wk-head">Work to review</h2>':''}`:'')
-   +(r.cards.length?`<ul class="wk-list">${r.cards.map(c=>card(c,r)).join('')}</ul>`:reqs.length?'':`<p class="empty">${esc(narrowed?EMPTY.team:EMPTY[r.tab])}</p>`)
+   +(r.cards.length?asTable()?taskTable(r.cards,r):`<ul class="wk-list">${r.cards.map(c=>card(c,r)).join('')}</ul>`:reqs.length?'':`<p class="empty">${esc(narrowed?EMPTY.team:EMPTY[r.tab])}</p>`)
    +tasksKit.pages({offset:r.offset||0,total:r.total||0,shown:r.cards.length});
  }
  // Draws the page. `projects` is the engagement list and `calendar` the due days, each drawn only while its tab is open; `actions` gives the main button and the More menu of a list.
@@ -153,9 +175,11 @@ export function createWorkPageUI(ctx){
   const t=e.target.closest?.('[data-wk-tab]');if(t){if(setTab(t.dataset.wkTab)){render();doc.querySelector(`[data-wk-tab="${tabFor(st.tab)}"]`)?.focus();}return;}
   const l=e.target.closest?.('[data-wk-list]');if(l){if(setTab(l.dataset.wkList)){render();doc.querySelector(`[data-wk-list="${st.tab}"]`)?.focus();}return;}
   const g=e.target.closest?.('[data-wk-stage]');if(g){st.stage=g.dataset.wkStage;st.stageFilters=plainStage();st.offset=0;render();doc.querySelector(`[data-wk-stage="${st.stage}"]`)?.focus();return;}
+  const w=e.target.closest?.('[data-wk-show]');if(w){mode=w.dataset.wkShow==='cards'?'cards':'list';saveViewMode(storage,'work',mode);render();doc.querySelector(`[data-wk-show="${mode}"]`)?.focus();return;}
   const b=e.target.closest?.('#workPage [data-wk]');if(!b||b.disabled)return;
   b.disabled=true;Promise.resolve(act(b.dataset.wk,b.dataset.id)).catch(x=>notice(x.message||'That could not be opened.',true)).finally(()=>{b.disabled=false;});
  });
+ sendOnChoice(doc,'[data-wk-filters]');
  doc?.addEventListener('submit',e=>{
   const s=e.target.closest?.('[data-wk-stage-search]');if(s){e.preventDefault();st.stageFilters.search=String(new FormData(s).get('search')||'').trim();st.offset=0;render();return;}
   const f=e.target.closest?.('[data-wk-filters]');if(!f)return;e.preventDefault();const v=new FormData(f);for(const k of FIELDS)st.filters[k]=String(v.get(k)||'').trim();st.offset=0;render();});

@@ -74,13 +74,17 @@ const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURICom
   if(a==='task_case_list')r={cases:[],closed:b.closed,total:0,views:{all:0,decision:0,late:0,action:0,urgent:0},offset:0,page_size:b.size};
   await route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'*'},body:JSON.stringify(r)}).catch(()=>{});
  });
- const base=`http://127.0.0.1:${server.address().port}/staff-pilot`,rows=()=>page.locator('.list-rows tbody tr:not(.lane-head)').count(),view=name=>page.locator('.list-views button',{hasText:new RegExp('^'+name+'( |$)')}).first();
+ const base=`http://127.0.0.1:${server.address().port}/staff-pilot`,rows=()=>page.locator('.list-rows tbody tr:not(.lane-head)').count(),viewButton=name=>page.locator('.list-views button',{hasText:new RegExp('^'+name+'( |$)')}).first(),
+  // A view is a button, or a line of "More views" when the list has many.
+  view=name=>({focus:()=>viewButton(name).focus(),
+   click:async()=>{if(await viewButton(name).count())return viewButton(name).click();const box=page.locator('.list-views select').first(),value=await box.evaluate((b,n)=>[...b.options].find(o=>new RegExp('^'+n+'( |$)').test(o.textContent))?.value,name);assert.ok(value,'there is a view called '+name);await box.selectOption(value);},
+   getAttribute:async a=>await viewButton(name).count()?viewButton(name).getAttribute(a):String(new RegExp('^'+name+'( |$)').test(await page.locator('.list-views select').first().evaluate(b=>b.selectedOptions[0].textContent)))});
  await page.goto(base+'#view=finance&tab=Invoices');await page.fill('[name=login_id]','training.partner');await page.fill('#loginForm [name=password]','fictional-training-only');await page.click('#loginForm button');
  await page.waitForSelector('.list-rows tbody tr');assert.equal(await rows(),6);
  await page.screenshot({path:out+'/1_all.png',fullPage:true});
  // A quick view narrows the list, keeps its counts and goes in the address.
  await view('Outstanding').click();await page.waitForFunction(()=>document.querySelectorAll('.list-rows tbody tr').length===4);
- assert.match(await view('Overdue').textContent(),/\(2\)/);assert.match(page.url(),/list=invoices%7Cview%3Aoutstanding/);
+ assert.match(await viewButton('Overdue').textContent(),/\(2\)/);assert.match(page.url(),/list=invoices%7Cview%3Aoutstanding/);
  // Filters combine with the view, and the type can be cleared with one press.
  await page.selectOption('[data-list-filter=billing]','Recurring');await page.waitForFunction(()=>document.querySelectorAll('.list-rows tbody tr').length===2);
  assert.match(await page.locator('.list-active').textContent(),/Outstanding.*Recurring/);await page.screenshot({path:out+'/2_outstanding_recurring.png',fullPage:true});
@@ -105,8 +109,9 @@ const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURICom
  assert.deepEqual([...new Set(calls.map(c=>c.action))].filter(a=>/_(save|post|submit|approve|void|send|add|state)$/.test(a)),[]);
  // Another list starts plain, and coming back keeps the place.
  await view('Draft').click();await page.waitForFunction(()=>document.querySelectorAll('.list-rows tbody tr').length===1);
- await page.locator('[data-suite=finance-tab][data-id="Recurring fees"]').click();await page.waitForSelector('[data-finance-register=recurring_fees]');assert.doesNotMatch(page.url(),/list=/);
- await page.locator('[data-suite=finance-tab][data-id="Invoices"]').click();await page.waitForSelector('.list-rows tbody tr');assert.equal(await rows(),1);
+ assert.equal(await page.locator('[data-suite=finance-tab][data-id="Recurring fees"]').isVisible(),false,'with the left menu open the same links are not drawn twice');
+ await page.locator('#sideNav a.side-sub',{hasText:'Recurring fees'}).click();await page.waitForSelector('[data-finance-register=recurring_fees]');assert.doesNotMatch(page.url(),/list=/);
+ await page.locator('#sideNav a.side-sub',{hasText:'Invoices'}).click();await page.waitForSelector('.list-rows tbody tr');assert.equal(await rows(),1);
  await page.getByRole('button',{name:'Clear filters'}).click();await page.waitForFunction(()=>document.querySelectorAll('.list-rows tbody tr').length===6);
  // The Back button returns to the list as it was.
  await view('Outstanding').click();await page.waitForFunction(()=>document.querySelectorAll('.list-rows tbody tr').length===4);
@@ -120,7 +125,7 @@ const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURICom
  await page.getByRole('button',{name:'Clear filters'}).focus();await page.keyboard.press('Enter');await page.waitForFunction(()=>document.querySelectorAll('.list-rows tbody tr').length===6);await view('Overdue').focus();await page.keyboard.press('Enter');await page.waitForFunction(()=>document.querySelectorAll('.list-rows tbody tr').length===2);
  await view('All').focus();await page.keyboard.press('Space');await page.waitForFunction(()=>document.querySelectorAll('.list-rows tbody tr').length===6);
  // The work lists use the same controls.
- await page.goto(base+'#view=projects&tab=team&list='+encodeURIComponent('tasks|view:overdue'));await page.reload();const cards=()=>page.locator('.wk-list .wk-card').count(),until=n=>page.waitForFunction(n=>document.querySelectorAll('.wk-list .wk-card').length===n,n);
+ await page.goto(base+'#view=projects&tab=team&list='+encodeURIComponent('tasks|view:overdue'));await page.reload();const cards=()=>page.locator('.wk-table tbody tr').count(),until=n=>page.waitForFunction(n=>document.querySelectorAll('.wk-table tbody tr').length===n,n);
  await until(4);assert.equal(await view('Overdue').getAttribute('aria-pressed'),'true','a link opens the same work list');
  await view('All open').click();await until(50);assert.doesNotMatch(page.url(),/list=/);await page.screenshot({path:out+'/4_tasks.png',fullPage:true});
  await page.getByRole('button',{name:'Next',exact:true}).click();await until(10);
@@ -146,7 +151,7 @@ const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURICom
  await open('#view=clients&tab=proposals','[data-proposal-view]');await page.locator('[data-proposal-view=act]').click();assert.equal(await page.locator('tr[data-looks]:visible').count(),2);await page.screenshot({path:out+'/13_proposals.png',fullPage:true});
  await open('#view=tax&taxSection=VAT+reconciliation','[data-vr=queue]');await page.locator('[data-vr=queue]').click();await view('All open').click();await page.waitForFunction(()=>document.querySelector('[data-list=vat_cases][data-id=all]')?.getAttribute('aria-pressed')==='true');await has('S1');await page.screenshot({path:out+'/14_vat.png',fullPage:true});
  // Petty cash, payment references, filing packs, client payroll and the two calendars.
- const pressed=(list,view)=>page.waitForFunction(([l,v])=>document.querySelector(`[data-lk=view][data-list=${l}][data-id=${v}]`)?.getAttribute('aria-pressed')==='true',[list,view]),shot=async n=>{
+ const pressed=(list,view)=>page.waitForFunction(([l,v])=>document.querySelector(`[data-lk=view][data-list=${l}][data-id=${v}]`)?.getAttribute('aria-pressed')==='true'||document.querySelector(`select[data-lk-pick=view][data-list=${l}]`)?.value===v,[list,view]),shot=async n=>{
   // In a filter row the button is level with the box beside it and no taller.
   const uneven=await page.evaluate(()=>[...document.querySelectorAll('form.filters')].flatMap(f=>{const b=f.querySelector(':scope>button'),i=[...f.querySelectorAll('input,select')].filter(x=>x.offsetParent).at(-1);if(!b?.offsetParent||!i)return [];const x=b.getBoundingClientRect(),y=i.getBoundingClientRect();return x.top>y.bottom||(Math.abs(x.bottom-y.bottom)<=4&&x.height-y.height<=8)?[]:[f.getAttributeNames().join(' ')+' '+[x.top,x.bottom,y.top,y.bottom].map(Math.round)];}));
   assert.deepEqual(uneven,[],n+': button out of line');return page.screenshot({path:out+'/'+n+'.png',fullPage:true});};
@@ -174,6 +179,14 @@ const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURICom
  // The same pages on a phone.
  await page.setViewportSize({width:390,height:844});
  for(const [n,hash] of [['leave','#view=time&tab=Leave+approvals'],['time','#view=time&tab=My+time'],['correspondence','#view=communications&tab=Client+Correspondence'],['requests','#view=communications&tab=Client+Requests'],['followups','#view=communications&tab=My+Follow-ups'],['library','#view=documents&page=library'],['incoming','#view=documents&page=incoming'],['tasks','#view=projects&tab=team'],['clients','#view=clients&tab=register'],['kra','#view=tax&taxSection=KRA+notices'],['leads','#view=leads&tab=Inbox'],['contacts','#view=clients&page=contacts'],['accounts','#view=finance&tab=Client+accounts'],['refs','#view=finance&tab=Payment+references'],['packs','#view=tax&taxSection=Filing+packs'],['payroll','#view=tax&taxSection=Payroll+and+P9'],['taxcal','#view=tax'],['calendar','#view=projects&tab=calendar']]){await page.goto(base+hash);await page.reload();await page.waitForSelector('[data-lk=view],[data-lk-pick]');await page.waitForTimeout(200);assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'no sideways page scroll on a phone: '+n);await page.screenshot({path:out+'/9_phone_'+n+'.png'});}
+ await page.setViewportSize({width:1440,height:1000});
+ // A laptop window: nothing covers the headings of a scrolled list, the menu folds and stays folded, and signing out sits in one account menu.
+ await page.setViewportSize({width:1366,height:768});await page.goto(base+'#view=projects&tab=team');await page.reload();await page.waitForSelector('.wk-table tbody tr');
+ const top=await page.evaluate(()=>document.querySelector('.wk-table tbody tr').getBoundingClientRect().top);assert.ok(top<500,'the first task is on the first screen: '+top);
+ await page.evaluate(()=>{document.querySelector('.workspace-main-content').scrollTop=900;});await page.waitForTimeout(150);
+ assert.ok(await page.evaluate(()=>{const r=document.querySelector('.wk-table thead th').getBoundingClientRect();return document.elementFromPoint(r.left+30,r.top+r.height/2)?.closest('.wk-table thead')!==null;}),'the table headings stay in view');
+ await page.locator('[data-nav-rail]').click();assert.equal(await page.locator('.workspace-sidebar').evaluate(e=>e.offsetWidth),60);await page.reload();await page.waitForSelector('.wk-table tbody tr');assert.equal(await page.locator('[data-nav-rail]').getAttribute('aria-expanded'),'false','the fold is kept');await page.locator('[data-nav-rail]').click();
+ assert.equal(await page.locator('#logout').isVisible(),false);await page.locator('#account summary').click();assert.equal(await page.locator('#logout').isVisible(),true);await page.locator('#account summary').click();
  await page.setViewportSize({width:1440,height:1000});
  await page.goto(base+'#view=finance&tab=Invoices');await page.reload();await page.waitForSelector('.list-rows tbody tr');
  await page.setViewportSize({width:390,height:844});await page.waitForTimeout(200);assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'no sideways page scroll on a phone');

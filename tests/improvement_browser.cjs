@@ -273,7 +273,7 @@ const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURICom
  await page.locator('[data-v6=project-tab][data-tab="Tasks"]').waitFor();
  await menu(page,'home');
  await page.waitForFunction(()=>location.hash==='#view=home'||location.hash==='');
- assert.equal(await page.locator('#logout').isVisible(),true,'leaving an area keeps the session signed in');
+ assert.equal(await page.locator('#account summary').isVisible(),true,'leaving an area keeps the session signed in');
  await page.evaluate(()=>{location.hash='view=documents&scope=project.unavailable';});
  await page.getByRole('heading',{name:'Workspace unavailable'}).waitFor();
  assert.equal(await page.locator('.doc-roster').count(),0,'an unavailable scope does not open the firm-wide register');
