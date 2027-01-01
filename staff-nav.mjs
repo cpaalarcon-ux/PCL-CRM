@@ -119,6 +119,8 @@ export const TOOL_PAGES=Object.freeze({
  timeline:{views:['communications','documents'],title:'Client timeline',roles:LEADERS,open:['suite','incoming-timeline-pick']},
  'client-timeline':{views:['communications','documents'],title:'Client timeline',roles:LEADERS,parent:'timeline',item:true,open:['suite','incoming-timeline']},
  'internal-codes':{views:['tax'],title:'Internal codes (iTax)',roles:LEAD_AND_ASSISTANT,open:['suite','internal-codes-open']},
+ 'year-completion':{views:['projects'],title:'Year completion',roles:TOP_ROLES,open:['years','completion']},
+ 'year-readiness':{views:['projects'],title:'Year readiness',roles:TOP_ROLES,open:['years','readiness']},
  'setup-tasks':{views:['clients'],title:'Set-up to-do list',roles:LEAD_AND_ASSISTANT,open:['v3','setup-tasks']},
  contacts:{views:['clients'],title:'Contacts',roles:LEAD_AND_ASSISTANT,open:['suite','contacts-open']},
  onboarding:{views:['clients'],title:'Onboarding queue',roles:TOP_ROLES,open:['v3','onboarding-run']},
