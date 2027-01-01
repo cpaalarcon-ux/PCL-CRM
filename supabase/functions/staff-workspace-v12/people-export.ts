@@ -17,3 +17,10 @@ export async function communicationFile(tx:any,a:any,kind:string,rows:any[],with
   communication_date:plainDay(r.communication_date),followup_date:plainDay(r.followup_date),number:r.ticket_number?'ALC-'+r.ticket_number:'',opened_on:kenyaDay(r.created_at),answer_by:r.sla_due_at?`${kenyaDay(r.sla_due_at)} ${clock(r.sla_due_at)}`:'',
   late:r.sla_due_at&&!r.first_response_at&&new Date(r.sla_due_at)<new Date()&&!['Resolved','Closed'].includes(r.status)?'Yes':''})),notes);
 }
+// The document register: what each file is and where it stands, never the file itself.
+export async function documentFile(tx:any,a:any,rows:any[],notes:string[]){
+ const names=await staffTags(tx,rows.map(r=>r.uploaded_by)),ids=[...new Set(rows.map(r=>r.client_id).filter(Boolean))],firms=new Map((await tx`select firm_id,firm_code from erp_private.firms`).map((r:any)=>[r.firm_id,r.firm_code]));
+ const clients=new Map<any,any>((ids.length?await tx`select client_id,company_name,kra_pin from erp_private.clients where client_id=any(${tx.array(ids)}::uuid[])`:[]).map((r:any)=>[r.client_id,r]));
+ return workListFile(tx,a,'documents',rows.map(r=>({...r,client_name:clients.get(r.client_id)?.company_name||'',kra_pin:clients.get(r.client_id)?.kra_pin||'',firm_code:firms.get(r.handling_firm_id)||'',uploader:tag(names.get(r.uploaded_by)),
+  period_from:plainDay(r.period_from),period_to:plainDay(r.period_to),uploaded_on:kenyaDay(r.uploaded_at),kept_until:plainDay(r.keep_until),archived_on:kenyaDay(r.archived_at),standing:!r.doc_type?'':r.replaced_by?'Replaced by a newer version':r.index_conflict?'More than one version':'Yes'})),notes);
+}

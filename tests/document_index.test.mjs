@@ -21,7 +21,7 @@ test('the type and months are read from the file name, and an unclear name gives
  const s=suggestIndex({file_name:'P051234567X sales v3.xlsx',pin:'P000000001A',batches:[{dataset:'Purchases',from:'2026-10-05',to:'2026-10-11'},{dataset:'Purchases',from:'2026-10-12',to:'2026-10-31'}]});
  assert.deepEqual([s.doc_type,s.period_from,s.period_to,s.version_no,s.other_pin],['Purchases','2026-10-05','2026-10-31',3,'P051234567X']);
  assert.deepEqual(ui.DOC_TYPES,DOC_TYPES);assert.deepEqual([['2026-06-01','2026-06-30'],['2026-01-01','2026-12-31'],['2025-07-01','2026-06-30'],['2026-10-05','2026-10-11']].map(x=>ui.periodLabel(...x)),['Jun 2026','Jan to Dec 2026','Jul 2025 to Jun 2026','2026-10-05 to 2026-10-11']);
- assert.match(ui.indexCell({doc_type:'Sales',period_from:'2026-06-01',period_to:'2026-06-30',version_no:2,index_conflict:true},x=>x),/Sales · Jun 2026 · version 2.*More than one version/);assert.equal(ui.indexWanted({type:'',year:'',state:''}),null);assert.deepEqual(ui.indexWanted({type:'Sales',year:'2026',month:'06',state:''}),{type:'Sales',month:'2026-06',state:null});
+ assert.match(ui.indexCell({doc_type:'Sales',period_from:'2026-06-01',period_to:'2026-06-30',version_no:2,index_conflict:true},x=>x),/Sales · Jun 2026 · version 2.*More than one version/);assert.equal(ui.indexWanted({type:'',year:'',state:''}),null);assert.equal(ui.indexWanted({type:'Gone',year:'20x',month:'13'}),null,'a part that no longer exists is left out');assert.deepEqual(ui.indexWanted({type:'Sales',year:'2026',month:'06',state:''}),{type:'Sales',month:'2026-06',state:null});
 });
 test('A document is indexed by a person, found by PIN and period, and two versions in use are shown until one is chosen',async(t)=>{
  t.after(()=>db.close());
@@ -42,7 +42,7 @@ test('A document is indexed by a person, found by PIN and period, and two versio
  const D2=id(),D3=id();await tx`update erp_private.clients set kra_pin='P000000001A' where client_id=${C}`;
  const add=(d,name,hash)=>tx`insert into erp_private.documents(document_id,client_id,handling_firm_id,project_id,task_id,category,file_name,object_key,file_size_bytes,sha256,mime_type,uploaded_by) values(${d},${C},${F},${P},${T},'Working Papers',${name},${'qa/'+d},100,${hash.repeat(64)},'application/pdf',${actors.ASSISTANT.staff_id})`;
  await add(D2,'VAT return June 2026.pdf','b');await add(D3,'VAT return June 2026 v2.pdf','c');
- const areas=['documents','projects'],page=(role,x={},query='',rec=null)=>as(role,a=>readWorkspaceDocumentPage(tx,a,areas,[],0,'Evidence',null,rec,{query,index:{type:null,from:null,to:null,state:null,...x}})),names=r=>r.documents.map(d=>d.file_name).sort();
+ const areas=['documents','projects'],page=(role,x={},query='',rec=null,look={})=>as(role,a=>readWorkspaceDocumentPage(tx,a,areas,[],0,'Evidence',null,rec,{query,...look,index:{type:null,from:null,to:null,state:null,...x}})),names=r=>r.documents.map(d=>d.file_name).sort();
  const go=(role,p)=>as(role,a=>documentIndexAction(tx,a,p,async d=>(await readWorkspaceDocumentPage(tx,a,areas,[],0,'Evidence',null,d)).documents?.[0]));
  const item=(d,x={})=>({document_id:d,doc_type:'VAT return',period_from:'2026-06-01',period_to:'2026-06-30',version_no:1,revision:null,...x}),june={from:'2026-06-01',to:'2026-06-30'};
  
@@ -65,5 +65,22 @@ test('A document is indexed by a person, found by PIN and period, and two versio
   await go('MANAGER',{action:'document_index_use',document_id:D2,reason:'Fictional: the first file was right after all.'});assert.equal((await page('MANAGER',{},'',D3)).documents[0].replaced_by,D2);
   const rev=(await page('MANAGER',{},'',D3)).documents[0].index_revision;await assert.rejects(()=>go('ASSISTANT',{action:'document_index_save',items:[item(D3,{revision:'1'})]}),/Someone else changed/);
   await go('ASSISTANT',{action:'document_index_save',items:[item(D3,{revision:rev,period_from:'2026-07-01',period_to:'2026-07-31'})]});assert.equal((await page('MANAGER',{},'',D3)).documents[0].replaced_by,null);
+ });
+ await t.test('each quick view opens the number on its button, in the order asked, for every role',async()=>{
+  const {WORK_VIEWS,WORK_SORTS}=await import('../supabase/functions/staff-workspace-v12/work-list-rules.mjs'),look=(role,o={},x={})=>page(role,x,'',null,o);
+  await go('ASSISTANT',{action:'document_index_save',items:[item(D3,{revision:(await page('MANAGER',{},'',D3)).documents[0].index_revision,version_no:2})]});
+  await go('MANAGER',{action:'document_index_use',document_id:D2,reason:'Fictional: the first file is the right one.'});
+  await db.exec('set session_replication_role=replica');await tx`update erp_private.documents set uploaded_at=now()-interval '40 days',uploaded_by=${actors.MANAGER.staff_id} where document_id=${D2}`;await db.exec('set session_replication_role=origin');
+  const counts=(await look('MANAGER')).view_counts;assert.deepEqual(Object.keys(counts).sort(),[...WORK_VIEWS.documents].sort());
+  for(const role of ['PARTNER','MANAGER','SUPERVISOR','ASSISTANT'])for(const view of WORK_VIEWS.documents){const r=await look(role,{view});assert.equal(r.total,r.view_counts[view],role+' '+view);assert.equal(r.documents.length,r.total);}
+  assert.equal(counts.mine,1);assert.equal(counts.replaced,1);assert.equal(counts.all-counts.recent,1);assert.ok(!Object.keys((await look('MANAGER')).documents[0]).some(k=>/^(v_|sort_|place)/.test(k)),'the working columns stay on the server');
+  for(const sort of WORK_SORTS.documents)assert.equal((await look('MANAGER',{sort})).documents.length,counts.all,sort);
+  assert.equal((await look('MANAGER',{sort:'oldest'})).documents[0].document_id,D2);const sorted=names(await look('MANAGER',{sort:'name'}));assert.deepEqual(sorted,[...sorted].sort((a,b)=>a.toLowerCase()<b.toLowerCase()?-1:1));
+  const one=await as('MANAGER',a=>readWorkspaceDocumentPage(tx,a,areas,[],1,'Evidence',null,null,{sort:'oldest',size:1}));assert.equal(one.documents.length,1);assert.notEqual(one.documents[0].document_id,D2);
+  // The Excel file names the client and the person, holds no working column and is recorded once.
+  const {documentFile}=await import('../supabase/functions/staff-workspace-v12/people-export.ts'),before=(await tx`select count(*)::int n from erp_private.audit_events where action='WORK_LIST_EXPORT'`)[0].n;
+  const file=await as('MANAGER',async a=>documentFile(tx,a,(await readWorkspaceDocumentPage(tx,a,areas,[],0,'Evidence',null,null,{size:20001})).documents,['View: all']));assert.equal(file.rows,counts.all);assert.match(file.file_name,/^PCL_Documents_/);
+  assert.equal((await tx`select count(*)::int n from erp_private.audit_events where action='WORK_LIST_EXPORT'`)[0].n,before+1);
+  const book=new (require('exceljs').Workbook)();await book.xlsx.load(Buffer.from(file.base64,'base64'));const words=[];book.eachSheet(s=>s.eachRow(r=>r.eachCell(c=>words.push(String(c.text)))));for(const w of ['Fictional V3 client','P000000001A','Replaced by a newer version'])assert.ok(words.includes(w),w);
  });
 });
