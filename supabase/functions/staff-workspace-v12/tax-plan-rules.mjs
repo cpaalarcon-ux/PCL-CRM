@@ -36,7 +36,7 @@ export function estimate(f){
  const i=f.input||{},p=f.profit,lines=[],add=(label,amount,note='')=>{lines.push({label,amount:k(amount),note});return amount;};
  const final=FINAL_REGIMES.includes(f.regime);
  if(final)return {tax:null,lines:[],basis:'final',problem:`${f.regime==='TOT'?'Turnover tax':'Rental income tax'} is the final tax on this income, so there is no estimate and no instalment.`};
- if(!p&&i.annual_profit==null)return {tax:null,lines:[],basis:'none',problem:'No posted ledger covers this year. Post the year, or enter the expected profit below.'};
+ if(!p&&i.annual_profit==null)return {tax:null,lines:[],basis:'none',problem:'No posted ledger covers this year. Post the year, or enter the expected profit under Figures and losses.'};
  const ytd=p?c(p.profit_before_tax)+c(p.depreciation):0,annual=i.annual_profit!=null?c(i.annual_profit):Math.round(ytd/f.months_done*f.months_total);
  let total=add('Profit for the year before depreciation',annual,i.annual_profit!=null?'Entered by staff with a reason.':`Profit of ${many(f.months_done,'month')} (${kes(k(ytd))}) spread over ${f.months_total}. Seasonal clients need an expected profit entered by staff.`);
  if(f.addback)total+=add('Expenses without eTIMS support, added back',c(f.addback),'Recorded so far this year.');
