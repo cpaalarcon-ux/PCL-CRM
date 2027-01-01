@@ -39,3 +39,11 @@ test('the matrix reads the records of the clients a person may see',async t=>{
  assert.equal((await read('MANAGER',{firm_id:F2})).rows.length,0);await assert.rejects(()=>read('MANAGER',{year:'x'}),/Choose a year/);
  assert.equal((await read('MANAGER',{year:new Date().getUTCFullYear()+2})).rows.length,0,'months that have not started are not listed');
 });
+
+test('January opens on the year just ended, and months not opened are listed for both years',async()=>{
+ const {openingYear}=await import('../staff-month-matrix.mjs'),{bothYears,unopenedView}=await import('../staff-exception-register.mjs');
+ assert.equal(openingYear(Date.parse('2026-12-31T21:30:00Z')),2026);assert.equal(openingYear(Date.parse('2027-01-31T20:59:00Z')),2026);assert.equal(openingYear(Date.parse('2027-01-31T21:00:00Z')),2027);assert.equal(openingYear(Date.parse('2027-12-15T09:00:00Z')),2027);
+ const row={project_id:'p1',client_name:'Bahari Fictional',project_name:'P',month:'2026-10',kind:'Line not mapped',lines:2,amount:5},esc=String;
+ assert.match(unopenedView(bothYears([{year:2026,rows:[row]},{year:2027,rows:[]}]),{esc}),/Oct 2026/);
+ assert.match(unopenedView(bothYears([{year:2026,rows:[]},{year:2027,rows:[]}]),{esc}),/not opened in 2026 or 2027/);
+});
