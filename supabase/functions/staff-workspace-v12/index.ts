@@ -205,6 +205,7 @@ import {monthVatAction} from './month-vat-actions.ts';
 import {etimsWeekAction} from './etims-week-actions.ts';
 import {clientSetupPipelineAction} from './client-setup-pipeline-actions.ts';
 import {handlingFirmIds,readClientEntry} from './client-entry.ts';
+import {checkRoleChange} from './staff-role-change.ts';
 import {policiesRead,policyAction,requireAssistantEntryAuthorised} from './policy-actions.ts';
 
 const url=Deno.env.get('SUPABASE_URL')!;
@@ -1334,6 +1335,7 @@ async function action(id:any,p:any){
    const values=staffInput(p,a,old),sid=old?.staff_id||crypto.randomUUID();
    if(old){
     if(String(old.revision)!==revision(p.revision))fail(409,'Staff profile changed. Refresh before editing.');
+    await checkRoleChange(tx,a,old,values.category_code,p.role_change_confirm===true);
     await tx`update erp_private.staff_members set full_name=${values.full_name},category_code=${values.category_code},employment_type=${values.employment_type},
     branch_location=${values.branch_location},billing_status=${values.billing_status},contract_start_date=${values.contract_start_date},contract_end_date=${values.contract_end_date}
     where staff_id=${sid}`;
