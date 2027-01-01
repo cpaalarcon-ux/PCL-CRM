@@ -89,9 +89,10 @@ test('payments are numbered from a file, shown to authorised staff only, correct
  r=await up('MANAGER','check');assert.equal(r.status,'CHECKED');assert.equal((await tx`select count(*)::int n from erp_private.payment_refs`)[0].n,0,'a check saves nothing');
  assert.deepEqual(r.ranges.map(x=>[x.series,x.count]),[['HPR/GEN/2026',1],['HPR/PBQA/2025',1],['HPR/PBQA/2026',2]]);
  r=await up('MANAGER','save');assert.equal(r.status,'SAVED');assert.equal(r.numbered,4);
- list=await act('MANAGER','payment_ref_list',{show:'Numbered'});const by=Object.fromEntries(list.rows.map(x=>[x.reference,x]));
+ list=await act('MANAGER','payment_ref_list',{view:'numbered'});const by=Object.fromEntries(list.rows.map(x=>[x.reference,x]));
  assert.deepEqual(['PBNK/1','PBNK/2','PBNK/3','PBNK/5'].map(k=>by[k].nexus_reference),['HPR/PBQA/2025/00001','HPR/PBQA/2026/00001','HPR/PBQA/2026/00002','HPR/GEN/2026/00001'],'numbers follow the payment date');
- assert.equal(list.files.length,1);
+ assert.equal(list.files.length,1);assert.deepEqual(list.views,{all:5,unnumbered:1,numbered:4,no_code:2});assert.deepEqual((await act('MANAGER','payment_ref_list',{sort:'amount'})).rows.slice(0,2).map(x=>x.reference),['PBNK/2','PBNK/1']);
+ assert.equal((await act('MANAGER','payment_ref_export',{view:'unnumbered'})).rows,1);assert.equal((await act('MANAGER','payment_ref_export')).rows,5,'without a view the file holds every payment');
  // Numbered lines are skipped; the next number carries on.
  ws.addRow(held);r=await up('MANAGER','save');assert.deepEqual([r.status,r.numbered,r.counts.already],['SAVED',1,4]);assert.equal(r.ranges[0].first,'HPR/PBQA/2026/00003');
  await assert.rejects(()=>act('MANAGER','payment_ref_template'),/already has/);
@@ -117,7 +118,7 @@ test('payments are numbered from a file, shown to authorised staff only, correct
  const lazy=(parts,...vals)=>({frag:true,parts,vals,then:(ok,no)=>tx(parts,...vals).then(ok,no)});lazy.json=tx.json;lazy.array=tx.array;
  const register=await as('MANAGER',()=>readFinanceRegisterPage(lazy,{register:'receipts',page:0,query:'HPR/PBQA/2026/00001',firm:null,previous:true,names:true,invoiceReferences:true}));assert.equal(register.total,1);assert.match(JSON.stringify(register.rows[0]),/HPR\/PBQA\/2026\/00001/);
  const report=await as('MANAGER',a=>billingReportAction(lazy,a,{action:'billing_report',report:'receipts',page:0,query:'QZZ999'}));assert.equal(report.rows.length,1);assert.equal(report.rows[0].nexus_reference,'HPR/PBQA/2026/00001');
- const x=await act('MANAGER2','payment_ref_export');assert.equal(x.rows,5);assert.equal((await tx`select count(*)::int n from erp_private.audit_events where action='PAYMENT_REF_EXPORT'`)[0].n,1);
+ const x=await act('MANAGER2','payment_ref_export');assert.equal(x.rows,5);assert.equal((await tx`select count(*)::int n from erp_private.audit_events where action='PAYMENT_REF_EXPORT'`)[0].n,3);
 
  // Messages: only clients with an email contact, only from a firm, only on the chosen date, only once.
  let who=await act('MANAGER','payment_ref_notice_options');assert.equal(who.rows.length,2);const alpha=who.rows.find(q=>q.client_id===C);assert.equal(alpha.contacts.length,1);assert.equal(who.rows.find(q=>q.client_id===C2).contacts.length,0);

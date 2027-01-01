@@ -1,28 +1,31 @@
 // Communications, Leads and third parties (30 Dec 2026): calls, meetings and messages with leads, banks, regulators and others.
 // Client entries stay in Client correspondence. An official letter is named by its own reference and never gets a second one.
+import {createListKit} from './staff-list-controls.mjs?v=1';
 const CHANNELS=['Call','Email','WhatsApp','Meeting','Visit','Letter','Internal note'],NO_DIRECTION=['Meeting','Visit','Internal note'];
 const eat=v=>{const p=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(v?new Date(v):new Date()).map(x=>[x.type,x.value]));return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;};
 export const localTime=eat;
 
 export function createPartyLogUI({ctx,button,area,table}){
  const {$,esc,request,modal,form,field,select,shortDate,badge,empty,firmName}=ctx,d=()=>ctx.data();
- const state={page:0,query:'',firm:undefined,result:null,error:'',pending:null,snapshot:null};let rows=[],back=null,shown=null;
+ const state={page:0,query:'',look:{view:'all',sort:'newest',size:25,channel:'',party_kind:''},firm:undefined,result:null,error:'',pending:null,snapshot:null};let rows=[],back=null,shown=null;
  const time=v=>new Intl.DateTimeFormat('en-GB',{dateStyle:'medium',timeStyle:'short',timeZone:'Africa/Nairobi'}).format(new Date(v)),here=()=>$('[data-party-log]');
  const how=x=>esc(x.channel)+(x.direction?' ('+esc(x.direction.toLowerCase())+')':'');
  const reset=()=>{state.result=null;state.error='';};
+ const ask=()=>({action:'party_log_list',query:state.query,firm_id:state.firm,...Object.fromEntries(Object.entries(state.look).filter(([,v])=>v!==''))});
+ const turn=n=>{state.page=n;refresh();};
+ const kit=createListKit({list:'log',esc,person:()=>d().me.staff_id,modal,form,notice:ctx.notice,canExport:()=>['PARTNER','MANAGER'].includes(d().me.category_code),get:()=>state.look,set:change=>{state.look={...state.look,...change};turn(0);},move:to=>turn(Math.floor(to/state.look.size)),exportFile:()=>request({...ask(),export:true})});
  const list=(items,party=true)=>table(['Date / reference',...(party?['With']:[]),'Subject','Follow-up','Status',''],items.map(x=>[`${esc(time(x.happened_at))}<small>${esc(x.reference)} · ${how(x)}</small>`,...(party?[`${esc(x.party)}<small>${esc([x.party_kind,x.contact_name,firmName(x.firm_id)].filter(Boolean).join(' · '))}</small>`]:[]),
   `${esc(x.subject)}${x.letter_reference?`<small>Letter ${esc(x.letter_reference)}</small>`:''}`,x.followup_date?esc(shortDate(x.followup_date)):'',badge(x.status),button('plg-open','Open',x.entry_id)]),'Status');
  function view(){
   const firm=ctx.firm()||null;if(state.firm!==firm||state.snapshot!==d()){Object.assign(state,{firm,snapshot:d(),page:0});reset();}
   const r=state.result;
   return `<div data-party-log><p class="muted">Calls, meetings, emails and messages with leads, banks, regulators and others. Recording an entry sends nothing. Entries about a client go under Client correspondence.</p>
-   <form class="filters" data-party-log-search><label>Search the log<input type="search" name="query" value="${esc(state.query)}" maxlength="150"></label><button type="submit">Search</button></form>
-   ${state.error?`<p role="alert">${esc(state.error)}</p>${button('plg-retry','Retry')}`:!r?'<p role="status">Loading the log…</p>':(r.rows.length?list(r.rows):empty(state.query?'Nothing in the log matches.':'Nothing recorded yet. Select Record a call or message.'))+
-   `<div class="actions" aria-label="Log pages"><span>${r.rows.length?`${r.page*r.page_size+1}–${r.page*r.page_size+r.rows.length}`:0} of ${r.total} entries</span>${button('plg-page','Previous page',r.page-1,r.page?'':'disabled')}${button('plg-page','Next page',r.page+1,r.has_more?'':'disabled')}</div>`}</div>`;
+   <form class="filters" data-party-log-search><label>Search the log<input type="search" name="query" value="${esc(state.query)}" maxlength="150"></label>${select('channel','Channel',CHANNELS,state.look.channel,'All channels')}${select('party_kind','With',[['Lead','Leads'],['Third party','Third parties']],state.look.party_kind,'Everyone')}<button type="submit">Search</button></form>${kit.views(r?.views)}${kit.tools()}
+   ${state.error?`<p role="alert">${esc(state.error)}</p>${button('plg-retry','Retry')}`:!r?'<p role="status">Loading the log…</p>':(r.rows.length?list(r.rows)+kit.pages({offset:r.page*r.page_size,total:r.total,shown:r.rows.length}):empty(state.query||state.look.view!=='all'||state.look.channel||state.look.party_kind?'Nothing in the log matches.':'Nothing recorded yet. Select Record a call or message.'))}</div>`;
  }
  async function paint(){
   if(!here()||state.result||state.error||state.pending)return;
-  const key=()=>[state.page,state.query,state.firm].join('|'),mine=key(),read=state.pending=request({action:'party_log_list',page:state.page,query:state.query,firm_id:state.firm});
+  const key=()=>[state.page,state.query,state.firm,...Object.values(state.look)].join('|'),mine=key(),read=state.pending=request({...ask(),page:state.page});
   try{const r=await read;if(mine===key()){state.result=r;rows=r.rows;}}catch(e){state.error=e.message;}finally{state.pending=null;if(here())ctx.render();}
  }
  const refresh=()=>{reset();if(here())ctx.render();};
@@ -65,7 +68,6 @@ export function createPartyLogUI({ctx,button,area,table}){
  }
  async function handle(action,id,{compose}={}){
   switch(action){
-  case 'plg-page':{const n=Number(id);if(Number.isInteger(n)&&n>=0){state.page=n;refresh();}break;}
   case 'plg-retry':refresh();break;
   case 'plg-new':if(!id)back=null;await edit({},id);break;
   case 'plg-open':await open(id);break;
@@ -76,5 +78,5 @@ export function createPartyLogUI({ctx,button,area,table}){
   }
   return true;
  }
- return {view,paint,handle,search(f){state.query=String(new FormData(f).get('query')||'').trim();state.page=0;refresh();}};
+ return {view,paint,handle,search(f){const v=new FormData(f);state.query=String(v.get('query')||'').trim();state.look={...state.look,channel:String(v.get('channel')||''),party_kind:String(v.get('party_kind')||'')};state.page=0;refresh();}};
 }

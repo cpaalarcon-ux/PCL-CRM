@@ -1,5 +1,6 @@
 import {choice,fail,text,uuid} from './validation.mjs';
 import {amount,day,round,paymentEvidence,PAYMENT_METHODS} from './suite-rules.mjs';
+import {workList} from './work-list-rules.mjs';
 import {one,partner,today,dayOf,nextNumber,pdfLib,billing} from './suite-actions.ts';
 import {askReversal,decideApproval} from './billing-approvals.ts';
 import {receiptPdf,executiveFileName} from './invoice-pdf.mjs';
@@ -44,7 +45,7 @@ const approvals=(tx:any,where:any)=>tx`select x.approval_id,x.kind,x.client_id,x
 
 export async function clientAccountAction(tx:any,a:any,p:any):Promise<any>{
  switch(p.action){
- case 'billing_client_accounts':return accounts(tx,p);
+ case 'billing_client_accounts':return accounts(tx,a,p);
  case 'billing_client_account':return account(tx,p);
  case 'billing_invoice_account':return invoiceAccount(tx,p);
  case 'billing_receipt_options':{
@@ -64,20 +65,21 @@ export async function clientAccountAction(tx:any,a:any,p:any):Promise<any>{
  return undefined;
 }
 
-async function accounts(tx:any,p:any){
- const page=p.page??0,query=String(p.query??'').trim(),firm=p.firm_id?uuid(p.firm_id):null,show=choice(p.show||'All',['All','Owing','Overdue','Credit available']),previous=await priorReader(tx);
+async function accounts(tx:any,a:any,p:any){
+ const q=workList('accounts',p,'all',PAGE),page=q.out?0:p.page??0,query=String(p.query??'').trim(),firm=p.firm_id?uuid(p.firm_id):null,previous=await priorReader(tx);
  if(!Number.isInteger(page)||page<0||page>10000||query.length>150)fail(400,'Invalid page or search.');
  const [r]=await tx`with items as materialized (select client_id,firm_id,balance,coalesce(due_date,doc_date)<(now() at time zone 'Africa/Nairobi')::date late from (${invoiceRows(tx,previous,null,firm)}) x where balance>0),
   held as materialized (select client_id,firm_id,sum(erp_private.advance_balance(advance_id)) credit from erp_private.client_advances where ${firm}::uuid is null or firm_id=${firm}::uuid group by 1,2),
   joined as (select client_id,firm_id,sum(open) open,sum(overdue) overdue,sum(open_count)::int open_count,sum(credit) unused_credit from (
     select client_id,firm_id,sum(balance) open,coalesce(sum(balance) filter(where late),0) overdue,count(*) open_count,0::numeric credit from items group by 1,2
     union all select client_id,firm_id,0,0,0,credit from held where credit>0) u group by 1,2),
-  shown as materialized (select j.*,j.open-j.overdue not_yet_due,j.open-j.unused_credit net_due,c.company_name,f.firm_code from joined j join erp_private.clients c using(client_id) join erp_private.firms f using(firm_id)
-   where (${query}='' or position(lower(${query}) in lower(c.company_name||' '||f.firm_code))>0)
-    and (${show}='All' or (${show}='Owing' and j.open-j.unused_credit>0) or (${show}='Overdue' and j.overdue>0) or (${show}='Credit available' and j.unused_credit>0)))
-  select (select count(*)::int from shown) total,(select jsonb_build_object('open',coalesce(sum(open),0),'overdue',coalesce(sum(overdue),0),'not_yet_due',coalesce(sum(not_yet_due),0),'unused_credit',coalesce(sum(unused_credit),0),'net_due',coalesce(sum(net_due),0)) from shown) totals,
-   coalesce((select jsonb_agg(s order by s.net_due desc,s.company_name,s.firm_code) from (select * from shown order by net_due desc,company_name,firm_code limit ${PAGE} offset ${page*PAGE}) s),'[]'::jsonb) rows`;
- return {...r,page,page_size:PAGE,has_more:(page+1)*PAGE<r.total};
+  named as materialized (select j.*,j.open-j.overdue not_yet_due,j.open-j.unused_credit net_due,c.company_name,f.firm_code from joined j join erp_private.clients c using(client_id) join erp_private.firms f using(firm_id)
+   where (${query}='' or position(lower(${query}) in lower(c.company_name||' '||f.firm_code))>0)),
+  shown as materialized (select * from named where case ${q.view} when 'owing' then net_due>0 when 'overdue' then overdue>0 when 'credit' then unused_credit>0 else true end)
+  select (select count(*)::int from shown) total,(select jsonb_build_object('all',count(*),'owing',count(*) filter(where net_due>0),'overdue',count(*) filter(where overdue>0),'credit',count(*) filter(where unused_credit>0)) from named) views,(select jsonb_build_object('open',coalesce(sum(open),0),'overdue',coalesce(sum(overdue),0),'not_yet_due',coalesce(sum(not_yet_due),0),'unused_credit',coalesce(sum(unused_credit),0),'net_due',coalesce(sum(net_due),0)) from shown) totals,
+   coalesce((select jsonb_agg(to_jsonb(s)-'place' order by s.place) from (select w.*,row_number() over(order by case ${q.sort} when 'overdue' then -overdue when 'credit' then -unused_credit when 'client' then 0 else -net_due end,lower(company_name),firm_code) place from shown w order by place limit ${q.size} offset ${page*q.size}) s),'[]'::jsonb) rows`;
+ if(q.out){const {workListFile}=await import('./work-list-export.ts');return {file:await workListFile(tx,a,'accounts',r.rows,['View: '+q.view,query?'Search: '+query:''])};}
+ return {...r,page,page_size:q.size,view:q.view,sort:q.sort,has_more:(page+1)*q.size<r.total};
 }
 async function account(tx:any,p:any){
  const client=uuid(p.client_id),firm=p.firm_id?uuid(p.firm_id):null,c=one(await tx`select client_id,company_name,kra_pin from erp_private.clients where client_id=${client}`);

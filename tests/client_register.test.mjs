@@ -45,7 +45,7 @@ test('timing summaries separate staff roles and opening modes, and count failure
  assert.equal(timingRows.length,0);
 });
 const id=()=>crypto.randomUUID(),db=new PGlite(),actors={},F=id(),F2=id();
-const tx=async(parts,...v)=>{const sql=parts.reduce((s,p,i)=>s+p+(i<v.length?'$'+(i+1):''),'');return (await db.query(sql,v)).rows;};tx.array=x=>'{'+x.join(',')+'}';
+const tx=async(parts,...v)=>{const sql=parts.reduce((s,p,i)=>s+p+(i<v.length?'$'+(i+1):''),'');return (await db.query(sql,v)).rows;};tx.array=x=>'{'+x.join(',')+'}';tx.json=x=>JSON.stringify(x);
 async function as(role,fn){const a=actors[role];await db.exec('begin');try{await db.query(`select set_config('request.jwt.claims',$1,true)`,[JSON.stringify({sub:a.auth_user_id,session_id:a.session})]);await db.exec('set local role erp_api');const r=await fn(a);await db.exec('commit');return r;}catch(e){await db.exec('rollback');throw e;}}
 test('the register filters, sorts and pages in the database',async t=>{
  t.after(()=>db.close());
@@ -96,6 +96,13 @@ test('the register filters, sorts and pages in the database',async t=>{
  assert.deepEqual(await nm('MANAGER',{opening:'done'}),['echo']);assert.ok((await nm('MANAGER',{opening:'pending'})).includes('alpha'));
  assert.deepEqual(await nm('MANAGER',{projects:'some'}),['alpha','bravo']);assert.equal((await nm('MANAGER',{projects:'none'})).length,5);
  assert.deepEqual(await nm('MANAGER',{days:7}),['alpha'],'alpha has an overdue task and one due in 5 days; bravo is 20 days out');assert.deepEqual(await nm('MANAGER',{days:30}),['alpha','bravo']);
+ // Views count inside the filters, cut across pages, and the Excel file holds every client in the view.
+ const ask=x=>as('MANAGER',actor=>clientRegisterAction(tx,actor,{action:'client_register_page',...x})),whole=await ask({});
+ assert.deepEqual(whole.view_counts,{all:7,overdue:1,kyc:6,tax:6,opening:6,no_project:5});
+ for(const view of Object.keys(whole.view_counts)){const r=await ask({view});assert.equal(r.total,whole.view_counts[view],view);assert.equal(r.rows.length,r.total,view);assert.ok(r.rows.every(x=>x.client?.company_name),view);}
+ assert.equal((await ask({view:'kyc',sector:'Energy'})).total,0);assert.deepEqual((await ask({view:'kyc',sector:'Energy'})).rows,[]);
+ await assert.rejects(()=>ask({view:'x'}),/valid option/);
+ const sheet=(await ask({view:'no_project',export:true})).file;assert.equal(sheet.rows,5);assert.match(sheet.file_name,/\.xlsx$/);
  // Search: name, PIN, and a percent sign is matched literally by the server action (here the raw function is called, so check the escaped form).
  assert.deepEqual(await nm('MANAGER',{q:'bravo'}),['bravo']);assert.deepEqual(await nm('MANAGER',{q:'a000000002b'}),['bravo']);assert.deepEqual(await nm('MANAGER',{q:'100\\%'}),['charlie']);assert.deepEqual(await nm('MANAGER',{q:'zzz'}),[]);
  // Sorting and figures.

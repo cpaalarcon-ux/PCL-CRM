@@ -1,5 +1,6 @@
 // Finance & Billing: Dashboard, Debt collection, Reports and Previous system. Billing settings is drawn here too and opens from Settings.
 // Every figure comes from the server, from the same balances as the client accounts. This file shows them and helps the person act on them.
+import {createListKit} from './staff-list-controls.mjs?v=1';
 import {listFrame} from './staff-section-front.mjs?v=20261229-refs&tp=1';
 import {METHODS,EVIDENCE,EVIDENCE_FOR,netLabel} from './staff-client-accounts.mjs?v=20261229-refs&tp=1';
 export const OFFICE_TABS=['Dashboard','Debt collection','Reports','Previous system'];
@@ -22,14 +23,13 @@ export function periodDates(period,today){
 }
 // The Excel file has every column. On screen the identity columns stay out so the amounts fit.
 const OFF_SCREEN=['client_code','kra_pin','posting','responsible','service'];
-const COLLECT=['Overdue','Reminder ready','Promise missed','Disputed','Action due','No collector','All open'],COUNT_KEYS={Overdue:'overdue','Reminder ready':'reminder_ready','Promise missed':'promise_missed',Disputed:'disputed','Action due':'action_due','No collector':'no_collector'};
 export function createBillingOfficeUI({ctx,financeForm,button,val,money,table,area,check,badge,fact,recordHead,workflow,clientOptions,financeWrite,leader,partner,can,saveFile,upload,alone,reason,openStatement,openTab,sendTools}){
  const {$,esc,field,select,form,modal,request,notice,shortDate,today,firmName,empty}=ctx,d=()=>ctx.data();
  const tell=message=>setTimeout(()=>notice(message),0),plural=(n,one,many=one+'s')=>`${n} ${n===1?one:many}`;
  const staffName=id=>d().staff?.find(x=>x.staff_id===id)?.full_name||'',collectors=()=>(d().staff||[]).filter(x=>['PARTNER','MANAGER','SUPERVISOR','ASSISTANT'].includes(x.category_code)&&(!x.access_status||x.access_status==='Active')).map(x=>[x.staff_id,x.full_name]);
 
  // ---- Loading: one state per tab, read once, and read again after a save ------------------------------------------------------
- const states={};let asked={report:'invoices',period:'Any date'},follow={show:'Overdue',query:'',collector_id:''},prior={show:'All',query:''};
+ const states={};let asked={report:'invoices',period:'Any date'},follow={view:'overdue',sort:'overdue',size:25,query:'',collector_id:''},prior={show:'All',query:''};
  const params={Dashboard:st=>({action:'billing_dashboard',firm_id:st.firm}),
   'Debt collection':st=>({action:'billing_collections',firm_id:st.firm,page:st.page,...follow}),
   Reports:st=>({action:'billing_report',page:st.page,...reportParams(st.firm)}),
@@ -38,6 +38,7 @@ export function createBillingOfficeUI({ctx,financeForm,button,val,money,table,ar
  function stateOf(tab){const snapshot=d(),firm=ctx.firm()||null;if(states[tab]?.snapshot!==snapshot||states[tab].firm!==firm)states[tab]={snapshot,firm,page:0,result:null,pending:false,error:''};return states[tab];}
  function invalidate(){for(const k of Object.keys(states))states[k]={...states[k],result:null,pending:false,error:''};}
  const refresh=(tab,page=0)=>{const st=stateOf(tab);states[tab]={...st,page,result:null,pending:false,error:''};ctx.render();};
+ const kit=createListKit({list:'collections',esc,person:()=>d().me.staff_id,modal,form,notice,get:()=>follow,set:change=>{follow={...follow,...change};refresh('Debt collection');},move:to=>refresh('Debt collection',Math.floor(to/follow.size)),exportFile:()=>request({action:'billing_collections',firm_id:ctx.firm()||null,...follow,export:true})});
  const pages=(tab,r)=>`<div class="actions" aria-label="${esc(tab)} pages"><span>${r.rows.length?`${r.page*r.page_size+1}–${r.page*r.page_size+r.rows.length}`:0} of ${r.total}</span>${button('bill-page','Previous page',r.page-1,`data-tab="${tab}" ${r.page===0?'disabled':''}`)}${button('bill-page','Next page',r.page+1,`data-tab="${tab}" ${r.has_more?'':'disabled'}`)}</div>`;
  const open=(title,html)=>`<details class="settings-fold section-space" open><summary>${title}</summary>${html}</details>`;
  function reportParams(firm){const spec=REPORT_LIST.find(x=>x[0]===asked.report)[2],on=k=>spec.includes(k),dates=asked.period==='Choose dates'?{from:asked.from||'',to:asked.to||''}:periodDates(asked.period,today());
@@ -59,7 +60,7 @@ export function createBillingOfficeUI({ctx,financeForm,button,val,money,table,ar
  function wire(tab){
   const f=$('[data-office-search]');if(!f)return;const read=()=>Object.fromEntries(new FormData(f));
   f.onsubmit=e=>{e.preventDefault();const v=read();
-   if(tab==='Reports')asked={...asked,...v,overdue:v.overdue==='on'};else if(tab==='Debt collection')follow={show:v.show,query:v.query,collector_id:v.collector_id||''};else prior={show:v.show,query:v.query};
+   if(tab==='Reports')asked={...asked,...v,overdue:v.overdue==='on'};else if(tab==='Debt collection')follow={...follow,query:v.query,collector_id:v.collector_id||''};else prior={show:v.show,query:v.query};
    refresh(tab);};
   if(tab==='Reports'){f.elements.report.onchange=()=>{const v=read();asked={...asked,...v,overdue:v.overdue==='on'};refresh('Reports');};if(f.elements.period)f.elements.period.onchange=()=>{for(const x of f.querySelectorAll('[data-own-dates]'))x.hidden=f.elements.period.value!=='Choose dates';};}
  }
@@ -95,13 +96,13 @@ export function createBillingOfficeUI({ctx,financeForm,button,val,money,table,ar
  }
 
  // ---- Debt collection -----------------------------------------------------------------------------------------------------------
- const collectionFilters=r=>`<form class="filters" data-office-search><label>Search client<input type="search" name="query" value="${esc(follow.query)}" maxlength="150"></label>${pick('show','Show',COLLECT.map(x=>[x,r&&COUNT_KEYS[x]?`${x} (${r.counts[COUNT_KEYS[x]]})`:x]),follow.show)}${pick('collector_id','Followed up by',collectors(),follow.collector_id,'Everyone')}<button type="submit">Show</button></form>`;
+ const collectionFilters=r=>`<form class="filters" data-office-search><label>Search client<input type="search" name="query" value="${esc(follow.query)}" maxlength="150"></label>${pick('collector_id','Followed up by',collectors(),follow.collector_id,'Everyone')}<button type="submit">Search</button></form>${kit.views(r?.counts)}${kit.tools()}`;
  const who=r=>`data-client="${esc(r.client_id)}" data-firm="${esc(r.firm_id)}" data-label="${esc(r.company_name)}"`;
  const promise=x=>x.promise_date?`${money(x.promise_amount)} by ${shortDate(x.promise_date)}`:'';
  function collection(r){
   return r.rows.length?open(`Clients to follow up (${r.total}) · ${money(r.overdue_total)} overdue`,table(['Client / firm','Overdue','Net amount due','Followed up by','Last contact','Promise','Next action',''],r.rows.map(x=>[`<b>${esc(x.company_name)}</b><small>${esc(x.firm_code)}</small>${x.disputed?badge('Disputed'):''}`,`<span class="overdue-text">${money(x.overdue)}</span><small>${x.oldest_days?'Oldest '+plural(x.oldest_days,'day'):'Nothing overdue'}</small>`,x.net_due<0?`${money(-x.net_due)}<small>Credit available</small>`:money(x.net_due),
-    esc(x.collector_name||'Nobody yet'),`${x.last_contact_on?shortDate(x.last_contact_on):'None'}${x.last_reminder_on?`<small>Reminder ${shortDate(x.last_reminder_on)}</small>`:''}`,x.promise_date?`${promise(x)}${x.promise_missed?'<small class="overdue-text">Not kept</small>':''}`:'',`${esc(x.next_action||'')}${x.next_action_on?`<small>${shortDate(x.next_action_on)}</small>`:''}`,button('bill-follow','Open',x.client_id,who(x)+(x.reminder_ready?' class="primary"':''))])))+pages('Debt collection',r)
-   :empty(follow.show==='Overdue'&&!follow.query?'No client is overdue.':'No client matches this list.');
+    esc(x.collector_name||'Nobody yet'),`${x.last_contact_on?shortDate(x.last_contact_on):'None'}${x.last_reminder_on?`<small>Reminder ${shortDate(x.last_reminder_on)}</small>`:''}`,x.promise_date?`${promise(x)}${x.promise_missed?'<small class="overdue-text">Not kept</small>':''}`:'',`${esc(x.next_action||'')}${x.next_action_on?`<small>${shortDate(x.next_action_on)}</small>`:''}`,button('bill-follow','Open',x.client_id,who(x)+(x.reminder_ready?' class="primary"':''))])))+kit.pages({offset:r.page*r.page_size,total:r.total,shown:r.rows.length})
+   :empty(follow.view==='overdue'&&!follow.query?'No client is overdue.':'No client matches this list.');
  }
  async function openFollow(client_id,firm_id,name){
   const r=await request({action:'billing_follow_ups',client_id,firm_id}),s=r.state||{},key={client_id,firm_id,company_name:name},write=financeWrite()&&can('billing_follow_up_add');

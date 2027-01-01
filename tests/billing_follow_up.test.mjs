@@ -97,7 +97,9 @@ test('billing follow-up and reports',async t=>{
   const sent={action:'billing_follow_up_add',request_id:id(),client_id:C3,firm_id:F,kind:'Reminder',channel:'Email',message:r.body};const a=await act('MANAGER',sent),b=await act('MANAGER',sent);assert.equal(a.follow_up_id,b.follow_up_id,'one press, one record');
   assert.equal((await row()).reminder_ready,false,'no second reminder within a week');
   await assert.rejects(log({promise_amount:500}),/both the promised/);await log({promise_amount:500,promise_date:day,dispute:'Open',next_action:'Call the accountant',next_action_on:day});
-  let x=await row();assert.deepEqual([x.disputed,num(x.promise_amount),x.next_action],[true,500,'Call the accountant']);assert.equal((await list({show:'Disputed'})).total,1);
+  let x=await row();assert.deepEqual([x.disputed,num(x.promise_amount),x.next_action],[true,500,'Call the accountant']);assert.equal((await list({view:'disputed'})).total,1);
+  const every=await list({view:'all'});for(const view of Object.keys(every.counts))assert.equal((await list({view})).total,every.counts[view],view);
+  assert.equal((await list({view:'all',export:true})).file.rows,every.total);await assert.rejects(()=>list({view:'x'}),/valid option/);for(const sort of ['overdue','oldest','action','client'])assert.equal((await list({view:'all',sort})).total,every.total);
   await log({dispute:'Resolved'});x=await row();assert.equal(x.disputed,false);assert.equal(num(x.promise_amount),500);
   await act('MANAGER',{action:'billing_follow_up_add',request_id:id(),client_id:C3,firm_id:F,kind:'Assignment',collector_id:actors.SUPERVISOR.staff_id});assert.equal((await row()).collector_name,'Fictional SUPERVISOR');
   assert.equal((await act('MANAGER',{action:'billing_follow_ups',client_id:C3,firm_id:F})).entries.length,4);

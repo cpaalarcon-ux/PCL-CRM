@@ -58,6 +58,7 @@ import {foldInstructions,bindPanels} from './staff-page-tidy.mjs?v=20261227-tidy
 import {nameAndNumber} from './staff-numbers.mjs';
 import {createWorkPageUI} from './staff-work-page.mjs?v=20261227-work-v1&esc=1';
 import {createEscalationsUI} from './staff-escalations.mjs?v=1';
+import {createListKit,workFromAddress} from './staff-list-controls.mjs?v=1';
 import {stageLabel} from './staff-procedure-stage.mjs';
 import {createWorkCalendar} from './staff-work-calendar.mjs?v=20270401-r1';
 import {heldAfterSave,showHeldWork} from './staff-held-work.mjs';
@@ -245,7 +246,7 @@ async function loadNow({waitForPresence=false,workspaceModules=[],backendRelease
  const initialDocuments=!previous&&!route.front&&pagedDocuments(route)?startDocumentPage(documentPageParameters(route)):null;
  const initialLead=!previous&&!route.front&&route.view==='leads'&&(!requestedTab||requestedTab==='Inbox')&&landingLeadAccess
   ?startLeadPage({page:0,stage:'Inbox',query:'',firmId:firm||null}):null;
- const initialClients=!previous&&route.view==='clients'&&!route.front&&['PARTNER','MANAGER'].includes(landingRoleHint)
+ const initialClients=!previous&&route.view==='clients'&&!route.front&&!/[#&]list=/.test(location.hash)&&['PARTNER','MANAGER'].includes(landingRoleHint)
   ?startClientPage():null;
  const financePlan=route.front||/[#&]list=/.test(location.hash)?null:initialFinancePagePlan({previous,financeAccess:landingFinanceAccess,route,tab:requestedTab||suite.tabOf('finance')[0],firmId:firm});
  const initialFinance=financePlan?startFinanceInvoicePage(financePlan):null;
@@ -323,22 +324,28 @@ async function ensureWorkspaceSection(section,options={}){
 }
 // Related on-demand groups share one authenticated request. Keep the old
 // single-section path for explicit actions, pagination and concurrent loads.
-function startLeadPage({page,stage,query,firmId}){
- const read=request({action:'workspace_section',section:'lead_registers',page,stage,query,firm_id:firmId});
+const LEADS_LOOK={view:'all',sort:'newest',size:25};
+function startLeadPage({page,stage,query,firmId,look=LEADS_LOOK}){
+ const read=request({action:'workspace_section',section:'lead_registers',page,stage,query,firm_id:firmId,...look});
  void read.catch(()=>{});
- return {key:JSON.stringify([page,stage,query,firmId]),read};
+ return {key:JSON.stringify([page,stage,query,firmId,look]),read};
 }
-async function readLeadPage({page,stage,query,firmId}){
+async function exportLeads({stage,query,firmId,look}){
+ const before=data,r=await request({action:'workspace_section',section:'lead_registers',page:0,stage,query,firm_id:firmId,...look,export:true});
+ if(data!==before||accessBlocked)throw Error('The workspace changed while the file was being made.');
+ return r;
+}
+async function readLeadPage({page,stage,query,firmId,look=LEADS_LOOK}){
  const before=data;
  if(!before||accessBlocked||!canArea('leads'))throw Error('The lead register is unavailable.');
  const initial=initialLeadPages.get(before);
  initialLeadPages.delete(before);
- const result=await (initial?.key===JSON.stringify([page,stage,query,firmId])?initial:startLeadPage({page,stage,query,firmId})).read;
+ const result=await (initial?.key===JSON.stringify([page,stage,query,firmId,look])?initial:startLeadPage({page,stage,query,firmId,look})).read;
  if(data!==before||accessBlocked)throw Error('The workspace changed while loading leads.');
  if(before.access_context&&releaseOnlyChange(before.access_context,result)){announceRelease(true);throw releaseError();}if(before.access_context&&!sameAccessContext(before.access_context,result)){lockWorkspaceAccess();throw Error('Workspace access changed.');}
  if(!sameWorkspaceRelease(result,document.documentElement.dataset.releaseCommit,document.documentElement.dataset.build))throw releaseError();
  const meta=result.lead_page;
- if(result.section!=='lead_registers'||!meta||meta.page!==page||meta.page_size!==25||meta.stage!==stage||meta.query!==query||meta.firm_id!==firmId||!Number.isInteger(meta.total)||meta.total<0||typeof meta.has_more!=='boolean'||!meta.counts||!Array.isArray(result.suite?.leads)||result.suite.leads.length>25)throw Error('The lead register did not load. Retry the page.');
+ if(result.section!=='lead_registers'||!meta||meta.page!==page||meta.page_size!==look.size||meta.view!==look.view||meta.sort!==look.sort||meta.stage!==stage||meta.query!==query||meta.firm_id!==firmId||!Number.isInteger(meta.total)||meta.total<0||typeof meta.has_more!=='boolean'||!meta.counts||!Array.isArray(result.suite?.leads)||result.suite.leads.length>look.size)throw Error('The lead register did not load. Retry the page.');
  return {...meta,rows:result.suite.leads};
 }
 function startFinanceInvoicePage({page,query,firmId,register='invoices',scope=null,filters=null}){
@@ -374,34 +381,37 @@ async function readFinanceInvoicePage({page,query,firmId,register='invoices',sco
     !Array.isArray(payload.rows)||payload.rows.length>size||(invoice&&!payload.summary))throw Error('The Finance register did not load. Retry the page.');
  return payload;
 }
-async function readTaxCasePage({page,query,firmId,scope}){
+async function readTaxCasePage({page,query,firmId,scope,look={view:'all',sort:'newest',size:25,tax:''},out=false}){
  const before=data;
  if(!before||accessBlocked||!canArea('projects'))throw Error('The filing pack register is unavailable.');
  const client=scope?.kind==='client'?scope.id:null,project=scope?.kind==='project'?scope.id:null;
- const result=await request({action:'workspace_section',section:'tax_registers',kind:'tax_case_page',page,query,firm_id:firmId,client_id:client,project_id:project});
+ const result=await request({action:'workspace_section',section:'tax_registers',kind:'tax_case_page',page,query,firm_id:firmId,client_id:client,project_id:project,...look,...(out?{export:true}:{})});
  if(data!==before||accessBlocked)throw Error('The workspace changed while loading filing packs.');
  if(!sameSectionAccess(before,result)||!sameWorkspaceRelease(result,document.documentElement.dataset.releaseCommit,document.documentElement.dataset.build)){
   lockWorkspaceAccess();throw Error('Workspace access changed.');
  }
+ if(out)return result;
  const register=result.tax_case_page;
- if(result.section!=='tax_registers'||register?.page!==page||register.page_size!==25||register.query!==query||
+ if(result.section!=='tax_registers'||register?.page!==page||register.page_size!==look.size||register.view!==look.view||register.query!==query||
     register.firm_id!==firmId||register.client_id!==client||register.project_id!==project||
     !Number.isInteger(register.total)||register.total<0||typeof register.has_more!=='boolean'||
-    !Array.isArray(register.rows)||register.rows.length>25)throw Error('The filing pack register did not load. Retry the page.');
+    !Array.isArray(register.rows)||register.rows.length>look.size)throw Error('The filing pack register did not load. Retry the page.');
  return register;
 }
-async function readCommunicationPage({page,query,firmId,register}){
+const LIST_LOOK={view:'all',sort:'newest',size:25};
+async function readCommunicationPage({page,query,firmId,register,look=LIST_LOOK,out=false}){
  const before=data;
  if(!before||accessBlocked||!canArea('communications'))throw Error('The communications register is unavailable.');
- const result=await request({action:'workspace_section',section:'communications_registers',kind:'communication_page',page,query,firm_id:firmId,register});
+ const result=await request({action:'workspace_section',section:'communications_registers',kind:'communication_page',page,query,firm_id:firmId,register,...look,...(out?{export:true}:{})});
  if(data!==before||accessBlocked)throw Error('The workspace changed while loading communications.');
  if(!sameSectionAccess(before,result)||!sameWorkspaceRelease(result,document.documentElement.dataset.releaseCommit,document.documentElement.dataset.build)){
   lockWorkspaceAccess();throw Error('Workspace access changed.');
  }
+ if(out)return result;
  const list=result.communication_page;
- if(result.section!=='communications_registers'||list?.page!==page||list.page_size!==25||list.register!==register||list.query!==query||
+ if(result.section!=='communications_registers'||list?.page!==page||list.page_size!==look.size||list.view!==look.view||list.register!==register||list.query!==query||
     list.firm_id!==firmId||!Number.isInteger(list.total)||list.total<0||
-    typeof list.has_more!=='boolean'||!Array.isArray(list.rows)||list.rows.length>25)throw Error('The communications register did not load. Retry the page.');
+    typeof list.has_more!=='boolean'||!Array.isArray(list.rows)||list.rows.length>look.size)throw Error('The communications register did not load. Retry the page.');
  return list;
 }
 function readInitialTimePage(snapshot,payload){
@@ -409,31 +419,33 @@ function readInitialTimePage(snapshot,payload){
  pending?.delete(key);
  return read||request(payload);
 }
-async function readTimesheetPage({page,week,firmId,approvals}){
+async function readTimesheetPage({page,week,firmId,approvals,look=LIST_LOOK,out=false}){
  const before=data;
  if(!before||accessBlocked||!canArea('time_hr'))throw Error('The timesheet register is unavailable.');
- const result=await readInitialTimePage(before,{action:'workspace_section',section:'timesheet_register',kind:'timesheet_page',page,week,firm_id:firmId,approvals});
+ const result=await (out?request:payload=>readInitialTimePage(before,payload))({action:'workspace_section',section:'timesheet_register',kind:'timesheet_page',page,week,firm_id:firmId,approvals,...look,...(out?{export:true}:{})});
  if(data!==before||accessBlocked)throw Error('The workspace changed while loading time entries.');
  if(!sameSectionAccess(before,result)||!sameWorkspaceRelease(result,document.documentElement.dataset.releaseCommit,document.documentElement.dataset.build)){
   lockWorkspaceAccess();throw Error('Workspace access changed.');
  }
+ if(out)return result;
  const list=result.timesheet_page;
- if(result.section!=='timesheet_register'||list?.page!==page||list.page_size!==25||list.week!==week||list.approvals!==approvals||
+ if(result.section!=='timesheet_register'||list?.page!==page||list.page_size!==look.size||list.view!==look.view||list.week!==week||list.approvals!==approvals||
     list.firm_id!==firmId||!Number.isInteger(list.total)||list.total<0||typeof list.has_more!=='boolean'||!Array.isArray(list.rows)||
-    list.rows.length>25||!list.hours_by_day)throw Error('The timesheet register did not load. Retry the page.');
+    list.rows.length>look.size||!list.hours_by_day)throw Error('The timesheet register did not load. Retry the page.');
  return list;
 }
-async function readPeoplePage({page,register}){
+async function readPeoplePage({page,register,look=LIST_LOOK,out=false}){
  const before=data;
  if(!before||accessBlocked||!canArea('time_hr'))throw Error('The HR register is unavailable.');
- const result=await readInitialTimePage(before,{action:'workspace_section',section:'people_registers',kind:'people_page',page,register});
+ const result=await (out?request:payload=>readInitialTimePage(before,payload))({action:'workspace_section',section:'people_registers',kind:'people_page',page,register,...look,...(out?{export:true}:{})});
  if(data!==before||accessBlocked)throw Error('The workspace changed while loading HR records.');
  if(!sameSectionAccess(before,result)||!sameWorkspaceRelease(result,document.documentElement.dataset.releaseCommit,document.documentElement.dataset.build)){
   lockWorkspaceAccess();throw Error('Workspace access changed.');
  }
+ if(out)return result;
  const list=result.people_page;
- if(result.section!=='people_registers'||list?.page!==page||list.page_size!==25||list.register!==register||
-    !Number.isInteger(list.total)||list.total<0||typeof list.has_more!=='boolean'||!Array.isArray(list.rows)||list.rows.length>25){
+ if(result.section!=='people_registers'||list?.page!==page||list.page_size!==look.size||list.view!==look.view||list.register!==register||
+    !Number.isInteger(list.total)||list.total<0||typeof list.has_more!=='boolean'||!Array.isArray(list.rows)||list.rows.length>look.size){
   throw Error('The HR register did not load. Retry the page.');
  }
  return list;
@@ -697,6 +709,8 @@ function startClientPage(){
  void read.catch(()=>{});
  return {key,read};
 }
+// The same views, saved views and Excel file as the other lists. The register keeps its own filters and pages.
+const clientKit=createListKit({list:'clients',esc,document,person:()=>data.me.staff_id,modal,form:(...a)=>form(...a),notice,get:()=>({...clientQuery,archived:clientQuery.archived?'true':''}),set:change=>{clientQuery={...clientQuery,...change,page:0};clientQuery.archived=clientQuery.archived===true||clientQuery.archived==='true';clientPage=null;render();},move:()=>{},exportFile:()=>request({...queryToRequest(clientQuery,firm),export:true})});
 async function fetchClientPage(initial=null){
  if(clientPageLoading)return;clientPageLoading=true;const snap=JSON.stringify([clientQuery,firm]),workspace=data;
  let page;
@@ -778,6 +792,7 @@ function clients(){
  });
  const counts=stateCounts(cards.map(x=>({status:isLeader()?cardStatus(x.progress,{flags:x.flags,meta:x.row,wr:x.wr}):{key:'all'},incomplete:x.wr?x.wr.progress.pct<100:undefined})));
  const body=cards.map(x=>x.card).join('');
+ saveListLocation(leaderView?clientKit.address():'');
  const layout=loadViewMode(globalThis.localStorage,'clients')==='cards'?'cards':'list';
  const total=leaderView?clientPage?.total:rows.length;
  return assistantLockBanner(data,esc)+`<div class="card client-workspace">
@@ -789,10 +804,10 @@ function clients(){
      <div class="actions">${structureFilter(structureRows(data),esc)}</div>
      ${leaderView?registerBar(clientQuery,{sectors:(data.sectors||[]).map(x=>x.name),owners:data.staff.filter(x=>['MANAGER','PARTNER'].includes(x.category_code)&&x.access_status!=='Inactive')},esc):''}
     </details>
-    ${leaderView?chipRow(counts,clientStateFilter,esc):''}
+    ${leaderView?clientKit.views(clientPage?.view_counts)+clientKit.tools({sort:false})+chipRow(counts,clientStateFilter,esc):''}
     <div class="client-grid">${body}</div>
     ${leaderView&&!clientPage?'<p class="muted" role="status">Loading clients…</p>':''}${leaderView&&clientPage?.error?`<p class="info">${esc(clientPage.error)}</p>`:''}${!rows.length&&(!leaderView||(clientPage&&!clientPage.error))?empty(leaderView?'No clients match these filters.':'No accessible clients yet. Your Manager can add incomplete existing profiles and complete the missing information later.'):''}
-    ${leaderView?registerPager(clientPage,esc):''}
+    ${leaderView?registerPager(clientPage,esc)+(clientPage?.total?`<div class="actions list-pages">${clientKit.exportButton()}</div>`:''):''}
    </div>
   </div>
  </div>`;
@@ -1569,8 +1584,8 @@ const workQueue=createWorkQueueUI({$,esc,form,modal,request,notice,shortDate,dat
 const onboardingBatches=createOnboardingBatchUI({esc,modal,request,form,field,options,notice,data:()=>data});
 const redrawWork=()=>{if(data&&view==='projects'&&!currentRoute().id)render();};
 const escalations=createEscalationsUI({esc,request,notice,modal,form,render:redrawWork,me:()=>data.me,snapshot:()=>data,today,openTask:id=>navigateWorkspace('task',id),firm:()=>firm,document});
-const workPage=createWorkPageUI({escalations,esc,request,notice,modal,form,render:()=>{if(data&&view==='projects'&&!currentRoute().id){syncTabAddress();render();}},me:()=>data.me,snapshot:()=>data,openTask:id=>navigateWorkspace('task',id),firm:()=>firm,firms:()=>data.firms||[],document});
-const workCalendar=createWorkCalendar({esc,request,render:()=>{if(data&&view==='projects'&&!currentRoute().id)render();},firm:()=>firm,me:()=>data.me,staffName:id=>id?staffLabel(id):'',today,snapshot:()=>data,document});
+const workPage=createWorkPageUI({escalations,esc,request,notice,modal,form,render:()=>{if(data&&view==='projects'&&!currentRoute().id){syncTabAddress();render();}},me:()=>data.me,snapshot:()=>data,openTask:id=>navigateWorkspace('task',id),firm:()=>firm,firms:()=>data.firms||[],readListLocation,saveListLocation,document});
+const workCalendar=createWorkCalendar({modal,form:(...a)=>form(...a),notice,esc,request,render:()=>{if(data&&view==='projects'&&!currentRoute().id)render();},firm:()=>firm,me:()=>data.me,staffName:id=>id?staffLabel(id):'',today,snapshot:()=>data,document});
 const setupPipeline=createSetupPipelineUI({esc,modal,request});
 const monthWork=createMonthWorkUI({esc,modal,request,notice,form,field,select,projectName,assistants:()=>(data.staff||[]).filter(x=>x.category_code==='ASSISTANT'&&x.access_status==='Active'),openEtims:id=>etimsWeek.open(id).catch(e=>notice(e.message||'The eTIMS update could not be loaded.',true)),openJournals:(id,month)=>monthJournals.open(id,month).catch(e=>notice(e.message||'The journals could not be loaded.',true)),openSales,openNoActivity:()=>noActivity.open().catch(e=>notice(e.message||'The page could not be loaded.',true)),openBeforeFiling:()=>beforeFiling.open().catch(e=>notice(e.message||'The checks could not be loaded.',true)),openCatchUp:()=>catchUp.open().catch(e=>notice(e.message||'The page could not be loaded.',true))});
 const salesEntry=createSalesEntryUI({esc,modal,request,notice,openMonth:id=>monthWork.open(id),openSummary:(id,summary)=>v6.openPeriodImport(id,summary).catch(e=>notice(e.message||'The summary could not be opened.',true))});
@@ -1586,7 +1601,7 @@ const toolPages=createToolPages({esc,modal,role:()=>data?.me.category_code,route
  run:(kind,action,item)=>kind==='suite'?suite.openPage(action,item):kind==='v3'?improvements.openPage(action):kind==='years'?yearControl.open(action):openTimingLog()});
 const yearControl=createYearControlUI({page:toolPages,esc,modal,request,notice,document,firm:()=>firm,openCatchUp:(year,clients,column)=>catchUp.open(year,{clients,column})});
 const improvements=createImprovementUI({page:toolPages,$,esc,field,select,form,modal,request,notice,shortDate,today,projectName,data:()=>data,drafts:()=>drafts});
-const v6=createWorkspaceUI({escalations:()=>escalations,canOpen:area=>canOpenWorkspace(area),drafts:()=>drafts,readTimesheetPage,$,esc,field,select,form,modal,request,load,notice,shortDate,badge,taskRows,projectName,staffName:staffLabel,clientName,firmName,today,empty,data:()=>data,firm:()=>firm,filtered,render,openProjectTab:tab=>changeWorkspaceTab(tab,'Tasks'),showProjects:()=>workPage.setTab('projects'),openProject:id=>navigateWorkspace('projects',id),reviewImportRows:(rows,onReturn)=>suite.reviewImportRows(rows,onReturn),openClientSettings:improvements.client,openClientChart:improvements.chart,openClientAccounts:(id,options)=>clientAccountSetup(id,options)});
+const v6=createWorkspaceUI({readListLocation,saveListLocation,escalations:()=>escalations,canOpen:area=>canOpenWorkspace(area),drafts:()=>drafts,readTimesheetPage,$,esc,field,select,form,modal,request,load,notice,shortDate,badge,taskRows,projectName,staffName:staffLabel,clientName,firmName,today,empty,data:()=>data,firm:()=>firm,filtered,render,openProjectTab:tab=>changeWorkspaceTab(tab,'Tasks'),showProjects:()=>workPage.setTab('projects'),openProject:id=>navigateWorkspace('projects',id),reviewImportRows:(rows,onReturn)=>suite.reviewImportRows(rows,onReturn),openClientSettings:improvements.client,openClientChart:improvements.chart,openClientAccounts:(id,options)=>clientAccountSetup(id,options)});
 // Resuming a saved draft reopens its own form. Every opener only refills what the person typed; the server checks the person's access again when the form is saved.
 drafts.register('ledger_journal',d=>v6.resumeJournalDraft(d));
 drafts.register('client_activity',d=>improvements.resumeActivityDraft(d));
@@ -1629,7 +1644,7 @@ async function prepareAreaCode(area,tab){
  if(area==='leads'&&!leads){
   const {createLeadsUI}=await areaLoader.load(area);
   if(!data||!canOpenWorkspace(area))return;
-  leads??=createLeadsUI({esc,field,select,form,modal,request,notice,badge,shortDate,firmName,clientName,today,data:()=>data,firm:()=>firm,view:()=>view,readPage:readLeadPage,canConvert:()=>isLeader(),canEdit:()=>data&&data.me.category_code!=='ASSISTANT',canLog:()=>!!data&&canUseAction(data.me.restricted_rights,{action:'party_log_list'}),render});
+  leads??=createLeadsUI({esc,field,select,form,modal,request,notice,badge,shortDate,firmName,clientName,today,data:()=>data,firm:()=>firm,view:()=>view,readPage:readLeadPage,exportPage:exportLeads,canConvert:()=>isLeader(),canEdit:()=>data&&data.me.category_code!=='ASSISTANT',canLog:()=>!!data&&canUseAction(data.me.restricted_rights,{action:'party_log_list'}),render});
  }
  if(area==='audit'&&(!audit||auditActor!==data?.me.staff_id)){
   const {createAuditUI}=await areaLoader.load(area);
@@ -1676,7 +1691,7 @@ async function openKraPage(){
  return true;
 }
 const pressSuite=(name,id='')=>{const b=document.createElement('button');b.type='button';b.hidden=true;b.dataset.suite=name;b.dataset.id=id;document.body.appendChild(b);b.click();b.remove();};
-const suite=createSuiteUI({page:toolPages,openBeforeFiling:(project,ends,tab)=>beforeFiling.open(project,ends,tab).catch(e=>notice(e.message||'The checks could not be loaded.',true)),openKraPage,upload,$,esc,ensureWorkspaceSection,readFinanceInvoicePage,exportFinanceList,readListLocation,saveListLocation,readTaxCasePage,readTaxLocation,saveTaxLocation,readExactFinanceRecord,readCommunicationPage,readPeoplePage,openRecordLink:(kind,id)=>moveWorkspace('#'+new URLSearchParams({[kind]:id})),openMessage:messenger.openMessage,openClientInbox:messenger.openClientInbox,mountClientInbox:messenger.mountClientInbox,openAppsChannels:messenger.openAppsChannels,createFromMessage:messenger.createFromMessage,field,select,form,modal,request,load,notice,shortDate,badge,projectName,staffName,clientName,firmName,today,empty,data:()=>data,firm:()=>firm,filtered,render,openChartAccount:(code,options)=>v6.openCatalog(code,options),openTask:id=>navigateWorkspace('task',id),navigate:(next,tab)=>tab?moveWorkspace('#'+new URLSearchParams({view:next,tab})):navigateWorkspace(next),currentHash:()=>location.hash,goHash:h=>moveWorkspace(h)});
+const suite=createSuiteUI({page:toolPages,openBeforeFiling:(project,ends,tab)=>beforeFiling.open(project,ends,tab).catch(e=>notice(e.message||'The checks could not be loaded.',true)),openKraPage,upload,$,esc,ensureWorkspaceSection,readFinanceInvoicePage,exportFinanceList,readListLocation,saveListLocation,readTaxCasePage,readTaxLocation,saveTaxLocation,readExactFinanceRecord,readCommunicationPage,readPeoplePage,openRecordLink:(kind,id)=>moveWorkspace('#'+new URLSearchParams({[kind]:id})),openMessage:messenger.openMessage,openClientInbox:messenger.openClientInbox,mountClientInbox:messenger.mountClientInbox,openAppsChannels:messenger.openAppsChannels,createFromMessage:messenger.createFromMessage,field,select,form,modal,request,load,notice,shortDate,badge,projectName,staffName,staffLabel,clientName,firmName,today,empty,data:()=>data,firm:()=>firm,filtered,render,openChartAccount:(code,options)=>v6.openCatalog(code,options),openTask:id=>navigateWorkspace('task',id),navigate:(next,tab)=>tab?moveWorkspace('#'+new URLSearchParams({view:next,tab})):navigateWorkspace(next),currentHash:()=>location.hash,goHash:h=>moveWorkspace(h)});
 bindProposals({esc,field,select,options,form,modal,request,load,notice,data:()=>data,currentFirm:()=>firm});
 bindPolicies({esc,form,modal,request,data:()=>data});
 bindDocRequests({esc,form,field,select,modal,request,data:()=>data,notice,shortDate,today,load});
@@ -1829,7 +1844,7 @@ function saveTaxLocation(state){
 // The filters of the open Finance list are part of the address, so a refresh or a shared link shows the same list. Search words are left out.
 function readListLocation(){return new URLSearchParams(String(activeWorkspaceHash||location.hash).slice(1)).get('list')||'';}
 function saveListLocation(text){
- if(!activeWorkspaceHash||view!=='finance'||currentRoute().record||currentRoute().front)return;
+ if(!activeWorkspaceHash||!['finance','projects','clients'].includes(view)||currentRoute().id||currentRoute().record||currentRoute().front)return;
  const params=new URLSearchParams(activeWorkspaceHash.slice(1));
  if((params.get('list')||'')===text)return;
  if(text)params.set('list',text);else params.delete('list');
@@ -2079,7 +2094,8 @@ function applyWorkspaceRoute({hash=activeWorkspaceHash??location.hash,tab,period
  activeWorkspaceHash=hash;lastRoute=route;
  view=route.view;missingProject=false;
  const addressTab=new URLSearchParams(String(hash).replace(/^#/,'')).get('tab')||'';
- if(addressTab&&view==='projects'&&!route.id)workPage.setTab(addressTab);else if(addressTab&&view==='staff')staffTab=addressTab;else if(view==='clients')clientsPage=['register','tools','proposals'].includes(addressTab)?addressTab:'register';else if(view==='leads'){if(changed&&addressTab)leads?.setStage(addressTab);}else if(view==='time'){timePage=!hasFront(view,data.me.category_code)?'all':['My time','Staff attendance'].includes(addressTab)?addressTab:'hr';if(addressTab&&timePage!=='My time'&&timePage!=='Staff attendance')suite?.setTab?.(view,addressTab);}else if(addressTab&&view!=='clientfile'&&view!=='documents')suite?.setTab?.(view,addressTab);
+ if(addressTab&&view==='projects'&&!route.id)workPage.setTab(addressTab,true);else if(addressTab&&view==='staff')staffTab=addressTab;else if(view==='clients')clientsPage=['register','tools','proposals'].includes(addressTab)?addressTab:'register';else if(view==='leads'){if(changed&&addressTab)leads?.setStage(addressTab);}else if(view==='time'){timePage=!hasFront(view,data.me.category_code)?'all':['My time','Staff attendance'].includes(addressTab)?addressTab:'hr';if(addressTab&&timePage!=='My time'&&timePage!=='Staff attendance')suite?.setTab?.(view,addressTab);}else if(addressTab&&view!=='clientfile'&&view!=='documents')suite?.setTab?.(view,addressTab);
+ if(view==='clients'&&clientsPage==='register'&&changed){const kept=workFromAddress('clients',readListLocation());if(kept){clientQuery={...DEFAULT_QUERY(),...kept,archived:kept.archived==='true'};clientPage=null;}}
  selectedTask=view==='task'?route.id:'';
  if(view==='clientfile'){
   if(clientProfileRequest?.id!==route.id)clientProfileRequest=null;

@@ -126,9 +126,10 @@ test('calendar pagination preserves complete due totals, skips clients without a
  const results=await Promise.all([0,1,2,3].map(page=>complianceCalendarPage({...date,page,loadBatches})));
  assert.deepEqual(results.map(result=>result.rows.length),[25,25,4,0]);
  assert.deepEqual(results.map(result=>result.has_more),[true,true,false,false]);
+ for(const view of ['overdue','not_started','in_progress','to_file','filed']){const one=await complianceCalendarPage({...date,page:0,loadBatches,view,size:100});assert.equal(one.total_clients,one.views[view],view);assert.equal(one.rows.length,one.total_clients);assert.deepEqual(one.totals,expected.totals,'a view does not change the totals of the month');}
  assert.deepEqual(results.flatMap(result=>result.rows),expected.rows);
  for(const result of results){
-  assert.equal(result.total_clients,54);
+  assert.equal(result.total_clients,54);assert.equal(result.views.all,54);
   assert.deepEqual(result.totals,expected.totals);
   assert.deepEqual(result.codes,expected.codes);
  }

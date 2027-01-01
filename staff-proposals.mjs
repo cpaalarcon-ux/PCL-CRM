@@ -91,6 +91,19 @@ export function kycEvidenceResultHtml(out,esc=v=>String(v??'')){
  const rows=clients.map(c=>`<tr><td><b>${esc(c.client)}</b></td><td>${c.documents.map(d=>`${esc(d.document)} (${esc(d.form)}${d.reference?' · '+esc(d.reference):''})`).join('<br>')}</td></tr>`).join('');
  return `<p class="info">${esc(out.message)}</p>${rows?`<table><thead><tr><th>Client</th><th>${loaded?'Recorded':'Will be recorded'}</th></tr></thead><tbody>${rows}</tbody></table>`:''}${skipped.length?`<p>Already on file, left unchanged: <b>${skipped.length}</b></p><details><summary>Show them</summary><ul>${skipped.map(x=>`<li>Row ${esc(x.row)} · ${esc(x.client)} · ${esc(x.document)}</li>`).join('')}</ul></details>`:''}${!loaded&&out.would_record?'<p><button type="button" class="primary" data-kyc-evidence="load">Record these documents</button></p>':''}`;
 }
+// Quick views of the proposals on the page. A row that is filtered out is never ticked, so "Approve ticked" only takes what can be seen.
+const LOOKS=[['all','All'],['act','For me to act on'],['check','Waiting for a check'],['approve','Waiting for approval'],['mine','Proposed by me'],['approved','Approved'],['back','Returned or withdrawn']];
+let look={view:'all',q:''};
+export const proposalLooks=(p,me)=>['all',proposalActions(p,me).some(a=>a==='check'||a==='approve')?'act':'',p.status==='Proposed'?'check':'',p.status==='Checked'?'approve':'',p.proposed_by===me.staff_id?'mine':'',p.status==='Approved'?'approved':'',['Returned','Withdrawn'].includes(p.status)?'back':''].filter(Boolean);
+const shownNow=(looks,words)=>looks.includes(look.view)&&words.includes(look.q.trim().toLowerCase());
+function applyLook(){
+ const rows=document.querySelectorAll('#proposalsCard tr[data-looks]');let n=0;
+ for(const r of rows){const on=shownNow(r.dataset.looks.split(' '),r.dataset.words);r.hidden=!on;if(on)n++;else{const b=r.querySelector('[data-pick]');if(b)b.checked=false;}}
+ for(const b of document.querySelectorAll('[data-proposal-view]'))b.setAttribute('aria-pressed',String(b.dataset.proposalView===look.view));
+ const all=document.querySelector('#proposalsCard [data-pick-all]');if(all)all.checked=false;
+ const said=document.getElementById('proposalsShown');if(said)said.textContent=`${n} of ${rows.length} shown`;
+ syncPick();
+}
 export function proposalsCard(data,esc=v=>String(v??''),nameOf=()=>''){
  const list=data.proposals||[];if(!list.length||!data.me)return '';
  const rows=list.map(p=>{
@@ -99,12 +112,15 @@ export function proposalsCard(data,esc=v=>String(v??''),nameOf=()=>''){
   const trail=[`Proposed by ${esc(p.proposed_by_name||nameOf(p.proposed_by)||'a colleague')}`,p.checked_by?`checked by ${esc(p.checked_by_name||nameOf(p.checked_by)||'a colleague')}`:'',p.decided_by?`${p.status==='Returned'?'returned':'approved'} by ${esc(p.decided_by_name||nameOf(p.decided_by)||'a colleague')}`:''].filter(Boolean).join(' · ');
   const note=p.decision_note?`<small class="muted">Note: ${esc(p.decision_note)}</small>`:p.check_note?`<small class="muted">Check note: ${esc(p.check_note)}</small>`:p.reason?`<small class="muted">Reason: ${esc(p.reason)}</small>`:'';
   const pick=acts&&(proposalActions(p,data.me).includes('check')||proposalActions(p,data.me).includes('approve'))?`<input type="checkbox" data-pick="${esc(p.proposal_id)}" data-pick-for="${proposalActions(p,data.me).includes('approve')?'approve':'check'}" aria-label="Tick ${esc(p.summary)}">`:'';
-  return `<tr><td class="pick">${pick}</td><td><b>${esc(p.summary)}</b>${p.company_name?`<small class="muted">${esc(p.company_name)}</small>`:''}${note}${p.action==='readiness_confirmation'?`<details><summary>Values and evidence</summary>${readinessDetails(p,esc)}</details>`:''}${dateDetails(p,esc)}</td><td><span class="badge ${p.status==='Approved'?'good':p.status==='Returned'||p.status==='Withdrawn'?'warn':'info'}">${esc(p.status)}</span></td><td><small>${trail}</small></td><td class="actions">${acts}${file}</td></tr>`;
+  const looks=proposalLooks(p,data.me),words=[p.summary,p.company_name,p.proposed_by_name,p.status].filter(Boolean).join(' ').toLowerCase();
+  return `<tr data-looks="${looks.join(' ')}" data-words="${esc(words)}"${shownNow(looks,words)?'':' hidden'}><td class="pick">${pick}</td><td><b>${esc(p.summary)}</b>${p.company_name?`<small class="muted">${esc(p.company_name)}</small>`:''}${note}${p.action==='readiness_confirmation'?`<details><summary>Values and evidence</summary>${readinessDetails(p,esc)}</details>`:''}${dateDetails(p,esc)}</td><td><span class="badge ${p.status==='Approved'?'good':p.status==='Returned'||p.status==='Withdrawn'?'warn':'info'}">${esc(p.status)}</span></td><td><small>${trail}</small></td><td class="actions">${acts}${file}</td></tr>`;
  }).join('');
  const waiting=list.filter(p=>OPEN.includes(p.status)).length;
  return `<details class="settings-fold" id="proposalsCard" data-preserve-open>
   <summary id="proposalsSummary">Proposals <span class="badge ${waiting?'warn':'good'}">${waiting} waiting</span></summary>
   <div><p class="muted">${esc(PROPOSAL_HELP)}</p>${batchBar(list,data.me,esc)}${pickBar(list,data.me)}
+   <div class="list-views" role="group" aria-label="Quick views">${LOOKS.map(([k,label])=>`<button type="button" data-proposal-view="${k}" aria-pressed="${k===look.view}">${label} (${list.filter(p=>proposalLooks(p,data.me).includes(k)).length})</button>`).join('')}</div>
+   <div class="list-filters"><label>Client, change or person<input type="search" data-proposal-search maxlength="140" value="${esc(look.q)}"></label><small class="muted" id="proposalsShown" role="status"></small></div>
    <table><thead><tr><th><input type="checkbox" data-pick-all aria-label="Tick every proposal you can handle"></th><th>Change</th><th>Status</th><th>Who</th><th></th></tr></thead><tbody>${rows}</tbody></table>
   </div>
  </details>`;
@@ -136,7 +152,9 @@ export async function loadInGroups(request,file,uploadKind,onProgress){
 let pendingCreditWorkbook=null,pendingKycWorkbook=null,pendingKycProfileWorkbook=null;
 export function bindProposals(ctx){
  const {esc,field,select,options,form,modal,request,data}=ctx;
+ document.addEventListener('input',e=>{if(e.target.matches?.('[data-proposal-search]')){look={...look,q:e.target.value};applyLook();}});
  document.addEventListener('click',async e=>{
+  const seen=e.target.closest('[data-proposal-view]');if(seen){look={...look,view:seen.dataset.proposalView};applyLook();return;}
   if(e.target.closest('[data-kyc-profile="start"]')){
    if(!['MANAGER','PARTNER'].includes(data().me?.category_code))return;
    modal('Load KYC profiles from an Excel workbook',form(
@@ -284,7 +302,7 @@ export function bindProposals(ctx){
    return;
   }
   if(e.target.closest('[data-pick-all]')){
-   const on=e.target.closest('[data-pick-all]').checked;document.querySelectorAll('#proposalsCard [data-pick]').forEach(b=>{b.checked=on;});syncPick();return;
+   const on=e.target.closest('[data-pick-all]').checked;document.querySelectorAll('#proposalsCard [data-pick]').forEach(b=>{b.checked=on&&!b.closest('tr')?.hidden;});syncPick();return;
   }
   if(e.target.closest('[data-pick]')){syncPick();return;}
   const pr=e.target.closest('[data-pick-run]');

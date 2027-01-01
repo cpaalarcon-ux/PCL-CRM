@@ -144,9 +144,9 @@ export async function filterWords(tx:any,f:Filters,dated=true){
  return out;
 }
 const letters=(n:number):string=>n>26?letters(Math.floor((n-1)/26))+String.fromCharCode(65+(n-1)%26):String.fromCharCode(64+n);
-export async function workbook(title:string,notes:string[],columns:Column[],rows:any[],foot:any[][]=[]){
+export async function workbook(title:string,notes:string[],columns:Column[],rows:any[],foot:any[][]=[],currency='KES · '){
  const book=new ExcelJS.Workbook(),sheet=book.addWorksheet(title.slice(0,31).replace(/[\\/*?:[\]]/g,' ')),head=5;
- sheet.addRow([title]);sheet.addRow([notes.join(' · ')]);sheet.addRow([`${rows.length} row${rows.length===1?'':'s'} · KES · prepared ${today()}`]);sheet.addRow([]);sheet.addRow(columns.map(c=>c.label));
+ sheet.addRow([title]);sheet.addRow([notes.join(' · ')]);sheet.addRow([`${rows.length} row${rows.length===1?'':'s'} · ${currency}prepared ${today()}`]);sheet.addRow([]);sheet.addRow(columns.map(c=>c.label));
  // A real date and a real number, so Excel can sort, filter and add them.
  const cell=(c:Column,v:any)=>v===null||v===undefined||v===''?null:c.type==='date'?new Date(String(v).slice(0,10)+'T00:00:00Z'):c.type?Number(v):String(v);
  for(const r of rows)sheet.addRow(columns.map(c=>cell(c,r[c.key])));

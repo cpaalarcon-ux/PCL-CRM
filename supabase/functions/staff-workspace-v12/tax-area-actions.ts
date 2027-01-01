@@ -3,6 +3,7 @@
 // financial year, filing and amendment history, latest iTax check and open notices); tax_calendar_read builds the firm's month grid.
 // Both read records that the existing screens already reviewed or posted. They never create, change or post anything, and they do not
 // touch data intake (Excel imports, direct entry, the credit register). Access follows the client and project access rules.
+import {workList} from './work-list-rules.mjs';
 import {choice,fail,uuid} from './validation.mjs';
 import {one} from './suite-actions.ts';
 import {PENALTY_SOURCE,PENALTY_HEADS} from './tax-tb-rules.mjs';
@@ -99,7 +100,7 @@ export async function taxAreaAction(tx:any,a:any,p:any):Promise<any>{
  if(p.action==='tax_calendar_read'){
   const today=nairobiToday(),month=p.month?String(p.month).slice(0,7):today.slice(0,7);
   if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))fail(400,'Choose a month as YYYY-MM.');
-  const page=p.page==null?0:Number(p.page), query=String(p.query??'').trim();
+  const look=workList('taxcal',p,'all',25),page=look.out||p.page==null?0:Number(p.page), query=String(p.query??'').trim();
   if(!Number.isSafeInteger(page)||page<0||page>10000||query.length>120)fail(400,'Choose a valid calendar page or search.');
   const firm=p.firm_id?uuid(p.firm_id):null;
   if(firm&&!(await tx`select erp_private.firm_allowed(${firm}) as allowed`)[0]?.allowed)fail(403,'This firm is not available to your account.');
@@ -127,6 +128,11 @@ export async function taxAreaAction(tx:any,a:any,p:any):Promise<any>{
     last=clients[clients.length-1];
    }
   }
+  if(look.out){
+   // One line for each return of the clients in the view.
+   const all=await complianceCalendarPage({month,today,page:0,loadBatches,view:look.view,size:look.size}),{workListFile}=await import('./work-list-export.ts');
+   return {file:await workListFile(tx,a,'taxcal',all.rows.flatMap((r:any)=>r.items.map((i:any)=>({company_name:r.company_name,kra_pin:r.kra_pin,...i,confirmed:i.due_confirmed?'Confirmed on iTax':'Suggested',state_text:(PERIOD_STATES as any)[i.state]||i.state}))),['Month: '+month,'Clients with: '+look.view.replaceAll('_',' '),query?'Search: '+query:''])};
+  }
   // Separate coverage from return totals: a missing profile must never be
   // interpreted as no tax liability or a filed return. Search and firm scope
   // are identical to the calendar; every row remains under invoker RLS.
@@ -145,7 +151,7 @@ export async function taxAreaAction(tx:any,a:any,p:any):Promise<any>{
   ), gaps as (select * from visible where reason is not null)
   select count(*)::int total,coalesce((select jsonb_agg(g order by g.company_name,g.client_id) from
    (select * from gaps order by company_name,client_id limit 25) g),'[]'::jsonb) rows from gaps`;
-  return {...await complianceCalendarPage({month,today,page,loadBatches}),coverage,query,today,states:PERIOD_STATES};
+  return {...await complianceCalendarPage({month,today,page,loadBatches,view:look.view,size:look.size}),coverage,query,today,states:PERIOD_STATES};
  }
  return undefined;
 }

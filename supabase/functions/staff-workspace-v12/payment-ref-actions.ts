@@ -3,6 +3,7 @@ import {readWorkbookSheet} from './workbook-reader.mjs';
 import {checkWorkbookZip} from './workspace-rules.mjs';
 import {day} from './suite-rules.mjs';
 import {one,today} from './suite-actions.ts';
+import {workList} from './work-list-rules.mjs';
 import {sheetRows} from './owner-batch-actions.ts';
 import {workbook,XLSX} from './billing-reports.ts';
 import {checkPaymentRefs,numberRanges,noticeText,codeKey,REF_SHEET,REF_COLUMNS,MAX_REF_ROWS} from './payment-ref-rules.mjs';
@@ -11,7 +12,15 @@ import ExcelJS from 'exceljs';
 // Upload: every line is checked against the payment on record; one error and nothing is numbered. "check" shows the result, "save" numbers the payments.
 // Nothing here writes to a payment, an invoice, a statement, VAT or a ledger, and an upload never schedules a message to a client.
 const ACTIONS=['payment_ref_list','payment_ref_read','payment_ref_template','payment_ref_export','payment_ref_correct','payment_ref_notice_options','payment_ref_notice_schedule','payment_ref_notices','payment_ref_notice_decide'];
-const PAGE=50,SHOW=['All','Not numbered','Numbered'];
+// The same view, search and order for the page and for the Excel file.
+const REF_VIEWS:Record<string,(r:any)=>boolean>={all:()=>true,unnumbered:r=>!r.nexus_reference,numbered:r=>!!r.nexus_reference,no_code:r=>!!r.nexus_reference&&!r.payment_reference};
+function pick(all:any[],p:any){
+ const q=workList('refs',p),query=String(p.query??'').trim().toLowerCase();if(query.length>150)fail(400,'Invalid page or search.');
+ const found=all.filter((r:any)=>!query||[r.reference,r.nexus_reference,r.payment_reference,r.company_name,r.firm_code,r.note].join(' ').toLowerCase().includes(query)),rows=found.filter(REF_VIEWS[q.view]);
+ if(q.sort!=='oldest')rows.reverse();
+ if(q.sort==='amount')rows.sort((x:any,y:any)=>Number(y.total_amount)-Number(x.total_amount));else if(q.sort==='client')rows.sort((x:any,y:any)=>x.company_name.localeCompare(y.company_name));
+ return {q,rows,views:Object.fromEntries(Object.entries(REF_VIEWS).map(([k,test])=>[k,found.filter(test).length]))};
+}
 const hex=(b:ArrayBuffer)=>[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('');
 async function reader(tx:any){if(!(await tx`select erp_private.prior_billing_reader() ok`)[0].ok)fail(403,'You do not have access to previous-system billing.');}
 const mayWrite=async(tx:any)=>(await tx`select erp_private.payment_ref_writer() ok`)[0].ok===true;
@@ -59,9 +68,9 @@ export async function paymentRefAction(tx:any,a:any,p:any,{sending=false}={}):Pr
  const firm=p.firm_id?uuid(p.firm_id):null;
  switch(p.action){
  case 'payment_ref_list':{
-  const page=p.page??0,query=String(p.query??'').trim().toLowerCase(),show=choice(p.show||'All',SHOW);if(!Number.isInteger(page)||page<0||page>10000||query.length>150)fail(400,'Invalid page or search.');
-  const all=await payments(tx,firm),rows=all.filter((r:any)=>(show==='All'||(show==='Numbered')===!!r.nexus_reference)&&(!query||[r.reference,r.nexus_reference,r.payment_reference,r.company_name,r.firm_code,r.note].join(' ').toLowerCase().includes(query))).reverse();
-  return {rows:rows.slice(page*PAGE,(page+1)*PAGE),total:rows.length,page,page_size:PAGE,has_more:(page+1)*PAGE<rows.length,can_write:await mayWrite(tx),sending,
+  const page=p.page??0;if(!Number.isInteger(page)||page<0||page>10000)fail(400,'Invalid page or search.');
+  const all=await payments(tx,firm),{q,rows,views}=pick(all,{...p,export:false});
+  return {rows:rows.slice(page*q.size,(page+1)*q.size),total:rows.length,page,page_size:q.size,has_more:(page+1)*q.size<rows.length,view:q.view,sort:q.sort,views,can_write:await mayWrite(tx),sending,
    counts:{all:all.length,numbered:all.filter((r:any)=>r.nexus_reference).length,without_code:all.filter((r:any)=>r.nexus_reference&&!r.payment_reference).length},
    files:await tx`select b.batch_ref,b.file_name,b.line_count,b.created_at,erp_private.staff_name(b.created_by) created_by_name from erp_private.payment_ref_batches b order by b.created_at desc limit 20`,
    waiting:(await tx`select count(*)::int n from erp_private.payment_ref_notices where status in ('Scheduled','Sending') and (${firm}::uuid is null or firm_id=${firm}::uuid)`)[0].n};
@@ -76,7 +85,8 @@ export async function paymentRefAction(tx:any,a:any,p:any,{sending=false}={}):Pr
   return {...await template(rows),rows:rows.length};
  }
  case 'payment_ref_export':{
-  const rows=await payments(tx,firm),c=(key:string,label:string,type:any='')=>({key,label,type,sum:type==='money'});
+  // With no view or search this is every payment, oldest first, as before.
+  const {rows}=pick(await payments(tx,firm),{...p,sort:p.sort||'oldest'}),c=(key:string,label:string,type:any='')=>({key,label,type,sum:type==='money'});
   const base64=await workbook('Payment references',['Previous-system payments and their Nexus references'],[c('nexus_reference','Nexus reference'),c('reference','Odoo reference'),c('payment_reference','Payment reference'),c('company_name','Client'),c('firm_code','Firm'),c('doc_date','Payment date','date'),c('total_amount','Amount','money'),c('evidence','Allocation in Odoo'),c('note','Note')] as any,rows);
   await tx`insert into erp_private.audit_events(actor_auth_id,database_role,table_name,action,record_key,after_values) values(${a.auth_user_id},current_user,'payment_refs','PAYMENT_REF_EXPORT',${firm||'all'},${tx.json({rows:rows.length})})`;
   return {file_name:`PAYMENT REFERENCES ${today()}.xlsx`,mime_type:XLSX,base64,rows:rows.length};
