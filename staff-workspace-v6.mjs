@@ -10,7 +10,8 @@ import {createWithholdingUI} from './staff-withholding.mjs?v=20261116-whtvat-v1&
 import {createCreditAgeingUI} from './staff-credit-ageing.mjs?v=20261107-annualpack-v3&credit-upload=1&pf=1';
 import {createStandardPurchaseImportUI} from './staff-standard-purchases.mjs?v=20261119-alias-v1&rev=20261119-legal&transaction-import=1&approved-purchase-map=1&itax-purchases=1&etims-compare=1&activity-defaults=1&check=1&month=20270410';
 import {createImportControlUI} from './staff-import-control.mjs?v=20270410-v1';
-import {createExceptionRegisterUI} from './staff-exception-register.mjs?v=20270410-v1';
+import {createExceptionRegisterUI} from './staff-exception-register.mjs?v=20270411-v1';
+import {createMonthMatrixUI} from './staff-month-matrix.mjs?v=20270411-v2';
 import {createPurchaseLedgerUI} from './staff-purchase-ledgers.mjs?v=20261027-aligned&credit-link=1';
 import {createAccountingUI} from './staff-accounting.mjs?v=20261119-drafts2-v1&rev=20261119-2905&item-search=20261214&bulk=20261122-v1&transaction-import=1&approved-purchase-map=1&credit-vat=1&prior-period=5&credit-note-review=1&activity-defaults=1&firm=20270410&pf=1';
 
@@ -27,7 +28,7 @@ export const projectTabsFor=(project,canOpen=()=>true)=>['Overview','Tasks','Doc
  ...(String(project?.service_code||'').startsWith('TAX-')&&canOpen('tax')?['Tax & Returns']:[]),...(String(project?.service_code||'').startsWith('AUD-')&&canOpen('audit')?['Audit']:[]),'Activity'];
 export function createWorkspaceUI(ctx){
  const canOpen=area=>ctx.canOpen?ctx.canOpen(area):true;
- const purchaseLedgers=createPurchaseLedgerUI(ctx);const periodImports=createPeriodImportUI(ctx);const withholding=createWithholdingUI(ctx);const creditAgeing=createCreditAgeingUI(ctx);const standardPurchaseImport=createStandardPurchaseImportUI(ctx);createImportControlUI(ctx);createExceptionRegisterUI(ctx);
+ const purchaseLedgers=createPurchaseLedgerUI(ctx);const periodImports=createPeriodImportUI(ctx);const withholding=createWithholdingUI(ctx);const creditAgeing=createCreditAgeingUI(ctx);const standardPurchaseImport=createStandardPurchaseImportUI(ctx);createImportControlUI(ctx);createExceptionRegisterUI(ctx);createMonthMatrixUI(ctx);
  const accounting=createAccountingUI(ctx);const packs=createPeriodPackUI(ctx);
  const ledger=createLedgerUI(ctx,{onPayrollImport:projectId=>periodImports.newImport(projectId,{kind:'Payroll'})});
  const {$,esc,field,select,form,modal,request,load,notice,shortDate,badge,taskRows,projectName,staffName,clientName,firmName,today,empty}=ctx;
@@ -250,7 +251,7 @@ const workCards=`<div class="work-board">
   // The main button follows the open list: New project on Projects, New task on the task lists. The other one is in More.
   const lead=editor(),create=[{label:'New task',data:{'data-v6':'task'}},{label:'New project',data:{'data-v6':'project'}}],[main,other]=tab==='projects'?create.reverse():create;
   return {primary:lead?main:null,
-   more:[...(d().me.category_code!=='INTERN'?[{label:'Exception register',data:{'data-exception':'open'}}]:[]),...(lead?[other,{label:'Monthly work',data:{'data-month-work':''}},{label:'Service templates',data:{'data-svc':'templates'}}]:[]),...(leader()?[{label:'Manage workload',data:{'data-workload':'tasks','data-project':''}}]:[]),...(leader()?[{label:'Archived work',data:{'data-v6':'archive'}}]:[])],moreHtml:packs.button()};
+   more:[...(d().me.category_code!=='INTERN'?[{label:'Months ready for approval',data:{'data-matrix':'open'}},{label:'Exception register',data:{'data-exception':'open'}}]:[]),...(lead?[other,{label:'Monthly work',data:{'data-month-work':''}},{label:'Service templates',data:{'data-svc':'templates'}}]:[]),...(leader()?[{label:'Manage workload',data:{'data-workload':'tasks','data-project':''}}]:[]),...(leader()?[{label:'Archived work',data:{'data-v6':'archive'}}]:[])],moreHtml:packs.button()};
  }
  async function archive(periodId=''){
   const r=await request({action:'work_archive',work_period_id:periodId||undefined});
