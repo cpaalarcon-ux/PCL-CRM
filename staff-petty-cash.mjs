@@ -1,6 +1,7 @@
 // Finance & Billing > Petty cash: the floats against what is expected in the next 7 days, the recurring budget, costs and top-ups, and cash counts.
 // Expected payments and budgets are plans only. Money moves when a cost is recorded and a Partner approves it. The server repeats every rule.
-const TABS=['Next 7 days','Recurring budget','Costs and top-ups','Cash counts'];
+import {createPettyBoxUI} from './staff-petty-box.mjs?v=1';
+const TABS=['Next 7 days','Recurring budget','Costs and top-ups','Cash counts','Between firms'];
 const EVERY={Monthly:'Every month',Quarterly:'Every 3 months',Annually:'Every year'},ONCE='No, one time only';
 const monthName=m=>new Date(m+'-01T00:00:00Z').toLocaleDateString('en-GB',{month:'short',year:'numeric',timeZone:'UTC'});
 const plus=(day,n)=>new Date(Date.parse(day+'T00:00:00Z')+n*86400000).toISOString().slice(0,10);
@@ -11,7 +12,8 @@ export function createPettyCashUI({ctx,button,money,clientOptions}){
  const table=(heads,rows)=>`<div class="scroll"><table><thead><tr>${heads.map(h=>`<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map(c=>`<td>${c??''}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
  const area=(name,label,required=true)=>`<label class="full">${esc(label)}<textarea name="${name}" ${required?'required minlength="10"':''} maxlength="500"></textarea></label>`;
  const active=()=>data.floats.filter(f=>f.status==='Active'),floatOf=id=>data.floats.find(f=>f.float_id===id);
- const waitingCosts=()=>data.expenses.filter(e=>e.status==='Submitted').length+data.topups.filter(t=>t.status==='Requested').length;
+ const single=()=>data.floats.filter(f=>!f.box_id);
+ const waitingCosts=()=>data.expenses.filter(e=>e.status==='Submitted'&&!e.voucher_id).length+box.waiting()+data.topups.filter(t=>t.status==='Requested').length;
 
  // ---- Page ------------------------------------------------------------------------------------------------------------------------
  const cover=f=>{
@@ -22,7 +24,7 @@ export function createPettyCashUI({ctx,button,money,clientOptions}){
   const why=Number(f.over_float)>0?`More than the whole float by ${money(f.over_float)}. Pay the largest item by bank, or top up more than once.`:f.open_topup_id?'A top-up is waiting for a Partner.':Number(f.unreplenished)>0?'Request the top-up now.':'Costs waiting for a Partner come first, then the top-up.';
   return tone('Top-up needed: '+money(f.shortfall),'bad')+small(why);
  };
- const floats=()=>table(['Float','Amount','Balance','Waiting for approval','Next 7 days','Is it enough?',''],data.floats.map(f=>[`${esc(f.name)}${small(`${f.firm_code} · ${f.custodian_name||''}`)}`,money(f.float_amount),`<b>${money(f.balance)}</b>${Number(f.unreplenished)>0?small(`top-up due ${money(f.unreplenished)}`):''}`,money(f.waiting),money(f.planned),cover(f),
+ const floats=()=>table(['Float','Amount','Balance','Waiting for approval','Next 7 days','Is it enough?',''],single().map(f=>[`${esc(f.name)}${small(`${f.firm_code} · ${f.custodian_name||''}`)}`,money(f.float_amount),`<b>${money(f.balance)}</b>${Number(f.unreplenished)>0?small(`top-up due ${money(f.unreplenished)}`):''}`,money(f.waiting),money(f.planned),cover(f),
   f.status==='Active'?`${button('petty-expense-new','Record cost',f.float_id)} ${f.open_topup_id?'<small>Top-up waiting</small>':Number(f.unreplenished)>0?button('petty-topup','Request top-up',f.float_id):''} ${button('petty-count','Cash count',f.float_id)} ${data.can_manage?button('petty-float-close','Close',f.float_id):''}`:'']));
  const what=x=>`${esc(x.category)}${small(x.description+(x.payee?' · '+x.payee:''))}${x.client_name?small('For '+x.client_name):''}`;
  function week(){
@@ -51,22 +53,24 @@ export function createPettyCashUI({ctx,button,money,clientOptions}){
   return `<h3>Budget for the coming months</h3>${table(['Firm','Category',...data.months.slice(0,6).map(monthName),'12 months'],[...rows.map(l=>[esc(l.firm),esc(l.category),...cells(l.months,l.paid)]),...(rows.length>1?[['<b>Total</b>','',...cells(data.months.map((_,i)=>sum(rows.map(l=>l.months[i]))),sum(rows.map(l=>l.paid)))]]:[])])}`;
  }
  function costs(){
-  const rows=data.expenses.slice(0,60).map(e=>{const mine=e.prepared_by===data.me,acts=e.status==='Submitted'&&data.can_decide?`${button('petty-expense-decide','Approve',e.expense_id,'data-decision="Approve"')} ${button('petty-expense-decide','Reject',e.expense_id,'data-decision="Reject"')}${mine?'<small>your own: a Partner needs a reason</small>':''}`:e.status==='Approved'&&!e.topup_id&&data.can_manage?button('petty-expense-reverse','Reverse',e.expense_id):'';
+  const rows=data.expenses.filter(e=>!e.voucher_id).slice(0,60).map(e=>{const mine=e.prepared_by===data.me,acts=e.status==='Submitted'&&data.can_decide?`${button('petty-expense-decide','Approve',e.expense_id,'data-decision="Approve"')} ${button('petty-expense-decide','Reject',e.expense_id,'data-decision="Reject"')}${mine?'<small>your own: a Partner needs a reason</small>':''}`:e.status==='Approved'&&!e.topup_id&&data.can_manage?button('petty-expense-reverse','Reverse',e.expense_id):'';
    return [esc(shortDate(e.expense_date)),`${esc(e.category)}${small(e.description)}`,`${e.client_name?esc(e.client_name):'Firm'}${e.billable?'<small>recharge to client</small>':''}`,`${esc(e.payment_method)}${small(floatOf(e.float_id)?.name)}`,money(e.amount),`${badge(e.status)}${small((e.prepared_by_name||'')+(e.decided_by_name?' → '+e.decided_by_name:''))}`,acts];});
-  const tops=data.topups.slice(0,20).map(t=>[esc(shortDate(t.requested_at)),money(t.amount),`${badge(t.status)}${small((t.requested_by_name||'')+(t.decided_by_name?' → '+t.decided_by_name:''))}`,t.status==='Requested'&&data.can_decide?`${button('petty-topup-decide','Approve',t.topup_id,'data-decision="Approve"')} ${button('petty-topup-decide','Reject',t.topup_id,'data-decision="Reject"')}`:esc(t.funding_reference||'')]);
-  return `<p class="muted">Costs wait for approval and move the balance only when approved. A top-up restores exactly the approved costs not yet covered. Costs paid directly by the client never touch a float. Unbilled costs to recharge: <b>${money(data.unbilled_total)}</b> (${data.unbilled_count}).</p><h3>Costs</h3>${rows.length?table(['Date','Cost','Client','Paid from','Amount','Status',''],rows):empty('No costs recorded yet.')}<h3>Top-ups</h3>${tops.length?table(['Requested','Amount','Status',''],tops):empty('No top-ups yet.')}`;
+  const tops=data.topups.slice(0,20).map(t=>[esc(shortDate(t.requested_at))+small(floatOf(t.float_id)?.firm_code),money(t.amount),`${badge(t.status)}${small((t.requested_by_name||'')+(t.decided_by_name?' → '+t.decided_by_name:''))}`,t.status==='Requested'&&data.can_decide?`${button('petty-topup-decide','Approve',t.topup_id,'data-decision="Approve"')} ${button('petty-topup-decide','Reject',t.topup_id,'data-decision="Reject"')}`:esc(t.funding_reference||'')]);
+  return `<p class="muted">Costs wait for approval and move the balance only when approved. A top-up restores exactly the approved costs not yet covered. Costs paid directly by the client never touch a float. Unbilled costs to recharge: <b>${money(data.unbilled_total)}</b> (${data.unbilled_count}).</p>${box.any()?box.payouts():''}${rows.length||!box.any()?`<h3>${box.any()?'Other costs':'Costs'}</h3>${rows.length?table(['Date','Cost','Client','Paid from','Amount','Status',''],rows):empty('No costs recorded yet.')}`:''}<h3>Top-ups</h3>${tops.length?table(['Requested','Amount','Status',''],tops):empty('No top-ups yet.')}`;
  }
- const counts=()=>data.counts.length?table(['Date','Float','Counted','Book balance','Difference','Counted by'],data.counts.map(c=>[esc(shortDate(c.counted_on)),esc(floatOf(c.float_id)?.name||''),money(c.counted_amount),money(c.book_balance),money(c.variance)+small(c.note),esc(c.counted_by_name||'')])):empty('No cash count yet. Use Cash count beside a float.');
+ const counts=()=>box.counts()+(box.any()&&!data.counts.length?'':floatCounts());
+ const floatCounts=()=>data.counts.length?table(['Date','Float','Counted','Book balance','Difference','Counted by'],data.counts.map(c=>[esc(shortDate(c.counted_on)),esc(floatOf(c.float_id)?.name||''),money(c.counted_amount),money(c.book_balance),money(c.variance)+small(c.note),esc(c.counted_by_name||'')])):empty('No cash count yet. Use Cash count beside a float.');
 
  function draw(message=''){
   const page=$('#pettyCash');if(!page)return;
-  const n=data.budgets.filter(b=>b.status==='Waiting').length,count={'Recurring budget':n,'Costs and top-ups':waitingCosts()},short=active().filter(f=>f.state==='Short');
+  const n=data.budgets.filter(b=>b.status==='Waiting').length,count={'Recurring budget':n,'Costs and top-ups':waitingCosts()},short=active().filter(f=>f.state==='Short'),alerts=box.alerts(),tabs=TABS.filter(t=>t!==TABS[4]||data.can_manage&&(box.any()||data.between?.length));if(!tabs.includes(tab))tab=TABS[0];
   page.dataset.state='ready';
   page.innerHTML=`${message?`<p class="notice" role="status">${esc(message)}</p>`:''}${short.length?`<p class="info error" role="alert">${short.map(f=>`<b>${esc(f.name)} (${esc(f.firm_code)})</b> is short by ${money(f.shortfall)} for the next 7 days.`).join('<br>')}</p>`:''}
-   <div class="actions">${active().length?button('petty-plan-new','+ Add expected cost','','class="primary"')+' '+button('petty-expense-new','Record a cost'):button('petty-expense-new','Record a cost')}${data.can_manage?' '+button('petty-float-new','Open a float'):''}</div>
-   <h3>Floats</h3>${data.floats.length?floats():empty('No float yet. Open a float first, then add what it is expected to pay.')}
-   <div class="actions subnav" aria-label="Petty cash pages">${TABS.map(t=>button('petty-tab',t+(count[t]?` (${count[t]} waiting)`:''),t,`class="${t===tab?'primary':''}" aria-pressed="${t===tab}"`)).join('')}</div>
-   ${tab===TABS[1]?budget():tab===TABS[2]?costs():tab===TABS[3]?counts():week()}`;
+   ${alerts.length?`<p class="info error" role="alert">${alerts.join('<br>')}</p>`:''}${box.panel()}
+   <div class="actions section-space">${active().length?button('petty-plan-new','+ Add expected cost','',box.open().length?'':'class="primary"')+' ':''}${data.can_manage||single().length?button('petty-expense-new',box.any()&&!single().length?'Record a cost not paid from the box':'Record a cost'):''}${data.can_decide?' '+button('petty-box-open',box.open().length?'Open a box for another office':'Open the cash box','',box.any()?'':'class="primary"'):''}</div>
+   ${single().length?`<h3>Floats</h3>${floats()}`:box.open().length?'':empty('No cash box is open. A Partner opens it once the cash is counted and the firms agree their shares.')}
+   <div class="actions subnav" aria-label="Petty cash pages">${tabs.map(t=>button('petty-tab',t+(count[t]?` (${count[t]} waiting)`:''),t,`class="${t===tab?'primary':''}" aria-pressed="${t===tab}"`)).join('')}</div>
+   ${tab===TABS[1]?budget():tab===TABS[2]?costs():tab===TABS[3]?counts():tab===TABS[4]?box.between():week()}`;
  }
  async function paint(message=''){
   const page=$('#pettyCash');if(!page){await ctx.navigate('finance','Petty cash');return;}
@@ -75,6 +79,7 @@ export function createPettyCashUI({ctx,button,money,clientOptions}){
 
  // ---- Forms -----------------------------------------------------------------------------------------------------------------------
  const done=(message,next)=>()=>{if(next)tab=next;setTimeout(()=>paint(message),20);};
+ const box=createPettyBoxUI({ctx,button,money,clientOptions,data:()=>data,done});
  const details=(x={})=>select('category','What for *',data.categories.map(c=>[c,c]),x.category)+field('description','Description *',x.description||'','text','required minlength="3" maxlength="200"')+field('amount','Expected amount (KES) *',x.amount||'','number','required min="0.01" step="0.01"')+field('payee','Who will be paid',x.payee||'','text','maxlength="80"');
  const dates=(from,to)=>`required min="${from}" max="${to}"`,often=(value,once)=>[...(once?[['',ONCE]]:[]),...data.frequencies.map(f=>[f,EVERY[f]])];
  function add(){
@@ -84,6 +89,7 @@ export function createPettyCashUI({ctx,button,money,clientOptions}){
   const repeat=$('#editForm [name="frequency"]');if(repeat)repeat.onchange=()=>{$('#pettyRepeat').hidden=!repeat.value;$('#editForm [name="due_date"]').max=repeat.value?plus(data.today,366):max;};
  }
  async function handle(action,id,b){
+  if(box.handles(action)){if(!data)data=await request({action:'petty_cash_overview'});return box.handle(action,id,b);}
   if(!['petty-tab','petty-plan-new','petty-plan-pay','petty-plan-change','petty-plan-skip','petty-budget-change','petty-budget-state','petty-budget-decide'].includes(action))return false;
   if(!data)data=await request({action:'petty_cash_overview'});
   if(action==='petty-tab'){tab=TABS.includes(id)?id:TABS[0];draw();return true;}
@@ -91,8 +97,8 @@ export function createPettyCashUI({ctx,button,money,clientOptions}){
   const plan=data.plans.find(p=>p.plan_id===id),bud=data.budgets.find(x=>x.budget_id===id);
   if(action.startsWith('petty-plan')?!plan:!bud){await paint();return true;}
   const line=x=>`<p class="info full"><b>${esc(x.category)}</b>: ${esc(x.description)}${x.payee?' · '+esc(x.payee):''}<br>${money(x.amount)}`;
-  if(action==='petty-plan-pay')modal('Record the payment',form(`${line(plan)}, expected ${esc(shortDate(plan.due_date))}. Balance now: ${money(floatOf(plan.float_id)?.balance)}. The cost then waits for a Partner.</p>`+field('amount','Amount paid (KES) *',plan.amount,'number','required min="0.01" step="0.01"')+field('expense_date','Date paid *',data.today,'date',`required max="${data.today}"`)+(plan.client_id?'<label class="full"><input type="checkbox" name="billable"> Recharge this cost to the client invoice</label>':''),'Record payment'),
-   f=>request({action:'petty_cash_plan_pay',plan_id:id,request_id:crypto.randomUUID(),amount:f.get('amount'),expense_date:f.get('expense_date'),billable:f.get('billable')==='on'}),done('Payment recorded. It is waiting for a Partner.'));
+  if(action==='petty-plan-pay')modal('Record the payment',form(`${line(plan)}, expected ${esc(shortDate(plan.due_date))}. Balance now: ${money(floatOf(plan.float_id)?.balance)}. The cost then waits for a Partner.</p>`+field('amount','Amount paid (KES) *',plan.amount,'number','required min="0.01" step="0.01"')+field('expense_date','Date paid *',data.today,'date',`required max="${data.today}"`)+(floatOf(plan.float_id)?.box_id?field('payment_reference','Receipt or voucher number *','','text','required minlength="2" maxlength="60"'):'')+(plan.client_id?'<label class="full"><input type="checkbox" name="billable"> Recharge this cost to the client invoice</label>':''),'Record payment'),
+   f=>request({action:'petty_cash_plan_pay',plan_id:id,request_id:crypto.randomUUID(),amount:f.get('amount'),expense_date:f.get('expense_date'),payment_reference:f.get('payment_reference')||'',billable:f.get('billable')==='on'}),done('Payment recorded. It is waiting for a Partner.'));
   if(action==='petty-plan-change')modal('Change this item',form(details(plan)+field('due_date','Expected date *',plan.due_date<data.today?data.today:plan.due_date,'date',dates(data.today,plus(data.today,7)))+(plan.series_id?'<p class="muted full">Only this payment changes. To change all later ones, use Recurring budget.</p>':'')+area('reason','Why is it changing? *'),'Save change'),
    f=>request({...Object.fromEntries(f),action:'petty_cash_plan_change',plan_id:id,request_id:crypto.randomUUID()}),done('Item changed.'));
   if(action==='petty-plan-skip')modal('Skip this item',form(`${line(plan)}</p>`+area('reason','Why is it not needed? *'),'Skip'),f=>request({action:'petty_cash_plan_skip',plan_id:id,reason:f.get('reason')}),done('Item skipped.'));
