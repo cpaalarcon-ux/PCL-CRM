@@ -5,6 +5,8 @@ import {pinFormatOk} from './work-ready-rules.mjs';
 import {SECTIONS,sectionLabel} from './setup-review-rules.mjs';
 const n=(k,one,many=one+'s')=>`${k} ${k===1?one:many}`;
 const cell=(kind,state,note='')=>({kind,state,note});
+// Months of a stage that wait for an approval. Other months of the same stage can still be missing, so the kind alone would hide them.
+export const waiting=c=>c.count?.approve||(c.kind==='approve'?1:0);
 export const settled=c=>c.kind==='done'||c.kind==='na';
 export const ANNUAL_KINDS=['Company','Individual','Partnership'];
 export const COMPLETION_STAGES=[
@@ -84,12 +86,15 @@ const READINESS_NEXT={kyc:['Record the KYC','Correct the PIN or KYC',LEAD,APPROV
 function nextStep(stages,c,words){
  const s=stages.find(x=>!settled(c[x.key]));if(!s)return null;
  const x=c[s.key],[start,finish,who,approver]=words[s.key];
+ // Nothing is half done but some months wait for a decision: that comes before the missing ones.
+ if(x.count?.approve&&!x.count.work)return {stage:s.key,text:`Approve: ${s.label.toLowerCase()}, ${n(x.count.approve,s.key==='returns'?'return':'month')}`,who:approver};
  return {stage:s.key,text:x.kind==='approve'?`Approve: ${s.label.toLowerCase()}`:x.kind==='none'?start:finish,who:x.kind==='approve'?approver:who};
 }
 // The figures above the list: how many clients stand where, and at which stage the work is held.
+// To approve counts every client with something to decide at that stage, also when other months are missing, so a client can be in two columns.
 export function totals(stages,rows){
  const statuses={};for(const r of rows)statuses[r.status]=(statuses[r.status]||0)+1;
- return {clients:rows.length,statuses,stages:stages.map(s=>{const t={key:s.key,label:s.label,monthly:!!s.monthly,done:0,na:0,approve:0,work:0,none:0};for(const r of rows)t[r.cells[s.key].kind]++;return t;})};
+ return {clients:rows.length,statuses,stages:stages.map(s=>{const t={key:s.key,label:s.label,monthly:!!s.monthly,done:0,na:0,approve:0,work:0,none:0};let months=0;for(const r of rows){const x=r.cells[s.key];if(x.kind!=='approve')t[x.kind]++;if(waiting(x)){t.approve++;months+=x.count?.approve||0;}}return {...t,months_to_approve:months};})};
 }
 const MEANS={done:'Done',na:'Not needed',approve:'To approve',work:'To finish',none:'Nothing recorded'};
 export function sheetRows(stages,rows){

@@ -3,7 +3,7 @@ import test from 'node:test';import assert from 'node:assert/strict';import fs f
 const require=createRequire(import.meta.url),{PGlite}=require(require.resolve('@electric-sql/pglite',{paths:[process.env.PCL_TEST_MODULES||process.cwd()]})),{JSDOM}=require('jsdom');
 const V='../supabase/functions/staff-workspace-v12/',root=path.resolve(import.meta.dirname,'..'),id=()=>crypto.randomUUID(),esc=s=>String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
 const {completionRow,readinessRow,monthKind,totals,sheetRows,COMPLETION_STAGES}=await import(V+'year-control-rules.mjs');
-const {createYearControlUI,target}=await import('../staff-year-control.mjs');
+const {createYearControlUI,target,fits}=await import('../staff-year-control.mjs');
 const src=state=>({state}),month=(m,x={})=>({month:m,sales:src('Confirmed'),purchases:src('In journals'),payroll:src('Confirmed'),bank:src('Nothing'),journals:src('3 posted'),...x});
 const done=(x={},ms=[month('2026-01'),month('2026-02')])=>completionRow({grid:{has_year:true,months:ms},months:['2026-01','2026-02'],opening:'Posted',confirmed_none:false,obligations:['VAT','PAYE'],open_items:0,returns:['VAT','PAYE'].flatMap(kind=>['2026-01','2026-02'].map(m=>({kind,month:m,status:'Filed'}))),holds_stock:true,stock:['Approved'],annual:'Filed',...x});
 test('a year is complete only when every stage is done',()=>{
@@ -19,6 +19,13 @@ test('a missing month is never nil, and waiting approvals are told apart from wo
  const none=completionRow({grid:null,months:['2026-01'],opening:null,obligations:null,open_items:0,returns:[],holds_stock:true,stock:[],annual:null});assert.equal(none.status,'Not started');assert.equal(none.cells.year.state,'No engagement');
  const noPay=done({obligations:['VAT']},[month('2026-01',{payroll:src('Missing')}),month('2026-02',{payroll:src('Missing')})]);assert.equal(noPay.cells.payroll.kind,'na');assert.equal(noPay.cells.returns.state,'2 of 2');
  assert.equal(done({obligations:null},[month('2026-01',{payroll:src('Missing')}),month('2026-02',{payroll:src('Missing')})]).cells.payroll.kind,'none','without a verified profile payroll is not assumed away');
+});
+test('months that wait for an approval are counted also when other months are missing',()=>{
+ const mixed=done({},[month('2026-01',{sales:src('To review')}),month('2026-02',{sales:src('Missing')})]),c=mixed.cells.sales;
+ assert.equal(c.kind,'work');assert.equal(c.note,'1 to approve, 1 missing');assert.equal(mixed.next.text,'Approve: sales, 1 month');assert.match(mixed.next.who,/did not prepare/);
+ const t=totals(COMPLETION_STAGES,[mixed,done()]).stages.find(s=>s.key==='sales');assert.deepEqual([t.approve,t.months_to_approve,t.work,t.done],[1,1,1,1]);
+ assert.equal(fits({...mixed,client_name:'A'},{stage:'sales',kind:'approve'}),true);assert.equal(fits({...mixed,client_name:'A'},{stage:'sales',kind:'work'}),true);assert.equal(fits({...done(),client_name:'B'},{stage:'sales',kind:'approve'}),false);
+ assert.match(done({},[month('2026-01',{sales:src('To review')}),month('2026-02',{sales:src('Draft')})]).next.text,/Finish the sales/,'half-done months come first');
 });
 const SEC=['identity','registration','tax','ownership','activities','year_end','contacts','permanent_file','engagement'].map(code=>({code,status:'Approved'}));
 const ready=(x={})=>readinessRow({year:2027,kra_pin:'P000000000X',kyc_recorded:true,kyc_verified:true,kyc_current:true,edd_needed:false,edd_ok:false,letter:'ok',tax:{status:'Verified',to:'2027-12-31'},project:'Active',hold:false,lead:true,schedule:{enabled:true,in_year:true,preparer:true,reviewer:true},sections:SEC,chart:'Approved',obligations:['VAT'],has_payroll:false,paycodes:null,no_activity:false,holds_stock:true,stock_missing:0,period:{},rollover:null,opening:'Posted',confirmed_none:false,earlier_year:'Closed',...x});
