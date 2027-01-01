@@ -2,7 +2,7 @@ import {checklistView,handoverFields,handoverPayload,receiptButtons,receiptRow,r
 import {nameAndNumber} from './staff-numbers.mjs';
 import {pageFrame} from './staff-page-frame.mjs?v=20261227-r3';
 import {modeSwitch,loadMode,saveMode,normalizeMode,groupColumns,kanban} from './staff-items-view.mjs?v=20261107-annualpack-v3';
-import {createProjectRegister} from './staff-project-register.mjs?v=20270401-r1';
+import {createProjectRegister,projectFinancialYear,isCurrentYear} from './staff-project-register.mjs?v=20270412-r2';
 import {createPeriodPackUI} from './staff-period-packs.mjs?v=20261115-packs-v1';
 import {payrollButtons} from './staff-client-payroll.mjs?v=20261230-v1';
 import {createPeriodImportUI} from './staff-period-imports.mjs?v=20261118-months-v1&rev=20261119-nav&template=2&sole=1&typed=1&letters=1&pf=1';
@@ -237,8 +237,8 @@ const workCards=`<div class="work-board">
    ...(p.status==='Draft'?[{tone:'wait',text:'Draft: no new tasks are released yet and financial outputs are not ready. Resolve the opening TB, complete the engagement checks, then a Manager or Partner activates the project.'}]:[]),
    ...(late?[{tone:'bad',text:`${late} ${late===1?'task is':'tasks are'} overdue on this project.`}]:[])];
   const state=p.onboarding_hold_on?'Task releases are paused.':p.status==='Draft'?'':s?.enabled?'Tasks are releasing on schedule.':s?'Recurring tasks are paused or ended.':'No schedule set yet.';
-  const yearClient=(d().clients||[]).find(c=>c.client_id===p.client_id)||{},projectFacts=[['Client',p.client_id?clientName(p.client_id):''],['Firm',firmName(p.handling_firm_id)],['Service',(d().services||[]).find(x=>x.service_code===p.service_code)?.service_name||p.service_code],
-   ['Financial year',yearClient.year_end_month&&yearClient.year_end_day?`to ${shortDate(clientFinancialPeriod(yearClient).end)}`:''],['Schedule',s?`${s.frequency}, ${shortDate(s.starts_on)} to ${shortDate(s.ends_on)}`:''],['Preparer',s?.assigned_to?staffName(s.assigned_to):''],['Reviewer',s?.reviewer_id?staffName(s.reviewer_id):''],['Now',state]].filter(([,v])=>v);
+  const yearClient=(d().clients||[]).find(c=>c.client_id===p.client_id)||{},fy=projectFinancialYear(yearClient,s,today()),projectFacts=[['Client',p.client_id?clientName(p.client_id):''],['Firm',firmName(p.handling_firm_id)],['Service',(d().services||[]).find(x=>x.service_code===p.service_code)?.service_name||p.service_code],
+   [isCurrentYear(fy,today())?'Current financial year':'Financial year',fy?`to ${shortDate(fy.ends_on)}`:''],['Schedule',s?`${s.frequency}, ${shortDate(s.starts_on)} to ${shortDate(s.ends_on)}`:''],['Preparer',s?.assigned_to?staffName(s.assigned_to):''],['Reviewer',s?.reviewer_id?staffName(s.reviewer_id):''],['Now',state]].filter(([,v])=>v);
   const steps=()=>p.status==='Active'&&s?.enabled?'':`<ol class="project-steps">${[['Schedule',!!s,s?(s.enabled?'Configured':scheduleEnded(s)?'Ended':'Paused'):'Not set'],['Engagement checks',p.status==='Active',p.status==='Active'?'Complete':'Open'],['Tasks released',p.status==='Active'&&!!s?.enabled,p.status==='Active'?(s?.enabled?'Releasing':'Held'):'Held until activation']].map(([label,done,state],n)=>`<li class="${done?'done':''}"><b>${n+1}</b><span>${esc(label)}<small>${esc(state)}</small></span></li>`).join('')}</ol>`;
   return `<section class="card project-page">${pageFrame({title:p.project_name,status:p.status,esc,primary,more,alerts,help:PROJECT_HELP,
     summaryHtml:projectFacts.map(([k,v])=>`<span class="project-fact"><small>${esc(k)}</small> ${esc(v)}</span>`).join(''),
