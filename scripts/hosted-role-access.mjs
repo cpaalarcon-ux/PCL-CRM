@@ -66,6 +66,13 @@ for(const role of roles){
    if(!['PARTNER','MANAGER'].includes(role))denied.push({action:'client_setup_evidence_list'});
    else{const register=await post({action:'client_setup_evidence_list'},login.access_token);if(!Array.isArray(register.rows)||typeof register.more!=='boolean')throw Error('Approval evidence register response invalid');}
    if(!['PARTNER','MANAGER'].includes(role))denied.push({action:'workspace_section',section:'finance_registers'},{action:'workspace_section',sections:['timesheet_register','finance_registers']},{action:'workspace_section',section:'finance_registers',kind:'invoice_page',page:0});
+   // Year completion and readiness registers: reads only, for Managers and Partners.
+   for(const [action,year] of [['work_year_completion',2026],['work_year_readiness',2027]]){
+    if(!['PARTNER','MANAGER'].includes(role)){denied.push({action,year});continue;}
+    const at=Date.now(),register=await post({action,year},login.access_token,20000);
+    if(register.year!==year||!Array.isArray(register.rows)||!register.rows.length||register.totals?.stages?.length!==register.stages.length||register.rows.some(r=>register.stages.some(s=>!r.cells?.[s.key]?.state)))throw Error('Year register response invalid');
+    console.log('PASS '+role+': '+action+' read on staging ('+register.rows.length+' clients) in '+(Date.now()-at)+' ms');
+   }
    for(const payload of denied){
     const r=await fetch(api,{method:'POST',headers:{'Content-Type':'application/json',apikey:key,Origin:origin,Authorization:'Bearer '+login.access_token,'x-erp-activity-age-ms':'0'},body:JSON.stringify(payload),signal:AbortSignal.timeout(20000)});
     if(![403,404].includes(r.status))throw Error('Restricted read did not fail closed');
