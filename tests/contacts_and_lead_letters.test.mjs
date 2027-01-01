@@ -7,7 +7,7 @@ const {contactIndexAction}=await import(v12+'contact-index-actions.ts');
 const {partyLogAction}=await import(v12+'party-log-actions.ts');
 const {leadAction}=await import(v12+'lead-actions.ts');
 const {suiteAction,setPdfLib}=await import(v12+'suite-actions.ts');
-const {lettersAction,uploadLetterPdf,verifyLetter}=await import(v12+'letters-actions.ts');
+const {lettersAction,uploadLetterFile,verifyLetter}=await import(v12+'letters-actions.ts');
 const id=()=>crypto.randomUUID(),SITE='https://nexus.example.com';
 const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi'}).format(new Date()),year=today.slice(0,4);
 const sha=async b=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',b))].map(x=>x.toString(16).padStart(2,'0')).join('');
@@ -34,7 +34,7 @@ test('contacts in one list, letters to a lead and the log of calls with leads',a
  const row=async l=>(await tx`select * from erp_private.letters where letter_id=${l}`)[0],rev=async l=>String((await row(l)).revision);
  const base=()=>({request_id:id(),firm_id:F,recipient_kind:'Client',client_id:C,project_id:P,subject:'Confidential subject line',purpose:'Document request',body:'Please send the January records.',letter_date:today,signatory_id:actors.Partner.staff_id,confidentiality:'Routine'});
  const step=async(who,action,l,p={})=>call(who,action,{letter_id:l,revision:await rev(l),...p});
- const upload=async(who,l,bytes,over={})=>{const f=new FormData(),v={letter_id:l,revision:await rev(l),signed_on:today,check_reference:'on',check_signature:'on',check_qr:'on',...over};for(const [k,x] of Object.entries(v))if(x!==null)f.set(k,x);f.set('file',new File([bytes],over.name||'signed.pdf'));return as(who,a=>uploadLetterPdf(tx,a,f,storage,'Fictional browser',[]));};
+ const upload=async(who,l,bytes,over={})=>{const f=new FormData(),v={letter_id:l,revision:await rev(l),signed_on:today,check_reference:'on',check_signature:'on',check_qr:'on',...over};for(const [k,x] of Object.entries(v))if(x!==null)f.set(k,x);f.set('file',new File([bytes],over.name||'signed.pdf'));return as(who,a=>uploadLetterFile(tx,a,f,storage,'Fictional browser',[]));};
  const call2=(who,action,p={},can=async()=>true)=>as(who,a=>contactIndexAction(tx,a,{action:'contact_index_'+action,...p},can));
  const sector=(await tx`select name from erp_private.sectors order by name limit 1`)[0].name;
  let seq=0;const log=(who,action,p={},can=async()=>true)=>as(who,a=>partyLogAction(tx,a,{action:'party_log_'+action,...p},{can,number:async(_,f,k,d)=>`${k}/${d.slice(0,4)}/${++seq}`}));
@@ -127,5 +127,6 @@ test('contacts in one list, letters to a lead and the log of calls with leads',a
  await assert.rejects(()=>call2('Manager','decide',{lead_id:named,decision:'keep'}),/already been decided/);
  await convert('Manager',L1,D);assert.equal((await link(L1)).reason,'Added from the lead');assert.ok((await people(D)).some(x=>x.email_address==='prospect@example.com'));
  assert.equal((await call('Manager','open',{letter_id:pl.letter_id})).letter.recipient_name,'Fictional Prospect Ltd','the letter stays with the lead');
+ const now_=await call('Manager','list',{client_id:D});assert.deepEqual(now_.rows.filter(x=>x.letter_id===pl.letter_id).map(x=>x.reference),[pl.reference],'the client the lead became shows the same letter, once');assert.equal((await call('Manager','open',{letter_id:pl.letter_id})).became.client_id,D);
  await assert.rejects(()=>call('Manager','save',{...toLead,request_id:id()}),/open lead|became a client/);
 });

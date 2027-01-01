@@ -6,7 +6,7 @@ const {PGlite}=require(require.resolve('@electric-sql/pglite',{paths:[process.en
 const PDFLib=require(path.join(root,'supabase/functions/staff-workspace-v6/node_modules/pdf-lib'));
 const v12='../supabase/functions/staff-workspace-v12/';
 const {setPdfLib}=await import(v12+'suite-actions.ts');
-const {lettersAction,uploadLetterPdf,verifyLetter,deliverLetter,openLetterLink}=await import(v12+'letters-actions.ts');
+const {lettersAction,uploadLetterFile,verifyLetter,deliverLetter,openLetterLink}=await import(v12+'letters-actions.ts');
 const {communicationFollowupAction}=await import(v12+'communication-followup-actions.ts');
 const {socialStore}=await import(v12+'social-webhook.mjs');
 const {sealClientPassword}=await import(v12+'credential-vault-crypto.mjs');
@@ -80,7 +80,7 @@ test('sending letters from Nexus, restricted links, reminders and monitoring',as
  const row=async l=>(await tx`select * from erp_private.letters where letter_id=${l}`)[0],rev=async l=>String((await row(l)).revision);
  const base=()=>({request_id:id(),firm_id:F,recipient_kind:'Client',client_id:C,project_id:P,subject:'Confidential subject line',purpose:'Document request',body:'Please send the January records.',letter_date:today,signatory_id:actors.Partner.staff_id,confidentiality:'Routine'});
  const step=async(who,action,l,p={})=>call(who,action,{letter_id:l,revision:await rev(l),...p});
- const upload=async(who,l,bytes,over={})=>{const f=new FormData(),v={letter_id:l,revision:await rev(l),signed_on:today,check_reference:'on',check_signature:'on',check_qr:'on',...over};for(const [k,x] of Object.entries(v))if(x!==null)f.set(k,x);f.set('file',new File([bytes],over.name||'signed.pdf'));return as(who,a=>uploadLetterPdf(tx,a,f,storage,'Fictional browser',[]));};
+ const upload=async(who,l,bytes,over={})=>{const f=new FormData(),v={letter_id:l,revision:await rev(l),signed_on:today,check_reference:'on',check_signature:'on',check_qr:'on',...over};for(const [k,x] of Object.entries(v))if(x!==null)f.set(k,x);f.set('file',new File([bytes],over.name||'signed.pdf'));return as(who,a=>uploadLetterFile(tx,a,f,storage,'Fictional browser',[]));};
  const verify=async(l,sha256)=>verifyLetter(tx,{code:(await row(l)).verify_code,sha256},'a'.repeat(64));
  const denied=async(who,l)=>{const before=(await tx`select count(*)::int n from erp_private.audit_events where action='LETTER_ACCESS_DENIED' and record_key=${l}`)[0].n;const r=await call(who,'open',{letter_id:l});assert.match(r.letter_refused,/not available/);assert.equal((await tx`select count(*)::int n from erp_private.audit_events where action='LETTER_ACCESS_DENIED' and record_key=${l}`)[0].n,before+1,'the refused attempt is logged');};
 
@@ -91,7 +91,7 @@ test('sending letters from Nexus, restricted links, reminders and monitoring',as
  const VAULT='ab'.repeat(32),env=n=>({PCL_CLIENT_VAULT_KEY_V1:VAULT})[n];
  const fetcher=async(url,o)=>{calls.push({url,body:typeof o.body==='string'?JSON.parse(o.body):o.body,auth:o.headers.Authorization});return reply(url);};
  const deliver=(out,o={})=>deliverLetter(tx,out,{storage,mail:MAIL,env,fetcher,...o});
- const issued=async(p={},file='Signed')=>{const l=(await call('Assistant','save',{...base(),recipient_email:'client@example.com',recipient_phone:'0700 000 001',...p})).letter_id;await step('Assistant','submit',l);await step('Manager','review',l,{decision:'Approve'});await upload('Assistant',l,await pdf(file));await step('Partner','issue',l,{confirm:true});return l;};
+ const issued=async(p={},file='Signed')=>{const l=(await call('Assistant','save',{...base(),recipient_email:'client@example.com',recipient_phone:'0700 000 001',...p})).letter_id;await step('Assistant','submit',l);await step('Manager','review',l,{decision:'Approve'});await upload('Assistant',l,await pdf(file));await step('Partner','issue',l,{confirm:true,same_text:true});return l;};
  const send=(who,l,p={})=>call(who,'dispatch',{letter_id:l,request_id:id(),channel:'Email',sent_with:'Nexus',format:'Attachment',destination:'client@example.com',...p});
  const last=async l=>(await tx`select * from erp_private.letter_dispatches where letter_id=${l} order by created_at desc,dispatch_id limit 1`)[0];
  const L=await issued();
@@ -129,7 +129,7 @@ test('sending letters from Nexus, restricted links, reminders and monitoring',as
  await tx`select erp_private.letter_send_sweep()`;assert.equal((await tx`select status from erp_private.letter_dispatches where dispatch_id=${halted.dispatch_id}`)[0].status,'Unknown');assert.equal((await deliver(halted)).status,'Queued');assert.equal(calls.length,n);
 
  // Sensitive letters go as a restricted link: link and code apart, neither one stored.
- const S=(await call('Partner','save',{...base(),confidentiality:'Sensitive',recipient_email:'client@example.com'})).letter_id;await step('Partner','submit',S);await step('Manager','review',S,{decision:'Approve'});await upload('Partner',S,await pdf('Sensitive'));await step('Partner','issue',S,{confirm:true});
+ const S=(await call('Partner','save',{...base(),confidentiality:'Sensitive',recipient_email:'client@example.com'})).letter_id;await step('Partner','submit',S);await step('Manager','review',S,{decision:'Approve'});await upload('Partner',S,await pdf('Sensitive'));await step('Partner','issue',S,{confirm:true,same_text:true});
  await assert.rejects(()=>send('Partner',S),/restricted link, not as an attachment/);
  reply=async()=>answer(200,{success:true,result:{message_id:'mail-s',delivered:['client@example.com']}});
  const link=await deliver(await send('Partner',S,{format:'Link',link_days:7}));assert.match(link.access_code,/^\d{8}$/);assert.equal(link.send_url,undefined,'the link goes to the recipient, not to the screen');
@@ -191,9 +191,9 @@ test('sending letters from Nexus, restricted links, reminders and monitoring',as
  const mine=who=>as(who,a=>communicationFollowupAction(tx,a,{action:'communication_followup_list'},async()=>null,async()=>true));assert.equal(await told('Assistant',`%${ref} is due%`)+await told('Assistant',`%${ref} was issued%`),0,'an Assistant is not reminded of a letter they cannot open');
  assert.equal((await mine('Assistant')).items.length,0,'a sent letter is closed to an Assistant');const f=(await mine('Partner')).items.find(x=>x.kind==='letter');assert.equal(f.id,R);assert.equal(f.overdue,true);
  // Monitoring counts only what the reader may open.
- const m=await call('Manager','monitor'),a1=m.staff.find(x=>x.name==='Fictional Assistant');assert.ok(a1.issued>=4);assert.ok(a1.overdue>=1);assert.ok(m.clients.find(x=>x.name==='Fictional Letter Client').sent>=2);
+ const m=await call('Manager','monitor'),a1=m.staff.find(x=>/ASSISTANT$/.test(x.name));assert.ok(a1.issued>=4);assert.ok(a1.overdue>=1);assert.ok(m.clients.find(x=>x.name==='Fictional Letter Client').sent>=2);
  assert.equal((await call('Outside','monitor')).staff.length,0);await assert.rejects(()=>call('Assistant','monitor'),/Supervisors, Managers/);
- const lst=await call('Manager','list',{view:'unsent'});assert.ok(lst.rows.some(x=>x.letter_id===R&&x.owner==='Fictional Assistant'));assert.equal(lst.counts.unsent,lst.total);
+ const lst=await call('Manager','list',{view:'unsent'});assert.ok(lst.rows.some(x=>x.letter_id===R&&/ASSISTANT$/.test(x.owner)));assert.equal(lst.counts.unsent,lst.total);
  await step('Manager','response',R,{followup_date:later(-3),response_on:today,response_note:'Answered by phone'});assert.equal((await call('Manager','list',{view:'overdue'})).rows.some(x=>x.letter_id===R),false);
 });
 
