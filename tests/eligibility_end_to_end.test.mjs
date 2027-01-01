@@ -52,7 +52,7 @@ test("service eligibility: evidence, Partner verification, expiry and the activa
  // A licence to practise goes only to a sole proprietorship, a partnership or an LLP, and the form is declared first.
  await assert.rejects(()=>rec('MANAGER',{service_code:'RST-ATT'}),/Declare the legal form/);
  await declare('Limited company');await assert.rejects(()=>rec('MANAGER',{service_code:'RST-ATT'}),/given only to a sole proprietorship/);
- await declare('Sole proprietorship');const att=await good({service_code:'RST-ATT'});
+ await declare('Sole proprietorship');await assert.rejects(()=>rec('MANAGER',{service_code:'RST-ATT',expires_on:iso(1400)}),/renewed every year/);const att=await good({service_code:'RST-ATT',branches:'Fictional Town, Fictional City'});
  let svc=(await read()).services.find(s=>s.service_code==='RST-ATT');
  assert.equal(svc.firm_licences.find(f=>f.firm_id===F).can_activate,true);assert.equal(svc.firm_licences.find(f=>f.firm_id===F2).can_activate,false,'the licence of one firm does not cover another');
  await declare('Limited company');svc=(await read()).services.find(s=>s.service_code==='RST-ATT');assert.match(svc.template_gate,/no firm has a verified licence/,'a later change of form stops the licence counting');
@@ -63,6 +63,8 @@ test("service eligibility: evidence, Partner verification, expiry and the activa
  await tx`insert into erp_private.service_eligibility_records(record_id,service_code,kind,authority,reference,evidence_note,valid_from,expires_on,status,recorded_by,verified_by,verified_at,verification_note) values(${old},'RST-ATT','Firm licence','Fictional body','OLD-1','Older entry without a firm.',${iso(-30)},${iso(300)},'Verified',${M},${actors.PARTNER.staff_id},now(),'Checked at the time, fictional.')`;
  await db.exec('alter table erp_private.service_eligibility_records enable trigger service_eligibility_guard');
  assert.match((await read()).services.find(s=>s.service_code==='RST-ATT').template_gate,/no firm/);
+ const long=id();await db.exec('alter table erp_private.service_eligibility_records disable trigger service_eligibility_guard');await tx`insert into erp_private.service_eligibility_records(record_id,service_code,kind,authority,reference,evidence_note,valid_from,expires_on,status,recorded_by,verified_by,verified_at,verification_note) values(${long},'RST-ATT','Firm licence','Fictional body','LONG-1','Older entry for several years.',${iso(-30)},${iso(1400)},'Verified',${M},${actors.PARTNER.staff_id},now(),'Checked at the time, fictional.')`;await db.exec('alter table erp_private.service_eligibility_records enable trigger service_eligibility_guard');
+ await assert.rejects(()=>act('PARTNER',{action:'eligibility_set_firm',record_id:long,revision:'1',firm_id:F}),/End this entry and record the current licence/);
  await assert.rejects(()=>act('MANAGER',{action:'eligibility_set_firm',record_id:old,revision:'1',firm_id:F}),/A Partner says/);
  await act('PARTNER',{action:'eligibility_set_firm',record_id:old,revision:'1',firm_id:F});
  await assert.rejects(()=>act('PARTNER',{action:'eligibility_set_firm',record_id:old,revision:'2',firm_id:F2}),/cannot be set/);

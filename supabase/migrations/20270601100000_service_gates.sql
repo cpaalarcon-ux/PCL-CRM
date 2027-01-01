@@ -10,6 +10,7 @@
 -- 6. A refused attempt to open a document is kept.
 -- 7. The legal form of a firm is declared with its number of practitioners. A licence to practise (services of the Audit & Assurance group) is given only to a sole
 --    proprietorship, a partnership or an LLP, so it cannot be recorded for, or count for, any other form or a firm whose form is not declared.
+--    It is renewed every year, like the practising licence of a person, so an entry covers at most 13 months (issued in December for the year that follows).
 -- Nothing is approved, verified or activated here.
 
 CREATE FUNCTION erp_private.service_restricted(p_service text) RETURNS boolean LANGUAGE sql IMMUTABLE SET search_path TO '' AS $$ SELECT coalesce(p_service LIKE 'RST-%',false) $$;
@@ -26,6 +27,11 @@ CREATE FUNCTION erp_private.firm_licence_block(p_service text,p_firm uuid) RETUR
  WHERE s.service_code=p_service
 $$;
 
+CREATE FUNCTION erp_private.licence_term_block(p_service text,p_kind text,p_from date,p_to date) RETURNS text LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO '' AS $$
+ SELECT 'A licence to practise is renewed every year, so one entry covers at most 13 months. Use the last day printed on the licence.' FROM erp_private.services s
+ WHERE s.service_code=p_service AND s.service_group='Audit & Assurance' AND p_kind IN('Firm licence','Practitioner authorization') AND p_to>p_from+396
+$$;
+
 -- All four gates for every restricted service.
 INSERT INTO erp_private.service_eligibility_requirements(service_code,kind)
  SELECT s.service_code,k.kind FROM erp_private.services s CROSS JOIN (VALUES('Firm licence'),('Practitioner authorization'),('Technical competence'),('Independence and conflicts'),('Appointment')) k(kind)
@@ -34,6 +40,7 @@ INSERT INTO erp_private.service_eligibility_requirements(service_code,kind)
 ALTER TABLE erp_private.service_eligibility_records
  ADD COLUMN firm_id uuid REFERENCES erp_private.firms ON DELETE RESTRICT,
  ADD COLUMN project_id uuid REFERENCES erp_private.projects ON DELETE RESTRICT,
+ ADD COLUMN branches text CHECK(branches IS NULL OR (kind='Firm licence' AND char_length(btrim(branches)) BETWEEN 2 AND 300)),
  ADD CONSTRAINT service_eligibility_firm_kind CHECK(firm_id IS NULL OR kind='Firm licence'),
  ADD CONSTRAINT service_eligibility_project_kind CHECK(project_id IS NULL OR kind IN('Independence and conflicts','Appointment'));
 CREATE INDEX service_eligibility_records_firm_idx ON erp_private.service_eligibility_records(firm_id) WHERE firm_id IS NOT NULL;
@@ -54,12 +61,13 @@ BEGIN
  IF TG_OP='INSERT' THEN
   IF NEW.status<>'Recorded' OR NEW.verified_by IS NOT NULL OR NEW.ended_by IS NOT NULL OR NEW.sole_partner_verify THEN RAISE EXCEPTION 'Record the evidence first; a Partner verifies it afterwards.' USING ERRCODE='23514'; END IF;
   IF NEW.kind='Firm licence' AND NEW.firm_id IS NULL THEN RAISE EXCEPTION 'Say which firm holds the licence.' USING ERRCODE='23514'; END IF;
+  why:=erp_private.licence_term_block(NEW.service_code,NEW.kind,NEW.valid_from,NEW.expires_on); IF why IS NOT NULL THEN RAISE EXCEPTION '%',why USING ERRCODE='23514'; END IF;
   IF NEW.kind='Firm licence' THEN why:=erp_private.firm_licence_block(NEW.service_code,NEW.firm_id); IF why IS NOT NULL THEN RAISE EXCEPTION '%',why USING ERRCODE='23514'; END IF; END IF;
   IF NEW.kind IN('Independence and conflicts','Appointment') AND NOT EXISTS(SELECT 1 FROM erp_private.projects p WHERE p.project_id=NEW.project_id AND p.service_code=NEW.service_code AND p.deleted_at IS NULL) THEN
    RAISE EXCEPTION 'Choose the project this is for. Independence and the appointment are recorded for each project.' USING ERRCODE='23514'; END IF;
   RETURN NEW;
  END IF;
- IF ROW(NEW.service_code,NEW.kind,NEW.staff_id,NEW.project_id,NEW.authority,NEW.reference,NEW.evidence_note,NEW.valid_from,NEW.expires_on,NEW.recorded_by,NEW.recorded_at) IS DISTINCT FROM ROW(OLD.service_code,OLD.kind,OLD.staff_id,OLD.project_id,OLD.authority,OLD.reference,OLD.evidence_note,OLD.valid_from,OLD.expires_on,OLD.recorded_by,OLD.recorded_at) THEN
+ IF ROW(NEW.service_code,NEW.kind,NEW.staff_id,NEW.project_id,NEW.branches,NEW.authority,NEW.reference,NEW.evidence_note,NEW.valid_from,NEW.expires_on,NEW.recorded_by,NEW.recorded_at) IS DISTINCT FROM ROW(OLD.service_code,OLD.kind,OLD.staff_id,OLD.project_id,OLD.branches,OLD.authority,OLD.reference,OLD.evidence_note,OLD.valid_from,OLD.expires_on,OLD.recorded_by,OLD.recorded_at) THEN
   RAISE EXCEPTION 'A recorded eligibility entry is never edited. End it with a reason and record a new one.' USING ERRCODE='23514';
  END IF;
  IF OLD.status='Ended' THEN RAISE EXCEPTION 'An ended entry stays as it was.' USING ERRCODE='23514'; END IF;
@@ -67,7 +75,7 @@ BEGIN
   IF OLD.firm_id IS NOT NULL OR NEW.status<>OLD.status OR ROW(NEW.verified_by,NEW.verified_at,NEW.verification_note,NEW.sole_partner_verify,NEW.ended_by,NEW.ended_at,NEW.ended_reason) IS DISTINCT FROM ROW(OLD.verified_by,OLD.verified_at,OLD.verification_note,OLD.sole_partner_verify,OLD.ended_by,OLD.ended_at,OLD.ended_reason) THEN
    RAISE EXCEPTION 'The firm of an entry is set once. End it with a reason and record a new one.' USING ERRCODE='23514'; END IF;
   IF api AND cat<>'PARTNER' THEN RAISE EXCEPTION 'A Partner says which firm an earlier entry is for.' USING ERRCODE='42501'; END IF;
-  why:=erp_private.firm_licence_block(NEW.service_code,NEW.firm_id); IF why IS NOT NULL THEN RAISE EXCEPTION '%',why USING ERRCODE='23514'; END IF;
+  why:=coalesce(erp_private.firm_licence_block(NEW.service_code,NEW.firm_id),erp_private.licence_term_block(NEW.service_code,NEW.kind,NEW.valid_from,NEW.expires_on)||' End this entry and record the current licence.'); IF why IS NOT NULL THEN RAISE EXCEPTION '%',why USING ERRCODE='23514'; END IF;
   RETURN NEW;
  END IF;
  IF OLD.status='Recorded' AND NEW.status='Verified' THEN
@@ -247,6 +255,6 @@ BEGIN
  EXECUTE replace(def,was,now_is);
 END $$;
 
-REVOKE ALL ON FUNCTION erp_private.eligibility_gaps(text,uuid,uuid,uuid),erp_private.service_template_gate(text),erp_private.cpd_standing(uuid),erp_private.service_cpd_block(text,uuid),erp_private.cpd_standings(),erp_private.project_gate_block(uuid),erp_private.firm_licence_block(text,uuid),
+REVOKE ALL ON FUNCTION erp_private.eligibility_gaps(text,uuid,uuid,uuid),erp_private.service_template_gate(text),erp_private.cpd_standing(uuid),erp_private.service_cpd_block(text,uuid),erp_private.cpd_standings(),erp_private.project_gate_block(uuid),erp_private.firm_licence_block(text,uuid),erp_private.licence_term_block(text,text,date,date),
  erp_private.task_service_gate(),erp_private.assignment_service_gate(),erp_private.service_template_restricted_guard() FROM PUBLIC,anon,authenticated,service_role;
-GRANT EXECUTE ON FUNCTION erp_private.eligibility_gaps(text,uuid,uuid,uuid),erp_private.service_template_gate(text),erp_private.service_cpd_block(text,uuid),erp_private.cpd_standings(),erp_private.project_gate_block(uuid),erp_private.firm_licence_block(text,uuid) TO erp_api;
+GRANT EXECUTE ON FUNCTION erp_private.eligibility_gaps(text,uuid,uuid,uuid),erp_private.service_template_gate(text),erp_private.service_cpd_block(text,uuid),erp_private.cpd_standings(),erp_private.project_gate_block(uuid),erp_private.firm_licence_block(text,uuid),erp_private.licence_term_block(text,text,date,date) TO erp_api;

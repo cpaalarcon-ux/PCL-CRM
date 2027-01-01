@@ -45,7 +45,8 @@ export async function eligibilityAction(tx:any,a:any,p:any):Promise<any>{
   if(!(await tx`select 1 from erp_private.service_eligibility_requirements where service_code=${service} and kind=${kind}`).length)fail(400,'That service does not need this kind of evidence.');
   const staffId=NAMED_PRACTITIONER.includes(kind)?uuid(p.staff_id):null,firmId=kind===FIRM_KIND?uuid(p.firm_id):null,projectId=PROJECT_KINDS.includes(kind)?uuid(p.project_id):null,from=date(p.valid_from),to=date(p.expires_on);
   if(!from||!to)fail(400,'Enter the first and last day the evidence covers.');if(to<=from)fail(400,'The expiry date must be after the start date.');
-  const rec=one(await tx`insert into erp_private.service_eligibility_records(service_code,kind,staff_id,firm_id,project_id,authority,reference,evidence_note,valid_from,expires_on,recorded_by) values(${service},${kind},${staffId},${firmId},${projectId},${said(p.authority,2,200,'Name the authority or body')},${said(p.reference,3,200,'Give the reference or number')},${said(p.evidence_note,10,1000,'Say what evidence was seen and where it is kept')},${from},${to},${a.staff_id}) returning record_id`);
+  const branches=firmId&&p.branches?text(p.branches,300):null;
+  const rec=one(await tx`insert into erp_private.service_eligibility_records(service_code,kind,staff_id,firm_id,project_id,branches,authority,reference,evidence_note,valid_from,expires_on,recorded_by) values(${service},${kind},${staffId},${firmId},${projectId},${branches},${said(p.authority,2,200,'Name the authority or body')},${said(p.reference,3,200,'Give the reference or number')},${said(p.evidence_note,10,1000,'Say what evidence was seen and where it is kept')},${from},${to},${a.staff_id}) returning record_id`);
   return {recorded:true,record_id:rec.record_id};
  }
  const rec=one(await tx`select record_id,kind,firm_id,status,revision,recorded_by from erp_private.service_eligibility_records where record_id=${uuid(p.record_id)}`);
