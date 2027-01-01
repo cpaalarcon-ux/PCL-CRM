@@ -132,3 +132,12 @@ test('readiness stays scoped: export profiles hold only the statutory payroll fi
  assert.ok(!/profile/i.test(rd(fx+'report-gate-rules.mjs').replace(/service[_ ]profile|profile_id|tax_profile|client profile/gi,'')),'the report-readiness gate does not look at export profiles');
  assert.match(rd(fx+'statutory-file-rules.mjs'),/if\(!profile\)issues\.push\('No published export profile is in force for this return and month\./,'a missing profile is an issue on the file, not on the client');
 });
+
+test('a tax rate that ends is listed only when no approved version carries on the next day',()=>{
+ const day1='2026-12-31',rate=(id,key,from,to,status='Approved')=>rec('tax_rate',status,{id,group:key,label:key,from,to});
+ const ov=R.buildOverview([rate('i1','IIT','2024-01-01','2026-12-31'),rate('i2','IIT','2027-01-01','2027-12-31'),
+  rate('n1','NSSF','2026-02-01','2026-12-31'),rate('n2','NSSF','2027-01-01','2027-01-31'),
+  rate('p1','PETROL','2026-10-15','2026-12-31'),rate('p2','PETROL','2027-01-01','2027-01-11','Draft'),
+  rate('b1','BENCHMARK','2026-10-01','2026-12-31'),rate('g1','GAP','2026-01-01','2026-12-31'),rate('g2','GAP','2027-01-05','2027-06-30')],[],day1);
+ assert.deepEqual(ov.expiring.map(e=>e.record_id).sort(),['b1','g1','p1'],'a draft, a gap or nothing next is still a warning; a renewed rate is not');
+});
