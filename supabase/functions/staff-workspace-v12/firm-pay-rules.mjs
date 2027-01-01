@@ -4,8 +4,8 @@ import {payrollFromRules} from './tax-registry.mjs';
 import {smallBenefit} from './p9-rules.mjs';
 import {HOUSING_TYPES,joinPayroll,identifierIssues} from './statutory-file-rules.mjs';
 import {payrollTotals,journalPlan} from './payroll-journal-rules.mjs';
-export const PERMISSIONS=['Records','Prepare','Check','Approve','Journal','Payment'];
-export const PERMISSION_HELP={Records:'Keep employees, consultants, contracts and proposed pay',Prepare:'Prepare the month, statutory files, P9 cards and fee claims',Check:'Check independently what another person prepared',Approve:'Approve records, pay, payrolls, P9 cards and fees',Journal:'See totals and record the posting in the books',Payment:'Record payments and attach the proof'};
+export const PERMISSIONS=['View','Records','Prepare','Check','Approve','Journal','Payment'];
+export const PERMISSION_HELP={View:'See every payroll page and change nothing. For a Partner',Records:'Keep employees, consultants, contracts and proposed pay',Prepare:'Prepare the month, statutory files, P9 cards and fee claims',Check:'Check independently what another person prepared',Approve:'Approve records, pay, payrolls, P9 cards and fees',Journal:'See totals and record the posting in the books',Payment:'Record payments and attach the proof'};
 // What each answer says about the engagement. One answer that points to employment is enough to refer it to the Tax Lead.
 export const CLASSIFICATION=[
  ['own_control','Decides how and when the work is done','Yes'],['other_clients','Is free to work for other clients','Yes'],['own_tools','Uses own tools and bears own costs','Yes'],

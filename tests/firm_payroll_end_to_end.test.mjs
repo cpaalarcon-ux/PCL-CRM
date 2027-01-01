@@ -117,7 +117,21 @@ test('the firm’s own payroll and consultant fees',async t=>{
  const ownFile=who=>as(who,a=>firmPayFile(tx,a,{action:'firm_pay_own_file',file_id:cert.file_id},storage));await assert.rejects(()=>ownFile('con'),/unavailable/);await record('sue','KRA certificate',{on:'2026-12-30',reference:'KRAWHT001'});assert.ok((await ownFile('con')).blob);await assert.rejects(()=>ownFile('ian'),/unavailable/);
  await assert.rejects(()=>as('amy',a=>firmPayFile(tx,a,{action:'firm_pay_file',file_id:cert.file_id},storage)),/unavailable/);
 
- // 10. An ended or expired permission closes the door at once.
+ // 10. View only, for a Partner who is named for it: every page opens, drafts and files included, and no step can be taken, by page or by direct write.
+ await refuse('ben','people',{firm_id:F},/not given you/);await assert.rejects(()=>give('max',['View']),/Only a Partner can be named to view/);await give('ben',['View'],'ben');
+ assert.deepEqual((await pay('ben','home')).firms.find(x=>x.firm_id===F).may,['View']);assert.equal((await pay('ben','people',{firm_id:F})).people.length,2);assert.ok((await pay('ben','runs',{firm_id:F})).rows.length>=2);
+ const D2=await start('2026-12'),seenRun=await run('ben',D2);assert.equal(seenRun.status,'Draft');assert.equal(seenRun.lines.length,2);assert.ok(Object.values(seenRun.can).every(x=>!x));
+ v=await run('ben',R3);assert.equal(v.lines.length,2);assert.deepEqual(Object.entries(v.can).filter(([,x])=>x).map(([k])=>k),['files']);assert.match((await pay('ben','return_file',{run_id:R3,kind:'NSSF'})).files[0].text,/A000000001Z/);assert.match((await pay('ben','slip',{line_id:v.lines[0].line_id})).files[0].name,/Payslip/);
+ const seenSet=(await pay('ben','p9',{firm_id:F})).sets[0];assert.equal(seenSet.can_review,false);assert.match((await pay('ben','p9_card',{card_id:seenSet.cards[0].card_id})).files[0].name,/P9_2026/);
+ const seenFees=await pay('ben','consultants',{firm_id:F});assert.equal(seenFees.claims.length,1);assert.match((await pay('ben','claim_confirmation',{claim_id:X})).files[0].name,/Payment_confirmation/);assert.ok((await as('ben',a=>firmPayFile(tx,a,{action:'firm_pay_file',file_id:cert.file_id},storage))).blob);
+ const NO=/not given you|unavailable|Only your own draft/;
+ for(const [action,p] of [['run_start',{firm_id:F,month:'2026-10'}],['person_save',person(null,9)],['run_save',{run_id:D2,revision:seenRun.revision,inputs:{}}],['run_approve',{run_id:D2,revision:seenRun.revision}],['run_paid',{run_id:R3,revision:v.revision,on:'2026-11-30',reference:'BANK2'}],['run_journal',{run_id:R3,revision:v.revision,on:'2026-11-30',reference:'JV-2'}],['p9_prepare',{firm_id:F,year:2026,empty_months:EMPTY}],['consultant_save',consultant()]])await refuse('ben',action,p,NO);
+ await assert.rejects(()=>as('ben',async a=>{await tx`insert into erp_private.firm_pay_runs(firm_id,month,revision_no,inputs,prepared_by) values(${F},'2026-10-01',1,'{}',${a.staff_id})`;}),DB);
+ for(const t of ['firm_pay_people','firm_pay_rates','firm_pay_runs','firm_pay_returns','firm_p9_sets','firm_consultants','firm_fee_claims'])assert.equal((await as('ben',()=>db.query(`update erp_private.${t} set revision=revision where firm_id=$1`,[F]))).affectedRows||0,0,t);
+ assert.match(JSON.stringify((await pay('ann','events',{firm_id:F})).rows),/Opened/);await refuse('gus','people',{firm_id:F},/not given you/);
+ const gv=(await pay('ben','grants',{firm_id:F})).grants.find(x=>x.permission==='View');await pay('ben','grant_end',{grant_id:gv.grant_id});await refuse('ben','people',{firm_id:F},/not given you/);
+
+ // 11. An ended or expired permission closes the door at once.
  const g=(await pay('ben','grants',{firm_id:F})).grants.find(x=>x.staff_id===actors.max.staff_id);await pay('ben','grant_end',{grant_id:g.grant_id});await refuse('max','runs',{firm_id:F},/not given you/);await refuse('max','run',{run_id:R3},/unavailable/);
  for(const who of ['mia','gus'])await refuse(who,'grants',{firm_id:F},/A Partner of the firm/);
 });

@@ -34,6 +34,12 @@ test('a person without permission sees only My pay; the tabs follow the permissi
  const t=(may,x)=>tabsFor(FIRM(may,x)).map(([k])=>k);
  assert.deepEqual(t([],{partner:true}),['mine','grants','events']);assert.deepEqual(t(['Journal']),['mine','runs','fees']);assert.deepEqual(t(['Records']),['mine','people','fees']);assert.deepEqual(t(['Approve']),['mine','runs','people','p9','fees','events']);
 });
+test('a Partner named to view sees every tab and is offered no step',async()=>{
+ assert.deepEqual(tabsFor(FIRM(['View'],{partner:true})).map(([k])=>k),['mine','runs','people','p9','fees','grants','events']);
+ const s=setup({firm_pay_home:{firms:[FIRM(['View'],{partner:true})],own:NONE},firm_pay_runs:{rows:[{run_id:'r1',month:'2026-11',revision_no:1,status:'Draft',totals:null}]},firm_pay_run:RUN({can:{edit:false},may:['View']}),firm_pay_people:{people:[{person_id:'p1',surname:'One',other_names:'Fictional',payroll_number:'P1',state:'To approve',rates:[{rate_id:'q1',status:'Proposed',effective_from:'2026-11-01',basic:'1',allowances:[],reason:'Start',evidence_reference:'Clause'}]}],staff:[]}});
+ await s.ui.handle('fpay-open');await s.tab('runs');assert.deepEqual(s.offers(),['fpay-show']);await s.ui.handle('fpay-show','r1');assert.deepEqual(s.offers(),['fpay-back','fpay-line']);
+ await s.ui.handle('fpay-back');await s.tab('people');assert.deepEqual(s.offers(),['fpay-show']);await s.ui.handle('fpay-show','p1');assert.deepEqual(s.offers(),['fpay-back']);
+});
 test('a draft month: items are typed for one person, problems stop the sending, and the checker is told what to look at',async()=>{
  let run=RUN({issues:['One, Fictional: no approved pay starts on or before this month.'],lines:[]});const s=setup({firm_pay_home:{firms:[FIRM(['Prepare'])],own:NONE},firm_pay_runs:{rows:[{run_id:'r1',month:'2026-11',revision_no:1,status:'Draft',totals:null}]},firm_pay_run:()=>run,firm_pay_run_start:{run_id:'r1'}});
  await s.ui.handle('fpay-open');await s.tab('runs');assert.ok(s.offers().includes('fpay-run-new'));await s.ui.handle('fpay-show','r1');assert.match(s.text(),/To put right/);assert.ok(s.main().querySelector('[data-suite="fpay-run-send"]').disabled);assert.ok(s.offers().includes('fpay-line-edit'),'a person with a problem can still be changed');
