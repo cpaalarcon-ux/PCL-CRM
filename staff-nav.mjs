@@ -123,6 +123,7 @@ export const TOOL_PAGES=Object.freeze({
  'tax-planning':{views:['tax'],title:'Tax planning',roles:LEAD_AND_ASSISTANT,open:['suite','tax-plan-open']},
  'tax-plan':{views:['tax'],title:'Tax plan',roles:LEAD_AND_ASSISTANT,parent:'tax-planning',item:true,open:['suite','tax-plan-client']},
  'internal-codes':{views:['tax'],title:'Internal codes (iTax)',roles:LEAD_AND_ASSISTANT,open:['suite','internal-codes-open']},
+ 'review-list':{views:['projects'],title:'Review list',roles:LEAD_AND_ASSISTANT,open:['reviews','']},
  'year-completion':{views:['projects'],title:'Year completion',roles:TOP_ROLES,open:['years','completion']},
  'year-readiness':{views:['projects'],title:'Year readiness',roles:TOP_ROLES,open:['years','readiness']},
  'setup-tasks':{views:['clients'],title:'Set-up to-do list',roles:LEAD_AND_ASSISTANT,open:['v3','setup-tasks']},

@@ -18,6 +18,19 @@ export function summaryLine(decision,selected){
  const n=selected.length,what=`${n} journal${n===1?'':'s'}`;
  return `You are about to ${DECISIONS[decision].verb} ${what}, total ${money(selectedTotal(selected))}. If any one of them is not allowed, none is changed.`;
 }
+// One window for a decision on several journals: what it is, which journals, the note, and a tick before anything is posted. The server tests each journal again.
+export function decisionWindow({esc=e0,form,modal,request,notice},k,sel,after){
+  const m=DECISIONS[k],list=`<ul class="full">${sel.slice(0,12).map(x=>`<li>${esc(x.title)} · ${esc(money(x.amount))}</li>`).join('')}${sel.length>12?`<li>and ${sel.length-12} more</li>`:''}</ul>`;
+  const tick=k==='approve'?`<label class="full"><input type="checkbox" name="confirm_reviewed" value="yes" required> I have reviewed these journals. Approving posts them to the ledger.</label>`:'';
+  modal(`${m.label}: ${sel.length} journal${sel.length===1?'':'s'}`,form(`<p class="info full">${esc(summaryLine(k,sel))}</p>${list}<label class="full">${esc(m.note)} *<textarea name="note" required minlength="10" maxlength="5000" rows="3"></textarea></label>${tick}`,m.button),
+   async f=>{
+    const note=String(f.get('note')||'').trim();
+    if(note.length<10)throw Error(k==='return'?'Give the reason for returning, at least 10 characters.':'Enter a note of at least 10 characters.');
+    if(k==='approve'&&!f.get('confirm_reviewed'))throw Error('Tick the box to confirm you have reviewed these journals.');
+    return request({action:'work_queue_decide',decision:k,journal_ids:sel.map(x=>x.id),note,confirm_reviewed:k==='approve'?true:undefined,revisions:sel.map(x=>({journal_id:x.id,revision:x.revision}))});
+   },
+   async r=>{notice(r?.note||'Done.');await after();},{pendingLabel:'Working…',pendingMessage:'Working on the selected journals. Please wait.',successMessage:'Saved.'});
+}
 export function createWorkQueueUI(ctx){
  const {$,esc=e0,form,modal,request,notice,shortDate}=ctx,d=()=>ctx.data();
  let box=null,state={items:[],counts:{},error:''},tab='To do';const picked=new Set();
@@ -49,16 +62,7 @@ export function createWorkQueueUI(ctx){
  }
  function decide(k){
   const sel=mineSelected();if(!sel.length||!sharedDecisions(sel).includes(k))return;
-  const m=DECISIONS[k],list=`<ul class="full">${sel.slice(0,12).map(x=>`<li>${esc(x.title)} · ${esc(money(x.amount))}</li>`).join('')}${sel.length>12?`<li>and ${sel.length-12} more</li>`:''}</ul>`;
-  const tick=k==='approve'?`<label class="full"><input type="checkbox" name="confirm_reviewed" value="yes" required> I have reviewed these journals. Approving posts them to the ledger.</label>`:'';
-  modal(`${m.label}: ${sel.length} journal${sel.length===1?'':'s'}`,form(`<p class="info full">${esc(summaryLine(k,sel))}</p>${list}<label class="full">${esc(m.note)} *<textarea name="note" required minlength="10" maxlength="5000" rows="3"></textarea></label>${tick}`,m.button),
-   async f=>{
-    const note=String(f.get('note')||'').trim();
-    if(note.length<10)throw Error(k==='return'?'Give the reason for returning, at least 10 characters.':'Enter a note of at least 10 characters.');
-    if(k==='approve'&&!f.get('confirm_reviewed'))throw Error('Tick the box to confirm you have reviewed these journals.');
-    return request({action:'work_queue_decide',decision:k,journal_ids:sel.map(x=>x.id),note,confirm_reviewed:k==='approve'?true:undefined,revisions:sel.map(x=>({journal_id:x.id,revision:x.revision}))});
-   },
-   async r=>{picked.clear();notice(r?.note||'Done.');await load();},{pendingLabel:'Working…',pendingMessage:'Working on the selected journals. Please wait.',successMessage:'Saved.'});
+  decisionWindow({esc,form,modal,request,notice},k,sel,async()=>{picked.clear();await load();});
  }
  function bind(){
   if(!box||box.dataset.wqBound)return;box.dataset.wqBound='1';
