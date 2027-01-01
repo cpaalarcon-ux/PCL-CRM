@@ -3,6 +3,7 @@ import test from 'node:test';import assert from 'node:assert/strict';import fs f
 const require=createRequire(import.meta.url),{PGlite}=require(require.resolve('@electric-sql/pglite',{paths:[process.env.PCL_TEST_MODULES||process.cwd()]}));
 const {workspaceAction}=await import('../supabase/functions/staff-workspace-v12/workspace-actions.ts');
 const {projectRegisterAction}=await import('../supabase/functions/staff-workspace-v12/project-register-actions.ts');
+const {projectFinancialYear,isCurrentYear}=await import('../staff-project-register.mjs');
 const {projectNextStep,projectYear}=await import('../supabase/functions/staff-workspace-v12/project-register-rules.mjs');
 const root=path.resolve(import.meta.dirname,'..'),db=new PGlite(),id=()=>crypto.randomUUID(),F=id(),G=id(),actors={};
 const tx=async(parts,...v)=>{const sql=parts.reduce((s,p,i)=>s+p+(i<v.length?'$'+(i+1):''),'');return (await db.query(sql,v)).rows;};tx.json=x=>JSON.stringify(x);tx.array=x=>'{'+x.join(',')+'}';
@@ -60,4 +61,13 @@ test('register, calendar and new task on the real database rules',async t=>{
  assert.equal((await cal('ASSISTANT2',{month:'2099-03'})).items.length,0);await assert.rejects(()=>cal('ASSISTANT',{scope:'team'}),e=>e.status===403);assert.equal((await cal('MANAGER',{month:'2099-03',scope:'team'})).items.length,3);assert.equal((await cal('SUPERVISOR',{month:'2099-03'})).items.filter(i=>i.kind==='due').length,1,'a reviewer sees what they review');
  await assert.rejects(()=>cal('MANAGER',{month:'2099-13'}),/valid month/);await assert.rejects(()=>cal('INTERN'),e=>e.status===403);
  void [Draft,Closed,Other,NoYear,Hidden];
+});
+
+test('the project page and the list name the same financial year as the server, and call it current only while it is running',()=>{
+ const A={year_end_month:12,year_end_day:31},J={year_end_month:6,year_end_day:30},F={year_end_month:2,year_end_day:29};
+ for(const [c,sch,t] of [[A,{starts_on:'2026-12-01',ends_on:'2031-11-30'},'2026-12-31'],[A,{starts_on:'2026-12-01',ends_on:'2031-11-30'},'2027-01-01'],[A,{starts_on:'2026-01-01',ends_on:'2026-12-31'},'2027-01-01'],[J,{starts_on:'2025-07-01',ends_on:'2030-06-30'},'2026-12-30'],[F,{starts_on:'2024-03-01',ends_on:'2025-02-28'},'2026-12-30'],[A,{starts_on:'2027-04-01',ends_on:'2028-03-31'},'2026-12-30'],[A,null,'2027-01-01'],[{},null,'2027-01-01']])
+  assert.deepEqual(projectFinancialYear(c,sch,t),projectYear({...c,...sch},t),JSON.stringify([c,sch,t]));
+ const one=projectFinancialYear(A,{starts_on:'2026-01-01',ends_on:'2026-12-31'},'2027-01-01'),many=projectFinancialYear(A,{starts_on:'2026-12-01',ends_on:'2031-11-30'},'2027-01-01');
+ assert.equal(one.ends_on,'2026-12-31','a project for 2026 alone stays in 2026 after the new year');assert.equal(isCurrentYear(one,'2027-01-01'),false);
+ assert.equal(many.ends_on,'2027-12-31');assert.equal(isCurrentYear(many,'2027-01-01'),true);assert.equal(isCurrentYear(null,'2027-01-01'),false);
 });
