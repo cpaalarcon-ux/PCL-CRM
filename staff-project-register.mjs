@@ -12,6 +12,8 @@ export function projectFinancialYear(client,schedule,today){
  const start=new Date(yearEndOn(year-1,m,d)+'T00:00:00Z');start.setUTCDate(start.getUTCDate()+1);
  return {year,starts_on:start.toISOString().slice(0,10),ends_on:yearEndOn(year,m,d)};
 }
+// The accounting year a project opens on: the one that ends in the project's own year. Without one, the newest, as before.
+export const projectLedgerPeriod=(periods,year)=>(year&&periods.find(p=>iso(p.ends_on).slice(0,4)===String(year)))||periods[0]||null;
 export const isCurrentYear=(year,today)=>!!year&&iso(year.starts_on)<=today&&today<=iso(year.ends_on);
 const statusName=s=>s==='Archived'?'Closed':s;
 export function createProjectRegister(ctx){

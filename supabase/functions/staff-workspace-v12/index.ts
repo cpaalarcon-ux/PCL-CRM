@@ -54,6 +54,8 @@ import {clientLifecycleAction} from './client-lifecycle-actions.ts';
 import {kycProposalAction} from './kyc-upload-actions.ts';
 import {reminderAction} from './reminder-actions.ts';
 import {projectTeamAction} from './project-team-actions.ts';
+import {documentIndexAction} from './document-index-actions.ts';
+import {DOC_TYPES} from './document-index-rules.mjs';
 import {documentRetentionAction} from './document-retention-actions.ts';
 import {viewStaffAction} from './view-staff-actions.ts';
 import {addStaffNumbers} from './staff-numbers.ts';
@@ -100,6 +102,7 @@ import {importControlAction} from './import-control-actions.ts';
 import {exceptionRegisterAction} from './exception-register-actions.ts';
 import {today,suiteRead,suiteAction,setPdfLib,nextNumber} from './suite-actions.ts';
 import {yearControlAction} from './year-control-actions.ts';
+import {yearPrepareAction} from './year-prepare-actions.ts';
 import {lettersAction,uploadLetterFile,letterUploadAction,verifyLetter,deliverLetter,openLetterLink} from './letters-actions.ts';
 import * as PDFLib from 'pdf-lib';
 setPdfLib(PDFLib);
@@ -1013,9 +1016,13 @@ async function action(id:any,p:any){
     const client=p.client_id==null?null:uuid(p.client_id),project=p.project_id==null?null:uuid(p.project_id);
     if(!Number.isInteger(page)||page<0||page>10000||!['Evidence','Import Sources','Archived sources'].includes(kind)||
      typeof query!=='string'||query.length>150||client&&project)fail(400,'Invalid document page, category or search.');
+    // Type, months and version. The filter is echoed back, so that the page can tell which request an answer belongs to.
+    const wanted=p.index??null,index=wanted&&{type:wanted.type||null,month:wanted.month||null,state:wanted.state||null};
+    if(index&&(typeof wanted!=='object'||index.type&&!DOC_TYPES.includes(index.type)||index.month&&!/^20\d\d(-(0[1-9]|1[0-2]))?$/.test(index.month)||index.state&&!['none','conflict'].includes(index.state)))fail(400,'Invalid document type or period.');
+    const m=index?.month,span=m?m.length===4?[m+'-01-01',m+'-12-31']:[m+'-01',new Date(Date.UTC(+m.slice(0,4),+m.slice(5),0)).toISOString().slice(0,10)]:[null,null];
     if(firmId&&!access.firm_ids.includes(firmId))deny();
-    const result=await measureWorkspaceRead(a.category_code,'document_page',()=>readWorkspaceDocumentPage(tx,a,areas,off,page,kind,firmId,null,{query,client,project}));
-    return {...context,core:{documents:result.documents},document_page:{page,page_size:25,kind,firm_id:firmId,client_id:client,project_id:project,query,total:result.total,has_more:result.has_more}};
+    const result=await measureWorkspaceRead(a.category_code,'document_page',()=>readWorkspaceDocumentPage(tx,a,areas,off,page,kind,firmId,null,{query,client,project,index:index&&{type:index.type,from:span[0],to:span[1],state:index.state}}));
+    return {...context,core:{documents:result.documents},document_page:{page,page_size:25,kind,firm_id:firmId,client_id:client,project_id:project,query,index,total:result.total,has_more:result.has_more}};
    }
    if(Object.hasOwn(CORE_DATA,section)){
     const core=await measureWorkspaceRead(a.category_code,section,()=>readWorkspaceCoreSection(tx,section,areas,off,null,a));
@@ -1222,6 +1229,7 @@ async function action(id:any,p:any){
   const obligationCheck=await obligationCheckAction(tx,a,p);if(obligationCheck!==undefined)return obligationCheck;
   const periodPack=await periodPackAction(tx,a,p);if(periodPack!==undefined)return periodPack;
   const serviceTemplate=await serviceTemplateAction(tx,a,p);if(serviceTemplate!==undefined)return serviceTemplate;
+  if(String(p.action).startsWith('document_index_')){const access=await readWorkspaceAccessContext(tx,a),docIndex=await documentIndexAction(tx,a,p,async id=>(await readWorkspaceDocumentPage(tx,a,access.allowed_areas,access.restricted_rights,0,'Evidence',null,id)).documents?.[0]);if(docIndex!==undefined)return docIndex;}
   const docReview=await documentReviewAction(tx,a,p);if(docReview!==undefined)return docReview; // before the document_ prefix handlers
   const incoming=await incomingAction(tx,a,p);if(incoming!==undefined)return incoming;
   const deadline=await deadlineAction(tx,a,p);if(deadline!==undefined)return deadline;
@@ -1269,6 +1277,7 @@ async function action(id:any,p:any){
   const importControl=await importControlAction(tx,a,p,admin.storage.from(BUCKET));if(importControl!==undefined)return importControl;
   const exceptionRegister=await exceptionRegisterAction(tx,a,p);if(exceptionRegister!==undefined)return exceptionRegister;
   const yearControl=await yearControlAction(tx,a,p);if(yearControl!==undefined)return yearControl;
+  const yearPrepare=await yearPrepareAction(tx,a,p);if(yearPrepare!==undefined)return yearPrepare;
   const accounting=await accountingAction(tx,a,p);if(accounting!==undefined)return accounting;
   const workbook=await workbookAction(tx,a,p,admin.storage.from(BUCKET));if(workbook!==undefined)return workbook;
   if(p.action==='task_status'){

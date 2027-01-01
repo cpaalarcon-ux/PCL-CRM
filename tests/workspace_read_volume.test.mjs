@@ -44,7 +44,7 @@ create function erp_private.task_work_seconds(p_task text) returns integer langu
  $$;
 create table erp_private.task_expected_hours(task_id text primary key,expected_hours numeric);
 create table erp_private.task_review_pool(task_id text,review_pool_status text);
-create table erp_private.documents(document_id text,doc_ref text,client_id text,handling_firm_id text,project_id text,task_id text,category text,import_purpose text,file_name text,file_size_bytes int,version int,is_locked boolean,uploaded_at timestamptz,uploaded_by text,archived_at timestamptz,archive_reason text,retention_class text,keep_until date,file_removed_at timestamptz,source_type text,confidentiality text,communication_id text,deleted_at timestamptz);
+create table erp_private.documents(document_id text,doc_ref text,client_id text,handling_firm_id text,project_id text,task_id text,category text,import_purpose text,file_name text,file_size_bytes int,version int,is_locked boolean,uploaded_at timestamptz,uploaded_by text,archived_at timestamptz,archive_reason text,retention_class text,keep_until date,file_removed_at timestamptz,source_type text,confidentiality text,communication_id text,deleted_at timestamptz,sha256 text);
 create table erp_private.client_firm_links(client_id text,firm_id text,deleted_at timestamptz);
 create table erp_private.project_assignments(project_id text,staff_id text,start_date date,end_date date,allocation_percentage numeric,deleted_at timestamptz);
 create table erp_private.project_work_periods(work_period_id text,project_id text,status text,starts_on date);
@@ -58,7 +58,8 @@ create table erp_private.notification_reads(notification_id text,staff_id text);
 create table erp_private.task_procedures(task_id text,project_id text,profile text,stage text,case_id text,reviewer_id text,prepared_by text,closed_at timestamptz,closed_by text,revision int);
 create table erp_private.sales_reconciliations(reconciliation_id text,project_id text,review_type text,starts_on date,ends_on date,status text,prepared_by text,revision int,result jsonb);
 create table erp_private.task_events(task_id text,created_at timestamptz,event_type text);
-create table erp_private.workbook_batches(batch_id text,document_id text,project_id text,archived_at timestamptz,created_at timestamptz);
+create table erp_private.workbook_batches(batch_id text,document_id text,project_id text,archived_at timestamptz,created_at timestamptz,period_start date,period_end date);
+create table erp_private.document_index(document_id text,client_id text,doc_type text,period_from date,period_to date,version_no int,replaced_by text,revision bigint);
 insert into erp_private.firms(firm_id,firm_code,legal_name) select 'F'||n,'F'||n,'Fictional firm '||n from generate_series(1,3) n;
 insert into erp_private.clients(client_id,firm_id,company_name,record_status,service_status,revision) select 'C'||n,'F'||(1+n%3),'Fictional client '||lpad(n::text,4,'0'),'Active','Active',1 from generate_series(1,212) n;
 insert into erp_private.projects(project_id,client_id,handling_firm_id,project_name,status,created_at,revision) select 'P'||n,'C'||n,'F'||(1+n%3),'Fictional project '||n,'Active',now()-n*interval '1 second',1 from generate_series(1,126) n;
@@ -115,7 +116,7 @@ test('five fictional roles retain RLS, bounded data shapes, and on-demand histor
  const db=new PGlite();try{
   await db.exec(fixture);
   const sqlText=strings=>strings.reduce((query,part,i)=>query+(i?'$'+i:'')+part,'');
-  const tx=async(strings,...parameters)=>(await db.query(sqlText(strings),parameters)).rows;
+  const tx=async(strings,...parameters)=>(await db.query(sqlText(strings),parameters)).rows;tx.array=x=>'{'+x.map(v=>'"'+v+'"').join(',')+'}';
   // Reconstruct the previous expressions (and only those expressions). Compare
   // both actual SQL statements on the same fixture, role and transaction time.
   const legacy=async(strings,...parameters)=>{

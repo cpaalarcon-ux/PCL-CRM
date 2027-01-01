@@ -16,6 +16,8 @@ export function projectNextStep(p,lead=false){
 }
 const day=v=>v instanceof Date?v.toISOString().slice(0,10):String(v||'').slice(0,10);
 const yearEnd=(year,month,last)=>`${year}-${String(month).padStart(2,'0')}-${String(Math.min(last,new Date(Date.UTC(year,month,0)).getUTCDate())).padStart(2,'0')}`;
+// The year a project belongs to, for opening its records. Null without a schedule, so the page keeps its usual default.
+export const scheduledYear=(client,schedule,today)=>schedule?.starts_on?projectYear({...client,...schedule},today)?.year??null:null;
 // The financial year a project is in: the client's year that holds today, kept inside the schedule. Empty when the client's year end is not set.
 export function projectYear({year_end_month:m,year_end_day:d,starts_on,ends_on},today){
  if(!m||!d)return null;
