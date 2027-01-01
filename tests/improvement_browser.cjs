@@ -113,11 +113,11 @@ const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURICom
  assert.equal(calls.some(c=>c.action==='communication_followup_list'),false,'the front page reads no list');
  await page.locator('#content').getByRole('link',{name:/^My follow-ups/}).click();
  await page.getByRole('heading',{name:'My Follow-ups'}).waitFor();
- await page.getByRole('button',{name:/Waiting on client 1/}).click();
+ await page.getByRole('button',{name:/Waiting on client \(1\)/}).click();
  await page.getByText('Chase the requested information',{exact:true}).waitFor();
- await page.getByRole('button',{name:/Overdue 1/}).focus();
+ await page.getByRole('button',{name:/Overdue \(1\)/}).focus();
  await page.keyboard.press('Enter');
- assert.equal(await page.getByRole('button',{name:/Overdue 1/}).getAttribute('aria-pressed'),'true');
+ assert.equal(await page.getByRole('button',{name:/Overdue \(1\)/}).getAttribute('aria-pressed'),'true');
  await menu(page,'home');
  // Navigation completes asynchronously; a second switch while pending is intentionally ignored.
  await page.waitForSelector('#topNav [data-view=home][aria-current]');
