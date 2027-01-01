@@ -31,5 +31,7 @@ test('top bar and Home: no All areas grid, Calendar on Home, Continue setup on C
 test('a Settings page that reads its own contents asks for them when it opens',()=>{
  const p=rd('staff-pilot.mjs');
  // Both stayed on "Loading…" after the 28 Dec 2026 regrouping: the page waited for an old group name, and nothing called the billing one.
- assert.match(p,/if\(view==='firms'\)\{void suite\.paintSettings\(\);if\(\$\('#clientStatusCard'\)\)void paintStatusPolicy\(\);\}/);assert.doesNotMatch(p,/tabOf\('firms'\)\[0\]==='(access|overview|templates|payroll|integrations|records)'/);
+ assert.match(p,/if\(view==='firms'\)\{void suite\.paintSettings\(\);if\(\$\('\.setting-page #clientStatusCard'\)\)void paintStatusPolicy\(\);\}/);assert.doesNotMatch(p,/tabOf\('firms'\)\[0\]==='(access|overview|templates|payroll|integrations|records)'/);
+ // The line in the Policies list carries the same id: only the opened page is filled, so the line keeps its Open button.
+ assert.doesNotMatch(p,/\$\('#clientStatusCard'\)/);
 });
