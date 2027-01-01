@@ -13,3 +13,7 @@ test('the check by role reads the time pages and finds what is refused',async t=
  }
  const bad=await checkTimeViews(async()=>({}),'ASSISTANT');assert.equal(bad.wrong.length,4);
 });
+test('a notice is not published before its contact person is filled',async()=>{
+ const {presenceAction}=await import(dir+'presence-actions.ts');
+ await assert.rejects(presenceAction(null,{category_code:'PARTNER'},{action:'presence_notice_publish',body:'For questions, speak to [name and contact].',retention_months:36}),/contact person/);
+});

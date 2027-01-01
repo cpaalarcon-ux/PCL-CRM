@@ -40,6 +40,7 @@ export async function presenceAction(tx:any,a:any,p:any,context:any){
  }
  if(p.action==='presence_notice')return {...(await tx`select erp_private.attendance_notice_read() n`)[0].n,can_publish:a.category_code==='PARTNER',today:when};
  if(p.action==='presence_notice_publish'){
+  if(String(p.body||'').includes('[name and contact]'))fail(400,'Fill the contact person in the notice first.');
   const months=Number(p.retention_months);if(!Number.isInteger(months)||months<12||months>120)fail(400,'Enter how long the records are kept, from 12 to 120 months.');
   return {notice_id:(await tx`select erp_private.attendance_notice_publish(${uuid(p.request_id)}::uuid,${text(p.body,6000)},${months}::integer,${date(p.starts_on)}::date) id`)[0].id};
  }
