@@ -46,7 +46,7 @@ test('AUP has no list screen so no link; a module that is not built lists no rol
   assert.ok(!MODULE_LINKS.some(m=>!m.built&&m.roles.length),'an unbuilt module must not list roles');
 });
 test('every link points at an action its screen really handles',()=>{
-  const kra=rd('staff-kra.mjs'),inc=rd('staff-incoming.mjs'),fo=rd('staff-forensic.mjs'),res=rd('staff-resources.mjs'),cmp=rd('staff-compliance.mjs'),codes=rd('staff-internal-codes.mjs'),lib=rd('staff-library.mjs')+rd('staff-tax-plan.mjs'),pay=rd('staff-firm-pay.mjs');
+  const kra=rd('staff-kra.mjs'),inc=rd('staff-incoming.mjs'),fo=rd('staff-forensic.mjs'),res=rd('staff-resources.mjs'),cmp=rd('staff-compliance.mjs'),codes=rd('staff-internal-codes.mjs'),lib=rd('staff-library.mjs')+rd('staff-tax-plan.mjs'),pay=rd('staff-firm-pay.mjs')+rd('staff-time-weeks.mjs');
   assert.match(kra,/action==='kra-open'/);
   assert.match(inc,/action==='incoming-open'/);
   assert.match(inc,/action==='incoming-timeline-pick'/);
