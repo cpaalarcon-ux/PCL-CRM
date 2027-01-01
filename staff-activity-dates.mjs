@@ -8,6 +8,13 @@ export function chooseHtml(r,{esc=e0,shortDate=e0,chosen=''}={}){
  <fieldset class="full"><legend>Which activity has the wrong start date? *</legend>${r.activities.map(a=>`<label class="obligation-choice"><input type="checkbox" name="activity_ids" value="${esc(a.activity_id)}"${a.activity_id===chosen||r.activities.length===1?' checked':''}><span>${esc(a.activity_name)} · recorded from ${esc(shortDate(a.effective_from))}${a.effective_to?' to '+esc(shortDate(a.effective_to)):''}<small>${esc(a.evidence||'')}</small></span></label>`).join('')}</fieldset>
  <label>Correct start date *<input type="date" name="new_from" required></label>`;
 }
+export function chooseStockHtml(r,{esc=e0,shortDate=e0,chosen=''}={}){
+ if(r.open)return `<p class="info">A stock date correction for this client is already waiting: <b>${esc(r.open.summary)}</b> (${r.open.status==='Checked'?'checked, waiting for approval':'waiting for a check'}, prepared by ${esc(r.open.proposed_by_name||'a colleague')}). It is under Clients, Proposed changes.</p>`;
+ if(!r.policies?.length)return '<p class="info">This client has no stock settings yet. Set up stock first, with the date the settings began.</p>';
+ return `<p class="info full">Use this when the date in Nexus is wrong. If the client really changed how it keeps stock, save a stock change instead.</p>
+ <fieldset class="full"><legend>Which stock settings have the wrong start date? *</legend>${r.policies.map(x=>`<label class="obligation-choice"><input type="radio" name="policy_id" required value="${esc(x.policy_id)}"${x.policy_id===chosen||r.policies.length===1?' checked':''}><span>${esc(x.activity_name)} · ${esc(x.inventory_method)}, counted ${esc(String(x.count_frequency||'').toLowerCase())} · recorded from ${esc(shortDate(x.effective_from))}<small>The activity is recorded from ${esc(shortDate(x.activity_from))}. Stock settings cannot start before it.</small></span></label>`).join('')}</fieldset>
+ <label>Correct start date *<input type="date" name="new_from" required></label>`;
+}
 const count=(n,one,many)=>n?`<li>${n} ${n===1?one:many}</li>`:'';
 export function impactHtml(i,{esc=e0,shortDate=e0}={}){
  if(!i)return '';
@@ -40,8 +47,16 @@ export function createActivityDatesUI({esc,shortDate,form,request,show,after}){
    return {picked:{activity_ids,new_from:f.get('new_from')},...await request({action:'v3_activities_date_preview',client_id:id,activity_ids,new_from:f.get('new_from')})};
   },out=>confirm(id,title,out),{refreshWorkspace:false});
  }
- function confirm(id,title,out){
-  show(title,form(confirmHtml(out.impact,{esc,shortDate}),'Send for a check'),f=>request({action:'v3_activities_date_propose',client_id:id,...out.picked,reason:f.get('reason'),evidence:f.get('evidence'),confirm_preview:f.has('confirm_preview')}),()=>after?.(id),{successMessage:'Sent for a check. Follow it under Clients, Proposed changes. The date has not changed yet.'});
+ function confirm(id,title,out,action='v3_activities_date_propose'){
+  show(title,form(confirmHtml(out.impact,{esc,shortDate}),'Send for a check'),f=>request({action,client_id:id,...out.picked,reason:f.get('reason'),evidence:f.get('evidence'),confirm_preview:f.has('confirm_preview')}),()=>after?.(id),{successMessage:'Sent for a check. Follow it under Clients, Proposed changes. The date has not changed yet.'});
  }
- return {open};
+ async function openStock(id,chosen=''){
+  const r=await request({action:'v3_activities_stock_dates_read',client_id:id}),o={esc,shortDate,chosen},title='Correct a stock start date · '+r.client.company_name;
+  if(r.open||!r.policies.length){show(title,chooseStockHtml(r,o));return;}
+  show(title,form(chooseStockHtml(r,o),'See what it affects'),async f=>{
+   const picked={policy_id:f.get('policy_id'),new_from:f.get('new_from')};if(!picked.policy_id)throw Error('Choose the stock settings whose start date is wrong.');
+   return {picked,...await request({action:'v3_activities_stock_date_preview',client_id:id,...picked})};
+  },out=>confirm(id,title,out,'v3_activities_stock_date_propose'),{refreshWorkspace:false});
+ }
+ return {open,openStock};
 }

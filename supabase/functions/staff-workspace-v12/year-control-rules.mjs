@@ -11,7 +11,7 @@ export const settled=c=>c.kind==='done'||c.kind==='na';
 export const ANNUAL_KINDS=['Company','Individual','Partnership'];
 export const COMPLETION_STAGES=[
  {key:'year',label:'Year and opening balances'},{key:'sales',label:'Sales'},{key:'purchases',label:'Purchases'},{key:'payroll',label:'Payroll'},{key:'bank',label:'Bank'},
- {key:'journals',label:'Journals'},{key:'returns',label:'VAT and PAYE returns'},{key:'stock',label:'Year-end stock'},{key:'annual',label:'Income tax return'}];
+ {key:'journals',label:'Journals'},{key:'returns',label:'VAT and PAYE returns'},{key:'stock',label:'Year-end stock'},{key:'annual',label:'Income tax return'},{key:'closed',label:'Year closed'}];
 // monthly: this stage is needed before the client's monthly work can run. The others are needed before entries of the year are posted.
 export const READINESS_STAGES=[
  {key:'kyc',label:'PIN and KYC',monthly:true},{key:'letter',label:'Engagement letter',monthly:true},{key:'tax',label:'Tax profile',monthly:true},{key:'engagement',label:'Engagement active',monthly:true},{key:'team',label:'Team and schedule',monthly:true},
@@ -39,7 +39,7 @@ function journalKind(m){
  if(/ posted$/.test(j))return 'done';
  return src.every(s=>s==='Nothing')?'done':src.every(s=>s==='Missing'||s==='Nothing')?'none':'work';
 }
-/** f: {grid (the catch-up row of the client or null), months, opening, confirmed_none, obligations (verified, or null), open_items, returns:[{kind,month,status}], holds_stock, stock:[statuses], annual (status or null)} */
+/** f: {grid (the catch-up row of the client or null), months, opening, confirmed_none, obligations (verified, or null), open_items, returns:[{kind,month,status}], holds_stock, stock:[statuses], annual (status or null), closure (status of the latest request to close the year, or null)} */
 export function completionRow(f){
  const g=f.grid,ms=g?.months||f.months.map(month=>({month,...Object.fromEntries(['sales','purchases','payroll','bank'].map(k=>[k,{state:'Missing'}])),journals:{state:'None'}})),total=ms.length,ob=f.obligations,c={};
  c.year=!g?cell('none','No engagement'):!g.has_year?cell('none','No accounting year'):opening(f.opening,f.confirmed_none);
@@ -50,6 +50,7 @@ export function completionRow(f){
  c.returns=!ob?cell('none','No verified tax profile'):!need.length?cell('na','Not registered'):months(need.flatMap(k=>ms.map(m=>{const s=at.get(k+'|'+m.month);return s==='Filed'?'done':s==='Submitted'?'approve':s?'work':'none';})),need.length*total);
  c.stock=!f.holds_stock?cell('na','Holds no stock'):!f.stock.length?cell('none','No count'):f.stock.every(s=>s==='Approved')?cell('done','Approved'):f.stock.every(s=>['Approved','Submitted'].includes(s))?cell('approve','To approve'):cell('work','In draft');
  c.annual={Filed:cell('done','Filed'),Locked:cell('work','Reviewed, not filed'),Submitted:cell('approve','To review'),Returned:cell('work','Returned'),Draft:cell('work','Draft')}[f.annual]||cell('none','Not started');
+ c.closed={Approved:cell('done','Closed'),Submitted:cell('approve','To approve'),Returned:cell('work','Returned'),Reopened:cell('work','Reopened')}[f.closure]||cell('none','Not closed');
  const nothing=['sales','purchases','payroll','bank','journals'].every(k=>['none','na'].includes(c[k].kind));
  return {cells:c,...verdict(COMPLETION_STAGES,c,nothing?'Not started':'In progress','Complete'),next:nextStep(COMPLETION_STAGES,c,COMPLETION_NEXT)};
 }
@@ -80,7 +81,7 @@ export function readinessRow(f){
 const APPROVER='A Manager or Partner who did not prepare it',CHECKER='A Supervisor, Manager or Partner who did not prepare it',STAFF='Preparer',LEAD='Manager or Partner';
 // What to do next: [when nothing is recorded, when it was started], who does it, and who approves it.
 const COMPLETION_NEXT={year:['Open the year and enter the opening balances','Finish the opening balances',LEAD,APPROVER],sales:['Bring in the sales','Finish the sales',STAFF,CHECKER],purchases:['Bring in the purchases','Finish the purchases',STAFF,CHECKER],payroll:['Bring in the payroll','Finish the payroll',STAFF,CHECKER],bank:['Bring in the bank statements','Finish the bank statements',STAFF,CHECKER],
- journals:['Draft the journals','Finish the journals',STAFF,APPROVER],returns:['Prepare the VAT and PAYE returns','Finish and file the VAT and PAYE returns',STAFF,CHECKER],stock:['Count the year-end stock','Finish the stock count',STAFF,CHECKER],annual:['Prepare the income tax return','Finish the income tax return',STAFF,APPROVER]};
+ journals:['Draft the journals','Finish the journals',STAFF,APPROVER],returns:['Prepare the VAT and PAYE returns','Finish and file the VAT and PAYE returns',STAFF,CHECKER],stock:['Count the year-end stock','Finish the stock count',STAFF,CHECKER],annual:['Prepare the income tax return','Finish the income tax return',STAFF,APPROVER],closed:['Ask to close the year','Finish closing the year','Supervisor, Manager or Partner',APPROVER]};
 const READINESS_NEXT={kyc:['Record the KYC','Correct the PIN or KYC',LEAD,APPROVER],letter:['Record the signed engagement letter','Renew the engagement letter',LEAD,APPROVER],tax:['Prepare the tax profile','Prepare the tax profile',LEAD,APPROVER],engagement:['Create the engagement','Activate the engagement',LEAD,APPROVER],team:['Set the schedule and team','Complete the schedule and team',LEAD,APPROVER],
  sections:['Complete the set-up sections','Complete the set-up sections',STAFF,APPROVER],chart:['Propose the chart of accounts','Correct the chart of accounts',LEAD,'A Partner or Manager who did not prepare it'],paycodes:['Propose the payroll codes','Propose the payroll codes',LEAD,'A Partner who did not propose them'],stock:['Choose the stock method','Choose the stock method',LEAD,APPROVER],year:['Open the accounting year','Open the accounting year',LEAD,APPROVER],opening:['Enter the opening balances','Finish the opening balances',LEAD,APPROVER]};
 function nextStep(stages,c,words){

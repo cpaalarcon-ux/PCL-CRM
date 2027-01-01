@@ -283,6 +283,26 @@ const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURICom
  await page.getByRole('heading',{name:'Saved-link volume client',exact:true}).waitFor();
  assert.ok(calls.some(c=>c.action==='client_register_page'&&c.client_id===savedLinkClient.client_id));
  await menu(page,'home');await page.waitForSelector('#topNav [data-view=home][aria-current]');
+ // Two quick clicks in the left menu: the last one opens, and Back goes one page at a time.
+ await menu(page,'clients');await page.locator('#sectionFront').waitFor();
+ {
+  const clickLink=part=>page.evaluate(text=>{const link=[...document.querySelectorAll('#sideNav a[href^="#"]:not([data-view])')].find(a=>a.getAttribute('href').includes(text));if(!link)throw new Error('No plain menu link for '+text);link.click();},part);
+  const at=part=>page.waitForFunction(text=>location.hash.includes(text)&&!!document.querySelector(`#sideNav a[href*="${text}"][aria-current]`),part,{timeout:15000});
+  const start=await page.evaluate(()=>location.hash);
+  let held=0;await page.route('**/staff-audit*.mjs*',async route=>{held+=1;await new Promise(done=>setTimeout(done,700));await route.continue();});
+  await clickLink('view=audit');await page.waitForTimeout(200);assert.ok(held,'the first page is still opening');await clickLink('page=contacts');
+  await at('page=contacts');await page.waitForTimeout(300);await at('page=contacts');await page.unroute('**/staff-audit*.mjs*');
+  await page.evaluate(()=>history.back());await at('view=audit');
+  await page.evaluate(()=>history.back());await page.waitForFunction(hash=>location.hash===hash,start);await page.locator('#sectionFront').waitFor();
+  await page.evaluate(()=>{const field=document.createElement('textarea');field.id='unsavedField';document.querySelector('#content').append(field);});
+  await page.fill('#unsavedField','typed, not saved');
+  await clickLink('view=audit');await confirmation.waitFor();await clickLink('page=contacts');
+  await confirmation.getByRole('button',{name:'Keep editing'}).click();await page.waitForTimeout(500);
+  assert.equal(await page.evaluate(()=>location.hash),start,'staying drops the click that was kept');
+  assert.equal(await page.locator('#unsavedField').inputValue(),'typed, not saved');
+  await page.evaluate(()=>document.querySelector('#unsavedField').remove());
+ }
+ await menu(page,'home');await page.waitForSelector('#topNav [data-view=home][aria-current]');
  // Go-live checklist: an unchanged entry is explained, a saved one returns to the checklist.
  await page.evaluate(()=>{location.hash='view=firms&tab=accounting+%2F+taxRatesCard';});
  await page.locator('[data-suite=release-read]').first().waitFor({state:'attached'});
