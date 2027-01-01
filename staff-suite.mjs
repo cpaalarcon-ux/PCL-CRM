@@ -12,6 +12,7 @@ import {createInvoiceForm} from './staff-invoice-form.mjs?v=20261227-copy';
 import {createClientAccountsUI,METHODS as PAYMENT_METHODS} from './staff-client-accounts.mjs?v=20261229-refs';
 import {siblingTabs,listFrame,listLabel} from './staff-section-front.mjs?v=20261229-refs';
 import {createBillingOfficeUI,OFFICE_TABS} from './staff-billing-office.mjs?v=20261229-refs';
+import {defaults as listDefaults,clean as cleanList,toRequest as listRequest,toAddress as listAddress,fromAddress as listFromAddress,readPrefs as listPrefs,writePrefs as saveListPrefs,quickViews,filterBar,activeFilters,sizePicker,showColumns,changed as listChanges} from './staff-list-controls.mjs?v=1';
 import {pettyCashOnly} from './staff-petty-access.mjs?v=1';
 import {createPettyCashUI} from './staff-petty-cash.mjs?v=1';
 import {createPaymentRefsUI,REFS_TAB} from './staff-payment-refs.mjs?v=1';
@@ -65,7 +66,7 @@ const suitePermissions={
  'credit-new':'credit_note_save','credit-edit':'credit_note_save','credit-submit':'credit_note_submit','credit-issue':'credit_note_issue','credit-return':'credit_note_return','credit-void':'credit_note_void','credit-etims':'credit_note_etims_record','credit-pdf':'credit_note_pdf',
  'invoice-submit':'invoice_submit','invoice-check':'invoice_check','invoice-narration':'invoice_narration','credit-narration':'credit_note_narration','invoice-return':'invoice_check','invoice-post':'invoice_post','invoice-void':'invoice_void','invoice-reset':'invoice_reset_to_draft','invoice-writeoff':'invoice_write_off','etims-record':'invoice_etims_record',
  'invoice-duplicate':'invoice_save','acct-open':'billing_client_account','acct-receive':'billing_receipt_add','acct-receipt-open':'billing_receipt_read','acct-receipt-pdf':'billing_receipt_pdf','acct-receipt-print':'billing_receipt_pdf','acct-receipt-reverse':'billing_receipt_reverse','acct-refund':'advance_refund','acct-use-credit':'billing_credit_apply','acct-previous':'prior_billing_client','acct-wht-new':'billing_withholding_add','acct-attach':'billing_attachment_add','acct-invoice-new':'invoice_save','acct-statement':'statement','acct-excel':'statement',
- 'bill-report':'billing_report','bill-export':'billing_report_export','bill-export-all':'billing_report_export','bill-follow':'billing_follow_ups','bill-contact':'billing_follow_up_add','bill-assign':'billing_follow_up_add','bill-remind':'billing_reminder_prepare','bill-statement':'statement','bill-prior':'billing_prior_compare','bill-prior-fix':'billing_prior_correct','bill-prior-add':'billing_prior_correct','bill-prior-reconcile':'billing_prior_reconcile','bill-prior-reopen':'billing_prior_reopen','bill-account-new':'billing_account_add','bill-account-state':'billing_account_state',
+ 'list-export':'billing_report_export','bill-report':'billing_report','bill-export':'billing_report_export','bill-export-all':'billing_report_export','bill-follow':'billing_follow_ups','bill-contact':'billing_follow_up_add','bill-assign':'billing_follow_up_add','bill-remind':'billing_reminder_prepare','bill-statement':'statement','bill-prior':'billing_prior_compare','bill-prior-fix':'billing_prior_correct','bill-prior-add':'billing_prior_correct','bill-prior-reconcile':'billing_prior_reconcile','bill-prior-reopen':'billing_prior_reopen','bill-account-new':'billing_account_add','bill-account-state':'billing_account_state',
  'pref-open':'payment_ref_read','pref-correct':'payment_ref_correct','pref-upload':'payment_ref_upload','pref-template':'payment_ref_template','pref-export':'payment_ref_export','pref-tell':'payment_ref_notice_schedule','pref-messages':'payment_ref_notices','pref-send':'payment_ref_notice_decide','pref-cancel':'payment_ref_notice_decide',
  'payment-new':'billing_receipt_add','payment-reverse':'payment_reverse','advance-new':'advance_receive','advance-apply':'advance_apply',
  'advance-refund':'advance_refund','advance-transfer':'advance_transfer','fee-new':'fee_schedule_add','fee-generate':'fee_schedule_generate_due',
@@ -262,7 +263,9 @@ export function createSuiteUI(ctx){
  const priorDocs=(kind,keep)=>(priorList?.documents||[]).filter(x=>x.kind===kind&&keep(x));
  const searchBox=label=>`<label class="finance-search"><span class="sr-only">Search ${esc(label)}</span><input type="search" data-finance-search placeholder="Search ${esc(label)} by number, client or reference" autocomplete="off"></label>`;
  const searchable=(...parts)=>parts.filter(Boolean).join(' ').toLowerCase();
- const listTable=(heads,rows,emptyText)=>rows.length?`<div class="scroll"><table data-views="Status" data-finance-list aria-label="${esc(heads[0])} list"><thead><tr>${heads.map(h=>`<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr data-search="${esc(r.search)}">${r.cells.map(c=>`<td>${c??''}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`:empty(emptyText);
+ // Amounts line up on the right, so they can be compared down the column.
+ const AMOUNTS=new Set(['Total','Balance','Amount','Applied','Refunded / moved','Credit left','Fee before VAT','Agreed fee','Budget hours','Budget cost']),amountHead=h=>AMOUNTS.has(h)?' class="amount"':'';
+ const listTable=(heads,rows,emptyText)=>rows.length?`<div class="scroll"><table data-views="Status" data-finance-list aria-label="${esc(heads[0])} list"><thead><tr>${heads.map(h=>`<th${amountHead(h)}>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr data-search="${esc(r.search)}">${r.cells.map((c,i)=>`<td${amountHead(heads[i])}>${c??''}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`:empty(emptyText);
  const fromPrior='<small>Previous system</small>';
  function financeKpis(invoices,payments,creditNotes,prior,serverSummary){
   const k=serverSummary||financeSummary({invoices,payments,creditNotes,today:today()});
@@ -285,9 +288,29 @@ export function createSuiteUI(ctx){
  function invoiceRegisterState(){
   const snapshot=d(),firm=ctx.firm()||null,register=financeRegisterKey(),scope=financeScope;
   const scopeKey=scope?`${scope.kind}.${scope.id}`:'';
-  if(invoiceRegister?.snapshot!==snapshot||invoiceRegister.firm!==firm||invoiceRegister.register!==register||invoiceRegister.scopeKey!==scopeKey)invoiceRegister={snapshot,firm,register,scope,scopeKey,page:0,query:'',result:null,pending:false,error:''};
+  if(invoiceRegister?.snapshot!==snapshot||invoiceRegister.firm!==firm||invoiceRegister.register!==register||invoiceRegister.scopeKey!==scopeKey){
+   // A list keeps its filters, search and page while the person moves between lists or the workspace is read again. Another firm starts on its first page.
+   const place=register+'/'+scopeKey,staff=d().me.staff_id,kept=listPlaces.get(place),prefs=listPrefs(globalThis.localStorage,staff,register);
+   const filters=kept?.staff===staff?kept.filters:(!scope&&listFromAddress(register,ctx.readListLocation?.()))||{...listDefaults(),size:prefs.size};
+   invoiceRegister={snapshot,firm,register,scope,scopeKey,place,prefs,filters,page:kept?.staff===staff&&kept.firm===firm?kept.page:0,query:kept?.staff===staff?kept.query:'',result:null,pending:false,error:''};
+  }
   return invoiceRegister;
  }
+ const listPlaces=new Map();
+ const keepPlace=state=>listPlaces.set(state.place,{staff:d().me.staff_id,firm:state.firm,page:state.page,query:state.query,filters:state.filters});
+ const reloadList=change=>{const state=invoiceRegisterState();invoiceRegister={...state,...change,result:null,pending:false,error:''};keepPlace(invoiceRegister);ctx.render();};
+ const filterList=change=>{const state=invoiceRegisterState();reloadList({page:0,filters:cleanList(state.register,{...state.filters,...change})});};
+ // The controls above and below a list are the same for every Finance list. `columns` are its headings.
+ function listTop(state,columns,label){
+  return `${quickViews(state.register,state.filters,state.result?.counts||null,esc)}
+   <form class="filters" data-invoice-register-search><label>Search ${esc(label)}<input type="search" name="query" value="${esc(state.query)}" maxlength="150" placeholder="Number, client or reference"></label><button type="submit">Search</button></form>
+   ${filterBar(state.register,state.filters,{saved:state.prefs.saved,hidden:state.prefs.hidden,columns},esc)}${activeFilters(state.register,state.filters,state.query,esc)}`;
+ }
+ function listBottom(state,what,label){
+  const page=state.result,range=page.rows.length?`${page.page*page.page_size+1}–${page.page*page.page_size+page.rows.length}`:'0',pages=Math.max(1,Math.ceil(page.total/page.page_size));
+  return `<div class="actions list-pages" aria-label="${label}"><span>${range} of ${page.total} ${what}</span>${button('invoice-register-page','Previous page',page.page-1,page.page===0?'disabled':'')}<span>Page ${page.page+1} of ${pages}</span>${button('invoice-register-page','Next page',page.page+1,page.has_more?'':'disabled')}${sizePicker(state.filters,esc)}${button('list-export','Export to Excel','',page.total?'':'disabled')}</div>`;
+ }
+ const listRows=(state,heads,rows,emptyText)=>{const shown=showColumns(heads,rows,state.prefs.hidden);return `<div class="list-rows" data-unfolded>${listTable(shown.heads,shown.rows,listChanges(state.filters).some(k=>!['size','sort'].includes(k))||state.query?'Nothing matches these filters.':emptyText)}</div>`;};
  function invalidateInvoicePage(){
   if(invoiceRegister)invoiceRegister={...invoiceRegister,result:null,pending:false,error:''};
   priorDetail=null;priorList=null;exactInvoice=null;exactRegister=null;accounts.invalidate();office.invalidate();paymentRefs.invalidate();
@@ -298,17 +321,18 @@ export function createSuiteUI(ctx){
   const rows=(page?.rows||[]).map(row=>({search:'',cells:[
    `<b>${esc(row.reference||'Draft')}</b>${row.historical?fromPrior:row.etims_number?`<small>eTIMS ${esc(row.etims_number)}</small>`:row.status==='Posted'?'<small class="error">eTIMS number not recorded</small>':''}`,
    `${esc(row.company_name)}<small>${esc(row.firm_code||'Firm not given')}</small>`,
-   `${shortDate(row.record_date)}<small>Due ${shortDate(row.due_date)}</small>`,
+   `${shortDate(row.record_date)}<small>Due ${row.due_date?shortDate(row.due_date):'date not given'}</small>${row.billing==='Recurring'?'<small>Recurring</small>':''}`,
    money(row.total_amount),row.status==='Posted'?money(row.balance):'—',
-   badge(row.historical&&Number(row.balance)<=0?'Paid':invoiceStage(row)),
+   // Posted is the accounting step. Whether the client has paid is said separately, so one is never read as the other.
+   row.status==='Posted'?`${badge(row.settlement||(Number(row.balance)>0?'Unpaid':'Paid'))}<small>Posted</small>${row.days_overdue>0?`<small class="overdue-text">${row.days_overdue} day${row.days_overdue===1?'':'s'} overdue</small>`:''}`:badge(invoiceStage(row)),
    button(row.historical?'prior-invoice-page-open':'invoice-view','Open',row.id)
   ]}));
-  const range=page?.rows.length?`${page.page*page.page_size+1}–${page.page*page.page_size+page.rows.length}`:'0';
+  const heads=['Invoice','Client / firm','Date','Total','Balance','Status',''];
   return `<section class="card finance-area" data-invoice-register>${financeHead(state.firm,{primary})}
    ${financeTabs(tabsAllowed)}${page?financeKpis([],[],[],[],page.summary):''}
-   <form class="filters" data-invoice-register-search><label>Search invoices<input type="search" name="query" value="${esc(state.query)}" maxlength="150" placeholder="Invoice number, client or reference"></label><button type="submit">Search</button></form>
-   ${state.error?`<p role="alert">${esc(state.error)}</p>${button('invoice-register-retry','Retry')}`:page?listTable(['Invoice','Client / firm','Date','Total','Balance','Status',''],rows,'No matching invoices.')
-    +`<div class="actions" aria-label="Invoice pages"><span>${range} of ${page.total} invoices</span>${button('invoice-register-page','Previous page',page.page-1,page.page===0?'disabled':'')}${button('invoice-register-page','Next page',page.page+1,page.has_more?'':'disabled')}</div>`:'<p role="status">Loading invoices…</p>'}</section>`;
+   ${page?'<p class="muted list-note">The figures above are for every invoice you can see here, as at today. The list below follows your filters.</p>':''}
+   ${listTop(state,heads,'invoices')}
+   ${state.error?`<p role="alert">${esc(state.error)}</p>${button('invoice-register-retry','Retry')}`:page?`<p class="list-sum">${page.total} invoice${page.total===1?'':'s'} in this list · Posted value <b>${money(page.matched.invoiced)}</b> · Still owed <b>${money(page.matched.balance)}</b></p>`+listRows(state,heads,rows,'No invoices yet.')+listBottom(state,'invoices','Invoice pages'):'<p role="status">Loading invoices…</p>'}</section>`;
  }
  function otherFinanceRegisterHtml(tabsAllowed){
   const state=invoiceRegisterState(),page=state.result;
@@ -351,18 +375,16 @@ export function createSuiteUI(ctx){
    :!state.scope&&financeTab==='Payments'&&financeWrite()?button('acct-receive','+ Receive money','','class="primary"')
    :!state.scope&&state.register==='project_budgets'&&partner()?button('budget','+ Add fee / budget version','','class="primary"'):'';
   const more=state.scope?'':financeTab==='Payments'&&financeWrite()?button('advance-new','Record advance for a project'):state.register==='project_budgets'?button('wip','Open profitability report'):'';
-  const range=page?.rows.length?`${page.page*page.page_size+1}–${page.page*page.page_size+page.rows.length}`:'0';
   return `<section class="card finance-area" data-invoice-register data-finance-register="${esc(state.register)}">
    ${financeHead(state.firm,{primary,more})}
    ${financeTabs(tabsAllowed)}${financeTab==='Payments'?tabs('finance-payment-tab',Object.keys(paymentTabs),paymentTab):''}
-   <form class="filters" data-invoice-register-search><label>Search ${esc(financeTab.toLowerCase())}<input type="search" name="query" value="${esc(state.query)}" maxlength="150"></label><button type="submit">Search</button></form>
-   ${state.error?`<p role="alert">${esc(state.error)}</p>${button('invoice-register-retry','Retry')}`:page?
-   listTable(heads,page.rows.map(row=>({search:'',cells:cells(row)})),'No matching records.')
-    +`<div class="actions" aria-label="Finance register pages"><span>${range} of ${page.total} records</span>${button('invoice-register-page','Previous page',page.page-1,page.page===0?'disabled':'')}${button('invoice-register-page','Next page',page.page+1,page.has_more?'':'disabled')}</div>`:
-   '<p role="status">Loading finance register…</p>'}</section>`;
+   ${listTop(state,heads,financeTab.toLowerCase())}
+   ${state.error?`<p role="alert">${esc(state.error)}</p>${button('invoice-register-retry','Retry')}`:page?listRows(state,heads,page.rows.map(row=>({search:'',cells:cells(row)})),'No records yet.')+listBottom(state,'records','Finance register pages'):'<p role="status">Loading finance register…</p>'}</section>`;
  }
  async function paintFinance(){
   const bar=$('.finance-area>.subnav'),on=bar?.querySelector('.primary');if(on&&bar.scrollWidth>bar.clientWidth)bar.scrollLeft=Math.max(0,on.offsetLeft-bar.offsetLeft-20);
+  const listed=$('[data-invoice-register]')&&!financeScope?invoiceRegisterState():null;
+  if(!financeScope)ctx.saveListLocation?.(listed?listAddress(listed.register,listed.filters):'');
   const petty=$('#pettyCash');
   if(petty){if(!petty.dataset.state)await pettyCash().catch(error=>{petty.dataset.state='failed';petty.innerHTML=`<p class="error" role="alert">${esc(error.message)}</p>${button('petty-cash','Try again')}`;});return;}
   if($('[data-client-accounts]')){await accounts.paint();return;}
@@ -372,7 +394,7 @@ export function createSuiteUI(ctx){
    const state=invoiceRegisterState();
    if(state.pending||state.result||state.error)return;
    state.pending=true;
-   try{const result=await ctx.readFinanceInvoicePage({page:state.page,query:state.query,firmId:state.firm,register:state.register,scope:state.scope});
+   try{const result=await ctx.readFinanceInvoicePage({page:state.page,query:state.query,firmId:state.firm,register:state.register,scope:state.scope,filters:listRequest(state.filters,today())});
     if(invoiceRegister===state)state.result=result;
    }catch(error){if(invoiceRegister===state)state.error=error.message;}
    finally{state.pending=false;if(invoiceRegister===state&&$('[data-invoice-register]')&&d()===state.snapshot)ctx.render();}
@@ -1139,7 +1161,16 @@ export function createSuiteUI(ctx){
   if(action==='invoice-register-page'||action==='invoice-register-retry'){
    const state=invoiceRegisterState();
    if(action==='invoice-register-page'){const page=Number(id);if(!Number.isInteger(page)||page<0||page>10000)return;state.page=page;}
-   invalidateInvoicePage();ctx.render();return;
+   keepPlace(state);invalidateInvoicePage();ctx.render();return;
+  }
+  if(action.startsWith('list-')){
+   const state=invoiceRegisterState(),store=change=>{invoiceRegister={...state,prefs:saveListPrefs(globalThis.localStorage,d().me.staff_id,state.register,change)};};
+   if(action==='list-view')filterList({view:id});
+   if(action==='list-clear')reloadList({page:0,query:'',filters:{...listDefaults(),size:state.filters.size}});
+   if(action==='list-save')modal('Save this view',form(field('name','Name of the view *','','text','required maxlength="60"')+'<p class="info full">The view keeps your filters and order on this device. Search words are not kept. Saving with a name you already use replaces that view.</p>'+(state.prefs.saved.length?select('remove','Remove a saved view',[['','Keep them all'],...state.prefs.saved.map(x=>[x.name,x.name])],''):''),'Save view'),
+    async f=>{const name=String(f.get('name')||'').trim(),gone=String(f.get('remove')||'');if(!name)throw Error('Give the view a name.');store({saved:[...state.prefs.saved.filter(x=>x.name!==name&&x.name!==gone),{name,filters:state.filters}]});return {ok:true};},()=>ctx.render(),{refreshWorkspace:false});
+   if(action==='list-export'){const file=await ctx.exportFinanceList({query:state.query,firmId:state.firm,register:state.register,scope:state.scope,filters:listRequest(state.filters,today())});savePdf(file);notice(`${file.rows} row${file.rows===1?'':'s'} in ${file.file_name}.`);}
+   return;
   }
   if(action==='tax-deadline-page'){
    const page=Number(id);if(Number.isInteger(page)&&page>=0&&page<=10000){taxDuePage=page;await paintTaxDeadlinePage();}
@@ -1453,9 +1484,17 @@ export function createSuiteUI(ctx){
    invalidateTaxCasePage();void paintTaxCasePage();return;
   }
   if(!e.target.matches?.('[data-invoice-register-search]'))return;
-  e.preventDefault();const state=invoiceRegisterState();
-  state.query=String(new FormData(e.target).get('query')||'').trim();state.page=0;
-  invoiceRegister={...state,result:null,pending:false,error:''};ctx.render();
+  e.preventDefault();reloadList({page:0,query:String(new FormData(e.target).get('query')||'').trim()});
+ });
+ // A filter applies as soon as it is chosen. Each choice starts its own read, and an earlier answer that arrives late is dropped.
+ document.addEventListener('change',e=>{
+  const box=e.target.closest?.('[data-list-filter],[data-list-column]');if(!box||!box.closest('[data-invoice-register]')||!d())return;
+  const state=invoiceRegisterState(),name=box.dataset.listFilter,save=change=>saveListPrefs(globalThis.localStorage,d().me.staff_id,state.register,change);
+  if(box.dataset.listColumn){const column=box.dataset.listColumn;invoiceRegister={...state,prefs:save({hidden:[...state.prefs.hidden.filter(h=>h!==column),...(box.checked?[]:[column])]})};ctx.render();return;}
+  if(name==='saved'){const view=state.prefs.saved.find(x=>x.name===box.value);if(view)filterList(view.filters);return;}
+  if(name==='size')state.prefs=save({size:Number(box.value)});
+  if(name==='from'&&state.filters.to&&box.value>state.filters.to||name==='to'&&box.value&&state.filters.from>box.value){notice('The end date must be on or after the start date.',true);ctx.render();return;}
+  filterList({[name]:name==='view'?box.value||'all':box.value});
  });
  // Finance & Billing search: narrows the open list by number, client, firm or reference without reloading.
  document.addEventListener('input',e=>{const box=e.target.closest?.('[data-finance-search]');if(!box)return;const q=box.value.trim().toLowerCase(),list=box.closest('.finance-area')?.querySelector('[data-finance-list]');if(!list)return;for(const tr of list.tBodies[0].rows)tr.hidden=!!q&&!String(tr.dataset.search||'').includes(q);});
