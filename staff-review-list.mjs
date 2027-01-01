@@ -59,7 +59,7 @@ export function createReviewListUI(ctx){
  doc?.addEventListener('click',async ev=>{const b=ev.target.closest?.('[data-review-list]');if(!b||b.disabled)return;const act=b.dataset.reviewList,v=b.dataset.value||'';
   if(act!=='open'&&!d)return;b.disabled=true;
   try{
-   if(act==='open')await open();
+   if(act==='open'){if(b.dataset.client){year=Number(b.dataset.year)||year;f={...fresh(),client:b.dataset.client,month:b.dataset.month||''};picked.clear();}await open();}
    else if(act==='untick'){picked.clear();paint();}
    else if(act==='decide'){const sel=selected(),cap=d.caps[v];if(sel.length>cap){notice(`Choose up to ${cap} journals at a time for this.`,true);return;}if(sharedDecisions(sel).includes(v))decisionWindow({esc,form,modal,request,notice},v,sel,async()=>{picked.clear();await load();});}
    else{
