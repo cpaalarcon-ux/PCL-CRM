@@ -1,7 +1,7 @@
 // Catch up a year (screen). One page for many clients: the year at a glance, the sales and payroll summaries that wait, the journals and purchase VAT month by month,
 // and the payroll mapping. Every press uses the same server actions as the client's own pages, one month at a time, so a long run never fails as a whole.
 import {pageFrame} from './staff-page-frame.mjs?v=20261227-r3';
-import {monthName,dayName} from './staff-month-work.mjs?v=20270319-month-v12';
+import {monthName,dayName} from './staff-month-work.mjs?v=20270410-month-v13';
 const HELP={title:'How to catch up a year',steps:['The year at a glance shows what each client still needs in each month. Tick the clients you want to work on.',
  'Under Sales and payroll, tick the summaries you compared with their files and confirm them together. The ones with a difference are listed apart: open each and decide it on its own.',
  'Under Payroll mapping, a Manager copies an approved payroll mapping to other clients as drafts, and a Partner who did not propose them approves the drafts.',
