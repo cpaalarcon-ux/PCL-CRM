@@ -91,7 +91,7 @@ export function showColumns(heads,rows,hidden){
 const CLIENT_LAST=['client','Client A to Z'];
 export const WORK_LISTS=Object.freeze({
  projects:{what:'projects',start:{view:'current',sort:'client',size:25},filters:['firm_id','service','year','staff_id'],
-  views:[['current','Active and Draft'],['active','Active'],['draft','Draft'],['overdue','Overdue work'],['unassigned','Work nobody holds'],['hold','On hold'],['closed','Closed'],['all','All']],
+  views:[['current','Active and Draft'],['active','Active'],['draft','Draft'],['overdue','Overdue work'],['unassigned','Work nobody holds'],['hold','On hold'],['closed','Closed'],['running','Recurring tasks on'],['paused','Recurring tasks paused'],['schedule_ended','Schedule ended'],['no_schedule','No schedule'],['all','All']],
   sorts:[CLIENT_LAST,['due','Next due first'],['overdue','Most overdue tasks'],['newest','Newest project']]},
  tasks:{what:'tasks',start:{view:'all',sort:'due',size:50},filters:['firm_id','staff_id','service','period','due_before'],
   views:[['all','All open'],['overdue','Overdue'],['week','Due in 7 days'],['not_started','Not started'],['in_progress','In progress'],['waiting','Waiting on client'],['blocked','Paused or blocked'],['in_review','In review']],
@@ -119,6 +119,22 @@ export const WORK_LISTS=Object.freeze({
  vat_cases:{what:'cases',start:{view:'mine',sort:'deadline',size:50},filters:[],
   views:[['mine','Mine'],['all','All open'],['to_check','To check'],['agent','For the tax agent'],['evidence','Waiting for evidence'],['approved','Approved, not filed']],
   sorts:[['deadline','Earliest KRA six months'],['amount','Largest VAT first'],CLIENT_LAST]},
+ costs:{what:'costs',start:{view:'all',sort:'newest',size:25},filters:['firm_id','category','from','to'],
+  views:[['all','All'],['waiting','Waiting for a Partner'],['approved','Approved'],['recharge','To recharge'],['rejected','Rejected'],['reversed','Reversed']],
+  sorts:[['newest','Newest first'],['oldest','Oldest first'],['amount','Largest first'],CLIENT_LAST]},
+ refs:{what:'payments',start:{view:'all',sort:'newest',size:50},filters:[],
+  views:[['all','All'],['unnumbered','Not numbered'],['numbered','Numbered'],['no_code','No bank or M-Pesa code']],
+  sorts:[['newest','Newest first'],['oldest','Oldest first'],['amount','Largest first'],CLIENT_LAST]},
+ packs:{what:'filing packs',start:{view:'all',sort:'newest',size:25},filters:['tax'],
+  views:[['all','All'],['draft','Draft'],['submitted','Waiting for review'],['returned','Returned'],['locked','Approved, not filed'],['filed','Filed']],
+  sorts:[['newest','Latest period first'],['oldest','Earliest period first'],CLIENT_LAST]},
+ taxcal:{what:'clients',start:{view:'all',sort:'client',size:25},filters:[],
+  views:[['all','All'],['overdue','Overdue'],['not_started','Not started'],['in_progress','Being prepared'],['to_file','Approved, not filed'],['filed','Filed']],sorts:[CLIENT_LAST]},
+ taxdue:{what:'dates',start:{view:'all',sort:'day',size:25},filters:[],views:[['all','All'],['overdue','Overdue'],['unconfirmed','Not confirmed on iTax'],['payment','Payments']],sorts:[['day','By date']]},
+ calendar:{what:'dates',start:{view:'all',sort:'day',size:100},filters:['scope','service'],views:[['all','All'],['late','Overdue'],['work','Work due'],['statutory','Statutory deadlines']],sorts:[['day','By date']]},
+ payroll:{what:'clients',start:{view:'all',sort:'client',size:25},filters:[],
+  views:[['all','All'],['waiting','Month waiting for a check'],['returned','Month returned'],['no_pin','KRA PIN missing'],['p9_review','P9 cards to check'],['p9_open','P9 cards not released']],
+  sorts:[CLIENT_LAST,['people','Most people first'],['pins','Most people with no PIN']]},
 });
 const option=(options,v,other)=>options.some(x=>x[0]===v)?v:other;
 export function cleanWork(list,raw={}){

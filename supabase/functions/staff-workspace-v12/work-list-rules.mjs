@@ -2,7 +2,7 @@
 // A view is a way to look at the same records. Choosing one never changes a record.
 import {choice} from './validation.mjs';
 export const WORK_VIEWS=Object.freeze({
- projects:['current','all','active','draft','overdue','unassigned','hold','closed'],
+ projects:['current','all','active','draft','overdue','unassigned','hold','closed','running','paused','schedule_ended','no_schedule'],
  tasks:['all','overdue','week','not_started','in_progress','waiting','blocked','in_review'],
  stage:['all','late','overdue'],
  escalations:['all','decision','late','action','urgent'],
@@ -13,10 +13,18 @@ export const WORK_VIEWS=Object.freeze({
  accounts:['all','owing','overdue','credit'],
  collections:['overdue','reminder_ready','promise_missed','disputed','action_due','no_collector','all'],
  vat_cases:['mine','all','to_check','agent','evidence','approved'],
+ costs:['all','waiting','approved','recharge','rejected','reversed'],
+ refs:['all','unnumbered','numbered','no_code'],
+ packs:['all','draft','submitted','returned','locked','filed'],
+ taxcal:['all','overdue','not_started','in_progress','to_file','filed'],
+ taxdue:['all','overdue','unconfirmed','payment'],
+ calendar:['all','late','work','statutory'],
+ payroll:['all','waiting','returned','no_pin','p9_review','p9_open'],
 });
 export const WORK_SORTS=Object.freeze({
  projects:['client','due','overdue','newest'],tasks:['due','client','newest'],stage:['waiting','due','client'],escalations:['answer','newest','client'],clients:['name','deadline','projects','overdue'],kra:['deadline','newest','client'],
  contacts:['client','person','check'],leads:['newest','followup','client'],accounts:['owed','overdue','credit','client'],vat_cases:['deadline','amount','client'],collections:['overdue','oldest','action','client'],
+ costs:['newest','oldest','amount','client'],refs:['newest','oldest','amount','client'],packs:['newest','oldest','client'],payroll:['client','people','pins'],taxcal:['client'],taxdue:['day'],calendar:['day'],
 });
 export const WORK_SIZES=Object.freeze([25,50,100]),WORK_EXPORT_LIMIT=20000;
 // The first sort of each list is the order it always had.

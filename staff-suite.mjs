@@ -12,7 +12,7 @@ import {createInvoiceForm} from './staff-invoice-form.mjs?v=20261227-copy';
 import {createClientAccountsUI,METHODS as PAYMENT_METHODS} from './staff-client-accounts.mjs?v=20261229-refs';
 import {siblingTabs,listFrame,listLabel} from './staff-section-front.mjs?v=20261229-refs';
 import {createBillingOfficeUI,OFFICE_TABS} from './staff-billing-office.mjs?v=20261229-refs';
-import {defaults as listDefaults,clean as cleanList,toRequest as listRequest,toAddress as listAddress,fromAddress as listFromAddress,readPrefs as listPrefs,writePrefs as saveListPrefs,quickViews,filterBar,activeFilters,sizePicker,showColumns,changed as listChanges} from './staff-list-controls.mjs?v=1';
+import {defaults as listDefaults,clean as cleanList,toRequest as listRequest,toAddress as listAddress,fromAddress as listFromAddress,readPrefs as listPrefs,writePrefs as saveListPrefs,quickViews,createListKit,filterBar,activeFilters,sizePicker,showColumns,changed as listChanges} from './staff-list-controls.mjs?v=1';
 import {pettyCashOnly} from './staff-petty-access.mjs?v=1';
 import {createPettyCashUI} from './staff-petty-cash.mjs?v=2';
 import {createProjectBudgetUI} from './staff-project-budget.mjs?v=1';
@@ -674,7 +674,10 @@ export function createSuiteUI(ctx){
  function taxCasesHtml(scope=null){const inScope=c=>!scope||(scope.kind==='project'?c.project_id===scope.id:d().projects.some(p=>p.project_id===c.project_id&&p.client_id===scope.id));const cases=s().tax_cases.filter(c=>ctx.filtered().projects.some(p=>p.project_id===c.project_id)&&inScope(c));return `${d().me.category_code!=='INTERN'?button('tax-new','+ New tax period'):''}<p class="muted section-space">Prepare and review each obligation for the client’s reporting period. The download is a staff filing pack with reconciliations and return-entry schedules. Staff still complete the current official KRA return and retain its acknowledgment and payment reference in the linked task. The ERP does not submit returns to KRA.</p>${cases.length?table(['Project','Obligation / period','ERP status','Action'],cases.map(c=>[esc(projectName(c.project_id)),`${esc(c.kind)}${c.amendment_no?` · <b>Amendment ${c.amendment_no}</b>`:''}<small>${shortDate(c.starts_on)} – ${shortDate(c.ends_on)}</small>`,badge(c.status),button('tax-open','Open filing pack',c.case_id)+(c.status==='Filed'&&d().me.category_code!=='INTERN'&&['PARTNER','MANAGER'].includes(d().me.category_code)&&!s().tax_cases.some(x=>x.project_id===c.project_id&&x.kind===c.kind&&x.starts_on===c.starts_on&&x.ends_on===c.ends_on&&(x.amendment_no||0)>(c.amendment_no||0))?button('tax-amend','Amend this filed return',c.case_id):'')])):'<div class="info section-space"><b>No tax periods yet</b><p>Create a period after confirming the client reporting dates and required source data. Until the inputs and reviews are complete, the tax position will be shown as Not ready.</p></div>'}`;}
  // Tax & Returns page (navigation step 2). Tax periods, KRA notices and the month's statutory due dates in one place.
  // Nothing here is new data: the periods are the same records as the filing-pack list, and the due dates come from the calendar.
- let taxCaseRegister=null,taxListScope=null;
+ let taxCaseRegister=null,taxListScope=null,packLook={view:'all',sort:'newest',size:25,tax:''};
+ const PACK_TAXES=['VAT','PAYE','Company','Partnership','Individual','TOT','MRI','WHT','CGT','Housing levy','SHIF','NSSF','NITA','Fringe benefit','Deemed interest','SEPT'];
+ const packKit=createListKit({list:'packs',esc,person:()=>d().me.staff_id,modal,form,notice,get:()=>packLook,set:change=>{packLook={...packLook,...change};turnPack(0);},move:to=>turnPack(Math.floor(to/packLook.size)),exportFile:()=>{const st=taxCaseState();return ctx.readTaxCasePage({page:0,query:st.query,firmId:st.firm,scope:taxCaseFilter(),look:packLook,out:true});}});
+ function turnPack(page){taxCaseState().page=page;invalidateTaxCasePage();void paintTaxCasePage();}
  function taxCaseScopeKey(scope){return scope?`${scope.kind}.${scope.id}`:'';}
  function taxCaseHost(){return $('#editor[open] #taxCaseModalPage')||$('#taxPeriodsCard[data-tax-case-page]');}
  function taxCaseFilter(){return taxCaseHost()?.id==='taxCaseModalPage'?taxListScope:taxScope;}
@@ -697,11 +700,10 @@ export function createSuiteUI(ctx){
    badge(record.status),`<a href="#taxcase=${esc(record.case_id)}" data-workspace-record>Open filing pack</a>`
     +(record.status==='Filed'&&record.is_latest&&leader()?button('tax-amend','Amend this filed return',record.case_id):'')
   ]);
-  const range=page?.rows.length?`${page.page*page.page_size+1}–${page.page*page.page_size+page.rows.length}`:'0';
   return `<h2>Tax periods and filing packs</h2>
-   <form class="filters" data-tax-case-search><label>Search filing packs<input type="search" name="query" value="${esc(state.query)}" maxlength="150" placeholder="Client, project, period or status"></label><button type="submit">Search</button></form>
+   <form class="filters" data-tax-case-search><label>Search filing packs<input type="search" name="query" value="${esc(state.query)}" maxlength="150" placeholder="Client, project, period or status"></label><label>Tax<select name="tax"><option value="">All taxes</option>${PACK_TAXES.map(x=>`<option${x===packLook.tax?' selected':''}>${x}</option>`).join('')}</select></label><button type="submit">Search</button></form>${packKit.views(page?.views)}${packKit.tools()}
    ${state.error?`<p role="alert">${esc(state.error)}</p>${button('tax-case-page-retry','Retry')}`:page?(rows.length?table(['Project','Obligation / period','ERP status','Action'],rows):'<p>No matching filing packs.</p>')
-    +(page.page===0&&!page.has_more?`<p class="muted">${page.total} filing pack${page.total===1?'':'s'}</p>`:`<div class="actions" aria-label="Filing pack pages"><span>${range} of ${page.total} filing packs</span>${button('tax-case-page','Previous page',page.page-1,page.page===0?'disabled':'')}${button('tax-case-page','Next page',page.page+1,page.has_more?'':'disabled')}</div>`):'<p role="status">Loading filing packs…</p>'}`;
+    +packKit.pages({offset:page.page*page.page_size,total:page.total,shown:page.rows.length}):'<p role="status">Loading filing packs…</p>'}`;
  }
  async function paintTaxCasePage(){
   const host=taxCaseHost(),scope=taxCaseFilter();
@@ -710,7 +712,7 @@ export function createSuiteUI(ctx){
   if(!state.open||state.pending||state.data||state.error)return;
   state.pending=true;
   try{
-   const result=await ctx.readTaxCasePage({page:state.page,query:state.query,firmId:state.firm,scope});
+   const result=await ctx.readTaxCasePage({page:state.page,query:state.query,firmId:state.firm,scope,look:packLook});
    if(taxCaseRegister===state)state.data=result;
   }catch(e){if(taxCaseRegister===state)state.error=e.message;}
   finally{
@@ -734,7 +736,7 @@ export function createSuiteUI(ctx){
  // Each tab loads its own list, only when it is opened.
  function showTaxPane(tab,changed=false){
   const panes=[...document.querySelectorAll('#taxReturnsPage [data-tax-pane]')],was=panes.find(p=>!p.hidden)?.dataset.taxPane;
-  if(changed&&was===tab)return;
+  if(changed&&was===tab){if(tab==='Compliance calendar'&&taxArea?.state().month!==dueSeen)void paintTaxDeadlinePage();return;}
   for(const p of panes)p.hidden=p.dataset.taxPane!==tab;
   if(tab==='Compliance calendar')void paintTaxDeadlinePage();
   else if(tab==='Filing packs'){if(ctx.readTaxCasePage){taxCaseState().open=true;void paintTaxCasePage();}}
@@ -743,19 +745,25 @@ export function createSuiteUI(ctx){
  async function paintTaxDue(){
   if(taxArea)void taxArea.paint();showTaxPane(taxArea?.state().tab||'Compliance calendar');
  }
+ let dueLook={view:'all',size:25},dueSeen='';
+ const dueAsk=()=>({action:'calendar_read',kind:'tax',month:taxArea?.state().month||undefined,page:taxDuePage,client_id:scopeClientId(),firm_id:ctx.firm()||null,...dueLook});
+ const dueKit=createListKit({list:'taxdue',esc,person:()=>d().me.staff_id,modal,form,notice,get:()=>dueLook,set:change=>{dueLook={...dueLook,...change};taxDuePage=0;void paintTaxDeadlinePage();},move:to=>{taxDuePage=Math.floor(to/dueLook.size);void paintTaxDeadlinePage();},exportFile:()=>request({...dueAsk(),export:true})});
+ const monthWords=m=>new Intl.DateTimeFormat('en-GB',{month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(m+'-01T00:00:00Z'));
  async function paintTaxDeadlinePage(){
   const element=$('#taxDueMonth');if(!element)return;
+  // The list follows the month chosen in the calendar above it.
+  const shownMonth=taxArea?.state().month||'';if(shownMonth!==dueSeen){dueSeen=shownMonth;taxDuePage=0;}
   const pending={element,page:taxDuePage};taxDueRequest=pending;
   try{
-   const r=await request({action:'calendar_read',kind:'tax',page:taxDuePage,client_id:scopeClientId(),firm_id:ctx.firm()||null});
+   const r=await request(dueAsk());
    if(taxDueRequest!==pending||$('#taxDueMonth')!==element)return;
    const days=(r.days||[]).map(day=>({date:day.date,items:(day.items||[]).filter(item=>TAX_DUE_KINDS.includes(item.kind))})).filter(day=>day.items.length);
    const visible=days.reduce((count,day)=>count+day.items.length,0);
    const total=r.page===pending.page?r.count:visible;
    const overdue=r.page===pending.page?r.overdue:days.reduce((count,day)=>count+day.items.filter(item=>item.overdue).length,0);
-   element.innerHTML=`<h2>Due with KRA this month</h2><p class="muted">${total} item${total===1?'':'s'} in ${esc(r.month)}${overdue?`, <b>${overdue} overdue</b>`:''}. KRA dates marked "Not confirmed on iTax" are suggestions until someone checks them on iTax.</p>`
+   element.innerHTML=`<h2>Due with KRA in ${esc(monthWords(r.month))}</h2><p class="muted">${total} item${total===1?'':'s'}${overdue?`, <b>${overdue} overdue</b>`:''}. KRA dates marked "Not confirmed on iTax" are suggestions until someone checks them on iTax.</p>${r.views?dueKit.views(r.views)+dueKit.tools({sort:false}):''}`
     +(visible?calendarDays(days,esc):'<p class="muted">No due dates on this page.</p>')
-    +(Number.isInteger(r.page)&&(r.page>0||r.has_more)?`<div class="actions" aria-label="Tax deadline pages">${button('tax-deadline-page','Previous page',r.page-1,r.page===0?'disabled':'')}${button('tax-deadline-page','Next page',r.page+1,r.has_more?'':'disabled')}</div>`:'');
+    +(r.views?dueKit.pages({offset:r.page*r.page_size,total:r.count,shown:visible}):Number.isInteger(r.page)&&(r.page>0||r.has_more)?`<div class="actions" aria-label="Tax deadline pages">${button('tax-deadline-page','Previous page',r.page-1,r.page===0?'disabled':'')}${button('tax-deadline-page','Next page',r.page+1,r.has_more?'':'disabled')}</div>`:'');
   }catch(e){
    if(taxDueRequest===pending&&$('#taxDueMonth')===element)element.innerHTML=`<h2>Due with KRA this month</h2><p class="error" role="alert">${esc(e.message)}</p>`;
   }
@@ -1492,7 +1500,7 @@ export function createSuiteUI(ctx){
    invalidateCommunicationPage();ctx.render();return;
   }
   if(e.target.matches?.('[data-tax-case-search]')){
-   e.preventDefault();const state=taxCaseState();state.query=String(new FormData(e.target).get('query')||'').trim();state.page=0;
+   e.preventDefault();const state=taxCaseState(),typed=new FormData(e.target);state.query=String(typed.get('query')||'').trim();packLook={...packLook,tax:String(typed.get('tax')||'')};state.page=0;
    invalidateTaxCasePage();void paintTaxCasePage();return;
   }
   if(!e.target.matches?.('[data-invoice-register-search]'))return;

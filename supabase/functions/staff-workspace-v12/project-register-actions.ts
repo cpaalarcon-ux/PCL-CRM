@@ -35,9 +35,12 @@ export async function projectRegisterAction(tx:any,a:any,p:any):Promise<any>{
    from erp_private.tasks t where t.project_id in (select project_id from listed) and t.deleted_at is null and t.status not in ('Completed','Cancelled') group by t.project_id
    ), facts as materialized (select listed.*,coalesce(w.open,0) open,coalesce(w.overdue,0) overdue,coalesce(w.unassigned,0) unassigned,coalesce(w.in_review,0) in_review,w.next_due from listed left join work w using(project_id)),
    counted as (select count(*) filter(where status<>'Archived')::int "current",count(*)::int "all",count(*) filter(where status='Active')::int active,count(*) filter(where status='Draft')::int draft,count(*) filter(where status='Active' and overdue>0)::int overdue,
-     count(*) filter(where status='Active' and unassigned>0)::int unassigned,count(*) filter(where status<>'Archived' and hold_on is not null)::int hold,count(*) filter(where status='Archived')::int closed from facts)
+     count(*) filter(where status='Active' and unassigned>0)::int unassigned,count(*) filter(where status<>'Archived' and hold_on is not null)::int hold,count(*) filter(where status='Archived')::int closed,
+     count(*) filter(where status='Active' and has_schedule and enabled and coalesce(ends_on,'infinity'::date)>${today}::date)::int running,count(*) filter(where status='Active' and has_schedule and not enabled and coalesce(ends_on,'infinity'::date)>${today}::date)::int paused,
+     count(*) filter(where status='Active' and has_schedule and ends_on<=${today}::date)::int schedule_ended,count(*) filter(where status='Active' and not has_schedule)::int no_schedule from facts)
    select page.*,to_jsonb(counted) view_counts from counted left join lateral (select * from facts f where case ${q.view} when 'current' then f.status<>'Archived' when 'active' then f.status='Active' when 'draft' then f.status='Draft' when 'closed' then f.status='Archived'
-      when 'overdue' then f.status='Active' and f.overdue>0 when 'unassigned' then f.status='Active' and f.unassigned>0 when 'hold' then f.status<>'Archived' and f.hold_on is not null else true end
+      when 'overdue' then f.status='Active' and f.overdue>0 when 'unassigned' then f.status='Active' and f.unassigned>0 when 'hold' then f.status<>'Archived' and f.hold_on is not null
+      when 'running' then f.status='Active' and f.has_schedule and f.enabled and coalesce(f.ends_on,'infinity'::date)>${today}::date when 'paused' then f.status='Active' and f.has_schedule and not f.enabled and coalesce(f.ends_on,'infinity'::date)>${today}::date when 'schedule_ended' then f.status='Active' and f.has_schedule and f.ends_on<=${today}::date when 'no_schedule' then f.status='Active' and not f.has_schedule else true end
      order by case when ${q.sort}='due' then f.next_due end nulls last,case when ${q.sort}='overdue' then f.overdue end desc nulls last,case when ${q.sort}='newest' then f.created_at end desc nulls last,lower(f.company_name),lower(f.project_name),f.project_id limit ${q.size} offset ${offset}) page on true
     order by case when ${q.sort}='due' then page.next_due end nulls last,case when ${q.sort}='overdue' then page.overdue end desc nulls last,case when ${q.sort}='newest' then page.created_at end desc nulls last,lower(page.company_name),lower(page.project_name),page.project_id`;
   const counts=typeof rows[0].view_counts==='string'?JSON.parse(rows[0].view_counts):rows[0].view_counts;
@@ -55,7 +58,7 @@ export async function projectRegisterAction(tx:any,a:any,p:any):Promise<any>{
   return {as_at:new Date().toISOString(),items,total:counts[q.view],counts,view:q.view,sort:q.sort,offset,page_size:q.size,services};
  }
  const month=text(p.month||today.slice(0,7),7);if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))fail(400,'Choose a valid month.');
- const from=date(month+'-01'),lead=LEADS.includes(a.category_code),scope=choice(p.scope||'mine',['mine','team']);if(scope==='team'&&!lead)fail(403,'The team calendar is for Supervisors, Managers and Partners.');
+ const q=workList('calendar',p),cap=q.out?q.size:DAY_CAP,from=date(month+'-01'),lead=LEADS.includes(a.category_code),scope=choice(p.scope||'mine',['mine','team']);if(scope==='team'&&!lead)fail(403,'The team calendar is for Supervisors, Managers and Partners.');
  // Two kinds of date, never mixed: the day the work is due inside the firm, and the verified statutory deadline recorded on the work procedure.
  const rows=await tx`with work as (
    select t.task_id,t.task_name,t.status,t.assigned_to,t.period_start,t.period_end,c.company_name client_name,f.firm_code,coalesce(v.service_name,p.service_code) service_name,w.profile,w.stage,
@@ -68,9 +71,13 @@ export async function projectRegisterAction(tx:any,a:any,p:any):Promise<any>{
     and (${scope==='team'}::boolean or t.assigned_to=${a.staff_id}::uuid or (${lead}::boolean and coalesce(w.reviewer_id,s.reviewer_id)=${a.staff_id}::uuid))
   ),days as (
    select work.*,'due' kind,due_on on_day from work union all select work.*,'statutory',statutory_on from work where statutory_on is not null
-  )
-  select task_id,task_name,status,assigned_to,period_start,period_end,client_name,firm_code,service_name,profile,stage,kind,on_day::text on_day,on_day<${today}::date late,count(*) over()::int total_count
-  from days where on_day>=${from}::date and on_day<(${from}::date+interval '1 month')::date order by on_day,kind desc,lower(client_name),task_id limit ${DAY_CAP}`;
+  ),inmonth as materialized(select *,on_day<${today}::date late from days where on_day>=${from}::date and on_day<(${from}::date+interval '1 month')::date),
+  counted as(select jsonb_build_object('all',count(*),'late',count(*) filter(where late),'work',count(*) filter(where kind='due'),'statutory',count(*) filter(where kind='statutory')) views from inmonth)
+  select counted.views,d.* from counted left join lateral(select task_id,task_name,status,assigned_to,period_start::text period_start,period_end::text period_end,client_name,firm_code,service_name,profile,stage,kind,on_day::text on_day,late,count(*) over()::int total_count
+  from inmonth where case ${q.view}::text when 'late' then late when 'work' then kind='due' when 'statutory' then kind='statutory' else true end order by on_day,kind desc,lower(client_name),task_id limit ${cap}) d on true order by d.on_day,d.kind desc,lower(d.client_name),d.task_id`;
+ const views=typeof rows[0].views==='string'?JSON.parse(rows[0].views):rows[0].views,items=rows.filter((r:any)=>r.task_id).map(({total_count,views:_,...r}:any)=>r);
+ if(q.out){const {workListFile,tag}=await import('./work-list-export.ts'),people=await staffTags(tx,items.map((i:any)=>i.assigned_to));
+  return {file:await workListFile(tx,a,'calendar',items.map((i:any)=>({...i,kind_text:i.kind==='statutory'?'Statutory deadline':'Work due',holder:tag(people.get(i.assigned_to)),status:i.status==='Pending'?'Not started':i.status,late_text:i.late?'Yes':''})),['Month: '+month,scope==='team'?'Team':'My work','View: '+q.view,service?'Service: '+service:''])};}
  const services=await tx`select service_code,service_name from erp_private.services order by service_name`;
- return {as_at:new Date().toISOString(),month,scope,lead,today,items:rows.map(({total_count,...r}:any)=>r),total:Number(rows[0]?.total_count||0),services};
+ return {as_at:new Date().toISOString(),month,scope,lead,today,view:q.view,views,items,total:Number(rows[0]?.total_count||0),services};
 }

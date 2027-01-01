@@ -363,12 +363,11 @@ export async function readWorkspaceLeadPage(tx:any,{page,stage,query,firmId,clie
 }
 
 export async function readWorkspaceTaxCasePage(tx:any, {
- page, query, firm, client, project, projects
-}:{page:number,query:string,firm:string|null,client:string|null,project:string|null,projects:string[]|null}) {
- const size=25;
+ page, query, firm, client, project, projects, view='all', sort='newest', size=25, kind=null
+}:{page:number,query:string,firm:string|null,client:string|null,project:string|null,projects:string[]|null,view?:string,sort?:string,size?:number,kind?:string|null}) {
  const [result]=await tx`
   with filtered as materialized (
-   select c.case_id,c.project_id,p.project_name,c.kind,c.starts_on,c.ends_on,c.status,c.amendment_no
+   select c.case_id,c.project_id,p.project_name,cl.company_name,c.kind,c.starts_on,c.ends_on,c.status,c.amendment_no,c.filing_date
    from erp_private.tax_cases c join erp_private.projects p using(project_id)
    join erp_private.clients cl using(client_id)
    where c.deleted_at is null and p.deleted_at is null and erp_private.project_allowed(p.project_id)
@@ -376,15 +375,18 @@ export async function readWorkspaceTaxCasePage(tx:any, {
    and (${firm}::uuid is null or p.handling_firm_id=${firm}::uuid)
    and (${client}::uuid is null or p.client_id=${client}::uuid)
    and (${project}::uuid is null or p.project_id=${project}::uuid)
+   and (${kind}::text is null or c.kind=${kind}::text)
    and (${query}='' or position(lower(${query}) in lower(concat_ws(' ',c.kind,c.status,c.starts_on::text,c.ends_on::text,p.project_name,cl.company_name)))>0)
+  ), shown as (select * from filtered where ${view}::text='all' or lower(status)=${view}::text
   ), requested as (
-   select f.*,not exists(
+   select f.*,row_number() over(order by case when ${sort}::text='client' then lower(f.company_name) end,case when ${sort}::text='oldest' then f.ends_on end,f.ends_on desc,f.case_id) at,not exists(
     select 1 from erp_private.tax_cases x where x.deleted_at is null and x.project_id=f.project_id
      and x.kind=f.kind and x.starts_on=f.starts_on and x.ends_on=f.ends_on and x.amendment_no>f.amendment_no
-   ) is_latest from filtered f order by ends_on desc,case_id limit ${size} offset ${page*size}
+   ) is_latest from shown f order by at limit ${size} offset ${page*size}
   )
-  select (select count(*)::int from filtered) total,
-   coalesce((select jsonb_agg(r order by r.ends_on desc,r.case_id) from requested r),'[]'::jsonb) rows`;
+  select (select count(*)::int from shown) total,
+   (select jsonb_build_object('all',count(*),'draft',count(*) filter(where status='Draft'),'submitted',count(*) filter(where status='Submitted'),'returned',count(*) filter(where status='Returned'),'locked',count(*) filter(where status='Locked'),'filed',count(*) filter(where status='Filed')) from filtered) views,
+   coalesce((select jsonb_agg(r order by r.at) from requested r),'[]'::jsonb) rows`;
  return {...result,page,page_size:size,has_more:(page+1)*size<result.total};
 }
 

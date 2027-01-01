@@ -381,20 +381,21 @@ async function readFinanceInvoicePage({page,query,firmId,register='invoices',sco
     !Array.isArray(payload.rows)||payload.rows.length>size||(invoice&&!payload.summary))throw Error('The Finance register did not load. Retry the page.');
  return payload;
 }
-async function readTaxCasePage({page,query,firmId,scope}){
+async function readTaxCasePage({page,query,firmId,scope,look={view:'all',sort:'newest',size:25,tax:''},out=false}){
  const before=data;
  if(!before||accessBlocked||!canArea('projects'))throw Error('The filing pack register is unavailable.');
  const client=scope?.kind==='client'?scope.id:null,project=scope?.kind==='project'?scope.id:null;
- const result=await request({action:'workspace_section',section:'tax_registers',kind:'tax_case_page',page,query,firm_id:firmId,client_id:client,project_id:project});
+ const result=await request({action:'workspace_section',section:'tax_registers',kind:'tax_case_page',page,query,firm_id:firmId,client_id:client,project_id:project,...look,...(out?{export:true}:{})});
  if(data!==before||accessBlocked)throw Error('The workspace changed while loading filing packs.');
  if(!sameSectionAccess(before,result)||!sameWorkspaceRelease(result,document.documentElement.dataset.releaseCommit,document.documentElement.dataset.build)){
   lockWorkspaceAccess();throw Error('Workspace access changed.');
  }
+ if(out)return result;
  const register=result.tax_case_page;
- if(result.section!=='tax_registers'||register?.page!==page||register.page_size!==25||register.query!==query||
+ if(result.section!=='tax_registers'||register?.page!==page||register.page_size!==look.size||register.view!==look.view||register.query!==query||
     register.firm_id!==firmId||register.client_id!==client||register.project_id!==project||
     !Number.isInteger(register.total)||register.total<0||typeof register.has_more!=='boolean'||
-    !Array.isArray(register.rows)||register.rows.length>25)throw Error('The filing pack register did not load. Retry the page.');
+    !Array.isArray(register.rows)||register.rows.length>look.size)throw Error('The filing pack register did not load. Retry the page.');
  return register;
 }
 async function readCommunicationPage({page,query,firmId,register}){
@@ -1580,7 +1581,7 @@ const onboardingBatches=createOnboardingBatchUI({esc,modal,request,form,field,op
 const redrawWork=()=>{if(data&&view==='projects'&&!currentRoute().id)render();};
 const escalations=createEscalationsUI({esc,request,notice,modal,form,render:redrawWork,me:()=>data.me,snapshot:()=>data,today,openTask:id=>navigateWorkspace('task',id),firm:()=>firm,document});
 const workPage=createWorkPageUI({escalations,esc,request,notice,modal,form,render:()=>{if(data&&view==='projects'&&!currentRoute().id){syncTabAddress();render();}},me:()=>data.me,snapshot:()=>data,openTask:id=>navigateWorkspace('task',id),firm:()=>firm,firms:()=>data.firms||[],readListLocation,saveListLocation,document});
-const workCalendar=createWorkCalendar({esc,request,render:()=>{if(data&&view==='projects'&&!currentRoute().id)render();},firm:()=>firm,me:()=>data.me,staffName:id=>id?staffLabel(id):'',today,snapshot:()=>data,document});
+const workCalendar=createWorkCalendar({modal,form:(...a)=>form(...a),notice,esc,request,render:()=>{if(data&&view==='projects'&&!currentRoute().id)render();},firm:()=>firm,me:()=>data.me,staffName:id=>id?staffLabel(id):'',today,snapshot:()=>data,document});
 const setupPipeline=createSetupPipelineUI({esc,modal,request});
 const monthWork=createMonthWorkUI({esc,modal,request,notice,form,field,select,projectName,assistants:()=>(data.staff||[]).filter(x=>x.category_code==='ASSISTANT'&&x.access_status==='Active'),openEtims:id=>etimsWeek.open(id).catch(e=>notice(e.message||'The eTIMS update could not be loaded.',true)),openJournals:(id,month)=>monthJournals.open(id,month).catch(e=>notice(e.message||'The journals could not be loaded.',true)),openSales,openNoActivity:()=>noActivity.open().catch(e=>notice(e.message||'The page could not be loaded.',true)),openBeforeFiling:()=>beforeFiling.open().catch(e=>notice(e.message||'The checks could not be loaded.',true)),openCatchUp:()=>catchUp.open().catch(e=>notice(e.message||'The page could not be loaded.',true))});
 const salesEntry=createSalesEntryUI({esc,modal,request,notice,openMonth:id=>monthWork.open(id),openSummary:(id,summary)=>v6.openPeriodImport(id,summary).catch(e=>notice(e.message||'The summary could not be opened.',true))});

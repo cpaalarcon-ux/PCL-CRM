@@ -48,7 +48,7 @@ test('register, calendar and new task on the real database rules',async t=>{
  assert.ok(!names(await reg('MANAGER',{status:'all'})).includes('Delta other firm'),'another firm stays closed');
  const mine=names(await reg('ASSISTANT',{status:'all'}));assert.ok(mine.includes('Alpha work'));assert.ok(!mine.includes('Zeta not on team')&&!mine.includes('Delta other firm'),'an Assistant sees only assigned projects');
  // Views: each count is the list it opens, inside the other filters and inside what the person may see.
- for(const role of ['PARTNER','ASSISTANT'])for(const view of ['current','active','draft','overdue','unassigned','hold','closed','all']){const v=await reg(role,{view});assert.equal(v.total,v.counts[view],role+' '+view);assert.equal(v.items.length,v.total,role+' '+view);}
+ for(const role of ['PARTNER','ASSISTANT'])for(const view of ['current','active','draft','overdue','unassigned','hold','closed','running','paused','schedule_ended','no_schedule','all']){const v=await reg(role,{view});assert.equal(v.total,v.counts[view],role+' '+view);assert.equal(v.items.length,v.total,role+' '+view);}
  assert.equal((await reg('PARTNER',{view:'closed'})).counts.all,6);assert.equal((await reg('ASSISTANT',{view:'all'})).counts.all,mine.length);
  assert.deepEqual((await reg('PARTNER',{search:'nothing like this'})).counts.all,0,'an empty list still has its counts');
  assert.ok(!names(await reg('PARTNER',{staff_id:A})).includes('Beta draft'),'a person filter follows the schedule or the owner');
@@ -70,6 +70,7 @@ test('register, calendar and new task on the real database rules',async t=>{
  await db.exec('set session_replication_role=replica');await tx`update erp_private.tasks set due_at='2099-03-10' where task_id=${plain.task_id}`;await db.exec('set session_replication_role=origin');
  await tx`update erp_private.task_procedures set details=details||'{"statutory_due_on":"2099-03-20"}'::jsonb where task_id=${made.task_id}`;
  const c=await cal('ASSISTANT',{month:'2099-03'});assert.deepEqual(c.items.map(i=>[i.on_day,i.kind]),[['2099-03-10','due'],['2099-03-10','due'],['2099-03-20','statutory']]);assert.equal(c.total,3);assert.equal(c.items[0].late,false);
+ assert.deepEqual(c.views,{all:3,late:0,work:2,statutory:1});assert.deepEqual((await cal('ASSISTANT',{month:'2099-03',view:'statutory'})).items.map(i=>i.kind),['statutory']);const none=await cal('ASSISTANT',{month:'2099-03',view:'late'});assert.deepEqual([none.items,none.total,none.views.all],[[],0,3]);assert.equal((await cal('ASSISTANT',{month:'2099-03',export:true})).file.rows,3);assert.equal((await reg('PARTNER',{view:'running'})).items.every(x=>x.has_schedule&&x.schedule_enabled),true);
  assert.equal((await cal('ASSISTANT2',{month:'2099-03'})).items.length,0);await assert.rejects(()=>cal('ASSISTANT',{scope:'team'}),e=>e.status===403);assert.equal((await cal('MANAGER',{month:'2099-03',scope:'team'})).items.length,3);assert.equal((await cal('SUPERVISOR',{month:'2099-03'})).items.filter(i=>i.kind==='due').length,1,'a reviewer sees what they review');
  await assert.rejects(()=>cal('MANAGER',{month:'2099-13'}),/valid month/);await assert.rejects(()=>cal('INTERN'),e=>e.status===403);
  void [Draft,Closed,Other,NoYear,Hidden];

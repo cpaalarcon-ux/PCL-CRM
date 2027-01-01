@@ -978,7 +978,7 @@ async function action(id:any,p:any){
     return {...context,communication_page:{...result,firm_id:firm,query,register}};
    }
    if(section==='tax_registers'&&p.kind==='tax_case_page'){
-    const page=p.page,query=p.query??'',firm=p.firm_id==null?null:uuid(p.firm_id);
+    const page=p.export===true?0:p.page,query=p.query??'',firm=p.firm_id==null?null:uuid(p.firm_id),list=workList('packs',p,'all',25),kind=p.tax?text(p.tax,40):null;
     const client=p.client_id==null?null:uuid(p.client_id),project=p.project_id==null?null:uuid(p.project_id);
     if(!Number.isInteger(page)||page<0||page>10000||typeof query!=='string'||query.length>150||client&&project)fail(400,'Invalid filing pack page or search.');
     if(off.includes('taxwork.view')||firm&&!access.firm_ids.includes(firm))deny();
@@ -987,8 +987,9 @@ async function action(id:any,p:any){
      const visible=areas.includes('projects')?await readPagedWorkspaceProjects(tx,a,{client,firm,project}):[];
      projects=visible.map((record:any)=>record.project_id);
     }
-    const result=await measureWorkspaceRead(a.category_code,'tax_case_page',()=>readWorkspaceTaxCasePage(tx,{page,query,firm,client,project,projects}));
-    return {...context,tax_case_page:{...result,firm_id:firm,client_id:client,project_id:project,query}};
+    const result=await measureWorkspaceRead(a.category_code,'tax_case_page',()=>readWorkspaceTaxCasePage(tx,{page,query,firm,client,project,projects,view:list.view,sort:list.sort,size:list.size,kind}));
+    if(list.out){const {workListFile}=await import('./work-list-export.ts');return {...context,file:await workListFile(tx,a,'packs',result.rows,['View: '+list.view,kind?'Tax: '+kind:'',query?'Search: '+query:''])};}
+    return {...context,tax_case_page:{...result,view:list.view,sort:list.sort,tax:kind,firm_id:firm,client_id:client,project_id:project,query}};
    }
    if(['lead_registers','people_registers','communications_registers','tax_registers','client_status_register','contact_register','kyc_detail_register'].includes(section)){
     const suite=await measureWorkspaceRead(a.category_code,section,()=>suiteRead(tx,areas,off,{financeRegisters:false,sectionOnly:section}));
