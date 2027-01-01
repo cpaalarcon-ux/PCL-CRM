@@ -5,6 +5,8 @@ import {operationalControlRead} from './operational-control-actions.ts';
 import {retrieveWhatsAppMedia} from './whatsapp-media.mjs';
 import {checkReceivedFile} from './received-file-safety.mjs';
 import {readFinanceInvoicePage} from './finance-invoice-page.ts';
+import {listFilters,EXPORT_LIMIT} from './finance-list-rules.mjs';
+import {financeListFile} from './finance-list-export.ts';
 import {yearEndMonth,yearEndDayFor,YEAR_END_MESSAGE} from './year-end-rules.mjs';
 import JSZip from 'jszip';
 import release from './release.json' with {type:'json'};
@@ -92,8 +94,8 @@ import {workspaceAction} from './workspace-actions.ts';
 import {workbookAction} from './workbook-actions.ts';
 import {importControlAction} from './import-control-actions.ts';
 import {exceptionRegisterAction} from './exception-register-actions.ts';
+import {today,suiteRead,suiteAction,setPdfLib,nextNumber} from './suite-actions.ts';
 import {yearControlAction} from './year-control-actions.ts';
-import {suiteRead,suiteAction,setPdfLib,nextNumber} from './suite-actions.ts';
 import {lettersAction,uploadLetterFile,letterUploadAction,verifyLetter,deliverLetter,openLetterLink} from './letters-actions.ts';
 import * as PDFLib from 'pdf-lib';
 setPdfLib(PDFLib);
@@ -181,7 +183,7 @@ import {clientBatchAction,clientBatchStage} from './client-batch-actions.ts';
 import {onboardingTemplateAction,onboardingTemplateStage} from './onboarding-template-actions.ts';
 import {ownerBatchAction,ownerBatchStage} from './owner-batch-actions.ts';
 import {clientAccountAction} from './client-account-actions.ts';
-import {billingReportAction} from './billing-reports.ts';
+import {billingReportAction,missedBilling} from './billing-reports.ts';
 import {billingFollowUpAction} from './billing-follow-up-actions.ts';
 import {priorReconciliationAction} from './prior-reconciliation-actions.ts';
 import {priorBillingAction,priorBillingStage} from './prior-billing-actions.ts';
@@ -862,24 +864,31 @@ async function action(id:any,p:any){
     }));
     return {...access,commit:release.commit,build:release.build,sections:results};
    }
-   if(section==='finance_registers'&&['invoice_page','invoice_summary'].includes(p.kind)){
+   if(section==='finance_registers'&&['invoice_page','invoice_summary','invoice_export'].includes(p.kind)){
     const page=p.page,query=p.query??'',firm=p.firm_id==null?null:uuid(p.firm_id);
     const client=p.client_id==null?null:uuid(p.client_id),project=p.project_id==null?null:uuid(p.project_id);
     if(client&&project||!Number.isInteger(page)||page<0||page>10000||typeof query!=='string'||query.length>150)fail(400,'Invalid invoice page or search.');
-    if(off.includes('invoice.view')||firm&&!access.firm_ids.includes(firm))deny();
+    const exporting=p.kind==='invoice_export',filters=listFilters('invoices',p.filters);
+    if(off.includes('invoice.view')||exporting&&off.includes('billingreport.export')||firm&&!access.firm_ids.includes(firm))deny();
     const prior=!off.includes('priorbilling.view')&&(await measureWorkspaceRead(a.category_code,'prior_billing_access',()=>tx`select erp_private.prior_billing_reader() ok`,{trace:id.trace}))[0]?.ok===true;
-    const result=await measureWorkspaceRead(a.category_code,'finance_invoice_page',()=>readFinanceInvoicePage(tx,{page,query,firm,client,project,prior,receipts:!off.includes('receipt.view'),credits:!off.includes('creditnote.view'),clientNames:areas.includes('clients')&&!off.includes('client.view'),summaryOnly:p.kind==='invoice_summary'}),{trace:id.trace});
-    return {...context,invoice_page:{...result,firm_id:firm,client_id:client,project_id:project,query}};
+    const result=await measureWorkspaceRead(a.category_code,'finance_invoice_page',()=>readFinanceInvoicePage(tx,{page,query,firm,client,project,prior,receipts:!off.includes('receipt.view'),credits:!off.includes('creditnote.view'),clientNames:areas.includes('clients')&&!off.includes('client.view'),summaryOnly:p.kind==='invoice_summary',filters,...(exporting?{page:0,rowLimit:EXPORT_LIMIT}:{})}),{trace:id.trace});
+    if(exporting)return {...context,file:await financeListFile(tx,a,'invoices',result,filters,{query,client,project,firmName:firm?(await tx`select legal_name from erp_private.firms where firm_id=${firm}`)[0]?.legal_name:''})};
+    return {...context,invoice_page:{...result,firm_id:firm,client_id:client,project_id:project,query,filters}};
    }
-   if(section==='finance_registers'&&p.kind==='finance_page'){
+   if(section==='finance_registers'&&['finance_page','finance_export'].includes(p.kind)){
     const page=p.page,query=p.query??'',firm=p.firm_id==null?null:uuid(p.firm_id),register=p.register;
     const client=p.client_id==null?null:uuid(p.client_id),project=p.project_id==null?null:uuid(p.project_id);
     if(client&&project||typeof register!=='string'||!Object.hasOwn(financeRegisterRights,register)||!Number.isInteger(page)||page<0||page>10000||typeof query!=='string'||query.length>150)fail(400,'Invalid Finance register page or search.');
-    if(off.includes(financeRegisterRights[register])||firm&&!access.firm_ids.includes(firm))deny();
+    const exporting=p.kind==='finance_export',filters=listFilters(register,p.filters);
+    if(off.includes(financeRegisterRights[register])||exporting&&off.includes('billingreport.export')||firm&&!access.firm_ids.includes(firm))deny();
     const previous=['receipts','credit_notes'].includes(register)&&!off.includes('priorbilling.view')&&(await measureWorkspaceRead(a.category_code,'prior_billing_access',()=>tx`select erp_private.prior_billing_reader() ok`,{trace:id.trace}))[0]?.ok===true;
     const names=areas.includes('clients')&&!off.includes('client.view');
-    const result=await measureWorkspaceRead(a.category_code,'finance_register_page',()=>readFinanceRegisterPage(tx,{page,query,firm,client,project,register,previous,names,invoiceReferences:!off.includes('invoice.view')}),{trace:id.trace});
-    return {...context,finance_page:{...result,firm_id:firm,client_id:client,project_id:project,query,register}};
+    // Which running schedules should already have a draft, by the same rule as the recurring invoices report. It reads invoices, so it follows that right.
+    const dueFees=register==='recurring_fees'&&!off.includes('invoice.view')?[...new Set((await missedBilling(tx,{on:today(),from:null,to:null,query:'',firm,client,staff:null,service:null,source:null,settlement:null,bucket:null,overdue:false,previous:false} as any)).map((x:any)=>x.schedule_id as string))]:[];
+    const result=await measureWorkspaceRead(a.category_code,'finance_register_page',()=>readFinanceRegisterPage(tx,{page,query,firm,client,project,register,previous,names,invoiceReferences:!off.includes('invoice.view'),filters,dueFees,...(exporting?{page:0,rowLimit:EXPORT_LIMIT}:{})}),{trace:id.trace});
+    if(exporting)return {...context,file:await financeListFile(tx,a,register,result,filters,{query,client,project,firmName:firm?(await tx`select legal_name from erp_private.firms where firm_id=${firm}`)[0]?.legal_name:''})};
+    if(register==='recurring_fees'&&off.includes('invoice.view'))result.counts.due=null;
+    return {...context,finance_page:{...result,firm_id:firm,client_id:client,project_id:project,query,register,filters}};
    }
    if(section==='finance_registers'){
     const suite=await measureWorkspaceRead(a.category_code,'finance_registers',()=>suiteRead(tx,areas,off,{financeRegisters:true,financeOnly:true}));

@@ -31,9 +31,14 @@ test('invoice pages merge historical records, apply RLS before counting, and kee
    insert into erp_private.prior_billing_documents values (md5('history')::uuid,current_date,'INV%_History',current_date-1,100,'${firm}','${firm}','Invoice');
    insert into erp_private.prior_billing_receipts values (20,current_date,'${firm}','${firm}');
    alter table erp_private.invoices add column net_amount numeric;
+   alter table erp_private.invoices add column recurring_fee_schedule_id uuid,add column lines jsonb not null default '[]';
+   create table erp_private.client_withholdings(prior_doc_id uuid,amount numeric,status text);
+   create table erp_private.prior_billing_adjustments(doc_id uuid,owed_change numeric,kind text);
+   create function erp_private.invoice_withheld(uuid) returns numeric language sql immutable as $$ select 0::numeric $$;
    alter table erp_private.prior_billing_documents add column net_amount numeric;
    update erp_private.invoices set net_amount=80;
    update erp_private.prior_billing_documents set net_amount=80;
+   create function erp_private.firm_allowed(uuid) returns boolean language sql immutable as $$ select $1='${firm}'::uuid $$;
    create role test_finance_reader;
    grant usage on schema erp_private to test_finance_reader;
    grant select on all tables in schema erp_private to test_finance_reader;

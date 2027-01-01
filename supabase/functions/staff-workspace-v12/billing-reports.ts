@@ -2,7 +2,7 @@ import ExcelJS from 'exceljs';
 import {choice,fail,uuid} from './validation.mjs';
 import {day,round,recurringFeePeriods} from './suite-rules.mjs';
 import {today} from './suite-actions.ts';
-import {executiveFileName} from './invoice-pdf.mjs';
+import {listFileName} from './list-file-name.mjs';
 // Every billing report, on screen or in Excel, is one list of rows with typed columns. The file holds every matching row, not the page on screen.
 // Row security decides which invoices, clients and firms a person can see, so an export never holds more than the screens do.
 export const REPORTS:Record<string,string>={invoices:'All client invoices',outstanding:'Outstanding invoices',ageing:'Debtors ageing',balances:'Balances by client',receipts:'Receipts',credit_notes:'Credit notes',
@@ -169,7 +169,7 @@ export async function billingReportAction(tx:any,a:any,p:any):Promise<any>{
  if(p.action==='billing_report_export'){
   const base64=await workbook(r.title,filters,r.columns,r.rows);
   await tx`insert into erp_private.audit_events(actor_auth_id,database_role,table_name,action,record_key,after_values) values(${a.auth_user_id},current_user,'invoices','BILLING_REPORT_EXPORT',${kind},${tx.json({report:kind,rows:r.rows.length,filters})})`;
-  return {file_name:executiveFileName(r.title.toUpperCase(),'','PCL',f.from||f.on,f.to||f.on).replace(/\.pdf$/i,'')+'.xlsx',mime_type:XLSX,base64,rows:r.rows.length};
+  return {file_name:listFileName(r.title,f.from||f.on,f.to||f.on),mime_type:XLSX,base64,rows:r.rows.length};
  }
  const page=p.page??0,size=50;if(!Number.isInteger(page)||page<0||page>10000)fail(400,'Invalid page.');
  return {report:kind,title:r.title,columns:r.columns,rows:r.rows.slice(page*size,(page+1)*size),total:r.rows.length,totals:totalsOf(r.columns,r.rows),filters,page,page_size:size,has_more:(page+1)*size<r.rows.length,as_at:f.on};

@@ -247,7 +247,7 @@ async function loadNow({waitForPresence=false,workspaceModules=[],backendRelease
   ?startLeadPage({page:0,stage:'Inbox',query:'',firmId:firm||null}):null;
  const initialClients=!previous&&route.view==='clients'&&!route.front&&['PARTNER','MANAGER'].includes(landingRoleHint)
   ?startClientPage():null;
- const financePlan=route.front?null:initialFinancePagePlan({previous,financeAccess:landingFinanceAccess,route,tab:requestedTab||suite.tabOf('finance')[0],firmId:firm});
+ const financePlan=route.front||/[#&]list=/.test(location.hash)?null:initialFinancePagePlan({previous,financeAccess:landingFinanceAccess,route,tab:requestedTab||suite.tabOf('finance')[0],firmId:firm});
  const initialFinance=financePlan?startFinanceInvoicePage(financePlan):null;
  const timeRequests=initialTimePageRequests({previous,role:landingRoleHint,route,tab:['My time','My HR'].includes(requestedTab)?null:requestedTab,defaultTab:suite.tabOf('time')[0],firmId:firm,today:today()})
   .filter(payload=>!route.front&&(requestedTab!=='My time'||payload.kind==='timesheet_page')&&(requestedTab!=='My HR'||payload.kind==='people_page'));
@@ -341,17 +341,24 @@ async function readLeadPage({page,stage,query,firmId}){
  if(result.section!=='lead_registers'||!meta||meta.page!==page||meta.page_size!==25||meta.stage!==stage||meta.query!==query||meta.firm_id!==firmId||!Number.isInteger(meta.total)||meta.total<0||typeof meta.has_more!=='boolean'||!meta.counts||!Array.isArray(result.suite?.leads)||result.suite.leads.length>25)throw Error('The lead register did not load. Retry the page.');
  return {...meta,rows:result.suite.leads};
 }
-function startFinanceInvoicePage({page,query,firmId,register='invoices',scope=null}){
+function startFinanceInvoicePage({page,query,firmId,register='invoices',scope=null,filters=null}){
  const invoice=register==='invoices',client=scope?.kind==='client'?scope.id:null,project=scope?.kind==='project'?scope.id:null;
- const read=request({action:'workspace_section',section:'finance_registers',kind:invoice?'invoice_page':'finance_page',register,page,query,firm_id:firmId,client_id:client,project_id:project});
+ const read=request({action:'workspace_section',section:'finance_registers',kind:invoice?'invoice_page':'finance_page',register,page,query,firm_id:firmId,client_id:client,project_id:project,...(filters?{filters}:{})});
  void read.catch(()=>{});
- return {key:financePageRequestKey({page,query,firmId,register,scope}),read};
+ return {key:financePageRequestKey({page,query,firmId,register,scope,filters}),read};
 }
-async function readFinanceInvoicePage({page,query,firmId,register='invoices',scope=null}){
+// The Excel file of a Finance list: every record it matches, under the same access check as the page on screen.
+async function exportFinanceList({query,firmId,register='invoices',scope=null,filters}){
+ const before=data;if(!before||accessBlocked||!canArea('billing_wip'))throw Error('The list is unavailable.');
+ const result=await request({action:'workspace_section',section:'finance_registers',kind:register==='invoices'?'invoice_export':'finance_export',register,page:0,query,firm_id:firmId,client_id:scope?.kind==='client'?scope.id:null,project_id:scope?.kind==='project'?scope.id:null,filters});
+ if(data!==before||accessBlocked||!sameSectionAccess(before,result)||!result.file?.base64)throw Error('The list could not be exported. Try again.');
+ return result.file;
+}
+async function readFinanceInvoicePage({page,query,firmId,register='invoices',scope=null,filters=null}){
  const before=data;
  if(!before||accessBlocked||!canArea('billing_wip'))throw Error('The invoice register is unavailable.');
  const invoice=register==='invoices',client=scope?.kind==='client'?scope.id:null,project=scope?.kind==='project'?scope.id:null;
- const parameters={page,query,firmId,register,scope};
+ const parameters={page,query,firmId,register,scope,filters},size=filters?.size||25;
  const initial=initialFinancePages.get(before);
  initialFinancePages.delete(before);
  // Only consume the exact first page. A different firm, register, search or
@@ -362,9 +369,9 @@ async function readFinanceInvoicePage({page,query,firmId,register='invoices',sco
   lockWorkspaceAccess();throw Error('Workspace access changed.');
  }
  const payload=invoice?result.invoice_page:result.finance_page;
- if(result.section!=='finance_registers'||payload?.page!==page||payload.page_size!==25||payload.query!==query||
+ if(result.section!=='finance_registers'||payload?.page!==page||payload.page_size!==size||payload.query!==query||filters&&payload.filters?.view!==filters.view||
     payload.firm_id!==firmId||payload.client_id!==client||payload.project_id!==project||(!invoice&&payload.register!==register)||!Number.isInteger(payload.total)||payload.total<0||typeof payload.has_more!=='boolean'||
-    !Array.isArray(payload.rows)||payload.rows.length>25||(invoice&&!payload.summary))throw Error('The Finance register did not load. Retry the page.');
+    !Array.isArray(payload.rows)||payload.rows.length>size||(invoice&&!payload.summary))throw Error('The Finance register did not load. Retry the page.');
  return payload;
 }
 async function readTaxCasePage({page,query,firmId,scope}){
@@ -1669,7 +1676,7 @@ async function openKraPage(){
  return true;
 }
 const pressSuite=(name,id='')=>{const b=document.createElement('button');b.type='button';b.hidden=true;b.dataset.suite=name;b.dataset.id=id;document.body.appendChild(b);b.click();b.remove();};
-const suite=createSuiteUI({page:toolPages,openBeforeFiling:(project,ends,tab)=>beforeFiling.open(project,ends,tab).catch(e=>notice(e.message||'The checks could not be loaded.',true)),openKraPage,upload,$,esc,ensureWorkspaceSection,readFinanceInvoicePage,readTaxCasePage,readTaxLocation,saveTaxLocation,readExactFinanceRecord,readCommunicationPage,readPeoplePage,openRecordLink:(kind,id)=>moveWorkspace('#'+new URLSearchParams({[kind]:id})),openMessage:messenger.openMessage,openClientInbox:messenger.openClientInbox,mountClientInbox:messenger.mountClientInbox,openAppsChannels:messenger.openAppsChannels,createFromMessage:messenger.createFromMessage,field,select,form,modal,request,load,notice,shortDate,badge,projectName,staffName,clientName,firmName,today,empty,data:()=>data,firm:()=>firm,filtered,render,openChartAccount:(code,options)=>v6.openCatalog(code,options),openTask:id=>navigateWorkspace('task',id),navigate:(next,tab)=>tab?moveWorkspace('#'+new URLSearchParams({view:next,tab})):navigateWorkspace(next),currentHash:()=>location.hash,goHash:h=>moveWorkspace(h)});
+const suite=createSuiteUI({page:toolPages,openBeforeFiling:(project,ends,tab)=>beforeFiling.open(project,ends,tab).catch(e=>notice(e.message||'The checks could not be loaded.',true)),openKraPage,upload,$,esc,ensureWorkspaceSection,readFinanceInvoicePage,exportFinanceList,readListLocation,saveListLocation,readTaxCasePage,readTaxLocation,saveTaxLocation,readExactFinanceRecord,readCommunicationPage,readPeoplePage,openRecordLink:(kind,id)=>moveWorkspace('#'+new URLSearchParams({[kind]:id})),openMessage:messenger.openMessage,openClientInbox:messenger.openClientInbox,mountClientInbox:messenger.mountClientInbox,openAppsChannels:messenger.openAppsChannels,createFromMessage:messenger.createFromMessage,field,select,form,modal,request,load,notice,shortDate,badge,projectName,staffName,clientName,firmName,today,empty,data:()=>data,firm:()=>firm,filtered,render,openChartAccount:(code,options)=>v6.openCatalog(code,options),openTask:id=>navigateWorkspace('task',id),navigate:(next,tab)=>tab?moveWorkspace('#'+new URLSearchParams({view:next,tab})):navigateWorkspace(next),currentHash:()=>location.hash,goHash:h=>moveWorkspace(h)});
 bindProposals({esc,field,select,options,form,modal,request,load,notice,data:()=>data,currentFirm:()=>firm});
 bindPolicies({esc,form,modal,request,data:()=>data});
 bindDocRequests({esc,form,field,select,modal,request,data:()=>data,notice,shortDate,today,load});
@@ -1818,6 +1825,15 @@ function saveTaxLocation(state){
  }
  const hash='#'+params;
  if(hash!==activeWorkspaceHash){activeWorkspaceHash=hash;writeWorkspaceAddress(hash,true,activeWorkspaceEntry);}
+}
+// The filters of the open Finance list are part of the address, so a refresh or a shared link shows the same list. Search words are left out.
+function readListLocation(){return new URLSearchParams(String(activeWorkspaceHash||location.hash).slice(1)).get('list')||'';}
+function saveListLocation(text){
+ if(!activeWorkspaceHash||view!=='finance'||currentRoute().record||currentRoute().front)return;
+ const params=new URLSearchParams(activeWorkspaceHash.slice(1));
+ if((params.get('list')||'')===text)return;
+ if(text)params.set('list',text);else params.delete('list');
+ activeWorkspaceHash='#'+params;writeWorkspaceAddress(activeWorkspaceHash,true,activeWorkspaceEntry);
 }
 function restoreWorkspaceAddress(){
  const shown=history.state?.[workspaceEntryKey];
