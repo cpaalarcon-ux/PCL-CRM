@@ -29,9 +29,9 @@ export const SECTION_FRONTS=Object.freeze({
   ]},
  audit:{help:{steps:["Complete the client's legal details and year-end.","Stage the prior-year opening TB and set up the client's account mappings.",'Create a statutory-audit project. It then appears under Audit engagements.','Set up the audit file and import the current-year TB for audit mapping.']},
   groups:[['Audit files',[{tab:'register',label:'Audit engagements',text:'Open an audit file and its checks'},{page:'forensic',label:'Forensic files',text:'Restricted files you were added to',flag:'forensic'}]]]},
- time:{help:{steps:['Log time against your own tasks. Submitted time goes to a Manager, and approved time is locked.','Clock in and request leave under My leave and attendance.']},
+ time:{help:{steps:['Log time against your own tasks. Submitted time goes to a Manager, and approved time is locked.','Start work with the button at the top of the page. Ask for a correction or leave under My leave and attendance.']},
   groups:[
-   ['Mine',[{tab:'My time',label:'My time',text:'Log hours and see your week'},{tab:'My HR',label:'My leave and attendance',text:'Clock in, request leave'},{page:'pay',label:'Pay and payroll',text:'Your payslips, P9 cards and payments',right:'firmpay.view'},{tab:'Credentials',label:'Credentials and CPD',text:'Certificates and training hours'}]],
+   ['Mine',[{tab:'My time',label:'My time',text:'Log hours and see your week'},{tab:'My HR',label:'My leave and attendance',text:'Your days, corrections and leave'},{page:'pay',label:'Pay and payroll',text:'Your payslips, P9 cards and payments',right:'firmpay.view'},{tab:'Credentials',label:'Credentials and CPD',text:'Certificates and training hours'}]],
    ['Team',[{tab:'Leave approvals',label:'Leave approvals',text:'Requests waiting for a decision',roles:TOP},{tab:'Team planner',label:'Team planner',text:'Fieldwork and assignments',roles:TOP},{tab:'Staff attendance',label:'Staff attendance',text:'Who is in today',flag:'picker'},{data:{'data-view':'team'},label:'Workload',text:'Open work for each person',roles:LEAD}]],
    ['Checks',[{page:'target',label:'95% register',text:'Minutes per activity before and after the ERP'},{page:'timing',label:'Timing log',text:'How long screens take to open'}]]
   ]},

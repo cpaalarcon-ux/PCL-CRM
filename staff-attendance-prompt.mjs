@@ -60,12 +60,13 @@ export function createAttendancePrompt({request,changed=()=>{},signOut}){
   pick(d,async(v,f)=>{
    if(v.startsWith('skip:')){await request({action:'presence_skip',reason:v.slice(5)});await after();return;}
    if(!again&&p.late&&!String(f.get('reason')||'').trim())throw Error('Give the reason for starting late.');
-   await request({action:'presence_start',location:f.get('location')||null,reason:f.get('reason')||'',resume_task:f.get('resume')==='yes'});await after();
+   if(p.legacy)await request({action:'clock',operation:'in',location:f.get('location'),reason:f.get('reason')||''});
+   else await request({action:'presence_start',location:f.get('location')||null,reason:f.get('reason')||'',resume_task:f.get('resume')==='yes'});await after();
   });
   return true;
  }
  async function finished(){
-  const r=await request({action:'presence_finish'}),d=show('Your day',`${dayHtml(r.day)}<p class="muted">If something is wrong, ask your Manager to correct it. The first entry is kept with the correction.</p>`,[['close','Sign out','primary']],{must:true});
+  const r=await request({action:'presence_finish'}),d=show('Your day',`${dayHtml(r.day)}<p class="muted">If something is wrong, use Ask for a correction. The first entry is kept with the correction.</p>`,[['close','Sign out','primary']],{must:true});
   // The day is closed already. This only signs out, whichever way the window is left.
   d.querySelector('button').type='submit';d.querySelector('form').onsubmit=e=>{e.preventDefault();close();signOut();};
  }
@@ -74,5 +75,13 @@ export function createAttendancePrompt({request,changed=()=>{},signOut}){
   const d=show('Are you coming back today?','<p><b>Step out</b> pauses your task timer and signs you out. Your day stays open until you sign in again.</p><p><b>Finish work</b> ends your day and signs you out. A running task timer stops, so that you can enter the real hours.</p>',[['out','Step out','primary'],['finish','Finish work'],['close','Stay signed in','plain']]);
   pick(d,async v=>{if(v==='finish'){await finished();return;}await request({action:'presence_step_out'});close();signOut();});
  }
- return {ask,leave,close,isOpen:()=>!!box?.open,snooze:ms=>{later=Date.now()+ms;}};
+ // Finish work from the menu: one question, then the summary of the day.
+ // legacy: before the staff notice is in force, as the Clock out button did.
+ function finish(legacy=false){
+  const d=show('Finish work for today?',`<p>This ends your day${legacy?'':' and signs you out'}. A running task timer stops, so that you can enter the real hours. ${legacy?'The day cannot be opened again; a later change is a correction.':'If you come back today, you can start again.'}</p>`,[['finish','Finish work','primary'],['close','Keep working','plain']]);
+  pick(d,async()=>{if(!legacy)return finished();await request({action:'presence_clock_out'});await after();});
+ }
+ // Start work from the header. Before the staff notice is in force the same form records the day the older way.
+ const begin=state=>ask(state?.prompt||{ask:'start',legacy:true,notice_read:true,...state?.start},true);
+ return {ask,begin,leave,finish,close,isOpen:()=>!!box?.open,snooze:ms=>{later=Date.now()+ms;}};
 }

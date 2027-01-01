@@ -3,7 +3,8 @@ import {homeFinanceHtml,homeFinanceAllowed,homeFinanceRequest} from './staff-hom
 import {createWorkspaceAccessMonitor,clearOwnedWorkspaceCaches,showAccessReload,sameAccessContext,reloadFresh,showReleaseBar} from './staff-workspace-access-monitor.mjs';
 import {retryWorkspaceRead,WORKSPACE_READ_TIMEOUTS} from './staff-workspace-read-policy.mjs';
 import {createStaffSession,watchStaffActivity} from './staff-session.mjs?v=20261103-idle-timeout-v1';
-import {createAttendancePrompt} from './staff-attendance-prompt.mjs?v=1&hours=1';
+import {attendanceHub} from './staff-attendance-control.mjs?v=1';
+import {createAttendancePrompt} from './staff-attendance-prompt.mjs?v=1&hours=1&one=1';
 import {pettyCashOnly,PETTY_CASH_PAGE} from './staff-petty-access.mjs?v=1';
 import {topMenuHtml,staffNumberHtml,paintTopMenu,bindTopMenu,closeTopMenu} from './staff-top-menu.mjs';
 import {NESTED_UNDER,nestedLink,WORKSPACE_AREAS,roleCanOpenAreaView,SIDEBAR_SECTIONS,GROUP_COMPLIANCE,AREA_NAMES,moduleLinks,readOpen,writeOpen,toolPageFor,toolPageHash} from './staff-nav.mjs?v=20261211-people-v1&codes=1&tp=1';
@@ -44,7 +45,7 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
  const hiddenUntilOpen=[$('.workspace-search')];
  let messengerModule,messengerContext,messenger;
  let controlOpened=false,controlState={},controlEpoch=0,months=controlMonths();
- let data,workRead,financeRead,financeSummary=null,financeFailed=false,stopWatching,accessTimer,heartbeatTimer,attendance=null,changingFirm=0,opening=false,accessBlocked=false;
+ let data,workRead,financeRead,financeSummary=null,financeFailed=false,stopWatching,accessTimer,heartbeatTimer,attendance=null,attendanceState=null,changingFirm=0,opening=false,accessBlocked=false;
  const session=createStaffSession({storage:localStorage,send,onEnd:message=>{
   clearWorkspaceTiming();
   messengerModule?.releaseGlobalMessenger(messengerContext);
@@ -130,8 +131,18 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
  }
  const attendancePrompt=createAttendancePrompt({request,changed:()=>trackPresence(),signOut:()=>session.end('Signed out.')});
  let guided=false;
+ function paintAttendance(){
+  const hub=$('#presenceHub');if(!hub||!attendanceState||!data.me.allowed_areas.includes('time_hr'))return;
+  const open=hub.querySelector('details')?.open;hub.className='presence-hub';hub.innerHTML=attendanceHub(attendanceState,{attr:'data-landing-attendance',leader:['PARTNER','MANAGER'].includes(data.me.category_code)});if(open)hub.querySelector('details').open=true;
+ }
+ // What the header offers on Home. Lists and reports open in the workspace.
+ async function attendanceStep(step){
+  if(step==='in')attendancePrompt.begin(attendanceState);else if(step==='finish')attendancePrompt.finish(!guided);else if(step==='step')attendancePrompt.leave();
+  else if(['break','meeting','resume'].includes(step))try{await request({action:'presence_state',state:{break:'Break',meeting:'Meeting',resume:'Auto'}[step]});await trackPresence();}catch(error){notice(error.message,true);}
+  else void openSection(['history','ask','fix'].includes(step)?'#view=time&tab=My+HR':'#view=time');
+ }
  async function trackPresence(){
-  if(!opening&&session.active)try{const r=await request({action:'presence_heartbeat'});attendance=r.attendance;guided=!!r.prompt;if(!opening&&session.active)attendancePrompt.ask(r.prompt);}catch{/* Presence can recover on the next heartbeat. */}
+  if(!opening&&session.active)try{const r=await request({action:'presence_heartbeat'});attendance=r.attendance;guided=!!r.prompt;attendanceState=r;if(!opening&&session.active)paintAttendance();if(!opening&&session.active)attendancePrompt.ask(r.prompt);}catch{/* Presence can recover on the next heartbeat. */}
  }
  function paintWorkSummary(failed=false){
   $('#content').innerHTML=paintWork(data.my_work,{pending:!failed&&data.my_work_pending,failed})+(homeFinanceAllowed(data.me)?`<section class="card" id="landingFinance"><h2>Finance register summary</h2>${homeFinanceHtml(financeSummary,financeFailed)}${link('#view=finance','Open Finance &amp; Billing','link')}</section>`:'')+(controlAllowed(data.me)?controlPanel(controlSources(data.me,data.firm_id,months),controlState,months,controlOpened):'');
@@ -281,7 +292,7 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
  notice('');
  const options={capture:true,signal:events.signal};
  document.addEventListener('click',event=>{
-  const control=event.target.closest?.('[data-open-workspace],[data-landing-suite],[data-landing-view],[data-landing-toggle],[data-landing-signout],[data-landing-messenger],[data-landing-work-retry],[data-landing-finance-retry],[data-landing-control-load],#navToggle,#navBackdrop,#areasHome,#sideNav a[aria-current]');
+  const control=event.target.closest?.('[data-open-workspace],[data-landing-suite],[data-landing-view],[data-landing-toggle],[data-landing-signout],[data-landing-messenger],[data-landing-work-retry],[data-landing-finance-retry],[data-landing-control-load],[data-landing-attendance],#navToggle,#navBackdrop,#areasHome,#sideNav a[aria-current]');
   if(!control||event.ctrlKey||event.metaKey||event.shiftKey||event.altKey)return;
   event.preventDefault();
   event.stopImmediatePropagation();
@@ -295,6 +306,7 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
   if(control.hasAttribute('data-landing-finance-retry')){void loadFinanceSummary();return;}
   if(control.hasAttribute('data-landing-work-retry')){void loadWorkSummary();return;}
   if(control.id==='areasHome'||control.matches('#sideNav a[aria-current]')){setNav(false);$('#areasLauncher').scrollIntoView?.();return;}
+  if(control.dataset.landingAttendance){void attendanceStep(control.dataset.landingAttendance);return;}
   if(control.hasAttribute('data-landing-signout')){
    if(guided&&attendance?.clock_in&&!attendance.clock_out)attendancePrompt.leave();
    else if(attendance?.clock_in&&!attendance.clock_out)void openSection('#view=home',true);

@@ -22,7 +22,8 @@ export async function presenceAction(tx:any,a:any,p:any,context:any){
   const own=one(await tx`select * from erp_private.staff_presence where staff_id=${sid}`),attendance=(await tx`select * from erp_private.attendance where staff_id=${sid} and work_date=${when} and deleted_at is null`)[0]||null,timer=(await tx`select * from erp_private.task_timers where staff_id=${sid}`)[0]||null;
   // What to ask at sign-in. Nothing is asked until the staff notice is in force; see 20270424100000_sign_in_attendance.sql.
   const prompt=(await tx`select erp_private.attendance_prompt(${s.session_id}::uuid) p`)[0]?.p||null;
-  return {presence:own,status:presenceLabel(own,attendance),attendance,timer,prompt:prompt?{...prompt,...await lateNow(tx,sid)}:null,server_time:new Date().toISOString()};
+  const start=prompt||!attendance?await lateNow(tx,sid):null;
+  return {presence:own,status:presenceLabel(own,attendance),attendance,timer,prompt:prompt?{...prompt,...start}:null,start,needs_correction:(await tx`select erp_private.attendance_to_fix()::text d`)[0]?.d||null,server_time:new Date().toISOString()};
  }
  if(p.action==='presence_start'){
   const {late}=await lateNow(tx,sid);
