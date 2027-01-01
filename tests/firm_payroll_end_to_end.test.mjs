@@ -90,7 +90,9 @@ test('the firm’s own payroll and consultant fees',async t=>{
  // 7. The firm as a client: a month is run once.
  const C=id(),P=id(),D=id();await quiet(async()=>{await tx`insert into erp_private.clients(client_id,company_name,owner_staff_id,kra_pin) values(${C},'Fictional Firm as client',${actors.mia.staff_id},'P000000009F')`;await tx`insert into erp_private.projects(project_id,client_id,handling_firm_id,project_name,service_code,owner_staff_id) values(${P},${C},${F},'Fictional project','TAX-COMP',${actors.mia.staff_id})`;await tx`insert into erp_private.documents(document_id,client_id,handling_firm_id,project_id,category,file_name,object_key,file_size_bytes,sha256,mime_type,uploaded_by) values(${D},${C},${F},${P},'Working Papers','F.xlsx',${'qa/'+D},100,${'a'.repeat(64)},'application/pdf',${actors.mia.staff_id})`;});
  const clientRun=m=>tx`insert into erp_private.period_imports(import_id,project_id,client_id,document_id,kind,source_type,coverage_mode,starts_on,ends_on,payload,source_hash,status,prepared_by) values(${id()},${P},${C},${D},'Payroll','PAYROLL','PAYROLL_MONTHLY',${`2026-${m}-01`},${`2026-${m}-30`},'{}',${'h'+m},'Draft',${actors.mia.staff_id})`;
+ const note=async()=>(await pay('mia','people',{firm_id:F})).as_client,today=Date.now;assert.equal(await note(),null,'a firm that is also a client gets no note while nothing was run there');
  await assert.rejects(()=>clientRun('11'),/one of our own firms/);await quiet(()=>clientRun('09'));await assert.rejects(()=>start('2026-09'),/client record of this firm/);
+ Date.now=()=>new Date('2026-09-15T09:00:00Z').getTime();assert.equal(await note(),'Fictional Firm as client');Date.now=today;
 
  // 8. P9 cards: from the approved months, released by another person, own card only.
  const EMPTY=['01','02','03','04','05','06','07','08','09','10','12'].map(m=>({month:'2026-'+m,reason:'Paid outside Nexus before the start'}));
