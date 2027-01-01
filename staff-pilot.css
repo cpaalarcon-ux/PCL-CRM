@@ -1181,3 +1181,4 @@ html[data-test-site] :is(.top-brand,.brand,.sidebar-brand strong)::after{content
 .fpay-slip{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:12px 32px;margin:12px 0}.fpay-slip h4{margin:0 0 6px}
 .fpay-facts{display:flex;flex-wrap:wrap;gap:12px 28px;margin:16px 0}.fpay-facts small{display:block}.fpay-facts b{overflow-wrap:anywhere}
 .fpay-pairs>div{display:grid;grid-template-columns:minmax(0,1fr) minmax(90px,150px);gap:8px;margin-bottom:6px}.fpay-questions label{display:grid;gap:4px;margin-bottom:8px}
+.attendance-prompt{width:min(480px,94vw);max-height:92dvh;overflow:auto;border:1px solid var(--line);border-radius:12px;padding:22px;background:var(--paper);color:var(--text)}.attendance-prompt::backdrop{background:#0b3d2e66}.attendance-prompt h2{margin:0 0 12px}.attendance-prompt form{display:grid;gap:12px}.attendance-prompt form p{margin:0}.attendance-prompt label{display:grid;gap:6px}.attendance-prompt [hidden]{display:none}

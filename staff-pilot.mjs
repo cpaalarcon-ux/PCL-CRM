@@ -64,7 +64,7 @@ import {mountClientVault} from './staff-client-vault.mjs?v=20261122-vault-v1';
 import {paintDocRequests,bindDocRequests} from './staff-doc-requests.mjs?v=20261109-dr-v1';
 import {STATUS_WORDS,lifecycleForm,isArchived,clientStatus as lifecycleStatus,heldWorkHtml} from './staff-client-lifecycle.mjs?v=20261109-ptm-v1&rev=20261119-nav&status=20261127-v1';
 import {DEFAULT_QUERY,queryToRequest,toolbar as registerBar,pager as registerPager,rowMeta} from './staff-client-register.mjs?v=20261110-taxrole-v3&status=20261127-v1';
-import {createPresenceUI} from './staff-presence.mjs?v=20261109-hol-v1&bar=1';
+import {createPresenceUI} from './staff-presence.mjs?v=20270101&bar=2';
 import {validateForm,watchForm,applyServerError,summary as fieldSummary} from './staff-field-errors.mjs?v=20261105-check-v1';
 import {setMyWork,loadMyWorkMode} from './staff-my-work.mjs?v=20261121-coa-v1';
 import {renderDashboard,drillHome} from './staff-dashboard.mjs?v=20261119-queue-v1&fold=20261125-v1&approvals=1&calm=1';
