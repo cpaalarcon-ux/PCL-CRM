@@ -1,7 +1,7 @@
 // Compliance & Risk (build 2865). Anyone can raise a concern to the MLRO and is shown only its reference. The MLRO reads and decides restricted reports;
 // every look at them is recorded by the database, and a refused attempt is recorded too. The annual compliance report is a dated obligation per firm.
 // The server and the database enforce every rule again; this file only shows what they allow.
-import {windowPages} from './staff-tool-pages.mjs?v=1';
+import {windowPages} from './staff-tool-pages.mjs?v=1&tp=1';
 export function createComplianceUI(ctx){
  const {esc,field,select,form,modal,request,notice,shortDate,button,area}=ctx,d=()=>ctx.data(),page=ctx.page||windowPages(modal);
  const day=v=>String(v||'').slice(0,10);

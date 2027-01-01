@@ -1,5 +1,5 @@
 import {fail,uuid,text,choice,date} from './validation.mjs';
-import {ANNUAL,HEADS,PILOT_YEAR,PILOT_FROM,filingGate,packReady,pilotFit,planYear,afterSplit,addBack,coveredMonths,manualCsv,marginCheck,monthsOf,notInExport,payrollDue,remittances,settled,steps,strictYear,yearOfIncome} from './prefiling-rules.mjs';
+import {ANNUAL,HEADS,PILOT_YEAR,PILOT_FROM,filingGate,packReady,pilotFit,planLines,planYear,afterSplit,addBack,coveredMonths,manualCsv,marginCheck,monthsOf,notInExport,payrollDue,remittances,settled,steps,strictYear,yearOfIncome} from './prefiling-rules.mjs';
 import {IT2C_ROWS,compareReturn,copySheet} from './it2c-rules.mjs';
 import {annualWarnings,HELD} from './etims-week-rules.mjs';
 import {readExport} from './etims-week-actions.ts';
@@ -11,33 +11,36 @@ import {packPdf} from './annual-pack-pdf.mjs';
 import {digestOf} from './statement-version-rules.mjs';
 // Before filing: the nine checks of one client's year before its income tax return is filed. The page reads the records that are there and says what is still needed.
 // It never files, posts, claims or changes a purchase. The database (20270320100000_before_filing.sql) checks who writes each record.
-const ACTIONS=['prefiling_clients','prefiling_read','prefiling_compare','prefiling_return_compare','prefiling_manual_file','prefiling_note','prefiling_margin_save','prefiling_payment_save','prefiling_payment_decide','prefiling_split_save','prefiling_split_decide','prefiling_pack','prefiling_pack_approve','prefiling_test_start','prefiling_test_result','prefiling_test_review','prefiling_override'];
+const ACTIONS=['prefiling_clients','prefiling_read','prefiling_compare','prefiling_return_compare','prefiling_manual_file','prefiling_note','prefiling_margin_save','prefiling_payment_save','prefiling_payment_decide','prefiling_plan_payment','prefiling_split_save','prefiling_split_decide','prefiling_pack','prefiling_pack_approve','prefiling_test_start','prefiling_test_result','prefiling_test_review','prefiling_override'];
 const today=()=>new Date(Date.now()+3*3600000).toISOString().slice(0,10);
 const day=(v:any)=>v instanceof Date?v.toISOString().slice(0,10):String(v||'').slice(0,10);
 const lead=(a:any)=>['PARTNER','MANAGER'].includes(a.category_code);
 const num=(v:any,label:string)=>{const n=Number(String(v??'').replace(/,/g,''));if(String(v??'').trim()===''||!Number.isFinite(n))fail(400,`Enter ${label} as a number.`);return Math.round(n*100)/100;};
-async function yearOf(tx:any,p:any){
+export async function yearOf(tx:any,p:any){
  const x=(await tx`select p.project_id,p.client_id,c.company_name client_name,c.kra_pin,c.legal_entity_type,c.year_end_month,c.year_end_day from erp_private.projects p join erp_private.clients c using(client_id) where p.project_id=${uuid(p.project_id)} and p.deleted_at is null and erp_private.project_allowed(p.project_id)`)[0];
  if(!x)fail(403,'This client is unavailable to your account.');
  const ends=date(p.ends_on);if(!ends)fail(400,'Choose the financial year.');
  const starts=day((await tx`select erp_private.client_financial_year_start(${ends}::date,${x.year_end_month||12}::int,${x.year_end_day||31}::int)::text s`)[0].s);
  return {...x,starts,ends};
 }
-async function costRows(tx:any,x:any){
+export async function costRows(tx:any,x:any){
  return await tx`select r.row_id,r.revision,r.dataset,r.source_row,r.route,r.account_code,r.narration,r.normalized,r.review_details,v.income_treatment,v.source_revision,v.decision from erp_private.workbook_rows r join erp_private.workbook_batches b using(batch_id) left join erp_private.tax_row_reviews v on v.row_id=r.row_id
   where r.project_id=${x.project_id} and b.archived_at is null and not r.is_split_parent and r.dataset in('Purchases','Expenditure','Non-eTIMS') and b.period_start>=${x.starts}::date and b.period_end<=${x.ends}::date and not erp_private.prior_year_settled(r.row_id) order by r.source_row limit 20001`;
 }
-async function unsupported(tx:any,x:any,rows:any[]){
+export async function unsupported(tx:any,x:any,rows:any[]){
  const bases=new Map((await tx`select basis_code,status,effective_from,effective_to from erp_private.non_etims_bases`).map((b:any)=>[b.basis_code,b])),{check,missing}=await missingFromExport(tx,x.project_id,x.starts,x.ends);
  const split=(await tx`select s.split_id,s.stock_total,s.unsold,s.explanation,s.status,s.decision_note,s.prepared_by,erp_private.staff_name(s.prepared_by) prepared_by_name,erp_private.staff_name(s.decided_by) decided_by_name,d.file_name from erp_private.stock_addback_splits s join erp_private.documents d using(document_id) where s.project_id=${x.project_id} and s.ends_on=${x.ends}::date order by s.prepared_at desc limit 1`)[0]||null;
  return {check,missing,split,addback:afterSplit(addBack(rows,bases,missing),split) as any};
 }
-const exportsOf=(tx:any,x:any)=>tx`select distinct on(r.document_id) r.run_id,r.document_id,d.file_name,r.file_from::text,r.file_to::text,r.counts,r.period_type,r.uploaded_at from erp_private.etims_week_runs r join erp_private.documents d using(document_id) where r.project_id=${x.project_id} and d.deleted_at is null and d.archived_at is null and r.file_from<=${x.ends}::date and r.file_to>=${x.starts}::date order by r.document_id,r.uploaded_at desc`;
-async function payments(tx:any,x:any){
+export const exportsOf=(tx:any,x:any)=>tx`select distinct on(r.document_id) r.run_id,r.document_id,d.file_name,r.file_from::text,r.file_to::text,r.counts,r.period_type,r.uploaded_at from erp_private.etims_week_runs r join erp_private.documents d using(document_id) where r.project_id=${x.project_id} and d.deleted_at is null and d.archived_at is null and r.file_from<=${x.ends}::date and r.file_to>=${x.starts}::date order by r.document_id,r.uploaded_at desc`;
+export async function payments(tx:any,x:any){
  const pays=await tx`select to_char(i.starts_on,'YYYY-MM') "month",i.payload->'totals' totals,coalesce(jsonb_array_length(i.payload->'casual'->'warnings'),0)::int casual,coalesce((i.payload->'casual'->>'count')::int,0) casuals from erp_private.period_imports i where i.project_id=${x.project_id} and i.kind='Payroll' and i.status='Confirmed' and i.starts_on between ${x.starts}::date and ${x.ends}::date order by i.starts_on`;
  const by=new Map<string,any>();for(const r of pays){const due:any=payrollDue(r.totals),m=by.get(r.month)||{month:r.month,due:{paye:0,nssf:0,shif:0,ahl:0,nita:0},casual:0,casuals:0};for(const [h] of HEADS as any)m.due[h]=Math.round((m.due[h]+due[h])*100)/100;m.casual+=r.casual;m.casuals+=r.casuals;by.set(r.month,m);}
  const records=await tx`select distinct on(month,head) payment_id,month::text,head,due,paid,document_id,reference,reason,worker_share,worker_share_basis,status,prepared_by,erp_private.staff_name(prepared_by) prepared_by_name,erp_private.staff_name(decided_by) decided_by_name,decision_note from erp_private.payroll_payments where project_id=${x.project_id} and month between ${x.starts}::date and ${x.ends}::date order by month,head,prepared_at desc`;
- return {months:[...by.values()],rows:remittances([...by.values()],records) as any[]};
+ // The dated amounts of a payment plan (from January 2027) and what was paid under it.
+ const ids=tx.array(records.map((r:any)=>r.payment_id)),lines=await tx`select payment_id,due_on::text,amount::float8 from erp_private.payroll_plan_lines where payment_id=any(${ids}::uuid[]) order by due_on`,paid=await tx`select payment_id,paid_on::text,amount::float8,reference from erp_private.payroll_plan_payments where payment_id=any(${ids}::uuid[]) order by paid_on,added_at`;
+ const plans=new Map(records.map((r:any)=>[r.payment_id,{lines:lines.filter((l:any)=>l.payment_id===r.payment_id),paid:paid.filter((l:any)=>l.payment_id===r.payment_id)}]));
+ return {months:[...by.values()],rows:remittances([...by.values()],records,plans,today()) as any[]};
 }
 async function readYear(tx:any,a:any,x:any){
  const months=monthsOf(x.starts,x.ends),year=(await tx`select erp_private.etims_year(${x.project_id}::uuid,${x.starts}::date,${x.ends}::date) y`)[0].y,rows=await costRows(tx,x);if(rows.length>20000)fail(400,'This year has more than 20,000 cost lines.');
@@ -134,7 +137,15 @@ export async function prefilingAction(tx:any,a:any,p:any,storage:any,pdfLib?:()=
   // NSSF or SHIF applied to a month that was already paid in full: the client bears the worker's share, unless a Manager writes another basis with its evidence.
   const share=choice(p.worker_share||'Client',['Client','Other']),shareBasis=share==='Other'?text(p.worker_share_basis||'',1000,false).trim():null;
   if(share==='Other'&&!lead(a))fail(403,'A Manager or Partner records another basis for the worker\u2019s share.');if(share==='Other'&&((shareBasis||'').length<10||!doc))fail(400,'Another basis for the worker\u2019s share needs a reason (at least 10 characters) and a document.');
-  const [r]=await tx`insert into erp_private.payroll_payments(project_id,month,head,due,paid,document_id,reference,reason,worker_share,worker_share_basis,status,prepared_by) values(${x.project_id},${month+'-01'},${head},${row.due},${paid},${doc},${reference},${reason},${share},${shareBasis},'Paid',${a.staff_id}) returning status`;return {ok:true,status:r.status};
+  // From January 2027 a shortfall goes to a Partner with the dates on which it will be paid.
+  const plan=planLines(p.plan,Math.round((row.due-paid)*100)/100,today());if(plan.length&&!planYear(month))fail(400,'A payment plan is for payroll months from January 2027.');
+  const [r]=await tx`insert into erp_private.payroll_payments(project_id,month,head,due,paid,document_id,reference,reason,worker_share,worker_share_basis,status,prepared_by) values(${x.project_id},${month+'-01'},${head},${row.due},${paid},${doc},${reference},${reason},${share},${shareBasis},'Paid',${a.staff_id}) returning payment_id,status`;
+  for(const l of plan)await tx`insert into erp_private.payroll_plan_lines(payment_id,project_id,due_on,amount,added_by) values(${r.payment_id},${x.project_id},${l.due_on},${l.amount},${a.staff_id})`;return {ok:true,status:r.status};
+ }
+ if(p.action==='prefiling_plan_payment'){
+  const row=(await payments(tx,x)).rows.find(r=>r.record?.payment_id===p.payment_id);if(!row||row.record.status!=='Approved'||!row.plan?.lines.length)fail(400,'No approved payment plan is recorded for this deduction.');
+  const amount=num(p.amount,'the amount paid'),on=date(p.paid_on),reference=text(p.reference||'',300,false).trim();if(amount<=0||amount>row.shortfall)fail(400,`Enter an amount up to ${row.shortfall}, which is still owed.`);if(!on||on>today())fail(400,'Enter the date of the payment.');if(reference.length<3)fail(400,'Write the PRN or receipt number.');
+  await tx`insert into erp_private.payroll_plan_payments(payment_id,project_id,paid_on,amount,reference,document_id,added_by) values(${row.record.payment_id},${x.project_id},${on},${amount},${reference},${p.document_id?uuid(p.document_id):null},${a.staff_id})`;return {ok:true};
  }
  if(p.action==='prefiling_split_save'){
   const u=await unsupported(tx,x,await costRows(tx,x)),unsold=num(p.unsold,'the cost of the stock still held'),why=text(p.explanation||'',2000,false).trim();if(!u.addback.stock_total)fail(400,'No stock of this year is without eTIMS support.');

@@ -1,6 +1,6 @@
 // People & Time, Pay and payroll (30 Dec 2026): each person's own payslips, P9 cards and consultant payments, and, for the few people
 // a Partner named, the firm's own payroll and consultant fees. The server decides everything; tabs a person may not use are not drawn.
-import {windowPages} from './staff-tool-pages.mjs?v=1';
+import {windowPages} from './staff-tool-pages.mjs?v=1&tp=1';
 import {pageTabs} from './staff-page-frame.mjs?v=20261227-r3';
 const MONTHS=['January','February','March','April','May','June','July','August','September','October','November','December'];
 export const monthName=k=>`${MONTHS[Number(String(k).slice(5,7))-1]||''} ${String(k).slice(0,4)}`;
@@ -21,7 +21,7 @@ export function createFirmPayUI({ctx,button,table,area,check,files:save=saveFile
  // ask: one short form and one action, then the page is read again.
  const ask=(title,body,label,payload,success,then)=>modal(title,`<form id="editForm" class="form-grid">${body}<button type="submit" class="primary full">${esc(label)}</button></form>`,async f=>request(await payload(f)),async r=>{if(then)await then(r);await again();},{refreshWorkspace:false,successMessage:success,backLabel:'Close'});
  const tools={ctx,button,table,area,check,kes,num,ask,again:()=>again(),firm:()=>here(),show:id=>{record=id||'';},get:async p=>save((await request(p)).files)};
- const module=async()=>['fees'].includes(tab)?fees??=(await import('./staff-firm-pay-fees.mjs?v=1')).createFirmFeesUI(tools):work??=(await import('./staff-firm-pay-work.mjs?v=1')).createFirmPayWorkUI(tools);
+ const module=async()=>['fees'].includes(tab)?fees??=(await import('./staff-firm-pay-fees.mjs?v=1&tp=1')).createFirmFeesUI(tools):work??=(await import('./staff-firm-pay-work.mjs?v=1&tp=1')).createFirmPayWorkUI(tools);
 
  function mine(){
   const {slips,p9,fees:paid}=home.own,name=id=>esc(home.firms.find(f=>f.firm_id===id)?.name||''),part=(title,rows)=>rows?`<h2>${title}</h2>${rows}`:'';

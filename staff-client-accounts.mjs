@@ -1,6 +1,6 @@
 // Client accounts: what each client owes each firm, money received, tax withheld, and requests a Partner decides.
 // The server repeats every check; this file only helps the person fill the forms in.
-import {listFrame} from './staff-section-front.mjs?v=20261229-refs';
+import {listFrame} from './staff-section-front.mjs?v=20261229-refs&tp=1';
 const round=n=>Math.round((Number(n)+Number.EPSILON)*100)/100;
 export const METHODS=['Cash','M-Pesa','Bank','Cheque','Card','Other'];
 export const EVIDENCE=['M-Pesa reference','Cheque number','Bank transfer reference','Cash receipt number','Upload document'];

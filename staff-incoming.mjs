@@ -1,7 +1,7 @@
 // Step 8: Incoming Review and linked documents (the internal side). The rules live in the database
 // (20261109265000_incoming_review.sql) and the server (incoming-actions.ts); this file draws the screens and sends the requests.
 // Live WhatsApp and mailbox connections need outside accounts and are not part of this step: staff log a received file by hand.
-import {windowPages} from './staff-tool-pages.mjs?v=1';
+import {windowPages} from './staff-tool-pages.mjs?v=1&tp=1';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const day=v=>v?String(v).slice(0,10):'';
 export const SOURCES=['WhatsApp','Email','Hand delivered','Post or courier'];

@@ -1,6 +1,6 @@
 // Clients, Contacts (30 Dec 2026): client contacts, the contacts of leads and the firm's third-party contacts in one list.
 // Each contact stays where it is kept. The server and the database decide which of them a person sees.
-import {windowPages} from './staff-tool-pages.mjs?v=1';
+import {windowPages} from './staff-tool-pages.mjs?v=1&tp=1';
 const VIEWS=[['all','All authorised'],['client','Client contacts'],['lead','Prospective clients'],['third','Third-party contacts'],['review','To review'],['archived','Archived']];
 const SOURCE={client:'Client',lead:'Prospective client',third:'Third party'};
 export const CONTACT_ROLES=['Decision Maker','Influencer','Billing Contact','Day-to-Day Contact'];
