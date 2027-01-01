@@ -1,3 +1,4 @@
+import {workList} from './work-list-rules.mjs';
 import {fail,uuid,text,revision,choice} from './validation.mjs';
 import {logPayrollRead} from './payroll-access-log.ts';
 import {buildP9,p9Csv,p9FileName,p9PdfName,P9_COLUMNS,P9_LAYOUT,p9DueOn} from './p9-rules.mjs';
@@ -44,25 +45,31 @@ async function build(tx:any,cid:string,year:number,empty:any[]){
 }
 const shown=(card:any)=>({pin:card.pin,name:card.name,surname:card.surname,other_names:card.other_names,months_on_payroll:card.months_on_payroll,totals:Object.fromEntries(Object.entries(card.totals).map(([k,v])=>[k,money(v as number)])),rows:card.rows.map((r:any)=>r&&Object.fromEntries(P9_COLUMNS.map(([l])=>[l,r[l]===null?null:money(r[l])])))});
 
-async function overview(tx:any,p:any){
- const year=yearOf(p.year),size=25,page=Number.isInteger(p.page)&&p.page>=0&&p.page<400?p.page:0,query=text(p.query||'',120,false).toLowerCase(),only=p.project_id?one(await tx`select client_id from erp_private.projects where project_id=${uuid(p.project_id)} and deleted_at is null`).client_id:p.client_id?uuid(p.client_id):null,from=year+'-01-01',to=year+'-12-31';
- const rows=await tx`with payers as(select client_id from erp_private.client_payroll_people union select client_id from erp_private.period_imports where kind='Payroll' and status not in('Discarded','Superseded') union select client_id from erp_private.client_payroll_returns),
-   page as(select c.client_id,c.company_name,c.kra_pin,count(*) over()::int total from payers join erp_private.clients c using(client_id) where (${only}::uuid is null or c.client_id=${only}::uuid) and (${query}='' or strpos(lower(c.company_name),${query})>0) order by lower(c.company_name),c.client_id limit ${size} offset ${page*size})
-  select page.*,pr.project_id,pr.project_name,
-   (select count(*)::int from erp_private.client_payroll_people q where q.client_id=page.client_id and q.status='Active') people,
-   (select count(*)::int from erp_private.client_payroll_people q where q.client_id=page.client_id and q.status='Active' and q.kra_pin is null) people_without_pin,
-   coalesce((select jsonb_object_agg(m.month,m.status) from(select distinct on(to_char(i.starts_on,'YYYY-MM')) to_char(i.starts_on,'YYYY-MM') as month,i.status from erp_private.period_imports i where i.client_id=page.client_id and i.kind='Payroll' and i.status not in('Discarded','Superseded') and i.starts_on between ${from}::date and ${to}::date order by to_char(i.starts_on,'YYYY-MM'),array_position(array['Confirmed','Submitted','Draft','Returned'],i.status)) m),'{}'::jsonb) months,
-   (select jsonb_build_object('set_id',s.set_id,'status',s.status,'version',s.version) from erp_private.p9_sets s where s.client_id=page.client_id and s.tax_year=${year} order by (s.status='In review') desc,(s.status='Released') desc,s.prepared_at desc limit 1) p9
-  from page left join lateral(select q.project_id,q.project_name from erp_private.projects q where q.client_id=page.client_id and q.deleted_at is null and q.status<>'Archived' order by (q.project_id=${p.project_id?uuid(p.project_id):null}::uuid) desc nulls last,(q.project_id=(select i.project_id from erp_private.period_imports i where i.client_id=page.client_id and i.kind='Payroll' order by i.starts_on desc limit 1)) desc nulls last,(q.service_code='TAX-COMP') desc,q.created_at desc limit 1) pr on true
-  order by lower(page.company_name),page.client_id`;
- return {year,page,page_size:size,total:rows[0]?.total||0,rows:rows.map(({total,...x}:any)=>x)};
+const MONTH_WORDS:any={Confirmed:'Confirmed',Submitted:'Waiting for a check',Draft:'Draft',Returned:'Returned'};
+async function overview(tx:any,a:any,p:any){
+ const q=workList('payroll',p,'all',25),year=yearOf(p.year),size=q.size,page=!q.out&&Number.isInteger(p.page)&&p.page>=0&&p.page<400?p.page:0,query=text(p.query||'',120,false).toLowerCase(),only=p.project_id?one(await tx`select client_id from erp_private.projects where project_id=${uuid(p.project_id)} and deleted_at is null`).client_id:p.client_id?uuid(p.client_id):null,from=year+'-01-01',to=year+'-12-31';
+ const [found]=await tx`with payers as(select client_id from erp_private.client_payroll_people union select client_id from erp_private.period_imports where kind='Payroll' and status not in('Discarded','Superseded') union select client_id from erp_private.client_payroll_returns),
+   facts as materialized(select c.client_id,c.company_name,c.kra_pin,
+    (select count(*)::int from erp_private.client_payroll_people q where q.client_id=c.client_id and q.status='Active') people,
+    (select count(*)::int from erp_private.client_payroll_people q where q.client_id=c.client_id and q.status='Active' and q.kra_pin is null) people_without_pin,
+    coalesce((select jsonb_object_agg(m.month,m.status) from(select distinct on(to_char(i.starts_on,'YYYY-MM')) to_char(i.starts_on,'YYYY-MM') as month,i.status from erp_private.period_imports i where i.client_id=c.client_id and i.kind='Payroll' and i.status not in('Discarded','Superseded') and i.starts_on between ${from}::date and ${to}::date order by to_char(i.starts_on,'YYYY-MM'),array_position(array['Confirmed','Submitted','Draft','Returned'],i.status)) m),'{}'::jsonb) months,
+    (select jsonb_build_object('set_id',s.set_id,'status',s.status,'version',s.version) from erp_private.p9_sets s where s.client_id=c.client_id and s.tax_year=${year} order by (s.status='In review') desc,(s.status='Released') desc,s.prepared_at desc limit 1) p9
+    from payers join erp_private.clients c using(client_id) where (${only}::uuid is null or c.client_id=${only}::uuid) and (${query}='' or strpos(lower(c.company_name),${query})>0)),
+   marked as(select f.*,exists(select 1 from jsonb_each_text(f.months) x where x.value='Submitted') waiting,exists(select 1 from jsonb_each_text(f.months) x where x.value='Returned') returned,(f.people_without_pin>0 or f.kra_pin is null) no_pin,coalesce(f.p9->>'status','')='In review' p9_review,coalesce(f.p9->>'status','')<>'Released' p9_open from facts f),
+   shown as(select * from marked where case ${q.view}::text when 'waiting' then waiting when 'returned' then returned when 'no_pin' then no_pin when 'p9_review' then p9_review when 'p9_open' then p9_open else true end),
+   page as(select client_id,company_name,kra_pin,people,people_without_pin,months,p9,row_number() over(order by case ${q.sort}::text when 'people' then people when 'pins' then people_without_pin end desc,lower(company_name),client_id) at from shown order by at limit ${size} offset ${page*size})
+  select (select count(*)::int from shown) total,
+   (select jsonb_build_object('all',count(*),'waiting',count(*) filter(where waiting),'returned',count(*) filter(where returned),'no_pin',count(*) filter(where no_pin),'p9_review',count(*) filter(where p9_review),'p9_open',count(*) filter(where p9_open)) from marked) views,
+   coalesce((select jsonb_agg(to_jsonb(x)-'at'||jsonb_build_object('project_id',pr.project_id,'project_name',pr.project_name) order by x.at) from page x left join lateral(select q.project_id,q.project_name from erp_private.projects q where q.client_id=x.client_id and q.deleted_at is null and q.status<>'Archived' order by (q.project_id=${p.project_id?uuid(p.project_id):null}::uuid) desc nulls last,(q.project_id=(select i.project_id from erp_private.period_imports i where i.client_id=x.client_id and i.kind='Payroll' order by i.starts_on desc limit 1)) desc nulls last,(q.service_code='TAX-COMP') desc,q.created_at desc limit 1) pr on true),'[]'::jsonb) rows`;
+ if(q.out){const {workListFile}=await import('./work-list-export.ts');return {file:await workListFile(tx,a,'payroll',found.rows.map((r:any)=>({...r,...Object.fromEntries(Array.from({length:12},(_,i)=>['m'+(i+1),MONTH_WORDS[r.months[`${year}-${String(i+1).padStart(2,'0')}`]]||''])),p9_status:r.p9?(r.p9.status==='In review'?'Waiting for a check':r.p9.status):'Not prepared'})),['Year: '+year,'View: '+q.view.replaceAll('_',' '),query?'Search: '+p.query:''])};}
+ return {year,page,page_size:size,total:found.total,views:found.views,view:q.view,sort:q.sort,rows:found.rows};
 }
 
 // pdf() gives pdf-lib, so the rules can be tested without the edge runtime.
 export async function p9Action(tx:any,a:any,p:any,pdf:()=>any=()=>fail(500,'The PDF writer is not available.')):Promise<any>{
  if(!ACTIONS.includes(p.action))return undefined;
  if(!['PARTNER','MANAGER','SUPERVISOR','ASSISTANT'].includes(a.category_code))fail(403,'Payroll and tax deduction cards are prepared by staff with client access.');
- if(p.action==='statutory_file_payroll_overview')return overview(tx,p);
+ if(p.action==='statutory_file_payroll_overview')return overview(tx,a,p);
  const isLead=LEADERS.includes(a.category_code);
  // Everything about one kept set starts from the set, so a set of another client can never be reached through a project of this one.
  const loadSet=async(lock=false)=>{const s=one(lock?await tx`select * from erp_private.p9_sets where set_id=${uuid(p.set_id)} for update`:await tx`select * from erp_private.p9_sets where set_id=${uuid(p.set_id)}`);if(lock&&String(s.revision)!==revision(p.revision))fail(409,'These cards changed. Refresh first.');return s;};

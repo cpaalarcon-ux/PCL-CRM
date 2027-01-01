@@ -51,6 +51,7 @@ test("search, calendar, payroll access log and the 95% register",async t=>{
  assert.equal(cal.month,month);assert.ok(cal.count>=2);
  const all=cal.days.flatMap(d=>d.items);
  assert.ok(all.some(e=>e.kind==='task'&&e.date===day10&&e.project_id===P));assert.ok(all.some(e=>e.kind==='kra_suggested'&&e.date===month+'-20'&&/not confirmed/i.test(e.status)));
+ const due=await act('ASSISTANT',{action:'calendar_read',kind:'tax',month,view:'unconfirmed'});assert.deepEqual([due.count,due.views.unconfirmed,due.views.payment],[1,1,0]);assert.ok(due.views.all>=1);assert.equal((await act('ASSISTANT',{action:'calendar_read',kind:'tax',month,view:'unconfirmed',export:true})).file.rows,1);assert.equal((await act('ASSISTANT',{action:'calendar_read',kind:'tax',month,view:'payment'})).count,0);
  await tx`update erp_private.tasks set status='Completed' where task_id=${T}`;
  assert.ok(!(await act('ASSISTANT',{action:'calendar_read',month})).days.flatMap(d=>d.items).some(e=>e.kind==='task'),'a finished task is not shown as due');
  await assert.rejects(()=>act('ASSISTANT',{action:'calendar_read',month:'2026-13'}),/YYYY-MM/);

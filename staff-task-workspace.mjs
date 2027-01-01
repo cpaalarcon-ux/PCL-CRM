@@ -1,11 +1,11 @@
 // Navigation and presentation use only the authenticated workspace's scoped records.
 import {stageLabel} from './staff-procedure-stage.mjs';
-import {safeReturnHash} from './staff-return-state.mjs?v=20261119-nav-v1';
+import {safeReturnHash} from './staff-return-state.mjs?v=20261119-nav-v1&tp=1';
 import {workspaceHeader} from './staff-workspace-header.mjs?v=20261119-nav-v1';
 import {pageFrame} from './staff-page-frame.mjs?v=20261227-r3';
-import {readToolPage} from './staff-nav.mjs?v=20261211-people-v1&codes=1';
+import {readToolPage} from './staff-nav.mjs?v=20261211-people-v1&codes=1&tp=1';
 import {readWorkspaceScope} from './staff-workspace-navigation.mjs?v=20261125-v1&tax=1';
-import {isComplianceTask} from './staff-internal-codes.mjs?v=20261214-v1';
+import {isComplianceTask} from './staff-internal-codes.mjs?v=20261214-v1&tp=1';
 export function workspaceRoute(hash){
  const p=new URLSearchParams(String(hash||'').replace(/^#/,''));
  const returnTo=safeReturnHash(p.get('returnTo')?'#'+p.get('returnTo'):''),back=returnTo?{returnTo}:{};

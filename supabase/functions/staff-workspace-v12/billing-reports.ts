@@ -2,7 +2,7 @@ import ExcelJS from 'exceljs';
 import {choice,fail,uuid} from './validation.mjs';
 import {day,round,recurringFeePeriods} from './suite-rules.mjs';
 import {today} from './suite-actions.ts';
-import {executiveFileName} from './invoice-pdf.mjs';
+import {listFileName} from './list-file-name.mjs';
 // Every billing report, on screen or in Excel, is one list of rows with typed columns. The file holds every matching row, not the page on screen.
 // Row security decides which invoices, clients and firms a person can see, so an export never holds more than the screens do.
 export const REPORTS:Record<string,string>={invoices:'All client invoices',outstanding:'Outstanding invoices',ageing:'Debtors ageing',balances:'Balances by client',receipts:'Receipts',credit_notes:'Credit notes',
@@ -144,9 +144,9 @@ export async function filterWords(tx:any,f:Filters,dated=true){
  return out;
 }
 const letters=(n:number):string=>n>26?letters(Math.floor((n-1)/26))+String.fromCharCode(65+(n-1)%26):String.fromCharCode(64+n);
-export async function workbook(title:string,notes:string[],columns:Column[],rows:any[],foot:any[][]=[]){
+export async function workbook(title:string,notes:string[],columns:Column[],rows:any[],foot:any[][]=[],currency='KES · '){
  const book=new ExcelJS.Workbook(),sheet=book.addWorksheet(title.slice(0,31).replace(/[\\/*?:[\]]/g,' ')),head=5;
- sheet.addRow([title]);sheet.addRow([notes.join(' · ')]);sheet.addRow([`${rows.length} row${rows.length===1?'':'s'} · KES · prepared ${today()}`]);sheet.addRow([]);sheet.addRow(columns.map(c=>c.label));
+ sheet.addRow([title]);sheet.addRow([notes.join(' · ')]);sheet.addRow([`${rows.length} row${rows.length===1?'':'s'} · ${currency}prepared ${today()}`]);sheet.addRow([]);sheet.addRow(columns.map(c=>c.label));
  // A real date and a real number, so Excel can sort, filter and add them.
  const cell=(c:Column,v:any)=>v===null||v===undefined||v===''?null:c.type==='date'?new Date(String(v).slice(0,10)+'T00:00:00Z'):c.type?Number(v):String(v);
  for(const r of rows)sheet.addRow(columns.map(c=>cell(c,r[c.key])));
@@ -169,7 +169,7 @@ export async function billingReportAction(tx:any,a:any,p:any):Promise<any>{
  if(p.action==='billing_report_export'){
   const base64=await workbook(r.title,filters,r.columns,r.rows);
   await tx`insert into erp_private.audit_events(actor_auth_id,database_role,table_name,action,record_key,after_values) values(${a.auth_user_id},current_user,'invoices','BILLING_REPORT_EXPORT',${kind},${tx.json({report:kind,rows:r.rows.length,filters})})`;
-  return {file_name:executiveFileName(r.title.toUpperCase(),'','PCL',f.from||f.on,f.to||f.on).replace(/\.pdf$/i,'')+'.xlsx',mime_type:XLSX,base64,rows:r.rows.length};
+  return {file_name:listFileName(r.title,f.from||f.on,f.to||f.on),mime_type:XLSX,base64,rows:r.rows.length};
  }
  const page=p.page??0,size=50;if(!Number.isInteger(page)||page<0||page>10000)fail(400,'Invalid page.');
  return {report:kind,title:r.title,columns:r.columns,rows:r.rows.slice(page*size,(page+1)*size),total:r.rows.length,totals:totalsOf(r.columns,r.rows),filters,page,page_size:size,has_more:(page+1)*size<r.rows.length,as_at:f.on};

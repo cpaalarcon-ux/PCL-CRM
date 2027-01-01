@@ -8,4 +8,4 @@ export function initialTimePageRequests({previous,role,route,tab,defaultTab,firm
   {action:'workspace_section',section:'people_registers',kind:'people_page',page:0,register:'own_leave'}
  ];
 }
-export const timePageRequestKey=p=>JSON.stringify([p.section,p.kind,p.page,p.week??null,p.firm_id??null,p.approvals??null,p.register??null]);
+export const timePageRequestKey=p=>JSON.stringify([p.section,p.kind,p.page,p.week??null,p.firm_id??null,p.approvals??null,p.register??null,...['view:all','sort:newest','size:25','staff_id:','from:','to:'].map(x=>{const [k,plain]=x.split(':');return String(p[k]??plain)===plain?null:p[k];})]);

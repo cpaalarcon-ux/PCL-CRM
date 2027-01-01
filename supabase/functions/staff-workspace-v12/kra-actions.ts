@@ -1,4 +1,6 @@
 import {fail,text,uuid,choice,date,revision} from './validation.mjs';
+import {workList} from './work-list-rules.mjs';
+import {staffTags} from './project-register-actions.ts';
 
 // Step 7: the KRA notice log, its document requests, the verification task and the non-compliance flags.
 // The database repeats every rule below (see 20261109264000_kra_notices.sql); these checks give friendly messages and keep the order of writes.
@@ -55,7 +57,9 @@ export async function kraAction(tx:any,a:any,p:any):Promise<any>{
 
  if(p.action==='kra_list'){
   const status=p.status?choice(p.status,STATUSES):null,client=p.client_id?uuid(p.client_id):null;
-  const cases=await tx`select c.case_id,c.client_id,cl.company_name as client_name,c.handling_firm_id,c.notice_reference,c.notice_type,c.tax_head,c.period_start,c.period_end,c.notice_date,c.received_on,c.deadline_date,
+  // The views count inside the search and the tax; each is a way to look at the same notices.
+  const q=workList('kra',p,'all',50),search=text(p.search||'',140,false),head=p.tax_head?choice(p.tax_head,HEADS):null;
+  const rows=await tx`with every as materialized (select c.case_id,c.client_id,cl.company_name as client_name,c.handling_firm_id,c.notice_reference,c.notice_type,c.tax_head,c.period_start,c.period_end,c.notice_date,c.received_on,c.deadline_date,
     c.status,c.responded_on,c.project_id,pr.project_name,c.verification_task_id,c.task_owner_id,c.task_due_on,c.task_urgent,c.task_basis,c.revision,
     (c.deadline_date-(now() at time zone 'Africa/Nairobi')::date) as days_left,
     t.status as task_status,t.assigned_to as task_assignee,
@@ -67,9 +71,19 @@ export async function kraAction(tx:any,a:any,p:any):Promise<any>{
    from erp_private.kra_cases c join erp_private.clients cl on cl.client_id=c.client_id
     left join erp_private.projects pr on pr.project_id=c.project_id left join erp_private.tasks t on t.task_id=c.verification_task_id
    where (${status}::text is null or c.status=${status}) and (${client}::uuid is null or c.client_id=${client})
-   order by (c.status='Open') desc,(c.status='Responded') desc,c.deadline_date,c.notice_reference limit 300`;
+     and (${head}::text is null or c.tax_head=${head}) and (${search}='' or strpos(lower(concat_ws(' ',cl.company_name,c.notice_reference,c.notice_type,c.tax_head)),lower(${search}))>0)),
+    counted as (select count(*)::int "all",count(*) filter(where status='Open')::int open,count(*) filter(where status='Open' and days_left<0)::int overdue,count(*) filter(where status='Open' and days_left between 0 and 7)::int week,count(*) filter(where open_flags<>'')::int flagged,count(*) filter(where status='Open' and missing_requests>0)::int missing,
+     count(*) filter(where status='Responded')::int responded,count(*) filter(where status='Closed')::int closed,count(*) filter(where status='Cancelled')::int cancelled from every)
+   select page.*,to_jsonb(counted) view_counts from counted left join lateral (select e.*,row_number() over(order by case when ${q.sort}='client' then lower(e.client_name) end,case when ${q.sort}='newest' then e.notice_date end desc nulls last,(e.status='Open') desc,(e.status='Responded') desc,e.deadline_date,e.notice_reference) place from every e
+     where case ${q.view} when 'open' then e.status='Open' when 'overdue' then e.status='Open' and e.days_left<0 when 'week' then e.status='Open' and e.days_left between 0 and 7 when 'flagged' then e.open_flags<>'' when 'missing' then e.status='Open' and e.missing_requests>0 when 'responded' then e.status='Responded' when 'closed' then e.status='Closed' when 'cancelled' then e.status='Cancelled' else true end
+     order by place limit ${q.size} offset ${q.offset}) page on true order by page.place`;
+  const views=typeof rows[0].view_counts==='string'?JSON.parse(rows[0].view_counts):rows[0].view_counts,cases=rows.filter((r:any)=>r.case_id).map(({view_counts,place,...c}:any)=>c);
+  if(q.out){
+   const {workListFile,plainDay,tag}=await import('./work-list-export.ts'),names=await staffTags(tx,cases.map((c:any)=>c.task_assignee));
+   return {file:await workListFile(tx,a,'kra',cases.map((c:any)=>({...c,...Object.fromEntries(['period_start','period_end','notice_date','deadline_date'].map(k=>[k,plainDay(c[k])])),task_assignee_name:tag(names.get(c.task_assignee))})),['View: '+q.view.replaceAll('_',' '),head?'Tax: '+head:'',search?'Search: '+search:''])};
+  }
   const counts=(await tx`select erp_private.kra_flag_counts() as c`)[0].c;
-  return {cases,counts};
+  return {cases,counts,total:views[q.view],views,view:q.view,sort:q.sort,offset:q.offset,page_size:q.size};
  }
 
  if(p.action==='kra_flags'){

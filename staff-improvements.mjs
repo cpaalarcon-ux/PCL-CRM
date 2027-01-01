@@ -14,7 +14,7 @@ import {createItaxCheckUI} from './staff-itax-check.mjs?v=20261211-v1&area=1';
 import {createReturnsStripUI} from './staff-returns-strip.mjs?v=20261211-v1';
 import {createClientDetailsUI} from './staff-client-details.mjs';
 import {createKycGridUI} from './staff-kyc-grid.mjs?v=20261122-loc-v1';
-import {createComplianceUI} from './staff-compliance.mjs?v=20261121-comply-v1&groups=1';
+import {createComplianceUI} from './staff-compliance.mjs?v=20261121-comply-v1&groups=1&tp=1';
 import {createAmlUI} from './staff-aml.mjs?v=20261121-fill-v1';
 import {createServiceSetupUI} from './staff-service-setup.mjs?v=20261121-wiz-v1&assistant-routing=1&monthly-tax=1';
 import {runHtml,runActions} from './staff-onboarding-run.mjs?v=20261128-v3&clientqueue=20261130-v1';
@@ -35,7 +35,7 @@ import {nextSetupStep} from './staff-setup-order.mjs?v=20261119-stock-v1';
 import {booksPackHtml,booksGapBanner,approvalModalHtml,bindReasonGate,missingItems,chartProvisionalHtml,BOOKS_PACK_CONFIRM} from './staff-books-pack.mjs?v=20261119-stock-v1&provisional=1&track=1';
 import {SELF_APPROVAL_WARNING,SELF_APPROVAL_CONFIRM} from './staff-self-approval.mjs?v=20261215-v1';
 import {createActivityDatesUI,stockDateHelp} from './staff-activity-dates.mjs?v=2';
-import {windowPages} from './staff-tool-pages.mjs?v=1';
+import {windowPages} from './staff-tool-pages.mjs?v=1&tp=1';
 export function createImprovementUI(ctx){
  const {$,esc,field,select,form,modal,request,notice,shortDate,today,projectName}=ctx,page=ctx.page||windowPages(modal),d=()=>ctx.data(),me=()=>d().me,leader=()=>['PARTNER','MANAGER'].includes(me().category_code),reviewer=()=>['PARTNER','MANAGER','SUPERVISOR'].includes(me().category_code);
  const money=v=>v==null?'Not supplied':new Intl.NumberFormat('en-KE',{style:'currency',currency:'KES'}).format(Number(v)),button=(a,l,id='',extra='')=>`<button type="button" data-v3="${a}" data-id="${esc(id)}" ${extra}>${esc(l)}</button>`,area=(n,l,v='')=>`<label class="full">${esc(l)}<textarea name="${n}" maxlength="4000" required>${esc(v)}</textarea></label>`,table=(h,rows)=>`<div class="scroll"><table><thead><tr>${h.map(x=>`<th>${esc(x)}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map(v=>`<td>${v??''}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;

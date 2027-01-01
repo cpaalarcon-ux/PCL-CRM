@@ -1,16 +1,18 @@
 // Finance & Billing > Payment references: every payment brought from the previous system, its Odoo reference and its Nexus reference.
 // Staff number payments in bulk from an Excel file. The server checks each line and gives the numbers. A payment itself is never changed.
 // Clients are told only when a person chooses them and a date here.
-import {listFrame} from './staff-section-front.mjs?v=20261229-refs';
+import {createListKit} from './staff-list-controls.mjs?v=1';
+import {listFrame} from './staff-section-front.mjs?v=20261229-refs&tp=1';
 export const REFS_TAB='Payment references';
-const SHOW=['All','Not numbered','Numbered'],TOLD={Scheduled:'Client will be told',Sending:'Being sent',Sent:'Client told',Failed:'Not sent'};
+const TOLD={Scheduled:'Client will be told',Sending:'Being sent',Sent:'Client told',Failed:'Not sent'};
 export function createPaymentRefsUI({ctx,financeForm,button,val,money,table,area,check,badge,fact,recordHead,workflow,saveFile,sendTools,changed}){
  const {$,esc,field,form,modal,request,notice,shortDate,firmName,empty}=ctx;
  const plural=(n,one,many=one+'s')=>`${n} ${n===1?one:many}`,tell=m=>setTimeout(()=>notice(m),0),open=(title,html,on=true)=>`<details class="settings-fold section-space"${on?' open':''}><summary>${title}</summary>${html}</details>`;
- let asked={query:'',show:'All'},state=null;
+ let asked={query:'',view:'all',sort:'newest',size:50},state=null;
  function current(){const snapshot=ctx.data(),firm=ctx.firm()||null;if(state?.snapshot!==snapshot||state.firm!==firm)state={snapshot,firm,page:0,result:null,pending:false,error:''};return state;}
  const invalidate=()=>{if(state)state={...state,result:null,pending:false,error:''};};
  const refresh=(page=0)=>{current();state={...state,page,result:null,pending:false,error:''};ctx.render();};
+ const kit=createListKit({list:'refs',esc,person:()=>ctx.data().me?.staff_id||'',modal,form,notice,get:()=>asked,set:change=>{asked={...asked,...change};refresh();},move:to=>refresh(Math.floor(to/asked.size)),exportFile:async()=>({file:await request({action:'payment_ref_export',firm_id:ctx.firm()||null,...asked})})});
  const told=x=>{if(!x.notice)return '';const [status,on]=x.notice.split('|');return `<small${status==='Failed'?' class="overdue-text"':''}>${esc(TOLD[status])}${status==='Failed'?'':' '+shortDate(on)}</small>`;};
 
  function html(tabs){
@@ -18,19 +20,19 @@ export function createPaymentRefsUI({ctx,financeForm,button,val,money,table,area
   const primaryHtml=write&&r.counts.numbered<r.counts.all?button('pref-upload','Upload Excel','','class="primary"'):'';
   const moreHtml=r?(write&&r.counts.numbered<r.counts.all?button('pref-template','Download the template'):'')+button('pref-export','Export all references')+(write&&r.counts.numbered?button('pref-tell','Tell clients'):'')+button('pref-messages','Messages to clients'):'';
   return `<section class="card finance-area" data-payment-refs>${listFrame('finance',REFS_TAB,{esc,summary:`KES · ${st.firm?firmName(st.firm):'All firms you can see'}`,primaryHtml,moreHtml})}${tabs}
-   <form class="filters" data-refs-search><label>Search<input type="search" name="query" value="${esc(asked.query)}" maxlength="150" placeholder="Either reference, bank code or client"></label><label>Show<select name="show">${SHOW.map(x=>`<option${x===asked.show?' selected':''}>${x}</option>`).join('')}</select></label><button type="submit">Show</button></form>
+   <form class="filters" data-refs-search><label>Search<input type="search" name="query" value="${esc(asked.query)}" maxlength="150" placeholder="Either reference, bank code or client"></label><button type="submit">Search</button></form>${kit.views(r?.views)}${kit.tools()}
    ${st.error?`<p role="alert">${esc(st.error)}</p>${button('pref-retry','Retry')}`:r?body(r):'<p role="status">Loading…</p>'}</section>`;
  }
  function body(r){
   const left=r.counts.all-r.counts.numbered;
   return `<p class="info">${left?`${r.counts.numbered} of ${plural(r.counts.all,'payment')} numbered. ${plural(left,'payment')} still ${left===1?'has':'have'} only the Odoo reference.${r.can_write?' Download the template under More, add bank or M-Pesa codes, then upload it.':''}`:r.counts.all?`All ${plural(r.counts.all,'payment')} are numbered.${r.counts.without_code?` ${r.counts.without_code} ${r.counts.without_code===1?'has':'have'} no bank or M-Pesa code yet.`:''}`:'No payment has been brought from the previous system.'}${r.waiting?` ${plural(r.waiting,'message')} to clients waiting.`:''}</p>`
    +(r.rows.length?table(['Nexus reference','Odoo reference','Client / firm','Date','Amount','Bank or M-Pesa code',''],r.rows.map(x=>[x.nexus_reference?`<b>${esc(x.nexus_reference)}</b>${told(x)}`:badge('Not numbered'),esc(x.reference),`${esc(x.company_name)}<small>${esc(x.firm_code||'Firm not given')}</small>`,shortDate(x.doc_date),money(x.total_amount),esc(x.payment_reference||''),button('pref-open','Open',x.doc_id)]))
-    +`<div class="actions" aria-label="Payment reference pages"><span>${r.page*r.page_size+1}–${r.page*r.page_size+r.rows.length} of ${r.total}</span>${button('pref-page','Previous page',r.page-1,r.page===0?'disabled':'')}${button('pref-page','Next page',r.page+1,r.has_more?'':'disabled')}</div>`:empty('No payment matches.'))
+    +kit.pages({offset:r.page*r.page_size,total:r.total,shown:r.rows.length}):empty('No payment matches.'))
    +(r.files.length?open(`Files uploaded (${r.files.length})`,table(['File','Payments numbered','Uploaded by','Date'],r.files.map(x=>[`<b>${esc(x.batch_ref)}</b><small>${esc(x.file_name)}</small>`,x.line_count,esc(x.created_by_name||''),shortDate(x.created_at)])),false):'');
  }
  async function paint(){
   if(!$('[data-payment-refs]'))return;const st=current(),f=$('[data-refs-search]');
-  if(f)f.onsubmit=e=>{e.preventDefault();asked=Object.fromEntries(new FormData(f));refresh();};
+  if(f)f.onsubmit=e=>{e.preventDefault();asked={...asked,query:String(new FormData(f).get('query')||'').trim()};refresh();};
   if(st.pending||st.result||st.error)return;st.pending=true;
   try{const r=await request({action:'payment_ref_list',firm_id:st.firm,page:st.page,...asked});if(state===st)st.result=r;}catch(error){if(state===st)st.error=error.message;}
   finally{st.pending=false;if(state===st&&$('[data-payment-refs]'))ctx.render();}

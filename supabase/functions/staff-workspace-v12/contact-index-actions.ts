@@ -2,6 +2,7 @@
 // client file, a lead's contact on the lead and a third party in the firm's directory, and row security decides which of them a person sees.
 import {fail,text,uuid,choice,date,revision} from './validation.mjs';
 import {one,leader} from './suite-actions.ts';
+import {workList} from './work-list-rules.mjs';
 
 export const CONTACT_VIEWS=['all','client','lead','third','review','archived'];
 export const CHANNELS_PREFERRED=['Email','WhatsApp','Phone call','Letter'];
@@ -46,7 +47,7 @@ export async function contactIndexAction(tx:any,a:any,p:any,can:(action:string)=
  if(typeof p.action!=='string'||!p.action.startsWith('contact_index_'))return undefined;
  if(!['PARTNER','MANAGER','SUPERVISOR','ASSISTANT'].includes(a.category_code))fail(403,'Contacts are not part of your role.');
  if(p.action==='contact_index_list'){
-  const size=25,page=Number.isInteger(p.page)&&p.page>=0&&p.page<4000?p.page:0,query=text(p.query||'',150,false),firm=p.firm_id?uuid(p.firm_id):null,view=choice(p.view||'all',CONTACT_VIEWS),only=p.contact_id?uuid(p.contact_id):null;
+  const q=workList('contacts',p,'all',25),size=q.size,page=!q.out&&Number.isInteger(p.page)&&p.page>=0&&p.page<4000?p.page:0,query=text(p.query||'',150,false),firm=p.firm_id?uuid(p.firm_id):null,view=choice(p.view||'all',CONTACT_VIEWS),only=p.contact_id?uuid(p.contact_id):null;
   const [leads,third]=await Promise.all([can('lead_intake_read'),can('correspondence_contacts')]);
   const digits=query.replace(/[^0-9]/g,''),phoneQuery=digits.length>=5?digits.replace(/^0/,''):'';
   const [r]=await tx`with rows as materialized(
@@ -68,9 +69,13 @@ export async function contactIndexAction(tx:any,a:any,p:any,can:(action:string)=
    listed as(select * from found where case when ${only}::uuid is not null then true else case ${view} when 'archived' then archived when 'review' then review_reason is not null else not archived and (${view}='all' or source=${view}) end end)
    select (select count(*)::int from listed) total,
     (select jsonb_build_object('all',count(*) filter(where not archived),'client',count(*) filter(where not archived and source='client'),'lead',count(*) filter(where not archived and source='lead'),'third',count(*) filter(where not archived and source='third'),'review',count(*) filter(where review_reason is not null),'archived',count(*) filter(where archived)) from found) counts,
-    coalesce((select jsonb_agg(to_jsonb(x)-'email_key'-'phone_key'||jsonb_build_object('check_overdue',coalesce(x.next_check_on<${today()}::date,false),'opted_out',x.phone_key is not null and erp_private.whatsapp_opt_in_state(x.phone_key,x.firms[1])='Opted out') order by lower(x.entity),x.is_primary desc,lower(x.person),x.id)
-     from(select * from listed order by lower(entity),is_primary desc,lower(person),id limit ${size} offset ${page*size}) x),'[]'::jsonb) rows`;
-  return {...r,page,page_size:size,view,query,firm_id:firm,has_more:(page+1)*size<r.total,sources:{lead:leads,third}};
+    coalesce((select jsonb_agg(to_jsonb(x)-'email_key'-'phone_key'-'place'||jsonb_build_object('check_overdue',coalesce(x.next_check_on<${today()}::date,false),'opted_out',x.phone_key is not null and erp_private.whatsapp_opt_in_state(x.phone_key,x.firms[1])='Opted out') order by x.place)
+     from(select l.*,row_number() over(order by case when ${q.sort}='person' then lower(coalesce(nullif(person,''),'~')) end,case when ${q.sort}='check' then coalesce(verified_on,'0001-01-01'::date) end,lower(entity),is_primary desc,lower(person),id) place from listed l order by place limit ${size} offset ${page*size}) x),'[]'::jsonb) rows`;
+  if(q.out){
+   const {workListFile}=await import('./work-list-export.ts'),kind={client:'Client',lead:'Prospective client',third:'Third party'} as any;
+   return {file:await workListFile(tx,a,'contacts',r.rows.map((x:any)=>({...x,source:kind[x.source],opted_out:x.opted_out?'Opted out':'',shared:x.shared?'Yes':''})),['List: '+view,query?'Search: '+query:''])};
+  }
+  return {...r,page,page_size:size,view,sort:q.sort,query,firm_id:firm,has_more:(page+1)*size<r.total,sources:{lead:leads,third}};
  }
  leader(a);
  if(p.action==='contact_index_archive'||p.action==='contact_index_restore'){

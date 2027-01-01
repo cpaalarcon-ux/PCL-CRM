@@ -1,6 +1,6 @@
 // The two control registers of management (1 Jan 2027): what is left to complete a year, and what each client needs before the next year's work can run.
 // One row for each client, one column for each stage. The server works out every state from the records; this page approves, posts and changes nothing.
-import {windowPages} from './staff-tool-pages.mjs?v=1';
+import {windowPages} from './staff-tool-pages.mjs?v=1&tp=1';
 const count=(n,w,many=w+'s')=>`${n} ${n===1?w:many}`;
 const TONE={done:'ok',na:'none',approve:'wait',work:'bad',none:'none'},KINDS=[['approve','To approve'],['work','To finish'],['none','Nothing recorded'],['done','Done'],['na','Not needed']];
 const STATUS={completion:['Complete','Only approvals left','In progress','Not started'],readiness:['Ready','Ready for monthly work','Only approvals left','Not ready']};
