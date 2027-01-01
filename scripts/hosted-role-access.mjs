@@ -459,9 +459,11 @@ try {
         await page.locator('#sideNav button[data-view="'+view+'"][aria-current="page"]').first().waitFor({timeout:60000});
         await page.locator('#sectionFront').waitFor({timeout:60000});
       };
-      // A list shows only the tabs of its own group. The others are reached from the page of links.
+      // A list shows only the tabs of its own group, and not at all where the left menu already lists them. The others are reached from the page of links.
       const openTab=async(view,tab,button)=>{
-        if(await button.count()){await button.click();return;}
+        if(await button.count()&&await button.isVisible()){await button.click();return;}
+        const side=page.locator('#sideNav a.side-sub[href="#view='+view+'&tab='+encodeURIComponent(tab)+'"]');
+        if(await side.count()&&await side.isVisible()){await side.click();return;}
         await page.locator('[data-front-back]').click();await loadedFront(view);await frontLink(view,tab).click();
       };
       const loaded=async view=>{
@@ -725,12 +727,12 @@ try {
         const url=new URL(pageURL);url.searchParams.set('uat_case','direct-'+key);url.hash=new URLSearchParams({[key]:id}).toString();
         await page.goto(url.toString());
         if(selector)await page.locator(selector).waitFor({timeout:60000});
-        else await page.locator('#logout').waitFor({timeout:60000});
+        else await page.locator('#account summary').waitFor({timeout:60000});
         await page.waitForFunction(()=>!document.querySelector('#landingMyWork')&&document.querySelector('#content')?.textContent.trim(),{},{timeout:30000});
         if((await page.locator('#content').textContent()).includes('Workspace unavailable'))throw Error('Scoped record unavailable');
         stage='direct '+key+' link refresh';await page.reload();
         if(selector)await page.locator(selector).waitFor({timeout:60000});
-        else await page.locator('#logout').waitFor({timeout:60000});
+        else await page.locator('#account summary').waitFor({timeout:60000});
         if(await page.locator('#loginForm').isVisible())throw Error('Direct link lost saved session');
         if(key==='project'){
           for(const name of await page.locator('[data-v6="project-tab"]').evaluateAll(nodes=>nodes.map(n=>n.dataset.tab))){if(!name||name==='Tasks')continue;

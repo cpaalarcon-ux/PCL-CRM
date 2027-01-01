@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import {JSDOM} from 'jsdom';
-import {topMenuHtml,paintTopMenu,bindTopMenu,closeTopMenu,clientStripHtml,staffNumberHtml} from '../staff-top-menu.mjs';
+import {topMenuHtml,paintTopMenu,bindTopMenu,closeTopMenu,clientStripHtml,staffNumberHtml,accountMenuHtml,readRail,writeRail,railButtonHtml} from '../staff-top-menu.mjs';
 import {SIDEBAR_SECTIONS} from '../staff-nav.mjs';
 const rd=f=>fs.readFileSync(new URL('../'+f,import.meta.url),'utf8'),esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const links=(...names)=>names.map(n=>({html:`<button type="button" data-view="${n}">${n}</button>`}));
@@ -48,7 +48,17 @@ test('the staff number ends the top bar, and no page names the person signed in 
  const me={full_name:'Asha Example',category_code:'ASSISTANT',login_id:'pcl0099'},html=topMenuHtml('',[{title:'Clients',links:links('clients')}],{esc,me});
  assert.match(html,/PCL0099<\/span>$/);assert.doesNotMatch(html,/Asha|Assistant/i);assert.equal(staffNumberHtml({},esc),'');
  for(const f of ['staff-pilot.mjs','staff-pilot-landing.mjs']){const t=rd(f);
-  assert.match(t,/#account'\)\.innerHTML=`\$\{staffNumberHtml\((data\.)?me,esc\)\}<button/,f+' shows the number beside Sign out on a phone');
+  assert.match(t,/#account'\)\.innerHTML=`\$\{staffNumberHtml\((data\.)?me,esc\)\}\$\{accountMenuHtml\(/,f+' shows the number beside the account menu on a phone');
   assert.doesNotMatch(t,/roleLabel|homeIdentity|esc\((data\.)?me\.full_name\)/,f);}
  assert.doesNotMatch(rd('staff-pilot.html'),/roleLabel/);
+});
+
+test('one account menu holds installing and signing out, on the first page and in the workspace',()=>{
+ const html=accountMenuHtml('id="logout"');assert.match(html,/<summary>Account<\/summary>/);assert.match(html,/data-install-app hidden>Install Nexus/);assert.match(html,/<button type="button" id="logout">Sign out/);
+ for(const f of ['staff-pilot.mjs','staff-pilot-landing.mjs'])assert.equal((rd(f).match(/>Sign out</g)||[]).length,0,f+' has no second sign-out button');
+});
+test('the left menu folds, the choice is kept for each person, and a narrow window starts folded until they choose',()=>{
+ const m=new Map(),st={getItem:k=>m.has(k)?m.get(k):null,setItem:(k,v)=>m.set(k,v)};
+ assert.equal(readRail(st,'a'),false);assert.equal(readRail(st,'a',true),true);writeRail(st,'a',false);assert.equal(readRail(st,'a',true),false,'their own choice wins');writeRail(st,'a',true);assert.equal(readRail(st,'a'),true);assert.equal(readRail(st,'b'),false);
+ assert.equal(readRail({getItem(){throw Error('blocked');}},'a'),false);assert.match(railButtonHtml(true),/aria-expanded="false"[^>]*aria-label="Open the left menu"/);assert.match(railButtonHtml(false),/aria-expanded="true"[^>]*aria-label="Fold the left menu"/);
 });

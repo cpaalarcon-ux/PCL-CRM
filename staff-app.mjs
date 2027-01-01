@@ -13,7 +13,10 @@ export function installButtons(win){
  const show=()=>{for(const b of buttons())b.hidden=!offer;};
  win.addEventListener('beforeinstallprompt',event=>{event.preventDefault();offer=event;show();});
  win.addEventListener('appinstalled',()=>{offer=null;show();});
- for(const b of buttons())b.addEventListener('click',async()=>{
+ // The account menu draws its button later, so presses are heard on the page and a new button is shown or hidden as soon as it is drawn.
+ doc.addEventListener('pcl-account-menu',show);
+ doc.addEventListener('click',async e=>{
+  if(!e.target.closest?.('[data-install-app]'))return;
   // The browser accepts one prompt per offer. If the person says no, the browser decides when to offer again.
   const current=offer;if(!current)return;
   offer=null;show();
