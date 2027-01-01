@@ -32,3 +32,10 @@ test('Home and the workspace both use it, with one control in the header',()=>{
  const home=rd('staff-pilot-landing.mjs'),p=rd('staff-presence.mjs'),suite=rd('staff-suite.mjs');assert.match(home,/attendancePrompt\.ask\(r\.prompt\)/);assert.match(home,/attendancePrompt\.leave\(\)/);assert.match(home,/attendanceHub\(/);assert.match(p,/attendanceHub\(/);assert.doesNotMatch(suite+p,/'clock-in'|'clock-out'|data-suite="clock-in"/,'one place to start and finish');
  assert.doesNotMatch(p+rd('staff-attendance-prompt.mjs'),/setInterval\([^)]*mouse|getDisplayMedia|screenshot\(/);
 });
+
+test('a staff notice saved as one block shows each heading on its own line',async()=>{
+ const {noticeText}=await import('../staff-attendance-prompt.mjs');
+ assert.equal(noticeText('What is recorded: your day. Why: to plan. Who sees it: you. That is why: no more.'),'What is recorded: your day.\n\nWhy: to plan.\n\nWho sees it: you. That is why: no more.');
+ assert.equal(noticeText('Why: a\nWho sees it: b Why: c'),'Why: a\nWho sees it: b Why: c');assert.equal(noticeText(null),'');
+ const {text}=await import('../supabase/functions/staff-workspace-v12/validation.mjs');assert.equal(text('Why: a\n\nWho sees it: b',6000),'Why: a\n\nWho sees it: b','line breaks are kept when a notice is published');
+});

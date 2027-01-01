@@ -2,6 +2,9 @@
 // The server decides what to ask (see attendance_prompt) and repeats every rule. Nothing is asked before the staff notice is in force.
 const PLACES=['Nairobi office','Bungoma office','Kisii office','Client site','Remote'];
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+// A notice saved as one block is shown with each of its headings on a new line. The stored text is never changed.
+const NOTICE_HEADINGS=/\s+(?=(?:What is recorded|Why|Who sees it|What is not done|How it is used|Weekly time|Payroll|If you do not record your day|How it is kept|Your rights):)/g;
+export const noticeText=body=>/\n/.test(String(body||''))?String(body):String(body||'').replace(NOTICE_HEADINGS,'\n\n');
 export const clock=v=>v?new Intl.DateTimeFormat('en-GB',{timeZone:'Africa/Nairobi',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(v)):'';
 export const length=minutes=>{const n=Math.max(0,Math.round(Number(minutes)||0));return `${Math.floor(n/60)} h ${String(n%60).padStart(2,'0')} min`;};
 // One day as the person and their Manager see it.
@@ -38,7 +41,7 @@ export function createAttendancePrompt({request,changed=()=>{},signOut}){
   form.onsubmit=e=>{e.preventDefault();go(e.submitter?.value||form.querySelector('button.primary')?.value);};
   form.querySelectorAll('button[type=button]').forEach(b=>b.onclick=()=>go(b.value));
  }
- const notice=p=>p.notice_read?'':`<details class="settings-fold"><summary>Staff notice: what is recorded and who sees it</summary><p style="white-space:pre-line">${esc(p.notice.body)}</p><p>Records are kept for ${Number(p.notice.retention_months)} months.</p></details>`;
+ const notice=p=>p.notice_read?'':`<details class="settings-fold"><summary>Staff notice: what is recorded and who sees it</summary><p style="white-space:pre-line">${esc(noticeText(p.notice.body))}</p><p>Records are kept for ${Number(p.notice.retention_months)} months.</p></details>`;
  const place=()=>`<label>Where are you working? *<select name="location">${PLACES.map(x=>`<option>${x}</option>`).join('')}</select></label>`;
  const task=p=>p.paused_task?`<label>Your task timer is paused<select name="resume"><option value="">Leave it paused, I will choose a task</option><option value="yes">Continue: ${esc(p.paused_task)}</option></select></label>`:'';
  const after=()=>{close();return changed();};
