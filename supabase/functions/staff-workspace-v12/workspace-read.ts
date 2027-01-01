@@ -223,10 +223,9 @@ export async function readWorkspaceCoreSection(tx:any,section:string,areas:strin
 // A bounded standalone document register. Filter the invoker-visible set
 // before paging, with the same assignment/reviewer/task rules as the workspace.
 // No confidential file contents or storage URLs are read by this query.
-export async function readWorkspaceDocumentPage(tx:any,a:any,areas:string[],off:string[],page:number,kind:string,firmId:string|null,recordId:string|null=null,{query='',client=null,project=null,index=null}:{query?:string,client?:string|null,project?:string|null,index?:{type:string|null,from:string|null,to:string|null,state:string|null}|null}={}){
+export async function readWorkspaceDocumentPage(tx:any,a:any,areas:string[],off:string[],page:number,kind:string,firmId:string|null,recordId:string|null=null,{query='',client=null,project=null,index=null,view='all',sort='newest',size=25}:{query?:string,client?:string|null,project?:string|null,index?:{type:string|null,from:string|null,to:string|null,state:string|null}|null,view?:string,sort?:string,size?:number}={}){
  const role=a.category_code,full=['PARTNER','MANAGER'].includes(role),intern=role==='INTERN',supervisor=role==='SUPERVISOR',projectAccess=areas.includes('projects');
  if(!areas.includes('documents')||off.includes('files.view'))return {documents:[],total:0,has_more:false};
- const size=25;
  if(intern){
   if(!projectAccess||off.includes('task.view')||client!==null||project!==null||(recordId===null&&kind!=='Evidence'))return {documents:[],total:0,has_more:false};
   const [result]=await tx`with filtered as materialized (
@@ -272,7 +271,7 @@ export async function readWorkspaceDocumentPage(tx:any,a:any,areas:string[],off:
    select (d.category='Import Sources' or coalesce(source.found,false)) is_import_source,
     coalesce(source.found,false) has_import_history,
     d.document_id,d.doc_ref,d.client_id,d.handling_firm_id,d.project_id,d.task_id,d.category,d.import_purpose,d.file_name,d.file_size_bytes,d.version,d.is_locked,d.uploaded_at,d.uploaded_by,d.archived_at,d.archive_reason,d.retention_class,d.keep_until,d.file_removed_at,d.source_type,d.confidentiality,d.communication_id,
-    i.doc_type,i.period_from,i.period_to,i.version_no,i.replaced_by,i.revision::text index_revision
+    i.doc_type,i.period_from,i.period_to,i.version_no,i.replaced_by,i.revision::text index_revision,c.company_name sort_name
    from erp_private.documents d join workspace_clients c on c.client_id=d.client_id
    left join erp_private.document_index i on i.document_id=d.document_id
    left join workspace_projects p on p.project_id=d.project_id and p.client_id=d.client_id
@@ -302,11 +301,18 @@ export async function readWorkspaceDocumentPage(tx:any,a:any,areas:string[],off:
  ), marked as materialized (
   select f.*,f.doc_type is not null and f.replaced_by is null and f.archived_at is null and exists(select 1 from conflicts c where c.client_id=f.client_id and c.doc_type=f.doc_type and c.period_from=f.period_from and c.period_to=f.period_to) index_conflict from filtered f
  ), shown as materialized (select * from marked where ${index?.state!=='conflict'}::boolean or index_conflict
+ ), looked as materialized (
+  -- The quick views of the register. Each count is the number of records its view opens.
+  select *,uploaded_by=${a.staff_id} v_mine,(uploaded_at at time zone 'Africa/Nairobi')::date>(now() at time zone 'Africa/Nairobi')::date-7 v_recent,doc_type is null v_none,replaced_by is not null v_replaced from shown
+ ), listed as materialized (
+  select * from looked where case ${view}::text when 'mine' then v_mine when 'recent' then v_recent when 'none' then v_none when 'conflict' then index_conflict when 'replaced' then v_replaced else true end
  ), requested as (
-  select * from shown order by uploaded_at desc,document_id limit ${size} offset ${page*size}
+  select *,row_number() over(order by case when ${sort}::text='oldest' then uploaded_at end,case when ${sort}::text='client' then lower(sort_name) when ${sort}::text='name' then lower(file_name) end,
+   case when ${sort}::text='period' then period_to end desc nulls last,uploaded_at desc,document_id) place from listed order by place limit ${size} offset ${page*size}
  )
- select (select count(*)::int from shown) total,
-  coalesce((select jsonb_agg(d order by d.uploaded_at desc,d.document_id) from requested d),'[]'::jsonb) documents`;
+ select (select count(*)::int from listed) total,
+  (select jsonb_build_object('all',count(*),'mine',count(*) filter(where v_mine),'recent',count(*) filter(where v_recent),'none',count(*) filter(where v_none),'conflict',count(*) filter(where index_conflict),'replaced',count(*) filter(where v_replaced)) from looked) view_counts,
+  coalesce((select jsonb_agg(to_jsonb(d)-array['place','v_mine','v_recent','v_none','v_replaced','sort_name'] order by d.place) from requested d),'[]'::jsonb) documents`;
  return {...result,has_more:(page+1)*size<result.total};
 }
 

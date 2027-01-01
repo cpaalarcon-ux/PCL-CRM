@@ -1009,7 +1009,7 @@ async function action(id:any,p:any){
     return {...context,suite:sectionSuitePayload(section,safe.suite)};
    }
    if(section==='document_register'&&p.page!==undefined){
-    const page=p.page,kind=p.kind??'Evidence',firmId=p.firm_id==null?null:uuid(p.firm_id),query=p.query??'';
+    const look=workList('documents',p,'all',25),page=look.out?0:p.page,kind=p.kind??'Evidence',firmId=p.firm_id==null?null:uuid(p.firm_id),query=p.query??'';
     const client=p.client_id==null?null:uuid(p.client_id),project=p.project_id==null?null:uuid(p.project_id);
     if(!Number.isInteger(page)||page<0||page>10000||!['Evidence','Import Sources','Archived sources'].includes(kind)||
      typeof query!=='string'||query.length>150||client&&project)fail(400,'Invalid document page, category or search.');
@@ -1017,9 +1017,10 @@ async function action(id:any,p:any){
     const wanted=p.index??null,index=wanted&&{type:wanted.type||null,month:wanted.month||null,state:wanted.state||null};
     if(index&&(typeof wanted!=='object'||index.type&&!DOC_TYPES.includes(index.type)||index.month&&!/^20\d\d(-(0[1-9]|1[0-2]))?$/.test(index.month)||index.state&&!['none','conflict'].includes(index.state)))fail(400,'Invalid document type or period.');
     const m=index?.month,span=m?m.length===4?[m+'-01-01',m+'-12-31']:[m+'-01',new Date(Date.UTC(+m.slice(0,4),+m.slice(5),0)).toISOString().slice(0,10)]:[null,null];
-    if(firmId&&!access.firm_ids.includes(firmId))deny();
-    const result=await measureWorkspaceRead(a.category_code,'document_page',()=>readWorkspaceDocumentPage(tx,a,areas,off,page,kind,firmId,null,{query,client,project,index:index&&{type:index.type,from:span[0],to:span[1],state:index.state}}));
-    return {...context,core:{documents:result.documents},document_page:{page,page_size:25,kind,firm_id:firmId,client_id:client,project_id:project,query,index,total:result.total,has_more:result.has_more}};
+    if(firmId&&!access.firm_ids.includes(firmId)||look.out&&!['PARTNER','MANAGER'].includes(a.category_code))deny();
+    const result=await measureWorkspaceRead(a.category_code,'document_page',()=>readWorkspaceDocumentPage(tx,a,areas,off,page,kind,firmId,null,{view:look.view,sort:look.sort,size:look.size,query,client,project,index:index&&{type:index.type,from:span[0],to:span[1],state:index.state}}));
+    if(look.out)return {...context,file:await (await import('./people-export.ts')).documentFile(tx,a,result.documents,['List: '+kind,'View: '+look.view,index?.type?'Type: '+index.type:'',m?'Period: '+m:'',query?'Search: '+query:''])};
+    return {...context,core:{documents:result.documents},document_page:{page,page_size:look.size,view:look.view,sort:look.sort,view_counts:result.view_counts??null,kind,firm_id:firmId,client_id:client,project_id:project,query,index,total:result.total,has_more:result.has_more}};
    }
    if(Object.hasOwn(CORE_DATA,section)){
     const core=await measureWorkspaceRead(a.category_code,section,()=>readWorkspaceCoreSection(tx,section,areas,off,null,a));
