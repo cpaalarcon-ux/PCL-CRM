@@ -99,4 +99,4 @@ test('shared cash box',async t=>{
  const now=Number((await b()).cash),hp=(await act('MANAGER','box_count',{box_id:box,counted_amount:now,hand_to:S('PARTNER')})).count_id;await act('PARTNER','box_receive',{count_id:hp,counted_amount:now});
  const v=await pay('ASSISTANT2').catch(()=>null);assert.equal(v,null);const mv=await pay('MANAGER');await assert.rejects(decide('PARTNER',mv),/custodian of the box never approves/);await decide('PARTNER2',mv);
 });
-test('a cost is recharged by the firm that benefits',()=>{const s=fs.readFileSync(root+'/supabase/migrations/20270421100000_shared_petty_cash_box.sql','utf8');assert.match(s,/coalesce\(e\.benefit_firm_id,e\.firm_id\)<>NEW\.firm_id/);});
+test('a cost is recharged by the firm that benefits',()=>{const s=fs.readFileSync(root+'/supabase/migrations/20270423100000_shared_petty_cash_box.sql','utf8');assert.match(s,/coalesce\(e\.benefit_firm_id,e\.firm_id\)<>NEW\.firm_id/);});

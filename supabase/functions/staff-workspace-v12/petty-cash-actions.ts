@@ -31,7 +31,7 @@ export function weekPosition(f:any){
  return {left,shortfall,over_float:Math.max(0,round(waiting+planned-float)),state:shortfall>0?'Short':left<float*0.2&&planned+waiting>0?'Near':'Covered'};
 }
 
-// The shared cash box of an office: see migration 20270421100000_shared_petty_cash_box.sql.
+// The shared cash box of an office: see migration 20270423100000_shared_petty_cash_box.sql.
 const amountFrom=(v:any,what:string)=>{const n=round(Number(v));if(v===''||v===null||v===undefined||!Number.isFinite(n)||n<0||n>10000000)fail(400,`Enter the ${what}.`);return n;};
 async function boxAction(tx:any,p:any){
  if(p.action==='petty_cash_box_open'){
