@@ -73,7 +73,7 @@ const suitePermissions={
  budget:'budget_add','staff-rate':'staff_rate_add',wip:'wip_report',statement:'statement','prior-billing':'prior_billing_batches','prior-client':'prior_billing_client','task-billing':'billing_by_task',
  'letter-new':'correspondence_save','communication-new':'communication_save','communication-edit':{action:'communication_save',communication_id:true},
  'communication-view':'communication_resolve','communication-qr':'communication_qr','letter-pdf':'communication_letter_pdf',
- 'olt-new':'correspondence_save','olt-edit':{action:'correspondence_save',letter_id:true},'olt-replace':'correspondence_save','olt-open':'correspondence_open','olt-file':'correspondence_file','olt-draft':'correspondence_draft_pdf','olt-directory':'correspondence_contacts',
+ 'olt-new':'correspondence_save','olt-edit':{action:'correspondence_save',letter_id:true},'olt-replace':'correspondence_save','olt-open':'correspondence_open','olt-file':'correspondence_file','olt-draft':'correspondence_draft_pdf','olt-draft-upload':'correspondence_draft_upload','olt-draft-file':'correspondence_file','olt-proof':'correspondence_proof_upload','olt-proof-file':'correspondence_proof','olt-export':'correspondence_export','olt-history':'correspondence_history_list','olt-history-add':'correspondence_history_save','olt-history-remove':'correspondence_history_remove','olt-history-file':'correspondence_history_file','olt-for-client':'correspondence_list','olt-for-project':'correspondence_list','olt-new-for':'correspondence_save','olt-directory':'correspondence_contacts',
  'olt-submit':'correspondence_submit','olt-return':'correspondence_return','olt-cancel':'correspondence_cancel','olt-response':'correspondence_response','olt-review':'correspondence_review','olt-waive':'correspondence_waive_review','olt-upload':'correspondence_upload','olt-issue':'correspondence_issue',
  'olt-withdraw':'correspondence_withdraw','olt-hold':'correspondence_hold','olt-send':'correspondence_dispatch','olt-delivery':'correspondence_dispatch_status','olt-link-close':'correspondence_link_close','olt-monitor':'correspondence_monitor','olt-channels':'correspondence_channels','olt-channel':'correspondence_channel_save','olt-certificate':'correspondence_certificate','olt-contact':'correspondence_contact_save','olt-contact-check':'correspondence_contact_check','olt-contact-archive':'correspondence_contact_archive','olt-consent':'correspondence_consent',
  'olt-permissions':'correspondence_permissions','olt-permission-add':'correspondence_permission_add','olt-permission-end':'correspondence_permission_end','olt-signatory':'correspondence_settings_save',
@@ -158,7 +158,7 @@ export function createSuiteUI(ctx){
  }};
  // Official letters are downloaded the first time the Letters tab is opened.
  let lettersUI=null,lettersLoad=null;
- const loadLetters=()=>lettersLoad??=import('./staff-letters.mjs?v=3').then(({createLettersUI})=>lettersUI=createLettersUI({ctx,button,area,check,table,clientOptions})).catch(error=>{lettersLoad=null;throw error;});
+ const loadLetters=()=>lettersLoad??=import('./staff-letters.mjs?v=4').then(({createLettersUI})=>lettersUI=createLettersUI({ctx,button,area,check,table,clientOptions})).catch(error=>{lettersLoad=null;throw error;});
  const compose=async to=>(await loadLetters()).compose(to);
  // Contacts and the log of calls with leads and third parties are downloaded the first time they are opened.
  let contactsLoad=null,partyLogUI=null,partyLogLoad=null;
