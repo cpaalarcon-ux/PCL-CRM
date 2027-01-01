@@ -8,7 +8,7 @@ const canDeclare=(a:any)=>['PARTNER','MANAGER','SUPERVISOR','ASSISTANT'].include
 const day=(v:any)=>v instanceof Date?v.toISOString().slice(0,10):String(v||'').slice(0,10);
 const dateOf=(v:any,label:string)=>{const d=day(v);if(!/^\d{4}-\d{2}-\d{2}$/.test(d)||Number.isNaN(Date.parse(d+'T00:00:00Z')))fail(400,`Enter a valid ${label}.`);return d;};
 const num=(v:any,label:string,min=0)=>{if(v===''||v==null||typeof v==='boolean'||!Number.isFinite(Number(v))||Number(v)<min)fail(400,`Enter a valid ${label}.`);return Number(v);};
-const ACTIONS=['ledger_ppe_read','ledger_ppe_asset_declare','ledger_ppe_asset_review','ledger_ppe_asset_end','ledger_ppe_disposal_declare','ledger_ppe_disposal_review','ledger_ppe_disposal_end','ledger_ppe_bf_declare','ledger_ppe_additions_declare'];
+const ACTIONS=['ledger_ppe_read','ledger_ppe_change_preview','ledger_ppe_asset_declare','ledger_ppe_asset_review','ledger_ppe_asset_end','ledger_ppe_disposal_declare','ledger_ppe_disposal_review','ledger_ppe_disposal_end','ledger_ppe_bf_declare','ledger_ppe_additions_declare'];
 export const PPE_CHECK_NOTE='The register is built from approved records and the reviewed class rates. It is a working schedule: it never posts a journal and never changes the trial balance.';
 
 async function loadClassRates(tx:any){return await tx`select class_code,name,first_rate,annual_rate,later_basis_percentage,expense_account,contra_account,tax_cost_cap,effective_from,effective_to,scope,source_reference,source_checked_on from erp_private.asset_class_rates order by class_code,effective_from`;}
@@ -81,6 +81,29 @@ export async function ppeAction(tx:any,a:any,l:any,p:any,getTb:(asOf:string)=>Pr
   return {year:{start:day(l.starts_on),end:day(l.ends_on),open},locked,register:{rate_gaps:rateGaps,rows:state.register.rows,totals:state.register.totals,issues:state.register.issues,policy:POLICY},reconciliation:state.reconciliation,readiness:state.readiness,schedule:state.schedule,
    assets:list,candidates,bf:{as_of:dayBefore(day(l.starts_on)),pending:bfPendingRows({tb:data.tb||[],accounts:accounts,rates,records:assets,start:day(l.starts_on)}),classes:classInfo(rates,data.tb||[])},classes,accounts:accounts.filter((x:any)=>x.status==='Active'&&!x.is_legacy).map((x:any)=>({code:x.code,name:x.name})),origins:ORIGINS,kinds:DISPOSAL_KINDS,
    can_declare:canDeclare(a)&&open,can_add_rate:a.category_code==='PARTNER',note:PPE_CHECK_NOTE};
+ }
+ // What a changed asset would do to each year, before anyone declares it. Read only.
+ if(p.action==='ledger_ppe_change_preview'){
+  if(!canDeclare(a))fail(403,'Staff who prepare the statements declare assets.');
+  const key=uuid(p.asset_key),{assets,disposals}=await loadRecords(tx,cid),now=approvedOf(assets).find((r:any)=>r.asset_key===key);
+  if(!now)fail(404,'That asset has no approved record to compare with.');
+  const before=plain(now),after={...before,asset_account:text(p.asset_account,10,true),class_code:text(p.class_code,30,true),acquired_on:dateOf(p.acquired_on,'acquisition date'),first_use_on:dateOf(p.first_use_on,'first-use date'),cost:num(p.cost,'cost'),
+   business_percentage:p.business_percentage===''||p.business_percentage==null?100:num(p.business_percentage,'business use'),noncommercial_vehicle:p.noncommercial_vehicle===true||p.noncommercial_vehicle==='true',
+   ...(before.origin==='Brought forward'?{bf_as_of:dateOf(p.bf_as_of,'brought-forward date'),bf_accumulated_depreciation:num(p.bf_accumulated_depreciation,'accumulated depreciation brought forward'),bf_tax_wdv:num(p.bf_tax_wdv,'tax written-down value brought forward')}:{})};
+  const rates=(await loadClassRates(tx)).map((r:any)=>({...r,effective_from:day(r.effective_from),effective_to:day(r.effective_to)})),bad=assetIssues({...after,evidence:before.evidence},{accounts:await loadAccounts(tx),rates});
+  if(bad.length)fail(400,bad.join(' '));
+  const gone=approvedOf(disposals).filter((d:any)=>d.asset_key===key).map((d:any)=>({...d,proceeds:Number(d.proceeds),disposed_on:day(d.disposed_on)}));
+  const years=await tx`select starts_on,ends_on,bool_or(status='Closed') closed from erp_private.ledger_periods where client_id=${cid} group by starts_on,ends_on order by starts_on`,out:any[]=[],warnings=new Set<string>();
+  const book=new Set(rates.filter((r:any)=>[before.class_code,after.class_code].includes(r.class_code)).map((r:any)=>String(r.expense_account)));
+  for(const y of years){
+   const start=day(y.starts_on),end=day(y.ends_on),run=(x:any)=>registerYear({assets:[x],disposals:gone,rates,start,end}),b=run(before),n=run(after);
+   for(const i of [...b.issues,...n.issues])warnings.add(i.message);
+   if(b.totals.charge===n.totals.charge&&b.totals.tax_allowance===n.totals.tax_allowance&&b.totals.nbv===n.totals.nbv&&b.totals.closing_cost===n.totals.closing_cost)continue;
+   const [posted]=await tx`select count(distinct j.journal_id)::int n from erp_private.ledger_lines x join erp_private.ledger_journals j using(journal_id) join erp_private.ledger_periods l on l.period_id=j.period_id where l.client_id=${cid} and j.status='Posted' and j.journal_date between ${start}::date and ${end}::date and x.account_code=any(${tx.array([...book])}::text[])`;
+   const filed=await tx`select tc.kind,tc.status,tc.starts_on::text,tc.ends_on::text from erp_private.tax_cases tc join erp_private.projects q using(project_id) where q.client_id=${cid} and tc.deleted_at is null and tc.status in ('Locked','Filed') and tc.kind in ('Company','Individual','Partnership') and tc.starts_on<=${end}::date and tc.ends_on>=${start}::date order by tc.starts_on`;
+   out.push({starts_on:start,ends_on:end,closed:y.closed,charge_before:b.totals.charge,charge_after:n.totals.charge,allowance_before:b.totals.tax_allowance,allowance_after:n.totals.tax_allowance,nbv_before:b.totals.nbv,nbv_after:n.totals.nbv,posted_journals:posted.n,returns:filed});
+  }
+  return {asset_name:before.asset_name,dates:{acquired_before:before.acquired_on,acquired_after:after.acquired_on,first_use_before:before.first_use_on,first_use_after:after.first_use_on},years:out,warnings:[...warnings]};
  }
  // ---- changes ----
  if(p.action==='ledger_ppe_asset_declare'){

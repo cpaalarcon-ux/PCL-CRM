@@ -8,6 +8,7 @@ import {SECTION_CODES,planApproveOnce} from './setup-review-rules.mjs';
 import {clientsWithUsableContact} from './client-contact-readiness.ts';
 import {ACTION as READINESS_ACTION} from './readiness-queue-rules.mjs';
 import {ACTION as ACTIVITY_DATE_ACTION,approveActivityDate} from './activity-date-actions.ts';
+import {STOCK_DATE_ACTION,approveStockDate} from './stock-date-actions.ts';
 import {recordReadinessApproval,requireCurrentReadiness} from './readiness-queue-actions.ts';
 const deny=():never=>fail(403,'You do not have access to this action.');
 const isLeader=(a:any)=>['PARTNER','MANAGER'].includes(a.category_code);
@@ -96,7 +97,7 @@ export async function proposalAction(tx:any,a:any,p:any,replay:(p:any)=>Promise<
  }
  if(action==='client_proposal_approve'){
   if(!isLeader(a))fail(403,'Only a Manager or Partner can approve a proposal.');const row=await load(tx,p);
-  if(row.action!==READINESS_ACTION&&row.action!==ACTIVITY_DATE_ACTION&&!isProposableAction(row.action))fail(409,'This kind of proposal can no longer be applied.');
+  if(row.action!==READINESS_ACTION&&row.action!==ACTIVITY_DATE_ACTION&&row.action!==STOCK_DATE_ACTION&&!isProposableAction(row.action))fail(409,'This kind of proposal can no longer be applied.');
   if(!['Proposed','Checked'].includes(row.status))fail(409,'This proposal is already closed.');
   if(row.proposed_by===a.staff_id)fail(403,'You cannot approve your own proposal.');
   if(row.checked_by&&row.checked_by===a.staff_id)fail(403,'You checked this proposal, so another Manager or Partner must approve it.');
@@ -104,6 +105,7 @@ export async function proposalAction(tx:any,a:any,p:any,replay:(p:any)=>Promise<
   const approvalNote=text(p.note||'',1000,false);if(approvalNote.length<10)fail(400,'Record your approval note in at least 10 characters.');
   if(row.action===READINESS_ACTION)return recordReadinessApproval(tx,a,row,approvalNote);
   if(row.action===ACTIVITY_DATE_ACTION)return approveActivityDate(tx,a,row,approvalNote);
+  if(row.action===STOCK_DATE_ACTION)return approveStockDate(tx,a,row,approvalNote);
   // Replayed under the approver's own name: every existing validation, scope and review rule runs exactly as if the approver had typed it.
   // A change proposed on an existing client is applied on top of the live record: it carries only what the proposer typed,
   // so the live version number and any field the proposer left out are taken from the client as it is now. Without this an

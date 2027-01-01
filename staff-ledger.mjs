@@ -17,7 +17,7 @@ import {createTbMultiUI} from './staff-tb-multi.mjs?v=20261130-tbmulti-v1';
 import {createReportNotesUI} from './staff-report-notes.mjs?v=20261201-rnotes-v1';
 import {createPartnerEquityUI} from './staff-partner-equity.mjs?v=20261130-peq-v1&rev=20261119-nav';
 import {createPackExportUI} from './staff-pack-export.mjs?v=20261129-packx-v1';
-import {createPpeUI} from './staff-ppe.mjs?v=20261119-ppe-v1&rev=20261119-nav';
+import {createPpeUI} from './staff-ppe.mjs?v=20261119-ppe-v1&rev=20261119-nav&affects=1';
 import {gateHtml,finalAvailable,declarationsHtml} from './staff-report-gate.mjs?v=20261115-declare-v1';
 import {yearCloseBody} from './staff-year-close.mjs?v=20261209-yc1';
 import {createRecordComments} from './staff-record-comments.mjs?v=20261227-rc1';

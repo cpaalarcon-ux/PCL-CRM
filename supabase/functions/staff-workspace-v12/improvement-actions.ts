@@ -1,4 +1,5 @@
 import {activityDateAction} from './activity-date-actions.ts';
+import {stockDateAction} from './stock-date-actions.ts';
 import {fail,uuid,text,choice,date,revision} from './validation.mjs';
 import {syncClientSector} from './activity-sectors.ts';
 import {clientChartAction,requireChartAccount,chartCatalogue} from './client-chart.ts';
@@ -65,6 +66,7 @@ export async function improvementAction(tx:any,a:any,p:any,storage?:any){
  if(a.category_code==='INTERN')fail(403,'Client configuration and working-paper controls are unavailable to Interns.');
  {const dependencyResult=await dependencyTaskAction(tx,a,p);if(dependencyResult!==undefined)return dependencyResult;}
  {const dateResult=await activityDateAction(tx,a,p);if(dateResult!==undefined)return dateResult;}
+ {const stockDate=await stockDateAction(tx,a,p);if(stockDate!==undefined)return stockDate;}
  {const chartResult=await clientChartAction(tx,a,p);if(chartResult!==undefined)return chartResult;}
  if(p.action==='v3_client_mapping_readiness'){
   leader(a);
