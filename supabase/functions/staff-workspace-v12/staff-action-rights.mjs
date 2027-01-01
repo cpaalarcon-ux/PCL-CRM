@@ -20,7 +20,7 @@ const groups=[
   approve:['billing_request_decide','billing_withholding_decide'], reverse:['payment_reverse','billing_receipt_reverse','billing_withholding_reverse'], move:['advance_refund','advance_transfer'],
  }],
  ['fee','billing_wip','Recurring fees',leaders,{view:[],create:['fee_schedule_add'],edit:['fee_schedule_state'],generate:['fee_schedule_generate_due']},{create:partner}],
- ['wip','billing_wip','Budgets and WIP',leaders,{view:['wip_report','client_card_wip','metrics_wip','metrics_realization','metrics_summary'],create:['budget_add'],edit:['staff_rate_add']},{create:partner,edit:partner}],
+ ['wip','billing_wip','Budgets and WIP',leaders,{view:['wip_report','client_card_wip','metrics_wip','metrics_realization','metrics_summary','budget_board','budget_read'],create:['budget_save','budget_waive'],approve:['budget_decide'],edit:['staff_rate_add','budget_standard_set']},{edit:partner}],
  ['statement','billing_wip','Statements',leaders,{view:['statement']}],
  ['billingreport','billing_wip','Billing reports',leaders,{view:['billing_dashboard','billing_report'],export:['billing_report_export']}],
  ['collection','billing_wip','Debt collection',leaders,{view:['billing_collections','billing_follow_ups'],create:['billing_follow_up_add','billing_reminder_prepare']}],
