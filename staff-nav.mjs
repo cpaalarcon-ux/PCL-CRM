@@ -48,6 +48,7 @@ const EVERYONE=[...LEADERS,'ASSISTANT','INTERN','ADMIN'];
 export const MODULE_LINKS=[
  {key:'kra',parent:'tax',area:'projects',title:'KRA notices',action:'kra-open',built:true,roles:[...LEADERS,'ASSISTANT'],note:'KRA notice log, its verification task and flags (Step 7)'},
  // iTax internal codes register (14 Dec 2026): compliance-level access, so every staff role that does tax work sees it; the server decides which clients.
+ {key:'taxplan',parent:'tax',area:'projects',title:'Tax planning',action:'tax-plan-open',built:true,roles:[...LEADERS,'ASSISTANT'],note:'The monthly tax plan of each client, from January 2027'},
  {key:'internalcodes',parent:'tax',area:'projects',title:'Internal codes (iTax)',action:'internal-codes-open',built:true,roles:[...LEADERS,'ASSISTANT'],note:'One iTax internal code per compliance client, searchable by name or KRA PIN'},
  {key:'incoming',parent:'documents',area:'documents',title:'Incoming review',action:'incoming-open',built:true,roles:LEADERS,badge:'incoming',note:'Received files waiting for a client and a filing (Step 8)'},
  // Open to every role that can open Documents (Partner, Manager, Supervisor, Assistant, Intern): it only searches the chart and downloads templates.
@@ -118,6 +119,8 @@ export const TOOL_PAGES=Object.freeze({
  'library-item':{views:['documents'],title:'Library document',roles:[...LEADERS,'ASSISTANT','INTERN'],parent:'library',item:true,open:['suite','slib-item']},
  timeline:{views:['communications','documents'],title:'Client timeline',roles:LEADERS,open:['suite','incoming-timeline-pick']},
  'client-timeline':{views:['communications','documents'],title:'Client timeline',roles:LEADERS,parent:'timeline',item:true,open:['suite','incoming-timeline']},
+ 'tax-planning':{views:['tax'],title:'Tax planning',roles:LEAD_AND_ASSISTANT,open:['suite','tax-plan-open']},
+ 'tax-plan':{views:['tax'],title:'Tax plan',roles:LEAD_AND_ASSISTANT,parent:'tax-planning',item:true,open:['suite','tax-plan-client']},
  'internal-codes':{views:['tax'],title:'Internal codes (iTax)',roles:LEAD_AND_ASSISTANT,open:['suite','internal-codes-open']},
  'year-completion':{views:['projects'],title:'Year completion',roles:TOP_ROLES,open:['years','completion']},
  'year-readiness':{views:['projects'],title:'Year readiness',roles:TOP_ROLES,open:['years','readiness']},

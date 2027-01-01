@@ -22,6 +22,7 @@ const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURICom
   if(a==='login')r={access_token:'fictional-training-token',refresh_token:'fictional-refresh',expires_at:Date.now()/1000+3600,session_id:'training'};
   if(a==='workspace_landing')r={me:{...me,can_open_messenger:false},firms,firm_id:null,my_work:{open_count:0,overdue_count:0,tasks:[]}};
   if(a==='workspace')r=data;
+  if(a==='workspace_context')r=access;
   if(a==='workspace_section'){
    r={...access,section:b.section};
    if(b.sections)r={...access,sections:b.sections.map(section=>({...access,section,suite,core:{documents:[],timesheets:[],staff_firms:[],task_procedures:[],task_hours:[]},proposals:[]}))};
@@ -107,6 +108,17 @@ const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURICom
  await page.locator('[data-suite=finance-tab][data-id="Recurring fees"]').click();await page.waitForSelector('[data-finance-register=recurring_fees]');assert.doesNotMatch(page.url(),/list=/);
  await page.locator('[data-suite=finance-tab][data-id="Invoices"]').click();await page.waitForSelector('.list-rows tbody tr');assert.equal(await rows(),1);
  await page.getByRole('button',{name:'Clear filters'}).click();await page.waitForFunction(()=>document.querySelectorAll('.list-rows tbody tr').length===6);
+ // The Back button returns to the list as it was.
+ await view('Outstanding').click();await page.waitForFunction(()=>document.querySelectorAll('.list-rows tbody tr').length===4);
+ await page.getByText('Back to Finance & Billing').click();await page.waitForFunction(()=>!document.querySelector('[data-invoice-register]'));
+ await page.goBack();await page.waitForFunction(()=>document.querySelectorAll('[data-invoice-register] .list-rows tbody tr').length===4);assert.equal(await view('Outstanding').getAttribute('aria-pressed'),'true','Back keeps the view');
+ // Keyboard only: reach the views with Tab, choose with Enter, and stay on the chosen button.
+ const focused=()=>page.evaluate(()=>document.activeElement?.textContent?.trim()||document.activeElement?.tagName);
+ await view('All').focus();await page.keyboard.press('Tab');assert.match(await focused(),/^Outstanding/);await page.keyboard.press('Tab');assert.match(await focused(),/^Overdue/);
+ await page.keyboard.press('Enter');await page.waitForFunction(()=>document.querySelectorAll('.list-rows tbody tr').length===2);assert.match(await focused(),/^Overdue/,'the keyboard stays on the chosen view');
+ await page.locator('[data-invoice-register-search] input').focus();await page.keyboard.type('chui');await page.keyboard.press('Enter');await page.waitForFunction(()=>document.querySelectorAll('.list-rows tbody tr').length===1);assert.equal(await page.evaluate(()=>document.activeElement.name),'query','and in the search box after Enter');
+ await page.getByRole('button',{name:'Clear filters'}).focus();await page.keyboard.press('Enter');await page.waitForFunction(()=>document.querySelectorAll('.list-rows tbody tr').length===6);await view('Overdue').focus();await page.keyboard.press('Enter');await page.waitForFunction(()=>document.querySelectorAll('.list-rows tbody tr').length===2);
+ await view('All').focus();await page.keyboard.press('Space');await page.waitForFunction(()=>document.querySelectorAll('.list-rows tbody tr').length===6);
  // The work lists use the same controls.
  await page.goto(base+'#view=projects&tab=team&list='+encodeURIComponent('tasks|view:overdue'));await page.reload();const cards=()=>page.locator('.wk-list .wk-card').count(),until=n=>page.waitForFunction(n=>document.querySelectorAll('.wk-list .wk-card').length===n,n);
  await until(4);assert.equal(await view('Overdue').getAttribute('aria-pressed'),'true','a link opens the same work list');

@@ -56,7 +56,7 @@ test('the pack is marked DRAFT until a Partner approves it',()=>{
 test('wiring: every action has a right, the twin files are the same, and the page is reachable',()=>{
  const rd=f=>fs.readFileSync(path.join(root,f),'utf8'),fn='supabase/functions/staff-workspace-v12/',src=rd(fn+'prefiling-actions.ts');
  for(const f of ['staff-action-rights.mjs','staff-rights-catalog.mjs'])assert.equal(rd(f),rd(fn+f));
- const actions=[...new Set(src.match(/const ACTIONS=\[([^\]]+)\]/)[1].match(/prefiling_\w+/g))],rights=rd('staff-action-rights.mjs');assert.equal(actions.length,17);for(const a of actions)assert.ok(rights.includes(`'${a}'`),a);
+ const actions=[...new Set(src.match(/const ACTIONS=\[([^\]]+)\]/)[1].match(/prefiling_\w+/g))],rights=rd('staff-action-rights.mjs');assert.equal(actions.length,18);for(const a of actions)assert.ok(rights.includes(`'${a}'`),a);
  assert.match(rd(fn+'index.ts'),/prefilingAction\(tx,a,p/);assert.match(rd('staff-pilot.mjs'),/data-before-filing/);assert.match(rd('staff-month-work.mjs'),/data-mw-prefiling/);
 });
 

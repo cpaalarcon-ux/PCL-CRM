@@ -27,13 +27,13 @@ const routeSections=route=>(route.view==='clientfile'?clientProfileReadPlan(rout
  return true;
 });
 const routeModules=route=>modulesForView(route.view).filter(key=>!route.front&&!(pagedDocuments(route)&&key==='document_history')&&!(['clients','communications','projects','time','team'].includes(route.view)&&key==='work_history')&&!(route.view==='clientfile'&&key==='work_history'&&!clientProfileReadPlan(route.profileTab).workHistory));
-import {addClientButton,yearEndMonthField,proposalsCard,proposeButtons,bindProposals} from './staff-proposals.mjs?v=20261109-kyc-v1&dates=1&kycev=20261129-v1&kycgroups=20261130-v1&create-client=20261128-v2&batch=20261125-v3&fold=20261125-v1&pick=20261126-v1&clientqueue=20261130-v1&subopt=20261130-v2&readiness=1&ye=1&pf=1&kl=1';
+import {addClientButton,yearEndMonthField,proposalsCard,proposeButtons,bindProposals} from './staff-proposals.mjs?v=20261109-kyc-v1&dates=1&kycev=20261129-v1&kycgroups=20261130-v1&create-client=20261128-v2&batch=20261125-v3&fold=20261125-v1&pick=20261126-v1&clientqueue=20261130-v1&subopt=20261130-v2&readiness=1&ye=1&pf=1&kl=1&tp=1';
 import {policyCard,otherPoliciesCard,goLiveCard,bindGoLive,policyWarnings,assistantLockBanner,assistantEntryOpen,bindPolicies} from './staff-policies.mjs?v=20261109-dr-v1&groups=1';
 import {createContentSwap} from './staff-content-swap.mjs?v=20261125-scroll-v1&fold=20261125-v1&single=20261125-v1';
 import {foldRecordLists,observeRecordLists} from './staff-record-lists.mjs?v=20270221-v2';
 import {applyItemViews,bindItemViews,loadViewMode,viewSwitch} from './staff-items-view.mjs?v=20261107-annualpack-v3';
 import {bankRemovalHtml,isConnectionDrop,connectionDropMessage,alreadyImportedNote} from './staff-upload-retry.mjs?v=20261119-upload-v1';
-import {createOnboardingBatchUI} from './staff-onboarding-batch.mjs?v=20261214-ob-v1&pf=1&kl=1';
+import {createOnboardingBatchUI} from './staff-onboarding-batch.mjs?v=20261214-ob-v1&pf=1&kl=1&tp=1';
 import {createSetupPipelineUI} from './staff-setup-pipeline.mjs?v=20261125-pipe-v1';
 import {createMonthWorkUI} from './staff-month-work.mjs?v=20270410-month-v13&pf=1';
 import {createMonthJournalsUI} from './staff-month-journals.mjs?v=20270319-v5&pf=1';
@@ -41,16 +41,16 @@ import {createSalesEntryUI} from './staff-sales-entry.mjs?v=20270319-v2&pf=1';
 import {createNoActivityUI} from './staff-no-activity.mjs?v=20270319-v2&pf=1';
 import {createCatchUpUI} from './staff-catch-up.mjs?v=20270413-v2';
 import {createYearControlUI} from './staff-year-control.mjs?v=20270413-v2';
-import {createBeforeFilingUI} from './staff-before-filing.mjs?v=20270320-v1';
+import {createBeforeFilingUI} from './staff-before-filing.mjs?v=20270320-v1&tp=1';
 import {createEtimsWeekUI} from './staff-etims-week.mjs?v=20270301-v3';
-import {createImprovementUI} from './staff-improvements.mjs?v=20261119-drafts2-v1&dates=1&nostock=20261211&itax=1&returns=1&addr=1&onb=20261209-onb&screen=20261211-v1&team=20261212-v2&bulk=20261126-v1&names=20261127-v1&min=20261127-v1&screen=20261127-v1&ready=20261127-v1&charts=20261128-v1&letters=20261128-v1&ops=20261128-v1&run=20261128-v3&batch=20261128-v1&accept=20261128-v1&glance=20261130-v5&setup=20261130-v2&clientqueue=20261130-v1&subopt=20261130-v2&listtransfer=2&setupassignments=1&intake=1&activity-review=1&readiness=1&monthly-tax=1&self-approval=1&provisional=1&onboarding-match=1&track=1&groups=1&itaxarea=1&stock=1&approval-evidence=1';
+import {createImprovementUI} from './staff-improvements.mjs?v=20261119-drafts2-v1&dates=1&nostock=20261211&itax=1&returns=1&addr=1&onb=20261209-onb&screen=20261211-v1&team=20261212-v2&bulk=20261126-v1&names=20261127-v1&min=20261127-v1&screen=20261127-v1&ready=20261127-v1&charts=20261128-v1&letters=20261128-v1&ops=20261128-v1&run=20261128-v3&batch=20261128-v1&accept=20261128-v1&glance=20261130-v5&setup=20261130-v2&clientqueue=20261130-v1&subopt=20261130-v2&listtransfer=2&setupassignments=1&intake=1&activity-review=1&readiness=1&monthly-tax=1&self-approval=1&provisional=1&onboarding-match=1&track=1&groups=1&itaxarea=1&stock=1&approval-evidence=1&tp=1';
 import {createProcedureUI} from './staff-procedures.mjs?v=20261121-folder-v1&oi=20270227&contacts=1&pf=1&esc=1';
-import {workspaceRoute,taskWorkspace} from './staff-task-workspace.mjs?v=20261119-nav-v1&rev=20261119-2904&single=20261125-v1&tax=1&codes=1&more=1&etims=2&esc=1';
+import {workspaceRoute,taskWorkspace} from './staff-task-workspace.mjs?v=20261119-nav-v1&rev=20261119-2904&single=20261125-v1&tax=1&codes=1&more=1&etims=2&esc=1&tp=1';
 import {workspaceContext,workspaceRecordMatches,workspaceScopeHash,switchesWorkspaceSection} from './staff-workspace-navigation.mjs?v=20261125-v1&tax=1';
-import {returnLabel,chooseReturn,createReturnStore,safeReturnHash} from './staff-return-state.mjs?v=20261119-nav-v1';
+import {returnLabel,chooseReturn,createReturnStore,safeReturnHash} from './staff-return-state.mjs?v=20261119-nav-v1&tp=1';
 import {clientProfile} from './staff-client-profile.mjs?v=20261121-und-v1&rev=20261119-nav&vault=20261122-v1&fold=20261125-v1&status=20261127-v1&glance=20261130-v5&vault=20261130-v1&tabs5=1&itax=1&returns=1&addr=1';
 import {topMenuHtml,staffNumberHtml,paintTopMenu,bindTopMenu,clientStripHtml} from './staff-top-menu.mjs';
-import {isFront as sectionIsFront,hasFront,frontGroups,sectionFront,listFrame,listLabel} from './staff-section-front.mjs?v=20261229-refs';
+import {isFront as sectionIsFront,hasFront,frontGroups,sectionFront,listFrame,listLabel} from './staff-section-front.mjs?v=20261229-refs&tp=1';
 import {pettyCashOnly,PETTY_CASH_PAGE} from './staff-petty-access.mjs?v=1';
 import {pageFrame} from './staff-page-frame.mjs?v=20261227-r3';
 import {SETTINGS_TABS,PAGE_TITLES} from './staff-settings-layout.mjs?v=20261228-groups&letters=1';
@@ -83,14 +83,14 @@ import {watchSetupLinks,setupExpiryText} from './staff-setup-links.mjs';
 import {createWorkspaceUI} from './staff-workspace-v6.mjs?v=20261119-drafts2-v1&rev=20261119-2906&workload=20261122-v1&bulk=20261122-v1&team=20261212-v2&fold=20261125-v1&single=20261125-v1&hours=20261126-v2&status=20261127-v1&monthwork=2&workpage=1&transaction-import=1&itax-purchases=1&prior-period=5&credit-note-review=1&wn=1&intake=1&activity-defaults=1&people=1&monthly-tax=1&work=20270201&etims=1&typed=1&letters=1&pf=1&kl=1&esc=1&imp=20270410&exceptions=3&fy=1&years=1';
 import {globalMessenger,bindGlobalMessenger,releaseGlobalMessenger} from './staff-global-messenger.mjs';
 import {postMessengerFile} from './staff-messenger-upload.mjs?v=20261119-workspace';
-import {createSuiteUI} from './staff-suite.mjs?v=20261119-fixes-v1&rev=20261119-legal&access=20261119-2906&wf=20261206-invoice-review&cn=20261207-credit-notes&sr=1&rs=20261208-reset&bf=20261210-starter-proposals&review=20261122-v1&bulk=20261122-v1&imp=20261124-v1&fold=20261125-v1&single=20261125-v1&oi=20270227&followups=1&status=20261127-v1&vault=20261130-v1&prior=20261127-v1&retention=2&team=1&guides=2&ownerpin=1&disc=1&costs=1&credit-claim=1&letter=1&nav=20261211-related&calm=1&codes=1&finance-records=1&comms=20261215-v1&invoice-summary=20261217-v1&vatapp=1&carry=1&lines=20261227&accounts=1&office=1&work=20270201&annual=1&review-tabs=1&settings-groups=1&front=20261228&letters=2&social=2&refs=1&faults=1&petty=1&pf=1&kl=1&map=20270410&taxarea=20261217-v13';
+import {createSuiteUI} from './staff-suite.mjs?v=20261119-fixes-v1&rev=20261119-legal&access=20261119-2906&wf=20261206-invoice-review&cn=20261207-credit-notes&sr=1&rs=20261208-reset&bf=20261210-starter-proposals&review=20261122-v1&bulk=20261122-v1&imp=20261124-v1&fold=20261125-v1&single=20261125-v1&oi=20270227&followups=1&status=20261127-v1&vault=20261130-v1&prior=20261127-v1&retention=2&team=1&guides=2&ownerpin=1&disc=1&costs=1&credit-claim=1&letter=1&nav=20261211-related&calm=1&codes=1&finance-records=1&comms=20261215-v1&invoice-summary=20261217-v1&vatapp=1&carry=1&lines=20261227&accounts=1&office=1&work=20270201&annual=1&review-tabs=1&settings-groups=1&front=20261228&letters=2&social=2&refs=1&faults=1&petty=1&pf=1&kl=1&map=20270410&tp=2&taxarea=20261217-v13';
 import {createWorkQueueUI} from './staff-work-queue.mjs?v=20261119-draft-v1&rev=20261119-2903';
 import {ask,createDraftUI,applyFields,TAX_ASIDE_PREFIX} from './staff-drafts.mjs?v=20261119-drafts2-v1&rev=20261119-2905&single=20261125-v1';
-import {createToolPages,plainPlace} from './staff-tool-pages.mjs?v=1';
+import {createToolPages,plainPlace} from './staff-tool-pages.mjs?v=1&tp=1';
 import {watchStickyBar} from './staff-sticky-bar.mjs?v=20261119-sticky-v1';
 import {uploadChoices} from './staff-pilot-upload.mjs';
-import {incomingCardHtml} from './staff-incoming.mjs?v=20261110-taxrole-v3&letters=1&social=2';
-import {NESTED_UNDER,nestedLink,toolPageHash as toolHash,moduleLinks,GROUP_ENGAGEMENTS,GROUP_COMPLIANCE,readOpen,writeOpen,openForView,badgeView,badgeHtml,rollupBadge,MODULE_LINKS,TOOL_PAGES,toolPageFor,WORKSPACE_AREAS,roleCanOpenAreaView,WORKSPACE_ROLES as roles,AREA_NAMES,SIDEBAR_SECTIONS} from './staff-nav.mjs?v=20261211-people-v1&codes=1';
+import {incomingCardHtml} from './staff-incoming.mjs?v=20261110-taxrole-v3&letters=1&social=2&tp=1';
+import {NESTED_UNDER,nestedLink,toolPageHash as toolHash,moduleLinks,GROUP_ENGAGEMENTS,GROUP_COMPLIANCE,readOpen,writeOpen,openForView,badgeView,badgeHtml,rollupBadge,MODULE_LINKS,TOOL_PAGES,toolPageFor,WORKSPACE_AREAS,roleCanOpenAreaView,WORKSPACE_ROLES as roles,AREA_NAMES,SIDEBAR_SECTIONS} from './staff-nav.mjs?v=20261211-people-v1&codes=1&tp=1';
 import {statusPolicyCard} from './staff-work-ready.mjs?v=20261118-ready-v1';
 import {clientProgress,nextStep,clientStatus,cardStatus,stateCounts,clientCard,chipRow} from './staff-client-cards.mjs?v=20261119-tabs-v1&rev=20261119-nav&register=20261125-v1&status=20261127-v1';
 import {structureRows,legalStructureFields,bindLegalStructure,structureLabel,structureFilter,unclassified,classifyTable,bindClassifyTable,classifyItems} from './staff-legal-structure.mjs?v=20261110-taxrole-v3&subopt=20261130-v2';
@@ -98,11 +98,11 @@ import {scheduleChecks,verifiedClientTaxProfile} from './staff-client-obligation
 
 import {createSetupGuideUI} from './staff-setup-guide.mjs?v=20261118-ready-v1&subopt=20261130-v2';
 import {currentReportingMonth,previousReportingMonthStart,monthEndDate} from './staff-reporting-calendar.mjs?v=20261102-reporting-calendar-v1';
-import {tabsFor,normaliseTab,STAFF_TABS,tabBarHtml,bindTabKeys,reachLine,emptyPeople,filterBarHtml,bindStaffFilter,accessPaneHtml,approvalsPaneHtml} from './staff-access-screen.mjs?v=20261211-screen&approvals=1&social=2&approval-evidence=1&pf=1&kl=1';
-import {renderAccessGuide,categoryProfileBlock} from './staff-access-guide.mjs?v=20261106-rights-v1&reset=20261122-v1&cat=20261209-profile&month=1&vat=2&letters=2&social=2&refs=1&petty=1&approval-evidence=1&pf=1&kl=1';
+import {tabsFor,normaliseTab,STAFF_TABS,tabBarHtml,bindTabKeys,reachLine,emptyPeople,filterBarHtml,bindStaffFilter,accessPaneHtml,approvalsPaneHtml} from './staff-access-screen.mjs?v=20261211-screen&approvals=1&social=2&approval-evidence=1&pf=1&kl=1&tp=1';
+import {renderAccessGuide,categoryProfileBlock} from './staff-access-guide.mjs?v=20261106-rights-v1&reset=20261122-v1&cat=20261209-profile&month=1&vat=2&letters=2&social=2&refs=1&petty=1&approval-evidence=1&pf=1&kl=1&tp=1';
 import {STAFF_ACCESS_AREAS,defaultStaffAreas,effectiveStaffAreas} from './staff-access-control.mjs?v=20261105-check-v1';
-import {ACTION_RIGHTS,canUseAction,hasVisibleActionGroup} from './staff-action-rights.mjs?v=20261122-workload-v1&comms=20261215-v1&rf=20261209-review-floor&setupassignments=1&ownerpin=1&lines=20261227&accounts=1&office=1&vat=2&taxrecon=1&typed=1&letters=2&social=2&refs=1&petty=1&approval-evidence=1&pf=1&kl=1&exceptions=2';
-import {STAFF_RIGHTS} from './staff-rights-catalog.mjs?v=20261118-approval-board-v1&ownerpin=1&prior-period=5&credit-note-review=1&pf=1&kl=1';
+import {ACTION_RIGHTS,canUseAction,hasVisibleActionGroup} from './staff-action-rights.mjs?v=20261122-workload-v1&comms=20261215-v1&rf=20261209-review-floor&setupassignments=1&ownerpin=1&lines=20261227&accounts=1&office=1&vat=2&taxrecon=1&typed=1&letters=2&social=2&refs=1&petty=1&approval-evidence=1&pf=1&kl=1&exceptions=2&tp=1';
+import {STAFF_RIGHTS} from './staff-rights-catalog.mjs?v=20261118-approval-board-v1&ownerpin=1&prior-period=5&credit-note-review=1&pf=1&kl=1&tp=1';
 const API='https://yfjiculexbzpkvtapudk.supabase.co/functions/v1/staff-workspace-v12';
 const KEY='sb_publishable_ibWMisivJ2reyfJl1eHP9A_HFuFY3Hc';
 const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -1622,8 +1622,8 @@ let teamUI=null,holidaysUI=null,metricsUI=null,holidayRouteLoad=null;
 const bell=createBell({esc,request,notice,shortDate,load,openTask:id=>navigateWorkspace('task',id),data:()=>data});
 let leads=null,audit=null,auditActor=null;
 const areaLoader=createAreaLoader({
- leads:()=>import('./staff-leads.mjs?v=20261205-leads-staff&intake=1&lead-archive=1&lead-qualification=1&lead-documents=1&front=20261229&log=1'),
- audit:()=>import('./staff-audit.mjs?v=20261110-taxrole-v3&rev=20261119-nav&vault=20261130-v2&front=20261229'),
+ leads:()=>import('./staff-leads.mjs?v=20261205-leads-staff&intake=1&lead-archive=1&lead-qualification=1&lead-documents=1&front=20261229&log=1&tp=1'),
+ audit:()=>import('./staff-audit.mjs?v=20261110-taxrole-v3&rev=20261119-nav&vault=20261130-v2&front=20261229&tp=1'),
  team:()=>import('./staff-team.mjs?v=20261122-workload-v1&people=1'),
  metrics:()=>import('./staff-metrics.mjs?v=20261109-hol-v1'),
  firms:()=>import('./staff-holidays.mjs?v=20261109-rev-v1')
@@ -1691,7 +1691,7 @@ async function openKraPage(){
  return true;
 }
 const pressSuite=(name,id='')=>{const b=document.createElement('button');b.type='button';b.hidden=true;b.dataset.suite=name;b.dataset.id=id;document.body.appendChild(b);b.click();b.remove();};
-const suite=createSuiteUI({page:toolPages,openKraPage,upload,$,esc,ensureWorkspaceSection,readFinanceInvoicePage,exportFinanceList,readListLocation,saveListLocation,readTaxCasePage,readTaxLocation,saveTaxLocation,readExactFinanceRecord,readCommunicationPage,readPeoplePage,openRecordLink:(kind,id)=>moveWorkspace('#'+new URLSearchParams({[kind]:id})),openMessage:messenger.openMessage,openClientInbox:messenger.openClientInbox,mountClientInbox:messenger.mountClientInbox,openAppsChannels:messenger.openAppsChannels,createFromMessage:messenger.createFromMessage,field,select,form,modal,request,load,notice,shortDate,badge,projectName,staffName,staffLabel,clientName,firmName,today,empty,data:()=>data,firm:()=>firm,filtered,render,openChartAccount:(code,options)=>v6.openCatalog(code,options),openTask:id=>navigateWorkspace('task',id),navigate:(next,tab)=>tab?moveWorkspace('#'+new URLSearchParams({view:next,tab})):navigateWorkspace(next),currentHash:()=>location.hash,goHash:h=>moveWorkspace(h)});
+const suite=createSuiteUI({page:toolPages,openBeforeFiling:(project,ends,tab)=>beforeFiling.open(project,ends,tab).catch(e=>notice(e.message||'The checks could not be loaded.',true)),openKraPage,upload,$,esc,ensureWorkspaceSection,readFinanceInvoicePage,exportFinanceList,readListLocation,saveListLocation,readTaxCasePage,readTaxLocation,saveTaxLocation,readExactFinanceRecord,readCommunicationPage,readPeoplePage,openRecordLink:(kind,id)=>moveWorkspace('#'+new URLSearchParams({[kind]:id})),openMessage:messenger.openMessage,openClientInbox:messenger.openClientInbox,mountClientInbox:messenger.mountClientInbox,openAppsChannels:messenger.openAppsChannels,createFromMessage:messenger.createFromMessage,field,select,form,modal,request,load,notice,shortDate,badge,projectName,staffName,staffLabel,clientName,firmName,today,empty,data:()=>data,firm:()=>firm,filtered,render,openChartAccount:(code,options)=>v6.openCatalog(code,options),openTask:id=>navigateWorkspace('task',id),navigate:(next,tab)=>tab?moveWorkspace('#'+new URLSearchParams({view:next,tab})):navigateWorkspace(next),currentHash:()=>location.hash,goHash:h=>moveWorkspace(h)});
 bindProposals({esc,field,select,options,form,modal,request,load,notice,data:()=>data,currentFirm:()=>firm});
 bindPolicies({esc,form,modal,request,data:()=>data});
 bindDocRequests({esc,form,field,select,modal,request,data:()=>data,notice,shortDate,today,load});

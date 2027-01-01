@@ -123,7 +123,7 @@ test('finance lists: views, counts, filters and the file agree with the billing 
  });
  await t.test('the Excel file has every matching record, is logged, and keeps a draft balance empty',async()=>{
   const filters=listFilters('invoices',{view:'all'}),file=await as('PARTNER',async a=>financeListFile(tx,a,'invoices',await readFinanceInvoicePage(tx,{page:0,query:'',firm:F,prior:true,receipts:true,credits:true,filters,rowLimit:20000}),filters,{query:'',firmName:'Fictional firm A'}));
-  assert.equal(file.rows,70);const ws=await sheet(file);assert.match(String(ws.getRow(2).getCell(1).value),/Fictional firm A/);
+  assert.equal(file.rows,70);assert.match(file.file_name,/^PCL_[A-Za-z_]*[Ii]nvoices[A-Za-z_]*_\d{4}-\d{2}-\d{2}\.xlsx$/,'the file is named after its list and day');const ws=await sheet(file);assert.match(String(ws.getRow(2).getCell(1).value),/Fictional firm A/);
   let drafts=0;ws.eachRow((r,n)=>{if(n>5&&r.getCell(8).value==='Draft'){drafts++;assert.equal(r.getCell(12).value,null);}});assert.equal(drafts,2);
   assert.equal(num((await tx`select count(*) n from erp_private.audit_events where record_key='list:invoices'`)[0].n),1);
   await assert.rejects(as('PARTNER',a=>financeListFile(tx,a,'invoices',{total:20001,rows:[]},filters,{query:'',firmName:''})),/20000/);

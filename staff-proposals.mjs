@@ -2,7 +2,7 @@
 // Partner checks it first; then a Manager or Partner who is neither the proposer nor the checker approves it. The server and the database
 // enforce the same rules; this file only shows the queue and the buttons.
 import {impactHtml} from './staff-activity-dates.mjs?v=1';
-import {canUseAction} from './staff-action-rights.mjs?v=20261119-2906&pf=1&kl=1';
+import {canUseAction} from './staff-action-rights.mjs?v=20261119-2906&pf=1&kl=1&tp=1';
 import {assistantEntryOpen} from './staff-policies.mjs?v=20261109-dr-v1&groups=1';
 import {legalStructureFields,structureRows} from './staff-legal-structure.mjs?v=20261110-taxrole-v3&subopt=20261130-v2';
 export const PROPOSER_ROLES=Object.freeze(['ASSISTANT','SUPERVISOR']);

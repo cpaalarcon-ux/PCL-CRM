@@ -1,6 +1,6 @@
 // Tool pages (29 Dec 2026): screens that used to be pop-up windows have their own address, title and Back.
 import test from 'node:test';import assert from 'node:assert/strict';import {createRequire} from 'node:module';import {readFileSync} from 'node:fs';
-import {TOOL_PAGES,readToolPage,toolPageFor,toolPageHash,MODULE_LINKS,WORKSPACE_AREAS} from '../staff-nav.mjs?v=20261211-people-v1&codes=1';
+import {TOOL_PAGES,readToolPage,toolPageFor,toolPageHash,MODULE_LINKS,WORKSPACE_AREAS} from '../staff-nav.mjs?v=20261211-people-v1&codes=1&tp=1';
 import {safeReturnHash,returnLabel} from '../staff-return-state.mjs?v=20261119-nav-v1';
 import {createToolPages,windowPages,plainPlace} from '../staff-tool-pages.mjs?v=1';import {SECTION_FRONTS} from '../staff-section-front.mjs?v=20261228-v1';
 const require=createRequire(import.meta.url),{JSDOM}=require(require.resolve('jsdom',{paths:[process.env.PCL_TEST_MODULES||process.cwd()]}));

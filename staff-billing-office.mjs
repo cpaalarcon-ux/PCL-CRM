@@ -1,8 +1,8 @@
 // Finance & Billing: Dashboard, Debt collection, Reports and Previous system. Billing settings is drawn here too and opens from Settings.
 // Every figure comes from the server, from the same balances as the client accounts. This file shows them and helps the person act on them.
 import {createListKit} from './staff-list-controls.mjs?v=1';
-import {listFrame} from './staff-section-front.mjs?v=20261229-refs';
-import {METHODS,EVIDENCE,EVIDENCE_FOR,netLabel} from './staff-client-accounts.mjs?v=20261229-refs';
+import {listFrame} from './staff-section-front.mjs?v=20261229-refs&tp=1';
+import {METHODS,EVIDENCE,EVIDENCE_FOR,netLabel} from './staff-client-accounts.mjs?v=20261229-refs&tp=1';
 export const OFFICE_TABS=['Dashboard','Debt collection','Reports','Previous system'];
 // Which filters each report uses. A filter that would change nothing is not shown.
 const INVOICE_FILTERS=['firm_id','client_id','dates','staff_id','service_code','source','settlement','bucket','overdue','as_at'];

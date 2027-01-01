@@ -2,7 +2,7 @@
 // A reader gets pictures of the pages, marked with the reader's staff number and the time. The PDF itself stays on the server
 // unless a Partner gave this person permission to download it. The server checks access again for every page.
 import {createListKit} from './staff-list-controls.mjs?v=1';
-import {windowPages} from './staff-tool-pages.mjs?v=1';
+import {windowPages} from './staff-tool-pages.mjs?v=1&tp=1';
 const VIEWS=[['read','Published'],['work','Being prepared'],['archived','Archived']],CATEGORIES=['Firm policies and procedures','Technical and professional guidance','Restricted internal publications'];
 export const PAGE_SHAPE=[1190,1684];
 
