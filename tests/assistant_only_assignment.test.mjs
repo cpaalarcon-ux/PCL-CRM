@@ -9,7 +9,7 @@ async function as(role,fn){const a=actors[role];await db.exec('begin');try{await
 const act=(role,p)=>as(role,a=>workspaceAction(tx,a,p));
 const queue=(role,p)=>as(role,a=>teamQueueAction(tx,a,p));
 const rows=(role,sql)=>as(role,()=>db.query(sql).then(r=>r.rows));
-test('Assistants and explicitly assigned Interns hold tasks; Supervisors see and review their firm; the team queue lists it',async t=>{
+test('Assistants and explicitly assigned Interns hold tasks; Supervisors see and review their assigned projects; the team queue lists it',async t=>{
  t.after(()=>db.close());
  await db.exec(`create role anon;create role authenticated;create role service_role;create schema auth;create table auth.users(id uuid primary key);create table auth.sessions(id uuid primary key,user_id uuid references auth.users);create function auth.jwt() returns jsonb language sql stable as $$ select coalesce(nullif(current_setting('request.jwt.claims',true),'')::jsonb,'{}'::jsonb) $$;create function auth.uid() returns uuid language sql stable as $$ select nullif(auth.jwt()->>'sub','')::uuid $$;`);
  for(const f of fs.readdirSync(root+'/supabase/migrations').sort()){const q=fs.readFileSync(root+'/supabase/migrations/'+f,'utf8').replace('CREATE EXTENSION IF NOT EXISTS pg_cron;','').replace(/SELECT cron.schedule[^\n]+/g,'');await db.exec(q);}
@@ -50,9 +50,13 @@ test('Assistants and explicitly assigned Interns hold tasks; Supervisors see and
  await assert.rejects(()=>act('MANAGER',{action:'task_create',project_id:P,assigned_to:M,task_name:'x',due_date:'2026-12-01'}),/Assistants only/);
  await assert.rejects(()=>act('SUPERVISOR',{action:'task_create',project_id:P,assigned_to:S,task_name:'x',due_date:'2026-12-01'}),/Assistants only/);
 
- // 3. A Supervisor sees every project and task in their firm, assigned or not, and cannot reach another firm.
+ // 3. A Supervisor sees only the projects they are assigned to, with every task inside them, and cannot reach another firm.
+ for(const role of ['SUPERVISOR','SUPERVISOR2']){assert.equal((await rows(role,'select project_id from erp_private.projects')).length,0,'no assignment, no project');assert.equal((await rows(role,'select task_id from erp_private.tasks')).length,0);}
+ await as('SUPERVISOR2',()=>tx`update erp_private.tasks set status='In Progress' where task_id=${T2}`);
+ assert.equal((await tx`select status from erp_private.tasks where task_id=${T2}`)[0].status,'Pending','and cannot change its work');
+ await tx`insert into erp_private.project_assignments(project_id,staff_id,handling_firm_id,role_on_job) values(${P},${S},${F},'SUPERVISOR'),(${P2},${S},${F},'SUPERVISOR'),(${P2},${actors.SUPERVISOR2.staff_id},${F},'SUPERVISOR')`;
  assert.equal((await rows('SUPERVISOR','select project_id from erp_private.projects')).length,2);
- assert.equal((await rows('SUPERVISOR2','select project_id from erp_private.projects')).length,2,'a Supervisor with no assignment sees them too');
+ assert.deepEqual((await rows('SUPERVISOR2','select project_id from erp_private.projects')).map(x=>x.project_id),[P2]);
  assert.equal((await rows('SUPERVISOR','select task_id from erp_private.tasks')).length,3);
  assert.equal((await rows('OTHERSUP','select project_id from erp_private.projects')).length,0,'but not another firm');
  assert.equal((await rows('ASSISTANT','select task_id from erp_private.tasks')).length,2,'an Assistant sees only their own tasks');
