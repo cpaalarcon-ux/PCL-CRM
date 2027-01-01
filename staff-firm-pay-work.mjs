@@ -2,7 +2,7 @@
 import {nameAndNumber} from './staff-numbers.mjs';
 import {monthName,slipHtml,lines} from './staff-firm-pay.mjs?v=1';
 const HOUSING=["Employer's Owned House","Employer's Rented House",'Agriculture Farm','House to Non full time service Director'];
-const PERMISSIONS=[['Records','Keep employees, consultants, contracts and proposed pay'],['Prepare','Prepare the month, statutory files, P9 cards and fee claims'],['Check','Check what another person prepared. For a Supervisor, Manager or Partner'],['Approve','Approve records, pay, payrolls, P9 cards and fees. For a Manager or Partner'],['Journal','See totals and record the posting in the books'],['Payment','Record payments and attach the proof']];
+const PERMISSIONS=[['View','See every payroll page and change nothing. For a Partner'],['Records','Keep employees, consultants, contracts and proposed pay'],['Prepare','Prepare the month, statutory files, P9 cards and fee claims'],['Check','Check what another person prepared. For a Supervisor, Manager or Partner'],['Approve','Approve records, pay, payrolls, P9 cards and fees. For a Manager or Partner'],['Journal','See totals and record the posting in the books'],['Payment','Record payments and attach the proof']];
 const TONE={Approved:'good',Released:'good','In review':'warn',Checked:'warn','To approve':'warn',Proposed:'warn',Returned:'bad',Rejected:'bad'};
 export function createFirmPayWorkUI({ctx,button,table,area,check,kes,num,ask,again,firm,show,get}){
  const {$,esc,request,modal,field,select,shortDate,today,empty,notice}=ctx;let data=null,p9check=null,p9typed={year:'',reasons:{}};
@@ -83,7 +83,7 @@ export function createFirmPayWorkUI({ctx,button,table,area,check,kes,num,ask,aga
  // ---- P9 cards
  const cards=(list,act)=>table(['Employee','KRA PIN','Months','Chargeable pay','PAYE',...(act?['']:[])],list.map(c=>[esc(c.name),esc(c.pin),esc(c.months),num(c.chargeable_pay),num(c.paye),...(act?[act(c)]:[])]));
  function p9(id){
-  if(id){const s=pick(data.sets,'set_id',id),out=['Released','Superseded'].includes(s.status)&&may('Prepare','Approve');
+  if(id){const s=pick(data.sets,'set_id',id),out=['Released','Superseded'].includes(s.status)&&may('View','Prepare','Approve');
    return `${back('All years')}<h2>P9 cards ${esc(s.tax_year)} ${mark(s.status,s.status==='In review'?'Waiting for a check':`${s.status==='Superseded'?'Replaced':s.status}${s.version?', version '+s.version:''}`)}</h2><div class="actions">${s.can_review?button('fpay-p9-release','Release the cards',s.set_id,'class="primary"')+button('fpay-p9-return','Return for correction',s.set_id):''}</div>${s.up_to_date?'':'<p class="info error" role="alert">An approved payroll of this year changed after these cards were prepared. Prepare them again.</p>'}
     ${facts([['Prepared by',esc(s.prepared_by_name)],['Checked by',esc(s.reviewed_by_name||'')],['Employees must have them by',s.due_on?esc(shortDate(s.due_on)):''],['Why a new version',esc(s.change_reason||'')],['Kept until',s.keep_until?esc(shortDate(s.keep_until)):''],['PAYE on the cards',kes(s.total_paye)],['PAYE in the payrolls',kes(s.payroll_paye)]])}${s.review_note?`<p><b>Checker:</b> ${esc(s.review_note)}</p>`:''}${cards(s.cards,out?c=>button('fpay-p9-card','PDF',c.card_id):null)}`;}
   const years=[...new Set([...(data.years||[]),Number(today().slice(0,4))])].sort((a,b)=>b-a);
@@ -107,7 +107,7 @@ export function createFirmPayWorkUI({ctx,button,table,area,check,kes,num,ask,aga
  // ---- Permissions and activity
  function grants(){
   const now=today(),live=data.grants.filter(g=>!g.ended_at&&(!g.expires_on||g.expires_on>=now)),old=data.grants.filter(g=>!live.includes(g));
-  return `<p>Nobody sees payroll because of their role, Partners included. Give each person only the steps they need. One person cannot prepare, check and approve the same payroll, so at least three people are needed.</p><div class="actions">${button('fpay-grant','Give permission','','class="primary"')}</div>
+  return `<p>Nobody sees payroll because of their role, Partners included. Give each person only the steps they need. View lets a Partner see every payroll page without taking any step. One person cannot prepare, check and approve the same payroll, so at least three people are needed.</p><div class="actions">${button('fpay-grant','Give permission','','class="primary"')}</div>
    ${live.length?table(['Person','May','Until','Reason',''],live.map(g=>[esc(g.person),`${esc(g.permission)}<small>${esc(PERMISSIONS.find(([k])=>k===g.permission)?.[1]||'')}</small>`,g.expires_on?esc(shortDate(g.expires_on)):'No end date',`${esc(g.reason)}<small>Given by ${esc(g.by_name||'')}, ${esc(shortDate(g.granted_at))}</small>`,button('fpay-grant-end','End',g.grant_id)])):empty('Nobody may open this firm’s payroll yet.')}
    ${old.length?`<details><summary>Ended (${old.length})</summary>${table(['Person','May','Ended'],old.map(g=>[esc(g.person),esc(g.permission),esc(shortDate(g.ended_at||g.expires_on))]))}</details>`:''}`;
  }
