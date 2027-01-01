@@ -26,8 +26,8 @@ test('a case is proposed, given evidence and checked; a moved case says so',asyn
  await c.submit('[data-vr-step=vat_case_decide]','Approve');assert.equal(c.calls.find(x=>x.action==='vat_case_decide').decision,'Approve');assert.match(c.el.innerHTML,/nothing was decided/);
 });
 test('the work queue opens a case and an amended return',async()=>{
- const s=setup(p=>p.action==='vat_case_queue'?{view:p.view,views:['Mine','To check'],page:0,page_size:50,total:1,rows:[{case_id:'k1',invoice:'S2',company_name:'Fictional client',month:'2026-07',amount:80,status:'Assigned'}],amendments:[{amendment_id:'m1',client_id:'c1',company_name:'Fictional client',month:'2026-07',status:'Ready for approval',extra_vat:80}]}:basic(p));
- s.ui.mount(s.el);await tick();await s.click('[data-vr=queue]');assert.deepEqual(s.calls.at(-1),{action:'vat_case_queue',view:'Mine',page:0});await s.click('[data-vr=case]');assert.equal(s.calls.at(-1).case_id,'k1');await s.click('[data-vr=case-back]');assert.equal(s.calls.at(-1).action,'vat_case_queue');
+ const s=setup(p=>p.action==='vat_case_queue'?{view:p.view,counts:{mine:1,to_check:1},page:0,page_size:50,total:1,rows:[{case_id:'k1',invoice:'S2',company_name:'Fictional client',month:'2026-07',amount:80,status:'Assigned'}],amendments:[{amendment_id:'m1',client_id:'c1',company_name:'Fictional client',month:'2026-07',status:'Ready for approval',extra_vat:80}]}:basic(p));
+ s.ui.mount(s.el);await tick();await s.click('[data-vr=queue]');assert.deepEqual(s.calls.at(-1),{action:'vat_case_queue',view:'mine',sort:'deadline',size:50,page:0});await s.click('[data-vr=case]');assert.equal(s.calls.at(-1).case_id,'k1');await s.click('[data-vr=case-back]');assert.equal(s.calls.at(-1).action,'vat_case_queue');
  await s.click('[data-vr=amended]');assert.deepEqual(s.calls.at(-1),{action:'vat_recon_read',client_id:'c1',year:2026,month:'2026-07'});
 });
 test('an amended return is compared first, then sent, and each step shows only to the person who can take it',async()=>{

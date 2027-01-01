@@ -18,8 +18,10 @@ export function initialFinancePagePlan({previous,financeAccess,route,tab,firmId}
  if(previous||financeAccess!==true||route?.view!=='finance'||route.scope||route.scoped||route.record||tab!=='Invoices')return null;
  return {page:0,query:'',firmId:firmId||null,register:'invoices',scope:null};
 }
-export function financePageRequestKey({page,query,firmId,register='invoices',scope=null}){
- return JSON.stringify([page,query,firmId??null,register,scope?.kind==='client'?scope.id:null,scope?.kind==='project'?scope.id:null]);
+// filters: what the person chose above the list. The default list and no filters are the same read.
+export function financePageRequestKey({page,query,firmId,register='invoices',scope=null,filters=null}){
+ const own=filters&&(filters.view!=='all'||filters.sort!=='newest'||filters.size!==25||filters.from||filters.to||filters.basis!=='record'||filters.billing||filters.source)?filters:null;
+ return JSON.stringify([page,query,firmId??null,register,scope?.kind==='client'?scope.id:null,scope?.kind==='project'?scope.id:null,own]);
 }
 export function sectionsForView(view){
  const result=[];

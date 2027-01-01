@@ -1,5 +1,6 @@
 import {choice,fail,text,uuid} from './validation.mjs';
 import {amount,day,round} from './suite-rules.mjs';
+import {workList} from './work-list-rules.mjs';
 import {billing,firmDueDays,leader,one,today} from './suite-actions.ts';
 import {clientBalances,invoiceFacts,reportFilters} from './billing-reports.ts';
 // Following up what clients owe, reminders a person sends from their own email or WhatsApp, and the billing settings of each firm.
@@ -8,25 +9,28 @@ const QUIET_DAYS=7;
 const pack=(v:any,max:number)=>text(v??'',max,false).trim()||null;
 export async function billingFollowUpAction(tx:any,a:any,p:any):Promise<any>{
  if(!ACTIONS.includes(p.action))return undefined;
- if(p.action==='billing_collections')return collections(tx,p);
+ if(p.action==='billing_collections')return collections(tx,a,p);
  if(p.action==='billing_follow_ups')return history(tx,uuid(p.client_id),uuid(p.firm_id));
  if(p.action==='billing_reminder_prepare')return prepare(tx,a,uuid(p.client_id),uuid(p.firm_id));
  if(p.action==='billing_follow_up_add')return add(tx,a,p);
  return settings(tx,a,p);
 }
 const since=(from:string|null,to:string)=>from?Math.round((Date.parse(to)-Date.parse(from))/86400000):null;
-async function collections(tx:any,p:any){
- const f=await reportFilters(tx,{firm_id:p.firm_id,client_id:p.client_id,query:p.query}),show=choice(p.show||'Overdue',['Overdue','Reminder ready','Promise missed','Disputed','Action due','No collector','All open']),mine=p.collector_id?uuid(p.collector_id):null,page=p.page??0;
+async function collections(tx:any,a:any,p:any){
+ const q=workList('collections',p,'overdue',25),f=await reportFilters(tx,{firm_id:p.firm_id,client_id:p.client_id,query:p.query}),mine=p.collector_id?uuid(p.collector_id):null,page=q.out?0:p.page??0;
  if(!Number.isInteger(page)||page<0||page>10000)fail(400,'Invalid page.');
  const state=new Map((await tx`select b.*,b.last_contact_on::text last_contact_on,b.last_reminder_on::text last_reminder_on,b.promise_date::text promise_date,b.next_action_on::text next_action_on,s.full_name collector_name from erp_private.billing_collections b left join lateral (select erp_private.staff_name(b.collector_id) full_name) s on true`).map((x:any)=>[x.client_id+x.firm_id,x]));
- const rows=(await clientBalances(tx,f)).filter(r=>r.open>0).map(r=>{
+ const rows=(await clientBalances(tx,f)).filter(r=>r.open>0&&(!mine||(state.get(r.client_id+r.firm_id) as any)?.collector_id===mine)).map(r=>{
   const c:any=state.get(r.client_id+r.firm_id)||{},owes=r.net_due>0&&r.overdue>0,quiet=c.last_reminder_on&&since(c.last_reminder_on,f.on)!<QUIET_DAYS,waiting=c.promise_date&&c.promise_date>=f.on;
   return {...r,collector_id:c.collector_id||null,collector_name:c.collector_name||null,last_contact_on:c.last_contact_on||null,last_reminder_on:c.last_reminder_on||null,last_response:c.last_response||null,disputed:c.disputed===true,promise_amount:c.promise_amount||null,promise_date:c.promise_date||null,
    next_action:c.next_action||null,next_action_on:c.next_action_on||null,promise_missed:!!(c.promise_date&&c.promise_date<f.on&&owes),reminder_ready:owes&&!quiet&&!waiting&&c.disputed!==true};
  });
- const counts:any={overdue:rows.filter(r=>r.overdue>0).length,reminder_ready:rows.filter(r=>r.reminder_ready).length,promise_missed:rows.filter(r=>r.promise_missed).length,disputed:rows.filter(r=>r.disputed).length,action_due:rows.filter(r=>r.next_action_on&&r.next_action_on<=f.on).length,no_collector:rows.filter(r=>r.overdue>0&&!r.collector_id).length};
- const kept=rows.filter(r=>(!mine||r.collector_id===mine)&&(show==='All open'||show==='Overdue'&&r.overdue>0||show==='Reminder ready'&&r.reminder_ready||show==='Promise missed'&&r.promise_missed||show==='Disputed'&&r.disputed||show==='Action due'&&r.next_action_on&&r.next_action_on<=f.on||show==='No collector'&&r.overdue>0&&!r.collector_id)).sort((x,y)=>y.overdue-x.overdue||x.company_name.localeCompare(y.company_name));
- return {rows:kept.slice(page*25,(page+1)*25),total:kept.length,page,page_size:25,has_more:(page+1)*25<kept.length,overdue_total:round(kept.reduce((s,r)=>s+r.overdue,0)),counts,as_at:f.on};
+ const tests:Record<string,(r:any)=>boolean>={overdue:r=>r.overdue>0,reminder_ready:r=>r.reminder_ready,promise_missed:r=>r.promise_missed,disputed:r=>r.disputed,action_due:r=>!!r.next_action_on&&r.next_action_on<=f.on,no_collector:r=>r.overdue>0&&!r.collector_id,all:()=>true};
+ const counts:any=Object.fromEntries(Object.entries(tests).map(([k,test])=>[k,rows.filter(test).length])),far='9999';
+ const order:Record<string,(x:any,y:any)=>number>={overdue:()=>0,oldest:(x,y)=>(y.oldest_days||0)-(x.oldest_days||0),action:(x,y)=>(x.next_action_on||far)<(y.next_action_on||far)?-1:(x.next_action_on||far)>(y.next_action_on||far)?1:0,client:(x,y)=>x.company_name.localeCompare(y.company_name)};
+ const kept=rows.filter(tests[q.view]).sort((x,y)=>order[q.sort](x,y)||y.overdue-x.overdue||x.company_name.localeCompare(y.company_name));
+ if(q.out){const {workListFile}=await import('./work-list-export.ts');return {file:await workListFile(tx,a,'collections',kept.map(r=>({...r,promise_amount:r.promise_amount==null?null:Number(r.promise_amount),state:[r.disputed?'Disputed':'',r.promise_missed?'Promise not kept':''].filter(Boolean).join(', ')})),['View: '+q.view.replaceAll('_',' '),p.query?'Search: '+p.query:''])};}
+ return {rows:kept.slice(page*q.size,(page+1)*q.size),total:kept.length,page,page_size:q.size,view:q.view,sort:q.sort,has_more:(page+1)*q.size<kept.length,overdue_total:round(kept.reduce((s,r)=>s+r.overdue,0)),counts,as_at:f.on};
 }
 async function history(tx:any,client:string,firm:string){
  await billing(tx,{project_id:null,client_id:client,firm_id:firm});

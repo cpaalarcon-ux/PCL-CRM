@@ -78,6 +78,9 @@ test('client accounts and money',async t=>{
   await assert.rejects(act('MANAGER',{action:'billing_receipt_options',client_id:C2,firm_id:F2}),/not available/,'a Manager without that firm cannot record money there');
   const list=await act('MANAGER',{action:'billing_client_accounts',query:'bonde'});assert.deepEqual(list.rows.map(x=>[x.firm_code,num(x.open)]),[['CAQA',1900]]);
   assert.equal((await act('PARTNER',{action:'billing_client_accounts',query:'bonde'})).total,2);
+  const all=await act('PARTNER',{action:'billing_client_accounts',size:100});for(const view of ['all','owing','overdue','credit']){const r=await act('PARTNER',{action:'billing_client_accounts',view,size:100});assert.equal(r.total,all.views[view],view);assert.equal(r.rows.length,r.total);}
+  const owed=all.rows.map(x=>num(x.net_due));assert.deepEqual(owed,[...owed].sort((a,b)=>b-a),'most owed first, as before');
+  assert.equal((await act('PARTNER',{action:'billing_client_accounts',view:'owing',export:true})).file.rows,all.views.owing);
  });
  await t.test('evidence: exactly one of five kinds, kept as typed',async()=>{
   const file=async(client=C)=>{const doc=id();await as('MANAGER',a=>tx`insert into erp_private.documents(document_id,client_id,handling_firm_id,category,file_name,object_key,file_size_bytes,sha256,mime_type,uploaded_by) values(${doc},${client},${F},'Billing Evidence','fictional.pdf',${'fictional/'+doc},10,${id().replaceAll('-','').repeat(2)},'application/pdf',${a.staff_id})`);return doc;};

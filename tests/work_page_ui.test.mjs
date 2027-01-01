@@ -65,6 +65,26 @@ test('the lists filter by firm and period, and the firm chosen at the top of the
 test('Approvals shows where reviewed work stands, and who may close it',async()=>{
  const m=mount('MANAGER',()=>({}));const base=m.ui;m.paint();await m.wait();await m.click('[data-wk-tab="approvals"]');
  assert.deepEqual([...m.doc.querySelectorAll('[data-wk-stage]')].map(b=>b.dataset.wkStage),['','check','returned','client','closure','closed']);
- await m.click('[data-wk-stage="closure"]');assert.deepEqual(m.calls.at(-1),{action:'work_review_stage',stage:'closure',firm_id:''});assert.ok(base);
+ await m.click('[data-wk-stage="closure"]');assert.deepEqual(m.calls.at(-1),{action:'work_review_stage',stage:'closure',firm_id:'',search:'',view:'all',sort:'waiting',size:50,offset:0});assert.ok(base);
  await m.click('[data-wk-tab="escalations"]');assert.equal(m.calls.at(-1).action,'work_review_stage','the escalation list loads itself');
+});
+test('views, order, pages, a saved view, the address and the file of a work list',async()=>{
+ const store=new Map();globalThis.localStorage={getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,String(v))};const made=[];globalThis.URL.createObjectURL=()=>'blob:x';globalThis.URL.revokeObjectURL=()=>{};
+ const views={all:120,overdue:3,week:4,not_started:50,in_progress:60,waiting:5,blocked:3,in_review:2};
+ const m=mount('MANAGER',()=>({cards:[card(1)],total:120,offset:0,views}),{saveListLocation:x=>made.push(x)});
+ const change=async(sel,v)=>{const s=m.doc.querySelector(sel);s.value=v;s.dispatchEvent(new m.doc.defaultView.Event('change',{bubbles:true}));await m.wait();};
+ m.paint();await m.wait();assert.match(m.doc.querySelector('[data-lk=view][data-id=overdue]').textContent,/Overdue \(3\)/);assert.equal(m.doc.querySelector('[data-lk=save]'),null);
+ await m.click('[data-lk=move][data-id="50"]');assert.equal(m.calls.at(-1).offset,50);
+ await m.click('[data-lk=view][data-id=overdue]');assert.equal(m.calls.at(-1).view,'overdue');assert.equal(m.calls.at(-1).offset,0,'a new view starts at its first record');assert.equal(made.at(-1),'tasks|view:overdue');
+ await change('[data-lk-pick=sort]','client');assert.equal(m.calls.at(-1).sort,'client');
+ m.doc.querySelector('[name=search]').value='secret client';m.doc.querySelector('[data-wk-filters]').dispatchEvent(new m.doc.defaultView.Event('submit',{bubbles:true,cancelable:true}));await m.wait();assert.equal(m.calls.at(-1).search,'secret client');assert.doesNotMatch(made.at(-1),/secret/);
+ await m.click('[data-lk=save]');await m.modals.at(-1).submit(new Map([['name','My late work']]));assert.doesNotMatch([...store.values()].join(),/secret/,'a saved view holds no search words');
+ await m.click('[data-lk=view][data-id=all]');m.paint();await change('[data-lk-pick=saved]','My late work');assert.equal(m.calls.at(-1).view,'overdue');assert.equal(m.calls.at(-1).sort,'client');
+ await m.click('[data-lk=export]');const sent=m.calls.filter(c=>c.export);assert.equal(sent.length,1);assert.equal(sent[0].view,'overdue');
+ await m.click('[data-wk-tab="queue"]');assert.equal(m.calls.at(-1).view,'all','another list starts plain');
+ delete globalThis.localStorage;
+});
+test('a link opens the list with its filters, and an unknown value falls back',async()=>{
+ const m=mount('MANAGER',()=>({}),{readListLocation:()=>'tasks|view:overdue|sort:nonsense|size:7'});m.ui.setTab('team',true);m.paint();await m.wait();
+ assert.equal(m.calls.at(-1).tab,'team');assert.equal(m.calls.at(-1).view,'overdue');assert.equal(m.calls.at(-1).sort,'due');assert.equal(m.calls.at(-1).size,50);
 });

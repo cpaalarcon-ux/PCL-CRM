@@ -1,7 +1,7 @@
 // Section front pages (28 Dec 2026): a section opens on a short page of links. Each link opens one list or tool on its own page, and only then is that list read.
 // A front page reads nothing itself. A count is shown only when the workspace already holds it, so a missing count never means zero.
 import {pageFrame} from './staff-page-frame.mjs?v=20261227-r3';
-import {TOOL_PAGES,toolPageHash} from './staff-nav.mjs?v=20261211-people-v1&codes=1';
+import {TOOL_PAGES,toolPageHash} from './staff-nav.mjs?v=20261211-people-v1&codes=1&tp=1';
 const LEAD=['PARTNER','MANAGER','SUPERVISOR'],TOP=['PARTNER','MANAGER'];
 // tab: opens #view=<view>&tab=<tab>. page: a page of TOOL_PAGES, whose own roles decide who sees the link. data: the button of an existing screen. right: hidden when that right is restricted. roles: who sees the link.
 export const SECTION_FRONTS=Object.freeze({
@@ -41,7 +41,7 @@ export const SECTION_FRONTS=Object.freeze({
   groups:[
    ['Billing',[{tab:'Invoices',label:'Invoices',text:'Prepare, check, post and send',right:'invoice.view'},{tab:'Credit notes',label:'Credit notes',text:'Corrections to posted invoices',right:'creditnote.view'},{tab:'Recurring fees',label:'Recurring fees',text:'Fees raised on a schedule',right:'fee.view'}]],
    ['Money received',[{tab:'Payments',label:'Payments',text:'Receipts, advances and refunds',right:'receipt.view'},{tab:'Client accounts',label:'Client accounts',text:'What each client owes',right:'receipt.view'},{tab:'Statements',label:'Statements',text:'Send a client its statement',right:'statement.view'},{tab:'Debt collection',label:'Debt collection',text:'Follow up overdue balances',right:'collection.view'}]],
-   ['Costs and reports',[{tab:'Petty cash',label:'Petty cash',text:'Office spending',right:'pettycash.view'},{tab:'Budgets & WIP',label:'Budgets & WIP',text:'Project budgets and unbilled work',right:'wip.view'},{tab:'Dashboard',label:'Billing dashboard',text:'Totals at a glance',right:'billingreport.view'},{tab:'Reports',label:'Reports',text:'Billing and collection reports',right:'billingreport.view'}]],
+   ['Costs and reports',[{tab:'Petty cash',label:'Petty cash',text:'Office spending',right:'pettycash.view'},{tab:'Budgets & WIP',label:'Budgets & WIP',text:'Project budgets and unbilled work',right:'wip.view'},{tab:'Productivity',label:'Productivity',text:'Accepted work, hours and fees by task',right:'wip.view'},{tab:'Dashboard',label:'Billing dashboard',text:'Totals at a glance',right:'billingreport.view'},{tab:'Reports',label:'Reports',text:'Billing and collection reports',right:'billingreport.view'}]],
    ['Records',[{tab:'Previous system',label:'Previous system',text:'Invoices brought from Odoo',right:'priorbilling.view'},{tab:'Payment references',label:'Payment references',text:'Odoo payments and their Nexus references',right:'paymentref.view'}]]
   ]}
 });

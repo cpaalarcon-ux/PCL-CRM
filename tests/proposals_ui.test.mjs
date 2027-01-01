@@ -112,3 +112,15 @@ test('server wiring: the Assistant/Supervisor path creates a proposal before any
  const area=fs.readFileSync(new URL('../supabase/functions/staff-workspace-v12/staff-access-control.mjs',import.meta.url),'utf8');assert.match(area,/client_proposal_/);
  assert.equal(fs.readFileSync(new URL('../staff-rights-catalog.mjs',import.meta.url),'utf8'),fs.readFileSync(new URL('../supabase/functions/staff-workspace-v12/staff-rights-catalog.mjs',import.meta.url),'utf8'));
 });
+test('quick views and search: counts, and a hidden proposal is never ticked',()=>{
+ const me={staff_id:'m1',category_code:'MANAGER'},one=(id,more)=>({proposal_id:id,status:'Proposed',proposed_by:'a1',summary:'Change '+id,company_name:'Client '+id,revision:1,payload:{},...more});
+ const list=[one('p1'),one('p2'),one('p3',{status:'Checked',checked_by:'s1'}),one('p4',{status:'Approved'}),one('p5',{proposed_by:'m1'})];
+ document.body.innerHTML=proposalsCard({me,proposals:list},v=>String(v??''));
+ const rows=()=>[...document.querySelectorAll('tr[data-looks]')].filter(r=>!r.hidden).map(r=>r.querySelector('b').textContent),press=v=>document.querySelector(`[data-proposal-view=${v}]`).click(),ticked=()=>[...document.querySelectorAll('[data-pick]')].filter(b=>b.checked).map(b=>b.dataset.pick);
+ assert.match(document.querySelector('[data-proposal-view=act]').textContent,/\(3\)/);assert.equal(rows().length,5);
+ document.querySelector('[data-pick-all]').click();assert.deepEqual(ticked(),['p1','p2','p3']);
+ press('approve');assert.deepEqual(rows(),['Change p3']);assert.deepEqual(ticked(),['p3'],'a tick on a hidden row is taken off');
+ press('act');const box=document.querySelector('[data-proposal-search]');box.value='client p2';box.dispatchEvent(new dom.window.Event('input',{bubbles:true}));assert.deepEqual(rows(),['Change p2']);
+ document.querySelector('[data-pick-all]').click();assert.deepEqual(ticked(),['p2'],'tick all takes only what is shown');
+ document.body.innerHTML=proposalsCard({me,proposals:list},v=>String(v??''));assert.deepEqual(rows(),['Change p2'],'a redraw keeps the view');box.value='';document.querySelector('[data-proposal-search]').value='';document.querySelector('[data-proposal-search]').dispatchEvent(new dom.window.Event('input',{bubbles:true}));press('all');
+});

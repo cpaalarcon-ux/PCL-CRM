@@ -1,6 +1,7 @@
 // Before filing: pure rules for the checks made on one client's year before its income tax return is filed. Nothing here posts, files or changes a record.
 // The expected gross margin is a warning only (Partner, 29 December 2026): it never decides which sales or purchases are filed and never becomes stock or work in progress.
 import {purchaseReference} from './purchase-upload.mjs';
+import {fail} from './validation.mjs';
 export const STRICT_FROM=2026;       // KRA notice of 8 June 2026: the allowance for expenses without eTIMS was for 2025 returns only
 export const FULL_MONTH_DAYS=26;     // a six-day working week for a whole month: only a sign to look at the dates
 export const ANNUAL=['Company','Individual','Partnership'];
@@ -130,18 +131,29 @@ export function steps(f){
 export const HEADS=[['paye','PAYE'],['nssf','NSSF'],['shif','SHIF'],['ahl','Housing levy'],['nita','NITA']];
 export function payrollDue(totals){const t=totals||{},v=(...k)=>k.reduce((s,x)=>s+c(t[x]),0)/100;return {paye:v('paye'),nssf:v('employee_nssf','employer_nssf'),shif:v('shif'),ahl:v('employee_ahl','employer_ahl'),nita:v('nita')};}
 /** One row for each month and deduction. payments: the latest record of each. */
-export function remittances(months,payments){
+export function remittances(months,payments,plans=new Map(),today=''){
  const by=new Map(payments.map(p=>[day(p.month).slice(0,7)+'|'+p.head,p])),out=[];
  for(const m of months)for(const [head,label] of HEADS){
   const due=c(m.due[head]);if(!due&&!by.has(m.month+'|'+head))continue;
-  const p=by.get(m.month+'|'+head),paid=p?c(p.paid):0,short=due-paid,current=p&&c(p.due)===due;
-  out.push({month:m.month,head,label,due:due/100,paid:paid/100,shortfall:short/100,record:p||null,state:!p?'Not recorded':!current?'Payroll changed':short<=0?'Paid':p.status==='Approved'?'Shortfall approved':p.status==='Refused'?'Refused':'Shortfall waiting'});
+  const p=by.get(m.month+'|'+head),plan=p&&plans.get(p.payment_id)||null,later=(plan?.paid||[]).reduce((n,l)=>n+c(l.amount),0),paid=(p?c(p.paid):0)+later,short=due-paid,current=p&&c(p.due)===due;
+  // A payment plan holds while every amount whose date has passed was paid.
+  const late=p?.status==='Approved'&&(plan?.lines||[]).filter(l=>day(l.due_on)<today).reduce((n,l)=>n+c(l.amount),0)>later;
+  out.push({month:m.month,head,label,due:due/100,paid:paid/100,shortfall:short/100,record:p||null,plan:plan?.lines.length?plan:null,state:!p?'Not recorded':!current?'Payroll changed':short<=0?'Paid':late?'Payment plan missed':p.status==='Approved'?'Shortfall approved':p.status==='Refused'?'Refused':'Shortfall waiting'});
  }
  return out;
 }
 export const settled=r=>['Paid','Shortfall approved'].includes(r.state);
 /** From 2027 a shortfall is paid before filing, or a Partner approves its payment plan. */
 export const planYear=month=>String(month).slice(0,4)>='2027';
+/** The dated amounts of a payment plan. Together they are exactly what is owed. */
+export function planLines(list,owed,today){
+ const out=(Array.isArray(list)?list:[]).filter(l=>l&&(l.due_on||String(l.amount??'')!=='')).map(l=>({due_on:day(l.due_on),amount:c(l.amount)/100}));if(!out.length)return [];
+ if(owed<=0)fail(400,'Nothing is owed, so no payment plan is needed.');if(out.length>12)fail(400,'A payment plan has at most 12 payments.');
+ if(out.some(l=>!/^\d{4}-\d{2}-\d{2}$/.test(l.due_on)||!(l.amount>0)))fail(400,'Give each payment of the plan a date and an amount.');if(out.some(l=>l.due_on<today))fail(400,'A payment plan starts today or later.');
+ if(new Set(out.map(l=>l.due_on)).size!==out.length)fail(400,'Use each date once in the payment plan.');
+ const total=out.reduce((n,l)=>n+c(l.amount),0);if(total!==c(owed))fail(400,`The payment plan adds up to ${total/100}. It must be ${owed}.`);
+ return out.sort((a,b)=>a.due_on.localeCompare(b.due_on));
+}
 // ---- Stock bought without eTIMS and still held at the year end ----
 /** The approved part is taken out of the add-back, so the cost is not taxed twice. It counts only while the stock total it was approved for is unchanged. */
 export function afterSplit(addback,split){
@@ -168,6 +180,8 @@ const RECONCILE=['missing','codes','etims','sales','stock'];
 export function filingGate(f,list){
  if(!strictYear(f.ends))return [];
  const by=k=>list.find(x=>x.key===k),left=RECONCILE.map(by).filter(x=>x.state==='todo').map(x=>x.title.replace(/^\d\. /,'')).concat(by('margin').state==='warn'?['Explain the gross margin']:[]),pay=(f.warnings||[]).filter(x=>['payroll','payroll_waiting'].includes(x.key)).map(x=>x.text);
+ // From 2027 a month with no record is never passed over: it is recorded, or declared as no transactions with the evidence.
+ const months=(f.warnings||[]).filter(x=>['sales','sales_waiting','purchases','payroll','payroll_waiting','profile'].includes(x.key)).map(x=>x.text);
  const row=(key,text,met,why)=>({key,text,met,why:met?'':why}),s=f.addback.split_state,p=f.pilot||{},own=p.project_id&&p.project_id===f.project_id&&['Prepared','Submitted','Waiting for review'].includes(p.state);
  return [
   row('year','The client’s year has ended',f.today>f.ends,`The year ends on ${f.ends}. Filing opens the day after.`),
@@ -175,10 +189,10 @@ export function filingGate(f,list){
   row('reconcile','Purchases, sales, stock and margin are complete',!left.length,`Still open: ${left.join('; ')}.`),
   row('casuals','Casual workers are classified and NSSF and SHIF are decided',!pay.length,pay.join(' ')),
   row('addback','Expenses without eTIMS are added back',s!=='Waiting'&&s!=='Changed',s==='Changed'?'The stock changed after its unsold part was approved.':'The part of the stock that is still held waits for approval.'),
-  ...(planYear(f.ends)?[row('shortfall','Payroll shortfalls are paid or have a payment plan',!f.pay_open,'From 2027 each shortfall is paid, or a Partner approves its payment plan.')]:[]),
+  ...(planYear(f.ends)?[row('months','Every month is recorded, or declared as no transactions',!months.length,months.join(' ')),row('shortfall','Payroll shortfalls are paid or have a payment plan',!f.pay_open,'From 2027 each shortfall is paid, or a Partner approves its payment plan. A missed plan date opens it again.')]:[]),
   row('partner','A Partner approved the pre-filing pack',f.pack_state==='Approved',f.pack_state==='Changed'?'Figures changed after the approval. The Partner looks again.':'Open the pack and ask a Partner to approve it.'),
   ...(yearOfIncome(f.ends)===PILOT_YEAR?[row('pilot','KRA accepted the pilot return, or a Partner recorded a deadline override',p.result==='Accepted'||!!f.override||!!own,['Rejected','Flagged'].includes(p.result)?'KRA did not accept the pilot. Correct the treatment and test again.':'The pilot has no accepted result yet.')]:[])
  ];
 }
 /** The conditions the Partner needs before approving the pack. */
-export const packReady=gate=>gate.filter(g=>['reconcile','casuals','addback','shortfall'].includes(g.key)&&!g.met);
+export const packReady=gate=>gate.filter(g=>['reconcile','months','casuals','addback','shortfall'].includes(g.key)&&!g.met);

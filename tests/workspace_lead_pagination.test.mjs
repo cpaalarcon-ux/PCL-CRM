@@ -9,7 +9,7 @@ test('lead paging respects RLS, linked-client scope, literal search, firm and ar
  const db=new PGlite();
  try{
   await db.exec(`create schema erp_private;
-   create table erp_private.leads(lead_id uuid primary key default gen_random_uuid(),firm_id uuid not null,client_id uuid,company_name text,contact_name text,kra_pin text,public_source_reference text,public_source_url text,stage text,created_at timestamptz,deleted_at timestamptz);
+   create table erp_private.leads(lead_id uuid primary key default gen_random_uuid(),firm_id uuid not null,client_id uuid,company_name text,contact_name text,kra_pin text,public_source_reference text,public_source_url text,stage text,temperature text,followup_date date,created_at timestamptz,deleted_at timestamptz);
    create table erp_private.lead_archives(lead_id uuid primary key,archived_at timestamptz);
    insert into erp_private.leads(firm_id,client_id,company_name,contact_name,stage,created_at)
    select '${F1}',null,'Fictional lead '||n,'Contact '||n,'New Lead','2026-12-01'::timestamptz+n*interval '1 second' from generate_series(1,60) n;
@@ -32,6 +32,10 @@ test('lead paging respects RLS, linked-client scope, literal search, firm and ar
   assert.equal(new Set([...first.leads,...second.leads,...third.leads].map(x=>x.lead_id)).size,60);
   assert.equal(first.total,60);assert.equal(first.counts.Inbox,60);assert.equal(first.counts.Archived,1);assert.equal(first.counts.Converted,1);assert.equal(first.counts.All,62);
   assert.equal(first.has_more,true);assert.equal(third.has_more,false);
+  // Views count inside the stage, and an order never changes who is listed.
+  await db.exec("reset role;update erp_private.leads set followup_date=(now() at time zone 'Africa/Nairobi')::date-1,temperature='Hot' where contact_name='Contact 3';update erp_private.leads set followup_date=(now() at time zone 'Africa/Nairobi')::date+5 where contact_name='Contact 4';set role fixture_lead_reader");
+  const due=await readWorkspaceLeadPage(tx,{...options,view:'due'});assert.deepEqual(due.views,{all:60,due:1,week:1,none:58,hot:1});assert.deepEqual(due.leads.map(x=>x.contact_name),['Contact 3']);assert.ok(!('place' in due.leads[0])&&!('due' in due.leads[0]));
+  const early=await readWorkspaceLeadPage(tx,{...options,sort:'followup',size:100});assert.equal(early.leads.length,60);assert.deepEqual(early.leads.slice(0,2).map(x=>x.contact_name),['Contact 3','Contact 4']);
   const search=await readWorkspaceLeadPage(tx,{...options,query:'Contact 1'});assert.equal(search.total,11);assert.ok(search.leads.every(x=>x.contact_name.includes('Contact 1')));
   const literal=await readWorkspaceLeadPage(tx,{...options,stage:'All',query:'100%'});assert.equal(literal.total,1);
   const converted=await readWorkspaceLeadPage(tx,{...options,stage:'Converted'});assert.deepEqual(converted.leads.map(x=>x.client_id),[C1]);

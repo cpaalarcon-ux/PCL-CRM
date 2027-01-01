@@ -1,5 +1,6 @@
 // Documents, Shared library (30 Dec 2026): firm policies, guidance and restricted publications, read as pictures of their pages.
 // The database decides on every request who may see a version. Readers never receive the PDF: downloading or printing needs a Partner's permission.
+import {workList} from './work-list-rules.mjs';
 import {fail,text,uuid,choice,date,revision,fileType} from './validation.mjs';
 import {checkFinalPdf} from './pdf-safety.mjs';
 import {cleanPage,markedPage} from './page-image.mjs';
@@ -30,7 +31,7 @@ export async function libraryAction(tx:any,a:any,p:any){
  if(typeof p.action!=='string'||!p.action.startsWith('library_'))return undefined;
  reader(a);const lead=['PARTNER','MANAGER'].includes(a.category_code);
  if(p.action==='library_list'){
-  const size=25,page=Number.isInteger(p.page)&&p.page>=0&&p.page<4000?p.page:0,query=text(p.query||'',150,false),category=p.category?choice(p.category,LIBRARY_CATEGORIES):'',view=choice(p.view||'read',lead?['read','work','archived']:['read']),firm=p.firm_id?uuid(p.firm_id):null;
+  const look=workList('library',p,'read',25),size=look.size,page=!look.out&&Number.isInteger(p.page)&&p.page>=0&&p.page<4000?p.page:0,query=text(p.query||'',150,false),category=p.category?choice(p.category,LIBRARY_CATEGORIES):'',view=choice(p.view||'read',lead?['read','work','archived']:['read']),firm=p.firm_id?uuid(p.firm_id):null;
   const [r]=await tx`with today as(select (now() at time zone 'Africa/Nairobi')::date d),
     current as(select distinct on(v.item_id) v.* from erp_private.library_versions v,today where ${view}<>'work' and (v.status='Published' or v.status='Superseded' and exists(select 1 from erp_private.library_versions n where n.item_id=v.item_id and n.status='Published' and n.effective_on>today.d and n.published_at=v.closed_at) or ${view}='archived')
       order by v.item_id,(v.status='Published' and v.effective_on>today.d),v.published_at desc nulls last,v.created_at desc),
@@ -39,9 +40,13 @@ export async function libraryAction(tx:any,a:any,p:any){
        erp_private.staff_label(i.owner_id) owner,erp_private.staff_label(x.uploaded_by) uploader,x.effective_on>today.d upcoming,x.review_on<today.d review_overdue
       from (select * from current union all select * from open) x join erp_private.library_items i on i.item_id=x.item_id,today
       where i.state=${view==='archived'?'Archived':'Active'} and (${firm}::uuid is null or i.firm_id=${firm}::uuid) and (${category}='' or x.category=${category}) and (${query}='' or position(lower(${query}) in lower(concat_ws(' ',x.title,x.description,x.version_label)))>0))
-   select (select count(*)::int from rows) total,coalesce((select jsonb_agg(to_jsonb(z) order by z.category,lower(z.title),z.version_id) from(select * from rows order by category,lower(title),version_id limit ${size} offset ${page*size}) z),'[]'::jsonb) rows`;
+   select (select count(*)::int from rows) total,coalesce((select jsonb_agg(to_jsonb(z)-'at' order by z.at) from(select rows.*,row_number() over(order by case when ${look.sort}::text='category' then category end,case when ${look.sort}::text='newest' then effective_on end desc nulls last,case when ${look.sort}::text='review' then review_on end nulls last,lower(title),version_id) at from rows order by at limit ${size} offset ${page*size}) z),'[]'::jsonb) rows`;
+  if(look.out){
+   const {workListFile}=await import('./work-list-export.ts'),firms=new Map((await tx`select firm_id,firm_code from erp_private.firms`).map((x:any)=>[x.firm_id,x.firm_code]));
+   return {file:await workListFile(tx,a,'library',r.rows.map((x:any)=>({...x,firm_code:firms.get(x.firm_id)||''})),['List: '+view,category?'Category: '+category:'',query?'Search: '+query:''])};
+  }
   const waiting=lead?(await tx`select count(*)::int n from erp_private.library_versions v join erp_private.library_items i on i.item_id=v.item_id where i.state='Active' and v.status='In review' and v.uploaded_by<>${a.staff_id}`)[0].n:0;
-  return {...r,waiting,view,page,page_size:size,query,category,has_more:(page+1)*size<r.total};
+  return {...r,waiting,view,sort:look.sort,page,page_size:size,query,category,has_more:(page+1)*size<r.total};
  }
  if(p.action==='library_options'){
   leader(a);

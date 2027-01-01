@@ -58,6 +58,8 @@ test('contacts in one list, letters to a lead and the log of calls with leads',a
  const L1=(await lead('Manager')).lead_id;
  await as('Manager',a=>lettersAction(tx,a,{action:'correspondence_contact_save',firm_id:F,category:'Bank',organisation:'Fictional Bank Ltd',contact_name:'Fictional Banker',email:'bank@example.com',source:'Bank website',verified_on:today,reuse_purpose:'Account letters',lawful_basis:'Contract',notice_given:'Told by email',notice_on:today},{storage,site:SITE}));
  let all=await call2('Manager','list',{});assert.deepEqual([all.counts.client,all.counts.lead,all.counts.third,all.counts.all],[2,1,1,4]);
+ assert.ok(!('place' in all.rows[0]));const byName=(await call2('Manager','list',{sort:'person',size:100})).rows.map(r=>r.person.toLowerCase());assert.deepEqual(byName,[...byName].sort());
+ assert.equal((await call2('Manager','list',{export:true})).file.rows,4);await assert.rejects(()=>call2('Manager','list',{size:7}),/valid option/);
  assert.equal((await call2('Manager','list',{view:'lead'})).rows[0].person,'Fictional Prospect');
  assert.equal((await call2('Manager','list',{query:'0700 111 222'})).rows[0].id,L1,'a phone is found however it is written');
  assert.equal((await call2('Outside','list',{})).total,0,'another firm sees none of it');

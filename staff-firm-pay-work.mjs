@@ -1,6 +1,6 @@
 // The firm's own payroll, for people a Partner named: employees and their pay, the month, P9 cards, permissions and the record of activity.
 import {nameAndNumber} from './staff-numbers.mjs';
-import {monthName,slipHtml,lines} from './staff-firm-pay.mjs?v=1';
+import {monthName,slipHtml,lines} from './staff-firm-pay.mjs?v=1&tp=1';
 const HOUSING=["Employer's Owned House","Employer's Rented House",'Agriculture Farm','House to Non full time service Director'];
 const PERMISSIONS=[['View','See every payroll page and change nothing. For a Partner'],['Records','Keep employees, consultants, contracts and proposed pay'],['Prepare','Prepare the month, statutory files, P9 cards and fee claims'],['Check','Check what another person prepared. For a Supervisor, Manager or Partner'],['Approve','Approve records, pay, payrolls, P9 cards and fees. For a Manager or Partner'],['Journal','See totals and record the posting in the books'],['Payment','Record payments and attach the proof']];
 const TONE={Approved:'good',Released:'good','In review':'warn',Checked:'warn','To approve':'warn',Proposed:'warn',Returned:'bad',Rejected:'bad'};
