@@ -1,6 +1,8 @@
 // People & Time, Weekly timesheets: my week beside my attendance, the weeks of the people I answer for, and, for Partners, when weeks start to apply.
 // A difference is shown and explained. It is never corrected by itself and never read as misconduct.
 import {windowPages} from './staff-tool-pages.mjs?v=1&tp=1';
+import {saveListFile} from './staff-list-controls.mjs?v=1';
+import {GROUPS,groupTime,totalTime} from './staff-time-report-rules.mjs?v=1';
 import {pageTabs} from './staff-page-frame.mjs?v=20261227-r3';
 const DAY=new Intl.DateTimeFormat('en-GB',{timeZone:'UTC',weekday:'short',day:'numeric',month:'short'}),clock=v=>v?new Intl.DateTimeFormat('en-GB',{timeZone:'Africa/Nairobi',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(v)):'';
 const iso=v=>String(v||'').slice(0,10),at=v=>new Date(iso(v)+'T00:00:00Z'),plus=(d,n)=>new Date(at(d).getTime()+n*86400000).toISOString().slice(0,10);
@@ -33,10 +35,26 @@ export function overtimeView(rows,{esc,button,team=false}){
  if(!rows.length)return `<p class="empty">${team?'Nobody has asked for overtime.':'You have not asked for overtime.'}</p>`;
  return `<div class="scroll"><table><thead><tr>${team?'<th>Staff</th>':''}<th>Day</th><th class="num">Hours asked</th><th>For</th>${team?'<th class="num">At work that day</th>':''}<th>State</th><th>Action</th></tr></thead><tbody>${rows.map(r=>`<tr>${team?`<td>${esc(r.staff)}<small>${esc(r.firm)}</small></td>`:''}<td>${DAY.format(at(r.work_date))}<small>${r.off_day?esc(r.why||'Not a working day'):r.asked_before?'':'Asked after the day'}</small></td><td class="num">${Number(r.hours).toFixed(2)}</td><td>${esc(r.reason)}</td>${team?`<td class="num">${r.recorded==null?'':hm(r.recorded)}<small>${r.off_day?'':`usual hours ${hm(r.usual)}`}</small></td>`:''}<td><span class="badge ${OT[r.status][0]}">${OT[r.status][1]}</span>${r.status==='Approved'?`<small>${Number(r.approved_hours).toFixed(2)} hours, ${r.outcome==='Pay'?'for payroll to review':'as time off'}</small>`:''}${r.decided_by?`<small>${esc(r.decided_by)}: ${esc(r.decision_note||'')}</small>`:''}</td><td>${r.status==='Waiting'?team?button('weeks-ot-decide','Decide',r.overtime_id):button('weeks-ot-withdraw','Withdraw',r.overtime_id):team&&r.status==='Approved'?button('weeks-ot-cancel','Cancel',r.overtime_id):''}</td></tr>`).join('')}</tbody></table></div>`;
 }
+const PERIODS=[['this','This month',0,0],['last','Last month',1,1],['three','Last three months',2,0],['six','Last six months',5,0]];
+export function periodOf(key,today){const [,,back,end]=PERIODS.find(p=>p[0]===key)||PERIODS[0],y=Number(today.slice(0,4)),m=Number(today.slice(5,7))-1,day=(a,b)=>new Date(Date.UTC(y,a,b)).toISOString().slice(0,10);return {from:day(m-back,1),to:end?day(m,0):today};}
+export function reportView(r,{group='staff',office='',period='this'},{esc,button,select}){
+ const rows=groupTime(r.rows,group,office),sum=totalTime(rows),n=v=>v?Number(v).toLocaleString('en-KE',{maximumFractionDigits:2}):'',days=v=>v||'',share=v=>v==null?'':v.toFixed(1)+'%',offices=[...new Set(r.rows.map(x=>x.office))].sort(),w=r.waiting,tile=(label,value,sub='')=>`<div class="metric-tile"><span>${esc(label)}</span><b>${esc(String(value))}</b>${sub?`<small>${esc(sub)}</small>`:''}</div>`;
+ // Two tables of the same people: the days, and the hours.
+ const COLUMNS=[['Attendance',[['Working days',x=>days(x.working_days)],['At work',x=>days(x.present)],['Late',x=>days(x.late)],['On leave',x=>days(x.on_leave)],['No attendance',x=>days(x.missing)],['To settle',x=>days(x.to_settle)],['Over 12 hours',x=>days(x.long_days)],['Corrected',x=>days(x.corrected)]]],
+  ['Hours',[['At work',x=>n(x.at_work)],['On tasks',x=>n(x.hours)],['Internal',x=>n(x.internal)],['Approved',x=>n(x.approved)],['Approved billable',x=>n(x.billable)],['Billable share',x=>share(x.share)],['Overtime',x=>n(x.overtime)]]]];
+ const grid=([title,columns])=>{const line=(x,tag='td')=>`<tr><${tag}${tag==='th'?' scope="row"':''}>${esc(x.name)}</${tag}>${columns.map(([,f])=>`<${tag} class="num">${f(x)}</${tag}>`).join('')}</tr>`;
+  return `<h3 class="section-space">${title}</h3><div class="scroll"><table><thead><tr><th>${esc(GROUPS.find(g=>g[0]===group)[1])}</th>${columns.map(([h])=>`<th class="num">${h}</th>`).join('')}</tr></thead><tbody>${rows.map(x=>line(x)).join('')}${rows.length>1?line({...sum,name:'Total'},'th'):''}</tbody></table></div>`;};
+ return `<div class="actions">${select('period','Period',PERIODS.map(p=>[p[0],p[1]]),period)}${select('group','Show by',GROUPS,group)}${offices.length>1?select('office','Office',[['','All offices'],...offices.map(o=>[o,o])],office):''}${button('weeks-report-excel','Excel')}</div>
+ <h3>Waiting now</h3><div class="metric-grid">${tile('Weeks to approve',w.weeks,w.weeks_late?`${w.weeks_late} late to be sent`:'')}${tile('Time entries to approve',w.entries)}${tile('Attendance corrections',w.corrections)}${tile('Overtime',w.overtime)}${tile('Leave',w.leave)}</div>
+ ${rows.length?COLUMNS.map(grid).join(''):'<p class="empty">Nothing recorded in this period.</p>'}
+ <p class="muted">Billable share is approved billable hours over hours at work. ${r.notice?`Days with no attendance are counted from ${DAY.format(at(r.notice))}.`:'Days with no attendance are not counted before the staff notice.'} These are questions to ask, not conclusions about a person.</p>
+ ${r.firms.length?`<h3 class="section-space">Time by firm</h3><div class="scroll"><table><thead><tr><th>Firm</th><th class="num">On tasks</th><th class="num">Internal</th><th class="num">Approved</th><th class="num">Approved billable</th></tr></thead><tbody>${r.firms.map(f=>`<tr><td>${esc(f.firm)}</td>${['hours','internal','approved','billable'].map(k=>`<td class="num">${n(f[k])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`:''}
+ ${r.payroll.length?`<h3 class="section-space">Before payroll</h3><ul>${r.payroll.map(f=>`<li>${esc(f.firm)}, ${esc(f.month)}: ${Number(f.points)} of ${Number(f.people)} ${Number(f.people)===1?'person has':'people have'} time, leave or attendance to review.</li>`).join('')}</ul><div class="actions">${button('fpay-open','Open pay and payroll')}</div>`:''}`;
+}
 export function createTimeWeeksUI({ctx,button,table,area}){
  const {esc,request,modal,form,field,select,shortDate}=ctx,page=ctx.page||windowPages(modal),me=()=>ctx.data().me,leads=()=>['PARTNER','MANAGER','SUPERVISOR'].includes(me().category_code),today=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi'}).format(new Date());
- let tab='mine',week='',person='',view='waiting',data=null,codes=[],rows=null,rules=null,overtime=null,kept={};
- const tabs=()=>[['mine','My week'],...(leads()?[['team','Other people']]:[]),['overtime','Overtime'],...(['PARTNER','MANAGER'].includes(me().category_code)?[['rules','When weeks apply']]:[])];
+ let tab='mine',week='',person='',view='waiting',data=null,codes=[],rows=null,rules=null,overtime=null,report=null,look={period:'this',group:'staff',office:''},kept={};
+ const tabs=()=>[['mine','My week'],...(leads()?[['team','Other people']]:[]),['overtime','Overtime'],...(['PARTNER','MANAGER'].includes(me().category_code)?[['report','Reports'],['rules','When weeks apply']]:[])];
  const other=()=>tab==='team'&&person;
  function steps(w){
   const open=['Draft','Returned'].includes(w.status),out=[];
@@ -47,10 +65,11 @@ export function createTimeWeeksUI({ctx,button,table,area}){
  function paint(){
   let html='<p role="status" class="muted">Loading…</p>';
   if(tab==='rules'&&rules)html=rulesView(rules.rules,{esc,button,shortDate,table,canSet:rules.can_set});
+  else if(tab==='report'&&report)html=reportView(report,look,{esc,button,select:(k,l,items,v)=>`<label class="inline">${esc(l)} <select data-week-report="${k}">${items.map(([i,t])=>`<option value="${esc(i)}"${i===v?' selected':''}>${esc(t)}</option>`).join('')}</select></label>`});
   else if(tab==='overtime'&&overtime)html=`<p>Extra hours count as overtime only after a Manager or Partner approves them. Approved hours go to payroll for review. They never change pay by themselves.</p><div class="actions">${button('weeks-ot-new','+ Ask for overtime','','class="primary"')}</div>${overtime.team?`<h3>Other people</h3>${overtimeView(overtime.team,{esc,button,team:true})}<h3 class="section-space">Mine</h3>`:''}${overtimeView(overtime.rows,{esc,button})}`;
   else if(tab==='team'&&!person&&rows)html=`<p class="muted">The last eight weeks of the people you answer for.</p>${teamView(rows,view,{esc,button})}`;
   else if(data){const w=data,mineOpen=w.mine&&['Draft','Returned'].includes(w.status);
-   html=`<div class="actions">${other()?button('weeks-back','Back to the list'):''}${button('week-go','Earlier week','-7')}${plus(w.week_start,7)<=w.today?button('week-go','Later week','7'):''}</div><h2>${other()?esc(w.staff)+': ':''}${weekLabel(w.week_start)} ${badge(w.status)}</h2>
+   html=`<div class="actions">${other()?button('weeks-back','Back to the list'):''}${button('week-go','Earlier week','-7')}${plus(w.week_start,7)<=w.today?button('week-go','Later week','7'):''}</div><h2 class="section-space">${other()?esc(w.staff)+': ':''}${weekLabel(w.week_start)} ${badge(w.status)}</h2>
    ${w.status==='Returned'&&w.decision_note?`<p class="missing" role="status">${esc(w.decided_by||'')}: ${esc(w.decision_note)}</p>`:''}${w.status==='Approved'?`<p class="ok">Approved by ${esc(w.decided_by||'')}. The week and its attendance are locked.</p>`:''}${w.needs_check&&w.status==='Submitted'?'<p class="info">The Supervisor checks this week first.</p>':''}${!w.required&&w.mine?'<p class="info">Weeks are not sent for approval yet. Use this page to compare your time with your attendance.</p>':''}
    <div class="actions">${steps(w)}</div>${weekView({...w,days:w.days.map(d=>({...d,reason:kept[iso(d.day)]??d.reason}))},{esc,button,explain:mineOpen})}`;}
   page.draw('weeks','','Weekly timesheets',`${tabs().length>1?pageTabs({label:'Weekly timesheets',tabs:tabs().map(([code,label])=>({code,label})),active:tab,attribute:'data-week-tab',panel:'weekPane',esc}):''}<div id="weekPane">${html}</div>`,{help:{steps:['Enter time on tasks under My time, and internal work here.','Explain the days that differ from your attendance, then send the week on its last working day.','A Manager or Partner approves it. An approved week is locked.'],note:'A difference is not misconduct. It only asks for an explanation.'}});
@@ -58,6 +77,7 @@ export function createTimeWeeksUI({ctx,button,table,area}){
  async function show(){
   data=rows&&tab==='team'&&!person?data:null;paint();
   if(tab==='rules')rules=await request({action:'timesheet_week_rules'});
+  else if(tab==='report')report=(await request({action:'timesheet_report_read',...periodOf(look.period,today())})).report;
   else if(tab==='overtime')overtime=await request({action:'timesheet_overtime_list'});
   else if(tab==='team'&&!person)rows=(await request({action:'timesheet_week_list'})).rows;
   else{const r=await request({action:'timesheet_week_read',week_start:week,...(other()?{staff_id:person}:{})});data=r.week;codes=r.codes;}
@@ -67,6 +87,7 @@ export function createTimeWeeksUI({ctx,button,table,area}){
  const keep=()=>document.querySelectorAll('[data-week-reason]').forEach(i=>{kept[i.dataset.weekReason]=i.value;});
  document.addEventListener('click',e=>{const t=e.target.closest?.('[data-week-tab]');if(!t||!ctx.data())return;tab=t.dataset.weekTab;person='';kept={};data=null;if(tab==='mine')week=mondayOf(today());void show().catch(x=>ctx.notice(x.message,true));});
  const myFirms=()=>{const mine=new Set((ctx.data().staff_firms||[]).filter(x=>x.staff_id===me().staff_id).map(x=>x.firm_id));return ctx.data().firms.filter(f=>!mine.size||mine.has(f.firm_id));};
+ document.addEventListener('change',e=>{const s=e.target.closest?.('[data-week-report]');if(!s||!report)return;look={...look,[s.dataset.weekReport]:s.value};if(s.dataset.weekReport==='period'){look.office='';report=null;void show().catch(x=>ctx.notice(x.message,true));}else paint();document.querySelector(`[data-week-report="${s.dataset.weekReport}"]`)?.focus();});
  function internal(id){
   const e=data.internal.find(x=>x.entry_id===id),request_id=crypto.randomUUID(),last=data.today<data.week_end?data.today:data.week_end,firms=myFirms();
   ask(e?'Change internal work':'Internal work',field('work_date','Day *',iso(e?.work_date)||iso(last),'date',`required min="${iso(data.week_start)}" max="${iso(last)}"`)+select('code','Kind of work *',codes,e?.code||codes[0])+select('firm_id','Firm *',firms.map(f=>[f.firm_id,f.firm_code]),e?.firm_id||firms[0]?.firm_id)+field('hours','Hours *',e?.hours||'','number','required min="0.01" max="24" step="0.01"')+area('description','What you did *',e?.description||'',true),'Save',
@@ -74,6 +95,7 @@ export function createTimeWeeksUI({ctx,button,table,area}){
  }
  async function handle(action,id){
   if(action==='weeks-open'){if(!await page.open('weeks'))return;if(!tabs().some(t=>t[0]===tab))tab='mine';week||=mondayOf(today());await show();return;}
+  if(action==='weeks-report-excel'){saveListFile((await request({action:'timesheet_report_read',excel:true,...periodOf(look.period,today()),group:look.group,office:look.office})).file,document);return;}
   if(action==='weeks-view'){view=id;paint();return;}
   if(action==='weeks-person'){[person,week]=id.split('|');await show();return;}
   if(action==='weeks-back'){person='';rows=null;await show();return;}
