@@ -45,7 +45,7 @@ export function createProductivityUI({ctx,button,money}){
   if(view==='Months')return table(['Month','Accepted tasks','Hours','Fee credited'],d.months.map(r=>[esc(r.month),String(r.tasks),hrs(r.hours),money(r.credited)]),'No months in this period.');
   return staffTable(d);
  }
- const explain=`<details class="settings-fold"><summary>How these figures are worked out</summary><ul>
+ const explain=`<details class="settings-fold section-space"><summary>How these figures are worked out</summary><ul>
   <li>A fee is shared only when the client has paid and the work is accepted. VAT, costs recovered from the client and tax withheld are left out.</li>
   <li>Each task gets the share set in the approved project budget. When a line has several tasks in the invoice’s period, they share it equally. Hours never change a share.</li>
   <li>An invoice line that names a task pays that task first. Put the service period on an invoice, so that the right tasks share it.</li>
@@ -74,7 +74,7 @@ export function createProductivityUI({ctx,button,money}){
  async function open(id){
   const t=await request({action:'fee_task_read',task_id:id}),line=t.lines.find(l=>l.line_id===t.line_id);
   const facts=`<p class="info full"><b>${esc(t.task_name)}</b><br>${esc(t.project_name)}<br>${esc(STATES[t.state]||t.state)}<br>Part of the fee: ${line?`${esc(line.label)}, ${Number(line.share)}%`:t.line_chosen?'none':'not chosen yet'}.<br>Shared by: ${t.people.map(p=>`${esc(p.name)} ${Number(p.share)}%`).join(', ')||'nobody yet'}.</p>`
-   +(t.amounts.length?table(['Invoice','Staff','Invoiced','Collected','Credited'],t.amounts.map(r=>[esc(r.invoice||''),esc(r.name||''),money(r.invoiced),money(r.collected),money(r.credited)]),''):'');
+   +(t.amounts.length?'<div class="full">'+table(['Invoice','Staff','Invoiced','Collected','Credited'],t.amounts.map(r=>[esc(r.invoice||''),esc(r.name||''),money(r.invoiced),money(r.collected),money(r.credited)]),'')+'</div>':'');
   const history=t.history.length?`<details class="settings-fold full"><summary>History (${t.history.length})</summary><ul>${t.history.map(h=>`<li>${esc(shortDate(h.at))}, ${esc(h.who||'')}: ${esc(h.text)}</li>`).join('')}</ul></details>`:'';
   if(t.mine){modal('Fee of this task',facts+'<p class="muted">You have a share in this task, so a different Manager or Partner records this.</p>'+history);return;}
   const steps=[...(t.state==='Waiting for acceptance'?[['Accepted','Accept the work']]:[]),...(t.state==='Sent back'?[['Cleared','Accept the rework']]:[]),...(['Waiting for acceptance','Accepted'].includes(t.state)?[['Rework','Send back for rework']]:[]),['line','Choose its part of the fee'],['people','Record who shared the work']];
