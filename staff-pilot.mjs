@@ -4,7 +4,7 @@ import {sectionsForView,clientProfileReadPlan,mergeSectionData,applySectionData,
 import {modulesForView,mergeWorkspaceModules,retryWorkspaceRead,workspaceReadTransportError,WORKSPACE_READ_TIMEOUTS} from './staff-workspace-read-policy.mjs';
 import {retentionNote} from './document-retention-view.mjs';
 import {clearWorkspaceTiming,recordAreaOpening,recordWorkspaceTiming,summarizeWorkspaceTiming,timingRows} from './staff-workspace-timing.mjs?v=20261125-v2';
-let documentKind='Evidence',documentPage=null,documentPageIndex=0,documentQuery='',documentScopeKey='',landingRoleHint=null,landingLeadAccess=false,landingFinanceAccess=false;
+let documentKind='Evidence',documentPage=null,documentPageIndex=0,documentQuery='',documentIndexFilter={},documentScopeKey='',landingRoleHint=null,landingLeadAccess=false,landingFinanceAccess=false;
 const initialLeadPages=new WeakMap(),initialFinancePages=new WeakMap(),initialTimePages=new WeakMap();
 const pagedDocuments=route=>route.view==='documents';
 // Role hint is only a read-plan hint from the authenticated landing response.
@@ -27,7 +27,7 @@ const routeSections=route=>(route.view==='clientfile'?clientProfileReadPlan(rout
  return true;
 });
 const routeModules=route=>modulesForView(route.view).filter(key=>!route.front&&!(pagedDocuments(route)&&key==='document_history')&&!(['clients','communications','projects','time','team'].includes(route.view)&&key==='work_history')&&!(route.view==='clientfile'&&key==='work_history'&&!clientProfileReadPlan(route.profileTab).workHistory));
-import {addClientButton,yearEndMonthField,proposalsCard,proposeButtons,bindProposals} from './staff-proposals.mjs?v=20261109-kyc-v1&dates=1&kycev=20261129-v1&kycgroups=20261130-v1&create-client=20261128-v2&batch=20261125-v3&fold=20261125-v1&pick=20261126-v1&clientqueue=20261130-v1&subopt=20261130-v2&readiness=1&ye=1&pf=1&kl=1&tp=1';
+import {addClientButton,yearEndMonthField,proposalsCard,proposeButtons,bindProposals} from './staff-proposals.mjs?v=20261109-kyc-v1&dates=1&kycev=20261129-v1&kycgroups=20261130-v1&create-client=20261128-v2&batch=20261125-v3&fold=20261125-v1&pick=20261126-v1&clientqueue=20261130-v1&subopt=20261130-v2&readiness=1&ye=1&pf=1&kl=1&stockdate=1&tp=1';
 import {policyCard,otherPoliciesCard,goLiveCard,bindGoLive,policyWarnings,assistantLockBanner,assistantEntryOpen,bindPolicies} from './staff-policies.mjs?v=20261109-dr-v1&groups=1';
 import {createContentSwap} from './staff-content-swap.mjs?v=20261125-scroll-v1&fold=20261125-v1&single=20261125-v1';
 import {foldRecordLists,observeRecordLists} from './staff-record-lists.mjs?v=20270221-v2';
@@ -40,12 +40,14 @@ import {createMonthJournalsUI} from './staff-month-journals.mjs?v=20270319-v5&pf
 import {createSalesEntryUI} from './staff-sales-entry.mjs?v=20270319-v2&pf=1';
 import {createNoActivityUI} from './staff-no-activity.mjs?v=20270319-v2&pf=1';
 import {createCatchUpUI} from './staff-catch-up.mjs?v=20270413-v2';
-import {createYearControlUI} from './staff-year-control.mjs?v=20270413-v2';
+import {createDocumentIndexUI,indexCell,indexFilters,indexWanted} from './staff-document-index.mjs?v=20270501-v1';
+import {createYearControlUI} from './staff-year-control.mjs?v=20270501-v3';
 import {createBeforeFilingUI} from './staff-before-filing.mjs?v=20270320-v1&tp=1';
 import {createEtimsWeekUI} from './staff-etims-week.mjs?v=20270301-v3';
-import {createImprovementUI} from './staff-improvements.mjs?v=20261119-drafts2-v1&dates=1&nostock=20261211&itax=1&returns=1&addr=1&onb=20261209-onb&screen=20261211-v1&team=20261212-v2&bulk=20261126-v1&names=20261127-v1&min=20261127-v1&screen=20261127-v1&ready=20261127-v1&charts=20261128-v1&letters=20261128-v1&ops=20261128-v1&run=20261128-v3&batch=20261128-v1&accept=20261128-v1&glance=20261130-v5&setup=20261130-v2&clientqueue=20261130-v1&subopt=20261130-v2&listtransfer=2&setupassignments=1&intake=1&activity-review=1&readiness=1&monthly-tax=1&self-approval=1&provisional=1&onboarding-match=1&track=1&groups=1&itaxarea=1&stock=1&approval-evidence=1&tp=1';
+import {createImprovementUI} from './staff-improvements.mjs?v=20261119-drafts2-v1&dates=1&nostock=20261211&itax=1&returns=1&addr=1&onb=20261209-onb&screen=20261211-v1&team=20261212-v2&bulk=20261126-v1&names=20261127-v1&min=20261127-v1&screen=20261127-v1&ready=20261127-v1&charts=20261128-v1&letters=20261128-v1&ops=20261128-v1&run=20261128-v3&batch=20261128-v1&accept=20261128-v1&glance=20261130-v5&setup=20261130-v2&clientqueue=20261130-v1&subopt=20261130-v2&listtransfer=2&setupassignments=1&intake=1&activity-review=1&readiness=1&monthly-tax=1&self-approval=1&provisional=1&onboarding-match=1&track=1&groups=1&itaxarea=1&stock=1&approval-evidence=1&stockdate=1&tp=1';
 import {createProcedureUI} from './staff-procedures.mjs?v=20261121-folder-v1&oi=20270227&contacts=1&pf=1&esc=1';
 import {workspaceRoute,taskWorkspace} from './staff-task-workspace.mjs?v=20261119-nav-v1&rev=20261119-2904&single=20261125-v1&tax=1&codes=1&more=1&etims=2&esc=1&tp=1';
+import {createLatestClick,keepLinkClick} from './staff-latest-click.mjs?v=20270501-v2';
 import {workspaceContext,workspaceRecordMatches,workspaceScopeHash,switchesWorkspaceSection} from './staff-workspace-navigation.mjs?v=20261125-v1&tax=1';
 import {returnLabel,chooseReturn,createReturnStore,safeReturnHash} from './staff-return-state.mjs?v=20261119-nav-v1&tp=1';
 import {clientProfile} from './staff-client-profile.mjs?v=20261121-und-v1&rev=20261119-nav&vault=20261122-v1&fold=20261125-v1&status=20261127-v1&glance=20261130-v5&vault=20261130-v1&tabs5=1&itax=1&returns=1&addr=1';
@@ -80,10 +82,10 @@ import {createStaffSession,watchStaffActivity} from './staff-session.mjs?v=20261
 import {pendingTaxMonthsHtml} from './staff-obligation-check.mjs?v=20261214-monthly-tax';
 import {staffReadRequestUrl} from './staff-read-routing.mjs?v=20261124-mumbai-v1';
 import {watchSetupLinks,setupExpiryText} from './staff-setup-links.mjs';
-import {createWorkspaceUI} from './staff-workspace-v6.mjs?v=20261119-drafts2-v1&rev=20261119-2906&workload=20261122-v1&bulk=20261122-v1&team=20261212-v2&fold=20261125-v1&single=20261125-v1&hours=20261126-v2&status=20261127-v1&monthwork=2&workpage=1&transaction-import=1&itax-purchases=1&prior-period=5&credit-note-review=1&wn=1&intake=1&activity-defaults=1&people=1&monthly-tax=1&work=20270201&etims=1&typed=1&letters=1&pf=1&kl=1&esc=1&imp=20270410&exceptions=3&fy=1&years=1';
+import {createWorkspaceUI} from './staff-workspace-v6.mjs?v=20261119-drafts2-v1&rev=20261119-2906&workload=20261122-v1&bulk=20261122-v1&team=20261212-v2&fold=20261125-v1&single=20261125-v1&hours=20261126-v2&status=20261127-v1&monthwork=2&workpage=1&transaction-import=1&itax-purchases=1&prior-period=5&credit-note-review=1&wn=1&intake=1&activity-defaults=1&people=1&monthly-tax=1&work=20270201&etims=1&typed=1&letters=1&pf=1&kl=1&esc=1&imp=20270410&exceptions=3&fy=1&years=1&projyear=1';
 import {globalMessenger,bindGlobalMessenger,releaseGlobalMessenger} from './staff-global-messenger.mjs';
 import {postMessengerFile} from './staff-messenger-upload.mjs?v=20261119-workspace';
-import {createSuiteUI} from './staff-suite.mjs?v=20261119-fixes-v1&rev=20261119-legal&access=20261119-2906&wf=20261206-invoice-review&cn=20261207-credit-notes&sr=1&rs=20261208-reset&bf=20261210-starter-proposals&review=20261122-v1&bulk=20261122-v1&imp=20261124-v1&fold=20261125-v1&single=20261125-v1&oi=20270227&followups=1&status=20261127-v1&vault=20261130-v1&prior=20261127-v1&retention=2&team=1&guides=2&ownerpin=1&disc=1&costs=1&credit-claim=1&letter=1&nav=20261211-related&calm=1&codes=1&finance-records=1&comms=20261215-v1&invoice-summary=20261217-v1&vatapp=1&carry=1&lines=20261227&accounts=1&office=1&work=20270201&annual=1&review-tabs=1&settings-groups=1&front=20261228&letters=2&social=2&refs=1&faults=1&petty=1&pf=1&kl=1&map=20270410&tp=2&taxarea=20261217-v13';
+import {createSuiteUI} from './staff-suite.mjs?v=20261119-fixes-v1&rev=20261119-legal&access=20261119-2906&wf=20261206-invoice-review&cn=20261207-credit-notes&sr=1&rs=20261208-reset&bf=20261210-starter-proposals&review=20261122-v1&bulk=20261122-v1&imp=20261124-v1&fold=20261125-v1&single=20261125-v1&oi=20270227&followups=1&status=20261127-v1&vault=20261130-v1&prior=20261127-v1&retention=2&team=1&guides=2&ownerpin=1&disc=1&costs=1&credit-claim=1&letter=1&nav=20261211-related&calm=1&codes=1&finance-records=1&comms=20261215-v1&invoice-summary=20261217-v1&vatapp=1&carry=1&lines=20261227&accounts=1&office=1&work=20270201&annual=1&review-tabs=1&settings-groups=1&front=20261228&letters=2&social=2&refs=1&faults=1&petty=1&pf=1&kl=1&map=20270410&tp=2&taxarea=20261217-v14';
 import {createWorkQueueUI} from './staff-work-queue.mjs?v=20261119-draft-v1&rev=20261119-2903';
 import {ask,createDraftUI,applyFields,TAX_ASIDE_PREFIX} from './staff-drafts.mjs?v=20261119-drafts2-v1&rev=20261119-2905&single=20261125-v1';
 import {createToolPages,plainPlace} from './staff-tool-pages.mjs?v=1&tp=1';
@@ -128,7 +130,7 @@ const scheduleThrough=s=>{const start=String(s?.starts_on||today()).slice(0,10),
 const shortDate=v=>v?new Intl.DateTimeFormat('en-GB',{timeZone:'Africa/Nairobi',day:'numeric',month:'short',year:'numeric'}).format(new Date(v)):'No date';
 const badge=v=>`<span class="badge ${['Completed','Active','Closed','Posted','Issued','Paid','Received'].includes(v)?'good':['Void','Reversed','Cancelled'].includes(v)?'bad':['Blocked','Inactive','Pending client documents'].includes(v)?'red':['In Review','Waiting on client','Paused','Pending setup','Approved for testing','Awaiting client approval','Pending supervisor review','Submitted','Checked'].includes(v)?'warn':''}">${esc(v)}</span>`;
 const options=(items,value,blank='Choose…')=>`<option value="">${esc(blank)}</option>`+items.map(x=>{let [v,l]=Array.isArray(x)?x:[x,x];return `<option value="${esc(v)}"${String(v)===String(value)?' selected':''}>${esc(l)}</option>`;}).join('');
-let lastRoute=null,activeWorkspaceHash=null,activeWorkspaceEntry=0,workspaceSwitchPending=false,accessBlocked=false;
+let lastRoute=null,activeWorkspaceHash=null,activeWorkspaceEntry=0,workspaceSwitchPending=false,workspaceGoing='',accessBlocked=false;
 function notice(message,error=false){$('#notice').textContent=message;$('#notice').className=error?'error':'';}
 function signedOut(message=''){session.end(message);}
 function showSignedOut(message=''){accessBlocked=false;if(typeof explicitSectionUse!=='undefined'){explicitSectionUse.clear();sectionLoadedAt.clear();}document.querySelector('#workspaceAccessLock')?.remove();$('#editor').style.visibility='';$('#editor').inert=false;drafts?.detach();drafts?.clearAsides();activeWorkspaceHash=null;lastRoute=null;documentPage=null;documentPageIndex=0;documentQuery='';documentScopeKey='';landingRoleHint=null;landingLeadAccess=false;landingFinanceAccess=false;if(typeof audit!=='undefined'){audit=null;auditActor=null;leads?.reset?.();leads=null;}if(typeof teamUI!=='undefined'){teamUI?.reset();teamUI=null;metricsUI=null;}clearWorkspaceTiming();timingTargets.clear();registerExtras.clear();clientProfileRequest=null;data=null;navFlags={forensic:false,mlro:false};forensicMenuAt=0;mlroMenuAt=0;navBadges={};navOpenFor='';navBadgeAt=0;cardFlags=new Map();cardWip=new Map();workReady=new Map();workReadyLoaded=false;workReadyFailed=false;cardFacts.key='';cardFacts.at=0;document.body.classList.remove('nav-open');presence?.clear();if(typeof bell!=='undefined')bell.paint();if(typeof holidaysUI!=='undefined'){holidaysUI?.reset();holidaysUI=null;}if(typeof suite!=='undefined')suite.chat?.clear();if(typeof messengerContext!=='undefined')releaseGlobalMessenger(messengerContext);document.body.classList.remove('workspace-active');$('#workspace').hidden=true;$('#signin').hidden=false;$('#account').replaceChildren();$('#content').replaceChildren();if($('#workspaceSearch'))$('#workspaceSearch').value='';if($('#workspaceSearchResults')){$('#workspaceSearchResults').replaceChildren();$('#workspaceSearchResults').hidden=true;}$('#editor').close();$('#editorBody').replaceChildren();if(message)notice(message,true);document.dispatchEvent(new CustomEvent('pcl-staff-session-ended',{detail:message}));}
@@ -951,9 +953,9 @@ function afterStaffRender(){
 function documentPageParameters(route=currentRoute(),applyScope=true){
  const scope=route.scope,scopeKey=scope?`${scope.kind}.${scope.id}`:'';
  const sameScope=scopeKey===documentScopeKey;
- if(!sameScope&&applyScope){documentScopeKey=scopeKey;documentPageIndex=0;documentQuery='';}
+ if(!sameScope&&applyScope){documentScopeKey=scopeKey;documentPageIndex=0;documentQuery='';documentIndexFilter={};}
  return {page:sameScope?documentPageIndex:0,kind:documentKind,firm_id:firm||null,query:sameScope?documentQuery:'',
-  client_id:scope?.kind==='client'?scope.id:null,project_id:scope?.kind==='project'?scope.id:null};
+  client_id:scope?.kind==='client'?scope.id:null,project_id:scope?.kind==='project'?scope.id:null,...(sameScope&&indexWanted(documentIndexFilter)?{index:indexWanted(documentIndexFilter)}:{})};
 }
 function cachedDocumentPage(expected){
  return documentPage?.snapshot===data&&documentPage.key===JSON.stringify(expected)&&
@@ -973,7 +975,7 @@ function findWorkspaceDocument(id){
 const DOCUMENT_KINDS=['Evidence','Import Sources','Archived sources'];
 function useDocumentKind(kind){
  if(!DOCUMENT_KINDS.includes(kind)||kind===documentKind)return;
- documentKind=kind;documentPage=null;documentPageIndex=0;documentQuery='';
+ documentKind=kind;documentPage=null;documentPageIndex=0;documentQuery='';documentIndexFilter={};
 }
 function getDocumentPage(initial=null){
  const before=data,expected=documentPageParameters(),key=JSON.stringify(expected);
@@ -988,7 +990,7 @@ function getDocumentPage(initial=null){
    if(!sameSectionAccess(before,result)){lockWorkspaceAccess();return;}
    if(!sameWorkspaceRelease(result,document.documentElement.dataset.releaseCommit,document.documentElement.dataset.build))throw releaseError();
    const page=result.document_page,rows=result.core?.documents;
-   if(!page||page.page!==expected.page||page.kind!==expected.kind||page.firm_id!==expected.firm_id||page.page_size!==25||page.query!==expected.query||page.client_id!==expected.client_id||page.project_id!==expected.project_id||!Number.isInteger(page.total)||page.total<0||typeof page.has_more!=='boolean'||!Array.isArray(rows)||rows.length>25)throw Error('The document register did not return the requested page.');
+   if(!page||page.page!==expected.page||page.kind!==expected.kind||page.firm_id!==expected.firm_id||page.page_size!==25||page.query!==expected.query||JSON.stringify(page.index??null)!==JSON.stringify(expected.index??null)||page.client_id!==expected.client_id||page.project_id!==expected.project_id||!Number.isInteger(page.total)||page.total<0||typeof page.has_more!=='boolean'||!Array.isArray(rows)||rows.length>25)throw Error('The document register did not return the requested page.');
    // Audit and other workspaces reuse their own authorised register. A
    // standalone 25-row page must neither replace nor invalidate that data.
    Object.assign(pending,{pending:false,rows,total:page.total,hasMore:page.has_more,at:Date.now()});
@@ -1007,7 +1009,7 @@ function documents(scope=null){
  const intern=data.me.category_code==='INTERN',sources=documentKind==='Import Sources';
  const primary=archivedView||intern?null:sources?{label:'+ Upload ledger source',data:{'data-new-source':''}}:{label:'+ Upload document',data:{'data-new':'upload'}};
  const moreHtml=!sources?'':(!intern&&isLeader()&&scope?.kind!=='project'?'<button type="button" data-open-opening>+ Stage opening TB</button>':'')+(!intern&&isLeader()?suite.button('docclean-run','Run cleanup now'):'')+templates;
- return (scope||documentKind!=='Evidence'?'':(hasFront('documents',data.me.category_code)?'':incomingCardHtml(data.me,suite.button))+'<div id="docGrantsCard"></div><div id="retentionCard"></div>')+`<div class="card">${listFrame('documents',documentKind,{title,esc,primary,moreHtml})}<div class="actions subnav">${kindTab('Evidence','Evidence and reports')}${kindTab('Import Sources','Import sources')}${kindTab('Archived sources','Archived sources')}</div>${documentKind==='Import Sources'?'<p class="muted">Purchases use the four-sheet template (one sheet for each VAT category) for a month or a week. The routing code and TB code columns use ERP codes; a valid pair is checked by the ERP and preselects a suggestion for staff confirmation. Opening TB can be uploaded from the setup guide after the client year exists; it remains source data until mapped and imported as a draft journal.</p>':''}<details class="doc-note"><summary>Uploaded the wrong file?</summary><p class="muted">If you uploaded the wrong file, remove it from active mapping. The file and import history stay under Archived sources. Uploaders can remove unmapped data; a Partner or Manager must archive rows that have been mapped, reviewed or posted.</p></details>${page?`<form class="filters" data-document-search><label>Search documents<input name="query" type="search" value="${esc(documentQuery)}" maxlength="150" placeholder="File name, category or reference"></label><button type="submit">Search</button></form>`:''}<div class="scroll doc-roster"><table data-views="Category" aria-label="${esc(title)} list"><thead><tr><th>File</th><th>Client / task</th><th>Category</th><th>Added</th><th>Status / archive reason</th><th>Action</th></tr></thead><tbody>${rows.map(d=>{const imported=isImport(d),canArchive=!archivedView&&imported&&data.me.category_code!=='INTERN'&&(isLeader()||d.uploaded_by===data.me.staff_id),label=d.import_purpose==='Opening TB'?'Opening TB source — not evidence':imported?'Import source — feeds ledgers':d.category;return `<tr><td>${esc(d.file_name)}<small>Version ${d.version} · ${(d.file_size_bytes/1024).toFixed(1)} KB ${d.is_locked?'· Locked':''}</small>${retentionNote(d,shortDate)}</td><td>${esc(clientName(d.client_id))}<small>${esc(firmName(d.handling_firm_id))}</small></td><td>${label}${d.source_type&&d.source_type!=='Upload'?`<small>Received by ${esc(d.source_type)}${d.confidentiality==='Restricted'?' · Restricted':''}</small>`:d.confidentiality==='Restricted'?'<small>Restricted</small>':''}</td><td>${esc(shortDate(d.uploaded_at))}</td><td>${d.archived_at?`Archived ${esc(shortDate(d.archived_at))}<small>${esc(d.archive_reason||'')}</small>`:'Active'}${!archivedView&&!['INTERN','ADMIN'].includes(data.me.category_code)?`<div data-review-state="${d.document_id}"></div>`:''}</td><td><div class="actions"><a href="#document=${esc(d.document_id)}">View details</a><button data-download="${d.document_id}">Download</button><button type="button" data-messenger-share-document="${d.document_id}">Share document</button>${(items=>items.length?`<details class="cc-more cc-more-wide"><summary aria-label="More actions for ${esc(d.file_name)}" title="More actions"><span aria-hidden="true">More ▾</span></summary><div class="cc-menu" role="menu" aria-label="More actions for ${esc(d.file_name)}">${items.join('')}</div></details>`:'')([!archivedView&&!['INTERN','ADMIN'].includes(data.me.category_code)?suite.button('docrev-open','Review & access',d.document_id):'',!archivedView&&['PARTNER','MANAGER','SUPERVISOR'].includes(data.me.category_code)&&!imported?suite.button('incoming-links','Linked records',d.document_id):'',!archivedView&&d.project_id&&/\.(xlsx|csv|zip)$/i.test(d.file_name)&&data.me.category_code!=='INTERN'?`<button type="button" data-v6="import" data-id="${d.document_id}">Review source</button>`:'',canArchive?`<button type="button" class="danger" data-archive-source="${d.document_id}">Remove upload</button>`:''].filter(Boolean))}</div></td></tr>`;}).join('')}</tbody></table></div>${page?.pending?'<p role="status">Loading documents…</p>':page?.error?`<p role="alert" class="error">${esc(page.error)} <button data-document-retry>Retry</button></p>`:!rows.length?empty(archivedView?'No archived import sources.':documentKind==='Import Sources'?'No active import sources.':'No evidence or reports available to your account yet.'):''}${page&&!page.pending&&!page.error?`<nav class="actions" aria-label="Document pages"><button data-document-page="prev"${documentPageIndex===0?' disabled':''}>Previous</button><span>${rows.length?documentPageIndex*25+1:0}–${rows.length?documentPageIndex*25+rows.length:0} of ${page.total} documents</span><button data-document-page="next"${!page.hasMore?' disabled':''}>Next</button></nav>`:''}</div>`;
+ return (scope||documentKind!=='Evidence'?'':(hasFront('documents',data.me.category_code)?'':incomingCardHtml(data.me,suite.button))+'<div id="docGrantsCard"></div><div id="retentionCard"></div>')+`<div class="card">${listFrame('documents',documentKind,{title,esc,primary,moreHtml})}<div class="actions subnav">${kindTab('Evidence','Evidence and reports')}${kindTab('Import Sources','Import sources')}${kindTab('Archived sources','Archived sources')}</div>${documentKind==='Import Sources'?'<p class="muted">Purchases use the four-sheet template (one sheet for each VAT category) for a month or a week. The routing code and TB code columns use ERP codes; a valid pair is checked by the ERP and preselects a suggestion for staff confirmation. Opening TB can be uploaded from the setup guide after the client year exists; it remains source data until mapped and imported as a draft journal.</p>':''}<details class="doc-note"><summary>Uploaded the wrong file?</summary><p class="muted">If you uploaded the wrong file, remove it from active mapping. The file and import history stay under Archived sources. Uploaders can remove unmapped data; a Partner or Manager must archive rows that have been mapped, reviewed or posted.</p></details>${page?`<form class="filters" data-document-search><label>Search documents<input name="query" type="search" value="${esc(documentQuery)}" maxlength="150" placeholder="File name, client, KRA PIN, type or reference"></label>${intern?'':indexFilters(documentIndexFilter,{esc})}<button type="submit">Search</button></form>${!intern&&!archivedView&&data.me.category_code!=='ADMIN'&&rows.some(d=>!d.doc_type)?'<div class="actions"><button type="button" data-doc-index="page">Record type and period for this page</button></div>':''}`:''}<div class="scroll doc-roster"><table data-views="Category" aria-label="${esc(title)} list"><thead><tr><th>File</th><th>Client / task</th><th>Category</th><th>Added</th><th>Status / archive reason</th><th>Action</th></tr></thead><tbody>${rows.map(d=>{const imported=isImport(d),canArchive=!archivedView&&imported&&data.me.category_code!=='INTERN'&&(isLeader()||d.uploaded_by===data.me.staff_id),label=d.import_purpose==='Opening TB'?'Opening TB source — not evidence':imported?'Import source — feeds ledgers':d.category;return `<tr><td>${esc(d.file_name)}<small>Version ${d.version} · ${(d.file_size_bytes/1024).toFixed(1)} KB ${d.is_locked?'· Locked':''}</small>${retentionNote(d,shortDate)}</td><td>${esc(clientName(d.client_id))}<small>${esc(firmName(d.handling_firm_id))}</small></td><td>${label}${d.source_type&&d.source_type!=='Upload'?`<small>Received by ${esc(d.source_type)}${d.confidentiality==='Restricted'?' · Restricted':''}</small>`:d.confidentiality==='Restricted'?'<small>Restricted</small>':''}${intern?'':indexCell(d,esc)}</td><td>${esc(shortDate(d.uploaded_at))}</td><td>${d.archived_at?`Archived ${esc(shortDate(d.archived_at))}<small>${esc(d.archive_reason||'')}</small>`:'Active'}${!archivedView&&!['INTERN','ADMIN'].includes(data.me.category_code)?`<div data-review-state="${d.document_id}"></div>`:''}</td><td><div class="actions"><a href="#document=${esc(d.document_id)}">View details</a><button data-download="${d.document_id}">Download</button><button type="button" data-messenger-share-document="${d.document_id}">Share document</button>${(items=>items.length?`<details class="cc-more cc-more-wide"><summary aria-label="More actions for ${esc(d.file_name)}" title="More actions"><span aria-hidden="true">More ▾</span></summary><div class="cc-menu" role="menu" aria-label="More actions for ${esc(d.file_name)}">${items.join('')}</div></details>`:'')([!archivedView&&!['INTERN','ADMIN'].includes(data.me.category_code)?suite.button('docrev-open','Review & access',d.document_id):'',!archivedView&&!['INTERN','ADMIN'].includes(data.me.category_code)?`<button type="button" data-doc-index="edit" data-id="${d.document_id}">Type and period</button>`:'',!archivedView&&['PARTNER','MANAGER','SUPERVISOR'].includes(data.me.category_code)&&(d.index_conflict||d.replaced_by)?`<button type="button" data-doc-index="use" data-id="${d.document_id}">Use this version</button>`:'',!archivedView&&['PARTNER','MANAGER','SUPERVISOR'].includes(data.me.category_code)&&!imported?suite.button('incoming-links','Linked records',d.document_id):'',!archivedView&&d.project_id&&/\.(xlsx|csv|zip)$/i.test(d.file_name)&&data.me.category_code!=='INTERN'?`<button type="button" data-v6="import" data-id="${d.document_id}">Review source</button>`:'',canArchive?`<button type="button" class="danger" data-archive-source="${d.document_id}">Remove upload</button>`:''].filter(Boolean))}</div></td></tr>`;}).join('')}</tbody></table></div>${page?.pending?'<p role="status">Loading documents…</p>':page?.error?`<p role="alert" class="error">${esc(page.error)} <button data-document-retry>Retry</button></p>`:!rows.length?empty(archivedView?'No archived import sources.':documentKind==='Import Sources'?'No active import sources.':'No evidence or reports available to your account yet.'):''}${page&&!page.pending&&!page.error?`<nav class="actions" aria-label="Document pages"><button data-document-page="prev"${documentPageIndex===0?' disabled':''}>Previous</button><span>${rows.length?documentPageIndex*25+1:0}–${rows.length?documentPageIndex*25+rows.length:0} of ${page.total} documents</span><button data-document-page="next"${!page.hasMore?' disabled':''}>Next</button></nav>`:''}</div>`;
 }
 function firms(){return policyCard(data,esc,shortDate)+otherPoliciesCard(data,esc,shortDate)+`<div class="card"><div class="section-head"><h2>Handling firms</h2><button class="primary" data-new="firm">+ Add firm</button></div><p class="muted">Add the correct registered names. A client may work with several firms, while each project belongs to one firm.</p>${data.firms.map(f=>`<div class="task"><div><b>${esc(f.legal_name)}</b><small>${esc(f.firm_code)}</small></div></div>`).join('')||empty('No firms registered yet.')}</div>`;}
 async function paintMyReviews(){const box=$('#homeMyReviews');if(!box)return;let items=[];try{items=(await request({action:'v3_review_queue'})).items||[];}catch(e){box.querySelector('.compact-empty').textContent='The review list could not be loaded. Refresh to try again.';return;}
@@ -1453,10 +1455,11 @@ document.addEventListener('submit',event=>{
 });
 document.addEventListener('submit',event=>{
  if(!event.target.matches?.('[data-document-search]'))return;
- event.preventDefault();documentQuery=String(new FormData(event.target).get('query')||'').trim();
+ event.preventDefault();const asked=new FormData(event.target),pick=k=>String(asked.get('index_'+k)||'');documentQuery=String(asked.get('query')||'').trim();
+ documentIndexFilter={type:pick('type'),year:pick('year'),month:pick('year')&&pick('month'),state:pick('state')};
  documentPage=null;documentPageIndex=0;render();
 });
-$('#firmFilter').onchange=e=>{firm=e.target.value;clientPage=null;documentPage=null;documentPageIndex=0;documentQuery='';render();yearControl.changed();};
+$('#firmFilter').onchange=e=>{firm=e.target.value;clientPage=null;documentPage=null;documentPageIndex=0;documentQuery='';documentIndexFilter={};render();yearControl.changed();};
 $('#staffFilter').onchange=e=>{viewStaff=e.target.value;teamUI?.reset();render();};
 document.addEventListener('click',e=>{if(e.target.closest?.('[data-staff-att]'))void paintStaffAttendance(true);});
 document.addEventListener('change',e=>{const t=e.target,k=t.dataset?.creg;if(!k)return;clientQuery[k]=t.type==='checkbox'?t.checked:k==='size'?Number(t.value):t.value;if(k!=='size'||true)clientQuery.page=0;clientPage=null;render();});
@@ -1486,7 +1489,7 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button,a[d
  if(audit&&view==='audit'&&await audit.handle(b))return;
  if(b.hasAttribute('data-load-firm-holidays')){holidayRouteLoad=null;render();return;}
  if(b.hasAttribute('data-workspace-record')){
-  if(!e.metaKey&&!e.ctrlKey&&!e.altKey&&!e.shiftKey){e.preventDefault();await moveWorkspace(b.hash);}
+  if(!e.metaKey&&!e.ctrlKey&&!e.altKey&&!e.shiftKey){e.preventDefault();await latestClick.go(b.hash);}
   return;
  }
  if(b.dataset.openTask)navigateWorkspace('task',b.dataset.openTask);
@@ -1599,6 +1602,7 @@ const etimsWeek=createEtimsWeekUI({esc,modal,request,notice,document,importWorkb
 // Screens that used to be windows and are now pages of their section (staff-tool-pages.mjs). Declared before the modules that draw on them.
 const toolPages=createToolPages({esc,modal,role:()=>data?.me.category_code,route:()=>currentRoute(),hash:()=>activeWorkspaceHash,canOpen:view=>canOpenWorkspace(view),move:hash=>moveWorkspace(hash),onTitle:()=>paintCrumbs(),
  run:(kind,action,item)=>kind==='suite'?suite.openPage(action,item):kind==='v3'?improvements.openPage(action):kind==='years'?yearControl.open(action):openTimingLog()});
+createDocumentIndexUI({request,modal,form,esc,notice,document,pageRows:()=>documentPage?.rows||[],done:async()=>{documentPage=null;notice('Saved.');render();}});
 const yearControl=createYearControlUI({page:toolPages,esc,modal,request,notice,document,firm:()=>firm,openCatchUp:(year,clients,column)=>catchUp.open(year,{clients,column})});
 const improvements=createImprovementUI({page:toolPages,$,esc,field,select,form,modal,request,notice,shortDate,today,projectName,data:()=>data,drafts:()=>drafts});
 const v6=createWorkspaceUI({readListLocation,saveListLocation,escalations:()=>escalations,canOpen:area=>canOpenWorkspace(area),drafts:()=>drafts,readTimesheetPage,$,esc,field,select,form,modal,request,load,notice,shortDate,badge,taskRows,projectName,staffName:staffLabel,clientName,firmName,today,empty,data:()=>data,firm:()=>firm,filtered,render,openProjectTab:tab=>changeWorkspaceTab(tab,'Tasks'),showProjects:()=>workPage.setTab('projects'),openProject:id=>navigateWorkspace('projects',id),reviewImportRows:(rows,onReturn)=>suite.reviewImportRows(rows,onReturn),openClientSettings:improvements.client,openClientChart:improvements.chart,openClientAccounts:(id,options)=>clientAccountSetup(id,options)});
@@ -1910,6 +1914,7 @@ function changeWorkspaceTab(tab,defaultTab){
  if(tab===defaultTab)params.delete('tab');else params.set('tab',tab);
  return moveWorkspace('#'+params,{tab,replace:true});
 }
+const latestClick=createLatestClick({busy:()=>workspaceSwitchPending,going:()=>workspaceGoing,move:(hash,options)=>moveWorkspace(hash,options)});
 async function moveWorkspace(hash,{fromHistory=false,tab,period,back=false,opener,reference,replace=false}={}){
  if(!data||accessBlocked)return false;
  if(workspaceSwitchPending){if(fromHistory)restoreWorkspaceAddress();return false;}
@@ -1930,9 +1935,10 @@ async function moveWorkspace(hash,{fromHistory=false,tab,period,back=false,opene
  const oldHash=activeWorkspaceHash,account=data.me.staff_id;
  const changed=hash!==oldHash,earlierError=$('#notice').className==='error'?$('#notice').textContent:'';
  if(!changed&&!tab&&!period&&!reference&&!$('#editor').open){render();if(to.record)await openRecordReference(to.record);return true;}
- workspaceSwitchPending=true;
+ workspaceSwitchPending=true;workspaceGoing=hash;let stayed=false;
  try{
   if(!await confirmWorkspaceSwitch(to)){
+   stayed=true;
    if(location.hash!==oldHash)restoreWorkspaceAddress();
    return false;
   }
@@ -2046,7 +2052,7 @@ async function moveWorkspace(hash,{fromHistory=false,tab,period,back=false,opene
   if(reference)await openCommunicationReference(reference);
   if(to.record)await openRecordReference(to.record);
   return true;
- }finally{workspaceSwitchPending=false;}
+ }finally{workspaceSwitchPending=false;workspaceGoing='';void latestClick.finished(stayed)?.catch(error=>notice(error.message,true));}
 }
 // Navigation step 6: the open tab is part of the page address (…&tab=…), so Back, refresh and a shared link open the same tab.
 // The address is replaced, not added to, so a tab change does not add a Back step. Default tabs are left out of the address.
@@ -2062,7 +2068,7 @@ function syncTabAddress(){
  activeWorkspaceHash='#'+p;writeWorkspaceAddress(activeWorkspaceHash,true,activeWorkspaceEntry);
 }
 function navigateWorkspace(next,id='',{tab,period,scope}={}){
- if(scope)return moveWorkspace(workspaceScopeHash(next,scope));
+ if(scope)return latestClick.go(workspaceScopeHash(next,scope));
  const key=id?(next==='task'?'task':next==='clientfile'?'client':'project'):'view';
  const params=new URLSearchParams(id?{[key]:id}:{view:next});
  let opener;
@@ -2075,7 +2081,7 @@ function navigateWorkspace(next,id='',{tab,period,scope}={}){
    if(!curDetail||next==='task'&&sameProject)opener={hash:origin,selector:openerSelector(next,id)};
   }
  }
- return moveWorkspace('#'+params,{tab,period,opener});
+ return latestClick.go('#'+params,{tab,period,opener});
 }
 function goBack(){
  const route=currentRoute();
@@ -2118,6 +2124,7 @@ function applyWorkspaceRoute({hash=activeWorkspaceHash??location.hash,tab,period
  }
  if(period&&data.me.category_code!=='INTERN')v6.selectPeriod(period);
 }
+document.addEventListener('click',e=>{keepLinkClick(e,{busy:()=>!!data&&workspaceSwitchPending,isPage:hash=>!!workspaceRoute(hash),go:hash=>latestClick.go(hash)});});
 window.addEventListener('hashchange',()=>{
  if(!data||location.hash===activeWorkspaceHash)return;
  const reference=communicationReference(location.hash);

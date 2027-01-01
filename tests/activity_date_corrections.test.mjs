@@ -78,4 +78,35 @@ test('a wrong start date is corrected by three people, on a real database layer'
  // An overlapping earlier row of the same activity blocks the correction.
  const R0=id();await tx`insert into erp_private.client_activities(activity_id,client_id,activity_code,is_primary,pack_code,activity_name,income_stream,effective_from,effective_to,evidence,created_by) values(${R0},${C},'retail',false,'Retail','Retail trade','Business','2024-01-01','2024-12-31','Earlier shop',${M})`;
  await assert.rejects(act('MANAGER',{action:'v3_activities_date_preview',...r1,new_from:'2024-06-01'}),/cannot overlap/);
+ // Stock settings: the same three people, inside the activity's own dates and between the settings before and after.
+ const policy=async aid=>(await tx`select policy_id,effective_from::text f from erp_private.stock_policy_versions where activity_id=${aid} order by effective_from`);
+ const [b1]=await policy(B),sd=(role,x,kind='preview')=>act(role,{action:'v3_activities_stock_date_'+kind,client_id:C,...x,...(kind==='propose'?{reason:REASON,evidence:PROOF,confirm_preview:true}:{})});
+ await assert.rejects(act('INTERN',{action:'v3_activities_stock_dates_read',client_id:C}),/Intern/);
+ await assert.rejects(sd('MANAGER',{policy_id:b1.policy_id,new_from:'2025-12-01'}),/Correct the activity's start date first/);
+ await assert.rejects(sd('MANAGER',{policy_id:b1.policy_id,new_from:'2026-01-01'}),/already start/);await assert.rejects(sd('MANAGER',{policy_id:b1.policy_id,new_from:'2099-01-01'}),/future/);
+ const sp=await sd('MANAGER',{policy_id:b1.policy_id,new_from:'2026-02-01'});assert.equal(sp.impact.needs_partner,false);assert.equal(sp.impact.affected_to,'2026-01-31');
+ const s1=(await sd('MANAGER',{policy_id:b1.policy_id,new_from:'2026-02-01'},'propose')).proposal_id;
+ await assert.rejects(as('MANAGER',()=>tx`select set_config('erp.stock_date_proposal',${s1},true)`.then(()=>tx`update erp_private.stock_policy_versions set effective_from='2026-02-01' where policy_id=${b1.policy_id}`)),/permission denied|not edited/);
+ await assert.rejects(tx`update erp_private.stock_policy_versions set inventory_method='Periodic' where policy_id=${b1.policy_id}`,/not edited/);
+ await assert.rejects(sd('SUPERVISOR',{policy_id:b1.policy_id,new_from:'2026-02-01'},'propose'),/already waiting/);
+ assert.equal((await act('SUPERVISOR',{action:'v3_activities_stock_dates_read',client_id:C})).open.proposal_id,s1);
+ await assert.rejects(decide('MANAGER2','approve',s1),/must check/);await decide('SUPERVISOR','check',s1);await assert.rejects(decide('MANAGER','approve',s1),/own proposal/);
+ await decide('MANAGER2','approve',s1);assert.equal((await policy(B))[0].f,'2026-02-01');
+ assert.ok((await tx`select 1 from erp_private.audit_events where table_name='stock_policy_versions' and record_key=${b1.policy_id} and before_values->>'effective_from'='2026-01-01'`).length,'the old date stays in the history');
+ // Over a filed return only a Partner approves, and later settings keep their place.
+ await act('PARTNER',{action:'v3_stock_policy_add',client_id:C,activity_id:R,inventory_method:'Periodic',count_frequency:'Monthly',effective_from:'2026-06-01'});
+ await act('PARTNER',{action:'v3_stock_policy_add',client_id:C,activity_id:R,inventory_method:'Perpetual',count_frequency:'Monthly',effective_from:'2026-09-01'});
+ const [r0,r9]=await policy(R);await assert.rejects(sd('MANAGER',{policy_id:r0.policy_id,new_from:'2026-09-01'}),/must be before it/);await assert.rejects(sd('MANAGER',{policy_id:r9.policy_id,new_from:'2026-06-01'}),/must be after it/);
+ await assert.rejects(sd('PARTNER',{policy_id:r0.policy_id,new_from:'2026-01-01'}),/only Partner/);
+ const s2=(await sd('SUPERVISOR',{policy_id:r0.policy_id,new_from:'2026-01-01'},'propose')).proposal_id;await decide('MANAGER','check',s2);
+ await assert.rejects(decide('MANAGER2','approve',s2),/Partner must approve/);await decide('PARTNER','approve',s2);
+ assert.deepEqual((await policy(R)).map(x=>x.f),['2026-01-01','2026-09-01']);assert.equal(await from(R),'2026-01-01','the activity is not touched');
+});
+
+test('the stock date screen lists the settings, and the approval card shows what it affects',()=>{
+ const x={policy_id:'p1',activity_name:'<b>Shop',inventory_method:'Periodic',count_frequency:'Monthly',effective_from:'2026-12-02',activity_from:'2026-01-01'};
+ const h=ui.chooseStockHtml({policies:[x]});assert.match(h,/ checked/);assert.match(h,/name="new_from"/);assert.doesNotMatch(h,/<b>Shop/);assert.match(ui.chooseStockHtml({policies:[]}),/no stock settings yet/);
+ const p={action:'stock_date_correct',status:'Checked',proposed_by:'x',checked_by:'y',payload:{impact:{activities:[{activity_name:'Stock settings for Shop',old_from:'2026-12-02'}],new_from:'2026-01-01',needs_partner:true},evidence:'proof'},summary:'s',proposal_id:'p',revision:1};
+ assert.deepEqual(proposalActions(p,{staff_id:'m',category_code:'MANAGER'}),['return']);
+ assert.match(proposalsCard({me:{staff_id:'q',category_code:'PARTNER'},proposals:[p]},s=>String(s??'')),/Stock settings for Shop/);
 });

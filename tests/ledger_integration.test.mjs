@@ -4,6 +4,7 @@ const require=createRequire(import.meta.url),{PGlite}=require(require.resolve('@
 const {ledgerAction}=await import('../supabase/functions/staff-workspace-v12/ledger-actions.ts');
 const {starterConfirmAction}=await import('../supabase/functions/staff-workspace-v12/starter-confirm-actions.ts');
 const {annualTaxLedgerControl}=await import('../supabase/functions/staff-workspace-v12/ledger-actions.ts');
+const {taxAreaAction}=await import('../supabase/functions/staff-workspace-v12/tax-area-actions.ts');
 const {improvementAction}=await import('../supabase/functions/staff-workspace-v12/improvement-actions.ts');
 const {accountingAction}=await import('../supabase/functions/staff-workspace-v12/accounting-actions.ts');
 const root=path.resolve(import.meta.dirname,'..'),db=new PGlite(),id=()=>crypto.randomUUID(),F=id(),F2=id(),C=id(),P=id(),P2=id(),D=id(),B=id(),T=id(),actors={};
@@ -30,6 +31,15 @@ test('Client ledger: source integrity, maker/checker, entity profit and shared P
  const setup=await ledger('MANAGER',{action:'ledger_period_create',project_id:P,starts_on:'2026-01-01',ends_on:'2026-12-31'}),base={project_id:P,period_id:setup.period_id};
  await assert.rejects(()=>ledger('ASSISTANT',{action:'ledger_period_create',project_id:P,starts_on:'2025-01-01',ends_on:'2025-12-31'}),/Manager or Partner/);
  await assert.rejects(()=>ledger('INTERN',{action:'ledger_periods',project_id:P}),/Interns/);await assert.rejects(()=>ledger('ASSISTANT',{action:'ledger_periods',project_id:P2}),/available/);
+ // The project's own year comes from its schedule, for the ledger and for the tax area; a hidden project or another client's project gives no year.
+ assert.equal((await ledger('ASSISTANT',{action:'ledger_periods',project_id:P})).project_year,null);
+ const schedule=async project=>tx`insert into erp_private.project_schedules(project_id,pack,effective_from,frequency,starts_on,ends_on,assigned_to,reviewer_id) values(${project},'General','2024-01-01','Monthly','2024-01-01','2024-12-31',${actors.ASSISTANT.staff_id},${actors.MANAGER.staff_id})`;
+ await schedule(P);await db.exec('set session_replication_role=replica');await schedule(P2);await db.exec('set session_replication_role=origin');
+ const taxYear=async extra=>(await as('ASSISTANT',a=>taxAreaAction(tx,a,{action:'tax_area_read',client_id:C,pane:'Notices',...extra}))).financial_year.ends_on,running=await taxYear({});
+ assert.equal((await ledger('ASSISTANT',{action:'ledger_periods',project_id:P})).project_year,2024);
+ assert.equal(await taxYear({project_id:P}),'2024-12-31');assert.equal(await taxYear({project_id:P,year:2026}),'2026-12-31');
+ assert.equal(await taxYear({project_id:P2}),running);assert.equal(await taxYear({project_id:id()}),running);
+ await db.exec('set session_replication_role=replica');await tx`delete from erp_private.project_schedules where project_id in (${P},${P2})`;await db.exec('set session_replication_role=origin');
  const jr=async id=>await ledger('ASSISTANT',{...base,action:'ledger_journal_read',journal_id:id});
  const submit=async id=>{const x=await jr(id);const r=await ledger('ASSISTANT',{...base,action:'ledger_journal_submit',journal_id:id,revision:x.journal.revision});await checkJournal(tx,id);return r;};
  const post=async id=>{await submit(id);const x=await jr(id);await ledger('MANAGER',{...base,action:'ledger_journal_review',journal_id:id,revision:x.journal.revision,status:'Posted',review_note:'Fictional independent review of source and mapping.'});};

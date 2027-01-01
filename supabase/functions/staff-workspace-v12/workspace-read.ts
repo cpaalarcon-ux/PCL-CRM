@@ -1,3 +1,4 @@
+import {ONE_FILE} from './document-index-rules.mjs';
 import {effectiveStaffAreas} from './staff-access-control.mjs';
 import {canUseAction,hasVisibleActionGroup} from './staff-action-rights.mjs';
 import {measureWorkspaceRead} from './workspace-read-performance.mjs';
@@ -222,7 +223,7 @@ export async function readWorkspaceCoreSection(tx:any,section:string,areas:strin
 // A bounded standalone document register. Filter the invoker-visible set
 // before paging, with the same assignment/reviewer/task rules as the workspace.
 // No confidential file contents or storage URLs are read by this query.
-export async function readWorkspaceDocumentPage(tx:any,a:any,areas:string[],off:string[],page:number,kind:string,firmId:string|null,recordId:string|null=null,{query='',client=null,project=null}:{query?:string,client?:string|null,project?:string|null}={}){
+export async function readWorkspaceDocumentPage(tx:any,a:any,areas:string[],off:string[],page:number,kind:string,firmId:string|null,recordId:string|null=null,{query='',client=null,project=null,index=null}:{query?:string,client?:string|null,project?:string|null,index?:{type:string|null,from:string|null,to:string|null,state:string|null}|null}={}){
  const role=a.category_code,full=['PARTNER','MANAGER'].includes(role),intern=role==='INTERN',supervisor=role==='SUPERVISOR',projectAccess=areas.includes('projects');
  if(!areas.includes('documents')||off.includes('files.view'))return {documents:[],total:0,has_more:false};
  const size=25;
@@ -240,7 +241,7 @@ export async function readWorkspaceDocumentPage(tx:any,a:any,areas:string[],off:
   return {...result,has_more:(page+1)*size<result.total};
  }
  const [result]=await tx`with workspace_clients as materialized (
-   select client_id from erp_private.clients where deleted_at is null
+   select client_id,kra_pin,company_name from erp_private.clients where deleted_at is null
  ), workspace_projects as materialized (
    select p.* from workspace_clients c cross join lateral (
     select p.project_id,p.client_id from erp_private.projects p where p.client_id=c.client_id and p.deleted_at is null offset 0
@@ -270,8 +271,10 @@ export async function readWorkspaceDocumentPage(tx:any,a:any,areas:string[],off:
  ), documents as (
    select (d.category='Import Sources' or coalesce(source.found,false)) is_import_source,
     coalesce(source.found,false) has_import_history,
-    d.document_id,d.doc_ref,d.client_id,d.handling_firm_id,d.project_id,d.task_id,d.category,d.import_purpose,d.file_name,d.file_size_bytes,d.version,d.is_locked,d.uploaded_at,d.uploaded_by,d.archived_at,d.archive_reason,d.retention_class,d.keep_until,d.file_removed_at,d.source_type,d.confidentiality,d.communication_id
+    d.document_id,d.doc_ref,d.client_id,d.handling_firm_id,d.project_id,d.task_id,d.category,d.import_purpose,d.file_name,d.file_size_bytes,d.version,d.is_locked,d.uploaded_at,d.uploaded_by,d.archived_at,d.archive_reason,d.retention_class,d.keep_until,d.file_removed_at,d.source_type,d.confidentiality,d.communication_id,
+    i.doc_type,i.period_from,i.period_to,i.version_no,i.replaced_by,i.revision::text index_revision
    from erp_private.documents d join workspace_clients c on c.client_id=d.client_id
+   left join erp_private.document_index i on i.document_id=d.document_id
    left join workspace_projects p on p.project_id=d.project_id and p.client_id=d.client_id
    left join lateral (
     select true as found from erp_private.workbook_batches b where b.document_id=d.document_id limit 1
@@ -282,16 +285,27 @@ export async function readWorkspaceDocumentPage(tx:any,a:any,areas:string[],off:
     and (${client===null}::boolean or d.client_id=${client})
     and (${project===null}::boolean or d.project_id=${project} or
       exists(select 1 from workspace_tasks t where t.task_id=d.task_id and t.project_id=${project}))
-    and (${query}='' or position(lower(${query}) in lower(concat_ws(' ',d.file_name,d.doc_ref,d.category)))>0)
+    and (${query}='' or position(lower(${query}) in lower(concat_ws(' ',d.file_name,d.doc_ref,d.category,c.kra_pin,c.company_name,i.doc_type)))>0)
+    and (${!index?.type}::boolean or i.doc_type=${index?.type??null})
+    and (${!index?.from}::boolean or (i.period_from<=${index?.to??null}::date and i.period_to>=${index?.from??null}::date)
+      or (i.document_id is null and exists(select 1 from erp_private.workbook_batches b where b.document_id=d.document_id and b.period_start<=${index?.to??null}::date and b.period_end>=${index?.from??null}::date)))
+    and (${index?.state!=='none'}::boolean or i.document_id is null)
     and (${full}::boolean or exists(select 1 from visible_projects v where v.project_id=d.project_id)
       or exists(select 1 from visible_tasks v where v.task_id=d.task_id)
       or (d.project_id is null and d.task_id is null and exists(select 1 from visible_projects v join workspace_projects p using(project_id) where p.client_id=d.client_id)))
  ), filtered as materialized (select * from documents where (${recordId!==null}::boolean or (${kind}='Archived sources' and archived_at is not null)
    or (archived_at is null and ((${kind}='Import Sources' and is_import_source) or (${kind}='Evidence' and not coalesce(is_import_source,false)))))
+ ), conflicts as materialized (
+  -- Two files in use for the same client, type and period, where one is expected. A file that was uploaded twice unchanged is not a conflict.
+  select i.client_id,i.doc_type,i.period_from,i.period_to from erp_private.document_index i join erp_private.documents d on d.document_id=i.document_id
+  where i.replaced_by is null and d.deleted_at is null and d.archived_at is null and i.doc_type=any(${tx.array(ONE_FILE)}::text[]) and i.client_id in(select client_id from filtered) group by 1,2,3,4 having count(distinct d.sha256)>1
+ ), marked as materialized (
+  select f.*,f.doc_type is not null and f.replaced_by is null and f.archived_at is null and exists(select 1 from conflicts c where c.client_id=f.client_id and c.doc_type=f.doc_type and c.period_from=f.period_from and c.period_to=f.period_to) index_conflict from filtered f
+ ), shown as materialized (select * from marked where ${index?.state!=='conflict'}::boolean or index_conflict
  ), requested as (
-  select * from filtered order by uploaded_at desc,document_id limit ${size} offset ${page*size}
+  select * from shown order by uploaded_at desc,document_id limit ${size} offset ${page*size}
  )
- select (select count(*)::int from filtered) total,
+ select (select count(*)::int from shown) total,
   coalesce((select jsonb_agg(d order by d.uploaded_at desc,d.document_id) from requested d),'[]'::jsonb) documents`;
  return {...result,has_more:(page+1)*size<result.total};
 }

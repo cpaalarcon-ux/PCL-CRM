@@ -5,7 +5,7 @@ const V='../supabase/functions/staff-workspace-v12/',root=path.resolve(import.me
 const {completionRow,readinessRow,monthKind,totals,sheetRows,COMPLETION_STAGES}=await import(V+'year-control-rules.mjs');
 const {createYearControlUI,target,fits}=await import('../staff-year-control.mjs');
 const src=state=>({state}),month=(m,x={})=>({month:m,sales:src('Confirmed'),purchases:src('In journals'),payroll:src('Confirmed'),bank:src('Nothing'),journals:src('3 posted'),...x});
-const done=(x={},ms=[month('2026-01'),month('2026-02')])=>completionRow({grid:{has_year:true,months:ms},months:['2026-01','2026-02'],opening:'Posted',confirmed_none:false,obligations:['VAT','PAYE'],open_items:0,returns:['VAT','PAYE'].flatMap(kind=>['2026-01','2026-02'].map(m=>({kind,month:m,status:'Filed'}))),holds_stock:true,stock:['Approved'],annual:'Filed',...x});
+const done=(x={},ms=[month('2026-01'),month('2026-02')])=>completionRow({grid:{has_year:true,months:ms},months:['2026-01','2026-02'],opening:'Posted',confirmed_none:false,obligations:['VAT','PAYE'],open_items:0,returns:['VAT','PAYE'].flatMap(kind=>['2026-01','2026-02'].map(m=>({kind,month:m,status:'Filed'}))),holds_stock:true,stock:['Approved'],annual:'Filed',closure:'Approved',...x});
 test('a year is complete only when every stage is done',()=>{
  const r=done();assert.equal(r.status,'Complete');assert.equal(r.next,null);assert.equal(r.left,0);
  for(const [x,stage] of [[{opening:'Submitted'},'year'],[{open_items:2},'purchases'],[{obligations:null},'returns'],[{returns:[]},'returns'],[{stock:[]},'stock'],[{annual:'Locked'},'annual'],[{annual:null},'annual']]){const y=done(x);assert.notEqual(y.status,'Complete',stage);assert.equal(y.next.stage,stage);}
@@ -38,7 +38,7 @@ test('readiness keeps what stops monthly work apart from what stops posting',()=
 });
 test('the totals count every client once in each stage, and the sheet says the same',()=>{
  const rows=[{client_name:'A',late:0,...done()},{client_name:'B',late:2,...done({annual:null})}],t=totals(COMPLETION_STAGES,rows);assert.deepEqual(t.statuses,{Complete:1,'In progress':1});
- for(const s of t.stages)assert.equal(s.done+s.na+s.approve+s.work+s.none,2,s.key);const s=sheetRows(COMPLETION_STAGES,rows);assert.equal(s.rows[1].length,s.headers.length);assert.equal(s.rows[1].at(-1),'Nothing recorded: Not started');
+ for(const s of t.stages)assert.equal(s.done+s.na+s.approve+s.work+s.none,2,s.key);const s=sheetRows(COMPLETION_STAGES,rows);assert.equal(s.rows[1].length,s.headers.length);assert.equal(s.rows[1].at(-2),'Nothing recorded: Not started');
 });
 test('the page filters, ticks and opens the right place',async()=>{
  const dom=new JSDOM('<div id="host"></div>'),doc=dom.window.document,calls=[],opened=[],rows=[{client_id:'c1',client_name:'Mlima <b>One',project_id:'p1',in_grid:'p1',ends:'2026-12-31',owner:'Asha · PCL0099',preparer:null,late:1,...done({annual:null})},{client_id:'c2',client_name:'Mlima Two',project_id:null,in_grid:null,ends:'2026-12-31',owner:null,preparer:null,late:0,...completionRow({grid:null,months:['2026-01'],returns:[],stock:[],holds_stock:true})}];
