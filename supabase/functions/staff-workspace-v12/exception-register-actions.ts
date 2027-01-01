@@ -1,5 +1,6 @@
 import {fail,text,uuid} from './validation.mjs';
 import {pendingPurchases} from './purchase-pending.ts';
+import {matrixRow,matrixCounts} from './month-matrix-rules.mjs';
 import {STEPS,nextSteps,rankInvoices} from './exception-register-rules.mjs';
 // One register of the exceptions of every client the signed-in person may see. Row security decides which; the database function re-checks who records a step.
 const PAGE=50;
@@ -39,6 +40,12 @@ export async function exceptionRegisterAction(tx:any,a:any,p:any):Promise<any>{
   const firm=p.firm_id?uuid(p.firm_id):null;
   const rows=await tx`select u.project_id,to_char(u.month,'YYYY-MM') as month,u.kind,u.lines,u.amount::float8 amount,p.project_name,p.client_id,c.company_name client_name from erp_private.work_exceptions_unopened(${year}::int) u join erp_private.projects p using(project_id) join erp_private.clients c on c.client_id=p.client_id where ${firm}::uuid is null or p.handling_firm_id=${firm}::uuid order by c.company_name,u.month,u.kind`;
   return {ok:true,year,rows};
+ }
+ if(p.action==='work_month_matrix'){
+  const year=Number(p.year);if(!Number.isInteger(year)||year<2015||year>2100)fail(400,'Choose a year.');
+  const firm=p.firm_id?uuid(p.firm_id):null;
+  const rows=(await tx`select project_id,client_id,client_name,project_name,project_status,firm_id,firm_name,to_char(month,'YYYY-MM') as month,purchase_lines,open_items,sales,payroll,declared,obligations,returns,work_open,filed,tasks_open,tasks_late from erp_private.month_matrix(${year}::int,${p.drafts===true}) where ${firm}::uuid is null or firm_id=${firm}::uuid order by client_name,project_id,month`).map(matrixRow);
+  return {ok:true,year,drafts:p.drafts===true,counts:matrixCounts(rows),rows};
  }
  // Possible original invoices for the credit notes that wait for one. A suggestion for a person to check against the credit note: nothing is linked or saved here.
  if(p.action==='work_credit_candidates'){
