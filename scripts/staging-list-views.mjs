@@ -1,12 +1,17 @@
 // Shared test system: every ready-made view of the work lists answers, and its total is the count shown on its button. Reads only.
 import {WORK_VIEWS} from '../supabase/functions/staff-workspace-v12/work-list-rules.mjs';
 const section=(name,more)=>({action:'workspace_section',section:name,page:0,query:'',...more});
-export const viewRequests=(month,year)=>({
+const people=register=>section('people_registers',{kind:'people_page',register});
+export const viewRequests=(month,year,week=month+'-01')=>({
  tasks:{action:'work_read',tab:'team',offset:0},projects:{action:'project_register',offset:0},escalations:{action:'task_case_list',closed:false,offset:0},
  clients:{action:'client_register_page',q:'',page:0,page_size:25,sort:'name',show_archived:false},kra:{action:'kra_list',offset:0},contacts:{action:'contact_index_list',page:0,query:''},
  leads:section('lead_registers',{stage:'Inbox'}),accounts:{action:'billing_client_accounts',page:0,query:''},collections:{action:'billing_collections',page:0,query:''},vat_cases:{action:'vat_case_queue',page:0},
  costs:{action:'petty_cash_costs',query:'',offset:0},refs:{action:'payment_ref_list',page:0,query:''},packs:section('tax_registers',{kind:'tax_case_page'}),payroll:{action:'statutory_file_payroll_overview',year,page:0,query:''},
  taxcal:{action:'tax_calendar_read',month,page:0,query:''},taxdue:{action:'calendar_read',kind:'tax',month,page:0},calendar:{action:'work_calendar',month,scope:'team'},
+ leave:people('leave_approvals'),attendance:people('team_attendance'),credentials:people('credentials'),roster:people('roster'),times:section('timesheet_register',{kind:'timesheet_page',week,approvals:true}),
+ correspondence:section('communications_registers',{kind:'communication_page',register:'correspondence'}),support:section('communications_registers',{kind:'communication_page',register:'support'}),log:{action:'party_log_list',page:0,query:''},
+ requests:{action:'client_support_list',page:0,query:'',size:50},followups:{action:'communication_followup_list',offset:0},library:{action:'library_list',page:0,query:''},
+ incoming:{action:'incoming_list',archived:false,page:0,query:'',size:50},filed:{action:'incoming_list',archived:true,page:0,query:'',size:50},
 });
 // The part of the answer that holds the list: its total beside the counts of its views.
 export function listPart(answer,view){
