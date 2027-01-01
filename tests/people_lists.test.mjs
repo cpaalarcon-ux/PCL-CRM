@@ -57,7 +57,7 @@ test('people, time and communication lists',async t=>{
   const one=await people('MANAGER','leave_approvals',{size:1,page:1});assert.equal(one.rows.length,1);assert.equal(one.total,4);assert.equal(one.has_more,true);assert.ok(!('in_views' in one.rows[0]||'span_from' in one.rows[0]));
  });
  await t.test('attendance, credentials and the team planner',async()=>{
-  assert.deepEqual(await every('attendance',p=>people('MANAGER','team_attendance',p)),{all:4,open:1,review:2,late:1,leave:0});assert.equal((await people('ASSISTANT','own_attendance')).total,2);
+  assert.deepEqual(await every('attendance',p=>people('MANAGER','team_attendance',p)),{all:4,present:4,open:1,review:2,late:1,leave:0,remote:0,site:0});assert.equal((await people('ASSISTANT','own_attendance')).total,2);
   assert.deepEqual(await every('credentials',p=>people('MANAGER','credentials',p)),{all:3,verify:2,expiring:1,expired:1,progress:1});assert.equal((await people('ASSISTANT','credentials')).total,2);
   assert.equal(String((await people('MANAGER','credentials',{sort:'expiry'})).rows[0].expiry_date),ahead(-5));
   assert.deepEqual(await every('roster',p=>people('MANAGER','roster',p)),{all:2,now:1,coming:1,ended:0});

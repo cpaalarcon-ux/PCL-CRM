@@ -19,7 +19,7 @@ export const WORK_VIEWS=Object.freeze({
  taxcal:['all','overdue','not_started','in_progress','to_file','filed'],
  taxdue:['all','overdue','unconfirmed','payment'],
  calendar:['all','late','work','statutory'],
- leave:['all','pending','approved','coming','rejected','cancelled'],attendance:['all','open','review','late','leave'],credentials:['all','verify','expiring','expired','progress'],roster:['all','now','coming','ended'],
+ leave:['all','pending','approved','coming','rejected','cancelled'],attendance:['all','present','open','review','late','leave','remote','site'],credentials:['all','verify','expiring','expired','progress'],roster:['all','now','coming','ended'],
  times:['all','draft','submitted','approved','rejected','billable','non_billable','old'],
  correspondence:['all','open','waiting','due','mine','closed'],support:['all','open','mine','asked','late','resolved','closed'],
  log:['all','open','waiting','due','mine','closed'],requests:['all','open','mine','late','waiting','ready','closed','cancelled'],

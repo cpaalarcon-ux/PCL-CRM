@@ -32,8 +32,9 @@ export function periods(date){
 }
 // One period's comparison. expected = working days not on leave x daily hours, capped at the weekly hours for a week.
 // taskHours is null for someone who may not see task hours; the task figures are then left out entirely.
-export function compare({range,daily,weekly,kind,holidays,leaveDates,logged,approved,attended,taskHours=null}){
- const days=workingDates(range.from,range.to,holidays),onLeave=days.filter(d=>leaveDates.includes(d)).length,worked=days.length-onLeave;
+// dates: the person's own working days when they are known; otherwise Monday to Friday less the holidays.
+export function compare({range,daily,weekly,kind,holidays,dates=null,leaveDates,logged,approved,attended,taskHours=null}){
+ const days=dates?dates.filter(d=>d>=range.from&&d<=range.to):workingDates(range.from,range.to,holidays),onLeave=days.filter(d=>leaveDates.includes(d)).length,worked=days.length-onLeave;
  let expected=worked*Number(daily);if(kind==='week')expected=Math.min(expected,Number(weekly));
  const out={from:range.from,to:range.to,working_days:days.length,leave_days:onLeave,expected_hours:r2(expected),logged_hours:r2(logged),approved_hours:r2(approved),attended_hours:r2(attended),
   variance_hours:r2(Number(logged||0)-expected),percent_of_expected:expected>0?Math.round(Number(logged||0)/expected*1000)/10:null};

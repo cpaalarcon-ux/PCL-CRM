@@ -46,6 +46,15 @@ export function stockTranslation(code,method){
  const to=method==='Perpetual'?pair[1]:method==='Periodic'?pair[0]:null;
  return to&&to!==String(code)?to:null;
 }
+// A change between a purchase account and an inventory account is a change of stock code: it is used only when a Partner has approved it for the client (1 Jan 2027).
+// Which of the two inventory or two purchase accounts a single line belongs to stays a correction of that line, with a reason.
+export const stockCodeChanges=(from,to)=>{const side=c=>STOCK_PAIRS.findIndex(x=>x.includes(String(c)))<0?-1:STOCK_PAIRS.find(x=>x.includes(String(c))).indexOf(String(c));return side(from)>=0&&side(to)>=0&&side(from)!==side(to);};
+// The approved mapping that lets a line with this file code use an account of the other stock method on its invoice date, or null. Kept equal to erp_private.stock_code_guard.
+export function stockChangeApproval(maps,{routing_code,tb_code,to,date}){
+ const rc=String(routing_code??'').trim().toUpperCase(),tb=String(tb_code??'').trim(),at=String(date||'').slice(0,10),d=v=>v instanceof Date?v.toISOString().slice(0,10):String(v||'').slice(0,10);
+ const fits=(maps||[]).filter(m=>m.status==='Active'&&stockCodeChanges(tb,m.erp_account_code)&&(m.item_code?String(m.item_code)===tb:String(m.routing_code).toUpperCase()===rc)&&d(m.effective_from)<=at&&(!m.effective_to||d(m.effective_to)>=at));
+ return fits.find(m=>String(m.erp_account_code)===String(to))||fits[0]||null;
+}
 export function inventoryAccountAllowed(code,use,activity){
  if(use==='Other inventory'&&activity&&!construction(activity)&&['10200','50010'].includes(String(code)))return true;
  if(use==='Construction raw materials')return ['10200','50010'].includes(code);

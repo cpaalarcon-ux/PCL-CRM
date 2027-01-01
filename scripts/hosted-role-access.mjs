@@ -1,4 +1,5 @@
 import {checkListViews} from './staging-list-views.mjs';
+import {checkTimeViews,timeRefusals} from './staging-time-views.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
@@ -93,8 +94,19 @@ for(const role of roles){
     if(register.year!==year||!Array.isArray(register.rows)||!register.rows.length||register.totals?.stages?.length!==register.stages.length||register.rows.some(r=>register.stages.some(s=>!r.cells?.[s.key]?.state)))throw Error('Year register response invalid');
     console.log('PASS '+role+': '+action+' read on staging ('+register.rows.length+' clients) in '+(Date.now()-at)+' ms');
    }
+   // The single review list: one read, for everyone who prepares or decides work.
+   if(['PARTNER','MANAGER','SUPERVISOR','ASSISTANT'].includes(role)){
+    const at=Date.now(),list=await post({action:'work_review_list',year:2026,status:'open'},login.access_token,20000);
+    if(!Array.isArray(list.rows)||list.rows.length>list.page||list.total<list.rows.length||!list.labels?.states?.length||list.total!==list.labels.states.slice(0,4).reduce((n,x)=>n+(list.states[x]||0),0))throw Error('Review list response invalid');
+    console.log('PASS '+role+': work_review_list read on staging ('+list.total+' open records) in '+(Date.now()-at)+' ms');
+   }else denied.push({action:'work_review_list',year:2026});
    // Preparing the next year: a preview saves nothing. It is for Managers and Partners.
    if(!['PARTNER','MANAGER'].includes(role))denied.push({action:'work_year_prepare_read',year:2027,client_ids:['00000000-0000-4000-8000-000000000000']});
+   // Working hours, attendance corrections, weekly timesheets, overtime and the time report: reads only.
+   denied.push(...timeRefusals(role));
+   const time=await checkTimeViews(payload=>post(payload,login.access_token,20000),role);
+   if(time.wrong.length){console.error('FAIL '+role+': '+time.wrong.join('; '));throw Error('A time or attendance page does not answer as expected');}
+   console.log('PASS '+role+': '+time.views+' time and attendance reads; middle '+time.middle+' ms, slowest '+time.slowest.join(', '));
    for(const payload of denied){
     const r=await fetch(api,{method:'POST',headers:{'Content-Type':'application/json',apikey:key,Origin:origin,Authorization:'Bearer '+login.access_token,'x-erp-activity-age-ms':'0'},body:JSON.stringify(payload),signal:AbortSignal.timeout(20000)});
     if(![403,404].includes(r.status))throw Error('Restricted read did not fail closed');

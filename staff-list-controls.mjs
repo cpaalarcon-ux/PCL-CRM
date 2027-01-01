@@ -135,7 +135,7 @@ export const WORK_LISTS=Object.freeze({
  leave:{what:'leave requests',start:{view:'all',sort:'newest',size:25},filters:['staff_id','from','to'],
   views:[['all','All'],['pending','Waiting for a decision'],['approved','Approved'],['coming','Approved, still to come'],['rejected','Rejected'],['cancelled','Cancelled']],sorts:[['newest','Newest first'],['oldest','Oldest first'],['staff','Staff A to Z']]},
  attendance:{what:'days',start:{view:'all',sort:'newest',size:25},filters:['staff_id','from','to'],
-  views:[['all','All'],['open','Not clocked out'],['review','To review'],['late','Late'],['leave','On leave']],sorts:[['newest','Newest first'],['oldest','Oldest first'],['staff','Staff A to Z']]},
+  views:[['all','All'],['present','Present'],['open','Not finished'],['review','To review'],['late','Late'],['leave','On leave'],['remote','Remote'],['site','Client site']],sorts:[['newest','Newest first'],['oldest','Oldest first'],['staff','Staff A to Z']]},
  credentials:{what:'credentials',start:{view:'all',sort:'newest',size:25},filters:['staff_id'],
   views:[['all','All'],['verify','Waiting to be verified'],['expiring','Expires in 60 days'],['expired','Expired'],['progress','In progress']],sorts:[['newest','Newest first'],['expiry','Earliest expiry'],['staff','Staff A to Z']]},
  roster:{what:'assignments',start:{view:'all',sort:'newest',size:25},filters:['staff_id','from','to'],
