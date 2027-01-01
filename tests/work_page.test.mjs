@@ -25,7 +25,7 @@ test('unassigned work is requested and approved, moves carry a reason, and each 
  await tx`insert into erp_private.clients(client_id,company_name,owner_staff_id) values(${C},'Mlima Traders',${M}),(${C2},'Pwani Fresh',${M})`;
  await tx`insert into erp_private.client_firm_links(client_id,firm_id) values(${C},${F}),(${C2},${F})`;
  for(const [p,c,n] of [[P,C,'Mlima monthly tax'],[P2,C2,'Pwani monthly tax']])await tx`insert into erp_private.projects(project_id,client_id,handling_firm_id,project_name,service_code,owner_staff_id) values(${p},${c},${F},${n},'TAX-COMP',${M})`;
- for(const [p,s,r] of [[P,A,'ASSISTANT'],[P,A2,'ASSISTANT'],[P,M,'MANAGER'],[P2,A2,'ASSISTANT'],[P2,M,'MANAGER'],[P,actors.INTERN.staff_id,'INTERN']])await tx`insert into erp_private.project_assignments(project_id,staff_id,handling_firm_id,role_on_job) values(${p},${s},${F},${r})`;
+ for(const [p,s,r] of [[P,A,'ASSISTANT'],[P,A2,'ASSISTANT'],[P,M,'MANAGER'],[P2,A2,'ASSISTANT'],[P2,M,'MANAGER'],[P,actors.INTERN.staff_id,'INTERN'],[P,S,'SUPERVISOR'],[P2,S,'SUPERVISOR']])await tx`insert into erp_private.project_assignments(project_id,staff_id,handling_firm_id,role_on_job) values(${p},${s},${F},${r})`;
 
  await db.exec('set session_replication_role=replica');await db.exec("update erp_private.projects set status='Active'");await db.exec('set session_replication_role=origin');
  await tx`insert into erp_private.tasks(task_id,project_id,assigned_to,task_name,description,due_at,status) values(${T1},${P},${A},'Capture January sales','Load the eTIMS sales file.',now()-interval '3 days','In Progress'),(${T2},${P2},${A2},'Capture January bank',null,now()+interval '3 days','In Review')`;
@@ -35,6 +35,9 @@ test('unassigned work is requested and approved, moves carry a reason, and each 
  // Leaving a task unassigned: leaders only, with a reason, and only through this route.
  const why='Assistant is moving to the audit team';
  await assert.rejects(async()=>work('ASSISTANT',{action:'work_release',task_id:T1,reason:why,revision:await rev(T1)}),/Supervisor, Manager or Partner/);
+ // A Supervisor of the same firm who is on neither project sees no work and can change none.
+ for(const tab of ['team','unassigned','approvals','mine'])assert.deepEqual(ids(await read('SUPERVISOR2',tab)),[],tab);
+ await assert.rejects(async()=>work('SUPERVISOR2',{action:'work_release',task_id:T1,reason:why,revision:await rev(T1)}),/Supervisor, Manager or Partner/);
  await assert.rejects(async()=>work('SUPERVISOR',{action:'work_release',task_id:T1,reason:'short',revision:await rev(T1)}),/reason/);
  await assert.rejects(async()=>work('OTHERSUP',{action:'work_release',task_id:T1,reason:why,revision:await rev(T1)}),/Supervisor, Manager or Partner/);
  await assert.rejects(()=>as('MANAGER',()=>tx`update erp_private.tasks set assigned_to=null where task_id=${T1}`),/Assign this task/);
