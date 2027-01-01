@@ -370,9 +370,9 @@ export function createSuiteUI(ctx){
   if($('[data-client-accounts]')){await accounts.paint();return;}
   if($('[data-billing-office]')){await office.paint();return;}
   if($('[data-payment-refs]')){await paymentRefs.paint();return;}
+  if($('#projectBudgets'))budgetUi.paint(ctx.firm());
   if($('[data-invoice-register]')){
    const state=invoiceRegisterState();
-   if($('#projectBudgets'))budgetUi.paint(ctx.firm());
    if(state.pending||state.result||state.error)return;
    state.pending=true;
    try{const result=await ctx.readFinanceInvoicePage({page:state.page,query:state.query,firmId:state.firm,register:state.register,scope:state.scope});
@@ -439,7 +439,7 @@ export function createSuiteUI(ctx){
   }
   if(financeTab==='Statements')body=intro('One statement for a client, from one firm or all of them: every line, only what is owed, or only what is settled. Download it, print it or send it. Billing brought over from the previous system is included.')+`<div class="actions">${button('statement','Generate statement','','class="primary"')}${button('prior-billing','Billing from the previous system')}</div>`;
   if(financeTab==='Petty cash')body=intro('Petty cash floats, costs paid for clients and the firm, and top-ups. A float is a fixed amount; its balance is that amount less approved costs plus approved top-ups. A Partner approves each cost, each top-up and each recurring budget. This is a register: nothing is posted to a ledger.')+'<div id="pettyCash" data-unfolded><p role="status">Loading petty cash…</p></div>';
-  if(financeTab==='Budgets & WIP'){primary=!scope&&leader()?button('budget','+ Prepare a budget','','class="primary"'):'';body=intro('Approved time is costed using the staff rate applicable on the work date. Missing rates are shown as incomplete. Remaining agreed fees are shown separately from costs.')+`<div class="actions">${!scope?button('wip','Open profitability report'):''}</div>`+table(['Project','Effective date','Agreed fee','Budget hours','Budget cost','Billing'],s().budgets.filter(b=>inScope(b)&&ctx.filtered().projects.some(p=>p.project_id===b.project_id)).map(b=>[esc(projectName(b.project_id)),shortDate(b.effective_from),money(b.agreed_fee),esc(b.budgeted_hours),money(b.budgeted_cost),button('task-billing','Billed by task',b.project_id)]));}
+  if(financeTab==='Budgets & WIP'){primary=!scope&&leader()?button('budget','+ Prepare a budget','','class="primary"'):'';body=intro('Approved time is costed using the staff rate applicable on the work date. Missing rates are shown as incomplete. Remaining agreed fees are shown separately from costs.')+`<div class="actions">${!scope?button('wip','Open profitability report'):''}</div>${scope?'':'<div id="projectBudgets" data-unfolded><p role="status">Loading budgets to finish…</p></div><h3>Budgets in force</h3>'}`+table(['Project','Effective date','Agreed fee','Budget hours','Budget cost','Billing'],s().budgets.filter(b=>inScope(b)&&ctx.filtered().projects.some(p=>p.project_id===b.project_id)).map(b=>[esc(projectName(b.project_id)),shortDate(b.effective_from),money(b.agreed_fee),esc(b.budgeted_hours),money(b.budgeted_cost),button('task-billing','Billed by task',b.project_id)]));}
   const kpis=['Invoices','Credit notes','Payments'].includes(financeTab)&&tabsAllowed.includes('Invoices')?financeKpis(invoices,payments,creditNotes,priorInvoices):'';
   return `<section class="card finance-area">${financeHead(firm,{primary,note:priorLoading?' · loading previous-system billing…':''})}${financeTabs(tabsAllowed)}${kpis}${body}</section>`;
  }
