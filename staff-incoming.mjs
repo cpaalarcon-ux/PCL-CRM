@@ -1,6 +1,7 @@
 // Step 8: Incoming Review and linked documents (the internal side). The rules live in the database
 // (20261109265000_incoming_review.sql) and the server (incoming-actions.ts); this file draws the screens and sends the requests.
 // Live WhatsApp and mailbox connections need outside accounts and are not part of this step: staff log a received file by hand.
+import {createListKit} from './staff-list-controls.mjs?v=1';
 import {windowPages} from './staff-tool-pages.mjs?v=1';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const day=v=>v?String(v).slice(0,10):'';
@@ -44,12 +45,14 @@ export function bannerText(counts){
 }
 
 // page: the note and the buttons are in the page's own top, so they are left out here.
-export function queueView({r,me,button,archived,page=false}){
+export function queueView({r,me,button,archived,page=false,controls='',pages=''}){
  const items=r.items||[],leader=leaderRole(me);
  let html=page?'':`<p class="info full">${esc(INCOMING_NOTE)}</p>`;
  if(!page)html+=`<div class="actions full">${button('incoming-log','+ Log a received file','','class="primary"')} ${button('incoming-open','Waiting',archived?'':'',!archived?'class="primary"':'')} ${button('incoming-archived','Filed and archived','',archived?'class="primary"':'')} ${button('incoming-settings','Settings')}</div>`;
  if(!archived)html+=`<p class="muted full">${esc(bannerText(r.counts))}.</p>`;
  if(!archived&&r.whatsapp?.length)html+=`<section class="card full"><h3>WhatsApp attachments awaiting retrieval</h3><p>These messages are recorded; the file must be retrieved before it can be reviewed or filed. Link and confirm the receiving client first. A Manager or Partner retrieves unclassified files; shared-client cases require manual handling.</p>${r.whatsapp.map(j=>`<div class="home-exception-row"><div><b>${esc(j.file_name||'WhatsApp attachment')}</b><small>${esc(j.client_name||'Client not confirmed')} · ${esc(day(j.created_at))}${j.available_until?new Date(j.available_until)>new Date()?` · WhatsApp keeps it until ${esc(day(new Date(j.available_until).toISOString()))}`:' · WhatsApp no longer keeps it. Ask the sender to send it again.':''}</small></div>${leader&&!(j.available_until&&new Date(j.available_until)<=new Date())?button('incoming-whatsapp-import','Retrieve for review',j.message_id):''}</div>`).join('')}</section>`;
+ html+=controls;
+ if(!items.length&&r.views?.all)return html+'<p class="muted full">No file matches.</p>';
  if(!items.length)return html+`<p class="muted full">${archived?'Nothing has been filed or archived yet.':r.whatsapp?.length?'No other incoming files are waiting.':'No incoming files are waiting.'}</p>`;
  html+=`<div class="scroll full"><table id="incomingQueue"><thead><tr><th>Received</th><th>File</th><th>Sender</th><th>Client</th><th>Status</th><th></th></tr></thead><tbody>${items.map(i=>{
   const flags=[i.is_kyc?badge('Identity / KYC','warn'):'',i.confidentiality==='Restricted'?badge('Restricted','bad'):'',duplicateText(i).length?badge('Duplicate','warn'):''].filter(Boolean).join(' ');
@@ -57,7 +60,7 @@ export function queueView({r,me,button,archived,page=false}){
    +`<td>${esc(i.sender_name||'Not recorded')}<br><small>${esc(i.sender_address||'')}</small></td>`
    +`<td>${i.client_name?esc(i.client_name):'<span class="muted">Not known yet</span>'}<br>${badge(i.match_result,MATCH_TONE[i.match_result]||'')}</td>`
    +`<td>${badge(i.status,STATUS_TONE[i.status]||'')}${i.resolution&&i.status==='Archived'?'<br><small>'+esc(i.resolution)+(i.past_retention?' · past retention':'')+'</small>':''}${flags?'<br>'+flags:''}</td>`
-   +`<td>${button('incoming-item','Review',i.item_id)}</td></tr>`;}).join('')}</tbody></table></div>`;
+   +`<td>${button('incoming-item','Review',i.item_id)}</td></tr>`;}).join('')}</tbody></table></div>`+pages;
  return html+(leader?'':'<p class="muted full">Managers and Partners also see Restricted files and decide what happens to identity (KYC) files.</p>');
 }
 
@@ -107,19 +110,26 @@ export function linksView({links=[],document,button}){
 export function createIncomingUI(ctx){
  const {$,field,select,form,modal,request,notice,button,area,today}=ctx,d=()=>ctx.data(),page=ctx.page||windowPages(modal);
  let archivedView=false,cur=null,clients=null,options=null,linkDoc=null;
+ const looks={incoming:{view:'all',sort:'newest',size:50,query:'',page:0},filed:{view:'all',sort:'newest',size:50,query:'',page:0}};
+ const ask=list=>({action:'incoming_list',archived:list==='filed',...looks[list]});
+ const redraw=list=>void showQueue(list==='filed').catch(e=>notice(e.message,true));
+ const kits=Object.fromEntries(['incoming','filed'].map(list=>[list,createListKit({list,esc,person:()=>d().me?.staff_id||'',modal,form,notice,get:()=>looks[list],set:change=>{looks[list]={...looks[list],...change,page:0};redraw(list);},move:to=>{looks[list].page=Math.floor(to/looks[list].size);redraw(list);},exportFile:()=>request({...ask(list),export:true})})]));
  const checkbox=(name,label,checked=false)=>`<label class="full"><input type="checkbox" name="${name}" value="true"${checked?' checked':''}> ${esc(label)}</label>`;
  const showQueue=async(archived=archivedView)=>{
   archivedView=archived;const key=archived?'incoming-filed':'incoming';
   if(!await page.open(key))return;
-  const r=await request({action:'incoming_list',archived});
-  page.draw(key,'',archived?'Filed and archived files':'Incoming review',queueView({r,me:d().me,button,archived,page:!!ctx.page}),{
+  const list=archived?'filed':'incoming',kit=kits[list],asked=JSON.stringify(looks[list]),r=await request(ask(list));
+  if(asked!==JSON.stringify(looks[list]))return;
+  const host=page.draw(key,'',archived?'Filed and archived files':'Incoming review',queueView({r,me:d().me,button,archived,page:!!ctx.page,pages:r.views?`<div class="full">${kit.pages({offset:r.page*r.page_size,total:r.total,shown:r.items.length})}</div>`:'',
+   controls:`<div class="full"><form class="filters" data-incoming-search><label>Search files<input type="search" name="query" value="${esc(looks[list].query)}" maxlength="150" placeholder="Subject, file, sender or client"></label><button type="submit">Search</button></form>${kit.views(r.views)}${kit.tools()}</div>`}),{
    help:{steps:['Open a file and check who sent it.','Choose the client, then press Accept and link to file it.','A file that is not wanted is archived with a reason. Nothing is deleted.'],note:INCOMING_NOTE},
    ...(ctx.page?{primaryHtml:archived?'':button('incoming-log','+ Log a received file','','class="primary"'),moreHtml:(archived?'':button('incoming-archived','Filed and archived'))+button('incoming-settings','Settings')}:{})});
+  const f=(host||globalThis.document)?.querySelector?.('[data-incoming-search]');if(f)f.onsubmit=e=>{e.preventDefault();e.stopPropagation();looks[list]={...looks[list],query:String(new FormData(f).get('query')||'').trim(),page:0};redraw(list);};
  };
  const loadClients=async()=>{if(!clients)clients=(await request({action:'incoming_clients'})).clients||[];return clients;};
  const showItem=async id=>{
   if(!await page.open('incoming-file',id))return;
-  const r=await request({action:'incoming_list',archived:false}),a=await request({action:'incoming_list',archived:true});
+  const r=await request({action:'incoming_list',item_id:id}),a={items:[]};
   const item=[...(r.items||[]),...(a.items||[])].find(x=>x.item_id===id);
   if(!item){notice('That incoming file is no longer available to you.',true);return showQueue();}
   cur=item;

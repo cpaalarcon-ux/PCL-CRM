@@ -1,6 +1,7 @@
 import {effectiveStaffAreas} from './staff-access-control.mjs';
 import {canUseAction,hasVisibleActionGroup} from './staff-action-rights.mjs';
 import {measureWorkspaceRead} from './workspace-read-performance.mjs';
+import {viewCounts} from './people-pages.ts';
 import {explainTag,listTimings} from './workspace-read-profile.mjs';
 
 export async function readWorkspaceLanding(tx:any,a:any,requestedFirm?:string,landingData?:any,deferMyWork=false){
@@ -391,32 +392,39 @@ export async function readWorkspaceTaxCasePage(tx:any, {
 }
 
 export async function readCommunicationPage(tx:any, {
- register, page, query, firm, projects, names
-}:{register:string,page:number,query:string,firm:string|null,projects:string[]|null,names:boolean}) {
- const size=25;
+ register, page, query, firm, projects, names, me=null, view='all', sort='newest', size=25, channel=null, from=null, to=null
+}:{register:string,page:number,query:string,firm:string|null,projects:string[]|null,names:boolean,me?:string|null,view?:string,sort?:string,size?:number,channel?:string|null,from?:string|null,to?:string|null}) {
+ const today=tx`(now() at time zone 'Africa/Nairobi')::date`;
  const source=register==='support'?tx`
-  select t.*,t.created_at sort_date,t.ticket_id sort_id from erp_private.support_tickets t
+  select t.*,t.created_at sort_date,t.ticket_id sort_id,t.sla_due_at due_sort,null::text name_sort,array_position(array['Critical','High','Medium','Low'],t.priority) rank_sort,
+   array_remove(array[case when t.status not in('Resolved','Closed') then 'open' end,case when t.assigned_to=${me}::uuid and t.status not in('Resolved','Closed') then 'mine' end,case when t.requester_id=${me}::uuid then 'asked' end,
+    case when t.first_response_at is null and t.sla_due_at<now() and t.status not in('Resolved','Closed') then 'late' end,case when t.status='Resolved' then 'resolved' when t.status='Closed' then 'closed' end],null) in_views
+  from erp_private.support_tickets t
   where t.deleted_at is null and (${projects===null} or t.project_id is null or t.project_id=any(${projects||[]}::uuid[]))
   and (${query}='' or position(lower(${query}) in lower(concat_ws(' ',t.ticket_number::text,t.subject,t.status,t.priority)))>0)`:tx`
-  select c.*,(select o.reference from erp_private.letters o where o.letter_id=c.letter_id) letter_reference,c.communication_date sort_date,c.communication_id sort_id from erp_private.communications c
+  select c.*,(select o.reference from erp_private.letters o where o.letter_id=c.letter_id) letter_reference,c.communication_date sort_date,c.communication_id sort_id,c.followup_date due_sort,case when ${names} then lower(cl.company_name) end name_sort,0 rank_sort,
+   array_remove(array[lower(c.status),case when c.status<>'Closed' and c.followup_date<=${today} then 'due' end,case when c.owner_id=${me}::uuid and c.status<>'Closed' then 'mine' end],null) in_views
+  from erp_private.communications c
   left join erp_private.clients cl using(client_id)
   where c.deleted_at is null and (${firm}::uuid is null or c.firm_id=${firm}::uuid)
-  and (${register}<>'letters' or c.channel='Letter')
+  and (${register}<>'letters' or c.channel='Letter') and (${channel}::text is null or c.channel=${channel}::text)
+  and (${from}::date is null or c.communication_date>=${from}::date) and (${to}::date is null or c.communication_date<=${to}::date)
   and (${projects===null} or c.project_id is null or c.project_id=any(${projects||[]}::uuid[]))
   and (${query}='' or position(lower(${query}) in lower(concat_ws(' ',c.reference,c.subject,c.purpose,c.channel,c.status,case when ${names} then cl.company_name end)))>0)`;
  const [result]=await tx`
-  with filtered as materialized (${source}), requested as (
-   select * from filtered order by sort_date desc,sort_id limit ${size} offset ${page*size}
+  with filtered as materialized (${source}), shown as (select * from filtered where ${view}::text='all' or ${view}::text=any(in_views)
+  ), requested as (
+   select s.*,row_number() over(order by case when ${sort}::text='client' then name_sort end,case when ${sort}::text='priority' then rank_sort end,case when ${sort}::text='oldest' then sort_date end,case when ${sort}::text='due' then due_sort end nulls last,sort_date desc,sort_id) at
+   from shown s order by at limit ${size} offset ${page*size}
   )
-  select (select count(*)::int from filtered) total,
-   coalesce((select jsonb_agg(to_jsonb(r)-'sort_date'-'sort_id' order by r.sort_date desc,r.sort_id) from requested r),'[]'::jsonb) rows`;
+  select (select count(*)::int from shown) total,${viewCounts(tx,register==='support'?'support':'correspondence')} views,
+   coalesce((select jsonb_agg(to_jsonb(r)-'sort_date'-'sort_id'-'due_sort'-'name_sort'-'rank_sort'-'in_views'-'at' order by r.at) from requested r),'[]'::jsonb) rows`;
  return {...result,page,page_size:size,has_more:(page+1)*size<result.total};
 }
 
 export async function readTimesheetPage(tx:any,a:any,{
- page, week, firm, approvals, projects
-}:{page:number,week:string,firm:string|null,approvals:boolean,projects:string[]|null}) {
- const size=25;
+ page, week, firm, approvals, projects, view='all', sort='newest', size=25, staff=null
+}:{page:number,week:string,firm:string|null,approvals:boolean,projects:string[]|null,view?:string,sort?:string,size?:number,staff?:string|null}) {
  const [result]=await tx`
   with visible as materialized (
    select t.* from erp_private.timesheets t join erp_private.projects p using(project_id)
@@ -426,13 +434,17 @@ export async function readTimesheetPage(tx:any,a:any,{
     and (${projects===null} or p.project_id=any(${projects||[]}::uuid[]))
     and ((${approvals} and t.staff_id<>${a.staff_id} and t.status='Submitted') or
      (not ${approvals} and t.staff_id=${a.staff_id} and t.work_date between ${week}::date and ${week}::date+6))
+  ), filtered as materialized (
+   select v.*,array_remove(array[lower(v.status),case when v.billable then 'billable' else 'non_billable' end,case when v.work_date<(now() at time zone 'Africa/Nairobi')::date-7 then 'old' end],null) in_views from visible v where ${staff}::uuid is null or v.staff_id=${staff}::uuid
+  ), shown as (select * from filtered where ${view}::text='all' or ${view}::text=any(in_views)
   ), requested as (
-   select * from visible order by work_date desc,created_at desc,timesheet_id limit ${size} offset ${page*size}
+   select s.*,row_number() over(order by case when ${sort}::text='staff' then lower(erp_private.staff_name(s.staff_id)) end,case when ${sort}::text='oldest' then work_date end,case when ${sort}::text='hours' then hours end desc nulls last,work_date desc,created_at desc,timesheet_id) at
+   from shown s order by at limit ${size} offset ${page*size}
   ), daily as (
    select work_date,sum(hours) hours from visible group by work_date
   )
-  select (select count(*)::int from visible) total,
-   coalesce((select jsonb_agg(r order by r.work_date desc,r.created_at desc,r.timesheet_id) from requested r),'[]'::jsonb) rows,
+  select (select count(*)::int from shown) total,(select coalesce(sum(hours),0)::float8 from shown) hours,${viewCounts(tx,'times')} views,
+   coalesce((select jsonb_agg(to_jsonb(r)-'in_views'-'at' order by r.at) from requested r),'[]'::jsonb) rows,
    coalesce((select jsonb_object_agg(work_date,hours) from daily where work_date between ${week}::date and ${week}::date+6),'{}'::jsonb) hours_by_day`;
  return {...result,page,page_size:size,has_more:(page+1)*size<result.total};
 }

@@ -1,6 +1,7 @@
 // Client support services (Communications Hub > Client Requests): requests a client makes of the firm, such as lifting a KRA agency notice.
 // Not the internal staff help desk (the Support tab). A billable service gets a DRAFT invoice only when its ticket is closed; the database enforces this
 // (20261110278000_client_support_services.sql). The fee is typed by the person closing the ticket; no rate is stored.
+import {createListKit} from './staff-list-controls.mjs?v=1';
 import {createPhysicalFilesUI} from './staff-physical-files.mjs?v=20261111-physfile-v1';
 import {HIGH_PRIORITY_NOTE} from './staff-physical-file-rules.mjs?v=20261111-physfile-v1';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -35,18 +36,26 @@ export function servicesView({services,me,button}){
 export function createClientSupportUI(ctx){
  const {field,select,form,modal,request,button,area}=ctx,d=()=>ctx.data();
  const physical=createPhysicalFilesUI(ctx);
- let tickets=[],services=[],loaded=false,loading=false;
+ let tickets=[],services=[],loaded=false,loading=false,list=null,failed='',look={view:'all',sort:'open',size:50},query='',page=0,seen=null;
+ const ask=()=>({action:'client_support_list',firm_id:ctx.firm?.()||null,query,...look});
+ const again=(to=0)=>{page=to;loaded=false;ctx.render();};
+ const kit=createListKit({list:'requests',esc,person:()=>d().me.staff_id,modal,form,notice:ctx.notice,canExport:()=>['PARTNER','MANAGER'].includes(d().me.category_code),get:()=>look,set:change=>{look={...look,...change};again();},move:to=>again(Math.floor(to/look.size)),exportFile:()=>request({...ask(),export:true})});
+ globalThis.document?.addEventListener?.('submit',e=>{if(!e.target.matches?.('[data-client-requests-search]'))return;e.preventDefault();query=String(new FormData(e.target).get('query')||'').trim();again();});
  async function load(){
   if(loading)return;loading=true;
-  try{const [t,s]=await Promise.all([request({action:'client_support_list'}),request({action:'client_support_services'})]);tickets=t.tickets;services=s.services;}
-  catch(e){tickets=[];services=[];}
-  finally{loaded=true;loading=false;ctx.render();}
+  const asked={...ask(),page},key=JSON.stringify(asked);let late=false;
+  try{const [t,s]=await Promise.all([request(asked),services.length?{services}:request({action:'client_support_services'})]);late=key!==JSON.stringify({...ask(),page});if(!late){tickets=t.tickets;services=s.services;list=t;failed='';}}
+  catch(e){tickets=[];list=null;failed=e.message||'The client requests could not be loaded.';}
+  // A choice made while this was read asks again; an older answer never replaces it.
+  finally{loading=false;loaded=!late;if(late)void load();else ctx.render();}
  }
  // The tab body. The first time it is drawn it asks for the list and draws again.
  function view(){
-  if(!loaded){queueMicrotask(load);return '<p class="muted">Loading client support tickets…</p>';}
-  const me=d().me;
-  return `<div class="section-head"><p class="muted">Requests clients make of the firm. Staff IT and system requests go to Staff support.</p>${['INTERN','ADMIN'].includes(me.category_code)?'':button('csup-new','+ New client ticket','','class="primary"')}</div>${ticketsView({tickets,me,button})}${physical.view()}${servicesView({services,me,button})}`;
+  const firm=ctx.firm?.()||null;if(seen!==firm){seen=firm;page=0;loaded=false;}
+  const top=`<form class="filters" data-client-requests-search><label>Search client requests<input type="search" name="query" value="${esc(query)}" maxlength="150" placeholder="Client, subject, service or ticket number"></label><button type="submit">Search</button></form>${kit.views(list?.views)}${kit.tools()}`;
+  if(!loaded){queueMicrotask(load);return top+'<p class="muted" role="status">Loading client requests…</p>';}
+  const me=d().me,rows=list?tickets.slice(0,list.page_size):[];
+  return `<div class="section-head"><p class="muted">Requests clients make of the firm. Staff IT and system requests go to Staff support.</p>${['INTERN','ADMIN'].includes(me.category_code)?'':button('csup-new','+ New client ticket','','class="primary"')}</div>${top}${failed?`<p role="alert">${esc(failed)}</p>`:!rows.length&&(query||look.view!=='all')?'<p class="muted">No client request matches.</p>':ticketsView({tickets:rows,me,button})}${list?kit.pages({offset:list.page*list.page_size,total:list.total,shown:rows.length}):''}${physical.view()}${servicesView({services,me,button})}`;
  }
  const refresh=async()=>{loaded=false;await Promise.all([load(),physical.refresh()]);};
  const placeOptions=()=>{

@@ -132,6 +132,32 @@ export const WORK_LISTS=Object.freeze({
   views:[['all','All'],['overdue','Overdue'],['not_started','Not started'],['in_progress','Being prepared'],['to_file','Approved, not filed'],['filed','Filed']],sorts:[CLIENT_LAST]},
  taxdue:{what:'dates',start:{view:'all',sort:'day',size:25},filters:[],views:[['all','All'],['overdue','Overdue'],['unconfirmed','Not confirmed on iTax'],['payment','Payments']],sorts:[['day','By date']]},
  calendar:{what:'dates',start:{view:'all',sort:'day',size:100},filters:['scope','service'],views:[['all','All'],['late','Overdue'],['work','Work due'],['statutory','Statutory deadlines']],sorts:[['day','By date']]},
+ leave:{what:'leave requests',start:{view:'all',sort:'newest',size:25},filters:['staff_id','from','to'],
+  views:[['all','All'],['pending','Waiting for a decision'],['approved','Approved'],['coming','Approved, still to come'],['rejected','Rejected'],['cancelled','Cancelled']],sorts:[['newest','Newest first'],['oldest','Oldest first'],['staff','Staff A to Z']]},
+ attendance:{what:'days',start:{view:'all',sort:'newest',size:25},filters:['staff_id','from','to'],
+  views:[['all','All'],['open','Not clocked out'],['review','To review'],['late','Late'],['leave','On leave']],sorts:[['newest','Newest first'],['oldest','Oldest first'],['staff','Staff A to Z']]},
+ credentials:{what:'credentials',start:{view:'all',sort:'newest',size:25},filters:['staff_id'],
+  views:[['all','All'],['verify','Waiting to be verified'],['expiring','Expires in 60 days'],['expired','Expired'],['progress','In progress']],sorts:[['newest','Newest first'],['expiry','Earliest expiry'],['staff','Staff A to Z']]},
+ roster:{what:'assignments',start:{view:'all',sort:'newest',size:25},filters:['staff_id','from','to'],
+  views:[['all','All'],['now','Running now'],['coming','Still to start'],['ended','Ended']],sorts:[['newest','Latest start first'],['oldest','Earliest start first'],['staff','Staff A to Z']]},
+ times:{what:'time entries',start:{view:'all',sort:'newest',size:25},filters:['staff_id'],
+  views:[['all','All'],['draft','Draft'],['submitted','Waiting for approval'],['approved','Approved'],['rejected','Rejected'],['billable','Billable'],['non_billable','Not billable'],['old','Older than 7 days']],sorts:[['newest','Newest first'],['oldest','Oldest first'],['hours','Most hours first'],['staff','Staff A to Z']]},
+ correspondence:{what:'records',start:{view:'all',sort:'newest',size:25},filters:['channel','from','to'],
+  views:[['all','All'],['open','Open'],['waiting','Waiting'],['due','Follow-up due'],['mine','Mine, not closed'],['closed','Closed']],sorts:[['newest','Newest first'],['oldest','Oldest first'],['due','Earliest follow-up'],CLIENT_LAST]},
+ support:{what:'tickets',start:{view:'all',sort:'newest',size:25},filters:[],
+  views:[['all','All'],['open','Not resolved'],['mine','Assigned to me'],['asked','Asked by me'],['late','Response overdue'],['resolved','Resolved'],['closed','Closed']],sorts:[['newest','Newest first'],['oldest','Oldest first'],['due','Earliest response due'],['priority','Most urgent first']]},
+ log:{what:'entries',start:{view:'all',sort:'newest',size:25},filters:['channel','party_kind'],
+  views:[['all','All'],['open','Open'],['waiting','Waiting'],['due','Follow-up due'],['mine','Mine, not closed'],['closed','Closed']],sorts:[['newest','Newest first'],['oldest','Oldest first'],['due','Earliest follow-up'],['client','Name A to Z']]},
+ requests:{what:'client requests',start:{view:'all',sort:'open',size:50},filters:[],
+  views:[['all','All'],['open','Not closed'],['mine','Assigned to me'],['late','Overdue'],['waiting','Waiting on client'],['ready','Work done, to close'],['closed','Closed'],['cancelled','Cancelled']],sorts:[['open','Not closed first'],['newest','Newest first'],['due','Earliest due date'],['priority','Most urgent first'],CLIENT_LAST]},
+ followups:{what:'follow-ups',start:{view:'today',sort:'due',size:50},filters:['kind'],
+  views:[['today','Due today'],['overdue','Overdue'],['waiting','Waiting on client'],['review','Awaiting review'],['all','All open']],sorts:[['due','Overdue, then earliest due'],CLIENT_LAST,['owner','Owner A to Z'],['kind','By kind']]},
+ library:{what:'documents',start:{view:'read',sort:'category',size:25},filters:['category'],
+  views:[['read','Published'],['work','Being prepared'],['archived','Archived']],sorts:[['category','By category'],['title','Title A to Z'],['newest','Latest effective date'],['review','Earliest review date']]},
+ incoming:{what:'files',start:{view:'all',sort:'newest',size:50},filters:[],
+  views:[['all','All waiting'],['received','Received'],['needs_review','Needs a closer look'],['no_client','Client not known'],['kyc','Identity or KYC'],['duplicate','Possible duplicate'],['old','Waiting more than 3 days']],sorts:[['newest','Newest first'],['oldest','Oldest first'],CLIENT_LAST,['sender','Sender A to Z']]},
+ filed:{what:'files',start:{view:'all',sort:'newest',size:50},filters:[],
+  views:[['all','All'],['accepted','Accepted and linked'],['archived','Archived'],['retention','Past retention']],sorts:[['newest','Newest first'],['oldest','Oldest first'],CLIENT_LAST,['sender','Sender A to Z']]},
  payroll:{what:'clients',start:{view:'all',sort:'client',size:25},filters:[],
   views:[['all','All'],['waiting','Month waiting for a check'],['returned','Month returned'],['no_pin','KRA PIN missing'],['p9_review','P9 cards to check'],['p9_open','P9 cards not released']],
   sorts:[CLIENT_LAST,['people','Most people first'],['pins','Most people with no PIN']]},
@@ -148,7 +174,7 @@ export function saveListFile(x,doc=globalThis.document){
  const url=URL.createObjectURL(new Blob([Uint8Array.from(atob(x.base64),c=>c.charCodeAt(0))],{type:x.mime_type})),a=doc.createElement('a');a.href=url;a.download=x.file_name;doc.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
 }
 // get() gives the filters in use; set(change) applies a change from the first record and draws again; move(offset) turns the page; exportFile() asks the server for the file.
-export function createListKit({list,signal,esc=plain,document:doc=globalThis.document,storage,person,modal,form,notice,get,set,move,exportFile}){
+export function createListKit({list,signal,esc=plain,document:doc=globalThis.document,storage,person,modal,form,notice,get,set,move,exportFile,canExport=()=>true}){
  const c=WORK_LISTS[list],store=()=>{if(storage!==undefined)return storage;try{return globalThis.localStorage;}catch{return null;}},id=`pcl-list-`;
  const saved=()=>{try{const p=JSON.parse(store()?.getItem(id+person()+'-'+list)||'{}');return (Array.isArray(p.saved)?p.saved:[]).filter(x=>x?.name).slice(0,20).map(x=>({name:String(x.name).slice(0,60),filters:cleanWork(list,x.filters)}));}catch{return [];}};
  const keep=all=>{try{store()?.setItem(id+person()+'-'+list,JSON.stringify({saved:all}));}catch{/* The view then lasts until the page closes. */}};
@@ -163,7 +189,7 @@ export function createListKit({list,signal,esc=plain,document:doc=globalThis.doc
   const size=get().size,b=(to,label,ok)=>`<button type="button" data-lk="move" data-list="${list}" data-id="${to}"${ok?'':' disabled'}>${label}</button>`;
   return total?`<div class="actions list-pages" role="navigation" aria-label="Pages"><span>${offset+1} to ${offset+shown} of ${number(total)} ${c.what}</span>${total>shown?b(Math.max(0,offset-size),'Previous',offset>0)+b(offset+size,'Next',offset+shown<total):''}${choose('size','Rows per page',SIZES.map(n=>[n,n]),size)}${exportButton()}</div>`:'';
  }
- const exportButton=()=>`<button type="button" data-lk="export" data-list="${list}">Export to Excel</button>`;
+ const exportButton=()=>canExport()?`<button type="button" data-lk="export" data-list="${list}">Export to Excel</button>`:'';
  function save(){
   const all=saved(),f=now();
   modal('Save this view',form(`<label class="full">Name of the view *<input name="name" required maxlength="60"></label><p class="info full">The view keeps your filters and order on this device. Search words are not kept. Saving with a name you already use replaces that view.</p>${all.length?`<label class="full">Remove a saved view<select name="remove"><option value="">Keep them all</option>${all.map(x=>`<option>${esc(x.name)}</option>`).join('')}</select></label>`:''}`,'Save view'),

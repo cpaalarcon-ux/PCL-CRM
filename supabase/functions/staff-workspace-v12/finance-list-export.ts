@@ -1,5 +1,5 @@
 import {workbook,XLSX} from './billing-reports.ts';
-import {executiveFileName} from './invoice-pdf.mjs';
+import {listFileName} from './list-file-name.mjs';
 import {today} from './suite-actions.ts';
 import {EXPORT_LIMIT} from './finance-list-rules.mjs';
 import {fail} from './validation.mjs';
@@ -25,5 +25,5 @@ export async function financeListFile(tx:any,a:any,register:string,result:any,fi
   filters.billing?'Billing type: '+filters.billing:'',filters.source?'Source: '+filters.source:'',scope.query?'Search: '+scope.query:'','Balances as at '+today()].filter(Boolean);
  const base64=await workbook(title,notes,columns,rows);
  await tx`insert into erp_private.audit_events(actor_auth_id,database_role,table_name,action,record_key,after_values) values(${a.auth_user_id},current_user,'invoices','BILLING_REPORT_EXPORT',${'list:'+register},${tx.json({list:register,rows:rows.length,filters:notes})})`;
- return {file_name:executiveFileName(title.toUpperCase(),'','PCL',filters.from||today(),filters.to||today()).replace(/\.pdf$/i,'')+'.xlsx',mime_type:XLSX,base64,rows:rows.length};
+ return {file_name:listFileName(title,filters.from||today(),filters.to||today()),mime_type:XLSX,base64,rows:rows.length};
 }

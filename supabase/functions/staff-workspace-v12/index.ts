@@ -1,6 +1,6 @@
 import {workList} from './work-list-rules.mjs';
 import {clientProfileRegisterRights,readClientProfilePage} from './client-profile-pages.ts';
-import {peoplePageRights,readPeoplePage} from './people-pages.ts';
+import {peoplePageRights,peopleKind,readPeoplePage} from './people-pages.ts';
 import {financeRegisterRights,readFinanceRegisterPage} from './finance-register-page.ts';
 import {operationalControlRead} from './operational-control-actions.ts';
 import {retrieveWhatsAppMedia} from './whatsapp-media.mjs';
@@ -929,16 +929,18 @@ async function action(id:any,p:any){
     return {...context,client_profile_page:{...result,client_id:client,register,query}};
    }
    if(section==='people_registers'&&p.kind==='people_page'){
-    const page=p.page,register=p.register;
+    const page=p.export===true?0:p.page,register=p.register;
     const leader=['PARTNER','MANAGER'].includes(a.category_code);
     if(typeof register!=='string'||!Object.hasOwn(peoplePageRights,register)||!Number.isInteger(page)||page<0||page>10000)fail(400,'Invalid People register or page.');
     if(off.includes(peoplePageRights[register])||(!leader&&['leave_approvals','team_attendance','roster'].includes(register)))deny();
-    const includeClock=!off.includes('attendance.view')&&['own_leave','own_attendance'].includes(register);
-    const result=await measureWorkspaceRead(a.category_code,'people_page',()=>readPeoplePage(tx,a,{register,page,leader,includeClock}));
-    return {...context,people_page:{...result,register}};
+    const list=workList(peopleKind[register],p,'all',25),staff=p.staff_id&&leader?uuid(p.staff_id):null,from=p.from?date(p.from):null,to=p.to?date(p.to):null;
+    const includeClock=!list.out&&!off.includes('attendance.view')&&['own_leave','own_attendance'].includes(register);
+    const result=await measureWorkspaceRead(a.category_code,'people_page',()=>readPeoplePage(tx,a,{register,page,leader,includeClock,view:list.view,sort:list.sort,size:list.size,staff,from,to}));
+    if(list.out)return {...context,file:await (await import('./people-export.ts')).peopleFile(tx,a,peopleKind[register],result.rows,['View: '+list.view,from?'From: '+from:'',to?'To: '+to:''])};
+    return {...context,people_page:{...result,register,view:list.view,sort:list.sort,staff_id:staff,from,to}};
    }
    if(section==='timesheet_register'&&p.kind==='timesheet_page'){
-    const page=p.page,week=date(p.week),firm=p.firm_id==null?null:uuid(p.firm_id),approvals=p.approvals===true;
+    const page=p.export===true?0:p.page,week=date(p.week),firm=p.firm_id==null?null:uuid(p.firm_id),approvals=p.approvals===true,list=workList('times',p,'all',25),staff=p.staff_id&&approvals?uuid(p.staff_id):null;
     const leader=['PARTNER','MANAGER'].includes(a.category_code);
     if(!Number.isInteger(page)||page<0||page>10000||typeof p.approvals!=='boolean')fail(400,'Invalid timesheet page or view.');
     if(off.includes('timesheet.view')||firm&&!access.firm_ids.includes(firm)||approvals&&!leader)deny();
@@ -947,8 +949,9 @@ async function action(id:any,p:any){
      const visible=areas.includes('projects')?await readPagedWorkspaceProjects(tx,a,{firm}):[];
      projects=visible.map((record:any)=>record.project_id);
     }
-    const result=await measureWorkspaceRead(a.category_code,'timesheet_page',()=>readTimesheetPage(tx,a,{page,week,firm,approvals,projects}));
-    return {...context,timesheet_page:{...result,firm_id:firm,week,approvals}};
+    const result=await measureWorkspaceRead(a.category_code,'timesheet_page',()=>readTimesheetPage(tx,a,{page,week,firm,approvals,projects,view:list.view,sort:list.sort,size:list.size,staff}));
+    if(list.out)return {...context,file:await (await import('./people-export.ts')).peopleFile(tx,a,'times',result.rows,[approvals?'Waiting for approval':'Week from '+week,'View: '+list.view])};
+    return {...context,timesheet_page:{...result,view:list.view,sort:list.sort,staff_id:staff,firm_id:firm,week,approvals}};
    }
    if(section==='communications_registers'&&p.kind==='client_activity_page'){
     const page=p.page,client=uuid(p.client_id);
@@ -965,7 +968,7 @@ async function action(id:any,p:any){
     return {...context,client_activity_page:{...result,client_id:client}};
    }
    if(section==='communications_registers'&&p.kind==='communication_page'){
-    const page=p.page,query=p.query??'',firm=p.firm_id==null?null:uuid(p.firm_id),register=p.register;
+    const page=p.export===true?0:p.page,query=p.query??'',firm=p.firm_id==null?null:uuid(p.firm_id),register=p.register;
     if(!['letters','correspondence','support'].includes(register)||!Number.isInteger(page)||page<0||page>10000||typeof query!=='string'||query.length>150)fail(400,'Invalid communications page or search.');
     const right=register==='support'?'support.view':'letters.view';
     if(off.includes(right)||firm&&!access.firm_ids.includes(firm)||['ADMIN','INTERN'].includes(a.category_code)&&register!=='support')deny();
@@ -974,8 +977,12 @@ async function action(id:any,p:any){
      const visible=areas.includes('projects')?await readPagedWorkspaceProjects(tx,a):[];
      projects=visible.map((record:any)=>record.project_id);
     }
-    const result=await measureWorkspaceRead(a.category_code,'communication_page',()=>readCommunicationPage(tx,{page,query,firm,register,projects,names:areas.includes('clients')&&!off.includes('client.view')}));
-    return {...context,communication_page:{...result,firm_id:firm,query,register}};
+    const list=workList(register==='support'?'support':'correspondence',p,'all',25),channel=p.channel?text(p.channel,30):null,from=p.from?date(p.from):null,to=p.to?date(p.to):null,names=areas.includes('clients')&&!off.includes('client.view');
+    // As with letters, only a Manager or a Partner takes a file of client correspondence.
+    if(list.out&&register!=='support'&&!['PARTNER','MANAGER'].includes(a.category_code))deny();
+    const result=await measureWorkspaceRead(a.category_code,'communication_page',()=>readCommunicationPage(tx,{page,query,firm,register,projects,names,me:a.staff_id,view:list.view,sort:list.sort,size:list.size,channel,from,to}));
+    if(list.out)return {...context,file:await (await import('./people-export.ts')).communicationFile(tx,a,register==='support'?'support':'correspondence',result.rows,names,['View: '+list.view,channel?'Channel: '+channel:'',from?'From: '+from:'',to?'To: '+to:'',query?'Search: '+query:''])};
+    return {...context,communication_page:{...result,view:list.view,sort:list.sort,channel,from,to,firm_id:firm,query,register}};
    }
    if(section==='tax_registers'&&p.kind==='tax_case_page'){
     const page=p.export===true?0:p.page,query=p.query??'',firm=p.firm_id==null?null:uuid(p.firm_id),list=workList('packs',p,'all',25),kind=p.tax?text(p.tax,40):null;

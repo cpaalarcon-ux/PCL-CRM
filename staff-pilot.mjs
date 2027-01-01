@@ -398,18 +398,20 @@ async function readTaxCasePage({page,query,firmId,scope,look={view:'all',sort:'n
     !Array.isArray(register.rows)||register.rows.length>look.size)throw Error('The filing pack register did not load. Retry the page.');
  return register;
 }
-async function readCommunicationPage({page,query,firmId,register}){
+const LIST_LOOK={view:'all',sort:'newest',size:25};
+async function readCommunicationPage({page,query,firmId,register,look=LIST_LOOK,out=false}){
  const before=data;
  if(!before||accessBlocked||!canArea('communications'))throw Error('The communications register is unavailable.');
- const result=await request({action:'workspace_section',section:'communications_registers',kind:'communication_page',page,query,firm_id:firmId,register});
+ const result=await request({action:'workspace_section',section:'communications_registers',kind:'communication_page',page,query,firm_id:firmId,register,...look,...(out?{export:true}:{})});
  if(data!==before||accessBlocked)throw Error('The workspace changed while loading communications.');
  if(!sameSectionAccess(before,result)||!sameWorkspaceRelease(result,document.documentElement.dataset.releaseCommit,document.documentElement.dataset.build)){
   lockWorkspaceAccess();throw Error('Workspace access changed.');
  }
+ if(out)return result;
  const list=result.communication_page;
- if(result.section!=='communications_registers'||list?.page!==page||list.page_size!==25||list.register!==register||list.query!==query||
+ if(result.section!=='communications_registers'||list?.page!==page||list.page_size!==look.size||list.view!==look.view||list.register!==register||list.query!==query||
     list.firm_id!==firmId||!Number.isInteger(list.total)||list.total<0||
-    typeof list.has_more!=='boolean'||!Array.isArray(list.rows)||list.rows.length>25)throw Error('The communications register did not load. Retry the page.');
+    typeof list.has_more!=='boolean'||!Array.isArray(list.rows)||list.rows.length>look.size)throw Error('The communications register did not load. Retry the page.');
  return list;
 }
 function readInitialTimePage(snapshot,payload){
@@ -417,31 +419,33 @@ function readInitialTimePage(snapshot,payload){
  pending?.delete(key);
  return read||request(payload);
 }
-async function readTimesheetPage({page,week,firmId,approvals}){
+async function readTimesheetPage({page,week,firmId,approvals,look=LIST_LOOK,out=false}){
  const before=data;
  if(!before||accessBlocked||!canArea('time_hr'))throw Error('The timesheet register is unavailable.');
- const result=await readInitialTimePage(before,{action:'workspace_section',section:'timesheet_register',kind:'timesheet_page',page,week,firm_id:firmId,approvals});
+ const result=await (out?request:payload=>readInitialTimePage(before,payload))({action:'workspace_section',section:'timesheet_register',kind:'timesheet_page',page,week,firm_id:firmId,approvals,...look,...(out?{export:true}:{})});
  if(data!==before||accessBlocked)throw Error('The workspace changed while loading time entries.');
  if(!sameSectionAccess(before,result)||!sameWorkspaceRelease(result,document.documentElement.dataset.releaseCommit,document.documentElement.dataset.build)){
   lockWorkspaceAccess();throw Error('Workspace access changed.');
  }
+ if(out)return result;
  const list=result.timesheet_page;
- if(result.section!=='timesheet_register'||list?.page!==page||list.page_size!==25||list.week!==week||list.approvals!==approvals||
+ if(result.section!=='timesheet_register'||list?.page!==page||list.page_size!==look.size||list.view!==look.view||list.week!==week||list.approvals!==approvals||
     list.firm_id!==firmId||!Number.isInteger(list.total)||list.total<0||typeof list.has_more!=='boolean'||!Array.isArray(list.rows)||
-    list.rows.length>25||!list.hours_by_day)throw Error('The timesheet register did not load. Retry the page.');
+    list.rows.length>look.size||!list.hours_by_day)throw Error('The timesheet register did not load. Retry the page.');
  return list;
 }
-async function readPeoplePage({page,register}){
+async function readPeoplePage({page,register,look=LIST_LOOK,out=false}){
  const before=data;
  if(!before||accessBlocked||!canArea('time_hr'))throw Error('The HR register is unavailable.');
- const result=await readInitialTimePage(before,{action:'workspace_section',section:'people_registers',kind:'people_page',page,register});
+ const result=await (out?request:payload=>readInitialTimePage(before,payload))({action:'workspace_section',section:'people_registers',kind:'people_page',page,register,...look,...(out?{export:true}:{})});
  if(data!==before||accessBlocked)throw Error('The workspace changed while loading HR records.');
  if(!sameSectionAccess(before,result)||!sameWorkspaceRelease(result,document.documentElement.dataset.releaseCommit,document.documentElement.dataset.build)){
   lockWorkspaceAccess();throw Error('Workspace access changed.');
  }
+ if(out)return result;
  const list=result.people_page;
- if(result.section!=='people_registers'||list?.page!==page||list.page_size!==25||list.register!==register||
-    !Number.isInteger(list.total)||list.total<0||typeof list.has_more!=='boolean'||!Array.isArray(list.rows)||list.rows.length>25){
+ if(result.section!=='people_registers'||list?.page!==page||list.page_size!==look.size||list.view!==look.view||list.register!==register||
+    !Number.isInteger(list.total)||list.total<0||typeof list.has_more!=='boolean'||!Array.isArray(list.rows)||list.rows.length>look.size){
   throw Error('The HR register did not load. Retry the page.');
  }
  return list;
@@ -1687,7 +1691,7 @@ async function openKraPage(){
  return true;
 }
 const pressSuite=(name,id='')=>{const b=document.createElement('button');b.type='button';b.hidden=true;b.dataset.suite=name;b.dataset.id=id;document.body.appendChild(b);b.click();b.remove();};
-const suite=createSuiteUI({page:toolPages,openKraPage,upload,$,esc,ensureWorkspaceSection,readFinanceInvoicePage,exportFinanceList,readListLocation,saveListLocation,readTaxCasePage,readTaxLocation,saveTaxLocation,readExactFinanceRecord,readCommunicationPage,readPeoplePage,openRecordLink:(kind,id)=>moveWorkspace('#'+new URLSearchParams({[kind]:id})),openMessage:messenger.openMessage,openClientInbox:messenger.openClientInbox,mountClientInbox:messenger.mountClientInbox,openAppsChannels:messenger.openAppsChannels,createFromMessage:messenger.createFromMessage,field,select,form,modal,request,load,notice,shortDate,badge,projectName,staffName,clientName,firmName,today,empty,data:()=>data,firm:()=>firm,filtered,render,openChartAccount:(code,options)=>v6.openCatalog(code,options),openTask:id=>navigateWorkspace('task',id),navigate:(next,tab)=>tab?moveWorkspace('#'+new URLSearchParams({view:next,tab})):navigateWorkspace(next),currentHash:()=>location.hash,goHash:h=>moveWorkspace(h)});
+const suite=createSuiteUI({page:toolPages,openKraPage,upload,$,esc,ensureWorkspaceSection,readFinanceInvoicePage,exportFinanceList,readListLocation,saveListLocation,readTaxCasePage,readTaxLocation,saveTaxLocation,readExactFinanceRecord,readCommunicationPage,readPeoplePage,openRecordLink:(kind,id)=>moveWorkspace('#'+new URLSearchParams({[kind]:id})),openMessage:messenger.openMessage,openClientInbox:messenger.openClientInbox,mountClientInbox:messenger.mountClientInbox,openAppsChannels:messenger.openAppsChannels,createFromMessage:messenger.createFromMessage,field,select,form,modal,request,load,notice,shortDate,badge,projectName,staffName,staffLabel,clientName,firmName,today,empty,data:()=>data,firm:()=>firm,filtered,render,openChartAccount:(code,options)=>v6.openCatalog(code,options),openTask:id=>navigateWorkspace('task',id),navigate:(next,tab)=>tab?moveWorkspace('#'+new URLSearchParams({view:next,tab})):navigateWorkspace(next),currentHash:()=>location.hash,goHash:h=>moveWorkspace(h)});
 bindProposals({esc,field,select,options,form,modal,request,load,notice,data:()=>data,currentFirm:()=>firm});
 bindPolicies({esc,form,modal,request,data:()=>data});
 bindDocRequests({esc,form,field,select,modal,request,data:()=>data,notice,shortDate,today,load});
