@@ -6,8 +6,8 @@ const MONTHS=['January','February','March','April','May','June','July','August',
 export const monthName=k=>`${MONTHS[Number(String(k).slice(5,7))-1]||''} ${String(k).slice(0,4)}`;
 export const kes=v=>v==null||v===''?'':(Number(v)||0).toLocaleString('en-KE',{minimumFractionDigits:2,maximumFractionDigits:2});
 // tab: the permissions that open it. '' is always there; 'partner' is for the Partners of the firm.
-const TABS=[['mine','My pay',null],['runs','Monthly payroll',['Prepare','Check','Approve','Journal','Payment']],['people','Employees',['Records','Prepare','Check','Approve']],['p9','P9 cards',['Prepare','Check','Approve']],
- ['fees','Consultants',['Records','Prepare','Check','Approve','Journal','Payment']],['grants','Permissions','partner'],['events','Activity','events']];
+const TABS=[['mine','My pay',null],['runs','Monthly payroll',['View','Prepare','Check','Approve','Journal','Payment']],['people','Employees',['View','Records','Prepare','Check','Approve']],['p9','P9 cards',['View','Prepare','Check','Approve']],
+ ['fees','Consultants',['View','Records','Prepare','Check','Approve','Journal','Payment']],['grants','Permissions','partner'],['events','Activity','events']];
 export const tabsFor=f=>TABS.filter(([,,need])=>!need||f&&(need==='partner'?f.partner:need==='events'?f.partner||f.may.includes('Approve'):need.some(p=>f.may.includes(p))));
 export const lines=(rows,esc)=>`<table class="fpay-lines"><tbody>${rows.map(([k,v,strong])=>`<tr>${strong?`<th scope="row">${esc(k)}</th><th class="num">${kes(v)}</th>`:`<td>${esc(k)}</td><td class="num">${kes(v)}</td>`}</tr>`).join('')}</tbody></table>`;
 export const slipHtml=(s,esc)=>`<div class="fpay-slip"><section><h4>Pay</h4>${lines([...s.earnings.map(x=>[x.name,x.amount]),['Gross pay',s.gross,true]],esc)}</section><section><h4>Deductions</h4>${lines([...s.deductions.map(x=>[x.name,x.amount]),['Net pay',s.net,true]],esc)}</section><section><h4>Paid by the employer on top</h4>${lines(s.employer.map(x=>[x.name,x.amount]),esc)}</section></div>

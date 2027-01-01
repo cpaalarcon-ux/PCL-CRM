@@ -107,7 +107,7 @@ export async function firmPayAction(tx:any,a:any,p:any,pdf:()=>any=()=>fail(500,
 
  // ---- Employees and their pay
  if(act==='people'){
-  const f=uuid(p.firm_id);await must(tx,f,'Records','Prepare','Check','Approve');await seen(tx,f,'Employees',null);
+  const f=uuid(p.firm_id);await must(tx,f,'View','Records','Prepare','Check','Approve');await seen(tx,f,'Employees',null);
   const people=await tx`select q.*,q.started_on::text,q.left_on::text,erp_private.staff_label(q.changed_by) changed_by_name,erp_private.staff_label(q.staff_id) staff_name from erp_private.firm_pay_people q where q.firm_id=${f} order by q.left_on is not null,q.surname,q.other_names`;
   const rates=await tx`select r.*,r.effective_from::text,erp_private.staff_label(r.proposed_by) proposed_by_name,erp_private.staff_label(r.decided_by) decided_by_name from erp_private.firm_pay_rates r where r.firm_id=${f} order by r.effective_from desc,r.proposed_at desc`;
   const staff=await tx`select s.staff_id,s.full_name,s.employment_type from erp_private.staff_members s join erp_private.staff_firm_access x on x.staff_id=s.staff_id and x.firm_id=${f} and x.deleted_at is null where s.deleted_at is null and s.access_status='Active' order by s.full_name`;
@@ -151,7 +151,7 @@ export async function firmPayAction(tx:any,a:any,p:any,pdf:()=>any=()=>fail(500,
 
  // ---- The month
  if(act==='runs'){
-  const f=uuid(p.firm_id);await must(tx,f,'Prepare','Check','Approve','Journal','Payment');
+  const f=uuid(p.firm_id);await must(tx,f,'View','Prepare','Check','Approve','Journal','Payment');
   return {rows:(await tx`select r.run_id,r.month,r.revision_no,r.status,r.totals,r.payment_date::text,r.paid_on::text,r.journal_on::text,erp_private.staff_label(r.prepared_by) prepared_by_name,(select count(*)::int from erp_private.firm_pay_returns t where t.run_id=r.run_id and t.amount>0 and t.paid_on is null) returns_open,(select min(t.due_on)::text from erp_private.firm_pay_returns t where t.run_id=r.run_id and t.amount>0 and t.paid_on is null) next_due from erp_private.firm_pay_runs r where r.firm_id=${f} and r.status<>'Cancelled' order by r.month desc,r.prepared_at desc limit 60`).map((r:any)=>({...r,month:day(r.month)!.slice(0,7)}))};
  }
  if(act==='run_start'){
@@ -164,10 +164,10 @@ export async function firmPayAction(tx:any,a:any,p:any,pdf:()=>any=()=>fail(500,
  }
  if(act==='run'){
   const r=one(await tx`select r.*,r.payment_date::text,r.paid_on::text,r.journal_on::text,erp_private.staff_label(r.prepared_by) prepared_by_name,erp_private.staff_label(r.checked_by) checked_by_name,erp_private.staff_label(r.approved_by) approved_by_name,erp_private.staff_label(r.closed_by) closed_by_name,erp_private.staff_label(r.paid_by) paid_by_name,erp_private.staff_label(r.journal_by) journal_by_name from erp_private.firm_pay_runs r where run_id=${uuid(p.run_id)}`),month=day(r.month)!.slice(0,7);
-  const may=(await mine(tx)).find((f:any)=>f.firm_id===r.firm_id)?.may||[],full=may.some((x:string)=>['Prepare','Check','Approve','Payment'].includes(x));await seen(tx,r.firm_id,'Payroll',r.run_id);
+  const may=(await mine(tx)).find((f:any)=>f.firm_id===r.firm_id)?.may||[],full=may.some((x:string)=>['View','Prepare','Check','Approve','Payment'].includes(x));await seen(tx,r.firm_id,'Payroll',r.run_id);
   const me=a.staff_id,base={...cut(r,'inputs','content_sha256','rules'),revision:String(r.revision),month,may,rules:(r.rules||[]).map((x:any)=>({label:x.label,from:x.effective_from,to:x.effective_to,testing:x.testing})),
-   can:{edit:r.status==='Draft'&&r.prepared_by===me,check:r.status==='In review'&&may.includes('Check')&&r.prepared_by!==me,approve:r.status==='Checked'&&may.includes('Approve')&&![r.prepared_by,r.checked_by].includes(me),return:['In review','Checked'].includes(r.status)&&r.prepared_by!==me&&may.some((x:string)=>['Check','Approve'].includes(x)),pay:r.status==='Approved'&&!r.paid_on&&may.includes('Payment')&&r.prepared_by!==me,journal:r.status==='Approved'&&!r.journal_on&&may.includes('Journal'),amend:r.status==='Approved'&&may.includes('Prepare'),files:r.status==='Approved'&&may.some((x:string)=>['Prepare','Approve'].includes(x)),filed:r.status==='Approved'&&may.some((x:string)=>['Prepare','Approve'].includes(x)),taxpaid:r.status==='Approved'&&may.includes('Payment')}};
-  if(r.status==='Draft'){if(!may.includes('Prepare'))fail(403,GONE);const b=await calculate(tx,r);return {...base,inputs:r.inputs,issues:b.issues,warnings:b.warnings,lines:b.lines.map((l:any)=>({person_id:l.person_id,net:l.net,slip:l.slip})),totals:b.totals,journal:b.journal,obligations:b.obligations,rules:b.rules.map((x:any)=>({label:x.label,from:x.effective_from,to:x.effective_to,testing:x.testing})),
+   can:{edit:r.status==='Draft'&&r.prepared_by===me,check:r.status==='In review'&&may.includes('Check')&&r.prepared_by!==me,approve:r.status==='Checked'&&may.includes('Approve')&&![r.prepared_by,r.checked_by].includes(me),return:['In review','Checked'].includes(r.status)&&r.prepared_by!==me&&may.some((x:string)=>['Check','Approve'].includes(x)),pay:r.status==='Approved'&&!r.paid_on&&may.includes('Payment')&&r.prepared_by!==me,journal:r.status==='Approved'&&!r.journal_on&&may.includes('Journal'),amend:r.status==='Approved'&&may.includes('Prepare'),files:r.status==='Approved'&&may.some((x:string)=>['View','Prepare','Approve'].includes(x)),filed:r.status==='Approved'&&may.some((x:string)=>['Prepare','Approve'].includes(x)),taxpaid:r.status==='Approved'&&may.includes('Payment')}};
+  if(r.status==='Draft'){if(!may.some((x:string)=>['View','Prepare'].includes(x)))fail(403,GONE);const b=await calculate(tx,r);return {...base,inputs:r.inputs,issues:b.issues,warnings:b.warnings,lines:b.lines.map((l:any)=>({person_id:l.person_id,net:l.net,slip:l.slip})),totals:b.totals,journal:b.journal,obligations:b.obligations,rules:b.rules.map((x:any)=>({label:x.label,from:x.effective_from,to:x.effective_to,testing:x.testing})),
    people:(await tx`select person_id,surname,other_names from erp_private.firm_pay_people where firm_id=${r.firm_id} and started_on<(${month+'-01'}::date+interval '1 month') and (left_on is null or left_on>=${month+'-01'}::date) order by surname,other_names`)};}
   return {...base,lines:full?(await runLines(tx,r.run_id)).map((l:any)=>({line_id:l.line_id,person_id:l.person_id,net:Number(l.net),slip:l.slip})):[],returns:(await tx`select t.*,t.due_on::text,t.filed_on::text,t.paid_on::text,erp_private.staff_label(t.filed_by) filed_by_name,erp_private.staff_label(t.paid_by) paid_by_name from erp_private.firm_pay_returns t where t.run_id=${r.run_id} order by array_position(array['PAYE','Housing levy','NITA','NSSF','SHIF'],t.kind)`).map((t:any)=>({...t,revision:String(t.revision)})),
    replaced:r.amends_run_id?await tx`select kind,amount,paid_amount,paid_on::text from erp_private.firm_pay_returns where run_id=${r.amends_run_id}`:[]};
@@ -209,20 +209,20 @@ export async function firmPayAction(tx:any,a:any,p:any,pdf:()=>any=()=>fail(500,
   return {ok:true,run_id:t.run_id};
  }
  if(act==='return_file'){
-  const r=one(await tx`select * from erp_private.firm_pay_runs where run_id=${uuid(p.run_id)}`),kind=choice(p.kind,['PAYE_P10','NSSF','SHIF']);await must(tx,r.firm_id,'Prepare','Approve');if(r.status!=='Approved')fail(409,'Statutory files come from the approved payroll.');
+  const r=one(await tx`select * from erp_private.firm_pay_runs where run_id=${uuid(p.run_id)}`),kind=choice(p.kind,['PAYE_P10','NSSF','SHIF']);await must(tx,r.firm_id,'View','Prepare','Approve');if(r.status!=='Approved')fail(409,'Statutory files come from the approved payroll.');
   const firm=await firmOf(tx,r.firm_id),people=await tx`select * from erp_private.firm_pay_people where firm_id=${r.firm_id} order by created_at`,joined=joinedRun(await runLines(tx,r.run_id),people),f:any=kind==='NSSF'?buildNssf({joined}):kind==='SHIF'?buildShif({joined}):buildP10({joined});
   if(f.issues.length)fail(409,f.issues.slice(0,4).join(' '));await seen(tx,r.firm_id,`${kind==='PAYE_P10'?'P10':kind} file`,r.run_id,'Downloaded');
   return {files:[{name:`${kind}_${slug(firm.name)}_${day(r.month)!.slice(0,7)}.csv`,mime_type:'text/csv',text:toCsv((LAYOUTS as any)[kind].columns,f.rows)}],notes:f.notes||[]};
  }
  if(act==='slip'){
-  const l=one(await tx`select l.*,r.month,r.payment_date,r.revision_no,r.approved_at,r.status from erp_private.firm_pay_lines l join erp_private.firm_pay_runs r using(run_id) where line_id=${uuid(p.line_id)}`);await must(tx,l.firm_id,'Prepare','Check','Approve');if(!['Approved','Superseded'].includes(l.status))fail(409,'Payslips are given out after the payroll is approved.');
+  const l=one(await tx`select l.*,r.month,r.payment_date,r.revision_no,r.approved_at,r.status from erp_private.firm_pay_lines l join erp_private.firm_pay_runs r using(run_id) where line_id=${uuid(p.line_id)}`);await must(tx,l.firm_id,'View','Prepare','Check','Approve');if(!['Approved','Superseded'].includes(l.status))fail(409,'Payslips are given out after the payroll is approved.');
   await seen(tx,l.firm_id,'Payslip',l.line_id,'Downloaded');const month=day(l.month)!.slice(0,7);
   return {files:[pdfFile(`${l.status==='Superseded'?'REPLACED_':''}Payslip_${month}_${slug(l.slip.name)}.pdf`,await payslipPdf({slip:l.slip,firm:await firmOf(tx,l.firm_id),month,payment_date:day(l.payment_date),revision_no:l.revision_no,approved_at:l.approved_at},pdf()))]};
  }
 
  // ---- P9 cards of the year
  if(act==='p9'){
-  const f=uuid(p.firm_id);await must(tx,f,'Prepare','Check','Approve');
+  const f=uuid(p.firm_id);await must(tx,f,'View','Prepare','Check','Approve');
   const sets=await tx`select s.*,erp_private.staff_label(s.prepared_by) prepared_by_name,erp_private.staff_label(s.reviewed_by) reviewed_by_name,s.keep_until::text from erp_private.firm_p9_sets s where s.firm_id=${f} order by s.tax_year desc,s.prepared_at desc limit 40`,cards=await tx`select card_id,set_id,card from erp_private.firm_p9_cards where firm_id=${f} order by employee_name`,ok=(await tx`select erp_private.firm_pay_may(${f}::uuid,'Approve') ok`)[0].ok;
   await seen(tx,f,'P9 cards',null);
   const live=await tx`select run_id,month,content_sha256 from erp_private.firm_pay_runs where firm_id=${f} and status='Approved' order by month`;
@@ -246,13 +246,13 @@ export async function firmPayAction(tx:any,a:any,p:any,pdf:()=>any=()=>fail(500,
   await tx`update erp_private.firm_p9_sets set status=${yes?'Released':'Returned'},reviewed_by=${a.staff_id},review_note=${note} where set_id=${s.set_id}`;return {ok:true};
  }
  if(act==='p9_card'){
-  const c=one(await tx`select c.*,s.version,s.reviewed_at,s.status from erp_private.firm_p9_cards c join erp_private.firm_p9_sets s using(set_id) where card_id=${uuid(p.card_id)}`);await must(tx,c.firm_id,'Prepare','Approve');if(!['Released','Superseded'].includes(c.status))fail(409,'P9 cards are given out after they are released.');
+  const c=one(await tx`select c.*,s.version,s.reviewed_at,s.status from erp_private.firm_p9_cards c join erp_private.firm_p9_sets s using(set_id) where card_id=${uuid(p.card_id)}`);await must(tx,c.firm_id,'View','Prepare','Approve');if(!['Released','Superseded'].includes(c.status))fail(409,'P9 cards are given out after they are released.');
   await seen(tx,c.firm_id,'P9 card',c.card_id,'Downloaded');return {files:[pdfFile((c.status==='Superseded'?`REPLACED_v${c.version}_`:'')+p9PdfName(c.card,c.card.employer),await p9Pdf({card:c.card,version:c.version,released_at:c.reviewed_at},pdf()))]};
  }
 
  // ---- Consultants and their fees
  if(act==='consultants'){
-  const f=uuid(p.firm_id);await must(tx,f,'Records','Prepare','Check','Approve','Journal','Payment');await seen(tx,f,'Consultants',null);
+  const f=uuid(p.firm_id);await must(tx,f,'View','Records','Prepare','Check','Approve','Journal','Payment');await seen(tx,f,'Consultants',null);
   const people=await tx`select c.*,c.contract_from::text,c.contract_to::text,erp_private.staff_label(c.changed_by) changed_by_name,erp_private.staff_label(c.approved_by) approved_by_name from erp_private.firm_consultants c where c.firm_id=${f} order by c.state='Ended',c.legal_name`,claims=await tx`select x.*,x.invoice_date::text,x.period_from::text,x.period_to::text,x.paid_on::text,x.wht_due_on::text,x.wht_paid_on::text,x.certificate_on::text,x.journal_on::text,c.legal_name consultant_name,c.staff_id consultant_staff,c.residency,erp_private.staff_label(x.prepared_by) prepared_by_name,erp_private.staff_label(x.checked_by) checked_by_name,erp_private.staff_label(x.approved_by) approved_by_name,erp_private.staff_label(x.paid_by) paid_by_name from erp_private.firm_fee_claims x join erp_private.firm_consultants c using(consultant_id) where x.firm_id=${f} order by x.prepared_at desc limit 200`,files=await tx`select file_id,consultant_id,claim_id,kind,file_name,uploaded_at from erp_private.firm_pay_files where firm_id=${f} order by uploaded_at`;
   const staff=await tx`select s.staff_id,s.full_name,s.employment_type from erp_private.staff_members s join erp_private.staff_firm_access x on x.staff_id=s.staff_id and x.firm_id=${f} and x.deleted_at is null where s.deleted_at is null and s.access_status='Active' order by s.full_name`;
   return {consultants:people.map((c:any)=>({...c,revision:String(c.revision),mine:c.changed_by===a.staff_id,self:c.staff_id===a.staff_id,files:files.filter((x:any)=>x.consultant_id===c.consultant_id)})),staff,
@@ -323,7 +323,7 @@ export async function firmPayAction(tx:any,a:any,p:any,pdf:()=>any=()=>fail(500,
   return {ok:true};
  }
  if(act==='claim_confirmation'){
-  const c=one(await tx`select x.*,c.legal_name consultant_name,c.tax_pin consultant_pin,c.contract_reference from erp_private.firm_fee_claims x join erp_private.firm_consultants c using(consultant_id) where claim_id=${uuid(p.claim_id)}`);await must(tx,c.firm_id,'Prepare','Approve','Payment');if(c.status!=='Paid')fail(409,'The confirmation is issued only after the payment is recorded with its proof.');
+  const c=one(await tx`select x.*,c.legal_name consultant_name,c.tax_pin consultant_pin,c.contract_reference from erp_private.firm_fee_claims x join erp_private.firm_consultants c using(consultant_id) where claim_id=${uuid(p.claim_id)}`);await must(tx,c.firm_id,'View','Prepare','Approve','Payment');if(c.status!=='Paid')fail(409,'The confirmation is issued only after the payment is recorded with its proof.');
   await seen(tx,c.firm_id,'Payment confirmation',c.claim_id,'Downloaded');for(const k of ['invoice_date','period_from','period_to','paid_on'])c[k]=day(c[k]);return {files:[pdfFile(`Payment_confirmation_${slug(c.consultant_name)}_${slug(c.invoice_number)}.pdf`,await feePdf({fee:c,firm:await firmOf(tx,c.firm_id)},pdf()))]};
  }
  return undefined;
