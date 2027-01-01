@@ -10,8 +10,8 @@ import {createWithholdingUI} from './staff-withholding.mjs?v=20261116-whtvat-v1&
 import {createCreditAgeingUI} from './staff-credit-ageing.mjs?v=20261107-annualpack-v3&credit-upload=1&pf=1';
 import {createStandardPurchaseImportUI} from './staff-standard-purchases.mjs?v=20261119-alias-v1&rev=20261119-legal&transaction-import=1&approved-purchase-map=1&itax-purchases=1&etims-compare=1&activity-defaults=1&check=1&month=20270410';
 import {createImportControlUI} from './staff-import-control.mjs?v=20270410-v1';
-import {createExceptionRegisterUI} from './staff-exception-register.mjs?v=20270410-v1';
-import {createMonthMatrixUI} from './staff-month-matrix.mjs?v=20270411-v1';
+import {createExceptionRegisterUI} from './staff-exception-register.mjs?v=20270411-v1';
+import {createMonthMatrixUI} from './staff-month-matrix.mjs?v=20270411-v2';
 import {createPurchaseLedgerUI} from './staff-purchase-ledgers.mjs?v=20261027-aligned&credit-link=1';
 import {createAccountingUI} from './staff-accounting.mjs?v=20261119-drafts2-v1&rev=20261119-2905&item-search=20261214&bulk=20261122-v1&transaction-import=1&approved-purchase-map=1&credit-vat=1&prior-period=5&credit-note-review=1&activity-defaults=1&firm=20270410&pf=1';
 

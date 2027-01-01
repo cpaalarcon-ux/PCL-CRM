@@ -1,4 +1,6 @@
 // Months ready for approval (31 Dec 2026): one row for each client and month, with the state of purchases, sales and payroll. It reads only; approving stays on the pages it opens.
+// Work is done on the month before, so January opens on the year just ended.
+export const openingYear=(now=Date.now())=>{const d=new Date(now+3*3600e3);return d.getUTCMonth()===0?d.getUTCFullYear()-1:d.getUTCFullYear();};
 const monthName=ym=>new Intl.DateTimeFormat('en-KE',{month:'short',year:'numeric',timeZone:'UTC'}).format(new Date(ym+'-01T00:00:00Z'));
 const SHOW=[['all','All'],['ready','Ready'],['waiting','Waiting for approval'],['held','Not ready'],['missing','Source missing'],['gaps','Monthly work not open'],['filed','Filed']];
 const fits=(r,k)=>k==='all'||k==='ready'&&r.ready==='Yes'||k==='waiting'&&r.ready==='Waiting for approval'||k==='held'&&r.ready==='No'||k==='filed'&&r.ready==='Filed'||k==='gaps'&&r.gap||k==='missing'&&r.ready!=='Filed'&&(r.purchases.missing||r.sales.missing||r.payroll.missing);
@@ -21,5 +23,5 @@ export function createMonthMatrixUI(ctx){
   document.querySelectorAll('[data-matrix-pick]').forEach(s=>s.onchange=()=>{const k=s.dataset.matrixPick;if(k==='year'||k==='drafts'){if(k==='drafts')st.drafts=s.checked;st={...st,client:'',month:''};void load(k==='year'?Number(s.value):d.year).catch(e=>notice(e.message,true));}else{st={...st,[k]:s.value};paint();}});
  }
  document.addEventListener('click',async ev=>{const b=ev.target.closest?.('[data-matrix]');if(!b)return;b.disabled=true;
-  try{if(b.dataset.matrix==='open'){st={show:'all',client:'',month:'',drafts:false};await load(new Date(Date.now()+3*3600e3).getUTCFullYear());}else{st.show=b.dataset.value;paint();}}catch(e){notice(e.message,true);}finally{b.disabled=false;}});
+  try{if(b.dataset.matrix==='open'){st={show:'all',client:'',month:'',drafts:false};await load(openingYear());}else{st.show=b.dataset.value;paint();}}catch(e){notice(e.message,true);}finally{b.disabled=false;}});
 }
