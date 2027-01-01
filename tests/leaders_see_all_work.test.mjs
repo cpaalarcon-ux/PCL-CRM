@@ -25,9 +25,7 @@ test('Partners and Managers see all work in their firms; Supervisors and Assista
  assert.deepEqual(await projects('MANAGER2'),['Mlima Traders accounts']);
  assert.deepEqual(await clients('OTHERFIRM'),['Bonde Foods','Pwani Fresh'],'a Manager of another firm does not see this firm\'s client, but does see an unlinked new one');
  assert.deepEqual(await projects('OTHERFIRM'),[]);
- assert.deepEqual(await projects('SUPERVISOR'),['Mlima Traders accounts'],'a Supervisor sees every project of their firm, assigned or not');
- for(const role of ['ASSISTANT','ASSISTANT2','INTERN']){assert.deepEqual(await clients(role),[],role+' sees nothing that is not assigned');assert.deepEqual(await projects(role),[]);}
- assert.deepEqual(await clients('SUPERVISOR'),['Mlima Traders'],'and the client of each of those projects, not clients that have no project');
+ for(const role of ['SUPERVISOR','ASSISTANT','ASSISTANT2','INTERN']){assert.deepEqual(await clients(role),[],role+' sees nothing that is not assigned');assert.deepEqual(await projects(role),[]);}
 
  // Work inside the project: a Supervisor assigned to it sees all of it, like a Manager; an Assistant sees only the client, project and task assigned to them.
  await tx`insert into erp_private.project_assignments(project_id,staff_id,handling_firm_id,role_on_job) values(${P},${actors.ASSISTANT.staff_id},${F},'ASSISTANT'),(${P},${actors.MANAGER.staff_id},${F},'MANAGER'),(${P},${actors.SUPERVISOR.staff_id},${F},'SUPERVISOR'),(${P},${actors.ASSISTANT2.staff_id},${F},'ASSISTANT')`;
