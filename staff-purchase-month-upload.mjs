@@ -27,7 +27,7 @@ export async function stageMonth(request,base,checked,onProgress=()=>{}){
  return done;
 }
 export function createPurchaseMonthUpload(ctx){
- const {$,esc,field,select,form,modal,request,today,reasons}=ctx;
+ const {$,esc,field,select,form,modal,request,today,reasons,rehearse}=ctx;
  const money=n=>Number(n||0).toLocaleString('en-KE',{minimumFractionDigits:2,maximumFractionDigits:2}),count=(n,w)=>`${n} ${w}${n===1?'':'s'}`;
  const figures=s=>s.source_totals.complete?`<td>${money(s.source_totals.net)}</td><td>${money(s.source_totals.vat)}</td><td>${money(s.source_totals.gross)}</td>`:'<td colspan="3">No total: correct the amounts listed below</td>';
  const notes=c=>{const s=c.summary,line=(x,tone)=>`<li class="${tone}">Row ${Number(x.row)}${x.invoice?' · '+esc(x.invoice):''}: ${esc(x.reason)}</li>`,parts=[
@@ -67,7 +67,8 @@ export function createPurchaseMonthUpload(ctx){
     if($('#monthCheck')!==panel)return;}
    button.disabled=false;panel.removeAttribute('aria-busy');
    if(JSON.stringify(base())!==JSON.stringify(b))return void(panel.textContent='The period changed. Check all sheets again.');
-   checked=out;chosen=JSON.stringify(b);panel.innerHTML=table(out);
+   checked=out;chosen=JSON.stringify(b);panel.innerHTML=table(out)+(rehearse&&out.some(canStage)?'<button type="button" id="rehearseMonth" class="full">Check against Nexus</button><div id="monthRehearsal" class="full" aria-live="polite"></div>':'');
+   if($('#rehearseMonth'))$('#rehearseMonth').onclick=()=>{const on=[...panel.querySelectorAll('[name=sheet]:checked')].map(x=>x.value);return rehearse({request,esc,box:$('#monthRehearsal'),button:$('#rehearseMonth'),confirmed:e.namedItem('confirm_client').checked,payload:{...b,confirmed_client_id:r.client_id,sheets:out.filter(c=>on.includes(c.name)&&canStage(c)).map(c=>({sheet_name:c.name,vat_category:c.category}))}});};
    const ready=()=>{const on=[...panel.querySelectorAll('[name=sheet]:checked')].map(x=>x.value),need=out.some(c=>on.includes(c.name)&&c.summary.pending_count);submit.disabled=!on.length||need&&!panel.querySelector('[name=allow_pending_credit_details]')?.checked;};
    panel.onchange=ready;ready();
   };

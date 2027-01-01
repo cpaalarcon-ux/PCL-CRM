@@ -8,6 +8,7 @@ import {fail,uuid,text,choice,date,revision} from './validation.mjs';
 import {mapValue,splitValues,reconciliation,isCost,money,inventoryDetails} from './accounting-rules.mjs';
 import {exceptionPatches} from './non-etims-actions.ts';
 import {rowClaimCents} from './vat-apportionment-rules.mjs';
+import {byMonth,stockTranslation} from './import-control-rules.mjs';
 const one=(r:any[])=>{if(!r.length)fail(403,'Record unavailable to this account.');return r[0];};
 const leader=(a:any)=>{if(!['PARTNER','MANAGER'].includes(a.category_code))fail(403,'A Partner or Manager must configure accounting.');};
 const reviewer=(a:any)=>{if(!['PARTNER','MANAGER','SUPERVISOR'].includes(a.category_code))fail(403,'A Supervisor, Manager or Partner must review.');};
@@ -32,8 +33,8 @@ async function calculate(tx:any,c:any,inputs:any){const source=await reconSource
  for(const x of result.allocations){if(!x.evidence_id)result.issues.push('Every adjustment needs a project evidence document.');else one(await tx`select document_id from erp_private.documents where document_id=${uuid(x.evidence_id)} and project_id=${c.project_id} and deleted_at is null`);}
  return {...source,result,deferral};
 }
-export async function accountingAction(tx:any,a:any,p:any){
- if(!String(p.action).startsWith('accounting_')&&!String(p.action).startsWith('sales_recon_')&&!['workbook_map','workbook_map_bulk','workbook_map_groups','workbook_split','workbook_mapping_undo'].includes(p.action))return undefined;
+export async function accountingAction(tx:any,a:any,p:any,opts:{limit?:number}={}):Promise<any>{
+ if(!String(p.action).startsWith('accounting_')&&!String(p.action).startsWith('sales_recon_')&&!['workbook_map','workbook_map_bulk','workbook_map_groups','workbook_map_periods','workbook_split','workbook_mapping_undo'].includes(p.action))return undefined;
  if(a.category_code==='INTERN'&&p.action!=='accounting_catalog')fail(403,'A staff preparer must handle purchase and tax working papers.');
  if(p.action==='accounting_catalog')return {accounts:await tx`select * from erp_private.account_catalog order by code`};
  if(p.action==='accounting_account_add'){
@@ -83,12 +84,45 @@ export async function accountingAction(tx:any,a:any,p:any){
   }
   return {ok:true,count,groups:done};
  }
+ // One save for lines of several VAT months (31 Dec 2026). Each month is mapped on its own, with the same checks and its own audit event: a month that is refused is named with its reason and leaves
+ // nothing behind, and the others are kept. Every line stays in the VAT month it was imported for. Fixed assets are left out, because each needs its own description and first-use date.
+ if(p.action==='workbook_map_periods'){
+  if(project.status==='Archived')fail(400,'Archived projects cannot change.');
+  if(![1,2].includes(Number(p.route)))fail(400,'Map fixed assets one month at a time: each asset needs its own description and first-use date.');
+  await tx`select pg_advisory_xact_lock(hashtextextended(${pid+':tax'},0))`;
+  const selection=p.selection_id?one(await tx`select * from erp_private.mapping_selections where selection_id=${uuid(p.selection_id)} and project_id=${pid} and selected_by=${a.staff_id} for update`):null;
+  const payload=await digest(['periods',...Object.entries(p).filter(([k])=>!['action','selection_id','selection_hash'].includes(k)).sort(([x],[y])=>x<y?-1:1)]);
+  if(selection){
+   if(selection.selection_hash!==p.selection_hash)fail(409,'Selection confirmation does not match. Select again.');
+   // The same press sent twice, after a lost connection, gets the first answer and writes nothing.
+   if(selection.consumed_at){if(selection.result?.payload_hash!==payload)fail(409,'This selection has already been applied with different values.');return selection.result;}
+   if(new Date(selection.expires_at).getTime()<Date.now())fail(409,'Selection expired. Apply the filters and select again.');
+  }
+  const items=selection?selection.rows_snapshot:p.rows;
+  if(!Array.isArray(items)||!items.length||items.length>(selection?10000:500))fail(400,'Select 1–500 rows or confirm all matching rows.');
+  const wanted=new Map<string,any>(items.map((r:any)=>[uuid(r.row_id),r]));if(wanted.size!==items.length)fail(400,'A row was selected more than once.');
+  const found=await tx`select r.row_id,r.normalized,b.period_start from erp_private.workbook_rows r join erp_private.workbook_batches b using(batch_id) where r.project_id=${pid} and b.archived_at is null and r.row_id=any(${tx.array([...wanted.keys()])}::uuid[]) order by r.row_id`;
+  if(found.length!==wanted.size)fail(403,'All selected rows must belong to this authorised project.');
+  const months=byMonth(found),chosen=Array.isArray(p.periods)?new Set(p.periods.map((x:any)=>date(x))):null;
+  if(chosen&&(!chosen.size||[...chosen].some(x=>!months.some(m=>m.period===x))))fail(400,'Choose at least one of the VAT months in this selection.');
+  const values={...p,action:'workbook_map_bulk',project_id:pid,selection_id:undefined,selection_hash:undefined,periods:undefined},periods:any[]=[];let count=0,confirmed=0;
+  for(const m of months){
+   const line={period:m.period,rows:m.rows.length,net:m.net,vat:m.vat};
+   if(chosen&&!chosen.has(m.period)){periods.push({...line,status:'Left out',mapped:0});continue;}
+   try{const out=await tx.savepoint((t:any)=>accountingAction(t,a,{...values,rows:m.rows.map((r:any)=>({row_id:r.row_id,revision:wanted.get(r.row_id).revision}))},{limit:10000}));count+=out.count;confirmed+=Number(out.confirmed_uploaded_hint_count||0);periods.push({...line,status:'Mapped',mapped:out.count});}
+   catch(e:any){if(!e?.status)throw e;periods.push({...line,status:'Refused',mapped:0,reason:String(e.message)});}
+  }
+  const result={ok:true,count,confirmed_uploaded_hint_count:confirmed,periods,payload_hash:payload};
+  // A selection is used up only when something was saved, so a refused save can be corrected and sent again.
+  if(selection&&count)await tx`update erp_private.mapping_selections set consumed_at=now(),result=${tx.json(result)} where selection_id=${selection.selection_id}`;
+  return result;
+ }
  if(['workbook_map','workbook_map_bulk','workbook_split','workbook_mapping_undo'].includes(p.action)){
   if(project.status==='Archived')fail(400,'Archived projects cannot change.');await tx`select pg_advisory_xact_lock(hashtextextended(${pid+':tax'},0))`;
   const selection=p.selection_id?one(await tx`select * from erp_private.mapping_selections where selection_id=${uuid(p.selection_id)} and project_id=${pid} and selected_by=${a.staff_id} for update`):null;
-  const mappingHash=await digest([p.route,p.account_code,p.narration||'',p.asset_details||'',p.first_use_status||'',p.first_use_date||'',p.activity_id||'',p.stock_class||'',p.inventory_use||'',p.construction_job||'',p.legal_category||'',p.legal_basis||'',p.evidence||'',p.basis_code||'',p.evidence_reference||'',p.evidence_document_id||'',p.duplicate_reason||'',p.resale_reason||'',p.confirm_uploaded_mapping===true]);
+  const mappingHash=await digest([p.route,p.account_code,p.narration||'',p.asset_details||'',p.first_use_status||'',p.first_use_date||'',p.activity_id||'',p.stock_class||'',p.inventory_use||'',p.construction_job||'',p.legal_category||'',p.legal_basis||'',p.evidence||'',p.basis_code||'',p.evidence_reference||'',p.evidence_document_id||'',p.duplicate_reason||'',p.resale_reason||'',p.confirm_uploaded_mapping===true,...(p.override_reason?[p.override_reason]:[])]);
   if(selection){if(selection.selection_hash!==p.selection_hash)fail(409,'Selection confirmation does not match. Select again.');if(selection.consumed_at){if(selection.result?.payload_hash!==mappingHash)fail(409,'This selection has already been applied with different values.');return selection.result;}if(new Date(selection.expires_at).getTime()<Date.now())fail(409,'Selection expired. Apply the filters and select again.');}
-  const items=selection?selection.rows_snapshot:p.action==='workbook_map_bulk'?p.rows:[{row_id:p.row_id,revision:p.revision}];if(!Array.isArray(items)||!items.length||items.length>(selection?10000:500))fail(400,'Select 1–500 rows or confirm all matching rows.');
+  const items=selection?selection.rows_snapshot:p.action==='workbook_map_bulk'?p.rows:[{row_id:p.row_id,revision:p.revision}];if(!Array.isArray(items)||!items.length||items.length>(selection?10000:opts.limit||500))fail(400,'Select 1–500 rows or confirm all matching rows.');
   if(Number(p.route)===1&&p.mapping_options_version===1&&!p.stock_class&&p.action!=='workbook_split')fail(400,'Enter the stock class for the selected activity.');
 
   const ids=items.map((r:any)=>uuid(r.row_id));if(new Set(ids).size!==ids.length)fail(400,'A row was selected more than once.');
@@ -122,7 +156,10 @@ export async function accountingAction(tx:any,a:any,p:any){
   }
   // Validate every member before mutating any member. The enclosing transaction is all-or-nothing.
   const categoryChoices=Number(p.route)===1&&p.mapping_options_version===1?await stockCategoryOptions(tx,project.client_id):[];
-  const soldVat=(await tx`select vat_categories_sold from erp_private.clients where client_id=${project.client_id}`)[0]?.vat_categories_sold||null,resaleReason=text(p.resale_reason||'',500,false);
+  const soldVat=(await tx`select vat_categories_sold from erp_private.clients where client_id=${project.client_id}`)[0]?.vat_categories_sold||null,resaleReason=text(p.resale_reason||'',500,false),overrideReason=text(p.override_reason||'',500,false).trim();
+  // The account a person chose is not the account of the file's own valid codes. The same goods under the client's stock method need no reason; any other change does.
+  const overrideOf=(r:any,code:string,at:string)=>{const hint=r.normalized?.mapping_suggestion;if(!hint?.account_code||String(hint.account_code)===String(code))return null;
+   return {uploaded_routing_code:hint.category_code,uploaded_tb_code:String(hint.account_code),account_code:String(code),basis:stockTranslation(hint.account_code,policyFor(activityByRow.get(r.row_id),at)?.inventory_method)===String(code)?'Client stock method':'Chosen by staff'};};
   // Build 2898 (amendment H): confirming an uploaded code pair maps a row only when the pair is approved for the client in the routing map. A valid pair in a file is never approval.
   const approvedRouting=p.confirm_uploaded_mapping===true?await tx`select module,routing_code,item_code,erp_account_code,side,effective_from,effective_to,status,routing_id,version,scope from erp_private.client_purchase_routing(${project.client_id}::uuid)`:[];
   // A standard pair rests on the charts, so the client's approved chart must have the account on the invoice date.
@@ -137,13 +174,14 @@ export async function accountingAction(tx:any,a:any,p:any){
    const rowVat=r.normalized?.vat_category;
    if(Number(p.route)===1&&soldVat&&VAT_CATEGORIES.includes(rowVat)&&!soldVat.includes(rowVat)&&resaleReason.length<10)fail(400,`Client does not sell ${rowVat} goods. Choose Expenditure or PPE for source row ${r.source_row}, or enter a reason of at least 10 characters to treat it as resale.`);
    const value=mapValue(r,p,accounts,policyFor(rowActivity,at),rowActivity),hint=r.normalized?.mapping_suggestion;
+   if(p.mapping_options_version===1&&overrideOf(r,value.account_code,at)?.basis==='Chosen by staff'&&overrideReason.length<10)fail(400,`Source row ${r.source_row}: the file says ${hint.category_code} / ${hint.account_code} and you chose ${value.account_code}. Say why, and what supports it, in at least 10 characters.`);
    const approvedPair=!!hint&&!!r.normalized?.routing_code&&!!r.normalized?.tb_code&&(()=>{const f=resolveRouting(approvedRouting,{module:'Purchases',routing_code:r.normalized.routing_code,item_code:String(r.normalized.tb_code).trim(),date:at,requireExactItem:true});return f.status==='mapped'&&String(f.mapping.erp_account_code)===String(value.account_code)&&(f.mapping.scope!=='Chart'||!!chartAt(at)?.codes.has(value.account_code));})();
    const confirmedPair=p.confirm_uploaded_mapping===true&&!!hint&&approvedPair&&Number(hint.route)===Number(value.route)&&hint.category_code===value.category_code&&String(hint.account_code)===String(value.account_code);
    if(p.confirm_uploaded_mapping===true&&!confirmedPair)fail(400,`The uploaded routing code ${r.normalized?.routing_code||'(blank)'} and TB code ${r.normalized?.tb_code||'(blank)'} are a valid pair but are not approved for this client. A Manager proposes the pair in the routing map and a different Partner approves it. A valid code in a file is never approval.`);
    if(!clientAccountCovers(value.account_code,r)&&!confirmedPair)fail(400,`ERP account ${value.account_code} is not approved for this client and invoice date. Confirm an exact valid routing/TB code pair from the upload, or ask a Manager to add a client account mapping (it is reviewed when the journal is approved and posted).`);
    return value;
   });
-  const exceptionByRow=await exceptionPatches(tx,a,p,rows,pid),confirmedAt=new Date().toISOString(),updates=rows.map((r:any,i:number)=>{const rowActivity=activityByRow.get(r.row_id),details=inventoryDetails(r,p,rowActivity);for(const k of ['legal_category','legal_basis','evidence'])if(p[k]!==undefined)details[k]=text(p[k],2000,false);if(exceptionByRow.has(r.row_id))Object.assign(details,exceptionByRow.get(r.row_id));if(Number(p.route)===1&&resaleReason)details.resale_reason=resaleReason;if(rowActivity)details.activity_id=rowActivity.activity_id;const hint=r.normalized?.mapping_suggestion,v=values[i],matches=!!hint&&Number(hint.route)===Number(v.route)&&hint.category_code===v.category_code&&String(hint.account_code)===String(v.account_code);if(p.confirm_uploaded_mapping===true&&!matches)fail(400,'The uploaded routing and TB codes do not match every selected row. Reopen the selection and confirm only matching code sets.');if(p.confirm_uploaded_mapping===true)details.mapping_confirmation={method:'Uploaded routing and TB codes',routing_code:hint.category_code,tb_item_code:hint.account_code,confirmed_by:a.staff_id,confirmed_at:confirmedAt};else delete details.mapping_confirmation;return {row_id:r.row_id,...v,review_details:details,uploaded_hint_matches:matches,uploaded_hint:hint||null};});
+  const exceptionByRow=await exceptionPatches(tx,a,p,rows,pid),confirmedAt=new Date().toISOString(),updates=rows.map((r:any,i:number)=>{const rowActivity=activityByRow.get(r.row_id),details=inventoryDetails(r,p,rowActivity);for(const k of ['legal_category','legal_basis','evidence'])if(p[k]!==undefined)details[k]=text(p[k],2000,false);if(exceptionByRow.has(r.row_id))Object.assign(details,exceptionByRow.get(r.row_id));if(Number(p.route)===1&&resaleReason)details.resale_reason=resaleReason;if(rowActivity)details.activity_id=rowActivity.activity_id;const hint=r.normalized?.mapping_suggestion,v=values[i],matches=!!hint&&Number(hint.route)===Number(v.route)&&hint.category_code===v.category_code&&String(hint.account_code)===String(v.account_code);if(p.confirm_uploaded_mapping===true&&!matches)fail(400,'The uploaded routing and TB codes do not match every selected row. Reopen the selection and confirm only matching code sets.');if(p.confirm_uploaded_mapping===true)details.mapping_confirmation={method:'Uploaded routing and TB codes',routing_code:hint.category_code,tb_item_code:hint.account_code,confirmed_by:a.staff_id,confirmed_at:confirmedAt};else delete details.mapping_confirmation;const over=overrideOf(r,v.account_code,String(r.normalized.date||day(r.period_start)));if(over)details.code_override={...over,...(over.basis==='Chosen by staff'?{reason:overrideReason||null}:{}),by:a.staff_id,at:confirmedAt};else delete details.code_override;return {row_id:r.row_id,...v,review_details:details,uploaded_hint_matches:matches,uploaded_hint:hint||null};});
   for(let i=0;i<updates.length;i+=500)await tx`update erp_private.workbook_rows r set route=v.route,category_code=v.category_code,account_code=v.account_code,narration=v.narration,asset_details=v.asset_details,first_use_status=v.first_use_status,first_use_date=v.first_use_date,review_details=v.review_details from jsonb_to_recordset(${tx.json(updates.slice(i,i+500))}::jsonb) as v(row_id uuid,route integer,category_code text,account_code text,narration text,asset_details text,first_use_status text,first_use_date date,review_details jsonb) where r.row_id=v.row_id`;
   if(selection)await tx`update erp_private.mapping_selections set consumed_at=now(),result=${tx.json({ok:true,count:rows.length,payload_hash:mappingHash})} where selection_id=${selection.selection_id}`;
   const confirmedCount=updates.filter((x:any)=>x.uploaded_hint_matches).length;

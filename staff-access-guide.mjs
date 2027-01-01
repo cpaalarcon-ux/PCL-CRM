@@ -2,7 +2,7 @@
 // This is deliberately a guide, not an authorization engine. The edge function
 // and database policies remain the source of truth for every request.
 // The action matrix below is computed from the same rights catalogue the server uses, so it cannot drift from the access screen.
-import {ACTION_RIGHTS} from './staff-action-rights.mjs?v=20261227-invoices&vat=2&taxrecon=1&typed=1&letters=2&social=2&refs=1&petty=1&approval-evidence=1&pf=1&kl=1';
+import {ACTION_RIGHTS} from './staff-action-rights.mjs?v=20261227-invoices&vat=2&taxrecon=1&typed=1&letters=2&social=2&refs=1&petty=1&approval-evidence=1&pf=1&kl=1&exceptions=1';
 import {STAFF_ACCESS_AREAS,defaultStaffAreas} from './staff-access-control.mjs';
 export const ACCESS_ROLES=[
  {code:'PARTNER',label:'Engagement Partner',scope:'All active handling firms and their authorised client work.',work:'Firm-level oversight, client and project controls, and final engagement decisions.',limit:'Partner-only actions include activating chart accounts and approving the audit framework and final audit file.'},
@@ -46,16 +46,16 @@ export function categoryActionMatrix(esc,labels=Object.fromEntries(ACCESS_ROLES.
  return `<div class="scroll"><table class="category-matrix"><thead><tr><th scope="col">Area</th>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 // The category summary shown at the top of a person's Edit access screen and in the guide.
-export function categoryProfileBlock(role,esc,label=''){
+export function categoryProfileBlock(role,esc){
  const p=ACCESS_PROFILE[role];if(!p)return '';
- return `<section class="category-profile full"><h3>${esc(label||role)}: what this category can do</h3><p><b>Records:</b> ${esc(p.records)}</p><p><b>Actions:</b> ${esc(p.actions)}</p><p><b>Independent check:</b> ${esc(p.check)}</p><p><b>Approval:</b> ${esc(p.approve)}</p>${p.note?`<p class="notice">${esc(p.note)}</p>`:''}</section>`;
+ return `<section class="category-profile full"><h3>What this person’s access covers</h3><p><b>Records:</b> ${esc(p.records)}</p><p><b>Actions:</b> ${esc(p.actions)}</p><p><b>Independent check:</b> ${esc(p.check)}</p><p><b>Approval:</b> ${esc(p.approve)}</p>${p.note?`<p class="notice">${esc(p.note)}</p>`:''}</section>`;
 }
 
 export function renderAccessGuide(currentRole,esc){
  const current=ACCESS_ROLES.find(x=>x.code===currentRole);
- return `<details class="card access-guide"><summary><strong>Role access and approval guide</strong><span class="muted">${current?`Your role: ${esc(current.label)}`:'Understand ERP roles'}</span></summary>
+ return `<details class="card access-guide"><summary><strong>Role access and approval guide</strong><span class="muted">Understand ERP roles</span></summary>
   <div class="access-guide-body"><p class="muted">Access is limited by role and the staff member’s authorised firm, client, project and task scope. The server and database check each action; a visible button does not grant access.</p>
-   ${current?`<section class="access-current"><h3>Your access · ${esc(current.label)}</h3><p><b>Scope:</b> ${esc(current.scope)}</p><p><b>Can do:</b> ${esc(current.work)}</p><p><b>Cannot do:</b> ${esc(current.limit)}</p></section>`:''}
+   ${current?`<section class="access-current"><h3>Your access</h3><p><b>Scope:</b> ${esc(current.scope)}</p><p><b>Can do:</b> ${esc(current.work)}</p><p><b>Cannot do:</b> ${esc(current.limit)}</p></section>`:''}
    <h3>Role guide</h3><div class="scroll"><table><thead><tr><th>Role</th><th>Work scope</th><th>Typical work</th><th>Important limit</th></tr></thead><tbody>${ACCESS_ROLES.map(r=>`<tr><th scope="row">${esc(r.label)}</th><td>${esc(r.scope)}</td><td>${esc(r.work)}</td><td>${esc(r.limit)}</td></tr>`).join('')}</tbody></table></div>
    <h3>Actions by category and area</h3><p class="muted">Read from the same rights list the server uses. Highlighted actions are check, post and approve: they are reserved for reviewers and approvers, and the person who prepared the work can never use them on it.</p>${categoryActionMatrix(esc)}
    <h3>Who can review or approve?</h3><div class="scroll"><table><thead><tr><th>Work item</th><th>Authorised reviewer</th><th>Control</th></tr></thead><tbody>${APPROVAL_RULES.map(r=>`<tr><th scope="row">${esc(r[0])}</th><td>${esc(r[1])}</td><td>${esc(r[2])}</td></tr>`).join('')}</tbody></table></div>

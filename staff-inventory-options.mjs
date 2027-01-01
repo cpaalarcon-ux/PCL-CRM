@@ -39,6 +39,13 @@ export function inventoryMethod(data,activityId,dates){
  if(new Set(methods).size!==1)return {error:'The selected invoices use different inventory methods. Map one effective policy period at a time.'};
  return {method:methods[0]};
 }
+// The same goods under the other stock method (31 Dec 2026): a Periodic purchase account and its Perpetual inventory account. Kept equal to STOCK_PAIRS on the server.
+export const STOCK_PAIRS=[['50000','10190'],['50010','10200']];
+export function stockTranslation(code,method){
+ const pair=STOCK_PAIRS.find(x=>x.includes(String(code)));if(!pair)return null;
+ const to=method==='Perpetual'?pair[1]:method==='Periodic'?pair[0]:null;
+ return to&&to!==String(code)?to:null;
+}
 export function inventoryAccountAllowed(code,use,activity){
  if(use==='Other inventory'&&activity&&!construction(activity)&&['10200','50010'].includes(String(code)))return true;
  if(use==='Construction raw materials')return ['10200','50010'].includes(code);

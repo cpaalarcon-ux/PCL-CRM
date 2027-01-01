@@ -86,11 +86,11 @@ export async function firmRoutingAction(tx:any,a:any,p:any):Promise<any>{
 
 // Projects this person can open whose waiting purchase lines now have an approved pair. The screen maps them page by page with workbook_auto_map_purchases, so a dropped connection loses nothing.
 async function waiting(tx:any){
- return await tx`with lines as materialized (select r.client_id,r.project_id,b.batch_id,upper(btrim(r.normalized->>'routing_code')) routing_code,btrim(r.normalized->>'tb_code') item_code,coalesce(nullif(r.normalized->>'date',''),b.period_start::text) at,b.period_start,b.period_end
+ return await tx`with lines as materialized (select r.client_id,r.project_id,b.batch_id,upper(btrim(r.normalized->>'routing_code')) routing_code,btrim(r.normalized->>'tb_code') item_code,coalesce(nullif(r.normalized->>'date',''),b.period_start::text) at,b.period_start,b.period_end,r.review_details->'auto_map_note'->>'code' in ('STOCK_METHOD_DIFFERS','MAPPING_REFUSED') needs_change
    from erp_private.workbook_rows r join erp_private.workbook_batches b using(batch_id) where b.archived_at is null and r.account_code is null and r.parent_row_id is null and not r.is_split_parent and not erp_private.prior_year_settled(r.row_id) and r.dataset='Purchases'
-    and coalesce((r.review_details->>'auto_map_blocked')::boolean,false)=false and r.review_details->'auto_map_note'->>'code'='SUGGESTED_AWAITING_APPROVAL'),
-  maps as materialized (select c.client_id,q.routing_code,q.item_code,q.effective_from,q.effective_to from (select distinct client_id from lines) c cross join lateral erp_private.client_purchase_routing(c.client_id) q),
+    and coalesce((r.review_details->>'auto_map_blocked')::boolean,false)=false and r.review_details->'auto_map_note'->>'code' in ('SUGGESTED_AWAITING_APPROVAL','STOCK_METHOD_DIFFERS','MAPPING_REFUSED')),
+  maps as materialized (select c.client_id,q.routing_code,q.item_code,q.erp_account_code,q.effective_from,q.effective_to from (select distinct client_id from lines) c cross join lateral erp_private.client_purchase_routing(c.client_id) q),
   open_batches as materialized (select batch_id from (select distinct batch_id,project_id,period_start,period_end from lines) x where erp_private.tax_period_open(x.project_id,x.period_start,x.period_end))
   select l.project_id,count(*)::int rows from lines l join open_batches using(batch_id) join erp_private.projects p on p.project_id=l.project_id and p.status<>'Archived' and p.deleted_at is null
-  where exists(select 1 from maps m where m.client_id=l.client_id and m.routing_code=l.routing_code and m.item_code=l.item_code and m.effective_from::text<=l.at and (m.effective_to is null or m.effective_to::text>=l.at)) group by l.project_id order by l.project_id`;
+  where exists(select 1 from maps m where m.client_id=l.client_id and m.routing_code=l.routing_code and m.item_code=l.item_code and (not l.needs_change or m.erp_account_code<>l.item_code) and m.effective_from::text<=l.at and (m.effective_to is null or m.effective_to::text>=l.at)) group by l.project_id order by l.project_id`;
 }

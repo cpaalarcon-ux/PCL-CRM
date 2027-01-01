@@ -14,13 +14,14 @@ const data={me,firms:[{firm_id:fid,firm_code:'QA',legal_name:'Fictional QA firm'
 let mode={checks:[],fail:null,status:'Draft'};const calls=[];
 globalThis.fetch=async(url,opts)=>{const p=JSON.parse(opts.body);calls.push(p);
  if(p.action==='workspace'){data.projects[0].status=mode.status;await new Promise(r=>setTimeout(r,10));return {ok:true,json:async()=>data};}
+ if(p.action==='project_register')return {ok:true,json:async()=>({as_at:'2026-10-26T06:15:00Z',total:1,offset:0,page_size:25,services:[],items:[{...data.projects[0],company_name:'Fictional Client',has_schedule:false,next:{state:'Not started',tone:'wait',text:'Set the schedule and team.'}}]})};
  if(p.action==='engagement_read')return {ok:true,json:async()=>({controls:{revision:1},checks:mode.checks,physical_letter_reference:mode.physicalReference})};
  if((p.action==='engagement_save_activate'||p.action==='engagement_save')&&mode.fail)return {ok:false,status:400,json:async()=>({error:mode.fail})};
  if(p.action==='engagement_save_activate')return {ok:true,json:async()=>({ok:true,project_status:'Active',generated:48,warnings:[]})};
  const result=p.action==='login'?{access_token:'qa',refresh_token:'refresh',expires_at:Date.now()/1000+3600,session_id:'qa',idle_timeout_seconds:1800}:p.action==='statement'?{opening:0,closing:0,rows:[],currency:'KES'}:{ok:true};return {ok:true,json:async()=>result};};
 const pause=()=>new Promise(r=>setTimeout(r,40));const click=async s=>{const b=document.querySelector(s);assert.ok(b,'Missing control '+s);b.click();await pause();};
 await import('../staff-pilot.mjs');
-const openReview=async()=>{document.querySelector('#editor').open&&document.querySelector('#editor').close();await click('[data-view="projects"]');if(document.querySelector('[data-wk-tab="projects"]'))await click('[data-wk-tab="projects"]');const sel=document.querySelector('select[name=project]');sel.value=pid;sel.dispatchEvent(new dom.window.Event('change'));await pause();await click('[data-suite="engagement"]');await pause();};
+const openReview=async()=>{document.querySelector('#editor').open&&document.querySelector('#editor').close();await click('[data-view="projects"]');if(document.querySelector('[data-wk-tab="projects"]'))await click('[data-wk-tab="projects"]');await click(`[data-open-project="${pid}"]`);await click('[data-suite="engagement"]');await pause();};
 const submit=async()=>{document.querySelector('#editForm').dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));await pause();await pause();};
 test('Review & activate is one clear step',async t=>{t.after(()=>dom.window.close());
  document.querySelector('#loginForm [name=login_id]').value='qa.partner';document.querySelector('#loginForm [name=password]').value='testing';document.querySelector('#loginForm').dispatchEvent(new dom.window.Event('submit',{bubbles:true,cancelable:true}));await pause();

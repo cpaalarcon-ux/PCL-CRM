@@ -15,7 +15,7 @@ const mk=(id,name,status,dueDay,extra={})=>({task_id:id,project_id:'p1',assigned
 function mount(role,{initialProject,request}={}){
  const data={me:{staff_id:'s-mgr',category_code:role},clients:[{client_id:'c1',company_name:'UAT Fictional Test Ltd'}],firms:[],services:[],candidates:[],
   projects:[{project_id:'p1',client_id:'c1',handling_firm_id:'f1',project_name:'KRA Tax Compliance — UAT Fictional Test Ltd',status:'Active',service_code:'TAX-COMP'}],
-  schedules:[{project_id:'p1',frequency:'Monthly',enabled:true,starts_on:'2026-01-01',ends_on:'2026-12-31'}],work_periods:[],work_period_tasks:[],
+  schedules:[{project_id:'p1',frequency:'Monthly',enabled:true,starts_on:'2026-01-01',ends_on:plus(60)}],work_periods:[],work_period_tasks:[],
   task_procedures:[{task_id:'t-done',project_id:'p1',profile:'Tax filing',stage:'Closed',prepared_by:'s-prep',reviewer_id:'s-rev',closed_by:'s-mgr',closed_at:'2026-11-06T10:00:00Z'}],
   tasks:[mk('t-late','Turnover tax · 2026-10-01','In Progress',plus(-2)),mk('t-week','VAT · 2026-10-01','In Review',plus(3)),mk('t-future','PAYE · 2026-11-01','Pending',plus(20)),mk('t-done','PAYE · 2026-10-01','Completed',plus(-10)),mk('t-done2','VAT · 2026-09-01','Completed',plus(-40),{period_start:'2026-09-01',period_end:'2026-09-30'})]};
  if(role==='INTERN')data.tasks.push(mk('t-intern','Fictional assigned task','Pending',plus(5),{assigned_to:data.me.staff_id,template_key:null}));
@@ -26,7 +26,7 @@ function mount(role,{initialProject,request}={}){
  const ui=createWorkspaceUI(ctx);
  if(initialProject)ui.selectProject(initialProject);
  ctx.render();
- if(!initialProject&&role!=='INTERN'){const sel=$('#content [name=project]');sel.innerHTML='<option value="p1">x</option>';sel.value='p1';sel.onchange({target:sel});}
+ if(!initialProject&&role!=='INTERN'){ui.selectProject('p1');ctx.render();}
  return {ui,ctx,calls,data};
 }
 test('an unavailable saved project link shows a scoped denial without loading the project register',async()=>{
@@ -61,7 +61,7 @@ test('the Completed chip lists closed tasks with prepared, reviewed and closed-b
  assert.ok(html.indexOf('Oct')<html.length,'grouped by period');
  document.querySelector('[data-v6="correction"][data-task="t-done"]').click();
  assert.equal($('#title').textContent,'Create task');assert.match($('#editorBody').innerHTML,/Correction · PAYE/);assert.match($('#editorBody').innerHTML,/audit-locked/);assert.match($('#editorBody').innerHTML,/t-done/,'the original task is referenced');
- assert.deepEqual(m.calls.filter(c=>!['project_hub_page','project_detail_read','task_types_list'].includes(c.action)),[],'nothing is changed on the original task (loading the project board is read-only)');
+ assert.deepEqual(m.calls.filter(c=>!['project_register','project_detail_read','task_types_list'].includes(c.action)),[],'nothing is changed on the original task (loading the project register is read-only)');
 });
 test('Overdue chip shows only late open work; switching back to Open restores the list',()=>{
  mount('SUPERVISOR');document.querySelector('[data-filter="Overdue"]').click();

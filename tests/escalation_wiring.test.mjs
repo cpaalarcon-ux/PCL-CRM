@@ -8,10 +8,10 @@ test('escalation actions are routed, limited to the projects area and listed on 
  const sql=fs.readdirSync(path.join(root,'supabase/migrations')).filter(f=>/supervisor_sight_escalation/.test(f)).map(f=>read('supabase/migrations/'+f)).join('');
  assert.match(sql,/REVOKE ALL ON FUNCTION erp_private\.escalation_raise[^;]*FROM PUBLIC,anon,authenticated,service_role/);assert.match(sql,/ENABLE ROW LEVEL SECURITY/);
 });
-test('Supervisors and Assistants get the Ask a Manager button; Managers answer from Home',()=>{
+test('everybody but Interns can escalate for a decision; Managers answer from Home',()=>{
  const task=read('staff-task-workspace.mjs'),v6=read('staff-workspace-v6.mjs'),pilot=read('staff-pilot.mjs');
- assert.match(task,/\['SUPERVISOR','ASSISTANT'\]\.includes\(d\.me\.category_code\)&&open&&p\?`<button type="button" data-v6="ask-manager"/);
- assert.match(v6,/\["SUPERVISOR","ASSISTANT"\]\.includes\(d\(\)\.me\.category_code\)\?`<button data-v6="ask-manager"/);
- assert.match(v6,/b\.dataset\.v6==='ask-manager'\)await askManager\(/);assert.match(v6,/b\.dataset\.v6==='answer-escalation'\)await answerEscalation\(id\)/);
+ assert.match(task,/!intern&&open&&p\?`<button type="button" data-v6="raise"/);assert.match(task,/Forward to another Assistant/);assert.doesNotMatch(task,/Forward \/ Escalate/);
+ assert.match(v6,/category_code!=='INTERN'\?`<button data-v6="raise"/);
+ assert.match(v6,/b\.dataset\.v6==='raise'\)await raiseCase\(/);assert.match(v6,/b\.dataset\.v6==='answer-escalation'\)await answerEscalation\(id\)/);
  assert.match(pilot,/myReview==='escalation'\)await v6\.answerEscalation\(b\.dataset\.id\)/);assert.match(pilot,/x\.kind==='escalation'\?'Answer':x\.action==='check'\?'Open to check':'Open to review'/);
 });

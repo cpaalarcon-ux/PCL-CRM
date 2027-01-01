@@ -1,11 +1,13 @@
 // The payroll register (build 2804). Pure rules: who is on the payroll in a month, what recurring pay applies, how a month's draft is built from the
 // register, and what changed since the previous month. Variable items (casual date paid, other deductions, evidence for the month) are never carried forward.
+import {smallBenefit} from './p9-rules.mjs';
 import {RELATIONSHIPS} from './payroll-lines.mjs';
+import {HOUSING_TYPES} from './statutory-file-rules.mjs';
 const clean=v=>String(v??'').replace(/\s+/g,' ').trim();
 const day=v=>v instanceof Date?v.toISOString().slice(0,10):String(v||'').slice(0,10);
 const money=v=>{if(v===''||v==null)return 0;const n=Number(String(v).replace(/,/g,''));return Number.isFinite(n)?Math.round(n*100)/100:NaN;};
 export const REGISTER_RELATIONSHIPS=RELATIONSHIPS.filter(x=>!['Owner','Partner'].includes(x));
-export const PAY_FIELDS=['gross','taxable_benefits','other_pension','mortgage_interest','postretirement_medical'];
+export const PAY_FIELDS=['gross','taxable_benefits','quarters','other_pension','mortgage_interest','postretirement_medical'];
 export const monthBounds=ym=>{if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(String(ym||'')))return null;const s=ym+'-01',e=new Date(Date.UTC(Number(ym.slice(0,4)),Number(ym.slice(5,7)),0)).toISOString().slice(0,10);return {start:s,end:e};};
 export const previousMonth=ym=>{const d=new Date(Date.UTC(Number(ym.slice(0,4)),Number(ym.slice(5,7))-2,1));return d.toISOString().slice(0,7);};
 // A person is on the month's payroll when they started on or before its last day and had not left before its first day.
@@ -52,6 +54,9 @@ export function personIssues(x,{entityType=''}={}){
 export function payIssues(x){
  const out=[],v={};
  for(const k of PAY_FIELDS){const n=money(x[k]);if(Number.isNaN(n)||n<0)out.push(`${k.replaceAll('_',' ')} must be a number, not below zero.`);v[k]=n;}
+ v.quarters_type=v.quarters>0?clean(x.quarters_type):null;
+ if(v.quarters>v.taxable_benefits)out.push('The value of quarters is part of the taxable benefits, so it cannot be more than them.');
+ if(v.quarters>0&&!HOUSING_TYPES.includes(v.quarters_type))out.push('Choose the type of housing.');
  if(!(v.gross>0))out.push('Gross cash pay must be above zero.');
  if(!/^\d{4}-\d{2}-\d{2}$/.test(String(x.effective_from||'')))out.push('Say the date the pay takes effect.');
  if(clean(x.reason).length<10)out.push('Give the reason for the pay (at least 10 characters), for example the contract, offer letter or review.');
@@ -68,8 +73,9 @@ export function draftLines(people,pays,ym,{changes=[],exclude=[]}={}){
   const pay=payFor(pays,p.person_id,b);
   if(!pay){skipped.push({person_id:p.person_id,name:p.name,reason:'No pay is recorded for this person from a date on or before this month.'});continue;}
   if(inact&&inact.state==='partial')warnings.push({person_id:p.person_id,name:p.name,detail:`Inactive from ${inact.start}${inact.end?' to '+inact.end:''} for part of this month. The pay is not prorated automatically: check the gross figure before saving.`});
+  if(smallBenefit(ym,pay.taxable_benefits,pay.quarters))warnings.push({person_id:p.person_id,name:p.name,detail:'The non-cash benefits are KES 5,000 or less a month. Benefits up to that amount are normally not taxed: check whether they belong in the taxable pay.'});
   lines.push({person_id:p.person_id,name:p.name,pin:p.kra_pin||'',employee_id:p.national_id||'',relationship:p.relationship,employment_type:p.employment_type,resident:p.resident||'',phone:p.phone||'',
-   approval_reference:p.approval_reference||'',related_basis:p.related_basis||'',gross:pay.gross,taxable_benefits:pay.taxable_benefits,other_pension:pay.other_pension,mortgage_interest:pay.mortgage_interest,postretirement_medical:pay.postretirement_medical,
+   approval_reference:p.approval_reference||'',related_basis:p.related_basis||'',gross:pay.gross,taxable_benefits:pay.taxable_benefits,quarters:Number(pay.quarters||0)||'',quarters_type:pay.quarters_type||'',other_pension:pay.other_pension,mortgage_interest:pay.mortgage_interest,postretirement_medical:pay.postretirement_medical,
    other_deductions:'',date_paid:'',evidence_reference:'',pay_effective_from:day(pay.effective_from)});
  }
  return {lines,skipped,warnings,b};
@@ -88,7 +94,7 @@ export function registerChanges(people,pays,ym,{changes=[]}={}){
   else if(now&&before){
    if(ia&&ia.state==='full'&&!(ib&&ib.state==='full'))out.inactive.push({name:p.name,from:ia.start,to:ia.end,reason:ia.reason});
    else if(ib&&ib.state==='full'&&!(ia&&ia.state==='full'))out.returned.push({name:p.name,reason:'Back on the payroll from '+(ia?ia.start:b.start)});
-   else if(cur&&prev&&PAY_FIELDS.some(k=>Number(cur[k])!==Number(prev[k])))out.pay_changes.push({name:p.name,from:Number(prev.gross),to:Number(cur.gross),effective_from:day(cur.effective_from),reason:cur.reason||'',by:cur.created_by_name||''});
+   else if(cur&&prev&&PAY_FIELDS.some(k=>Number(cur[k]||0)!==Number(prev[k]||0)))out.pay_changes.push({name:p.name,from:Number(prev.gross),to:Number(cur.gross),effective_from:day(cur.effective_from),reason:cur.reason||'',by:cur.created_by_name||''});
   }
  }
  for(const c of changes||[])if(c.kind==='Separation'&&c.status==='Requested')out.pending_separations.push({name:(people||[]).find(p=>p.person_id===c.person_id)?.name||'',effective_on:day(c.starts_on),reason:c.reason,requested_by:c.requested_by_name||''});

@@ -97,9 +97,9 @@ async function exceptionList(tx:any,period:string){
  const items=await tx`select x.exception_id,x.exception_no::int,x.kind,x.severity,x.on_date::text,x.amount::float8,x.detail,x.first_task,x.current_task,x.carried,x.owner_id,s.full_name owner_name,x.status,x.opened_at,x.closed_at,
    ((now() at time zone 'Africa/Nairobi')::date-(x.opened_at at time zone 'Africa/Nairobi')::date) age_days
   from erp_private.work_exceptions x left join erp_private.staff_members s on s.staff_id=x.owner_id where x.work_period_id=${period} order by x.status desc,array_position(array['Blocking','Valuation pending','Review'],x.severity),x.on_date,x.exception_no limit 500`;
- const events=items.length?await tx`select e.exception_id,e.event,e.from_task,e.to_task,o.full_name owner_name,s.full_name actor_name,e.note,e.at from erp_private.work_exception_events e left join erp_private.staff_members o on o.staff_id=e.owner_id left join erp_private.staff_members s on s.staff_id=e.actor_id where e.exception_id=any(${tx.array(items.map((x:any)=>x.exception_id))}::uuid[]) order by e.event_no`:[];
+ const events=items.length?await tx`select e.exception_id,e.event,e.step,e.from_task,e.to_task,o.full_name owner_name,s.full_name actor_name,e.note,e.at from erp_private.work_exception_events e left join erp_private.staff_members o on o.staff_id=e.owner_id left join erp_private.staff_members s on s.staff_id=e.actor_id where e.exception_id=any(${tx.array(items.map((x:any)=>x.exception_id))}::uuid[]) order by e.event_no`:[];
  const name=new Map(places.map((x:any)=>[x.task_id,x.label])),history=new Map<string,any[]>();
- for(const e of events)history.set(e.exception_id,[...(history.get(e.exception_id)||[]),{event:e.event,from:name.get(e.from_task)||null,to:name.get(e.to_task)||null,owner:e.owner_name,by:e.actor_name||'Nexus',note:e.note,at:e.at}]);
+ for(const e of events)history.set(e.exception_id,[...(history.get(e.exception_id)||[]),{event:e.event,step:e.step,from:name.get(e.from_task)||null,to:name.get(e.to_task)||null,owner:e.owner_name,by:e.actor_name||'Nexus',note:e.note,at:e.at}]);
  return {ok:true,work_period_id:period,closed_weeks:Number(n.n),count,items:items.map(({first_task,current_task,...x}:any)=>({...x,first:name.get(first_task)||'',now:name.get(current_task)||'',history:history.get(x.exception_id)||[]}))};
 }
 

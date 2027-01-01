@@ -184,10 +184,13 @@ jobs:
             import {readLinkedMigrationHistory} from './scripts/verify-change-desk-migrations.mjs';
             import {readFileSync,readdirSync,existsSync} from 'node:fs';
             import {execFileSync} from 'node:child_process';
-            const file = '20261231130000_partner_self_approval_override.sql';
+            const reviewed = {
+              '20270401200000_assistant_task_clock.sql':'bcf033637330a1631cf0174738f73c58362dbc88',
+              '20270405100000_activity_start_date_corrections.sql':'5e47fecaf420f60e601b7701d8b36c321ef6c283',
+            };
             const dir = 'supabase/migrations/';
-            const hash = execFileSync('git',['hash-object',dir+file],{encoding:'utf8'}).trim();
-            if(hash !== '355325dd9d08aecd92af80c303a061d47a63df58') throw Error('Unreviewed migration contents');
+            for(const [file,hash] of Object.entries(reviewed))
+              if(execFileSync('git',['hash-object',dir+file],{encoding:'utf8'}).trim() !== hash) throw Error('Unreviewed migration contents: '+file);
             const projectRef = process.env.PROJECT_REF;
             if(projectRef !== 'tafrrmcxrsorffkonrxq' || readFileSync('supabase/.temp/project-ref','utf8').trim() !== projectRef)
               throw Error('Unexpected production target');
@@ -198,11 +201,11 @@ jobs:
             });
             const files = readdirSync(dir).filter(f=>f.endsWith('.sql'));
             const versions = new Set(files.map(f=>f.slice(0,14)));
-            const pending = files.filter(f=>!remote.includes(f.slice(0,14)));
-            if(remote.at(-1)!=='20270102100000' || remote.some(v=>!versions.has(v)) ||
-               versions.size!==files.length || pending.length!==1 || pending[0]!==file)
+            const pending = files.filter(f=>!remote.includes(f.slice(0,14))).sort();
+            if(remote.at(-1)!=='20270402100000' || remote.some(v=>!versions.has(v)) ||
+               versions.size!==files.length || pending.join()!==Object.keys(reviewed).join())
               throw Error('Production migration history no longer matches the reviewed recovery');
-            console.log('Verified sole pending migration', file, hash);
+            console.log('Verified the reviewed pending migrations', pending.join(', '));
           NODE
             supabase db push --linked --include-all --password "$SUPABASE_DB_PASSWORD"
             supabase db push --linked --dry-run --password "$SUPABASE_DB_PASSWORD"

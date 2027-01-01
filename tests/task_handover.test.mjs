@@ -4,7 +4,8 @@ const {handoverAction}=await import('../supabase/functions/staff-workspace-v12/h
 const root=path.resolve(import.meta.dirname,'..'),db=new PGlite(),id=()=>crypto.randomUUID(),F=id(),C=id(),C2=id(),P=id(),T1=id(),T2=id(),actors={};
 const tx=async(parts,...v)=>{const sql=parts.reduce((s,p,i)=>s+p+(i<v.length?'$'+(i+1):''),'');return (await db.query(sql,v)).rows;};tx.json=x=>JSON.stringify(x);tx.array=x=>'{'+x.join(',')+'}';
 async function as(role,fn){const a=actors[role];await db.exec('begin');try{await db.query(`select set_config('request.jwt.claims',$1,true)`,[JSON.stringify({sub:a.auth_user_id,session_id:a.session})]);await db.exec('set local role erp_api');const r=await fn(a);await db.exec('commit');return r;}catch(e){await db.exec('rollback');throw e;}}
-const act=(role,p)=>as(role,a=>handoverAction(tx,a,p));
+const list={work_left:'The rest of the period.',papers:'Task documents',files_uploaded:true,time_recorded:true};
+const act=(role,p)=>as(role,a=>handoverAction(tx,a,p.action==='task_handover_request'?{...list,work_done:p.narration,...p}:p));
 const count=(role,table)=>as(role,()=>tx(Object.assign([`select count(*)::int n from erp_private.${table}`],{raw:[`select count(*)::int n from erp_private.${table}`]}))).then(r=>r[0].n);
 test('assistants see only assigned work; unfinished work is handed over with a narration and reallocated by a Supervisor, Manager or Partner',async t=>{
  t.after(()=>db.close());
@@ -24,6 +25,7 @@ test('assistants see only assigned work; unfinished work is handed over with a n
 
  // Request rules.
  await assert.rejects(()=>act('ASSISTANT',{action:'task_handover_request',project_id:P,task_id:T1,narration:'too short'}),/at least 10 characters/);
+ await assert.rejects(()=>act('ASSISTANT',{action:'task_handover_request',project_id:P,task_id:T1,narration:'January sales are 80% captured.',files_uploaded:false}),/Upload the working papers/);
  await assert.rejects(()=>act('ASSISTANT2',{action:'task_handover_request',project_id:P,task_id:T1,narration:'Not my task but I try anyway.'}),/only your own open task/);
  const req=await act('ASSISTANT',{action:'task_handover_request',project_id:P,task_id:T1,narration:'January sales are 80% captured; the till rolls for 20-31 Jan are still with the client.'});
  assert.ok(req.handover_id);
@@ -78,6 +80,21 @@ test('assistants see only assigned work; unfinished work is handed over with a n
  assert.equal((await tx`select assigned_to from erp_private.tasks where task_id=${T1}`)[0].assigned_to,actors.ASSISTANT.staff_id);
  assert.equal((await tx`select count(*)::int n from erp_private.task_handovers where decision_note='Direct reallocation'`)[0].n,1);
  await assert.rejects(()=>act('SUPERVISOR',{action:'task_handover_reallocate',project_id:P,task_id:T1,new_assignee_id:actors.ASSISTANT.staff_id,reason:'Same person again, which is pointless.'}),/another active staff member/);
+
+ // Receipt: only the new person confirms, once; saying what is missing alerts the others and moves nothing.
+ const rows=await tx`select task_id,receipt_status,new_assignee_id,evidence,checklist from erp_private.task_handovers where status='Reallocated' order by created_at`;
+ assert.deepEqual(rows.map(r=>r.receipt_status),['Passed on','Waiting','Waiting'],'work passed on again no longer waits for the person who gave it away');
+ assert.equal(rows[0].checklist.papers,'Task documents');assert.equal(Number(rows[0].evidence.tasks),1);
+ const mine=(await act('ASSISTANT',{action:'task_handover_list',receipts:true})).handovers;assert.equal(mine.length,2);const own=mine.find(h=>h.mine);assert.equal(own.task_id,T1);assert.equal(own.new_assignee.staff_number,'ASSISTANT');
+ await assert.rejects(()=>act('SUPERVISOR',{action:'task_handover_receipt',handover_id:own.handover_id,status:'Received'}),/Only the person who received/);
+ await assert.rejects(()=>act('ASSISTANT',{action:'task_handover_receipt',handover_id:own.handover_id,status:'Missing',note:'short'}),/at least 10/);
+ await act('ASSISTANT',{action:'task_handover_receipt',handover_id:own.handover_id,status:'Missing',note:'The till rolls are not in the task documents.'});
+ assert.equal((await tx`select count(*)::int n from erp_private.notifications where recipient_id=${actors.SUPERVISOR.staff_id} and message like 'Handover not complete%'`)[0].n,1);
+ assert.equal((await tx`select assigned_to from erp_private.tasks where task_id=${T1}`)[0].assigned_to,actors.ASSISTANT.staff_id);
+ await act('ASSISTANT',{action:'task_handover_receipt',handover_id:own.handover_id,status:'Received'});
+ await assert.rejects(()=>act('ASSISTANT',{action:'task_handover_receipt',handover_id:own.handover_id,status:'Received'}),/does not wait/);
+ assert.equal((await tx`select n from erp_private.control_items(${actors.ASSISTANT2.staff_id},current_date) where kind='receipts'`)[0].n,1);
+ assert.match((await tx`select erp_private.waiting_digest_text(${actors.ASSISTANT2.staff_id},current_date) d`)[0].d,/1 handover to confirm/);
 
  // There is no suspense account.
  assert.equal((await tx`select count(*)::int n from erp_private.account_catalog where code='37000'`)[0].n,0);

@@ -65,6 +65,15 @@ for(const f of fs.readdirSync(root+'/supabase/migrations').sort()){const q=fs.re
  await as('ASSISTANT',()=>tx`select erp_private.handover_request(${P2}::uuid,null,'Fictional handover note for the project')`);
  const told=(await tx`select recipient_id from erp_private.notifications where message like 'Handover requested%'`).map(x=>x.recipient_id);
  assert.ok(told.includes(S)&&told.includes(M));assert.equal(told.includes(actors.SUPERVISOR2.staff_id),false);
+ // The handover list, the choice of colleague, the decision and a direct move follow the same projects.
+ await as('ASSISTANT2',()=>tx`select erp_private.handover_request(${P3}::uuid,null,'Fictional handover note for the other project')`);
+ const held=(await tx`select handover_id,project_id from erp_private.task_handovers`),other=held.find(h=>h.project_id===P3).handover_id;
+ const queue=async role=>(await rows(role,'select project_id from erp_private.handover_queue()')).map(x=>x.project_id).sort();
+ assert.deepEqual(await queue('MANAGER'),[P2,P3].sort());assert.deepEqual(await queue('SUPERVISOR'),[P2]);assert.deepEqual(await queue('SUPERVISOR2'),[]);
+ const names=async(role,p)=>(await rows(role,'select * from erp_private.handover_candidates($1::uuid,null)',[p])).length;
+ assert.ok(await names('SUPERVISOR',P2)>0);assert.equal(await names('SUPERVISOR',P3),0);assert.ok(await names('MANAGER',P3)>0);
+ await assert.rejects(()=>as('SUPERVISOR',()=>tx`select erp_private.handover_decide(${other}::uuid,'Declined',null,'Fictional decision note')`),/Handover unavailable/);
+ await assert.rejects(()=>as('SUPERVISOR',()=>tx`select erp_private.handover_reallocate(${P3}::uuid,null,${actors.ASSISTANT2.staff_id}::uuid,${A}::uuid,'Fictional reason for the move')`),/Project unavailable/);
  // Assistant: the client they own and the project they are assigned to; never the rest of the firm.
  assert.deepEqual(await reach('ASSISTANT'),{C1:true,C2:true,C3:false,C4:false,C5:false,C6:false});
  assert.deepEqual(await projects('ASSISTANT'),[P2]);

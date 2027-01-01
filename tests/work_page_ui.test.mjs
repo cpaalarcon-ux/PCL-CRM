@@ -3,18 +3,18 @@ import test from 'node:test';import assert from 'node:assert/strict';import {cre
 import {createWorkPageUI,workTabs,periodText} from '../staff-work-page.mjs';
 const {JSDOM}=createRequire(import.meta.url)('jsdom');
 const card=(n,o={})=>({task_id:'t'+n,task_name:'Bank capture '+n,description:'Load <b>all</b> statements',client_name:'Fictional Ltd',kra_pin:'P000000000A',service_name:'Tax compilation',period_start:'2026-12-01',period_end:'2026-12-31',status:'Pending',due_at:'2027-01-15T14:00:00Z',overdue:false,assignee_name:null,reviewer_name:'Reviewer One',revision:4,can_reassign:false,...o});
-function mount(role,answers){
+function mount(role,answers,extra={}){
  const dom=new JSDOM('<div id="content"></div>'),doc=dom.window.document;globalThis.FormData=dom.window.FormData;
  const calls=[],modals=[],notes=[],data={me:{category_code:role}};let ui;
  const paint=()=>{doc.querySelector('#content').innerHTML=ui.view({projects:()=>'<p id="register">Projects</p>',actions:tab=>({primary:{label:'Main '+tab,data:{}}})});};
- ui=createWorkPageUI({esc:x=>String(x??'').replace(/[&<>"]/g,c=>`&#${c.charCodeAt(0)};`),document:doc,render:paint,me:()=>data.me,snapshot:()=>data,openTask:id=>calls.push({open:id}),notice:m=>notes.push(m),form:b=>`<form>${b}</form>`,
+ ui=createWorkPageUI({esc:x=>String(x??'').replace(/[&<>"]/g,c=>`&#${c.charCodeAt(0)};`),document:doc,render:paint,me:()=>data.me,snapshot:()=>data,openTask:id=>calls.push({open:id}),...extra,notice:m=>notes.push(m),form:b=>`<form>${b}</form>`,
   modal:(title,html,submit)=>modals.push({title,html,submit}),request:async p=>{calls.push(p);return p.action==='work_read'?{tab:p.tab,lead:role!=='ASSISTANT',cards:[],counts:{},requests:[],my_requests:[],people:[],services:[],offset:0,page_size:50,total:0,...answers(p.tab)}:p.action==='work_people'?{people:[{staff_id:'s9',full_name:'Assistant Nine',open_tasks:2,on_leave:true}]}:{ok:true};}});
  const wait=()=>new Promise(r=>setTimeout(r,5)),click=async s=>{const b=doc.querySelector(s);assert.ok(b,s);b.click();await wait();};
  return {ui,doc,calls,modals,notes,paint,click,wait};
 }
 test('tabs follow the role',()=>{
- assert.deepEqual(workTabs('ASSISTANT').map(t=>t[0]),['mine','queue','projects']);
- assert.deepEqual(workTabs('SUPERVISOR').map(t=>t[0]),['mine','queue','approvals','projects']);
+ assert.deepEqual(workTabs('ASSISTANT').map(t=>t[0]),['mine','queue','escalations','projects','calendar']);
+ assert.deepEqual(workTabs('SUPERVISOR').map(t=>t[0]),['mine','queue','approvals','escalations','projects','calendar']);
  assert.deepEqual(workTabs('INTERN').map(t=>t[0]),['projects']);
  assert.equal(periodText('2026-12-01','2026-12-31'),'December 2026');assert.equal(periodText('2026-12-07','2026-12-13'),'7 Dec to 13 Dec 2026');
 });
@@ -26,6 +26,10 @@ test('an Assistant sees unassigned work and asks for it; nothing is taken at onc
  await m.click('[data-wk="ask"][data-id="t1"]');await m.modals[0].submit(new Map([['note','I know them']]));
  assert.deepEqual(m.calls.at(-1),{action:'work_pull_request',task_id:'t1',note:'I know them'});
  await m.click('[data-wk="how"][data-id="t1"]');assert.match(m.modals.at(-1).html,/&#60;b&#62;all/,'instructions are shown as text');
+});
+test('people show as one name and the staff number',async()=>{
+ const m=mount('MANAGER',()=>({cards:[card(1,{assigned_to:'s1',assignee_name:'Esther Fictional',reviewer_id:'s2',reviewer_name:'Reviewer One'})],total:1,staff:[{staff_id:'s1',full_name:'Esther Fictional',staff_number:'PCL9002'}]}));m.paint();await m.wait();
+ assert.match(m.doc.querySelector('.wk-card').textContent,/WithEsther · PCL9002/);assert.match(m.doc.querySelector('.wk-card').textContent,/Reviewer One/);
 });
 test('a leader reassigns with a reason and sees leave; requests are approved from Approvals',async()=>{
  const m=mount('MANAGER',tab=>tab==='team'?{cards:[card(1,{assignee_name:'Assistant One',overdue:true,can_reassign:true,status:'Blocked',held_reason:'No statements'})],total:1}:tab==='approvals'?{requests:[{request_id:'q1',task_name:'Bank capture',client_name:'Fictional Ltd',requester_name:'Assistant Two',open_tasks:3,on_leave:true}]}:{});
@@ -47,4 +51,20 @@ test('Work Queue switches between Team and Unassigned, earlier addresses open th
  assert.match(m.doc.body.textContent,/Main team/);await m.click('[data-wk-tab="projects"]');assert.match(m.doc.body.textContent,/Main projects/);
  const a=mount('ASSISTANT',()=>({}));a.paint();await a.wait();a.ui.setTab('team');assert.equal(a.ui.tab(),'unassigned','an Assistant never asks for the Team list');
  const i=mount('INTERN',()=>({}));i.paint();assert.equal(i.ui.setTab('queue'),false);assert.equal(i.ui.tab(),'projects');
+});
+test('the lists filter by firm and period, and the firm chosen at the top of the page wins',async()=>{
+ let top='';const m=mount('MANAGER',()=>({}),{firm:()=>top,firms:()=>[{firm_id:'f1',legal_name:'Firm One'},{firm_id:'f2',legal_name:'Firm Two'}]});m.paint();await m.wait();
+ assert.match(m.doc.body.textContent,/You have no open work/);
+ m.doc.querySelector('[name="firm_id"]').value='f2';m.doc.querySelector('[name="period"]').value='2027-01';
+ m.doc.querySelector('[data-wk-filters]').dispatchEvent(new m.doc.defaultView.Event('submit',{bubbles:true,cancelable:true}));await m.wait();
+ assert.equal(m.calls.at(-1).firm_id,'f2');assert.equal(m.calls.at(-1).period,'2027-01');assert.match(m.doc.body.textContent,/No work matches these filters/);
+ top='f1';m.paint();await m.wait();assert.equal(m.calls.at(-1).firm_id,'f1');
+ const s=m.doc.querySelector('[name="firm_id"]');assert.ok(s.disabled);assert.equal(s.value,'f1');
+ const one=mount('MANAGER',()=>({}),{firms:()=>[{firm_id:'f1',legal_name:'Firm One'}]});one.paint();await one.wait();assert.equal(one.doc.querySelector('[name="firm_id"]'),null,'nothing to choose with one firm');
+});
+test('Approvals shows where reviewed work stands, and who may close it',async()=>{
+ const m=mount('MANAGER',()=>({}));const base=m.ui;m.paint();await m.wait();await m.click('[data-wk-tab="approvals"]');
+ assert.deepEqual([...m.doc.querySelectorAll('[data-wk-stage]')].map(b=>b.dataset.wkStage),['','check','returned','client','closure','closed']);
+ await m.click('[data-wk-stage="closure"]');assert.deepEqual(m.calls.at(-1),{action:'work_review_stage',stage:'closure',firm_id:''});assert.ok(base);
+ await m.click('[data-wk-tab="escalations"]');assert.equal(m.calls.at(-1).action,'work_review_stage','the escalation list loads itself');
 });
