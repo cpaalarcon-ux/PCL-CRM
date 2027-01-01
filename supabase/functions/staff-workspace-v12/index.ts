@@ -92,6 +92,7 @@ import {workspaceAction} from './workspace-actions.ts';
 import {workbookAction} from './workbook-actions.ts';
 import {importControlAction} from './import-control-actions.ts';
 import {exceptionRegisterAction} from './exception-register-actions.ts';
+import {yearControlAction} from './year-control-actions.ts';
 import {suiteRead,suiteAction,setPdfLib,nextNumber} from './suite-actions.ts';
 import {lettersAction,uploadLetterFile,letterUploadAction,verifyLetter,deliverLetter,openLetterLink} from './letters-actions.ts';
 import * as PDFLib from 'pdf-lib';
@@ -1236,6 +1237,7 @@ async function action(id:any,p:any){
   const formDraft=await formDraftAction(tx,a,p);if(formDraft!==undefined)return formDraft;
   const importControl=await importControlAction(tx,a,p,admin.storage.from(BUCKET));if(importControl!==undefined)return importControl;
   const exceptionRegister=await exceptionRegisterAction(tx,a,p);if(exceptionRegister!==undefined)return exceptionRegister;
+  const yearControl=await yearControlAction(tx,a,p);if(yearControl!==undefined)return yearControl;
   const accounting=await accountingAction(tx,a,p);if(accounting!==undefined)return accounting;
   const workbook=await workbookAction(tx,a,p,admin.storage.from(BUCKET));if(workbook!==undefined)return workbook;
   if(p.action==='task_status'){

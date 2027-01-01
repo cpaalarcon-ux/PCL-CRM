@@ -252,7 +252,7 @@ const workCards=`<div class="work-board">
   // The main button follows the open list: New project on Projects, New task on the task lists. The other one is in More.
   const lead=editor(),create=[{label:'New task',data:{'data-v6':'task'}},{label:'New project',data:{'data-v6':'project'}}],[main,other]=tab==='projects'?create.reverse():create;
   return {primary:lead?main:null,
-   more:[...(d().me.category_code!=='INTERN'?[{label:'Months ready for approval',data:{'data-matrix':'open'}},{label:'Exception register',data:{'data-exception':'open'}}]:[]),...(lead?[other,{label:'Monthly work',data:{'data-month-work':''}},{label:'Service templates',data:{'data-svc':'templates'}}]:[]),...(leader()?[{label:'Manage workload',data:{'data-workload':'tasks','data-project':''}}]:[]),...(leader()?[{label:'Archived work',data:{'data-v6':'archive'}}]:[])],moreHtml:packs.button()};
+   more:[...(leader()?[{label:'Year completion register',data:{'data-year-control':'completion'}},{label:'Year readiness register',data:{'data-year-control':'readiness'}}]:[]),...(d().me.category_code!=='INTERN'?[{label:'Months ready for approval',data:{'data-matrix':'open'}},{label:'Exception register',data:{'data-exception':'open'}}]:[]),...(lead?[other,{label:'Monthly work',data:{'data-month-work':''}},{label:'Service templates',data:{'data-svc':'templates'}}]:[]),...(leader()?[{label:'Manage workload',data:{'data-workload':'tasks','data-project':''}}]:[]),...(leader()?[{label:'Archived work',data:{'data-v6':'archive'}}]:[])],moreHtml:packs.button()};
  }
  async function archive(periodId=''){
   const r=await request({action:'work_archive',work_period_id:periodId||undefined});
