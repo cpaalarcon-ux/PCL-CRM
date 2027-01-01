@@ -4,7 +4,7 @@ const {PGlite}=require(require.resolve('@electric-sql/pglite',{paths:[process.en
 const PDFLib=require(path.join(root,'supabase/functions/staff-workspace-v6/node_modules/pdf-lib'));
 const v12='../supabase/functions/staff-workspace-v12/';
 const {suiteAction,setPdfLib}=await import(v12+'suite-actions.ts');
-const {lettersAction,uploadLetterPdf,verifyLetter}=await import(v12+'letters-actions.ts');
+const {lettersAction,uploadLetterFile,verifyLetter}=await import(v12+'letters-actions.ts');
 const {checkFinalPdf}=await import(v12+'pdf-safety.mjs');
 const {readClientActivityPage}=await import(v12+'workspace-read.ts');
 const id=()=>crypto.randomUUID(),SITE='https://nexus.example.com';
@@ -42,7 +42,7 @@ test('official letters from draft to withdrawal',async t=>{
  const row=async l=>(await tx`select * from erp_private.letters where letter_id=${l}`)[0],rev=async l=>String((await row(l)).revision);
  const base=()=>({request_id:id(),firm_id:F,recipient_kind:'Client',client_id:C,project_id:P,subject:'Confidential subject line',purpose:'Document request',body:'Please send the January records.',letter_date:today,signatory_id:actors.Partner.staff_id,confidentiality:'Routine'});
  const step=async(who,action,l,p={})=>call(who,action,{letter_id:l,revision:await rev(l),...p});
- const upload=async(who,l,bytes,over={})=>{const f=new FormData(),v={letter_id:l,revision:await rev(l),signed_on:today,check_reference:'on',check_signature:'on',check_qr:'on',...over};for(const [k,x] of Object.entries(v))if(x!==null)f.set(k,x);f.set('file',new File([bytes],over.name||'signed.pdf'));return as(who,a=>uploadLetterPdf(tx,a,f,storage,'Fictional browser',[]));};
+ const upload=async(who,l,bytes,over={})=>{const f=new FormData(),v={letter_id:l,revision:await rev(l),signed_on:today,check_reference:'on',check_signature:'on',check_qr:'on',...over};for(const [k,x] of Object.entries(v))if(x!==null)f.set(k,x);f.set('file',new File([bytes],over.name||'signed.pdf'));return as(who,a=>uploadLetterFile(tx,a,f,storage,'Fictional browser',[]));};
  const verify=async(l,sha256)=>verifyLetter(tx,{code:(await row(l)).verify_code,sha256},'a'.repeat(64));
  const denied=async(who,l)=>{const before=(await tx`select count(*)::int n from erp_private.audit_events where action='LETTER_ACCESS_DENIED' and record_key=${l}`)[0].n;const r=await call(who,'open',{letter_id:l});assert.match(r.letter_refused,/not available/);assert.equal((await tx`select count(*)::int n from erp_private.audit_events where action='LETTER_ACCESS_DENIED' and record_key=${l}`)[0].n,before+1,'the refused attempt is logged');};
 
@@ -72,20 +72,24 @@ test('official letters from draft to withdrawal',async t=>{
  await assert.rejects(()=>upload('Assistant',L,new Uint8Array(5)),/after the review/);
  await step('Assistant','submit',L,{reviewer_id:actors.Manager.staff_id});
  assert.ok((await tx`select 1 from erp_private.notifications where recipient_id=${actors.Manager.staff_id} and message like ${'%'+one.reference+'%'}`).length);
- await assert.rejects(()=>step('Partner','review',L,{decision:'Approve'}),/cannot be the person who prepared or signs/);await assert.rejects(()=>step('Supervisor','review',L,{decision:'Approve'}),/Manager or Partner reviews/);await assert.rejects(()=>step('Assistant','review',L,{decision:'Approve'}),/cannot be the person/);
+ await assert.rejects(()=>step('Partner','review',L,{decision:'Approve'}),/cannot be the person who prepared or signs/);
+ // A Supervisor who is not on the project cannot open the letter; on the project they see it, but a letter a Partner signs needs a Manager or Partner.
+ assert.match((await step('Supervisor','review',L,{decision:'Approve'})).letter_refused,/not available/);assert.equal((await row(L)).status,'In review');
+ await tx`insert into erp_private.project_assignments(project_id,staff_id,handling_firm_id,role_on_job) values(${P},${actors.Supervisor.staff_id},${F},'SUPERVISOR')`;
+ await assert.rejects(()=>step('Supervisor','review',L,{decision:'Approve'}),/Manager or Partner reviews/);await assert.rejects(()=>step('Assistant','review',L,{decision:'Approve'}),/cannot be the person/);
  await step('Manager','review',L,{decision:'Return',note:'Add the period.'});assert.equal((await row(L)).status,'Draft');
  await step('Assistant','save',L,{...base(),body:'Please send the January records by Friday.'});await step('Assistant','submit',L);await step('Manager','review',L,{decision:'Approve'});
  await assert.rejects(()=>step('Assistant','save',L,base()),/Return the letter to draft/);
 
  // The signed PDF is required, checked, stored and hashed.
- await assert.rejects(()=>step('Partner','issue',L,{confirm:true}),/Upload the final signed PDF/);
+ await assert.rejects(()=>step('Partner','issue',L,{confirm:true,same_text:true}),/Upload the final signed PDF/);
  const signed=await pdf('Signed by the Partner');await assert.rejects(()=>upload('Assistant',L,signed,{check_qr:null}),/by scanning it/);await assert.rejects(()=>upload('Assistant',L,new TextEncoder().encode('not a pdf'),{}),/matching its file extension/);
  assert.equal((await upload('Other',L,signed)).letter_refused!==undefined,true);
  const up=await upload('Assistant',L,signed);assert.equal(up.sha256,await sha(signed));
- await assert.rejects(()=>step('Assistant','issue',L,{confirm:true}),/not authorised to issue/);
+ await assert.rejects(()=>step('Assistant','issue',L,{confirm:true,same_text:true}),/not authorised to issue/);
  const key=(await tx`select object_key from erp_private.letter_files where letter_id=${L}`)[0].object_key,good=files.get(key);files.set(key,await pdf('Swapped'));
- await assert.rejects(()=>step('Partner','issue',L,{confirm:true}),/not the file that was uploaded/);files.set(key,good);
- await step('Partner','issue',L,{confirm:true});
+ await assert.rejects(()=>step('Partner','issue',L,{confirm:true,same_text:true}),/not the file that was uploaded/);files.set(key,good);
+ await step('Partner','issue',L,{confirm:true,same_text:true});
  let r=await row(L);assert.equal(r.status,'Issued');assert.equal(r.issued_sha256,await sha(signed));assert.equal(new Date(r.retention_until).getUTCFullYear(),Number(year)+7);
  await assert.rejects(()=>tx`update erp_private.letters set subject='Tampered' where letter_id=${L}`,/issued and is locked/);await assert.rejects(()=>upload('Manager',L,signed),/has been issued/);
  await assert.rejects(()=>tx`update erp_private.letter_files set sha256=${'0'.repeat(64)} where letter_id=${L}`);await assert.rejects(()=>tx`delete from erp_private.letters where letter_id=${L}`);
@@ -129,7 +133,7 @@ test('official letters from draft to withdrawal',async t=>{
  const v2=await call('Manager','save',{...base(),replaces_id:L,body:'Corrected text.'});assert.equal(v2.reference,one.reference);assert.equal((await row(v2.letter_id)).version,2);await assert.rejects(()=>call('Manager','save',{...base(),replaces_id:L}),/already being prepared/);
  assert.equal((await verify(L)).status,'Issued');
  await step('Manager','submit',v2.letter_id);await assert.rejects(()=>step('Manager','review',v2.letter_id,{decision:'Approve'}),/cannot be the person/);await step('Manager2','review',v2.letter_id,{decision:'Approve'});
- await upload('Manager',v2.letter_id,await pdf('Version 2'));await assert.rejects(()=>step('Manager','issue',v2.letter_id,{confirm:true}),/letter you prepared/);await step('Manager2','issue',v2.letter_id,{confirm:true});
+ await upload('Manager',v2.letter_id,await pdf('Version 2'));await assert.rejects(()=>step('Manager','issue',v2.letter_id,{confirm:true,same_text:true}),/letter you prepared/);await step('Manager2','issue',v2.letter_id,{confirm:true,same_text:true});
  assert.equal((await verify(L)).status,'Superseded');assert.equal((await verify(v2.letter_id)).version,2);assert.equal((await call('Manager','file',{letter_id:L})).sha256,await sha(signed),'the original is retained');
  await assert.rejects(()=>send('Partner',{}),/current can be sent/);
 
@@ -140,7 +144,7 @@ test('official letters from draft to withdrawal',async t=>{
  // Sensitive letters: a Partner issues, or a Manager a Partner has allowed; less is shown publicly. A Partner alone needs a reason, on record.
  const s1=(await call('Partner','save',{...base(),confidentiality:'Sensitive'})).letter_id;
  await assert.rejects(()=>step('Partner','waive_review',s1,{reason:'short'}),/at least 10/);await assert.rejects(()=>step('Manager','waive_review',s1,{reason:'No other person is available.'}),/Only a Partner may proceed/);
- await step('Partner','waive_review',s1,{reason:'No Manager is available today.'});await upload('Partner',s1,await pdf('Sensitive'));await assert.rejects(()=>step('Manager','issue',s1,{confirm:true}),/sensitive or legal/);await step('Partner','issue',s1,{confirm:true});
+ await step('Partner','waive_review',s1,{reason:'No Manager is available today.'});await upload('Partner',s1,await pdf('Sensitive'));await assert.rejects(()=>step('Manager','issue',s1,{confirm:true,same_text:true}),/sensitive or legal/);await step('Partner','issue',s1,{confirm:true,same_text:true});
  pub=await verify(s1);assert.deepEqual(Object.keys(pub).sort(),['firm','issued_on','reference','status','version']);
  assert.equal((await call('Manager','list')).rows.find(x=>x.letter_id===s1).self_reviewed,true,'the register shows that no second person reviewed it');
  assert.equal((await tx`select count(*)::int n from erp_private.audit_events where action='LETTER_SELF_REVIEW' and record_key=${s1}`)[0].n,1);
@@ -148,7 +152,7 @@ test('official letters from draft to withdrawal',async t=>{
 
  // A cancelled reference is not used again.
  await step('Manager','cancel',a1.letter_id,{reason:'Not needed any more.'});await assert.rejects(()=>step('Manager','submit',a1.letter_id),/Only a draft/);
- assert.equal((await verify(a1.letter_id)).status,'Draft');assert.equal((await call('Manager','save',{...base(),request_id:id()})).reference.slice(-5),'00005');
+ assert.equal((await verify(a1.letter_id)).status,'Cancelled','a cancelled registration was never issued');assert.equal((await call('Manager','save',{...base(),request_id:id()})).reference.slice(-5),'00005');
 
  // Directory: per firm, with basis and notice; duplicates are pointed out; another client's name is not revealed.
  const saved={firm_id:F,category:'Bank',organisation:'Saved Bank Ltd',email:'desk@example.com',phone:'+254 711 000 000',client_id:D,source:'Bank letterhead',reuse_purpose:'Bank confirmation requests',lawful_basis:'Legitimate interests',notice_given:'Notice sent by email',notice_on:today,verified_on:today};
@@ -164,4 +168,56 @@ test('official letters from draft to withdrawal',async t=>{
  // Follow-up and the client's activity.
  const act=await as('Manager',()=>readClientActivityPage(tx,{client:C,page:0,communications:true,kyc:false,external:true}));assert.ok(act.rows.some(x=>x.kind==='Letter'));
  const counts=(await call('Partner','list')).counts;assert.equal(counts.drafts>0,true);assert.equal(Number.isInteger(counts.overdue),true);
+
+ {
+ // Prepared in Word: the reviewer reads the draft PDF, and the review belongs to that file.
+ const put=(who,part,v,bytes,name='file.pdf')=>{const f=new FormData();f.set('part',part);for(const [k,x] of Object.entries(v))if(x!==null&&x!==undefined)f.set(k,x);if(bytes)f.set('file',new File([bytes],name));return as(who,a=>uploadLetterFile(tx,a,f,storage,'Fictional browser',[]));};
+ const word=(await call('Assistant','save',{...base(),body:''})).letter_id,draft=async(who,b)=>put(who,'draft',{letter_id:word,revision:await rev(word)},b);
+ await assert.rejects(()=>step('Assistant','submit',word),/Upload the draft PDF, or type the letter text/);
+ assert.match((await draft('Other',await pdf('Draft'))).letter_refused,/not available/);assert.match((await draft('Outside',await pdf('Draft'))).letter_refused,/not available/);await assert.rejects(async()=>draft('Intern',await pdf('Draft')),/not part of your role/);
+ await assert.rejects(()=>draft('Assistant',new TextEncoder().encode('not a pdf')),/PDF|file/);await draft('Assistant',await pdf('Draft one'));
+ const firstDraft=(await row(word)).draft_file_id;assert.match((await call('Assistant','file',{letter_id:word,which:'draft'})).file_name,/draft_for_review/);
+ await step('Assistant','submit',word);await assert.rejects(async()=>draft('Assistant',await pdf('Changed')),/Return the letter to draft/);
+ await assert.rejects(()=>step('Manager','review',word,{decision:'Approve'}),/Open the draft PDF/);await step('Manager','review',word,{decision:'Approve',read_draft:'on'});
+ await assert.rejects(()=>as('Manager',()=>tx`update erp_private.letters set draft_file_id=null where letter_id=${word}`),/Return the letter to draft/);
+ await step('Assistant','return',word);assert.equal((await row(word)).reviewed_by,null,'an amended letter needs a new review');const draftTwo=await pdf('Draft two');await draft('Assistant',draftTwo);assert.notEqual((await row(word)).draft_file_id,firstDraft);
+ await step('Assistant','submit',word);await step('Manager','review',word,{decision:'Approve',read_draft:'on'});
+ await upload('Assistant',word,await pdf('Final',d=>d.addPage()));await assert.rejects(()=>step('Partner','issue',word,{confirm:true}),/same text/);
+ await assert.rejects(()=>step('Partner','issue',word,{confirm:true,same_text:true}),/reviewed draft has 1 page\(s\) and the signed PDF has 2/);
+ await step('Partner','issue',word,{confirm:true,same_text:true,page_note:'The stamped annex was added.'});assert.equal((await row(word)).issued_details.reviewed.draft_sha256,await sha(draftTwo));
+
+ // Delivered outside Nexus, with the proof attached to that sending.
+ const hand={letter_id:word,channel:'Hand delivery',destination:'Fictional reception',sent_on:today,sent_time:'14:30',evidence:'Received by the front desk'};
+ await assert.rejects(()=>call('Manager','dispatch',{...hand,request_id:id(),sent_time:'25:00'}),/hours and minutes/);
+ const before=(await call('Manager','list')).counts.proof,byHand=(await call('Manager','dispatch',{...hand,request_id:id()})).dispatch_id,note=await pdf('Stamped copy'),proof=(who,b=note,name='stamped.pdf')=>put(who,'proof',{letter_id:word,dispatch_id:byHand,note:'Stamped copy'},b,name);
+ const sending=(await call('Manager','open',{letter_id:word})).dispatches[0];assert.equal(sending.proof_missing,true);assert.equal(String(sending.sent_time).slice(0,5),'14:30');assert.equal((await call('Manager','list')).counts.proof,before+1);
+ assert.ok((await call('Manager','list',{view:'proof'})).rows.some(x=>x.letter_id===word));
+ const mark=async()=>call('Manager','dispatch_status',{letter_id:word,dispatch_id:byHand,revision:String((await call('Manager','open',{letter_id:word})).dispatches[0].revision),status:'Delivered',evidence:'Stamped copy'});
+ await assert.rejects(mark,/Attach the proof first/);assert.match((await proof('Outside')).letter_refused,/not available/);assert.match((await proof('Other')).letter_refused,/not available/);await assert.rejects(()=>proof('Manager',new TextEncoder().encode('MZ run me'),'x.exe'));
+ const kept1=await proof('Manager'),kept2=await proof('Manager');assert.equal(kept2.file_id,kept1.file_id,'the same file is stored once');assert.equal(kept2.repeated,true);await mark();
+ const got=await call('Manager','proof',{letter_id:word,file_id:kept1.file_id});assert.equal(got.base64,Buffer.from(note).toString('base64'));assert.match((await call('Outside','proof',{letter_id:word,file_id:kept1.file_id})).letter_refused,/not available/);
+ await assert.rejects(()=>call('Manager','proof',{letter_id:s1,file_id:kept1.file_id}),/not available/,'a file is opened only through its own letter');await assert.rejects(()=>as('Manager',()=>tx`update erp_private.letter_dispatch_files set note='x'`));
+ // An Assistant a Partner allowed to send sees the issued letters they prepared, to record how they went out.
+ await grant('Assistant','Send by other channels');assert.ok((await call('Assistant','open',{letter_id:word})).can.send.includes('Hand delivery'));
+
+ // Filters, the exception lists and the download.
+ assert.ok((await call('Manager','list',{client_id:C,project_id:P,channel:'Hand delivery',from:today,to:today,confidentiality:'Routine',staff_id:actors.Assistant.staff_id})).rows.some(x=>x.letter_id===word&&x.attachment==='Signed PDF'));
+ assert.equal((await call('Manager','list',{client_id:D})).total,0);await assert.rejects(()=>call('Manager','list',{from:later(1),to:today}),/comes before/);
+ const risky=await call('Manager','save',{...base(),subject:'=HYPERLINK("http://x")'});const csv=Buffer.from((await call('Manager','export',{query:'HYPERLINK'})).base64,'base64').toString();assert.equal(csv.trim().split('\r\n').length,2);assert.ok(csv.includes('"\'=HYPERLINK(""http://x"")"'));
+ await assert.rejects(()=>call('Supervisor','export'),/Manager or Partner downloads/);assert.equal((await call('Outside','export')).base64.length<(await call('Manager','export')).base64.length,true);
+ // A registration that stands still, and a sending without proof, remind the person once.
+ const portal=(await call('Manager','dispatch',{...hand,channel:'Regulatory portal',destination:'Fictional portal',evidence:'Submission 12',request_id:id()})).dispatch_id;
+ for(let k=0;k<2;k++)await tx`select erp_private.letter_watch(${later(8)}::date)`;
+ const told=async(who,ref,words)=>(await tx`select count(*)::int n from erp_private.notifications where recipient_id=${actors[who].staff_id} and message like ${'%'+ref+' '+words+'%'}`)[0].n;
+ assert.equal(await told('Manager',risky.reference,'was registered a week ago'),1);assert.equal(await told('Manager',(await row(word)).reference,'has no proof of delivery'),1);assert.ok(portal);
+
+ // Letters from before 2027 keep their own reference and take no number.
+ const old=()=>({request_id:id(),firm_id:F,recipient_kind:'Client',client_id:C,letter_date:'2025-05-02',original_reference:'FLF/12/2025',subject:'Old confirmation',confidentiality:'Routine',disposition:'Sent',original_kept:'Client file, cabinet 2'}),last=async()=>(await tx`select last_value from erp_private.number_sequences where firm_id=${F} and kind='COR' and year=${Number(year)}`)[0].last_value,numbered=await last();
+ const scan=await pdf('Old letter'),h=await put('Manager','history',old(),scan);assert.ok(h.history_id);const twice={...old(),subject:'Old confirmation, second part'};assert.equal((await put('Manager','history',{...twice,original_reference:'FLF/13/2025'})).history_id,(await put('Manager','history',{...twice,original_reference:'FLF/13/2025'})).history_id);
+ await assert.rejects(()=>put('Manager','history',old()),/already recorded/);await assert.rejects(()=>put('Manager','history',{...old(),confirm_duplicate:'on'}),/already recorded for this firm/,'the same reference and date is the same letter');await assert.rejects(()=>put('Manager','history',{...old(),original_reference:'FLF/99/2025',subject:'Other'},scan),/already stored/);
+ await assert.rejects(()=>put('Manager','history',{...old(),letter_date:'2027-01-01'}),/before 1 January 2027/);await assert.rejects(()=>put('Manager','history',{...old(),subject:'Another',letter_date:'2026-05-02',original_reference:'LTRA/COR/2026/09999'}),/Nexus can still give this number/);
+ for(const who of ['Supervisor','Assistant'])await assert.rejects(()=>put(who,'history',{...old(),original_reference:'X1',subject:'Other'}),/Manager or Partner/);await assert.rejects(()=>call('Assistant','history_list'),/Supervisors, Managers/);
+ assert.equal((await call('Outside','history_list')).total,0);assert.equal((await call('Manager','history_list',{query:'flf/12'})).total,1);assert.equal((await call('Manager','history_file',{history_id:h.history_id})).base64,Buffer.from(scan).toString('base64'));await assert.rejects(()=>call('Outside','history_file',{history_id:h.history_id}),/not available/);
+ assert.equal((await call('Manager','list',{query:'Old confirmation'})).earlier,2);await call('Manager','history_remove',{history_id:h.history_id,revision:'1',reason:'Recorded twice by mistake.'});assert.ok((await put('Manager','history',old(),scan)).history_id);assert.equal(await last(),numbered);
+ }
 });

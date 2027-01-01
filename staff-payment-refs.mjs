@@ -1,7 +1,7 @@
 // Finance & Billing > Payment references: every payment brought from the previous system, its Odoo reference and its Nexus reference.
 // Staff number payments in bulk from an Excel file. The server checks each line and gives the numbers. A payment itself is never changed.
 // Clients are told only when a person chooses them and a date here.
-import {listFrame} from './staff-section-front.mjs?v=20261229-refs';
+import {listFrame} from './staff-section-front.mjs?v=20261229-refs&tp=1';
 export const REFS_TAB='Payment references';
 const SHOW=['All','Not numbered','Numbered'],TOLD={Scheduled:'Client will be told',Sending:'Being sent',Sent:'Client told',Failed:'Not sent'};
 export function createPaymentRefsUI({ctx,financeForm,button,val,money,table,area,check,badge,fact,recordHead,workflow,saveFile,sendTools,changed}){

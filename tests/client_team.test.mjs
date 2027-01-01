@@ -25,7 +25,9 @@ test("client team: several people per client, workstream owners, MLROs, project 
 
  // Only a Manager or Partner names the team; staff who cannot see the client cannot read it.
  for(const role of ['ASSISTANT','INTERN'])await assert.rejects(ax(role,{action:'client_team_read',client_id:C}),/unavailable/);
- await ax('SUPERVISOR',{action:'client_team_read',client_id:C}); // a Supervisor sees every project in the firm, so reads the team; editing stays with Managers and Partners (next line)
+ await assert.rejects(ax('SUPERVISOR',{action:'client_team_read',client_id:C}),/unavailable/); // not on any of the client's projects
+ await tx`insert into erp_private.project_assignments(project_id,staff_id,handling_firm_id,role_on_job) values(${P1},${S},${F},'SUPERVISOR')`;
+ await ax('SUPERVISOR',{action:'client_team_read',client_id:C}); // a Supervisor on one of the client's projects reads the team; editing stays with Managers and Partners (next line)
  await assert.rejects(ax('SUPERVISOR',{action:'client_team_add',client_id:C,staff_id:A,role:'PREPARER'}),/unavailable|Manager or Partner/);
  const empty=await ax('MANAGER',{action:'client_team_read',client_id:C});assert.equal(empty.can_edit,true);assert.deepEqual(empty.members,[]);assert.equal(empty.workstreams.length,6);
  assert.ok(empty.candidates.find(c=>c.staff_id===M2&&c.is_mlro===true),'the MLRO right is shown');assert.ok(!empty.candidates.find(c=>c.staff_id===OUT),'a person who works in no firm of the manager is not offered');
@@ -65,7 +67,7 @@ test("client team: several people per client, workstream owners, MLROs, project 
  assert.deepEqual((await tx`select k,erp_private.team_workstream(k) w from unnest(array['weekly-sales','weekly-purchases','weekly-bank','monthly-payroll','monthly-paye','monthly-nssf','monthly-vat','monthly-tot','monthly-mri','annual-compile','weekly-review','monthly-review','weekly-mapping']) k`).map(r=>r.k+'='+(r.w||'')),['weekly-sales=SALES','weekly-purchases=PURCHASES','weekly-bank=BANK','monthly-payroll=PAYROLL','monthly-paye=PAYROLL','monthly-nssf=PAYROLL','monthly-vat=VAT','monthly-tot=VAT','monthly-mri=INCOME_TAX','annual-compile=INCOME_TAX','weekly-review=','monthly-review=','weekly-mapping=']);
  assert.equal(await owner(P1,k6),'manager','an unmapped task is untouched');
  // The owners were added to the project so the task is theirs to open.
- const onP1=(await tx`select s.login_id from erp_private.project_assignments a join erp_private.staff_members s using(staff_id) where a.project_id=${P1} and a.deleted_at is null`).map(r=>r.login_id).sort();assert.deepEqual(onP1,['assistant','assistant2','assistant3','manager']);
+ const onP1=(await tx`select s.login_id from erp_private.project_assignments a join erp_private.staff_members s using(staff_id) where a.project_id=${P1} and a.deleted_at is null`).map(r=>r.login_id).sort();assert.deepEqual(onP1,['assistant','assistant2','assistant3','manager','supervisor']);
  // A task someone creates by hand has no template key and is never rerouted.
  await tx`insert into erp_private.tasks(project_id,assigned_to,task_name,due_at) values(${P1},${M},'Fictional manual task',now()+interval '3 days')`;assert.equal((await tx`select s.login_id from erp_private.tasks t join erp_private.staff_members s on s.staff_id=t.assigned_to where t.task_name='Fictional manual task'`)[0].login_id,'manager');
 

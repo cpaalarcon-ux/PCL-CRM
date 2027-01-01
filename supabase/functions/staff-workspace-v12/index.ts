@@ -96,7 +96,7 @@ import {importControlAction} from './import-control-actions.ts';
 import {exceptionRegisterAction} from './exception-register-actions.ts';
 import {today,suiteRead,suiteAction,setPdfLib,nextNumber} from './suite-actions.ts';
 import {yearControlAction} from './year-control-actions.ts';
-import {lettersAction,uploadLetterPdf,verifyLetter,deliverLetter,openLetterLink} from './letters-actions.ts';
+import {lettersAction,uploadLetterFile,letterUploadAction,verifyLetter,deliverLetter,openLetterLink} from './letters-actions.ts';
 import * as PDFLib from 'pdf-lib';
 setPdfLib(PDFLib);
 setPhysicalPdfLib(PDFLib);
@@ -190,6 +190,8 @@ import {priorBillingAction,priorBillingStage} from './prior-billing-actions.ts';
 import {paymentRefAction,paymentRefUpload} from './payment-ref-actions.ts';
 import {clientMailConfig,sendDueNotices} from './client-mail.mjs';
 import {pettyCashAction,custodianMayUse} from './petty-cash-actions.ts';
+import {budgetAction} from './budget-actions.ts';
+import {productivityAction} from './productivity-actions.ts';
 import {kycEvidenceBatchStage} from './kyc-evidence-batch-actions.ts';
 import {kycProfileBatchStage} from './kyc-profile-batch-actions.ts';
 import {creditBatchStage} from './credit-batch-actions.ts';
@@ -203,6 +205,7 @@ import {salesEntryAction} from './sales-entry-actions.ts';
 import {noActivityAction} from './no-activity-actions.ts';
 import {catchUpAction} from './catch-up-actions.ts';
 import {prefilingAction} from './prefiling-actions.ts';
+import {taxPlanAction} from './tax-plan-actions.ts';
 import {kraLedgerAction} from './kra-ledger-actions.ts';
 import {monthVatAction} from './month-vat-actions.ts';
 import {etimsWeekAction} from './etims-week-actions.ts';
@@ -1086,6 +1089,7 @@ async function action(id:any,p:any){
   const noActivity=await noActivityAction(tx,a,p);if(noActivity!==undefined)return noActivity;
   const catchUp=await catchUpAction(tx,a,p,String(p.action).startsWith('catch_up_')?await loadActorRights():[]);if(catchUp!==undefined)return catchUp;
   const prefiling=await prefilingAction(tx,a,p,admin.storage.from(BUCKET),()=>PDFLib);if(prefiling!==undefined)return prefiling;
+  const taxPlan=await taxPlanAction(tx,a,p);if(taxPlan!==undefined)return taxPlan;
   const kraLedger=await kraLedgerAction(tx,a,p,admin.storage.from(BUCKET),()=>PDFLib);if(kraLedger!==undefined)return kraLedger;
   const monthVat=await monthVatAction(tx,a,p,admin.storage.from(BUCKET),p.action==='month_vat_read'||p.action==='month_vat_confirm'?await loadActorRights():[]);if(monthVat!==undefined)return monthVat;
   const etimsWeek=await etimsWeekAction(tx,a,p,admin.storage.from(BUCKET));if(etimsWeek!==undefined)return etimsWeek;
@@ -1141,6 +1145,8 @@ async function action(id:any,p:any){
   const prior=await priorBillingAction(tx,a,p);if(prior!==undefined)return prior;
   const refs=await paymentRefAction(tx,a,p,{sending:!!CLIENT_MAIL});if(refs!==undefined)return refs;
   const petty=await pettyCashAction(tx,a,p);if(petty!==undefined)return petty;
+  const budget=await budgetAction(tx,a,p);if(budget!==undefined)return budget;
+  const productivity=await productivityAction(tx,a,p);if(productivity!==undefined)return productivity;
   const suite=await suiteAction(tx,a,p);if(suite!==undefined)return suite;
   const dueDate=await dueDateAction(tx,a,p);if(dueDate!==undefined)return dueDate;
   const taxManager=await taxManagerAction(tx,a,p);if(taxManager!==undefined)return taxManager; // before taxAction, which owns the tax_ prefix
@@ -1419,7 +1425,7 @@ Deno.serve(async(req:Request)=>{
    if(req.headers.get('x-erp-upload-kind')==='official_letter'){
     const form=await req.formData(),kept:string[]=[];await bucket();
     try{
-     const result:any=await scoped(id,async(tx,a)=>{await requireStaffArea(tx,a,'communications');await requireActionRight(tx,a,{action:'correspondence_upload'});return uploadLetterPdf(tx,a,form,admin.storage.from(BUCKET),req.headers.get('user-agent')||'',kept);});
+     const result:any=await scoped(id,async(tx,a)=>{await requireStaffArea(tx,a,'communications');await requireActionRight(tx,a,{action:letterUploadAction(form)});return uploadLetterFile(tx,a,form,admin.storage.from(BUCKET),req.headers.get('user-agent')||'',kept);});
      if(result.letter_refused)fail(403,result.letter_refused);
      return new Response(JSON.stringify(result),{headers});
     }catch(e){if(kept.length)await admin.storage.from(BUCKET).remove(kept);throw e;}

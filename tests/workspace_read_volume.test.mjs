@@ -36,6 +36,7 @@ create table erp_private.staff_members(staff_id text,staff_identifier text,login
 create table erp_private.staff_area_restrictions(staff_id text,area_code text);
 create table erp_private.staff_right_restrictions(staff_id text,right_code text);
 create table erp_private.petty_cash_floats(float_id text,custodian_id text,status text);
+create function erp_private.petty_cash_holder() returns boolean language sql stable as $$ select false $$;
 create table erp_private.staff_firm_access(staff_id text,firm_id text,scope text,deleted_at timestamptz);
 create table erp_private.tasks(task_id text primary key,project_id text,assigned_to text,task_name text,description text,due_at timestamptz,status text,blocked_reason text,revision int,requires_document boolean,period_start date,period_end date,template_key text,filing_date date,task_type_id text,iso_week_year int,iso_week_number int,deleted_at timestamptz,work_seconds int not null default 0,work_started_at timestamptz);
 create function erp_private.task_work_seconds(p_task text) returns integer language sql stable set search_path to '' as $$

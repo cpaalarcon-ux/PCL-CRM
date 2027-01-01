@@ -19,7 +19,7 @@ test('iTax check: recorded by staff on the client, reference or PDF as evidence,
  await tx`insert into erp_private.clients(client_id,company_name,owner_staff_id) values(${OTHER},'Fictional Other Client Ltd',${actors.PARTNER.staff_id})`;
  for(const c of [C,OTHER])await tx`insert into erp_private.client_firm_links(client_id,firm_id) values(${c},${F})`;
  const P=id();await tx`insert into erp_private.projects(project_id,client_id,handling_firm_id,project_name,service_code,owner_staff_id) values(${P},${C},${F},'Fictional tax compliance','TAX-COMP',${actors.PARTNER.staff_id})`;
- await tx`insert into erp_private.project_assignments(project_id,staff_id,handling_firm_id,role_on_job) values(${P},${actors.ASSISTANT.staff_id},${F},'ASSISTANT')`;
+ await tx`insert into erp_private.project_assignments(project_id,staff_id,handling_firm_id,role_on_job) values(${P},${actors.ASSISTANT.staff_id},${F},'ASSISTANT'),(${P},${actors.SUPERVISOR.staff_id},${F},'SUPERVISOR')`;
  for(const [d,c] of [[DOC,C],[OTHER_DOC,OTHER]])await tx`insert into erp_private.documents(document_id,client_id,handling_firm_id,category,file_name,object_key,file_size_bytes,sha256,mime_type,uploaded_by) values(${d},${c},${F},'Tax Returns','itax-ledger.pdf',${'qa/'+d},100,${'e'.repeat(64)},'application/pdf',${actors.PARTNER.staff_id})`;
  tx.array=x=>'{'+x.map(v=>'"'+String(v).replace(/"/g,'\\"')+'"').join(',')+'}';
  const {itaxCheckAction}=await import('../supabase/functions/staff-workspace-v12/itax-check-actions.ts');
