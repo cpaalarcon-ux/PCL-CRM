@@ -6,7 +6,7 @@ import {createStaffSession,watchStaffActivity} from './staff-session.mjs?v=20261
 import {createAttendancePrompt} from './staff-attendance-prompt.mjs?v=1';
 import {pettyCashOnly,PETTY_CASH_PAGE} from './staff-petty-access.mjs?v=1';
 import {topMenuHtml,staffNumberHtml,paintTopMenu,bindTopMenu,closeTopMenu} from './staff-top-menu.mjs';
-import {NESTED_UNDER,nestedLink,WORKSPACE_AREAS,roleCanOpenAreaView,SIDEBAR_SECTIONS,GROUP_COMPLIANCE,AREA_NAMES,moduleLinks,readOpen,writeOpen,toolPageFor,toolPageHash} from './staff-nav.mjs?v=20261211-people-v1&codes=1';
+import {NESTED_UNDER,nestedLink,WORKSPACE_AREAS,roleCanOpenAreaView,SIDEBAR_SECTIONS,GROUP_COMPLIANCE,AREA_NAMES,moduleLinks,readOpen,writeOpen,toolPageFor,toolPageHash} from './staff-nav.mjs?v=20261211-people-v1&codes=1&tp=1';
 import {clearWorkspaceTiming,recordAreaOpening,recordWorkspaceTiming} from './staff-workspace-timing.mjs?v=20261125-v2';
 
 const $=selector=>document.querySelector(selector);

@@ -92,8 +92,9 @@ import {workspaceAction} from './workspace-actions.ts';
 import {workbookAction} from './workbook-actions.ts';
 import {importControlAction} from './import-control-actions.ts';
 import {exceptionRegisterAction} from './exception-register-actions.ts';
+import {yearControlAction} from './year-control-actions.ts';
 import {suiteRead,suiteAction,setPdfLib,nextNumber} from './suite-actions.ts';
-import {lettersAction,uploadLetterPdf,verifyLetter,deliverLetter,openLetterLink} from './letters-actions.ts';
+import {lettersAction,uploadLetterFile,letterUploadAction,verifyLetter,deliverLetter,openLetterLink} from './letters-actions.ts';
 import * as PDFLib from 'pdf-lib';
 setPdfLib(PDFLib);
 setPhysicalPdfLib(PDFLib);
@@ -202,11 +203,13 @@ import {salesEntryAction} from './sales-entry-actions.ts';
 import {noActivityAction} from './no-activity-actions.ts';
 import {catchUpAction} from './catch-up-actions.ts';
 import {prefilingAction} from './prefiling-actions.ts';
+import {taxPlanAction} from './tax-plan-actions.ts';
 import {kraLedgerAction} from './kra-ledger-actions.ts';
 import {monthVatAction} from './month-vat-actions.ts';
 import {etimsWeekAction} from './etims-week-actions.ts';
 import {clientSetupPipelineAction} from './client-setup-pipeline-actions.ts';
 import {handlingFirmIds,readClientEntry} from './client-entry.ts';
+import {heldAfterRoleChange,heldWorkAction} from './held-work-actions.ts';
 import {policiesRead,policyAction,requireAssistantEntryAuthorised} from './policy-actions.ts';
 
 const url=Deno.env.get('SUPABASE_URL')!;
@@ -1077,6 +1080,7 @@ async function action(id:any,p:any){
   const noActivity=await noActivityAction(tx,a,p);if(noActivity!==undefined)return noActivity;
   const catchUp=await catchUpAction(tx,a,p,String(p.action).startsWith('catch_up_')?await loadActorRights():[]);if(catchUp!==undefined)return catchUp;
   const prefiling=await prefilingAction(tx,a,p,admin.storage.from(BUCKET),()=>PDFLib);if(prefiling!==undefined)return prefiling;
+  const taxPlan=await taxPlanAction(tx,a,p);if(taxPlan!==undefined)return taxPlan;
   const kraLedger=await kraLedgerAction(tx,a,p,admin.storage.from(BUCKET),()=>PDFLib);if(kraLedger!==undefined)return kraLedger;
   const monthVat=await monthVatAction(tx,a,p,admin.storage.from(BUCKET),p.action==='month_vat_read'||p.action==='month_vat_confirm'?await loadActorRights():[]);if(monthVat!==undefined)return monthVat;
   const etimsWeek=await etimsWeekAction(tx,a,p,admin.storage.from(BUCKET));if(etimsWeek!==undefined)return etimsWeek;
@@ -1085,6 +1089,7 @@ async function action(id:any,p:any){
   const work=await workAction(tx,a,p);if(work!==undefined)return work;
   const projectRegister=await projectRegisterAction(tx,a,p);if(projectRegister!==undefined)return projectRegister;
   const workload=await workloadAction(tx,a,p);if(workload!==undefined)return workload;
+  const held=await heldWorkAction(tx,a,p);if(held!==undefined)return held;
   const vault=await clientVaultAction(tx,a,p);if(vault!==undefined)return vault;
   const policy=await policyAction(tx,a,p);if(policy!==undefined)return policy;
   const rights=await staffRightsAction(tx,a,p);if(rights!==undefined)return rights;
@@ -1238,6 +1243,7 @@ async function action(id:any,p:any){
   const formDraft=await formDraftAction(tx,a,p);if(formDraft!==undefined)return formDraft;
   const importControl=await importControlAction(tx,a,p,admin.storage.from(BUCKET));if(importControl!==undefined)return importControl;
   const exceptionRegister=await exceptionRegisterAction(tx,a,p);if(exceptionRegister!==undefined)return exceptionRegister;
+  const yearControl=await yearControlAction(tx,a,p);if(yearControl!==undefined)return yearControl;
   const accounting=await accountingAction(tx,a,p);if(accounting!==undefined)return accounting;
   const workbook=await workbookAction(tx,a,p,admin.storage.from(BUCKET));if(workbook!==undefined)return workbook;
   if(p.action==='task_status'){
@@ -1364,7 +1370,7 @@ async function action(id:any,p:any){
     const [g]=await tx`select erp_private.staff_right_grant(${sid}::uuid,'MLRO',${text(p.mlro_reason,1000,false)},${/^\d{4}-\d{2}-\d{2}$/.test(String(p.mlro_expires_on||''))?String(p.mlro_expires_on):fail(400,'Choose the MLRO end date.')}::date) as grant_id`;
     mlro={appointed:true,grant_id:g.grant_id};
    }
-   return {ok:true,staff_id:sid,mlro};
+   return {ok:true,staff_id:sid,mlro,held_work:await heldAfterRoleChange(tx,a,old,values.category_code)};
   }
   if(p.action==='staff_disable'){
    const sid=uuid(p.staff_id);if(sid===a.staff_id)deny();const target=one(await tx`select category_code from erp_private.staff_members where staff_id=${sid}`);
@@ -1410,7 +1416,7 @@ Deno.serve(async(req:Request)=>{
    if(req.headers.get('x-erp-upload-kind')==='official_letter'){
     const form=await req.formData(),kept:string[]=[];await bucket();
     try{
-     const result:any=await scoped(id,async(tx,a)=>{await requireStaffArea(tx,a,'communications');await requireActionRight(tx,a,{action:'correspondence_upload'});return uploadLetterPdf(tx,a,form,admin.storage.from(BUCKET),req.headers.get('user-agent')||'',kept);});
+     const result:any=await scoped(id,async(tx,a)=>{await requireStaffArea(tx,a,'communications');await requireActionRight(tx,a,{action:letterUploadAction(form)});return uploadLetterFile(tx,a,form,admin.storage.from(BUCKET),req.headers.get('user-agent')||'',kept);});
      if(result.letter_refused)fail(403,result.letter_refused);
      return new Response(JSON.stringify(result),{headers});
     }catch(e){if(kept.length)await admin.storage.from(BUCKET).remove(kept);throw e;}

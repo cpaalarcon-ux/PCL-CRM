@@ -1,6 +1,6 @@
 // Smart Back: where a detail screen was opened from, and the list state to put back when the person returns.
 // A returnTo value is only ever one of this app's own in-page routes; anything else is dropped, so it can never send a person to another site.
-import {readToolPage,TOOL_PAGES} from './staff-nav.mjs?v=20261211-people-v1&codes=1';
+import {readToolPage,TOOL_PAGES} from './staff-nav.mjs?v=20261211-people-v1&codes=1&tp=1';
 const VIEW=/^[a-z][a-z_]{1,29}$/,ID=/^[A-Za-z0-9_-]{1,64}$/,TAB=/^[A-Za-z0-9 &\/-]{1,60}$/;
 export function safeReturnHash(raw){
  const text=String(raw||'').trim().replace(/^#/,'');

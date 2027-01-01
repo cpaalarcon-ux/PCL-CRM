@@ -4,19 +4,19 @@ import {reviewTabsHtml,bindReviewTabs,rowBarHtml} from './staff-review-tabs.mjs?
 import {sectionForSuiteAction} from './staff-section-data.mjs';
 import {createFollowupsUI} from './staff-communication-followups.mjs?v=5';
 import {staffNamesView,canSeeStaffNames} from './staff-names-list.mjs';
-import {AREA_NAMES as NAV_NAMES} from './staff-nav.mjs?v=20261211-people-v1&codes=1';
+import {AREA_NAMES as NAV_NAMES} from './staff-nav.mjs?v=20261211-people-v1&codes=1&tp=1';
 import {workspaceRecordMatches} from './staff-workspace-navigation.mjs?v=20261125-v1&tax=1';
-import {canUseAction} from './staff-action-rights.mjs?v=20261227-followup&vat=2&taxrecon=1&typed=1&letters=2&social=2&refs=1&petty=1&pf=1&kl=1';
+import {canUseAction} from './staff-action-rights.mjs?v=20261227-followup&vat=2&taxrecon=1&typed=1&letters=2&social=2&refs=1&petty=1&pf=1&kl=1&tp=1';
 import {formatDay} from './invoice-narration.mjs?v=20261107-annualpack-v3';
 import {createInvoiceForm} from './staff-invoice-form.mjs?v=20261227-copy';
-import {createClientAccountsUI,METHODS as PAYMENT_METHODS} from './staff-client-accounts.mjs?v=20261229-refs';
-import {siblingTabs,listFrame,listLabel} from './staff-section-front.mjs?v=20261229-refs';
-import {createBillingOfficeUI,OFFICE_TABS} from './staff-billing-office.mjs?v=20261229-refs';
+import {createClientAccountsUI,METHODS as PAYMENT_METHODS} from './staff-client-accounts.mjs?v=20261229-refs&tp=1';
+import {siblingTabs,listFrame,listLabel} from './staff-section-front.mjs?v=20261229-refs&tp=1';
+import {createBillingOfficeUI,OFFICE_TABS} from './staff-billing-office.mjs?v=20261229-refs&tp=1';
 import {pettyCashOnly} from './staff-petty-access.mjs?v=1';
 import {createPettyCashUI} from './staff-petty-cash.mjs?v=2';
 import {createProjectBudgetUI} from './staff-project-budget.mjs?v=1';
 import {createProductivityUI} from './staff-productivity.mjs?v=1';
-import {createPaymentRefsUI,REFS_TAB} from './staff-payment-refs.mjs?v=1';
+import {createPaymentRefsUI,REFS_TAB} from './staff-payment-refs.mjs?v=1&tp=1';
 import {exceptionsNotice} from './staff-client-choices.mjs?v=20261116-choices-v1';
 import {configureLinksHtml} from './staff-configure-links.mjs?v=20261117-links-v1';
 import {sourceChecklistPanel} from './staff-source-checklist.mjs?v=20261111-srcchk-v1';
@@ -28,8 +28,8 @@ import {createAupUI,AUP_SERVICES} from './staff-aup.mjs?v=20261110-taxrole-v3';
 import {letterStatus,defaultMode,letterPanelHtml} from './staff-letter-panel.mjs?v=20261224-letter-v1';
 import {pageFrame} from './staff-page-frame.mjs?v=20261227-r3';
 import {createKraUI} from './staff-kra.mjs?v=20261111-kraprog-v1&review=20261122-v1&calm=1&page=1';
-import {createIncomingUI} from './staff-incoming.mjs?v=20261110-taxrole-v3&letters=1&social=2';
-import {createComplianceUI} from './staff-compliance.mjs?v=20261121-comply-v1&groups=1';
+import {createIncomingUI} from './staff-incoming.mjs?v=20261110-taxrole-v3&letters=1&social=2&tp=1';
+import {createComplianceUI} from './staff-compliance.mjs?v=20261121-comply-v1&groups=1&tp=1';
 import {createDeadlineUI} from './staff-deadlines.mjs?v=20261112-resources-v1&groups=1';
 import {createSettingsHubUI} from './staff-settings-hub.mjs?v=20261117-actions-v1&review=20261227-v1&groups=1';
 import {createStarterConfirmUI} from './staff-starter-confirm.mjs?v=20261112-resources-v1&groups=1';
@@ -37,7 +37,7 @@ import {createRoutingMapUI} from './staff-routing-map.mjs?v=20261119-alias-v1&fi
 import {createTemplateLibraryUI} from './staff-template-library.mjs?v=20261116-library-v1&groups=1';
 import {createExportProfilesUI} from './staff-export-profiles.mjs?v=20261116-profiles-v1&groups=1';
 import {createEligibilityUI} from './staff-eligibility.mjs?v=20261116-elig-v1&groups=1';
-import {createToolsUI,calendarDays} from './staff-tools.mjs?v=20261116-tools-v1&srch=2&groups=1';
+import {createToolsUI,calendarDays} from './staff-tools.mjs?v=20261116-tools-v1&srch=2&groups=1&tp=1';
 import {createRolloverUI} from './staff-rollover.mjs?v=20261116-roll-v1';
 import {createTaxRolesUI} from './staff-tax-roles.mjs?v=20261227-leads-v1&groups=1';
 import {settingsCard} from './staff-settings-cards.mjs?v=20261112-resources-v1&groups=1';
@@ -48,8 +48,9 @@ import {createStatementReviewUI} from './staff-statement-review.mjs?v=20261118-a
 import {createReadinessUI} from './staff-settings-readiness.mjs';
 import {createOwnerMatrixUI} from './staff-owner-matrix.mjs?v=20261117-actions-v1';
 import {createMyApprovalsUI} from './staff-my-approvals.mjs?v=20261118-approval-board-v1&tax=20261125-v1&rev=20261119-nav&bf=20261210-starter-proposals&review=20261122-v1&bulk=20261122-v1&groups=1';
-import {createResourcesUI} from './staff-resources.mjs?v=20261214-codes-v1&item-search=1&template=2&guides=3&groups=1';
-import {createInternalCodesUI} from './staff-internal-codes.mjs?v=20261214-v1';
+import {createResourcesUI} from './staff-resources.mjs?v=20261214-codes-v1&item-search=1&template=2&guides=3&groups=1&tp=1';
+import {createInternalCodesUI} from './staff-internal-codes.mjs?v=20261214-v1&tp=1';
+import {createTaxPlanUI} from './staff-tax-plan.mjs?v=20270420-v1&tp=1';
 import {SELF_APPROVAL_WARNING} from './staff-self-approval.mjs?v=20261215-v1';
 import {createDueBacklogUI} from './staff-due-backlog.mjs?v=20261112-resources-v1&groups=1';
 import {createCreditUI,snapshotsView} from './staff-credits.mjs?v=20261116-whtvat-v1&cn=20261229';
@@ -75,7 +76,7 @@ const suitePermissions={
  budget:'budget_save','budget-open':'budget_read','budget-revise':'budget_save','budget-standard':'budget_standard_set','budget-waive':'budget_waive','fee-task':'fee_task_read','staff-rate':'staff_rate_add',wip:'wip_report',statement:'statement','prior-billing':'prior_billing_batches','prior-client':'prior_billing_client','task-billing':'billing_by_task',
  'letter-new':'correspondence_save','communication-new':'communication_save','communication-edit':{action:'communication_save',communication_id:true},
  'communication-view':'communication_resolve','communication-qr':'communication_qr','letter-pdf':'communication_letter_pdf',
- 'olt-new':'correspondence_save','olt-edit':{action:'correspondence_save',letter_id:true},'olt-replace':'correspondence_save','olt-open':'correspondence_open','olt-file':'correspondence_file','olt-draft':'correspondence_draft_pdf','olt-directory':'correspondence_contacts',
+ 'olt-new':'correspondence_save','olt-edit':{action:'correspondence_save',letter_id:true},'olt-replace':'correspondence_save','olt-open':'correspondence_open','olt-file':'correspondence_file','olt-draft':'correspondence_draft_pdf','olt-draft-upload':'correspondence_draft_upload','olt-draft-file':'correspondence_file','olt-proof':'correspondence_proof_upload','olt-proof-file':'correspondence_proof','olt-export':'correspondence_export','olt-history':'correspondence_history_list','olt-history-add':'correspondence_history_save','olt-history-remove':'correspondence_history_remove','olt-history-file':'correspondence_history_file','olt-for-client':'correspondence_list','olt-for-project':'correspondence_list','olt-new-for':'correspondence_save','olt-directory':'correspondence_contacts',
  'olt-submit':'correspondence_submit','olt-return':'correspondence_return','olt-cancel':'correspondence_cancel','olt-response':'correspondence_response','olt-review':'correspondence_review','olt-waive':'correspondence_waive_review','olt-upload':'correspondence_upload','olt-issue':'correspondence_issue',
  'olt-withdraw':'correspondence_withdraw','olt-hold':'correspondence_hold','olt-send':'correspondence_dispatch','olt-delivery':'correspondence_dispatch_status','olt-link-close':'correspondence_link_close','olt-monitor':'correspondence_monitor','olt-channels':'correspondence_channels','olt-channel':'correspondence_channel_save','olt-certificate':'correspondence_certificate','olt-contact':'correspondence_contact_save','olt-contact-check':'correspondence_contact_check','olt-contact-archive':'correspondence_contact_archive','olt-consent':'correspondence_consent',
  'olt-permissions':'correspondence_permissions','olt-permission-add':'correspondence_permission_add','olt-permission-end':'correspondence_permission_end','olt-signatory':'correspondence_settings_save',
@@ -83,7 +84,7 @@ const suitePermissions={
  'fpay-open':'firm_pay_home','fpay-my-slip':'firm_pay_own_slip','fpay-my-slip-pdf':'firm_pay_own_slip','fpay-my-p9':'firm_pay_own_p9','fpay-my-fee':'firm_pay_own_fee','fpay-my-cert':'firm_pay_own_file','fpay-file':'firm_pay_file','fpay-person-new':'firm_pay_person_save','fpay-person-edit':'firm_pay_person_save','fpay-person-approve':'firm_pay_person_approve','fpay-rate-new':'firm_pay_rate_propose','fpay-rate-yes':'firm_pay_rate_decide','fpay-rate-no':'firm_pay_rate_decide','fpay-run-new':'firm_pay_run_start','fpay-run-amend':'firm_pay_run_start','fpay-line':'firm_pay_run','fpay-line-edit':'firm_pay_run_save','fpay-line-pdf':'firm_pay_slip','fpay-run-send':'firm_pay_run_submit','fpay-run-cancel':'firm_pay_run_cancel','fpay-run-check':'firm_pay_run_check','fpay-run-approve':'firm_pay_run_approve','fpay-run-return':'firm_pay_run_return','fpay-run-paid':'firm_pay_run_paid','fpay-run-journal':'firm_pay_run_journal','fpay-return-file':'firm_pay_return_file','fpay-filed':'firm_pay_return_record','fpay-taxpaid':'firm_pay_return_record','fpay-p9-check':'firm_pay_p9_prepare','fpay-p9-send':'firm_pay_p9_submit','fpay-p9-release':'firm_pay_p9_decide','fpay-p9-return':'firm_pay_p9_decide','fpay-p9-card':'firm_pay_p9_card','fpay-grant':'firm_pay_grant','fpay-grant-end':'firm_pay_grant_end','fpay-con-new':'firm_pay_consultant_save','fpay-con-edit':'firm_pay_consultant_save','fpay-con-file':'firm_pay_file_upload','fpay-con-approve':'firm_pay_consultant_approve','fpay-con-end':'firm_pay_consultant_end','fpay-claim-new':'firm_pay_claim_save','fpay-claim-edit':'firm_pay_claim_save','fpay-claim-invoice':'firm_pay_file_upload','fpay-claim-proof':'firm_pay_file_upload','fpay-claim-certfile':'firm_pay_file_upload','fpay-claim-confirm':'firm_pay_claim_confirmation','fpay-claim-send':'firm_pay_claim_step','fpay-claim-check':'firm_pay_claim_step','fpay-claim-approve':'firm_pay_claim_step','fpay-claim-return':'firm_pay_claim_step','fpay-claim-cancel':'firm_pay_claim_step','fpay-claim-paid':'firm_pay_claim_record','fpay-claim-posted':'firm_pay_claim_record','fpay-claim-tax':'firm_pay_claim_record','fpay-claim-cert':'firm_pay_claim_record',
  'contact-new':'contact_save','contact-edit':'contact_save','contacts-open':'contact_index_list','ctc-archive':'contact_index_archive','ctc-restore':'contact_index_restore','ctc-decide':'contact_index_decide','ctc-letter':'correspondence_save',
  'plg-new':'party_log_save','plg-edit':'party_log_save','plg-lead':'party_log_list','plg-letter':'correspondence_save','owner-new':'owner_add','owner-pin-edit':'owner_pin_amend',
- 'internal-codes-open':'internal_code_list',
+ 'internal-codes-open':'internal_code_list','tax-plan-open':'tax_plan_list','tax-plan-client':'tax_plan_read',
  'invoice-print':'invoice_pdf','invoice-email':'invoice_pdf','invoice-whatsapp':'invoice_pdf','invoice-share':'invoice_pdf',
  'credit-open':'credit_note_pdf','credit-print':'credit_note_pdf','credit-email':'credit_note_pdf','credit-whatsapp':'credit_note_pdf','credit-share':'credit_note_pdf',
  'prior-list':'prior_billing_list','prior-open':'prior_billing_list','prior-receipt-open':'prior_billing_list','priorreceipt-print':'prior_billing_list','priorreceipt-pdf':'prior_billing_list','priorreceipt-email':'prior_billing_list','priorreceipt-whatsapp':'prior_billing_list','priorreceipt-share':'prior_billing_list',
@@ -155,18 +156,18 @@ export function createSuiteUI(ctx){
  let forensicUI=null;
  const forensic={async handle(action,id){
   if(!String(action||'').startsWith('forensic-'))return false;
-  forensicUI??=import('./staff-forensic.mjs?v=20261110-taxrole-v3').then(({createForensicUI})=>createForensicUI({...ctx,button,area,check})).catch(error=>{forensicUI=null;throw error;});
+  forensicUI??=import('./staff-forensic.mjs?v=20261110-taxrole-v3&tp=1').then(({createForensicUI})=>createForensicUI({...ctx,button,area,check})).catch(error=>{forensicUI=null;throw error;});
   return (await forensicUI).handle(action,id);
  }};
  // Official letters are downloaded the first time the Letters tab is opened.
  let lettersUI=null,lettersLoad=null;
- const loadLetters=()=>lettersLoad??=import('./staff-letters.mjs?v=3').then(({createLettersUI})=>lettersUI=createLettersUI({ctx,button,area,check,table,clientOptions})).catch(error=>{lettersLoad=null;throw error;});
+ const loadLetters=()=>lettersLoad??=import('./staff-letters.mjs?v=4').then(({createLettersUI})=>lettersUI=createLettersUI({ctx,button,area,check,table,clientOptions})).catch(error=>{lettersLoad=null;throw error;});
  const compose=async to=>(await loadLetters()).compose(to);
  // Contacts and the log of calls with leads and third parties are downloaded the first time they are opened.
  let contactsLoad=null,partyLogUI=null,partyLogLoad=null;
- const loadContacts=()=>contactsLoad??=import('./staff-contacts.mjs?v=1').then(({createContactsUI})=>createContactsUI({ctx,button,table,check,clientOptions,compose})).catch(error=>{contactsLoad=null;throw error;});
- let libraryLoad=null;const loadLibrary=()=>libraryLoad??=import('./staff-library.mjs?v=1').then(({createLibraryUI})=>createLibraryUI({ctx,button,table,area,check})).catch(error=>{libraryLoad=null;throw error;});
- let firmPayLoad=null;const loadFirmPay=()=>firmPayLoad??=import('./staff-firm-pay.mjs?v=1').then(({createFirmPayUI})=>createFirmPayUI({ctx,button,table,area,check})).catch(error=>{firmPayLoad=null;throw error;});
+ const loadContacts=()=>contactsLoad??=import('./staff-contacts.mjs?v=1&tp=1').then(({createContactsUI})=>createContactsUI({ctx,button,table,check,clientOptions,compose})).catch(error=>{contactsLoad=null;throw error;});
+ let libraryLoad=null;const loadLibrary=()=>libraryLoad??=import('./staff-library.mjs?v=1&tp=1').then(({createLibraryUI})=>createLibraryUI({ctx,button,table,area,check})).catch(error=>{libraryLoad=null;throw error;});
+ let firmPayLoad=null;const loadFirmPay=()=>firmPayLoad??=import('./staff-firm-pay.mjs?v=1&tp=1').then(({createFirmPayUI})=>createFirmPayUI({ctx,button,table,area,check})).catch(error=>{firmPayLoad=null;throw error;});
  const loadPartyLog=()=>partyLogLoad??=import('./staff-party-log.mjs?v=1').then(({createPartyLogUI})=>partyLogUI=createPartyLogUI({ctx,button,area,table})).catch(error=>{partyLogLoad=null;throw error;});
  const complianceUi=createComplianceUI({...ctx,button,area,check});
  const deadlines=createDeadlineUI({...ctx,button,area,check});
@@ -197,13 +198,13 @@ export function createSuiteUI(ctx){
  const taxRoles=createTaxRolesUI({...ctx,button,area,check});
  const dueBacklog=createDueBacklogUI({...ctx,button,area,check});
  const resources=createResourcesUI(ctx);
- const internalCodes=createInternalCodesUI({request,esc,modal,page:ctx.page});
+ const internalCodes=createInternalCodesUI({request,esc,modal,page:ctx.page});const taxPlan=createTaxPlanUI({request,esc,modal,notice,page:ctx.page,openPayroll:(...a)=>ctx.openBeforeFiling?.(...a)});
  // Tax & Returns working area, step 1 (17 Dec 2026): compliance calendar and the iTax-style client tax area (read only).
  // "Prepare this return" opens the existing New tax period form, filled in for the chosen client, obligation and period.
  let taxArea=null,taxAreaLoad=null;
  function prepareTaxArea(){
   if(taxArea)return Promise.resolve(taxArea);
-  taxAreaLoad??=import('./staff-tax-area.mjs?v=20261217-taxarea-v15').then(({createTaxAreaUI})=>{
+  taxAreaLoad??=import('./staff-tax-area.mjs?v=20261217-taxarea-v15&tp=1').then(({createTaxAreaUI})=>{
    taxArea=createTaxAreaUI({
     request,esc,button,clientOptions,firm:ctx.firm,onRouteChange:state=>{ctx.saveTaxLocation?.(state);showTaxPane(state.tab,true);},
     canPrepare:()=>d().me.category_code!=='INTERN',canAmend:leader,
@@ -702,7 +703,7 @@ export function createSuiteUI(ctx){
   taxScope=scope;const areaClient=scope?.kind==='client'?scope.id:scope?.kind==='project'?(d().projects.find(p=>p.project_id===scope.id)?.client_id||''):'';
   const area=taxArea?.shell(areaClient,ctx.readTaxLocation?.()),open=taxArea?.state().tab||'Compliance calendar',pane=name=>`data-tax-pane="${name}"${open===name?'':' hidden'}`,go=(label,action)=>({label,data:{'data-suite':action,'data-id':''}});
   return `<section class="card" id="taxReturnsPage" data-unfolded>${pageFrame({title:NAV_NAMES.tax,esc,primary:role!=='INTERN'?go('New tax period','tax-new'):null,
-   more:[...(['PARTNER','MANAGER','SUPERVISOR','ASSISTANT'].includes(role)?[go('Internal codes (iTax)','internal-codes-open')]:[]),...(lead?[go('Periods waiting for a KRA due date','duebacklog-open')]:[])].filter(item=>suiteAllowed(item.data['data-suite'])),
+   more:[...(['PARTNER','MANAGER','SUPERVISOR','ASSISTANT'].includes(role)?[go('Tax planning','tax-plan-open'),go('Internal codes (iTax)','internal-codes-open')]:[]),...(lead?[go('Periods waiting for a KRA due date','duebacklog-open')]:[])].filter(item=>suiteAllowed(item.data['data-suite'])),
    help:{steps:['Calendar shows what falls due with KRA this month.','Client tax area holds one client’s returns, payments, ledger, certificates and notices, in the order iTax uses.','Filing packs lists every tax period the firm is preparing.','Payroll and P9 shows each client’s payroll months, and opens its register, statutory files and P9 cards.','Staff file on iTax, then keep the acknowledgment in the linked task. Nexus never files.'],note:'PAYE, the statutory files and the P9 cards are all built from the confirmed payroll months.'}})}
   ${area||'<div id="taxAreaCard"><p role="status">Loading…</p></div>'}
   <section id="taxDueMonth" ${pane('Compliance calendar')} aria-live="polite"><h2>Due with KRA this month</h2><p class="muted">Loading this month's due dates…</p></section>
@@ -1223,6 +1224,7 @@ export function createSuiteUI(ctx){
   if(await dueBacklog.handle(action,id))return;
   if(await resources.handle(action))return;
   if(await internalCodes.handle(action,id))return;
+  if(await taxPlan.handle(action,id))return;
   if(await credits.handle(action,id))return;
   if(await accounts.handle(action,id,b))return;
   if(await office.handle(action,id,b))return;

@@ -1,7 +1,7 @@
 // Section front pages (28 Dec 2026): a section opens on a short page of links. Each link opens one list or tool on its own page, and only then is that list read.
 // A front page reads nothing itself. A count is shown only when the workspace already holds it, so a missing count never means zero.
 import {pageFrame} from './staff-page-frame.mjs?v=20261227-r3';
-import {TOOL_PAGES,toolPageHash} from './staff-nav.mjs?v=20261211-people-v1&codes=1';
+import {TOOL_PAGES,toolPageHash} from './staff-nav.mjs?v=20261211-people-v1&codes=1&tp=1';
 const LEAD=['PARTNER','MANAGER','SUPERVISOR'],TOP=['PARTNER','MANAGER'];
 // tab: opens #view=<view>&tab=<tab>. page: a page of TOOL_PAGES, whose own roles decide who sees the link. data: the button of an existing screen. right: hidden when that right is restricted. roles: who sees the link.
 export const SECTION_FRONTS=Object.freeze({
@@ -16,7 +16,7 @@ export const SECTION_FRONTS=Object.freeze({
    ['In progress',[{tab:'Contacted',label:'Contacted',text:'First contact made'},{tab:'Scoping & KYC',label:'Scoping & KYC',text:'Agreeing the work and checking identity'},{tab:'Proposal Sent',label:'Proposal sent',text:'Waiting for an answer'},{tab:'Negotiation',label:'Negotiation',text:'Terms under discussion'},{tab:'Accepted',label:'Accepted',text:'Ready to become a client'}]],
    ['Closed',[{tab:'Converted',label:'Client linked',text:'Leads that became clients'},{tab:'Lost',label:'Lost',text:'Leads that did not go ahead'},{tab:'Archived',label:'Archived',text:'Leads put away'}]]
   ]},
- documents:{help:{steps:['Check each incoming file, choose its client and file it.','Upload evidence against the client and task it supports.','Import sources hold sales, purchases and opening TB workbooks.'],note:'If you upload the wrong file, open its list and follow Uploaded the wrong file?'},
+ documents:{help:{steps:['Check each incoming file, choose its client and file it.','Upload evidence against the client and task it supports.','Import sources hold sales, purchases and opening TB workbooks.'],note:'If you upload the wrong file, open its list and follow Uploaded the wrong file? Signed letters are kept in Communications, Letters.'},
   groups:[
    ['Files',[{page:'incoming',key:'incoming',label:'Incoming review',text:'Received files waiting for a client'},{tab:'Evidence',label:'Evidence and reports',text:'Private client files'},{tab:'Import Sources',label:'Import sources',text:'Sales, purchases and opening TB workbooks'},{tab:'Archived sources',label:'Archived sources',text:'Import files put away'}]],
    ['Reference',[{page:'library',label:'Shared library',text:'Firm policies, guidance and publications to read',right:'library.view'},{page:'resources',label:'Resources',text:'Chart of accounts and upload templates'},{page:'timeline',label:'Client timeline',text:'Messages and files for one client'}]]
@@ -24,7 +24,7 @@ export const SECTION_FRONTS=Object.freeze({
  communications:{help:{steps:['Start with My follow-ups: it lists what is due, overdue or waiting on a client.','Record calls, meetings and emails under Client correspondence.','Use Staff support for help with the ERP.']},
   groups:[
    ['With clients',[{tab:'My Follow-ups',label:'My follow-ups',text:'What is due, overdue or waiting on a client',right:'followups.view'},{tab:'Client Inbox',label:'Client inbox',text:'WhatsApp, Facebook and Instagram'},{tab:'Client Requests',label:'Client requests',text:'What clients have asked for'}]],
-   ['Records',[{tab:'Client Correspondence',label:'Client correspondence',text:'Calls, meetings and emails'},{tab:'Leads & Third Parties',label:'Leads and third parties',text:'Calls and messages with leads, banks and others',right:'partylog.view'},{tab:'Letters',label:'Letters',text:'Prepare and find letters'},{page:'timeline',label:'Client timeline',text:'Messages and files for one client'}]],
+   ['Records',[{tab:'Client Correspondence',label:'Client correspondence',text:'Calls, meetings and emails'},{tab:'Leads & Third Parties',label:'Leads and third parties',text:'Calls and messages with leads, banks and others',right:'partylog.view'},{tab:'Letters',label:'Letters',text:'Get a reference, store the signed PDF, record sending'},{page:'timeline',label:'Client timeline',text:'Messages and files for one client'}]],
    ['With staff',[{data:{'data-messenger-open':''},label:'PCL Messenger',text:'Chat with colleagues'},{tab:'Staff Support',label:'Staff support',text:'Ask for help with the ERP'}]]
   ]},
  audit:{help:{steps:["Complete the client's legal details and year-end.","Stage the prior-year opening TB and set up the client's account mappings.",'Create a statutory-audit project. It then appears under Audit engagements.','Set up the audit file and import the current-year TB for audit mapping.']},

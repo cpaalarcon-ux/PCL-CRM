@@ -96,36 +96,67 @@ async function saveContact(tx:any,a:any,p:any,v:any,firm:string,client:string|nu
   values(${firm},${v.category},${v.organisation},${v.contact_name},${v.designation},${v.postal_address},${v.email},${v.phone},${client},${v.source},${v.reuse_purpose},${v.lawful_basis},${v.notice_given},${v.notice_on},${v.verified_on},${v.next_check_on},${a.staff_id}) returning directory_id`)[0];
 }
 
-async function list(tx:any,a:any,p:any){
- const size=25,page=Number.isInteger(p.page)&&p.page>=0&&p.page<4000?p.page:0,query=text(p.query||'',150,false),firm=p.firm_id?uuid(p.firm_id):null,view=choice(p.view||'all',['all','drafts','review','signature','unsent','sent','waiting','overdue','failed','closed']);
+export const LETTER_LISTS=['all','drafts','review','signature','to_issue','unsent','sent','waiting','overdue','failed','proof','ack','stalled','closed'];
+// The one register, read for its page, for a client, project or lead, and for the export. Every filter works on what row security already allows.
+// A letter to a lead stays with the lead and is also found under the client the lead became: there is never a second copy.
+async function list(tx:any,a:any,p:any,all=false){
+ const size=all?5001:25,page=!all&&Number.isInteger(p.page)&&p.page>=0&&p.page<4000?p.page:0,query=text(p.query||'',150,false),view=choice(p.view||'all',LETTER_LISTS),key=(v:any)=>v?uuid(v):null;
+ const firm=key(p.firm_id),client=key(p.client_id),project=key(p.project_id),lead=key(p.lead_id),person=key(p.staff_id),level=p.confidentiality?choice(p.confidentiality,CLASSES):null,channel=p.channel?choice(p.channel,CHANNELS):null,from=date(p.from),to=date(p.to);
+ if(from&&to&&from>to)fail(400,'The first date comes before the last date.');
  // One read of what this person may see; the counts and the page come from the same rows.
  const [r]=await tx`with seen as materialized(
-   select l.*,c.company_name,(select jsonb_build_object('channel',d.channel,'status',case when d.status='Queued' and d.created_at<now()-interval '10 minutes' then 'Unknown' else d.status end,'sent_on',d.sent_on) from erp_private.letter_dispatches d where d.letter_id=l.letter_id order by d.created_at desc limit 1) last_dispatch
+   select l.*,c.company_name,(select jsonb_build_object('channel',d.channel,'status',case when d.status='Queued' and d.created_at<now()-interval '10 minutes' then 'Unknown' else d.status end,'sent_on',d.sent_on) from erp_private.letter_dispatches d where d.letter_id=l.letter_id order by d.created_at desc limit 1) last_dispatch,
+    l.issued_at is not null and exists(select 1 from erp_private.letter_dispatches d where d.letter_id=l.letter_id and erp_private.letter_proof_missing(d.dispatch_id,d.channel,d.status)) no_proof,
+    exists(select 1 from erp_private.letter_dispatches d where d.letter_id=l.letter_id and d.channel in('Hand delivery','Courier','Client portal','Regulatory portal') and d.status in('Sent','Unknown') and d.sent_on<=${today()}::date-7) not_confirmed
    from erp_private.letters l left join erp_private.clients c on c.client_id=l.client_id where (${firm}::uuid is null or l.firm_id=${firm}::uuid)
-  ),marked as(select s.*,case when s.status in('Draft') then 'drafts' when s.status='In review' then 'review' when s.status='Reviewed' then 'signature' when s.status in('Superseded','Revoked','Cancelled') then 'closed' end queue,
+    and (${client}::uuid is null or l.client_id=${client}::uuid or l.lead_id in(select x.lead_id from erp_private.leads x where x.client_id=${client}::uuid))
+    and (${project}::uuid is null or l.project_id=${project}::uuid) and (${lead}::uuid is null or l.lead_id=${lead}::uuid)
+    and (${level}::text is null or l.confidentiality=${level}::text) and (${from}::date is null or l.letter_date>=${from}::date) and (${to}::date is null or l.letter_date<=${to}::date)
+    and (${channel}::text is null or exists(select 1 from erp_private.letter_dispatches d where d.letter_id=l.letter_id and d.channel=${channel}::text))
+  ),chosen as(select * from seen where ${person}::uuid is null or prepared_by=${person}::uuid),
+  marked as(select s.*,case when s.status in('Draft') then 'drafts' when s.status='In review' then 'review' when s.status='Reviewed' and s.final_file_id is null then 'signature' when s.status='Reviewed' then 'to_issue' when s.status in('Superseded','Revoked','Cancelled') then 'closed' end queue,
    s.status='Issued' and s.response_on is null and s.followup_date is not null waiting,s.status='Issued' and s.response_on is null and s.followup_date<${today()}::date overdue,
-   s.status='Issued' and coalesce(s.last_dispatch->>'status','Awaiting dispatch')='Awaiting dispatch' unsent,
-   s.status='Issued' and s.last_dispatch->>'status' in('Failed','Unknown') failed,date_trunc('month',(s.last_dispatch->>'sent_on')::date)=date_trunc('month',${today()}::date) and s.last_dispatch->>'status' not in('Failed','Awaiting dispatch') sent_month from seen s),
-  filtered as(select * from marked m where (${view}='all' or m.queue=${view} or (${view}='sent' and m.sent_month) or (${view}='unsent' and m.unsent) or (${view}='waiting' and m.waiting) or (${view}='overdue' and m.overdue) or (${view}='failed' and m.failed))
-   and (${query}='' or position(lower(${query}) in lower(concat_ws(' ',m.reference,m.subject,m.recipient_name,m.company_name,m.external_reference)))>0))
+   s.status='Issued' and coalesce(s.last_dispatch->>'status','Awaiting dispatch')='Awaiting dispatch' unsent,s.status='Issued' and s.no_proof proof,s.status='Issued' and s.not_confirmed ack,
+   s.status in('Draft','In review','Reviewed') and (s.created_at at time zone 'Africa/Nairobi')::date<=${today()}::date-7 stalled,
+   s.status='Issued' and s.last_dispatch->>'status' in('Failed','Unknown') failed,date_trunc('month',(s.last_dispatch->>'sent_on')::date)=date_trunc('month',${today()}::date) and s.last_dispatch->>'status' not in('Failed','Awaiting dispatch') sent_month from chosen s),
+  filtered as(select * from marked m where (${view}='all' or m.queue=${view} or (${view}='sent' and m.sent_month) or (${view}='unsent' and m.unsent) or (${view}='waiting' and m.waiting) or (${view}='overdue' and m.overdue) or (${view}='failed' and m.failed) or (${view}='proof' and m.proof) or (${view}='ack' and m.ack) or (${view}='stalled' and m.stalled))
+   and (${query}='' or position(lower(${query}) in lower(concat_ws(' ',m.reference,m.subject,m.recipient_name,m.recipient_person,m.company_name,m.external_reference,m.previous_reference)))>0))
   select (select count(*)::int from filtered) total,
-   (select jsonb_build_object('drafts',count(*) filter(where queue='drafts'),'review',count(*) filter(where queue='review'),'signature',count(*) filter(where queue='signature'),'sent',count(*) filter(where sent_month),'unsent',count(*) filter(where unsent),'failed',count(*) filter(where failed),'waiting',count(*) filter(where waiting),'overdue',count(*) filter(where overdue)) from marked) counts,
+   (select jsonb_build_object('all',count(*),'drafts',count(*) filter(where queue='drafts'),'review',count(*) filter(where queue='review'),'signature',count(*) filter(where queue='signature'),'to_issue',count(*) filter(where queue='to_issue'),'sent',count(*) filter(where sent_month),'unsent',count(*) filter(where unsent),'failed',count(*) filter(where failed),'waiting',count(*) filter(where waiting),'overdue',count(*) filter(where overdue),
+    'proof',count(*) filter(where proof),'ack',count(*) filter(where ack),'stalled',count(*) filter(where stalled)) from marked) counts,
+   coalesce((select jsonb_agg(jsonb_build_object('staff_id',x.prepared_by,'label',erp_private.staff_label(x.prepared_by))) from(select distinct prepared_by from seen) x),'[]'::jsonb) preparers,
    coalesce((select jsonb_agg(jsonb_build_object('letter_id',x.letter_id,'reference',x.reference,'version',x.version,'firm_id',x.firm_id,'recipient_kind',x.recipient_kind,'recipient_name',x.recipient_name,'company_name',x.company_name,'subject',x.subject,'confidentiality',x.confidentiality,'letter_date',x.letter_date,'status',x.status,
-    'self_reviewed',x.review_waived_reason is not null,'legal_hold',x.legal_hold,'followup_date',x.followup_date,'response_on',x.response_on,'overdue',x.overdue,'owner',erp_private.staff_name(x.prepared_by),'last_dispatch',x.last_dispatch) order by x.letter_date desc,x.created_at desc,x.letter_id)
+    'attachment',case when x.final_file_id is not null then 'Signed PDF' when x.draft_file_id is not null then 'Draft PDF' end,'no_proof',x.proof,'self_reviewed',x.review_waived_reason is not null,'legal_hold',x.legal_hold,'followup_date',x.followup_date,'response_on',x.response_on,'overdue',x.overdue,'owner',erp_private.staff_label(x.prepared_by),'last_dispatch',x.last_dispatch) order by x.letter_date desc,x.created_at desc,x.letter_id)
     from (select * from filtered order by letter_date desc,created_at desc,letter_id limit ${size} offset ${page*size}) x),'[]'::jsonb) rows`;
- return {...r,page,page_size:size,view,query,firm_id:firm,has_more:(page+1)*size<r.total};
+ // A search that finds nothing here may still be about a letter from before the register.
+ const earlier=query&&!all&&a.category_code!=='ASSISTANT'?(await tx`select count(*)::int n from erp_private.letter_history where removed_at is null and (${firm}::uuid is null or firm_id=${firm}::uuid) and position(lower(${query}) in lower(concat_ws(' ',original_reference,subject,recipient_name)))>0`)[0].n:0;
+ return {...r,page,page_size:size,view,query,firm_id:firm,earlier,has_more:(page+1)*size<r.total};
+}
+const cell=(v:any)=>{const t=String(v??'').replace(/[\r\n]+/g,' ');return '"'+(/^[=+\-@\t]/.test(t)?"'":'')+t.replaceAll('"','""')+'"';};
+async function exportRegister(tx:any,a:any,p:any){
+ if(!['PARTNER','MANAGER'].includes(a.category_code))fail(403,'A Manager or Partner downloads the register.');
+ const r=await list(tx,a,p,true);if(r.total>5000)fail(400,'More than 5,000 letters match. Choose a shorter period.');
+ const firms=new Map((await tx`select firm_id,firm_code from erp_private.firms`).map((f:any)=>[f.firm_id,f.firm_code])),d=(v:any)=>v?String(v).slice(0,10):'';
+ const lines=[['Reference','Version','Firm','Letter date','Kind of recipient','Recipient','Client','Subject','Confidentiality','Stage','Prepared by','File','Last sent by','Sent on','Delivery','Proof missing','Follow-up','Answered'],
+  ...r.rows.map((x:any)=>[x.reference,x.version,firms.get(x.firm_id),d(x.letter_date),x.recipient_kind,x.recipient_name,x.company_name,x.subject,x.confidentiality,{Superseded:'Replaced',Revoked:'Withdrawn'}[x.status as string]||x.status,x.owner,x.attachment,x.last_dispatch?.channel,d(x.last_dispatch?.sent_on),x.last_dispatch?.status||(x.status==='Issued'?'Not sent':''),x.no_proof?'Yes':'',d(x.followup_date),d(x.response_on)])];
+ await audit(tx,a,'LETTER_REGISTER_EXPORTED',a.staff_id,{rows:r.total,view:r.view,firm_id:r.firm_id,from:p.from||null,to:p.to||null});
+ return {file_name:`official_letters_${today()}.csv`,mime_type:'text/csv',base64:base64(new TextEncoder().encode('\ufeff'+lines.map(l=>l.map(cell).join(',')).join('\r\n')))};
 }
 
 async function open(tx:any,a:any,p:any,site:string){
  const l=await letter(tx,p.letter_id),[files,dispatches,people,reviewers,versions,may,checks]=[
   (await tx`select to_jsonb(f)-'object_key'-'device' x from erp_private.letter_files f where f.letter_id=${l.letter_id} order by f.uploaded_at desc`).map((r:any)=>r.x),
-  (await tx`select to_jsonb(d) x from erp_private.letter_dispatches d where d.letter_id=${l.letter_id} order by d.created_at desc`).map((r:any)=>r.x),
+  (await tx`select to_jsonb(d)||jsonb_build_object('proof_missing',erp_private.letter_proof_missing(d.dispatch_id,d.channel,d.status),'proofs',coalesce((select jsonb_agg(jsonb_build_object('file_id',f.file_id,'file_name',f.file_name,'note',f.note,'uploaded_at',f.uploaded_at,'by',erp_private.staff_label(f.uploaded_by)) order by f.uploaded_at) from erp_private.letter_dispatch_files f where f.dispatch_id=d.dispatch_id),'[]'::jsonb)) x from erp_private.letter_dispatches d where d.letter_id=${l.letter_id} order by d.created_at desc`).map((r:any)=>r.x),
   await tx`select * from erp_private.letter_people(${l.letter_id})`,
   OPEN.includes(l.status)?await tx`select * from erp_private.letter_reviewers(${l.letter_id})`:[],
   (await tx`select jsonb_build_object('letter_id',letter_id,'version',version,'status',status,'issued_at',issued_at) x from erp_private.letters where reference=${l.reference} order by version desc`).map((r:any)=>r.x),
   (await tx`select erp_private.letter_may_issue(${l.firm_id}::uuid,${l.confidentiality}) issue,${tx.json(CHANNELS)}::jsonb channels`)[0],
   (await tx`select count(*)::int total,count(*) filter(where result='Integrity mismatch')::int mismatches,max(checked_at) last_at from erp_private.letter_checks where letter_id=${l.letter_id}`)[0]];
- const send:string[]=[];if(l.status==='Issued')for(const ch of CHANNELS)if((await tx`select erp_private.letter_may_send(${l.firm_id}::uuid,${ch}) ok`)[0].ok)send.push(ch);
+ const record:string[]=[];if(l.issued_at)for(const ch of CHANNELS)if((await tx`select erp_private.letter_may_send(${l.firm_id}::uuid,${ch}) ok`)[0].ok)record.push(ch);
+ const send=l.status==='Issued'?record:[];
+ // A lead that became a client keeps its letters. The letter says which client that is now.
+ const became=l.lead_id?(await tx`select c.client_id,c.company_name from erp_private.leads x join erp_private.clients c on c.client_id=x.client_id where x.lead_id=${l.lead_id}`)[0]||null:null;
+ const project=l.project_id?(await tx`select project_name from erp_private.projects where project_id=${l.project_id}`)[0]?.project_name||null:null;
  const contact=l.directory_id?(await tx`select next_check_on::text,status from erp_private.letter_directory where directory_id=${l.directory_id}`)[0]||null:null;
  // WhatsApp: the number on the letter, and for a client also the chats linked to it on this firm's number (a username hides the phone).
  const number=waRecipient(l.recipient_phone),[ch]=await tx`select to_jsonb(c) c from erp_private.letter_channels c where c.firm_id=${l.firm_id}`,auto=ch?.c||{};
@@ -137,9 +168,9 @@ async function open(tx:any,a:any,p:any,site:string){
  // The signed engagement letters kept in the physical file have their own older register. They are named here, never renumbered.
  const engagement=l.recipient_kind==='Client'?await tx`select reference,signed_on::text,expires_on::text from erp_private.client_letter_records where client_id=${l.client_id} and superseded_at is null order by signed_on desc nulls last,reference limit 5`:[];
  const {verify_code:_,certificate,...shown}=l;
- return {letter:{...shown,certificate_ready:!!certificate,verify_url:verifyUrl(site,l)},files,dispatches,people,reviewers,versions,checks,contact,engagement,whatsapp:wa,whatsapp_people:people_wa,links,nexus_sends:{Email:!!auto.email_on,WhatsApp:!!auto.whatsapp_on},
+ return {letter:{...shown,certificate_ready:!!certificate,verify_url:verifyUrl(site,l)},files,dispatches,people,reviewers,versions,checks,contact,engagement,became,project_name:project,whatsapp:wa,whatsapp_people:people_wa,links,nexus_sends:{Email:!!auto.email_on,WhatsApp:!!auto.whatsapp_on},
   can:{edit:OPEN.includes(l.status)&&(lead||l.prepared_by===me),review:l.status==='In review'&&reviewers.some((r:any)=>r.staff_id===me),waive:a.category_code==='PARTNER'&&mine&&['Draft','In review'].includes(l.status),
-   upload:l.status==='Reviewed',issue:l.status==='Reviewed'&&!!l.final_file_id&&may.issue&&(l.prepared_by!==me||a.category_code==='PARTNER'),
+   draft:l.status==='Draft'&&(lead||l.prepared_by===me),record,upload:l.status==='Reviewed',issue:l.status==='Reviewed'&&!!l.final_file_id&&may.issue&&(l.prepared_by!==me||a.category_code==='PARTNER'),
    withdraw:['Issued','Superseded'].includes(l.status)&&(a.category_code==='PARTNER'||a.category_code==='MANAGER'&&l.confidentiality==='Routine'&&l.issued_by===me),
    replace:['Issued','Revoked'].includes(l.status)&&!l.superseded_by&&!versions.some((v:any)=>OPEN.includes(v.status)),hold:!!l.issued_at&&a.category_code==='PARTNER',send}};
 }
@@ -193,11 +224,11 @@ async function draftPdf(tx:any,a:any,l:any,site:string){
  return {file_name:pdfName(l,l.status==='Reviewed'?'_for_signature':'_draft'),mime_type:'application/pdf',base64:base64(bytes)};
 }
 
-async function stored(tx:any,l:any,storage:any){
- const [f]=await tx`select to_jsonb(f) f from erp_private.letter_files f where f.file_id=${l.final_file_id}`;if(!f)fail(404,'No signed PDF is stored for this letter.');
+async function stored(tx:any,l:any,storage:any,draft=false){
+ const [f]=await tx`select to_jsonb(f) f from erp_private.letter_files f where f.file_id=${draft?l.draft_file_id:l.final_file_id}`;if(!f)fail(404,draft?'No draft PDF is stored for this letter.':'No signed PDF is stored for this letter.');
  const got=await storage.download(f.f.object_key);if(got.error||!got.data)fail(502,'The stored PDF could not be read. Try again; if it fails again, tell the Partner.');
  const bytes=new Uint8Array(await got.data.arrayBuffer()),sha256=await hash(bytes);
- return {file:f.f,bytes,sha256,intact:sha256===f.f.sha256&&(!l.issued_sha256||sha256===l.issued_sha256)};
+ return {file:f.f,bytes,sha256,intact:sha256===f.f.sha256&&(draft||!l.issued_sha256||sha256===l.issued_sha256)};
 }
 
 async function issue(tx:any,a:any,p:any,storage:any,release:string){
@@ -206,13 +237,18 @@ async function issue(tx:any,a:any,p:any,storage:any,release:string){
  if(l.status!=='Reviewed')fail(400,'The letter must be reviewed before it is issued.');
  if(!l.final_file_id)fail(400,'Upload the final signed PDF before issuing the letter.');
  if(p.confirm!==true&&p.confirm!=='on')fail(400,'Confirm that you have opened the signed PDF and checked it.');
+ if(p.same_text!==true&&p.same_text!=='on')fail(400,'Confirm that the signed PDF has the same text as the letter that was reviewed. For any change, return it to draft for a new review.');
  const kept=await stored(tx,l,storage);if(!kept.intact)fail(409,'The stored PDF is not the file that was uploaded. Do not issue it. Upload the signed PDF again and tell the Partner.');
+ // Nexus does not read the text of a PDF. It does see a different number of pages, and then asks why.
+ const draft=l.draft_file_id?(await tx`select sha256,page_count from erp_private.letter_files where file_id=${l.draft_file_id}`)[0]:null,pages=optional(p.page_note,500);
+ if(draft&&Number(draft.page_count)!==Number(kept.file.page_count)&&(!pages||pages.length<10))fail(409,`The reviewed draft has ${draft.page_count} page(s) and the signed PDF has ${kept.file.page_count}. If the text changed, return it to draft. If not, write why the pages differ (at least 10 characters).`);
+ const reviewed=draft?{draft_sha256:draft.sha256,draft_pages:draft.page_count,page_note:pages}:{text_sha256:await hash(new TextEncoder().encode(String(l.body||'')))};
  const [{t}]=await tx`select date_trunc('second',now()) t`,at=iso(t),people=(await tx`select * from erp_private.letter_people(${l.letter_id})`).map((x:any)=>({...x,role:roleLabels[x.category_code]||''}));
  if(!people.some((x:any)=>x.staff_id===a.staff_id))people.push({staff_id:a.staff_id,full_name:a.full_name,role:roleLabels[a.category_code]||''});
  const [firm]=await tx`select legal_name,physical_address,phone,email,kra_pin from erp_private.firms where firm_id=${l.firm_id}`,[client]=l.client_id?await tx`select company_name from erp_private.clients where client_id=${l.client_id}`:[null];
  const signer=people.find((x:any)=>x.staff_id===l.signatory_id),issuedOn=new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi'}).format(new Date(at));
  // What was true on the day of issue, so that a later change of name, address or role cannot alter the record.
- const details={firm_name:firm.legal_name,firm_address:firm.physical_address,firm_email:firm.email,firm_phone:firm.phone,client_name:client?.company_name||null,signatory_name:signer?.full_name,signatory_role:signer?.role};
+ const details={firm_name:firm.legal_name,firm_address:firm.physical_address,firm_email:firm.email,firm_phone:firm.phone,client_name:client?.company_name||null,signatory_name:signer?.full_name,signatory_role:signer?.role,reviewed};
  const certificate=certificateRecord({letter:{...l,issued_by:a.staff_id},file:kept.file,people,firm,issued_at:at,release});
  await tx`update erp_private.letters set status='Issued',issued_at=${at}::timestamptz,issued_by=${a.staff_id},issued_sha256=${kept.sha256},issued_details=${tx.json(details)}::jsonb,certificate=${tx.json(certificate)}::jsonb,retention_until=${plusYears(issuedOn,7)} where letter_id=${l.letter_id}`;
  if(l.replaces_id)await tx`update erp_private.letters set status=case when status='Issued' then 'Superseded' else status end,superseded_by=${l.letter_id} where letter_id=${l.replaces_id}`;
@@ -253,8 +289,9 @@ async function dispatch(tx:any,a:any,p:any,site:string){
   made=newLink();
   const [k]=await tx`insert into erp_private.letter_links(letter_id,token_hash,code_hash,expires_at,created_by) values(${l.letter_id},${await tokenHash(made.token)},${await codeHash(made.token,made.code)},now()+make_interval(days=>${days}),${a.staff_id}) returning link_id`;link=k.link_id;
  }
- const status=nexus?'Queued':asLink?'Awaiting dispatch':'Sent',sentOn=nexus||asLink?today():day(p.sent_on);
- const [d]=await tx`insert into erp_private.letter_dispatches(request_id,letter_id,channel,destination,sent_on,status,evidence,override_reason,sent_by,sent_with,link_id) values(${rid},${l.letter_id},${channel},${destination},${sentOn},${status},${nexus||asLink?null:evidence},${problems.length?reason:null},${a.staff_id},${nexus?'Nexus':'Staff'},${link}) returning dispatch_id`;
+ const status=nexus?'Queued':asLink?'Awaiting dispatch':'Sent',sentOn=nexus||asLink?today():day(p.sent_on),sentTime=!nexus&&!asLink&&p.sent_time?String(p.sent_time):null;
+ if(sentTime&&!/^([01]\d|2[0-3]):[0-5]\d$/.test(sentTime))fail(400,'Give the time as hours and minutes, for example 14:30.');
+ const [d]=await tx`insert into erp_private.letter_dispatches(request_id,letter_id,channel,destination,sent_on,status,evidence,override_reason,sent_by,sent_with,link_id,sent_time) values(${rid},${l.letter_id},${channel},${destination},${sentOn},${status},${nexus||asLink?null:evidence},${problems.length?reason:null},${a.staff_id},${nexus?'Nexus':'Staff'},${link},${sentTime}) returning dispatch_id`;
  return {ok:true,dispatch_id:d.dispatch_id,status,...(made?{access_code:made.code,...(nexus?{send_url:linkUrl(site,made.token)}:{link_url:linkUrl(site,made.token)})}:{})};
 }
 
@@ -299,7 +336,7 @@ async function monitor(tx:any,a:any,p:any){
  if(!['PARTNER','MANAGER','SUPERVISOR'].includes(a.category_code))fail(403,'Supervisors, Managers and Partners see letter monitoring.');
  const firm=p.firm_id?uuid(p.firm_id):null,to=date(p.to)||today(),from=date(p.from)||new Date(Date.parse(to+'T00:00:00Z')-6*864e5).toISOString().slice(0,10);
  if(from>to||Date.parse(to)-Date.parse(from)>366*864e5)fail(400,'Choose a period of up to one year.');
- const [r]=await tx`with l as materialized(select x.*,c.company_name,erp_private.staff_name(x.prepared_by) owner,(select case when d.status='Queued' and d.created_at<now()-interval '10 minutes' then 'Unknown' else d.status end from erp_private.letter_dispatches d where d.letter_id=x.letter_id order by d.created_at desc limit 1) last_status,
+ const [r]=await tx`with l as materialized(select x.*,c.company_name,erp_private.staff_label(x.prepared_by) owner,(select case when d.status='Queued' and d.created_at<now()-interval '10 minutes' then 'Unknown' else d.status end from erp_private.letter_dispatches d where d.letter_id=x.letter_id order by d.created_at desc limit 1) last_status,
     (select min(d.sent_on) from erp_private.letter_dispatches d where d.letter_id=x.letter_id and d.status not in('Failed','Awaiting dispatch','Queued')) first_sent
    from erp_private.letters x left join erp_private.clients c on c.client_id=x.client_id where ${firm}::uuid is null or x.firm_id=${firm}::uuid),
   m as(select l.*,(issued_at at time zone 'Africa/Nairobi')::date between ${from}::date and ${to}::date issued_in,first_sent between ${from}::date and ${to}::date sent_in,response_on between ${from}::date and ${to}::date answered_in,
@@ -310,6 +347,21 @@ async function monitor(tx:any,a:any,p:any){
   select coalesce((select jsonb_agg(to_jsonb(s) order by s.overdue desc,s.failed desc,s.name) from by_staff s where open_+issued+sent+unsent+failed+waiting+overdue+answered>0),'[]'::jsonb) staff,
    coalesce((select jsonb_agg(to_jsonb(c) order by c.overdue desc,c.failed desc,c.name) from(select * from by_client where sent+unsent+failed+waiting+overdue+answered>0 order by overdue desc,failed desc,name limit 200) c),'[]'::jsonb) clients`;
  return {...r,from,to};
+}
+
+async function readFile(storage:any,f:any){
+ const got=await storage.download(f.object_key);if(got.error||!got.data)fail(502,'The stored file could not be read. Try again; if it fails again, tell the Partner.');
+ const bytes=new Uint8Array(await got.data.arrayBuffer());if(await hash(bytes)!==f.sha256)fail(409,'The stored file is not the one that was uploaded. Do not rely on it. Tell the Partner.');
+ return {file_name:f.file_name,mime_type:f.mime_type,base64:base64(bytes)};
+}
+// Letters from before 2027. They keep their own reference and date, take no Nexus number, and cannot be issued or sent from here.
+async function historyList(tx:any,a:any,p:any){
+ if(a.category_code==='ASSISTANT')fail(403,'Supervisors, Managers and Partners see earlier letters.');
+ const size=25,page=Number.isInteger(p.page)&&p.page>=0&&p.page<4000?p.page:0,query=text(p.query||'',150,false),firm=p.firm_id?uuid(p.firm_id):null,client=p.client_id?uuid(p.client_id):null;
+ const [r]=await tx`with f as materialized(select h.*,c.company_name from erp_private.letter_history h left join erp_private.clients c on c.client_id=h.client_id where (${firm}::uuid is null or h.firm_id=${firm}::uuid) and (${client}::uuid is null or h.client_id=${client}::uuid)
+   and (${query}='' or position(lower(${query}) in lower(concat_ws(' ',h.original_reference,h.subject,h.recipient_name,c.company_name)))>0))
+  select (select count(*)::int from f) total,coalesce((select jsonb_agg(to_jsonb(x)-'object_key'-'sha256'-'request_id'||jsonb_build_object('has_file',x.sha256 is not null,'recorded',erp_private.staff_label(x.recorded_by)) order by x.letter_date desc,x.created_at desc) from(select * from f order by letter_date desc,created_at desc,history_id limit ${size} offset ${page*size}) x),'[]'::jsonb) rows`;
+ return {...r,page,page_size:size,query,has_more:(page+1)*size<r.total,can_edit:['PARTNER','MANAGER'].includes(a.category_code)};
 }
 
 type Can=(action:string)=>Promise<boolean>;
@@ -336,6 +388,7 @@ async function run(tx:any,a:any,p:any,storage:any,site:string,release:string,can
   const l=await letter(tx,p.letter_id,true);current(l,p);if(l.status!=='In review')fail(409,'This letter is not waiting for review.');
   if([l.prepared_by,l.signatory_id].includes(a.staff_id))fail(403,'The reviewer cannot be the person who prepared or signs the letter.');
   if(choice(p.decision,['Approve','Return'])==='Return'){await tx`update erp_private.letters set status='Draft',return_note=${text(p.note,1000)} where letter_id=${l.letter_id}`;await notify(tx,l,l.prepared_by,'returned');return {ok:true};}
+  if(l.draft_file_id&&p.read_draft!==true&&p.read_draft!=='on')fail(400,'Open the draft PDF and read it before you approve the letter.');
   await tx`update erp_private.letters set status='Reviewed',reviewed_by=${a.staff_id},reviewed_at=now() where letter_id=${l.letter_id}`;await notify(tx,l,l.prepared_by,'reviewed');return {ok:true};
  }
  case 'correspondence_waive_review':{
@@ -358,10 +411,28 @@ async function run(tx:any,a:any,p:any,storage:any,site:string,release:string,can
   await tx`update erp_private.letters set status='Revoked',closed_by=${a.staff_id},closed_at=now(),closed_reason=${why} where letter_id=${l.letter_id}`;await audit(tx,a,'LETTER_WITHDRAWN',l.letter_id,{reference:l.reference,version:l.version});await notify(tx,l,l.prepared_by,'withdrawn');return {ok:true};
  }
  case 'correspondence_file':{
-  const l=await letter(tx,p.letter_id);if(!l.final_file_id)fail(400,'No signed PDF has been uploaded for this letter.');
+  const l=await letter(tx,p.letter_id),draft=p.which==='draft';if(draft){
+   if(!l.draft_file_id)fail(400,'No draft PDF has been uploaded for this letter.');const d=await stored(tx,l,storage,true);if(!d.intact)fail(409,'The stored draft is not the file that was uploaded. Upload it again.');
+   await audit(tx,a,'LETTER_DRAFT_OPENED',l.letter_id,{sha256:d.sha256});return {file_name:pdfName(l,'_draft_for_review'),mime_type:'application/pdf',base64:base64(d.bytes),sha256:d.sha256};
+  }
+  if(!l.final_file_id)fail(400,'No signed PDF has been uploaded for this letter.');
   const kept=await stored(tx,l,storage);
   if(!kept.intact){await audit(tx,a,'LETTER_FILE_MISMATCH',l.letter_id,{sha256:kept.sha256});return {integrity_failed:true,error:'The stored file no longer matches the issued letter. Do not send it. Tell the Partner.'};}
   await audit(tx,a,'LETTER_DOWNLOADED',l.letter_id,{sha256:kept.sha256});return {file_name:pdfName(l,l.issued_at?'':'_signed_not_issued'),mime_type:'application/pdf',base64:base64(kept.bytes),sha256:kept.sha256};
+ }
+ case 'correspondence_export':return await exportRegister(tx,a,p);
+ case 'correspondence_proof':{
+  const l=await letter(tx,p.letter_id),[f]=await tx`select object_key,file_name,mime_type,sha256 from erp_private.letter_dispatch_files where file_id=${uuid(p.file_id)} and letter_id=${l.letter_id}`;if(!f)fail(404,'This file is not available.');
+  const out=await readFile(storage,f);await audit(tx,a,'LETTER_PROOF_OPENED',l.letter_id,{file_id:p.file_id});return out;
+ }
+ case 'correspondence_history_list':return await historyList(tx,a,p);
+ case 'correspondence_history_file':{
+  const [f]=await tx`select object_key,file_name,sha256,'application/pdf' mime_type from erp_private.letter_history where history_id=${uuid(p.history_id)}`;if(!f)fail(404,'This letter is not available to your account.');if(!f.object_key)fail(400,'No PDF was stored with this letter.');
+  const out=await readFile(storage,f);await audit(tx,a,'LETTER_HISTORY_OPENED',p.history_id,{},'letter_history');return out;
+ }
+ case 'correspondence_history_remove':{
+  if(!['PARTNER','MANAGER'].includes(a.category_code))fail(403,'A Manager or Partner keeps the list of earlier letters.');const why=text(p.reason,500);if(why.length<10)fail(400,'Write the reason in at least 10 characters.');
+  const rows=await tx`update erp_private.letter_history set removed_at=now(),removed_by=${a.staff_id},removed_reason=${why} where history_id=${uuid(p.history_id)} and revision=${revision(p.revision)} and removed_at is null returning history_id`;if(!rows.length)fail(409,'This entry changed. Refresh before saving.');return {ok:true};
  }
  case 'correspondence_certificate':{
   const l=await letter(tx,p.letter_id);if(!l.certificate)fail(400,'The certificate is prepared when the letter is issued.');
@@ -458,14 +529,68 @@ async function run(tx:any,a:any,p:any,storage:any,site:string,release:string,can
  fail(404,'Unknown action.');
 }
 
-// The signed PDF. It is kept in private storage under its own key; the letter then points to it. Nothing overwrites a stored file.
-export async function uploadLetterPdf(tx:any,a:any,form:FormData,storage:any,device:string,kept:string[]){
- const p:any={letter_id:form.get('letter_id'),revision:form.get('revision')},file=form.get('file');
- if(!(file instanceof File))fail(400,'Choose the signed PDF.');
- let l:any;try{l=await letter(tx,p.letter_id,true);}catch(e){if(!(e instanceof Refused))throw e;await audit(tx,a,'LETTER_ACCESS_DENIED',e.record,{action:'correspondence_upload'});return {letter_refused:e.message};}
+// Uploads. Each kind has its own right. Files are kept in private storage under their own key; nothing overwrites a stored file.
+export const LETTER_UPLOADS:Record<string,string>={signed:'correspondence_upload',draft:'correspondence_draft_upload',proof:'correspondence_proof_upload',history:'correspondence_history_save'};
+export const letterUploadAction=(form:FormData)=>LETTER_UPLOADS[String(form.get('part')||'signed')]||fail(400,'Choose what this file is.');
+export async function uploadLetterFile(tx:any,a:any,form:FormData,storage:any,device:string,kept:string[]){
+ const action=letterUploadAction(form);
+ if(!['PARTNER','MANAGER','SUPERVISOR','ASSISTANT'].includes(a.category_code))fail(403,'Official letters are not part of your role.');
+ try{
+  if(action==='correspondence_draft_upload')return await uploadDraft(tx,a,form,storage,device,kept);
+  if(action==='correspondence_proof_upload')return await uploadProof(tx,a,form,storage,kept);
+  if(action==='correspondence_history_save')return await saveHistory(tx,a,form,storage,kept);
+  return await uploadSigned(tx,a,form,storage,device,kept);
+ }catch(e){if(!(e instanceof Refused))throw e;await audit(tx,a,'LETTER_ACCESS_DENIED',e.record,{action});return {letter_refused:e.message};}
+}
+async function put(storage:any,key:string,bytes:Uint8Array,type:string,kept:string[]){
+ const r=await storage.upload(key,bytes,{contentType:type,upsert:false});if(r.error)fail(502,'The file could not be stored. Nothing was saved. Try again.');kept.push(key);
+}
+async function pdfOf(form:FormData,what:string){
+ const file=form.get('file');if(!(file instanceof File)||!file.size)fail(400,`Choose the ${what}.`);
+ const name=text((file as File).name,200),bytes=new Uint8Array(await (file as File).arrayBuffer());if(fileType(name,bytes)!=='application/pdf')fail(400,`The ${what} must be a PDF. In Word, use Save as, PDF.`);
+ return {name,bytes};
+}
+// The draft as it was written in Word. The reviewer reads this file, and it is locked from the moment the letter goes for review.
+async function uploadDraft(tx:any,a:any,form:FormData,storage:any,device:string,kept:string[]){
+ const p:any={letter_id:form.get('letter_id'),revision:form.get('revision')},l=await letter(tx,p.letter_id,true);current(l,p);mayEdit(a,l);
+ if(l.status!=='Draft')fail(409,l.issued_at?'This letter has been issued and is locked.':'Return the letter to draft before changing its text. It then needs a new review.');
+ const {name,bytes}=await pdfOf(form,'draft PDF'),{pages}=await checkFinalPdf(bytes,pdfLib()),sha256=await hash(bytes),id=crypto.randomUUID(),key=`letters/${l.firm_id}/${l.letter_id}/draft-${id}.pdf`;
+ await tx`insert into erp_private.letter_files(file_id,letter_id,kind,object_key,file_name,file_size_bytes,sha256,page_count,checks,device,uploaded_by) values(${id},${l.letter_id},'Draft',${key},${name},${bytes.length},${sha256},${pages},${tx.json({type:'PDF',active_content:'none found',antivirus:'not run'})}::jsonb,${device.slice(0,400)||null},${a.staff_id})`;
+ await tx`update erp_private.letters set draft_file_id=${id} where letter_id=${l.letter_id}`;
+ await put(storage,key,bytes,'application/pdf',kept);return {ok:true,sha256,pages};
+}
+// A stamped copy, delivery note, acknowledgement or sent message, kept with the sending it proves. The same file is stored once.
+async function uploadProof(tx:any,a:any,form:FormData,storage:any,kept:string[]){
+ const l=await letter(tx,form.get('letter_id')),dispatch=uuid(form.get('dispatch_id')),file=form.get('file');if(!(file instanceof File)||!file.size)fail(400,'Choose the proof of delivery.');
+ const name=text((file as File).name,200),bytes=new Uint8Array(await (file as File).arrayBuffer()),type=fileType(name,bytes);if(!['application/pdf','image/png','image/jpeg'].includes(type))fail(400,'The proof is a PDF, or a PNG or JPEG picture.');
+ if(type==='application/pdf')await checkFinalPdf(bytes,pdfLib(),'proof');
+ const sha256=await hash(bytes),same=await tx`select file_id from erp_private.letter_dispatch_files where dispatch_id=${dispatch} and sha256=${sha256}`;if(same.length)return {ok:true,file_id:same[0].file_id,repeated:true};
+ const id=crypto.randomUUID(),key=`letters/${l.firm_id}/${l.letter_id}/proof-${id}.${type==='application/pdf'?'pdf':type==='image/png'?'png':'jpg'}`;
+ await tx`insert into erp_private.letter_dispatch_files(file_id,dispatch_id,letter_id,object_key,file_name,mime_type,file_size_bytes,sha256,note,uploaded_by) values(${id},${dispatch},${l.letter_id},${key},${name},${type},${bytes.length},${sha256},${optional(form.get('note'),300)},${a.staff_id})`;
+ await put(storage,key,bytes,type,kept);return {ok:true,file_id:id};
+}
+async function saveHistory(tx:any,a:any,form:FormData,storage:any,kept:string[]){
+ if(!['PARTNER','MANAGER'].includes(a.category_code))fail(403,'A Manager or Partner keeps the list of earlier letters.');
+ const g=(k:string)=>form.get(k) as any,rid=uuid(g('request_id')),done=await tx`select history_id from erp_private.letter_history where request_id=${rid}`;if(done.length)return {ok:true,history_id:done[0].history_id};
+ const firm=uuid(g('firm_id')),kind=choice(g('recipient_kind'),KINDS),client=forClient(kind)?uuid(g('client_id')):null,when=day(g('letter_date')),reference=optional(g('original_reference'),120);
+ if(when>'2026-12-31')fail(400,'Only a letter dated before 1 January 2027 is recorded here. Register a newer letter with New letter.');
+ if(client&&!(await tx`select 1 from erp_private.client_firm_links where client_id=${client} and firm_id=${firm} and deleted_at is null`).length)fail(400,'This client is not linked to the issuing firm.');
+ const name=kind===KINDS[0]?(await tx`select company_name from erp_private.clients where client_id=${client}`)[0]?.company_name:text(g('recipient_name'),200);if(!name)fail(403,'This client is not available to your account.');
+ const subject=text(g('subject'),200),given=g('file'),file=given instanceof File&&given.size?await pdfOf(form,'letter'):null,pages=file?(await checkFinalPdf(file.bytes,pdfLib())).pages:null,sha256=file?await hash(file.bytes):null;
+ const same=await tx`select original_reference,letter_date::text,recipient_name from erp_private.letter_history where firm_id=${firm} and removed_at is null and ((${reference}::text is not null and lower(btrim(original_reference))=lower(${reference}::text)) or (letter_date=${when}::date and lower(recipient_name)=lower(${name}) and lower(btrim(subject))=lower(${subject}))) limit 3`;
+ if(reference&&same.some((x:any)=>x.letter_date===when&&String(x.original_reference||'').trim().toLowerCase()===reference.toLowerCase()))fail(409,`${reference} of ${when} is already recorded for this firm.`);
+ if(same.length&&g('confirm_duplicate')!=='on')fail(409,`A letter like this is already recorded: ${same.map((x:any)=>[x.original_reference||'no reference',x.letter_date,x.recipient_name].join(', ')).join('; ')}. Tick “Record anyway” if this is a different letter.`);
+ if(sha256&&(await tx`select 1 from erp_private.letter_history where firm_id=${firm} and sha256=${sha256} and removed_at is null`).length)fail(409,'This PDF is already stored with an earlier letter of this firm.');
+ const id=crypto.randomUUID(),key=file?`letters/${firm}/earlier/${id}.pdf`:null;
+ await tx`insert into erp_private.letter_history(history_id,request_id,firm_id,original_reference,letter_date,recipient_kind,client_id,recipient_name,subject,signatory_name,confidentiality,disposition,delivery_note,original_kept,object_key,file_name,file_size_bytes,sha256,page_count,recorded_by)
+  values(${id},${rid},${firm},${reference},${when},${kind},${client},${name},${subject},${optional(g('signatory_name'),160)},${choice(g('confidentiality')||'Routine',CLASSES)},${choice(g('disposition'),['Sent','Not sent','Withdrawn','Replaced','Not known'])},${optional(g('delivery_note'),500)},${text(g('original_kept'),300)},${key},${file?.name||null},${file?.bytes.length||null},${sha256},${pages},${a.staff_id})`;
+ if(file)await put(storage,key!,file.bytes,'application/pdf',kept);return {ok:true,history_id:id};
+}
+async function uploadSigned(tx:any,a:any,form:FormData,storage:any,device:string,kept:string[]){
+ const p:any={letter_id:form.get('letter_id'),revision:form.get('revision')},l=await letter(tx,p.letter_id,true);
  current(l,p);if(l.status!=='Reviewed')fail(409,l.issued_at?'This letter has been issued. Its PDF cannot be replaced; prepare a new version.':'The signed PDF is uploaded after the review.');
  for(const [key,label] of [['check_reference','the reference and letter date'],['check_signature','the signature and signatory'],['check_qr','the QR, by scanning it']])if(form.get(key)!=='on')fail(400,`Confirm that you checked ${label} on the PDF.`);
- const name=text((file as File).name,200),bytes=new Uint8Array(await (file as File).arrayBuffer());if(fileType(name,bytes)!=='application/pdf')fail(400,'The signed letter must be a PDF.');
+ const {name,bytes}=await pdfOf(form,'signed PDF');
  const signed=day(form.get('signed_on') as any);if(signed>today()||signed<String(l.letter_date).slice(0,10))fail(400,'The signing date is between the letter date and today.');
  const method=choice(form.get('signing_method')||'Signed on paper',['Signed on paper','Digital certificate']),{pages,signatures,covers_all}=await checkFinalPdf(bytes,pdfLib()),provider=method==='Digital certificate'?text(form.get('signature_provider')||'',160):null;
  if(signatures&&!covers_all)fail(400,'This PDF was changed after it was digitally signed. Upload the file exactly as it was signed.');
@@ -474,7 +599,7 @@ export async function uploadLetterPdf(tx:any,a:any,form:FormData,storage:any,dev
  await tx`insert into erp_private.letter_files(file_id,letter_id,object_key,file_name,file_size_bytes,sha256,page_count,checks,device,uploaded_by) values(${id},${l.letter_id},${key},${name},${bytes.length},${sha256},${pages},
   ${tx.json({type:'PDF',active_content:'none found',antivirus:'not run',reference_checked:true,signature_checked:true,qr_scanned:true,signing:{method,provider,digital_signatures:signatures}})}::jsonb,${device.slice(0,400)||null},${a.staff_id})`;
  await tx`update erp_private.letters set final_file_id=${id},signed_on=${signed} where letter_id=${l.letter_id}`;
- const put=await storage.upload(key,bytes,{contentType:'application/pdf',upsert:false});if(put.error)fail(502,'The file could not be stored. Nothing was saved. Try again.');kept.push(key);
+ await put(storage,key,bytes,'application/pdf',kept);
  return {ok:true,sha256,pages};
 }
 
