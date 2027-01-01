@@ -1,3 +1,4 @@
+import {workDates} from './attendance-rules.mjs';
 import {fail,text,uuid,date,revision,choice} from './validation.mjs';
 import {projectEditor,scheduleInput,defaultProjectName,timeInput,nairobiDate} from './workspace-rules.mjs';
 import {expectedHours,taskPosition,periods,compare} from './time-budget-rules.mjs';
@@ -366,14 +367,14 @@ export async function workspaceAction(tx:any,a:any,p:any,{draftOnly=false}={}):P
   const on=date(p.date)||nairobiDate();if(!on)fail(400,'Choose a date.');
   const person=one(await tx`select staff_id,full_name,expected_daily_hours,expected_weekly_hours from erp_private.staff_members where staff_id=${sid} and deleted_at is null`);
   const pr=periods(on),from=pr.month.from<pr.week.from?pr.month.from:pr.week.from,to=pr.month.to>pr.week.to?pr.month.to:pr.week.to,day=(x:any)=>new Date(x).toISOString().slice(0,10);
-  const holidays=(await tx`select holiday_date from erp_private.public_holidays where holiday_date between ${from} and ${to} and coalesce(is_working_day,false)=false`).map((h:any)=>day(h.holiday_date));
+  const dates=await workDates(tx,sid,from,to);
   const att=await tx`select work_date,status,clock_in,clock_out,break_minutes from erp_private.attendance where staff_id=${sid} and work_date between ${from} and ${to} and deleted_at is null`;
   const sheets=await tx`select work_date,hours,status from erp_private.timesheets where staff_id=${sid} and work_date between ${from} and ${to} and deleted_at is null and status<>'Rejected'`;
   const sees=await seesTimeBudget(tx),nbi=(x:any)=>new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi'}).format(new Date(x));
   const tasks=sees?await tx`select t.due_at,e.expected_hours from erp_private.tasks t left join erp_private.task_expected_hours e using(task_id) where t.assigned_to=${sid} and t.deleted_at is null and t.status<>'Cancelled' and t.due_at is not null and (t.due_at at time zone 'Africa/Nairobi')::date between ${from} and ${to}`:[];
   const out:any={staff_id:sid,full_name:person.full_name,date:on,expected_daily_hours:Number(person.expected_daily_hours),expected_weekly_hours:Number(person.expected_weekly_hours),shows_task_hours:sees};
   for(const kind of ['day','week','month'] as const){const r=pr[kind],inR=(d:string)=>d>=r.from&&d<=r.to,mine=tasks.filter((t:any)=>inR(nbi(t.due_at)));
-   out[kind]=compare({range:r,kind,daily:person.expected_daily_hours,weekly:person.expected_weekly_hours,holidays,
+   out[kind]=compare({range:r,kind,daily:person.expected_daily_hours,weekly:person.expected_weekly_hours,holidays:[],dates,
     leaveDates:att.filter((x:any)=>x.status==='On leave').map((x:any)=>day(x.work_date)),
     logged:sheets.filter((t:any)=>inR(day(t.work_date))).reduce((s:number,t:any)=>s+Number(t.hours),0),
     approved:sheets.filter((t:any)=>t.status==='Approved'&&inR(day(t.work_date))).reduce((s:number,t:any)=>s+Number(t.hours),0),

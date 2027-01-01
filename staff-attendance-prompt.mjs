@@ -55,7 +55,7 @@ export function createAttendancePrompt({request,changed=()=>{},signOut}){
    pick(d,async(v,f)=>{if(v==='finish'){await finished();return;}await request({action:'presence_start',resume_task:f.get('resume')==='yes'});await after();});return true;
   }
   const again=kind==='again';
-  const d=show(again?'Are you starting work again?':'Start your day',`${again?`<p>You finished at <b>${clock(p.clock_out)}</b> today. If you start again, it is added to the same day.</p>`:now+place()}${again?'':`<label>${p.late?'Why are you starting after 08:15? *':'Note (optional)'}<textarea name="reason" maxlength="500"></textarea></label>`}${task(p)}${notice(p)}`,
+  const d=show(again?'Are you starting work again?':'Start your day',`${again?`<p>You finished at <b>${clock(p.clock_out)}</b> today. If you start again, it is added to the same day.</p>`:now+place()}${again?'':`<label>${p.late?`Why are you starting after ${esc(p.late_after||'the start of the day')}? *`:'Note (optional)'}<textarea name="reason" maxlength="500"></textarea></label>`}${task(p)}${notice(p)}`,
    [['start',again?'Start again':'Start work','primary'],...(manual?[['close','Close','plain']]:again?[['skip:Only looking something up','No, only looking something up']]:[['skip:Not starting work','I am not starting work now'],['skip:On leave','I am on leave']])],{must:!manual});
   pick(d,async(v,f)=>{
    if(v.startsWith('skip:')){await request({action:'presence_skip',reason:v.slice(5)});await after();return;}

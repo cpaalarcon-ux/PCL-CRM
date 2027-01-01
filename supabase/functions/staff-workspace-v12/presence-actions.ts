@@ -1,4 +1,4 @@
-import {automaticBreakMinutes,lateClockIn} from './attendance-rules.mjs';
+import {automaticBreakMinutes,lateNow} from './attendance-rules.mjs';
 import {fail,uuid,text,choice,date,revision} from './validation.mjs';
 const one=(r:any[])=>{if(!r.length)fail(403,'This staff record or task is unavailable.');return r[0];};
 const today=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi'}).format(new Date());
@@ -22,10 +22,10 @@ export async function presenceAction(tx:any,a:any,p:any,context:any){
   const own=one(await tx`select * from erp_private.staff_presence where staff_id=${sid}`),attendance=(await tx`select * from erp_private.attendance where staff_id=${sid} and work_date=${when} and deleted_at is null`)[0]||null,timer=(await tx`select * from erp_private.task_timers where staff_id=${sid}`)[0]||null;
   // What to ask at sign-in. Nothing is asked until the staff notice is in force; see 20270424100000_sign_in_attendance.sql.
   const prompt=(await tx`select erp_private.attendance_prompt(${s.session_id}::uuid) p`)[0]?.p||null;
-  return {presence:own,status:presenceLabel(own,attendance),attendance,timer,prompt:prompt?{...prompt,late:lateClockIn()}:null,server_time:new Date().toISOString()};
+  return {presence:own,status:presenceLabel(own,attendance),attendance,timer,prompt:prompt?{...prompt,...await lateNow(tx,sid)}:null,server_time:new Date().toISOString()};
  }
  if(p.action==='presence_start'){
-  const late=lateClockIn();
+  const {late}=await lateNow(tx,sid);
   return {result:(await tx`select erp_private.attendance_start(${p.location?text(p.location,40):null},${late},${text(p.reason||'',500,false)||null},${p.resume_task===true}) r`)[0].r};
  }
  if(p.action==='presence_step_out'){await tx`select erp_private.attendance_step_out()`;return {ok:true};}

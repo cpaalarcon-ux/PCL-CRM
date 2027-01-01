@@ -1,4 +1,4 @@
-import {createAttendancePrompt,dayHtml,clock} from './staff-attendance-prompt.mjs?v=1';
+import {createAttendancePrompt,dayHtml,clock} from './staff-attendance-prompt.mjs?v=1&hours=1';
 const NOTICE=`What is recorded: the time and place of your first sign-in of the day, when you step out and come back, when you finish, and the hours you enter on tasks. Nexus keeps every correction beside the first entry.
 
 Why: to keep a true record of working time, to plan work and to compare time with budgets.

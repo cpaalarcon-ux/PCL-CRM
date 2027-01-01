@@ -42,6 +42,7 @@ import {reviewQueueAction} from './review-queue.ts';
 import {handoverAction} from './handover-actions.ts';
 import {teamAction} from './team-actions.ts';
 import {holidayAction} from './holiday-actions.ts';
+import {officeHoursAction} from './office-hours-actions.ts';
 import {workloadAction} from './workload-actions.ts';
 import {teamQueueAction} from './team-queue-actions.ts';
 import {workAction} from './work-actions.ts';
@@ -1244,6 +1245,7 @@ async function action(id:any,p:any){
   }
   const docRequest=await documentRequestAction(tx,a,p);if(docRequest!==undefined)return docRequest;
   const holidays=await holidayAction(tx,a,p);if(holidays!==undefined)return holidays;
+  const officeHours=await officeHoursAction(tx,a,p);if(officeHours!==undefined)return officeHours;
   const metrics=await metricsAction(tx,a,p);if(metrics!==undefined)return metrics;
   const escalation=await escalationAction(tx,a,p);if(escalation!==undefined)return escalation;
   const autoMap=await autoMapAction(tx,a,p);if(autoMap!==undefined)return autoMap;

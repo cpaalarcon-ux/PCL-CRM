@@ -2,7 +2,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';import {JSDOM} from 'jsdom';
 import {createAttendancePrompt,dayHtml,length} from '../staff-attendance-prompt.mjs';
 const rd=f=>readFileSync(new URL('../'+f,import.meta.url),'utf8'),tick=()=>new Promise(r=>setTimeout(r,5));
-const base=(o={})=>({ask:'start',late:false,notice_read:false,notice:{body:'Fictional <b>notice</b>',retention_months:36},paused_task:null,away_since:null,clock_out:null,gap:null,...o});
+const base=(o={})=>({ask:'start',late:false,late_after:'08:15',notice_read:false,notice:{body:'Fictional <b>notice</b>',retention_months:36},paused_task:null,away_since:null,clock_out:null,gap:null,...o});
 const day={clock_in:'2027-01-04T05:05:00Z',clock_out:'2027-01-04T14:10:00Z',location:'Nairobi office',elapsed:545,away:45,breaks:0,attended:500,logged:450,gaps:[],segments:[{kind:'Work',started_at:'2027-01-04T05:05:00Z',ended_at:'2027-01-04T09:30:00Z'},{kind:'Away',started_at:'2027-01-04T09:30:00Z',ended_at:'2027-01-04T10:15:00Z'}]};
 function page(answer=()=>({})){
  const dom=new JSDOM('<body></body>'),calls=[],D=dom.window.HTMLDialogElement.prototype;D.showModal=function(){this.open=true;};D.close=function(){this.open=false;};globalThis.document=dom.window.document;globalThis.FormData=dom.window.FormData;let out=0,changed=0;
