@@ -104,6 +104,18 @@ export const WORK_LISTS=Object.freeze({
  kra:{what:'notices',start:{view:'all',sort:'deadline',size:50},filters:['tax_head'],
   views:[['all','All'],['open','Open'],['overdue','Deadline passed'],['week','Due in 7 days'],['flagged','With a flag'],['missing','Documents missing'],['responded','Responded'],['closed','Closed'],['cancelled','Cancelled']],
   sorts:[['deadline','Earliest deadline'],['newest','Newest notice'],CLIENT_LAST]},
+ contacts:{what:'contacts',start:{view:'all',sort:'client',size:25},filters:[],
+  views:[['all','All authorised'],['client','Client contacts'],['lead','Prospective clients'],['third','Third-party contacts'],['review','To review'],['archived','Archived']],
+  sorts:[['client','Organisation A to Z'],['person','Contact A to Z'],['check','Longest since checked']]},
+ leads:{what:'leads',start:{view:'all',sort:'newest',size:25},filters:['stage'],
+  views:[['all','All in this stage'],['due','Follow-up due'],['week','Follow up in 7 days'],['none','No follow-up date'],['hot','Hot']],
+  sorts:[['newest','Newest first'],['followup','Earliest follow-up'],['client','Company A to Z']]},
+ accounts:{what:'client accounts',start:{view:'all',sort:'owed',size:25},filters:[],
+  views:[['all','All'],['owing','Owing'],['overdue','Overdue'],['credit','Credit available']],
+  sorts:[['owed','Most owed first'],['overdue','Most overdue first'],['credit','Most unused credit'],CLIENT_LAST]},
+ vat_cases:{what:'cases',start:{view:'mine',sort:'deadline',size:50},filters:[],
+  views:[['mine','Mine'],['all','All open'],['to_check','To check'],['agent','For the tax agent'],['evidence','Waiting for evidence'],['approved','Approved, not filed']],
+  sorts:[['deadline','Earliest KRA six months'],['amount','Largest VAT first'],CLIENT_LAST]},
 });
 const option=(options,v,other)=>options.some(x=>x[0]===v)?v:other;
 export function cleanWork(list,raw={}){
@@ -117,7 +129,7 @@ export function saveListFile(x,doc=globalThis.document){
  const url=URL.createObjectURL(new Blob([Uint8Array.from(atob(x.base64),c=>c.charCodeAt(0))],{type:x.mime_type})),a=doc.createElement('a');a.href=url;a.download=x.file_name;doc.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
 }
 // get() gives the filters in use; set(change) applies a change from the first record and draws again; move(offset) turns the page; exportFile() asks the server for the file.
-export function createListKit({list,esc=plain,document:doc=globalThis.document,storage,person,modal,form,notice,get,set,move,exportFile}){
+export function createListKit({list,signal,esc=plain,document:doc=globalThis.document,storage,person,modal,form,notice,get,set,move,exportFile}){
  const c=WORK_LISTS[list],store=()=>{if(storage!==undefined)return storage;try{return globalThis.localStorage;}catch{return null;}},id=`pcl-list-`;
  const saved=()=>{try{const p=JSON.parse(store()?.getItem(id+person()+'-'+list)||'{}');return (Array.isArray(p.saved)?p.saved:[]).filter(x=>x?.name).slice(0,20).map(x=>({name:String(x.name).slice(0,60),filters:cleanWork(list,x.filters)}));}catch{return [];}};
  const keep=all=>{try{store()?.setItem(id+person()+'-'+list,JSON.stringify({saved:all}));}catch{/* The view then lasts until the page closes. */}};
@@ -142,11 +154,11 @@ export function createListKit({list,esc=plain,document:doc=globalThis.document,s
   const b=e.target.closest?.(`[data-lk][data-list="${list}"]`);if(!b||b.disabled)return;const what=b.dataset.lk;
   if(what==='view')set({view:b.dataset.id});else if(what==='move')move(Number(b.dataset.id));else if(what==='save')save();
   else if(what==='export'){b.disabled=true;Promise.resolve(exportFile()).then(r=>{if(!r?.file?.base64)throw Error('The list could not be exported. Try again.');saveListFile(r.file,doc);notice(`${r.file.rows} row${r.file.rows===1?'':'s'} in ${r.file.file_name}.`);}).catch(x=>notice(x.message||'The list could not be exported.',true)).finally(()=>{b.disabled=false;});}
- });
+ },signal?{signal}:undefined);
  doc?.addEventListener('change',e=>{
   const s=e.target.closest?.(`[data-lk-pick][data-list="${list}"]`);if(!s)return;
   if(s.dataset.lkPick==='saved'){const v=saved().find(x=>x.name===s.value);if(v)set({...v.filters});}
   else set({[s.dataset.lkPick]:s.dataset.lkPick==='size'?Number(s.value):s.value});
- });
+ },signal?{signal}:undefined);
  return {views,tools,pages,exportButton,now,start:()=>cleanWork(list),address:()=>workAddress(list,get())};
 }

@@ -8,9 +8,14 @@ export const WORK_VIEWS=Object.freeze({
  escalations:['all','decision','late','action','urgent'],
  clients:['all','overdue','kyc','tax','opening','no_project'],
  kra:['all','open','overdue','week','flagged','missing','responded','closed','cancelled'],
+ contacts:['all','client','lead','third','review','archived'],
+ leads:['all','due','week','none','hot'],
+ accounts:['all','owing','overdue','credit'],
+ vat_cases:['mine','all','to_check','agent','evidence','approved'],
 });
 export const WORK_SORTS=Object.freeze({
  projects:['client','due','overdue','newest'],tasks:['due','client','newest'],stage:['waiting','due','client'],escalations:['answer','newest','client'],clients:['name','deadline','projects','overdue'],kra:['deadline','newest','client'],
+ contacts:['client','person','check'],leads:['newest','followup','client'],accounts:['owed','overdue','credit','client'],vat_cases:['deadline','amount','client'],
 });
 export const WORK_SIZES=Object.freeze([25,50,100]),WORK_EXPORT_LIMIT=20000;
 // The first sort of each list is the order it always had.

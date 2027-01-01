@@ -324,22 +324,28 @@ async function ensureWorkspaceSection(section,options={}){
 }
 // Related on-demand groups share one authenticated request. Keep the old
 // single-section path for explicit actions, pagination and concurrent loads.
-function startLeadPage({page,stage,query,firmId}){
- const read=request({action:'workspace_section',section:'lead_registers',page,stage,query,firm_id:firmId});
+const LEADS_LOOK={view:'all',sort:'newest',size:25};
+function startLeadPage({page,stage,query,firmId,look=LEADS_LOOK}){
+ const read=request({action:'workspace_section',section:'lead_registers',page,stage,query,firm_id:firmId,...look});
  void read.catch(()=>{});
- return {key:JSON.stringify([page,stage,query,firmId]),read};
+ return {key:JSON.stringify([page,stage,query,firmId,look]),read};
 }
-async function readLeadPage({page,stage,query,firmId}){
+async function exportLeads({stage,query,firmId,look}){
+ const before=data,r=await request({action:'workspace_section',section:'lead_registers',page:0,stage,query,firm_id:firmId,...look,export:true});
+ if(data!==before||accessBlocked)throw Error('The workspace changed while the file was being made.');
+ return r;
+}
+async function readLeadPage({page,stage,query,firmId,look=LEADS_LOOK}){
  const before=data;
  if(!before||accessBlocked||!canArea('leads'))throw Error('The lead register is unavailable.');
  const initial=initialLeadPages.get(before);
  initialLeadPages.delete(before);
- const result=await (initial?.key===JSON.stringify([page,stage,query,firmId])?initial:startLeadPage({page,stage,query,firmId})).read;
+ const result=await (initial?.key===JSON.stringify([page,stage,query,firmId,look])?initial:startLeadPage({page,stage,query,firmId,look})).read;
  if(data!==before||accessBlocked)throw Error('The workspace changed while loading leads.');
  if(before.access_context&&releaseOnlyChange(before.access_context,result)){announceRelease(true);throw releaseError();}if(before.access_context&&!sameAccessContext(before.access_context,result)){lockWorkspaceAccess();throw Error('Workspace access changed.');}
  if(!sameWorkspaceRelease(result,document.documentElement.dataset.releaseCommit,document.documentElement.dataset.build))throw releaseError();
  const meta=result.lead_page;
- if(result.section!=='lead_registers'||!meta||meta.page!==page||meta.page_size!==25||meta.stage!==stage||meta.query!==query||meta.firm_id!==firmId||!Number.isInteger(meta.total)||meta.total<0||typeof meta.has_more!=='boolean'||!meta.counts||!Array.isArray(result.suite?.leads)||result.suite.leads.length>25)throw Error('The lead register did not load. Retry the page.');
+ if(result.section!=='lead_registers'||!meta||meta.page!==page||meta.page_size!==look.size||meta.view!==look.view||meta.sort!==look.sort||meta.stage!==stage||meta.query!==query||meta.firm_id!==firmId||!Number.isInteger(meta.total)||meta.total<0||typeof meta.has_more!=='boolean'||!meta.counts||!Array.isArray(result.suite?.leads)||result.suite.leads.length>look.size)throw Error('The lead register did not load. Retry the page.');
  return {...meta,rows:result.suite.leads};
 }
 function startFinanceInvoicePage({page,query,firmId,register='invoices',scope=null,filters=null}){
@@ -1633,7 +1639,7 @@ async function prepareAreaCode(area,tab){
  if(area==='leads'&&!leads){
   const {createLeadsUI}=await areaLoader.load(area);
   if(!data||!canOpenWorkspace(area))return;
-  leads??=createLeadsUI({esc,field,select,form,modal,request,notice,badge,shortDate,firmName,clientName,today,data:()=>data,firm:()=>firm,view:()=>view,readPage:readLeadPage,canConvert:()=>isLeader(),canEdit:()=>data&&data.me.category_code!=='ASSISTANT',canLog:()=>!!data&&canUseAction(data.me.restricted_rights,{action:'party_log_list'}),render});
+  leads??=createLeadsUI({esc,field,select,form,modal,request,notice,badge,shortDate,firmName,clientName,today,data:()=>data,firm:()=>firm,view:()=>view,readPage:readLeadPage,exportPage:exportLeads,canConvert:()=>isLeader(),canEdit:()=>data&&data.me.category_code!=='ASSISTANT',canLog:()=>!!data&&canUseAction(data.me.restricted_rights,{action:'party_log_list'}),render});
  }
  if(area==='audit'&&(!audit||auditActor!==data?.me.staff_id)){
   const {createAuditUI}=await areaLoader.load(area);

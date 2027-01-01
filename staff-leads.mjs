@@ -1,11 +1,12 @@
+import {createListKit} from './staff-list-controls.mjs?v=1';
 import {siblingTabs,listFrame} from './staff-section-front.mjs?v=20261229-refs';
 export function createLeadsUI(ctx){
  const {esc,field,select,form,modal,notice,badge,shortDate,firmName,clientName}=ctx;
  const d=()=>ctx.data(),modern=()=>typeof ctx.readPage==='function'&&Array.isArray(d()?.workspace_sections),stages=['New Lead','Contacted','Scoping & KYC','Proposal Sent','Negotiation','Accepted','Lost','Converted'];
  const life=new AbortController();
- let page=0,query='',snapshot=null,firmId=null,cached=null,pending=null,searchTimer;
+ let page=0,query='',look={view:'all',sort:'newest',size:25},snapshot=null,firmId=null,cached=null,pending=null,searchTimer;
  const request=async (payload,options)=>{const result=await ctx.request(payload,options);if(['lead_save','lead_archive','lead_convert','lead_promotion_confirm'].includes(payload?.action)){cached=null;pending=null;}return result;};
- const currentKey=()=>JSON.stringify([page,stage,query,firmId]);
+ const currentKey=()=>JSON.stringify([page,stage,query,firmId,look]);
  const list=()=>modern()?(cached?.snapshot===d()&&cached.key===currentKey()?cached.rows||[]:[]):d().suite.leads||[];
  function resetPage(){page=0;cached=null;pending=null;}
  function renderPage(){
@@ -19,9 +20,9 @@ export function createLeadsUI(ctx){
   const key=currentKey(),before=snapshot;
   if(cached?.key===key&&(cached.error||Date.now()-cached.at<60000)||pending?.key===key)return;
   const entry={key,snapshot:before};pending=entry;
-  void ctx.readPage({page,stage,query,firmId}).then(result=>{
+  void ctx.readPage({page,stage,query,firmId,look}).then(result=>{
    if(pending!==entry||d()!==before||ctx.view?.()!=='leads'||key!==currentKey())return;
-   if(page>0&&result.rows.length===0&&result.total<=page*25){page=Math.max(0,Math.ceil(result.total/25)-1);cached=null;return;}
+   if(page>0&&result.rows.length===0&&result.total<=page*look.size){page=Math.max(0,Math.ceil(result.total/look.size)-1);cached=null;return;}
    cached={...result,key,snapshot:before,at:Date.now()};
   }).catch(error=>{
    if(pending===entry&&d()===before&&ctx.view?.() ==='leads')cached={key,snapshot:before,error:error.message||'The leads could not load.'};
@@ -30,6 +31,7 @@ export function createLeadsUI(ctx){
   });
  }
  const btn=(a,l,id='')=>`<button type="button" data-lead="${a}" data-id="${esc(id)}">${esc(l)}</button>`;
+ const kit=createListKit({list:'leads',signal:life.signal,esc,person:()=>d().me.staff_id,modal,form,notice,get:()=>({...look,stage}),set:({stage:next,...change})=>{if(next&&['Inbox','All',...stages.slice(1),'Archived'].includes(next))stage=next;look={...look,...change};resetPage();ctx.render();},move:to=>{page=Math.floor(to/look.size);cached=null;pending=null;ctx.render();},exportFile:()=>ctx.exportPage({stage,query,firmId,look})});
  const stageLabel=s=>({Inbox:'New leads',Converted:'Client linked'})[s]||s;
  let stage='Inbox';
  function sourceLabel(x){
@@ -45,10 +47,10 @@ export function createLeadsUI(ctx){
  const MONTHS=['January','February','March','April','May','June','July','August','September','October','November','December'].map((m,i)=>[String(i+1),m]),CODES=[['AGR','AGR · Agriculture'],['CON','CON · Construction'],['EDU','EDU · Education'],['HLT','HLT · Healthcare'],['HSP','HSP · Hospitality'],['MFG','MFG · Manufacturing'],['PET','PET · Petroleum & LPG'],['PRF','PRF · Professional'],['RNT','RNT · Rental'],['RTL','RTL · Retail'],['SRV','SRV · Services'],['WHL','WHL · Wholesale']],FREQ=[['MONTHLY','Monthly'],['QUARTERLY','Quarterly'],['ANNUAL','Annual']];
  function render(){const paged=modern();if(paged)queuePage();const scoped=list().filter(x=>!ctx.firm()||x.firm_id===ctx.firm()),match=(x,s)=>s==='Archived'?!!x.archived_at:!x.archived_at&&(s==='All'||x.stage===(s==='Inbox'?'New Lead':s)),rows=paged?scoped:scoped.filter(x=>match(x,stage));
   const ready=paged&&cached?.key===currentKey()&&!cached.error,counts=ready?cached.counts:null;
-  const pager=ready?`<nav class="actions" aria-label="Lead pages"><button type="button" data-lead="previous" ${page===0?'disabled':''}>Previous</button><span id="leadPageSummary" role="status">${cached.total?Math.min(page*25+1,cached.total):0}–${Math.min(page*25+rows.length,cached.total)} of ${cached.total} leads</span><button type="button" data-lead="next" ${cached.has_more?'':'disabled'}>Next</button></nav>`:paged?(cached?.key===currentKey()&&cached.error?`<p role="alert">${esc(cached.error)}</p>${btn('retry','Retry lead page')}`:'<p role="status">Loading leads…</p>'):'';
+  const pager=ready?`<div id="leadPageSummary" role="status">${kit.pages({offset:page*look.size,total:cached.total,shown:rows.length})}</div>`:paged?(cached?.key===currentKey()&&cached.error?`<p role="alert">${esc(cached.error)}</p>${btn('retry','Retry lead page')}`:'<p role="status">Loading leads…</p>'):'';
   return `<section class="card">${listFrame('leads',stage,{title:'Leads & Pipeline',esc,primary:{label:'+ New lead',data:{'data-lead':'new'}},moreHtml:btn('public','+ Public source')})}
    <div class="actions subnav">${siblingTabs('leads',stage,['Inbox','All',...stages.slice(1),'Archived']).map(s=>`<button data-lead="filter" data-id="${esc(s)}" aria-pressed="${s===stage}" class="${s===stage?'primary':''}">${esc(stageLabel(s))} (${paged?(counts?counts[s]||0:'…'):scoped.filter(x=>match(x,s)).length})</button>`).join('')}</div>
-   <input id="${paged?'leadSearch':'search'}" class="search" aria-label="Search leads" placeholder="Search company, contact, source or PIN" value="${paged?esc(query):''}">
+   <input id="${paged?'leadSearch':'search'}" class="search" aria-label="Search leads" placeholder="Search company, contact, source or PIN" value="${paged?esc(query):''}">${paged?kit.views(ready?cached.views:null)+kit.tools():''}
    <div class="scroll"><table data-views="Stage / qualification"><thead><tr><th>Company / contact</th><th>Firm / service</th><th>Source</th><th>Stage / qualification</th><th>Follow-up</th><th>Action</th></tr></thead><tbody>
    ${rows.map(x=>`<tr data-search="${esc([x.company_name,x.contact_name,x.kra_pin,x.public_source_reference,x.public_source_url].join(' ').toLowerCase())}">
      <td><b>${esc(x.company_name)}</b><small>${esc(x.contact_name||'Contact missing')} · ${esc(x.email||x.phone||'Contact details missing')}</small>${x.potential_pie?'<span class="missing">Potential PIE — assess during KYC</span>':''}</td>
@@ -186,7 +188,6 @@ export function createLeadsUI(ctx){
    if(b.dataset.leadIntakeClient)return await openIntake({client_id:b.dataset.leadIntakeClient});
    if(b.dataset.leadIntakeProject)return await openIntake({project_id:b.dataset.leadIntakeProject});
    if(b.dataset.lead==='filter'){stage=b.dataset.id;resetPage();ctx.render();return;}
-   if(b.dataset.lead==='previous'||b.dataset.lead==='next'){page=Math.max(0,page+(b.dataset.lead==='next'?1:-1));cached=null;pending=null;ctx.render();return;}
    if(b.dataset.lead==='retry'){cached=null;pending=null;ctx.render();return;}
    if(b.dataset.lead==='new'||b.dataset.lead==='public')return edit({},b.dataset.lead==='public');
    const x=list().find(x=>x.lead_id===b.dataset.id);if(!x)throw Error('Refresh the lead list before continuing.');

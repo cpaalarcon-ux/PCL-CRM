@@ -337,24 +337,29 @@ export async function readSupervisorLeadClientIds(tx:any){
 // Paginate after invoker RLS, firm scope, existing lower-role client scope,
 // stage and literal search. Stage counts are computed over the full
 // authorized firm scope (not from the visible page).
-export async function readWorkspaceLeadPage(tx:any,{page,stage,query,firmId,clientIds}:{page:number,stage:string,query:string,firmId:string|null,clientIds:string[]|null}){
- const size=25,stageName=stage==='Inbox'?'New Lead':stage;
+export async function readWorkspaceLeadPage(tx:any,{page,stage,query,firmId,clientIds,view='all',sort='newest',size=25}:{page:number,stage:string,query:string,firmId:string|null,clientIds:string[]|null,view?:string,sort?:string,size?:number}){
+ const stageName=stage==='Inbox'?'New Lead':stage;
  const [r]=await tx`with visible as materialized (
   select l.*,a.archived_at from erp_private.leads l left join erp_private.lead_archives a using(lead_id)
   where l.deleted_at is null and (${firmId}::uuid is null or l.firm_id=${firmId}::uuid)
     and (${clientIds===null}::boolean or l.client_id is null or l.client_id=any(${clientIds||[]}::uuid[]))
- ), filtered as materialized (
-  select v.* from visible v where
+ ), staged as materialized (
+  select v.*,v.archived_at is null and v.stage not in('Lost','Converted') working,(now() at time zone 'Africa/Nairobi')::date today from visible v where
    (${stage}='Archived' and v.archived_at is not null or ${stage}<>'Archived' and v.archived_at is null and (${stage}='All' or v.stage=${stageName}))
    and (${query}='' or position(lower(${query}) in lower(concat_ws(' ',v.company_name,v.contact_name,v.kra_pin,v.public_source_reference,v.public_source_url)))>0)
+ ), tagged as materialized (
+  select s.*,s.working and s.followup_date<=s.today due,s.working and s.followup_date between s.today+1 and s.today+7 week,s.working and s.followup_date is null no_date,s.working and s.temperature='Hot' hot from staged s
+ ), filtered as materialized (
+  select * from tagged where case ${view} when 'due' then due when 'week' then week when 'none' then no_date when 'hot' then hot else true end
  ), counts as (
   select case when archived_at is not null then 'Archived' else stage end stage,count(*)::int count from visible group by 1
  )
- select coalesce((select jsonb_agg(x) from (select * from filtered order by created_at desc,lead_id desc limit ${size} offset ${page*size})x),'[]'::jsonb) leads,
+ select coalesce((select jsonb_agg(to_jsonb(x)-'place'-'working'-'today'-'due'-'week'-'no_date'-'hot' order by x.place) from (select f.*,row_number() over(order by case when ${sort}='client' then lower(f.company_name) end,case when ${sort}='followup' then f.followup_date end nulls last,f.created_at desc,f.lead_id desc) place from filtered f order by place limit ${size} offset ${page*size})x),'[]'::jsonb) leads,
+  (select jsonb_build_object('all',count(*),'due',count(*) filter(where due),'week',count(*) filter(where week),'none',count(*) filter(where no_date),'hot',count(*) filter(where hot)) from tagged) views,
   (select count(*)::int from filtered) total,
   coalesce((select jsonb_object_agg(stage,count) from counts),'{}'::jsonb) counts`;
  const counts=r.counts||{},total=Number(r.total)||0;
- return {leads:r.leads,total,counts:{...counts,Inbox:counts['New Lead']||0,All:Object.entries(counts).reduce((n,[key,value])=>key==='Archived'?n:n+Number(value),0)},has_more:(page+1)*size<total};
+ return {leads:r.leads,total,views:r.views,counts:{...counts,Inbox:counts['New Lead']||0,All:Object.entries(counts).reduce((n,[key,value])=>key==='Archived'?n:n+Number(value),0)},has_more:(page+1)*size<total};
 }
 
 export async function readWorkspaceTaxCasePage(tx:any, {

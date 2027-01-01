@@ -302,8 +302,8 @@ export function instalmentHtml(x,{esc=defaultEsc,estimate=''}={}){
   <p class="muted">${esc(x.note||'Payments are the posted debits to the instalment tax account (10140) in the year.')}</p>`;
 }
 
-export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOptions=()=>[],firm=()=>'',canPrepare=()=>false,canAmend=()=>false,canLink=()=>false,canPenalty=()=>false,prepare=async()=>{},onRouteChange=()=>{},canItaxCheck=()=>false,canReconcile=()=>false,canSignOff=()=>false,canKraLedger=()=>false,reportOutputs=null,canVat=()=>true,canPayroll=()=>true,canPayrollAction=()=>true,payrollScope=()=>null,notice=()=>{},doc=globalThis.document}={}){
- const vatRecon=createVatReconUI({request,esc,can:canVat});
+export function createTaxAreaUI({request,esc=defaultEsc,button=()=>'',clientOptions=()=>[],firm=()=>'',canPrepare=()=>false,canAmend=()=>false,canLink=()=>false,canPenalty=()=>false,prepare=async()=>{},onRouteChange=()=>{},canItaxCheck=()=>false,canReconcile=()=>false,canSignOff=()=>false,canKraLedger=()=>false,reportOutputs=null,canVat=()=>true,canPayroll=()=>true,canPayrollAction=()=>true,payrollScope=()=>null,notice=()=>{},kitWith={},doc=globalThis.document}={}){
+ const vatRecon=createVatReconUI({request,esc,can:canVat,kitWith:{document:doc,notice,...kitWith}});
  const clientPayroll=createClientPayrollUI({request,esc,notice,can:canPayrollAction,scope:payrollScope});
  const areaTabs=()=>AREA_TABS.filter(t=>t!==PAYROLL||canPayroll());
  const ledger=createTaxLedgerUI({request,esc,canRecord:canReconcile,canDecide:canSignOff,onChange:()=>{if(tab===CLIENT&&itab==='Ledger')redraw();}});

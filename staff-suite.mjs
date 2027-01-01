@@ -212,6 +212,7 @@ export function createSuiteUI(ctx){
     reportOutputs:{toBlob:pdfFromBase64,print:printBlob,download:downloadBlob,canShare:canSharePdf,
      send:async(channel,r)=>{await ctx.ensureWorkspaceSection?.('contact_register');sendShare(r,channel);},
      share:async(r,file)=>{const m=shareMessage(r.messageKind,{...r.text,money});try{await sharePdf(file.blob,file.fileName,{title:m.subject,text:m.body});}catch(error){if(error?.name!=='AbortError')throw Error('This device could not share the PDF. Use Email or WhatsApp instead.');}}},
+    kitWith:{person:()=>d().me.staff_id,modal,form},
     canVat:action=>canUseAction(d().me.restricted_rights,{action}),
     canPayroll:()=>!['INTERN','ADMIN'].includes(d().me.category_code)&&canUseAction(d().me.restricted_rights,{action:'statutory_file_payroll_overview'},'projects'),canPayrollAction:action=>canUseAction(d().me.restricted_rights,{action},'projects'),payrollScope:()=>taxScope?.kind==='project'?{project_id:taxScope.id}:taxScope?.kind==='client'?{client_id:taxScope.id}:null,notice,
     canLink:()=>!['INTERN','ADMIN'].includes(d().me.category_code)&&suiteAllowed('tax-payment-link'),

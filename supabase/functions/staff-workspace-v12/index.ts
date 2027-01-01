@@ -1,3 +1,4 @@
+import {workList} from './work-list-rules.mjs';
 import {clientProfileRegisterRights,readClientProfilePage} from './client-profile-pages.ts';
 import {peoplePageRights,readPeoplePage} from './people-pages.ts';
 import {financeRegisterRights,readFinanceRegisterPage} from './finance-register-page.ts';
@@ -894,7 +895,7 @@ async function action(id:any,p:any){
     return {...context,suite:financeSectionPayload(filterActionWorkspace({suite},off).suite)};
    }
    if(section==='lead_registers'&&p.page!==undefined){
-    const page=p.page,stage=p.stage??'Inbox',query=p.query??'',firmId=p.firm_id==null?null:uuid(p.firm_id);
+    const page=p.export===true?0:p.page,stage=p.stage??'Inbox',query=p.query??'',firmId=p.firm_id==null?null:uuid(p.firm_id),list=workList('leads',p,'all',25);
     if(!Number.isInteger(page)||page<0||page>10000||!['Inbox','All','Contacted','Scoping & KYC','Proposal Sent','Negotiation','Accepted','Lost','Converted','Archived'].includes(stage)||typeof query!=='string'||query.length>150)fail(400,'Invalid lead page, filter or search.');
     if(firmId&&!access.firm_ids.includes(firmId)||off.includes('lead.view'))deny();
     const leader=['PARTNER','MANAGER'].includes(a.category_code);
@@ -908,8 +909,9 @@ async function action(id:any,p:any){
       clientIds=[...new Set<string>((visible.projects||[]).map((p:any)=>p.client_id))];
      }
     }
-    const result=await measureWorkspaceRead(a.category_code,'lead_page',()=>readWorkspaceLeadPage(tx,{page,stage,query,firmId,clientIds}));
-    return {...context,suite:{leads:result.leads},lead_page:{page,page_size:25,stage,query,firm_id:firmId,total:result.total,counts:result.counts,has_more:result.has_more}};
+    const result=await measureWorkspaceRead(a.category_code,'lead_page',()=>readWorkspaceLeadPage(tx,{page,stage,query,firmId,clientIds,view:list.view,sort:list.sort,size:list.size}));
+    if(list.out){const {workListFile,kenyaDay,plainDay}=await import('./work-list-export.ts');return {...context,file:await workListFile(tx,a,'leads',result.leads.map((x:any)=>({...x,stage:x.archived_at?'Archived':x.stage,followup_date:plainDay(x.followup_date),added_on:kenyaDay(x.created_at)})),['Stage: '+stage,'View: '+list.view,query?'Search: '+query:''])};}
+    return {...context,suite:{leads:result.leads},lead_page:{page,page_size:list.size,view:list.view,sort:list.sort,views:result.views,stage,query,firm_id:firmId,total:result.total,counts:result.counts,has_more:result.has_more}};
    }
    if(p.kind==='client_profile_page'&&['contact_register','document_register','kyc_detail_register'].includes(section)){
     const page=p.page,client=uuid(p.client_id),register=p.register,query=p.query??'';

@@ -1,5 +1,6 @@
 // Clients, Contacts (30 Dec 2026): client contacts, the contacts of leads and the firm's third-party contacts in one list.
 // Each contact stays where it is kept. The server and the database decide which of them a person sees.
+import {createListKit} from './staff-list-controls.mjs?v=1';
 import {windowPages} from './staff-tool-pages.mjs?v=1';
 const VIEWS=[['all','All authorised'],['client','Client contacts'],['lead','Prospective clients'],['third','Third-party contacts'],['review','To review'],['archived','Archived']];
 const SOURCE={client:'Client',lead:'Prospective client',third:'Third party'};
@@ -9,7 +10,8 @@ const DAY=v=>String(v||'').slice(0,10);
 
 export function createContactsUI({ctx,button,table,check,clientOptions,compose}){
  const {$,esc,request,modal,form,field,select,notice,shortDate,badge,empty,firmName,today}=ctx,page=ctx.page||windowPages(modal),d=()=>ctx.data();
- const leader=()=>['PARTNER','MANAGER'].includes(d().me.category_code),state={view:'all',page:0,query:''};let result=null,turn=0;
+ const leader=()=>['PARTNER','MANAGER'].includes(d().me.category_code),state={view:'all',sort:'client',size:25,page:0,query:''};let result=null,turn=0;
+ const again=()=>void read().catch(x=>notice(x.message,true)),kit=createListKit({list:'contacts',esc,person:()=>d().me.staff_id,modal,form,notice,get:()=>state,set:change=>{Object.assign(state,change,{page:0});again();},move:to=>{state.page=Math.floor(to/state.size);again();},exportFile:()=>request({action:'contact_index_list',...state,firm_id:ctx.firm()||null,export:true})});
  const onPage=()=>!!globalThis.document?.querySelector('[data-contacts-list]');
 
  function row(x){
@@ -26,11 +28,10 @@ export function createContactsUI({ctx,button,table,check,clientOptions,compose})
  }
  function draw(){
   const r=result,shown=VIEWS.filter(([k])=>(k!=='lead'&&k!=='review'||r.sources.lead)&&(k!=='third'||r.sources.third)&&(k!=='review'||leader()));
-  const range=r.rows.length?`${r.page*r.page_size+1}–${r.page*r.page_size+r.rows.length}`:0;
-  const body=page.draw('contacts','','Contacts',`<div data-contacts-list><div class="actions subnav" aria-label="Contact lists">${shown.map(([k,label])=>button('ctc-view',`${label} (${r.counts[k]})`,k,`aria-pressed="${k===r.view}" class="${k===r.view?'primary':''}"`)).join('')}</div>
-   <form class="filters" data-contacts-search><label>Search contacts<input type="search" name="query" value="${esc(r.query)}" maxlength="150" placeholder="Name, organisation, email or phone"></label><button type="submit">Search</button></form>
+  const body=page.draw('contacts','','Contacts',`<div data-contacts-list>${kit.views(r.counts,VIEWS.map(([k])=>k).filter(k=>!shown.some(x=>x[0]===k)))}
+   <form class="filters" data-contacts-search><label>Search contacts<input type="search" name="query" value="${esc(r.query)}" maxlength="150" placeholder="Name, organisation, email or phone"></label><button type="submit">Search</button></form>${kit.tools()}
    ${r.rows.length?table(['Contact','Organisation','Email and phone','Used for','Checked',''],r.rows.map(row)):empty(r.query?'No contact matches. Try part of the name, email or phone.':'No contacts in this list.')}
-   <div class="actions" aria-label="Contact pages"><span>${range} of ${r.total} contacts</span>${button('ctc-page','Previous page',r.page-1,r.page?'':'disabled')}${button('ctc-page','Next page',r.page+1,r.has_more?'':'disabled')}</div></div>`,{
+   ${kit.pages({offset:r.page*r.page_size,total:r.total,shown:r.rows.length})}</div>`,{
    primaryHtml:button('contact-new',leader()?'Add client contact':'Propose client contact','','class="primary"'),moreHtml:d().me.category_code==='ASSISTANT'?'':button('olt-directory','Third-party directory'),
    help:{steps:['Search by name, organisation, email or phone. A phone is found however it is written.','A client contact is changed here or in the client file. A lead’s contact is changed on the lead, and a third party in the firm’s directory.','When a lead becomes a client and the details differ, a Manager or Partner decides under To review. Nexus never joins two people by name alone.'],note:'Archiving keeps the record. Letters keep the details they were written with.'}});
   const f=body?.querySelector('[data-contacts-search]');if(f)f.onsubmit=e=>{e.preventDefault();e.stopPropagation();state.query=String(new FormData(f).get('query')||'').trim();state.page=0;void read().catch(x=>notice(x.message,true));};
@@ -63,8 +64,6 @@ export function createContactsUI({ctx,button,table,check,clientOptions,compose})
  async function handle(action,id){
   switch(action){
   case 'contacts-open':await open();break;
-  case 'ctc-view':Object.assign(state,{view:VIEWS.some(([k])=>k===id)?id:'all',page:0});await read();break;
-  case 'ctc-page':{const n=Number(id);if(Number.isInteger(n)&&n>=0){state.page=n;await read();}break;}
   case 'contact-new':await edit('',id);break;
   case 'contact-edit':await edit(id);break;
   case 'ctc-archive':{const x=found(id);ask('Archive contact',`<p class="info full"><b>${esc(x.person)}</b>, ${esc(x.entity)}. The contact leaves the lists for new work. Its history, and letters already written to it, stay.</p>`,'Archive contact',()=>request({action:'contact_index_archive',contact_id:id,revision:x.revision}),'Contact archived.');break;}
