@@ -147,6 +147,6 @@ export function createCatchUpUI(ctx){
   on('[data-cu-map-approve]',b=>b.onclick=()=>void busy(b,'Approving…',async()=>{if(!el.querySelector('[data-cu-map-read]')?.checked)throw Error('Tick the box to confirm that you read the codes and accounts.');await maps(st.approve,'Approving',n=>`${count(n,'code')} approved.`,async c=>(await request({action:'routing_map_approve_batch',client_id:c.client_id,routing_ids:c.drafts.map(m=>m.routing_id)})).approved);}));
  }
  const fresh=()=>({read:null,tab:'grid',column:'sales',need:false,clients:new Set(),picked:new Set(),sums:null,maps:null,source:'',copy:new Set(),approve:new Set(),vat:null,vatPicked:new Set(),results:null,busy:false,first:'',last:''});
- async function open(year){const mine=st=fresh(),r=await request({action:'catch_up_read',year:String(year||new Date(Date.now()+3*3600000).getUTCFullYear())});if(st!==mine)return;st.read=r;st.first=r.months[0];st.last=r.months.at(-1);paint();}
+ async function open(year,{clients=[],column=''}={}){const mine=st=fresh(),r=await request({action:'catch_up_read',year:String(year||new Date(Date.now()+3*3600000).getUTCFullYear())});if(st!==mine)return;st.read=r;st.first=r.months[0];st.last=r.months.at(-1);const here=new Set(r.clients.map(x=>x.project_id));st.clients=new Set(clients.filter(id=>here.has(id)));if(COLUMNS.some(([k])=>k===column))st.column=column;paint();}
  return {open,_test:{html,cells,set:x=>{st={...fresh(),...x};st.first||=st.read.months[0];st.last||=st.read.months.at(-1);return st;}}};
 }
