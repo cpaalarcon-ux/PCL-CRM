@@ -15,6 +15,7 @@ import {createBillingOfficeUI,OFFICE_TABS} from './staff-billing-office.mjs?v=20
 import {pettyCashOnly} from './staff-petty-access.mjs?v=1';
 import {createPettyCashUI} from './staff-petty-cash.mjs?v=2';
 import {createProjectBudgetUI} from './staff-project-budget.mjs?v=1';
+import {createProductivityUI} from './staff-productivity.mjs?v=1';
 import {createPaymentRefsUI,REFS_TAB} from './staff-payment-refs.mjs?v=1';
 import {exceptionsNotice} from './staff-client-choices.mjs?v=20261116-choices-v1';
 import {configureLinksHtml} from './staff-configure-links.mjs?v=20261117-links-v1';
@@ -71,7 +72,7 @@ const suitePermissions={
  'payment-new':'billing_receipt_add','payment-reverse':'payment_reverse','advance-new':'advance_receive','advance-apply':'advance_apply',
  'advance-refund':'advance_refund','advance-transfer':'advance_transfer','fee-new':'fee_schedule_add','fee-generate':'fee_schedule_generate_due',
  'fee-pause':'fee_schedule_state','fee-resume':'fee_schedule_state','fee-cancel':'fee_schedule_state',
- budget:'budget_save','budget-open':'budget_read','budget-revise':'budget_save','budget-standard':'budget_standard_set','budget-waive':'budget_waive','staff-rate':'staff_rate_add',wip:'wip_report',statement:'statement','prior-billing':'prior_billing_batches','prior-client':'prior_billing_client','task-billing':'billing_by_task',
+ budget:'budget_save','budget-open':'budget_read','budget-revise':'budget_save','budget-standard':'budget_standard_set','budget-waive':'budget_waive','fee-task':'fee_task_read','staff-rate':'staff_rate_add',wip:'wip_report',statement:'statement','prior-billing':'prior_billing_batches','prior-client':'prior_billing_client','task-billing':'billing_by_task',
  'letter-new':'correspondence_save','communication-new':'communication_save','communication-edit':{action:'communication_save',communication_id:true},
  'communication-view':'communication_resolve','communication-qr':'communication_qr','letter-pdf':'communication_letter_pdf',
  'olt-new':'correspondence_save','olt-edit':{action:'correspondence_save',letter_id:true},'olt-replace':'correspondence_save','olt-open':'correspondence_open','olt-file':'correspondence_file','olt-draft':'correspondence_draft_pdf','olt-directory':'correspondence_contacts',
@@ -88,7 +89,7 @@ const suitePermissions={
  'prior-list':'prior_billing_list','prior-open':'prior_billing_list','prior-receipt-open':'prior_billing_list','priorreceipt-print':'prior_billing_list','priorreceipt-pdf':'prior_billing_list','priorreceipt-email':'prior_billing_list','priorreceipt-whatsapp':'prior_billing_list','priorreceipt-share':'prior_billing_list',
  'priordoc-print':'prior_billing_pdf','priordoc-email':'prior_billing_pdf','priordoc-whatsapp':'prior_billing_pdf','priordoc-share':'prior_billing_pdf','internal-code':'internal_code_list','tax-payment-link':'tax_payment_link','tax-penalty-create':'ledger_tax_penalty_create',
 };
-const financeSections=[['Dashboard','billingreport.view'],['Invoices','invoice.view'],['Client accounts','receipt.view'],['Credit notes','creditnote.view'],['Payments','receipt.view'],['Recurring fees','fee.view'],['Statements','statement.view'],['Debt collection','collection.view'],['Reports','billingreport.view'],['Previous system','priorbilling.view'],['Payment references','paymentref.view'],['Petty cash','pettycash.view'],['Budgets & WIP','wip.view']];
+const financeSections=[['Dashboard','billingreport.view'],['Invoices','invoice.view'],['Client accounts','receipt.view'],['Credit notes','creditnote.view'],['Payments','receipt.view'],['Recurring fees','fee.view'],['Statements','statement.view'],['Debt collection','collection.view'],['Reports','billingreport.view'],['Previous system','priorbilling.view'],['Payment references','paymentref.view'],['Petty cash','pettycash.view'],['Budgets & WIP','wip.view'],['Productivity','wip.view']];
 const financeRecordActions={
  'invoice-edit':'invoice','invoice-submit':'invoice','invoice-check':'invoice','invoice-return':'invoice','invoice-post':'invoice',
  'invoice-void':'invoice','invoice-reset':'invoice','invoice-narration':'invoice','credit-narration':'creditnote','invoice-writeoff':'invoice','etims-record':'invoice','invoice-print':'invoice',
@@ -371,6 +372,7 @@ export function createSuiteUI(ctx){
   if($('[data-billing-office]')){await office.paint();return;}
   if($('[data-payment-refs]')){await paymentRefs.paint();return;}
   if($('#projectBudgets'))budgetUi.paint(ctx.firm());
+  if($('#productivityPage'))void productivityUi.paint();
   if($('[data-invoice-register]')){
    const state=invoiceRegisterState();
    if(state.pending||state.result||state.error)return;
@@ -391,7 +393,7 @@ export function createSuiteUI(ctx){
  function finance(scope=null){
   financeScope=scope;
   const inScope=record=>workspaceRecordMatches(record,scope,d());
-  const tabsAllowed=financeSections.filter(([label,right])=>!(scope&&['Statements',REFS_TAB,'Client accounts',...OFFICE_TABS].includes(label))&&!d().me.restricted_rights?.includes(right)&&(!pettyCashOnly(d().me)||label==='Petty cash')).map(([label])=>label);
+  const tabsAllowed=financeSections.filter(([label,right])=>!(scope&&['Statements','Productivity',REFS_TAB,'Client accounts',...OFFICE_TABS].includes(label))&&!d().me.restricted_rights?.includes(right)&&(!pettyCashOnly(d().me)||label==='Petty cash')).map(([label])=>label);
   if(!tabsAllowed.length)return '<section class="card"><h2>Finance &amp; Reports</h2><p>No finance sections are available to this account.</p></section>';
   if(!tabsAllowed.includes(financeTab))financeTab=tabsAllowed[0];
   if(financeTab===REFS_TAB)return paymentRefs.html(financeTabs(tabsAllowed));
@@ -439,6 +441,7 @@ export function createSuiteUI(ctx){
   }
   if(financeTab==='Statements')body=intro('One statement for a client, from one firm or all of them: every line, only what is owed, or only what is settled. Download it, print it or send it. Billing brought over from the previous system is included.')+`<div class="actions">${button('statement','Generate statement','','class="primary"')}${button('prior-billing','Billing from the previous system')}</div>`;
   if(financeTab==='Petty cash')body=intro('One cash box for each office, shared by the firms. Every payout names the firm whose cash pays and the firm that benefits. A Partner who does not hold the box approves each payout, each top-up and each recurring budget. This is a register: nothing is posted to a ledger.')+'<div id="pettyCash" data-unfolded><p role="status">Loading petty cash…</p></div>';
+  if(financeTab==='Productivity')body=intro('Accepted work, hours, and the fees shared by task.')+productivityUi.html();
   if(financeTab==='Budgets & WIP'){primary=!scope&&leader()?button('budget','+ Prepare a budget','','class="primary"'):'';body=intro('Approved time is costed using the staff rate applicable on the work date. Missing rates are shown as incomplete. Remaining agreed fees are shown separately from costs.')+`<div class="actions">${!scope?button('wip','Open profitability report'):''}</div>${scope?'':'<div id="projectBudgets" data-unfolded><p role="status">Loading budgets to finish…</p></div><h3>Budgets in force</h3>'}`+table(['Project','Effective date','Agreed fee','Budget hours','Budget cost','Billing'],s().budgets.filter(b=>inScope(b)&&ctx.filtered().projects.some(p=>p.project_id===b.project_id)).map(b=>[esc(projectName(b.project_id)),shortDate(b.effective_from),money(b.agreed_fee),esc(b.budgeted_hours),money(b.budgeted_cost),button('task-billing','Billed by task',b.project_id)]));}
   const kpis=['Invoices','Credit notes','Payments'].includes(financeTab)&&tabsAllowed.includes('Invoices')?financeKpis(invoices,payments,creditNotes,priorInvoices):'';
   return `<section class="card finance-area">${financeHead(firm,{primary,note:priorLoading?' · loading previous-system billing…':''})}${financeTabs(tabsAllowed)}${kpis}${body}</section>`;
@@ -790,6 +793,7 @@ export function createSuiteUI(ctx){
  const priorIssues=out=>`<p class="notice error" role="alert">${esc(out.message)}</p>`+priorTable(['Line','Column','Problem'],(out.errors||[]).map(e=>`<tr><td>${e.row||''}</td><td>${esc(e.field||'')}</td><td>${esc(e.message)}</td></tr>`));
 
  const budgetUi=createProjectBudgetUI({ctx,button,money,projectOptions});
+ const productivityUi=createProductivityUI({ctx,button,money});
  // The register is drawn on the Petty cash page of Finance & Billing. Each entry form is a window over it.
  const pettyUi=createPettyCashUI({ctx,button,money,clientOptions}),pettyCash=message=>pettyUi.paint(message);
  async function priorBilling(message=''){const r=await request({action:'prior_billing_batches'});
@@ -1307,6 +1311,7 @@ export function createSuiteUI(ctx){
   if(action==='payment-new'){const i=s().invoices.find(x=>x.invoice_id===id);accounts.receive({client_id:i.client_id,firm_id:i.firm_id,item:id,amount:invBalance(i)});return;}
   if(action==='payment-reverse'){const p=s().payments.find(x=>x.payment_id===id);accounts.ask('Reverse payment',`<p class="full">${esc(p.receipt_number)} · ${money(p.amount)}${p.client_receipt_id?'. This is part of a receipt, so the whole receipt is reversed.':''}</p>${accounts.alone('reversal')}`+field('payment_date','Reversal date *',today(),'date',`required max="${today()}"`)+accounts.reason(),{action:'payment_reverse',payment_id:id,request_id:crypto.randomUUID()},{done:'The payment is reversed.'});return;}
   if(await budgetUi.handle(action,id))return;
+  if(await productivityUi.handle(action,id))return;
   if(action==='wip'){const r=await request({action:'wip_report'});printContent('Project profitability',table(['Project','Agreed fee','Billed excl. VAT','Remaining fee','Advances held','Approved hours','Actual cost','Cost / fee','Budget hour variance'],r.rows.filter(x=>!ctx.firm()||x.handling_firm_id===ctx.firm()).map(x=>[esc(x.project_name),x.agreed_fee==null?'Add the agreed fee (Prepare a budget)':money(x.agreed_fee),money(x.total_billed),x.agreed_fee==null?'—':money(Number(x.agreed_fee)-Number(x.total_billed)),money(x.advance_held),x.actual_hours,x.missing_rates?`Missing staff rates: ${x.missing_rates} — add them under Staff rates`:money(x.actual_cost),x.agreed_fee>0&&x.actual_cost!==null?(Number(x.actual_cost)/Number(x.agreed_fee)*100).toFixed(1)+'%':'—',x.budgeted_hours==null?'—':round(Number(x.actual_hours)-Number(x.budgeted_hours))]))+'<p class="muted">Cost-to-fee ratio is not a realization rate. A ratio above 100% indicates a loss before other expenses. Remaining contracted fees are not earned WIP. Billed counts posted invoices only. Advances held are client credits, not income.</p>');return;}
   if(action==='statement'){statementForm();return;}
   if(action==='prior-billing'){await priorBilling();return;}
