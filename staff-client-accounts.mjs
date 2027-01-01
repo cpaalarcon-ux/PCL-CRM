@@ -1,6 +1,7 @@
 // Client accounts: what each client owes each firm, money received, tax withheld, and requests a Partner decides.
 // The server repeats every check; this file only helps the person fill the forms in.
-import {listFrame} from './staff-section-front.mjs?v=20261229-refs';
+import {createListKit} from './staff-list-controls.mjs?v=1';
+import {listFrame} from './staff-section-front.mjs?v=20261229-refs&tp=1';
 const round=n=>Math.round((Number(n)+Number.EPSILON)*100)/100;
 export const METHODS=['Cash','M-Pesa','Bank','Cheque','Card','Other'];
 export const EVIDENCE=['M-Pesa reference','Cheque number','Bank transfer reference','Cash receipt number','Upload document'];
@@ -17,7 +18,7 @@ export function oldestFirst(open,amount,received=''){
 export const netLabel=net=>Number(net)<0?'Credit available':'Net amount due';
 
 export function createClientAccountsUI({ctx,financeForm,button,val,money,table,area,badge,fact,recordHead,workflow,clientOptions,tabs,financeWrite,leader,partner,can,openPrevious,savePdf,print,newInvoice,openStatement}){
- const {$,esc,field,select,form,modal,request,notice,shortDate,today,firmName,empty}=ctx,d=()=>ctx.data(),SHOW=['All','Owing','Overdue','Credit available'];
+ const {$,esc,field,select,form,modal,request,notice,shortDate,today,firmName,empty}=ctx,d=()=>ctx.data();
  const reason=(label='Reason (at least 10 characters) *',name='reason')=>`<label class="full">${esc(label)}<textarea name="${name}" required minlength="10" maxlength="1000"></textarea></label>`;
  const tell=message=>setTimeout(()=>notice(message),0);
  const alone=what=>partner()?`<p class="info full">As a Partner you can do this in one step. Your reason is kept with the ${what}.</p>`:`<p class="info full">This is sent to a Partner. Nothing changes until a Partner approves it.</p>`;
@@ -32,8 +33,9 @@ export function createClientAccountsUI({ctx,financeForm,button,val,money,table,a
 
  // ---- The list of clients ------------------------------------------------------------------------------------------------
  let state=null;
- function listState(){const snapshot=d(),firm=ctx.firm()||null;if(state?.snapshot!==snapshot||state.firm!==firm)state={snapshot,firm,page:0,query:state?.query||'',show:state?.show||'All',result:null,waiting:null,pending:false,error:''};return state;}
+ function listState(){const snapshot=d(),firm=ctx.firm()||null;if(state?.snapshot!==snapshot||state.firm!==firm)state={snapshot,firm,page:0,query:state?.query||'',look:state?.look||{view:'all',sort:'owed',size:25},result:null,waiting:null,pending:false,error:''};return state;}
  function invalidate(){if(state)state={...state,result:null,waiting:null,pending:false,error:''};}
+ const kit=createListKit({list:'accounts',esc,person:()=>d().me.staff_id,modal,form,notice,get:()=>listState().look,set:change=>{const st=listState();Object.assign(st,{look:{...st.look,...change},page:0,result:null,error:''});ctx.render();},move:to=>{const st=listState();Object.assign(st,{page:Math.floor(to/st.look.size),result:null,error:''});ctx.render();},exportFile:()=>{const st=listState();return request({action:'billing_client_accounts',firm_id:st.firm,query:st.query,...st.look,export:true});}});
  const requestRows=(w)=>[...w.requests.map(x=>[`<b>${esc(x.kind)}</b><small>${esc(x.target_label)}</small>`,`${esc(x.company_name)}<small>${esc(x.firm_code)}</small>`,money(x.amount),`${esc(x.reason)}<small>${esc(x.requested_by_name||'')}, ${shortDate(x.requested_at)}</small>`,x.status==='Requested'
    ?(partner()&&can('billing_request_decide')?button('acct-request-approve','Approve',x.approval_id,`data-own="${x.requested_by===d().me.staff_id}" data-label="${esc(x.kind+' · '+x.target_label)}"`)+button('acct-request-reject','Reject',x.approval_id,`data-label="${esc(x.kind+' · '+x.target_label)}"`):'')+(x.requested_by===d().me.staff_id?button('acct-request-withdraw','Withdraw',x.approval_id,`data-label="${esc(x.kind+' · '+x.target_label)}"`):'')
    :`${badge(x.status)}<small>${esc(x.decided_by_name||'')}${x.decision_note?': '+esc(x.decision_note):''}</small>`]),
@@ -43,21 +45,20 @@ export function createClientAccountsUI({ctx,financeForm,button,val,money,table,a
    :x.status==='Approved'&&partner()&&can('billing_withholding_reverse')?button('acct-wht-reverse','Reverse',x.withholding_id,`class="danger" data-label="${esc(x.certificate_number)}"`):x.status==='Submitted'?'<small>Waiting for a Manager or Partner</small>':''];
  function html(header){
   const st=listState(),r=st.result,w=st.waiting,rows=w?requestRows(w):[];
-  const range=r?.rows.length?`${r.page*r.page_size+1}–${r.page*r.page_size+r.rows.length}`:'0';
   return `<section class="card finance-area" data-client-accounts>${listFrame('finance','Client accounts',{esc,summary:`KES · ${st.firm?firmName(st.firm):'All firms you can see'}`,primaryHtml:financeWrite()?button('acct-receive','+ Receive money','','class="primary"'):''})}${header}
    ${rows.length?`<details class="settings-fold section-space" open><summary>Waiting for approval (${rows.length})</summary>${table(['Request','Client / firm','Amount','Reason','Action'],rows)}</details>`:''}
-   <form class="filters" data-account-search><label>Search client<input type="search" name="query" value="${esc(st.query)}" maxlength="150" placeholder="Client or firm"></label><label>Show<select name="show">${SHOW.map(x=>`<option${x===st.show?' selected':''}>${x}</option>`).join('')}</select></label><button type="submit">Search</button></form>
+   <form class="filters" data-account-search><label>Search client<input type="search" name="query" value="${esc(st.query)}" maxlength="150" placeholder="Client or firm"></label><button type="submit">Search</button></form>${kit.views(r?.views)}${kit.tools()}
    ${st.error?`<p role="alert">${esc(st.error)}</p>${button('acct-retry','Retry')}`:!r?'<p role="status">Loading client accounts…</p>':r.rows.length?`<details class="settings-fold section-space" open><summary>Client accounts</summary>`+table(['Client / firm','Open invoices','Overdue','Not yet due','Unused credit','Net amount due',''],[...r.rows.map(x=>[`<b>${esc(x.company_name)}</b><small>${esc(x.firm_code)}</small>`,`${money(x.open)}<small>${x.open_count} invoice${x.open_count===1?'':'s'}</small>`,Number(x.overdue)>0?`<span class="overdue-text">${money(x.overdue)}</span>`:money(0),money(x.not_yet_due),money(x.unused_credit),Number(x.net_due)<0?`${money(-x.net_due)}<small>Credit available</small>`:`<b>${money(x.net_due)}</b>`,button('acct-open','Open',x.client_id,`data-firm="${esc(x.firm_id)}"`)]),
      ['<b>All clients in this list</b>',money(r.totals.open),money(r.totals.overdue),money(r.totals.not_yet_due),money(r.totals.unused_credit),`<b>${money(r.totals.net_due)}</b>`,'']])
-    +`</details><div class="actions" aria-label="Client account pages"><span>${range} of ${r.total}</span>${button('acct-page','Previous page',r.page-1,r.page===0?'disabled':'')}${button('acct-page','Next page',r.page+1,r.has_more?'':'disabled')}</div>`:empty(st.query||st.show!=='All'?'No client matches this search.':'No client owes anything and no credit is held.')}</section>`;
+    +`</details>${kit.pages({offset:r.page*r.page_size,total:r.total,shown:r.rows.length})}`:empty(st.query||st.look.view!=='all'?'No client matches this search.':'No client owes anything and no credit is held.')}</section>`;
  }
  async function paint(){
   if(!$('[data-client-accounts]'))return;
   const st=listState(),search=$('[data-account-search]');
-  if(search)search.onsubmit=e=>{e.preventDefault();const v=Object.fromEntries(new FormData(search));Object.assign(listState(),{query:v.query,show:v.show,page:0,result:null,error:''});ctx.render();};
+  if(search)search.onsubmit=e=>{e.preventDefault();const v=Object.fromEntries(new FormData(search));Object.assign(listState(),{query:v.query,page:0,result:null,error:''});ctx.render();};
   if(st.pending||st.result||st.error)return;
   st.pending=true;
-  try{const [result,waiting]=await Promise.all([request({action:'billing_client_accounts',page:st.page,query:st.query,show:st.show,firm_id:st.firm}),st.waiting||request({action:'billing_requests'})]);if(state===st)Object.assign(st,{result,waiting});}
+  try{const [result,waiting]=await Promise.all([request({action:'billing_client_accounts',page:st.page,query:st.query,...st.look,firm_id:st.firm}),st.waiting||request({action:'billing_requests'})]);if(state===st)Object.assign(st,{result,waiting});}
   catch(error){if(state===st)st.error=error.message;}
   finally{st.pending=false;if(state===st&&$('[data-client-accounts]'))ctx.render();}
  }
@@ -176,7 +177,7 @@ export function createClientAccountsUI({ctx,financeForm,button,val,money,table,a
  async function handle(action,id,b){
   if(!action.startsWith('acct-'))return false;
   const label=b?.dataset.label||'';
-  if(action==='acct-page'||action==='acct-retry'){const st=listState();if(action==='acct-page')st.page=Math.max(0,Number(id)||0);st.result=null;st.error='';ctx.render();}
+  if(action==='acct-retry'){const st=listState();st.result=null;st.error='';ctx.render();}
   else if(action==='acct-open')await openAccount(id,b?.dataset.firm||'');
   else if(action==='acct-invoice-new')await newInvoice({client_id:id,firm_id:b?.dataset.firm||''});
   else if(action==='acct-statement')openStatement({client_id:id,firm_id:b?.dataset.firm||''});

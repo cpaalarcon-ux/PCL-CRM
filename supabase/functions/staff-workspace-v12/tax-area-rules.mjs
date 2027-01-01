@@ -210,19 +210,22 @@ export function complianceCalendar({month,clients,cases,filings,dues,declaration
 
 // Combine client batches after applying the existing due-date rules. Keep only
 // the requested page while counting all matching clients and obligations.
-export async function complianceCalendarPage({month, today, page, loadBatches}) {
- const pageSize = 25;
+// A view keeps the clients that have at least one return in it; the other returns of that client stay on its line.
+const CALENDAR_VIEWS = {all:()=>true, overdue:i=>i.overdue, not_started:i=>i.state==='not_started', in_progress:i=>['draft','submitted','returned'].includes(i.state), to_file:i=>i.state==='approved', filed:i=>!!i.filed_on};
+export async function complianceCalendarPage({month, today, page, loadBatches, view='all', size=25}) {
+ const pageSize = size, views = Object.fromEntries(Object.keys(CALENDAR_VIEWS).map(k=>[k,0]));
  const result = complianceCalendar({month, today, clients:[], cases:[], filings:[], dues:[], declarations:[]});
  const codes = new Map();
  let total = 0;
  for await (const batch of loadBatches()) {
   const calendar = complianceCalendar({month, today, ...batch, preserveOrder:true});
-  const start = Math.max(0, page * pageSize - total);
-  result.rows.push(...calendar.rows.slice(start, start + pageSize - result.rows.length));
-  total += calendar.rows.length;
+  const start = Math.max(0, page * pageSize - total), rows = calendar.rows.filter(r=>r.items.some(CALENDAR_VIEWS[view]));
+  for (const k of Object.keys(views)) views[k] += calendar.rows.filter(r=>r.items.some(CALENDAR_VIEWS[k])).length;
+  result.rows.push(...rows.slice(start, start + pageSize - result.rows.length));
+  total += rows.length;
   for (const key of Object.keys(result.totals)) result.totals[key] += calendar.totals[key];
   for (const code of calendar.codes) codes.set(code.code, code);
  }
  result.codes = Object.keys(OBLIGATION_RULES).filter(key => codes.has(key)).map(key => codes.get(key));
- return {...result, page, page_size:pageSize, total_clients:total, has_more:(page + 1) * pageSize < total};
+ return {...result, view, views, page, page_size:pageSize, total_clients:total, has_more:(page + 1) * pageSize < total};
 }

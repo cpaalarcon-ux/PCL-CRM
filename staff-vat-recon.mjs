@@ -1,6 +1,7 @@
 // VAT reconciliation after filing (27 Dec 2026): a tab of the Tax working area. It shows which months have a filed return and a later KRA file,
 // lists what each difference needs, takes each one through its approvals (staff-vat-cases.mjs), records filed returns and downloads the lists. The server owns every rule.
 // Nothing here files, claims or posts. A month without files says so and is never shown as clear.
+import {createListKit} from './staff-list-controls.mjs?v=1';
 import {downloadCsv} from './staff-statutory-files.mjs?v=20261116-choices-v1&rev=20261119-nav';
 import {amendmentsHtml,badge,caseHtml,comparisonHtml,evidenceForm,queueHtml} from './staff-vat-cases.mjs?v=20270221-vatcases-v1';
 const defaultEsc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -66,19 +67,20 @@ export function clientHtml(x,o={}){
   ${totalsHtml(m?m.totals:x.totals,{esc})}${x.month?`<h4>KRA files</h4><div class="scroll"><table><thead><tr><th>Section</th><th class="num">Lines</th><th>Latest file</th></tr></thead><tbody>${m.sections.map(s=>`<tr><th scope="row">${esc(s.section)} · ${esc(s.label)}</th><td class="num">${esc(s.lines??'')}</td><td>${s.versions?`${esc(s.uploaded_on)} (version ${esc(s.versions)})${s.after_filing?' <span class="badge">After filing</span>':''}`:'<span class="badge warn">Not added</span>'}</td></tr>`).join('')}</tbody></table></div>`:monthsHtml(x,{esc})}
   <h4>To check</h4>${findingsHtml(x,{esc})}${amendmentsHtml({amendments:[],amendable:[],...x},{esc,allowed:o.allowed})}${returnsHtml(x,{esc,canProve:!o.allowed||o.allowed('vat_evidence_add')})}${formsHtml(x,o)}`;
 }
-export function createVatReconUI({request,esc=defaultEsc,can=()=>true,download=downloadCsv,now=()=>new Date()}={}){
- let el=null,caseId='',queue=false,view='Mine',queuePage=0,synced='',clientId='',year='',month='',outcome='',page=0,query='',data=null,loading=0,message='';
+export function createVatReconUI({request,esc=defaultEsc,can=()=>true,download=downloadCsv,now=()=>new Date(),kitWith={}}={}){
+ let el=null,caseId='',queue=false,look={view:'mine',sort:'deadline',size:50},queuePage=0,synced='',clientId='',year='',month='',outcome='',page=0,query='',data=null,loading=0,message='';
  const thisYear=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi'}).format(now()).slice(0,4);
+ const kit=createListKit({list:'vat_cases',esc,...kitWith,get:()=>look,set:change=>{look={...look,...change};queuePage=0;void go();},move:to=>{queuePage=Math.floor(to/look.size);void go();},exportFile:()=>request({action:'vat_case_queue',...look,export:true})});
  const picker=()=>{const y=Number(thisYear());if(caseId)return '';return !clientId?`<div class="actions"><button type="button" data-vr="clients" aria-pressed="${!queue}">Clients</button><button type="button" data-vr="queue" aria-pressed="${queue}">Work queue</button></div>`:clientId?`<div class="filters"><label>Year<select data-vr-year>${[y+1,y,y-1,y-2,y-3,y-4,y-5].filter(v=>v<=y||String(v)===year).map(v=>`<option ${String(v)===year?'selected':''}>${v}</option>`).join('')}</select></label></div>`:'';};
  function draw(){
   if(!el)return;
   const x=data;
-  el.innerHTML=`${message?`<p class="${message.bad?'error':'info'}" role="${message.bad?'alert':'status'}">${esc(message.text)}</p>`:''}${picker()}${!x?'<p class="muted">Loading…</p>':x.error?`<p class="error" role="alert">${esc(x.error)}</p>`:caseId?caseHtml(x,{esc,allowed:can}):!clientId&&queue?queueHtml(x,{esc}):clientId?clientHtml(x,{esc,allowed:can,canUpload:can('kra_csv_upload'),canRecord:can('vat_return_record')}):firmHtml({...x,query},{esc})}`;
+  el.innerHTML=`${message?`<p class="${message.bad?'error':'info'}" role="${message.bad?'alert':'status'}">${esc(message.text)}</p>`:''}${picker()}${!x?'<p class="muted">Loading…</p>':x.error?`<p class="error" role="alert">${esc(x.error)}</p>`:caseId?caseHtml(x,{esc,allowed:can}):!clientId&&queue?queueHtml(x,{esc,kit}):clientId?clientHtml(x,{esc,allowed:can,canUpload:can('kra_csv_upload'),canRecord:can('vat_return_record')}):firmHtml({...x,query},{esc})}`;
   bind();
  }
  async function load(){
   const mine=++loading;data=null;draw();
-  let out;try{out=await request(caseId?{action:'vat_case_read',case_id:caseId}:!clientId&&queue?{action:'vat_case_queue',view,page:queuePage}:clientId?{action:'vat_recon_read',client_id:clientId,year:Number(year),...(month?{month}:{}),...(outcome?{outcome}:{})}:{action:'vat_recon_firm',page,query});}catch(e){out={error:e?.message||'The VAT reconciliation could not be loaded.'};}
+  let out;try{out=await request(caseId?{action:'vat_case_read',case_id:caseId}:!clientId&&queue?{action:'vat_case_queue',...look,page:queuePage}:clientId?{action:'vat_recon_read',client_id:clientId,year:Number(year),...(month?{month}:{}),...(outcome?{outcome}:{})}:{action:'vat_recon_firm',page,query});}catch(e){out={error:e?.message||'The VAT reconciliation could not be loaded.'};}
   if(mine!==loading)return;
   // Bring the cases in line with the records once, then show the result. A failure here never hides the list.
   const at=`${clientId}:${year}`;
@@ -100,7 +102,6 @@ export function createVatReconUI({request,esc=defaultEsc,can=()=>true,download=d
    if(vr==='case'){caseId=id;return go();}
    if(vr==='case-back'){caseId='';return go();}
    if(vr==='queue'||vr==='clients'){queue=vr==='queue';return go();}
-   if(vr==='queue-page'){queuePage=Number(id);return go();}
    if(vr==='amended'){clientId=id;month=to;year=to.slice(0,4);outcome='';return go();}
    if(vr==='pack'){const b=e.currentTarget;b.disabled=true;try{const f=await request({action:'vat_recon_pack',client_id:clientId,year:Number(year),...(month?{month}:{})});save(f);message=f.stopped?{text:`${f.stopped} approved ${f.stopped===1?'claim no longer passes':'claims no longer pass'} the check. The Claims sheet marks ${f.stopped===1?'it':'them'} STOP.`,bad:true}:{text:'The pack is downloaded.'};}catch(err){message={text:err?.message||'The pack could not be made.',bad:true};}draw();return;}
    if(vr==='client'){clientId=id;year=thisYear();month='';outcome='';return go();}
@@ -111,7 +112,6 @@ export function createVatReconUI({request,esc=defaultEsc,can=()=>true,download=d
    if(vr==='export'){try{const f=await request({action:'vat_recon_export',client_id:clientId,year:Number(year),...(month?{month}:{}),...(outcome?{outcome}:{})});download(f.file_name,f.csv);}catch(err){message={text:err?.message||'The list could not be downloaded.',bad:true};draw();}}});
   on('[data-vr-year]','change',e=>{year=e.target.value;month='';void go();});
   on('[data-vr-outcome]','change',e=>{outcome=e.target.value;void go();});
-  on('[data-vr-view]','change',e=>{view=e.target.value;queuePage=0;void go();});
   on('[data-vr-evidence]','submit',e=>{e.preventDefault();const f=e.target;void send(f,async()=>{await request({action:'vat_evidence_add',target:f.dataset.vrEvidence,id:f.dataset.id,kind:f.elements.kind.value,document_id:f.elements.document_id.value||undefined,reference:f.elements.reference.value});return 'The evidence is added.';});});
   on('[data-vr-step]','submit',e=>{e.preventDefault();const f=e.target,{vrStep:action,step}=f.dataset,decision=e.submitter?.value||'',v=n=>f.elements[n]?.value;void send(f,async()=>{
    const r=await request({action,case_id:caseId,note:v('note')||'',...(step?{step}:{decision}),...(step==='propose'?{treatment:v('treatment')}:{}),...(step==='assign'?{owner_staff_id:v('owner_staff_id')}:{})});return told(r,`The case is now: ${r.status}.`);});});

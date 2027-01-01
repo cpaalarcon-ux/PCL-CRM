@@ -4,7 +4,7 @@ const require=createRequire(import.meta.url),{PGlite}=require(require.resolve('@
 const root=path.resolve(import.meta.dirname,'..');
 const {kraAction}=await import('../supabase/functions/staff-workspace-v12/kra-actions.ts');
 const id=()=>crypto.randomUUID(),db=new PGlite(),actors={},F=id(),C=id(),P=id();
-const tx=async(parts,...v)=>{const sql=parts.reduce((s,p,i)=>s+p+(i<v.length?'$'+(i+1):''),'');return (await db.query(sql,v)).rows;};
+const tx=async(parts,...v)=>{const sql=parts.reduce((s,p,i)=>s+p+(i<v.length?'$'+(i+1):''),'');return (await db.query(sql,v)).rows;};tx.json=x=>JSON.stringify(x);tx.array=x=>'{'+x.join(',')+'}';
 async function as(role,fn){const a=actors[role];await db.exec('begin');try{await db.query(`select set_config('request.jwt.claims',$1,true)`,[JSON.stringify({sub:a.auth_user_id,session_id:a.session})]);await db.exec('set local role erp_api');const r=await fn(a);await db.exec('commit');return r;}catch(e){await db.exec('rollback');throw e;}}
 const j=v=>JSON.parse(JSON.stringify(v),(k,x)=>typeof x==='string'&&/^\d{4}-\d\d-\d\dT00:00:00\.000Z$/.test(x)?x.slice(0,10):x);
 test('KRA case progress: stages, submission rules, contact log, timeline, Partner alert, dashboard',async t=>{
@@ -134,6 +134,14 @@ test('KRA case progress: stages, submission rules, contact log, timeline, Partne
  assert.deepEqual([dash.overdue,dash.due_soon,dash.missing_documents,dash.awaiting_kra,dash.open,dash.escalation_days],[1,2,1,1,4,7],JSON.stringify(dash));
  assert.equal(dash.unassigned,1,'only the case on the client with no tax project has no task owner');
  assert.deepEqual((await ka('MANAGER',{action:'kra_list'})).cases.find(c=>c.case_id===cWait).stage,'Submitted to KRA');
+ // ---- 8b. views, search, order, pages and Excel of the log -------------------------------------------------------------------------------------------
+ const list=x=>ka('MANAGER',{action:'kra_list',...x}),every=await list({size:100});
+ for(const view of ['all','open','overdue','week','flagged','missing','responded','closed','cancelled']){const r=await list({view,size:100});assert.equal(r.total,every.views[view],view);assert.equal(r.cases.length,r.total,view);}
+ assert.equal(every.views.open+every.views.responded+every.views.closed+every.views.cancelled,every.views.all);assert.ok(every.views.all>1&&!('view_counts' in every.cases[0]));
+ const known=every.cases[0],hit=await list({search:known.notice_reference.toLowerCase()});assert.ok(hit.cases.some(c=>c.case_id===known.case_id));assert.ok(hit.total<=every.total);
+ assert.equal((await list({search:'no such notice'})).views.all,0);assert.ok((await list({tax_head:known.tax_head})).cases.every(c=>c.tax_head===known.tax_head));
+ const named=(await list({sort:'client',size:100})).cases.map(c=>c.client_name.toLowerCase());assert.deepEqual(named,[...named].sort());
+ await assert.rejects(()=>list({view:'x'}),/valid option/);const sheet=(await list({export:true})).file;assert.equal(sheet.rows,every.total);assert.match(sheet.file_name,/\.xlsx$/);
  // ---- 9. nothing was invented -----------------------------------------------------------------------------------------------------------------------
  const cols=(await tx`select column_name from information_schema.columns where table_schema='erp_private' and table_name in('kra_case_progress','kra_case_events')`).map(r=>r.column_name);
  assert.ok(!cols.some(c=>/rate|penalt|interest|days_allowed/i.test(c)),'no tax rate, penalty or statutory day count is stored');

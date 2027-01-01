@@ -1,5 +1,6 @@
 // The calendar of open work, by due day. Two kinds of date are shown and never mixed: the day the firm's work is due, and the verified statutory deadline of a tax filing.
 // It only reads. A task opens on its own page, where every change is made.
+import {createListKit} from './staff-list-controls.mjs?v=1';
 const DAYS=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
 export const shiftMonth=(month,by)=>{const d=new Date(month+'-01T00:00:00Z');d.setUTCMonth(d.getUTCMonth()+by);return d.toISOString().slice(0,7);};
 // Whole weeks from Monday, so that the first and last week of the month are complete.
@@ -10,12 +11,14 @@ export function monthDays(month){
 }
 export function createWorkCalendar(ctx){
  const {esc,request,render,firm=()=>'',me,staffName,today,snapshot,document:doc=globalThis.document}=ctx;
- let st={month:'',scope:'mine',service:'',day:'',read:null,key:'',busy:false,error:''},seen=null,ticket=0;
+ let st={month:'',scope:'mine',service:'',view:'all',day:'',read:null,key:'',busy:false,error:''},seen=null,ticket=0;
  const lead=()=>['PARTNER','MANAGER','SUPERVISOR'].includes(me().category_code);
- const keyNow=()=>JSON.stringify([st.month,st.scope,st.service,firm()]);
+ const keyNow=()=>JSON.stringify([st.month,st.scope,st.service,st.view,firm()]);
+ const ask=(extra={})=>({action:'work_calendar',month:st.month,scope:st.scope,service:st.service,view:st.view,firm_id:firm()||undefined,...extra});
+ const kit=ctx.modal?createListKit({list:'calendar',esc,document:doc,person:()=>me().staff_id,modal:ctx.modal,form:ctx.form,notice:ctx.notice,get:()=>({...st,scope:st.scope==='team'?'team':'',size:100,sort:'day'}),set:({view=st.view,scope,service=st.service})=>{Object.assign(st,{view,service,scope:scope===undefined?st.scope:scope==='team'&&lead()?'team':'mine',day:''});render();},move:()=>{},exportFile:()=>request(ask({export:true}))}):null;
  async function load(){
   const mine=++ticket;st.key=keyNow();st.busy=true;st.error='';
-  try{const r=await request({action:'work_calendar',month:st.month,scope:st.scope,service:st.service,firm_id:firm()||undefined});if(mine!==ticket)return;st.read=r;}
+  try{const r=await request(ask());if(mine!==ticket)return;st.read=r;}
   catch(e){if(mine!==ticket)return;st.read=null;st.error=e.message||'The calendar could not be loaded.';}
   st.busy=false;render();
  }
@@ -26,10 +29,10 @@ export function createWorkCalendar(ctx){
  function view(){
   if(!st.month)st.month=today().slice(0,7);if(st.scope==='team'&&!lead())st.scope='mine';
   if(seen!==snapshot()||st.key!==keyNow()){seen=snapshot();void load();}
-  const r=st.read&&st.read.month===st.month&&st.read.scope===st.scope?st.read:null,opt=(v,l)=>`<option value="${esc(v)}"${v===st.service?' selected':''}>${esc(l)}</option>`;
+  const r=st.read&&st.read.month===st.month&&st.read.scope===st.scope&&(st.read.view||'all')===st.view?st.read:null,opt=(v,l)=>`<option value="${esc(v)}"${v===st.service?' selected':''}>${esc(l)}</option>`;
   const bar=`<div class="cal-bar"><div class="cal-move">${btn('move','-1','Previous month')}<h2 aria-live="polite">${esc(monthName(st.month))}</h2>${btn('move','1','Next month')}${st.month===today().slice(0,7)?'':btn('today','','This month')}</div>
    ${lead()?`<div class="wk-switch" role="group" aria-label="Whose work">${[['mine','My work'],['team','Team']].map(([k,l])=>`<button type="button" class="chip${k===st.scope?' on':''}" aria-pressed="${k===st.scope}" data-cal="scope" data-id="${k}">${l}</button>`).join('')}</div>`:''}
-   <label>Service<select data-cal-service>${opt('','All services')}${(st.read?.services||[]).map(s=>opt(s.service_code,s.service_name)).join('')}</select></label></div>`;
+   <label>Service<select data-cal-service>${opt('','All services')}${(st.read?.services||[]).map(s=>opt(s.service_code,s.service_name)).join('')}</select></label></div>${kit?kit.views(st.read?.views)+kit.tools({sort:false}):''}`;
   if(st.error)return `${bar}<p class="page-alert bad" role="alert">${esc(st.error)}</p>${btn('retry','','Try again')}`;
   if(!r)return `${bar}<p class="muted" role="status">Loading the calendar…</p>`;
   const by=new Map();for(const i of r.items)by.set(i.on_day,[...(by.get(i.on_day)||[]),i]);
@@ -40,8 +43,8 @@ export function createWorkCalendar(ctx){
   const days=[...by.keys()].filter(d=>!st.day||d===st.day);
   return `${bar}<div class="cal-grid" aria-label="${esc(monthName(st.month))}">${DAYS.map(d=>`<div class="cal-head">${d}</div>`).join('')}${monthDays(st.month).map(cell).join('')}</div>
    ${st.day?`<p>${btn('day',st.day,'Show the whole month')}</p>`:''}
-   ${r.items.length?days.map(d=>`<h3 class="cal-day">${esc(dayName(d))}</h3><ul class="cal-list">${by.get(d).map(item).join('')}</ul>`).join(''):`<p class="empty">No open work is due in ${esc(monthName(st.month))}${st.service?' for this service':''}.</p>`}
-   ${r.total>r.items.length?`<p class="muted">Showing the first ${r.items.length} of ${r.total} dates. Choose a service to see the rest.</p>`:''}`;
+   ${r.items.length?days.map(d=>`<h3 class="cal-day">${esc(dayName(d))}</h3><ul class="cal-list">${by.get(d).map(item).join('')}</ul>`).join(''):`<p class="empty">${st.view==='all'?'No open work is due':'Nothing in this view'} in ${esc(monthName(st.month))}${st.service?' for this service':''}.</p>`}
+   ${r.total>r.items.length?`<p class="muted">Showing the first ${r.items.length} of ${r.total} dates. Choose a service to see the rest${kit?', or export them to Excel':''}.</p>`:''}${kit&&r.items.length?`<div class="actions">${kit.exportButton()}</div>`:''}`;
  }
  doc?.addEventListener('click',e=>{
   const b=e.target.closest?.('[data-cal]');if(!b||b.disabled)return;const act=b.dataset.cal,id=b.dataset.id;
