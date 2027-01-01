@@ -27,7 +27,7 @@ export async function workAction(tx:any,a:any,p:any):Promise<any>{
   const requests=lead?await tx`select q.* from erp_private.work_pull_requests(false) q where ${firm}::uuid is null or exists(select 1 from erp_private.tasks t join erp_private.projects p on p.project_id=t.project_id where t.task_id=q.task_id and p.handling_firm_id=${firm}::uuid) order by q.requested_at desc`:[];
   counts.approvals=(counts.approvals||0)+requests.length;
   const mine=lead?[]:await tx`select * from erp_private.work_pull_requests(true)`;
-  const people=lead?await tx`select distinct staff_id,full_name from erp_private.assignment_candidates() where category_code='ASSISTANT' order by full_name,staff_id limit 300`:[];
+  const people=lead?await tx`select distinct staff_id,full_name from erp_private.assignment_candidates() c where category_code='ASSISTANT' or exists(select 1 from erp_private.tasks t where t.assigned_to=c.staff_id and t.deleted_at is null and t.status not in('Completed','Cancelled')) order by full_name,staff_id limit 300`:[];
   const services=await tx`select service_code,service_name from erp_private.services order by service_name`;
   // Everyone named on these lists, once each, so the page can show the staff number beside the name.
   const named=new Map<string,string>();for(const [id,name] of [...cards.flatMap((c:any)=>[[c.assigned_to,c.assignee_name],[c.reviewer_id,c.reviewer_name]]),...requests.map((q:any)=>[q.requested_by,q.requester_name])])if(id&&name)named.set(id,name);
