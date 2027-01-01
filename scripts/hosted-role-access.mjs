@@ -1,3 +1,4 @@
+import {checkListViews} from './staging-list-views.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
@@ -81,6 +82,9 @@ for(const role of roles){
     const file=(await list('invoice_export','outstanding')).file;
     if(file.rows!==(all.counts.outstanding??0)||!/^PCL_[A-Za-z_]+_\d{4}-\d{2}-\d{2}\.xlsx$/.test(file.file_name))throw Error('Finance list file is not the list shown');
     times.sort((x,y)=>x-y);console.log('PASS '+role+': Finance list views agree with their counts and file ('+all.total+' invoices); middle '+times[times.length>>1]+' ms, slowest '+slow[1]+' ms ('+slow[0]+')');
+    const lists=await checkListViews(payload=>post(payload,login.access_token,20000));
+    if(lists.wrong.length){console.error('FAIL '+role+': '+lists.wrong.join('; '));throw Error('A work list view does not answer or does not agree with its count');}
+    console.log('PASS '+role+': '+lists.views+' work list views agree with their counts; middle '+lists.middle+' ms, slowest '+lists.slowest.join(', ')+(lists.loose.length?'; no count to compare: '+lists.loose.join(', '):''));
    }else denied.push({action:'workspace_section',section:'finance_registers',kind:'invoice_export',page:0,filters:{view:'all'}},{action:'workspace_section',section:'finance_registers',kind:'finance_export',register:'receipts',page:0,filters:{view:'all'}});
    // Year completion and readiness registers: reads only, for Managers and Partners.
    for(const [action,year] of [['work_year_completion',2026],['work_year_readiness',2027]]){
@@ -200,7 +204,9 @@ function failedColdTrace(role,view,ms,started,entries){
 const yearFixture={clientId:'f1c4538f-f94f-4834-86e2-223ad034082d',projectId:'5de54ecc-7972-40d4-8ab9-1de0b5b950f1',name:'UAT Fictional Mlima Hardware Limited',starts:'2037-01-01',ends:'2037-12-31'};
 // Populate only from the actual, independently verified 2037 staging browser save.
 // The 2030 to 2036 timings are not evidence for the changed accounting page and server code.
-const recordedYearSaveEvidence=null;
+// The authorised one-time 2037 save, observed in CI run 53165439716 (job 164635844776, 524 ms,
+// one write, independent read-back). Source hashes are checked again on every run.
+const recordedYearSaveEvidence={"ms":524,"commit":"1ef75e7612c65e3c5234b8f9002c616577895445","writes":1,"readback":true,"run":"53165439716","blobs":{"staff-client-year-save-flow.mjs":"8a60727eaf1f9ad2dea1fe3358de5489b5792715","staff-ledger.mjs":"99e3af789b3e86cd6eb6aa6fec3360e343b8f6a6","supabase/functions/staff-workspace-v12/ledger-actions.ts":"94672fda76e887b195316c9372de13144c42498e"},"modalSha256":"eff8b481e869ea4bc7b79f987c906b79c3043ab0d60c4ed0d78f0c90276cfd9f"};
 const runtimeEvidenceFile=process.env.GITHUB_ACTIONS==='true'&&process.env.RUNNER_TEMP&&process.env.PCL_YEAR_EVIDENCE_FILE===path.join(process.env.RUNNER_TEMP,'pcl-uat-year-evidence.json')?process.env.PCL_YEAR_EVIDENCE_FILE:null;
 const upstreamEvidenceFile=process.env.GITHUB_ACTIONS==='true'&&process.env.RUNNER_TEMP&&process.env.PCL_YEAR_UPSTREAM_FILE===path.join(process.env.RUNNER_TEMP,'pcl-upstream-year-proof','pcl-uat-year-evidence.json')?process.env.PCL_YEAR_UPSTREAM_FILE:null;
 let yearSaveEvidence=recordedYearSaveEvidence;
