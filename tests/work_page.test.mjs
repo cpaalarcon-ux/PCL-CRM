@@ -96,4 +96,18 @@ test('unassigned work is requested and approved, moves carry a reason, and each 
  const N=id();await open('SUPERVISOR',N);assert.equal((await row(N)).assigned_to,null);assert.deepEqual(ids(await read('ASSISTANT','unassigned')),[N]);
  await assert.rejects(()=>open('ASSISTANT',id()),/Assign this task|row-level|permission/);
  await assert.rejects(()=>act('MANAGER',{action:'task_create',project_id:P,task_name:'x',due_date:'2027-12-01'}),/choose to leave it unassigned/);
+
+ // More than one page of work: every record is reached once, each count is the list it opens, and the file holds all of it.
+ await db.exec('set session_replication_role=replica');
+ const states=['Pending','In Progress','Waiting on client','Paused','Blocked','In Review'];
+ for(let i=0;i<60;i++)await tx`insert into erp_private.tasks(task_id,project_id,assigned_to,task_name,due_at,status) values(${id()},${i%2?P:P2},${A2},${'Bulk task '+i},now()+make_interval(days=>${i-20}::int),${states[i%6]})`;
+ await db.exec('set session_replication_role=origin');
+ const team=async x=>read('MANAGER','team',x),p1=await team({size:25}),seen=new Set();for(let o=0;o<p1.total;o+=25)for(const c of ids(await team({size:25,offset:o}))){assert.ok(!seen.has(c));seen.add(c);}
+ assert.equal(seen.size,p1.total);assert.ok(p1.total>60);assert.equal(p1.counts.team,p1.total);
+ for(const view of ['all','overdue','week','not_started','in_progress','waiting','blocked','in_review']){const v=await team({view,size:100});assert.equal(v.cards.length,v.views[view],view);assert.equal(v.total,v.views[view],view);assert.ok(v.total>0,view);}
+ const sum=p1.views;assert.equal(sum.not_started+sum.in_progress+sum.waiting+sum.blocked+sum.in_review,sum.all,'every task has one state');
+ assert.ok((await team({view:'overdue',size:100})).cards.every(c=>c.overdue));assert.equal((await team({search:'no such work'})).views.all,0);
+ const byClient=(await team({sort:'client',size:100})).cards.map(c=>c.client_name);assert.deepEqual(byClient,[...byClient].sort());
+ await assert.rejects(()=>team({view:'x'}),/valid option/);assert.equal((await read('OTHERSUP','team')).views.all,0,'another firm counts nothing');
+ const file=(await team({view:'overdue',export:true})).file;assert.equal(file.rows,sum.overdue);assert.match(file.file_name,/\.xlsx$/);
 });

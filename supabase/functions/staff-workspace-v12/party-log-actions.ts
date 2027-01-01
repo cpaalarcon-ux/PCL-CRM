@@ -2,6 +2,7 @@
 // An official letter is linked by its own reference; the log never gives it a second one.
 import {fail,text,uuid,choice,date,revision} from './validation.mjs';
 import {one} from './suite-actions.ts';
+import {workList} from './work-list-rules.mjs';
 
 export const PARTY_CHANNELS=['Call','Email','WhatsApp','Meeting','Visit','Letter','Internal note'];
 const NO_DIRECTION=['Meeting','Visit','Internal note'];
@@ -11,16 +12,25 @@ export async function partyLogAction(tx:any,a:any,p:any,{can,number}:{can:(actio
  if(!['PARTNER','MANAGER','SUPERVISOR','ASSISTANT'].includes(a.category_code))fail(403,'This log is not part of your role.');
  const [leads,third]=await Promise.all([can('lead_intake_read'),can('correspondence_contacts')]);
  if(p.action==='party_log_list'){
-  const size=25,page=Number.isInteger(p.page)&&p.page>=0&&p.page<4000?p.page:0,query=text(p.query||'',150,false),firm=p.firm_id?uuid(p.firm_id):null,lead=p.lead_id?uuid(p.lead_id):null,entry=p.entry_id?uuid(p.entry_id):null;
-  const [r]=await tx`with rows as materialized(select e.*,coalesce(l.company_name,d.organisation) party,case when e.lead_id is null then 'Third party' else 'Lead' end party_kind,o.reference letter_reference,erp_private.staff_name(e.owner_id) owner
+  const look=workList('log',p,'all',25),size=look.size,page=!look.out&&Number.isInteger(p.page)&&p.page>=0&&p.page<4000?p.page:0,channel=p.channel?choice(p.channel,PARTY_CHANNELS):null,kind=p.party_kind?choice(p.party_kind,['Lead','Third party']):null,query=text(p.query||'',150,false),firm=p.firm_id?uuid(p.firm_id):null,lead=p.lead_id?uuid(p.lead_id):null,entry=p.entry_id?uuid(p.entry_id):null;
+  if(look.out&&!['PARTNER','MANAGER'].includes(a.category_code))fail(403,'Only a Manager or a Partner exports this log.');
+  const [r]=await tx`with filtered as materialized(select e.*,coalesce(l.company_name,d.organisation) party,case when e.lead_id is null then 'Third party' else 'Lead' end party_kind,o.reference letter_reference,erp_private.staff_name(e.owner_id) owner,
+      array_remove(array[lower(e.status),case when e.status<>'Closed' and e.followup_date<=(now() at time zone 'Africa/Nairobi')::date then 'due' end,case when e.status<>'Closed' and e.owner_id=${a.staff_id}::uuid then 'mine' end],null) in_views
      from erp_private.party_communications e left join erp_private.leads l on l.lead_id=e.lead_id left join erp_private.letter_directory d on d.directory_id=e.directory_id left join erp_private.letters o on o.letter_id=e.letter_id
-     where (${firm}::uuid is null or e.firm_id=${firm}::uuid) and (${lead}::uuid is null or e.lead_id=${lead}::uuid) and (${entry}::uuid is null or e.entry_id=${entry}::uuid) and (e.lead_id is null or ${leads}) and (e.directory_id is null or ${third})
-      and (${query}='' or position(lower(${query}) in lower(concat_ws(' ',e.reference,l.company_name,d.organisation,e.contact_name,e.subject)))>0))
-   select (select count(*)::int from rows) total,coalesce((select jsonb_agg(to_jsonb(x)-'request_id' order by x.happened_at desc,x.entry_id) from(select * from rows order by happened_at desc,entry_id limit ${size} offset ${page*size}) x),'[]'::jsonb) rows`;
+     where (${firm}::uuid is null or e.firm_id=${firm}::uuid) and (${lead}::uuid is null or e.lead_id=${lead}::uuid) and (${entry}::uuid is null or e.entry_id=${entry}::uuid) and (${channel}::text is null or e.channel=${channel}::text) and (${kind}::text is null or (e.lead_id is not null)=(${kind}::text='Lead')) and (e.lead_id is null or ${leads}) and (e.directory_id is null or ${third})
+      and (${query}='' or position(lower(${query}) in lower(concat_ws(' ',e.reference,l.company_name,d.organisation,e.contact_name,e.subject)))>0)),
+    shown as(select * from filtered where ${look.view}::text='all' or ${look.view}::text=any(in_views)),
+    wanted as(select s.*,row_number() over(order by case when ${look.sort}::text='client' then lower(party) end,case when ${look.sort}::text='oldest' then happened_at end,case when ${look.sort}::text='due' then followup_date end nulls last,happened_at desc,entry_id) at from shown s order by at limit ${size} offset ${page*size})
+   select (select count(*)::int from shown) total,(select jsonb_build_object('all',count(*),'open',count(*) filter(where 'open'=any(in_views)),'waiting',count(*) filter(where 'waiting'=any(in_views)),'due',count(*) filter(where 'due'=any(in_views)),'mine',count(*) filter(where 'mine'=any(in_views)),'closed',count(*) filter(where 'closed'=any(in_views))) from filtered) views,
+    coalesce((select jsonb_agg(to_jsonb(x)-'request_id'-'in_views'-'at' order by x.at) from wanted x),'[]'::jsonb) rows`;
+  if(look.out){
+   const {workListFile,plainDay,kenyaDay}=await import('./work-list-export.ts'),firms=new Map((await tx`select firm_id,firm_code from erp_private.firms`).map((x:any)=>[x.firm_id,x.firm_code]));
+   return {file:await workListFile(tx,a,'log',r.rows.map((x:any)=>({...x,on_day:kenyaDay(x.happened_at),followup_date:plainDay(x.followup_date),firm_code:firms.get(x.firm_id)||''})),['View: '+look.view,channel?'Channel: '+channel:'',kind?'With: '+kind:'',query?'Search: '+query:''])};
+  }
   // The timeline of one lead also names its official letters.
   const letters=lead&&await can('correspondence_list')?await tx`select letter_id,reference,version,subject,status,letter_date::text from erp_private.letters where lead_id=${lead} order by letter_date desc,created_at desc limit 50`:[];
   const about=lead&&leads?(await tx`select lead_id,firm_id,company_name,stage from erp_private.leads where lead_id=${lead} and deleted_at is null`)[0]:undefined;
-  return {...r,letters,lead:about,page,page_size:size,query,firm_id:firm,has_more:(page+1)*size<r.total};
+  return {...r,letters,lead:about,view:look.view,sort:look.sort,page,page_size:size,query,firm_id:firm,has_more:(page+1)*size<r.total};
  }
  if(p.action==='party_log_options'){
   const firm=uuid(p.firm_id);

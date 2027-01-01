@@ -3,7 +3,7 @@
 // Who may see or change a code is decided by the server (compliance-level access, not per project). Codes stay masked until "Show" is
 // pressed, hide again after 30 seconds or when the window loses focus, and are never kept in the page after the dialog closes.
 // Saving here changes the ERP record only; the real iTax password is changed on iTax.
-import {windowPages} from './staff-tool-pages.mjs?v=1';
+import {windowPages} from './staff-tool-pages.mjs?v=1&tp=1';
 const MASK='••••••••';
 const MAX_BYTES=1024;
 const defaultEsc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));

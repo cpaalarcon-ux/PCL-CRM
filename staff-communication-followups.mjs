@@ -1,3 +1,4 @@
+import {createListKit} from './staff-list-controls.mjs?v=1';
 const queues=[
  ['today','Due today'],['overdue','Overdue'],['waiting','Waiting on client'],
  ['review','Awaiting review'],['all','All open'],
@@ -15,8 +16,11 @@ export function followupQueues(items,today){
  };
 }
 
-export function createFollowupsUI({esc,request,firm,scope=()=>null,today,openTask,openMessage,openCorrespondence,openTicket,openLetter,openLog,createFromMessage}){
- let selected='today';
+export function createFollowupsUI({esc,request,firm,scope=()=>null,today,openTask,openMessage,openCorrespondence,openTicket,openLetter,openLog,createFromMessage,person=()=>'',modal,form,notice=()=>{}}){
+ let look={view:'today',sort:'due',size:50,kind:''},offset=0;
+ const KINDS=[['task','Tasks'],['request','Follow-up requests'],['correspondence','Client correspondence'],['request_ticket','Client requests'],['letter','Letters'],['party_log','Leads and third parties']];
+ const panel=()=>document.querySelector('#communicationFollowups'),again=()=>{const root=panel();if(root)paint(root,itemsByPanel.get(root)||[]);};
+ const kit=createListKit({list:'followups',esc,person,modal,form,notice,get:()=>look,set:change=>{look={...look,...change};offset=0;again();},move:to=>{offset=to;again();},exportFile:()=>request({action:'communication_followup_list',firm_id:firm()||null,view:look.view,kind:look.kind||undefined,export:true})});
  const itemsByPanel=new WeakMap();
  let prepared=null,inFlight=null;
  const matches=entry=>entry&&entry.firmId===(firm()||null)&&entry.scope===scope();
@@ -33,12 +37,17 @@ export function createFollowupsUI({esc,request,firm,scope=()=>null,today,openTas
   void prepared.result.catch(()=>{});
  }
  function paint(root,rows){
-  const groups=followupQueues(rows,today()),items=groups[selected].slice().sort((a,b)=>
+  const groups=followupQueues(look.kind?rows.filter(x=>x.kind===look.kind):rows,today()),first={client:'company_name',owner:'owner',kind:'kind'}[look.sort];
+  const found=groups[look.view].slice().sort((a,b)=>(first?String(a[first]||'').localeCompare(String(b[first]||'')):0)||
    Number(!!b.overdue)-Number(!!a.overdue)||(a.due_on||'9999').localeCompare(b.due_on||'9999')||a.title.localeCompare(b.title));
+  if(offset>=found.length)offset=0;const items=found.slice(offset,offset+look.size);
   const control=(action,label,id='')=>`<button type="button" data-followup-action="${action}" data-id="${esc(id)}">${label}</button>`;
   const source=item=>item.message_id||item.opaque_reference||item.kind==='request_ticket'||item.kind==='letter'||item.kind==='party_log';
-  root.querySelector('[data-followup-filters]').innerHTML=queues.map(([key,label])=>`<button type="button" data-followup-action="filter" data-id="${key}" aria-pressed="${key===selected}">${label} <span>${groups[key].length}</span></button>`).join('');
-  root.querySelector('[data-followup-status]').textContent=items.length?`${items.length} open ${items.length===1?'item':'items'}`:'No follow-ups in this view.';
+  const held=document.activeElement?.closest?.('[data-followup-filters]')?document.activeElement.dataset.id:'';
+  root.querySelector('[data-followup-filters]').innerHTML=kit.views(Object.fromEntries(queues.map(([key])=>[key,groups[key].length])))+`<div class="filters"><label>Kind<select data-followup-kind><option value="">Everything</option>${KINDS.map(([k,l])=>`<option value="${k}"${k===look.kind?' selected':''}>${l}</option>`).join('')}</select></label></div>`+kit.tools();
+  if(held)root.querySelector(`[data-lk="view"][data-id="${held}"]`)?.focus();
+  root.querySelector('[data-followup-pages]').innerHTML=kit.pages({offset,total:found.length,shown:items.length});
+  root.querySelector('[data-followup-status]').textContent=found.length?`${found.length} open ${found.length===1?'item':'items'}`:'No follow-ups in this view.';
   root.querySelector('[data-followup-items]').innerHTML=items.map(item=>`<li class="followup-row">
    <div><strong>${esc(item.title)}</strong><span>${esc(item.company_name)} · ${esc(item.status)}</span></div>
    <div><span>${esc(item.owner||'Assigned staff')}</span><span class="${item.overdue?'followup-late':''}">${item.overdue?'Overdue · ':''}${esc(dueLabel(item.due_on))}</span></div>
@@ -76,19 +85,14 @@ export function createFollowupsUI({esc,request,firm,scope=()=>null,today,openTas
  function view(){
   queueMicrotask(()=>void refresh(document.querySelector('#communicationFollowups'),true));
   return `<section id="communicationFollowups" aria-label="My follow-ups">
-   <div class="followup-bar"><div class="actions followup-filters" role="group" aria-label="Follow-up views" data-followup-filters></div><button type="button" data-followup-action="refresh">Refresh</button></div>
-   <p role="status" data-followup-status>Loading follow-ups…</p><ul class="followup-items" data-followup-items></ul></section>`;
+   <div class="followup-bar"><div data-followup-filters></div><button type="button" data-followup-action="refresh">Refresh</button></div>
+   <p role="status" data-followup-status>Loading follow-ups…</p><ul class="followup-items" data-followup-items></ul><div data-followup-pages></div></section>`;
  }
  document.addEventListener('click',async event=>{
   const button=event.target.closest('[data-followup-action]'),root=button?.closest('#communicationFollowups');
   if(!root)return;
   const {followupAction:action,id}=button.dataset,rows=itemsByPanel.get(root)||[];
   if(action==='refresh'){await refresh(root);return;}
-  if(action==='filter'){
-   selected=id;paint(root,rows);
-   [...root.querySelectorAll('[data-followup-action="filter"]')].find(el=>el.dataset.id===id)?.focus();
-   return;
-  }
   const item=rows.find(row=>row.id===id);
   if(!item)return;
   try{
@@ -101,6 +105,7 @@ export function createFollowupsUI({esc,request,firm,scope=()=>null,today,openTas
    else if(item.kind==='party_log')await openLog(id);
   }catch(error){root.querySelector('[data-followup-status]').textContent=error.message||'The source is unavailable.';}
  });
+ document.addEventListener('change',e=>{if(!e.target.matches?.('[data-followup-kind]'))return;look={...look,kind:e.target.value};offset=0;again();document.querySelector('[data-followup-kind]')?.focus();});
  return {view,prepare};
 }
 

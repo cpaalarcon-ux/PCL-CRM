@@ -1,13 +1,14 @@
 // Documents, Shared library (30 Dec 2026): find and read firm policies, guidance and restricted publications.
 // A reader gets pictures of the pages, marked with the reader's staff number and the time. The PDF itself stays on the server
 // unless a Partner gave this person permission to download it. The server checks access again for every page.
-import {windowPages} from './staff-tool-pages.mjs?v=1';
+import {createListKit} from './staff-list-controls.mjs?v=1';
+import {windowPages} from './staff-tool-pages.mjs?v=1&tp=1';
 const VIEWS=[['read','Published'],['work','Being prepared'],['archived','Archived']],CATEGORIES=['Firm policies and procedures','Technical and professional guidance','Restricted internal publications'];
 export const PAGE_SHAPE=[1190,1684];
 
 export function createLibraryUI({ctx,button,table,area,check}){
  const {$,esc,request,modal,form,field,select,notice,shortDate,badge,empty,firmName}=ctx,page=ctx.page||windowPages(modal),d=()=>ctx.data();
- const leader=()=>['PARTNER','MANAGER'].includes(d().me.category_code),state={view:'read',page:0,query:'',category:''};let result=null,item=null,shown='',turn=0,stop=()=>{},desk=null;
+ const leader=()=>['PARTNER','MANAGER'].includes(d().me.category_code),state={view:'read',sort:'category',size:25,page:0,query:'',category:''};let result=null,item=null,shown='',turn=0,stop=()=>{},desk=null;
  const time=v=>new Intl.DateTimeFormat('en-GB',{dateStyle:'medium',timeStyle:'short',timeZone:'Africa/Nairobi'}).format(new Date(v));
  // Preparing and publishing is its own file, read only when a Manager or Partner needs it.
  const publisher=async()=>desk??=(await import('./staff-library-publish.mjs?v=1')).createLibraryPublishUI({ctx,button,table,area,check,time,again,go,current:()=>item,version});
@@ -17,12 +18,13 @@ export function createLibraryUI({ctx,button,table,area,check}){
   return [`<b>${esc(x.title)}</b><small>${esc(x.description||'')}</small>${notes.map(n=>`<small class="missing">${esc(n)}</small>`).join('')}`,`${esc(x.category)}<small>${esc(x.classification)}</small>`,`${esc(x.version_label)}<small>From ${esc(shortDate(x.effective_on))}</small>`,
    `${esc(firmName(x.firm_id))}<small>${esc(x.owner||'')}</small>`,...(state.view==='read'?[]:[badge(state.view==='archived'?'Archived':x.status)]),button('slib-item',x.status==='In review'&&!x.mine?'Review':x.status==='Published'||x.status==='Superseded'?'Read':'Open',x.item_id)];
  }
+ const kit=createListKit({list:'library',esc,person:()=>d().me.staff_id,modal,form,notice,canExport:leader,get:()=>state,set:change=>{Object.assign(state,change,{page:0});if(!leader())state.view='read';void list().catch(x=>notice(x.message,true));},move:to=>{state.page=Math.floor(to/state.size);void list().catch(x=>notice(x.message,true));},exportFile:()=>request({action:'library_list',...state,firm_id:ctx.firm()||null,export:true})});
  function draw(){
-  const r=result,range=r.rows.length?`${r.page*r.page_size+1}–${r.page*r.page_size+r.rows.length}`:0;
+  const r=result;
   const body=page.draw('library','','Shared library',`<div data-library-list>${leader()?`<div class="actions subnav" aria-label="Library lists">${VIEWS.map(([k,l])=>button('slib-view',l+(k==='work'&&r.waiting?` (${r.waiting} to review)`:''),k,`aria-pressed="${k===r.view}" class="${k===r.view?'primary':''}"`)).join('')}</div>`:''}
-   <form class="filters" data-library-search><label>Search the library<input type="search" name="query" value="${esc(r.query)}" maxlength="150" placeholder="Title or words in the description"></label>${select('category','Category',CATEGORIES,r.category,'All categories')}<button type="submit">Search</button></form>
+   <form class="filters" data-library-search><label>Search the library<input type="search" name="query" value="${esc(r.query)}" maxlength="150" placeholder="Title or words in the description"></label>${select('category','Category',CATEGORIES,r.category,'All categories')}<button type="submit">Search</button></form>${kit.tools()}
    ${r.rows.length?table(['Document','Category','Version','Issued by',...(r.view==='read'?[]:['Status']),''],r.rows.map(row)):empty(r.query||r.category?'Nothing in the library matches.':r.view==='work'?'Nothing is being prepared.':r.view==='archived'?'Nothing is archived.':'Nothing has been published to you yet.')}
-   <div class="actions" aria-label="Library pages"><span>${range} of ${r.total} documents</span>${button('slib-page','Previous page',r.page-1,r.page?'':'disabled')}${button('slib-page','Next page',r.page+1,r.has_more?'':'disabled')}</div></div>`,{
+   ${kit.pages({offset:r.page*r.page_size,total:r.total,shown:r.rows.length})}</div>`,{
    primaryHtml:leader()?button('slib-new','Add document','','class="primary"'):'',
    help:{steps:['Open a document to read it here. Every page carries your staff number and the time.','A Manager or Partner adds a PDF and chooses who may read it. Another Manager or a Partner checks the pages and the readers, then publishes.','Client files and personal staff records do not belong here. Keep those in the client file and in People & Time.'],note:'Reading here and marking pages discourages copying. It cannot stop someone taking a photograph of the screen.'}});
   const f=body?.querySelector('[data-library-search]');if(f)f.onsubmit=e=>{e.preventDefault();e.stopPropagation();const v=new FormData(f);Object.assign(state,{query:String(v.get('query')||'').trim(),category:String(v.get('category')||''),page:0});void list().catch(x=>notice(x.message,true));};
@@ -88,7 +90,6 @@ export function createLibraryUI({ctx,button,table,area,check}){
   case 'slib-open':if(await page.open('library'))await list();break;
   case 'slib-item':if(item?.item.item_id!==id)shown='';if(await page.open('library-item',id))await read(id);break;
   case 'slib-view':Object.assign(state,{view:VIEWS.some(([k])=>k===id)?id:'read',page:0});await list();break;
-  case 'slib-page':{const n=Number(id);if(Number.isInteger(n)&&n>=0){state.page=n;await list();}break;}
   case 'slib-version':shown=id;await again();break;
   case 'slib-print':await print(version(id));break;
   case 'slib-download':{const v=version(id),url=URL.createObjectURL(await request({action:'library_download',version_id:id},{blob:true})),a=document.createElement('a');a.href=url;a.download=v.file_name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);break;}

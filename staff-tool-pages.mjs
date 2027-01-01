@@ -2,8 +2,8 @@
 // A module asks open(key) before it reads. True means "draw it here"; otherwise the address has changed and the page itself asks again.
 // What a module drew stays in place while the workspace refreshes around it, so nothing is read (or logged as opened) a second time.
 import {pageFrame} from './staff-page-frame.mjs?v=20261227-r3';
-import {TOOL_PAGES,toolPageHash} from './staff-nav.mjs?v=20261211-people-v1&codes=1';
-import {safeReturnHash} from './staff-return-state.mjs?v=20261119-nav-v1';
+import {TOOL_PAGES,toolPageHash} from './staff-nav.mjs?v=20261211-people-v1&codes=1&tp=1';
+import {safeReturnHash} from './staff-return-state.mjs?v=20261119-nav-v1&tp=1';
 // The same place without the Back address it carried, and only when it is a place Back may lead to.
 export function plainPlace(hash){
  const params=new URLSearchParams(String(hash||'').replace(/^#/,''));params.delete('returnTo');

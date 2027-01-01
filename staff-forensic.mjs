@@ -2,7 +2,7 @@
 // this file draws the screens and sends the requests. A forensic file is visible only to the people on its access list.
 // Other Partners and administrators do not see it, and it appears in no "All work" view. It has its own list, opened from the menu.
 import {numberOf,shortName,nameAndNumber} from './staff-numbers.mjs';
-import {windowPages} from './staff-tool-pages.mjs?v=1';
+import {windowPages} from './staff-tool-pages.mjs?v=1&tp=1';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const day=v=>v?String(v).slice(0,10):'';
 const when=v=>v?String(v).replace('T',' ').slice(0,16):'';

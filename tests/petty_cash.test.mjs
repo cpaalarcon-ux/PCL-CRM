@@ -81,6 +81,14 @@ test('petty cash: float balance, approvals, top-up and client-paid costs',async 
  assert.equal(Number((await ov()).floats[0].balance),before,'bank and client-paid costs do not touch the float');
  o=await ov();assert.equal(o.unbilled_count,2,'the petty cash cost of 20,000 and the bank cost of 9,000 are unbilled; the client-paid one is not');
 
+ // The list of every cost: views, search, order, pages and the Excel file, with the same access as the page.
+ const list=(role,p={})=>act(role,{action:'petty_cash_costs',...p});let l=await list('PARTNER');
+ assert.equal(l.total,6);assert.deepEqual(l.views,{all:6,waiting:0,approved:5,rejected:0,reversed:1,recharge:2});assert.match(l.rows[0].prepared,/^Fictional · /);
+ assert.deepEqual((await list('PARTNER',{view:'recharge',sort:'amount'})).rows.map(x=>Number(x.amount)),[20000,9000]);assert.equal((await list('PARTNER',{query:'trf 77'})).total,1);assert.equal((await list('PARTNER',{category:'Stationery and printing'})).total,0);
+ await assert.rejects(()=>list('PARTNER',{view:'mine'}));await assert.rejects(()=>list('PARTNER',{from:'2027-02-01',to:'2027-01-01'}),/first date/);
+ assert.equal((await list('MANAGER')).total,6);assert.equal((await list('ASSISTANT')).total,0,'an Assistant who holds no float sees no cost');
+ const file=(await list('PARTNER',{view:'approved',export:true})).file;assert.equal(file.rows,5);assert.ok(file.base64.length>1000);
+
  // 7. Counts need an explanation for a difference. Closing needs every cost covered.
  await assert.rejects(()=>act('MANAGER',{action:'petty_cash_count_add',float_id:fl,counted_amount:41000,note:'x'}),/check|note/i);
  await act('MANAGER',{action:'petty_cash_count_add',float_id:fl,counted_amount:Number(before),note:''});

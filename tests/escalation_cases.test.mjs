@@ -94,6 +94,9 @@ test('the register and the closing rule on a real database layer',async t=>{
  await act('PARTNER',c4,'duplicate',{same_as:no3});assert.equal((await get('PARTNER',c4,true)).status,'Duplicate');assert.equal((await tx`select count(*)::int n from erp_private.partner_escalations where status='Open'`)[0].n,1);
  // The firm chosen at the top of the page narrows the register, and never widens it.
  const byFirm=async f=>(await go('MANAGER',{action:'task_case_list',closed:false,firm_id:f})).cases.length;assert.ok((await list('MANAGER')).length>0);assert.equal(await byFirm(F),(await list('MANAGER')).length);assert.equal(await byFirm(id()),0);
+ for(const view of ['all','decision','late','action','urgent']){const v=await go('PARTNER',{action:'task_case_list',view});assert.equal(v.cases.length,v.views[view],view);assert.equal(v.total,v.views[view]);}
+ const whole=await go('PARTNER',{action:'task_case_list'});assert.equal(whole.views.decision+whole.views.action,whole.views.all);assert.equal((await go('PARTNER',{action:'task_case_list',search:'no such words'})).total,0);
+ assert.equal((await go('MANAGER',{action:'task_case_list',export:true})).file.rows,(await list('MANAGER')).length,'the file holds only what the person may see');
  const c5=(await open('PARTNER')).case_id;await assert.rejects(act('PARTNER',c5,'decide'),/someone else/);await act('MANAGER2',c5,'decide');await act('PARTNER',c5,'resolve');
  // An answer given on Home reaches the case.
  const [{escalation_id}]=await tx`select escalation_id from erp_private.escalation_cases where case_id=${c3}`;await go('PARTNER',{action:'partner_escalation_answer',escalation_id,note:'Hold the filing until Monday'});
@@ -106,6 +109,7 @@ test('the register and the closing rule on a real database layer',async t=>{
  assert.equal((await stage('MANAGER','check')).cards[0].can_act,true);await step('MANAGER','approve');
  assert.equal((await stage('MANAGER','closure')).cards[0].can_act,false);const cl=await stage('MANAGER2','closure');assert.equal(cl.cards[0].can_act,true);assert.equal(cl.counts.check,0);
  const at=f=>as('MANAGER2',a=>workAction(tx,a,{action:'work_review_stage',stage:'closure',firm_id:f}));assert.equal((await at(F)).cards.length,1);assert.equal((await at(id())).cards.length,0);assert.equal((await at(id())).counts.closure,0);
+ const more=x=>as('MANAGER2',a=>workAction(tx,a,{action:'work_review_stage',stage:'closure',...x}));assert.equal((await more({search:'no such work'})).total,0);assert.equal((await more({search:'fictional monthly'})).total,1);assert.equal((await more({export:true})).file.rows,1);
  await assert.rejects(stage('ASSISTANT','check'),/Supervisors, Managers and Partners/);
  await assert.rejects(step('MANAGER','close',{evidence_verified:true}),/another Manager or Partner must close/);
  await assert.rejects(tx`update erp_private.task_procedures set stage='Closed',closed_by=${S('MANAGER')},closed_at=now() where task_id=${R}`,/another Manager or Partner must close|Independent Manager closure/);

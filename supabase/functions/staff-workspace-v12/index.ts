@@ -1,10 +1,13 @@
+import {workList} from './work-list-rules.mjs';
 import {clientProfileRegisterRights,readClientProfilePage} from './client-profile-pages.ts';
-import {peoplePageRights,readPeoplePage} from './people-pages.ts';
+import {peoplePageRights,peopleKind,readPeoplePage} from './people-pages.ts';
 import {financeRegisterRights,readFinanceRegisterPage} from './finance-register-page.ts';
 import {operationalControlRead} from './operational-control-actions.ts';
 import {retrieveWhatsAppMedia} from './whatsapp-media.mjs';
 import {checkReceivedFile} from './received-file-safety.mjs';
 import {readFinanceInvoicePage} from './finance-invoice-page.ts';
+import {listFilters,EXPORT_LIMIT} from './finance-list-rules.mjs';
+import {financeListFile} from './finance-list-export.ts';
 import {yearEndMonth,yearEndDayFor,YEAR_END_MESSAGE} from './year-end-rules.mjs';
 import JSZip from 'jszip';
 import release from './release.json' with {type:'json'};
@@ -94,9 +97,9 @@ import {workspaceAction} from './workspace-actions.ts';
 import {workbookAction} from './workbook-actions.ts';
 import {importControlAction} from './import-control-actions.ts';
 import {exceptionRegisterAction} from './exception-register-actions.ts';
+import {today,suiteRead,suiteAction,setPdfLib,nextNumber} from './suite-actions.ts';
 import {yearControlAction} from './year-control-actions.ts';
 import {yearPrepareAction} from './year-prepare-actions.ts';
-import {suiteRead,suiteAction,setPdfLib,nextNumber} from './suite-actions.ts';
 import {lettersAction,uploadLetterFile,letterUploadAction,verifyLetter,deliverLetter,openLetterLink} from './letters-actions.ts';
 import * as PDFLib from 'pdf-lib';
 setPdfLib(PDFLib);
@@ -184,13 +187,15 @@ import {clientBatchAction,clientBatchStage} from './client-batch-actions.ts';
 import {onboardingTemplateAction,onboardingTemplateStage} from './onboarding-template-actions.ts';
 import {ownerBatchAction,ownerBatchStage} from './owner-batch-actions.ts';
 import {clientAccountAction} from './client-account-actions.ts';
-import {billingReportAction} from './billing-reports.ts';
+import {billingReportAction,missedBilling} from './billing-reports.ts';
 import {billingFollowUpAction} from './billing-follow-up-actions.ts';
 import {priorReconciliationAction} from './prior-reconciliation-actions.ts';
 import {priorBillingAction,priorBillingStage} from './prior-billing-actions.ts';
 import {paymentRefAction,paymentRefUpload} from './payment-ref-actions.ts';
 import {clientMailConfig,sendDueNotices} from './client-mail.mjs';
 import {pettyCashAction,custodianMayUse} from './petty-cash-actions.ts';
+import {budgetAction} from './budget-actions.ts';
+import {productivityAction} from './productivity-actions.ts';
 import {kycEvidenceBatchStage} from './kyc-evidence-batch-actions.ts';
 import {kycProfileBatchStage} from './kyc-profile-batch-actions.ts';
 import {creditBatchStage} from './credit-batch-actions.ts';
@@ -204,6 +209,7 @@ import {salesEntryAction} from './sales-entry-actions.ts';
 import {noActivityAction} from './no-activity-actions.ts';
 import {catchUpAction} from './catch-up-actions.ts';
 import {prefilingAction} from './prefiling-actions.ts';
+import {taxPlanAction} from './tax-plan-actions.ts';
 import {kraLedgerAction} from './kra-ledger-actions.ts';
 import {monthVatAction} from './month-vat-actions.ts';
 import {etimsWeekAction} from './etims-week-actions.ts';
@@ -862,31 +868,38 @@ async function action(id:any,p:any){
     }));
     return {...access,commit:release.commit,build:release.build,sections:results};
    }
-   if(section==='finance_registers'&&['invoice_page','invoice_summary'].includes(p.kind)){
+   if(section==='finance_registers'&&['invoice_page','invoice_summary','invoice_export'].includes(p.kind)){
     const page=p.page,query=p.query??'',firm=p.firm_id==null?null:uuid(p.firm_id);
     const client=p.client_id==null?null:uuid(p.client_id),project=p.project_id==null?null:uuid(p.project_id);
     if(client&&project||!Number.isInteger(page)||page<0||page>10000||typeof query!=='string'||query.length>150)fail(400,'Invalid invoice page or search.');
-    if(off.includes('invoice.view')||firm&&!access.firm_ids.includes(firm))deny();
+    const exporting=p.kind==='invoice_export',filters=listFilters('invoices',p.filters);
+    if(off.includes('invoice.view')||exporting&&off.includes('billingreport.export')||firm&&!access.firm_ids.includes(firm))deny();
     const prior=!off.includes('priorbilling.view')&&(await measureWorkspaceRead(a.category_code,'prior_billing_access',()=>tx`select erp_private.prior_billing_reader() ok`,{trace:id.trace}))[0]?.ok===true;
-    const result=await measureWorkspaceRead(a.category_code,'finance_invoice_page',()=>readFinanceInvoicePage(tx,{page,query,firm,client,project,prior,receipts:!off.includes('receipt.view'),credits:!off.includes('creditnote.view'),clientNames:areas.includes('clients')&&!off.includes('client.view'),summaryOnly:p.kind==='invoice_summary'}),{trace:id.trace});
-    return {...context,invoice_page:{...result,firm_id:firm,client_id:client,project_id:project,query}};
+    const result=await measureWorkspaceRead(a.category_code,'finance_invoice_page',()=>readFinanceInvoicePage(tx,{page,query,firm,client,project,prior,receipts:!off.includes('receipt.view'),credits:!off.includes('creditnote.view'),clientNames:areas.includes('clients')&&!off.includes('client.view'),summaryOnly:p.kind==='invoice_summary',filters,...(exporting?{page:0,rowLimit:EXPORT_LIMIT}:{})}),{trace:id.trace});
+    if(exporting)return {...context,file:await financeListFile(tx,a,'invoices',result,filters,{query,client,project,firmName:firm?(await tx`select legal_name from erp_private.firms where firm_id=${firm}`)[0]?.legal_name:''})};
+    return {...context,invoice_page:{...result,firm_id:firm,client_id:client,project_id:project,query,filters}};
    }
-   if(section==='finance_registers'&&p.kind==='finance_page'){
+   if(section==='finance_registers'&&['finance_page','finance_export'].includes(p.kind)){
     const page=p.page,query=p.query??'',firm=p.firm_id==null?null:uuid(p.firm_id),register=p.register;
     const client=p.client_id==null?null:uuid(p.client_id),project=p.project_id==null?null:uuid(p.project_id);
     if(client&&project||typeof register!=='string'||!Object.hasOwn(financeRegisterRights,register)||!Number.isInteger(page)||page<0||page>10000||typeof query!=='string'||query.length>150)fail(400,'Invalid Finance register page or search.');
-    if(off.includes(financeRegisterRights[register])||firm&&!access.firm_ids.includes(firm))deny();
+    const exporting=p.kind==='finance_export',filters=listFilters(register,p.filters);
+    if(off.includes(financeRegisterRights[register])||exporting&&off.includes('billingreport.export')||firm&&!access.firm_ids.includes(firm))deny();
     const previous=['receipts','credit_notes'].includes(register)&&!off.includes('priorbilling.view')&&(await measureWorkspaceRead(a.category_code,'prior_billing_access',()=>tx`select erp_private.prior_billing_reader() ok`,{trace:id.trace}))[0]?.ok===true;
     const names=areas.includes('clients')&&!off.includes('client.view');
-    const result=await measureWorkspaceRead(a.category_code,'finance_register_page',()=>readFinanceRegisterPage(tx,{page,query,firm,client,project,register,previous,names,invoiceReferences:!off.includes('invoice.view')}),{trace:id.trace});
-    return {...context,finance_page:{...result,firm_id:firm,client_id:client,project_id:project,query,register}};
+    // Which running schedules should already have a draft, by the same rule as the recurring invoices report. It reads invoices, so it follows that right.
+    const dueFees=register==='recurring_fees'&&!off.includes('invoice.view')?[...new Set((await missedBilling(tx,{on:today(),from:null,to:null,query:'',firm,client,staff:null,service:null,source:null,settlement:null,bucket:null,overdue:false,previous:false} as any)).map((x:any)=>x.schedule_id as string))]:[];
+    const result=await measureWorkspaceRead(a.category_code,'finance_register_page',()=>readFinanceRegisterPage(tx,{page,query,firm,client,project,register,previous,names,invoiceReferences:!off.includes('invoice.view'),filters,dueFees,...(exporting?{page:0,rowLimit:EXPORT_LIMIT}:{})}),{trace:id.trace});
+    if(exporting)return {...context,file:await financeListFile(tx,a,register,result,filters,{query,client,project,firmName:firm?(await tx`select legal_name from erp_private.firms where firm_id=${firm}`)[0]?.legal_name:''})};
+    if(register==='recurring_fees'&&off.includes('invoice.view'))result.counts.due=null;
+    return {...context,finance_page:{...result,firm_id:firm,client_id:client,project_id:project,query,register,filters}};
    }
    if(section==='finance_registers'){
     const suite=await measureWorkspaceRead(a.category_code,'finance_registers',()=>suiteRead(tx,areas,off,{financeRegisters:true,financeOnly:true}));
     return {...context,suite:financeSectionPayload(filterActionWorkspace({suite},off).suite)};
    }
    if(section==='lead_registers'&&p.page!==undefined){
-    const page=p.page,stage=p.stage??'Inbox',query=p.query??'',firmId=p.firm_id==null?null:uuid(p.firm_id);
+    const page=p.export===true?0:p.page,stage=p.stage??'Inbox',query=p.query??'',firmId=p.firm_id==null?null:uuid(p.firm_id),list=workList('leads',p,'all',25);
     if(!Number.isInteger(page)||page<0||page>10000||!['Inbox','All','Contacted','Scoping & KYC','Proposal Sent','Negotiation','Accepted','Lost','Converted','Archived'].includes(stage)||typeof query!=='string'||query.length>150)fail(400,'Invalid lead page, filter or search.');
     if(firmId&&!access.firm_ids.includes(firmId)||off.includes('lead.view'))deny();
     const leader=['PARTNER','MANAGER'].includes(a.category_code);
@@ -900,8 +913,9 @@ async function action(id:any,p:any){
       clientIds=[...new Set<string>((visible.projects||[]).map((p:any)=>p.client_id))];
      }
     }
-    const result=await measureWorkspaceRead(a.category_code,'lead_page',()=>readWorkspaceLeadPage(tx,{page,stage,query,firmId,clientIds}));
-    return {...context,suite:{leads:result.leads},lead_page:{page,page_size:25,stage,query,firm_id:firmId,total:result.total,counts:result.counts,has_more:result.has_more}};
+    const result=await measureWorkspaceRead(a.category_code,'lead_page',()=>readWorkspaceLeadPage(tx,{page,stage,query,firmId,clientIds,view:list.view,sort:list.sort,size:list.size}));
+    if(list.out){const {workListFile,kenyaDay,plainDay}=await import('./work-list-export.ts');return {...context,file:await workListFile(tx,a,'leads',result.leads.map((x:any)=>({...x,stage:x.archived_at?'Archived':x.stage,followup_date:plainDay(x.followup_date),added_on:kenyaDay(x.created_at)})),['Stage: '+stage,'View: '+list.view,query?'Search: '+query:''])};}
+    return {...context,suite:{leads:result.leads},lead_page:{page,page_size:list.size,view:list.view,sort:list.sort,views:result.views,stage,query,firm_id:firmId,total:result.total,counts:result.counts,has_more:result.has_more}};
    }
    if(p.kind==='client_profile_page'&&['contact_register','document_register','kyc_detail_register'].includes(section)){
     const page=p.page,client=uuid(p.client_id),register=p.register,query=p.query??'';
@@ -919,16 +933,18 @@ async function action(id:any,p:any){
     return {...context,client_profile_page:{...result,client_id:client,register,query}};
    }
    if(section==='people_registers'&&p.kind==='people_page'){
-    const page=p.page,register=p.register;
+    const page=p.export===true?0:p.page,register=p.register;
     const leader=['PARTNER','MANAGER'].includes(a.category_code);
     if(typeof register!=='string'||!Object.hasOwn(peoplePageRights,register)||!Number.isInteger(page)||page<0||page>10000)fail(400,'Invalid People register or page.');
     if(off.includes(peoplePageRights[register])||(!leader&&['leave_approvals','team_attendance','roster'].includes(register)))deny();
-    const includeClock=!off.includes('attendance.view')&&['own_leave','own_attendance'].includes(register);
-    const result=await measureWorkspaceRead(a.category_code,'people_page',()=>readPeoplePage(tx,a,{register,page,leader,includeClock}));
-    return {...context,people_page:{...result,register}};
+    const list=workList(peopleKind[register],p,'all',25),staff=p.staff_id&&leader?uuid(p.staff_id):null,from=p.from?date(p.from):null,to=p.to?date(p.to):null;
+    const includeClock=!list.out&&!off.includes('attendance.view')&&['own_leave','own_attendance'].includes(register);
+    const result=await measureWorkspaceRead(a.category_code,'people_page',()=>readPeoplePage(tx,a,{register,page,leader,includeClock,view:list.view,sort:list.sort,size:list.size,staff,from,to}));
+    if(list.out)return {...context,file:await (await import('./people-export.ts')).peopleFile(tx,a,peopleKind[register],result.rows,['View: '+list.view,from?'From: '+from:'',to?'To: '+to:''])};
+    return {...context,people_page:{...result,register,view:list.view,sort:list.sort,staff_id:staff,from,to}};
    }
    if(section==='timesheet_register'&&p.kind==='timesheet_page'){
-    const page=p.page,week=date(p.week),firm=p.firm_id==null?null:uuid(p.firm_id),approvals=p.approvals===true;
+    const page=p.export===true?0:p.page,week=date(p.week),firm=p.firm_id==null?null:uuid(p.firm_id),approvals=p.approvals===true,list=workList('times',p,'all',25),staff=p.staff_id&&approvals?uuid(p.staff_id):null;
     const leader=['PARTNER','MANAGER'].includes(a.category_code);
     if(!Number.isInteger(page)||page<0||page>10000||typeof p.approvals!=='boolean')fail(400,'Invalid timesheet page or view.');
     if(off.includes('timesheet.view')||firm&&!access.firm_ids.includes(firm)||approvals&&!leader)deny();
@@ -937,8 +953,9 @@ async function action(id:any,p:any){
      const visible=areas.includes('projects')?await readPagedWorkspaceProjects(tx,a,{firm}):[];
      projects=visible.map((record:any)=>record.project_id);
     }
-    const result=await measureWorkspaceRead(a.category_code,'timesheet_page',()=>readTimesheetPage(tx,a,{page,week,firm,approvals,projects}));
-    return {...context,timesheet_page:{...result,firm_id:firm,week,approvals}};
+    const result=await measureWorkspaceRead(a.category_code,'timesheet_page',()=>readTimesheetPage(tx,a,{page,week,firm,approvals,projects,view:list.view,sort:list.sort,size:list.size,staff}));
+    if(list.out)return {...context,file:await (await import('./people-export.ts')).peopleFile(tx,a,'times',result.rows,[approvals?'Waiting for approval':'Week from '+week,'View: '+list.view])};
+    return {...context,timesheet_page:{...result,view:list.view,sort:list.sort,staff_id:staff,firm_id:firm,week,approvals}};
    }
    if(section==='communications_registers'&&p.kind==='client_activity_page'){
     const page=p.page,client=uuid(p.client_id);
@@ -955,7 +972,7 @@ async function action(id:any,p:any){
     return {...context,client_activity_page:{...result,client_id:client}};
    }
    if(section==='communications_registers'&&p.kind==='communication_page'){
-    const page=p.page,query=p.query??'',firm=p.firm_id==null?null:uuid(p.firm_id),register=p.register;
+    const page=p.export===true?0:p.page,query=p.query??'',firm=p.firm_id==null?null:uuid(p.firm_id),register=p.register;
     if(!['letters','correspondence','support'].includes(register)||!Number.isInteger(page)||page<0||page>10000||typeof query!=='string'||query.length>150)fail(400,'Invalid communications page or search.');
     const right=register==='support'?'support.view':'letters.view';
     if(off.includes(right)||firm&&!access.firm_ids.includes(firm)||['ADMIN','INTERN'].includes(a.category_code)&&register!=='support')deny();
@@ -964,11 +981,15 @@ async function action(id:any,p:any){
      const visible=areas.includes('projects')?await readPagedWorkspaceProjects(tx,a):[];
      projects=visible.map((record:any)=>record.project_id);
     }
-    const result=await measureWorkspaceRead(a.category_code,'communication_page',()=>readCommunicationPage(tx,{page,query,firm,register,projects,names:areas.includes('clients')&&!off.includes('client.view')}));
-    return {...context,communication_page:{...result,firm_id:firm,query,register}};
+    const list=workList(register==='support'?'support':'correspondence',p,'all',25),channel=p.channel?text(p.channel,30):null,from=p.from?date(p.from):null,to=p.to?date(p.to):null,names=areas.includes('clients')&&!off.includes('client.view');
+    // As with letters, only a Manager or a Partner takes a file of client correspondence.
+    if(list.out&&register!=='support'&&!['PARTNER','MANAGER'].includes(a.category_code))deny();
+    const result=await measureWorkspaceRead(a.category_code,'communication_page',()=>readCommunicationPage(tx,{page,query,firm,register,projects,names,me:a.staff_id,view:list.view,sort:list.sort,size:list.size,channel,from,to}));
+    if(list.out)return {...context,file:await (await import('./people-export.ts')).communicationFile(tx,a,register==='support'?'support':'correspondence',result.rows,names,['View: '+list.view,channel?'Channel: '+channel:'',from?'From: '+from:'',to?'To: '+to:'',query?'Search: '+query:''])};
+    return {...context,communication_page:{...result,view:list.view,sort:list.sort,channel,from,to,firm_id:firm,query,register}};
    }
    if(section==='tax_registers'&&p.kind==='tax_case_page'){
-    const page=p.page,query=p.query??'',firm=p.firm_id==null?null:uuid(p.firm_id);
+    const page=p.export===true?0:p.page,query=p.query??'',firm=p.firm_id==null?null:uuid(p.firm_id),list=workList('packs',p,'all',25),kind=p.tax?text(p.tax,40):null;
     const client=p.client_id==null?null:uuid(p.client_id),project=p.project_id==null?null:uuid(p.project_id);
     if(!Number.isInteger(page)||page<0||page>10000||typeof query!=='string'||query.length>150||client&&project)fail(400,'Invalid filing pack page or search.');
     if(off.includes('taxwork.view')||firm&&!access.firm_ids.includes(firm))deny();
@@ -977,8 +998,9 @@ async function action(id:any,p:any){
      const visible=areas.includes('projects')?await readPagedWorkspaceProjects(tx,a,{client,firm,project}):[];
      projects=visible.map((record:any)=>record.project_id);
     }
-    const result=await measureWorkspaceRead(a.category_code,'tax_case_page',()=>readWorkspaceTaxCasePage(tx,{page,query,firm,client,project,projects}));
-    return {...context,tax_case_page:{...result,firm_id:firm,client_id:client,project_id:project,query}};
+    const result=await measureWorkspaceRead(a.category_code,'tax_case_page',()=>readWorkspaceTaxCasePage(tx,{page,query,firm,client,project,projects,view:list.view,sort:list.sort,size:list.size,kind}));
+    if(list.out){const {workListFile}=await import('./work-list-export.ts');return {...context,file:await workListFile(tx,a,'packs',result.rows,['View: '+list.view,kind?'Tax: '+kind:'',query?'Search: '+query:''])};}
+    return {...context,tax_case_page:{...result,view:list.view,sort:list.sort,tax:kind,firm_id:firm,client_id:client,project_id:project,query}};
    }
    if(['lead_registers','people_registers','communications_registers','tax_registers','client_status_register','contact_register','kyc_detail_register'].includes(section)){
     const suite=await measureWorkspaceRead(a.category_code,section,()=>suiteRead(tx,areas,off,{financeRegisters:false,sectionOnly:section}));
@@ -1084,6 +1106,7 @@ async function action(id:any,p:any){
   const noActivity=await noActivityAction(tx,a,p);if(noActivity!==undefined)return noActivity;
   const catchUp=await catchUpAction(tx,a,p,String(p.action).startsWith('catch_up_')?await loadActorRights():[]);if(catchUp!==undefined)return catchUp;
   const prefiling=await prefilingAction(tx,a,p,admin.storage.from(BUCKET),()=>PDFLib);if(prefiling!==undefined)return prefiling;
+  const taxPlan=await taxPlanAction(tx,a,p);if(taxPlan!==undefined)return taxPlan;
   const kraLedger=await kraLedgerAction(tx,a,p,admin.storage.from(BUCKET),()=>PDFLib);if(kraLedger!==undefined)return kraLedger;
   const monthVat=await monthVatAction(tx,a,p,admin.storage.from(BUCKET),p.action==='month_vat_read'||p.action==='month_vat_confirm'?await loadActorRights():[]);if(monthVat!==undefined)return monthVat;
   const etimsWeek=await etimsWeekAction(tx,a,p,admin.storage.from(BUCKET));if(etimsWeek!==undefined)return etimsWeek;
@@ -1139,6 +1162,8 @@ async function action(id:any,p:any){
   const prior=await priorBillingAction(tx,a,p);if(prior!==undefined)return prior;
   const refs=await paymentRefAction(tx,a,p,{sending:!!CLIENT_MAIL});if(refs!==undefined)return refs;
   const petty=await pettyCashAction(tx,a,p);if(petty!==undefined)return petty;
+  const budget=await budgetAction(tx,a,p);if(budget!==undefined)return budget;
+  const productivity=await productivityAction(tx,a,p);if(productivity!==undefined)return productivity;
   const suite=await suiteAction(tx,a,p);if(suite!==undefined)return suite;
   const dueDate=await dueDateAction(tx,a,p);if(dueDate!==undefined)return dueDate;
   const taxManager=await taxManagerAction(tx,a,p);if(taxManager!==undefined)return taxManager; // before taxAction, which owns the tax_ prefix

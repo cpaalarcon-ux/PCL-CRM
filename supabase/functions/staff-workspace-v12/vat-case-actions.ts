@@ -1,3 +1,4 @@
+import {workList} from './work-list-rules.mjs';
 import {fail,text,uuid,choice,date} from './validation.mjs';
 import {workbook} from './workbook-file.ts';
 import {caseState,clientOf,reconcile,settledFor} from './vat-recon-actions.ts';
@@ -6,7 +7,7 @@ import {CLOSED,EVIDENCE,OPEN,amendmentComparison,canAmend,caseKey,proposalFor,tr
 // differences out again from the records on file, and stops when they changed. The figures always come from there, never from the browser. Writes go only through the functions of
 // 20270221100000_vat_reconciliation_cases.sql, which check who may act. Nothing here files a return or posts a journal.
 const ACTIONS=['vat_case_sync','vat_case_queue','vat_case_read','vat_case_save','vat_case_decide','vat_case_approve','vat_evidence_add','vat_amendment_prepare','vat_amendment_save','vat_amendment_decide','vat_amendment_approve','vat_recon_pack'];
-const VIEWS=['Mine','To check','For the tax agent','Waiting for evidence','Approved, not filed','All open'];
+
 const MOVED='The figures changed since this was opened, so nothing was decided. Look at the case again.';
 const one=(r:any[],what='This is unavailable to your account.')=>r[0]||fail(403,what);
 const enter=(tx:any,client:string,checker=false)=>tx`select (erp_private.vat_recon_enter(${client}::uuid,${checker})).staff_id`;
@@ -39,14 +40,18 @@ export async function vatCaseAction(tx:any,a:any,p:any):Promise<any>{
  if(['INTERN','ADMIN'].includes(a.category_code))fail(403,'VAT reconciliation is handled by staff with client access.');
  const note=text(p.note||'',2000,false);
  if(p.action==='vat_case_queue'){
-  const view=choice(p.view||'Mine',VIEWS),page=Math.max(0,Math.min(1000,Number.isInteger(p.page)?p.page:0)),size=50,
-   statuses=({'Mine':[...OPEN],'To check':['Ready for approval'],'For the tax agent':['Waiting for tax agent'],'Waiting for evidence':['Awaiting evidence'],'Approved, not filed':['Approved','Submitted'],'All open':[...OPEN,'Ready for approval','Waiting for tax agent','Approved','Submitted']} as any)[view];
+  // One read gives the count of every view; each keeps the meaning it had.
+  const q=workList('vat_cases',p,'mine',50),names={mine:'Mine',all:'All open',to_check:'To check',agent:'For the tax agent',evidence:'Waiting for evidence',approved:'Approved, not filed'} as Record<string,string>,view=names[q.view],page=q.out?0:Math.max(0,Math.min(1000,Number.isInteger(p.page)?p.page:0)),size=q.size,
+   groups=({'Mine':[...OPEN],'To check':['Ready for approval'],'For the tax agent':['Waiting for tax agent'],'Waiting for evidence':['Awaiting evidence'],'Approved, not filed':['Approved','Submitted'],'All open':[...OPEN,'Ready for approval','Waiting for tax agent','Approved','Submitted']} as any),statuses=groups[view];
   const rows=await tx`select c.case_id,c.client_id,cl.company_name,to_char(c.period_month,'YYYY-MM') as month,c.finding->>'month' finding_month,c.rule,c.title,c.severity,c.status,c.amount::float8,c.treatment,c.checkpoint_on::text,c.limit_on::text,c.finding->>'invoice' invoice,c.finding->>'party' party,erp_private.staff_name(c.owner_staff_id) owner_name,count(*) over()::int total
    from erp_private.vat_recon_cases c join erp_private.clients cl using(client_id) where c.status=any(${tx.array(statuses)}::text[]) and c.amendment_id is null and (${view!=='Mine'} or c.owner_staff_id=${a.staff_id}) and cl.deleted_at is null
-   order by c.checkpoint_on nulls last,(c.severity='High') desc,cl.company_name,c.case_key limit ${size} offset ${page*size}`;
+   order by case when ${q.sort}='amount' then c.amount end desc nulls last,case when ${q.sort}='client' then lower(cl.company_name) end,c.checkpoint_on nulls last,(c.severity='High') desc,cl.company_name,c.case_key limit ${size} offset ${page*size}`;
+  if(q.out){const {workListFile}=await import('./work-list-export.ts');return {file:await workListFile(tx,a,'vat_cases',rows.map((r:any)=>({...r,finding_month:r.finding_month||r.month})),['View: '+view])};}
+  const held=await tx`select c.status,count(*)::int n,count(*) filter(where c.owner_staff_id=${a.staff_id})::int mine from erp_private.vat_recon_cases c join erp_private.clients cl using(client_id) where c.amendment_id is null and cl.deleted_at is null group by 1`,
+   counts=Object.fromEntries(Object.entries(names).map(([k,name])=>[k,held.filter((h:any)=>groups[name].includes(h.status)).reduce((n:number,h:any)=>n+(k==='mine'?h.mine:h.n),0)]));
   const amendments=await tx`select m.amendment_id,m.client_id,cl.company_name,to_char(m.period_month,'YYYY-MM') as month,m.status,m.extra_vat::float8,erp_private.staff_name(m.prepared_by) prepared_by_name from erp_private.vat_amendments m join erp_private.clients cl using(client_id)
    where cl.deleted_at is null and m.status=any(${tx.array(view==='To check'?['Ready for approval']:view==='For the tax agent'?['Waiting for tax agent']:view==='Approved, not filed'?['Approved','Submitted','Accepted']:view==='All open'?['Ready for approval','Waiting for tax agent','Approved','Submitted','Accepted']:['-'])}::text[]) order by m.prepared_at limit 100`;
-  return {ok:true,view,views:VIEWS,page,page_size:size,total:rows[0]?.total||0,rows:rows.map(({total:_t,...r}:any)=>r),amendments};
+  return {ok:true,view:q.view,sort:q.sort,counts,page,page_size:size,total:rows[0]?.total||0,rows:rows.map(({total:_t,...r}:any)=>r),amendments};
  }
  if(p.action==='vat_case_sync'){
   const client=await clientOf(tx,p.client_id),year=Number(p.year);if(!Number.isInteger(year)||year<2020||year>2100)fail(400,'Choose the year.');

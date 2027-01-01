@@ -2,6 +2,7 @@ import test from 'node:test';import assert from 'node:assert/strict';import fs f
 const require=createRequire(import.meta.url),{PGlite}=require(require.resolve('@electric-sql/pglite',{paths:[process.env.PCL_TEST_MODULES||process.cwd()]}));
 globalThis.Deno=globalThis.Deno||{env:{get:()=>''}};
 const {p9Action}=await import('../supabase/functions/staff-workspace-v12/p9-actions.ts');
+const {readWorkspaceTaxCasePage}=await import('../supabase/functions/staff-workspace-v12/workspace-read.ts');
 const root=path.resolve(import.meta.dirname,'..'),db=new PGlite(),id=()=>crypto.randomUUID(),F=id(),C=id(),P=id(),D=id(),actors={};
 const tx=async(parts,...v)=>{const sql=parts.reduce((s,p,i)=>s+p+(i<v.length?'$'+(i+1):''),'');return (await db.query(sql,v)).rows;};tx.json=x=>JSON.stringify(x);tx.array=x=>'{'+x.join(',')+'}';
 async function as(role,fn){const a=actors[role];await db.exec('begin');try{await db.query(`select set_config('request.jwt.claims',$1,true)`,[JSON.stringify({sub:a.auth_user_id,session_id:a.session})]);await db.exec('set local role erp_api');const r=await fn(a);await db.exec('commit');return r;}catch(e){await db.exec('rollback');throw e;}}
@@ -32,6 +33,12 @@ test('P9 cards: prepared from confirmed months, released by a second person, kep
  const o=await p9('ASSISTANT',{action:'statutory_file_payroll_overview',year:2026,project_id:undefined});
  assert.equal(o.total,1);assert.equal(o.rows[0].company_name,'Fictional P9 client');assert.equal(o.rows[0].project_id,P);assert.equal(o.rows[0].months['2026-11'],'Confirmed');assert.equal(o.rows[0].months['2026-12'],'Submitted');assert.equal(o.rows[0].people,2);assert.equal(o.rows[0].p9,null);
  assert.equal((await p9('ASSISTANT',{action:'statutory_file_payroll_overview',year:2026,query:'nothing like it'})).total,0);
+ assert.deepEqual(o.views,{all:1,waiting:1,returned:0,no_pin:0,p9_review:0,p9_open:1});assert.equal((await p9('ASSISTANT',{action:'statutory_file_payroll_overview',year:2026,view:'returned'})).total,0);
+ assert.equal((await p9('ASSISTANT',{action:'statutory_file_payroll_overview',year:2026,view:'waiting',sort:'people',export:true})).file.rows,1);
+ // The filing packs of the same client: views, order and pages.
+ await quiet(async()=>{for(const [kind,a,b,status] of [['VAT','2026-01-01','2026-01-31','Draft'],['VAT','2026-02-01','2026-02-28','Returned'],['PAYE','2026-03-01','2026-03-31','Draft']])await tx`insert into erp_private.tax_cases(project_id,kind,starts_on,ends_on,status,prepared_by) values(${P},${kind},${a},${b},${status},${actors.MANAGER.staff_id})`;});
+ const packs=x=>as('MANAGER',()=>readWorkspaceTaxCasePage(tx,{page:0,query:'',firm:null,client:null,project:null,projects:null,...x}));
+ let k=await packs({});assert.deepEqual([k.total,k.rows[0].kind,k.views],[3,'PAYE',{all:3,draft:2,submitted:0,returned:1,locked:0,filed:0}]);k=await packs({view:'draft',sort:'oldest'});assert.deepEqual([k.total,k.rows[0].starts_on,k.rows[0].is_latest],[2,'2026-01-01',true]);assert.deepEqual((await packs({kind:'VAT'})).views.all,2);assert.equal((await packs({projects:[]})).total,0);assert.deepEqual([(await packs({size:1,page:1})).rows[0].ends_on,(await packs({size:1,page:1})).has_more],['2026-02-28',true]);
  // only confirmed months count, and an empty month needs its reason
  let x=await prep('ASSISTANT',{empty_months:[]});assert.equal(x.ready,false);assert.ok(x.issues.some(i=>/December 2026: there is no confirmed payroll/.test(i)));
  x=await prep('ASSISTANT',{empty_months:[{month:'2026-12',reason:'none'}]});assert.ok(x.issues.some(i=>/December 2026: say why no payroll ran/.test(i)));

@@ -2,6 +2,7 @@
 // The named Manager (or any Partner) resolves it with a note. The rules live in the database (erp_private.escalation_*).
 import {choice,date,fail,revision,text,uuid} from './validation.mjs';
 import {CATEGORIES,SEVERITIES} from './escalation-rules.mjs';
+import {workList} from './work-list-rules.mjs';
 export async function escalationAction(tx:any,a:any,p:any){
  if(String(p.action||'').startsWith('partner_escalation_'))return await partnerEscalation(tx,a,p);
  if(String(p.action||'').startsWith('task_case_'))return await caseAction(tx,a,p);
@@ -43,8 +44,20 @@ async function partnerEscalation(tx:any,a:any,p:any){
 async function caseAction(tx:any,a:any,p:any){
  if(!['PARTNER','MANAGER','SUPERVISOR','ASSISTANT'].includes(a.category_code))fail(403,'Escalations are for Partners, Managers, Supervisors and Assistants.');
  if(p.action==='task_case_list'){
-  const cases=await tx`select * from erp_private.escalation_case_list(${p.closed===true},${p.firm_id?uuid(p.firm_id):null}::uuid)`;
-  return {cases,closed:p.closed===true};
+  const q=workList('escalations',p),search=text(p.search||'',140,false);
+  const rows=await tx`with every as materialized (select w.*,row_number() over() place from erp_private.escalation_case_list(${p.closed===true},${p.firm_id?uuid(p.firm_id):null}::uuid) w
+     where ${search}='' or strpos(lower(concat_ws(' ',w.case_no,w.client_name,w.project_name,w.task_name,w.category,w.reason)),lower(${search}))>0),
+    counted as (select count(*)::int "all",count(*) filter(where status in ('Raised','Acknowledged','Reopened'))::int decision,count(*) filter(where late)::int late,count(*) filter(where status in ('Decision recorded','Action assigned'))::int action,count(*) filter(where severity='Urgent')::int urgent from every)
+   select page.*,to_jsonb(counted) view_counts from counted left join lateral (select * from every e where case ${q.view} when 'decision' then e.status in ('Raised','Acknowledged','Reopened') when 'late' then e.late when 'action' then e.status in ('Decision recorded','Action assigned') when 'urgent' then e.severity='Urgent' else true end
+     order by case when ${q.sort}='client' then lower(e.client_name) end,case when ${q.sort}='newest' then e.created_at end desc nulls last,e.place limit ${q.size} offset ${q.offset}) page on true
+    order by case when ${q.sort}='client' then lower(page.client_name) end,case when ${q.sort}='newest' then page.created_at end desc nulls last,page.place`;
+  const views=typeof rows[0].view_counts==='string'?JSON.parse(rows[0].view_counts):rows[0].view_counts,cases=rows.filter((r:any)=>r.case_id).map(({view_counts,place,...c}:any)=>c);
+  if(q.out){
+   const {workListFile,plainDay,kenyaDay,tag}=await import('./work-list-export.ts');
+   return {file:await workListFile(tx,a,'escalations',cases.map((c:any)=>({...c,status:({Raised:'Waiting for an answer',Acknowledged:'Seen, decision needed',Reopened:'Reopened','Action assigned':'Action under way',Resolved:'Closed'} as any)[c.status]||c.status,raised:tag(c.raiser_name),asked:tag(c.sent_to_name)||(c.route==='Partner'?'Any other Partner':'Any Manager or Partner'),
+     raised_on:kenyaDay(c.created_at),answer_on:kenyaDay(c.answer_by),late_answer:c.late?'Yes':'',action_owner:tag(c.action_owner_name),action_due:plainDay(c.action_due)})),[p.closed===true?'Closed':'Open','View: '+q.view,search?'Search: '+search:''])};
+  }
+  return {cases,closed:p.closed===true,total:views[q.view],views,view:q.view,sort:q.sort,offset:q.offset,page_size:q.size};
  }
  if(p.action==='task_case_events')return {events:await tx`select e.step,e.note,e.created_at,erp_private.staff_tag(e.actor_id) actor from erp_private.escalation_case_events e where e.case_id=${uuid(p.case_id)} order by e.created_at,e.event_id limit 200`};
  if(p.action==='task_case_owners')return {people:await tx`select distinct c.staff_id,c.full_name from erp_private.assignment_candidates() c join erp_private.projects p on p.handling_firm_id=c.firm_id where p.project_id=${uuid(p.project_id)} and c.category_code in ('PARTNER','MANAGER','SUPERVISOR','ASSISTANT') order by c.full_name,c.staff_id limit 300`};
