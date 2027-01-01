@@ -47,7 +47,7 @@ export function createProjectBudgetUI({ctx,button,money,projectOptions}){
  function edit(r,v){
   const approved=r.versions.find(x=>x.status==='Approved'),start=v||approved||(r.standard?{lines:r.standard.lines,budgeted_hours:r.standard.budgeted_hours}:null)||r.earlier||{};
   const fresh=!v,lines=(start.lines||[]).map(l=>({...l})),today=new Date(Date.now()+3*3600*1000).toISOString().slice(0,10),requestId=crypto.randomUUID();
-  const note=v?.status==='Returned'?`<p class="info error full"><b>Returned by ${esc(v.decided_by_name||'')}:</b> ${esc(v.decision_note||'')}</p>`:fresh&&approved?'<p class="info full">The present budget stays in force until this new version is approved.</p>':fresh&&r.standard&&!approved?'<p class="info full">Filled in with the firm’s usual budget for this service. Change what is different for this client.</p>':'';
+  const note=v?.status==='Returned'?`<p class="info error full" role="status"><b>Returned by ${esc(v.decided_by_name||'')}:</b> ${esc(v.decision_note||'')}</p>`:fresh&&approved?'<p class="info full">The present budget stays in force until this new version is approved.</p>':fresh&&r.standard&&!approved?'<p class="info full">Filled in with the firm’s usual budget for this service. Change what is different for this client.</p>':'';
   modal('Project budget · '+r.project.project_name,form(note
    +field('agreed_fee','Agreed fee before VAT (KES) *',start.agreed_fee??'','number','required min="0" step="0.01"')+field('budgeted_hours','Budget hours *',start.budgeted_hours??'','number','required min="0.25" step="0.25"')
    +field('budgeted_cost','Internal cost (KES) *',start.budgeted_cost??'','number','required min="0" step="0.01"')+field('effective_from','Starts on *',fresh?today:v.effective_from,'date','required')
