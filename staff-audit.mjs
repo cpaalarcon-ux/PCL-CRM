@@ -1,5 +1,5 @@
 import {pageFrame} from './staff-page-frame.mjs?v=20261227-r3';
-import {listFrame} from './staff-section-front.mjs?v=20261229-refs';
+import {listFrame} from './staff-section-front.mjs?v=20261229-refs&tp=1';
 import {createPlanningUI} from './staff-audit-planning.mjs?v=20261109-audit-a-v1';
 import {createAdjustmentsUI} from './staff-audit-adjustments.mjs?v=20261109-audit-b-v1';
 import {createLeadsUI} from './staff-audit-leads.mjs?v=20261110-taxrole-v3';

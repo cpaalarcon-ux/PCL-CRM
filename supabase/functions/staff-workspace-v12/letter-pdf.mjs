@@ -46,10 +46,12 @@ export async function letterPdf(l,{PDFDocument,StandardFonts,rgb}){
  for(const p of String(l.details||'').split(/\n{2,}/))para(p,10.5,font,8);
  need(l.verify?170:110);y-=l.verify?64:14;para(l.signatory_name,10.5,bold,0);if(l.signatory_role)para(l.signatory_role,10,font,0);para(l.firm.legal_name,10,font,0);if(l.cc){y-=8;para(`Copy to: ${l.cc}`,9.5,font,0);}
  // Letter-details QR, bottom right of the last page.
- const m=qrMatrix(l.qr_text),cell=2.2,size=m.length*cell,qx=W-M-size,qy=M+10;
- page.drawRectangle({x:qx-6,y:qy-6,width:size+12,height:size+12,color:rgb(1,1,1)});
+ // On an official letter it is 28 mm square with a clear margin of four modules, and says what it is for.
+ const m=qrMatrix(l.qr_text),cell=l.verify?28*72/25.4/(m.length+8):2.2,size=m.length*cell,quiet=l.verify?4*cell:6,qx=W-M-size-(l.verify?quiet:0),qy=M+10;
+ page.drawRectangle({x:qx-quiet,y:qy-quiet,width:size+2*quiet,height:size+2*quiet,color:rgb(1,1,1)});
  m.forEach((row,r)=>row.forEach((dark,c)=>{if(dark)page.drawRectangle({x:qx+c*cell,y:qy+size-(r+1)*cell,width:cell,height:cell,color:rgb(0,0,0)});}));
- if(l.verify){page.drawText(safe(l.reference),{x:qx,y:qy-15,size:7,font:bold,color:grey});page.drawText(safe('Scan to verify at '+l.verify),{x:Math.min(qx,W-M-font.widthOfTextAtSize(safe('Scan to verify at '+l.verify),6.5)),y:qy-24,size:6.5,font,color:grey});}
+ if(l.verify){let by=qy+size-4;page.drawLine({start:{x:M,y:qy+size+quiet+4},end:{x:W-M,y:qy+size+quiet+4},thickness:0.5,color:green});
+  for(const [t,f,z] of [['DOCUMENT VERIFICATION',bold,9],[l.reference,bold,9],['Scan the QR code to confirm the registration and issuance status of this letter.',font,8],['Check that the page opens at '+l.verify,font,8],['Powered by PCL Nexus',font,7.5]]){page.drawText(safe(t),{x:M,y:by,size:z,font:f,color:grey});by-=14;}}
  else page.drawText('Scan for letter details',{x:qx,y:qy-16,size:7,font,color:grey});
  footer();
  return await doc.save({useObjectStreams:false});

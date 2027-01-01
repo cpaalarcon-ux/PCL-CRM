@@ -1,5 +1,5 @@
 import {workbook,XLSX} from './billing-reports.ts';
-import {executiveFileName} from './invoice-pdf.mjs';
+import {listFileName} from './list-file-name.mjs';
 import {today} from './suite-actions.ts';
 import {WORK_EXPORT_LIMIT} from './work-list-rules.mjs';
 import {fail} from './validation.mjs';
@@ -33,5 +33,5 @@ export async function workListFile(tx:any,a:any,kind:string,rows:any[],notes:str
  if(rows.length>WORK_EXPORT_LIMIT)fail(400,`More than ${WORK_EXPORT_LIMIT} records match. Add a filter first.`);
  const {title,table,columns}=LISTS[kind],said=[...notes.filter(Boolean),'As at '+today()],base64=await workbook(title,said,columns,rows,[],'');
  await tx`insert into erp_private.audit_events(actor_auth_id,database_role,table_name,action,record_key,after_values) values(${a.auth_user_id},current_user,${table},'WORK_LIST_EXPORT',${'list:'+kind},${tx.json({list:kind,rows:rows.length,filters:said})})`;
- return {file_name:executiveFileName(title.toUpperCase(),'','PCL',today(),today()).replace(/\.pdf$/i,'')+'.xlsx',mime_type:XLSX,base64,rows:rows.length};
+ return {file_name:listFileName(title,today()),mime_type:XLSX,base64,rows:rows.length};
 }

@@ -12,7 +12,7 @@ test('built modules get one link under their parent, for the right roles',()=>{
   assert.deepEqual(moduleLinks(me('ASSISTANT'),'audit',()=>true,{forensic:true}).map(x=>x.key),['forensic']);
   assert.deepEqual(moduleLinks(me('ASSISTANT'),'audit',()=>true,{forensic:false}).map(x=>x.key),[]);
   // Navigation step 2: KRA notices moved under Tax & Returns. 14 Dec 2026: the iTax internal codes register sits beside them.
-  for(const r of ['PARTNER','MANAGER','SUPERVISOR','ASSISTANT'])assert.deepEqual(moduleLinks(me(r),'tax').map(x=>x.key),['kra','internalcodes'],r+' tax');
+  for(const r of ['PARTNER','MANAGER','SUPERVISOR','ASSISTANT'])assert.deepEqual(moduleLinks(me(r),'tax').map(x=>x.key),['kra','taxplan','internalcodes'],r+' tax');
   for(const r of ['INTERN','ADMIN'])assert.deepEqual(moduleLinks(me(r),'tax'),[],r+' tax');
   assert.deepEqual(moduleLinks(me('INTERN'),'audit'),[]);
   assert.deepEqual(moduleLinks(me('ADMIN'),'audit'),[]);
@@ -46,7 +46,7 @@ test('AUP has no list screen so no link; a module that is not built lists no rol
   assert.ok(!MODULE_LINKS.some(m=>!m.built&&m.roles.length),'an unbuilt module must not list roles');
 });
 test('every link points at an action its screen really handles',()=>{
-  const kra=rd('staff-kra.mjs'),inc=rd('staff-incoming.mjs'),fo=rd('staff-forensic.mjs'),res=rd('staff-resources.mjs'),cmp=rd('staff-compliance.mjs'),codes=rd('staff-internal-codes.mjs'),lib=rd('staff-library.mjs'),pay=rd('staff-firm-pay.mjs');
+  const kra=rd('staff-kra.mjs'),inc=rd('staff-incoming.mjs'),fo=rd('staff-forensic.mjs'),res=rd('staff-resources.mjs'),cmp=rd('staff-compliance.mjs'),codes=rd('staff-internal-codes.mjs'),lib=rd('staff-library.mjs')+rd('staff-tax-plan.mjs'),pay=rd('staff-firm-pay.mjs');
   assert.match(kra,/action==='kra-open'/);
   assert.match(inc,/action==='incoming-open'/);
   assert.match(inc,/action==='incoming-timeline-pick'/);

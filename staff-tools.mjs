@@ -1,6 +1,6 @@
 // Build 2835: search across clients, engagements, projects, tasks and trial-balance accounts; a month calendar of due dates; the payroll access log; and the register that
 // measures the 95% target. Every figure and every rule is the server's (search-calendar-actions.ts, payroll-access-log.ts, target-measure-actions.ts).
-import {windowPages} from './staff-tool-pages.mjs?v=1';
+import {windowPages} from './staff-tool-pages.mjs?v=1&tp=1';
 const e0=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export const TARGET_NOTE='A reduction is a measure of minutes against your own baseline. It is not a promise. It appears only after three periods, beside rework, first-pass review and missed deadlines.';
 export const LOG_NOTE='Each time someone opens payroll identity or salary data (the payroll register, a payroll run, the client confirmation or a payroll file) a line is added here. Lines cannot be edited or removed.';
