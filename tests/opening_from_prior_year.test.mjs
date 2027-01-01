@@ -76,7 +76,14 @@ test('Opening proposed from the previous year: closing balances, profit moved to
   await ledger('MANAGER',{...b2,action:'ledger_journal_submit',journal_id:jid,revision:r1});await checkJournal(tx,jid);
   const r2=(await read('MANAGER',b2,jid)).journal.revision;
   await assert.rejects(()=>ledger('MANAGER',{...b2,action:'ledger_journal_review',journal_id:jid,revision:r2,status:'Posted',review_note:'Fictional self review attempt.'}),/different/);
-  await ledger('PARTNER',{...b2,action:'ledger_journal_review',journal_id:jid,revision:r2,status:'Posted',review_note:'Fictional independent review of the carried balances.'});
+  const post=()=>ledger('PARTNER',{...b2,action:'ledger_journal_review',journal_id:jid,revision:r2,status:'Posted',review_note:'Fictional independent review of the carried balances.'});
+  // Since 1 Jan 2027 carried balances wait for the approved closing of the year they come from. The closing itself is tested in year_closure.test.mjs.
+  await assert.rejects(post,/not closed yet/);
+  await db.exec('set session_replication_role=replica');
+  await tx`insert into erp_private.ledger_year_closures(period_id,client_id,project_id,version,status,gates,needs_partner,balances,balances_digest,note,prepared_by,reviewed_by,reviewed_at,review_note) values(${setup.period_id},${C},${P},1,'Approved','[]'::jsonb,false,erp_private.ledger_year_balances(${setup.period_id}::uuid),'fictional','Fictional closing',${actors.MANAGER.staff_id},${actors.PARTNER.staff_id},now(),'Fictional approval')`;
+  await tx`update erp_private.ledger_periods set status='Closed',closed_by=${actors.PARTNER.staff_id},closed_at=now(),closed_snapshot='{}'::jsonb where period_id=${setup.period_id}`;
+  await db.exec('set session_replication_role=origin');
+  await post();
   assert.equal((await tx`select status from erp_private.ledger_journals where journal_id=${jid}`)[0].status,'Posted');
   assert.deepEqual((await ledger('MANAGER',{...prev,action:'ledger_opening_propose'})).variance,[]);
  });

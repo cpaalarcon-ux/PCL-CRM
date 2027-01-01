@@ -26,5 +26,5 @@ test('one-time year proof is tied to actual source, one write and read-back acro
  const s=fs.readFileSync(new URL('../scripts/hosted-role-access.mjs',import.meta.url),'utf8');
  assert.match(s,/previous.commit===release.commit&&previous.run===process.env.GITHUB_RUN_ID&&previous.writes===1&&previous.readback===true/);
  assert.match(s,/flag:'wx'/);assert.match(s,/UAT year guard refused unexpected write/);
- assert.match(s,/2036 already exists; require verified evidence from its original save, never repeat it/);
+ assert.match(s,/2037 already exists; require verified evidence from its original save, never repeat it/);
 });

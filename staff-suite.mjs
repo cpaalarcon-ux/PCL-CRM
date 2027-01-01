@@ -208,7 +208,7 @@ export function createSuiteUI(ctx){
  let taxArea=null,taxAreaLoad=null;
  function prepareTaxArea(){
   if(taxArea)return Promise.resolve(taxArea);
-  taxAreaLoad??=import('./staff-tax-area.mjs?v=20261217-taxarea-v15&tp=1').then(({createTaxAreaUI})=>{
+  taxAreaLoad??=import('./staff-tax-area.mjs?v=20261217-taxarea-v16&tp=1').then(({createTaxAreaUI})=>{
    taxArea=createTaxAreaUI({
     request,esc,button,clientOptions,firm:ctx.firm,onRouteChange:state=>{ctx.saveTaxLocation?.(state);showTaxPane(state.tab,true);},
     canPrepare:()=>d().me.category_code!=='INTERN',canAmend:leader,
@@ -742,7 +742,7 @@ export function createSuiteUI(ctx){
  const scopeClientId=()=>taxScope?.kind==='client'?taxScope.id:taxScope?.kind==='project'?d().projects.find(p=>p.project_id===taxScope.id)?.client_id||null:null;
  function taxReturns(scope=null){const role=d().me.category_code,lead=['PARTNER','MANAGER'].includes(role);if(taxSnapshot!==d()||taxCaseScopeKey(taxScope)!==taxCaseScopeKey(scope)){taxSnapshot=d();taxDuePage=0;taxArea?.refresh();}
   taxScope=scope;const areaClient=scope?.kind==='client'?scope.id:scope?.kind==='project'?(d().projects.find(p=>p.project_id===scope.id)?.client_id||''):'';
-  const area=taxArea?.shell(areaClient,ctx.readTaxLocation?.()),open=taxArea?.state().tab||'Compliance calendar',pane=name=>`data-tax-pane="${name}"${open===name?'':' hidden'}`,go=(label,action)=>({label,data:{'data-suite':action,'data-id':''}});
+  const area=taxArea?.shell(areaClient,ctx.readTaxLocation?.(),scope?.kind==='project'?scope.id:''),open=taxArea?.state().tab||'Compliance calendar',pane=name=>`data-tax-pane="${name}"${open===name?'':' hidden'}`,go=(label,action)=>({label,data:{'data-suite':action,'data-id':''}});
   return `<section class="card" id="taxReturnsPage" data-unfolded>${pageFrame({title:NAV_NAMES.tax,esc,primary:role!=='INTERN'?go('New tax period','tax-new'):null,
    more:[...(['PARTNER','MANAGER','SUPERVISOR','ASSISTANT'].includes(role)?[go('Tax planning','tax-plan-open'),go('Internal codes (iTax)','internal-codes-open')]:[]),...(lead?[go('Periods waiting for a KRA due date','duebacklog-open')]:[])].filter(item=>suiteAllowed(item.data['data-suite'])),
    help:{steps:['Calendar shows what falls due with KRA this month.','Client tax area holds one client’s returns, payments, ledger, certificates and notices, in the order iTax uses.','Filing packs lists every tax period the firm is preparing.','Payroll and P9 shows each client’s payroll months, and opens its register, statutory files and P9 cards.','Staff file on iTax, then keep the acknowledgment in the linked task. Nexus never files.'],note:'PAYE, the statutory files and the P9 cards are all built from the confirmed payroll months.'}})}
