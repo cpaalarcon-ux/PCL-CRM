@@ -47,12 +47,12 @@ export async function catchUpAction(tx:any,a:any,p:any,off:string[]=[]):Promise<
  return {ok:true,year,today:now,me,...await grid(tx,year,from,to,now)};
 }
 
-export async function grid(tx:any,year:string,from:string,to:string,now:string){
+export async function grid(tx:any,year:string,from:string,to:string,now:string,only:string[]|null=null){
  // One engagement per client: the one that holds the ledger of the year, otherwise the one that carries its monthly work or its tax.
  // Most clients loaded for the year still have a Draft engagement, so a Draft one counts here as well.
  const clients=await tx`select * from (select distinct on(j.client_id) j.project_id,j.client_id,c.company_name client_name,l.period_id is not null has_year,l.status year_status
    from erp_private.projects j join erp_private.clients c using(client_id) left join lateral (select period_id,status from erp_private.ledger_periods l where l.project_id=j.project_id and l.starts_on<=${to}::date and l.ends_on>=${from}::date order by l.starts_on desc limit 1) l on true
-   where j.status<>'Archived' and j.deleted_at is null and c.deleted_at is null and erp_private.project_allowed(j.project_id) and (l.period_id is not null or j.tax_master or j.service_code in('TAX-COMP','ACC-BOOK') or exists(select 1 from erp_private.project_work_periods w where w.project_id=j.project_id))
+   where j.status<>'Archived' and j.deleted_at is null and c.deleted_at is null and (${only===null}::boolean or j.client_id=any(${tx.array(only||[])}::uuid[])) and erp_private.project_allowed(j.project_id) and (l.period_id is not null or j.tax_master or j.service_code in('TAX-COMP','ACC-BOOK') or exists(select 1 from erp_private.project_work_periods w where w.project_id=j.project_id))
    order by j.client_id,l.period_id is not null desc,(j.status='Active') desc,exists(select 1 from erp_private.project_work_periods w where w.project_id=j.project_id) desc,(j.service_code='TAX-COMP') desc,j.created_at,j.project_id) x order by x.client_name`;
  const months=yearMonths(year).filter(m=>m<=now.slice(0,7)),ids=clients.map((c:any)=>c.client_id),projects=clients.map((c:any)=>c.project_id),at=new Map<string,any>();
  if(!ids.length)return {months,clients:[]};

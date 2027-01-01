@@ -85,6 +85,7 @@ const groups=[
   create:['vat_return_record','vat_case_sync','vat_case_save','vat_evidence_add','vat_amendment_prepare','vat_amendment_save'],review:['vat_return_decide','vat_case_decide','vat_amendment_decide'],approve:['vat_case_approve','vat_amendment_approve']},{review:[...leaders,'SUPERVISOR'],approve:leaders}],
  ['taxalert','projects','Send red tax alerts to client owners and tax leads',leaders,{create:['tax_alerts_notify']}],
  ['taxpay','projects','Tax payments linked to returns',staff,{view:['tax_payments_read'],create:['tax_payment_link'],edit:['tax_payment_unlink']}],
+ ['yearclosing','projects','Closing and reopening a financial year',staff,{view:['ledger_year_gates_read'],create:['ledger_opening_adjust'],submit:['ledger_year_gates_submit','ledger_year_gates_withdraw'],approve:['ledger_year_gates_review'],reopen:['ledger_year_reopen']},{create:leaders,submit:[...leaders,'SUPERVISOR'],approve:leaders,reopen:partner}],
  ['kraledger','projects','KRA ledger: tax payments and credits',staff,{view:['kra_ledger_read','kra_ledger_original'],create:['kra_ledger_upload','kra_ledger_draft','kra_ledger_match','kra_ledger_answer','kra_ledger_credits','kra_ledger_payroll','kra_ledger_link'],edit:['kra_ledger_account','kra_ledger_withdraw']}],
  ['taxrecon','projects','Monthly tax reconciliation with iTax',staff,{view:['tax_ledger_read'],create:['tax_ledger_record'],review:['tax_ledger_decide']},{review:leaders}],
  ['setupimport','clients','Bulk import of set-up data',leaders,{view:['setup_import_list'],create:['setup_import_stage'],review:['setup_import_confirm']}],
@@ -140,7 +141,7 @@ const operationOf=action=>{
 };
 
 const captions={
- view:'View',export:'Download',create:'Create / record',edit:'Edit',submit:'Submit',review:'Check / return',post:'Post / activate',approve:'Approve',
+ view:'View',export:'Download',create:'Create / record',edit:'Edit',submit:'Submit',review:'Check / return',post:'Post / activate',approve:'Approve',reopen:'Reopen',
  void:'Void',etims:'Record eTIMS reference',reset:'Reset to draft',writeoff:'Write off a balance',apply:'Apply advance',reverse:'Reverse',move:'Refund / transfer',
  notify:'Schedule messages to clients',send:'Record sending',directory:'Keep the third-party directory',earlier:'Record letters from before 2027',
  generate:'Generate invoice drafts',grant:'Grant / revoke',manage:'Manage groups',group:'Create and manage chat groups',setup:'Issue setup link',connect:'Connect accounts',

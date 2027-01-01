@@ -21,7 +21,7 @@ export async function yearCloseAction(tx:any,a:any,l:any,p:any,newJournal:any):P
  const entity=l.entity_type,target=closeTarget(entity);
  const entry=closingEntry(rows,entity),opening=proposeOpening(rows,entity);
  const blockers=closeBlockers({period:l,journals,hasPosted,ledgerClosed:l.status!=='Open'});
- const next=(await tx`select * from erp_private.ledger_periods where project_id=${l.project_id} and starts_on>${end} order by starts_on limit 1`)[0]||null;
+ const next=(await tx`select * from erp_private.ledger_periods where client_id=${l.client_id} and starts_on>${end} order by starts_on limit 1`)[0]||null;
  if(p.action==='ledger_year_close_read'){
   let variance:any={state:'No next year',rows:[],differences:0,detail:'The next accounting year has not been opened. Use Continue setup to open it.'};
   let loaded:any=null;
