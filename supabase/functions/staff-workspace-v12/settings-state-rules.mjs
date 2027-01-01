@@ -116,6 +116,9 @@ export function expiryOf(rec,today){
  if(['tax_rate','export_profile','upload_template','routing_map'].includes(rec.area)&&rec.state==='Active'&&rec.effective_to)return {date:rec.effective_to,what:'period'};
  return null;
 }
+// A tax rate that ends is no warning when an approved version of the same rate carries on from the next day.
+const carriedOn=(rec,recs)=>rec.area==='tax_rate'&&recs.some(x=>x!==rec&&x.area==='tax_rate'&&x.group_key===rec.group_key&&x.native_status==='Approved'&&x.state!=='Retired'
+ &&!x.extra?.is_test&&x.effective_from&&daysBetween(rec.effective_to,x.effective_from)<=1&&(!x.effective_to||daysBetween(rec.effective_to,x.effective_to)>0));
 export function buildOverview(records,changes,today,{horizon=HORIZON_DAYS,limit=8}={}){
  const recs=records.map(r=>present(r,today));
  const counts={};for(const a of Object.keys(AREAS))counts[a]=Object.fromEntries(STATES.map(s=>[s,0]));
@@ -123,7 +126,7 @@ export function buildOverview(records,changes,today,{horizon=HORIZON_DAYS,limit=
  const waiting=recs.filter(r=>r.state==='Draft'||r.state==='In Review');
  const byArea=new Map();for(const r of waiting){if(!byArea.has(r.area))byArea.set(r.area,[]);byArea.get(r.area).push(r);}
  const pending=[...byArea.entries()].map(([area,items])=>({area,label:AREAS[area].label,tab:AREAS[area].tab,count:items.length,items:items.slice(0,limit).map(i=>({area:i.area,record_id:i.record_id,label:i.label,state:i.state,native_status:i.native_status}))}));
- const expiring=[];for(const r of recs){const e=expiryOf(r,today);if(!e)continue;const left=daysBetween(today,e.date);if(left<=horizon)expiring.push({area:r.area,area_label:r.area_label,record_id:r.record_id,label:r.label,date:day(e.date),days:left,what:e.what,lapsed:left<0});}
+ const expiring=[];for(const r of recs){const e=expiryOf(r,today);if(!e||carriedOn(r,recs))continue;const left=daysBetween(today,e.date);if(left<=horizon)expiring.push({area:r.area,area_label:r.area_label,record_id:r.record_id,label:r.label,date:day(e.date),days:left,what:e.what,lapsed:left<0});}
  expiring.sort((a,b)=>a.days-b.days);
  const failing=[];for(const r of recs){for(const c of checksFor(r,recs,today)){if(!c.ok&&!FEED_SKIP.has(c.code)&&!(r.state==='Retired'))failing.push({area:r.area,area_label:r.area_label,record_id:r.record_id,label:r.label,check:c.code,message:c.message});}}
  const label=new Map(recs.map(r=>[r.area+':'+r.record_id,r.label]));

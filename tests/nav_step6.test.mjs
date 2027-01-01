@@ -28,3 +28,8 @@ test('top bar and Home: no All areas grid, Calendar on Home, Continue setup on C
  assert.match(app,/listFrame\('clients','tools',\{esc,primary:\{label:'Continue setup',data:\{'data-suite':'roll-continue'\}\}/);
  assert.match(app,/\$\('#areasLauncher'\)\.hidden=true;/);assert.match(app,/\$\('#areasHome'\)\.hidden=true;/);
 });
+test('a Settings page that reads its own contents asks for them when it opens',()=>{
+ const p=rd('staff-pilot.mjs');
+ // Both stayed on "Loading…" after the 28 Dec 2026 regrouping: the page waited for an old group name, and nothing called the billing one.
+ assert.match(p,/if\(view==='firms'\)\{void suite\.paintSettings\(\);if\(\$\('#clientStatusCard'\)\)void paintStatusPolicy\(\);\}/);assert.doesNotMatch(p,/tabOf\('firms'\)\[0\]==='(access|overview|templates|payroll|integrations|records)'/);
+});

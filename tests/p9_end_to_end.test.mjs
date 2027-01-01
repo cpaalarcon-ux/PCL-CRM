@@ -65,7 +65,10 @@ test('P9 cards: prepared from confirmed months, released by a second person, kep
  assert.equal((await tx`select count(*)::int n from erp_private.p9_cards where set_id=${s1} and card is null and csv is null and cleared_at is not null`)[0].n,2);
  // version 1
  const s2=(await submit('ASSISTANT')).set_id;await assert.rejects(async()=>p9('MANAGER',{action:'statutory_file_p9_release',set_id:s2,revision:await rev(s2),note:ok.note}),/Confirm that you compared/);
- r=await p9('MANAGER',{action:'statutory_file_p9_release',set_id:s2,revision:await rev(s2),...ok});assert.equal(r.version,1);assert.equal(r.keep_until,'2031-12-31');
+ r=await p9('MANAGER',{action:'statutory_file_p9_release',set_id:s2,revision:await rev(s2),...ok});assert.equal(r.version,1);
+ // Kept five years from the later of the release day (Nairobi) and the end of the tax year.
+ const released=new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi'}).format(new Date()),from=released>'2026-12-31'?released:'2026-12-31',keep=`${Number(from.slice(0,4))+5}${from.slice(4).replace('-02-29','-02-28')}`;
+ assert.equal(r.keep_until,keep);
  await assert.rejects(()=>submit('ASSISTANT'),/already released with the same figures/);
  v=await p9('ASSISTANT',{action:'statutory_file_p9_get',set_id:s2});assert.equal(v.can_download,true);assert.equal(v.up_to_date,true);const c1=v.cards.map(c=>c.card_id);
  const give=(role,x)=>p9(role,{action:'statutory_file_p9_download',set_id:s2,...x});
@@ -82,7 +85,7 @@ test('P9 cards: prepared from confirmed months, released by a second person, kep
  await assert.rejects(()=>as('PARTNER',a=>tx`update erp_private.p9_cards set card=null,csv=null,cleared_at=now(),cleared_by=${a.staff_id} where set_id=${s2}`),/must be kept until/);
  await assert.rejects(()=>as('PARTNER',()=>tx`delete from erp_private.p9_sets`));await assert.rejects(()=>as('PARTNER',()=>tx`update erp_private.p9_sets set total_paye=1 where set_id=${s2}`),/never edited/);
  assert.equal((await as('INTERN',()=>tx`select card_id from erp_private.p9_cards`)).length,0);
- await assert.rejects(async()=>p9('PARTNER',{action:'statutory_file_p9_clear',set_id:s2,revision:await rev(s2),confirm:true}),/kept until 2031-12-31/);
+ await assert.rejects(async()=>p9('PARTNER',{action:'statutory_file_p9_clear',set_id:s2,revision:await rev(s2),confirm:true}),new RegExp('kept until '+keep));
  // an amended month: the released cards stop at once, and version 2 marks only the changed card
  await quiet(()=>tx`update erp_private.period_imports set payload=jsonb_set(jsonb_set(payload,'{calculated,0,gross_tax}','21000'),'{calculated,0,paye}','18600') where starts_on='2026-05-01'`);
  assert.equal((await p9('ASSISTANT',{action:'statutory_file_p9_read'})).sets.find(s=>s.set_id===s2).up_to_date,false);

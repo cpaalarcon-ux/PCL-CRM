@@ -25,6 +25,8 @@ test('Credit notes: prepared by a Manager, issued by a Partner, never beyond wha
  }
  await tx`insert into erp_private.tasks(task_id,project_id,assigned_to,task_name) values(${T},${P},${actors.ASSISTANT.staff_id},'Fictional filing task')`;
  await tx`insert into erp_private.tasks(task_id,project_id,assigned_to,task_name) values(${T2},${P2},${actors.ASSISTANT.staff_id},'Other firm task')`;
+ // Credit notes are numbered and dated in the year they are issued.
+ const Y=Number(new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi',year:'numeric'}).format(new Date()));
  const draft=async(project,line,when='2026-10-01')=>(await act('PARTNER',{action:'invoice_save',project_id:project,request_id:id(),description:'Fictional fee',invoice_date:when,due_date:'2026-10-31',lines:[line]})).invoice_id;
  const post=async inv=>{const rev=async()=>(await tx`select revision from erp_private.invoices where invoice_id=${inv}`)[0].revision,o={override_reason:'Fictional test: one Partner prepares, checks and posts'};await act('PARTNER',{action:'invoice_submit',invoice_id:inv,revision:await rev()});await act('PARTNER',{action:'invoice_check',decision:'pass',invoice_id:inv,revision:await rev(),...o});return (await act('PARTNER',{action:'invoice_post',invoice_id:inv,revision:await rev(),...o})).invoice_number;};
 
@@ -58,13 +60,13 @@ test('Credit notes: prepared by a Manager, issued by a Partner, never beyond wha
  await assert.rejects(act('MANAGER',{action:'credit_note_save',credit_note_id:c1,revision:await rev(c1),reason_code:'Billing error',reason:'Changed after submitting',lines:[{line_no:0,full:true}]}),/Only a draft credit note/);
  await assert.rejects(tx`update erp_private.invoice_credit_notes set reason='Edited behind the back' where credit_note_id=${c1}`,/./);
  // ---- 3. issue: a Partner who did not prepare it; the number is the firm's CN sequence; the invoice balance falls -------------------------------------------
- const out=await run('PARTNER','credit_note_issue',c1);assert.match(out.credit_note_number,/^CN\/VCQA\/2026\/00001$/);
+ const out=await run('PARTNER','credit_note_issue',c1);assert.equal(out.credit_note_number,`CN/VCQA/${Y}/00001`);
  r=await cn(c1);assert.deepEqual([r.status,r.issued_by===actors.PARTNER.staff_id,r.review_override_reason],['Issued',true,null]);
  assert.equal(await credited(invA),11600);
  await assert.rejects(act('PARTNER',{action:'payment_add',request_id:id(),invoice_id:invA,amount:1,method:'Bank',reference:'B-1',payment_date:'2026-10-05'}),/exceeds the invoice balance/,'nothing left to pay once the invoice is fully credited');
  await assert.rejects(act('PARTNER',{action:'invoice_void',invoice_id:invA,revision:String((await tx`select revision from erp_private.invoices where invoice_id=${invA}`)[0].revision),reason:'Void it'}),/issued credit note/);
  // the client statement carries the credit note as a credit
- const st=await act('PARTNER',{action:'statement',client_id:C,starts_on:'2026-01-01',ends_on:'2026-12-31'});
+ const st=await act('PARTNER',{action:'statement',client_id:C,starts_on:'2026-01-01',ends_on:`${Y}-12-31`});
  const row=st.rows.find(x=>x.reference===out.credit_note_number);assert.ok(row,'the credit note is on the statement');assert.deepEqual([num(row.credit),num(row.debit)],[11600,0]);
  // ---- 4. a Partner who prepared a note cannot issue it without a recorded reason ------------------------------------------------------------------------------
  const c3=(await sav('PARTNER',invB,[{line_no:0,net:1000}])).credit_note_id;
@@ -96,7 +98,7 @@ test('Credit notes: prepared by a Manager, issued by a Partner, never beyond wha
  const before=await credited(invB);await run('PARTNER','credit_note_void',c3,{reason:'Issued against the wrong line'});assert.equal(before-await credited(invB),1160);
  await assert.rejects(run('PARTNER','credit_note_void',c3,{reason:'Again'}),/already void/);
  // ---- 8. the PDF is a credit note, marked until its eTIMS number is recorded ----------------------------------------------------------------------------------
- const pdf=await act('PARTNER',{action:'credit_note_pdf',credit_note_id:c4});assert.equal(Buffer.from(pdf.base64,'base64').subarray(0,4).toString(),'%PDF');assert.equal(pdf.file_name,'CN_VCQA_2026_00003_FICTIONAL_MLIMA_TRADERS.pdf');
+ const pdf=await act('PARTNER',{action:'credit_note_pdf',credit_note_id:c4});assert.equal(Buffer.from(pdf.base64,'base64').subarray(0,4).toString(),'%PDF');assert.equal(pdf.file_name,`CN_VCQA_${Y}_00003_FICTIONAL_MLIMA_TRADERS.pdf`);
  await assert.rejects(act('PARTNER',{action:'credit_note_pdf',credit_note_id:c3}),/void credit note/);
  // ---- 9. the workspace read lists credit notes and the credited amount ------------------------------------------------------------------------------------------------
  const ws=await as('PARTNER',()=>tx`select (select count(*)::int from erp_private.invoice_credit_notes) n,erp_private.invoice_credited(${invC}) c`);assert.deepEqual([ws[0].n,num(ws[0].c)],[4,3480]);
