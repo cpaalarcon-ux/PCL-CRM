@@ -15,7 +15,7 @@ const day=(v:any)=>v?String(v instanceof Date?v.toISOString():v).slice(0,10):'';
 
 async function readTemplates(tx:any,a:any){
  const sole=a.category_code==='PARTNER'&&(await tx`select erp_private.sole_active_partner() as s`)[0]?.s===true;
- const rows=await tx`select t.template_id,t.template_code,t.version,t.name,t.service_group,t.source,t.status,t.revision,t.proposed_by,t.approved_by,t.approved_at,
+ const rows=await tx`select t.template_id,t.template_code,t.version,t.name,t.service_group,t.source,t.status,t.revision,t.proposed_by,t.approved_by,t.approved_at,exists(select 1 from erp_private.service_template_edits x where x.template_id=t.template_id and x.edited_by=${a.staff_id}) changed_by_me,
    erp_private.staff_name(t.proposed_by) proposed_by_name,erp_private.staff_name(t.approved_by) approved_by_name,s.submitted_by,s.submitted_at,erp_private.staff_name(s.submitted_by) submitted_by_name,
    (select count(*)::int from erp_private.service_template_tasks k where k.template_id=t.template_id) tasks,
    coalesce((select json_agg(json_build_object('task_key',k.task_key,'task_name',k.task_name,'due_days',k.due_days,'mandatory',k.mandatory) order by k.sort_order) from erp_private.service_template_tasks k where k.template_id=t.template_id),'[]'::json) task_list,
@@ -25,7 +25,7 @@ async function readTemplates(tx:any,a:any){
  const drafts=new Set(rows.filter((t:any)=>t.status==='Draft').map((t:any)=>t.template_code));
  const out=rows.map((t:any)=>{
   const ret=retireGate(t,a),pro=proposeGate(t,a,drafts.has(t.template_code));
-  const sub=templateGate('submit',{status:t.status,proposed_by:t.proposed_by,submitted_by:t.submitted_by},a,sole),app=templateGate('approve',{status:t.status,proposed_by:t.proposed_by,submitted_by:t.submitted_by},a,sole);
+  const sub=templateGate('submit',{status:t.status,proposed_by:t.proposed_by,submitted_by:t.submitted_by,changed_by_me:t.changed_by_me},a,sole),app=templateGate('approve',{status:t.status,proposed_by:t.proposed_by,submitted_by:t.submitted_by,changed_by_me:t.changed_by_me},a,sole);
   return {template_id:t.template_id,template_code:t.template_code,version:t.version,name:t.name,service_group:t.service_group,source:t.source,status:t.status,revision:String(t.revision),tasks:t.tasks,services:t.services,
    proposed_by_name:t.proposed_by_name||null,submitted_by_name:t.submitted_by_name||null,submitted_at:t.submitted_at||null,approved_by_name:t.approved_by_name||null,approved_at:t.approved_at||null,
    waiting:t.status==='Draft'&&!!(t.proposed_by||t.submitted_by),can_submit:sub.ok,submit_problem:sub.ok?null:sub.problem,can_approve:app.ok,approve_problem:app.ok?null:app.problem,my_own:t.proposed_by===a.staff_id||t.submitted_by===a.staff_id,
@@ -77,7 +77,7 @@ export async function practiceTemplateAction(tx:any,a:any,p:any):Promise<any>{
  const {sole}=await readTemplates(tx,a);
  const results:any[]=[];
  for(const id of ids){
-  const t=(await tx`select t.template_id,t.template_code,t.version,t.name,t.status,t.revision,t.proposed_by,(select s.submitted_by from erp_private.service_template_submissions s where s.template_id=t.template_id) submitted_by from erp_private.service_templates t where t.template_id=${id}`)[0];
+  const t=(await tx`select t.template_id,t.template_code,t.version,t.name,t.status,t.revision,t.proposed_by,(select s.submitted_by from erp_private.service_template_submissions s where s.template_id=t.template_id) submitted_by,exists(select 1 from erp_private.service_template_edits x where x.template_id=t.template_id and x.edited_by=${a.staff_id}) changed_by_me from erp_private.service_templates t where t.template_id=${id}`)[0];
   if(!t){results.push({template_id:id,label:'Unknown template',outcome:'Skipped',reason:'That service category was not found.'});continue;}
   const label=`${t.name} (version ${t.version})`;
   if(kind==='dates'){

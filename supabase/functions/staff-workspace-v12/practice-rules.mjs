@@ -35,8 +35,8 @@ export function templateGate(kind,t,me,sole){
   if(t.submitted_by)return {ok:false,problem:'It has already been put forward.'};
   return {ok:true};
  }
- const mine=t.proposed_by===me.staff_id||t.submitted_by===me.staff_id;
- if(mine&&!sole)return {ok:false,problem:'You put this one forward. A different Partner or Manager approves it, unless you are the firm\'s only practitioner.'};
+ const mine=t.proposed_by===me.staff_id||t.submitted_by===me.staff_id||t.changed_by_me===true;
+ if(mine&&!sole)return {ok:false,problem:(t.changed_by_me&&t.proposed_by!==me.staff_id&&t.submitted_by!==me.staff_id?'You changed this draft.':'You put this one forward.')+' A different Partner or Manager approves it, unless you are the firm\'s only practitioner.'};
  return {ok:true,sole_approval:mine&&sole};
 }
 export const GROUP_ORDER=Object.freeze(['Tax Compliance','Accounting and Bookkeeping','Payroll','Audit and Assurance','Advisory and Other']);
