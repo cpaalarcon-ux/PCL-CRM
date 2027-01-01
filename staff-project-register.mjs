@@ -1,7 +1,7 @@
 // The project register: every engagement the person may open, in one list, whatever its status. A Draft or closed project is found here as easily as an active one.
 // The list, who may see it and the next step of each project come from the server. Opening a row opens the project page; nothing is changed here.
 import {ITEM_MODES,loadViewMode,saveViewMode,groupColumns,kanban,listTable} from './staff-items-view.mjs?v=20261107-annualpack-v3';
-import {createListKit,workFromAddress} from './staff-list-controls.mjs?v=1';
+import {createListKit,workFromAddress,sendOnChoice} from './staff-list-controls.mjs?v=1';
 // The financial year a project is in, by the server's rule (projectYear in project-register-rules.mjs; a test keeps them equal): the client's year that holds
 // today, kept inside the schedule. A project can run for several years, so a year that holds today is called the current one: it is not the year in its name.
 const iso=v=>String(v||'').slice(0,10),yearEndOn=(y,m,d)=>`${y}-${String(m).padStart(2,'0')}-${String(Math.min(d,new Date(Date.UTC(y,m,0)).getUTCDate())).padStart(2,'0')}`;
@@ -52,7 +52,7 @@ export function createProjectRegister(ctx){
  const name=p=>`${open(p,p.company_name)}<small>${esc(p.service_name||p.service_code)} · ${esc(p.firm_code||'')}</small><small>${esc(p.project_name)}</small>`;
  const card=p=>`<article class="pr-card"><div>${name(p)}</div><div>${state(p)}</div><p>${two(period(p))}</p><p>${two(team(p))}</p><p>${nextCell(p)}</p></article>`;
  function rows(items){
-  if(mode==='cards')return `<div class="pr-cards">${items.map(card).join('')}</div>`;
+  if(mode==='cards'||mode==='list'&&globalThis.matchMedia?.('(max-width:768px)').matches)return `<div class="pr-cards">${items.map(card).join('')}</div>`;
   if(mode==='kanban')return kanban(groupColumns(items,p=>p.hold_on?'On hold':statusName(p.status),['Draft','Active','On hold','Closed'],false),card,esc);
   return `<div class="pr-table" data-unfolded>${listTable(['Client and project','Financial year and schedule','Preparer and reviewer','Status','Next step'],items.map(p=>[name(p),two(period(p)),two(team(p)),state(p),nextCell(p)]))}</div>`;
  }
@@ -77,6 +77,7 @@ export function createProjectRegister(ctx){
   else if(what==='retry')st.key='';
   render();
  });
+ sendOnChoice(doc,'[data-pr-search]');
  doc?.addEventListener('submit',e=>{const f=e.target.closest?.('[data-pr-search]');if(!f)return;e.preventDefault();const v=new FormData(f);for(const k of Object.keys(st.filters))if(v.has(k))st.filters[k]=String(v.get(k)||'').trim();st.offset=0;render();});
  return {view,reload:load};
 }

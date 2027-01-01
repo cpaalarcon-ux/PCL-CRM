@@ -52,7 +52,7 @@ import {createLatestClick,keepLinkClick} from './staff-latest-click.mjs?v=202705
 import {workspaceContext,workspaceRecordMatches,workspaceScopeHash,switchesWorkspaceSection} from './staff-workspace-navigation.mjs?v=20261125-v1&tax=1';
 import {returnLabel,chooseReturn,createReturnStore,safeReturnHash} from './staff-return-state.mjs?v=20261119-nav-v1&tp=1';
 import {clientProfile} from './staff-client-profile.mjs?v=20261121-und-v1&rev=20261119-nav&vault=20261122-v1&fold=20261125-v1&status=20261127-v1&glance=20261130-v5&vault=20261130-v1&tabs5=1&itax=1&returns=1&addr=1';
-import {topMenuHtml,staffNumberHtml,paintTopMenu,bindTopMenu,clientStripHtml} from './staff-top-menu.mjs';
+import {topMenuHtml,staffNumberHtml,accountMenuHtml,paintTopMenu,readRail,writeRail,railButtonHtml,bindTopMenu,clientStripHtml} from './staff-top-menu.mjs';
 import {isFront as sectionIsFront,hasFront,frontGroups,sectionFront,listFrame,listLabel} from './staff-section-front.mjs?v=20261229-refs&tp=1';
 import {pettyCashOnly,PETTY_CASH_PAGE} from './staff-petty-access.mjs?v=1';
 import {pageFrame} from './staff-page-frame.mjs?v=20261227-r3';
@@ -262,7 +262,7 @@ async function loadNow({waitForPresence=false,workspaceModules=[],backendRelease
  const next=await request({action:'workspace',workspace_modules:wanted,workspace_sections:wantedSections},requestOptions);
  if(backendRelease&&!sameWorkspaceRelease(next.access_context,document.documentElement.dataset.releaseCommit,document.documentElement.dataset.build))
   throw Object.assign(Error('Refresh to open the current workspace release.'),{code:'RELEASE_MISMATCH'});
- if(accessBlocked)return;if(!previous&&landingRoleHint&&next.me?.category_code!==landingRoleHint)throw Error('Your role changed. Refresh to open your authorised workspace.');if(previous?.access_context&&releaseOnlyChange({...previous.access_context,scope_stamp:'any'},{...next.access_context,scope_stamp:'any'})){announceRelease(true);return;}if(previous?.access_context&&!sameAccessIdentity(previous.access_context,next.access_context)){lockWorkspaceAccess();return;}data=next;documentPage=null;if(data.access_context)void clearOwnedWorkspaceCaches(data.access_context.build);sectionLoadedAt=new Map([...(data.workspace_modules||[]),...(data.workspace_sections||[])].map(key=>[key,Date.now()]));registerExtras.clear();clientProfileRequest=null;syncViewStaff();clientPage=null;clientMappingReadiness=null;clientMappingReadinessRequest=null;document.body.classList.add('workspace-active');$('#signin').hidden=true;$('#workspace').hidden=false;$('#account').innerHTML=`${staffNumberHtml(data.me,esc)}<button id="logout">Sign out</button>`;$('#logout').onclick=()=>presence.requestLogout();bindGlobalMessenger(messengerContext,canArea('communications')&&canUseAction(data.me.restricted_rights,{action:'discussion_list'}));
+ if(accessBlocked)return;if(!previous&&landingRoleHint&&next.me?.category_code!==landingRoleHint)throw Error('Your role changed. Refresh to open your authorised workspace.');if(previous?.access_context&&releaseOnlyChange({...previous.access_context,scope_stamp:'any'},{...next.access_context,scope_stamp:'any'})){announceRelease(true);return;}if(previous?.access_context&&!sameAccessIdentity(previous.access_context,next.access_context)){lockWorkspaceAccess();return;}data=next;documentPage=null;if(data.access_context)void clearOwnedWorkspaceCaches(data.access_context.build);sectionLoadedAt=new Map([...(data.workspace_modules||[]),...(data.workspace_sections||[])].map(key=>[key,Date.now()]));registerExtras.clear();clientProfileRequest=null;syncViewStaff();clientPage=null;clientMappingReadiness=null;clientMappingReadinessRequest=null;document.body.classList.add('workspace-active');$('#signin').hidden=true;$('#workspace').hidden=false;$('#account').innerHTML=`${staffNumberHtml(data.me,esc)}${accountMenuHtml('id="logout"')}`;document.dispatchEvent(new document.defaultView.Event('pcl-account-menu'));$('#logout').onclick=()=>presence.requestLogout();bindGlobalMessenger(messengerContext,canArea('communications')&&canUseAction(data.me.restricted_rights,{action:'discussion_list'}));
  $('#greeting').textContent='My workspace';
  $('#firmFilter').innerHTML=options(data.firms.map(x=>[x.firm_id,x.firm_code+' · '+x.legal_name]),firm,'All firms');
  $('.firm-picker').hidden=data.me.category_code==='INTERN';
@@ -577,12 +577,12 @@ function nav(){const catalog=WORKSPACE_AREAS,cards=catalog.filter(item=>canArea(
   sideItems=[{view:'home',title:AREA_NAMES.home,icon:'⌂',subs:[]},lead,leaf('clients',AREA_NAMES.clients,'▦'),parent('documents',AREA_NAMES.documents,'▤',modLinks('documents')),parent('communications',AREA_NAMES.communications,'◉',modLinks('communications')),parent('projects',AREA_NAMES.projects,'▣',modLinks('projects')),parent('tax',AREA_NAMES.tax,'%',modLinks('tax')),parent('audit',AREA_NAMES.audit,'✓',modLinks('audit')),pettyCashOnly(data.me)?{...PETTY_CASH_PAGE}:null,leaf('finance',AREA_NAMES.finance,'£'),people,compliance,staffLeaf,settingsLeaf].filter(Boolean),
   pageKey=currentRoute().page||'',toolActive=item=>{const key=toolPageFor('suite',item.suite);return !!key&&!!pageKey&&(key===pageKey||key===TOOL_PAGES[pageKey].parent&&!MODULE_LINKS.some(m=>toolPageFor('suite',m.action)===pageKey));},
   // A section with a link page lists the same links in the left menu, so every list is one press away from any other.
-  frontSubs=v=>hasFront(v,data.me.category_code)?frontGroups(v,{role:data.me.category_code,restricted:data.me.restricted_rights||[],flags:{forensic:navFlags.forensic===true,picker:hasPicker(viewStaffOpts)}}).flatMap(([,links])=>links).filter(x=>x.tab||x.page).map(x=>({view:v,title:x.label,badge:x.key||'',href:x.tab?`#view=${v}&tab=${encodeURIComponent(x.tab)}`:toolHash(x.page,{role:data.me.category_code,from:v,canOpen:y=>y===v}),on:frontOn(v,x)})):[],
+  frontSubs=v=>hasFront(v,data.me.category_code)?frontGroups(v,{role:data.me.category_code,restricted:data.me.restricted_rights||[],flags:{forensic:navFlags.forensic===true,picker:hasPicker(viewStaffOpts)}}).flatMap(([group,links],i,all)=>links.filter(x=>x.tab||x.page).map((x,n)=>({...x,group:!n&&all.length>3?group:''}))).map(x=>({view:v,group:x.group,title:x.label,badge:x.key||'',href:x.tab?`#view=${v}&tab=${encodeURIComponent(x.tab)}`:toolHash(x.page,{role:data.me.category_code,from:v,canOpen:y=>y===v}),on:frontOn(v,x)})):[],
   frontOn=(v,x)=>{const route=currentRoute();if(view==='clientfile')return v==='clients'&&x.tab==='register';if(view!==v||route.front&&!route.page)return false;return route.page?!!x.page&&[route.page,TOOL_PAGES[route.page].parent].includes(x.page):x.tab===String(tabOf(v)[0]||'').split(' / ')[0];},
   sideActive=item=>item.suite?toolActive(item):view===item.view&&!(item.subs||[]).some(x=>x.suite&&toolActive(x))||(item.view==='projects'&&view==='task')||(item.view==='clients'&&view==='clientfile'),
   itemKey=i=>i.key||i.view,hasSubs=i=>(i.subs||[]).length>0,
   badgeFor=key=>badgeView(navBadges[key]?.waiting,navBadges[key]?.overdue),
-  btnHtml=(item,sub,extra='')=>item.href?`<a class="side-item side-sub" href="${esc(item.href)}"${item.on?' aria-current="true"':''}><span class="side-icon" aria-hidden="true"></span><span class="side-label">${esc(item.title)}</span>${item.badge?badgeHtml(badgeFor(item.badge),esc):''}</a>`:item.suite?`<button class="side-item side-sub side-module" type="button" data-suite="${item.suite}" data-id=""${toolActive(item)?' aria-current="page"':''}><span class="side-icon" aria-hidden="true"></span><span class="side-label">${esc(item.title)}</span>${item.badge?badgeHtml(badgeFor(item.badge),esc):''}</button>`:`<button class="side-item${sub?' side-sub':''}" type="button" data-view="${item.view}"${sideActive(item)?' aria-current="page"':''}><span class="side-icon" aria-hidden="true">${sub?'':item.icon}</span><span class="side-label">${esc(item.title)}</span>${extra}</button>`,
+  btnHtml=(item,sub,extra='')=>item.href?`${item.group?`<span class="side-group-name">${esc(item.group)}</span>`:''}<a class="side-item side-sub" href="${esc(item.href)}"${item.on?' aria-current="true"':''}><span class="side-icon" aria-hidden="true"></span><span class="side-label">${esc(item.title)}</span>${item.badge?badgeHtml(badgeFor(item.badge),esc):''}</a>`:item.suite?`<button class="side-item side-sub side-module" type="button" data-suite="${item.suite}" data-id=""${toolActive(item)?' aria-current="page"':''}><span class="side-icon" aria-hidden="true"></span><span class="side-label">${esc(item.title)}</span>${item.badge?badgeHtml(badgeFor(item.badge),esc):''}</button>`:`<button class="side-item${sub?' side-sub':''}" type="button" title="${esc(item.title)}" data-view="${item.view}"${sideActive(item)?' aria-current="page"':''}><span class="side-icon" aria-hidden="true">${sub?'':item.icon}</span><span class="side-label">${esc(item.title)}</span>${extra}</button>`,
   withLinks=item=>{const links=item.group?[]:frontSubs(item.view);return links.length?{...item,subs:[...links,...(item.subs||[]).filter(x=>!x.suite)]}:item;},
   menuItems=sideItems.map(withLinks),sectionOn=keys=>menuItems.some(item=>keys.includes(itemKey(item))&&(sideActive(item)||(item.subs||[]).some(x=>!x.href&&sideActive(x)))),
   openSet=navOpenSet(data.me.staff_id,menuItems,item=>!item.href&&sideActive(item)),
@@ -594,9 +594,11 @@ function nav(){const catalog=WORKSPACE_AREAS,cards=catalog.filter(item=>canArea(
    return `<div class="side-group${item.group?' side-group-only':''}"><div class="side-row">${label}${chevron}</div><div class="side-subs" id="side-sub-${k}"${open?'':' hidden'}>${item.subs.map(x=>btnHtml(x,true)).join('')}</div></div>`;
   };
 const sections=SIDEBAR_SECTIONS;
+const rail=readRail(globalThis.localStorage,data.me.staff_id,!!globalThis.matchMedia?.('(min-width:769px) and (max-width:1100px)').matches);
+document.body.classList.toggle('side-rail',rail);
 $('#sideNav').innerHTML=groupHtml(sideItems[0])+sections.map(([title,keys])=>{
  const links=menuItems.filter(item=>keys.includes(itemKey(item)));
- return links.length?`<section aria-label="${title}"${sectionOn(keys)?' data-current':''}><h3 class="sidebar-section-title">${title}</h3>${links.map(item=>nestedLink(itemKey(item),groupHtml(item))).join('')}</section>`:'';
+ return links.length?`<section aria-label="${title}"${sectionOn(keys)?' data-current':''}><h3 class="sidebar-section-title">${title}</h3>${sectionOn(keys)?railButtonHtml(rail):''}${links.map(item=>nestedLink(itemKey(item),groupHtml(item))).join('')}</section>`:'';
 }).join('');
  document.body.toggleAttribute('data-section-open',sections.some(([,keys])=>sectionOn(keys)));
  const topLink=item=>{const to=item.group?item.subs[0]:item;return {under:NESTED_UNDER[itemKey(item)],html:`<button type="button" ${to.suite?`data-suite="${to.suite}" data-id=""`:`data-view="${to.view}"`}${sideActive(item)||(item.subs||[]).some(x=>!x.href&&sideActive(x))?' aria-current="true"':''}>${esc(item.title)}${badgeHtml(rollupBadge(item.subs,navBadges),esc)}</button>`};};
@@ -802,12 +804,14 @@ function clients(){
   ${listFrame('clients','register',{esc,titleId:'clientRegisterSummary',countHtml:Number.isFinite(total)?`<span class="badge info">${total} client${total===1?'':'s'}</span>`:'',primaryHtml:addClientButton(data,'add').replace('<button ','<button class="primary" ')})}
   <div id="clientRegister">
    <div class="client-register-${layout}">
+    ${leaderView?clientKit.views(clientPage?.view_counts):''}
     <div class="client-register-quick"><input class="search" id="search" type="search" placeholder="Search client name or PIN" aria-label="Search clients" value="${leaderView?esc(clientQuery.q):''}">${viewSwitch(layout,false)}</div>
     <details class="client-register-filters" id="clientRegisterFilters" data-preserve-open><summary>Filters and sorting</summary>
      <div class="actions">${structureFilter(structureRows(data),esc)}</div>
+     ${leaderView?`<p class="list-note">Set-up state of the ${cards.length} client${cards.length===1?'':'s'} on this page only:</p>${chipRow(counts,clientStateFilter,esc)}`:''}
      ${leaderView?registerBar(clientQuery,{sectors:(data.sectors||[]).map(x=>x.name),owners:data.staff.filter(x=>['MANAGER','PARTNER'].includes(x.category_code)&&x.access_status!=='Inactive')},esc):''}
     </details>
-    ${leaderView?clientKit.views(clientPage?.view_counts)+clientKit.tools({sort:false})+chipRow(counts,clientStateFilter,esc):''}
+    ${leaderView?clientKit.tools({sort:false}):''}
     <div class="client-grid">${body}</div>
     ${leaderView&&!clientPage?'<p class="muted" role="status">Loading clients…</p>':''}${leaderView&&clientPage?.error?`<p class="info">${esc(clientPage.error)}</p>`:''}${!rows.length&&(!leaderView||(clientPage&&!clientPage.error))?empty(leaderView?'No clients match these filters.':'No accessible clients yet. Your Manager can add incomplete existing profiles and complete the missing information later.'):''}
     ${leaderView?registerPager(clientPage,esc)+(clientPage?.total?`<div class="actions list-pages">${clientKit.exportButton()}</div>`:''):''}
@@ -1159,7 +1163,8 @@ function detailReturn(context=null){
   const up=TOOL_PAGES[route.page].parent;
   if(route.returnTo)return `<div class="detail-return"><button type="button" data-return-back="1">${esc(returnLabel(route.returnTo))}</button></div>`;
   if(up)return `<div class="detail-return"><a href="#view=${view}&amp;page=${up}">Back to ${esc(up==='overview'?AREA_NAMES.compliance:TOOL_PAGES[up].title)}</a></div>`;
-  const to=view==='compliance'?'home':view;
+  if(view==='compliance')return '';
+  const to=view;
   return `<div class="detail-return"><button type="button" data-view="${to}" data-front-back="1">Back to ${esc(AREA_NAMES[to])}</button></div>`;
  }
  if(view==='clientfile')return '<div class="detail-return"><button type="button" data-view="clients">Back to Clients</button></div>';
@@ -1172,7 +1177,9 @@ function detailReturn(context=null){
  if(view==='audit'&&route.id)return '<div class="detail-return"><button type="button" data-audit-back>Back to Audit engagements</button></div>';
  if(!route.front&&hasFront(view,data.me.category_code)&&!(view==='finance'&&pettyCashOnly(data.me)))return `<div class="detail-return"><button type="button" data-view="${view}" data-front-back="1">Back to ${esc(AREA_NAMES[view])}</button></div>`;
  const up=crumbParents[view]&&canOpenWorkspace(crumbParents[view])?crumbParents[view]:'home';
- return `<div class="detail-return"><button type="button" data-view="${up}" data-area-back="1">Back to ${esc(up==='home'?AREA_NAMES.home:crumbLabels[up]||AREA_NAMES[up]||up)}</button></div>`;
+ // Home is already in the trail and in the top menu, so a page directly under it repeats no Back to Home (1 Jan 2027).
+ if(up==='home')return '';
+ return `<div class="detail-return"><button type="button" data-view="${up}" data-area-back="1">Back to ${esc(crumbLabels[up]||AREA_NAMES[up]||up)}</button></div>`;
 }
 function field(name,label,value='',type='text',extra=''){return `<label>${label}<input name="${name}" type="${type}" value="${esc(value)}" ${extra}></label>`;}
 function select(name,label,items,value='',blank='Choose…'){return `<label>${label}<select name="${name}">${options(items,value,blank)}</select></label>`;}
@@ -1488,6 +1495,9 @@ document.addEventListener('click',e=>{const more=e.target.closest('.cc-more');do
 document.addEventListener('keydown',e=>{if(e.key!=='Escape')return;const d=document.querySelector('.cc-more[open]');if(d){d.open=false;d.querySelector('summary')?.focus();}});
 document.addEventListener('change',e=>{const k=e.target.dataset?.myWorkSelect;if(!k)return;setMyWork(k,e.target.value,globalThis.localStorage);render();});
 document.addEventListener('click',async e=>{const b=e.target.closest('button,a[data-open-task],a[data-open-project],a[data-client-open],a[data-workspace-view],a[data-workspace-record],a[data-view]');
+ if(b?.hasAttribute('data-nav-rail')){writeRail(globalThis.localStorage,data.me.staff_id,!document.body.classList.contains('side-rail'));nav();$('#sideNav [data-nav-rail]')?.focus();return;}
+ // With the menu folded, the icon of a heading without a page of its own opens the menu at its links.
+ if(b?.dataset.navToggle&&document.body.classList.contains('side-rail')&&globalThis.matchMedia?.('(min-width:769px)').matches){writeRail(globalThis.localStorage,data.me.staff_id,false);if(b.getAttribute('aria-expanded')!=='true')toggleNavGroup(b.dataset.navToggle);nav();$(`#sideNav [data-nav-toggle="${b.dataset.navToggle}"]`)?.focus();return;}
  if(b?.dataset.navToggle){toggleNavGroup(b.dataset.navToggle);return;}
  if(b?.dataset.myWork){setMyWork(b.dataset.myWork,b.dataset.value,globalThis.localStorage);render();return;}
  if(b&&b.closest('#sideNav'))setNavDrawer(false);

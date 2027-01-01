@@ -6,7 +6,7 @@ import {createStaffSession,watchStaffActivity} from './staff-session.mjs?v=20261
 import {attendanceHub} from './staff-attendance-control.mjs?v=1';
 import {createAttendancePrompt} from './staff-attendance-prompt.mjs?v=1&hours=1&one=1';
 import {pettyCashOnly,PETTY_CASH_PAGE} from './staff-petty-access.mjs?v=1';
-import {topMenuHtml,staffNumberHtml,paintTopMenu,bindTopMenu,closeTopMenu} from './staff-top-menu.mjs';
+import {topMenuHtml,staffNumberHtml,accountMenuHtml,paintTopMenu,bindTopMenu,closeTopMenu} from './staff-top-menu.mjs';
 import {NESTED_UNDER,nestedLink,WORKSPACE_AREAS,roleCanOpenAreaView,SIDEBAR_SECTIONS,GROUP_COMPLIANCE,AREA_NAMES,moduleLinks,readOpen,writeOpen,toolPageFor,toolPageHash} from './staff-nav.mjs?v=20261211-people-v1&codes=1&tp=1';
 import {clearWorkspaceTiming,recordAreaOpening,recordWorkspaceTiming} from './staff-workspace-timing.mjs?v=20261125-v2';
 
@@ -224,7 +224,7 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
   const {me,firms,firm_id}=data,areas=WORKSPACE_AREAS.filter(item=>me.allowed_areas.includes(item.area)&&roleCanOpenAreaView(me.category_code,item.view));
   if(pettyCashOnly(me))areas.push(PETTY_CASH_PAGE);
   $('#greeting').textContent='My workspace';
-  $('#account').innerHTML=`${staffNumberHtml(me,esc)}<button type="button" data-landing-signout>Sign out</button>`;
+  $('#account').innerHTML=`${staffNumberHtml(me,esc)}${accountMenuHtml('data-landing-signout')}`;document.dispatchEvent(new document.defaultView.Event('pcl-account-menu'));
   if(!messenger?.isMounted())$('#messenger').innerHTML=me.can_open_messenger?'<button type="button" class="messenger-button" data-landing-messenger>PCL Messenger</button>':'';
   $('#firmFilter').replaceChildren(new Option('All firms',''),...firms.map(f=>new Option(`${f.firm_code} · ${f.legal_name}`,f.firm_id)));
   $('#firmFilter').value=firm_id||'';
