@@ -47,7 +47,7 @@ import {createEtimsWeekUI} from './staff-etims-week.mjs?v=20270301-v3';
 import {createImprovementUI} from './staff-improvements.mjs?v=20261119-drafts2-v1&dates=1&nostock=20261211&itax=1&returns=1&addr=1&onb=20261209-onb&screen=20261211-v1&team=20261212-v2&bulk=20261126-v1&names=20261127-v1&min=20261127-v1&screen=20261127-v1&ready=20261127-v1&charts=20261128-v1&letters=20261128-v1&ops=20261128-v1&run=20261128-v3&batch=20261128-v1&accept=20261128-v1&glance=20261130-v5&setup=20261130-v2&clientqueue=20261130-v1&subopt=20261130-v2&listtransfer=2&setupassignments=1&intake=1&activity-review=1&readiness=1&monthly-tax=1&self-approval=1&provisional=1&onboarding-match=1&track=1&groups=1&itaxarea=1&stock=1&approval-evidence=1&stockdate=1';
 import {createProcedureUI} from './staff-procedures.mjs?v=20261121-folder-v1&oi=20270227&contacts=1&pf=1&esc=1';
 import {workspaceRoute,taskWorkspace} from './staff-task-workspace.mjs?v=20261119-nav-v1&rev=20261119-2904&single=20261125-v1&tax=1&codes=1&more=1&etims=2&esc=1';
-import {createLatestClick} from './staff-latest-click.mjs?v=20270501-v1';
+import {createLatestClick,keepLinkClick} from './staff-latest-click.mjs?v=20270501-v2';
 import {workspaceContext,workspaceRecordMatches,workspaceScopeHash,switchesWorkspaceSection} from './staff-workspace-navigation.mjs?v=20261125-v1&tax=1';
 import {returnLabel,chooseReturn,createReturnStore,safeReturnHash} from './staff-return-state.mjs?v=20261119-nav-v1';
 import {clientProfile} from './staff-client-profile.mjs?v=20261121-und-v1&rev=20261119-nav&vault=20261122-v1&fold=20261125-v1&status=20261127-v1&glance=20261130-v5&vault=20261130-v1&tabs5=1&itax=1&returns=1&addr=1';
@@ -2092,6 +2092,7 @@ function applyWorkspaceRoute({hash=activeWorkspaceHash??location.hash,tab,period
  }
  if(period&&data.me.category_code!=='INTERN')v6.selectPeriod(period);
 }
+document.addEventListener('click',e=>{keepLinkClick(e,{busy:()=>!!data&&workspaceSwitchPending,isPage:hash=>!!workspaceRoute(hash),go:hash=>latestClick.go(hash)});});
 window.addEventListener('hashchange',()=>{
  if(!data||location.hash===activeWorkspaceHash)return;
  const reference=communicationReference(location.hash);

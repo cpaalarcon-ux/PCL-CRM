@@ -1,6 +1,6 @@
 // Links and projects open the right client and year: the last record clicked wins, and a 2026 project opens 2026 records after the year has changed.
 import test from 'node:test';import assert from 'node:assert/strict';
-import {createLatestClick} from '../staff-latest-click.mjs';
+import {createLatestClick,keepLinkClick} from '../staff-latest-click.mjs';
 import {projectLedgerPeriod} from '../staff-project-register.mjs';
 import {scheduledYear} from '../supabase/functions/staff-workspace-v12/project-register-rules.mjs';
 import {createTaxAreaUI} from '../staff-tax-area.mjs';
@@ -17,6 +17,16 @@ test('the last record clicked opens, whatever was still opening',async()=>{
  busy=true;await clicks.go('#client=b');busy=false;
  assert.equal(clicks.finished(true),null,'a person who chose to stay on unsaved work is not moved');
  assert.equal(clicks.finished(),null);assert.equal(moves.length,2);
+});
+
+test('a menu link clicked while a page is opening is kept, and every other click is left to the browser',()=>{
+ let busy=true;const kept=[],options={busy:()=>busy,isPage:hash=>hash.startsWith('#view='),go:hash=>kept.push(hash)};
+ const click=(hash,event={},link={})=>{let stopped=false;const a={hash,target:'',hasAttribute:()=>false,...link};keepLinkClick({button:0,target:{closest:()=>a},preventDefault(){stopped=true;},...event},options);return stopped;};
+ assert.equal(click('#view=contacts'),true);assert.deepEqual(kept,['#view=contacts']);
+ assert.equal(click('#content'),false,'a link inside the page is not a page');
+ for(const event of [{ctrlKey:true},{metaKey:true},{shiftKey:true},{altKey:true},{button:1},{defaultPrevented:true},{target:{closest:()=>null}}])assert.equal(click('#view=contacts',event),false);
+ assert.equal(click('#view=contacts',{},{target:'_blank'}),false);
+ busy=false;assert.equal(click('#view=contacts'),false);assert.equal(kept.length,1);
 });
 
 test('a project opens the accounting year of its own schedule',()=>{
