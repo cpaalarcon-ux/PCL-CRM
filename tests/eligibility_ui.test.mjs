@@ -16,3 +16,12 @@ test('an expiring entry shows the days left; a sole-Partner verification is labe
  assert.match(U.recordLine(rec({state:'Valid',status:'Verified',verified_by_name:'P',sole_partner_verify:true}),{}),/sole Partner/);
  const ended=U.recordLine(rec({state:'Ended',status:'Ended',ended_reason:'Withdrawn'}),{canRecord:true,canVerify:true});assert.doesNotMatch(ended,/data-el=/);assert.match(ended,/ended: Withdrawn/);
 });
+test('licences by firm, projects with what they lack, CPD and an older licence without a firm',()=>{
+ const s={service_code:'RST-ATT',service_name:'Attestation <b>',service_group:'Audit & Assurance',requirements:['Firm licence'],named_kinds:[],firm_readiness:{missing:[],expiring:[]},template_gate:'no firm has a verified licence in date',
+  firm_licences:[{firm_id:'f1',legal_name:'Firm One',can_activate:true,expiring:[]},{firm_id:'f2',legal_name:'Firm Two',can_activate:false,expiring:[]}],records:[rec({kind:'Firm licence',practitioner_name:null,state:'Valid',status:'Verified',old_scope:true})],
+  projects:[{company_name:'Client <i>',project_name:'P',firm_name:'Firm One',status:'Draft',owner_name:'A',gaps:['Appointment'],cpd:'CPD hours of the practitioner in charge'}]};
+ const html=U.serviceBlock(s,{canVerify:true,canRecord:true});
+ assert.match(html,/Template stays a draft: no firm/);assert.match(html,/Firm One: licence verified · Firm Two: no verified licence/);assert.match(html,/data-el="firm"/);assert.match(html,/Appointment, CPD hours/);assert.doesNotMatch(html,/<b>|Client <i>/);
+ assert.doesNotMatch(U.serviceBlock(s,{canRecord:true}),/data-el="firm"/,'only a Partner says which firm');
+ assert.match(U.cpdTable([{staff_name:'A',state:'Not met',member:true,hours:'10',structured:'5',three_years:'20',year:2026}]),/Not met/);assert.equal(U.cpdTable([]),'');
+});

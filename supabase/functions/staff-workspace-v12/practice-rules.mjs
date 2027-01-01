@@ -3,6 +3,8 @@
 // Two or more: one person puts it forward (a Manager or a Partner) and a different Partner or Manager approves it.
 // A declaration can only tighten the rule. It never makes someone the sole Partner while another active Partner has access to the firm; the database checks the real Partners too.
 export const MAX_PRACTITIONERS=500;
+// The legal forms a firm can have. A licence to practise is given only to the first three (the database holds the same rule).
+export const LEGAL_FORMS=['Sole proprietorship','Partnership','LLP','Limited company'];
 const clean=v=>String(v??'').replace(/\s+/g,' ').trim();
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -12,7 +14,8 @@ export function declarationFields(p){
  if(!/^\d{1,3}$/.test(raw))return {problem:`Enter the number of practitioners, a whole number from 1 to ${MAX_PRACTITIONERS}.`};
  const n=Number(raw);if(n<1||n>MAX_PRACTITIONERS)return {problem:`Enter a number from 1 to ${MAX_PRACTITIONERS}.`};
  const reason=clean(p?.reason);if(reason.length<10||reason.length>500)return {problem:'Say why in 10 to 500 characters, for example "Sole practitioner, no other Partner".'};
- return {values:{firm_id:p.firm_id,practitioners:n,reason}};
+ const legal_form=clean(p?.legal_form)||null;if(legal_form&&!LEGAL_FORMS.includes(legal_form))return {problem:'Choose the legal form from the list.'};
+ return {values:{firm_id:p.firm_id,practitioners:n,reason,legal_form}};
 }
 // What a firm is, from its latest declaration and the number of active Partners with access. Without a declaration the real Partners decide, as before.
 export function practiceMode(declared,activePartners){

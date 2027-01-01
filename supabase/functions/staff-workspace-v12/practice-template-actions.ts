@@ -44,9 +44,9 @@ export async function practiceTemplateAction(tx:any,a:any,p:any):Promise<any>{
   const out=[];
   for(const f of firms){
    const partners=(await tx`select erp_private.firm_active_partners(${f.firm_id}) n`)[0].n??0;
-   const hist=await tx`select d.practitioners,d.reason,d.declared_at,erp_private.staff_name(d.declared_by) declared_by_name from erp_private.firm_practice_declarations d where d.firm_id=${f.firm_id} order by d.declared_at desc,d.declaration_id desc limit 10`;
+   const hist=await tx`select d.practitioners,d.legal_form,d.reason,d.declared_at,erp_private.staff_name(d.declared_by) declared_by_name from erp_private.firm_practice_declarations d where d.firm_id=${f.firm_id} order by d.declared_at desc,d.declaration_id desc limit 10`;
    const cur=hist[0]||null,mode=practiceMode(cur?.practitioners,partners);
-   out.push({firm_id:f.firm_id,legal_name:f.legal_name,active_partners:partners,declared:cur?{practitioners:cur.practitioners,reason:cur.reason,declared_at:cur.declared_at,declared_by_name:cur.declared_by_name}:null,mode:mode.mode,mode_label:mode.label,history:hist.map((h:any)=>({practitioners:h.practitioners,reason:h.reason,declared_at:h.declared_at,declared_by_name:h.declared_by_name})),can_declare:a.category_code==='PARTNER'});
+   out.push({firm_id:f.firm_id,legal_name:f.legal_name,legal_form:(await tx`select legal_form from erp_private.firm_practice_declarations where firm_id=${f.firm_id} and legal_form is not null order by declared_at desc,declaration_id desc limit 1`)[0]?.legal_form||null,active_partners:partners,declared:cur?{practitioners:cur.practitioners,reason:cur.reason,declared_at:cur.declared_at,declared_by_name:cur.declared_by_name}:null,mode:mode.mode,mode_label:mode.label,history:hist.map((h:any)=>({practitioners:h.practitioners,reason:h.reason,declared_at:h.declared_at,declared_by_name:h.declared_by_name})),can_declare:a.category_code==='PARTNER'});
   }
   return {firms:out,note:'One practitioner: a Partner may put forward and approve service categories alone, recorded as a sole-Partner approval. Two or more: one person puts them forward and a different Partner or Manager approves.'};
  }
@@ -54,9 +54,9 @@ export async function practiceTemplateAction(tx:any,a:any,p:any):Promise<any>{
   if(a.category_code!=='PARTNER')fail(403,'A Partner declares the number of practitioners.');
   const v=declarationFields(p);if(v.problem)fail(400,v.problem);
   const f=(await tx`select firm_id from erp_private.firms where firm_id=${v.values.firm_id} and deleted_at is null and erp_private.firm_allowed(firm_id)`)[0];if(!f)fail(403,'This firm is unavailable to your account.');
-  const same=(await tx`select practitioners from erp_private.firm_practice_declarations where firm_id=${f.firm_id} order by declared_at desc,declaration_id desc limit 1`)[0];
-  if(same&&same.practitioners===v.values.practitioners)fail(409,'That is already the declared number. Declare again only when it changes.');
-  const made=(await tx`insert into erp_private.firm_practice_declarations(firm_id,practitioners,reason,declared_by) values(${f.firm_id},${v.values.practitioners},${v.values.reason},${a.staff_id}) returning declaration_id`)[0];
+  const same=(await tx`select practitioners,(select x.legal_form from erp_private.firm_practice_declarations x where x.firm_id=${f.firm_id} and x.legal_form is not null order by x.declared_at desc,x.declaration_id desc limit 1) legal_form from erp_private.firm_practice_declarations where firm_id=${f.firm_id} order by declared_at desc,declaration_id desc limit 1`)[0];
+  if(same&&same.practitioners===v.values.practitioners&&(!v.values.legal_form||v.values.legal_form===same.legal_form))fail(409,'That is already the declared number. Declare again only when it changes.');
+  const made=(await tx`insert into erp_private.firm_practice_declarations(firm_id,practitioners,legal_form,reason,declared_by) values(${f.firm_id},${v.values.practitioners},${v.values.legal_form},${v.values.reason},${a.staff_id}) returning declaration_id`)[0];
   return {declared:true,declaration_id:made.declaration_id};
  }
  if(p.action==='service_category_read')return await readTemplates(tx,a);

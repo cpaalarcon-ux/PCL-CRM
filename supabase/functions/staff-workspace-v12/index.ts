@@ -679,7 +679,15 @@ async function upload(req:Request,id:any){
   return {ok:true,document_id:doc};
  });}catch(e){if(uploaded)await admin.storage.from(BUCKET).remove([key]);throw e;}
 }
+// A refused attempt is kept in its own step, because the refused request itself is undone. Keeping it never changes the answer the person gets.
 async function download(id:any,p:any){
+ try{return await openDocument(id,p);}
+ catch(e:any){
+  if(e?.status===403)try{const doc=uuid(p.document_id);await scoped(id,(tx,a)=>tx`insert into erp_private.document_access_refusals(document_id,staff_id,reason) values(${doc},${a.staff_id},${String(e.message||'Refused').slice(0,300)})`);}catch{/* the refusal itself stands */}
+  throw e;
+ }
+}
+async function openDocument(id:any,p:any){
  return await scoped(id,async(tx,a)=>{
   await requireStaffArea(tx,a,'documents');
   await requireActionRight(tx,a,p);

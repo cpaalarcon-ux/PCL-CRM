@@ -1,6 +1,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';import {createRequire} from 'node:module';
 const require=createRequire(import.meta.url),{PGlite}=require(require.resolve('@electric-sql/pglite',{paths:[process.env.PCL_TEST_MODULES||process.cwd()]}));
 const {eligibilityAction}=await import('../supabase/functions/staff-workspace-v12/eligibility-actions.ts');
+const {practiceTemplateAction}=await import('../supabase/functions/staff-workspace-v12/practice-template-actions.ts');
 const root=path.resolve(import.meta.dirname,'..'),db=new PGlite(),id=()=>crypto.randomUUID(),F=id(),F2=id(),C=id(),P=id(),P2=id(),D=id(),B=id(),T=id(),actors={};
 const tx=async(parts,...v)=>{const sql=parts.reduce((s,p,i)=>s+p+(i<v.length?'$'+(i+1):''),'');return (await db.query(sql,v)).rows;};tx.json=x=>JSON.stringify(x);tx.array=x=>'{'+x.join(',')+'}';
 async function as(role,fn){const a=actors[role];await db.exec('begin');try{await db.query(`select set_config('request.jwt.claims',$1,true)`,[JSON.stringify({sub:a.auth_user_id,session_id:a.session})]);await db.exec('set local role erp_api');const r=await fn(a);await db.exec('commit');return r;}catch(e){await db.exec('rollback');throw e;}}
@@ -21,55 +22,104 @@ test("service eligibility: evidence, Partner verification, expiry and the activa
  // The client KYC, letter and opening gates have their own tests; here only the eligibility trigger is under test.
  for(const g of ['projects_guard','entity_activation','b_client_lifecycle_project_guard'])await db.exec(`alter table erp_private.projects disable trigger ${g}`);await db.exec('alter table erp_private.ledger_journals disable trigger zz_ledger_year_opening_guard');
  const iso=n=>new Date(Date.now()+n*86400000).toISOString().slice(0,10);
- const M=actors.MANAGER.staff_id,PT=actors.PARTNER.staff_id,SUP=actors.SUPERVISOR.staff_id;
- const proj=async(svc,owner,status='Draft')=>{const p=id();await tx`insert into erp_private.projects(project_id,client_id,handling_firm_id,project_name,service_code,status,owner_staff_id) values(${p},${C},${F},${'Fictional '+svc},${svc},${status},${owner})`;return p;};
+ const M=actors.MANAGER.staff_id,SUP=actors.SUPERVISOR.staff_id;
+ const proj=async(svc,owner,firm=F)=>{const p=id();await tx`insert into erp_private.projects(project_id,client_id,handling_firm_id,project_name,service_code,status,owner_staff_id) values(${p},${C},${firm},${'Fictional '+svc+' '+p.slice(0,4)},${svc},'Draft',${owner})`;await tx`insert into erp_private.project_assignments(project_id,staff_id,handling_firm_id,role_on_job) values(${p},${M},${firm},'MANAGER'),(${p},${actors.PARTNER.staff_id},${firm},'PARTNER') on conflict do nothing`;if(firm===F)for(const r of ['ASSISTANT','INTERN'])await tx`insert into erp_private.project_assignments(project_id,staff_id,handling_firm_id,role_on_job) values(${p},${actors[r].staff_id},${firm},${r})`;return p;};
  const activate=p=>tx`update erp_private.projects set status='Active' where project_id=${p}`;
- const rec=(role,o)=>act(role,{action:'eligibility_record',service_code:'ADV-VAL',kind:'Independence and conflicts',authority:'Fictional compliance lead',reference:'IND-2026-01',evidence_note:'Conflict check signed on file, fictional.',valid_from:iso(-30),expires_on:iso(300),...o});
+ const rec=(role,o)=>act(role,{action:'eligibility_record',service_code:'RST-DER',kind:'Firm licence',firm_id:F,authority:'Fictional authority',reference:'REF-2026-01',evidence_note:'Seen on file, fictional evidence.',valid_from:iso(-30),expires_on:iso(300),...o});
+ const verify=r=>act('PARTNER',{action:'eligibility_verify',record_id:r.record_id,revision:'1',verification_note:'Checked against the official register.'});
+ const good=async o=>{const r=await rec('MANAGER',o);await verify(r);return r;};
  const read=async()=>(await act('MANAGER',{action:'eligibility_read'}));
+ const task=p=>tx`insert into erp_private.tasks(project_id,assigned_to,task_name) values(${p},${actors.ASSISTANT.staff_id},'Fictional gated task') returning task_id`;
+ const declare=(form,practitioners=1)=>as('PARTNER',a=>practiceTemplateAction(tx,a,{action:'practice_declare',firm_id:F,practitioners,legal_form:form,reason:'Fictional declaration for the test.'}));
+ for(const role of ['PARTNER','MANAGER'])await tx`insert into erp_private.staff_firm_access(staff_id,firm_id) values(${actors[role].staff_id},${F2}) on conflict do nothing`;
 
- // The catalogue gained ten services; services that need evidence list their requirements.
+ // Every restricted service needs all four gates; the list of services is unchanged.
  assert.equal((await tx`select count(*)::int n from erp_private.services`)[0].n,35);
- assert.deepEqual((await tx`select kind from erp_private.service_eligibility_requirements where service_code='ADV-VAL' order by kind`).map(r=>r.kind),['Independence and conflicts','Technical competence']);
- let r0=await read();assert.ok(r0.services.some(s=>s.service_code==='RST-INS'));assert.equal(r0.services.find(s=>s.service_code==='ADV-VAL').firm_readiness.can_activate,false);
+ for(const s of ['RST-INS','RST-TRU','RST-ATT','RST-DER','RST-SUS'])assert.deepEqual((await tx`select kind from erp_private.service_eligibility_requirements where service_code=${s} order by kind`).map(r=>r.kind),['Appointment','Firm licence','Independence and conflicts','Practitioner authorization','Technical competence']);
 
- // Existing services are untouched; a draft of a restricted service is allowed but it cannot become Active without evidence.
- await activate(await proj('ADV-PLAN',M));
- const pv=await proj('ADV-VAL',M);
- await assert.rejects(()=>activate(pv),/Missing, unverified or expired: Independence and conflicts, Technical competence/);
+ // An ordinary service is untouched.
+ const plan=await proj('ADV-PLAN',M);await activate(plan);assert.equal((await task(plan)).length,1);
 
- // Access: interns and assistants cannot record; only a Partner verifies.
+ // Access and the fields each kind needs.
  await assert.rejects(()=>rec('INTERN',{}),/for Managers and Partners/);await assert.rejects(()=>rec('ASSISTANT',{}),/Only a Manager or Partner/);
- await assert.rejects(()=>rec('MANAGER',{kind:'Firm licence'}),/does not need this kind/);
+ await assert.rejects(()=>rec('MANAGER',{service_code:'ADV-VAL'}),/does not need this kind/);
  await assert.rejects(()=>rec('MANAGER',{kind:'Technical competence'}),/Invalid record reference/,'a named practitioner is required');
+ await assert.rejects(()=>rec('MANAGER',{firm_id:undefined}),/Invalid record reference/,'a licence names its firm');
+ await assert.rejects(()=>rec('MANAGER',{kind:'Appointment'}),/Invalid record reference/,'the appointment names its project');
+ await assert.rejects(()=>rec('MANAGER',{kind:'Appointment',project_id:P}),/Choose the project/,'a project of another service');
  await assert.rejects(()=>rec('MANAGER',{expires_on:iso(-40)}),/after the start date/);
- const ind=await rec('MANAGER',{}),comp=await rec('MANAGER',{kind:'Technical competence',staff_id:M,reference:'CPD-2026'});
- await assert.rejects(()=>activate(pv),/Missing, unverified or expired/,'recorded is not verified');
- await assert.rejects(()=>act('MANAGER',{action:'eligibility_verify',record_id:ind.record_id,revision:'1',verification_note:'Checked the file against the register.'}),/Partner verifies/);
 
- // A Partner verifies evidence a Manager recorded. A named kind covers only that person.
- await act('PARTNER',{action:'eligibility_verify',record_id:ind.record_id,revision:'1',verification_note:'Checked the signed conflict form on file.'});
- await act('PARTNER',{action:'eligibility_verify',record_id:comp.record_id,revision:'1',verification_note:'Checked the CPD certificate on file.'});
- await activate(pv);
- const other=await proj('ADV-VAL',SUP);await assert.rejects(()=>activate(other),/Technical competence/,'the supervisor has no verified competence');
+ // A licence to practise goes only to a sole proprietorship, a partnership or an LLP, and the form is declared first.
+ await assert.rejects(()=>rec('MANAGER',{service_code:'RST-ATT'}),/Declare the legal form/);
+ await declare('Limited company');await assert.rejects(()=>rec('MANAGER',{service_code:'RST-ATT'}),/given only to a sole proprietorship/);
+ await declare('Sole proprietorship');const att=await good({service_code:'RST-ATT'});
+ let svc=(await read()).services.find(s=>s.service_code==='RST-ATT');
+ assert.equal(svc.firm_licences.find(f=>f.firm_id===F).can_activate,true);assert.equal(svc.firm_licences.find(f=>f.firm_id===F2).can_activate,false,'the licence of one firm does not cover another');
+ await declare('Limited company');svc=(await read()).services.find(s=>s.service_code==='RST-ATT');assert.match(svc.template_gate,/no firm has a verified licence/,'a later change of form stops the licence counting');
+ await declare('Sole proprietorship');
+ // An entry from before licences had a firm counts for none until a Partner says which.
+ await act('MANAGER',{action:'eligibility_end',record_id:att.record_id,revision:'2',reason:'Replaced for the test.'});
+ await db.exec('alter table erp_private.service_eligibility_records disable trigger service_eligibility_guard');const old=id();
+ await tx`insert into erp_private.service_eligibility_records(record_id,service_code,kind,authority,reference,evidence_note,valid_from,expires_on,status,recorded_by,verified_by,verified_at,verification_note) values(${old},'RST-ATT','Firm licence','Fictional body','OLD-1','Older entry without a firm.',${iso(-30)},${iso(300)},'Verified',${M},${actors.PARTNER.staff_id},now(),'Checked at the time, fictional.')`;
+ await db.exec('alter table erp_private.service_eligibility_records enable trigger service_eligibility_guard');
+ assert.match((await read()).services.find(s=>s.service_code==='RST-ATT').template_gate,/no firm/);
+ await assert.rejects(()=>act('MANAGER',{action:'eligibility_set_firm',record_id:old,revision:'1',firm_id:F}),/A Partner says/);
+ await act('PARTNER',{action:'eligibility_set_firm',record_id:old,revision:'1',firm_id:F});
+ await assert.rejects(()=>act('PARTNER',{action:'eligibility_set_firm',record_id:old,revision:'2',firm_id:F2}),/cannot be set/);
+ assert.doesNotMatch((await read()).services.find(s=>s.service_code==='RST-ATT').template_gate,/no firm/);
 
- // A sole Partner may verify their own entry and it is recorded as such; stale revisions are refused.
- const own=await rec('PARTNER',{reference:'IND-2026-02'});
- await assert.rejects(()=>act('PARTNER',{action:'eligibility_verify',record_id:own.record_id,revision:'7',verification_note:'Checked the signed conflict form.'}),/changed/);
- const v=await act('PARTNER',{action:'eligibility_verify',record_id:own.record_id,revision:'1',verification_note:'Checked the signed conflict form on file.'});assert.equal(v.sole_partner,true);
- assert.equal((await tx`select sole_partner_verify from erp_private.service_eligibility_records where record_id=${own.record_id}`)[0].sole_partner_verify,true);
+ // The template of a restricted service cannot be approved, by any role, until the firm and the practitioner gates are met.
+ const tpl=id();await tx`insert into erp_private.service_templates(template_id,template_code,version,name,service_group,description,source) values(${tpl},'QA-DER',1,'Fictional restricted','Advisory and Other','','Starter')`;
+ await tx`insert into erp_private.service_template_services(template_id,service_code) values(${tpl},'RST-DER')`;
+ await assert.rejects(()=>tx`insert into erp_private.service_template_services(template_id,service_code) values(${tpl},'ADV-PLAN')`,/template of its own/);
+ await tx`insert into erp_private.service_template_tasks(template_id,task_key,task_name,stage) values(${tpl},'scope_it','Fictional step','Execution')`;
+ const approve=()=>tx`update erp_private.service_templates set status='Approved',approved_by=${actors.PARTNER.staff_id},approved_at=now() where template_id=${tpl}`;
+ await assert.rejects(approve,/stays a draft: no firm has a verified licence in date; no practitioner/);
+ const lic=await good({}),auth=await good({kind:'Practitioner authorization',staff_id:M}),comp=await rec('MANAGER',{kind:'Technical competence',staff_id:M});
+ await good({kind:'Technical competence',staff_id:SUP});
+ await assert.rejects(approve,/stays a draft: no practitioner/,'two people do not make one practitioner, and recorded is not verified');
+ await assert.rejects(()=>act('MANAGER',{action:'eligibility_verify',record_id:comp.record_id,revision:'1',verification_note:'Checked the file against the register.'}),/Partner verifies/);
+ await verify(comp);await approve();
 
- // Expiry blocks activation; ended entries stop counting; entries are never edited or deleted.
- const exp=await rec('MANAGER',{service_code:'RST-DER',kind:'Firm licence',valid_from:iso(-400),expires_on:iso(-10),reference:'LIC-OLD'}),compD=await rec('MANAGER',{service_code:'RST-DER',kind:'Technical competence',staff_id:M,reference:'CPD-DER'});
- for(const x of [exp,compD])await act('PARTNER',{action:'eligibility_verify',record_id:x.record_id,revision:'1',verification_note:'Checked the evidence on file.'});
- await assert.rejects(async()=>activate(await proj('RST-DER',M)),/Firm licence/,'an expired licence does not count');
- const live=await rec('MANAGER',{service_code:'RST-DER',kind:'Firm licence',reference:'LIC-NEW'});await act('PARTNER',{action:'eligibility_verify',record_id:live.record_id,revision:'1',verification_note:'Checked the renewal certificate.'});
- const pd=await proj('RST-DER',M);await activate(pd);
- await assert.rejects(()=>act('MANAGER',{action:'eligibility_end',record_id:live.record_id,revision:'2',reason:'x'}),/at least 5 characters/);
- await act('MANAGER',{action:'eligibility_end',record_id:live.record_id,revision:'2',reason:'Licence withdrawn by the authority.'});
- await assert.rejects(async()=>activate(await proj('RST-DER',M)),/Firm licence/);
- await assert.rejects(()=>tx`update erp_private.service_eligibility_records set reference='changed' where record_id=${live.record_id}`,/never edited/);
+ // Independence and the appointment belong to each project; a draft may exist before them, without tasks.
+ const a=await proj('RST-DER',M),b=await proj('RST-DER',M);
+ await assert.rejects(()=>activate(a),/Missing, unverified or expired: Appointment, Independence and conflicts/);await assert.rejects(()=>task(a),/New work on this project is stopped/);
+ await good({kind:'Independence and conflicts',project_id:a});await good({kind:'Appointment',project_id:a});
+ await assert.rejects(()=>activate(b),/Appointment, Independence/,'the checks of one project do not open another');
+ const other=await proj('RST-DER',M,F2);await good({kind:'Independence and conflicts',project_id:other});await good({kind:'Appointment',project_id:other});await assert.rejects(()=>activate(other),/Firm licence/,'the licence of one firm does not open a project of another');
+ // CPD is checked for a person with a verified ICPAK membership.
+ const cred=(type,hours,kind,date)=>tx`insert into erp_private.staff_credentials(staff_id,credential_type,description,status,issue_date,cpd_hours,cpd_kind,evidence_reference,verified_by) values(${M},${type},'Fictional','Passed',${date},${hours},${kind},'Fictional',${actors.PARTNER.staff_id})`;
+ const last=`${new Date(Date.now()+3*3600000).getUTCFullYear()-1}-06-30`;
+ await cred('ICPAK membership',0,null,last);await cred('CPD',40,'Unstructured',last);
+ await assert.rejects(()=>activate(a),/CPD hours of the practitioner/,'40 hours without 25 structured is not enough');
+ await cred('CPD',25,'Structured',last);assert.equal((await read()).cpd.find(c=>c.staff_id===M).state,'Met');
+ await activate(a);assert.equal((await task(a)).length,1);
+ await assert.rejects(()=>tx`update erp_private.projects set owner_staff_id=${SUP} where project_id=${a}`,/Practitioner authorization/,'handing over to someone without authorization');
+
+ // When a gate ends, the project takes no new task, person or reassignment; the work already given stays.
+ const given=(await task(a))[0].task_id;
+ await act('MANAGER',{action:'eligibility_end',record_id:lic.record_id,revision:'2',reason:'Licence withdrawn by the authority.'});
+ await assert.rejects(()=>task(a),/stopped. Missing, unverified or expired: Firm licence/);
+ await assert.rejects(()=>tx`update erp_private.tasks set assigned_to=${actors.INTERN.staff_id} where task_id=${given}`,/stopped/);
+ await assert.rejects(()=>tx`insert into erp_private.project_assignments(project_id,staff_id,handling_firm_id,role_on_job) values(${a},${SUP},${F},'SUPERVISOR')`,/stopped/);
+ await tx`update erp_private.tasks set task_name='Fictional renamed' where task_id=${given}`;
+ assert.match((await tx`select erp_private.project_task_release_block(${a}) b`)[0].b,/Firm licence/,'the scheduler stops too');
+ await good({reference:'LIC-NEW'});assert.equal((await task(a)).length,1,'a renewed licence opens it again');
+
+ // Entries are never edited or deleted; a sole Partner's own verification is labelled; expiry does not count.
+ const own=await rec('PARTNER',{service_code:'ADV-REC',kind:'Management approval',firm_id:undefined});
+ await assert.rejects(()=>act('PARTNER',{action:'eligibility_verify',record_id:own.record_id,revision:'7',verification_note:'Checked the signed approval.'}),/changed/);
+ assert.equal((await act('PARTNER',{action:'eligibility_verify',record_id:own.record_id,revision:'1',verification_note:'Checked the signed approval on file.'})).sole_partner,true);
+ await good({service_code:'RST-SUS',valid_from:iso(-400),expires_on:iso(-10)});assert.match((await read()).services.find(s=>s.service_code==='RST-SUS').template_gate,/no firm/);
+ await assert.rejects(()=>act('MANAGER',{action:'eligibility_end',record_id:auth.record_id,revision:'2',reason:'x'}),/at least 5 characters/);
+ await assert.rejects(()=>tx`update erp_private.service_eligibility_records set reference='changed' where record_id=${auth.record_id}`,/never edited/);
  await assert.rejects(()=>tx`delete from erp_private.service_eligibility_records`,/./);
- await assert.rejects(()=>act('MANAGER',{action:'eligibility_end',record_id:live.record_id,revision:'3',reason:'Ending twice again.'}),/already been ended/);
- r0=await read();const d=r0.services.find(s=>s.service_code==='RST-DER');assert.ok(d.records.some(x=>x.state==='Expired'));assert.ok(d.records.some(x=>x.state==='Ended'));
- for(const tbl of ['service_eligibility_records','service_eligibility_requirements'])assert.deepEqual((await tx`select relrowsecurity,relforcerowsecurity from pg_class where oid=('erp_private.'||${tbl})::regclass`)[0],{relrowsecurity:true,relforcerowsecurity:true});
+ await assert.rejects(()=>act('MANAGER',{action:'eligibility_end',record_id:lic.record_id,revision:'3',reason:'Ending twice again.'}),/already been ended/);
+
+ // Refused attempts to open a document: anyone's own refusal is kept, only a Partner reads them, and nobody changes them.
+ await as('INTERN',x=>tx`insert into erp_private.document_access_refusals(document_id,staff_id,reason) values(${D},${x.staff_id},'This record or action is not available to your account.')`);
+ await assert.rejects(()=>as('INTERN',()=>tx`insert into erp_private.document_access_refusals(document_id,staff_id,reason) values(${D},${M},'Someone else')`),/row-level security/);
+ assert.equal((await act('PARTNER',{action:'eligibility_refusals'})).refusals[0].staff_name,'Fictional INTERN');await assert.rejects(()=>act('MANAGER',{action:'eligibility_refusals'}),/Only a Partner/);
+ await assert.rejects(()=>tx`delete from erp_private.document_access_refusals`,/./);
+ for(const tbl of ['service_eligibility_records','service_eligibility_requirements','document_access_refusals'])assert.deepEqual((await tx`select relrowsecurity,relforcerowsecurity from pg_class where oid=('erp_private.'||${tbl})::regclass`)[0],{relrowsecurity:true,relforcerowsecurity:true});
 });
