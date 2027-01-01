@@ -66,6 +66,21 @@ for(const role of roles){
    if(!['PARTNER','MANAGER'].includes(role))denied.push({action:'client_setup_evidence_list'});
    else{const register=await post({action:'client_setup_evidence_list'},login.access_token);if(!Array.isArray(register.rows)||typeof register.more!=='boolean')throw Error('Approval evidence register response invalid');}
    if(!['PARTNER','MANAGER'].includes(role))denied.push({action:'workspace_section',section:'finance_registers'},{action:'workspace_section',sections:['timesheet_register','finance_registers']},{action:'workspace_section',section:'finance_registers',kind:'invoice_page',page:0});
+   // Finance lists: every quick view answers, its count agrees with its total, and the Excel file holds the same rows. Reads only.
+   if(['PARTNER','MANAGER'].includes(role)){
+    const list=async(kind,view,more={})=>post({action:'workspace_section',section:'finance_registers',kind,page:0,filters:{view},...more},login.access_token,20000),times=[];
+    const timed=async run=>{const at=Date.now(),r=await run();times.push(Date.now()-at);return r;};
+    const all=(await timed(()=>list('invoice_page','all'))).invoice_page;
+    for(const view of ['outstanding','overdue','paid','draft','unpaid','part_paid','pending','recurring','not_due','no_due_date','part_credited','fully_credited','cancelled']){
+     const r=(await timed(()=>list('invoice_page',view))).invoice_page;
+     if(all.counts[view]!==null&&(r.total!==all.counts[view]||r.rows.length>25))throw Error('Invoice view '+view+' does not agree with its count');
+    }
+    for(const [register,views] of [['credit_notes',['all','draft','issued']],['receipts',['all','received','reversed']],['recurring_fees',['all','active','due']],['advances',['all','left']],['project_budgets',['all']]])
+     for(const view of views){const r=(await timed(()=>list('finance_page',view,{register}))).finance_page;if(r.register!==register||r.counts?.[view]!=null&&r.total!==r.counts[view])throw Error('Finance list '+register+' '+view+' does not agree with its count');}
+    const file=(await list('invoice_export','outstanding')).file;
+    if(file.rows!==all.counts.outstanding||!/^PCL_[A-Za-z_]+_\d{4}-\d{2}-\d{2}\.xlsx$/.test(file.file_name))throw Error('Finance list file is not the list shown');
+    times.sort((x,y)=>x-y);console.log('PASS '+role+': Finance list views agree with their counts and file ('+all.total+' invoices); middle '+times[times.length>>1]+' ms, slowest '+times.at(-1)+' ms');
+   }else denied.push({action:'workspace_section',section:'finance_registers',kind:'invoice_export',page:0,filters:{view:'all'}},{action:'workspace_section',section:'finance_registers',kind:'finance_export',register:'receipts',page:0,filters:{view:'all'}});
    // Year completion and readiness registers: reads only, for Managers and Partners.
    for(const [action,year] of [['work_year_completion',2026],['work_year_readiness',2027]]){
     if(!['PARTNER','MANAGER'].includes(role)){denied.push({action,year});continue;}

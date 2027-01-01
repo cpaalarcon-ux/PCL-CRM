@@ -85,3 +85,23 @@ export function showColumns(heads,rows,hidden){
  const keep=heads.map((h,i)=>i===0||!h||!hidden.includes(h));
  return {heads:heads.filter((_,i)=>keep[i]),rows:rows.map(r=>({...r,cells:r.cells.filter((_,i)=>keep[i])}))};
 }
+// Choosing a view, a filter or a page draws the list again. Keyboard focus then returns to the control that was used, unless the person has moved on.
+const CONTROLS='.list-views,.list-filters,.list-active,.list-pages,form.filters';
+const same=x=>[x.tagName,x.name||'',...Object.entries(x.dataset).filter(([,v])=>!/^\d+$/.test(v)).map(e=>e.join('=')),x.tagName==='BUTTON'?x.textContent.replace(/[\d(),]/g,'').trim():''].join('|');
+export function keepFocus(doc){
+ let stop=()=>{};
+ const hold=el=>{
+  stop();const wanted=same(el),started=Date.now();
+  const back=()=>{
+   if(Date.now()-started>15000)return stop();
+   if(doc.activeElement&&doc.activeElement!==doc.body)return;
+   [...doc.querySelectorAll(CONTROLS)].flatMap(g=>[...g.querySelectorAll('button,select,input')]).find(x=>!x.disabled&&same(x)===wanted)?.focus({preventScroll:true});
+  };
+  const watch=new doc.defaultView.MutationObserver(back),moved=e=>{if(same(e.target)!==wanted)stop();};
+  stop=()=>{watch.disconnect();doc.removeEventListener('focusin',moved);stop=()=>{};};
+  watch.observe(doc.body,{childList:true,subtree:true});doc.addEventListener('focusin',moved);
+ };
+ const used=e=>{const el=e.type==='submit'?doc.activeElement:e.target.closest?.('button,select,input');if(el&&el===doc.activeElement&&el.closest(CONTROLS))hold(el);};
+ for(const type of ['click','change','submit'])doc.addEventListener(type,used,true);
+}
+if(typeof document!=='undefined'&&document.defaultView?.MutationObserver)keepFocus(document);
