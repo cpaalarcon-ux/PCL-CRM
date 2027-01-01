@@ -1,9 +1,9 @@
 // Section front pages (28 Dec 2026): a section opens on a short page of links. Each link opens one list or tool on its own page, and only then is that list read.
 // A front page reads nothing itself. A count is shown only when the workspace already holds it, so a missing count never means zero.
 import {pageFrame} from './staff-page-frame.mjs?v=20261227-r3';
-import {TOOL_PAGES,toolPageHash} from './staff-nav.mjs?v=20261211-people-v1&codes=1&tp=1';
+import {TOOL_PAGES,toolPageHash,workHash} from './staff-nav.mjs?v=20261211-people-v1&codes=1&tp=1';
 const LEAD=['PARTNER','MANAGER','SUPERVISOR'],TOP=['PARTNER','MANAGER'];
-// tab: opens #view=<view>&tab=<tab>. page: a page of TOOL_PAGES, whose own roles decide who sees the link. data: the button of an existing screen. right: hidden when that right is restricted. roles: who sees the link.
+// tab: opens #view=<view>&tab=<tab>. page: a page of TOOL_PAGES, whose own roles decide who sees the link. data: the button of an existing screen. list: the project register of one area of work. right: hidden when that right is restricted. roles: who sees the link.
 export const SECTION_FRONTS=Object.freeze({
  clients:{help:{steps:['Add the client, then confirm identity, activities and year-end.','Complete KYC, verify the services and the signed engagement letter, then approve and activate.','Prepare opening balances in the client year. A different Manager or Partner reviews and posts them.']},
   groups:[
@@ -28,7 +28,7 @@ export const SECTION_FRONTS=Object.freeze({
    ['With staff',[{data:{'data-messenger-open':''},label:'PCL Messenger',text:'Chat with colleagues'},{tab:'Staff Support',label:'Staff support',text:'Ask for help with the ERP'}]]
   ]},
  audit:{help:{steps:["Complete the client's legal details and year-end.","Stage the prior-year opening TB and set up the client's account mappings.",'Create a statutory-audit project. It then appears under Audit engagements.','Set up the audit file and import the current-year TB for audit mapping.']},
-  groups:[['Audit files',[{tab:'register',label:'Audit engagements',text:'Open an audit file and its checks'},{page:'forensic',label:'Forensic files',text:'Restricted files you were added to',flag:'forensic'}]]]},
+  groups:[['Audit files',[{tab:'register',label:'Audit engagements',text:'Open an audit file and its checks'},{page:'forensic',label:'Forensic files',text:'Restricted files you were added to',flag:'forensic'},{list:'audit',label:'All assurance projects',text:'Audits, agreed-upon procedures and source of funds work',roles:[...LEAD,'ASSISTANT']}]]]},
  time:{help:{steps:['Log time against your own tasks. Submitted time goes to a Manager, and approved time is locked.','Clock in and request leave under My leave and attendance.']},
   groups:[
    ['Mine',[{tab:'My time',label:'My time',text:'Log hours and see your week'},{tab:'My HR',label:'My leave and attendance',text:'Clock in, request leave'},{page:'pay',label:'Pay and payroll',text:'Your payslips, P9 cards and payments',right:'firmpay.view'},{tab:'Credentials',label:'Credentials and CPD',text:'Certificates and training hours'}]],
@@ -71,7 +71,7 @@ const attrs=(o,esc)=>Object.entries(o).filter(([k])=>/^data-[a-z0-9-]+$/.test(k)
 export function sectionFront(view,{title,esc,role,restricted=[],flags={},counts={},primary=null}){
  const link=x=>{
   const n=counts[x.key||x.tab],inner=`<span class="front-name">${esc(x.label)}${n?.count>0?` <span class="badge${n.bad?' bad':''}">${esc(n.text||n.count)}</span>`:''}</span><span class="front-text">${esc(x.text)}</span>`;
-  return `<li>${x.tab||x.page?`<a class="front-link" href="${x.tab?`#view=${view}&amp;tab=${encodeURIComponent(x.tab)}`:esc(toolPageHash(x.page,{role,from:view,canOpen:v=>v===view}))}">${inner}</a>`:`<button type="button" class="front-link"${attrs(x.data,esc)}>${inner}</button>`}</li>`;
+  return `<li>${x.tab||x.page||x.list?`<a class="front-link" href="${x.list?esc(workHash(x.list)):x.tab?`#view=${view}&amp;tab=${encodeURIComponent(x.tab)}`:esc(toolPageHash(x.page,{role,from:view,canOpen:v=>v===view}))}">${inner}</a>`:`<button type="button" class="front-link"${attrs(x.data,esc)}>${inner}</button>`}</li>`;
  };
  return `<section class="card section-front" id="sectionFront">${pageFrame({title,help:SECTION_FRONTS[view].help,primary,esc})}<div class="front-groups">${frontGroups(view,{role,restricted,flags}).map(([name,links])=>`<section><h2>${esc(name)}</h2><ul>${links.map(link).join('')}</ul></section>`).join('')}</div></section>`;
 }

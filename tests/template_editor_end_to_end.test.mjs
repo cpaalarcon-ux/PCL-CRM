@@ -1,7 +1,8 @@
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';import {createRequire} from 'node:module';
 const require=createRequire(import.meta.url),{PGlite}=require(require.resolve('@electric-sql/pglite',{paths:[process.env.PCL_TEST_MODULES||process.cwd()]}));
-const {serviceTemplateAction}=await import('../supabase/functions/staff-workspace-v12/service-template-actions.ts');
+const {serviceTemplateAction,releaseWaiting}=await import('../supabase/functions/staff-workspace-v12/service-template-actions.ts');
 const R=await import('../supabase/functions/staff-workspace-v12/template-editor-rules.mjs'),{planTasks,prerequisites}=await import('../supabase/functions/staff-workspace-v12/engagement-setup-rules.mjs');
+const {projectRegisterAction}=await import('../supabase/functions/staff-workspace-v12/project-register-actions.ts'),{WORK_GROUPS}=await import('../supabase/functions/staff-workspace-v12/work-groups.mjs');
 const root=path.resolve(import.meta.dirname,'..'),db=new PGlite(),id=()=>crypto.randomUUID(),F=id(),C=id(),P=id(),D=id(),T=id(),actors={};
 const tx=async(parts,...v)=>{const sql=parts.reduce((s,p,i)=>s+p+(i<v.length?'$'+(i+1):''),'');return (await db.query(sql,v)).rows;};tx.json=x=>JSON.stringify(x);tx.array=x=>'{'+x.join(',')+'}';
 async function as(role,fn){const a=actors[role];await db.exec('begin');try{await db.query(`select set_config('request.jwt.claims',$1,true)`,[JSON.stringify({sub:a.auth_user_id,session_id:a.session})]);await db.exec('set local role erp_api');const r=await fn(a);await db.exec('commit');return r;}catch(e){await db.exec('rollback');throw e;}}
@@ -74,6 +75,21 @@ test('every service has a template; a draft is written and changed, approved by 
  await assert.rejects(()=>st('MANAGER',{action:'task_deadline_change',task_id:first.task_id,revision:String(first.revision),due_on:'2027-02-28',reason:'An internal target is not moved here.'}),/internal target/);
  await assert.rejects(()=>tx`update erp_private.task_deadline_changes set reason='changed afterwards'`,/audit trail/);
  for(const r of ['PARTNER','PARTNER2'])await tx`insert into erp_private.project_assignments(project_id,staff_id,handling_firm_id,role_on_job) values(${P},${actors[r].staff_id},${F},'PARTNER') on conflict do nothing`;
+ // The New project form: project, team, dates and the tasks of the approved template in one step, and they open when the project is activated.
+ const fresh={action:'project_from_template',template_id:d.template_id,client_id:C,firm_id:F,service_code:'ADV-PLAN',project_name:'Fictional second plan',period_start:'2027-01-01',period_end:'2027-12-31',scope:'Fictional scope of the next year',responsible_staff:actors.ASSISTANT.staff_id,reviewer_staff:actors.SUPERVISOR.staff_id,confirm:true};
+ await assert.rejects(()=>st('MANAGER',{...fresh,confirm:false}),/Preview the tasks/);await assert.rejects(()=>st('ASSISTANT',fresh),/Supervisor, Manager or Partner/);
+ await tx`insert into erp_private.client_chart_versions(client_id,effective_from,entity_type,packs,accounts,status,prepared_by,reviewed_by,reviewed_at,review_note) values(${C},'2026-01-01','Limited company',${'{Wholesale}'},${'{10000,30000}'},'Approved',${actors.MANAGER.staff_id},${actors.PARTNER.staff_id},now(),'Fictional approval of the chart')`;
+ const before=(await tx`select count(*)::int n from erp_private.projects`)[0].n;
+ await assert.rejects(()=>st('MANAGER',{...fresh,template_id:own.get('ADV-GOV').template_id}),/Only an approved template/);assert.equal((await tx`select count(*)::int n from erp_private.projects`)[0].n,before,'a refused template leaves no project behind');
+ const np=await st('MANAGER',fresh);assert.equal(np.released,false);assert.equal(np.project_status,'Draft');
+ const sched=(await tx`select enabled,pack,assigned_to from erp_private.project_schedules where project_id=${np.project_id}`)[0];assert.equal(sched.enabled,false);assert.equal(sched.assigned_to,actors.ASSISTANT.staff_id);
+ await db.exec('set session_replication_role=replica');await tx`update erp_private.projects set status='Active' where project_id=${np.project_id}`;await db.exec('set session_replication_role=origin');
+ assert.deepEqual(await as('MANAGER',a=>releaseWaiting(tx,a,np.project_id)),{created:4,held:[]});assert.deepEqual(await as('MANAGER',a=>releaseWaiting(tx,a,np.project_id)),{created:0,held:[]});
+ // The project register of one area of work lists the services of that area only.
+ const reg=work=>as('PARTNER',a=>projectRegisterAction(tx,a,{action:'project_register',view:'all',work}));
+ const adv=await reg('advisory');assert.ok(adv.total>=2&&adv.items.every(i=>i.service_code==='ADV-PLAN'));assert.equal((await reg('payroll')).total,0);assert.equal((await reg('')).total,adv.total);await assert.rejects(()=>reg('nothing'),/listed area of work/);
+ // Every active service of the catalogue is in one area of work, and only one.
+ assert.deepEqual(WORK_GROUPS.flatMap(g=>g.services).sort(),codes);
  // 14 days before, the Managers and Partners of the project are told once. Others are not.
  const scan=async()=>Number((await tx`select erp_private.statutory_deadline_scan() n`)[0].n);
  await db.exec('set session_replication_role=replica');await tx`update erp_private.tasks set due_at=now()+interval '20 days' where task_id=${form.task_id}`;await db.exec('set session_replication_role=origin');assert.equal(await scan(),0);
