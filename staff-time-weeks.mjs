@@ -28,10 +28,15 @@ export function rulesView(rules,{esc,button,shortDate,table,canSet}){
  const now=rules.find(r=>r.started);
  return `<p>${now?.active?`Weeks are sent for approval since ${shortDate(now.starts_on)}.${now.supervisor_check?' The Supervisor checks first.':''}`:'Weekly timesheets do not apply yet. Time is submitted and approved entry by entry, as before.'}</p>${rules.length?table(['From','Applies','Supervisor checks first','Minutes without a reason','Why',''],rules.map(r=>[shortDate(r.starts_on),r.active?'Yes':'No',r.supervisor_check?'Yes':'No',Number(r.tolerance_minutes),`${esc(r.reason)}<small>${esc(r.set_by)}</small>`,canSet&&!r.started?button('weeks-rule-withdraw','Withdraw',r.rule_id):''])):''}${canSet?`<div class="actions">${button('weeks-rule','Set when weeks apply','','class="primary"')}</div>`:''}`;
 }
+const OT={Waiting:['warn','Waiting'],Approved:['ok','Approved'],Declined:['bad','Declined'],Withdrawn:['','Withdrawn'],Cancelled:['','Cancelled']};
+export function overtimeView(rows,{esc,button,team=false}){
+ if(!rows.length)return `<p class="empty">${team?'Nobody has asked for overtime.':'You have not asked for overtime.'}</p>`;
+ return `<div class="scroll"><table><thead><tr>${team?'<th>Staff</th>':''}<th>Day</th><th class="num">Hours asked</th><th>For</th>${team?'<th class="num">At work that day</th>':''}<th>State</th><th>Action</th></tr></thead><tbody>${rows.map(r=>`<tr>${team?`<td>${esc(r.staff)}<small>${esc(r.firm)}</small></td>`:''}<td>${DAY.format(at(r.work_date))}<small>${r.off_day?esc(r.why||'Not a working day'):r.asked_before?'':'Asked after the day'}</small></td><td class="num">${Number(r.hours).toFixed(2)}</td><td>${esc(r.reason)}</td>${team?`<td class="num">${r.recorded==null?'':hm(r.recorded)}<small>${r.off_day?'':`usual hours ${hm(r.usual)}`}</small></td>`:''}<td><span class="badge ${OT[r.status][0]}">${OT[r.status][1]}</span>${r.status==='Approved'?`<small>${Number(r.approved_hours).toFixed(2)} hours, ${r.outcome==='Pay'?'for payroll to review':'as time off'}</small>`:''}${r.decided_by?`<small>${esc(r.decided_by)}: ${esc(r.decision_note||'')}</small>`:''}</td><td>${r.status==='Waiting'?team?button('weeks-ot-decide','Decide',r.overtime_id):button('weeks-ot-withdraw','Withdraw',r.overtime_id):team&&r.status==='Approved'?button('weeks-ot-cancel','Cancel',r.overtime_id):''}</td></tr>`).join('')}</tbody></table></div>`;
+}
 export function createTimeWeeksUI({ctx,button,table,area}){
  const {esc,request,modal,form,field,select,shortDate}=ctx,page=ctx.page||windowPages(modal),me=()=>ctx.data().me,leads=()=>['PARTNER','MANAGER','SUPERVISOR'].includes(me().category_code),today=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi'}).format(new Date());
- let tab='mine',week='',person='',view='waiting',data=null,codes=[],rows=null,rules=null,kept={};
- const tabs=()=>[['mine','My week'],...(leads()?[['team','Other people']]:[]),...(['PARTNER','MANAGER'].includes(me().category_code)?[['rules','When weeks apply']]:[])];
+ let tab='mine',week='',person='',view='waiting',data=null,codes=[],rows=null,rules=null,overtime=null,kept={};
+ const tabs=()=>[['mine','My week'],...(leads()?[['team','Other people']]:[]),['overtime','Overtime'],...(['PARTNER','MANAGER'].includes(me().category_code)?[['rules','When weeks apply']]:[])];
  const other=()=>tab==='team'&&person;
  function steps(w){
   const open=['Draft','Returned'].includes(w.status),out=[];
@@ -42,6 +47,7 @@ export function createTimeWeeksUI({ctx,button,table,area}){
  function paint(){
   let html='<p role="status" class="muted">Loading…</p>';
   if(tab==='rules'&&rules)html=rulesView(rules.rules,{esc,button,shortDate,table,canSet:rules.can_set});
+  else if(tab==='overtime'&&overtime)html=`<p>Extra hours count as overtime only after a Manager or Partner approves them. Approved hours go to payroll for review. They never change pay by themselves.</p><div class="actions">${button('weeks-ot-new','+ Ask for overtime','','class="primary"')}</div>${overtime.team?`<h3>Other people</h3>${overtimeView(overtime.team,{esc,button,team:true})}<h3 class="section-space">Mine</h3>`:''}${overtimeView(overtime.rows,{esc,button})}`;
   else if(tab==='team'&&!person&&rows)html=`<p class="muted">The last eight weeks of the people you answer for.</p>${teamView(rows,view,{esc,button})}`;
   else if(data){const w=data,mineOpen=w.mine&&['Draft','Returned'].includes(w.status);
    html=`<div class="actions">${other()?button('weeks-back','Back to the list'):''}${button('week-go','Earlier week','-7')}${plus(w.week_start,7)<=w.today?button('week-go','Later week','7'):''}</div><h2>${other()?esc(w.staff)+': ':''}${weekLabel(w.week_start)} ${badge(w.status)}</h2>
@@ -52,6 +58,7 @@ export function createTimeWeeksUI({ctx,button,table,area}){
  async function show(){
   data=rows&&tab==='team'&&!person?data:null;paint();
   if(tab==='rules')rules=await request({action:'timesheet_week_rules'});
+  else if(tab==='overtime')overtime=await request({action:'timesheet_overtime_list'});
   else if(tab==='team'&&!person)rows=(await request({action:'timesheet_week_list'})).rows;
   else{const r=await request({action:'timesheet_week_read',week_start:week,...(other()?{staff_id:person}:{})});data=r.week;codes=r.codes;}
   paint();
@@ -59,8 +66,9 @@ export function createTimeWeeksUI({ctx,button,table,area}){
  const again=()=>show(),ask=(title,body,label,send,done)=>modal(title,form(body,label),send,again,{refreshWorkspace:false,successMessage:done,backLabel:'Close'});
  const keep=()=>document.querySelectorAll('[data-week-reason]').forEach(i=>{kept[i.dataset.weekReason]=i.value;});
  document.addEventListener('click',e=>{const t=e.target.closest?.('[data-week-tab]');if(!t||!ctx.data())return;tab=t.dataset.weekTab;person='';kept={};data=null;if(tab==='mine')week=mondayOf(today());void show().catch(x=>ctx.notice(x.message,true));});
+ const myFirms=()=>{const mine=new Set((ctx.data().staff_firms||[]).filter(x=>x.staff_id===me().staff_id).map(x=>x.firm_id));return ctx.data().firms.filter(f=>!mine.size||mine.has(f.firm_id));};
  function internal(id){
-  const e=data.internal.find(x=>x.entry_id===id),request_id=crypto.randomUUID(),last=data.today<data.week_end?data.today:data.week_end,mine=new Set((ctx.data().staff_firms||[]).filter(x=>x.staff_id===me().staff_id).map(x=>x.firm_id)),firms=ctx.data().firms.filter(f=>!mine.size||mine.has(f.firm_id));
+  const e=data.internal.find(x=>x.entry_id===id),request_id=crypto.randomUUID(),last=data.today<data.week_end?data.today:data.week_end,firms=myFirms();
   ask(e?'Change internal work':'Internal work',field('work_date','Day *',iso(e?.work_date)||iso(last),'date',`required min="${iso(data.week_start)}" max="${iso(last)}"`)+select('code','Kind of work *',codes,e?.code||codes[0])+select('firm_id','Firm *',firms.map(f=>[f.firm_id,f.firm_code]),e?.firm_id||firms[0]?.firm_id)+field('hours','Hours *',e?.hours||'','number','required min="0.01" max="24" step="0.01"')+area('description','What you did *',e?.description||'',true),'Save',
    f=>request({action:'timesheet_week_entry',...Object.fromEntries(f),...(e?{entry_id:id,revision:e.revision}:{request_id})}),'Saved.');
  }
@@ -69,6 +77,11 @@ export function createTimeWeeksUI({ctx,button,table,area}){
   if(action==='weeks-view'){view=id;paint();return;}
   if(action==='weeks-person'){[person,week]=id.split('|');await show();return;}
   if(action==='weeks-back'){person='';rows=null;await show();return;}
+  if(action==='weeks-ot-new'){const request_id=crypto.randomUUID(),firms=myFirms();ask('Ask for overtime',field('work_date','Day *',today(),'date',`required min="${plus(today(),-31)}" max="${plus(today(),31)}"`)+field('hours','Extra hours *','','number','required min="0.25" max="12" step="0.25"')+select('firm_id','For the firm *',firms.map(f=>[f.firm_id,f.firm_code]),firms[0]?.firm_id)+area('reason','What the extra time is for *','',true),'Send',f=>request({action:'timesheet_overtime_request',request_id,...Object.fromEntries(f)}),'Sent. You are told when it is decided.');return;}
+  if(action==='weeks-ot-withdraw'){ask('Withdraw this request?','<p class="full">You can ask again.</p>','Withdraw',()=>request({action:'timesheet_overtime_withdraw',overtime_id:id}),'Withdrawn.');return;}
+  if(action==='weeks-ot-decide'||action==='weeks-ot-cancel'){const o=overtime?.team?.find(x=>x.overtime_id===id);if(!o)throw Error('Open Weekly timesheets again.');const what=`<p class="full">${esc(o.staff)}, ${DAY.format(at(o.work_date))}, ${Number(o.hours).toFixed(2)} hours. ${esc(o.reason)}</p>`;
+   if(action==='weeks-ot-cancel')ask('Cancel this approval?',what+area('note','Reason *','',true),'Cancel the approval',f=>request({action:'timesheet_overtime_decide',overtime_id:id,decision:'Cancelled',...Object.fromEntries(f)}),'Cancelled.');
+   else ask('Decide on overtime',what+select('decision','Your decision *',[['Approved','Approve'],['Declined','Decline']],'Approved')+field('hours','Hours approved *',o.hours,'number',`required min="0.25" max="${Number(o.hours)}" step="0.25"`)+select('outcome','Settled as *',[['Pay','Pay: payroll reviews it'],['Time off','Time off']],'Pay')+area('note','How you decided *','',true),'Save',f=>request({action:'timesheet_overtime_decide',overtime_id:id,...Object.fromEntries(f)}),'Saved.');return;}
   if(action==='weeks-rule'){const request_id=crypto.randomUUID(),next=plus(mondayOf(today()),7);ask('When weeks apply',field('starts_on','From the week that starts on *',next,'date',`required min="${next}" step="7"`)+select('active','Weeks are sent for approval *',['Yes','No'],'Yes')+select('supervisor_check','The Supervisor checks first *',['No','Yes'],'No')+field('tolerance_minutes','Minutes a day that need no reason *','60','number','required min="0" max="480" step="5"')+area('reason','Why *','',true),'Save',f=>request({action:'timesheet_week_rule_save',request_id,...Object.fromEntries(f)}),'Saved. Tell staff before the first week.');return;}
   if(action==='weeks-rule-withdraw'){ask('Withdraw before it starts?','<p class="full">What applied before stays in force.</p>','Withdraw',()=>request({action:'timesheet_week_rule_withdraw',rule_id:id}),'Withdrawn.');return;}
   if(!data)throw Error('Open Weekly timesheets again.');

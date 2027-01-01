@@ -4,8 +4,15 @@ export const INTERNAL_CODES=['Internal meeting','Training and CPD','Administrati
 const monday=(v:any)=>{const d=date(v);if(!d||new Date(d+'T00:00:00Z').getUTCDay()!==1)fail(400,'Choose the Monday of the week.');return d as string;};
 const plus=(d:string,n:number)=>new Date(Date.parse(d+'T00:00:00Z')+n*86400000).toISOString().slice(0,10);
 const whole=(v:any,min:number,max:number,message:string)=>{const n=Number(v);if(v===''||v==null||!Number.isInteger(n)||n<min||n>max)fail(400,message);return n;};
+// Overtime is counted in quarters of an hour.
+const quarter=(v:any)=>{const n=Number(v);if(v===''||v==null||!(n>0)||n>12||n*4!==Math.round(n*4))fail(400,'Enter the hours in quarters, from 0.25 to 12.');return n;};
 export async function timeWeekAction(tx:any,a:any,p:any){
- if(!String(p.action||'').startsWith('timesheet_week_'))return undefined;
+ if(!/^timesheet_(week|overtime)_/.test(String(p.action||'')))return undefined;
+ if(p.action==='timesheet_overtime_list')return {rows:(await tx`select erp_private.overtime_list(false) r`)[0].r,team:['PARTNER','MANAGER'].includes(a.category_code)?(await tx`select erp_private.overtime_list(true) r`)[0].r:null};
+ if(p.action==='timesheet_overtime_request')return {overtime_id:(await tx`select erp_private.overtime_ask(${uuid(p.request_id)}::uuid,${uuid(p.firm_id)}::uuid,${date(p.work_date)}::date,${quarter(p.hours)}::numeric,${text(p.reason,1000)}) id`)[0].id};
+ if(p.action==='timesheet_overtime_withdraw'){await tx`select erp_private.overtime_withdraw(${uuid(p.overtime_id)}::uuid)`;return {ok:true};}
+ if(p.action==='timesheet_overtime_decide'){const step=choice(p.decision,['Approved','Declined','Cancelled']),yes=step==='Approved';
+  return {status:(await tx`select erp_private.overtime_decide(${uuid(p.overtime_id)}::uuid,${step},${yes?quarter(p.hours):null}::numeric,${yes?choice(p.outcome,['Pay','Time off']):null},${text(p.note,1000)}) s`)[0].s};}
  if(p.action==='timesheet_week_read')return {week:(await tx`select erp_private.time_week_read(${p.staff_id?uuid(p.staff_id):a.staff_id}::uuid,${monday(p.week_start)}::date) w`)[0].w,codes:INTERNAL_CODES};
  if(p.action==='timesheet_week_list'){
   if(!['PARTNER','MANAGER','SUPERVISOR'].includes(a.category_code))fail(403,'A Supervisor, Manager or Partner sees the weeks of other people.');

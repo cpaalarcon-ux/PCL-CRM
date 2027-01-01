@@ -677,7 +677,7 @@ export async function suiteAction(tx:any,a:any,p:any):Promise<any>{
   const [from,to]=range(p.starts_on,p.ends_on),days=await workDates(tx,a.staff_id,from,to);if(!days.length)fail(400,'The request contains no working days.');
   await tx`select pg_advisory_xact_lock(hashtextextended(${a.staff_id+':attendance'},0))`;
   if((await tx`select leave_id from erp_private.leave_requests where staff_id=${a.staff_id} and status in ('Pending','Approved') and starts_on<=${to} and ends_on>=${from}`).length)fail(400,'A leave request already overlaps these dates.');
-  return one(await tx`insert into erp_private.leave_requests(staff_id,leave_type,starts_on,ends_on,working_days,reason,busy_season) values(${a.staff_id},${choice(p.leave_type,['Annual','Sick','Study','Maternity / Paternity'])},${from},${to},${days.length},${text(p.reason,1000)},${busySeason(from,to)}) returning leave_id`);
+  return one(await tx`insert into erp_private.leave_requests(staff_id,leave_type,starts_on,ends_on,working_days,reason,busy_season) values(${a.staff_id},${choice(p.leave_type,['Annual','Sick','Study','Maternity / Paternity','Unpaid'])},${from},${to},${days.length},${text(p.reason,1000)},${busySeason(from,to)}) returning leave_id`);
  }
  if(p.action==='leave_review'){
   leader(a);const l=one(await tx`select * from erp_private.leave_requests where leave_id=${uuid(p.leave_id)} for update`);current(l,p);if(l.staff_id===a.staff_id)fail(403,'Another authorised reviewer must review your leave.');if(l.status!=='Pending')fail(400,'Only pending requests can be reviewed.');if(l.busy_season)partner(a);
