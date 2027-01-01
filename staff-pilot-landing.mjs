@@ -3,6 +3,7 @@ import {homeFinanceHtml,homeFinanceAllowed,homeFinanceRequest} from './staff-hom
 import {createWorkspaceAccessMonitor,clearOwnedWorkspaceCaches,showAccessReload,sameAccessContext,reloadFresh,showReleaseBar} from './staff-workspace-access-monitor.mjs';
 import {retryWorkspaceRead,WORKSPACE_READ_TIMEOUTS} from './staff-workspace-read-policy.mjs';
 import {createStaffSession,watchStaffActivity} from './staff-session.mjs?v=20261103-idle-timeout-v1';
+import {createAttendancePrompt} from './staff-attendance-prompt.mjs?v=1';
 import {pettyCashOnly,PETTY_CASH_PAGE} from './staff-petty-access.mjs?v=1';
 import {topMenuHtml,staffNumberHtml,paintTopMenu,bindTopMenu,closeTopMenu} from './staff-top-menu.mjs';
 import {NESTED_UNDER,nestedLink,WORKSPACE_AREAS,roleCanOpenAreaView,SIDEBAR_SECTIONS,GROUP_COMPLIANCE,AREA_NAMES,moduleLinks,readOpen,writeOpen,toolPageFor,toolPageHash} from './staff-nav.mjs?v=20261211-people-v1&codes=1&tp=1';
@@ -68,7 +69,7 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
  }
  function pauseActivity(){
   stopWatching?.();
-  window.clearInterval(heartbeatTimer);window.clearInterval(accessTimer);
+  window.clearInterval(heartbeatTimer);window.clearInterval(accessTimer);attendancePrompt.close();
  }
  function watchActivity(){
   const stop=watchStaffActivity(session);
@@ -127,8 +128,10 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
    if(open)messenger.open();
   }catch{if(open)notice('PCL Messenger could not load. Retry without leaving Home.',true);}
  }
+ const attendancePrompt=createAttendancePrompt({request,changed:()=>trackPresence(),signOut:()=>session.end('Signed out.')});
+ let guided=false;
  async function trackPresence(){
-  if(!opening&&session.active)try{attendance=(await request({action:'presence_heartbeat'})).attendance;}catch{/* Presence can recover on the next heartbeat. */}
+  if(!opening&&session.active)try{const r=await request({action:'presence_heartbeat'});attendance=r.attendance;guided=!!r.prompt;if(!opening&&session.active)attendancePrompt.ask(r.prompt);}catch{/* Presence can recover on the next heartbeat. */}
  }
  function paintWorkSummary(failed=false){
   $('#content').innerHTML=paintWork(data.my_work,{pending:!failed&&data.my_work_pending,failed})+(homeFinanceAllowed(data.me)?`<section class="card" id="landingFinance"><h2>Finance register summary</h2>${homeFinanceHtml(financeSummary,financeFailed)}${link('#view=finance','Open Finance &amp; Billing','link')}</section>`:'')+(controlAllowed(data.me)?controlPanel(controlSources(data.me,data.firm_id,months),controlState,months,controlOpened):'');
@@ -293,7 +296,8 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
   if(control.hasAttribute('data-landing-work-retry')){void loadWorkSummary();return;}
   if(control.id==='areasHome'||control.matches('#sideNav a[aria-current]')){setNav(false);$('#areasLauncher').scrollIntoView?.();return;}
   if(control.hasAttribute('data-landing-signout')){
-   if(attendance?.clock_in&&!attendance.clock_out)void openSection('#view=home',true);
+   if(guided&&attendance?.clock_in&&!attendance.clock_out)attendancePrompt.leave();
+   else if(attendance?.clock_in&&!attendance.clock_out)void openSection('#view=home',true);
    else session.end('Signed out.');
    return;
   }
