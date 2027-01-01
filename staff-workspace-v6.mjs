@@ -2,7 +2,7 @@ import {checklistView,handoverFields,handoverPayload,receiptButtons,receiptRow,r
 import {nameAndNumber} from './staff-numbers.mjs';
 import {pageFrame} from './staff-page-frame.mjs?v=20261227-r3';
 import {modeSwitch,loadMode,saveMode,normalizeMode,groupColumns,kanban} from './staff-items-view.mjs?v=20261107-annualpack-v3';
-import {createProjectRegister} from './staff-project-register.mjs?v=20270401-r1';
+import {createProjectRegister,projectFinancialYear,isCurrentYear} from './staff-project-register.mjs?v=20270412-r2';
 import {createPeriodPackUI} from './staff-period-packs.mjs?v=20261115-packs-v1';
 import {payrollButtons} from './staff-client-payroll.mjs?v=20261230-v1';
 import {createPeriodImportUI} from './staff-period-imports.mjs?v=20261118-months-v1&rev=20261119-nav&template=2&sole=1&typed=1&letters=1&pf=1';
@@ -10,6 +10,8 @@ import {createWithholdingUI} from './staff-withholding.mjs?v=20261116-whtvat-v1&
 import {createCreditAgeingUI} from './staff-credit-ageing.mjs?v=20261107-annualpack-v3&credit-upload=1&pf=1';
 import {createStandardPurchaseImportUI} from './staff-standard-purchases.mjs?v=20261119-alias-v1&rev=20261119-legal&transaction-import=1&approved-purchase-map=1&itax-purchases=1&etims-compare=1&activity-defaults=1&check=1&month=20270410';
 import {createImportControlUI} from './staff-import-control.mjs?v=20270410-v1';
+import {createExceptionRegisterUI} from './staff-exception-register.mjs?v=20270411-v1';
+import {createMonthMatrixUI} from './staff-month-matrix.mjs?v=20270411-v2';
 import {createPurchaseLedgerUI} from './staff-purchase-ledgers.mjs?v=20261027-aligned&credit-link=1';
 import {createAccountingUI} from './staff-accounting.mjs?v=20261119-drafts2-v1&rev=20261119-2905&item-search=20261214&bulk=20261122-v1&transaction-import=1&approved-purchase-map=1&credit-vat=1&prior-period=5&credit-note-review=1&activity-defaults=1&firm=20270410&pf=1';
 
@@ -26,7 +28,7 @@ export const projectTabsFor=(project,canOpen=()=>true)=>['Overview','Tasks','Doc
  ...(String(project?.service_code||'').startsWith('TAX-')&&canOpen('tax')?['Tax & Returns']:[]),...(String(project?.service_code||'').startsWith('AUD-')&&canOpen('audit')?['Audit']:[]),'Activity'];
 export function createWorkspaceUI(ctx){
  const canOpen=area=>ctx.canOpen?ctx.canOpen(area):true;
- const purchaseLedgers=createPurchaseLedgerUI(ctx);const periodImports=createPeriodImportUI(ctx);const withholding=createWithholdingUI(ctx);const creditAgeing=createCreditAgeingUI(ctx);const standardPurchaseImport=createStandardPurchaseImportUI(ctx);createImportControlUI(ctx);
+ const purchaseLedgers=createPurchaseLedgerUI(ctx);const periodImports=createPeriodImportUI(ctx);const withholding=createWithholdingUI(ctx);const creditAgeing=createCreditAgeingUI(ctx);const standardPurchaseImport=createStandardPurchaseImportUI(ctx);createImportControlUI(ctx);createExceptionRegisterUI(ctx);createMonthMatrixUI(ctx);
  const accounting=createAccountingUI(ctx);const packs=createPeriodPackUI(ctx);
  const ledger=createLedgerUI(ctx,{onPayrollImport:projectId=>periodImports.newImport(projectId,{kind:'Payroll'})});
  const {$,esc,field,select,form,modal,request,load,notice,shortDate,badge,taskRows,projectName,staffName,clientName,firmName,today,empty}=ctx;
@@ -235,8 +237,8 @@ const workCards=`<div class="work-board">
    ...(p.status==='Draft'?[{tone:'wait',text:'Draft: no new tasks are released yet and financial outputs are not ready. Resolve the opening TB, complete the engagement checks, then a Manager or Partner activates the project.'}]:[]),
    ...(late?[{tone:'bad',text:`${late} ${late===1?'task is':'tasks are'} overdue on this project.`}]:[])];
   const state=p.onboarding_hold_on?'Task releases are paused.':p.status==='Draft'?'':s?.enabled?'Tasks are releasing on schedule.':s?'Recurring tasks are paused or ended.':'No schedule set yet.';
-  const yearClient=(d().clients||[]).find(c=>c.client_id===p.client_id)||{},projectFacts=[['Client',p.client_id?clientName(p.client_id):''],['Firm',firmName(p.handling_firm_id)],['Service',(d().services||[]).find(x=>x.service_code===p.service_code)?.service_name||p.service_code],
-   ['Financial year',yearClient.year_end_month&&yearClient.year_end_day?`to ${shortDate(clientFinancialPeriod(yearClient).end)}`:''],['Schedule',s?`${s.frequency}, ${shortDate(s.starts_on)} to ${shortDate(s.ends_on)}`:''],['Preparer',s?.assigned_to?staffName(s.assigned_to):''],['Reviewer',s?.reviewer_id?staffName(s.reviewer_id):''],['Now',state]].filter(([,v])=>v);
+  const yearClient=(d().clients||[]).find(c=>c.client_id===p.client_id)||{},fy=projectFinancialYear(yearClient,s,today()),projectFacts=[['Client',p.client_id?clientName(p.client_id):''],['Firm',firmName(p.handling_firm_id)],['Service',(d().services||[]).find(x=>x.service_code===p.service_code)?.service_name||p.service_code],
+   [isCurrentYear(fy,today())?'Current financial year':'Financial year',fy?`to ${shortDate(fy.ends_on)}`:''],['Schedule',s?`${s.frequency}, ${shortDate(s.starts_on)} to ${shortDate(s.ends_on)}`:''],['Preparer',s?.assigned_to?staffName(s.assigned_to):''],['Reviewer',s?.reviewer_id?staffName(s.reviewer_id):''],['Now',state]].filter(([,v])=>v);
   const steps=()=>p.status==='Active'&&s?.enabled?'':`<ol class="project-steps">${[['Schedule',!!s,s?(s.enabled?'Configured':scheduleEnded(s)?'Ended':'Paused'):'Not set'],['Engagement checks',p.status==='Active',p.status==='Active'?'Complete':'Open'],['Tasks released',p.status==='Active'&&!!s?.enabled,p.status==='Active'?(s?.enabled?'Releasing':'Held'):'Held until activation']].map(([label,done,state],n)=>`<li class="${done?'done':''}"><b>${n+1}</b><span>${esc(label)}<small>${esc(state)}</small></span></li>`).join('')}</ol>`;
   return `<section class="card project-page">${pageFrame({title:p.project_name,status:p.status,esc,primary,more,alerts,help:PROJECT_HELP,
     summaryHtml:projectFacts.map(([k,v])=>`<span class="project-fact"><small>${esc(k)}</small> ${esc(v)}</span>`).join(''),
@@ -249,7 +251,7 @@ const workCards=`<div class="work-board">
   // The main button follows the open list: New project on Projects, New task on the task lists. The other one is in More.
   const lead=editor(),create=[{label:'New task',data:{'data-v6':'task'}},{label:'New project',data:{'data-v6':'project'}}],[main,other]=tab==='projects'?create.reverse():create;
   return {primary:lead?main:null,
-   more:[...(lead?[other,{label:'Monthly work',data:{'data-month-work':''}},{label:'Service templates',data:{'data-svc':'templates'}}]:[]),...(leader()?[{label:'Manage workload',data:{'data-workload':'tasks','data-project':''}}]:[]),...(leader()?[{label:'Archived work',data:{'data-v6':'archive'}}]:[])],moreHtml:packs.button()};
+   more:[...(d().me.category_code!=='INTERN'?[{label:'Months ready for approval',data:{'data-matrix':'open'}},{label:'Exception register',data:{'data-exception':'open'}}]:[]),...(lead?[other,{label:'Monthly work',data:{'data-month-work':''}},{label:'Service templates',data:{'data-svc':'templates'}}]:[]),...(leader()?[{label:'Manage workload',data:{'data-workload':'tasks','data-project':''}}]:[]),...(leader()?[{label:'Archived work',data:{'data-v6':'archive'}}]:[])],moreHtml:packs.button()};
  }
  async function archive(periodId=''){
   const r=await request({action:'work_archive',work_period_id:periodId||undefined});
