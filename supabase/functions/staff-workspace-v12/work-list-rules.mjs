@@ -1,0 +1,19 @@
+// What the work lists may be asked for: projects, tasks, review stages and escalations. Anything else is refused.
+// A view is a way to look at the same records. Choosing one never changes a record.
+import {choice} from './validation.mjs';
+export const WORK_VIEWS=Object.freeze({
+ projects:['current','all','active','draft','overdue','unassigned','hold','closed'],
+ tasks:['all','overdue','week','not_started','in_progress','waiting','blocked','in_review'],
+ stage:['all','late','overdue'],
+ escalations:['all','decision','late','action','urgent'],
+});
+export const WORK_SORTS=Object.freeze({
+ projects:['client','due','overdue','newest'],tasks:['due','client','newest'],stage:['waiting','due','client'],escalations:['answer','newest','client'],
+});
+export const WORK_SIZES=Object.freeze([25,50,100]),WORK_EXPORT_LIMIT=20000;
+// The first sort of each list is the order it always had.
+export function workList(kind,p,view=WORK_VIEWS[kind][0],size=50){
+ const out=p.export===true;
+ return {view:choice(p.view||view,WORK_VIEWS[kind]),sort:choice(p.sort||WORK_SORTS[kind][0],WORK_SORTS[kind]),size:out?WORK_EXPORT_LIMIT+1:choice(Number(p.size||size),WORK_SIZES),out,
+  offset:out?0:Math.min(100000,Math.max(0,Number.parseInt(p.offset,10)||0))};
+}

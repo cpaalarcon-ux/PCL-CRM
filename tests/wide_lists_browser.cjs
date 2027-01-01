@@ -12,6 +12,8 @@ const keys=['recurring_fees','invoices','payments','credit_notes','advance_movem
 const suite=Object.fromEntries(['leads','tax_profiles','rates','staff_rates','budgets','communications','contacts','compliance','owners','engagements','tax_cases','leave','attendance','credentials','reviews','tickets',...keys].map(k=>[k,[]]));
 const data={me,firms,staff:[me],staff_firms:[{staff_id:sid,firm_id:fid}],clients:[],projects:[],tasks:[],documents:[],proposals:[],services:[],timesheets:[],task_events:[],work_periods:[],work_period_tasks:[],workbook_batches:[],policies:[],suite,workspace_sections:[],workspace_modules:[]};
 const access={staff_id:sid,category_code:'PARTNER',allowed_areas:areas,restricted_rights:[],firm_ids:[fid]};
+const work=Array.from({length:60},(_,i)=>({task_id:id(300+i),task_name:'Bank capture '+(i+1),client_name:names[i%6],kra_pin:'P00000000'+i%9+'A',service_name:'Tax compliance',period_start:'2026-12-01',period_end:'2026-12-31',status:['Pending','In Progress','Blocked'][i%3],grp:['not_started','in_progress','blocked'][i%3],held_reason:i%3===2?'No statements yet':null,overdue:i<4,soon:i<14,due_at:i<4?'2026-12-20T09:00:00Z':'2027-01-20T09:00:00Z',assignee_name:'Example Partner',assigned_to:sid,revision:1,can_reassign:true}));
+const projects=[0,1].map(i=>({project_id:id(400+i),client_id:id(50+i),company_name:names[i],project_name:names[i]+' tax 2027',service_code:'TAX-COMP',service_name:'Tax compliance',firm_code:'FA',status:i?'Draft':'Active',has_schedule:!i,frequency:'Monthly',starts_on:'2026-01-01',ends_on:'2027-12-31',assigned_to:sid,owner_staff_id:sid,next:i?{tone:'wait',text:'Set the schedule and team.'}:{tone:'bad',text:'Handle 2 overdue tasks.'},next_due:i?null:'2026-12-20T09:00:00Z',financial_year:null}));
 const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURIComponent(req.url.split('?')[0]));if(!path.extname(f))f+='.html';if(!f.startsWith(siteRoot)||!fs.existsSync(f)){res.writeHead(404);res.end();return;}res.setHeader('Content-Type',f.endsWith('.mjs')||f.endsWith('.js')?'application/javascript':f.endsWith('.css')?'text/css':f.endsWith('.html')?'text/html':'application/octet-stream');res.end(fs.readFileSync(f));});
 (async()=>{await new Promise(r=>server.listen(0,'127.0.0.1',r));const browser=await chromium.launch({...(process.env.PCL_BROWSER_EXECUTABLE?{executablePath:process.env.PCL_BROWSER_EXECUTABLE}:{}),headless:true,args:['--no-sandbox']});try{
  const page=await browser.newPage({viewport:{width:1440,height:1000},acceptDownloads:true}),errors=[],calls=[];page.setDefaultTimeout(9000);page.on('pageerror',e=>errors.push(e.message));let hold=null;
@@ -30,6 +32,10 @@ const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURICom
    if(b.kind==='invoice_export')r.file={file_name:'Invoices.xlsx',mime_type:'application/octet-stream',base64:Buffer.from('fictional').toString('base64'),rows:rows.length};
    if(hold&&b.filters?.view==='overdue')await hold;
   }
+  if(a==='work_read'){const rows=work.filter(x=>({all:true,overdue:x.overdue,week:!x.overdue&&x.soon})[b.view]??x.grp===b.view),n=v=>work.filter(x=>({all:true,overdue:x.overdue,week:!x.overdue&&x.soon})[v]??x.grp===v).length;
+   r=b.export?{file:{file_name:'Tasks.xlsx',mime_type:'application/octet-stream',base64:Buffer.from('fictional').toString('base64'),rows:rows.length}}:{tab:b.tab,lead:true,staff:[],people:[],services:[],requests:[],my_requests:[],counts:{team:work.length},views:Object.fromEntries(['all','overdue','week','not_started','in_progress','waiting','blocked','in_review'].map(v=>[v,n(v)])),cards:rows.slice(b.offset,b.offset+b.size),total:rows.length,offset:b.offset,page_size:b.size};}
+  if(a==='project_register')r={as_at:new Date().toISOString(),items:projects,total:2,counts:{current:2,all:3,active:1,draft:1,overdue:1,unassigned:0,hold:0,closed:1},offset:0,page_size:b.size,services:[{service_code:'TAX-COMP',service_name:'Tax compliance'}]};
+  if(a==='task_case_list')r={cases:[],closed:b.closed,total:0,views:{all:0,decision:0,late:0,action:0,urgent:0},offset:0,page_size:b.size};
   await route.fulfill({status:200,contentType:'application/json',headers:{'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'*'},body:JSON.stringify(r)}).catch(()=>{});
  });
  const base=`http://127.0.0.1:${server.address().port}/staff-pilot`,rows=()=>page.locator('.list-rows tbody tr:not(.lane-head)').count(),view=name=>page.locator('.list-views button',{hasText:new RegExp('^'+name+'( |$)')}).first();
@@ -66,7 +72,16 @@ const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURICom
  await page.locator('[data-suite=finance-tab][data-id="Recurring fees"]').click();await page.waitForSelector('[data-finance-register=recurring_fees]');assert.doesNotMatch(page.url(),/list=/);
  await page.locator('[data-suite=finance-tab][data-id="Invoices"]').click();await page.waitForSelector('.list-rows tbody tr');assert.equal(await rows(),1);
  await page.getByRole('button',{name:'Clear filters'}).click();await page.waitForFunction(()=>document.querySelectorAll('.list-rows tbody tr').length===6);
+ // The work lists use the same controls.
+ await page.goto(base+'#view=projects&tab=team&list='+encodeURIComponent('tasks|view:overdue'));await page.reload();const cards=()=>page.locator('.wk-list .wk-card').count(),until=n=>page.waitForFunction(n=>document.querySelectorAll('.wk-list .wk-card').length===n,n);
+ await until(4);assert.equal(await view('Overdue').getAttribute('aria-pressed'),'true','a link opens the same work list');
+ await view('All open').click();await until(50);assert.doesNotMatch(page.url(),/list=/);await page.screenshot({path:out+'/4_tasks.png',fullPage:true});
+ await page.getByRole('button',{name:'Next',exact:true}).click();await until(10);
+ const workFile=page.waitForEvent('download');await page.getByRole('button',{name:'Export to Excel'}).click();assert.equal((await workFile).suggestedFilename(),'Tasks.xlsx');
+ await page.locator('[data-wk-tab=projects]').click();await page.waitForSelector('.pr-table');await view('Overdue work').click();await page.waitForFunction(()=>/projects/.test(decodeURIComponent(location.hash))&&/overdue/.test(location.hash));await page.screenshot({path:out+'/5_projects.png',fullPage:true});
+ await page.locator('[data-wk-tab=escalations]').click();await page.waitForSelector('[data-lk=view][data-list=escalations]');await page.screenshot({path:out+'/6_escalations.png'});
+ await page.goto(base+'#view=finance&tab=Invoices');await page.reload();await page.waitForSelector('.list-rows tbody tr');
  await page.setViewportSize({width:390,height:844});await page.waitForTimeout(200);assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'no sideways page scroll on a phone');
  await page.screenshot({path:out+'/3_phone.png',fullPage:true});
- assert.deepEqual(errors,[]);console.log('PASS wide lists: views, filters, address, saved view, columns, export and phone width.');
+ assert.deepEqual(errors,[]);console.log('PASS wide lists: Finance and work lists, views, filters, address, saved view, columns, export and phone width.');
 }catch(e){const p=browser.contexts()[0]?.pages()[0];await p?.screenshot({path:out+'/fail.png'}).catch(()=>{});throw e;}finally{await browser.close();server.close();}})().catch(e=>{console.error(e);process.exit(1);});

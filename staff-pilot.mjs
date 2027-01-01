@@ -1569,7 +1569,7 @@ const workQueue=createWorkQueueUI({$,esc,form,modal,request,notice,shortDate,dat
 const onboardingBatches=createOnboardingBatchUI({esc,modal,request,form,field,options,notice,data:()=>data});
 const redrawWork=()=>{if(data&&view==='projects'&&!currentRoute().id)render();};
 const escalations=createEscalationsUI({esc,request,notice,modal,form,render:redrawWork,me:()=>data.me,snapshot:()=>data,today,openTask:id=>navigateWorkspace('task',id),firm:()=>firm,document});
-const workPage=createWorkPageUI({escalations,esc,request,notice,modal,form,render:()=>{if(data&&view==='projects'&&!currentRoute().id){syncTabAddress();render();}},me:()=>data.me,snapshot:()=>data,openTask:id=>navigateWorkspace('task',id),firm:()=>firm,firms:()=>data.firms||[],document});
+const workPage=createWorkPageUI({escalations,esc,request,notice,modal,form,render:()=>{if(data&&view==='projects'&&!currentRoute().id){syncTabAddress();render();}},me:()=>data.me,snapshot:()=>data,openTask:id=>navigateWorkspace('task',id),firm:()=>firm,firms:()=>data.firms||[],readListLocation,saveListLocation,document});
 const workCalendar=createWorkCalendar({esc,request,render:()=>{if(data&&view==='projects'&&!currentRoute().id)render();},firm:()=>firm,me:()=>data.me,staffName:id=>id?staffLabel(id):'',today,snapshot:()=>data,document});
 const setupPipeline=createSetupPipelineUI({esc,modal,request});
 const monthWork=createMonthWorkUI({esc,modal,request,notice,form,field,select,projectName,assistants:()=>(data.staff||[]).filter(x=>x.category_code==='ASSISTANT'&&x.access_status==='Active'),openEtims:id=>etimsWeek.open(id).catch(e=>notice(e.message||'The eTIMS update could not be loaded.',true)),openJournals:(id,month)=>monthJournals.open(id,month).catch(e=>notice(e.message||'The journals could not be loaded.',true)),openSales,openNoActivity:()=>noActivity.open().catch(e=>notice(e.message||'The page could not be loaded.',true)),openBeforeFiling:()=>beforeFiling.open().catch(e=>notice(e.message||'The checks could not be loaded.',true)),openCatchUp:()=>catchUp.open().catch(e=>notice(e.message||'The page could not be loaded.',true))});
@@ -1586,7 +1586,7 @@ const toolPages=createToolPages({esc,modal,role:()=>data?.me.category_code,route
  run:(kind,action,item)=>kind==='suite'?suite.openPage(action,item):kind==='v3'?improvements.openPage(action):kind==='years'?yearControl.open(action):openTimingLog()});
 const yearControl=createYearControlUI({page:toolPages,esc,modal,request,notice,document,firm:()=>firm,openCatchUp:(year,clients,column)=>catchUp.open(year,{clients,column})});
 const improvements=createImprovementUI({page:toolPages,$,esc,field,select,form,modal,request,notice,shortDate,today,projectName,data:()=>data,drafts:()=>drafts});
-const v6=createWorkspaceUI({escalations:()=>escalations,canOpen:area=>canOpenWorkspace(area),drafts:()=>drafts,readTimesheetPage,$,esc,field,select,form,modal,request,load,notice,shortDate,badge,taskRows,projectName,staffName:staffLabel,clientName,firmName,today,empty,data:()=>data,firm:()=>firm,filtered,render,openProjectTab:tab=>changeWorkspaceTab(tab,'Tasks'),showProjects:()=>workPage.setTab('projects'),openProject:id=>navigateWorkspace('projects',id),reviewImportRows:(rows,onReturn)=>suite.reviewImportRows(rows,onReturn),openClientSettings:improvements.client,openClientChart:improvements.chart,openClientAccounts:(id,options)=>clientAccountSetup(id,options)});
+const v6=createWorkspaceUI({readListLocation,saveListLocation,escalations:()=>escalations,canOpen:area=>canOpenWorkspace(area),drafts:()=>drafts,readTimesheetPage,$,esc,field,select,form,modal,request,load,notice,shortDate,badge,taskRows,projectName,staffName:staffLabel,clientName,firmName,today,empty,data:()=>data,firm:()=>firm,filtered,render,openProjectTab:tab=>changeWorkspaceTab(tab,'Tasks'),showProjects:()=>workPage.setTab('projects'),openProject:id=>navigateWorkspace('projects',id),reviewImportRows:(rows,onReturn)=>suite.reviewImportRows(rows,onReturn),openClientSettings:improvements.client,openClientChart:improvements.chart,openClientAccounts:(id,options)=>clientAccountSetup(id,options)});
 // Resuming a saved draft reopens its own form. Every opener only refills what the person typed; the server checks the person's access again when the form is saved.
 drafts.register('ledger_journal',d=>v6.resumeJournalDraft(d));
 drafts.register('client_activity',d=>improvements.resumeActivityDraft(d));
@@ -1829,7 +1829,7 @@ function saveTaxLocation(state){
 // The filters of the open Finance list are part of the address, so a refresh or a shared link shows the same list. Search words are left out.
 function readListLocation(){return new URLSearchParams(String(activeWorkspaceHash||location.hash).slice(1)).get('list')||'';}
 function saveListLocation(text){
- if(!activeWorkspaceHash||view!=='finance'||currentRoute().record||currentRoute().front)return;
+ if(!activeWorkspaceHash||!['finance','projects'].includes(view)||currentRoute().id||currentRoute().record||currentRoute().front)return;
  const params=new URLSearchParams(activeWorkspaceHash.slice(1));
  if((params.get('list')||'')===text)return;
  if(text)params.set('list',text);else params.delete('list');
@@ -2079,7 +2079,7 @@ function applyWorkspaceRoute({hash=activeWorkspaceHash??location.hash,tab,period
  activeWorkspaceHash=hash;lastRoute=route;
  view=route.view;missingProject=false;
  const addressTab=new URLSearchParams(String(hash).replace(/^#/,'')).get('tab')||'';
- if(addressTab&&view==='projects'&&!route.id)workPage.setTab(addressTab);else if(addressTab&&view==='staff')staffTab=addressTab;else if(view==='clients')clientsPage=['register','tools','proposals'].includes(addressTab)?addressTab:'register';else if(view==='leads'){if(changed&&addressTab)leads?.setStage(addressTab);}else if(view==='time'){timePage=!hasFront(view,data.me.category_code)?'all':['My time','Staff attendance'].includes(addressTab)?addressTab:'hr';if(addressTab&&timePage!=='My time'&&timePage!=='Staff attendance')suite?.setTab?.(view,addressTab);}else if(addressTab&&view!=='clientfile'&&view!=='documents')suite?.setTab?.(view,addressTab);
+ if(addressTab&&view==='projects'&&!route.id)workPage.setTab(addressTab,true);else if(addressTab&&view==='staff')staffTab=addressTab;else if(view==='clients')clientsPage=['register','tools','proposals'].includes(addressTab)?addressTab:'register';else if(view==='leads'){if(changed&&addressTab)leads?.setStage(addressTab);}else if(view==='time'){timePage=!hasFront(view,data.me.category_code)?'all':['My time','Staff attendance'].includes(addressTab)?addressTab:'hr';if(addressTab&&timePage!=='My time'&&timePage!=='Staff attendance')suite?.setTab?.(view,addressTab);}else if(addressTab&&view!=='clientfile'&&view!=='documents')suite?.setTab?.(view,addressTab);
  selectedTask=view==='task'?route.id:'';
  if(view==='clientfile'){
   if(clientProfileRequest?.id!==route.id)clientProfileRequest=null;
