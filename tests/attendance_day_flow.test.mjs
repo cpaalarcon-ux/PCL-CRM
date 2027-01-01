@@ -6,6 +6,8 @@ test('a day at work, from the first sign-in to the night job',async t=>{
  const h=await people(['PARTNER','MANAGER','SUPERVISOR','ASSISTANT','ASSISTANT2','INTERN'],{bosses:{ASSISTANT:'SUPERVISOR'}}),{tx,actors}=h;t.after(()=>h.db.close());
  const act=(role,action,p={})=>h.as(role,a=>presenceAction(tx,a,{action,...p},{session_id:a.session,activity_age_ms:0})),suite=(role,action,p={})=>h.as(role,a=>suiteAction(tx,a,{action,...p}));
  const {tasks}=await h.work(['ASSISTANT','ASSISTANT2']),day=(role,who)=>act(role,'presence_day',who?{attendance_id:who}:{}).then(r=>r.day),row=async r=>(await tx`select * from erp_private.attendance where staff_id=${actors[r].staff_id}`)[0];
+ // The hours are moved back from now, so shortly after midnight the timer starts on the day before. Nexus then suggests no figure and keeps the timer for the person to confirm.
+ const timerFromYesterday=async()=>{const day=v=>new Date(new Date(v).getTime()+3*3600000).toISOString().slice(0,10);return day((await tx`select started_at from erp_private.task_timers where staff_id=${actors.ASSISTANT.staff_id}`)[0].started_at)<day(Date.now());};
  const start={location:'Nairobi office',reason:'Fictional reason'};await h.noticeInForce();await act('ASSISTANT','presence_heartbeat');
 
  await t.test('two devices and a repeated press leave one record and one segment',async()=>{
@@ -15,13 +17,13 @@ test('a day at work, from the first sign-in to the night job',async t=>{
  await t.test('a break pauses the task timer and comes off the day; a meeting does not',async()=>{
   await act('ASSISTANT','timer_start',{task_id:tasks.ASSISTANT});await h.later('ASSISTANT',60);await act('ASSISTANT','presence_state',{state:'Break'});assert.equal((await act('ASSISTANT','presence_heartbeat')).status,'On break');
   await h.later('ASSISTANT',20);await act('ASSISTANT','presence_state',{state:'Auto'});await h.later('ASSISTANT',40);await act('ASSISTANT','presence_state',{state:'Meeting'});assert.equal((await act('ASSISTANT','presence_heartbeat')).status,'In meeting');await h.later('ASSISTANT',30);await act('ASSISTANT','presence_state',{state:'Auto'});
-  const d=await day('ASSISTANT');assert.deepEqual([d.elapsed,d.breaks,d.attended],[150,20,130]);assert.equal(Math.round((await act('ASSISTANT','timer_stop')).suggested.seconds/60),130);
+  const d=await day('ASSISTANT');assert.deepEqual([d.elapsed,d.breaks,d.attended],[150,20,130]);const old=await timerFromYesterday(),stop=await act('ASSISTANT','timer_stop');if(old)assert.deepEqual(stop,{ok:true,needs_review:true});else assert.equal(Math.round(stop.suggested.seconds/60),130);
   assert.equal(d.logged,0,'the timer records no hours by itself');
  });
  await t.test('stepping out while the timer runs pauses it; finishing leaves it for the person to confirm',async()=>{
   await act('ASSISTANT','timer_start',{task_id:tasks.ASSISTANT});await act('ASSISTANT','presence_step_out');await h.later('ASSISTANT',45);assert.ok((await act('ASSISTANT','presence_heartbeat')).timer.paused_at);
   await act('ASSISTANT','presence_start',{resume_task:true});assert.equal((await act('ASSISTANT','presence_heartbeat')).timer.paused_at,null);
-  await h.later('ASSISTANT',10);const d=(await act('ASSISTANT','presence_finish')).day;assert.deepEqual([d.away,d.attended],[45,140]);assert.equal((await act('ASSISTANT','presence_heartbeat')).timer.status,'Needs review');
+  await h.later('ASSISTANT',10);const d=(await act('ASSISTANT','presence_finish')).day;assert.deepEqual([d.away,d.attended],[45,140]);if(await timerFromYesterday())assert.equal((await act('ASSISTANT','timer_stop')).needs_review,true);assert.equal((await act('ASSISTANT','presence_heartbeat')).timer.status,'Needs review');
   await act('ASSISTANT','presence_finish');assert.equal((await row('ASSISTANT')).break_minutes,65,'finishing twice changes nothing');
  });
  await t.test('a short silence is not a gap; approved leave is neither asked nor overwritten',async()=>{
