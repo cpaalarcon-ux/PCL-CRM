@@ -3,27 +3,29 @@ const API='https://yfjiculexbzpkvtapudk.supabase.co/functions/v1/staff-workspace
 const KEY='sb_publishable_ibWMisivJ2reyfJl1eHP9A_HFuFY3Hc';
 
 export const STATUS={
- Issued:['good','Issued and current','This firm issued a letter with these details.'],
- Superseded:['warn','Replaced by a later version','The firm issued this letter and then replaced it. Ask for the current version.'],
- Revoked:['bad','Withdrawn','The firm withdrew this letter. Do not rely on it.'],
- Draft:['bad','Draft: not issued','This letter has not been officially issued. Do not rely on it.'],
- Unverified:['bad','Unverified','We could not confirm that this letter was issued. Do not rely on it. Call the firm.'],
+ Issued:['good','Valid issued document','The registered version is currently issued by this firm.'],
+ Superseded:['warn','This document version has been superseded','The firm issued this version and then replaced it. Ask the firm for the current one.'],
+ Revoked:['bad','This document is no longer valid','The firm withdrew it. Do not rely on it.'],
+ Cancelled:['bad','This document was never issued','The firm registered it and then cancelled it. Do not rely on it.'],
+ Draft:['bad','Registered but not officially issued','Do not rely on this document until the firm issues it.'],
+ Unverified:['bad','Document could not be verified','We found no issued document for this code. Do not rely on it. Call the firm.'],
 };
+export const LABEL={Issued:'Issued',Superseded:'Replaced',Revoked:'Withdrawn',Cancelled:'Cancelled',Draft:'Not issued'};
 export function detailRows(r){
  const date=v=>new Intl.DateTimeFormat('en-GB',{day:'numeric',month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(v+'T00:00:00Z'));
- return [['Firm',r.firm],['Reference',r.reference],['Date issued',r.issued_on&&date(r.issued_on)],['Version',r.version&&String(r.version)],['Signatory',r.signatory],['Designation',r.designation],['Sent to',r.recipient_category]].filter(x=>x[1]);
+ return [['Issuing firm',r.firm],['Reference number',r.reference],['Document type',r.reference&&'Official correspondence'],['Issue date',r.issued_on&&date(r.issued_on)],['Document status',r.reference&&LABEL[r.status]],['Version',r.version&&String(r.version)],['Signatory',r.signatory],['Designation',r.designation],['Sent to',r.recipient_category]].filter(x=>x[1]);
 }
 export const codeFrom=hash=>{const c=String(hash||'').replace(/^#/,'').trim().toLowerCase();return /^[0-9a-f]{48}$/.test(c)?c:'';};
 
 async function ask(code,sha256){
  const res=await fetch(API,{method:'POST',headers:{'Content-Type':'application/json',apikey:KEY,'x-region':'ap-south-1'},body:JSON.stringify({action:'letter_verify',code,...(sha256?{sha256}:{})}),cache:'no-store',referrerPolicy:'no-referrer'});
- const body=await res.json().catch(()=>({}));if(!res.ok)throw Error(body.error||'The check could not be completed. Try again, or call the firm.');return body;
+ const body=await res.json().catch(()=>({}));if(res.ok&&!STATUS[body.status])throw Error('The answer was not complete.');if(!res.ok)throw Error(body.error||'The check could not be completed. Try again, or call the firm.');return body;
 }
 export async function start(doc=document,place=location){
  const $=id=>doc.getElementById(id),code=codeFrom(place.hash),line=(tag,text,cls)=>{const x=doc.createElement(tag);x.textContent=text;if(cls)x.className=cls;return x;};
  let answer;
  try{answer=code?await ask(code):{status:'Unverified'};}
- catch(e){$('result').replaceChildren(line('p','Not checked','status warn'),line('p',e.message));return;}
+ catch(e){$('result').replaceChildren(line('p','Verification temporarily unavailable','status warn'),line('p','The document has not been checked. Try again later, or call the firm.'),line('p',e.message,'note'));return;}
  const [tone,title,meaning]=STATUS[answer.status]||STATUS.Unverified,list=doc.createElement('dl');
  for(const [k,v] of detailRows(answer))list.append(line('dt',k),line('dd',v));
  $('result').replaceChildren(line('p',title,'status '+tone),line('p',meaning),...(list.children.length?[list]:[]));

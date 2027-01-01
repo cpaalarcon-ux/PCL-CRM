@@ -1,3 +1,4 @@
+import {lettersCard} from './staff-letters-card.mjs';
 // Client profile tabs reuse scoped workspace records. Credential details are fetched only when KRA access opens.
 import {workspaceHeader} from './staff-workspace-header.mjs?v=20261119-nav-v1';
 import {pageFrame} from './staff-page-frame.mjs?v=20261227-r3';
@@ -23,6 +24,7 @@ export function clientProfile(ctx){
  const shown=PROFILE_TABS.filter(([k])=>(k!=='setup'||leader)&&(!['details','aml','understanding'].includes(k)||!['INTERN','ADMIN'].includes(ctx.category||'')));
  if(d.client_vault_access?.includes(clientId)&&!shown.some(([k])=>k==='credentials'))shown.push(['credentials','KRA access']);
  const tab=PROFILE_ALIASES[askedTab]||askedTab,cur=shown.some(([k])=>k===tab)?tab:'overview';
+ const letters=lettersCard(d.me,'olt-for-client',id,'Letters to this client, and to the lead it came from, with their signed PDFs.');
  const host=name=>`<div id="clientTabHost" class="section-space" data-tab="${name}" data-id="${id}"><p class="muted">Loading…</p></div>`;
  const btn=(attrs,label,cls='')=>`<button type="button" class="${cls}" ${attrs}>${esc(label)}</button>`;
  const projects=d.projects.filter(p=>p.client_id===c.client_id),pids=new Set(projects.map(p=>p.project_id));
@@ -108,13 +110,14 @@ export function clientProfile(ctx){
     ${table(['Requirement','Evidence','Reference or note'],rows,'No KYC evidence recorded yet.')}
     <h3>Permanent File uploads</h3>${table(['File','Category','Added','Action'],fileRows(setupFiles),'No Permanent File documents uploaded yet.')}
     ${other.length?`<details class="settings-fold section-space"><summary>Other client files</summary>${table(['File','Category','Added','Action'],fileRows(other),'')}</details>`:''}
-    ${docRequestShell(c.client_id,d.me.category_code,esc)}`;
+    ${letters}${docRequestShell(c.client_id,d.me.category_code,esc)}`;
   },
   activity:()=>{
+   const access=commAccessCard(c,d.me.category_code,esc)+letters;
    if(activity){
     const list=activity.result,rows=list?.rows||[],count=rows.length;
     const range=count?`${list.page*list.page_size+1}–${list.page*list.page_size+count}`:'0';
-    return `<div class="section-space">${commAccessCard(c,d.me.category_code,esc)}</div>`+
+    return `<div class="section-space">${access}</div>`+
      (activity.error?`<p role="alert">${esc(activity.error)}</p><button type="button" data-client-activity-page="${activity.page}">Retry</button>`:activity.pending?'<p role="status">Loading client activity…</p>':
       (count?`<div class="client-activity-list">${rows.map(item=>`<div class="task"><div><b>${esc(item.kind)}</b> · ${esc(item.body)}<small>${esc(shortDate(item.occurred))} · ${esc(item.note)}</small></div></div>`).join('')}</div>`:'<p class="empty">No communication or changes recorded for this client.</p>')
       +`<nav class="actions" aria-label="Client activity pages"><button type="button" data-client-activity-page="${list.page-1}" ${list.page===0?'disabled':''}>Previous page</button>
@@ -123,7 +126,7 @@ export function clientProfile(ctx){
    const role=d.me.category_code,locked=!commExternalAllowed(role,c.comm_access_level),comms=(suite.communications||[]).filter(x=>x.client_id===c.client_id&&(!locked||x.channel==='Internal note')).map(x=>({at:x.communication_date,kind:x.channel,text:x.subject,note:x.channel==='Internal note'?'Internal':'Client communication'}));
    const kyc=(suite.kyc_changes||[]).filter(x=>x.client_id===c.client_id).map(x=>({at:x.recorded_at,kind:'KYC change',text:x.change_reason||'KYC record changed',note:'Internal'}));
    const items=[...comms,...kyc].sort((a,b)=>String(b.at).localeCompare(String(a.at))).slice(0,60);
-   return `<div class="section-space">${commAccessCard(c,role,esc)}</div>`+(items.length?'<div class="client-activity-list">'+items.map(i=>`<div class="task"><div><b>${esc(i.kind)}</b> · ${esc(i.text)}<small>${esc(shortDate(i.at))} · ${esc(i.note)}</small></div></div>`).join('')+'</div>':'<p class="empty">No communication or changes recorded for this client yet.</p>');
+   return `<div class="section-space">${access}</div>`+(items.length?'<div class="client-activity-list">'+items.map(i=>`<div class="task"><div><b>${esc(i.kind)}</b> · ${esc(i.text)}<small>${esc(shortDate(i.at))} · ${esc(i.note)}</small></div></div>`).join('')+'</div>':'<p class="empty">No communication or changes recorded for this client yet.</p>');
   },
   credentials:()=>host('credentials'),
   // One page to see and update everything recorded about the client, in the order of the iTax taxpayer profile (staff-client-details.mjs).

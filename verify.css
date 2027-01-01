@@ -6,10 +6,11 @@ h1{font-size:24px;margin:0 0 18px;color:var(--green)}h2{font-size:17px;margin:26
 p{margin:0 0 12px}.note{color:var(--muted);font-size:14px}
 #result{background:#fff;border:1px solid var(--line);border-radius:10px;padding:18px}
 .status{font-size:22px;font-weight:700;margin:0 0 4px}.good{color:var(--green)}.bad{color:var(--bad)}.warn{color:var(--warn)}
-dl{margin:16px 0 0;display:grid;grid-template-columns:minmax(110px,auto) 1fr;gap:8px 16px}dt{color:var(--muted)}dd{margin:0;font-weight:700;overflow-wrap:anywhere}
+dl{margin:16px 0 0;display:grid;grid-template-columns:auto 1fr;gap:8px 12px;font-size:15px}dt{color:var(--muted)}dd{margin:0;font-weight:700;overflow-wrap:anywhere}
 label{display:block;font-weight:700;margin-bottom:6px}input{font:inherit;max-width:100%}
 #fileResult{font-weight:700;margin-top:12px}
 button{font:inherit;font-weight:700;background:var(--green);color:#fff;border:0;border-radius:8px;padding:11px 18px;margin:10px 0;cursor:pointer}button:disabled{opacity:.6}
 #receipt{background:#fff;color:var(--green);border:1px solid var(--green)}#code{display:block;font-size:22px;letter-spacing:3px;width:220px;padding:8px 10px;border:1px solid var(--muted);border-radius:8px}#message{font-weight:700;margin:12px 0}#message:empty{margin:0}
 :focus-visible{outline:3px solid #d99a00;outline-offset:2px}
 #result+.note{margin-top:18px}
+.brand{margin:0 0 2px;color:var(--muted);font-size:14px;font-weight:700}

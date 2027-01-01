@@ -4,7 +4,7 @@ Purpose: prove that the database and the stored files can be brought back, and r
 
 ## What is backed up, and what is not
 - Database: Supabase backups of the project. Check in the Supabase dashboard (Database, Backups) which kind the plan gives: daily backups only, or point-in-time recovery (PITR). Write the answer in the drill record below. Daily backups can lose up to a day of work; PITR can lose seconds.
-- Stored files: Supabase database backups do NOT include file bytes. Files need their own copy. Today there is none, so a restore of the database alone would leave documents pointing at missing files. `ops/restore-check.sql` section 2 shows this as "documents with no stored file".
+- Stored files: Supabase database backups do NOT include file bytes. Files need their own copy. Today there is none, so a restore of the database alone would leave documents pointing at missing files. `ops/restore-check.sql` section 2 shows this as "documents with no stored file". Official letters are in the same position: their signed PDFs, drafts, proofs of delivery and earlier letters show as "letter files with no stored file".
 - Optional later: a nightly off-site copy of files (and a database dump) to write-once storage. Not approved or built (decision of 1 Dec 2026).
 
 ## Baseline taken on production, 4 Dec 2026 (read-only)

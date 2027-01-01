@@ -94,7 +94,7 @@ import {importControlAction} from './import-control-actions.ts';
 import {exceptionRegisterAction} from './exception-register-actions.ts';
 import {yearControlAction} from './year-control-actions.ts';
 import {suiteRead,suiteAction,setPdfLib,nextNumber} from './suite-actions.ts';
-import {lettersAction,uploadLetterPdf,verifyLetter,deliverLetter,openLetterLink} from './letters-actions.ts';
+import {lettersAction,uploadLetterFile,letterUploadAction,verifyLetter,deliverLetter,openLetterLink} from './letters-actions.ts';
 import * as PDFLib from 'pdf-lib';
 setPdfLib(PDFLib);
 setPhysicalPdfLib(PDFLib);
@@ -1412,7 +1412,7 @@ Deno.serve(async(req:Request)=>{
    if(req.headers.get('x-erp-upload-kind')==='official_letter'){
     const form=await req.formData(),kept:string[]=[];await bucket();
     try{
-     const result:any=await scoped(id,async(tx,a)=>{await requireStaffArea(tx,a,'communications');await requireActionRight(tx,a,{action:'correspondence_upload'});return uploadLetterPdf(tx,a,form,admin.storage.from(BUCKET),req.headers.get('user-agent')||'',kept);});
+     const result:any=await scoped(id,async(tx,a)=>{await requireStaffArea(tx,a,'communications');await requireActionRight(tx,a,{action:letterUploadAction(form)});return uploadLetterFile(tx,a,form,admin.storage.from(BUCKET),req.headers.get('user-agent')||'',kept);});
      if(result.letter_refused)fail(403,result.letter_refused);
      return new Response(JSON.stringify(result),{headers});
     }catch(e){if(kept.length)await admin.storage.from(BUCKET).remove(kept);throw e;}
