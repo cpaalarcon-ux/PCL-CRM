@@ -2,6 +2,17 @@
 // The list, who may see it and the next step of each project come from the server. Opening a row opens the project page; nothing is changed here.
 import {ITEM_MODES,loadViewMode,saveViewMode,groupColumns,kanban,listTable} from './staff-items-view.mjs?v=20261107-annualpack-v3';
 export const REGISTER_STATUSES=[['current','Active and Draft'],['Active','Active'],['Draft','Draft'],['Archived','Closed'],['all','All statuses']];
+// The financial year a project is in, by the server's rule (projectYear in project-register-rules.mjs; a test keeps them equal): the client's year that holds
+// today, kept inside the schedule. A project can run for several years, so a year that holds today is called the current one: it is not the year in its name.
+const iso=v=>String(v||'').slice(0,10),yearEndOn=(y,m,d)=>`${y}-${String(m).padStart(2,'0')}-${String(Math.min(d,new Date(Date.UTC(y,m,0)).getUTCDate())).padStart(2,'0')}`;
+export function projectFinancialYear(client,schedule,today){
+ const m=Number(client?.year_end_month),d=Number(client?.year_end_day);if(!m||!d)return null;
+ const from=iso(schedule?.starts_on),to=iso(schedule?.ends_on);let at=today;if(from&&at<from)at=from;if(to&&at>to)at=to;
+ let year=Number(at.slice(0,4));if(yearEndOn(year,m,d)<at)year++;
+ const start=new Date(yearEndOn(year-1,m,d)+'T00:00:00Z');start.setUTCDate(start.getUTCDate()+1);
+ return {year,starts_on:start.toISOString().slice(0,10),ends_on:yearEndOn(year,m,d)};
+}
+export const isCurrentYear=(year,today)=>!!year&&iso(year.starts_on)<=today&&today<=iso(year.ends_on);
 const statusName=s=>s==='Archived'?'Closed':s;
 export function createProjectRegister(ctx){
  const {esc,request,render,firm=()=>'',firms=()=>[],staffName,shortDate,badge,today,snapshot,document:doc=globalThis.document}=ctx;
@@ -28,7 +39,7 @@ export function createProjectRegister(ctx){
    <button type="submit">Filter</button>${JSON.stringify(f)===JSON.stringify(blank())?'':'<button type="button" data-pr="clear">Clear</button>'}</form>`;
  }
  const open=(p,label)=>`<a href="#project=${esc(p.project_id)}" data-open-project="${esc(p.project_id)}"><b>${esc(label)}</b></a>`;
- const period=p=>[p.financial_year?`Year to ${shortDate(p.financial_year.ends_on)}`:'Year end not set',p.has_schedule?`${p.frequency}, ${shortDate(p.starts_on)} to ${shortDate(p.ends_on)}`:'No schedule yet'];
+ const period=p=>[p.financial_year?`${isCurrentYear(p.financial_year,today())?'Current year':'Year'} to ${shortDate(p.financial_year.ends_on)}`:'Year end not set',p.has_schedule?`${p.frequency}, ${shortDate(p.starts_on)} to ${shortDate(p.ends_on)}`:'No schedule yet'];
  const people=p=>p.has_schedule?[staffName(p.assigned_to)||'No preparer',`Reviewer: ${staffName(p.reviewer_id)||'not named'}`]:[staffName(p.owner_staff_id)||'No owner','No team set yet'];
  const next=p=>[p.next.text,p.next_due?`Next due ${shortDate(p.next_due)}`:''];
  const two=([a,b])=>`${esc(a)}${b?`<small>${esc(b)}</small>`:''}`;
