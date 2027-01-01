@@ -388,7 +388,8 @@ export async function workspaceAction(tx:any,a:any,p:any,{draftOnly=false}={}):P
   if(task.assigned_to!==a.staff_id)fail(403,'Log time against your own assigned task.');
   await tx`select pg_advisory_xact_lock(hashtextextended(${a.staff_id+':'+v.work_date},0))`;
   const [total]=await tx`select coalesce(sum(hours),0) hours from erp_private.timesheets where staff_id=${a.staff_id} and work_date=${v.work_date} and deleted_at is null and status<>'Rejected' and timesheet_id<>coalesce(${tid}::uuid,'00000000-0000-0000-0000-000000000000'::uuid)`;
-  if(Number(total.hours)+v.hours>24)fail(400,'Total time for a day cannot exceed 24 hours.');
+  const [inside]=await tx`select erp_private.internal_hours(${a.staff_id}::uuid,${v.work_date}::date) hours`;
+  if(Number(total.hours)+Number(inside?.hours||0)+v.hours>24)fail(400,'Total time for a day cannot exceed 24 hours.');
   // Partner time exemption: once a Partner has signed the Partner Time Policy, a Partner's own time is saved approved and locked (flagged auto-approved).
   const [ex]=!draftOnly&&a.category_code==='PARTNER'?await tx`select erp_private.partner_time_exempt() ok`:[{ok:false}];
   const auto=ex.ok===true,note='Partner time, auto-approved';

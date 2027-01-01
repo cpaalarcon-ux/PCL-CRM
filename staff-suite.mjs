@@ -88,6 +88,7 @@ const suitePermissions={
  'contact-new':'contact_save','contact-edit':'contact_save','contacts-open':'contact_index_list','ctc-archive':'contact_index_archive','ctc-restore':'contact_index_restore','ctc-decide':'contact_index_decide','ctc-letter':'correspondence_save',
  'plg-new':'party_log_save','plg-edit':'party_log_save','plg-lead':'party_log_list','plg-letter':'correspondence_save','owner-new':'owner_add','owner-pin-edit':'owner_pin_amend',
  'correction-new':'attendance_correction_request','correction-withdraw':'attendance_correction_withdraw','correction-decide':'attendance_correction_decide',
+ 'weeks-open':'timesheet_week_read','weeks-rule':'timesheet_week_rule_save','weeks-rule-withdraw':'timesheet_week_rule_withdraw','week-internal':'timesheet_week_entry','week-internal-remove':'timesheet_week_entry','week-send':'timesheet_week_submit','week-back':'timesheet_week_take_back','week-decide':'timesheet_week_decide',
  'hours-new':'firm_hours_save','hours-day':'firm_hours_day','hours-withdraw':'firm_hours_withdraw',
  'internal-codes-open':'internal_code_list','tax-plan-open':'tax_plan_list','tax-plan-client':'tax_plan_read',
  'invoice-print':'invoice_pdf','invoice-email':'invoice_pdf','invoice-whatsapp':'invoice_pdf','invoice-share':'invoice_pdf',
@@ -172,6 +173,7 @@ export function createSuiteUI(ctx){
  let contactsLoad=null,partyLogUI=null,partyLogLoad=null;
  const loadContacts=()=>contactsLoad??=import('./staff-contacts.mjs?v=1&tp=1').then(({createContactsUI})=>createContactsUI({ctx,button,table,check,clientOptions,compose})).catch(error=>{contactsLoad=null;throw error;});
  let libraryLoad=null;const loadLibrary=()=>libraryLoad??=import('./staff-library.mjs?v=1&tp=1').then(({createLibraryUI})=>createLibraryUI({ctx,button,table,area,check})).catch(error=>{libraryLoad=null;throw error;});
+ let weeksLoad=null;const loadWeeks=()=>weeksLoad??=import('./staff-time-weeks.mjs?v=1').then(({createTimeWeeksUI})=>createTimeWeeksUI({ctx,button,table,area})).catch(error=>{weeksLoad=null;throw error;});
  let firmPayLoad=null;const loadFirmPay=()=>firmPayLoad??=import('./staff-firm-pay.mjs?v=1&tp=1').then(({createFirmPayUI})=>createFirmPayUI({ctx,button,table,area,check})).catch(error=>{firmPayLoad=null;throw error;});
  const loadPartyLog=()=>partyLogLoad??=import('./staff-party-log.mjs?v=1').then(({createPartyLogUI})=>partyLogUI=createPartyLogUI({ctx,button,area,table})).catch(error=>{partyLogLoad=null;throw error;});
  const complianceUi=createComplianceUI({...ctx,button,area,check});
@@ -1403,6 +1405,7 @@ export function createSuiteUI(ctx){
   if(action==='prior-receipt-reverse'){accounts.ask('Reverse receipt '+(b.dataset.ref||''),accounts.alone('reversal')+accounts.reason(),{action:'prior_receipt_reverse',receipt_id:id,request_id:crypto.randomUUID()},{done:'The receipt is reversed.'});return;}
   if(action==='letter-new'||action.startsWith('olt-')){const ui=await loadLetters();if(action==='letter-new')return ui.handle('olt-new');await ui.handle(action,id);return;}
   if(action.startsWith('plg-')){await (await loadPartyLog()).handle(action,id,{compose});return;}
+  if(action.startsWith('week-')||action.startsWith('weeks-')){await (await loadWeeks()).handle(action,id);return;}
   if(action.startsWith('fpay-')){await (await loadFirmPay()).handle(action,id);return;}
   if(action.startsWith('slib-')){await (await loadLibrary()).handle(action,id);return;}
   if(action==='contacts-open'||action==='contact-new'||action==='contact-edit'||action.startsWith('ctc-')){await (await loadContacts()).handle(action,id);return;}
