@@ -1,7 +1,7 @@
 import {fail,text,uuid,choice} from './validation.mjs';
 import {day,amount} from './suite-rules.mjs';
 import {budgetLines} from './budget-rules.mjs';
-// Project budgets with a line for each task. The rules and the approval are in migration 20270420100000_project_budget_gate.sql.
+// Project budgets with a line for each task. The rules and the approval are in migration 20270422100000_project_budget_gate.sql.
 const ACTIONS=['budget_board','budget_read','budget_save','budget_decide','budget_waive','budget_standard_set'];
 export async function budgetAction(tx:any,a:any,p:any):Promise<any>{
  if(!ACTIONS.includes(p.action))return undefined;
