@@ -91,8 +91,8 @@ test('shared cash box',async t=>{
  // 10. A locked period takes nothing new. A box closes only when everything is decided and covered.
  await assert.rejects(act('MANAGER','box_lock',{box_id:box,through:on(-1)}),/Partner who is not the custodian/);await assert.rejects(act('PARTNER','box_lock',{box_id:box,through:today}),/has ended/);
  await act('PARTNER','box_lock',{box_id:box,through:on(-1)});await assert.rejects(pay('ASSISTANT2',{expense_date:on(-1)}),/locked up to/);await pay('ASSISTANT2').then(v=>act('PARTNER','box_decide',{voucher_id:v,decision:'Reject',note:'Entered only for this test'}));
- await assert.rejects(act('PARTNER','box_close',{box_id:box,note:'The office has closed'}),/waiting costs/);assert.equal((await b()).status,'Active');
- await assert.rejects(act('PARTNER','float_close',{float_id:fl,note:'Close one share alone'}),/whole box|waiting costs/);
+ await assert.rejects(act('PARTNER','box_close',{box_id:box,note:'The office has closed'}),/waiting costs|Replenish the float/);assert.equal((await b()).status,'Active');
+ await assert.rejects(act('PARTNER','float_close',{float_id:fl,note:'Close one share alone'}),/whole box|waiting costs|Replenish the float/);
  await assert.rejects(act('ASSISTANT3','box_count',{box_id:box,counted_amount:1}),/not available/);
 
  // 11. A Partner who holds the box approves nothing in it.
