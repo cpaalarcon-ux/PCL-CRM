@@ -100,14 +100,14 @@ export function createWorkPageUI(ctx){
    +tasksKit.pages({offset:r.offset||0,total:r.total||0,shown:r.cards.length});
  }
  // Draws the page. `projects` is the engagement list and `calendar` the due days, each drawn only while its tab is open; `actions` gives the main button and the More menu of a list.
- function view({projects,calendar=()=>'',actions=null}){
+ function view({projects,calendar=()=>'',actions=null,title=''}){
   const role=me().category_code,tabs=workTabs(role),lists=queueLists(role);if(!tabs.some(([k])=>k===tabFor(st.tab))||tabFor(st.tab)==='queue'&&!lists.some(([k])=>k===st.tab))st.tab=tabs[0][0];
   const active=tabFor(st.tab);const {primary=null,more=[],moreHtml=''}=actions?.(st.tab)||{};
   if(topFirm!==firm()){topFirm=firm();st.offset=0;}
   if(st.tab!=='projects')saveListLocation(OWN.includes(st.tab)||st.stage?'':tasksKit.address());
   if(!OWN.includes(st.tab)&&(seen!==snapshot()||st.key!==keyNow())){seen=snapshot();void load();}
   const counts=st.read?.counts||{},late=st.read&&st.read.tab===st.tab?st.read.views?.overdue??st.read.cards.filter(c=>c.overdue).length:0;
-  return `<section class="card" id="workPage">${pageFrame({title:'Projects & Tasks',help:HELP,esc,primary,more,moreHtml,
+  return `<section class="card" id="workPage">${pageFrame({title:st.tab==='projects'&&title||'Projects & Tasks',help:HELP,esc,primary,more,moreHtml,
     alerts:late&&['mine','team'].includes(st.tab)?[{tone:'bad',text:`${late} ${late===1?'task on this list is':'tasks on this list are'} overdue.`}]:[],
     tabs:{active,attribute:'data-wk-tab',panel:'workPane',tabs:tabs.map(([code,label])=>({code,label,count:code==='queue'?counts.unassigned||0:counts[code]||0}))}})}
    <div id="workPane" role="tabpanel" aria-label="${esc(tabs.find(([k])=>k===active)[1])}">${active==='queue'&&lists.length>1?`<div class="wk-switch" role="group" aria-label="Work Queue list">${lists.map(([k,l])=>`<button type="button" class="chip${k===st.tab?' on':''}" aria-pressed="${k===st.tab}" data-wk-list="${k}">${esc(l)}${counts[k]?`<span class="n">${counts[k]}</span>`:''}</button>`).join('')}</div>`:''}${st.tab==='projects'?projects():st.tab==='calendar'?calendar():pane()}</div></section>`;

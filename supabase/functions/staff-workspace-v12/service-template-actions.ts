@@ -1,6 +1,6 @@
 import {fail,text,uuid,choice,date,revision} from './validation.mjs';
 import {defaultProjectName,nairobiDate,obligations as scheduleCodes} from './workspace-rules.mjs';
-import {assign,projectTaskGate,requireProjectSetup} from './workspace-actions.ts';
+import {assign,projectTaskGate,requireProjectSetup,workspaceAction} from './workspace-actions.ts';
 import {requireRightChart} from './legal-structure-actions.ts';
 import {loadClientTemplate} from './client-template-data.ts';
 import {monthlyTaxRows,scheduleObligationRows} from './obligation-check-actions.ts';
@@ -13,7 +13,7 @@ import {amlServiceScope,raiseAmlServiceFlag} from './aml-actions.ts';
 // Service templates and engagement set-up (build 2810). The client type never selects a service: a Manager or Partner chooses the service, period,
 // scope, responsible person and reviewer, and only then are tasks made, only those whose conditions the client's confirmed profile meets.
 // The table rules are repeated in 20261115130000_client_and_service_templates.sql.
-const ACTIONS=['client_template_read','client_template_list','service_template_list','service_template_create','service_template_save','service_template_propose','task_deadline_read','task_deadline_change','service_template_approve','service_template_retire','engagement_setup_options','engagement_setup_plan','engagement_setup_apply','engagement_setup_release','engagement_setup_list','engagement_rollover_due','engagement_rollover_plan','engagement_rollover_apply','engagement_folder_read'];
+const ACTIONS=['client_template_read','client_template_list','service_template_list','service_template_create','service_template_save','service_template_propose','task_deadline_read','task_deadline_change','service_template_approve','service_template_retire','engagement_setup_options','engagement_setup_plan','engagement_setup_apply','project_from_template','engagement_setup_release','engagement_setup_list','engagement_rollover_due','engagement_rollover_plan','engagement_rollover_apply','engagement_folder_read'];
 const day=(v:any)=>v?String(v instanceof Date?v.toISOString():v).slice(0,10):'';
 const GROUPS=['Tax Compliance','Accounting and Bookkeeping','Payroll','Audit and Assurance','Advisory and Other'];
 const LEADERS=['PARTNER','MANAGER'];
@@ -282,6 +282,15 @@ export async function serviceTemplateAction(tx:any,a:any,p:any):Promise<any>{
   return await applySetup(tx,a,i,{rolled_from:null,carried:[]});
  }
 
+ // The New project form: the draft project, its team and dates, and the tasks of the service's approved template, saved together or not at all.
+ // The recurring schedule stays off, because the template makes the tasks; they open when the project is activated.
+ if(p.action==='project_from_template'){
+  const i=readInputs({...p,project_id:undefined});
+  if(p.confirm!==true)fail(400,'Preview the tasks before saving.');
+  if(i.service_code==='TAX-COMP')fail(400,'KRA tax compilation uses its own recurring schedule. Choose the Tax Compilation task pack.');
+  const saved=await workspaceAction(tx,a,{action:'project_save',client_id:i.client_id,firm_id:i.firm_id,service_code:i.service_code,project_name:p.project_name,frequency:'Once-off',pack:'General',starts_on:i.period_start,ends_on:i.period_end,obligations:[],enabled:false,assigned_to:i.responsible,reviewer_id:i.reviewer});
+  return {...await applySetup(tx,a,{...i,project_id:saved.project_id},{rolled_from:null,carried:[]}),project_status:saved.project_status};
+ }
  if(p.action==='engagement_rollover_due'){
   const rows=await tx`select e.setup_id,e.client_id,c.company_name as client_name,e.service_code,e.period_start,e.period_end,e.status,e.project_id,t.name as template_name,t.template_code
    from erp_private.engagement_setups e join erp_private.clients c on c.client_id=e.client_id join erp_private.service_templates t on t.template_id=e.template_id
@@ -358,6 +367,14 @@ async function rolloverInputs(tx:any,prev:any){
 }
 
 // Creates the tasks of a waiting set-up once the project may take them. The conditions are checked again now, so a profile verified later is honoured and nothing stale is used.
+// Activating a project opens the tasks that were waiting for it. What still holds a set-up back is said, and it can be released later from the client's page.
+export async function releaseWaiting(tx:any,a:any,pid:string){
+ let created=0;const held:string[]=[];
+ for(const s of await tx`select setup_id from erp_private.engagement_setups where project_id=${pid} and status='Waiting' order by period_start,setup_id`){
+  const r:any=await release(tx,a,s.setup_id);if(r.released)created+=Number(r.tasks_created||0);else held.push(r.waiting_reason);
+ }
+ return {created,held:[...new Set(held)]};
+}
 async function release(tx:any,a:any,setupId:string,taxPeriod:{start:string,end:string}|null=null){
  await tx`select pg_advisory_xact_lock(hashtextextended(${setupId+':release'},0))`;
  const e=(await tx`select * from erp_private.engagement_setups where setup_id=${setupId} for update`)[0];

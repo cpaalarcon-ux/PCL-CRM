@@ -90,7 +90,7 @@ export function showColumns(heads,rows,hidden){
 // `filters` are the list's own fields that a saved view and the address may hold. Search words are never kept.
 const CLIENT_LAST=['client','Client A to Z'];
 export const WORK_LISTS=Object.freeze({
- projects:{what:'projects',start:{view:'current',sort:'client',size:25},filters:['firm_id','service','year','staff_id'],
+ projects:{what:'projects',start:{view:'current',sort:'client',size:25},filters:['firm_id','work','service','year','staff_id'],
   views:[['current','Active and Draft'],['active','Active'],['draft','Draft'],['overdue','Overdue work'],['unassigned','Work nobody holds'],['hold','On hold'],['closed','Closed'],['running','Recurring tasks on'],['paused','Recurring tasks paused'],['schedule_ended','Schedule ended'],['no_schedule','No schedule'],['all','All']],
   sorts:[CLIENT_LAST,['due','Next due first'],['overdue','Most overdue tasks'],['newest','Newest project']]},
  tasks:{what:'tasks',start:{view:'all',sort:'due',size:50},filters:['firm_id','staff_id','service','period','due_before'],

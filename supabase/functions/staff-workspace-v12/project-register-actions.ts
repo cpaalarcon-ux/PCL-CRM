@@ -2,6 +2,7 @@ import {choice,date,fail,text,uuid} from './validation.mjs';
 import {nairobiDate} from './workspace-rules.mjs';
 import {projectNextStep,projectYear} from './project-register-rules.mjs';
 import {workList} from './work-list-rules.mjs';
+import {workGroup} from './work-groups.mjs';
 // Read only. The project register lists every engagement the person may open, whatever its status; the calendar lists open work by its due day.
 // Row access is decided by the database policies on projects and tasks, so both lists follow the same rules as the pages they open.
 const PAGE=25,DAY_CAP=1000,LEADS=['PARTNER','MANAGER','SUPERVISOR'];
@@ -10,7 +11,7 @@ export async function staffTags(tx:any,ids:any[]){const want=[...new Set(ids.fil
 export async function projectRegisterAction(tx:any,a:any,p:any):Promise<any>{
  if(!['project_register','work_calendar'].includes(p.action))return undefined;
  if(![...LEADS,'ASSISTANT'].includes(a.category_code))fail(403,'This list is for Partners, Managers, Supervisors and Assistants.');
- const today=nairobiDate(),firm=p.firm_id?uuid(p.firm_id):null,service=text(p.service||'',40,false);
+ const today=nairobiDate(),firm=p.firm_id?uuid(p.firm_id):null,service=text(p.service||'',40,false),group=p.work?workGroup(text(p.work,40)):null;if(p.work&&!group)fail(400,'Choose a listed area of work.');
  if(p.action==='project_register'){
   // `status` is the request of a page opened before the views came; it names the same lists.
   const old=choice(p.status||'current',['current','Draft','Active','Archived','all']),search=text(p.search||'',120,false),q=workList('projects',p,({Draft:'draft',Active:'active',Archived:'closed'} as any)[old]||old,PAGE),offset=q.offset,person=p.staff_id?uuid(p.staff_id):null;
@@ -24,7 +25,7 @@ export async function projectRegisterAction(tx:any,a:any,p:any):Promise<any>{
     left join lateral (select x.project_id schedule_id,x.frequency,x.starts_on,x.ends_on,x.enabled,x.assigned_to,x.reviewer_id from erp_private.project_schedules x where x.project_id=p.project_id and x.deleted_at is null) s on true
     where p.deleted_at is null and c.deleted_at is null and p.client_hold is null and p.status in ('Draft','Active','Archived')
      and (${person}::uuid is null or ${person}::uuid in (p.owner_staff_id,s.assigned_to,s.reviewer_id))
-     and (${firm}::uuid is null or p.handling_firm_id=${firm}::uuid) and (${service}='' or p.service_code=${service})
+     and (${firm}::uuid is null or p.handling_firm_id=${firm}::uuid) and (${service}='' or p.service_code=${service}) and (${group?tx.array(group.services):null}::text[] is null or p.service_code=any(${group?tx.array(group.services):null}::text[]))
      and (${search}='' or strpos(lower(c.company_name||' '||p.project_name),lower(${search}))>0)
      and (${year}::int is null or c.year_end_month is not null and c.year_end_day is not null
       and coalesce(s.starts_on,p.created_at::date)<=(make_date(${year}::int,c.year_end_month,1)+interval '1 month'-interval '1 day')::date
@@ -52,7 +53,7 @@ export async function projectRegisterAction(tx:any,a:any,p:any):Promise<any>{
   if(q.out){
    const {workListFile,plainDay,kenyaDay,tag}=await import('./work-list-export.ts'),names=await staffTags(tx,items.flatMap((r:any)=>r.has_schedule?[r.assigned_to,r.reviewer_id]:[r.owner_staff_id]));
    return {file:await workListFile(tx,a,'projects',items.map((r:any)=>({...r,state:r.hold_on?'On hold':r.status==='Archived'?'Closed':r.status,year_end:r.financial_year?.ends_on||null,starts_on:plainDay(r.starts_on),ends_on:plainDay(r.ends_on),next_due:kenyaDay(r.next_due),next_step:r.next.text,
-     preparer:tag(names.get(r.has_schedule?r.assigned_to:r.owner_staff_id)),reviewer:r.has_schedule?tag(names.get(r.reviewer_id)):''})),['View: '+q.view.replaceAll('_',' '),year?'Financial year '+year:'',service?'Service: '+service:'',search?'Search: '+search:''])};
+     preparer:tag(names.get(r.has_schedule?r.assigned_to:r.owner_staff_id)),reviewer:r.has_schedule?tag(names.get(r.reviewer_id)):''})),['View: '+q.view.replaceAll('_',' '),year?'Financial year '+year:'',group?'Area of work: '+group.title:'',service?'Service: '+service:'',search?'Search: '+search:''])};
   }
   const services=await tx`select service_code,service_name from erp_private.services order by service_name`;
   return {as_at:new Date().toISOString(),items,total:counts[q.view],counts,view:q.view,sort:q.sort,offset,page_size:q.size,services};

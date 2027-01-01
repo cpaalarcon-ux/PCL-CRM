@@ -6,7 +6,7 @@ import {createStaffSession,watchStaffActivity} from './staff-session.mjs?v=20261
 import {createAttendancePrompt} from './staff-attendance-prompt.mjs?v=1';
 import {pettyCashOnly,PETTY_CASH_PAGE} from './staff-petty-access.mjs?v=1';
 import {topMenuHtml,staffNumberHtml,paintTopMenu,bindTopMenu,closeTopMenu} from './staff-top-menu.mjs';
-import {NESTED_UNDER,nestedLink,WORKSPACE_AREAS,roleCanOpenAreaView,SIDEBAR_SECTIONS,GROUP_COMPLIANCE,AREA_NAMES,moduleLinks,readOpen,writeOpen,toolPageFor,toolPageHash} from './staff-nav.mjs?v=20261211-people-v1&codes=1&tp=1';
+import {workEntries,NESTED_UNDER,nestedLink,WORKSPACE_AREAS,roleCanOpenAreaView,SIDEBAR_SECTIONS,GROUP_COMPLIANCE,AREA_NAMES,moduleLinks,readOpen,writeOpen,toolPageFor,toolPageHash} from './staff-nav.mjs?v=20261211-people-v1&codes=1&tp=1';
 import {clearWorkspaceTiming,recordAreaOpening,recordWorkspaceTiming} from './staff-workspace-timing.mjs?v=20261125-v2';
 
 const $=selector=>document.querySelector(selector);
@@ -179,7 +179,9 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
  function menuSections(areas){
   const {me}=data,canArea=area=>me.allowed_areas.includes(area),open=readOpen(localStorage,me.staff_id);
   const icon=x=>`<span class="side-icon" aria-hidden="true">${x}</span>`,label=x=>`<span class="side-label">${esc(x)}</span>`;
+  const work=new Map(workEntries(me,canArea).map(w=>[w.key,w]));
   const item=key=>{
+   if(work.has(key)){const w=work.get(key);return link(w.href,icon(w.icon)+label(w.title),'side-item');}
    const area=areas.find(a=>a.view===key),group=key===GROUP_COMPLIANCE.key?GROUP_COMPLIANCE:null;
    if(!area&&!group)return '';
    const subs=moduleLinks(me,key,canArea).map(x=>`<button class="side-item side-sub" type="button" data-landing-suite="${x.suite}">${icon('')}${label(x.title)}</button>`);
@@ -194,7 +196,9 @@ export async function mountStaffLanding({send,notice,openFullWorkspace,reportWor
  // Home is the only page here, so no heading is open and the left menu waits (it is still the drawer on a phone).
  function paintTop(areas){
   const {me}=data,canArea=area=>me.allowed_areas.includes(area);
+  const work=new Map(workEntries(me,canArea).map(w=>[w.key,w]));
   const item=key=>{
+   if(work.has(key))return {html:link(work.get(key).href,esc(work.get(key).title),'')};
    if(key===GROUP_COMPLIANCE.key){const first=moduleLinks(me,key,canArea)[0];return first?{html:`<button type="button" data-landing-suite="${first.suite}">${esc(GROUP_COMPLIANCE.title)}</button>`}:null;}
    const area=areas.find(a=>a.view===key);return area?{under:NESTED_UNDER[key],html:link(url('view',key),esc(area.title),'')}:null;
   };
