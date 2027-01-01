@@ -26,9 +26,16 @@ export function ownersView(d,done,{esc}){
  const m=new Map();for(const r of d.rows){const k=r.owner||'',x=m.get(k)||{n:0,done:0,approve:0,late:0};x.n++;if(r.status===done)x.done++;if(r.status==='Only approvals left')x.approve++;x.late+=r.late;m.set(k,x);}
  return `<div class="scroll"><table id="yearOwners"><thead><tr><th>Project owner</th><th>Clients</th><th>${esc(done)}</th><th>Only approvals left</th><th>Late tasks</th></tr></thead><tbody>${[...m].sort((a,b)=>b[1].n-a[1].n).map(([k,x])=>`<tr><td><button type="button" data-year-control="owner" data-value="${esc(k||'-')}">${esc(k||'No owner')}</button></td><td>${x.n}</td><td>${x.done}</td><td>${x.approve}</td><td>${x.late}</td></tr>`).join('')}</tbody></table></div>`;
 }
+// Completion ticks the project for the catch-up grid. Readiness ticks the client itself.
+const tickId=(r,kind)=>kind==='completion'?r.in_grid:r.client_id;
+export const PREPARE_MAX=20;
+const STEP={there:['Already there',''],make:['Will be made',''],made:['Made',''],blocked:['Needs you first','warn'],none:['Nothing to do','']};
+export function prepareView(x,{esc}){
+ return `<p role="status"><b>${x.saved?`${count(x.totals.made,'draft')} made`:`${count(x.totals.make,'draft')} can be made`}</b>, ${x.totals.there} already there, ${x.totals.blocked} that need something first.</p>${x.rows.map(r=>`<h3>${esc(r.client_name)}</h3><div class="scroll"><table><tbody>${r.steps.map(s=>`<tr><td>${esc(s.label)}</td><td><span class="badge ${STEP[s.state][1]}">${STEP[s.state][0]}</span></td><td>${esc(s.text)}</td></tr>`).join('')}</tbody></table></div>`).join('')}`;
+}
 export function listView(d,rows,kind,ticked,{esc}){
  if(!rows.length)return '<p class="muted" id="yearList">No client fits this choice.</p>';
- return `<div class="scroll"><table class="cu-grid" id="yearList"><thead><tr><th>Client</th><th>Status and next step</th>${d.stages.map(s=>`<th>${esc(s.label)}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr><td>${kind==='completion'&&r.in_grid?`<label class="check"><input type="checkbox" data-year-tick="${esc(r.in_grid)}"${ticked.has(r.in_grid)?' checked':''}> <b>${esc(r.client_name)}</b></label>`:`<b>${esc(r.client_name)}</b>`}<small>${[r.owner&&`Owner ${r.owner}`,r.preparer&&`Preparer ${r.preparer}`].filter(Boolean).map(esc).join('<br>')||'No owner'}</small>${r.late?`<small class="error">${esc(count(r.late,'late task'))}</small>`:''}</td><td><b>${esc(r.status)}</b>${r.next?`<small>${esc(r.next.text)}</small><small>${esc(r.next.who)}</small>`:''}</td>${d.stages.map(s=>{const c=r.cells[s.key];return `<td${c.note?.length>40?' class="wide"':''}><button type="button" class="cu-cell" ${target(kind,s.key,r,esc)} aria-label="${esc(`${r.client_name}, ${s.label}: ${c.state}${c.note?', '+c.note:''}`)}"><span class="mw-state ${TONE[c.kind]}">${esc(c.state)}</span></button>${c.note?`<small>${esc(c.note)}</small>`:''}</td>`;}).join('')}</tr>`).join('')}</tbody></table></div>`;
+ return `<div class="scroll"><table class="cu-grid" id="yearList"><thead><tr><th>Client</th><th>Status and next step</th>${d.stages.map(s=>`<th>${esc(s.label)}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr><td>${tickId(r,kind)?`<label class="check"><input type="checkbox" data-year-tick="${esc(tickId(r,kind))}"${ticked.has(tickId(r,kind))?' checked':''}> <b>${esc(r.client_name)}</b></label>`:`<b>${esc(r.client_name)}</b>`}<small>${[r.owner&&`Owner ${r.owner}`,r.preparer&&`Preparer ${r.preparer}`].filter(Boolean).map(esc).join('<br>')||'No owner'}</small>${r.late?`<small class="error">${esc(count(r.late,'late task'))}</small>`:''}</td><td><b>${esc(r.status)}</b>${r.next?`<small>${esc(r.next.text)}</small><small>${esc(r.next.who)}</small>`:''}</td>${d.stages.map(s=>{const c=r.cells[s.key];return `<td${c.note?.length>40?' class="wide"':''}><button type="button" class="cu-cell" ${target(kind,s.key,r,esc)} aria-label="${esc(`${r.client_name}, ${s.label}: ${c.state}${c.note?', '+c.note:''}`)}"><span class="mw-state ${TONE[c.kind]}">${esc(c.state)}</span></button>${c.note?`<small>${esc(c.note)}</small>`:''}</td>`;}).join('')}</tr>`).join('')}</tbody></table></div>`;
 }
 export function createYearControlUI(ctx){
  const {esc,modal,request,notice,openCatchUp,firm=()=>'',document:doc=globalThis.document}=ctx,page=ctx.page||windowPages(modal),PAGE={completion:'year-completion',readiness:'year-readiness'};
@@ -37,9 +44,10 @@ export function createYearControlUI(ctx){
  const nowYear=()=>new Date(Date.now()+3*3600000).getUTCFullYear();
  // Until June the year to complete is the one that just ended.
  const usual=k=>{const now=new Date(Date.now()+3*3600000),done=Math.max(2026,now.getUTCMonth()<6?nowYear()-1:nowYear());return k==='completion'?done:done+1;};
+ const prepareLabel=()=>`Prepare ${d.year} for the ticked clients (${ticked.size})`;
  const shown=()=>d.rows.filter(r=>fits(r,f));
  const people=k=>{const names=[...new Set(d.rows.map(r=>r[k]||''))].sort();return names.map(x=>`<option value="${esc(x||'-')}"${f[k]===(x||'-')?' selected':''}>${esc(x||'Nobody')}</option>`).join('');};
- const listHtml=()=>{const rows=shown(),stage=d.stages.find(s=>s.key===f.stage);return `<div class="actions"><p role="status"><b>${count(rows.length,'client')}</b>${stage?`: ${esc(stage.label)}, ${KINDS.find(x=>x[0]===f.kind)[1].toLowerCase()}`:''}</p>${Object.values(f).some(Boolean)?'<button type="button" data-year-control="clear">Show all clients</button>':''}${kind==='completion'?`<button type="button" data-year-control="tick">Tick all shown</button>${ticked.size?'<button type="button" data-year-control="untick">Untick all</button>':''}<button type="button" class="primary" data-year-control="catchup"${ticked.size?'':' disabled'}>Catch up the ticked clients (${ticked.size})</button>`:''}</div>${listView(d,rows,kind,ticked,{esc})}`;};
+ const listHtml=()=>{const rows=shown(),stage=d.stages.find(s=>s.key===f.stage);return `<div class="actions"><p role="status"><b>${count(rows.length,'client')}</b>${stage?`: ${esc(stage.label)}, ${KINDS.find(x=>x[0]===f.kind)[1].toLowerCase()}`:''}</p>${Object.values(f).some(Boolean)?'<button type="button" data-year-control="clear">Show all clients</button>':''}${kind==='completion'?`<button type="button" data-year-control="tick">Tick all shown</button>${ticked.size?'<button type="button" data-year-control="untick">Untick all</button>':''}<button type="button" class="primary" data-year-control="catchup"${ticked.size?'':' disabled'}>Catch up the ticked clients (${ticked.size})</button>`:`<button type="button" data-year-control="tick">Tick the first ${PREPARE_MAX} shown</button>${ticked.size?'<button type="button" data-year-control="untick">Untick all</button>':''}<button type="button" class="primary" data-year-control="prepare"${ticked.size?'':' disabled'}>${prepareLabel()}</button>`}</div>${listView(d,rows,kind,ticked,{esc})}`;};
  const html=()=>`<div class="actions"><label>Year<select data-year-pick="year">${Array.from({length:d.last-2025},(_,i)=>2026+i).filter(y=>kind==='completion'||y>2026||d.last===2026).map(y=>`<option${y===d.year?' selected':''}>${y}</option>`).join('')}</select></label><button type="button" data-year-control="${kind==='completion'?'readiness':'completion'}">${kind==='completion'?`Open ${d.year+1} readiness`:`Open ${d.year-1} completion`}</button></div>
   ${d.rates.length?`<p class="page-alert wait" role="status">Tax rates of January ${d.year} that are not approved yet: ${d.rates.map(esc).join(', ')}. A Partner or Tax Lead who did not prepare them approves them in Settings.</p>`:''}
   <div class="wk-switch" role="group" aria-label="Status">${STATUS[kind].map(s=>`<button type="button" class="chip${f.status===s?' on':''}" data-year-control="status" data-value="${esc(s)}" aria-pressed="${f.status===s}">${esc(s)} <span class="n">${d.totals.statuses[s]||0}</span></button>`).join('')}</div>
@@ -48,7 +56,7 @@ export function createYearControlUI(ctx){
   <div id="yearClients">${listHtml()}</div>`;
  function paint(){body=page.draw(PAGE[kind],'',`${d.year} ${kind}`,html(),{help:HELP[kind],moreHtml:'<button type="button" data-year-control="export">Download as Excel</button>'});wire();}
  const list=()=>{const box=body?.querySelector('#yearClients');if(box){box.innerHTML=listHtml();wireList();}};
- function wireList(){body?.querySelectorAll('[data-year-tick]').forEach(c=>c.onchange=()=>{ticked[c.checked?'add':'delete'](c.dataset.yearTick);const b=body.querySelector('.primary[data-year-control="catchup"]');if(b){b.disabled=!ticked.size;b.textContent=`Catch up the ticked clients (${ticked.size})`;}});}
+ function wireList(){body?.querySelectorAll('[data-year-tick]').forEach(c=>c.onchange=()=>{ticked[c.checked?'add':'delete'](c.dataset.yearTick);const b=body.querySelector('.primary[data-year-control="catchup"],.primary[data-year-control="prepare"]');if(b){b.disabled=!ticked.size;b.textContent=kind==='completion'?`Catch up the ticked clients (${ticked.size})`:prepareLabel();}});}
  function wire(){
   if(!body)return;wireList();
   const find=body.querySelector('[data-year-find]');if(find)find.oninput=()=>{f.search=find.value.trim().toLowerCase();list();};
@@ -56,6 +64,12 @@ export function createYearControlUI(ctx){
  }
  async function load(){const n=++asked,k=kind,r=await request({action:k==='completion'?'work_year_completion':'work_year_readiness',year:years[k]||usual(k),firm_id:firm()||null});if(n!==asked)return;d=r;paint();}
  async function open(k){if(!await page.open(PAGE[k]))return;if(k!==kind||!d){d=null;f=fresh();ticked=new Set();}kind=k;await load();}
+ // The preview runs the same steps as the saving and changes nothing. Only drafts are made.
+ async function prepare(){
+  if(ticked.size>PREPARE_MAX){notice(`Tick up to ${PREPARE_MAX} clients at a time.`,true);return;}
+  const ask={year:d.year,client_ids:[...ticked]},x=await request({action:'work_year_prepare_read',...ask}),title=`Prepare ${d.year}`;
+  modal(title,prepareView(x,{esc})+(x.totals.make?`<form id="editForm"><p class="info full">Only drafts are made, and nothing is made twice. Another Manager or Partner approves the charts and mappings. Opening balances, activation and posting stay separate.</p><div class="actions full"><button type="submit" class="primary">Make ${count(x.totals.make,'draft')}</button></div></form>`:''),x.totals.make?()=>request({action:'work_year_prepare',...ask,confirm:true}):null,async r=>{ticked=new Set();await load();modal(title,prepareView(r,{esc}),null,null,{refreshWorkspace:false});},{refreshWorkspace:false,successMessage:'Drafts made.'});
+ }
  function save(r){const bytes=Uint8Array.from(atob(r.base64),c=>c.charCodeAt(0)),url=URL.createObjectURL(new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})),a=doc.createElement('a');a.href=url;a.download=r.filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
  doc?.addEventListener('click',async ev=>{const b=ev.target.closest?.('[data-year-control]');if(!b||b.disabled)return;const act=b.dataset.yearControl,v=b.dataset.value||'';
   if(!['completion','readiness'].includes(act)&&!d)return;
@@ -64,7 +78,8 @@ export function createYearControlUI(ctx){
    if(act==='completion'||act==='readiness'){if(d&&kind!==act)years[act]=d.year+(act==='readiness'?1:-1);await open(act);}
    else if(act==='export')save(await request({action:kind==='completion'?'work_year_completion':'work_year_readiness',year:d.year,firm_id:firm()||null,export:true}));
    else if(act==='catchup')await openCatchUp(d.year,b.dataset.id?[b.dataset.id]:[...ticked],v);
-   else if(act==='tick'){for(const r of shown())if(r.in_grid)ticked.add(r.in_grid);list();}
+   else if(act==='prepare')await prepare();
+   else if(act==='tick'){for(const r of shown()){const x=tickId(r,kind);if(x&&(kind==='completion'||ticked.size<PREPARE_MAX))ticked.add(x);}list();}
    else if(act==='untick'){ticked=new Set();list();}
    else{
     if(act==='clear')f=fresh();else if(act==='status')f.status=f.status===v?'':v;else if(act==='owner')f.owner=f.owner===v?'':v;
