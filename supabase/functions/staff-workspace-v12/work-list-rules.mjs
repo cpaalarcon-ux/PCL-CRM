@@ -11,11 +11,12 @@ export const WORK_VIEWS=Object.freeze({
  contacts:['all','client','lead','third','review','archived'],
  leads:['all','due','week','none','hot'],
  accounts:['all','owing','overdue','credit'],
+ collections:['overdue','reminder_ready','promise_missed','disputed','action_due','no_collector','all'],
  vat_cases:['mine','all','to_check','agent','evidence','approved'],
 });
 export const WORK_SORTS=Object.freeze({
  projects:['client','due','overdue','newest'],tasks:['due','client','newest'],stage:['waiting','due','client'],escalations:['answer','newest','client'],clients:['name','deadline','projects','overdue'],kra:['deadline','newest','client'],
- contacts:['client','person','check'],leads:['newest','followup','client'],accounts:['owed','overdue','credit','client'],vat_cases:['deadline','amount','client'],
+ contacts:['client','person','check'],leads:['newest','followup','client'],accounts:['owed','overdue','credit','client'],vat_cases:['deadline','amount','client'],collections:['overdue','oldest','action','client'],
 });
 export const WORK_SIZES=Object.freeze([25,50,100]),WORK_EXPORT_LIMIT=20000;
 // The first sort of each list is the order it always had.

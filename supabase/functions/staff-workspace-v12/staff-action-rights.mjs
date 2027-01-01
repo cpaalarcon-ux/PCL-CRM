@@ -179,7 +179,7 @@ export function rightsForRequest(p,area){
   if(family)r=byCode.get(key(family[0],operationOf(action)));
  }
  if(r&&String(action).startsWith('client_setup_evidence_'))return [...new Set([r.view,r.code,'clientsetup.view','kycfile.view','compliance.view',...(action==='client_setup_evidence_record'?['clientsetup.review']:[])])];
- const file=p?.export===true?{billing_client_accounts:'billingreport.export',vat_case_queue:'vatrecon.export'}[action]:null;
+ const file=p?.export===true?{billing_client_accounts:'billingreport.export',billing_collections:'billingreport.export',vat_case_queue:'vatrecon.export'}[action]:null;
  return r?[...new Set([r.view,r.code,...(file?[file]:[]),...(['payment_add','advance_apply','billing_receipt_add','billing_receipt_options','billing_withholding_add'].includes(action)?['invoice.view']:action==='fee_schedule_generate_due'?['invoice.view','invoice.create']:[])])]:[];
 }
 export const canUseAction=(restricted,p,area)=>rightsForRequest(p,area).every(code=>!restricted?.includes(code));
