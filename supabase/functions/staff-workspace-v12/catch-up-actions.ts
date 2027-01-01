@@ -47,7 +47,7 @@ export async function catchUpAction(tx:any,a:any,p:any,off:string[]=[]):Promise<
  return {ok:true,year,today:now,me,...await grid(tx,year,from,to,now)};
 }
 
-async function grid(tx:any,year:string,from:string,to:string,now:string){
+export async function grid(tx:any,year:string,from:string,to:string,now:string){
  // One engagement per client: the one that holds the ledger of the year, otherwise the one that carries its monthly work or its tax.
  // Most clients loaded for the year still have a Draft engagement, so a Draft one counts here as well.
  const clients=await tx`select * from (select distinct on(j.client_id) j.project_id,j.client_id,c.company_name client_name,l.period_id is not null has_year,l.status year_status

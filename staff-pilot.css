@@ -1189,3 +1189,7 @@ html[data-test-site] :is(.top-brand,.brand,.sidebar-brand strong)::after{content
 @media(min-width:1000px){.list-rows .scroll{overflow:visible}.list-rows table:not(.rv-cards):not(.rv-kanban) thead th{position:sticky;top:0;z-index:1}}
 @media(max-width:600px){.list-filters>label{flex:1 1 45%}}
 @media print{.list-views,.list-filters,.list-active,.list-pages,.finance-area .filters{display:none!important}}
+/* 2026 completion and 2027 readiness registers */
+#toolPage .actions:has([data-year-control]){align-items:flex-end;margin:12px 0}#toolPage .actions:has([data-year-control]) p{margin:0 auto 0 0}#yearStages td,#yearOwners td{padding-top:6px;padding-bottom:6px;vertical-align:middle}#yearStages button,#yearOwners button{min-height:30px;min-width:38px;padding:4px 10px}#yearStages button[aria-pressed=true]{background:var(--green);color:#fff}
+.year-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;align-items:end;margin:10px 0}.year-filters label{margin:0}.year-filters .check{display:flex;align-items:center;gap:8px;min-height:40px}#yearList th:nth-child(2),#yearList td:nth-child(2){min-width:190px;padding-right:12px}#toolPage details:has(#yearOwners){margin:12px 0}#yearList td{vertical-align:top}#toolPage .actions label:has([data-year-pick=year]){margin:0}
+#yearList td:has(small){min-width:96px}#yearList td.wide{min-width:210px;padding-right:10px}

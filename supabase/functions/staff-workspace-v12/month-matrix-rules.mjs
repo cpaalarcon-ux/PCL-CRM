@@ -1,5 +1,5 @@
 // The approval matrix: what one client's month looks like, from the records only. "Ready" means a different reviewer can look at it; nothing is approved here.
-const BLOCKS=['Line not mapped','VAT not confirmed','Stock valuation','Credit note waiting','Duplicate waiting'];
+export const BLOCKS=['Line not mapped','VAT not confirmed','Stock valuation','Credit note waiting','Duplicate waiting'];
 const summary=(list,declared)=>{
  const has=s=>(list||[]).includes(s);
  if(has('Returned'))return {state:'Returned for correction',ok:false};
