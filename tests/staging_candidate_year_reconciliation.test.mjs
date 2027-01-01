@@ -25,11 +25,11 @@ test('the shared deployment runs only targeted critical checks; optional hosted 
  assert.match(workflow,/PCL_IDENTITY_ONLY: '1'/);
  assert.match(manual,/workflow_dispatch:/);
  assert.match(manual,/refs\/heads\/uat\/staging-candidate/);
- // The owner authorised one 2036 save for the reviewer list change. It is allowed once, only on the
- // published CI candidate, only while 2036 is absent, and never without a fresh identity check.
+ // The owner authorised one 2037 save for closing 2026 and opening 2027. It is allowed once, only on the
+ // published CI candidate, only while 2037 is absent, and never without a fresh identity check.
  assert.equal(role.match(/writeAuthorized=true/g).length,1);
  assert.equal(role.match(/#editorSave'\)\.click/g).length,1);
- assert.match(role,/starts:'2036-01-01',ends:'2036-12-31'/);
+ assert.match(role,/starts:'2037-01-01',ends:'2037-12-31'/);
  const saved=role.indexOf('if(existing.length){'),write=role.indexOf('writeAuthorized=true');
  assert.ok(saved>0&&saved<write);
  assert.match(role.slice(saved,write),/no repeated write[\s\S]*return;[\s\S]*if\(isolated\|\|!candidateRequired\|\|process\.env\.GITHUB_ACTIONS!=='true'\)throw[\s\S]*await requirePublishedCandidate\(\);/);

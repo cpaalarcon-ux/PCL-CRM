@@ -39,7 +39,7 @@ if(!matched)throw Error('Staging identity is not the exact CI checkout; role ver
 console.log(isolated?'Exact isolated backend checked; local build is not published Pages evidence.':'PASS published staging HTML, frontend manifest and backend match the exact candidate.');
 // Check every UAT login before the long browser suite. No record mutation and
 // no credentials, identities or response bodies are written to CI logs.
-let reportRead=null;
+let reportRead=null,gatesRead=null;
 for(const role of roles){
  const post=async(payload,token,ms=20000)=>{
   // Same region pin as the staff app (staff-pilot.mjs), so timings match what staff see instead of a far-away runner.
@@ -57,7 +57,7 @@ for(const role of roles){
    throw Error('UAT role or scope mismatch');
   if(criticalOnly){
    const denied=[{action:'workspace_record',kind:'document',record_id:'00000000-0000-4000-8000-000000000000'}];
-   if(role==='INTERN')denied.push({action:'tax_calendar_read',month:'2026-12'},{action:'vat_recon_firm'},{action:'vat_case_queue'},{action:'tax_ledger_read',client_id:'00000000-0000-4000-8000-000000000000'},...(reportRead?[reportRead]:[]));
+   if(role==='INTERN')denied.push({action:'tax_calendar_read',month:'2026-12'},{action:'vat_recon_firm'},{action:'vat_case_queue'},{action:'tax_ledger_read',client_id:'00000000-0000-4000-8000-000000000000'},...(reportRead?[reportRead]:[]),...(gatesRead?[gatesRead]:[]),{action:'document_index_suggest',document_ids:['00000000-0000-4000-8000-000000000000']},{action:'v3_activities_stock_dates_read',client_id:'00000000-0000-4000-8000-000000000000'});
    // Approval evidence register. Every reference below is made up, so a leader's full-size preview must be refused
    // because the records do not exist (403), not because of its size (413). A preview never saves anything.
    const fakeId=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
@@ -89,6 +89,8 @@ for(const role of roles){
     if(register.year!==year||!Array.isArray(register.rows)||!register.rows.length||register.totals?.stages?.length!==register.stages.length||register.rows.some(r=>register.stages.some(s=>!r.cells?.[s.key]?.state)))throw Error('Year register response invalid');
     console.log('PASS '+role+': '+action+' read on staging ('+register.rows.length+' clients) in '+(Date.now()-at)+' ms');
    }
+   // Preparing the next year: a preview saves nothing. It is for Managers and Partners.
+   if(!['PARTNER','MANAGER'].includes(role))denied.push({action:'work_year_prepare_read',year:2027,client_ids:['00000000-0000-4000-8000-000000000000']});
    for(const payload of denied){
     const r=await fetch(api,{method:'POST',headers:{'Content-Type':'application/json',apikey:key,Origin:origin,Authorization:'Bearer '+login.access_token,'x-erp-activity-age-ms':'0'},body:JSON.stringify(payload),signal:AbortSignal.timeout(20000)});
     if(![403,404].includes(r.status))throw Error('Restricted read did not fail closed');
@@ -109,6 +111,27 @@ for(const role of roles){
      const vat=await post({action:'vat_recon_read',client_id:clientId,year:new Date().getUTCFullYear()},login.access_token);
      if(vat.client?.client_id!==clientId||!Array.isArray(vat.findings)||vat.months.some(m=>m.covered&&!m.filed)||(!vat.rule_approved&&vat.totals.available!==0))throw Error('VAT reconciliation response invalid');
      console.log('PASS '+role+': VAT reconciliation read on staging ('+vat.months.length+' months, '+vat.finding_count+' findings).');
+     // Closing 2026, preparing 2027, stock dates and the document register. Reads and previews only: no year is closed, and nothing is drafted or saved.
+     const check=(ok,name)=>{if(!ok){console.error('FAIL '+role+': '+name);throw Error(name);}};
+     const step=async(name,payload,ms=30000)=>{const at=Date.now();try{return [await post(payload,login.access_token,ms),Date.now()-at];}catch{console.error('FAIL '+role+': '+name+' was refused or took too long ('+(Date.now()-at)+' ms)');throw Error(name);}};
+     const y2026=ledger.periods.find(p=>String(p.ends_on).slice(0,4)==='2026');check(y2026,'the fictional project has no 2026 accounting year');
+     gatesRead={action:'ledger_year_gates_read',project_id:projectId,period_id:y2026.period_id};
+     const [gates,gatesMs]=await step('closing checks',gatesRead,90000);
+     check(gates.gates?.length===6&&gates.gates.every(g=>g.checks?.length)&&Array.isArray(gates.closures)&&(role==='ASSISTANT'?!gates.can.ask&&!gates.can.decide:true)&&(role==='PARTNER'||!gates.can.reopen),'closing checks response invalid');
+     const [dates]=await step('stock dates',{action:'v3_activities_stock_dates_read',client_id:clientId});
+     check(dates.client?.client_id===clientId&&Array.isArray(dates.policies),'stock dates response invalid');
+     const [projectTax]=await step('tax area of a project',{action:'tax_area_read',client_id:clientId,pane:'Notices',page:0,project_id:projectId});
+     check(!ledger.project_year||String(projectTax.financial_year?.ends_on).slice(0,4)===String(ledger.project_year),'the tax area opens another year than the project');
+     let prepareMs=null;
+     if(['PARTNER','MANAGER'].includes(role)){
+      const [next,ms]=await step('preview of preparing 2027',{action:'work_year_prepare_read',year:2027,client_ids:[clientId]},60000);prepareMs=ms;
+      check(next.saved===false&&next.rows?.length===1&&next.rows[0].steps.length>0&&next.totals.made===0,'preview of preparing 2027 invalid');
+     }
+     const register=async(index,query='')=>(await step('document register',{action:'workspace_section',section:'document_register',page:0,kind:'Evidence',client_id:clientId,query,...(index?{index}:{})}))[0];
+     const every=await register(null),none=await register({state:'none'}),year=await register({month:'2026'}),conflict=await register({state:'conflict'});
+     check([every,none,year,conflict].every(r=>Number.isInteger(r.document_page?.total)&&r.core.documents.every(x=>x.client_id===clientId))&&[none,year,conflict].every(r=>r.document_page.total<=every.document_page.total),'document register filters invalid');
+     if(every.core.documents.length){const [hint]=await step('document suggestion',{action:'document_index_suggest',document_ids:[every.core.documents[0].document_id]});check(hint.items?.length===1&&hint.types?.length,'document suggestion invalid');}
+     console.log('PASS '+role+': closing checks of 2026 in '+gatesMs+' ms'+(prepareMs===null?'':', preview of 2027 in '+prepareMs+' ms')+', stock dates, project tax year and document register ('+every.document_page.total+' documents) read on staging.');
      // Monthly tax ledger: read only. Nothing is recorded or signed off.
      const taxLedger=await post({action:'tax_ledger_read',client_id:clientId,year:new Date().getUTCFullYear()},login.access_token);
      if(taxLedger.client_id!==clientId||!Array.isArray(taxLedger.periods)||taxLedger.can_sign!==['PARTNER','MANAGER'].includes(role)||taxLedger.periods.some(p=>p.approved&&!Number.isFinite(p.balance)))throw Error('Tax ledger response invalid');
@@ -170,16 +193,14 @@ function failedColdTrace(role,view,ms,started,entries){
  console.log('PERF FAILED PATH '+JSON.stringify({role,view,ms,limit:performanceLimit(role,'cold',view),started_utc:new Date(started).toISOString(),records}));
 }
 
-// The authorised 2030 to 2035 writes already exist. On 30 December 2026 the owner authorised exactly one
-// additional fictional year for the reviewer list change (staff number instead of category), because it
-// changes a save-critical file (staff-ledger.mjs). That is 2036 on this dedicated fictional staging client.
+// The authorised 2030 to 2036 writes already exist. On 1 January 2027 the owner authorised exactly one
+// additional fictional year for closing 2026 and opening 2027, because it changes two save-critical files
+// (staff-ledger.mjs and ledger-actions.ts). That is 2037 on this dedicated fictional staging client.
 // Never retry a write automatically or create any other year. Once saved, future runs are read-only.
-const yearFixture={clientId:'f1c4538f-f94f-4834-86e2-223ad034082d',projectId:'5de54ecc-7972-40d4-8ab9-1de0b5b950f1',name:'UAT Fictional Mlima Hardware Limited',starts:'2036-01-01',ends:'2036-12-31'};
-// Populate only from the actual, independently verified 2036 staging browser save.
-// The 2030 to 2035 timings are not evidence for the changed accounting page.
-// The authorised one-time 2036 save, observed in CI run 52847238500 (job 163596588037, 738 ms,
-// one write, independent read-back). Source hashes are checked again on every run.
-const recordedYearSaveEvidence={"ms":738,"commit":"c9d4e2195b24627eb0aa8d79eca8fc3fc4b8cd92","writes":1,"readback":true,"run":"52847238500","blobs":{"staff-client-year-save-flow.mjs":"8a60727eaf1f9ad2dea1fe3358de5489b5792715","staff-ledger.mjs":"e50d15f3fccdba133946d44690433b7973faf800","supabase/functions/staff-workspace-v12/ledger-actions.ts":"90b92c66b6b42f980117acde8650e1a548a4aec4"},"modalSha256":"eff8b481e869ea4bc7b79f987c906b79c3043ab0d60c4ed0d78f0c90276cfd9f","job":"163596588037"};
+const yearFixture={clientId:'f1c4538f-f94f-4834-86e2-223ad034082d',projectId:'5de54ecc-7972-40d4-8ab9-1de0b5b950f1',name:'UAT Fictional Mlima Hardware Limited',starts:'2037-01-01',ends:'2037-12-31'};
+// Populate only from the actual, independently verified 2037 staging browser save.
+// The 2030 to 2036 timings are not evidence for the changed accounting page and server code.
+const recordedYearSaveEvidence=null;
 const runtimeEvidenceFile=process.env.GITHUB_ACTIONS==='true'&&process.env.RUNNER_TEMP&&process.env.PCL_YEAR_EVIDENCE_FILE===path.join(process.env.RUNNER_TEMP,'pcl-uat-year-evidence.json')?process.env.PCL_YEAR_EVIDENCE_FILE:null;
 const upstreamEvidenceFile=process.env.GITHUB_ACTIONS==='true'&&process.env.RUNNER_TEMP&&process.env.PCL_YEAR_UPSTREAM_FILE===path.join(process.env.RUNNER_TEMP,'pcl-upstream-year-proof','pcl-uat-year-evidence.json')?process.env.PCL_YEAR_UPSTREAM_FILE:null;
 let yearSaveEvidence=recordedYearSaveEvidence;
@@ -262,14 +283,14 @@ async function measureFictionalYearSave(){
     await page.locator('[data-ledger="open"][data-id="'+fixture.projectId+'"]').click();
     const before=await (await periods).json();
     if(!Array.isArray(before.periods)||!before.periods.length||before.periods.some(p=>p.client_id!==fixture.clientId||p.project_id!==fixture.projectId))throw Error('Unexpected financial-year scope');
-    for(const year of [2026,2027,2028,2029,2030,2031,2032,2033,2034,2035]){
+    for(const year of [2026,2027,2028,2029,2030,2031,2032,2033,2034,2035,2036]){
       const start=year+'-01-01',end=year+'-12-31';
       if(before.periods.filter(p=>String(p.starts_on).slice(0,10)===start&&String(p.ends_on).slice(0,10)===end).length!==1)throw Error('Fictional financial year missing or duplicated');
     }
     const existing=before.periods.filter(overlaps);
-    if(existing.length>1||existing.some(p=>String(p.starts_on).slice(0,10)!==fixture.starts||String(p.ends_on).slice(0,10)!==fixture.ends))throw Error('2036 overlap or incorrect dates');
+    if(existing.length>1||existing.some(p=>String(p.starts_on).slice(0,10)!==fixture.starts||String(p.ends_on).slice(0,10)!==fixture.ends))throw Error('2037 overlap or incorrect dates');
     const latest=String(before.client?.latest_client_period_end).slice(0,10);
-    if(latest!==(existing.length?fixture.ends:'2035-12-31'))throw Error('Unexpected latest fictional year');
+    if(latest!==(existing.length?fixture.ends:'2036-12-31'))throw Error('Unexpected latest fictional year');
     const chronological=before.periods.slice().sort((a,b)=>String(a.starts_on).localeCompare(String(b.starts_on)));
     if(chronological.some((p,i)=>i>0&&String(p.starts_on).slice(0,10)<=String(chronological[i-1].ends_on).slice(0,10)))throw Error('Overlapping accounting years');
     console.log('PASS existing fictional years read back exactly once with zero overlaps.');
@@ -283,19 +304,19 @@ async function measureFictionalYearSave(){
     phase='verify automatically suggested future year';
     await page.locator('#editor[open] #editForm [name="starts_on"]').waitFor({timeout:60000});
     await page.locator('#editor[open] #editForm [name="ends_on"]').waitFor({timeout:60000});
-    const next=existing.length?2037:2036;
+    const next=existing.length?2038:2037;
     const suggestedStart=await page.locator('#editForm [name="starts_on"]').inputValue(),suggestedEnd=await page.locator('#editForm [name="ends_on"]').inputValue();
     if(suggestedStart!==next+'-01-01'||suggestedEnd!==next+'-12-31'||writes)throw Error('Automatic next financial year suggestion is incorrect');
     console.log('PASS automatically suggested next fictional year '+next+'; no write yet.');
     if(existing.length){
-      phase='verify prior independent 2036 save evidence';
-      if(!verifiedHistoricalYearSave())throw Error('2036 already exists; require verified evidence from its original save, never repeat it');
+      phase='verify prior independent 2037 save evidence';
+      if(!verifiedHistoricalYearSave())throw Error('2037 already exists; require verified evidence from its original save, never repeat it');
       saveMeasured=true;
       if(runtimeEvidenceFile&&!fs.existsSync(runtimeEvidenceFile))fs.writeFileSync(runtimeEvidenceFile,JSON.stringify(yearSaveEvidence),{flag:'wx',mode:0o600});
       console.log('PASS prior one-time staging save '+yearSaveEvidence.ms+'ms (verified run '+(yearSaveEvidence.run||yearSaveEvidence.job)+'); unchanged save-critical code, exact independent current read-back; no repeated write.');
       return;
     }
-    phase='one-time authorised 2036 save';
+    phase='one-time authorised 2037 save';
     if(isolated||!candidateRequired||process.env.GITHUB_ACTIONS!=='true')throw Error('New year write requires the exact published CI staging candidate');
     await requirePublishedCandidate();
     await requireBrowserIdentity(page);

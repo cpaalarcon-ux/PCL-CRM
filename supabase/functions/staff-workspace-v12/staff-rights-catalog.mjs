@@ -23,6 +23,8 @@ export const STAFF_RIGHTS=Object.freeze([
  {code:'stock.setup',area:'clients',group:'Stock',label:'Set the stock policy for a client',roles:['PARTNER','MANAGER'],actions:['v3_stock_policy_add']},
  {code:'stock.prepare',area:'clients',group:'Stock',label:'Prepare and submit stock counts and valuations',roles:['PARTNER','MANAGER','SUPERVISOR','ASSISTANT'],actions:['v3_stock_create','v3_stock_create_vat','v3_stock_save','v3_stock_submit']},
  {code:'stock.review',area:'clients',group:'Stock',label:'Review stock counts and valuations',roles:['PARTNER','MANAGER','SUPERVISOR'],actions:['v3_stock_review']},
+ {code:'year.close',area:'projects',group:'Accounting work',label:'Approve the closing of a client financial year',roles:['PARTNER','MANAGER'],actions:['ledger_year_gates_review']},
+ {code:'year.reopen',area:'projects',group:'Accounting work',label:'Reopen a closed financial year',roles:['PARTNER'],actions:['ledger_year_reopen']},
  {code:'project.propose',area:'projects',group:'Projects',label:'Propose or draft a project for a client (a Manager or Partner activates it)',roles:['PARTNER','MANAGER','SUPERVISOR'],actions:['project_save','schedule_preview','schedule_config_preview']},
  {code:'project.team',area:'projects',group:'Projects',label:'See a project team and add or remove its members',roles:['PARTNER','MANAGER','SUPERVISOR'],actions:['project_team','project_team_add','project_team_remove']},
  {code:'project.activate',area:'projects',group:'Projects',label:'Activate a project and release its tasks',roles:['PARTNER','MANAGER'],actions:['engagement_save_activate','engagement_activate']},

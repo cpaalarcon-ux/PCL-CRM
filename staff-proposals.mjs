@@ -1,7 +1,7 @@
 // Propose-and-approve for client onboarding. An Assistant or Supervisor's entry waits here. For an Assistant's entry a Supervisor, Manager or
 // Partner checks it first; then a Manager or Partner who is neither the proposer nor the checker approves it. The server and the database
 // enforce the same rules; this file only shows the queue and the buttons.
-import {impactHtml} from './staff-activity-dates.mjs?v=1';
+import {impactHtml} from './staff-activity-dates.mjs?v=2';
 import {canUseAction} from './staff-action-rights.mjs?v=20261119-2906&pf=1&kl=1&tp=1';
 import {assistantEntryOpen} from './staff-policies.mjs?v=20261109-dr-v1&groups=1';
 import {legalStructureFields,structureRows} from './staff-legal-structure.mjs?v=20261110-taxrole-v3&subopt=20261130-v2';
@@ -25,20 +25,21 @@ export function addClientButton(data,part='all'){
 export const PROPOSAL_HELP='Your entry is saved as a proposal and nothing on the client record changes yet. Every proposal is checked by a Supervisor, Manager or Partner other than the person who proposed it; a Manager or Partner who neither prepared nor checked it then approves it. Each step needs a note of at least 10 characters.';
 export const KYC_HELP='The file is stored where only Managers and Partners can open it. It becomes KYC evidence only after a Supervisor, Manager or Partner checks it and a different Manager or Partner approves it. The client must already have a saved KYC profile.';
 const OPEN=['Proposed','Checked'];
+const DATE_CORRECTIONS=['activity_date_correct','stock_date_correct'];
 export function proposalActions(p,me){
  const open=OPEN.includes(p.status),mine=p.proposed_by===me.staff_id,out=[];
  if(!open)return out;
  const lead=['PARTNER','MANAGER'].includes(me.category_code),checker=['SUPERVISOR','MANAGER','PARTNER'].includes(me.category_code);
  if(mine)out.push('withdraw');
  if(!mine&&checker&&p.status==='Proposed')out.push('check');
- if(!mine&&lead&&p.checked_by!==me.staff_id&&p.status==='Checked'&&(p.action!=='activity_date_correct'||!p.payload?.impact?.needs_partner||me.category_code==='PARTNER'))out.push('approve');
+ if(!mine&&lead&&p.checked_by!==me.staff_id&&p.status==='Checked'&&(!DATE_CORRECTIONS.includes(p.action)||!p.payload?.impact?.needs_partner||me.category_code==='PARTNER'))out.push('approve');
  if(!mine&&checker)out.push('return');
  return out;
 }
 const OWNER_BATCH_ACTIONS=['owner_add','owner_share_amend','contact_save'];
 const LABEL={check:'Check',approve:'Approve and apply',return:'Return',withdraw:'Withdraw'};
 const niceDay=v=>String(v||'').slice(0,10).split('-').reverse().join('/');
-const dateDetails=(p,esc)=>p?.action!=='activity_date_correct'?'':`<details><summary>What it affects and the proof</summary>${impactHtml(p.payload?.impact,{esc,shortDate:niceDay})}<p><b>Proof of the correct date:</b> ${esc(p.payload?.evidence||'')}</p></details>`;
+const dateDetails=(p,esc)=>!DATE_CORRECTIONS.includes(p?.action)?'':`<details><summary>What it affects and the proof</summary>${impactHtml(p.payload?.impact,{esc,shortDate:niceDay})}<p><b>Proof of the correct date:</b> ${esc(p.payload?.evidence||'')}</p></details>`;
 const readinessDetails=(p,esc)=>{
  if(p?.action!=='readiness_confirmation')return '';
  const v=p.payload||{};
