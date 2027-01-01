@@ -1,3 +1,4 @@
+import {stockCodeChanges} from './import-control-rules.mjs';
 import {activityDateAction} from './activity-date-actions.ts';
 import {stockDateAction} from './stock-date-actions.ts';
 import {fail,uuid,text,choice,date,revision} from './validation.mjs';
@@ -152,6 +153,7 @@ export async function improvementAction(tx:any,a:any,p:any,storage?:any){
   if(!sourceName||!from||to&&to<from)fail(400,'Enter a source account name and a valid effective date range.');
   one(await tx`select client_id from erp_private.clients where client_id=${cid} and deleted_at is null`);
   const account=one(await tx`select code from erp_private.account_catalog where code=${target} and status='Active' and not is_legacy`);
+  if(sourceCode&&stockCodeChanges(sourceCode,account.code))fail(409,`${sourceCode} to ${account.code} is a change of stock code. Propose it in the client's routing map, where a Partner approves it before it is used.`);
   await requireChartAccount(tx,cid,account.code,from);
   await tx`select pg_advisory_xact_lock(hashtextextended(${cid+':client-accounts'},0))`;
   if((await tx`select mapping_id from erp_private.client_account_mappings where client_id=${cid} and coalesce(nullif(btrim(source_account_code),''),'name:'||lower(btrim(source_account_name)))=coalesce(${sourceCode},'name:'||lower(btrim(${sourceName}))) and status in ('Draft','Active') and effective_from<=coalesce(${to},'infinity'::date) and coalesce(effective_to,'infinity'::date)>=${from} limit 1`).length)fail(409,sourceCode?'A saved account setup already covers this source code and date. Choose a non-overlapping range or review the existing setup.':'A saved account setup already covers this source account name and date. Choose a non-overlapping range or review the existing setup.');

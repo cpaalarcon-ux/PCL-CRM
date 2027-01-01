@@ -3,7 +3,7 @@ import test from 'node:test';import assert from 'node:assert/strict';import fs f
 import {mapAllAccounts} from './helpers/client-mappings.mjs';import {approveChart} from './helpers/chart-and-posting.mjs';
 const require=createRequire(import.meta.url),{PGlite}=require(require.resolve('@electric-sql/pglite',{paths:[process.env.PCL_TEST_MODULES||process.cwd()]}));
 const V='../supabase/functions/staff-workspace-v12/';
-const {accountingAction}=await import(V+'accounting-actions.ts'),{importControlAction}=await import(V+'import-control-actions.ts'),{workbookAction}=await import(V+'workbook-actions.ts'),{routingMapAction}=await import(V+'routing-map-actions.ts'),{firmRoutingAction}=await import(V+'firm-routing-actions.ts'),{autoMapAction}=await import(V+'auto-map.ts');
+const {accountingAction}=await import(V+'accounting-actions.ts'),{importControlAction}=await import(V+'import-control-actions.ts'),{workbookAction}=await import(V+'workbook-actions.ts'),{routingMapAction}=await import(V+'routing-map-actions.ts'),{firmRoutingAction}=await import(V+'firm-routing-actions.ts'),{autoMapAction}=await import(V+'auto-map.ts'),{improvementAction}=await import(V+'improvement-actions.ts');
 const {purchaseUploadHeaders}=await import(V+'purchase-upload.mjs');
 const rules=await import(V+'import-control-rules.mjs'),screen=await import('../staff-inventory-options.mjs'),ui=await import('../staff-import-control.mjs'),{translationPanel}=await import('../staff-routing-map.mjs');
 const root=path.resolve(import.meta.dirname,'..'),db=new PGlite(),id=()=>crypto.randomUUID(),F=id(),C=id(),P=id(),actors={};
@@ -18,6 +18,9 @@ test('the rules: stock codes, months, register states and the comparison always 
  assert.equal(rules.stockTranslation('50000','Perpetual'),'10190');assert.equal(rules.stockTranslation('10200','Periodic'),'50010');assert.equal(rules.stockTranslation('50000','Periodic'),null);
  for(const code of ['50020','50110','10210','61010'])assert.equal(rules.stockTranslation(code,'Perpetual'),null,code+' has no twin');
  assert.deepEqual(screen.STOCK_PAIRS,rules.STOCK_PAIRS.map(x=>[...x]),'the page and the server know the same pairs');
+ const approved=[{status:'Active',routing_code:'STOCK',item_code:'50000',erp_account_code:'10190',effective_from:'2026-02-01',effective_to:null}],line={routing_code:'TOCK',tb_code:'50000',to:'10190'};
+ for(const r of [rules,screen]){assert.equal(r.stockCodeChanges('50000','10190'),true);assert.equal(r.stockCodeChanges('10200','50010'),true);assert.equal(r.stockCodeChanges('50000','50010'),false,'which purchase account is a correction of the line');assert.equal(r.stockCodeChanges('61010','10190'),false);
+  assert.ok(r.stockChangeApproval(approved,{...line,date:'2026-02-01'}),'the stock code decides; a misspelt routing code is never made a mapping of its own');assert.equal(r.stockChangeApproval(approved,{...line,date:'2026-01-31'}),null,'not before its first date');assert.equal(r.stockChangeApproval([{...approved[0],status:'Draft'}],{...line,date:'2026-02-01'}),null);}
  const m=rules.byMonth([{normalized:{return_month:'2026-02-01',amount:0.1,vat:0}},{normalized:{return_month:'2026-01-01',amount:5}},{normalized:{return_month:'2026-02-01',amount:0.2}}]);
  assert.deepEqual(m.map(x=>[x.period,x.rows.length,x.net]),[['2026-01-01',1,5],['2026-02-01',2,0.3]]);
  const b={batch_id:'b',source_count:3,new_count:2,duplicate_count:0,rejected_count:1,active:2};
@@ -95,9 +98,16 @@ test('from an upload to a mapped month, with nothing hidden and nothing saved by
  const wrong=await acc('ASSISTANT',{action:'workbook_map_periods',mapping_options_version:1,route:2,category:exp.category_code,account_code:exp.code,rows:all.map(pick)});
  assert.equal(wrong.count,0);assert.ok(wrong.periods.every(x=>x.status==='Refused'&&/Say why/.test(x.reason)),JSON.stringify(wrong.periods));
  await assert.rejects(acc('ASSISTANT',{...base,route:3,rows:all.map(pick)}),/one month at a time/);await assert.rejects(acc('ASSISTANT',{...base,rows:all.map(pick),periods:['2026-09-01']}),/VAT months/);
+ // Nobody can use the other code before the Partner approves it, by hand either: not from the screen, and not past it.
+ const early=await acc('MANAGER',{...base,rows:all.map(pick)});assert.equal(early.count,0);assert.ok(early.periods.every(x=>/no approved change lets this client use 10190/.test(x.reason)),JSON.stringify(early.periods));
+ await assert.rejects(tx`update erp_private.workbook_rows set route=1,category_code=(select category_code from erp_private.account_catalog where code='10190'),account_code='10190' where row_id=${all[0].row_id}`,/a Partner approves it first/);
+ await assert.rejects(as('MANAGER',a=>improvementAction(tx,a,{action:'v3_client_account_mapping_add',client_id:C,source_account_code:'50000',source_account_name:'Purchases',erp_account_code:'10190',effective_from:'2026-01-01'})),/change of stock code/);
+ const before=(await map('PARTNER',{action:'routing_map_suggestions'}));assert.match(translationPanel(before),/data-rm="approve"/);assert.deepEqual(before.translations[0].months.map(x=>[x.month,x.rows]),[['2026-01',2],['2026-02',1]]);assert.equal(before.translations[0].closed,0);
+ assert.doesNotMatch(translationPanel(await map('MANAGER',{action:'routing_map_suggestions'})),/data-rm="approve"/);
+ await map('PARTNER',{action:'routing_map_approve',routing_id:draft.routing_id,revision:1});assert.deepEqual((await waiting()).projects.map(x=>[x.project_id,x.rows]),[[P,3]]);
  const some=await acc('ASSISTANT',{...base,rows:all.map(pick),periods:['2026-02-01']});
  assert.deepEqual(some.periods.map(x=>[x.period,x.status,x.mapped]),[['2026-01-01','Left out',0],['2026-02-01','Mapped',1]],JSON.stringify(some.periods));
- all=await rows();const b1=all.find(x=>x.normalized.invoice==='B-1');assert.equal(b1.account_code,'10190');assert.equal(b1.normalized.tb_code,'50000','the uploaded code is kept');assert.equal(b1.review_details.code_override.basis,'Client stock method');
+ all=await rows();const b1=all.find(x=>x.normalized.invoice==='B-1');assert.equal(b1.account_code,'10190');assert.equal(b1.normalized.tb_code,'50000','the uploaded code is kept');assert.equal(b1.review_details.code_override.basis,'Client stock method');assert.equal(b1.review_details.mapping_confirmation.routing_map_id,draft.routing_id,'the line names the approved change');
  const stale=await acc('ASSISTANT',{...base,rows:all.map(r=>({...pick(r),revision:r.normalized.invoice==='A-1'?999:r.revision}))});
  assert.deepEqual(stale.periods.map(x=>x.status),['Refused','Mapped'],JSON.stringify(stale.periods));assert.equal((await rows()).filter(x=>x.account_code).length,1,'the refused month left nothing behind');
  // With a reason the same rows can go to an expense account, and the reason is on the line.
@@ -105,7 +115,7 @@ test('from an upload to a mapped month, with nothing hidden and nothing saved by
  const o=(await rows()).find(x=>x.row_id===a2.row_id).review_details.code_override;assert.equal(o.basis,'Chosen by staff');assert.match(o.reason,/delivery note 12/);assert.equal(o.uploaded_tb_code,'50000');
 
  // 7. After the Partner approves the change, the line that still waits is ready and maps by itself.
- await map('PARTNER',{action:'routing_map_approve',routing_id:draft.routing_id,revision:1});assert.deepEqual((await waiting()).projects.map(x=>[x.project_id,x.rows]),[[P,1]]);
+ assert.deepEqual((await waiting()).projects.map(x=>[x.project_id,x.rows]),[[P,1]]);
  const auto=await as('ASSISTANT',a=>autoMapAction(tx,a,{action:'workbook_auto_map_purchases',project_id:P}));assert.equal(auto.mapped,1);assert.equal((await rows()).find(x=>x.normalized.invoice==='A-1').account_code,'10190');
  assert.equal((await map('MANAGER',{action:'routing_map_suggestions'})).translations.length,0);
  assert.equal(await n1(`select count(*)::int n from erp_private.ledger_journals`),0,'nothing was posted');
