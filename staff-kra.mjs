@@ -1,3 +1,4 @@
+import {createListKit} from './staff-list-controls.mjs?v=1';
 // Step 7: the KRA notice log, the verification task and the non-compliance flags. The rules live in the database
 // (20261109264000_kra_notices.sql) and the server (kra-actions.ts); this file draws the screens and sends the requests.
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -106,13 +107,16 @@ export function caseView({r,me,button}){
  return html;
 }
 
-export function listView({r,me,button,status,db}){
+export const KRA_HEADS=['Income tax','VAT','PAYE','Withholding tax','Excise','Other'];
+export function listView({r,me,button,status,db,kit=null,query={}}){
  const cases=r.cases||[],leader=leaderRole(me);
  const badge=(t,tone='')=>`<span class="badge ${tone}">${esc(t)}</span>`;
  let html=`<p class="info full">${esc(KRA_NOTE)}</p>`;
- html+=`<div class="actions full">${button('kra-new','+ Log a KRA notice','','class="primary"')}${leader?' '+button('kra-check','Run the checks now'):''}${leader?' '+button('kra-settings','Task and flag settings'):''}${['Open','Responded','Closed','Cancelled'].map(s=>' '+button('kra-filter',s,s,status===s?'class="primary"':'')).join('')}${button('kra-filter','All','',!status?'class="primary"':'')}</div>`;
+ html+=`<div class="actions full">${button('kra-new','+ Log a KRA notice','','class="primary"')}${leader?' '+button('kra-check','Run the checks now'):''}${leader?' '+button('kra-settings','Task and flag settings'):''}${kit?'':['Open','Responded','Closed','Cancelled'].map(s=>' '+button('kra-filter',s,s,status===s?'class="primary"':'')).join('')+button('kra-filter','All','',!status?'class="primary"':'')}</div>`;
  html+=dashboardView(db);
+ if(kit)html+=`<div class="full">${kit.views(r.views)}<form class="wk-filters" data-kra-search><label>Client or KRA reference<input type="search" name="search" maxlength="140" value="${esc(query.search||'')}"></label><label>Tax<select name="tax_head"><option value="">All taxes</option>${KRA_HEADS.map(h=>`<option${h===query.tax_head?' selected':''}>${esc(h)}</option>`).join('')}</select></label><button type="submit">Filter</button></form>${kit.tools()}</div>`;
  html+=cases.length?`<div class="scroll full"><table id="kraCases"><thead><tr><th>Client</th><th>KRA reference</th><th>Notice</th><th>Deadline</th><th>Status</th><th>Flags</th><th>Task</th><th></th></tr></thead><tbody>${cases.map(c=>`<tr><td>${esc(c.client_name)}</td><td>${esc(c.notice_reference)}</td><td>${esc(c.notice_type)}<br><small>${esc(c.tax_head)} · ${esc(day(c.period_start))} to ${esc(day(c.period_end))}</small></td><td>${esc(day(c.deadline_date))}<br>${badge(deadlineText(c.days_left),deadlineTone(c.days_left,c.status))}</td><td>${badge(c.status,STATUS_TONE[c.status]||'')}${c.stage?`<br><small>${esc(c.stage)}</small>`:''}</td><td>${c.open_flags?c.open_flags.split('').map(f=>badge(f,'bad')).join(' '):'<span class="muted">none</span>'}${c.missing_requests?`<br>${button('kra-missing',esc(c.missing_requests)+' document'+(c.missing_requests===1?'':'s')+' missing',c.case_id,'class="link-button"')}`:''}</td><td>${c.verification_task_id?`${esc(c.task_assignee_name||'')}${c.task_urgent?' '+badge('URGENT','bad'):''}<br><small>${esc(c.task_status||'')} · due ${esc(day(c.task_due_on))}</small>`:'<span class="muted">none yet</span>'}</td><td>${button('kra-case','Open',c.case_id)}</td></tr>`).join('')}</tbody></table></div>`:'<p class="muted full">No KRA notices are logged.</p>';
+ if(kit)html+=kit.pages({offset:r.offset||0,total:r.total||0,shown:cases.length});
  return html;
 }
 
@@ -125,12 +129,18 @@ export function flagListView({r,button,severity}){
 
 export function createKraUI(ctx){
  const {$,field,select,form,modal,request,notice,button,area,today}=ctx,d=()=>ctx.data();
- let cur=null,filter=null,flagSeverity='CRITICAL',options=null;
+ let cur=null,query={view:'all',sort:'deadline',size:50,search:'',tax_head:'',offset:0},flagSeverity='CRITICAL',options=null;
  const showCase=async id=>{cur=await request({action:'kra_read',case_id:id});modal('KRA notice · '+cur.case.notice_reference,caseView({r:cur,me:d().me,button}));};
  // On the Tax & Returns page the list fills its own tab; anywhere else it opens in a window.
  const pageHost=()=>$('#taxKraPane:not([hidden])');
  async function paintPage(){const page=pageHost();if(!page)return;page.innerHTML='<p role="status">Loading KRA notices…</p>';try{await showList();}catch(e){page.innerHTML=`<p class="error" role="alert">${esc(e.message||'KRA notices could not be loaded.')}</p>`;}}
- const showList=async(status=filter)=>{filter=status||null;const [r,dd]=await Promise.all([request({action:'kra_list',...(filter?{status:filter}:{})}),request({action:'kra_dashboard'}).catch(()=>({}))]);const html=listView({r,me:d().me,button,status:filter,db:dd.dashboard}),page=pageHost();if(page&&!$('#editor[open]'))page.innerHTML=`<h2>KRA notices</h2>${html}`;else modal('KRA notices',html);};
+ const ask=more=>({action:'kra_list',...query,tax_head:query.tax_head||undefined,...more});
+ let asked=0;
+ // A filter redraws the list where it stands: on the page, or in the window when the window holds the list.
+ const again=()=>void showList(!$('#editor[open] [data-kra-search]')).catch(x=>notice(x.message,true));
+ const kit=createListKit({list:'kra',document:globalThis.document,person:()=>d().me.staff_id,modal,form,notice,get:()=>query,set:change=>{Object.assign(query,change,{offset:0});again();},move:to=>{query.offset=to;again();},exportFile:()=>request(ask({export:true}))});
+ globalThis.document?.addEventListener('submit',e=>{const f=e.target.closest?.('[data-kra-search]');if(!f)return;e.preventDefault();const v=new FormData(f);Object.assign(query,{search:String(v.get('search')||'').trim(),tax_head:v.get('tax_head')||'',offset:0});again();});
+ const showList=async(onPage=false)=>{const turn=++asked,[r,dd]=await Promise.all([request(ask()),request({action:'kra_dashboard'}).catch(()=>({}))]);if(turn!==asked)return;const html=listView({r,me:d().me,button,db:dd.dashboard,kit,query}),page=pageHost();if(page&&(onPage||!$('#editor[open]')))page.innerHTML=`<h2>KRA notices</h2>${html}`;else modal('KRA notices',html);};
  const showFlags=async(sev=flagSeverity)=>{flagSeverity=sev||null;const r=await request({action:'kra_flags',...(flagSeverity?{severity:flagSeverity}:{})});modal(bannerText(r.counts),flagListView({r,severity:flagSeverity,button}));};
  const send=(title,body,action,extra,label='Save',after)=>modal(title,form(body,label),f=>request({action,...extra,...Object.fromEntries(f)}),after||(()=>showCase(cur.case.case_id)));
  const noticeFields=(c={})=>field('notice_reference','KRA reference on the notice *',c.notice_reference||'','text','required minlength="3" maxlength="80"')
@@ -148,7 +158,7 @@ export function createKraUI(ctx){
    +area('requests','Documents the notice asks for (one per line)','',false)
    +'<p class="info full">Logging the notice creates one verification task for the Manager who owns the client\'s tax project, otherwise the client owner. It is due 7 calendar days before the deadline, or 2 calendar days before and marked URGENT if the notice gives fewer than 7 days. These rules are not yet confirmed by the Tax Lead. Create the KRA project from the template yourself and link it on the case.</p>','Log the notice'),
    f=>{const o=Object.fromEntries(f);return request({action:'kra_log',...o});},
-   async()=>{if(filter!==null)filter=null;await showList(null);});
+   async()=>{query={...query,view:'all',offset:0};await showList();});
   const fm=$('#editForm');if(!fm)return;
   const fill=()=>{const c=options.clients.find(x=>x.client_id===fm.elements.client_id.value);const ids=c?c.firm_ids:[];
    fm.elements.handling_firm_id.innerHTML=ids.map(i=>`<option value="${esc(i)}">${esc(firmName(i))}</option>`).join('')||'<option value="">No firm handles this client</option>';};
@@ -166,8 +176,8 @@ export function createKraUI(ctx){
  async function handle(action,id){
   if(!action.startsWith('kra-'))return false;
   const cid=cur?.case?.case_id||id;
-  if(action==='kra-open'){filter=null;await showList(null);return true;}
-  if(action==='kra-filter'){await showList(id||null);return true;}
+  if(action==='kra-open'){query={...query,view:'all',search:'',tax_head:'',offset:0};await showList();return true;}
+  if(action==='kra-filter'){query={...query,view:String(id||'all').toLowerCase(),offset:0};await showList();return true;}
   if(action==='kra-case'){await showCase(id);return true;}
   if(action==='kra-new'){await logForm();return true;}
   if(action==='kra-flags'){await showFlags(id==='ALL'?null:'CRITICAL');return true;}

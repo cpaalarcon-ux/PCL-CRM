@@ -1,9 +1,11 @@
 import {choice,date,fail,text,uuid} from './validation.mjs';
+import {workList} from './work-list-rules.mjs';
 import {projectEditor} from './workspace-rules.mjs';
 
 const actions=new Set(['communication_followup_list','communication_followup_options','communication_followup_create','communication_followup_complete','communication_followup_deadline']);
 export const PRIORITIES=['Low','Medium','High','Critical'];
 export const REMINDERS=[['SAME_DAY','On the due date'],['1_DAY','1 day before'],['2_DAYS','2 days before']];
+const KIND_TEXT:Record<string,string>={task:'Task',request:'Follow-up request',correspondence:'Client correspondence',request_ticket:'Client request',letter:'Letter',party_log:'Lead or third party'};
 const sourceRole=(a:any)=>['ASSISTANT','SUPERVISOR','MANAGER','PARTNER'].includes(a.category_code);
 const one=(rows:any[])=>{
  if(!rows.length)fail(403,'This follow-up source or engagement is unavailable.');
@@ -100,7 +102,14 @@ export async function communicationFollowupAction(tx:any,a:any,p:any,run:(p:any)
     order by e.followup_date,e.entry_id
    `:[],
   ]);
-  return {items:[...tasks,...requests,...correspondence,...tickets,...letters,...log]};
+  const items=[...tasks,...requests,...correspondence,...tickets,...letters,...log];
+  if(p.export===true){
+   const look=workList('followups',p,'all',100),kind=p.kind?choice(p.kind,Object.keys(KIND_TEXT)):null,now=new Date(Date.now()+3*3600e3).toISOString().slice(0,10);
+   const rows=items.filter((i:any)=>(!kind||i.kind===kind)&&(look.view==='all'||({today:i.due_on===now,overdue:i.overdue,waiting:i.waiting,review:i.awaiting_review} as Record<string,any>)[look.view]));
+   const {workListFile}=await import('./work-list-export.ts');
+   return {file:await workListFile(tx,a,'followups',rows.map((i:any)=>({...i,kind_text:KIND_TEXT[i.kind],holder:i.owner||'',late:i.overdue?'Yes':''})),['View: '+look.view,kind?'Kind: '+KIND_TEXT[kind]:''])};
+  }
+  return {items};
  }
  if(p.action==='communication_followup_deadline'){
   if(!await can('communication_followup_deadline'))fail(403,'Your account cannot change follow-up deadlines.');

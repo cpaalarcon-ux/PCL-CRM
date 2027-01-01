@@ -3,6 +3,7 @@ import {checklistView,handoverFields,handoverPayload,receiptButtons,receiptRow,r
 import {nameAndNumber} from './staff-numbers.mjs';
 import {pageFrame} from './staff-page-frame.mjs?v=20261227-r3';
 import {modeSwitch,loadMode,saveMode,normalizeMode,groupColumns,kanban} from './staff-items-view.mjs?v=20261107-annualpack-v3';
+import {createListKit} from './staff-list-controls.mjs?v=1';
 import {createProjectRegister,projectFinancialYear,isCurrentYear} from './staff-project-register.mjs?v=20270501-r3';
 import {createPeriodPackUI} from './staff-period-packs.mjs?v=20261115-packs-v1';
 import {payrollButtons} from './staff-client-payroll.mjs?v=20261230-v1';
@@ -61,7 +62,7 @@ export function createWorkspaceUI(ctx){
   const pid=selected,cur=(wn.data?.access||[]).find(r=>r.portal===portal)||{};
   modal('KRA portal access · '+portal,form(`<input type="hidden" name="portal" value="${esc(portal)}">`+select('status','Status *',WN_STATUSES,cur.status||'Not checked')+select('held_by','Login held by *',WN_HELD,cur.held_by||'Not known')+field('checked_on','Last checked',(cur.checked_on||wn.data?.today||'').slice(0,10),'date')+field('next_check_on','Next check',(cur.next_check_on||'').slice(0,10),'date')+`<label class="full">Note (for example where the login is held)<input name="note" maxlength="300" value="${esc(cur.note||'')}"></label><p class="muted full"><b>Never type a password or code here.</b> Only the status is kept.</p>`,'Save status'),f=>request({action:'access_status_save',project_id:pid,portal:f.get('portal'),status:f.get('status'),held_by:f.get('held_by'),checked_on:f.get('checked_on'),next_check_on:f.get('next_check_on'),note:f.get('note')}),out=>wnDone(out),{refreshWorkspace:false,successMessage:'Saved.'});
  }
- const register=createProjectRegister({esc,request,render:()=>{if(!selected)ctx.render();},firm:()=>ctx.firm(),firms:()=>d().firms||[],staffName:id=>id?staffName(id):'',shortDate,badge,today,snapshot:()=>d(),document});
+ const register=createProjectRegister({esc,request,render:()=>{if(!selected)ctx.render();},firm:()=>ctx.firm(),firms:()=>d().firms||[],staffName:id=>id?staffName(id):'',shortDate,badge,today,snapshot:()=>d(),people:()=>[...new Map((d().candidates||[]).map(s=>[s.staff_id,{staff_id:s.staff_id,label:staffName(s.staff_id)}])).values()].filter(x=>x.label).sort((a,b)=>a.label.localeCompare(b.label)),person:()=>d().me.staff_id,modal,form,notice,readListLocation:ctx.readListLocation,saveListLocation:ctx.saveListLocation,document});
  const stripTask=name=>String(name).replace(/ · \d{4}-W\d{2}.*$| · \d{4}-\d{2}-\d{2}$/,'');
  const schedule=id=>d().schedules.find(s=>s.project_id===id);
  const candidates=firm=>d().candidates.filter(s=>s.firm_id===firm);
@@ -443,7 +444,10 @@ const workCards=`<div class="work-board">
   const row=(label,x)=>`<tr><td>${label}<small>${shortDate(x.from)}${x.from===x.to?'':' to '+shortDate(x.to)}</small></td><td>${h2(x.expected_hours)}<small>${x.working_days} working day${x.working_days===1?'':'s'}${x.leave_days?`, ${x.leave_days} on leave`:''}</small></td>${tk?`<td>${h2(x.task_expected_hours)}${x.tasks_without_hours?`<small>${x.tasks_without_hours} with no hours</small>`:''}</td>`:''}<td>${h2(x.logged_hours)}<small>${h2(x.approved_hours)} approved</small></td><td>${h2(x.attended_hours)}</td><td>${x.variance_hours>0?'+':''}${h2(x.variance_hours)}${x.percent_of_expected==null?'':`<small>${x.percent_of_expected}% of expected</small>`}</td></tr>`;
   modal('Expected against actual time',`<p class="info">Expected hours are ${r.expected_daily_hours} a day and ${r.expected_weekly_hours} a week, on working days that are not public holidays or approved leave. Logged hours are the time recorded, not counting rejected entries. Attended hours come from clocking in and out.</p><div class="scroll"><table><thead><tr><th>Period</th><th>Expected at work</th>${tk?'<th>Expected on tasks due</th>':''}<th>Logged</th><th>Attended</th><th>Logged less expected</th></tr></thead><tbody>${row('Today',r.day)}${row('This week',r.week)}${row('This month',r.month)}</tbody></table></div>`);}
 
- let timesheetPage=null;
+ let timesheetPage=null,timeLooks={mine:{view:'all',sort:'newest',size:25,staff_id:''},team:{view:'all',sort:'newest',size:25,staff_id:''}};
+ const timeKey=()=>timeFilter==='Team approvals'?'team':'mine',turnTimes=page=>{timesheetState().page=page;invalidateTimesheetPage();ctx.render();},lookTimes=change=>{timeLooks[timeKey()]={...timeLooks[timeKey()],...change};turnTimes(0);};
+ const timesKit=createListKit({list:'times',esc,person:()=>d().me.staff_id,modal,form,notice,get:()=>timeLooks[timeKey()],set:lookTimes,move:to=>turnTimes(Math.floor(to/timeLooks[timeKey()].size)),
+  exportFile:()=>{const st=timesheetState();return ctx.readTimesheetPage({page:0,week:st.week,firmId:st.firm,approvals:st.approvals,look:timeLooks[timeKey()],out:true});}});
  function invalidateTimesheetPage(){
   if(timesheetPage)timesheetPage={...timesheetPage,result:null,pending:false,error:''};
  }
@@ -462,7 +466,7 @@ const workCards=`<div class="work-board">
   if(state.pending||state.result||state.error)return;
   state.pending=true;
   try{
-   const result=await ctx.readTimesheetPage({page:state.page,week:state.week,firmId:state.firm,approvals:state.approvals});
+   const result=await ctx.readTimesheetPage({page:state.page,week:state.week,firmId:state.firm,approvals:state.approvals,look:timeLooks[state.approvals?'team':'mine']});
    if(timesheetPage===state)state.result=result;
   }catch(error){if(timesheetPage===state)state.error=error.message;}
   finally{
@@ -480,12 +484,12 @@ const workCards=`<div class="work-board">
   const state=prepareTimesheetPage(),paged=ctx.readTimesheetPage&&Array.isArray(d().workspace_sections);
   const end=new Date(Date.parse(week+'T00:00:00Z')+6*86400000).toISOString().slice(0,10),pids=paged?null:new Set(ctx.filtered().projects.map(p=>p.project_id));
   const rows=paged?state?.result?.rows||[]:d().timesheets.filter(t=>(!ctx.firm()||pids.has(t.project_id))&&(timeFilter==='Team approvals'?t.status==='Submitted'&&t.staff_id!==d().me.staff_id:t.staff_id===d().me.staff_id&&t.work_date.slice(0,10)>=week&&t.work_date.slice(0,10)<=end));
-  const pagination=state?.result?`<nav class="actions" aria-label="Timesheet pages"><button type="button" data-v6="timesheet-page" data-id="${state.page-1}" ${state.page===0?'disabled':''}>Previous page</button>
-   <span>${rows.length?state.page*25+1:0}–${rows.length?state.page*25+rows.length:0} of ${state.result.total} time entries</span>
-   <button type="button" data-v6="timesheet-page" data-id="${state.page+1}" ${state.result.has_more?'':'disabled'}>Next page</button></nav>`:'';
+  const team=timeFilter==='Team approvals',people=team?[...new Map([...(d().staff||[]),...(d().candidates||[])].map(x=>[x.staff_id,staffName(x.staff_id)])).entries()].sort((a,b)=>a[1].localeCompare(b[1])):[];
+  const controls=state?`${team?`<div class="filters">${select('timeStaff','Staff',people,timeLooks.team.staff_id,'Everyone')}</div>`:''}${timesKit.views(state.result?.views,team?['draft','submitted','approved','rejected']:['old'])}${timesKit.tools()}`:'';
+  const pagination=state?.result?timesKit.pages({offset:state.page*state.result.page_size,total:state.result.total,shown:rows.length})+(rows.length&&state.result.hours!=null?`<p class="muted">${Number(state.result.hours).toFixed(2)} hours in this list.</p>`:''):'';
   return `<section class="card" ${state?'id="timesheetPage"':''}>${pageFrame({title:'My time',esc,heading:['INTERN','ADMIN'].includes(d().me.category_code)?'h2':'h1',primary:{label:'+ Log time',data:{'data-v6':'time'}},
    more:[{label:'Expected against actual',data:{'data-v6':'time-summary'}},...(seesHours()?[{label:'Task hours & overruns',data:{'data-v6':'hours-review'}},{label:'Standard hours',data:{'data-v6':'hours-standards'}}]:[]),...(leader()?[{label:'Staff roster & access',data:{'data-view':'staff'}}]:[])],
-   help:{steps:['Record time against your assigned tasks.','Submitted time goes to a Manager. Approved entries are locked.']}})}<div class="filters">${field('week','Week beginning',week,'date')}${select('timeFilter','View',leader()?['My time','Team approvals',...(d().me.category_code==='PARTNER'?['Partner time']:[])]:['My time'],timeFilter)}</div>${timeFilter==='Partner time'&&d().me.category_code==='PARTNER'?partnerTimeShell():''}<div class="week-grid"${timeFilter==='Partner time'?' hidden':''}>${Array.from({length:7},(_,i)=>{let date=new Date(Date.parse(week+'T00:00:00Z')+i*86400000).toISOString().slice(0,10);return `<div><small>${shortDate(date)}</small><b>${(state?Number(state.result?.hours_by_day[date]||0):rows.filter(r=>r.work_date.slice(0,10)===date).reduce((s,r)=>s+Number(r.hours),0)).toFixed(2)}h</b></div>`;}).join('')}</div><div class="scroll"><table data-views="Status"><thead><tr><th>Date / staff</th><th>Project / work</th><th>Hours</th><th>Status</th><th>Action</th></tr></thead><tbody>${rows.map(t=>`<tr><td>${shortDate(t.work_date)}<small>${esc(staffName(t.staff_id))}</small></td><td>${esc(projectName(t.project_id))}<small>${esc(t.description)}</small>${t.review_note?`<small>${esc(t.review_note)}</small>`:''}</td><td>${Number(t.hours).toFixed(2)}<small>${t.billable?'Billable':'Non-billable'}</small></td><td>${badge(t.status)}${t.is_auto_approved?'<small>Auto-approved (Partner policy)</small>':''}</td><td>${t.staff_id===d().me.staff_id&&['Draft','Rejected'].includes(t.status)?`<button data-v6="time" data-id="${t.timesheet_id}">Edit / submit</button>`:leader()&&t.staff_id!==d().me.staff_id&&t.status==='Submitted'?`<button data-v6="review-time" data-id="${t.timesheet_id}">Review</button>`:leader()&&t.staff_id!==d().me.staff_id&&t.status==='Approved'&&!t.reverses_id&&!d().timesheets.some(r=>r.reverses_id===t.timesheet_id)?`<button data-v6="reverse-time" data-id="${t.timesheet_id}">Reverse</button>`:'—'}</td></tr>`).join('')}</tbody></table></div>${state?.error?`<p role="alert">${esc(state.error)}</p><button type="button" data-v6="timesheet-retry">Retry</button>`:state&&!state.result?'<p role="status">Loading time entries…</p>':rows.length||timeFilter==='Partner time'?'':empty('No time entries for this view.')}${pagination}</section>`;
+   help:{steps:['Record time against your assigned tasks.','Submitted time goes to a Manager. Approved entries are locked.']}})}<div class="filters">${field('week','Week beginning',week,'date')}${select('timeFilter','View',leader()?['My time','Team approvals',...(d().me.category_code==='PARTNER'?['Partner time']:[])]:['My time'],timeFilter)}</div>${timeFilter==='Partner time'&&d().me.category_code==='PARTNER'?partnerTimeShell():''}<div class="week-grid"${timeFilter==='Partner time'?' hidden':''}>${Array.from({length:7},(_,i)=>{let date=new Date(Date.parse(week+'T00:00:00Z')+i*86400000).toISOString().slice(0,10);return `<div><small>${shortDate(date)}</small><b>${(state?Number(state.result?.hours_by_day[date]||0):rows.filter(r=>r.work_date.slice(0,10)===date).reduce((s,r)=>s+Number(r.hours),0)).toFixed(2)}h</b></div>`;}).join('')}</div>${controls}<div class="scroll"><table data-views="Status"><thead><tr><th>Date / staff</th><th>Project / work</th><th>Hours</th><th>Status</th><th>Action</th></tr></thead><tbody>${rows.map(t=>`<tr><td>${shortDate(t.work_date)}<small>${esc(staffName(t.staff_id))}</small></td><td>${esc(projectName(t.project_id))}<small>${esc(t.description)}</small>${t.review_note?`<small>${esc(t.review_note)}</small>`:''}</td><td>${Number(t.hours).toFixed(2)}<small>${t.billable?'Billable':'Non-billable'}</small></td><td>${badge(t.status)}${t.is_auto_approved?'<small>Auto-approved (Partner policy)</small>':''}</td><td>${t.staff_id===d().me.staff_id&&['Draft','Rejected'].includes(t.status)?`<button data-v6="time" data-id="${t.timesheet_id}">Edit / submit</button>`:leader()&&t.staff_id!==d().me.staff_id&&t.status==='Submitted'?`<button data-v6="review-time" data-id="${t.timesheet_id}">Review</button>`:leader()&&t.staff_id!==d().me.staff_id&&t.status==='Approved'&&!t.reverses_id&&!d().timesheets.some(r=>r.reverses_id===t.timesheet_id)?`<button data-v6="reverse-time" data-id="${t.timesheet_id}">Reverse</button>`:'—'}</td></tr>`).join('')}</tbody></table></div>${state?.error?`<p role="alert">${esc(state.error)}</p><button type="button" data-v6="timesheet-retry">Retry</button>`:state&&!state.result?'<p role="status">Loading time entries…</p>':rows.length||timeFilter==='Partner time'?'':empty('No time entries for this view.')}${pagination}</section>`;
  }
  function editTime(id,taskId,suggest){const t=findTimeEntry(id)||{},tasks=d().tasks.filter(t=>t.assigned_to===d().me.staff_id),sec=suggest?.seconds??t.timer_seconds,say=sec!=null?`${Math.floor(sec/3600)} h ${Math.floor(sec%3600/60)} min`:'';
   const startTask=t.task_id||suggest?.task_id||taskId,startDate=t.work_date?.slice(0,10)||suggest?.work_date||today(),startHours=t.hours||(suggest?Math.max(0.01,Math.round(Number(suggest.seconds||0)/36)/100):'');
@@ -590,6 +594,7 @@ const workCards=`<div class="work-board">
   if($('#content [name=taskFilter]'))$('#content [name=taskFilter]').onchange=e=>{taskFilter=e.target.value;ctx.render();};
   if($('#content [name=week]'))$('#content [name=week]').onchange=e=>{week=e.target.value;ctx.render();};
   if($('#content [name=timeFilter]'))$('#content [name=timeFilter]').onchange=e=>{timeFilter=e.target.value;ctx.render();};
+  if($('#content [name=timeStaff]'))$('#content [name=timeStaff]').onchange=e=>lookTimes({staff_id:e.target.value});
   if(timeFilter==='Partner time')paintPartnerTime();
  }
  document.addEventListener('click',async e=>{const b=e.target.closest('[data-v6]');if(!b)return;b.disabled=true;try{const id=b.dataset.id;
@@ -626,14 +631,7 @@ const workCards=`<div class="work-board">
   if(b.dataset.v6==='handover-decide')await decideHandover(id);
   if(b.dataset.v6==='handover-received')await receipt(id,'Received');
   if(b.dataset.v6==='handover-missing')await receipt(id,'Missing');
-  if(b.dataset.v6==='timesheet-page'||b.dataset.v6==='timesheet-retry'){
-   const state=timesheetState();
-   if(b.dataset.v6==='timesheet-page'){
-    const page=Number(id);if(!Number.isInteger(page)||page<0||page>10000)return;
-    state.page=page;
-   }
-   invalidateTimesheetPage();ctx.render();return;
-  }
+  if(b.dataset.v6==='timesheet-retry'){invalidateTimesheetPage();ctx.render();return;}
   if(b.dataset.v6==='time')editTime(id,b.dataset.taskId);
   if(b.dataset.v6==='generate'){const r=await request({action:'generate_tasks',project_id:id});await load();notice(`${r.generated} new tasks generated. Existing tasks were kept.`);}
   if(b.dataset.v6==='preview')await preview(id);

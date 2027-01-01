@@ -1,6 +1,7 @@
 // Escalations: asking a Manager or Partner to decide, and the one list where every escalation is followed until the decision has been carried out.
 // The work stays with its preparer and its due date does not move. Who sees a case and who may take each step is decided by the server and the database.
 import {nameAndNumber} from './staff-numbers.mjs';
+import {createListKit} from './staff-list-controls.mjs?v=1';
 import {CATEGORIES,SEVERITIES,SEVERITY_LABELS} from './staff-escalation-rules.mjs';
 const when=v=>v?new Intl.DateTimeFormat('en-GB',{timeZone:'Africa/Nairobi',day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'}).format(new Date(v)):'';
 const day=v=>v?new Intl.DateTimeFormat('en-GB',{timeZone:'Africa/Nairobi',day:'numeric',month:'short',year:'numeric'}).format(new Date(v)):'';
@@ -30,22 +31,26 @@ export function caseCard(c,{esc,me}){
 }
 export function createEscalationsUI(ctx){
  const {esc,request,notice,modal,form,render,me,snapshot,openTask,today,firm=()=>'',document:doc=globalThis.document}=ctx;
- let st={closed:false,read:null,error:''},seen=null,ticket=0,wanted='';
+ const blank=()=>({search:'',view:'all',sort:'answer',size:50});
+ let st={closed:false,offset:0,filters:blank(),read:null,error:''},seen=null,ticket=0,wanted='';
  const note=(label,hint='')=>`<label class="full">${esc(label)} *<textarea name="note" rows="3" minlength="10" maxlength="1000" required placeholder="${esc(hint)}"></textarea></label>`;
  // The firm chosen at the top of the page narrows the register too.
- const keyNow=()=>JSON.stringify([st.closed,firm()]);
+ const keyNow=()=>JSON.stringify([st.closed,firm(),st.filters,st.offset]);
+ const ask=more=>({action:'task_case_list',closed:st.closed,firm_id:firm(),...st.filters,offset:st.offset,...more});
+ const kit=createListKit({list:'escalations',esc,document:doc,person:()=>me().staff_id,modal,form,notice,get:()=>st.filters,set:change=>{Object.assign(st.filters,change);st.offset=0;render();},move:to=>{st.offset=to;render();},exportFile:()=>request(ask({export:true}))});
  async function load(){
   const mine=++ticket;wanted=keyNow();st.error='';
-  try{const r=await request({action:'task_case_list',closed:st.closed,firm_id:firm()});if(mine!==ticket)return;st.read=r;}catch(e){if(mine!==ticket)return;st.read=null;st.error=e.message||'The escalations could not be loaded.';}
+  try{const r=await request(ask());if(mine!==ticket)return;st.read=r;}catch(e){if(mine!==ticket)return;st.read=null;st.error=e.message||'The escalations could not be loaded.';}
   render();
  }
  function pane(){
   if(seen!==snapshot()||wanted!==keyNow()){seen=snapshot();void load();}
   const sw=`<div class="wk-switch" role="group" aria-label="Escalations shown">${[[false,'Open'],[true,'Closed']].map(([v,l])=>`<button type="button" class="chip${st.closed===v?' on':''}" aria-pressed="${st.closed===v}" data-esc-show="${v?'closed':'open'}">${l}</button>`).join('')}</div>`;
-  if(st.error)return sw+`<p class="page-alert bad" role="alert">${esc(st.error)}</p><button type="button" data-esc-show="retry">Try again</button>`;
-  const r=st.read&&st.read.closed===st.closed?st.read:null;if(!r)return sw+'<p class="muted" role="status">Loading escalations…</p>';
-  const late=r.cases.filter(c=>c.late).length;
-  return sw+(late?`<p class="page-alert bad" role="status">${late} ${late===1?'escalation was':'escalations were'} not answered in time.</p>`:'')+(r.cases.length?`<ul class="wk-list">${r.cases.map(c=>caseCard(c,{esc,me:me()})).join('')}</ul>`:`<p class="empty">${st.closed?'No closed escalations yet.':'No open escalations. Raise one from a task or a project, under More, Escalate for a decision.'}</p>`);
+  const search=`<form class="wk-filters" data-esc-search><label>Client, project, task or reason<input type="search" name="search" maxlength="140" value="${esc(st.filters.search)}"></label><button type="submit">Search</button>${st.filters.search?'<button type="button" data-esc-show="clear">Clear</button>':''}</form>`,head=sw+(st.closed?'':kit.views(st.read&&!st.read.closed?st.read.views:null))+search+kit.tools();
+  if(st.error)return head+`<p class="page-alert bad" role="alert">${esc(st.error)}</p><button type="button" data-esc-show="retry">Try again</button>`;
+  const r=st.read&&st.read.closed===st.closed?st.read:null;if(!r)return head+'<p class="muted" role="status">Loading escalations…</p>';
+  const late=r.views?r.views.late:r.cases.filter(c=>c.late).length;
+  return head+(late?`<p class="page-alert bad" role="status">${late} ${late===1?'escalation was':'escalations were'} not answered in time.</p>`:'')+(r.cases.length?`<ul class="wk-list">${r.cases.map(c=>caseCard(c,{esc,me:me()})).join('')}</ul>`:`<p class="empty">${st.filters.search||st.filters.view!=='all'?'No escalations match.':st.closed?'No closed escalations yet.':'No open escalations. Raise one from a task or a project, under More, Escalate for a decision.'}</p>`)+(r.total===undefined?'':kit.pages({offset:r.offset,total:r.total,shown:r.cases.length}));
  }
  // Raise a new escalation from a task or a project.
  async function raise({task=null,project,clientName}){
@@ -75,8 +80,9 @@ export function createEscalationsUI(ctx){
   if(name==='reopen')return modal('Reopen the escalation',form(head+note('Why it must be decided again'),'Reopen'),f=>send(c,'reopen',{note:f.get('note')}),()=>load(),opts('Reopened. The person who decided it has been told.'));
   if(name==='duplicate')return modal('Mark as a duplicate',form(head+'<label>Number of the other escalation *<input type="number" name="same_as" min="1" step="1" required></label>'+note('Why it is the same matter'),'Mark as a duplicate'),f=>send(c,'duplicate',{same_as:f.get('same_as'),note:f.get('note')}),()=>load(),opts('Marked as a duplicate.'));
  }
+ doc?.addEventListener('submit',e=>{const f=e.target.closest?.('[data-esc-search]');if(!f)return;e.preventDefault();st.filters.search=String(new FormData(f).get('search')||'').trim();st.offset=0;render();});
  doc?.addEventListener('click',e=>{
-  const s=e.target.closest?.('[data-esc-show]');if(s){if(s.dataset.escShow!=='retry')st.closed=s.dataset.escShow==='closed';else wanted='';render();return;}
+  const s=e.target.closest?.('[data-esc-show]');if(s){const to=s.dataset.escShow;if(to==='retry')wanted='';else if(to==='clear'){st.filters.search='';st.offset=0;}else{st.closed=to==='closed';st.filters=blank();st.offset=0;}render();return;}
   const t=e.target.closest?.('[data-esc-task]');if(t){openTask(t.dataset.escTask);return;}
   const b=e.target.closest?.('[data-esc-step]');if(!b||b.disabled)return;
   b.disabled=true;Promise.resolve(step(b.dataset.escStep,b.dataset.id)).catch(x=>notice(x.message||'That could not be opened.',true)).finally(()=>{b.disabled=false;});

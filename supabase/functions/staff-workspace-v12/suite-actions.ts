@@ -229,10 +229,6 @@ export async function suiteAction(tx:any,a:any,p:any):Promise<any>{
   if((await tx`select rate_id from erp_private.staff_rates where staff_id=${sid} and effective_from<=${to} and effective_to>=${from}`).length)fail(400,'Staff rate dates overlap.');
   await tx`insert into erp_private.staff_rates(staff_id,effective_from,effective_to,cost_rate,billable_rate,created_by) values(${sid},${from},${to},${amount(p.cost_rate)},${amount(p.billable_rate)},${a.staff_id})`;return {ok:true};
  }
- if(p.action==='budget_add'){
-  const pid=uuid(p.project_id);await financial(tx,pid,true);
-  await tx`insert into erp_private.project_budgets(project_id,agreed_fee,budgeted_hours,budgeted_cost,effective_from,reason,created_by) values(${pid},${amount(p.agreed_fee)},${number(p.budgeted_hours)},${amount(p.budgeted_cost)},${day(p.effective_from)},${text(p.reason,1000)},${a.staff_id})`;return {ok:true};
- }
  if(p.action==='invoice_save'||p.action==='invoice_edit'){
   const old=p.action==='invoice_edit'?one(await tx`select * from erp_private.invoices where invoice_id=${uuid(p.invoice_id)} and deleted_at is null for update`):null;
   const pid=old?old.project_id:p.project_id?uuid(p.project_id):null,rid=old?.request_id??uuid(p.request_id);

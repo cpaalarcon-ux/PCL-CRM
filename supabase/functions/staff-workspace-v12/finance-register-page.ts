@@ -1,4 +1,5 @@
 // Each query produces only the columns needed to display one register.
+import {emptyList} from './finance-list-rules.mjs';
 export const financeRegisterRights:Record<string,string> = {
  credit_notes:'creditnote.view',
  receipts:'receipt.view',
@@ -9,14 +10,25 @@ export const financeRegisterRights:Record<string,string> = {
 };
 
 export async function readFinanceRegisterPage(tx:any, {
- register, page, query, firm, previous, names, invoiceReferences, client=null, project=null,
-}:{register:string,page:number,query:string,firm:string|null,previous:boolean,names:boolean,invoiceReferences:boolean,client?:string|null,project?:string|null}) {
- const size=25;
+ register, page, query, firm, previous, names, invoiceReferences, client=null, project=null, filters=emptyList, dueFees=[], rowLimit=null,
+}:{register:string,page:number,query:string,firm:string|null,previous:boolean,names:boolean,invoiceReferences:boolean,client?:string|null,project?:string|null,filters?:any,dueFees?:string[],rowLimit?:number|null}) {
+ const size=rowLimit??filters.size,{view,sort,from,to,source:origin}=filters;
  const belongs=(firmColumn:any,clientColumn:any,projectColumn=tx`null::uuid`)=>tx`
   (${firm}::uuid is null or ${firmColumn}=${firm}::uuid)
   and (${client}::uuid is null or ${clientColumn}=${client}::uuid)
   and (${project}::uuid is null or ${projectColumn}=${project}::uuid)`;
+ // Row security on earlier billing follows the client, so the firm is checked here, as the billing reports do.
+ const ownFirm=(column:any)=>tx`(${column} is null or ${column} in (select x.firm_id from erp_private.firms x where erp_private.firm_allowed(x.firm_id)))`;
  let source;
+ // The state of each record, as its own list names it. A record can be in more than one view, for example an active fee that is also due.
+ const views:Record<string,any>={
+  credit_notes:tx`array[lower(r.status)]`,
+  receipts:tx`array[case when r.status='Received' then 'received' else 'reversed' end]`,
+  advance_movements:tx`array[lower(r.status)]`,
+  project_budgets:tx`'{}'::text[]`,
+ };
+ if(register==='advances')views.advances=tx`array_remove(array[case when r.balance>0 then 'left' else 'used' end,case when r.balance>0 and r.applied+r.moved>0 then 'part_used' end],null)`;
+ if(register==='recurring_fees')views.recurring_fees=tx`array_remove(array[case when r.status='Active' and r.ends_on<(now() at time zone 'Africa/Nairobi')::date then 'ended' else lower(r.status) end,case when r.id=any(string_to_array(${dueFees.join(',')},',')::uuid[]) then 'due' end],null)`;
  switch(register){
  case 'credit_notes':
   source=tx`
@@ -31,7 +43,7 @@ export async function readFinanceRegisterPage(tx:any, {
    select d.doc_id,d.doc_date,d.reference,d.client_id,d.firm_id,cl.company_name,'Issued',d.total_amount,
     d.reverses_reference,'Previous system',null,'historical'
    from erp_private.prior_billing_documents d join erp_private.clients cl using(client_id)
-   where ${previous} and d.kind='Credit note' and ${belongs(tx`d.firm_id`,tx`d.client_id`)}`;
+   where ${previous} and ${ownFirm(tx`d.firm_id`)} and d.kind='Credit note' and ${belongs(tx`d.firm_id`,tx`d.client_id`)}`;
   break;
  case 'receipts':
   source=tx`
@@ -49,7 +61,7 @@ export async function readFinanceRegisterPage(tx:any, {
          when exists(select 1 from erp_private.prior_billing_receipts x where x.reverses_id=r.receipt_id) then 'Reversed' else 'Received' end,
     r.amount,d.reference,r.method,r.reference,'historical_receipt',r.doc_id
    from erp_private.prior_billing_receipts r join erp_private.prior_billing_documents d using(doc_id)
-   join erp_private.clients cl on cl.client_id=r.client_id where ${previous} and r.client_receipt_id is null and ${belongs(tx`r.firm_id`,tx`r.client_id`)}
+   join erp_private.clients cl on cl.client_id=r.client_id where ${previous} and ${ownFirm(tx`r.firm_id`)} and r.client_receipt_id is null and ${belongs(tx`r.firm_id`,tx`r.client_id`)}
    union all
    select r.client_receipt_id,r.received_date,r.receipt_number,r.client_id,r.firm_id,case when ${names} then cl.company_name end,case when r.reversed_on is null then 'Received' else 'Reversed' end,r.amount,
     case when ${invoiceReferences} then (select string_agg(x.ref,', ' order by x.ref) from (select i.invoice_number ref from erp_private.payments p join erp_private.invoices i using(invoice_id) where p.client_receipt_id=r.client_receipt_id and p.reverses_id is null
@@ -60,7 +72,7 @@ export async function readFinanceRegisterPage(tx:any, {
    select d.doc_id,d.doc_date,d.reference,d.client_id,d.firm_id,cl.company_name,'Received',
     d.total_amount,null,d.method,case when x.ref_id is not null then concat_ws(' · ','Nexus reference '||x.nexus_reference,x.payment_reference) end,'historical',d.doc_id
    from erp_private.prior_billing_documents d join erp_private.clients cl using(client_id) left join erp_private.payment_refs x on x.doc_id=d.doc_id
-   where ${previous} and d.kind='Payment' and ${belongs(tx`d.firm_id`,tx`d.client_id`)}`;
+   where ${previous} and ${ownFirm(tx`d.firm_id`)} and d.kind='Payment' and ${belongs(tx`d.firm_id`,tx`d.client_id`)}`;
   break;
  case 'advances':
   source=tx`
@@ -108,13 +120,19 @@ export async function readFinanceRegisterPage(tx:any, {
   throw Error('Unknown Finance register');
  }
  const [result]=await tx`
-  with source as (${source}), filtered as materialized (
-   select r.*,f.firm_code from source r left join erp_private.firms f using(firm_id)
-   where ${query}='' or position(lower(${query}) in lower(concat_ws(' ',reference,related_reference,company_name,description,extra,status,f.firm_code)))>0
+  with source as (${source}), based as materialized (
+   select r.*,f.firm_code,${views[register]} views from source r left join erp_private.firms f using(firm_id)
+   where (${query}='' or position(lower(${query}) in lower(concat_ws(' ',reference,related_reference,company_name,description,extra,status,f.firm_code)))>0)
+    and (${from}::date is null or r.record_date>=${from}::date) and (${to}::date is null or r.record_date<=${to}::date)
+    and (${origin}::text is null or (r.origin like 'historical%')=(${origin}::text='Previous system'))
+  ), filtered as materialized (select * from based where ${view}::text='all' or ${view}::text=any(views)
   ), page as (
-   select * from filtered order by record_date desc,id,origin limit ${size} offset ${page*size}
+   select p.*,row_number() over(order by case when ${sort}='oldest' then record_date end asc nulls last,case when ${sort}='amount' then amount end desc nulls last,
+    case when ${sort}='client' then lower(company_name) end asc nulls last,record_date desc,id,origin) place
+   from filtered p order by place limit ${size} offset ${page*size}
   )
   select (select count(*)::int from filtered) total,
-   coalesce((select jsonb_agg(p order by p.record_date desc,p.id,p.origin) from page p),'[]'::jsonb) rows`;
+   (select coalesce(jsonb_object_agg(code,n),'{}'::jsonb) from (select 'all' code,count(*)::int n from based union all select code,count(*)::int from based cross join lateral unnest(views) code group by code) k) counts,
+   coalesce((select jsonb_agg(to_jsonb(p)-'views'-'place' order by place) from page p),'[]'::jsonb) rows`;
  return {...result,page,page_size:size,has_more:(page+1)*size<result.total};
 }

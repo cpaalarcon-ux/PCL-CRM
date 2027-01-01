@@ -3,6 +3,7 @@
 // The lists, who may see them and every change are decided by the server and the database.
 import {nameAndNumber} from './staff-numbers.mjs';
 import {pageFrame} from './staff-page-frame.mjs?v=20261227-r3';
+import {createListKit,workFromAddress} from './staff-list-controls.mjs?v=1';
 const TABS=[['mine','My work'],['queue','Work Queue'],['approvals','Approvals'],['escalations','Escalations'],['projects','Projects'],['calendar','Calendar']];
 const HELP={title:'How the Work page runs',steps:['My work lists what you hold or review, earliest due date first.','Work Queue holds the team\'s work and, under Unassigned, work nobody holds yet. An Assistant asks to take it, and a Supervisor, Manager or Partner approves.',
  'Supervisors, Managers and Partners reassign work or leave it unassigned with a reason, which stays in the task history.','Escalations lists every question somebody raised for a decision, with the time to answer by. The task itself never moves.','Under Approvals, each stage shows where reviewed work stands. The person who closes work neither prepared nor reviewed it.','Projects lists every engagement you may open, with its next step. Calendar shows open work by due day.'],note:'The client icon shows what to know before starting. The document icon shows the task instructions.'};
@@ -25,22 +26,25 @@ export function periodText(from,to){
 export const STAGES=[['','All to review'],['check','To check'],['returned','Returned'],['client','With the client'],['closure','To close'],['closed','Closed, last 30 days']];
 export const dueDay=v=>v?new Intl.DateTimeFormat('en-GB',{timeZone:'Africa/Nairobi',day:'numeric',month:'short',year:'numeric'}).format(new Date(v)):'No due date';
 export function createWorkPageUI(ctx){
- const {esc,request,notice,modal,form,render,me,snapshot,openTask,firm=()=>'',firms=()=>[],escalations=null,document:doc=globalThis.document}=ctx;
- const blank=()=>({search:'',firm_id:'',staff_id:'',service:'',period:'',due_before:''});
- let st={tab:'mine',stage:'',staged:null,filters:blank(),offset:0,read:null,key:'',busy:false,error:''},seen=null,ticket=0,topFirm=firm();
+ const {esc,request,notice,modal,form,render,me,snapshot,openTask,firm=()=>'',firms=()=>[],escalations=null,readListLocation=()=>'',saveListLocation=()=>{},document:doc=globalThis.document}=ctx;
+ const FIELDS=['search','firm_id','staff_id','service','period','due_before'],blank=()=>({...Object.fromEntries(FIELDS.map(k=>[k,''])),view:'all',sort:'due',size:50}),plainStage=()=>({search:'',view:'all',sort:'waiting',size:50});
+ let st={tab:'mine',stage:'',staged:null,filters:{...blank(),...workFromAddress('tasks',readListLocation())},stageFilters:plainStage(),offset:0,read:null,key:'',busy:false,error:''},seen=null,ticket=0,topFirm=firm();
  const who=(id,name)=>nameAndNumber((st.read?.staff||[]).find(s=>s.staff_id===id)||{full_name:name});
  const lead=()=>LEADS.includes(me().category_code);
  // The firm chosen at the top of the page wins over the one in the filters.
  const wanted=()=>({...st.filters,firm_id:firm()||st.filters.firm_id});
- const keyNow=()=>JSON.stringify([st.tab,wanted(),st.offset,st.stage]);
+ const keyNow=()=>JSON.stringify([st.tab,wanted(),st.offset,st.stage,st.stage&&st.stageFilters]);
+ const askTasks=more=>({action:'work_read',tab:st.tab,...wanted(),offset:st.offset,...more}),askStage=more=>({action:'work_review_stage',stage:st.stage,firm_id:firm(),...st.stageFilters,offset:st.offset,...more});
+ const listKit=(list,key,ask)=>createListKit({list,esc,document:doc,person:()=>me().staff_id,modal,form,notice,get:()=>st[key],set:change=>{Object.assign(st[key],change);st.offset=0;render();},move:to=>{st.offset=to;render();},exportFile:()=>request(ask({export:true}))});
+ const tasksKit=listKit('tasks','filters',askTasks),stageKit=listKit('stage','stageFilters',askStage);
  const btn=(act,id,label,cls='')=>`<button type="button"${cls?` class="${cls}"`:''} data-wk="${act}" data-id="${esc(id)}">${esc(label)}</button>`;
  async function load(){
   const mine=++ticket,key=keyNow();st.key=key;st.busy=true;st.error='';
   if(st.tab==='approvals'&&st.stage){
-   try{const r=await request({action:'work_review_stage',stage:st.stage,firm_id:firm()});if(mine!==ticket)return;st.staged=r;}catch(e){if(mine!==ticket)return;st.staged=null;st.error=e.message||'The review list could not be loaded.';}
+   try{const r=await request(askStage());if(mine!==ticket)return;st.staged=r;}catch(e){if(mine!==ticket)return;st.staged=null;st.error=e.message||'The review list could not be loaded.';}
    st.busy=false;return render();
   }
-  try{const r=await request({action:'work_read',tab:st.tab,...wanted(),offset:st.offset});if(mine!==ticket)return;st.read=r;}
+  try{const r=await request(askTasks());if(mine!==ticket)return;st.read=r;}
   catch(e){if(mine!==ticket)return;st.read=null;st.error=e.message||'The work list could not be loaded.';}
   st.busy=false;render();
  }
@@ -67,7 +71,7 @@ export function createWorkPageUI(ctx){
    ${r?.lead&&st.tab==='team'?`<label>Held by<select name="staff_id">${opt('','Everyone',f.staff_id)}${r.people.map(p=>opt(p.staff_id,nameAndNumber(p),f.staff_id)).join('')}</select></label>`:''}
    <label>Service<select name="service">${opt('','All services',f.service)}${(r?.services||[]).map(s=>opt(s.service_code,s.service_name,f.service)).join('')}</select></label>
    <label>Period<input type="month" name="period" min="2020-01" max="2099-12" value="${esc(f.period)}"></label>
-   <label>Due by<input type="date" name="due_before" value="${esc(f.due_before)}"></label><button type="submit">Filter</button>${Object.values(f).some(Boolean)?btn('clear','','Clear'):''}</form>`;
+   <label>Due by<input type="date" name="due_before" value="${esc(f.due_before)}"></label><button type="submit">Filter</button>${FIELDS.some(k=>f[k])?btn('clear','','Clear'):''}</form>`;
  }
  const stageRow=c=>`<li class="wk-card${c.late||c.overdue?' late':''}"><div class="wk-main"><h3>${esc(c.task_name)}</h3><p>${esc(c.client_name)}${c.kra_pin?` <span class="muted">${esc(c.kra_pin)}</span>`:''}</p></div>
   <dl><div><dt>Service</dt><dd>${esc(c.service_name||'')}</dd></div><div><dt>Period</dt><dd>${esc(periodText(c.period_start,c.period_end)||'Not set')}</dd></div><div><dt>Prepared by</dt><dd>${esc(nameAndNumber(c.assignee_name)||'Nobody yet')}</dd></div><div><dt>Reviewer</dt><dd>${esc(nameAndNumber(c.reviewer_name)||'Not named')}</dd></div><div><dt>${c.stage_group==='closed'?'Closed':'Due'}</dt><dd>${esc(dueDay(c.stage_group==='closed'?c.since:c.due_at))}${c.overdue?' <strong class="wk-late">Overdue</strong>':''}</dd></div>${c.stage_group==='closed'?'':`<div><dt>Waiting</dt><dd>${esc(Number(c.waiting_days||0))} working days${c.late?' <strong class="wk-late">Too long</strong>':''}</dd></div>`}</dl>
@@ -79,27 +83,30 @@ export function createWorkPageUI(ctx){
  }
  function list(){
   if(st.tab==='approvals'&&st.stage){
-   if(st.error)return `<p class="page-alert bad" role="alert">${esc(st.error)}</p>${btn('retry','','Try again')}`;
-   const s=st.staged?.stage===st.stage?st.staged:null;if(!s)return '<p class="muted" role="status">Loading work…</p>';
-   return s.cards.length?`<ul class="wk-list">${s.cards.map(stageRow).join('')}</ul>${Number(s.cards[0].total_count)>s.cards.length?`<p class="muted">The first ${s.cards.length} of ${esc(s.cards[0].total_count)} are shown.</p>`:''}`:'<p class="empty">Nothing is at this stage.</p>';
+   const f=st.stageFilters,head=(st.stage==='closed'?'':stageKit.views(st.staged?.stage===st.stage?st.staged.views:null,st.stage==='check'?[]:['late']))+`<form class="wk-filters" data-wk-stage-search><label>Client, PIN or task<input type="search" name="search" maxlength="140" value="${esc(f.search)}"></label><button type="submit">Search</button>${f.search?btn('clear-stage','','Clear'):''}</form>`+stageKit.tools();
+   if(st.error)return head+`<p class="page-alert bad" role="alert">${esc(st.error)}</p>${btn('retry','','Try again')}`;
+   const s=st.staged?.stage===st.stage?st.staged:null;if(!s)return head+'<p class="muted" role="status">Loading work…</p>';
+   return head+(s.cards.length?`<ul class="wk-list">${s.cards.map(stageRow).join('')}</ul>${s.total===undefined?'':stageKit.pages({offset:s.offset,total:s.total,shown:s.cards.length})}`:`<p class="empty">${f.search||f.view!=='all'?'No work matches.':'Nothing is at this stage.'}</p>`);
   }
   const r=st.read&&st.read.tab===st.tab?st.read:null;
   if(st.error)return `<p class="page-alert bad" role="alert">${esc(st.error)}</p>${btn('retry','','Try again')}`;
   if(!r)return '<p class="muted" role="status">Loading work…</p>';
   const answered=r.tab==='unassigned'?(r.my_requests||[]).filter(q=>q.status==='Declined').slice(0,3):[];
-  const reqs=r.tab==='approvals'?r.requests:[],from=r.offset+1,to=r.offset+r.cards.length;
-  return filters(r)+answered.map(q=>`<p class="page-alert wait" role="status">Your request for ${esc(q.task_name)} was declined. ${esc(q.decision_note||'')}</p>`).join('')
+  const reqs=r.tab==='approvals'?r.requests:[];
+  const narrowed=FIELDS.some(k=>wanted()[k])||st.filters.view!=='all';
+  return tasksKit.views(r.views,st.tab==='approvals'?['not_started','in_progress','waiting','blocked','in_review']:st.tab==='unassigned'?['in_review']:[])+filters(r)+tasksKit.tools()+answered.map(q=>`<p class="page-alert wait" role="status">Your request for ${esc(q.task_name)} was declined. ${esc(q.decision_note||'')}</p>`).join('')
    +(reqs.length?`<h2 class="wk-head">Requests to take work</h2><ul class="wk-list">${reqs.map(requestRow).join('')}</ul>${r.cards.length?'<h2 class="wk-head">Work to review</h2>':''}`:'')
-   +(r.cards.length?`<ul class="wk-list">${r.cards.map(c=>card(c,r)).join('')}</ul>`:reqs.length?'':`<p class="empty">${esc(Object.values(wanted()).some(Boolean)?EMPTY.team:EMPTY[r.tab])}</p>`)
-   +(r.total>r.page_size?`<div class="actions wk-pages"><span>${from} to ${to} of ${r.total}</span>${r.offset?btn('page','-1','Previous'):''}${to<r.total?btn('page','1','Next'):''}</div>`:'');
+   +(r.cards.length?`<ul class="wk-list">${r.cards.map(c=>card(c,r)).join('')}</ul>`:reqs.length?'':`<p class="empty">${esc(narrowed?EMPTY.team:EMPTY[r.tab])}</p>`)
+   +tasksKit.pages({offset:r.offset||0,total:r.total||0,shown:r.cards.length});
  }
  // Draws the page. `projects` is the engagement list and `calendar` the due days, each drawn only while its tab is open; `actions` gives the main button and the More menu of a list.
  function view({projects,calendar=()=>'',actions=null}){
   const role=me().category_code,tabs=workTabs(role),lists=queueLists(role);if(!tabs.some(([k])=>k===tabFor(st.tab))||tabFor(st.tab)==='queue'&&!lists.some(([k])=>k===st.tab))st.tab=tabs[0][0];
   const active=tabFor(st.tab);const {primary=null,more=[],moreHtml=''}=actions?.(st.tab)||{};
   if(topFirm!==firm()){topFirm=firm();st.offset=0;}
+  if(st.tab!=='projects')saveListLocation(OWN.includes(st.tab)||st.stage?'':tasksKit.address());
   if(!OWN.includes(st.tab)&&(seen!==snapshot()||st.key!==keyNow())){seen=snapshot();void load();}
-  const counts=st.read?.counts||{},late=st.read&&st.read.tab===st.tab?st.read.cards.filter(c=>c.overdue).length:0;
+  const counts=st.read?.counts||{},late=st.read&&st.read.tab===st.tab?st.read.views?.overdue??st.read.cards.filter(c=>c.overdue).length:0;
   return `<section class="card" id="workPage">${pageFrame({title:'Projects & Tasks',help:HELP,esc,primary,more,moreHtml,
     alerts:late&&['mine','team'].includes(st.tab)?[{tone:'bad',text:`${late} ${late===1?'task on this list is':'tasks on this list are'} overdue.`}]:[],
     tabs:{active,attribute:'data-wk-tab',panel:'workPane',tabs:tabs.map(([code,label])=>({code,label,count:code==='queue'?counts.unassigned||0:counts[code]||0}))}})}
@@ -123,8 +130,8 @@ export function createWorkPageUI(ctx){
  async function act(name,id){
   if(name==='open')return openTask(id);
   if(name==='retry')return load();
-  if(name==='clear'){st.filters=blank();st.offset=0;return render();}
-  if(name==='page'){st.offset=Math.max(0,st.offset+Number(id)*(st.read?.page_size||50));return render();}
+  if(name==='clear'){for(const k of FIELDS)st.filters[k]='';st.offset=0;return render();}
+  if(name==='clear-stage'){st.stageFilters.search='';st.offset=0;return render();}
   if(name==='withdraw')return run({action:'work_pull_withdraw',request_id:id},'Your request was withdrawn.');
   if(name==='approve')return run({action:'work_pull_decide',request_id:id,approve:true},'Approved. The task is now with them.');
   if(name==='decline')return modal('Decline the request',form(reason('Tell them why'),'Decline'),f=>request({action:'work_pull_decide',request_id:id,approve:false,note:f.get('reason')}),()=>load(),{refreshWorkspace:false,successMessage:'The request was declined.'});
@@ -137,17 +144,20 @@ export function createWorkPageUI(ctx){
   if(name==='release')return modal('Leave task unassigned',form(`<p class="full"><strong>${esc(c.task_name)}</strong><br>It leaves ${esc(who(c.assigned_to,c.assignee_name)||'the current holder')} and goes to the Unassigned list.</p>${reason('Reason')}`,'Leave unassigned'),
    f=>request({action:'work_release',task_id:id,revision:String(c.revision),reason:f.get('reason')}),()=>load(),{refreshWorkspace:false,successMessage:'The task is on the Unassigned list.'});
  }
- function setTab(tab){
+ // A link may carry the filters of the list it opens; a tab that is pressed starts plain.
+ function setTab(tab,fromLink=false){
   const role=me().category_code,lists=queueLists(role).map(([k])=>k);
   if(tab==='queue'||tab==='team'&&!lists.includes('team'))tab=lists.includes(st.tab)?st.tab:lists[0];
-  if(!tab||!workTabs(role).some(([k])=>k===tabFor(tab))||tab===st.tab)return false;st.tab=tab;st.stage='';st.filters=blank();st.offset=0;return true;}
+  if(!tab||!workTabs(role).some(([k])=>k===tabFor(tab))||tab===st.tab)return false;st.tab=tab;st.stage='';st.filters={...blank(),...(fromLink?workFromAddress('tasks',readListLocation()):null)};st.offset=0;return true;}
  doc?.addEventListener('click',e=>{
   const t=e.target.closest?.('[data-wk-tab]');if(t){if(setTab(t.dataset.wkTab)){render();doc.querySelector(`[data-wk-tab="${tabFor(st.tab)}"]`)?.focus();}return;}
   const l=e.target.closest?.('[data-wk-list]');if(l){if(setTab(l.dataset.wkList)){render();doc.querySelector(`[data-wk-list="${st.tab}"]`)?.focus();}return;}
-  const g=e.target.closest?.('[data-wk-stage]');if(g){st.stage=g.dataset.wkStage;render();doc.querySelector(`[data-wk-stage="${st.stage}"]`)?.focus();return;}
+  const g=e.target.closest?.('[data-wk-stage]');if(g){st.stage=g.dataset.wkStage;st.stageFilters=plainStage();st.offset=0;render();doc.querySelector(`[data-wk-stage="${st.stage}"]`)?.focus();return;}
   const b=e.target.closest?.('#workPage [data-wk]');if(!b||b.disabled)return;
   b.disabled=true;Promise.resolve(act(b.dataset.wk,b.dataset.id)).catch(x=>notice(x.message||'That could not be opened.',true)).finally(()=>{b.disabled=false;});
  });
- doc?.addEventListener('submit',e=>{const f=e.target.closest?.('[data-wk-filters]');if(!f)return;e.preventDefault();const v=new FormData(f);for(const k of Object.keys(st.filters))st.filters[k]=String(v.get(k)||'').trim();st.offset=0;render();});
+ doc?.addEventListener('submit',e=>{
+  const s=e.target.closest?.('[data-wk-stage-search]');if(s){e.preventDefault();st.stageFilters.search=String(new FormData(s).get('search')||'').trim();st.offset=0;render();return;}
+  const f=e.target.closest?.('[data-wk-filters]');if(!f)return;e.preventDefault();const v=new FormData(f);for(const k of FIELDS)st.filters[k]=String(v.get(k)||'').trim();st.offset=0;render();});
  return {view,setTab,tab:()=>st.tab,reload:load};
 }

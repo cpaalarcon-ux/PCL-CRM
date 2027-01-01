@@ -72,8 +72,8 @@ test('handler: only incoming- actions; requests and the accept payload',async()=
  const resp={incoming_list:{items:[item()],counts:{incoming_waiting:1,incoming_needs_review:0},settings:[]},incoming_clients:{clients:[{client_id:'c1',company_name:'C'}]},incoming_options:{firms:[{firm_id:'f1',firm_code:'AUDB',legal_name:'Fic'}],projects:[],tasks:[],kra_cases:[],communications:[],categories:['Correspondence'],project_required:[]},incoming_accept:{ok:true,document_id:'doc',category:'Correspondence',communication_id:'cm'},incoming_candidates:{candidates:[]},document_links:{links:[],document:{document_id:'doc1',file_name:'a.pdf',category:'KRA Notices',client_id:'c1'}},client_timeline:{events:[]}};
  const ui=createIncomingUI({$:()=>null,field:()=>'',select:()=>'',form:()=>'',modal:(t,h,s,a)=>{shown=t+' '+h;submit=s;after=a;},request:async p=>{sent.push(p);return resp[p.action]||{ok:true};},notice:()=>{},button,area:()=>'',today:()=>'2026-11-10',data:()=>({me:me('SUPERVISOR')})});
  assert.equal(await ui.handle('kra-open','x'),false);assert.equal(await ui.handle('finance-tab','x'),false);assert.equal(await ui.handle('aup-open','x'),false);
- assert.equal(await ui.handle('incoming-open'),true);assert.deepEqual(sent[0],{action:'incoming_list',archived:false});assert.match(shown,/Incoming review/);
- await ui.handle('incoming-archived');assert.deepEqual(sent.at(-1),{action:'incoming_list',archived:true});assert.match(shown,/Filed and archived files/);
+ assert.equal(await ui.handle('incoming-open'),true);const first={view:'all',sort:'newest',size:50,query:'',page:0};assert.deepEqual(sent[0],{action:'incoming_list',archived:false,...first});assert.match(shown,/Incoming review/);
+ await ui.handle('incoming-archived');assert.deepEqual(sent.at(-1),{action:'incoming_list',archived:true,...first});assert.match(shown,/Filed and archived files/);
  await ui.handle('incoming-item','i1');assert.match(shown,/Incoming file · Synthetic test attachment/);
  await ui.handle('incoming-accept','i1');assert.deepEqual(sent.at(-1),{action:'incoming_options',client_id:'c1'});assert.match(shown,/Accept and link/);
  // The accept form sends explicit booleans, and "create a communication" is dropped when an existing communication is chosen.
@@ -117,7 +117,7 @@ test('server module: actions, areas, rules',()=>{
 
 test('wiring: screen imported, routed, reachable from Documents and Communications',()=>{
  const su=rd('staff-suite.mjs'),pi=rd('staff-pilot.mjs'),css=rd('staff-pilot.css');
- assert.match(su,/import \{createIncomingUI\} from '\.\/staff-incoming\.mjs\?v=20261110-taxrole-v3&letters=1&social=2'/);assert.match(su,/const incoming=createIncomingUI\(\{\.\.\.ctx,button,area,check\}\)/);assert.match(su,/if\(await incoming\.handle\(action,id\)\)return;/);assert.match(su,/return \{[^}]*kra,incoming(,forensic)?(,deadlines)?\}/);
+ assert.match(su,/import \{createIncomingUI\} from '\.\/staff-incoming\.mjs\?v=20261110-taxrole-v3&letters=1&social=2(?:&[^']+)?'/);assert.match(su,/const incoming=createIncomingUI\(\{\.\.\.ctx,button,area,check\}\)/);assert.match(su,/if\(await incoming\.handle\(action,id\)\)return;/);assert.match(su,/return \{[^}]*kra,incoming(,forensic)?(,deadlines)?\}/);
  assert.match(su,/'Letter','Email','WhatsApp','Call','Meeting','Visit','Internal note'/);assert.match(su,/select\('direction'/);assert.match(su,/field\('sender_address'/);
  assert.match(pi,/hasFront\('documents',data\.me\.category_code\)\?'':incomingCardHtml\(data\.me,suite\.button\)/);assert.match(pi,/if\(view==='documents'&&!route\.scoped&&!route\.front\)void suite\.incoming\.paintCard\(\);/);
  assert.match(pi,/'Correspondence','KRA Notices','Import Sources'\]/);assert.match(css,/\.timeline-doc\{/);

@@ -1,3 +1,4 @@
+import {workList,WORK_VIEWS} from './work-list-rules.mjs';
 import {fail,text,uuid,choice,date} from './validation.mjs';
 import {nextNumber} from './suite-actions.ts';
 
@@ -23,13 +24,23 @@ export async function incomingAction(tx:any,a:any,p:any):Promise<any>{
  if(p.action==='incoming_list'){
   reviewer(a);
   const archived=p.archived===true;
-  const items=await tx`select * from erp_private.incoming_list(${archived})`;
+  // One file, wherever it stands now.
+  if(p.item_id){const file=uuid(p.item_id);return {items:await tx`select * from erp_private.incoming_list(false) where item_id=${file} union all select * from erp_private.incoming_list(true) where item_id=${file}`};}
+  const found=await tx`select * from erp_private.incoming_list(${archived})`,paged=p.size!==undefined||p.export===true,kind=archived?'filed':'incoming',look=workList(kind,paged?p:{},'all',50),query=text(p.query||'',150,false).trim().toLowerCase(),page=paged&&!look.out&&Number.isInteger(p.page)&&p.page>=0&&p.page<4000?p.page:0;
+  const old=Date.now()-3*86400000,inView=(i:any,v:string)=>({all:true,received:i.status==='Received',needs_review:i.status==='Needs Review',no_client:!i.client_id,kyc:!!i.is_kyc,duplicate:!!(i.duplicate_document_id||i.duplicate_item_id),old:new Date(i.received_at).getTime()<old,accepted:i.status==='Accepted and Linked',archived:i.status==='Archived',retention:!!i.past_retention} as Record<string,boolean>)[v]===true;
+  const based=query?found.filter((i:any)=>[i.subject,i.file_name,i.sender_name,i.sender_address,i.client_name,i.source_type,i.resolution].some(x=>String(x??'').toLowerCase().includes(query))):found,items=based.filter((i:any)=>inView(i,look.view));
+  const at=(i:any)=>new Date(i.received_at).getTime(),word=(k:string)=>(x:any,y:any)=>Number(!x[k])-Number(!y[k])||String(x[k]??'').localeCompare(String(y[k]??''))||at(y)-at(x);
+  if(look.sort!=='newest')items.sort(look.sort==='oldest'?(x:any,y:any)=>at(x)-at(y):word(look.sort==='client'?'client_name':'sender_name'));
+  if(look.out){
+   const {workListFile,kenyaDay}=await import('./work-list-export.ts');
+   return {file:await workListFile(tx,a,kind,items.map((i:any)=>({...i,received_on:kenyaDay(i.received_at),kyc:i.is_kyc?'Yes':'',copy:i.duplicate_document_id||i.duplicate_item_id?'Yes':'',outcome:i.status==='Archived'?i.resolution:'',decided_on:kenyaDay(i.decided_at)})),['View: '+look.view,query?'Search: '+query:''])};
+  }
   const counts=await tx`select erp_private.incoming_counts() c`;
   const whatsapp=archived?[]:await tx`select j.message_id,j.file_name,j.mime_type,j.created_at,m.sent_at+interval '7 days' available_until,c.contact_name,cl.company_name client_name
    from erp_private.social_attachment_jobs j join erp_private.social_messages m using(message_id)
    join erp_private.social_conversations c using(conversation_id) left join erp_private.clients cl on cl.client_id=c.client_id and erp_private.client_allowed(cl.client_id)
    where j.imported_item_id is null and m.kind in('document','image') and m.sent_at>now()-interval '30 days' order by j.created_at,j.message_id limit 100`;
-  return {items,whatsapp,counts:counts[0].c,settings:await tx`select setting_key,label,int_value,text_value,rule_status,source_note,confirmed_at,revision from erp_private.incoming_settings order by setting_key`};
+  return {...(paged?{items:items.slice(page*look.size,(page+1)*look.size),total:items.length,views:Object.fromEntries(WORK_VIEWS[kind].map((v:string)=>[v,based.filter((i:any)=>inView(i,v)).length])),view:look.view,sort:look.sort,page,page_size:look.size}:{items}),whatsapp,counts:counts[0].c,settings:await tx`select setting_key,label,int_value,text_value,rule_status,source_note,confirmed_at,revision from erp_private.incoming_settings order by setting_key`};
  }
  if(p.action==='incoming_badge'){
   // The menu count. The database applies the same visibility and role rules as the queue; a role that may not review gets zero.

@@ -60,7 +60,8 @@ export async function proposalsRead(tx:any){
   p.checked_by,ck.full_name checked_by_name,p.checked_at,p.check_note,p.decided_by,d.full_name decided_by_name,p.decided_at,p.decision_note,p.payload,p.revision
   from erp_private.change_proposals p left join erp_private.staff_members s on s.staff_id=p.proposed_by left join erp_private.staff_members ck on ck.staff_id=p.checked_by
   left join erp_private.staff_members d on d.staff_id=p.decided_by left join erp_private.clients c on c.client_id=p.client_id
-  order by case when p.status in('Proposed','Checked') then 0 else 1 end,p.proposed_at desc limit 200`;
+  where p.status in('Proposed','Checked') or p.proposal_id in(select x.proposal_id from erp_private.change_proposals x where x.status not in('Proposed','Checked') order by x.proposed_at desc limit 200)
+  order by case when p.status in('Proposed','Checked') then 0 else 1 end,p.proposed_at desc`;
 }
 async function load(tx:any,p:any){
  const rows=await tx`select * from erp_private.change_proposals where proposal_id=${uuid(p.proposal_id)} for update`;
