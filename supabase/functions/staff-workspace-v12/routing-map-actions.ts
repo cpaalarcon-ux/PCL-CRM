@@ -1,10 +1,11 @@
 import {fail,text,uuid,revision} from './validation.mjs';
 import {purchaseAccountsFor,holdsNoStock,stockAccountClosed,noStockReason} from './no-stock-rules.mjs';
+import {stockTranslation,STOCK_PAIRS} from './import-control-rules.mjs';
 import {proposalIssues,PAYROLL_CODES,payrollSide,cleanCode,MODULES,aliasKey,aliasIssues,resolveRouting} from './routing-map-rules.mjs';
 
 // The approved routing map (build 2802, Partner approval and versions from 2803): read it, a Manager or Partner proposes mappings (one or many), a Partner who did not propose approves, and a Manager or Partner ends or withdraws them.
 // The rules for the table are in 20261114150000_client_routing_map.sql; the matching rules are in routing-map-rules.mjs. Nothing here posts anything.
-const ACTIONS=['routing_map_read','routing_map_suggestions','routing_map_suggest_propose','routing_map_copy','routing_map_propose','routing_map_approve','routing_map_approve_batch','routing_map_end','routing_map_withdraw','routing_map_alias_read','routing_map_alias_propose','routing_map_alias_approve','routing_map_alias_end','routing_map_alias_withdraw'];
+const ACTIONS=['routing_map_read','routing_map_suggestions','routing_map_suggest_propose','routing_map_translate_propose','routing_map_copy','routing_map_propose','routing_map_approve','routing_map_approve_batch','routing_map_end','routing_map_withdraw','routing_map_alias_read','routing_map_alias_propose','routing_map_alias_approve','routing_map_alias_end','routing_map_alias_withdraw'];
 const day=(v:any)=>v instanceof Date?v.toISOString().slice(0,10):String(v||'').slice(0,10);
 const one=(r:any[])=>{if(!r.length)fail(403,'This is unavailable to your account.');return r[0];};
 const isLeader=(a:any)=>['PARTNER','MANAGER'].includes(a.category_code);
@@ -12,7 +13,7 @@ const isLeader=(a:any)=>['PARTNER','MANAGER'].includes(a.category_code);
 export async function routingMapAction(tx:any,a:any,p:any):Promise<any>{
  if(!ACTIONS.includes(p.action))return undefined;
  if(['INTERN','ADMIN'].includes(a.category_code))fail(403,'The routing map is maintained by staff with client access.');
- if(['routing_map_propose','routing_map_copy','routing_map_suggest_propose'].includes(p.action)&&!isLeader(a))fail(403,'A Manager or Partner proposes a routing mapping.');
+ if(['routing_map_propose','routing_map_copy','routing_map_suggest_propose','routing_map_translate_propose'].includes(p.action)&&!isLeader(a))fail(403,'A Manager or Partner proposes a routing mapping.');
  const cid=uuid(p.client_id);
  one(await tx`select client_id from erp_private.clients where client_id=${cid}`);
  if(p.action==='routing_map_read'){
@@ -24,6 +25,30 @@ export async function routingMapAction(tx:any,a:any,p:any):Promise<any>{
   const activities=await tx`select pack_code,effective_from,effective_to from erp_private.client_activities where client_id=${cid}`,today=new Date().toISOString().slice(0,10);
   const accounts=purchaseAccountsFor(all,activities,today);
   return {maps,accounts,no_stock:holdsNoStock(activities,today),payroll_codes:PAYROLL_CODES,modules:MODULES};
+ }
+ // Files that use the stock code of the other stock method (31 Dec 2026), such as 50000 for a client on Perpetual stock. The same goods have one standard account under the client's method, so a Manager
+ // proposes "50000 in the file goes to 10190" once for this client, from the first invoice it is needed for, and a different Partner approves it. The file and the source line keep the code they came with.
+ // Lines checked before the rule had its own name carry the older note MAPPING_REFUSED; for those the client's stock method on the invoice date is read again.
+ const translations=async()=>{
+  const found=await tx`select upper(btrim(r.normalized->>'routing_code')) routing_code,btrim(r.normalized->>'tb_code') tb_code,left(coalesce(nullif(r.normalized->>'date',''),b.period_start::text),10) at,bool_or(r.review_details->'auto_map_note'->>'code'='STOCK_METHOD_DIFFERS') named,count(*)::int as rows,coalesce(sum(nullif(r.normalized->>'amount','')::numeric),0) net
+   from erp_private.workbook_rows r join erp_private.workbook_batches b using(batch_id) where r.client_id=${cid} and b.archived_at is null and r.account_code is null and r.parent_row_id is null and not r.is_split_parent
+    and r.review_details->'auto_map_note'->>'code' in ('STOCK_METHOD_DIFFERS','MAPPING_REFUSED') group by 1,2,3,r.review_details->'auto_map_note'->>'code' order by 3`;
+  if(!found.length)return [];
+  const acts=await tx`select activity_id,effective_from,effective_to from erp_private.client_activities where client_id=${cid}`,dated=await tx`select v.activity_id,v.inventory_method,v.effective_from from erp_private.stock_policy_versions v join erp_private.client_activities a using(activity_id) where a.client_id=${cid} order by v.effective_from desc`,general=(await tx`select inventory_method from erp_private.accounting_policies where client_id=${cid}`)[0]?.inventory_method;
+  const methodOn=(at:string)=>{const on=acts.filter((x:any)=>day(x.effective_from)<=at&&(!x.effective_to||day(x.effective_to)>=at)),own=on.length===1?dated.filter((v:any)=>v.activity_id===on[0].activity_id):[];return own.length?own.find((v:any)=>day(v.effective_from)<=at)?.inventory_method:general;};
+  const out=new Map<string,any>();
+  for(const x of found){
+   if(!x.named&&!(STOCK_PAIRS.some(q=>q[0]===x.tb_code)&&methodOn(x.at)==='Perpetual'))continue;
+   const k=x.routing_code+'|'+x.tb_code,g=out.get(k)||{routing_code:x.routing_code,tb_code:x.tb_code,to_code:stockTranslation(x.tb_code,'Perpetual'),rows:0,first_date:x.at,last_date:x.at,net:0};
+   g.rows+=x.rows;g.net=Math.round((g.net+Number(x.net))*100)/100;g.last_date=x.at;out.set(k,g);
+  }
+  return [...out.values()].sort((x,y)=>y.rows-x.rows);
+ };
+ if(p.action==='routing_map_translate_propose'){
+  const rc=cleanCode(p.routing_code),tb=String(p.tb_code||'').trim(),hit=(await translations()).find((x:any)=>cleanCode(x.routing_code)===rc&&x.tb_code===tb);
+  if(!hit)fail(409,'No line of this client waits for this change now. Refresh the routing map.');
+  if(!hit.to_code)fail(400,`There is no standard inventory account for ${tb}. A Manager chooses the account on the lines, with a reason.`);
+  return await routingMapAction(tx,a,{action:'routing_map_propose',client_id:cid,rows:[{module:'Purchases',routing_code:rc,item_code:tb,erp_account_code:hit.to_code,effective_from:hit.first_date,label:`The client is on Perpetual stock: ${tb} in the file goes to ${hit.to_code}`}]});
  }
  // The Manager's queue (firm approval rule, 17 Nov 2026): purchase rows whose routing code and TB code are a valid pair but have no approved mapping. Nothing here is mapped or posted.
  // A Manager or Partner turns a pair into a draft mapping; a different Partner approves it; the next automatic mapping then maps the rows.
@@ -38,7 +63,9 @@ export async function routingMapAction(tx:any,a:any,p:any):Promise<any>{
    const drafts=await tx`select m.routing_id,m.routing_code,m.item_code,m.created_by,erp_private.reviewer_label(m.created_by) as created_by_name from erp_private.client_routing_map m where m.client_id=${cid} and m.module='Purchases' and m.status='Draft'`;
    const exc=await tx`select count(*)::int as n from erp_private.workbook_rows r join erp_private.workbook_batches b using(batch_id) where r.client_id=${cid} and b.archived_at is null and r.account_code is null and r.parent_row_id is null and r.dataset in ('Purchases','Expenditure','Non-eTIMS') and r.review_details->'auto_map_note'->>'code' in ('NO_CODES','ROUTING_BLANK','TB_BLANK','CODES_INVALID')`;
    const firmDrafts=isLeader(a)?await tx`select routing_code,item_code from erp_private.firm_routing_map where status='Draft'`:[];
-   return {pairs:pairs.map((x:any)=>{const d=drafts.find((y:any)=>cleanCode(y.routing_code)===cleanCode(x.routing_code)&&y.item_code===x.tb_code);
+   const changes=(await translations()).map((x:any)=>{const d=drafts.find((y:any)=>cleanCode(y.routing_code)===cleanCode(x.routing_code)&&y.item_code===x.tb_code);return {...x,draft_id:d?.routing_id||null,drafted_by_name:d?.created_by_name||null};}),codes=changes.flatMap((x:any)=>[x.tb_code,x.to_code]).filter(Boolean);
+   if(codes.length)for(const x of await tx`select code,name from erp_private.account_catalog where code=any(${tx.array(codes)}::text[])`)names.set(x.code,x.name);
+   return {translations:changes.map((x:any)=>({...x,account_name:names.get(x.tb_code)||'',to_name:names.get(x.to_code)||''})),pairs:pairs.map((x:any)=>{const d=drafts.find((y:any)=>cleanCode(y.routing_code)===cleanCode(x.routing_code)&&y.item_code===x.tb_code);
     return {...x,account_name:names.get(x.tb_code)||'',state:d?'Draft: waiting for a Partner':firmDrafts.some((y:any)=>y.routing_code===cleanCode(x.routing_code)&&y.item_code===x.tb_code)?'Firm-wide draft: waiting for a Partner':'Suggested - Awaiting Approval',draft_id:d?.routing_id||null,drafted_by_name:d?.created_by_name||null};}),exception_rows:exc[0].n,can_propose:isLeader(a),can_approve:a.category_code==='PARTNER'};
   }
   const wanted=Array.isArray(p.pairs)?p.pairs:[];if(!wanted.length||wanted.length>100)fail(400,'Choose between 1 and 100 suggested pairs.');

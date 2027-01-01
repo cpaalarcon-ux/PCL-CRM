@@ -228,6 +228,9 @@ export async function workbookAction(tx:any,a:any,p:any,storage:any):Promise<any
  if(isCost)await tx`select pg_advisory_xact_lock(hashtextextended('purchase-reference-import',0))`;
  await tx`select pg_advisory_xact_lock(hashtextextended(${project.client_id+':'+(isCost?'Cost':dataset)},0))`;
  let source=0,added=0,duplicates=0;const rejected:any[]=[],parsed:any[]=[];
+ // What the line in Nexus says, shown beside the line of the file. Only for the answer to the person; the source and the record are not changed.
+ const inNexus=(x:any)=>x&&{invoice:x.invoice??null,party:x.party??null,date:x.date??null,net:x.amount??null,vat:x.vat??null,vat_category:x.vat_category??null,month:x._period_start?purchaseMonthOf(x._period_start):x.return_month?purchaseMonthOf(x.return_month):null};
+ const same:any[]=[],already=(n:any,x:any)=>{if(same.length<100)same.push({row:n.source_row,invoice:n.row.invoice??null,existing:inNexus(x)});};
  const canonical=(r:any)=>JSON.stringify(Object.fromEntries(Object.entries(r).filter(([k])=>!template&&!standard||['date','invoice','party','party_pin','line_id','description','customs_entry','amount','vat','purchase_type','original_invoice','original_invoice_date'].includes(k)||standard&&k==='vat_category').sort(([a],[b])=>a.localeCompare(b))));
  let ignored=standard?standardData.ignored:0;
  const validated=standard?validatedPurchaseRows(standardData.rows,selectedRate,start,end,purchaseAccounts,purchaseClientMappings,amounts,await matchingPurchases(tx,project.client_id,standardData.rows.map(n=>n.values[10])),project.kra_pin):null;
@@ -302,22 +305,22 @@ export async function workbookAction(tx:any,a:any,p:any,storage:any):Promise<any
   const id=invoiceIdentity(n.row),line=String(n.row.line_id||'').trim();
   const priorInvoices=n.row.party_pin&&priorByInvoice.get(id)?.filter(r=>(!line||!r.line_id||String(r.line_id)===line||r.date!==n.row.date)&&!(purchaseDifferentRate(r,n.row)&&purchaseSamePeriod(r,start)));
   if(priorInvoices?.length){
-   if(priorInvoices.length===1&&samePurchase(priorInvoices[0],n.row)||keep&&priorInvoices.some(r=>samePurchase(r,n.row))){duplicates++;continue;}
+   if(priorInvoices.length===1&&samePurchase(priorInvoices[0],n.row)||keep&&priorInvoices.some(r=>samePurchase(r,n.row))){duplicates++;already(n,priorInvoices.find(r=>samePurchase(r,n.row)));continue;}
    if(!keep){
     const other=priorInvoices.find(r=>!purchaseSamePeriod(r,start));
-    rejected.push({row:n.source_row,raw:n.raw,reason:other
+    rejected.push({row:n.source_row,raw:n.raw,existing:inNexus(other||priorInvoices[0]),reason:other
      ?`DUPLICATE ACROSS PERIODS: this supplier invoice is already imported for ${purchaseMonthOf(other._period_start)}. An invoice cannot be claimed in two VAT months. Reverse the earlier line or ask a Partner before importing it again.`
      :'This supplier invoice already has a line at this VAT rate with different values. Merge the amounts into one line, or file the other line under its own VAT rate. Reconcile the existing purchase before applying a correction.'});
     continue;
    }
   }
   const existing=known.get(n.row_key),fingerprint=canonical(n.row);
-  if(existing!==undefined&&(!keep||existing===fingerprint)){if(existing===fingerprint)duplicates++;else rejected.push({row:n.source_row,raw:n.raw,reason:'An existing reference has different values. Review the original entry; imports never overwrite it.'});continue;}
+  if(existing!==undefined&&(!keep||existing===fingerprint)){if(existing===fingerprint){duplicates++;already(n,JSON.parse(existing));}else rejected.push({row:n.source_row,raw:n.raw,existing:inNexus(JSON.parse(existing)),reason:'An existing reference has different values. Review the original entry; imports never overwrite it.'});continue;}
   const legacy=(legacyPurchases.get(String(n.row.invoice||'').toUpperCase())||[]).find(r=>
    r.normalized.date===n.row.date&&(!r.normalized.party_pin||r.normalized.party_pin===n.row.party_pin));
   if(legacy&&!keep){
-   if(legacy.document_id===d.document_id&&legacy.sheet_name===sheet.name&&legacy.source_row===n.source_row)duplicates++;
-   else rejected.push({row:n.source_row,raw:n.raw,reason:'This purchase reference is already staged from an earlier import. Review the existing row before replacing its source.'});
+   if(legacy.document_id===d.document_id&&legacy.sheet_name===sheet.name&&legacy.source_row===n.source_row){duplicates++;already(n,legacy.normalized);}
+   else rejected.push({row:n.source_row,raw:n.raw,existing:inNexus(legacy.normalized),reason:'This purchase reference is already staged from an earlier import. Review the existing row before replacing its source.'});
    continue;
   }
   known.set(n.row_key,fingerprint);accepted.push({source_row:n.source_row,row_key:n.row_key,raw_values:n.raw,normalized:n.row,route:n.route||null,category_code:n.category_code||null,narration:n.narration||null});
@@ -355,5 +358,5 @@ export async function workbookAction(tx:any,a:any,p:any,storage:any):Promise<any
  await tx`insert into erp_private.document_access_events(document_id,actor_auth_id,action) values(${d.document_id},${a.auth_user_id},'DOWNLOAD')`;
  const outstanding=pendingCount?(await pendingPurchases(tx,project.project_id,null,null,batch)).total:0;
  const auto:any=dataset==='Purchases'||template?.kind==='B03'?await autoMapRows(tx,a,project,{batchId:batch}):{mapped:0,left_for_staff:0,reasons:{}};
- return {ok:true,batch_id:batch,auto_mapped_count:auto.mapped,auto_via_alias:auto.via_alias||0,auto_left_for_staff:auto.left_for_staff,auto_reasons:auto.reasons||{},ignored_count:ignored,dataset,source_count:source,new_count:added,missing_vat_count:dataset==='Purchases'?accepted.filter(n=>n.normalized.vat==null).length:0,duplicate_count:duplicates+pendingCount-outstanding,pending_count:outstanding,rejected_count:rejected.length-pendingCount,rejections:rejected.filter(r=>!r.pending).slice(0,100).map(r=>({row:r.row,reason:r.reason}))};
+ return {ok:true,batch_id:batch,auto_mapped_count:auto.mapped,auto_via_alias:auto.via_alias||0,auto_left_for_staff:auto.left_for_staff,auto_reasons:auto.reasons||{},ignored_count:ignored,dataset,source_count:source,new_count:added,missing_vat_count:dataset==='Purchases'?accepted.filter(n=>n.normalized.vat==null).length:0,duplicate_count:duplicates+pendingCount-outstanding,pending_count:outstanding,rejected_count:rejected.length-pendingCount,same_lines:same,rejections:rejected.filter(r=>!r.pending).slice(0,100).map(r=>({row:r.row,reason:r.reason,...(r.existing?{existing:r.existing,file:{invoice:r.raw?.['5: Invoice number']??null,net:r.raw?.['8: Net amount']??null,vat:r.raw?.['9: VAT amount']??null}}:{})}))};
 }

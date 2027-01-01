@@ -8,9 +8,10 @@ import {payrollButtons} from './staff-client-payroll.mjs?v=20261230-v1';
 import {createPeriodImportUI} from './staff-period-imports.mjs?v=20261118-months-v1&rev=20261119-nav&template=2&sole=1&typed=1&letters=1&pf=1';
 import {createWithholdingUI} from './staff-withholding.mjs?v=20261116-whtvat-v1&rev=20270310-inherit&pf=1';
 import {createCreditAgeingUI} from './staff-credit-ageing.mjs?v=20261107-annualpack-v3&credit-upload=1&pf=1';
-import {createStandardPurchaseImportUI} from './staff-standard-purchases.mjs?v=20261119-alias-v1&rev=20261119-legal&transaction-import=1&approved-purchase-map=1&itax-purchases=1&etims-compare=1&activity-defaults=1&check=1&month=20270225';
+import {createStandardPurchaseImportUI} from './staff-standard-purchases.mjs?v=20261119-alias-v1&rev=20261119-legal&transaction-import=1&approved-purchase-map=1&itax-purchases=1&etims-compare=1&activity-defaults=1&check=1&month=20270410';
+import {createImportControlUI} from './staff-import-control.mjs?v=20270410-v1';
 import {createPurchaseLedgerUI} from './staff-purchase-ledgers.mjs?v=20261027-aligned&credit-link=1';
-import {createAccountingUI} from './staff-accounting.mjs?v=20261119-drafts2-v1&rev=20261119-2905&item-search=20261214&bulk=20261122-v1&transaction-import=1&approved-purchase-map=1&credit-vat=1&prior-period=5&credit-note-review=1&activity-defaults=1&firm=20270225&pf=1';
+import {createAccountingUI} from './staff-accounting.mjs?v=20261119-drafts2-v1&rev=20261119-2905&item-search=20261214&bulk=20261122-v1&transaction-import=1&approved-purchase-map=1&credit-vat=1&prior-period=5&credit-note-review=1&activity-defaults=1&firm=20270410&pf=1';
 
 import {createLedgerUI} from './staff-ledger.mjs?v=20261119-drafts2-v1&access=20261119-2906&carry=1&opening-tb-update-ref=20261203&opening-tb-preview=2&oci=1&refs=1&tps=2&yc=1&rv=1&rc=1&self-approval=1&stock=1&pf=1&kl=1';
 import {applyFields} from './staff-drafts.mjs?v=20261119-drafts2-v1';
@@ -25,7 +26,7 @@ export const projectTabsFor=(project,canOpen=()=>true)=>['Overview','Tasks','Doc
  ...(String(project?.service_code||'').startsWith('TAX-')&&canOpen('tax')?['Tax & Returns']:[]),...(String(project?.service_code||'').startsWith('AUD-')&&canOpen('audit')?['Audit']:[]),'Activity'];
 export function createWorkspaceUI(ctx){
  const canOpen=area=>ctx.canOpen?ctx.canOpen(area):true;
- const purchaseLedgers=createPurchaseLedgerUI(ctx);const periodImports=createPeriodImportUI(ctx);const withholding=createWithholdingUI(ctx);const creditAgeing=createCreditAgeingUI(ctx);const standardPurchaseImport=createStandardPurchaseImportUI(ctx);
+ const purchaseLedgers=createPurchaseLedgerUI(ctx);const periodImports=createPeriodImportUI(ctx);const withholding=createWithholdingUI(ctx);const creditAgeing=createCreditAgeingUI(ctx);const standardPurchaseImport=createStandardPurchaseImportUI(ctx);createImportControlUI(ctx);
  const accounting=createAccountingUI(ctx);const packs=createPeriodPackUI(ctx);
  const ledger=createLedgerUI(ctx,{onPayrollImport:projectId=>periodImports.newImport(projectId,{kind:'Payroll'})});
  const {$,esc,field,select,form,modal,request,load,notice,shortDate,badge,taskRows,projectName,staffName,clientName,firmName,today,empty}=ctx;

@@ -1,3 +1,4 @@
+import {stockTranslation} from './import-control-rules.mjs';
 import {fail,text,uuid} from './validation.mjs';
 import {mapValue,inventoryDetails,isCost} from './accounting-rules.mjs';
 import {chartResolver} from './client-chart.ts';
@@ -73,7 +74,7 @@ export function purchasePairCheck(rules:any,r:any):any{
    }
    const own=policies.filter((v:any)=>v.activity_id===chosen?.activity_id),dated=own.find((v:any)=>day(v.effective_from)<=at);
    const method=own.length?dated:policy;
-   if(route===1&&method?.inventory_method==='Perpetual'&&account.statement!=='Statement of financial position')return no('STOCK_METHOD_DIFFERS',`The client is set to Perpetual stock, but the file uses ${account.code}, a Periodic purchase account. A Manager confirms the right stock method.`);
+   if(route===1&&method?.inventory_method==='Perpetual'&&account.statement!=='Statement of financial position')return no('STOCK_METHOD_DIFFERS',`The client is set to Perpetual stock, but the file uses ${account.code}, a Periodic purchase account. ${stockTranslation(account.code,'Perpetual')?`The same goods belong to ${stockTranslation(account.code,'Perpetual')} under Perpetual stock. A Manager proposes this change once in the client's routing map and a Partner approves it, or corrects the stock method if it is wrong.`:'A Manager confirms the right stock method.'}`);
    const v=mapValue(r,{route,account_code:account.code},accounts,method,chosen,{valuation:'pending'}),pending=route===1&&!method?.inventory_method;
    return {status:'mapped',account,chart,chosen,viaMap,pending,route,mapped:v,details:inventoryDetails(r,{route,account_code:account.code},chosen)};
  }catch(e:any){ /* Anything the manual mapping would refuse stays unmapped for staff to resolve, with the reason. */ return no('MAPPING_REFUSED',String(e?.message||'The mapping rules refused this row.').slice(0,300)); }
