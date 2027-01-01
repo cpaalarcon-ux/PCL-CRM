@@ -167,7 +167,14 @@ test('official letters from draft to withdrawal',async t=>{
 
  // Follow-up and the client's activity.
  const act=await as('Manager',()=>readClientActivityPage(tx,{client:C,page:0,communications:true,kyc:false,external:true}));assert.ok(act.rows.some(x=>x.kind==='Letter'));
- const counts=(await call('Partner','list')).counts;assert.equal(counts.drafts>0,true);assert.equal(Number.isInteger(counts.overdue),true);
+ const counts=(await call('Partner','list')).counts;assert.equal(counts.drafts>0,true);
+ // Every list opens the number on its button. Order and page size are optional, so a page opened earlier still gets its 25 newest.
+ const {WORK_VIEWS,WORK_SORTS}=await import(v12+'work-list-rules.mjs'),plain=await call('Partner','list');assert.deepEqual([plain.page_size,plain.view,plain.sort],[25,'all','newest']);
+ for(const who of ['Partner','Manager'])for(const view of WORK_VIEWS.letters){const r=await call(who,'list',{view,size:100});assert.equal(r.total,r.counts[view],who+' '+view);}
+ for(const sort of WORK_SORTS.letters)assert.equal((await call('Partner','list',{sort,size:100})).rows.length,plain.total,sort);
+ const order=async sort=>(await call('Partner','list',{sort,size:100})).rows,who=(await order('client')).map(r=>r.recipient_name.toLowerCase()),dates=(await order('oldest')).map(r=>String(r.letter_date));assert.deepEqual(who,[...who].sort());assert.deepEqual(dates,[...dates].sort());
+ const due=(await order('due')).map(r=>r.response_on||!r.followup_date?'9':String(r.followup_date));assert.deepEqual(due,[...due].sort());
+ await assert.rejects(()=>call('Partner','list',{sort:'x'}),/valid option/);await assert.rejects(()=>call('Partner','list',{size:7}),/valid option/);assert.equal(Number.isInteger(counts.overdue),true);
 
  {
  // Prepared in Word: the reviewer reads the draft PDF, and the review belongs to that file.

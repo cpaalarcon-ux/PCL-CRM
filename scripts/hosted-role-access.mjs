@@ -1,4 +1,5 @@
 import {checkListViews} from './staging-list-views.mjs';
+import {checkTimeViews,timeRefusals} from './staging-time-views.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
@@ -101,6 +102,11 @@ for(const role of roles){
    }else denied.push({action:'work_review_list',year:2026});
    // Preparing the next year: a preview saves nothing. It is for Managers and Partners.
    if(!['PARTNER','MANAGER'].includes(role))denied.push({action:'work_year_prepare_read',year:2027,client_ids:['00000000-0000-4000-8000-000000000000']});
+   // Working hours, attendance corrections, weekly timesheets, overtime and the time report: reads only.
+   denied.push(...timeRefusals(role));
+   const time=await checkTimeViews(payload=>post(payload,login.access_token,20000),role);
+   if(time.wrong.length){console.error('FAIL '+role+': '+time.wrong.join('; '));throw Error('A time or attendance page does not answer as expected');}
+   console.log('PASS '+role+': '+time.views+' time and attendance reads; middle '+time.middle+' ms, slowest '+time.slowest.join(', '));
    for(const payload of denied){
     const r=await fetch(api,{method:'POST',headers:{'Content-Type':'application/json',apikey:key,Origin:origin,Authorization:'Bearer '+login.access_token,'x-erp-activity-age-ms':'0'},body:JSON.stringify(payload),signal:AbortSignal.timeout(20000)});
     if(![403,404].includes(r.status))throw Error('Restricted read did not fail closed');
@@ -668,7 +674,7 @@ try {
           await loaded('documents');
           if(pageData.document_page.has_more){
             const next=page.waitForResponse(r=>r.ok()&&r.url()===api&&r.request().method()==='POST'&&r.request().postDataJSON()?.action==='workspace_section'&&r.request().postDataJSON()?.section==='document_register'&&r.request().postDataJSON()?.page===1,{timeout:30000});
-            await page.locator('[data-document-page="next"]').click();const nextData=await (await next).json();
+            await page.locator('[data-lk="move"][data-list="documents"]',{hasText:'Next'}).click();const nextData=await (await next).json();
             const firstIds=new Set(pageData.core.documents.map(d=>d.document_id));
             if(nextData.core.documents.some(d=>firstIds.has(d.document_id))||workspaceReads!==started)throw Error('Document page overlap or unrelated workspace reload');
             await loaded('documents');
@@ -853,7 +859,7 @@ try {
         const letters=page.waitForResponse(r=>r.ok()&&r.url()===api&&r.request().method()==='POST'&&r.request().postDataJSON()?.action==='correspondence_list',{timeout:30000});
         await openTab('communications','Letters',page.locator('[data-suite="comms-tab"][data-id="Letters"]'));
         const register=await (await letters).json();if(register.page_size!==25||register.rows.length>25)throw Error('Invalid letters page');
-        await page.locator('[aria-label="Letters pages"]').waitFor({timeout:30000});
+        await page.locator('[data-official-letters] [data-lk-pick="sort"]').waitFor({timeout:30000});
         if(workspaceReads!==callsBefore)throw Error('Communications tabs reloaded the workspace');
         console.log('PASS '+role+': correspondence and support open their own bounded pages.');
       }
