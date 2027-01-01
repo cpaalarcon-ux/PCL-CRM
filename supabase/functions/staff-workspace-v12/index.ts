@@ -190,6 +190,8 @@ import {priorBillingAction,priorBillingStage} from './prior-billing-actions.ts';
 import {paymentRefAction,paymentRefUpload} from './payment-ref-actions.ts';
 import {clientMailConfig,sendDueNotices} from './client-mail.mjs';
 import {pettyCashAction,custodianMayUse} from './petty-cash-actions.ts';
+import {budgetAction} from './budget-actions.ts';
+import {productivityAction} from './productivity-actions.ts';
 import {kycEvidenceBatchStage} from './kyc-evidence-batch-actions.ts';
 import {kycProfileBatchStage} from './kyc-profile-batch-actions.ts';
 import {creditBatchStage} from './credit-batch-actions.ts';
@@ -1141,6 +1143,8 @@ async function action(id:any,p:any){
   const prior=await priorBillingAction(tx,a,p);if(prior!==undefined)return prior;
   const refs=await paymentRefAction(tx,a,p,{sending:!!CLIENT_MAIL});if(refs!==undefined)return refs;
   const petty=await pettyCashAction(tx,a,p);if(petty!==undefined)return petty;
+  const budget=await budgetAction(tx,a,p);if(budget!==undefined)return budget;
+  const productivity=await productivityAction(tx,a,p);if(productivity!==undefined)return productivity;
   const suite=await suiteAction(tx,a,p);if(suite!==undefined)return suite;
   const dueDate=await dueDateAction(tx,a,p);if(dueDate!==undefined)return dueDate;
   const taxManager=await taxManagerAction(tx,a,p);if(taxManager!==undefined)return taxManager; // before taxAction, which owns the tax_ prefix

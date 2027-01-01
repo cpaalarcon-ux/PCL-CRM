@@ -17,7 +17,7 @@ export async function readWorkspaceAccessContext(tx:any,a:any,includeLanding=fal
   array(select area_code from erp_private.staff_area_restrictions where staff_id=${a.staff_id} order by area_code) denied_areas,
   array(select right_code from erp_private.staff_right_restrictions where staff_id=${a.staff_id} order by right_code) denied_rights,
   array(select firm_id from visible_firms order by firm_id) firm_ids,
-  exists(select 1 from erp_private.petty_cash_floats where custodian_id=${a.staff_id} and status='Active') petty_custodian,
+  erp_private.petty_cash_holder() petty_custodian,
   case when ${includeLanding}::boolean then coalesce((select jsonb_agg(f order by f.firm_code)
    from visible_firms f),'[]'::jsonb) end landing_firms,
   case when ${includeLanding}::boolean then (select enabled from visible_uat) end landing_uat_scope,
