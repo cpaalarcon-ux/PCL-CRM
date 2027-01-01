@@ -29,7 +29,7 @@ export async function readPeoplePage(tx:any,a:any,{
  case 'own_attendance':
  case 'team_attendance':
   source=tx`select t.*,work_date sort_date,attendance_id sort_id,work_date span_from,work_date span_to,
-    array_remove(array[case when t.clock_in is not null and t.clock_out is null then 'open' end,case when t.review_required or t.status='Missed punch' then 'review' end,case when t.status='Late' then 'late' end,case when t.status='On leave' then 'leave' end],null) in_views from erp_private.attendance t
+    array_remove(array[case when t.clock_in is not null then 'present' end,case when t.location='Remote' then 'remote' when t.location='Client site' then 'site' end,case when t.clock_in is not null and t.clock_out is null then 'open' end,case when t.review_required or t.status='Missed punch' then 'review' end,case when t.status='Late' then 'late' end,case when t.status='On leave' then 'leave' end],null) in_views from erp_private.attendance t
    where t.deleted_at is null and (${register==='team_attendance'} or t.staff_id=${a.staff_id})`;
   break;
  case 'credentials':

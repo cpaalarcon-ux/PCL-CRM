@@ -54,6 +54,7 @@ export const MODULE_LINKS=[
  // Open to every role that can open Documents (Partner, Manager, Supervisor, Assistant, Intern): it only searches the chart and downloads templates.
  {key:'resources',parent:'documents',area:'documents',title:'Resources',action:'resources-open',built:true,roles:[...LEADERS,'ASSISTANT','INTERN'],note:'Chart of accounts search and upload templates (build 2796)'},
  {key:'library',parent:'documents',area:'documents',title:'Shared library',action:'slib-open',built:true,roles:[...LEADERS,'ASSISTANT','INTERN'],note:'Firm policies, guidance and restricted publications (30 Dec 2026)'},
+ {key:'weeks',parent:'time',area:'time_hr',title:'Weekly timesheets',action:'weeks-open',built:true,roles:[...LEADERS,'ASSISTANT','INTERN'],note:'One week beside its attendance, sent, approved and locked'},
  {key:'pay',parent:'time',area:'time_hr',title:'Pay and payroll',action:'fpay-open',built:true,roles:[...LEADERS,'ASSISTANT','INTERN'],note:'Own payslips for everyone; the firm’s payroll for people a Partner named (30 Dec 2026)'},
  {key:'timeline',parent:'communications',area:'communications',title:'Client timeline',action:'incoming-timeline-pick',built:true,roles:LEADERS,note:'Messages and documents for one client (Step 8)'},
  // The link shows for every role that can be put on a file's list; it only opens the person's own list, which is empty unless they were added.
@@ -122,6 +123,7 @@ export const TOOL_PAGES=Object.freeze({
  'tax-planning':{views:['tax'],title:'Tax planning',roles:LEAD_AND_ASSISTANT,open:['suite','tax-plan-open']},
  'tax-plan':{views:['tax'],title:'Tax plan',roles:LEAD_AND_ASSISTANT,parent:'tax-planning',item:true,open:['suite','tax-plan-client']},
  'internal-codes':{views:['tax'],title:'Internal codes (iTax)',roles:LEAD_AND_ASSISTANT,open:['suite','internal-codes-open']},
+ 'review-list':{views:['projects'],title:'Review list',roles:LEAD_AND_ASSISTANT,open:['reviews','']},
  'year-completion':{views:['projects'],title:'Year completion',roles:TOP_ROLES,open:['years','completion']},
  'year-readiness':{views:['projects'],title:'Year readiness',roles:TOP_ROLES,open:['years','readiness']},
  'setup-tasks':{views:['clients'],title:'Set-up to-do list',roles:LEAD_AND_ASSISTANT,open:['v3','setup-tasks']},
@@ -129,6 +131,7 @@ export const TOOL_PAGES=Object.freeze({
  onboarding:{views:['clients'],title:'Onboarding queue',roles:TOP_ROLES,open:['v3','onboarding-run']},
  forensic:{views:['audit'],title:'Forensic files',roles:LEAD_AND_ASSISTANT,open:['suite','forensic-open']},
  'forensic-file':{views:['audit'],title:'Forensic file',roles:LEAD_AND_ASSISTANT,parent:'forensic',item:true,open:['suite','forensic-case']},
+ weeks:{views:['time'],title:'Weekly timesheets',roles:[...LEADERS,'ASSISTANT','INTERN'],open:['suite','weeks-open']},
  pay:{views:['time'],title:'Pay and payroll',roles:[...LEADERS,'ASSISTANT','INTERN'],open:['suite','fpay-open']},
  target:{views:['time'],title:'95% register',roles:LEADERS,open:['suite','tools-target']},
  timing:{views:['time'],title:'Timing log',roles:EVERYONE,open:['timing','']},

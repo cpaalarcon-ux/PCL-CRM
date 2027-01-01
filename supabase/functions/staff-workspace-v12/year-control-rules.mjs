@@ -58,6 +58,30 @@ function verdict(stages,c,open,complete){
  const left=stages.filter(s=>!settled(c[s.key])),approvals=left.filter(s=>c[s.key].kind==='approve').length;
  return {left:left.length,approvals,status:!left.length?complete:approvals===left.length?'Only approvals left':open};
 }
+// The same year as counts, month by month (1 Jan 2027). Expected is one file for each source the client needs in the month. Each later figure is a part of the one before it,
+// so a gap between two columns is the work that is left. A source with nothing recorded counts as expected and not received; it is never taken as nil.
+export const PROGRESS=[['expected','Expected'],['received','Received'],['validated','Validated'],['mapped','Mapped or approved'],['review','Awaiting review'],['posted','Months posted'],['reconciled','Bank agreed'],['filed','Returns filed'],['closed','Months closed'],['exceptions','Exceptions']];
+/** f: {grid, months, obligations, returns, bank:[{from,to,ok}] (statements by month), closed:Set of months, exceptions:Map month to number, unsupported:Set of months whose VAT Nexus worked out without evidence, opening, confirmed_none, closure, next_opening} */
+export function progressRow(f){
+ const ms=f.grid?.months||[],ob=f.obligations,need=ob?['VAT','PAYE'].filter(k=>ob.includes(k)):[],filed=new Set(f.returns.filter(r=>r.status==='Filed').map(r=>r.kind+'|'+r.month));
+ const periods=f.months.map((month,i)=>{
+  const m=ms[i]||{},state=k=>m[k]?.state||'Missing',src=['sales','purchases','bank','payroll'].filter(k=>k!=='payroll'||state(k)!=='Missing'||!ob||ob.includes('PAYE')).map(state),has=(t)=>src.filter(t).length;
+  const received=has(x=>x!=='Missing'),bank=state('bank'),held=f.bank.filter(b=>b.from<=month&&b.to>=month),waits=/^(\d+) to approve$/.exec(m.journals?.state||'');
+  const p={month,expected:src.length,received,validated:has(x=>!['Missing','Draft','Returned'].includes(x)),mapped:has(x=>monthKind(x)==='done'),review:has(x=>x==='To review')+(waits?Number(waits[1]):0),posted:m.journals&&journalKind(m)==='done'?1:0,
+   reconciled:bank==='Nothing'||monthKind(bank)==='done'&&held.length&&held.every(b=>b.ok)?1:0,filed:need.filter(k=>filed.has(k+'|'+month)).length,returns:need.length,known:!!ob,closed:f.closed.has(month)?1:0,exceptions:f.exceptions.get(month)||0,unverified:f.unsupported.has(month)};
+  return {...p,complete:p.mapped===p.expected&&!p.review&&!!p.posted&&!!p.reconciled&&!!ob&&p.filed===p.returns&&!p.exceptions&&!p.unverified&&!!p.closed};
+ });
+ const sum=k=>periods.reduce((n,p)=>n+p[k],0),vat=periods.filter(p=>p.unverified).length,t=Object.fromEntries(PROGRESS.map(([k])=>[k,sum(k)]));
+ return {periods,...t,returns:sum('returns'),known:!!ob,months:periods.length,complete:periods.filter(p=>p.complete).length,
+  unverified:[!ob&&'No verified tax profile',!f.confirmed_none&&f.opening!=='Posted'&&'Opening balances not posted',vat&&`VAT worked out by Nexus without evidence: ${n(vat,'month')}`].filter(Boolean),
+  closing:f.closure==='Approved'?'Approved':f.closure==='Submitted'?'To approve':'Not approved',next_opening:f.next_opening||'Not drafted'};
+}
+// Two separate totals: the periods that are complete, and the clients that are ready to be closed. One says nothing about the other.
+export function progressTotals(rows){
+ const sum=k=>rows.reduce((n,r)=>n+r.progress[k],0),ready=r=>COMPLETION_STAGES.every(s=>s.key==='closed'||settled(r.cells[s.key]));
+ return {...Object.fromEntries(PROGRESS.map(([k])=>[k,sum(k)])),returns:sum('returns'),months:sum('months'),complete:sum('complete'),clients:rows.length,ready:rows.filter(ready).length,closed_clients:rows.filter(r=>r.cells.closed.kind==='done').length,unverified:rows.filter(r=>r.progress.unverified.length).length};
+}
+export const progressSheet=rows=>({headers:['Client','Month',...PROGRESS.map(([,l])=>l),'Returns needed','Complete','Unverified VAT','Project owner'],rows:rows.flatMap(r=>r.progress.periods.map(p=>[r.client_name,p.month,...PROGRESS.map(([k])=>p[k]),p.returns,p.complete?'Yes':'No',p.unverified?'Yes':'No',r.owner||'']))});
 /** f: see yearReadiness in year-control-actions.ts. `on` is a day in the first month of the year. */
 export function readinessRow(f){
  const c={},pin=pinFormatOk(f.kra_pin),kyc=!f.kyc_verified?'KYC not verified':!f.kyc_current?'KYC review date passed':f.edd_needed&&!f.edd_ok?'Enhanced checks need a Partner':'';

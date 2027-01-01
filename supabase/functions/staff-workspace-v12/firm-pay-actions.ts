@@ -45,13 +45,14 @@ async function whtRates(tx:any,at:string){
 const runLines=(tx:any,id:string)=>tx`select line_id,person_id,staff_id,slip,employee,calculated,net from erp_private.firm_pay_lines where run_id=${id} order by slip->>'name'`;
 async function calculate(tx:any,run:any){
  const month=day(run.month)!.slice(0,7),end=new Date(Date.UTC(Number(month.slice(0,4)),Number(month.slice(5,7)),0)).toISOString().slice(0,10),r=await rules(tx,month),firm=await firmOf(tx,run.firm_id);
- const people=await tx`select * from erp_private.firm_pay_people where firm_id=${run.firm_id}`,rates=await tx`select * from erp_private.firm_pay_rates where firm_id=${run.firm_id} and status='Approved'`,leave=await tx`select * from erp_private.firm_pay_leave(${run.firm_id}::uuid,${month+'-01'}::date,${end}::date)`;
+ const people=await tx`select * from erp_private.firm_pay_people where firm_id=${run.firm_id}`,rates=await tx`select * from erp_private.firm_pay_rates where firm_id=${run.firm_id} and status='Approved'`,leave=await tx`select * from erp_private.firm_pay_leave(${run.firm_id}::uuid,${month+'-01'}::date,${end}::date)`,time=await tx`select * from erp_private.firm_pay_time(${run.firm_id}::uuid,${month+'-01'}::date,${end}::date)`;
  // A correction is compared with the payroll it replaces; an ordinary month with the month before.
  const last=(run.amends_run_id?await tx`select run_id from erp_private.firm_pay_runs where run_id=${run.amends_run_id}`:await tx`select run_id from erp_private.firm_pay_runs where firm_id=${run.firm_id} and status='Approved' and month<${month+'-01'}::date order by month desc limit 1`)[0];
- const built:any=buildRun({month,people,rates,inputs:run.inputs||{},rules:r.out,missingRules:r.missing,leave,before:last?await runLines(tx,last.run_id):null});
+ const built:any=buildRun({month,people,rates,inputs:run.inputs||{},rules:r.out,missingRules:r.missing,leave,time,before:last?await runLines(tx,last.run_id):null});
  if(!firm.pin){built.issues.push('The firm has no KRA PIN in Settings. Add it first: it goes on every payslip and return.');built.ready=false;}
  return {...built,rules:r.kept,sha:await hex(JSON.stringify([built.lines.map((l:any)=>[l.person_id,l.slip,l.calculated]),built.totals,r.kept.map((k:any)=>[k.rate_key,k.parameters])]))};
 }
+const newPoints=(now:string[],then:any)=>now.filter(w=>!(then||[]).includes(w));
 const loadRun=async(tx:any,p:any)=>{const r=one(await tx`select * from erp_private.firm_pay_runs where run_id=${uuid(p.run_id)} for update`);same(r,p);return r;};
 const loadClaim=async(tx:any,p:any)=>{const c=one(await tx`select * from erp_private.firm_fee_claims where claim_id=${uuid(p.claim_id)} for update`);same(c,p);return c;};
 
@@ -169,7 +170,9 @@ export async function firmPayAction(tx:any,a:any,p:any,pdf:()=>any=()=>fail(500,
    can:{edit:r.status==='Draft'&&r.prepared_by===me,check:r.status==='In review'&&may.includes('Check')&&r.prepared_by!==me,approve:r.status==='Checked'&&may.includes('Approve')&&![r.prepared_by,r.checked_by].includes(me),return:['In review','Checked'].includes(r.status)&&r.prepared_by!==me&&may.some((x:string)=>['Check','Approve'].includes(x)),pay:r.status==='Approved'&&!r.paid_on&&may.includes('Payment')&&r.prepared_by!==me,journal:r.status==='Approved'&&!r.journal_on&&may.includes('Journal'),amend:r.status==='Approved'&&may.includes('Prepare'),files:r.status==='Approved'&&may.some((x:string)=>['View','Prepare','Approve'].includes(x)),filed:r.status==='Approved'&&may.some((x:string)=>['Prepare','Approve'].includes(x)),taxpaid:r.status==='Approved'&&may.includes('Payment')}};
   if(r.status==='Draft'){if(!may.some((x:string)=>['View','Prepare'].includes(x)))fail(403,GONE);const b=await calculate(tx,r);return {...base,inputs:r.inputs,issues:b.issues,warnings:b.warnings,lines:b.lines.map((l:any)=>({person_id:l.person_id,net:l.net,slip:l.slip})),totals:b.totals,journal:b.journal,obligations:b.obligations,rules:b.rules.map((x:any)=>({label:x.label,from:x.effective_from,to:x.effective_to,testing:x.testing})),
    people:(await tx`select person_id,surname,other_names from erp_private.firm_pay_people where firm_id=${r.firm_id} and started_on<(${month+'-01'}::date+interval '1 month') and (left_on is null or left_on>=${month+'-01'}::date) order by surname,other_names`)};}
-  return {...base,lines:full?(await runLines(tx,r.run_id)).map((l:any)=>({line_id:l.line_id,person_id:l.person_id,net:Number(l.net),slip:l.slip})):[],returns:(await tx`select t.*,t.due_on::text,t.filed_on::text,t.paid_on::text,erp_private.staff_label(t.filed_by) filed_by_name,erp_private.staff_label(t.paid_by) paid_by_name from erp_private.firm_pay_returns t where t.run_id=${r.run_id} order by array_position(array['PAYE','Housing levy','NITA','NSSF','SHIF'],t.kind)`).map((t:any)=>({...t,revision:String(t.revision)})),
+  // Time, leave and attendance can change while a payroll waits. The checker and the approver see what is new since it was prepared.
+  const since=['In review','Checked'].includes(r.status)&&may.some((x:string)=>['View','Prepare','Check','Approve'].includes(x))?newPoints((await calculate(tx,r)).warnings,r.warnings):[];
+  return {...base,since,lines:full?(await runLines(tx,r.run_id)).map((l:any)=>({line_id:l.line_id,person_id:l.person_id,net:Number(l.net),slip:l.slip})):[],returns:(await tx`select t.*,t.due_on::text,t.filed_on::text,t.paid_on::text,erp_private.staff_label(t.filed_by) filed_by_name,erp_private.staff_label(t.paid_by) paid_by_name from erp_private.firm_pay_returns t where t.run_id=${r.run_id} order by array_position(array['PAYE','Housing levy','NITA','NSSF','SHIF'],t.kind)`).map((t:any)=>({...t,revision:String(t.revision)})),
    replaced:r.amends_run_id?await tx`select kind,amount,paid_amount,paid_on::text from erp_private.firm_pay_returns where run_id=${r.amends_run_id}`:[]};
  }
  if(act==='run_save'){
@@ -192,6 +195,7 @@ export async function firmPayAction(tx:any,a:any,p:any,pdf:()=>any=()=>fail(500,
   if(r.status!=='Checked')fail(409,'A payroll is approved after it was checked.');if(r.checked_by===a.staff_id)fail(403,'A third person approves the payroll you checked.');await must(tx,r.firm_id,'Approve');
   // The figures are worked out again: a changed record, pay or tax rule stops the approval.
   const b=await calculate(tx,r);if(!b.ready||b.sha!==r.content_sha256)fail(409,'An employee record, pay or tax rule changed after this payroll was prepared. Return it, so it is prepared again.');
+  if(newPoints(b.warnings,r.warnings).length&&p.seen_new!==true&&p.seen_new!=='on')fail(409,'There are new points since this payroll was prepared. Read them and tick the box, or return it.');
   await tx`update erp_private.firm_pay_runs set status='Approved',approved_by=${a.staff_id} where run_id=${r.run_id}`;
   for(const o of b.obligations)await tx`insert into erp_private.firm_pay_returns(run_id,firm_id,kind,amount,due_on) values(${r.run_id},${r.firm_id},${o.kind},${o.amount},${o.due_on})`;
   return {ok:true,run_id:r.run_id};

@@ -7,6 +7,7 @@ import {checkFinalPdf} from './pdf-safety.mjs';
 import {newLink,tokenHash,codeHash,linkUrl,waRecipient,waValid,longNumbers,sendLetterEmail,sendLetterWhatsApp,TEMPLATES} from './letter-delivery.mjs';
 import {openClientPassword} from './credential-vault-crypto.mjs';
 import {fail,text,uuid,choice,date,revision,fileType} from './validation.mjs';
+import {workList,WORK_VIEWS} from './work-list-rules.mjs';
 import {day} from './suite-rules.mjs';
 import {pdfLib} from './suite-actions.ts';
 
@@ -96,11 +97,11 @@ async function saveContact(tx:any,a:any,p:any,v:any,firm:string,client:string|nu
   values(${firm},${v.category},${v.organisation},${v.contact_name},${v.designation},${v.postal_address},${v.email},${v.phone},${client},${v.source},${v.reuse_purpose},${v.lawful_basis},${v.notice_given},${v.notice_on},${v.verified_on},${v.next_check_on},${a.staff_id}) returning directory_id`)[0];
 }
 
-export const LETTER_LISTS=['all','drafts','review','signature','to_issue','unsent','sent','waiting','overdue','failed','proof','ack','stalled','closed'];
+export const LETTER_LISTS=WORK_VIEWS.letters;
 // The one register, read for its page, for a client, project or lead, and for the export. Every filter works on what row security already allows.
 // A letter to a lead stays with the lead and is also found under the client the lead became: there is never a second copy.
 async function list(tx:any,a:any,p:any,all=false){
- const size=all?5001:25,page=!all&&Number.isInteger(p.page)&&p.page>=0&&p.page<4000?p.page:0,query=text(p.query||'',150,false),view=choice(p.view||'all',LETTER_LISTS),key=(v:any)=>v?uuid(v):null;
+ const look=workList('letters',{view:p.view,sort:p.sort,size:p.size},'all',25),{view,sort}=look,size=all?5001:look.size,page=!all&&Number.isInteger(p.page)&&p.page>=0&&p.page<4000?p.page:0,query=text(p.query||'',150,false),key=(v:any)=>v?uuid(v):null;
  const firm=key(p.firm_id),client=key(p.client_id),project=key(p.project_id),lead=key(p.lead_id),person=key(p.staff_id),level=p.confidentiality?choice(p.confidentiality,CLASSES):null,channel=p.channel?choice(p.channel,CHANNELS):null,from=date(p.from),to=date(p.to);
  if(from&&to&&from>to)fail(400,'The first date comes before the last date.');
  // One read of what this person may see; the counts and the page come from the same rows.
@@ -122,15 +123,16 @@ async function list(tx:any,a:any,p:any,all=false){
   filtered as(select * from marked m where (${view}='all' or m.queue=${view} or (${view}='sent' and m.sent_month) or (${view}='unsent' and m.unsent) or (${view}='waiting' and m.waiting) or (${view}='overdue' and m.overdue) or (${view}='failed' and m.failed) or (${view}='proof' and m.proof) or (${view}='ack' and m.ack) or (${view}='stalled' and m.stalled))
    and (${query}='' or position(lower(${query}) in lower(concat_ws(' ',m.reference,m.subject,m.recipient_name,m.recipient_person,m.company_name,m.external_reference,m.previous_reference)))>0))
   select (select count(*)::int from filtered) total,
-   (select jsonb_build_object('all',count(*),'drafts',count(*) filter(where queue='drafts'),'review',count(*) filter(where queue='review'),'signature',count(*) filter(where queue='signature'),'to_issue',count(*) filter(where queue='to_issue'),'sent',count(*) filter(where sent_month),'unsent',count(*) filter(where unsent),'failed',count(*) filter(where failed),'waiting',count(*) filter(where waiting),'overdue',count(*) filter(where overdue),
+   (select jsonb_build_object('all',count(*),'drafts',count(*) filter(where queue='drafts'),'review',count(*) filter(where queue='review'),'signature',count(*) filter(where queue='signature'),'to_issue',count(*) filter(where queue='to_issue'),'sent',count(*) filter(where sent_month),'unsent',count(*) filter(where unsent),'failed',count(*) filter(where failed),'waiting',count(*) filter(where waiting),'overdue',count(*) filter(where overdue),'closed',count(*) filter(where queue='closed'),
     'proof',count(*) filter(where proof),'ack',count(*) filter(where ack),'stalled',count(*) filter(where stalled)) from marked) counts,
    coalesce((select jsonb_agg(jsonb_build_object('staff_id',x.prepared_by,'label',erp_private.staff_label(x.prepared_by))) from(select distinct prepared_by from seen) x),'[]'::jsonb) preparers,
    coalesce((select jsonb_agg(jsonb_build_object('letter_id',x.letter_id,'reference',x.reference,'version',x.version,'firm_id',x.firm_id,'recipient_kind',x.recipient_kind,'recipient_name',x.recipient_name,'company_name',x.company_name,'subject',x.subject,'confidentiality',x.confidentiality,'letter_date',x.letter_date,'status',x.status,
-    'attachment',case when x.final_file_id is not null then 'Signed PDF' when x.draft_file_id is not null then 'Draft PDF' end,'no_proof',x.proof,'self_reviewed',x.review_waived_reason is not null,'legal_hold',x.legal_hold,'followup_date',x.followup_date,'response_on',x.response_on,'overdue',x.overdue,'owner',erp_private.staff_label(x.prepared_by),'last_dispatch',x.last_dispatch) order by x.letter_date desc,x.created_at desc,x.letter_id)
-    from (select * from filtered order by letter_date desc,created_at desc,letter_id limit ${size} offset ${page*size}) x),'[]'::jsonb) rows`;
+    'attachment',case when x.final_file_id is not null then 'Signed PDF' when x.draft_file_id is not null then 'Draft PDF' end,'no_proof',x.proof,'self_reviewed',x.review_waived_reason is not null,'legal_hold',x.legal_hold,'followup_date',x.followup_date,'response_on',x.response_on,'overdue',x.overdue,'owner',erp_private.staff_label(x.prepared_by),'last_dispatch',x.last_dispatch) order by x.place)
+    from (select *,row_number() over(order by case when ${sort}::text='oldest' then letter_date end,case when ${sort}::text='oldest' then created_at end,case when ${sort}::text='client' then lower(recipient_name) end,
+      case when ${sort}::text='due' and response_on is null then followup_date end nulls last,letter_date desc,created_at desc,letter_id) place from filtered order by place limit ${size} offset ${page*size}) x),'[]'::jsonb) rows`;
  // A search that finds nothing here may still be about a letter from before the register.
  const earlier=query&&!all&&a.category_code!=='ASSISTANT'?(await tx`select count(*)::int n from erp_private.letter_history where removed_at is null and (${firm}::uuid is null or firm_id=${firm}::uuid) and position(lower(${query}) in lower(concat_ws(' ',original_reference,subject,recipient_name)))>0`)[0].n:0;
- return {...r,page,page_size:size,view,query,firm_id:firm,earlier,has_more:(page+1)*size<r.total};
+ return {...r,page,page_size:size,view,sort,query,firm_id:firm,earlier,has_more:(page+1)*size<r.total};
 }
 const cell=(v:any)=>{const t=String(v??'').replace(/[\r\n]+/g,' ');return '"'+(/^[=+\-@\t]/.test(t)?"'":'')+t.replaceAll('"','""')+'"';};
 async function exportRegister(tx:any,a:any,p:any){

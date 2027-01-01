@@ -1,12 +1,13 @@
 // Official letters (Communications, Letters): the register, one letter's steps, the third-party directory and letter permissions.
 // The server and database decide what each person may see and do; this screen shows the step that comes next.
 import qrcode from './vendor/qrcode-generator-2.0.4.mjs';
+import {WORK_LISTS,createListKit} from './staff-list-controls.mjs?v=1';
 
-export const LETTER_VIEWS=[['all','All letters'],['drafts','Drafts'],['review','Awaiting review'],['signature','Awaiting signed PDF'],['to_issue','Signed, to be issued'],['unsent','Issued, not sent'],['sent','Sent this month'],['waiting','Awaiting a response'],['overdue','Overdue follow-ups'],['failed','Failed or uncertain'],['proof','Proof of delivery missing'],['ack','Delivery not confirmed for a week'],['stalled','Not issued after a week'],['closed','Withdrawn and replaced']];
+export const LETTER_VIEWS=WORK_LISTS.letters.views;
 // What somebody should act on. Shown above the list only when there is something in it.
 const ATTENTION=['review','to_issue','unsent','overdue','failed','proof','ack','stalled'];
 const CHANNELS=[['Email','Email'],['WhatsApp','WhatsApp'],['Hand delivery','Hand delivery'],['Courier','Courier or post'],['Regulatory portal','Regulatory portal'],['Client portal','Client portal']],channelName=c=>CHANNELS.find(x=>x[0]===c)?.[1]||c;
-const CLASSES=['Routine','Sensitive','Legal'],FILTERS=['from','to','client_id','project_id','staff_id','confidentiality','channel'];
+const CLASSES=['Routine','Sensitive','Legal'],FILTERS=WORK_LISTS.letters.filters;
 const KINDS=['Client','Third party for a client','Third party for the firm','Prospective client'];
 const CATEGORIES=['Government or regulator','Bank','Legal practitioner','Supplier or customer','Professional adviser','Other'];
 const BASES=['Consent','Contract','Legal obligation','Vital interests','Public interest task','Public authority task','Legitimate interests','Historical, statistical or research purpose'];
@@ -27,12 +28,16 @@ export function letterQrSvg(url){const qr=qrcode(0,'M');qr.addData(url);qr.make(
 export function createLettersUI({ctx,button,area,check,table,clientOptions}){
  const {$,esc,request,modal,form,field,select,notice,shortDate,badge,empty,firmName,today}=ctx,d=()=>ctx.data();
  const role=()=>d().me.category_code,contacts=()=>d().suite?.contacts||[];
- const state={view:'all',page:0,query:'',filters:{},firm:undefined,result:null,error:'',pending:null,snapshot:null};
+ const state={view:'all',sort:'newest',size:25,page:0,query:'',filters:{},firm:undefined,result:null,error:'',pending:null,snapshot:null};
  let shown=null,directory=null,scope=null,history=null;
  const leads=()=>['PARTNER','MANAGER'].includes(role());
  const reset=()=>{state.result=null;state.error='';};
 
- const asked=()=>({view:state.view,query:state.query,firm_id:state.firm,...state.filters});
+ const asked=()=>({view:state.view,sort:state.sort,size:state.size,query:state.query,firm_id:state.firm,...state.filters});
+
+ // Order, rows per page and the person's own saved views. A view changes at once; the letters are read again.
+ const kit=createListKit({list:'letters',esc,person:()=>d().me.staff_id,modal,form,notice,canExport:()=>false,get:()=>({...state.filters,view:state.view,sort:state.sort,size:state.size}),
+  set:change=>{for(const [k,v] of Object.entries(change))if(FILTERS.includes(k)){if(v)state.filters[k]=v;else delete state.filters[k];}else state[k]=v;state.page=0;refresh();},move:to=>{state.page=Math.floor(to/state.size);refresh();}});
 
  // Register ---------------------------------------------------------------------------------------------------------------------------
  const link=(id,label)=>button('olt-open',label,id,'class="linkish"');
@@ -56,8 +61,8 @@ export function createLettersUI({ctx,button,area,check,table,clientOptions}){
   const body=state.error?`<p role="alert">${esc(state.error)}</p>${button('olt-retry','Retry')}`:!r?'<p role="status">Loading letters…</p>':
    (due.length?`<div class="actions subnav" aria-label="Needs attention"><b>Needs attention</b>${due.map(k=>button('olt-view',`${LETTER_VIEWS.find(v=>v[0]===k)[1]} (${r.counts[k]})`,k)).join('')}</div>`:'')+
    (r.earlier?`<p class="info">${r.earlier} letter${r.earlier===1?'':'s'} from before 2027 also match${r.earlier===1?'es':''}. ${button('olt-history','Show them','search')}</p>`:'')+
-   (r.rows.length?rowsTable(r.rows):empty(state.query||used||state.view!=='all'?'No letters in this list.':'No letters yet. Select New letter to prepare one.'))+pages('olt-page',r,'letters');
-  return `<div data-official-letters>${tools}${search}${body}</div>`;
+   (r.rows.length?rowsTable(r.rows):empty(state.query||used||state.view!=='all'?'No letters in this list.':'No letters yet. Select New letter to prepare one.'))+kit.pages({offset:r.page*r.page_size,total:r.total,shown:r.rows.length});
+  return `<div data-official-letters>${tools}${search}${kit.tools()}${body}</div>`;
  }
  async function paint(){
   const show=$('[data-letters-search] [name="view"]');if(show)show.onchange=()=>search(show.form);
@@ -303,7 +308,6 @@ export function createLettersUI({ctx,button,area,check,table,clientOptions}){
   const l=shown?.letter;
   switch(action){
   case 'olt-view':state.view=id;state.page=0;refresh();break;
-  case 'olt-page':{const n=Number(id);if(Number.isInteger(n)&&n>=0){state.page=n;refresh();}break;}
   case 'olt-retry':refresh();break;
   case 'olt-new':await edit();break;
   case 'olt-open':await open(id);break;

@@ -1,7 +1,7 @@
 // The firm's own consultants and their fees: evidence that the person is independent, the invoice, withholding tax, payment with proof,
 // and the certificate KRA issues. For people a Partner named; the server checks each step again.
 import {nameAndNumber} from './staff-numbers.mjs';
-import {lines} from './staff-firm-pay.mjs?v=1&tp=1';
+import {lines} from './staff-firm-pay.mjs?v=1&tp=1&since=1';
 const QUESTIONS=[['own_control','Decides how and when the work is done'],['other_clients','Is free to work for other clients'],['own_tools','Uses own tools and bears own costs'],['substitute','May send another qualified person'],['fixed_pay','Is paid the same amount every month whatever is delivered'],['staff_benefits','Has leave, medical cover or other staff benefits from us']];
 const TREATMENTS=['Withhold','Treaty rate','Exempt','Below the threshold'],TONE={Approved:'good',Paid:'good','To approve':'warn','In review':'warn',Checked:'warn',Cancelled:'bad'},STATUS={'In review':'Waiting for a check',Checked:'Waiting for approval',Approved:'Approved, not paid'};
 export function createFirmFeesUI({ctx,button,table,area,check,kes,num,ask,again,firm,show,get}){

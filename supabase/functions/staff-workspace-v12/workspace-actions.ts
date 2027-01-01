@@ -1,3 +1,4 @@
+import {workDates} from './attendance-rules.mjs';
 import {fail,text,uuid,date,revision,choice} from './validation.mjs';
 import {projectEditor,scheduleInput,defaultProjectName,timeInput,nairobiDate} from './workspace-rules.mjs';
 import {expectedHours,taskPosition,periods,compare} from './time-budget-rules.mjs';
@@ -366,14 +367,14 @@ export async function workspaceAction(tx:any,a:any,p:any,{draftOnly=false}={}):P
   const on=date(p.date)||nairobiDate();if(!on)fail(400,'Choose a date.');
   const person=one(await tx`select staff_id,full_name,expected_daily_hours,expected_weekly_hours from erp_private.staff_members where staff_id=${sid} and deleted_at is null`);
   const pr=periods(on),from=pr.month.from<pr.week.from?pr.month.from:pr.week.from,to=pr.month.to>pr.week.to?pr.month.to:pr.week.to,day=(x:any)=>new Date(x).toISOString().slice(0,10);
-  const holidays=(await tx`select holiday_date from erp_private.public_holidays where holiday_date between ${from} and ${to} and coalesce(is_working_day,false)=false`).map((h:any)=>day(h.holiday_date));
+  const dates=await workDates(tx,sid,from,to);
   const att=await tx`select work_date,status,clock_in,clock_out,break_minutes from erp_private.attendance where staff_id=${sid} and work_date between ${from} and ${to} and deleted_at is null`;
   const sheets=await tx`select work_date,hours,status from erp_private.timesheets where staff_id=${sid} and work_date between ${from} and ${to} and deleted_at is null and status<>'Rejected'`;
   const sees=await seesTimeBudget(tx),nbi=(x:any)=>new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi'}).format(new Date(x));
   const tasks=sees?await tx`select t.due_at,e.expected_hours from erp_private.tasks t left join erp_private.task_expected_hours e using(task_id) where t.assigned_to=${sid} and t.deleted_at is null and t.status<>'Cancelled' and t.due_at is not null and (t.due_at at time zone 'Africa/Nairobi')::date between ${from} and ${to}`:[];
   const out:any={staff_id:sid,full_name:person.full_name,date:on,expected_daily_hours:Number(person.expected_daily_hours),expected_weekly_hours:Number(person.expected_weekly_hours),shows_task_hours:sees};
   for(const kind of ['day','week','month'] as const){const r=pr[kind],inR=(d:string)=>d>=r.from&&d<=r.to,mine=tasks.filter((t:any)=>inR(nbi(t.due_at)));
-   out[kind]=compare({range:r,kind,daily:person.expected_daily_hours,weekly:person.expected_weekly_hours,holidays,
+   out[kind]=compare({range:r,kind,daily:person.expected_daily_hours,weekly:person.expected_weekly_hours,holidays:[],dates,
     leaveDates:att.filter((x:any)=>x.status==='On leave').map((x:any)=>day(x.work_date)),
     logged:sheets.filter((t:any)=>inR(day(t.work_date))).reduce((s:number,t:any)=>s+Number(t.hours),0),
     approved:sheets.filter((t:any)=>t.status==='Approved'&&inR(day(t.work_date))).reduce((s:number,t:any)=>s+Number(t.hours),0),
@@ -387,7 +388,8 @@ export async function workspaceAction(tx:any,a:any,p:any,{draftOnly=false}={}):P
   if(task.assigned_to!==a.staff_id)fail(403,'Log time against your own assigned task.');
   await tx`select pg_advisory_xact_lock(hashtextextended(${a.staff_id+':'+v.work_date},0))`;
   const [total]=await tx`select coalesce(sum(hours),0) hours from erp_private.timesheets where staff_id=${a.staff_id} and work_date=${v.work_date} and deleted_at is null and status<>'Rejected' and timesheet_id<>coalesce(${tid}::uuid,'00000000-0000-0000-0000-000000000000'::uuid)`;
-  if(Number(total.hours)+v.hours>24)fail(400,'Total time for a day cannot exceed 24 hours.');
+  const [inside]=await tx`select erp_private.internal_hours(${a.staff_id}::uuid,${v.work_date}::date) hours`;
+  if(Number(total.hours)+Number(inside?.hours||0)+v.hours>24)fail(400,'Total time for a day cannot exceed 24 hours.');
   // Partner time exemption: once a Partner has signed the Partner Time Policy, a Partner's own time is saved approved and locked (flagged auto-approved).
   const [ex]=!draftOnly&&a.category_code==='PARTNER'?await tx`select erp_private.partner_time_exempt() ok`:[{ok:false}];
   const auto=ex.ok===true,note='Partner time, auto-approved';
