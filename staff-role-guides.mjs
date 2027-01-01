@@ -2,7 +2,7 @@
 // Each guide is the same shape: where the day starts, the routine jobs in order, who checks your work, and when to stop and ask.
 export const GUIDE_ORDER=['ASSISTANT','SUPERVISOR','MANAGER','PARTNER','INTERN','ADMIN'];
 export const ROLE_GUIDES={
- ASSISTANT:{title:'Audit Assistant',start:'Open Home. Your assigned tasks, anything returned to you and the deadlines nearest to you come first. Clock in under People & Time.',
+ ASSISTANT:{title:'Audit Assistant',start:'Open Home. Your assigned tasks, anything returned to you and the deadlines nearest to you come first. Press Start work at the top of the page.',
   routine:[
    ['Open the task','Projects & Tasks, My work, then the task. To take work nobody has, open Unassigned and ask for it; a Supervisor, Manager or Partner approves. Read the client icon and the instructions icon on the card before you start.'],
    ['Get the source files in','Documents, Import sources. Use the template for sales, purchases, payroll or bank (Resources, Upload templates). Upload once; do not re-upload a corrected file without saying why in the task.'],

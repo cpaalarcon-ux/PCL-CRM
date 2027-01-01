@@ -2,6 +2,9 @@
 // The server decides what to ask (see attendance_prompt) and repeats every rule. Nothing is asked before the staff notice is in force.
 const PLACES=['Nairobi office','Bungoma office','Kisii office','Client site','Remote'];
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+// A notice saved as one block is shown with each of its headings on a new line. The stored text is never changed.
+const NOTICE_HEADINGS=/\s+(?=(?:What is recorded|Why|Who sees it|What is not done|How it is used|Weekly time|Payroll|If you do not record your day|How it is kept|Your rights):)/g;
+export const noticeText=body=>/\n/.test(String(body||''))?String(body):String(body||'').replace(NOTICE_HEADINGS,'\n\n');
 export const clock=v=>v?new Intl.DateTimeFormat('en-GB',{timeZone:'Africa/Nairobi',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(v)):'';
 export const length=minutes=>{const n=Math.max(0,Math.round(Number(minutes)||0));return `${Math.floor(n/60)} h ${String(n%60).padStart(2,'0')} min`;};
 // One day as the person and their Manager see it.
@@ -38,7 +41,7 @@ export function createAttendancePrompt({request,changed=()=>{},signOut}){
   form.onsubmit=e=>{e.preventDefault();go(e.submitter?.value||form.querySelector('button.primary')?.value);};
   form.querySelectorAll('button[type=button]').forEach(b=>b.onclick=()=>go(b.value));
  }
- const notice=p=>p.notice_read?'':`<details class="settings-fold"><summary>Staff notice: what is recorded and who sees it</summary><p style="white-space:pre-line">${esc(p.notice.body)}</p><p>Records are kept for ${Number(p.notice.retention_months)} months.</p></details>`;
+ const notice=p=>p.notice_read?'':`<details class="settings-fold"><summary>Staff notice: what is recorded and who sees it</summary><p style="white-space:pre-line">${esc(noticeText(p.notice.body))}</p><p>Records are kept for ${Number(p.notice.retention_months)} months.</p></details>`;
  const place=()=>`<label>Where are you working? *<select name="location">${PLACES.map(x=>`<option>${x}</option>`).join('')}</select></label>`;
  const task=p=>p.paused_task?`<label>Your task timer is paused<select name="resume"><option value="">Leave it paused, I will choose a task</option><option value="yes">Continue: ${esc(p.paused_task)}</option></select></label>`:'';
  const after=()=>{close();return changed();};
@@ -55,17 +58,18 @@ export function createAttendancePrompt({request,changed=()=>{},signOut}){
    pick(d,async(v,f)=>{if(v==='finish'){await finished();return;}await request({action:'presence_start',resume_task:f.get('resume')==='yes'});await after();});return true;
   }
   const again=kind==='again';
-  const d=show(again?'Are you starting work again?':'Start your day',`${again?`<p>You finished at <b>${clock(p.clock_out)}</b> today. If you start again, it is added to the same day.</p>`:now+place()}${again?'':`<label>${p.late?'Why are you starting after 08:15? *':'Note (optional)'}<textarea name="reason" maxlength="500"></textarea></label>`}${task(p)}${notice(p)}`,
+  const d=show(again?'Are you starting work again?':'Start your day',`${again?`<p>You finished at <b>${clock(p.clock_out)}</b> today. If you start again, it is added to the same day.</p>`:now+place()}${again?'':`<label>${p.late?`Why are you starting after ${esc(p.late_after||'the start of the day')}? *`:'Note (optional)'}<textarea name="reason" maxlength="500"></textarea></label>`}${task(p)}${notice(p)}`,
    [['start',again?'Start again':'Start work','primary'],...(manual?[['close','Close','plain']]:again?[['skip:Only looking something up','No, only looking something up']]:[['skip:Not starting work','I am not starting work now'],['skip:On leave','I am on leave']])],{must:!manual});
   pick(d,async(v,f)=>{
    if(v.startsWith('skip:')){await request({action:'presence_skip',reason:v.slice(5)});await after();return;}
    if(!again&&p.late&&!String(f.get('reason')||'').trim())throw Error('Give the reason for starting late.');
-   await request({action:'presence_start',location:f.get('location')||null,reason:f.get('reason')||'',resume_task:f.get('resume')==='yes'});await after();
+   if(p.legacy)await request({action:'clock',operation:'in',location:f.get('location'),reason:f.get('reason')||''});
+   else await request({action:'presence_start',location:f.get('location')||null,reason:f.get('reason')||'',resume_task:f.get('resume')==='yes'});await after();
   });
   return true;
  }
  async function finished(){
-  const r=await request({action:'presence_finish'}),d=show('Your day',`${dayHtml(r.day)}<p class="muted">If something is wrong, ask your Manager to correct it. The first entry is kept with the correction.</p>`,[['close','Sign out','primary']],{must:true});
+  const r=await request({action:'presence_finish'}),d=show('Your day',`${dayHtml(r.day)}<p class="muted">If something is wrong, use Ask for a correction. The first entry is kept with the correction.</p>`,[['close','Sign out','primary']],{must:true});
   // The day is closed already. This only signs out, whichever way the window is left.
   d.querySelector('button').type='submit';d.querySelector('form').onsubmit=e=>{e.preventDefault();close();signOut();};
  }
@@ -74,5 +78,13 @@ export function createAttendancePrompt({request,changed=()=>{},signOut}){
   const d=show('Are you coming back today?','<p><b>Step out</b> pauses your task timer and signs you out. Your day stays open until you sign in again.</p><p><b>Finish work</b> ends your day and signs you out. A running task timer stops, so that you can enter the real hours.</p>',[['out','Step out','primary'],['finish','Finish work'],['close','Stay signed in','plain']]);
   pick(d,async v=>{if(v==='finish'){await finished();return;}await request({action:'presence_step_out'});close();signOut();});
  }
- return {ask,leave,close,isOpen:()=>!!box?.open,snooze:ms=>{later=Date.now()+ms;}};
+ // Finish work from the menu: one question, then the summary of the day.
+ // legacy: before the staff notice is in force, as the Clock out button did.
+ function finish(legacy=false){
+  const d=show('Finish work for today?',`<p>This ends your day${legacy?'':' and signs you out'}. A running task timer stops, so that you can enter the real hours. ${legacy?'The day cannot be opened again; a later change is a correction.':'If you come back today, you can start again.'}</p>`,[['finish','Finish work','primary'],['close','Keep working','plain']]);
+  pick(d,async()=>{if(!legacy)return finished();await request({action:'presence_clock_out'});await after();});
+ }
+ // Start work from the header. Before the staff notice is in force the same form records the day the older way.
+ const begin=state=>ask(state?.prompt||{ask:'start',legacy:true,notice_read:true,...state?.start},true);
+ return {ask,begin,leave,finish,close,isOpen:()=>!!box?.open,snooze:ms=>{later=Date.now()+ms;}};
 }
