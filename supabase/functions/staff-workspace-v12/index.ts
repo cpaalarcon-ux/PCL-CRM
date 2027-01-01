@@ -205,6 +205,7 @@ import {monthVatAction} from './month-vat-actions.ts';
 import {etimsWeekAction} from './etims-week-actions.ts';
 import {clientSetupPipelineAction} from './client-setup-pipeline-actions.ts';
 import {handlingFirmIds,readClientEntry} from './client-entry.ts';
+import {heldAfterRoleChange,heldWorkAction} from './held-work-actions.ts';
 import {policiesRead,policyAction,requireAssistantEntryAuthorised} from './policy-actions.ts';
 
 const url=Deno.env.get('SUPABASE_URL')!;
@@ -1083,6 +1084,7 @@ async function action(id:any,p:any){
   const work=await workAction(tx,a,p);if(work!==undefined)return work;
   const projectRegister=await projectRegisterAction(tx,a,p);if(projectRegister!==undefined)return projectRegister;
   const workload=await workloadAction(tx,a,p);if(workload!==undefined)return workload;
+  const held=await heldWorkAction(tx,a,p);if(held!==undefined)return held;
   const vault=await clientVaultAction(tx,a,p);if(vault!==undefined)return vault;
   const policy=await policyAction(tx,a,p);if(policy!==undefined)return policy;
   const rights=await staffRightsAction(tx,a,p);if(rights!==undefined)return rights;
@@ -1360,7 +1362,7 @@ async function action(id:any,p:any){
     const [g]=await tx`select erp_private.staff_right_grant(${sid}::uuid,'MLRO',${text(p.mlro_reason,1000,false)},${/^\d{4}-\d{2}-\d{2}$/.test(String(p.mlro_expires_on||''))?String(p.mlro_expires_on):fail(400,'Choose the MLRO end date.')}::date) as grant_id`;
     mlro={appointed:true,grant_id:g.grant_id};
    }
-   return {ok:true,staff_id:sid,mlro};
+   return {ok:true,staff_id:sid,mlro,held_work:await heldAfterRoleChange(tx,a,old,values.category_code)};
   }
   if(p.action==='staff_disable'){
    const sid=uuid(p.staff_id);if(sid===a.staff_id)deny();const target=one(await tx`select category_code from erp_private.staff_members where staff_id=${sid}`);
