@@ -38,6 +38,8 @@ export async function readWorkbookSheet(bytes,selectedName){
  const cells=new Map();let rowCount=0,columnCount=0,cell=null,mode='';
  xml(await read(target),{opentag:n=>{
   const tag=local(n.name);
+  // A KRA section sheet has a fixed number of columns, and the last ones are often empty. Its own size says how many.
+  if(tag==='dimension'&&/^SEC_/i.test(chosen.name)){const size=/:([A-Z]{1,2})\d+$/.exec(String(n.attributes.ref||''));if(size)columnCount=Math.min(80,[...size[1]].reduce((v,c)=>v*26+c.charCodeAt(0)-64,0));}
   if(tag==='c'){
    const match=String(n.attributes.r||'').match(/^([A-Z]+)([1-9]\d*)$/);if(!match)fail(400,'A worksheet cell has no valid address.');
    const col=[...match[1]].reduce((v,c)=>v*26+c.charCodeAt(0)-64,0),row=Number(match[2]);

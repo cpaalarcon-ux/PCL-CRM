@@ -1,5 +1,7 @@
 import {excelDate,money,normalizeImport} from './workspace-rules.mjs';
 import {sheetValues} from './workbook-templates.mjs';
+// KRA puts goods a taxpayer supplied to itself in a file of their own, SEC_B_SELF_SUPPLY1.CSV, in the layout of the section.
+export const isSelfSupply=name=>/(?:^|[ /\\])SEC_[A-Z]\d?_SELF_SUPPLY[^/\\]*$/i.test(String(name||''));
 
 export const rateGroups=['16%','8%','0%','Exempt'];
 export const rateKeys={'16%':'KE_VAT_STANDARD','8%':'KE_VAT_PETROLEUM_8','0%':'KE_VAT_ZERO',Exempt:'KE_VAT_EXEMPT'};
@@ -23,7 +25,7 @@ export const sections={
  I:{dataset:'Purchases',rate:'Exempt',columns:8,map:{party_pin:2,party:3,date:4,invoice:5,description:6,amount:8}}
 };
 export function detectImportProfile(sheet){
- const section=sheet.name.match(/(?:^|[ /])SEC_(B|C|D1|E|F|G|H|I)_WITH(?:OUT)?_.*\.CSV$/i)?.[1]?.toUpperCase(),spec=sections[section];
+ const section=sheet.name.match(/(?:^|[ /])SEC_(B|C|D1|E|F|G|H|I)_(?:WITH(?:OUT)?_|SELF_SUPPLY).*\.CSV$/i)?.[1]?.toUpperCase(),spec=sections[section];
  if(spec){
   const errors=[];if(sheet.columnCount!==spec.columns)errors.push(`Expected ${spec.columns} columns, found ${sheet.columnCount}.`);
   let populated=0;for(let i=1;i<=sheet.rowCount;i++){const row=sheetValues(sheet,i);if(!row.some(v=>clean(v)))continue;populated++;if(!excelDate(row[spec.map.date-1])||money(row[spec.map.amount-1])===null||!clean(row[spec.map.invoice-1])){errors.push('Source dates, document references or amounts do not match the section layout.');break;}}
@@ -73,7 +75,7 @@ export function salesVatIssue(net,vat,rate){
  return `output VAT ${vat.toFixed(2)} does not agree with ${rate} of net sales ${net.toFixed(2)} (expected about ${expected.toFixed(2)}). Correct the amount or the sales category.`;
 }
 export function salesTotals(sheets,start,end){
- const groups=[],issues=[],seen=new Map(),blank=[];let duplicates=0,source=0;
+ const groups=[],issues=[],seen=new Map(),blank=[];let duplicates=0,source=0,blankVat=0;const self={lines:0,net:0,vat:0};
  const hasSummary=sheets.some(s=>s.profile?.summary),hasDetail=sheets.some(s=>!s.profile?.summary);
  if(hasSummary&&hasDetail)return {groups,issues:['Choose category totals or detailed KRA sales sections. They cannot be added together.'],source_count:0,duplicate_count:0};
  for(const {sheet,profile} of sheets){
@@ -91,7 +93,7 @@ export function salesTotals(sheets,start,end){
     }
    }
    const nilRow=profile.summary&&isNil(get('amount')),amount=k=>profile.summary?(nilRow&&!clean(get(k))&&profile.column_map[k]?0:salesAmount(get(k))):money(get(k));
-   source++;let net=amount('amount'),vat=amount('vat'),at=profile.summary?start:excelDate(get('date'));
+   source++;if(!profile.summary&&profile.derived_vat&&!clean(get('vat'))&&['16%','8%'].includes(rate))blankVat++;let net=amount('amount'),vat=amount('vat'),at=profile.summary?start:excelDate(get('date'));
    const fallbackMonth=start.slice(0,7)===end.slice(0,7)?start.slice(0,7):null,month=profile.summary?monthKey(get('month'),fallbackMonth):(at?at.slice(0,7):null);
    if(!rate||net===null||!month||month<start.slice(0,7)||month>end.slice(0,7)||(!profile.summary&&(!at||at<start||at>end))){issues.push(`${sheet.name} row ${i}: category, month, net amount or reporting date needs correction.`);continue;}
    if(profile.summary&&start.slice(0,7)!==end.slice(0,7)&&!get('month')){issues.push(`${sheet.name} row ${i}: add a Month value (YYYY-MM) for multi-month category totals.`);continue;}
@@ -105,6 +107,7 @@ export function salesTotals(sheets,start,end){
    const key=profile.summary?`${month}|${rate}`:JSON.stringify([clean(get('invoice')).toUpperCase(),clean(get('party_pin')).toUpperCase(),rate,month]),fingerprint=JSON.stringify([net,vat,at,gross,creditNet,creditVat]);
    if(seen.has(key)){if(profile.summary)issues.push(`${sheet.name} row ${i}: ${rate} appears more than once for ${month}. Use one category row per month.`);else if(seen.get(key)===fingerprint)duplicates++;else issues.push(`${sheet.name} row ${i}: conflicting duplicate reference.`);continue;}seen.set(key,fingerprint);
    let g=groups.find(g=>g.month===month&&g.vat_category===rate);if(!g){g={month,vat_category:rate,net:0,vat:0,gross:0,credit_net:0,credit_vat:0,source_rows:0};groups.push(g);}g.net+=Math.round(net*100);g.vat+=Math.round(vat*100);g.source_rows++;
+   if(isSelfSupply(sheet.name)){self.lines++;self.net+=Math.round(net*100);self.vat+=Math.round(vat*100);}
    // Detailed KRA credit-note rows are already signed into net/VAT totals. Keep
    // positive credit-note disclosure amounts for reporting, but never subtract
    // them a second time from the net amount.
@@ -123,7 +126,9 @@ export function salesTotals(sheets,start,end){
   // including zero categories, whether the upload is a summary or invoice detail.
   for(const ym of months)for(const rate of rateGroups)if(!groups.some(g=>g.month===ym&&g.vat_category===rate))groups.push({month:ym,vat_category:rate,net:0,vat:0,gross:0,credit_net:0,credit_vat:0,file_credit_net:0,file_credit_vat:0,generic_credits:0,source_rows:0});
  }
- return {groups:groups.sort((a,b)=>a.month.localeCompare(b.month)||rateGroups.indexOf(a.vat_category)-rateGroups.indexOf(b.vat_category)),issues,source_count:source,duplicate_count:duplicates,credit_basis:'After credit notes',amount_basis:'Net',...(sheets.some(s=>s.profile?.net_only)?{vat_calculated:true,vat_basis:'Calculated from the category rate. The file has net sales only.'}:{})};
+ return {groups:groups.sort((a,b)=>a.month.localeCompare(b.month)||rateGroups.indexOf(a.vat_category)-rateGroups.indexOf(b.vat_category)),issues,source_count:source,duplicate_count:duplicates,credit_basis:'After credit notes',amount_basis:'Net',...(sheets.some(s=>s.profile?.net_only)?{vat_calculated:true,vat_basis:'Calculated from the category rate. The file has net sales only.'}:blankVat?{vat_calculated:true,vat_lines_calculated:blankVat,vat_basis:`Calculated from the KRA section rate. The iTax file leaves the VAT blank on ${blankVat} line${blankVat===1?'':'s'}.`}:{}),
+  // Goods the client supplied to itself. They stay in the VAT totals and are named apart, because they are not sales to a customer.
+  ...(self.lines?{self_supply:{lines:self.lines,net:self.net/100,vat:self.vat/100}}:{})};
 }
 // The status a casual worker was given in the file; anything that is not a conversion is worked out by the rule.
 export const casualChoice=v=>/^converted/i.test(clean(v).replace(/_/g,' '))?'Converted to term':'';

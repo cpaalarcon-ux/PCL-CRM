@@ -21,9 +21,11 @@ export const sectionValues=(v,map)=>{const g=k=>map[k]?v[map[k]-1]??'':'';return
 const bandOfRate=r=>r==='16%'||r==='8%'?r:r==='0%'||r==='Exempt'?NO_VAT:null;
 // values: the 14 standard purchase columns. rate: only where the file itself names it (a KRA section file).
 export function readLine({sheet,source_row,values,rate=null}){
- const net=money(values[7]),vat=clean(values[8])===''&&bandOfRate(rate)===NO_VAT?0:money(values[8]);
+ const net=money(values[7]),blank=clean(values[8])==='';
+ // A KRA section file names the rate and often leaves every VAT amount blank. The VAT is then worked out from the rate and marked, so it is never taken for KRA's own figure.
+ const worked=blank&&net!==null&&['16%','8%'].includes(rate),vat=blank&&bandOfRate(rate)===NO_VAT?0:worked?expected(cents(net),rate)/100:money(values[8]);
  const line={sheet,source_row,type:/^import/i.test(clean(values[0]))?'Import':'Local',pin:up(values[1]),party:clean(values[2]).replace(/\s+/g,' '),date:excelDate(values[3]),invoice:up(purchaseReference(values[4])),
-  description:clean(values[5]),net:net===null?null:cents(net),vat:vat===null?null:cents(vat),original_invoice:purchaseReference(values[10]),original_invoice_date:clean(values[11])?excelDate(values[11]):null,rate:rate||null,problem:null};
+  description:clean(values[5]),net:net===null?null:cents(net),vat:vat===null?null:cents(vat),original_invoice:purchaseReference(values[10]),original_invoice_date:clean(values[11])?excelDate(values[11]):null,rate:rate||null,...(worked?{vat_calculated:true}:{}),problem:null};
  const why=typeof values[4]==='number'?'The invoice number was saved as a number, so leading zeros are lost. Download the file again and upload it without opening it in Excel.'
   :line.type==='Import'&&!line.pin?'An import from a supplier without a KRA PIN. It has no eTIMS invoice. Enter it in the purchases template with its customs entry number.'
   :!PIN.test(line.pin)?'The supplier PIN is missing or not valid.':!line.invoice?'The invoice number is missing.':!line.date?'The invoice date cannot be read.'
@@ -84,7 +86,7 @@ export function coverage(list,weeks){
  return {file_from:dates[0]||null,file_to:dates.at(-1)||null,lines:list.length,
   counts:Object.fromEntries(['NEW','LATE','EARLIER_MONTH','LATER','EXISTING','IGNORED','REPEATED','CHANGED','SAME_NUMBER','OTHER_CLIENT','PROBLEM'].map(s=>[s,count(s)])),
   weeks:weeks.map(w=>{const x=inWeek(w);return {...w,in_file:x.length,recorded:x.filter(known).length,missing:x.filter(l=>!known(l)).length};}),
-  to_import:{lines:fresh.length,net:sum(fresh,'net'),vat:sum(fresh,'vat')}};
+  to_import:{lines:fresh.length,net:sum(fresh,'net'),vat:sum(fresh,'vat'),vat_calculated:fresh.filter(l=>l.vat_calculated).length}};
 }
 // An untaxed line is zero-rated or exempt, and the export does not say which. Staff choose for each supplier; nothing is assumed.
 export const needsChoice=l=>l.band===NO_VAT&&!l.rate;
@@ -92,6 +94,8 @@ export function suppliersToChoose(list,includeEarlier=false){
  const by=new Map();for(const l of list)if(goesIn(l,includeEarlier)&&needsChoice(l)){const s=by.get(l.pin)||{pin:l.pin,party:l.party,lines:0,net:0};s.lines++;s.net+=l.net;by.set(l.pin,s);}
  return [...by.values()].map(s=>({...s,net:s.net/100})).sort((a,b)=>b.lines-a.lines||a.party.localeCompare(b.party));
 }
+// Left blank in the template on purpose: the upload then works the VAT out itself and keeps it marked as calculated.
+export const BLANK_VAT='VAT not in the KRA file';
 export const NOTE={High:'Suggested, reviewed history',Strong:'Strong history, not reviewed',Check:'Suggested, check this line',None:'Choose the codes'};
 // The lines for the template, by sheet. Refuses to guess: every supplier with untaxed lines needs a choice first.
 // suggest(line,rate): {code,routing,level,reason} for the two code cells. Without it the cells stay empty.
@@ -102,7 +106,7 @@ export function templateLines(list,choices={},includeEarlier=false,suggest=null)
   const rate=needsChoice(l)?['0%','Exempt'].includes(choices[l.pin])?choices[l.pin]:null:l.rate||l.band;
   if(!rate){missing.add(l.party||l.pin);continue;}
   const s=suggest?.(l,rate)||null;
-  sheets[rate].push({...(s?{'ROUTING CODE':s.routing||null,'T.B CODE':s.code||null,'NEXUS NOTE':NOTE[s.level],_suggestion:{...s,rate,line:l}}:{}),'TYPE OF PURCHASE':l.type,'PIN OF SUPPLIER':l.pin,'NAME OF SUPPLIER':l.party,'INVOICE DATE':l.date,'INVOICE NO.':l.invoice,'DESCRIPTION OF GDS/SRVS':l.description||DEFAULT_DESCRIPTION,'TAXABLE VALUE':l.net/100,'VAT AMOUNT':l.vat/100,'RELV INV NUMBER':l.original_invoice||null,'RELV INV DATE':l.original_invoice_date});
+  sheets[rate].push({...(s?{'ROUTING CODE':s.routing||null,'T.B CODE':s.code||null,'NEXUS NOTE':NOTE[s.level]+(l.vat_calculated?'. '+BLANK_VAT:''),_suggestion:{...s,rate,line:l}}:{}),'TYPE OF PURCHASE':l.type,'PIN OF SUPPLIER':l.pin,'NAME OF SUPPLIER':l.party,'INVOICE DATE':l.date,'INVOICE NO.':l.invoice,'DESCRIPTION OF GDS/SRVS':l.description||DEFAULT_DESCRIPTION,'TAXABLE VALUE':l.net/100,'VAT AMOUNT':l.vat_calculated?null:l.vat/100,'RELV INV NUMBER':l.original_invoice||null,'RELV INV DATE':l.original_invoice_date});
  }
  for(const rows of Object.values(sheets))rows.sort((a,b)=>a['INVOICE DATE'].localeCompare(b['INVOICE DATE'])||a['NAME OF SUPPLIER'].localeCompare(b['NAME OF SUPPLIER']));
  return {sheets,missing:[...missing],lines:Object.values(sheets).reduce((n,r)=>n+r.length,0)};

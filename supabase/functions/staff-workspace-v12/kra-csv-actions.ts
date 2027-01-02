@@ -1,9 +1,11 @@
 import {fail,uuid,choice} from './validation.mjs';
-import {parseKraCsv,importOf,compareVersions,reconcileSales,matchPurchases,applyReviews,sectionFromName,SALES_SECTIONS,PURCHASE_SECTIONS,SECTION_LABELS,RATE_OF,DISPOSITIONS,RECON_TOLERANCE} from './kra-csv-rules.mjs';
-import {parseCSV} from './source-reader.mjs';
+import {joinParts,missingParts,importOf,compareVersions,reconcileSales,matchPurchases,applyReviews,sectionFromName,SALES_SECTIONS,PURCHASE_SECTIONS,SECTION_LABELS,RATE_OF,DISPOSITIONS,RECON_TOLERANCE} from './kra-csv-rules.mjs';
+import {parseCSV,archiveMembers} from './source-reader.mjs';
+import {isItaxFile} from './itax-workbook.mjs';
+import {assertArchiveClient,readArchive,sectionFile} from './itax-archive-rules.mjs';
 // Build 2831a: KRA VAT CSV evidence. Each upload is retained exactly as received (a corrected file for the same month and section is a new version that
 // supersedes the old one with a reason), parsed into text-preserving lines, and compared with the approved registers. Nothing here posts or edits a register.
-const ACTIONS=['kra_csv_read','kra_csv_upload','kra_csv_review','kra_csv_original'];
+const ACTIONS=['kra_csv_read','kra_csv_upload','kra_csv_archive','kra_csv_review','kra_csv_original'];
 const MAX_CHARS=3_000_000;
 const day=(v:any)=>v instanceof Date?v.toISOString().slice(0,10):String(v||'').slice(0,10);
 const one=(r:any[])=>{if(!r.length)fail(403,'This is unavailable to your account.');return r[0];};
@@ -42,7 +44,28 @@ async function reconcile(tx:any,cid:string,month:string,side:'Sales'|'Purchases'
 }
 const summary=(b:any)=>b?{batch_id:b.batch_id,version:b.version,file_name:b.file_name,sha256:b.content_sha256,line_count:b.line_count,totals:b.totals,warnings:b.issues,supersede_reason:b.supersede_reason,uploaded_at:b.uploaded_at,uploaded_by:b.uploaded_by_name}:null;
 
-export async function kraCsvAction(tx:any,a:any,p:any):Promise<any>{
+// One section of one month as one version, from one file or from all the parts KRA split it into.
+async function keep(tx:any,a:any,project:any,month:string,section:string,files:any[],reason:string,quiet=false){
+  const cid=project.client_id,side=SALES_SECTIONS.includes(section)?'Sales':'Purchases',{parsed,text,file_name:fileName}=joinParts({files,section,month}) as any;
+  if(text.length>MAX_CHARS)fail(400,'The CSV is larger than 3 MB. Split it by section.');
+  if(parsed.blocking.length)fail(400,parsed.blocking.slice(0,4).join(' ')+(parsed.blocking.length>4?` (and ${parsed.blocking.length-4} more)`:''));
+  const sha=await hex(text),versions=await tx`select batch_id,version,content_sha256,file_name,totals from erp_private.kra_csv_batches where client_id=${cid} and side=${side} and section=${section} and period_month=${month+'-01'} order by version desc`,latest=versions[0],again=versions.find((v:any)=>v.content_sha256===sha);
+  if(again&&quiet)return {same:true};
+  if(again)fail(409,`This exact file is already retained as version ${again.version} for ${month}.`);
+  if(latest&&reason.length<10)fail(400,`A file is already retained for ${SECTION_LABELS[section as keyof typeof SECTION_LABELS]} in ${month}. Say why this file replaces it (at least 10 characters).`);
+  const missing=latest?missingParts(latest,{file_name:fileName,totals:parsed.totals}):[];
+  if(missing.length)parsed.warnings.unshift(`Version ${latest.version} also had the file for: ${missing.join('; ')}. This upload has not. The VAT reconciliation still counts those lines from the earlier file.`);
+  const batch=one(await tx`insert into erp_private.kra_csv_batches(client_id,project_id,side,section,period_month,version,supersedes_batch_id,supersede_reason,file_name,content_text,content_sha256,line_count,totals,issues,uploaded_by)
+   values(${cid},${project.project_id},${side},${section},${month+'-01'},${latest?latest.version+1:1},${latest?latest.batch_id:null},${latest?reason:null},${fileName},${text},${sha},${parsed.lines.length},${tx.json(parsed.totals)},${tx.json(parsed.warnings.slice(0,200))},${a.staff_id}) returning batch_id,version`);
+  for(let i=0;i<parsed.lines.length;i+=500){const part=parsed.lines.slice(i,i+500);
+   await tx`insert into erp_private.kra_csv_lines(batch_id,client_id,line_no,invoice_no,original_invoice,invoice_date,party_pin,party_name,description,net,vat,vat_derived,vat_category,document_type,raw)
+    select ${batch.batch_id}::uuid,${cid}::uuid,x.line_no,x.invoice_no,x.original_invoice,x.invoice_date,x.party_pin,x.party_name,x.description,x.net,x.vat,x.vat_derived,x.vat_category,x.document_type,x.raw
+    from jsonb_to_recordset(${tx.json(part)}::jsonb) as x(line_no int,invoice_no text,original_invoice text,invoice_date date,party_pin text,party_name text,description text,net numeric,vat numeric,vat_derived boolean,vat_category text,document_type text,raw jsonb)`;}
+  let changes:any=null;if(latest){const prev=(await tx`select invoice_no,party_pin,net,vat,invoice_date from erp_private.kra_csv_lines where batch_id=${latest.batch_id} order by line_no`).map(lineOut),c=compareVersions(prev,parsed.lines);changes={from_version:latest.version,to_version:batch.version,added:c.added.length,removed:c.removed.length,changed:c.changed.length,unchanged:c.unchanged};}
+  return {retained:true,batch_id:batch.batch_id,section,label:SECTION_LABELS[section as keyof typeof SECTION_LABELS],month,version:batch.version,line_count:parsed.lines.length,totals:parsed.totals,warnings:parsed.warnings.slice(0,50),warning_count:parsed.warnings.length,sha256:sha,missing_parts:missing,changes};
+}
+
+export async function kraCsvAction(tx:any,a:any,p:any,storage:any=null):Promise<any>{
  if(!ACTIONS.includes(p.action))return undefined;
  if(['INTERN','ADMIN'].includes(a.category_code))fail(403,'KRA CSV evidence is handled by staff with client access.');
  const project=one(await tx`select project_id,client_id,status from erp_private.projects where project_id=${uuid(p.project_id)} and deleted_at is null`),cid=project.client_id;
@@ -60,23 +83,32 @@ export async function kraCsvAction(tx:any,a:any,p:any):Promise<any>{
  }
  if(project.status==='Archived')fail(400,'Archived projects retain read-only history.');
  if(p.action==='kra_csv_upload'){
-  const text=String(p.csv_text??'');if(!text.trim())fail(400,'Choose the CSV file.');if(text.length>MAX_CHARS)fail(400,'The CSV is larger than 3 MB. Split it by section.');
-  const fileName=String(p.file_name||'').trim().slice(0,200)||'KRA.csv';
-  const section=(p.section?choice(String(p.section).toUpperCase(),[...SALES_SECTIONS,...PURCHASE_SECTIONS]):sectionFromName(fileName))||fail(400,'The section could not be read from the file name. Choose the section (B, C, D1, E, F, G, H or I).');
-  const side=SALES_SECTIONS.includes(section)?'Sales':'Purchases';
-  let rows:string[][];try{rows=parseCSV(new TextEncoder().encode(text));}catch(e){fail(400,(e as Error).message||'The CSV could not be read.');}
-  const parsed=parseKraCsv({rows,section,month});if(parsed.blocking.length)fail(400,parsed.blocking.slice(0,4).join(' ')+(parsed.blocking.length>4?` (and ${parsed.blocking.length-4} more)`:''));
-  const sha=await hex(text),latest=(await tx`select batch_id,version,content_sha256 from erp_private.kra_csv_batches where client_id=${cid} and side=${side} and section=${section} and period_month=${month+'-01'} order by version desc limit 1`)[0];
-  if(latest&&latest.content_sha256===sha)fail(409,`This exact file is already retained as version ${latest.version} for ${month}.`);
-  const reason=String(p.supersede_reason||'').trim();if(latest&&reason.length<10)fail(400,`A file is already retained for ${SECTION_LABELS[section]} in ${month}. Say why this file replaces it (at least 10 characters).`);
-  const batch=one(await tx`insert into erp_private.kra_csv_batches(client_id,project_id,side,section,period_month,version,supersedes_batch_id,supersede_reason,file_name,content_text,content_sha256,line_count,totals,issues,uploaded_by)
-   values(${cid},${project.project_id},${side},${section},${month+'-01'},${latest?latest.version+1:1},${latest?latest.batch_id:null},${latest?reason:null},${fileName},${text},${sha},${parsed.lines.length},${tx.json(parsed.totals)},${tx.json(parsed.warnings.slice(0,200))},${a.staff_id}) returning batch_id,version`);
-  for(let i=0;i<parsed.lines.length;i+=500){const part=parsed.lines.slice(i,i+500);
-   await tx`insert into erp_private.kra_csv_lines(batch_id,client_id,line_no,invoice_no,original_invoice,invoice_date,party_pin,party_name,description,net,vat,vat_derived,vat_category,document_type,raw)
-    select ${batch.batch_id}::uuid,${cid}::uuid,x.line_no,x.invoice_no,x.original_invoice,x.invoice_date,x.party_pin,x.party_name,x.description,x.net,x.vat,x.vat_derived,x.vat_category,x.document_type,x.raw
-    from jsonb_to_recordset(${tx.json(part)}::jsonb) as x(line_no int,invoice_no text,original_invoice text,invoice_date date,party_pin text,party_name text,description text,net numeric,vat numeric,vat_derived boolean,vat_category text,document_type text,raw jsonb)`;}
-  let changes:any=null;if(latest){const prev=(await tx`select invoice_no,party_pin,net,vat,invoice_date from erp_private.kra_csv_lines where batch_id=${latest.batch_id} order by line_no`).map(lineOut),c=compareVersions(prev,parsed.lines);changes={from_version:latest.version,to_version:batch.version,added:c.added.length,removed:c.removed.length,changed:c.changed.length,unchanged:c.unchanged};}
-  return {retained:true,batch_id:batch.batch_id,section,label:SECTION_LABELS[section],month,version:batch.version,line_count:parsed.lines.length,totals:parsed.totals,warnings:parsed.warnings.slice(0,50),warning_count:parsed.warnings.length,sha256:sha,changes};
+  const given=Array.isArray(p.files)?p.files:[{file_name:p.file_name,csv_text:p.csv_text}];if(!given.length||given.length>12)fail(400,'Choose the CSV files of one section.');
+  const files:any[]=[];let section='';
+  for(const f of given){
+   const text=String(f?.csv_text??''),fileName=String(f?.file_name||'').trim().slice(0,200)||'KRA.csv';if(!text.trim()&&given.length===1)fail(400,'Choose the CSV file.');if(text.length>MAX_CHARS)fail(400,'The CSV is larger than 3 MB. Split it by section.');
+   const own=(p.section?choice(String(p.section).toUpperCase(),[...SALES_SECTIONS,...PURCHASE_SECTIONS]):sectionFromName(fileName))||fail(400,'The section could not be read from the file name. Choose the section (B, C, D1, E, F, G, H or I).');
+   if(section&&own!==section)fail(400,'Add the files of one section at a time.');section=own;
+   let rows:string[][]=[];try{rows=parseCSV(new TextEncoder().encode(text));}catch(e){fail(400,(e as Error).message||'The CSV could not be read.');}
+   files.push({file_name:fileName,csv_text:text,rows});
+  }
+  return await keep(tx,a,project,month,section,files,String(p.supersede_reason||'').trim());
+ }
+ if(p.action==='kra_csv_archive'){
+  // The iTax download already picked up for this client: every section is kept in one go. All or nothing, so a refused file never leaves half a download behind.
+  const d=(await tx`select d.file_name,d.object_key,d.file_removed_at,c.kra_pin from erp_private.documents d join erp_private.clients c using(client_id) where d.document_id=${uuid(p.document_id)} and d.project_id=${project.project_id} and d.deleted_at is null and d.archived_at is null`)[0];
+  if(!d||!isItaxFile(d.file_name))fail(403,'Choose the iTax VAT file uploaded in this engagement.');
+  const stored=d.file_removed_at?null:await storage.download(d.object_key);if(!stored||stored.error||!stored.data)fail(404,'The stored file is unavailable. Upload it again.');
+  const members=await archiveMembers(new Uint8Array(await stored.data.arrayBuffer()),d.file_name);assertArchiveClient(members.names,d.kra_pin);
+  const archive=readArchive(members.entries,members.kept);if(!archive)fail(400,'This file holds no KRA section files.');
+  if(archive.months.length!==1||archive.month!==month)fail(400,`This file is for ${archive.months.map((m:any)=>m.month).join(', ')||'no month'}, not for ${month} alone. Add its files one section at a time under VAT reconciliation.`);
+  const by=new Map<string,any[]>();for(const e of members.entries){const f=sectionFile(e.name);if(f?.known)by.set(f.section,[...(by.get(f.section)||[]),{file_name:e.name.split(/[/\\]/).at(-1)!.slice(0,200),csv_text:e.csv_text,rows:e.rows}]);}
+  const kept:any[]=[],same:string[]=[],empty:string[]=[];
+  for(const [section,files] of [...by].sort((x,y)=>x[0].localeCompare(y[0]))){
+   if(!files.some(f=>f.csv_text.trim())){empty.push(section);continue;}
+   const r:any=await keep(tx,a,project,month,section,files,`Newer iTax download: ${d.file_name}`.slice(0,500),true);if(r.same)same.push(section);else kept.push({section,label:r.label,version:r.version,line_count:r.line_count,files:files.length,totals:{net:r.totals.net,vat:r.totals.vat},missing_parts:r.missing_parts});
+  }
+  return {ok:true,month,kept,same,empty};
  }
  // kra_csv_review: the decision must be on a difference that exists right now, with the evidence it was made on.
  const side=choice(String(p.side||''),['Sales','Purchases']) as 'Sales'|'Purchases',disposition=choice(String(p.disposition||''),DISPOSITIONS),reason=String(p.reason||'').trim();

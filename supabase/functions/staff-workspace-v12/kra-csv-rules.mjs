@@ -1,6 +1,6 @@
 import {excelDate,money} from './workspace-rules.mjs';
-import {sections} from './import-profiles.mjs';
-import {importEntry,importWithoutPin} from './purchase-upload.mjs';
+import {sections,isSelfSupply} from './import-profiles.mjs';
+import {importEntry,importWithoutPin,purchaseReference} from './purchase-upload.mjs';
 // Build 2831a: KRA VAT auto-populated return CSVs as source evidence. This module only reads and compares; it never writes to a register.
 // Invoice numbers and PINs stay as the text the CSV holds (leading zeros are kept). Nothing is guessed: a missing or conflicting classification is a difference for review.
 export const SALES_SECTIONS=['B','C','D1','E'],PURCHASE_SECTIONS=['F','G','H','I'];
@@ -14,12 +14,20 @@ export const DISPOSITIONS=['Explained','Register to be corrected','Query raised'
 export const CLEARING=['Explained','Accepted difference'];
 const clean=v=>String(v??'').trim();
 const up=v=>clean(v).toUpperCase();
+// KRA puts a | in front of some invoice numbers. It is not part of the number.
+const inv=v=>up(purchaseReference(v));
 const cents=v=>Math.round(Number(v||0)*100);
 // Sections F and G name the type of purchase in column 1 and the customs entry number in column 7. They are read from the line as KRA gave it, so files kept earlier have them too.
 export const importOf=(section,raw)=>{if(!['F','G'].includes(section)||!Array.isArray(raw))return {};const x={purchase_type:clean(raw[0]),customs_entry:clean(raw[6])};return importEntry(x)?x:{};};
 const rate=r=>r==='16%'?.16:r==='8%'?.08:0;
 export function sectionFromName(name){const m=String(name||'').match(/(?:^|[^A-Za-z0-9])SEC_(B|C|D1|E|F|G|H|I)(?:_|\.)/i);return m?m[1].toUpperCase():null;}
-export const lineKey=l=>`${up(l.invoice_no)}|${up(l.party_pin)}`;
+// KRA splits a section into parts, one file each: customers with a PIN, customers without one, and self-supply.
+export const NO_PIN='No PIN, or not registered for VAT';
+export const partOf=name=>isSelfSupply(name)?'Self-supply':/WITHOUT/i.test(name)?NO_PIN:/WITH/i.test(name)?'With a PIN':'Other';
+// The parts a kept file was made from. A file kept before parts were recorded, or uploaded alone, is one part named by its file.
+export const partsOf=b=>b.totals?.parts?.length?b.totals.parts:[{file_name:b.file_name,part:partOf(b.file_name),from:1,to:Infinity}];
+export const partOfLine=(parts,n)=>parts.find(p=>n>=p.from&&n<=p.to)?.part||null;
+export const lineKey=l=>`${inv(l.invoice_no)}|${up(l.party_pin)}`;
 export function parseKraCsv({rows,section,month}){
  const spec=sections[section];if(!spec)return {lines:[],blocking:[`Section ${section} is not a KRA VAT section.`],warnings:[],totals:{net:0,vat:0,lines:0,credit_lines:0}};
  const blocking=[],warnings=[],lines=[],cols=rows.reduce((n,r)=>Math.max(n,r.length),0),r=RATE_OF[section],seen=new Map();
@@ -43,6 +51,23 @@ export function parseKraCsv({rows,section,month}){
  t.net/=100;t.vat/=100;
  return {lines,blocking,warnings,totals:t};
 }
+// The parts of one section read as one version, so a second part never replaces the first. files: [{file_name,csv_text,rows}]. One file alone stays exactly as received.
+export function joinParts({files,section,month}){
+ if(files.length===1){const [f]=files,x=parseKraCsv({rows:f.rows,section,month});x.totals.parts=[{file_name:f.file_name,part:partOf(f.file_name),from:1,to:Math.max(1,f.rows.length),lines:x.totals.lines,net:x.totals.net,vat:x.totals.vat}];return {parsed:x,text:f.csv_text,file_name:f.file_name};}
+ const list=[...files].sort((a,b)=>a.file_name.localeCompare(b.file_name)),out={lines:[],blocking:[],warnings:[],totals:{net:0,vat:0,lines:0,credit_lines:0,parts:[]}};let at=0,text='';
+ for(const f of list){
+  const empty=!f.rows.some(r=>r.some(v=>clean(v))),x=parseKraCsv({rows:f.rows,section,month}),t=x.totals;
+  if(!empty)out.blocking.push(...x.blocking.map(w=>`${f.file_name}: ${w}`));
+  out.warnings.push(...x.warnings.map(w=>`${f.file_name}: ${w}`));out.lines.push(...x.lines.map(l=>({...l,line_no:l.line_no+at})));
+  out.totals.parts.push({file_name:f.file_name,part:partOf(f.file_name),from:at+1,to:at+Math.max(1,f.rows.length),lines:t.lines,net:t.net,vat:t.vat});
+  for(const k of ['net','vat'])out.totals[k]=(cents(out.totals[k])+cents(t[k]))/100;out.totals.lines+=t.lines;out.totals.credit_lines+=t.credit_lines;
+  at+=Math.max(1,f.rows.length);const own=f.csv_text.replace(/^\uFEFF/,'');text+=own&&!/[\r\n]$/.test(own)?own+'\n':own;
+ }
+ if(!out.blocking.length&&!out.lines.length)out.blocking.push('The files have no transaction lines. If the section is empty for this month, there is nothing to retain.');
+ return {parsed:out,text,file_name:`SEC_${section} (${list.length} files)`};
+}
+// Parts an earlier version had and a newer one has not. A download that lacks a part does not prove that its sales were cancelled.
+export function missingParts(before,after){const have=new Set(partsOf(after).map(p=>p.part));return have.has('Other')?[]:partsOf(before).filter(p=>p.part!=='Other'&&p.lines!==0&&!have.has(p.part)).map(p=>p.part);}
 // What changed between two versions of the same section and month. Keyed by invoice number and PIN.
 export function compareVersions(before,after){
  const index=ls=>{const m=new Map();for(const l of ls){const k=lineKey(l);m.set(k,[...(m.get(k)||[]),l]);}return m;},b=index(before),a=index(after);
@@ -77,13 +102,13 @@ export function reconcileSales({uploaded,groups,month}){
 export function matchPurchases({uploaded,rows,month}){
  const csv=PURCHASE_SECTIONS.flatMap(s=>(uploaded[s]?.lines||[]).map(l=>({...l,section:s,version:uploaded[s].version}))),differences=[],register=rows.filter(r=>String(r.date||'').slice(0,7)===month);
  const byKey=new Map(),byInvoice=new Map(),used=new Set();
- for(const r of register){const k=`${up(r.invoice)}|${up(r.party_pin)}`;byKey.set(k,[...(byKey.get(k)||[]),r]);byInvoice.set(up(r.invoice),[...(byInvoice.get(up(r.invoice))||[]),r]);}
+ for(const r of register){const k=`${inv(r.invoice)}|${up(r.party_pin)}`;byKey.set(k,[...(byKey.get(k)||[]),r]);byInvoice.set(inv(r.invoice),[...(byInvoice.get(inv(r.invoice))||[]),r]);}
  let matched=0;const evidence=l=>`${l.section}v${l.version}`;
  for(const l of csv){
   const k=lineKey(l);let cand=(byKey.get(k)||[]).find(r=>!used.has(r.row_id)),pinNote=null;
   // KRA may list an import under its customs entry number where the register has the supplier's own invoice number.
   if(!cand&&importWithoutPin(l))cand=register.find(r=>!used.has(r.row_id)&&importEntry(r)===importEntry(l)&&cents(r.amount)===cents(l.net))||null;
-  if(!cand){const inv=(byInvoice.get(up(l.invoice_no))||[]).filter(r=>!used.has(r.row_id)&&(!clean(r.party_pin)||!clean(l.party_pin)));if(inv.length===1){cand=inv[0];pinNote='The supplier PIN is missing on one side, so this was matched on the invoice number only.';}}
+  if(!cand){const same=(byInvoice.get(inv(l.invoice_no))||[]).filter(r=>!used.has(r.row_id)&&(!clean(r.party_pin)||!clean(l.party_pin)));if(same.length===1){cand=same[0];pinNote='The supplier PIN is missing on one side, so this was matched on the invoice number only.';}}
   const base={scope_key:`line:${k}`,invoice:l.invoice_no,party_pin:l.party_pin,party:l.party_name,section:l.section,csv_net:l.net,csv_vat:l.vat,csv_category:l.vat_category};
   if(!cand){differences.push({...base,kind:'In KRA CSV, no supplier invoice',evidence_key:`${evidence(l)}:${cents(l.net)}:${cents(l.vat)}:none`});continue;}
   used.add(cand.row_id);matched++;
@@ -97,7 +122,7 @@ export function matchPurchases({uploaded,rows,month}){
  const anyUploaded=PURCHASE_SECTIONS.some(s=>uploaded[s]);
  for(const r of register){if(used.has(r.row_id)||!anyUploaded)continue;
   const sec=SECTION_OF_PURCHASES[r.vat_category],covered=sec?!!uploaded[sec]:true;
-  if(covered)differences.push({scope_key:`line:${up(r.invoice)}|${up(r.party_pin)}`,kind:'Supplier invoice not in KRA CSV',invoice:r.invoice,party_pin:r.party_pin,party:r.party,register_net:r.amount,register_vat:r.vat??0,register_category:r.vat_category||null,row_id:r.row_id,detail:sec?`Not found in ${SECTION_LABELS[sec]}.`:'The invoice has no confirmed VAT category.',evidence_key:`reg:${r.row_id}:${cents(r.amount)}:${cents(r.vat??0)}:${r.vat_category||''}:${PURCHASE_SECTIONS.map(s=>uploaded[s]?.version||0).join('')}`});}
+  if(covered)differences.push({scope_key:`line:${inv(r.invoice)}|${up(r.party_pin)}`,kind:'Supplier invoice not in KRA CSV',invoice:r.invoice,party_pin:r.party_pin,party:r.party,register_net:r.amount,register_vat:r.vat??0,register_category:r.vat_category||null,row_id:r.row_id,detail:sec?`Not found in ${SECTION_LABELS[sec]}.`:'The invoice has no confirmed VAT category.',evidence_key:`reg:${r.row_id}:${cents(r.amount)}:${cents(r.vat??0)}:${r.vat_category||''}:${PURCHASE_SECTIONS.map(s=>uploaded[s]?.version||0).join('')}`});}
  const categories=['16%','8%','0%','Exempt'].map(category=>{const section=SECTION_OF_PURCHASES[category],b=uploaded[section],regs=register.filter(r=>r.vat_category===category);return {category,section,uploaded:!!b,version:b?.version||null,lines:b?.lines.length||0,csv_net:b?sumCents(b.lines,'net')/100:null,csv_vat:b?sumCents(b.lines,'vat')/100:null,register_net:regs.reduce((n,r)=>n+cents(r.amount),0)/100,register_vat:regs.reduce((n,r)=>n+cents(r.vat??0),0)/100,register_lines:regs.length};});
  const missing=PURCHASE_SECTIONS.filter(s=>!uploaded[s]);
  return {month,status:differences.length?'Differs':missing.length===4?'No CSV uploaded':missing.length?'Incomplete':'Agrees',matched,csv_lines:csv.length,register_lines:register.length,categories,differences,missing_sections:missing};

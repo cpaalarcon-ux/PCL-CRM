@@ -1,7 +1,7 @@
 import {fail,text,uuid,choice,date} from './validation.mjs';
 import {money} from './workspace-rules.mjs';
 import {parseCSV} from './source-reader.mjs';
-import {parseKraCsv,importOf,sectionFromName,SALES_SECTIONS,PURCHASE_SECTIONS,SECTION_LABELS,SECTION_OF_SALES,SECTION_OF_PURCHASES} from './kra-csv-rules.mjs';
+import {NO_PIN,joinParts,partOf,partOfLine,partsOf,parseKraCsv,importOf,sectionFromName,SALES_SECTIONS,PURCHASE_SECTIONS,SECTION_LABELS,SECTION_OF_SALES,SECTION_OF_PURCHASES} from './kra-csv-rules.mjs';
 import {stagingRates,preferredRates} from './testing-rates.mjs';
 import {CLOSED,OPEN,EVIDENCE,canAmend,caseRows,withCases} from './vat-case-rules.mjs';
 import {LIMIT_KEY,OUTCOMES,buildReturn,claimHistory,claimLedger,effectiveReturn,filedDetails,findingsCsv,looseKey,monthEnd,nextMonth,purchaseFindings,repeatedClaims,salesFindings,snapshotLines,sortFindings,totals} from './vat-recon-rules.mjs';
@@ -36,10 +36,10 @@ export async function returnsOf(tx:any,clientId:string){
  return {recorded,effective};
 }
 async function kraFiles(tx:any,clientId:string,from:string,to:string){
- const batches=await tx`select batch_id,section,to_char(period_month,'YYYY-MM') as month,version,file_name,line_count,uploaded_at from erp_private.kra_csv_batches where client_id=${clientId} and period_month between ${from+'-01'}::date and ${to+'-01'}::date order by period_month,section,version`;
- const ids=batches.map((b:any)=>b.batch_id),lines=ids.length?await tx`select batch_id,invoice_no,original_invoice,invoice_date,party_pin,party_name,net,vat,vat_category,document_type,raw->>0 as purchase_type,raw->>6 as customs_entry from erp_private.kra_csv_lines where batch_id=any(${tx.array(ids)}::uuid[]) order by batch_id,line_no`:[];
+ const batches=await tx`select batch_id,section,to_char(period_month,'YYYY-MM') as month,version,file_name,line_count,totals,uploaded_at from erp_private.kra_csv_batches where client_id=${clientId} and period_month between ${from+'-01'}::date and ${to+'-01'}::date order by period_month,section,version`;
+ const ids=batches.map((b:any)=>b.batch_id),lines=ids.length?await tx`select batch_id,line_no,invoice_no,original_invoice,invoice_date,party_pin,party_name,net,vat,vat_category,document_type,raw->>0 as purchase_type,raw->>6 as customs_entry from erp_private.kra_csv_lines where batch_id=any(${tx.array(ids)}::uuid[]) order by batch_id,line_no`:[];
  const by=new Map<string,any[]>();for(const l of lines){if(!by.has(l.batch_id))by.set(l.batch_id,[]);by.get(l.batch_id)!.push(lineOut(l));}
- return batches.map((b:any)=>({...b,uploaded_on:nairobi(new Date(b.uploaded_at)),lines:(by.get(b.batch_id)||[]).map(({purchase_type,customs_entry,...l}:any)=>({...l,...importOf(b.section,[purchase_type,,,,,,customs_entry])}))}));
+ return batches.map(({totals,...b}:any)=>{const parts=partsOf({...b,totals});return {...b,parts:parts.map((x:any)=>x.part),uploaded_on:nairobi(new Date(b.uploaded_at)),lines:(by.get(b.batch_id)||[]).map(({purchase_type,customs_entry,line_no,...l}:any)=>{const part=partOfLine(parts,Number(line_no));return {...l,part,no_pin:part===NO_PIN&&SALES_SECTIONS.includes(b.section),...importOf(b.section,[purchase_type,,,,,,customs_entry])};})};});
 }
 export async function reconcile(tx:any,client:any,year:number){
  const cid=client.client_id,today=nairobi(),first=`${year}-01`,last=[`${year}-12`,today.slice(0,7)].sort()[0];
@@ -117,14 +117,17 @@ export async function vatReconAction(tx:any,a:any,p:any):Promise<any>{
   if(!project)fail(403,'Choose an open engagement of this client.');
   const amendment=Number(p.amendment_no||0);if(!Number.isInteger(amendment)||amendment<0||amendment>50)fail(400,'Enter the amendment number: 0 for the original return, 1 for the first amendment.');
   const share=p.claim_percentage===''||p.claim_percentage==null?100:Number(p.claim_percentage);if(!(share>=0&&share<=100))fail(400,'The claimed share of input VAT is between 0 and 100.');
-  const given=Array.isArray(p.files)?p.files:[],parsed:any={},files:any[]=[];if(given.length>8)fail(400,'A return has at most eight section files.');
+  const given=Array.isArray(p.files)?p.files:[],parsed:any={},files:any[]=[];if(given.length>24)fail(400,'A return has at most eight sections.');const bySection=new Map<string,any[]>();
   for(const f of given){
    const name=String(f?.file_name||'').trim().slice(0,200),content=String(f?.csv_text??''),section=f?.section?choice(f.section,ALL_SECTIONS):sectionFromName(name);
    if(!section)fail(400,`${name||'A file'}: the section could not be read from the file name. Keep the name KRA gave it, for example SEC_B.`);
-   if(parsed[section])fail(400,`Section ${section} was added twice.`);if(content.length>MAX_CHARS)fail(400,`${name} is larger than 3 MB.`);
+   if(content.length>MAX_CHARS)fail(400,`${name} is larger than 3 MB.`);
    let rows:string[][]=[];try{rows=parseCSV(new TextEncoder().encode(content));}catch(e){fail(400,`${name}: ${(e as Error).message||'the file could not be read.'}`);}
-   const x=parseKraCsv({rows,section,month});if(x.blocking.length)fail(400,`${name}: ${x.blocking.slice(0,3).join(' ')}`);
-   parsed[section]=x;files.push({section,file_name:name,content_text:content});}
+   if(SALES_SECTIONS.includes(section)&&partOf(name)===NO_PIN){const t=parseKraCsv({rows,section,month}).totals;fail(400,`${name} holds the sales without a customer PIN. The return shows them as one lump sum, so they would count twice. Leave this file out and type their total as the lump sum of section ${section}. KRA lists net ${t.net.toFixed(2)} and VAT ${t.vat.toFixed(2)}.`);}
+   const mine=bySection.get(section)||[];if(mine.some((m:any)=>partOf(m.file_name)===partOf(name)))fail(400,`Section ${section} was added twice.`);
+   bySection.set(section,[...mine,{file_name:name,csv_text:content,rows}]);}
+  for(const [section,list] of bySection){const x=joinParts({files:list,section,month}) as any;if(x.parsed.blocking.length)fail(400,`${list.length===1?list[0].file_name+': ':''}${x.parsed.blocking.slice(0,3).join(' ')}`);
+   parsed[section]=x.parsed;files.push({section,file_name:x.file_name,content_text:x.text});}
   const lumps:any={};for(const s of SALES_SECTIONS){const l=p.lumps?.[s];if(!l)continue;const net=l.net===''||l.net==null?0:figure(l.net,`the lump sum of section ${s}`),vat=l.vat===''||l.vat==null?0:figure(l.vat,`the lump sum VAT of section ${s}`);if(net||vat)lumps[s]={net,vat};}
   const output_vat=figure(p.output_vat,'the output VAT shown on the return'),input_vat=figure(p.input_vat,'the input VAT claimed on the return'),built=buildReturn({parsed,lumps,output_vat,input_vat,claim_percentage:share});
   if(built.issues.length)fail(400,built.issues.join(' '));

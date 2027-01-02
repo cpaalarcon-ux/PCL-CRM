@@ -40,7 +40,7 @@ export const JOBS=Object.freeze({
  'pcl-onboarding-overdue':['Find client onboarding that is overdue','Clients'],'pcl-stock-method-tasks':['Create stock count tasks','Clients'],'aml-annual-report':['Prepare the annual anti-money-laundering report','Clients'],
  'pcl-letter-send-sweep':['Finish letters that were being sent','Letters'],'pcl-letter-watch':['Watch letters waiting for an answer','Letters'],
  'recurring-fee-drafts':['Draft recurring fee invoices','Billing'],'pcl-petty-cash-budgets':['Raise recurring petty cash budgets','Billing'],
- 'pcl-policy-review-scan':['Check policy review dates','System'],'suite-hourly-controls':['Run the hourly controls','System'],'pcl-rate-limit-cleanup':['Clear old sign-in counters','System']});
+ 'pcl-policy-review-scan':['Check policy review dates','System'],'suite-hourly-controls':['Run the hourly controls','System'],'pcl-itax-zip-expiry':['Delete iTax ZIP files 12 hours after upload','System'],'pcl-rate-limit-cleanup':['Clear old sign-in counters','System']});
 const two=n=>String(n).padStart(2,'0'),eat=h=>(Number(h)+3)%24;
 export function scheduleWords(cron){
  const [m,h,dom,mon,dow]=String(cron||'').split(/\s+/),days=dow==='*'?'':' on weekdays';
