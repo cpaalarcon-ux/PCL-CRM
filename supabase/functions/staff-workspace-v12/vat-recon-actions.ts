@@ -1,7 +1,7 @@
 import {fail,text,uuid,choice,date} from './validation.mjs';
 import {money} from './workspace-rules.mjs';
 import {parseCSV} from './source-reader.mjs';
-import {parseKraCsv,sectionFromName,SALES_SECTIONS,PURCHASE_SECTIONS,SECTION_LABELS,SECTION_OF_SALES,SECTION_OF_PURCHASES} from './kra-csv-rules.mjs';
+import {parseKraCsv,importOf,sectionFromName,SALES_SECTIONS,PURCHASE_SECTIONS,SECTION_LABELS,SECTION_OF_SALES,SECTION_OF_PURCHASES} from './kra-csv-rules.mjs';
 import {stagingRates,preferredRates} from './testing-rates.mjs';
 import {CLOSED,OPEN,EVIDENCE,canAmend,caseRows,withCases} from './vat-case-rules.mjs';
 import {LIMIT_KEY,OUTCOMES,buildReturn,claimHistory,claimLedger,effectiveReturn,filedDetails,findingsCsv,looseKey,monthEnd,nextMonth,purchaseFindings,repeatedClaims,salesFindings,snapshotLines,sortFindings,totals} from './vat-recon-rules.mjs';
@@ -37,9 +37,9 @@ export async function returnsOf(tx:any,clientId:string){
 }
 async function kraFiles(tx:any,clientId:string,from:string,to:string){
  const batches=await tx`select batch_id,section,to_char(period_month,'YYYY-MM') as month,version,file_name,line_count,uploaded_at from erp_private.kra_csv_batches where client_id=${clientId} and period_month between ${from+'-01'}::date and ${to+'-01'}::date order by period_month,section,version`;
- const ids=batches.map((b:any)=>b.batch_id),lines=ids.length?await tx`select batch_id,invoice_no,original_invoice,invoice_date,party_pin,party_name,net,vat,vat_category,document_type from erp_private.kra_csv_lines where batch_id=any(${tx.array(ids)}::uuid[]) order by batch_id,line_no`:[];
+ const ids=batches.map((b:any)=>b.batch_id),lines=ids.length?await tx`select batch_id,invoice_no,original_invoice,invoice_date,party_pin,party_name,net,vat,vat_category,document_type,raw->>0 as purchase_type,raw->>6 as customs_entry from erp_private.kra_csv_lines where batch_id=any(${tx.array(ids)}::uuid[]) order by batch_id,line_no`:[];
  const by=new Map<string,any[]>();for(const l of lines){if(!by.has(l.batch_id))by.set(l.batch_id,[]);by.get(l.batch_id)!.push(lineOut(l));}
- return batches.map((b:any)=>({...b,uploaded_on:nairobi(new Date(b.uploaded_at)),lines:by.get(b.batch_id)||[]}));
+ return batches.map((b:any)=>({...b,uploaded_on:nairobi(new Date(b.uploaded_at)),lines:(by.get(b.batch_id)||[]).map(({purchase_type,customs_entry,...l}:any)=>({...l,...importOf(b.section,[purchase_type,,,,,,customs_entry])}))}));
 }
 export async function reconcile(tx:any,client:any,year:number){
  const cid=client.client_id,today=nairobi(),first=`${year}-01`,last=[`${year}-12`,today.slice(0,7)].sort()[0];
@@ -48,7 +48,7 @@ export async function reconcile(tx:any,client:any,year:number){
  const rates=stagingRates(await tx`select rate_id,rate_key,label,parameters,effective_from,effective_to,status,is_test,legal_review_status from erp_private.tax_rates where rate_key=${LIMIT_KEY} and status in('Approved','Testing') and deleted_at is null`,Deno.env.get('SUPABASE_URL')||'');
  const ruleFor=(d:string)=>preferredRates(rates,LIMIT_KEY,d,d)[0]?.parameters||null;
  const rows=(await tx`select r.normalized,v.decision,v.deductible_percentage::float8,v.source_revision=r.revision as current from erp_private.workbook_rows r join erp_private.workbook_batches b using(batch_id) left join erp_private.tax_row_reviews v on v.row_id=r.row_id
-   where r.client_id=${cid} and r.dataset in('Purchases','Expenditure') and b.archived_at is null and not r.is_split_parent and r.normalized->>'date' between ${first+'-01'} and ${monthEnd(last)}`).map((r:any)=>({invoice_no:r.normalized.invoice,party_pin:r.normalized.party_pin,party_name:r.normalized.party,invoice_date:r.normalized.date,net:Number(r.normalized.amount||0),vat:Number(r.normalized.vat||0),vat_category:r.normalized.vat_category,document_type:Number(r.normalized.amount)<0?'Credit note':'Invoice',decision:r.current?r.decision:null,deductible_percentage:r.deductible_percentage}));
+   where r.client_id=${cid} and r.dataset in('Purchases','Expenditure') and b.archived_at is null and not r.is_split_parent and r.normalized->>'date' between ${first+'-01'} and ${monthEnd(last)}`).map((r:any)=>({invoice_no:r.normalized.invoice,party_pin:r.normalized.party_pin,party_name:r.normalized.party,invoice_date:r.normalized.date,net:Number(r.normalized.amount||0),vat:Number(r.normalized.vat||0),vat_category:r.normalized.vat_category,purchase_type:r.normalized.purchase_type,customs_entry:r.normalized.customs_entry,document_type:Number(r.normalized.amount)<0?'Credit note':'Invoice',decision:r.current?r.decision:null,deductible_percentage:r.deductible_percentage}));
  const books=new Map<string,any[]>();for(const r of rows){const k=looseKey(r);books.set(k,[...(books.get(k)||[]),r]);}
  const imports=await tx`select starts_on::text,payload from erp_private.period_imports where client_id=${cid} and kind='Sales' and source_type='ETIMS' and status='Confirmed' and starts_on<=${monthEnd(last)}::date and ends_on>=${first+'-01'}::date`;
  const register=new Map<string,any>();for(const i of imports)for(const g of i.payload?.groups||[]){const m=g.month||i.starts_on.slice(0,7),x=register.get(m)||{};x[g.vat_category]={net:(x[g.vat_category]?.net||0)+Number(g.net||0),vat:(x[g.vat_category]?.vat||0)+Number(g.vat||0)};register.set(m,x);}

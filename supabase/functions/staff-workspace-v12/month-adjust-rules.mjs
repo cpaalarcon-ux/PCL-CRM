@@ -1,7 +1,7 @@
 // Monthly adjustments, line corrections and high-risk items. Pure rules: the actions read and save, the database holds the approvals.
 import {BANK_LEDGER_CODES} from './bank-close.mjs';
 import {money,excelDate} from './workspace-rules.mjs';
-import {purchaseLineRate,purchaseToleranceCents,purchaseUploadRates} from './purchase-upload.mjs';
+import {importWithoutPin,purchaseLineRate,purchaseToleranceCents,purchaseUploadRates} from './purchase-upload.mjs';
 const cents=v=>Math.round(Number(v||0)*100),clean=v=>String(v??'').trim(),PNL='40000';
 export const monthNo=m=>Number(m.slice(0,4))*12+Number(m.slice(5,7))-1;
 export const addMonths=(m,n)=>{const k=monthNo(m)+n;return `${Math.floor(k/12)}-${String(k%12+1).padStart(2,'0')}`;};
@@ -120,8 +120,8 @@ export function readCorrection(row,given,period){
  if('vat_category' in after&&!purchaseUploadRates.includes(after.vat_category))issues.push(`VAT rate: choose ${purchaseUploadRates.join(', ')}.`);
  if('invoice' in after&&!after.invoice)issues.push('Enter the invoice number.');
  if('party_pin' in after&&!/^[A-Z]\d{9}[A-Z]$/.test(after.party_pin))issues.push('KRA PIN: enter a valid PIN.');
- // A line without a PIN is matched on its name and number, so the same file uploaded again would not find a renamed one.
- if(cost&&['invoice','party','party_pin'].some(k=>k in after)&&!/^[A-Z]\d{9}[A-Z]$/.test(clean(now.party_pin)))issues.push('Enter the supplier’s KRA PIN as well: without it a later upload could enter the invoice twice.');
+ // A line without a PIN is matched on its name and number, so the same file uploaded again would not find a renamed one. An import without a PIN is found by its customs entry, so only its name can change.
+ if(cost&&['invoice','party_pin',...(importWithoutPin(now)?[]:['party'])].some(k=>k in after)&&!/^[A-Z]\d{9}[A-Z]$/.test(clean(now.party_pin)))issues.push('Enter the supplier’s KRA PIN as well: without it a later upload could enter the invoice twice.');
  if('amount' in after){if(!net)issues.push('The net amount cannot be zero.');else if(cents(n.amount)&&Math.sign(net)!==Math.sign(cents(n.amount)))issues.push('An invoice cannot become a credit note, or the other way round.');}
  if(money_&&vat!=null){
   if(net*vat<0)issues.push('Net and VAT must have the same sign.');

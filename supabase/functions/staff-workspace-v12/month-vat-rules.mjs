@@ -1,6 +1,6 @@
 // VAT on purchases confirmed in batches. Pure rules: which of a month's lines agree with the client's own eTIMS export closely enough for one decision, and why the
 // others need a person to open them. Nothing is confirmed here. A reviewer who did not import the lines reads each batch and confirms it.
-import {purchaseLineRate,purchaseReference,purchaseToleranceCents,purchaseMonthOf} from './purchase-upload.mjs';
+import {importWithoutPin,purchaseLineRate,purchaseReference,purchaseToleranceCents,purchaseMonthOf} from './purchase-upload.mjs';
 import {bandOf,NO_VAT} from './etims-week-rules.mjs';
 import {rateKeys} from './import-profiles.mjs';
 export const MAX_CONFIRM=300;
@@ -23,6 +23,7 @@ export function whyHeld(r,index){
  if(!rateKeys[rate]||n.vat_category==='Unconfirmed')return 'The VAT category is not confirmed.';
  if(bandOf(net,cents(n.vat))!==band(rate))return `The VAT is not ${band(rate)===NO_VAT?'zero':rate} of the net amount.`;
  const hit=index.get(lineKey(n.party_pin,n.invoice,band(rate),n.date,net));
+ if(!hit&&importWithoutPin(n))return 'Import from a supplier without a KRA PIN. Check the customs entry and the proof that the VAT was paid.';
  if(!hit||Math.abs(hit.vat-cents(n.vat))>purchaseToleranceCents)return index.size?'Not in the eTIMS export with the same supplier, number, date and amounts.':'No eTIMS export covers this month yet.';
  if(cents(n.vat)&&monthNo(r.period_start)-monthNo(n.date)>6)return 'Dated more than six months before the month it is claimed in. The VAT may be out of time.';
  if(r.route===3)return 'Fixed asset. Check the asset and the VAT on its own.';

@@ -7,7 +7,7 @@ import {statementBank,bankRegister} from './bank-accounts.ts';
 import {applyBankRules} from './bank-lines.ts';
 import {reconcileStatement} from './bank-statement.mjs';
 import {detectImportProfile,profilePurchase} from './import-profiles.mjs';
-import {assertTemplateClient,assertReadFirstClient,purchaseUploadProfile,purchaseUploadRows,purchaseUploadHeaders,purchaseUploadRates,purchaseDisplayValues,purchasePendingMatch,purchaseUploadId,purchaseReference,purchaseLineRate,purchaseDifferentRate,purchaseSamePeriod,purchaseMonthOf,validatedPurchaseRows,purchaseUploadSummary,importRowRange} from './purchase-upload.mjs';
+import {assertTemplateClient,assertReadFirstClient,importEntry,importWithoutPin,sameImport,purchaseUploadProfile,purchaseUploadRows,purchaseUploadHeaders,purchaseUploadRates,purchaseDisplayValues,purchasePendingMatch,purchaseUploadId,purchaseReference,purchaseLineRate,purchaseDifferentRate,purchaseSamePeriod,purchaseMonthOf,validatedPurchaseRows,purchaseUploadSummary,importRowRange} from './purchase-upload.mjs';
 import {pendingPurchases} from './purchase-pending.ts';
 import {compareEtimsPurchases,etimsReviewAction} from './etims-comparison.ts';
 import {creditNoteReviewAction} from './credit-note-review.ts';
@@ -288,6 +288,12 @@ export async function workbookAction(tx:any,a:any,p:any,storage:any):Promise<any
   if(!priorByInvoice.has(id))priorByInvoice.set(id,[]);
   priorByInvoice.get(id)!.push(row);
  }
+ // Imports by customs entry number. One side may have a supplier PIN and the other none. A removed upload still counts while its posting stands, as it does for suppliers with a PIN.
+ const priorImports:any[]=[],entryNumbers=isCost?[...new Set(parsed.map(n=>importEntry(n.row)).filter(Boolean))]:[];
+ for(let i=0;i<entryNumbers.length;i+=500)priorImports.push(...(await tx`select w.normalized,b.period_start,b.archived_at is not null as removed from erp_private.workbook_rows w join erp_private.workbook_batches b using(batch_id)
+  where w.client_id=${project.client_id} and w.parent_row_id is null and w.dataset in ('Purchases','Expenditure','Non-eTIMS') and regexp_replace(upper(coalesce(w.normalized->>'customs_entry','')),'[^A-Z0-9]','','g')=any(${tx.array(entryNumbers.slice(i,i+500))}::text[])
+  and (b.archived_at is null or exists(select 1 from erp_private.workbook_rows line join erp_private.ledger_sources s on s.source_kind='Workbook row' and s.source_key=line.row_id::text join erp_private.ledger_journals j on j.journal_id=s.journal_id
+   where (line.row_id=w.row_id or line.parent_row_id=w.row_id) and j.status='Posted' and not exists(select 1 from erp_private.ledger_journals v where v.reversal_of=j.journal_id and v.status='Posted')))`).map((r:any)=>({...r.normalized,_period_start:r.period_start,_removed:r.removed})));
  // A control unit invoice number belongs to one supplier invoice, in this upload and in every earlier one of the client.
  const priorByCu=new Map<string,any>(),cuNumbers=isCost?[...new Set(parsed.map(n=>n.row.cu_invoice).filter(Boolean))]:[];
  for(let i=0;i<cuNumbers.length;i+=500)for(const r of await tx`select w.normalized,b.period_start from erp_private.workbook_rows w join erp_private.workbook_batches b using(batch_id) where w.client_id=${project.client_id} and b.archived_at is null and w.parent_row_id is null and w.normalized->>'cu_invoice'=any(${tx.array(cuNumbers.slice(i,i+500))}::text[]) order by b.period_start,w.source_row`)
@@ -314,6 +320,13 @@ export async function workbookAction(tx:any,a:any,p:any,storage:any):Promise<any
     continue;
    }
   }
+  const again=priorImports.find(r=>sameImport(n.row,r)&&!(!r._removed&&purchaseDifferentRate(r,n.row)&&purchaseSamePeriod(r,start)));
+  if(again){
+   if(!again._removed&&samePurchase(again,n.row)&&invoiceRef(again.invoice)===invoiceRef(n.row.invoice)&&purchaseSamePeriod(again,start)){duplicates++;already(n,again);continue;}
+   rejected.push({row:n.source_row,raw:n.raw,existing:inNexus(again),reason:again._removed
+    ?`Customs entry ${n.row.customs_entry} is in an upload that was removed, but its posting stands. Reverse that journal before importing it again.`
+    :`Customs entry ${n.row.customs_entry} is already imported for ${purchaseMonthOf(again._period_start)} as invoice ${again.invoice||'(no number)'} from ${again.party||'a supplier without a name'}. An import cannot be counted twice. Check the customs entry, or merge the amounts into one line.`});continue;
+  }
   const existing=known.get(n.row_key),fingerprint=canonical(n.row);
   if(existing!==undefined&&(!keep||existing===fingerprint)){if(existing===fingerprint){duplicates++;already(n,JSON.parse(existing));}else rejected.push({row:n.source_row,raw:n.raw,existing:inNexus(JSON.parse(existing)),reason:'An existing reference has different values. Review the original entry; imports never overwrite it.'});continue;}
   const legacy=(legacyPurchases.get(String(n.row.invoice||'').toUpperCase())||[]).find(r=>
@@ -328,6 +341,7 @@ export async function workbookAction(tx:any,a:any,p:any,storage:any):Promise<any
    if(!priorByInvoice.has(id))priorByInvoice.set(id,[]);
    priorByInvoice.get(id)!.push(n.row);
   }
+  if(isCost&&importEntry(n.row))priorImports.push({...n.row,_period_start:start});
  }
  // A bank statement must prove itself: opening + money in - money out = closing. A Manager or Partner can import a statement that
  // does not, with a recorded reason; the override stays visible on the close checks.

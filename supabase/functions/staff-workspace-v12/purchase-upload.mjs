@@ -24,6 +24,12 @@ export function itaxPurchaseColumns(titles){
 // by their headings and never required, so files prepared before they existed read exactly as before.
 const extraAliases={buyer_pin:['BUYER PIN','PIN OF BUYER'],cu_invoice:['CU INVOICE NUMBER','CONTROL UNIT INVOICE NUMBER','CU INVOICE NO.','CU INVOICE NO']};
 const PIN=/^[A-Z]\d{9}[A-Z]$/;
+// A foreign supplier has no KRA PIN. Such an import is identified by its customs entry number instead (Partner, 2 January 2027). A customs entry number is letters and digits; a dash, "N/A" or a zero is not one.
+export const customsEntry=v=>{const s=clean(v).toUpperCase().replace(/[^A-Z0-9]/g,'');return s.length>=6&&(s.match(/\d/g)||[]).length>=4?s:'';};
+export const importEntry=row=>/^IMPORT(?:S|ED)?$/.test(norm(row?.purchase_type))?customsEntry(row?.customs_entry):'';
+export const importWithoutPin=row=>!clean(row?.party_pin)&&!!importEntry(row);
+// One import, entered twice: the same customs entry with the same invoice number, or with the same net amount and VAT under another number. Two suppliers that both have a PIN are checked on the PIN, as before.
+export const sameImport=(a,b)=>{const entry=importEntry(a);return !!entry&&entry===importEntry(b)&&(importWithoutPin(a)||importWithoutPin(b))&&(norm(purchaseReference(a.invoice))===norm(purchaseReference(b.invoice))||Number(a.amount)===Number(b.amount)&&Number(a.vat||0)===Number(b.vat||0));};
 // A description that only repeats where the invoice came from says nothing about what was bought.
 export const genericPurchaseDescription=v=>/^(?:E?TIMS|E?TIMS\s*\/\s*E?TIMS)\s+(?:PURCHASES?|SUPPLIERS?)$/.test(norm(v));
 const optional=v=>/^(?:n\/?a|not applicable|—|-)$/i.test(clean(v))?'':v;
@@ -134,7 +140,7 @@ export function normalizePurchaseUpload(values,rate,start,end,accounts=[],client
   }
  }
  if(!['LOCAL','IMPORT','IMPORTS','IMPORTED'].includes(norm(row.purchase_type)))issues.push('Column A: choose Local or Import.');
- if(!/^[A-Z]\d{9}[A-Z]$/.test(row.party_pin))issues.push('Column B: enter a valid supplier PIN.');
+ if(!PIN.test(row.party_pin)&&!importWithoutPin(row))issues.push(row.party_pin||!/^IMPORT/.test(norm(row.purchase_type))?'Column B: enter a valid supplier PIN.':'Column B: the supplier PIN is blank. For an import from a supplier without a KRA PIN, enter the full customs entry number in column G.');
  if(!row.party)issues.push('Column C: supplier name is required.');
  if(!row.date||row.date>end)issues.push('Column D: enter a valid document date no later than the selected period end.');
  for(const [key,col] of [['invoice',5],['original_invoice',11]])if(typeof values[col-1]==='number')issues.push(`Column ${String.fromCharCode(64+col)}: paste invoice references as text to preserve leading zeros.`);

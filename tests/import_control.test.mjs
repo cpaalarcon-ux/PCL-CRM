@@ -129,4 +129,17 @@ test('from an upload to a mapped month, with nothing hidden and nothing saved by
  const again=await doc('Fictional February again.csv',[line('B-1',300,{date:'2026-02-03'})]),back=(await ctl('ASSISTANT',{...args(again,2),action:'workbook_dry_run'})).sheets[0];
  assert.equal(back.new_count,1);assert.deepEqual(back.removed_before.map(x=>[x.file_name,x.archive_reason,x.lines]),[['Fictional February.csv','Fictional: wrong client file',1]]);assert.match(ui.rehearsalView({sheets:[back]}),/wrong client file/);
  assert.equal((await ctl('MANAGER',{action:'workbook_import_register',project_id:P})).rows.find(x=>x.batch_id===f2.batch_id).state,'Removed');
+ // 10. An import from a supplier without a KRA PIN comes in on its customs entry number, once, whatever invoice number a later file gives it.
+ const entry='26ABCIM400000001',brought=(invoice,net,{pin='',customs=entry,date='2026-03-05'}={})=>['Import',pin,'Fictional Overseas Ltd',date,invoice,'Fictional goods',customs,net,(net*.16).toFixed(2),'','','','STOCK','50000'].join(',');
+ const mar=await doc('Fictional imports.csv',[brought('INV-77',1000),brought('INV-78',700,{customs:''}),brought('INV-79',900,{customs:'26ABCIM400000002'}),brought('INV-80',400,{customs:'26ABCIM400000002'})]),first=await load('ASSISTANT',{...args(mar,3),action:'workbook_commit'});
+ assert.deepEqual([first.new_count,first.rejected_count],[3,1]);assert.match((await tx`select reason from erp_private.workbook_rejections where batch_id=${first.batch_id}`)[0].reason,/customs entry number in column G/);
+ const later=await doc('Fictional imports again.csv',[brought('INV-77',1000),brought(entry,1000),brought('INV-77',1000,{pin:'P000000001A'}),brought('INV-77',1200),brought('INV-81',50,{customs:'26ABCIM400000003'})]);
+ const same=(await ctl('ASSISTANT',{...args(later,3),action:'workbook_dry_run'})).sheets[0];assert.deepEqual([same.new_count,same.duplicate_count,same.rejected_count],[1,2,2],JSON.stringify(same.rejections));assert.match(same.rejections.map(x=>x.reason).join(' '),/already imported for 2026-03 as invoice INV-77/);
+ const april=(await ctl('ASSISTANT',{...args(later,4),action:'workbook_dry_run'})).sheets[0];assert.deepEqual([april.new_count,april.duplicate_count,april.rejected_count],[1,0,4],'an import of March is not taken again in April');
+ // A removed upload frees its imports, unless a posting of them still stands.
+ await tx`update erp_private.workbook_batches set archived_at=now(),archived_by=${actors.MANAGER.staff_id},archive_reason='Fictional: wrong month' where batch_id=${first.batch_id}`;
+ const retry=await doc('Fictional imports corrected.csv',[brought('INV-77',1000)]),after=async()=>(await ctl('ASSISTANT',{...args(retry,3),action:'workbook_dry_run'})).sheets[0];assert.equal((await after()).new_count,1);
+ const kept=(await tx`select row_id from erp_private.workbook_rows where batch_id=${first.batch_id} and normalized->>'invoice'='INV-77'`)[0].row_id,J=id();
+ await db.exec(`set session_replication_role=replica;insert into erp_private.ledger_journals(journal_id,period_id,project_id,kind,journal_date,reference,prepared_by,last_prepared_by,status) values('${J}','${id()}','${P}','Purchases','2026-03-31','Fictional','${actors.MANAGER.staff_id}','${actors.MANAGER.staff_id}','Posted');insert into erp_private.ledger_sources(source_kind,source_key,journal_id,project_id) values('Workbook row','${kept}','${J}','${P}');set session_replication_role=origin`);
+ const held=await after();assert.equal(held.new_count,0);assert.match(held.rejections[0].reason,/its posting stands/);
 });
