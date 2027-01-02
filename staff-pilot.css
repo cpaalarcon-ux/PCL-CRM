@@ -1265,3 +1265,35 @@ body.workspace-active>footer{display:none}
 }
 /* Tax register (2 Jan 2027). */
 .tax-register td small{display:block}.tax-attention{display:block;color:var(--red);font-weight:600}.tax-register td:nth-child(3){white-space:nowrap}.tax-register td:nth-child(3) small{white-space:normal}
+/* A view of late work with something in it reads in red. */
+.list-views button.late:not([aria-pressed=true]){color:var(--red);border-color:#f0c9c4}
+/* A laptop window (2 Jan 2027): on a screen set to 125 or 150% a page is only 1280 to 1450 wide, so the filters are narrower and every client keeps a readable name. */
+@media(min-width:769px) and (max-width:1500px){
+ .workspace-active .workspace-topbar .workspace-search{min-width:200px}.workspace-active .workspace-topbar .firm-picker{flex:0 1 112px;min-width:92px}.workspace-active .workspace-topbar .firm-picker select{padding-inline:8px 4px}.workspace-active .workspace-topbar .header-tools{gap:6px}.workspace-active .workspace-topbar .header-tools :is(button,summary){padding-inline:10px;font-size:13px}.workspace-active .messenger-button>[aria-hidden=true]:first-child{display:none}
+ .list-views,.wk-switch{gap:5px;margin-right:10px}.list-views button,.list-views select,.wk-switch .chip{padding-inline:9px;font-size:12.5px}.list-views select{width:118px}
+ form:is(.filters,.wk-filters):has(~.list-filters),.list-views~form:is(.filters,.wk-filters),.list-filters{gap:6px;margin-right:6px}
+ form:is(.filters,.wk-filters):has(~.list-filters) label,.list-views~form:is(.filters,.wk-filters) label,.list-filters>label{width:108px}
+ form:is(.filters,.wk-filters):has(~.list-filters) label:has(input[type=search]),.list-views~form:is(.filters,.wk-filters) label:has(input[type=search]){width:140px}
+ form:is(.filters,.wk-filters):has(~.list-filters) label:has(input:is([type=date],[type=month])),.list-views~form:is(.filters,.wk-filters) label:has(input:is([type=date],[type=month])){width:122px}
+ form:is(.filters,.wk-filters):has(~.list-filters) :is(input,select,button),.list-views~form:is(.filters,.wk-filters) :is(input,select,button),.list-filters :is(select,input[type=date],button),.list-columns>summary{padding-inline:8px;font-size:12.5px}
+ .list-views~form:is(.filters,.wk-filters) label:has([name=year]){width:150px}#taxReturnsPage .filters:has(+.list-views){margin-right:10px}
+ .list-views:not(:has(+.list-filters,+form)){margin-right:0}
+ #workPage .list-show{margin:0 0 6px 8px}
+ .list-rows td:nth-last-child(2) small{white-space:nowrap}
+}
+@media(min-width:769px){
+ /* The totals and the choice of Cards, List or Kanban share one line. */
+ .list-sum:has(+.list-rows>.items-bar){max-width:calc(100% - 330px);min-height:34px;margin-bottom:6px;display:flow-root}.list-sum+.list-rows>.items-bar{width:fit-content;margin:-40px 0 6px auto}
+ .finance-area form.filters.filters[data-invoice-register-search]{gap:6px 8px;margin:0 8px 8px 0}
+ #taxAreaBody .section-head{flex-wrap:nowrap}#taxAreaBody .section-head>div:first-child{flex:1 1 auto;min-width:0}#taxAreaBody .section-head .actions{flex:0 0 auto;flex-wrap:nowrap}#taxAreaBody p>.badge{margin:0}
+}
+@media(min-width:1000px) and (max-width:1500px){
+ /* The name has the whole first column. The state stands under it, and sector and town follow as plain words. */
+ .client-register-list .client-card:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr) 150px 150px 212px;gap:0 14px;align-items:center}
+ .client-register-list .client-card .cc-head{grid-column:1;grid-row:1/3;display:block}.client-register-list .cc-head .badge{margin:3px 0 0;padding-block:1px}
+ .client-register-list .cc-meta{margin-top:1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ .client-register-list .client-card>div.cc-tags{grid-column:2;grid-row:1/3;display:block;font-size:12px}.client-register-list .client-card:has(>.cc-figures)>div.cc-tags{grid-row:1;align-self:end}.client-register-list .cc-tag{display:block;padding:0;background:none;border:0}
+ .client-register-list .client-card>:is(span.cc-setup,div.cc-prog){grid-column:3;grid-row:1/3}.client-register-list .client-card>div.cc-figures{grid-column:2;grid-row:2;align-self:start;display:block;font-size:12px}.client-register-list .client-card>div.cc-figures>span{display:block}
+ .client-register-list .client-card>.cc-foot{grid-column:4;grid-row:1/3}.client-register-list .cc-foot .cc-main{padding-inline:8px;font-size:12.5px}
+ .client-register-list .client-card>div.cc-alerts{grid-column:1/-1;grid-row:3}
+}

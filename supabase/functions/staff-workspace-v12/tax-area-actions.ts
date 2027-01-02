@@ -169,7 +169,9 @@ export async function taxAreaAction(tx:any,a:any,p:any):Promise<any>{
   if(byReturn){
    const code=p.code?choice(p.code,Object.keys(OBLIGATION_RULES)):'',found=await taxRegisterPage({month,today,offset:look.offset,loadBatches,view:look.view,sort:look.sort,size:look.size,code});
    const lines=await registerLines(tx,found.lines);
-   if(!look.out)return {...found,lines,query,code};
+   if(!look.out)return {...found,lines,query,code,
+    // The database shows the obligations on a tax profile to leaders only, so an empty list means nothing to anyone else.
+    limited:!(await tx`select erp_private.is_leader() leader`)[0]?.leader};
    const {workListFile}=await import('./work-list-export.ts'),who=(x:any)=>x?`${x.full_name}${x.staff_number?` (${x.staff_number})`:''}`:'';
    return {file:await workListFile(tx,a,'taxreg',lines.map((l:any)=>({...l,confirmed:l.due_confirmed?'Confirmed on iTax':'Suggested',preparer:who(l.preparer),reviewer:who(l.reviewer),attention:l.exceptions.join('. ')})),
     ['Due in: '+month,'Returns: '+look.view.replaceAll('_',' '),code?'Return: '+code:'',query?'Search: '+query:''])};

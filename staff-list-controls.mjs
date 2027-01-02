@@ -63,7 +63,7 @@ export function quickViews(list,f,counts,esc=plain){
  // A count of null means this person may not see what the view depends on, so the view is left out.
  const views=LISTS[list].views.filter(v=>!counts||counts[v[0]]!==null);if(views.length<2)return '';
  const text=([code,label])=>counts?`${label} (${number(counts[code])})`:label,main=buttonCount(views,LISTS[list].main),rest=views.slice(main);
- return `<div class="list-views" role="group" aria-label="Quick views">${views.slice(0,main).map(v=>`<button type="button" data-suite="list-view" data-id="${v[0]}" aria-pressed="${v[0]===f.view}">${esc(text(v))}</button>`).join('')}`
+ return `<div class="list-views" role="group" aria-label="Quick views">${views.slice(0,main).map(v=>`<button type="button" data-suite="list-view" data-id="${v[0]}" aria-pressed="${v[0]===f.view}"${counts?.overdue>0&&v[0]==='overdue'?' class="late"':''}>${esc(text(v))}</button>`).join('')}`
   +(rest.length?`<label><span class="sr-only">More views</span><select data-list-filter="view"${rest.some(v=>v[0]===f.view)?' class="on"':''}><option value="">More views</option>${rest.map(v=>`<option value="${v[0]}"${v[0]===f.view?' selected':''}>${esc(text(v))}</option>`).join('')}</select></label>`:'')+'</div>';
 }
 export function filterBar(list,f,{saved=[],columns=[],hidden=[]}={},esc=plain){
@@ -192,7 +192,7 @@ export function createListKit({list,signal,esc=plain,document:doc=globalThis.doc
  const now=()=>cleanWork(list,get()),same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
  const views=(counts,hide=[])=>{
   const all=c.views.filter(([k])=>!hide.includes(k)),text=([k,l])=>esc(counts?`${l} (${number(counts[k])})`:l),on=get().view,main=buttonCount(all,c.main),rest=all.slice(main);
-  return `<div class="list-views" role="group" aria-label="Quick views">${all.slice(0,main).map(v=>`<button type="button" data-lk="view" data-list="${list}" data-id="${v[0]}" aria-pressed="${v[0]===on}">${text(v)}</button>`).join('')}`
+  return `<div class="list-views" role="group" aria-label="Quick views">${all.slice(0,main).map(v=>`<button type="button" data-lk="view" data-list="${list}" data-id="${v[0]}" aria-pressed="${v[0]===on}"${counts?.overdue>0&&v[0]==='overdue'?' class="late"':''}>${text(v)}</button>`).join('')}`
    +(rest.length?`<label><span class="sr-only">More views</span><select data-lk-pick="view" data-list="${list}"${rest.some(v=>v[0]===on)?' class="on"':''}><option value="">More views</option>${rest.map(v=>`<option value="${v[0]}"${v[0]===on?' selected':''}>${text(v)}</option>`).join('')}</select></label>`:'')+'</div>';
  };
  const choose=(name,label,options,value)=>`<label>${esc(label)}<select data-lk-pick="${name}" data-list="${list}">${options.map(([v,t])=>`<option value="${esc(v)}"${String(v)===String(value)?' selected':''}>${esc(t)}</option>`).join('')}</select></label>`;
