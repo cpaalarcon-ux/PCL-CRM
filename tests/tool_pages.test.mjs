@@ -25,7 +25,7 @@ test('a page is linked only for a role and section that can open it',()=>{
 });
 test('every menu link and front-page link opens a page, with the roles it always had',()=>{
  for(const m of MODULE_LINKS.filter(m=>m.built&&m.key!=='kra')){const key=toolPageFor('suite',m.action);assert.ok(key,m.title);assert.deepEqual([...TOOL_PAGES[key].roles].sort(),[...m.roles].sort(),m.title);}
- for(const [view,front] of Object.entries(SECTION_FRONTS))for(const link of front.groups.flatMap(g=>g[1])){assert.ok(link.tab||link.page||link.data||link.view,link.label);if(link.page)assert.ok(TOOL_PAGES[link.page].views.includes(view),link.label);}
+ for(const [view,front] of Object.entries(SECTION_FRONTS))for(const link of front.groups.flatMap(g=>g[1])){assert.ok(link.tab||link.page||link.data||link.view||link.list,link.label);if(link.page)assert.ok(TOOL_PAGES[link.page].views.includes(view),link.label);}
 });
 test('Back leads to a page by name and refuses an address no page has',()=>{
  assert.equal(safeReturnHash('view=clients&page=onboarding'),'#view=clients&page=onboarding');assert.equal(returnLabel('view=clients&page=onboarding'),'Back to Onboarding queue');

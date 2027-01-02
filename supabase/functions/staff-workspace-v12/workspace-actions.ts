@@ -198,7 +198,7 @@ export async function workspaceAction(tx:any,a:any,p:any,{draftOnly=false}={}):P
    )`);
   const [scheduleRow]=await tx`select * from erp_private.project_schedules where project_id=${pid} and deleted_at is null`;
   const periods=await tx`select * from erp_private.project_work_periods where project_id=${pid} and status='Open' order by starts_on desc,period_kind`;
-  const tasks=await tx`select t.task_id,t.project_id,t.assigned_to,t.task_name,t.description,t.due_at,t.status,t.blocked_reason,t.revision,t.requires_document,t.period_start,t.period_end,t.template_key,t.filing_date,t.iso_week_year,t.iso_week_number from erp_private.tasks t where t.project_id=${pid} and t.deleted_at is null and (
+  const tasks=await tx`select t.task_id,t.project_id,t.assigned_to,t.task_name,t.description,t.due_at,t.deadline_kind,t.legal_source,t.status,t.blocked_reason,t.revision,t.requires_document,t.period_start,t.period_end,t.template_key,t.filing_date,t.iso_week_year,t.iso_week_number from erp_private.tasks t where t.project_id=${pid} and t.deleted_at is null and (
    ${fullAccess}::boolean
    or (${!intern}::boolean and exists(select 1 from erp_private.project_assignments pa where pa.project_id=t.project_id and pa.staff_id=${a.staff_id} and pa.deleted_at is null and (pa.start_date is null or pa.start_date<=${today}::date) and (pa.end_date is null or pa.end_date>=${today}::date)))
    or t.assigned_to=${a.staff_id}

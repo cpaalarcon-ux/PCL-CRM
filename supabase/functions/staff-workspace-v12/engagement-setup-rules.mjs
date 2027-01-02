@@ -24,7 +24,8 @@ export const dueOn=(basis,days,occ)=>addDays(basis==='Start'?occ.start:occ.end,N
 // still set the dates of quarterly, annual and once-only tasks. The database holds the same rule for scheduled tasks (erp_private.monthly_due).
 export const isPayrollTask=(code,t)=>/payroll/i.test(String(code||''))||/paye|payroll/i.test(String(t?.task_key||''))||['PAYE','Payroll'].includes(t?.requires_obligation);
 export const monthlyDue=(on,payroll)=>addMonths(String(on).slice(0,8)+'01',1).slice(0,8)+(payroll?'09':'15');
-export const taskDue=(code,t,occ)=>t.recurrence==='Monthly'?monthlyDue(occ.start,isPayrollTask(code,t)):dueOn(t.due_basis,t.due_days,occ);
+// A statutory or client-agreed date is not the firm's own target, so the firm's rule for monthly tasks does not move it.
+export const taskDue=(code,t,occ)=>t.recurrence==='Monthly'&&(t.date_type||'Internal target')==='Internal target'?monthlyDue(occ.start,isPayrollTask(code,t)):dueOn(t.due_basis,t.due_days,occ);
 export const taskKey=(code,version,key,occStart)=>`tpl:${code}:v${version}:${key}:${occStart}`;
 export const fullAnnualPeriod=(start,end)=>addDays(addMonths(start,12),-1)===end;
 
@@ -61,7 +62,7 @@ export function planTasks({code,tasks,period,facts,exclusions,actorCategory}){
     const reason=facts.monthlyTax.has(key)?facts.monthlyTax.get(key):'The engagement must cover the complete reporting month.';
     if(reason){skipped.push({task_key:t.task_key,task_name:t.task_name,kind:'Pending tax verification',reason,period_start:occ.start,period_end:occ.end});continue;}
    }
-   create.push({task_key:t.task_key,task_name:t.task_name,description:t.description||'',stage:t.stage,owner_role:t.owner_role,requires_document:!!t.requires_document,period_start:occ.start,period_end:occ.end,due_on:taskDue(code,t,occ),mandatory:!!t.mandatory,recurrence:t.recurrence});
+   create.push({task_key:t.task_key,task_name:t.task_name,description:t.description||'',stage:t.stage,owner_role:t.owner_role,requires_document:!!t.requires_document,period_start:occ.start,period_end:occ.end,due_on:taskDue(code,t,occ),date_type:t.date_type||'Internal target',legal_source:t.legal_source||null,depends_on:t.depends_on||[],mandatory:!!t.mandatory,recurrence:t.recurrence});
   }
  }
  if(create.length>MAX_TASKS)problems.push('This would create '+create.length+' tasks. Shorten the period or split it (limit '+MAX_TASKS+').');
@@ -86,6 +87,16 @@ export function evidencePath({clientName,clientId,serviceCode,periodStart,taskKe
  const period='Period_'+String(periodStart||'').slice(0,7);
  const task=String(taskKey||'').replace(/^tpl:[^:]*:v\d+:/,'');
  return ['Clients',client,service,period,slug(task,60)||'Task'].join('/')+'/';
+}
+// Which made task each task waits for: the same period if there is one, else the one whose period contains it. A dropped or skipped task holds nothing back.
+// made: [{task_id,task_key,period_start,period_end,depends_on}]
+export function prerequisites(made){
+ const out=[];
+ for(const t of made)for(const key of t.depends_on||[]){
+  const same=made.filter(x=>x.task_key===key&&x.task_id!==t.task_id),hit=same.find(x=>x.period_start===t.period_start&&x.period_end===t.period_end)||same.find(x=>x.period_start<=t.period_start&&x.period_end>=t.period_end);
+  if(hit)out.push({task_id:t.task_id,requires_task_id:hit.task_id});
+ }
+ return out;
 }
 // What the preview says before anything is made: the periods, tasks and folders are counted from the plan itself.
 export function folderSummary(create){

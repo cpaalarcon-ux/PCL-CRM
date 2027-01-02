@@ -8,7 +8,8 @@ test('declaring the number of practitioners: whole number, a reason, never inven
  assert.match(declarationFields({firm_id:'x',practitioners:1,reason:'Sole practitioner here'}).problem,/Choose the firm/);
  for(const bad of ['','0','501','1.5','abc',-1])assert.ok(declarationFields({firm_id:F,practitioners:bad,reason:'Sole practitioner here'}).problem,String(bad));
  assert.match(declarationFields({firm_id:F,practitioners:1,reason:'short'}).problem,/10 to 500/);
- assert.deepEqual(declarationFields({firm_id:F,practitioners:'3',reason:'  Three  partners  in  the  firm '}).values,{firm_id:F,practitioners:3,reason:'Three partners in the firm'});
+ assert.deepEqual(declarationFields({firm_id:F,practitioners:'3',reason:'  Three  partners  in  the  firm '}).values,{firm_id:F,practitioners:3,reason:'Three partners in the firm',legal_form:null});
+ assert.equal(declarationFields({firm_id:F,practitioners:1,reason:'Sole practitioner here',legal_form:'Sole proprietorship'}).values.legal_form,'Sole proprietorship');assert.match(declarationFields({firm_id:F,practitioners:1,reason:'Sole practitioner here',legal_form:'Club'}).problem,/legal form/);
  assert.equal(MAX_PRACTITIONERS,500);
 });
 

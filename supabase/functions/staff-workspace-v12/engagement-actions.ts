@@ -4,6 +4,7 @@ import {clientMinimum,MINIMUM} from './client-glance-actions.ts';
 import {confirmedLetterOnFile,confirmedLetterReferenceOnFile} from './letter-reference-actions.ts';
 import {currentSectors} from './activity-sectors.ts';
 import {applyDependencyTasks} from './dependency-tasks.ts';
+import {releaseWaiting} from './service-template-actions.ts';
 import {number,day} from './suite-rules.mjs';
 import {one,leader,today} from './suite-actions.ts';
 
@@ -329,9 +330,11 @@ export async function engagementAction(tx:any,a:any,p:any):Promise<any>{
   const dependencies=await applyDependencyTasks(tx,a,project.project_id,today());
   await tx`select erp_private.ensure_project_channel(${project.project_id}::uuid)`;
   const [generated]=await tx`select erp_private.generate_project_tasks(${project.project_id}::uuid) generated`;
+  const setups=await releaseWaiting(tx,a,project.project_id);
   const warnings=pendingSetupChange?['A client activity change is still waiting for review. The engagement is active; the change joins the dependency map when a Manager or Partner approves it.']:[];
   if(dependencies.skipped)warnings.push(dependencies.skipped);
-  return {ok:true,project_status:'Active',generated:generated.generated,warnings};
+  for(const why of setups.held)warnings.push('The tasks of the service template are still waiting. '+why);
+  return {ok:true,project_status:'Active',generated:Number(generated.generated||0)+setups.created,warnings};
  }
  if(p.action==='engagement_finalize'){
   if(project.tax_master&&(await tx`select project_id from erp_private.project_schedules where project_id=${project.project_id} and enabled and ends_on>=(now() at time zone 'Africa/Nairobi')::date and frequency<>'Once-off'`).length)fail(400,'Archive closed monthly periods from Projects & tasks. End or pause the ongoing service schedule before finalising the master engagement.');

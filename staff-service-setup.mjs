@@ -4,6 +4,7 @@ import {pendingTaxMonthsHtml} from './staff-obligation-check.mjs?v=20261214-mont
 // The type of client decides what the client file asks for. It never selects a service: a Supervisor, Manager or Partner chooses the service, period, scope,
 // responsible person and reviewer, previews the tasks, and only then confirms. Tasks that need a registration the client's verified profile does not show
 // are not created, and the plan says why. Every step is authorised again on the server.
+import {templateEditor} from './staff-template-editor.mjs';
 import {attachWizard,suggestPeriod,inFirm} from './staff-wizard.mjs?v=20261121-wiz-v1';
 export function createServiceSetupUI(ctx){
  const {esc,field,select,form,modal,request,notice,shortDate}=ctx,d=()=>ctx.data();
@@ -26,7 +27,7 @@ export function createServiceSetupUI(ctx){
  const scopeButton=sc=>`<button type="button" data-scope="override-request" data-client="${esc(sc.client_id)}" data-firm="${esc(sc.firm_id)}" data-from="${esc(String(sc.from_date).slice(0,10))}" data-to="${esc(String(sc.to_date).slice(0,10))}" data-reason="${esc(sc.reason)}">Request scope override</button>`;
  // Plan preview.
  function planView(plan){
-  const created=plan.create.length?`<ul>${plan.create.map(c=>`<li><b>${esc(c.task_name)}</b>${c.recurrence==='Once'?'':' · '+esc(c.period_start)} · due ${esc(c.due_on)} · ${c.owner_role==='REVIEWER'?'independent review':'preparation'}${c.mandatory?'':' <small>(optional)</small>'}</li>`).join('')}</ul>`:'<p class="muted">No tasks would be created.</p>';
+  const created=plan.create.length?`<ul>${plan.create.map(c=>`<li><b>${esc(c.task_name)}</b>${c.recurrence==='Once'?'':' · '+esc(c.period_start)} · ${c.date_type&&c.date_type!=='Internal target'?esc(c.date_type.toLowerCase()):'due'} ${esc(c.due_on)} · ${c.owner_role==='REVIEWER'?'independent review':'preparation'}${c.mandatory?'':' <small>(optional)</small>'}</li>`).join('')}</ul>`:'<p class="muted">No tasks would be created.</p>';
   const skipped=plan.skipped.length?`<ul>${plan.skipped.map(s=>`<li>${badge(s.kind)} <b>${esc(s.task_name)}</b>${s.period_start?' · '+esc(day(s.period_start).slice(0,7)):''}: ${esc(s.reason)}</li>`).join('')}</ul>`:'';
   const probs=plan.problems.length?`<div class="notice bad"><b>Fix before continuing</b><ul>${plan.problems.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>${plan.scope&&plan.scope.needs_override?`<p>${scopeButton(plan.scope)}</p>`:''}</div>`:'';
   // Build 2856: the MLRO's rule for this service is always stated. A flagged, not-yet-approved case is already in the warnings below.
@@ -94,14 +95,15 @@ export function createServiceSetupUI(ctx){
   const x=await request({action:'service_template_list'});
   const rows=x.templates.map(t=>{
    const dl=`<small class="dates">${t.effective_from||t.last_reviewed?[t.effective_from?'From '+esc(t.effective_from):'',t.last_reviewed?'reviewed '+esc(t.last_reviewed):''].filter(Boolean).join(' · '):'No dates recorded'}</small>`;
-   const tasks=dl+`<details><summary>${t.tasks.length} tasks · ${t.services.map(s=>esc(s.service_code)).join(', ')}</summary><ul>${t.tasks.map(k=>`<li><b>${esc(k.task_name)}</b> · ${esc(k.stage)} · ${esc(k.recurrence)}${k.mandatory?'':' · optional'}${k.requires_obligation?' · needs '+esc(k.requires_obligation)+' on the verified tax profile':''}</li>`).join('')}</ul></details>`;
+   const tasks=dl+`<details><summary>${t.tasks.length} tasks · ${t.services.map(s=>esc(s.service_code)).join(', ')}</summary><ul>${t.tasks.map(k=>`<li><b>${esc(k.task_name)}</b> · ${esc(k.stage)} · ${esc(k.recurrence)}${k.date_type&&k.date_type!=='Internal target'?' · '+esc(k.date_type.toLowerCase())+(k.legal_source?' ('+esc(k.legal_source)+')':''):''}${k.depends_on?.length?' · after '+esc(k.depends_on.map(x=>t.tasks.find(y=>y.task_key===x)?.task_name||x).join(', ')):''}${k.mandatory?'':' · optional'}${k.requires_obligation?' · needs '+esc(k.requires_obligation)+' on the verified tax profile':''}</li>`).join('')}</ul></details>`;
    const acts=[];
    if(t.status==='Draft'&&x.can_approve)acts.push(`<button type="button" data-svc="approve" data-id="${esc(t.template_id)}" data-rev="${esc(t.revision)}">Approve</button>`);
+   if(t.status==='Draft'&&x.can_propose)acts.push(`<button type="button" data-svc="edit" data-id="${esc(t.template_id)}">Change the draft</button>`);
    if(t.status!=='Retired'&&x.can_retire)acts.push(`<button type="button" data-svc="retire" data-id="${esc(t.template_id)}" data-rev="${esc(t.revision)}">Retire</button>`);
    if(t.status==='Approved'&&x.can_propose)acts.push(`<button type="button" data-svc="propose" data-id="${esc(t.template_id)}">Propose a changed version</button>`);
-   return `<tr><td><b>${esc(t.name)}</b> v${esc(t.version)}<small>${esc(t.service_group)}</small>${tasks}</td><td>${badge(t.status)}<small>${t.status==='Approved'?'Approved by '+esc(t.approved_by_name||'a Partner')+(t.sole_partner_approval?' as the firm\u2019s only Partner (also the proposer)':''):t.source==='Starter'?'Starter set, not yet approved':'Proposed by '+esc(t.proposed_by_name||'staff')}</small></td><td>${acts.join(' ')}</td></tr>`;
+   return `<tr><td><b>${esc(t.name)}</b> v${esc(t.version)}<small>${esc(t.service_group)}</small>${tasks}</td><td>${badge(t.status)}<small>${t.status==='Approved'?'Approved by '+esc(t.approved_by_name||'a Partner')+(t.sole_partner_approval?' as the firm\u2019s only Partner (also the proposer)':''):t.source==='Starter'?'Starter set, not yet approved'+(t.changed_by_me?' (you changed it, so someone else approves it)':''):'Proposed by '+esc(t.proposed_by_name||'staff')}</small></td><td>${acts.join(' ')}</td></tr>`;
   }).join('');
-  modal('Service templates',`<p class="info full">${esc(x.note)}</p><div class="scroll"><table><thead><tr><th>Template</th><th>Status</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`);
+  modal('Service templates',`<p class="info full">${esc(x.note)}</p>${x.can_propose?'<div class="actions"><button type="button" data-svc="new">New template</button></div>':''}<div class="scroll"><table><thead><tr><th>Template</th><th>Status</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`);
   return x;
  }
  // Roll forward (build 2811): the next period starts from the approved template. Dates, status, evidence and approvals start again; only the open items are listed.
@@ -120,6 +122,7 @@ export function createServiceSetupUI(ctx){
   const rows=x.due.length?`<ul>${x.due.map(d=>`<li><b>${esc(d.client_name)}</b> · ${esc(d.service_code)} · ended ${esc(d.period_end)} · next ${esc(d.next.start)} to ${esc(d.next.end)}${d.overdue?' '+badge('Draft').replace('Draft','overdue'):''} <button type="button" data-svc="roll" data-id="${esc(d.setup_id)}" data-client="${esc(d.client_id)}">Roll forward</button></li>`).join('')}</ul>`:'<p class="muted">Nothing is due to roll forward.</p>';
   modal('Due to roll forward',`<p class="info full">${esc(x.note)}</p>${rows}`);
  }
+ const editor2=templateEditor({esc,field,select,form,modal,request,notice,done:()=>templates()});
  async function handle(a,id,ds={}){
   if(a==='roll')return roll(id,ds.client);
   if(a==='due')return due();
@@ -135,12 +138,20 @@ export function createServiceSetupUI(ctx){
    {refreshWorkspace:true,pendingLabel:'Releasing…',pendingMessage:'Checking the verified period and existing tasks.',successMessage:null});
   if(a==='approve'){await request({action:'service_template_approve',template_id:id,revision:ds.rev});notice('Template approved.');return templates();}
   if(a==='retire'){return modal('Retire this template',form(`<label class="full">Why? *<textarea name="reason" required minlength="5" maxlength="500"></textarea></label>`,'Retire'),f=>request({action:'service_template_retire',template_id:id,revision:ds.rev,reason:f.get('reason')}),()=>templates(),{refreshWorkspace:false,successMessage:'Template retired.'});}
+  if(a==='deadline'){
+   const r=await request({action:'task_deadline_read',task_id:id}),t=r.task,when=v=>v?shortDate(v):'not set';
+   const facts=`<p><b>${esc(t.task_name)}</b></p><p>${esc(t.deadline_kind)}: <b>${esc(when(t.due_at))}</b>${t.legal_source?' · '+esc(t.legal_source):''}</p>${t.waits_for?`<p class="warning">Starts after: ${esc(t.waits_for)}</p>`:''}`+
+    (r.changes.length?`<h4>Changes</h4><ul>${r.changes.map(c=>`<li>${esc(when(c.old_due_at))} to <b>${esc(when(c.new_due_at))}</b> · ${esc(c.changed_by_name||'')}<small>${esc(c.reason)}${c.new_source?' · '+esc(c.new_source):''}</small></li>`).join('')}</ul>`:'<p class="muted">This date has not been moved.</p>');
+   return modal('Date of this task',facts+(r.can_change?form(`<p class="info full">Only this date moves. Internal targets of other tasks stay as they are, and the earlier date is kept.</p>`+field('due_on','New date *','','date','required')+(t.deadline_kind==='Statutory deadline'?field('legal_source','Legal source of the new date *',t.legal_source||'','text','required minlength="5" maxlength="300"'):'')+`<label class="full">Why? *<textarea name="reason" required minlength="10" maxlength="500"></textarea></label>`,'Change the date'):''),
+    r.can_change?f=>request({action:'task_deadline_change',task_id:id,revision:t.revision,due_on:f.get('due_on'),legal_source:f.get('legal_source')||undefined,reason:f.get('reason')}):null,null,{successMessage:'Date changed.'});
+  }
+  if(a==='new'||a==='edit'){const x=await request({action:'service_template_list'});return editor2.open(x,a==='edit'?x.templates.find(y=>y.template_id===id):null);}
   if(a==='propose'){
    const x=await request({action:'service_template_list'}),t=x.templates.find(y=>y.template_id===id);
    return modal('Propose a changed version of '+t.name,form(`<p class="info full">The approved template stays as it is. This makes version ${t.version+1} as a draft for a different Partner or Manager (with the approval right) to approve. Tick any task to leave out of the new version.</p>`+t.tasks.map(k=>`<label class="full"><input type="checkbox" name="drop_${esc(k.task_key)}"> Leave out <b>${esc(k.task_name)}</b></label>`).join(''),'Propose version'),
-    f=>request({action:'service_template_propose',from_template_id:id,drop_task_keys:t.tasks.filter(k=>f.get('drop_'+k.task_key)).map(k=>k.task_key)}),()=>templates(),{refreshWorkspace:false,successMessage:'Draft version proposed. A different Partner approves it.'});
+    f=>request({action:'service_template_propose',from_template_id:id,drop_task_keys:t.tasks.filter(k=>f.get('drop_'+k.task_key)).map(k=>k.task_key)}),()=>templates(),{refreshWorkspace:false,successMessage:'Draft version proposed. Use Change the draft to add or edit tasks. A different person approves it.'});
   }
  }
  if(typeof document!=='undefined')document.addEventListener('click',async e=>{const b=e.target.closest?.('[data-svc]');if(!b)return;e.preventDefault();b.disabled=true;try{await handle(b.dataset.svc,b.dataset.id,b.dataset);}catch(err){ctx.notice(err.message,true);}finally{b.disabled=false;}});
- return {open,templates,handle,clientTypeBlock,editor,button:()=>editor()?'<button type="button" data-svc="templates">Service templates</button><button type="button" data-svc="due">Roll forward</button>':'',isAction:a=>['setup','templates','roll','due','release','release-tax','approve','retire','propose'].includes(a)};
+ return {open,templates,handle,clientTypeBlock,editor,button:()=>editor()?'<button type="button" data-svc="templates">Service templates</button><button type="button" data-svc="due">Roll forward</button>':'',isAction:a=>['setup','templates','roll','due','release','release-tax','deadline','new','edit','approve','retire','propose'].includes(a)};
 }
