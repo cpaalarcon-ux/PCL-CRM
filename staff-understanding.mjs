@@ -8,7 +8,7 @@ export function createUnderstandingUI(ctx){
  const download=r=>{const bytes=Uint8Array.from(atob(r.base64),c=>c.charCodeAt(0)),u=URL.createObjectURL(new Blob([bytes],{type:r.mime_type})),a=document.createElement('a');a.href=u;a.download=r.file_name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),4000);};
  const btn=(a,l,id,extra='')=>`<button type="button" data-und="${a}" data-id="${esc(id)}" ${extra}>${esc(l)}</button>`;
  const fileNote={none:'No Permanent File has been filed yet.',current:'The filed Permanent File matches the facts, story and AML status as they stand.',out_of_date:'The filed Permanent File is out of date: a fact, the approved story or the AML status has changed since it was filed. File a new one.'};
- function sectionsView(sections,list){return list.map(s=>`<h4>${esc(s.label)}</h4><p style="white-space:pre-wrap">${sections[s.key]?esc(sections[s.key]):`<span class="muted">${s.required?'Not written yet.':'Nothing recorded.'}</span>`}</p>`).join('');}
+ function sectionsView(sections,list){return list.map(s=>`<h4>${esc(s.label)}</h4><p class="keep-lines">${sections[s.key]?esc(sections[s.key]):`<span class="muted">${s.required?'Not written yet.':'Nothing recorded.'}</span>`}</p>`).join('');}
  function paintHtml(x){
   const o=x.open,a=x.approved,id=x.client.client_id;
   const firm=x.firms.length>1?select('und_firm','Firm for the Permanent File',x.firms.map(f=>[f.firm_id,f.legal_name]),'','Choose the firm…'):'';

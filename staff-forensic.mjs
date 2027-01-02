@@ -64,7 +64,7 @@ export function findingsView(g,button){
 export function reportView(g,button){
  const write=canWrite(g),lead=isLead(g),blocker=issueBlocker(g),issued=g.case.status==='Issued';
  let html=`<h3>Report</h3><p class="info">${esc(STANDARD_NOTE)}</p><p><b>Standard reference:</b> ${esc(issued?g.case.issued_standard_reference:standardText(g.standard))}</p>`;
- html+=g.report_body?`<pre style="white-space:pre-wrap">${esc(g.report_body)}</pre>`:'<p class="muted">No report has been saved yet.</p>';
+ html+=g.report_body?`<pre class="keep-lines">${esc(g.report_body)}</pre>`:'<p class="muted">No report has been saved yet.</p>';
  html+=`<p class="muted">${(g.reports||[]).map(r=>`Version ${esc(r.version)} by ${esc(r.saved_by_name)} on ${esc(day(r.saved_at))}${r.issued?' (issued)':''}`).join(' · ')}</p>`;
  if(issued)html+=`<p>${badge('Issued','ok')} Issued by ${esc(g.case.issued_by_name)} on ${esc(day(g.case.issued_at))}. The file is locked. Report fingerprint: <small style="word-break:break-all">${esc(g.case.issued_report_sha256)}</small></p>`;
  else html+=`<div class="actions">${write?button('forensic-report-edit',g.report_body?'Edit the report (saves a new version)':'Write the report'):''}${lead?button('forensic-report-issue','Issue the report',g.case.case_id,blocker?'disabled title="'+esc(blocker)+'"':'class="primary"'):''}</div>${lead&&blocker?`<p class="muted">${esc(blocker)}</p>`:''}`;

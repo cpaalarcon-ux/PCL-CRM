@@ -41,7 +41,7 @@ export function createAttendancePrompt({request,changed=()=>{},signOut}){
   form.onsubmit=e=>{e.preventDefault();go(e.submitter?.value||form.querySelector('button.primary')?.value);};
   form.querySelectorAll('button[type=button]').forEach(b=>b.onclick=()=>go(b.value));
  }
- const notice=p=>p.notice_read?'':`<details class="settings-fold"><summary>Staff notice: what is recorded and who sees it</summary><p style="white-space:pre-line">${esc(noticeText(p.notice.body))}</p><p>Records are kept for ${Number(p.notice.retention_months)} months.</p></details>`;
+ const notice=p=>p.notice_read?'':`<details class="settings-fold"><summary>Staff notice: what is recorded and who sees it</summary><p class="keep-lines">${esc(noticeText(p.notice.body))}</p><p>Records are kept for ${Number(p.notice.retention_months)} months.</p></details>`;
  const place=()=>`<label>Where are you working? *<select name="location">${PLACES.map(x=>`<option>${x}</option>`).join('')}</select></label>`;
  const task=p=>p.paused_task?`<label>Your task timer is paused<select name="resume"><option value="">Leave it paused, I will choose a task</option><option value="yes">Continue: ${esc(p.paused_task)}</option></select></label>`:'';
  const after=()=>{close();return changed();};
