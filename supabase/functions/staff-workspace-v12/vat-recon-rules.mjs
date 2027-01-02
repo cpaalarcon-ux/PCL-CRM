@@ -42,10 +42,11 @@ function fold(lines,every=false){
 }
 // files: every kept KRA file of one section and month, oldest first: {version,uploaded_on,lines}. A line missing from a later file stays listed, because a partial download does not prove a cancellation.
 export function snapshotLines(files){
- const all=new Map();
+ const all=new Map(),at=new Map();
  files.forEach((f,i)=>{const now=fold(f.lines);
   for(const [k,l] of now){const old=all.get(k);all.set(k,{...l,first_seen:old?.first_seen||f.uploaded_on,first_version:old?.first_version||f.version,latest:i===files.length-1,changed_from:old&&(old.net!==l.net||old.vat!==l.vat)?{net:kes(old.net),vat:kes(old.vat)}:old?.changed_from||null});}
-  for(const [k,l] of all)if(!now.has(k))all.set(k,{...l,latest:false});});
+  // A later file without a part that came before says nothing about that part: its lines stay counted, and are marked.
+  for(const [k,l] of all)if(now.has(k))at.set(k,i);else all.set(k,{...l,latest:false,carried:(at.get(k)===i-1||!!l.carried)&&!!l.part&&l.part!=='Other'&&!!f.parts&&!f.parts.includes('Other')&&!f.parts.includes(l.part)});});
  return [...all.values()];
 }
 // The return that counts for a month: the latest amendment. A return recorded with its invoice lines wins over the totals Nexus kept for the same return.
@@ -67,11 +68,11 @@ function finding(rule,l,x){
  return {key:l.key,amend_month:null,rule,title:RULES[rule],side:rule[0]==='S'?'Sales':'Purchases',id:`${rule}:${x.month}:${l.key}`,invoice:l.invoice_no||null,pin:l.party_pin||null,party:l.party_name||null,date:l.invoice_date||null,category:l.vat_category||null,
   net:l.net==null?null:kes(l.net),vat:l.vat==null?null:kes(l.vat),first_seen:l.first_seen||null,inferred:false,severity:'Medium',output_vat:0,available:0,at_risk:0,reversal:0,limit:null,checkpoint:null,days_left:null,target_month:null,note:null,...x};
 }
-const extra=l=>[l.changed_from?`KRA now shows other amounts than the earlier file (net ${l.changed_from.net.toFixed(2)}, VAT ${l.changed_from.vat.toFixed(2)}).`:'',l.latest===false?'It is not in the latest KRA file. That alone does not prove it was cancelled.':'',l.several?'The file has several lines for this invoice, added together.':'',l.repeated?'The same line is in the file twice and is counted once.':''].filter(Boolean).join(' ')||null;
+const extra=l=>[l.changed_from?`KRA now shows other amounts than the earlier file (net ${l.changed_from.net.toFixed(2)}, VAT ${l.changed_from.vat.toFixed(2)}).`:'',l.carried?'The latest KRA download has no file for this group of sales, so this comes from the earlier file.':l.latest===false?'It is not in the latest KRA file. That alone does not prove it was cancelled.':'',l.several?'The file has several lines for this invoice, added together.':'',l.repeated?'The same line is in the file twice and is counted once.':''].filter(Boolean).join(' ')||null;
 
 // Sales of one month. lines: snapshotLines of B, C, D1 and E. filed: the effective return or null. books: the approved sales register by category {category:{net,vat}} or null where there is none.
 export function salesFindings({month,lines,filed,books=null,sectionsSeen=[]}){
- const out=[],matched={lines:0,late:0,keys:[]},add=(rule,l,x)=>out.push(finding(rule,l,{month,note:extra(l),...x}));
+ const out=[],loose=new Map(),matched={lines:0,late:0,keys:[]},add=(rule,l,x)=>out.push(finding(rule,l,{month,note:extra(l),...x}));
  const filedLines=filed?.sales?fold(filed.sales):null,byInvoice=new Map();
  if(filedLines)for(const l of filedLines.values())byInvoice.set(looseKey(l),[...(byInvoice.get(looseKey(l))||[]),l]);
  const used=new Set(),inferred=!!filed&&!filed.confirmed;
@@ -85,6 +86,8 @@ export function salesFindings({month,lines,filed,books=null,sectionsSeen=[]}){
     action:dv>SAME||dn>SAME?'KRA shows more than the return. Check the invoice, then prepare an amended return for this month.':'KRA shows less than the return. Check the invoice before any correction: KRA normally refuses a lower pre-filled sale.'});continue;}
   const other=(byInvoice.get(looseKey(l))||[]).find(x=>!lines.some(y=>y.key===x.key));
   if(other){used.add(other.key);const dv=l.vat-other.vat;add('S05',l,{inferred,outcome:'Check the evidence',severity:dv>SAME?'High':'Medium',output_vat:kes(Math.max(0,dv)),filed_net:kes(other.net),filed_vat:kes(other.vat),filed_category:other.vat_category,action:`The return has this invoice as ${other.vat_category}, KRA has it as ${l.vat_category}. Confirm the right category, then decide on an amended return.`});continue;}
+  // Sales without a customer PIN go on the return as one lump sum, so they are compared as one total below and never one by one.
+  if(l.no_pin){if(filedLines&&(l.latest||l.carried))loose.set(l.vat_category,[...(loose.get(l.vat_category)||[]),l]);continue;}
   if(credit){
    if(!filedLines&&!late)continue;
    add('S06',l,{inferred:inferred||!filedLines,outcome:'Check the evidence',action:`Check the credit note, its original invoice${l.original_invoice?` ${l.original_invoice}`:' (not named in the file)'} and its issue date. If it is valid and was missed, it belongs to the return of the month it was issued.`});continue;}
@@ -102,9 +105,13 @@ export function salesFindings({month,lines,filed,books=null,sectionsSeen=[]}){
   const section=SECTION_OF_SALES[f.vat_category];if(used.has(f.key)||!sectionsSeen.includes(section))continue;
   out.push(finding('S03',f,{month,inferred,outcome:'Check the evidence',severity:'Low',action:'The return declared this invoice but the KRA files do not show it. The declaration stands. Follow up the transmission with the client.'}));}
  for(const category of ['16%','8%','0%','Exempt']){
-  const section=SECTION_OF_SALES[category],b=books?{net:cents(books[category]?.net),vat:cents(books[category]?.vat)}:null,here=lines.filter(l=>l.vat_category===category&&l.latest),k={net:here.reduce((n,l)=>n+l.net,0),vat:here.reduce((n,l)=>n+l.vat,0)};
+  const section=SECTION_OF_SALES[category],b=books?{net:cents(books[category]?.net),vat:cents(books[category]?.vat)}:null,here=lines.filter(l=>l.vat_category===category&&(l.latest||l.carried)),k={net:here.reduce((n,l)=>n+l.net,0),vat:here.reduce((n,l)=>n+l.vat,0)};
   const total={key:'total:'+category,vat_category:category,party_name:'Category total'};
   const row=(rule,x)=>out.push(finding(rule,{...total,key:`total:${x.basis}:${category}`,net:x.net,vat:x.vat},{month,...x,net:kes(x.net),vat:kes(x.vat)}));
+  const walkIn=loose.get(category);
+  if(walkIn){const s=filed.sections?.[section]||{},n=walkIn.reduce((t,l)=>t+l.net,0)-cents(s.lump_net),v=walkIn.reduce((t,l)=>t+l.vat,0)-cents(s.lump_vat);
+   if(Math.abs(n)<=100){matched.lines+=walkIn.length;matched.late+=walkIn.filter(l=>l.first_seen>filed.filed_on).length;}
+   else row(n>0?'S02':'S03',{basis:'nopin',net:Math.abs(n),vat:Math.abs(v),inferred:true,outcome:'Check the evidence',severity:n>0&&v>100?'High':'Medium',total:true,action:n>0?`KRA lists ${walkIn.length} sales without a customer PIN, and together they are more than the lump sum on the return by this amount. Check which sales were left out of the lump sum.`:'The lump sum on the return is more than the sales without a customer PIN at KRA by this amount. The declaration stands. Follow up the transmission with the client.'});}
   if(filed?.sections?.[section]!=null||filed&&b){const s=filed.sections?.[section]||{net:0,vat:0},fn=cents(s.net),fv=cents(s.vat);
    if(b&&b.net-fn>SAME)row('S02',{basis:'books',net:b.net-fn,vat:b.vat-fv,inferred:true,outcome:'Check the evidence',severity:b.vat-fv>100?'High':'Medium',total:true,action:`The approved sales register is higher than the filed return by this amount. Find the sales that were left out. They may be the same invoices listed one by one.`});
    if(!filedLines&&sectionsSeen.includes(section)&&k.net-fn>SAME)row('S02',{basis:'kra',net:k.net-fn,vat:k.vat-fv,inferred:true,outcome:'Check the evidence',severity:k.vat-fv>100?'High':'Medium',total:true,action:'KRA shows more sales than the filed total. Record the filed return with its invoice lines to see which sales were left out.'});}

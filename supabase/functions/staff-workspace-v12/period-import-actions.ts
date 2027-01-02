@@ -4,6 +4,7 @@ import {assertTemplateClient,assertReadFirstClient} from './purchase-upload.mjs'
 import {periodTemplateAction} from './period-template-actions.ts';
 import {assertSupportedPeriod} from './supported-period.ts';
 import {archiveMembers,readSourceSheet} from './source-reader.mjs';
+import {isItaxFile} from './itax-workbook.mjs';
 import {assertArchiveClient,readArchive} from './itax-archive-rules.mjs';
 import {templateInForce} from './template-library-actions.ts';
 import {payrollConfirmationGate} from './payroll-confirmation-actions.ts';
@@ -96,7 +97,7 @@ async function prepare(tx:any,a:any,project:any,p:any,storage:any){
  const downloaded=await storage.download(doc.object_key);if(downloaded.error||!downloaded.data)fail(404,'The import source is unavailable.');
  const bytes=new Uint8Array(await downloaded.data.arrayBuffer()),first=await readSourceSheet(bytes,doc.file_name,p.sheet_name||null) ;
  // An iTax ZIP names the taxpayer and has its own control totals: the sales that are saved must add up to them.
- if(kind==='Sales'&&doc.mime_type==='application/zip'){const m=await archiveMembers(bytes,doc.file_name);assertArchiveClient(m.names,(await tx`select kra_pin from erp_private.clients where client_id=${project.client_id}`)[0]?.kra_pin);control=readArchive(m.entries,m.kept);}
+ if(kind==='Sales'&&isItaxFile(doc.file_name)){const m=await archiveMembers(bytes,doc.file_name);assertArchiveClient(m.names,(await tx`select kra_pin from erp_private.clients where client_id=${project.client_id}`)[0]?.kra_pin);control=readArchive(m.entries,m.kept);}
  const selection=Array.isArray(p.members)?p.members:p.sheet_name?[p.sheet_name]:null;
  for(const item of first.sheets.filter((s:any)=>!s.unsupported)){
   // Read each selected sheet once. The bounded reader rejects macros and unsafe archives.

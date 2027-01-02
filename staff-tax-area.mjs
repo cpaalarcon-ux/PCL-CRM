@@ -5,7 +5,7 @@
 // maker-checker rules, and data still comes in through the existing intake screens (Excel import, direct entry, credit register).
 import {createListKit} from './staff-list-controls.mjs?v=1';
 import {createClientTaxReportUI} from './staff-client-tax-report.mjs?v=20261227-ctr-v2';
-import {createVatReconUI} from './staff-vat-recon.mjs?v=20270221-vatrecon-v2';
+import {createVatReconUI} from './staff-vat-recon.mjs?v=20270221-vatrecon-v2&itax=1';
 import {createTaxLedgerUI} from './staff-tax-ledger.mjs?v=20261228-v1';
 import {createKraLedgerUI} from './staff-kra-ledger.mjs?v=20261229-v1';
 import {createClientPayrollUI} from './staff-client-payroll.mjs?v=20261230-v1';

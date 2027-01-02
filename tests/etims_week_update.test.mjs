@@ -3,7 +3,7 @@ import test from 'node:test';import assert from 'node:assert/strict';import fs f
 const require=createRequire(import.meta.url),{PGlite}=require(require.resolve('@electric-sql/pglite',{paths:[process.env.PCL_TEST_MODULES||process.cwd()]}));
 const {annualReturnWarnings,etimsWeekAction}=await import('../supabase/functions/staff-workspace-v12/etims-week-actions.ts');
 const {periodImportAction}=await import('../supabase/functions/staff-workspace-v12/period-import-actions.ts');
-const {OWN,SUP,itaxZip}=await import('./helpers/itax-zip.mjs');
+const {OWN,SUP,itaxZip,sale}=await import('./helpers/itax-zip.mjs');const {unpackItax}=await import('../supabase/functions/staff-workspace-v12/itax-workbook.mjs');const {kraCsvAction}=await import('../supabase/functions/staff-workspace-v12/kra-csv-actions.ts');const {holdZip,itaxZipAction}=await import('../supabase/functions/staff-workspace-v12/itax-zip-actions.ts');globalThis.Deno??={env:{get:()=>''}};const {reconcile}=await import('../supabase/functions/staff-workspace-v12/vat-recon-actions.ts');
 const {workbookAction}=await import('../supabase/functions/staff-workspace-v12/workbook-actions.ts');
 const root=path.resolve(import.meta.dirname,'..'),db=new PGlite(),id=()=>crypto.randomUUID(),F=id(),C=id(),C2=id(),P=id(),P2=id(),actors={},files=new Map();
 const tx=async(parts,...v)=>(await db.query(parts.reduce((s,p,i)=>s+p+(i<v.length?'$'+(i+1):''),''),v)).rows;tx.json=x=>JSON.stringify(x);tx.array=x=>'{'+x.map(v=>JSON.stringify(String(v))).join(',')+'}';
@@ -201,7 +201,9 @@ test('weekly eTIMS update: compare, decide, template, normal upload',async t=>{
  const pre=await put4('November.csv','x'),B4=id();
  await force(`insert into erp_private.workbook_batches(batch_id,project_id,document_id,sheet_name,header_row,dataset,period_start,period_end,column_map,source_count,new_count,duplicate_count,rejected_count,uploaded_by) values($1,$2,$3,'x',1,'Purchases','2026-11-01','2026-11-30','{}',1,1,0,0,$4)`,B4,P4,pre,A);
  await force(`insert into erp_private.workbook_rows(batch_id,project_id,client_id,dataset,source_row,row_key,raw_values,normalized) values($1,$2,$3,'Purchases',2,'O-9','{}',$4)`,B4,P4,C4,JSON.stringify({date:'2026-11-20',invoice:'OLD-9',party:'Fictional Supplies',party_pin:SUP,amount:100,vat:16,vat_category:'16%'}));
- const zip=await put4('2-1-2027_VAT.zip',await itaxZip());r=await check4(zip);
+ // The upload never stores the ZIP: a workbook with its lines takes its place, and every later step reads that.
+ const pick=async(x,n='2-1-2027_VAT.zip')=>{const raw=await itaxZip(OWN,x),u=await unpackItax(raw,n,{strict:true}),d=await put4(u.name,u.bytes);await as('ASSISTANT',()=>holdZip(tx,d,{name:n,bytes:raw,sha:'b'.repeat(64)}));return d;};
+ const zip=await pick(),zip0=r=await check4(zip);
  assert.deepEqual([r.coverage.counts.NEW,r.coverage.counts.PROBLEM,r.coverage.to_import.vat_calculated],[4,0,4]);
  assert.deepEqual([r.archive.sales.net,r.archive.purchases.net,r.archive.credits.purchases,r.archive.credits.sales,r.archive.sales_recorded,r.archive.starts_on,r.archive.ends_on],[1690.1,1870,{matched:2,check:0,missing:0},{matched:1,check:1,missing:0},[],'2026-12-01','2026-12-31'],'the credit note for a November invoice finds it in the records');
  assert.equal('lines' in r.archive,false);
@@ -215,4 +217,24 @@ test('weekly eTIMS update: compare, decide, template, normal upload',async t=>{
  const sp=await sales({action:'period_import_preview'});assert.deepEqual([sp.payload.issues,sp.payload.source_control.net,sp.payload.source_control.difference,sp.payload.vat_calculated,sp.payload.self_supply.net],[[],1690.1,0,true,40]);
  await assert.rejects(()=>sales({action:'period_import_preview',document_id:stranger}),/is for KRA PIN/);
  await sales({action:'period_import_save',preview_hash:sp.source_hash,confirmed_client_id:C4,replaces_ids:[]});assert.deepEqual((await check4(zip)).archive.sales_recorded,['Draft']);
+ // The ZIP: first what is left to add, then the question to delete it, then only a note. Nobody else deletes it, and nobody reads it back.
+ r=await check4(zip);assert.deepEqual([zip0.archive.zip.purchases_left,zip0.archive.zip.all_in,r.archive.zip.purchases_left,r.archive.zip.all_in,r.archive.zip.deleted_at],[4,false,0,true,null]);
+ assert.equal(new Date(r.archive.zip.delete_at)-new Date((await force('select uploaded_at from erp_private.itax_zip_holds where document_id=$1',zip))[0].uploaded_at),12*36e5);
+ await assert.rejects(()=>as('ASSISTANT',()=>tx`select content from erp_private.itax_zip_holds`),/permission denied/);
+ const drop=(role,d=zip)=>as(role,()=>itaxZipAction(tx,{action:'itax_zip_delete',document_id:d}));await assert.rejects(()=>drop('INTERN'),/unavailable/);
+ assert.ok((await drop('ASSISTANT')).zip.deleted_by_name);assert.ok((await drop('ASSISTANT')).zip.deleted_at,'pressing twice changes nothing');
+ const zipLate=await pick({'SEC_G_WITH_VAT_PIN1.CSV':null},'late.zip'),zipHeld=()=>force('select content is null gone,deleted_by from erp_private.itax_zip_holds where document_id=$1',zipLate);
+ await force('select erp_private.itax_zip_expire()');assert.equal((await zipHeld())[0].gone,false);
+ await force(`update erp_private.itax_zip_holds set uploaded_at=uploaded_at-interval '12 hours',delete_at=delete_at-interval '12 hours' where document_id=$1`,zipLate);
+ await force('select erp_private.itax_zip_expire()');assert.deepEqual((await zipHeld())[0],{gone:true,deleted_by:null});assert.equal((await check4(zipLate)).archive.lines,undefined,'the workbook still reads after the ZIP is gone');
+ // Its KRA files are kept for the VAT reconciliation in one go: the parts of section B are one version, not three that replace each other.
+ const keep=(d,month='2026-12',role='ASSISTANT')=>as(role,a=>kraCsvAction(tx,a,{action:'kra_csv_archive',project_id:P4,document_id:d,month},storage));
+ await assert.rejects(()=>keep(stranger),/is for KRA PIN/);await assert.rejects(()=>keep(zip,'2026-11'),/is for 2026-12, not for 2026-11/);await assert.rejects(()=>keep(zip,'2026-12','INTERN'));
+ let kz=await keep(zip);assert.deepEqual(kz.kept.map(x=>[x.section,x.version,x.files,x.line_count,x.totals.net]),[['B',1,3,6,1690.1],['F',1,1,3,1770],['G',1,1,1,100]]);
+ assert.deepEqual([(await keep(zip)).kept,(await keep(zip)).same],[[],['B','F','G']],'the same file is kept once');
+ const view=()=>as('ASSISTANT',()=>reconcile(tx,{client_id:C4,kra_pin:OWN},2026));
+ assert.equal((await view()).months.at(-1).sections.find(s=>s.section==='B').lines,6);
+ // A later download without the group of sales that have no PIN: those sales are still there.
+ kz=await keep(await pick({'SEC_B_WITHOUT_PIN_AND_NON-VAT_PIN1.CSV':null,'SEC_B_WITH_VAT_PIN1.CSV':[sale('P000000002B','001','02/12/2026','1000.00'),sale('P000000003C','002','03/12/2026','500.10'),sale('P000000003C','007','20/12/2026','60.00')]},'later_VAT.zip'));
+ assert.deepEqual(kz.kept.map(x=>[x.section,x.version,x.missing_parts]),[['B',2,['No PIN, or not registered for VAT']]]);assert.deepEqual(kz.same,['F','G']);
 });

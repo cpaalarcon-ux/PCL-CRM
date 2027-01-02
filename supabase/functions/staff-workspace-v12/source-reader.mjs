@@ -53,9 +53,16 @@ export async function sourceEntries(bytes,fileName){
  await walk(bytes,fileName,0);if(!entries.some(e=>e.format!=='Unsupported'))fail(400,'No supported CSV or XLSX source was found.');return entries;
 }
 // The CSV members of an iTax download with their rows, and the names of the members that are kept but not read.
-export async function archiveMembers(bytes,fileName){
- const all=await sourceEntries(bytes,fileName);
- return {names:[fileName,...all.map(e=>e.name)],entries:all.filter(e=>e.format==='CSV').map(e=>({name:e.name,rows:parseCSV(e.data)})),kept:all.filter(e=>e.format!=='CSV').map(e=>e.name)};
+// Since 2 Jan 2027 the ZIP itself is not kept: the same sheets come from the workbook that took its place.
+export async function archiveMembers(bytes,fileName,entries=null){
+ if(/\.xlsx$/i.test(fileName)){
+  const first=await readSourceSheet(bytes,fileName,null),out=[];
+  for(const s of first.sheets.filter(s=>/^SEC_/i.test(s.name))){const {sheet}=await readSourceSheet(bytes,fileName,s.name),rows=Array.from({length:sheet.rowCount},(_,i)=>{const r=sheet.getRow(i+1);return Array.from({length:sheet.columnCount},(_,c)=>String(r.getCell(c+1).value??''));});
+   out.push({name:s.name,rows,csv_text:rows.map(r=>r.map(v=>/[",\r\n]/.test(v)?'"'+v.replaceAll('"','""')+'"':v).join(',')).join('\n')+(rows.length?'\n':'')});}
+  return {names:[fileName],entries:out,kept:[]};
+ }
+ const all=entries||await sourceEntries(bytes,fileName);
+ return {names:[fileName,...all.map(e=>e.name)],entries:all.filter(e=>e.format==='CSV').map(e=>({name:e.name,rows:parseCSV(e.data),csv_text:new TextDecoder('utf-8',{ignoreBOM:true}).decode(e.data)})),kept:all.filter(e=>e.format!=='CSV').map(e=>e.name)};
 }
 export async function readSourceSheet(bytes,fileName,selectedName,{preferPurchases=false}={}){
  // Worksheet and archive member names are exact identifiers. Validate without

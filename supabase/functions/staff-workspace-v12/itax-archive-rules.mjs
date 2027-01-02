@@ -2,7 +2,7 @@
 // These rules say what is in it: lines and signed totals for each file, sales and purchases net of credit notes, what is missing, and which credit notes find their invoice.
 // Amounts are before VAT, as KRA lists them. Nothing is divided by 1.16 and no credit note is taken off twice. Nothing here reads or writes the database.
 import {fail} from './validation.mjs';
-import {parseKraCsv,SALES_SECTIONS,PURCHASE_SECTIONS,SECTION_LABELS,RATE_OF} from './kra-csv-rules.mjs';
+import {parseKraCsv,SALES_SECTIONS,PURCHASE_SECTIONS,SECTION_LABELS,RATE_OF,partOf} from './kra-csv-rules.mjs';
 import {isSelfSupply} from './import-profiles.mjs';
 import {purchaseReference} from './purchase-upload.mjs';
 const clean=v=>String(v??'').trim(),up=v=>clean(v).toUpperCase(),cents=v=>Math.round(Number(v||0)*100),kes=c=>c/100;
@@ -12,8 +12,8 @@ const SECTION_FILE=/^SEC_([A-Z]\d?)_(.*)\.CSV$/i;
 // {section,part} of one KRA file name, or null. Only the sections Nexus knows have a label.
 export function sectionFile(name){
  const m=SECTION_FILE.exec(base(name));if(!m)return null;
- const section=m[1].toUpperCase(),rest=m[2].toUpperCase();
- return {section,known:!!SECTION_LABELS[section],self_supply:isSelfSupply(name),part:isSelfSupply(name)?'Self-supply':/WITHOUT/.test(rest)?'No PIN, or not registered for VAT':/WITH/.test(rest)?'With a PIN':'Other'};
+ const section=m[1].toUpperCase();
+ return {section,known:!!SECTION_LABELS[section],self_supply:isSelfSupply(name),part:partOf(base(name))};
 }
 // KRA writes the taxpayer's PIN in the name of the ZIP and of the return form. Returns the PINs found.
 export const archivePins=names=>[...new Set(names.flatMap(n=>String(n).split(/[/\\]/)).flatMap(n=>/VAT/i.test(n)?[...n.toUpperCase().matchAll(/(?:^|[^A-Z0-9])([A-Z]\d{9}[A-Z])(?![A-Z0-9])/g)].map(m=>m[1]):[]))];

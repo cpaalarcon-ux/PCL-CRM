@@ -155,6 +155,9 @@ import {p9Action} from './p9-actions.ts';
 import {firmPayAction,firmPayFile,firmPayUpload} from './firm-pay-actions.ts';
 import {wordingLibraryAction} from './wording-actions.ts';
 import {kraCsvAction} from './kra-csv-actions.ts';
+import {unpackItax} from './itax-workbook.mjs';
+import {holdZip,itaxZipAction,pickedMessage} from './itax-zip-actions.ts';
+import {assertArchiveClient} from './itax-archive-rules.mjs';
 import {vatReconAction} from './vat-recon-actions.ts';
 import {vatCaseAction} from './vat-case-actions.ts';
 import {eligibilityAction} from './eligibility-actions.ts';
@@ -635,14 +638,17 @@ async function forensicDownload(id:any,p:any){
 }
 async function upload(req:Request,id:any){
  const f=await req.formData(),file=f.get('file');if(!(file instanceof File))fail(400,'Choose a file.');
- const bytes=new Uint8Array(await file.arrayBuffer()),name=text(file.name,180).replace(/[\x00-\x1f/\\]/g,'_'),mime=fileType(name,bytes);
+ let bytes=new Uint8Array(await file.arrayBuffer()),name=text(file.name,180).replace(/[\x00-\x1f/\\]/g,'_'),mime=fileType(name,bytes);
  if(mime==='application/vnd.openxmlformats-officedocument.wordprocessingml.document')fail(400,'Upload Word policies through Settings → Reference documents. Project source files use CSV, XLSX or ZIP.');
  const cid=uuid(f.get('client_id')),firm=uuid(f.get('firm_id')),pid=f.get('project_id')?uuid(f.get('project_id')):null,tid=f.get('task_id')?uuid(f.get('task_id')):null;
  const cat=choice(f.get('category'),['Permanent File','Signed Engagement Letters','Current Year Audit','Tax Returns','Working Papers','PBC Documents','BRS Receipts','Final Reports','Import Sources','KYC Pending','Correspondence','KRA Notices','Billing Evidence']);
  const importPurpose=cat==='Import Sources'?choice(f.get('import_purpose')||'General',['General','Opening TB']):'General';
  if(cat==='Import Sources'&&(!['text/csv','application/zip','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'].includes(mime)||!pid&&importPurpose!=='Opening TB'))fail(400,'Import sources require a project and a CSV, XLSX or ZIP file. Only an Opening TB workbook may be staged at client level.');
  if(importPurpose==='Opening TB'&&(pid||tid||mime!=='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'))fail(400,'Stage an opening TB as a client-level XLSX with no project or task link.');
+ // An iTax VAT ZIP is never filed. Its lines go into one workbook for this client, and that workbook is what is kept. The ZIP waits outside the files for 12 hours at most.
+ const itax=mime==='application/zip'?await unpackItax(bytes,name,{digest:await sha(bytes),strict:cat==='Import Sources'}):null,zip=itax?{name,bytes,sha:await sha(bytes)}:null;if(itax)({bytes,name,mime}=itax);
  const doc=crypto.randomUUID(),digest=await sha(bytes);let key=documentObjectKey(cid,firm,doc,mime);
+ const picked=async(tx:any,documentId:string)=>{if(!itax||!zip)return {};const at=await holdZip(tx,documentId,zip);return {picked:{...itax.picked,message:pickedMessage(itax.picked,at),delete_at:at}};};
  await bucket();let uploaded=false;
  try{return await scoped(id,async(tx,a)=>{
   if(cat==='KYC Pending'){
@@ -666,8 +672,9 @@ async function upload(req:Request,id:any){
   const [allow]=await tx`select erp_private.document_allowed(${cid}::uuid,${firm}::uuid,${pid}::uuid,${tid}::uuid,${cat},true) as allowed`;
   if(!allow.allowed)deny();
   if(tid&&(await tx`select stage from erp_private.task_procedures where task_id=${tid}`)[0]?.stage==='Closed')fail(400,'This task is closed. Use a separate correction task for additional evidence.');
+  if(itax)assertArchiveClient(itax.names,(await tx`select kra_pin from erp_private.clients where client_id=${cid}`)[0]?.kra_pin);
   // Build 2903: the same person sending the same file to the same place within minutes is a retry (the first reply was lost). Hand back the stored file; never store a second copy.
-  {const again=await findRetriedUpload(tx,a,{client_id:cid,project_id:pid,task_id:tid,category:cat,sha256:digest});if(again)return {ok:true,document_id:again.document_id,already_uploaded:true};}
+  {const again=await findRetriedUpload(tx,a,{client_id:cid,project_id:pid,task_id:tid,category:cat,sha256:digest});if(again)return {ok:true,document_id:again.document_id,already_uploaded:true,...await picked(tx,again.document_id)};}
   // Build 2862: file it in the task's evidence folder, or the client's KYC / Permanent File folder. Other uploads keep their usual path.
   {let prefix:string|null=null;
    if(tid){prefix=(await tx`select path_prefix from erp_private.evidence_folders where task_id=${tid}`)[0]?.path_prefix||null;}
@@ -679,7 +686,7 @@ async function upload(req:Request,id:any){
   const result=await admin.storage.from(BUCKET).upload(key,bytes,{contentType:mime,upsert:false});
   if(result.error)fail(502,'The file could not be stored. No document was saved. Try again or ask your Manager.');uploaded=true;
   await tx`insert into erp_private.document_access_events(document_id,actor_auth_id,action) values(${doc},${id.claims.sub},'UPLOAD')`;
-  return {ok:true,document_id:doc};
+  return {ok:true,document_id:doc,...await picked(tx,doc)};
  });}catch(e){if(uploaded)await admin.storage.from(BUCKET).remove([key]);throw e;}
 }
 // A refused attempt is kept in its own step, because the refused request itself is undone. Keeping it never changes the answer the person gets.
@@ -1230,7 +1237,8 @@ async function action(id:any,p:any){
  const wl=await wordingLibraryAction(tx,a,p);if(wl!==undefined)return wl;
   const vatRecon=await vatReconAction(tx,a,p);if(vatRecon!==undefined)return vatRecon;
   const vatCase=await vatCaseAction(tx,a,p);if(vatCase!==undefined)return vatCase;
-  const kraCsv=await kraCsvAction(tx,a,p);if(kraCsv!==undefined)return kraCsv;
+  const itaxZip=await itaxZipAction(tx,p);if(itaxZip!==undefined)return itaxZip;
+  const kraCsv=await kraCsvAction(tx,a,p,admin.storage.from(BUCKET));if(kraCsv!==undefined)return kraCsv;
   const eligibility=await eligibilityAction(tx,a,p);if(eligibility!==undefined)return eligibility;
   const searchCal=await searchCalendarAction(tx,a,p);if(searchCal!==undefined)return searchCal;
   const targetMeasure=await targetMeasureAction(tx,a,p);if(targetMeasure!==undefined)return targetMeasure;

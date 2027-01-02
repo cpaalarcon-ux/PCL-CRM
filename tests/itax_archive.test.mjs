@@ -5,7 +5,9 @@ import {archiveMembers,readSourceSheet} from '../supabase/functions/staff-worksp
 import {detectImportProfile,salesTotals} from '../supabase/functions/staff-workspace-v12/import-profiles.mjs';
 import {classify,coverage,readLine,sectionValues,templateLines} from '../supabase/functions/staff-workspace-v12/etims-week-rules.mjs';
 import {readExport} from '../supabase/functions/staff-workspace-v12/etims-week-actions.ts';
-import {archiveHtml} from '../staff-etims-week.mjs';
+import {archiveHtml,zipHtml} from '../staff-etims-week.mjs';
+import JSZip from 'jszip';import ExcelJS from 'exceljs';import {unpackItax} from '../supabase/functions/staff-workspace-v12/itax-workbook.mjs';
+import {NO_PIN,joinParts,missingParts,partOfLine,partsOf} from '../supabase/functions/staff-workspace-v12/kra-csv-rules.mjs';import {salesFindings,snapshotLines} from '../supabase/functions/staff-workspace-v12/vat-recon-rules.mjs';
 const open=async(pin,x)=>{const m=await archiveMembers(await itaxZip(pin,x),`2-1-2027_${OWN}_VAT.zip`);return {...m,a:readArchive(m.entries,m.kept)};};
 test('the ZIP is read whole: every file, signed totals once, and what is not there',async()=>{
  const {a}=await open();
@@ -49,4 +51,42 @@ test('the panel shows the totals, offers the sales once and escapes what the fil
  const x={...shown,month_over:true,sales_recorded:[],credits:{sales:c.sales,purchases:c.purchases,open:bad,open_count:bad.length}},esc=s=>String(s??'').replace(/</g,'&lt;'),html=archiveHtml(x,esc,{canAddSales:true});
  for(const re of [/1,690\.10/,/id="ewSales"/,/2 of 4 find their invoice/,/not a nil return/,/self-supply/i,/does not prove/])assert.match(html,re);assert.doesNotMatch(html,/<img>/);
  assert.doesNotMatch(archiveHtml({...x,month_over:false},esc,{canAddSales:true}),/id="ewSales"/);assert.match(archiveHtml({...x,sales_recorded:['Draft']},esc,{canAddSales:true}),/already has a draft/);assert.equal(archiveHtml(null,esc),'');
+});
+
+test('the ZIP is not kept: one workbook holds every line as KRA gave it',async()=>{
+ const zip=await itaxZip(),u=await unpackItax(zip,'2-1-2027_VAT.zip',{digest:'a'.repeat(64),strict:true}),again=await unpackItax(zip,'2-1-2027_VAT.zip',{digest:'a'.repeat(64)});
+ assert.equal(u.name,`iTax_VAT_${OWN}_2026-12.xlsx`);assert.deepEqual(u.bytes,again.bytes,'the same upload gives the same file, so a retry is recognised');
+ assert.deepEqual([u.picked.lines,u.picked.sales.net,u.picked.purchases.net,u.picked.not_copied],[10,1690.1,1870,[`VAT3_Return_${OWN}.xls`]]);
+ const before=await archiveMembers(zip,'2-1-2027_VAT.zip'),after=await archiveMembers(u.bytes,u.name);
+ assert.deepEqual(after.entries.map(e=>e.rows),before.entries.map(e=>e.rows));assert.ok(after.entries.every(e=>e.name.length<=31));
+ const a=readArchive(before.entries,before.kept),b=readArchive(after.entries,after.kept);assert.deepEqual([b.sales,b.purchases,b.files.map(f=>f.part)],[a.sales,a.purchases,a.files.map(f=>f.part)]);
+ const book=new ExcelJS.Workbook();await book.xlsx.load(u.bytes);assert.equal(book.worksheets[0].getCell('B2').value,OWN);assert.equal(book.worksheets.length,6,'a spreadsheet program opens it');
+ // Anything else in the ZIP is never dropped in silence, and a ZIP that is not from iTax is left alone.
+ const mixed=await JSZip.loadAsync(zip);mixed.file('letter.pdf','x');const m=await mixed.generateAsync({type:'uint8array'});
+ await assert.rejects(()=>unpackItax(m,'VAT.zip',{strict:true}),/holds other files beside the iTax ones: letter\.pdf/);assert.equal(await unpackItax(m,'VAT.zip'),null);
+ const other=new JSZip();other.file('bank.csv','a,b\n1,2\n');assert.equal(await unpackItax(await other.generateAsync({type:'uint8array'}),'bank.zip',{strict:true}),null);
+ assert.match(u.picked.message,/^Data picked up: 10 lines for 2026-12 .* Not copied/);
+});
+test('the parts of a section are one version, and sales without a PIN are one lump sum',()=>{
+ const f=(file_name,rows)=>({file_name,rows,csv_text:rows.map(r=>r.join(',')).join('\n')});
+ const B=(pin,no,net)=>[pin,'','KRAMW1','02/12/2026','|'+no,'x',String(net),'','',''];
+ const x=joinParts({section:'B',month:'2026-12',files:[f('SEC_B_WITH_VAT_PIN1.CSV',[B('P000000002B','1',100)]),f('SEC_B_WITHOUT_PIN1.CSV',[B('','2',40),B('','3',60)]),f('SEC_B_SELF_SUPPLY1.CSV',[])]});
+ assert.deepEqual([x.parsed.blocking,x.parsed.totals.net,x.parsed.totals.vat,x.parsed.lines.map(l=>l.line_no)],[[],200,32,[2,3,4]]);
+ const parts=partsOf(x.parsed),all={file_name:x.file_name,totals:x.parsed.totals};assert.deepEqual(x.parsed.lines.map(l=>partOfLine(parts,l.line_no)),['With a PIN',NO_PIN,NO_PIN]);
+ assert.deepEqual([missingParts(all,{file_name:'SEC_B_WITH_VAT_PIN1.CSV'}),missingParts(all,{file_name:'SEC_B.csv'})],[[NO_PIN],[]]);
+ const line=(invoice_no,net,part,o={})=>({invoice_no,party_pin:part===NO_PIN?null:'P000000002B',invoice_date:'2026-12-02',net,vat:net*.16,vat_category:'16%',document_type:net<0?'Credit note':'Invoice',part,no_pin:part===NO_PIN,...o});
+ const P='With a PIN',files=[{version:1,uploaded_on:'2027-01-25',parts:[P,NO_PIN],lines:[line('1',100,P),line('2',40,NO_PIN),line('3',60,NO_PIN)]}];
+ const run=(lump,fs=files)=>salesFindings({month:'2026-12',lines:snapshotLines(fs),sectionsSeen:['B'],filed:{confirmed:true,filed_on:'2027-01-18',sales:[line('1',100,P)],sections:{B:{net:100+lump,vat:(100+lump)*.16,lump_net:lump,lump_vat:lump*.16}}}});
+ assert.deepEqual(run(100).findings,[]);assert.equal(run(100).matched.lines,3);
+ assert.deepEqual(run(70).findings.map(y=>[y.rule,y.net,y.vat,y.key]),[['S02',30,4.8,'total:nopin:16%']]);assert.deepEqual(run(130).findings.map(y=>[y.rule,y.net]),[['S03',30]]);
+ // A later download without that part does not look like a drop in sales.
+ const later=[...files,{version:2,uploaded_on:'2027-02-10',parts:[P],lines:[line('1',100,P)]}];assert.deepEqual(run(100,later).findings,[]);
+ assert.deepEqual(snapshotLines([...later,{version:3,uploaded_on:'2027-03-01',parts:[P],lines:[line('1',100,P)]}]).map(l=>[l.latest,!!l.carried]),[[true,false],[false,true],[false,true]]);
+ const gone=[...files,{version:2,uploaded_on:'2027-02-10',parts:[P,NO_PIN],lines:[line('1',100,P),line('2',40,NO_PIN)]}];assert.deepEqual(run(40,gone).findings,[],'a part that came again without a line is the newer truth');
+});
+test('the screen asks to delete the ZIP only when all of it is in, and always names the time',()=>{
+ const esc=s=>String(s??''),z={file_name:'VAT.zip',delete_at:'2027-01-02T23:04:00Z',deleted_at:null},at=/deletes itself on 3 Jan 2027, 02:04, exactly 12 hours after the upload/;
+ const some=zipHtml({zip:{...z,purchases_left:3,all_in:false},sales_in:false},esc);assert.match(some,/Still to add from this file:<\/b> 3 purchase lines and the sales\. The upload template in step 5 holds only the lines that are not in Nexus yet/);assert.match(some,at);assert.doesNotMatch(some,/ewZipDelete/);
+ const all=zipHtml({zip:{...z,purchases_left:0,all_in:true},sales_in:true},esc);assert.match(all,/All the data of this iTax ZIP has been picked up\.<\/b> Confirm that the ZIP can be deleted/);assert.match(all,at);assert.match(all,/ewZipDelete/);
+ assert.match(zipHtml({zip:{...z,deleted_at:z.delete_at}},esc),/was deleted on 3 Jan 2027, 02:04, 12 hours after the upload/);assert.equal(zipHtml({},esc),'');
 });
