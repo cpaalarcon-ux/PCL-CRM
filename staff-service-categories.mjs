@@ -26,8 +26,8 @@ export function taskKeyHints(templates,ids){
 export function practiceHtml(res,{esc=e0}={}){
  if(!res.firms.length)return '<p class="muted">No firm is available to your account.</p>';
  return `<p class="info">${esc(res.note)}</p>`+res.firms.map(f=>`<div class="card" data-firm="${esc(f.firm_id)}" data-mode="${esc(f.mode)}"><h3>${esc(f.legal_name)}</h3>
-  <p><b>${esc(f.mode_label)}</b>${f.declared?`<br><span class="muted">Declared ${esc(f.declared.practitioners)} by ${esc(f.declared.declared_by_name||'')} on ${esc(day(f.declared.declared_at))}: ${esc(f.declared.reason)}</span>`:'<br><span class="muted">Nothing declared yet. The active Partners decide until a Partner declares.</span>'}<br><span class="muted">Active Partners with access: ${esc(f.active_partners)}</span></p>
-  ${f.can_declare?`<form data-practice="${esc(f.firm_id)}" class="grid"><label>Number of practitioners<input type="number" name="practitioners" min="1" max="500" required value="${esc(f.declared?.practitioners??f.active_partners??1)}"></label><label class="full">Why (10 characters or more)<input name="reason" required minlength="10" maxlength="500" placeholder="Sole practitioner, no other Partner"></label><div class="actions full"><button type="submit">Declare</button></div></form>`:'<p class="muted">A Partner declares the number of practitioners.</p>'}
+  <p><b>${esc(f.mode_label)}</b> · ${f.legal_form?'Legal form: '+esc(f.legal_form):'<span class="badge warn">Legal form not declared</span>'}${f.declared?`<br><span class="muted">Declared ${esc(f.declared.practitioners)} by ${esc(f.declared.declared_by_name||'')} on ${esc(day(f.declared.declared_at))}: ${esc(f.declared.reason)}</span>`:'<br><span class="muted">Nothing declared yet. The active Partners decide until a Partner declares.</span>'}<br><span class="muted">Active Partners with access: ${esc(f.active_partners)}</span></p>
+  ${f.can_declare?`<form data-practice="${esc(f.firm_id)}" class="grid"><label>Number of practitioners<input type="number" name="practitioners" min="1" max="500" required value="${esc(f.declared?.practitioners??f.active_partners??1)}"></label><label>Legal form<select name="legal_form">${f.legal_form?'':'<option value="">Choose</option>'}${['Sole proprietorship','Partnership','LLP','Limited company'].map(x=>`<option${x===f.legal_form?' selected':''}>${x}</option>`).join('')}</select><small class="muted">A licence to practise is given only to a sole proprietorship, a partnership or an LLP.</small></label><label class="full">Why (10 characters or more)<input name="reason" required minlength="10" maxlength="500" placeholder="Sole practitioner, no other Partner"></label><div class="actions full"><button type="submit">Declare</button></div></form>`:'<p class="muted">A Partner declares the number of practitioners.</p>'}
   ${f.history.length>1?`<details><summary>History (${f.history.length})</summary><ul>${f.history.map(h=>`<li>${esc(day(h.declared_at))}: ${esc(h.practitioners)} by ${esc(h.declared_by_name||'')}. ${esc(h.reason)}</li>`).join('')}</ul></details>`:''}</div>`).join('');
 }
 
@@ -82,7 +82,7 @@ export function createServiceCategoriesUI(ctx){
  const ticked=()=>[...host().querySelectorAll('[data-sc-pick]:checked')].map(x=>x.dataset.scPick);
  async function declare(ev,done){
   const f=ev.target.closest('[data-practice]');if(!f)return;ev.preventDefault();const d=new FormData(f);
-  try{await request({action:'practice_declare',firm_id:f.dataset.practice,practitioners:d.get('practitioners'),reason:d.get('reason')});notice('Declared.');await done();}catch(err){notice(err.message,true);}
+  try{await request({action:'practice_declare',firm_id:f.dataset.practice,practitioners:d.get('practitioners'),legal_form:d.get('legal_form')||undefined,reason:d.get('reason')});notice('Declared.');await done();}catch(err){notice(err.message,true);}
  }
  // only 'practice': the firm-size line in Settings, without the long list of services.
  async function load(only=''){

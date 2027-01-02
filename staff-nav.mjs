@@ -5,6 +5,7 @@
 //
 // Build 2680 (the user's instruction of 10 Nov): service workflows live under one parent, "Engagements & Delivery". It is a group with no page of
 // its own. "Projects & Tasks" keeps the project and task manager. A link that gets a count carries badge:'<key>'.
+import {WORK_GROUPS} from './staff-work-groups.mjs';
 const LEADERS=['PARTNER','MANAGER','SUPERVISOR'];
 export const WORKSPACE_ROLES={PARTNER:'Engagement Partner',MANAGER:'Manager',SUPERVISOR:'Audit Supervisor',ASSISTANT:'Audit Assistant',INTERN:'Intern',ADMIN:'System Administrator'};
 // Build: navigation step 1 (11 Dec 2026). One list of names drives the sidebar, the home cards, page headings and breadcrumbs,
@@ -18,10 +19,14 @@ export const areaName=key=>AREA_NAMES[key]||'';
 // Navigation step 3 (11 Dec 2026): the five sidebar headings approved on 11 Dec. Home sits above them.
 export const SIDEBAR_SECTIONS=Object.freeze([
  ['Clients',['leads','clients','documents','communications']],
- ['Work',['projects','tax','audit']],
+ ['Work',['projects','tax','audit',...WORK_GROUPS.filter(g=>g.menu).map(g=>'work-'+g.key)]],
  ['Firm',['finance','time','compliance']],
  ['Administration',['staff','firms']]
 ]);
+// The other areas of work (1 Jan 2027). Each entry is the one project register, already narrowed to the services of its area; nothing is kept twice.
+// Interns have no project register, so they have no entries.
+export const workHash=key=>'#'+new URLSearchParams({view:'projects',tab:'projects',list:'projects|work:'+key});
+export const workEntries=(me,canArea=()=>true)=>[...LEADERS,'ASSISTANT'].includes(me?.category_code)&&canArea('projects')?WORK_GROUPS.filter(g=>g.menu).map(g=>({key:'work-'+g.key,view:'projects',work:g.key,title:g.title,icon:g.icon,href:workHash(g.key)})):[];
 // Tax & Returns is listed under Projects & Tasks (30 Dec 2026), because each tax period belongs to a project. It keeps its own page, address and links.
 export const NESTED_UNDER=Object.freeze({tax:'projects'});
 export const nestedLink=(key,html)=>html&&NESTED_UNDER[key]?`<div class="side-nested" data-under="${NESTED_UNDER[key]}">${html}</div>`:html;

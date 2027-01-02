@@ -1,5 +1,6 @@
 // Every button names what it does in a data-… attribute, and one part of the code acts on that name. This test reads both sides, so a button
 // whose name nothing acts on (it looks alive and does nothing) fails here before it reaches staff. A link to a page must lead to a page that exists.
+import {workGroup} from '../staff-work-groups.mjs';
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';
 import {SECTION_FRONTS} from '../staff-section-front.mjs';
 import {TOOL_PAGES,MODULE_LINKS,WORKSPACE_AREAS} from '../staff-nav.mjs';
@@ -34,8 +35,9 @@ test('every link on a section page and in the menu leads to a page that exists',
  for(const [view,{groups}] of Object.entries(SECTION_FRONTS)){
   assert.ok(WORKSPACE_AREAS.some(a=>a.view===view),view);
   for(const [,links] of groups)for(const link of links){
-   assert.equal([link.tab,link.page,link.data].filter(Boolean).length,1,`${view}: ${link.label} opens exactly one thing`);
+   assert.equal([link.tab,link.page,link.data,link.list].filter(Boolean).length,1,`${view}: ${link.label} opens exactly one thing`);
    if(link.page)assert.ok(TOOL_PAGES[link.page]?.views.includes(view),`${view}: ${link.label}`);
+   if(link.list)assert.ok(workGroup(link.list),`${view}: ${link.label}`);
   }
  }
  for(const link of MODULE_LINKS)assert.ok(new RegExp(`['"]${escape(link.action)}['"]`).test(code),link.title);

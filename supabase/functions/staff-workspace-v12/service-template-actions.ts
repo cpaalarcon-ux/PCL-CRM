@@ -1,10 +1,11 @@
 import {fail,text,uuid,choice,date,revision} from './validation.mjs';
 import {defaultProjectName,nairobiDate,obligations as scheduleCodes} from './workspace-rules.mjs';
-import {assign,projectTaskGate,requireProjectSetup} from './workspace-actions.ts';
+import {assign,projectTaskGate,requireProjectSetup,workspaceAction} from './workspace-actions.ts';
 import {requireRightChart} from './legal-structure-actions.ts';
 import {loadClientTemplate} from './client-template-data.ts';
 import {monthlyTaxRows,scheduleObligationRows} from './obligation-check-actions.ts';
-import {planTasks,periodProblem,taskKey,fullAnnualPeriod,lateCount,OWNER_ROLES,evidencePath,folderSummary} from './engagement-setup-rules.mjs';
+import {prerequisites,planTasks,periodProblem,taskKey,fullAnnualPeriod,lateCount,OWNER_ROLES,evidencePath,folderSummary} from './engagement-setup-rules.mjs';
+import {templateFields,DATE_TYPES} from './template-editor-rules.mjs';
 import {nextPeriod,carriedItems,dueForRollover} from './engagement-rollover-rules.mjs';
 import {dateWarnings} from './practice-rules.mjs';
 import {currentDates,noDates} from './template-dates.ts';
@@ -12,12 +13,21 @@ import {amlServiceScope,raiseAmlServiceFlag} from './aml-actions.ts';
 // Service templates and engagement set-up (build 2810). The client type never selects a service: a Manager or Partner chooses the service, period,
 // scope, responsible person and reviewer, and only then are tasks made, only those whose conditions the client's confirmed profile meets.
 // The table rules are repeated in 20261115130000_client_and_service_templates.sql.
-const ACTIONS=['client_template_read','client_template_list','service_template_list','service_template_propose','service_template_approve','service_template_retire','engagement_setup_options','engagement_setup_plan','engagement_setup_apply','engagement_setup_release','engagement_setup_list','engagement_rollover_due','engagement_rollover_plan','engagement_rollover_apply','engagement_folder_read'];
+const ACTIONS=['client_template_read','client_template_list','service_template_list','service_template_create','service_template_save','service_template_propose','task_deadline_read','task_deadline_change','service_template_approve','service_template_retire','engagement_setup_options','engagement_setup_plan','engagement_setup_apply','project_from_template','engagement_setup_release','engagement_setup_list','engagement_rollover_due','engagement_rollover_plan','engagement_rollover_apply','engagement_folder_read'];
 const day=(v:any)=>v?String(v instanceof Date?v.toISOString():v).slice(0,10):'';
 const GROUPS=['Tax Compliance','Accounting and Bookkeeping','Payroll','Audit and Assurance','Advisory and Other'];
 const LEADERS=['PARTNER','MANAGER'];
 const EDITORS=['PARTNER','MANAGER','SUPERVISOR'];
 
+// The tasks and services of a draft, written as one list. The table rules refuse this for anything but a draft.
+async function writeItems(tx:any,id:string,v:any){
+ await tx`delete from erp_private.service_template_tasks where template_id=${id}`;await tx`delete from erp_private.service_template_services where template_id=${id}`;
+ for(const s of v.services)await tx`insert into erp_private.service_template_services(template_id,service_code) values(${id},${s})`;
+ for(const t of v.tasks)await tx`insert into erp_private.service_template_tasks(template_id,task_key,task_name,description,stage,recurrence,due_basis,due_days,owner_role,mandatory,requires_document,requires_obligation,requires_licence,requires_client_template,date_type,legal_source,depends_on,sort_order)
+  values(${id},${t.task_key},${t.task_name},${t.description},${t.stage},${t.recurrence},${t.due_basis},${t.due_days},${t.owner_role},${t.mandatory},${t.requires_document},${t.requires_obligation},${t.requires_licence},${t.requires_client_template},${t.date_type},${t.legal_source},${tx.array(t.depends_on)}::text[],${t.sort_order})`;
+}
+const editable=async(tx:any)=>({groups:GROUPS,services:await tx`select service_code,service_name,service_group,erp_private.service_restricted(service_code) restricted from erp_private.services where is_active order by service_group,service_name`});
+const snapshot=(t:any)=>({name:t.name,service_group:t.service_group,description:t.description,services:t.services.map((s:any)=>s.service_code??s),tasks:t.tasks.map(({template_id,...k}:any)=>k)});
 async function templateWithItems(tx:any,id:string){
  const t=(await tx`select * from erp_private.service_templates where template_id=${id}`)[0];if(!t)fail(404,'That service template was not found.');
  const tasks=await tx`select * from erp_private.service_template_tasks where template_id=${id} order by sort_order,task_key`;
@@ -129,10 +139,47 @@ export async function serviceTemplateAction(tx:any,a:any,p:any):Promise<any>{
  if(p.action==='service_template_list'){
   const rows=await tx`select * from erp_private.service_templates order by template_code,version desc`;
   const out=[];for(const r of rows)out.push(await templateWithItems(tx,r.template_id));
+  const changed=new Set((await tx`select distinct template_id from erp_private.service_template_edits where edited_by=${a.staff_id}`).map((r:any)=>r.template_id));
   const names=new Map((await tx`select staff_id,full_name from erp_private.staff_members`).map((s:any)=>[s.staff_id,s.full_name]));
-  return {templates:out.map((t:any)=>({...t,proposed_by_name:names.get(t.proposed_by)||(t.source==='Starter'?'Starter set':null),approved_by_name:names.get(t.approved_by)||null})),groups:GROUPS,
+  return {templates:out.map((t:any)=>({...t,changed_by_me:changed.has(t.template_id),proposed_by_name:names.get(t.proposed_by)||(t.source==='Starter'?'Starter set':null),approved_by_name:names.get(t.approved_by)||null})),...(LEADERS.includes(a.category_code)?await editable(tx):{groups:GROUPS,services:[]}),date_types:DATE_TYPES,
    can_propose:LEADERS.includes(a.category_code),can_approve:LEADERS.includes(a.category_code),can_retire:a.category_code==='PARTNER',
    note:'The Managing Partner, or a Manager who holds the right, approves each master template, and not the person who proposed it (a Partner who is the firm\'s only Partner may approve their own). An approved template is never edited: a change is a new version.'};
+ }
+ if(p.action==='service_template_create'){
+  if(!LEADERS.includes(a.category_code))fail(403,'A Manager or Partner writes a service template.');
+  const v:any=templateFields(p,{...(await editable(tx)),isNew:true});if(v.problem)fail(400,v.problem);
+  if((await tx`select 1 from erp_private.service_templates where template_code=${v.values.template_code}`).length)fail(409,'That code is in use. Propose a changed version of that template, or choose another code.');
+  const made=(await tx`insert into erp_private.service_templates(template_code,version,name,service_group,description,source,proposed_by) values(${v.values.template_code},1,${v.values.name},${v.values.service_group},${v.values.description},'Staff',${a.staff_id}) returning template_id`)[0];
+  await writeItems(tx,made.template_id,v.values);
+  return {ok:true,template_id:made.template_id,version:1};
+ }
+ // Changing a draft. The person who saves it becomes one of its authors, so someone else approves it.
+ if(p.action==='service_template_save'){
+  if(!LEADERS.includes(a.category_code))fail(403,'A Manager or Partner changes a service template.');
+  const t=await templateWithItems(tx,uuid(p.template_id));
+  if(t.status!=='Draft')fail(409,'Only a draft can be changed. Propose a changed version first.');
+  const v:any=templateFields(p,await editable(tx));if(v.problem)fail(400,v.problem);
+  if(!(await tx`update erp_private.service_templates set name=${v.values.name},service_group=${v.values.service_group},description=${v.values.description} where template_id=${t.template_id} and revision=${revision(p.revision)} and status='Draft' returning template_id`).length)fail(409,'The template changed. Refresh first.');
+  await writeItems(tx,t.template_id,v.values);
+  await tx`insert into erp_private.service_template_edits(template_id,edited_by,before_values,after_values) values(${t.template_id},${a.staff_id},${tx.json(snapshot(t))},${tx.json(snapshot(v.values))})`;
+  return {ok:true,template_id:t.template_id};
+ }
+ // The date of one task: what kind it is, its source and every change. A statutory or client-agreed date moves only here.
+ if(p.action==='task_deadline_read'||p.action==='task_deadline_change'){
+  const t=(await tx`select task_id,task_name,project_id,status,due_at,deadline_kind,legal_source,revision,erp_private.task_waits_for(task_id) waits_for from erp_private.tasks where task_id=${uuid(p.task_id)} and deleted_at is null`)[0];if(!t)fail(403,'This task is unavailable to your account.');
+  if(p.action==='task_deadline_read')return {task:{...t,revision:String(t.revision)},can_change:LEADERS.includes(a.category_code)&&t.deadline_kind!=='Internal target'&&!['Completed','Cancelled'].includes(t.status),
+   changes:await tx`select c.old_due_at,c.new_due_at,c.old_source,c.new_source,c.reason,c.changed_at,erp_private.staff_name(c.changed_by) changed_by_name from erp_private.task_deadline_changes c where c.task_id=${t.task_id} order by c.changed_at desc`};
+  if(!LEADERS.includes(a.category_code))fail(403,'A Manager or Partner changes this date.');
+  if(t.deadline_kind==='Internal target')fail(400,'This is an internal target, so it has no statutory or client-agreed date to change.');
+  if(['Completed','Cancelled'].includes(t.status))fail(409,'This task is finished.');
+  if(String(t.revision)!==revision(p.revision))fail(409,'The task changed. Refresh first.');
+  const due=date(p.due_on),reason=text(p.reason||'',500,false).trim(),source=text(p.legal_source||'',300,false).trim();
+  if(reason.length<10)fail(400,'Say why the date changes, such as the official extension or the client\'s letter (at least 10 characters).');
+  if(t.deadline_kind==='Statutory deadline'&&source.length<5)fail(400,'Name the legal source of the new date.');
+  const at=due+'T17:00:00+03:00';
+  await tx`insert into erp_private.task_deadline_changes(task_id,deadline_kind,old_due_at,new_due_at,old_source,new_source,reason,changed_by) values(${t.task_id},${t.deadline_kind},${t.due_at},${at},${t.legal_source},${source||null},${reason},${a.staff_id})`;
+  if(!(await tx`update erp_private.tasks set due_at=${at},legal_source=${source||null} where task_id=${t.task_id} returning task_id`).length)fail(403,'This task is unavailable to your account.');
+  return {ok:true};
  }
  if(p.action==='service_template_propose'){
   if(!LEADERS.includes(a.category_code))fail(403,'A Manager or Partner proposes a service template.');
@@ -149,8 +196,8 @@ export async function serviceTemplateAction(tx:any,a:any,p:any):Promise<any>{
   const name=text(p.name||source.name,120),description=text(p.description??source.description,2000,false);
   const made=(await tx`insert into erp_private.service_templates(template_code,version,name,service_group,description,source,proposed_by) values(${source.template_code},${latest+1},${name},${source.service_group},${description},'Staff',${a.staff_id}) returning template_id,version`)[0];
   for(const s of source.services)await tx`insert into erp_private.service_template_services(template_id,service_code) values(${made.template_id},${s.service_code})`;
-  for(const t of keep)await tx`insert into erp_private.service_template_tasks(template_id,task_key,task_name,description,stage,recurrence,due_basis,due_days,owner_role,mandatory,requires_document,requires_obligation,requires_licence,requires_client_template,sort_order)
-   values(${made.template_id},${t.task_key},${t.task_name},${t.description},${t.stage},${t.recurrence},${t.due_basis},${days.has(t.task_key)?days.get(t.task_key):t.due_days},${t.owner_role},${optional.has(t.task_key)?optional.get(t.task_key):t.mandatory},${t.requires_document},${t.requires_obligation},${t.requires_licence},${t.requires_client_template},${t.sort_order})`;
+  for(const t of keep)await tx`insert into erp_private.service_template_tasks(template_id,task_key,task_name,description,stage,recurrence,due_basis,due_days,owner_role,mandatory,requires_document,requires_obligation,requires_licence,requires_client_template,date_type,legal_source,depends_on,sort_order)
+   values(${made.template_id},${t.task_key},${t.task_name},${t.description},${t.stage},${t.recurrence},${t.due_basis},${days.has(t.task_key)?days.get(t.task_key):t.due_days},${t.owner_role},${optional.has(t.task_key)?optional.get(t.task_key):t.mandatory},${t.requires_document},${t.requires_obligation},${t.requires_licence},${t.requires_client_template},${t.date_type},${t.legal_source},${tx.array((t.depends_on||[]).filter((k:string)=>!drop.has(k)))}::text[],${t.sort_order})`;
   return {ok:true,template_id:made.template_id,version:made.version};
  }
  if(p.action==='service_template_approve'||p.action==='service_template_retire'){
@@ -235,6 +282,15 @@ export async function serviceTemplateAction(tx:any,a:any,p:any):Promise<any>{
   return await applySetup(tx,a,i,{rolled_from:null,carried:[]});
  }
 
+ // The New project form: the draft project, its team and dates, and the tasks of the service's approved template, saved together or not at all.
+ // The recurring schedule stays off, because the template makes the tasks; they open when the project is activated.
+ if(p.action==='project_from_template'){
+  const i=readInputs({...p,project_id:undefined});
+  if(p.confirm!==true)fail(400,'Preview the tasks before saving.');
+  if(i.service_code==='TAX-COMP')fail(400,'KRA tax compilation uses its own recurring schedule. Choose the Tax Compilation task pack.');
+  const saved=await workspaceAction(tx,a,{action:'project_save',client_id:i.client_id,firm_id:i.firm_id,service_code:i.service_code,project_name:p.project_name,frequency:'Once-off',pack:'General',starts_on:i.period_start,ends_on:i.period_end,obligations:[],enabled:false,assigned_to:i.responsible,reviewer_id:i.reviewer});
+  return {...await applySetup(tx,a,{...i,project_id:saved.project_id},{rolled_from:null,carried:[]}),project_status:saved.project_status};
+ }
  if(p.action==='engagement_rollover_due'){
   const rows=await tx`select e.setup_id,e.client_id,c.company_name as client_name,e.service_code,e.period_start,e.period_end,e.status,e.project_id,t.name as template_name,t.template_code
    from erp_private.engagement_setups e join erp_private.clients c on c.client_id=e.client_id join erp_private.service_templates t on t.template_id=e.template_id
@@ -311,6 +367,14 @@ async function rolloverInputs(tx:any,prev:any){
 }
 
 // Creates the tasks of a waiting set-up once the project may take them. The conditions are checked again now, so a profile verified later is honoured and nothing stale is used.
+// Activating a project opens the tasks that were waiting for it. What still holds a set-up back is said, and it can be released later from the client's page.
+export async function releaseWaiting(tx:any,a:any,pid:string){
+ let created=0;const held:string[]=[];
+ for(const s of await tx`select setup_id from erp_private.engagement_setups where project_id=${pid} and status='Waiting' order by period_start,setup_id`){
+  const r:any=await release(tx,a,s.setup_id);if(r.released)created+=Number(r.tasks_created||0);else held.push(r.waiting_reason);
+ }
+ return {created,held:[...new Set(held)]};
+}
 async function release(tx:any,a:any,setupId:string,taxPeriod:{start:string,end:string}|null=null){
  await tx`select pg_advisory_xact_lock(hashtextextended(${setupId+':release'},0))`;
  const e=(await tx`select * from erp_private.engagement_setups where setup_id=${setupId} for update`)[0];
@@ -348,6 +412,7 @@ async function release(tx:any,a:any,setupId:string,taxPeriod:{start:string,end:s
  let alreadyExists=0;
  const clientName=(await tx`select company_name from erp_private.clients where client_id=${e.client_id}`)[0]?.company_name||'';
  let made=0;
+ const links:any[]=[],waited=new Set(tasks.flatMap((t:any)=>t.depends_on));
  for(const t of tasks){
   if(monthlyTemplates.has(t.task_key)){
    if(recurring.some((s:any)=>s.obligations.includes(monthlyTemplates.get(t.task_key))&&day(s.starts_on)<=t.period_start&&day(s.ends_on)>=t.period_end)){
@@ -355,10 +420,11 @@ async function release(tx:any,a:any,setupId:string,taxPeriod:{start:string,end:s
    }
    if((await tx`select 1 from erp_private.tasks where project_id=${e.project_id} and template_key=${'tpl:'+t.task_key} and period_start=${t.period_start} limit 1`).length){alreadyExists++;continue;}
   }
-  const rows=await tx`insert into erp_private.tasks(project_id,assigned_to,task_name,description,due_at,recurring_key,requires_document,period_start,period_end,template_key)
-   values(${e.project_id},${e.responsible_staff},${t.task_name+(t.recurrence==='Once'?'':' · '+t.period_start)},${(t.description?t.description+' ':'')+'Created from the approved template '+tpl.name+' (version '+tpl.version+'). Internal work target; confirm statutory dates before filing.'},${t.due_on+'T17:00:00+03:00'},${taskKey(tpl.template_code,tpl.version,t.task_key,t.period_start)},${t.requires_document},${t.period_start},${t.period_end},${'tpl:'+t.task_key})
+  const rows=await tx`insert into erp_private.tasks(project_id,assigned_to,task_name,description,deadline_kind,legal_source,due_at,recurring_key,requires_document,period_start,period_end,template_key)
+   values(${e.project_id},${e.responsible_staff},${t.task_name+(t.recurrence==='Once'?'':' · '+t.period_start)},${(t.description?t.description+' ':'')+'Created from the approved template '+tpl.name+' (version '+tpl.version+'). '+(t.date_type==='Statutory deadline'?'Statutory deadline: '+t.legal_source+'.':t.date_type==='Client-agreed date'?'Date agreed with the client.':'Internal work target; confirm statutory dates before filing.')},${t.date_type},${t.legal_source},${t.due_on+'T17:00:00+03:00'},${taskKey(tpl.template_code,tpl.version,t.task_key,t.period_start)},${t.requires_document},${t.period_start},${t.period_end},${'tpl:'+t.task_key})
    on conflict(project_id,recurring_key) do nothing returning task_id`;
   made+=rows.length;
+  {const id=rows[0]?.task_id||(t.depends_on.length||waited.has(t.task_key)?(await tx`select task_id from erp_private.tasks where project_id=${e.project_id} and recurring_key=${taskKey(tpl.template_code,tpl.version,t.task_key,t.period_start)}`)[0]?.task_id:null);if(id)links.push({...t,task_id:id});}
   if(!rows.length)alreadyExists++;
   if(rows.length){
    await tx`update erp_private.task_procedures set reviewer_id=${e.reviewer_staff} where task_id=${rows[0].task_id} and prepared_by<>${e.reviewer_staff}`;
@@ -367,6 +433,7 @@ async function release(tx:any,a:any,setupId:string,taxPeriod:{start:string,end:s
   if(rows.length)await tx`insert into erp_private.evidence_folders(task_id,client_id,project_id,setup_id,service_code,period_start,period_end,path_prefix,created_by)
    values(${rows[0].task_id},${e.client_id},${e.project_id},${setupId},${e.service_code},${t.period_start},${t.period_end},${evidencePath({clientName,clientId:e.client_id,serviceCode:e.service_code,periodStart:t.period_start,taskKey:t.task_key})},${a.staff_id}) on conflict(task_id) do nothing`;
  }
+ for(const l of prerequisites(links))await tx`insert into erp_private.task_prerequisites(task_id,requires_task_id) values(${l.task_id},${l.requires_task_id}) on conflict do nothing`;
  if(taxPeriod){
   const skipped=plan.skipped.filter(t=>taxKeys.has(t.task_key)&&t.kind!=='Pending tax verification').concat(pending,partialAnnual.map(t=>({task_key:t.task_key,task_name:t.task_name,kind:'Condition',reason:'The verified engagement period does not cover a full annual task.'})));
   if(made)await tx`insert into erp_private.audit_events(actor_auth_id,database_role,table_name,action,record_key,after_values) values(${a.auth_user_id},current_user,'engagement_setups','ENGAGEMENT_VERIFIED_TAX_TASKS_RELEASED',${setupId},${tx.json({project_id:e.project_id,period_start:taxPeriod.start,period_end:taxPeriod.end,tasks_created:made,skipped:skipped.length})})`;

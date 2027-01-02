@@ -465,9 +465,11 @@ try {
         await page.locator('#sideNav button[data-view="'+view+'"][aria-current="page"]').first().waitFor({timeout:60000});
         await page.locator('#sectionFront').waitFor({timeout:60000});
       };
-      // A list shows only the tabs of its own group. The others are reached from the page of links.
+      // A list shows only the tabs of its own group, and not at all where the left menu already lists them. The others are reached from the page of links.
       const openTab=async(view,tab,button)=>{
-        if(await button.count()){await button.click();return;}
+        if(await button.count()&&await button.isVisible()){await button.click();return;}
+        const side=page.locator('#sideNav a.side-sub[href="#view='+view+'&tab='+encodeURIComponent(tab)+'"]');
+        if(await side.count()&&await side.isVisible()){await side.click();return;}
         await page.locator('[data-front-back]').click();await loadedFront(view);await frontLink(view,tab).click();
       };
       const loaded=async view=>{
@@ -672,7 +674,7 @@ try {
           await loaded('documents');
           if(pageData.document_page.has_more){
             const next=page.waitForResponse(r=>r.ok()&&r.url()===api&&r.request().method()==='POST'&&r.request().postDataJSON()?.action==='workspace_section'&&r.request().postDataJSON()?.section==='document_register'&&r.request().postDataJSON()?.page===1,{timeout:30000});
-            await page.locator('[data-document-page="next"]').click();const nextData=await (await next).json();
+            await page.locator('[data-lk="move"][data-list="documents"]',{hasText:'Next'}).click();const nextData=await (await next).json();
             const firstIds=new Set(pageData.core.documents.map(d=>d.document_id));
             if(nextData.core.documents.some(d=>firstIds.has(d.document_id))||workspaceReads!==started)throw Error('Document page overlap or unrelated workspace reload');
             await loaded('documents');
@@ -731,12 +733,12 @@ try {
         const url=new URL(pageURL);url.searchParams.set('uat_case','direct-'+key);url.hash=new URLSearchParams({[key]:id}).toString();
         await page.goto(url.toString());
         if(selector)await page.locator(selector).waitFor({timeout:60000});
-        else await page.locator('#logout').waitFor({timeout:60000});
+        else await page.locator('#account summary').waitFor({timeout:60000});
         await page.waitForFunction(()=>!document.querySelector('#landingMyWork')&&document.querySelector('#content')?.textContent.trim(),{},{timeout:30000});
         if((await page.locator('#content').textContent()).includes('Workspace unavailable'))throw Error('Scoped record unavailable');
         stage='direct '+key+' link refresh';await page.reload();
         if(selector)await page.locator(selector).waitFor({timeout:60000});
-        else await page.locator('#logout').waitFor({timeout:60000});
+        else await page.locator('#account summary').waitFor({timeout:60000});
         if(await page.locator('#loginForm').isVisible())throw Error('Direct link lost saved session');
         if(key==='project'){
           for(const name of await page.locator('[data-v6="project-tab"]').evaluateAll(nodes=>nodes.map(n=>n.dataset.tab))){if(!name||name==='Tasks')continue;
@@ -857,7 +859,7 @@ try {
         const letters=page.waitForResponse(r=>r.ok()&&r.url()===api&&r.request().method()==='POST'&&r.request().postDataJSON()?.action==='correspondence_list',{timeout:30000});
         await openTab('communications','Letters',page.locator('[data-suite="comms-tab"][data-id="Letters"]'));
         const register=await (await letters).json();if(register.page_size!==25||register.rows.length>25)throw Error('Invalid letters page');
-        await page.locator('[aria-label="Letters pages"]').waitFor({timeout:30000});
+        await page.locator('[data-official-letters] [data-lk-pick="sort"]').waitFor({timeout:30000});
         if(workspaceReads!==callsBefore)throw Error('Communications tabs reloaded the workspace');
         console.log('PASS '+role+': correspondence and support open their own bounded pages.');
       }

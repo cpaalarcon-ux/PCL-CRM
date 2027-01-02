@@ -708,7 +708,8 @@ export async function suiteAction(tx:any,a:any,p:any):Promise<any>{
   await tx`select erp_private.correction_by_manager(${t.attendance_id}::uuid,null::timestamptz,${out.toISOString()}::timestamptz,null::integer,${text(p.reason,1000)})`;return {ok:true};
  }
  if(p.action==='credential_add'){
-  return one(await tx`insert into erp_private.staff_credentials(staff_id,credential_type,description,status,issue_date,expiry_date,cpd_hours,evidence_reference) values(${a.staff_id},${choice(p.credential_type,['CPA paper','ICPAK membership','CPD','Degree','Induction'])},${text(p.description,500)},${choice(p.status,['In progress','Passed','Expired'])},${day(p.issue_date)},${date(p.expiry_date)},${number(p.cpd_hours||0,0,1000)},${text(p.evidence_reference,1000)}) returning credential_id`);
+  const isCpd=p.credential_type==='CPD',cpdKind=isCpd&&p.cpd_kind?choice(p.cpd_kind,['Structured','Unstructured']):null,cpdService=isCpd&&p.cpd_service_code?text(p.cpd_service_code,20):null;
+  return one(await tx`insert into erp_private.staff_credentials(cpd_kind,cpd_service_code,staff_id,credential_type,description,status,issue_date,expiry_date,cpd_hours,evidence_reference) values(${cpdKind},${cpdService},${a.staff_id},${choice(p.credential_type,['CPA paper','ICPAK membership','CPD','Degree','Induction'])},${text(p.description,500)},${choice(p.status,['In progress','Passed','Expired'])},${day(p.issue_date)},${date(p.expiry_date)},${number(p.cpd_hours||0,0,1000)},${text(p.evidence_reference,1000)}) returning credential_id`);
  }
  if(p.action==='credential_verify'){
   leader(a);const c=one(await tx`select * from erp_private.staff_credentials where credential_id=${uuid(p.credential_id)}`);if(c.staff_id===a.staff_id)fail(403,'Another reviewer must verify your credential.');current(c,p);

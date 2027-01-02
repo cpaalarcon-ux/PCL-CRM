@@ -15,7 +15,7 @@ async function as(role,fn){const a=actors[role];await db.exec('begin');try{await
 const ahead=n=>new Date(Date.now()+3*3600e3+n*86400000).toISOString().slice(0,10),replica=async fn=>{await db.exec('set session_replication_role=replica');try{return await fn();}finally{await db.exec('set session_replication_role=origin');}};
 
 test('the browser offers the views and orders the server knows',()=>{
- for(const list of ['leave','attendance','credentials','roster','times','correspondence','support','log','requests','followups','library','incoming','filed']){
+ for(const list of ['leave','attendance','credentials','roster','times','correspondence','support','log','requests','followups','library','incoming','filed','documents','letters']){
   assert.deepEqual(WORK_LISTS[list].views.map(v=>v[0]).sort(),[...WORK_VIEWS[list]].sort(),list);assert.deepEqual(WORK_LISTS[list].sorts.map(v=>v[0]).sort(),[...WORK_SORTS[list]].sort(),list);}
 });
 test('people, time and communication lists',async t=>{

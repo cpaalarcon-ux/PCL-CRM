@@ -7,14 +7,15 @@ export function periodLabel(from,to){
  if(!whole)return a===b?a:`${a} to ${b}`;
  return a.slice(0,7)===b.slice(0,7)?`${m(a)} ${a.slice(0,4)}`:a.slice(0,4)===b.slice(0,4)?`${m(a)} to ${m(b)} ${a.slice(0,4)}`:`${m(a)} ${a.slice(0,4)} to ${m(b)} ${b.slice(0,4)}`;
 }
-export const indexWanted=f=>f&&(f.type||f.year||f.state)?{type:f.type||null,month:f.year?f.year+(f.month?'-'+f.month:''):null,state:f.state||null}:null;
+// A saved view or a shared address may hold a type or a month that no longer exists. Such a part is left out.
+export function indexWanted(f){const type=DOC_TYPES.includes(f?.type)?f.type:null,year=/^20\d\d$/.test(f?.year||'')?f.year:null;return type||year?{type,month:year?year+(/^(0[1-9]|1[0-2])$/.test(f.month||'')?'-'+f.month:''):null,state:null}:null;}
 export function indexCell(d,esc){
  if(!d.doc_type)return '';
  return `<small>${esc([d.doc_type,periodLabel(d.period_from,d.period_to),`version ${d.version_no}`].filter(Boolean).join(' · '))}${d.replaced_by?' · Replaced by a newer version':''}</small>${d.index_conflict?'<span class="badge warn">More than one version</span>':''}`;
 }
 export function indexFilters(f,{esc,year=new Date().getFullYear()}){
  const opt=(v,l,cur)=>`<option value="${esc(v)}"${cur===v?' selected':''}>${esc(l)}</option>`;
- return `<label>Type<select name="index_type"><option value="">All types</option>${DOC_TYPES.map(t=>opt(t,t,f.type)).join('')}</select></label><label>Year<select name="index_year"><option value="">All years</option>${Array.from({length:8},(_,i)=>String(year+1-i)).map(y=>opt(y,y,f.year)).join('')}</select></label><label>Month<select name="index_month"><option value="">Whole year</option>${MONTH.map((m,i)=>opt(String(i+1).padStart(2,'0'),m,f.month)).join('')}</select></label><label>Show<select name="index_state"><option value="">All documents</option>${opt('none','Type not recorded',f.state)}${opt('conflict','More than one version',f.state)}</select></label>`;
+ return `<label>Type<select name="index_type"><option value="">All types</option>${DOC_TYPES.map(t=>opt(t,t,f.type)).join('')}</select></label><label>Year<select name="index_year"><option value="">All years</option>${Array.from({length:8},(_,i)=>String(year+1-i)).map(y=>opt(y,y,f.year)).join('')}</select></label><label>Month<select name="index_month"><option value="">Whole year</option>${MONTH.map((m,i)=>opt(String(i+1).padStart(2,'0'),m,f.month)).join('')}</select></label>`;
 }
 export function createDocumentIndexUI({request,modal,form,esc,notice,done,pageRows,document:doc=globalThis.document}){
  const row=(x,i)=>{const s=x.saved||x.suggestion,sug=!x.saved&&x.suggestion.why,o=`<option value="">Choose…</option>${DOC_TYPES.map(t=>`<option${s.doc_type===t?' selected':''}>${esc(t)}</option>`).join('')}`;
@@ -31,7 +32,7 @@ export function createDocumentIndexUI({request,modal,form,esc,notice,done,pageRo
  doc?.addEventListener('click',async ev=>{const b=ev.target.closest?.('[data-doc-index]');if(!b||b.disabled)return;const act=b.dataset.docIndex,id=b.dataset.id;b.disabled=true;
   try{
    if(act==='edit')await edit([id]);
-   else if(act==='page'){const ids=pageRows().filter(d=>!d.doc_type).map(d=>d.document_id);if(ids.length)await edit(ids);}
+   else if(act==='page'){const ids=pageRows().filter(d=>!d.doc_type).slice(0,25).map(d=>d.document_id);if(ids.length)await edit(ids);}
    else if(act==='use')modal('Use this version',form('<p class="info full">The other files of the same client, type and period are marked as replaced by this one. They stay in the register and can still be opened.</p><label class="full">Why is this the right version? *<textarea name="reason" required maxlength="500"></textarea></label>','Use this version'),f=>request({action:'document_index_use',document_id:id,reason:f.get('reason')}),done,{refreshWorkspace:false});
   }catch(e){notice(e.message,true);}finally{b.disabled=false;}});
  return {edit};

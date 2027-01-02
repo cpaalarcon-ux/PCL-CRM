@@ -66,7 +66,7 @@ test('the sidebar draws the links as sub-items that open the module, never as a 
 test('navigation step 3: the sidebar follows the five approved headings in order',()=>{
   const app=rd('staff-pilot.mjs');
   assert.deepEqual(SIDEBAR_SECTIONS.map(x=>x[0]),['Clients','Work','Firm','Administration']);
-  assert.deepEqual(Object.fromEntries(SIDEBAR_SECTIONS),{Clients:['leads','clients','documents','communications'],Work:['projects','tax','audit'],Firm:['finance','time','compliance'],Administration:['staff','firms']});
+  assert.deepEqual(Object.fromEntries(SIDEBAR_SECTIONS),{Clients:['leads','clients','documents','communications'],Work:['projects','tax','audit','work-accounting','work-payroll','work-advisory','work-corporate','work-specialist'],Firm:['finance','time','compliance'],Administration:['staff','firms']});
   assert.match(app,/const sections=SIDEBAR_SECTIONS;/);
   assert.match(app,/sideItems=\[\{view:'home',title:AREA_NAMES\.home,icon:'⌂',subs:\[\]\},lead,leaf\('clients'/);
   assert.match(app,/people=parent\('time',AREA_NAMES\.time,'◷',\[\.\.\.modLinks\('time'\),team\]\)/,'Pay and payroll and Workload are the sub-pages of People & Time');
