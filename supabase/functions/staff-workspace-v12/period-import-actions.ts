@@ -3,7 +3,8 @@ import {fail,uuid,text,choice,date,revision} from './validation.mjs';
 import {assertTemplateClient,assertReadFirstClient} from './purchase-upload.mjs';
 import {periodTemplateAction} from './period-template-actions.ts';
 import {assertSupportedPeriod} from './supported-period.ts';
-import {readSourceSheet} from './source-reader.mjs';
+import {archiveMembers,readSourceSheet} from './source-reader.mjs';
+import {assertArchiveClient,readArchive} from './itax-archive-rules.mjs';
 import {templateInForce} from './template-library-actions.ts';
 import {payrollConfirmationGate} from './payroll-confirmation-actions.ts';
 import {detectImportProfile,salesTotals,payrollRows,rateKeys} from './import-profiles.mjs';
@@ -87,13 +88,15 @@ async function prepare(tx:any,a:any,project:any,p:any,storage:any){
  const manual=kind==='Payroll'&&p.entry_mode==='Manual';
  const sourceType=kind==='Sales'?choice(p.source_type||'ETIMS',['ETIMS','Z_REPORT']):'PAYROLL';
  const coverageMode=kind==='Sales'?await salesCoverageMode(tx,project,start,end):'PAYROLL_MONTHLY';
- let doc:any=null;const sheets:any[]=[];const available:any[]=[];
+ let doc:any=null,control:any=null;const sheets:any[]=[];const available:any[]=[];
  if(manual){doc={document_id:null,sha256:'manual',file_name:'Manual payroll lines'};sheets.push({sheet:{name:'Manual payroll lines'},profile:{id:'MANUAL-v1'}});}
  else{
  doc=one(await tx`select * from erp_private.documents where document_id=${uuid(p.document_id)} and project_id=${project.project_id} and deleted_at is null and archived_at is null for share`);
  if(!['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','text/csv','application/zip'].includes(doc.mime_type))fail(400,'Choose CSV, Excel or ZIP import data.');
  const downloaded=await storage.download(doc.object_key);if(downloaded.error||!downloaded.data)fail(404,'The import source is unavailable.');
  const bytes=new Uint8Array(await downloaded.data.arrayBuffer()),first=await readSourceSheet(bytes,doc.file_name,p.sheet_name||null) ;
+ // An iTax ZIP names the taxpayer and has its own control totals: the sales that are saved must add up to them.
+ if(kind==='Sales'&&doc.mime_type==='application/zip'){const m=await archiveMembers(bytes,doc.file_name);assertArchiveClient(m.names,(await tx`select kra_pin from erp_private.clients where client_id=${project.client_id}`)[0]?.kra_pin);control=readArchive(m.entries,m.kept);}
  const selection=Array.isArray(p.members)?p.members:p.sheet_name?[p.sheet_name]:null;
  for(const item of first.sheets.filter((s:any)=>!s.unsupported)){
   // Read each selected sheet once. The bounded reader rejects macros and unsafe archives.
@@ -112,6 +115,11 @@ async function prepare(tx:any,a:any,project:any,p:any,storage:any){
  if(kind==='Sales'){
   if(sheets.some(s=>s.profile.summary)){const pin=(await tx`select kra_pin from erp_private.clients where client_id=${project.client_id}`)[0]?.kra_pin;for(const x of sheets)if(x.profile.summary)assertTemplateClient(x.sheet,x.profile.header_row,pin);}
   payload=salesTotals(sheets,start,end);
+  if(control?.sales.lines&&!sheets.some(s=>s.profile.summary)){
+   const s=control.sales,net=round(payload.groups.reduce((n:number,g:any)=>n+g.net,0));
+   payload.source_control={lines:s.lines,positive:s.positive,credit_lines:s.credit_lines,credits:s.credits,net:s.net,difference:round(net-s.net)};
+   if(payload.source_control.difference&&!payload.issues.length)payload.issues.push(`The recognised sales are ${net.toFixed(2)} before VAT, but the iTax file adds up to ${s.net.toFixed(2)}. Check the chosen period and the files in the ZIP.`);
+  }
   const recordedBasis=await recordedCreditBasis(tx,project.project_id,start,end),basisIssue=creditBasisIssue(recordedBasis,p.credit_basis);
   if(basisIssue)payload.issues.push(basisIssue);
   if(sheets.some(s=>s.profile.summary)&&!p.credit_basis&&recordedBasis)payload.issues.push('Answer the credit-note question first. It was recorded as “'+recordedBasis+'” when the old sales were replaced.');

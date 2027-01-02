@@ -1,7 +1,8 @@
 import ExcelJS from 'exceljs';
 import {fail,text,uuid,choice} from './validation.mjs';
 import {excelValue} from './workspace-rules.mjs';
-import {readSourceSheet} from './source-reader.mjs';
+import {archiveMembers,readSourceSheet} from './source-reader.mjs';
+import {assertArchiveClient,matchCredits,readArchive} from './itax-archive-rules.mjs';
 import {sheetValues} from './workbook-templates.mjs';
 import {detectImportProfile} from './import-profiles.mjs';
 import {purchaseUploadProfile,purchaseUploadRows,purchaseUploadRates,assertTemplateClient} from './purchase-upload.mjs';
@@ -57,21 +58,47 @@ export async function readExport(bytes:Uint8Array,name:string,own:string){
   if(!section?.recognised||section.dataset!=='Purchases'||!String(section.id).startsWith('KRA-'))continue;
   for(let i=1;i<=sheet.rowCount;i++){const v=sheetValues(sheet,i);if(v.some((x:any)=>String(x??'').trim()))lines.push(readLine({sheet:sheet.name,source_row:i,values:sectionValues(v,section.column_map),rate:section.vat_category}));}
  }
+ if(!lines.length&&/\.zip$/i.test(name)&&readArchive((await archiveMembers(bytes,name)).entries)?.sales.lines)fail(400,'This iTax file holds sales only, so there are no purchases to compare. Add the sales under Sales updates: choose Import sales update and this file.');
  if(!lines.length)fail(400,'No purchase lines were found. Upload the purchase export as it was downloaded from eTIMS or iTax: a CSV or Excel file with the columns seller_pin, invoice_no, taxable_amt and vat_amt, or the KRA purchase sections.');
- if(own)for(const l of lines)if(l.pin===own)Object.assign(l,{band:null,problem:'The supplier PIN is this client\'s own PIN. This may be a sales export.'});
+ if(own)for(const l of lines)if(l.pin===own)Object.assign(l,{band:null,problem:l.rate?'The supplier is this client itself: a self-supply. It stays out of the template. Ask your reviewer how it is recorded.':'The supplier PIN is this client\'s own PIN. This may be a sales export.'});
  return lines;
 }
 async function compare(tx:any,w:any,documentId:string,storage:any,window:any){
  const d=(await tx`select document_id,file_name,object_key,file_removed_at from erp_private.documents where document_id=${documentId} and project_id=${w.project_id} and deleted_at is null and archived_at is null`)[0];
  if(!d)fail(403,'Upload the eTIMS export in this client\'s week first.');
  const stored=d.file_removed_at?null:await storage.download(d.object_key);if(!stored||stored.error||!stored.data)fail(404,'The stored export is unavailable. Upload it again.');
- const lines=await readExport(new Uint8Array(await stored.data.arrayBuffer()),d.file_name,String(w.kra_pin||'').trim().toUpperCase());
+ const bytes=new Uint8Array(await stored.data.arrayBuffer()),own=String(w.kra_pin||'').trim().toUpperCase();
+ // An iTax ZIP names the taxpayer. A file of another client stops here, before anything is compared.
+ const members=/\.zip$/i.test(d.file_name)?await archiveMembers(bytes,d.file_name):null;if(members)assertArchiveClient(members.names,own);
+ const lines=await readExport(bytes,d.file_name,own);
  const recorded=await matchingPurchases(tx,w.client_id,lines.map((l:any)=>l.invoice),true),others=new Set<number>();
  const keys=lines.map((l:any,i:number)=>({source_row:i,supplier_pin:l.pin,invoice:l.invoice})).filter((k:any)=>k.supplier_pin&&k.invoice);
  for(let i=0;i<keys.length;i+=5000)for(const hit of await tx`select source_row from erp_private.purchase_reference_conflicts(${w.project_id}::uuid,${tx.json(keys.slice(i,i+5000))}::jsonb)`)others.add(Number(hit.source_row));
  const decisions=new Map<string,any>((await tx`select decision_id,pair_key,decision,status,reason from erp_private.etims_duplicate_decisions where client_id=${w.client_id} and status<>'Refused'`).map((r:any)=>[r.pair_key,r]));
  const list=classify({lines,recorded:recorded.map((r:any)=>({...r,_period_start:r._period_start instanceof Date?r._period_start.toISOString().slice(0,10):r._period_start})),others,decisions,window});
- return {document:d,list};
+ return {document:d,list,archive:members?readArchive(members.entries,members.kept):null};
+}
+// What the iTax ZIP holds, for the screen: control totals for each file, sales before VAT, and what each credit note finds in the file or in this client's records.
+async function archiveView(tx:any,w:any,archive:any){
+ if(!archive)return null;
+ const {lines,...shown}=archive,refs=(side:string)=>[...new Set(lines.filter((l:any)=>l.side===side&&l.net<0&&l.original_ref).map((l:any)=>l.original_ref))] as string[],bought=refs('Purchases'),sold=refs('Sales'),earlier:any[]=[];
+ const inFile=new Set(lines.filter((l:any)=>l.net<0).map((l:any)=>l.side+'|'+l.ref)),key=(v:any)=>String(v||'').trim().replace(/^\|/,'').toUpperCase();
+ const add=(side:string,rows:any[],credits:any[])=>{for(const r of rows){const off=credits.filter((c:any)=>key(c.original)===key(r.ref)&&key(c.pin)===key(r.pin)&&c.rate===r.rate&&!inFile.has(side+'|'+key(c.ref)));earlier.push({side,ref:r.ref,date:String(r.date||'').slice(0,10),pin:r.pin,rate:r.rate,net:Number(r.net),credited:off.reduce((n:number,c:any)=>n-Number(c.net),0)});}};
+ if(bought.length){
+  const rows=await tx`select r.normalized->>'invoice' as ref,r.normalized->>'date' as date,r.normalized->>'party_pin' as pin,coalesce(r.normalized->>'source_vat_category',r.normalized->>'vat_category') as rate,(r.normalized->>'amount')::float8 net,r.normalized->>'original_invoice' as original from erp_private.workbook_rows r join erp_private.workbook_batches b using(batch_id)
+   where r.client_id=${w.client_id} and r.dataset='Purchases' and r.parent_row_id is null and b.archived_at is null and (upper(ltrim(r.normalized->>'invoice','|'))=any(${tx.array(bought)}::text[]) or upper(ltrim(r.normalized->>'original_invoice','|'))=any(${tx.array(bought)}::text[]))`;
+  add('Purchases',rows.filter((r:any)=>r.net>0),rows.filter((r:any)=>r.net<0));
+ }
+ // Nexus keeps sales as totals, so the only earlier sales invoices it can look at are in the KRA files kept for this client.
+ if(sold.length){
+  const rows=await tx`select distinct on (upper(ltrim(l.invoice_no,'|')),l.party_pin,l.vat_category) l.invoice_no as ref,l.invoice_date::text as date,l.party_pin as pin,l.vat_category as rate,l.net::float8 net,l.original_invoice as original from erp_private.kra_csv_lines l join erp_private.kra_csv_batches b using(batch_id)
+   where l.client_id=${w.client_id} and b.side='Sales' and (upper(ltrim(l.invoice_no,'|'))=any(${tx.array(sold)}::text[]) or upper(ltrim(l.original_invoice,'|'))=any(${tx.array(sold)}::text[])) order by upper(ltrim(l.invoice_no,'|')),l.party_pin,l.vat_category,b.version desc`;
+  add('Sales',rows.filter((r:any)=>r.net>0),rows.filter((r:any)=>r.net<0));
+ }
+ const credits=matchCredits(lines,earlier),open=credits.list.filter((x:any)=>x.status!=='Matched');
+ const first=shown.month?shown.month+'-01':null,last=shown.month?new Date(Date.UTC(Number(shown.month.slice(0,4)),Number(shown.month.slice(5,7)),0)).toISOString().slice(0,10):null;
+ const sales=first?await tx`select status,entry_mode from erp_private.period_imports where client_id=${w.client_id} and kind='Sales' and source_type='ETIMS' and status not in('Superseded','Discarded') and starts_on<=${last}::date and ends_on>=${first}::date order by status`:[];
+ return {...shown,starts_on:first,ends_on:last,month_over:!!last&&last<w.today,sales_recorded:sales.map((s:any)=>s.status),credits:{sales:credits.sales,purchases:credits.purchases,open:open.slice(0,SHOWN),open_count:open.length}};
 }
 async function recordRun(tx:any,task:string,documentId:string,c:any){
  return (await tx`select erp_private.etims_week_record(${task}::uuid,${documentId}::uuid,${c.file_from}::date,${c.file_to}::date,${tx.json(c.counts)}::jsonb) id`)[0].id;
@@ -93,7 +120,7 @@ async function result(tx:any,w:any,task:string,documentId:string,found:any,windo
  const compared=list.filter((l:any)=>l.status!=='PROBLEM').length,elsewhere=c.counts.OTHER_CLIENT;
  return {ok:true,run_id:run,document_id:documentId,file_name:document.file_name,coverage:c,held:shown.map((l:any)=>({...small(l),recorded:l.recorded?{...l.recorded,state:states.get(l.recorded.row_id)||null}:null,decision:l.decision?{decision:l.decision.decision,status:l.decision.status,reason:l.decision.reason}:null})),held_total:held.length,
   problems:list.filter((l:any)=>l.status==='PROBLEM').slice(0,SHOWN).map(small),suppliers:choose.map((s:any)=>({...s,open:list.some((l:any)=>l.pin===s.pin&&goesIn(l)&&l.band==='No VAT'&&!l.rate),last:last.get(s.pin)||null})),
-  record_month:window.start.slice(0,7),old_vat:oldVat(list,window.start,w.kind!=='Income tax'),missing:w.open?[]:list.filter((l:any)=>goesIn(l)).slice(0,SHOWN).map(small),year,warnings:w.kind==='Income tax'?await noted(tx,run,year):[],
+  record_month:window.start.slice(0,7),old_vat:oldVat(list,window.start,w.kind!=='Income tax'),archive:await archiveView(tx,w,found.archive),missing:w.open?[]:list.filter((l:any)=>goesIn(l)).slice(0,SHOWN).map(small),year,warnings:w.kind==='Income tax'?await noted(tx,run,year):[],
   wrong_client:elsewhere>=5&&elsewhere*2>compared};
 }
 // Whether a pair can be used for a line of this client: the same check as the upload itself (purchasePairCheck), so a filled pair is one the upload accepts.

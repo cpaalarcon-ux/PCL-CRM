@@ -52,6 +52,11 @@ export async function sourceEntries(bytes,fileName){
  }
  await walk(bytes,fileName,0);if(!entries.some(e=>e.format!=='Unsupported'))fail(400,'No supported CSV or XLSX source was found.');return entries;
 }
+// The CSV members of an iTax download with their rows, and the names of the members that are kept but not read.
+export async function archiveMembers(bytes,fileName){
+ const all=await sourceEntries(bytes,fileName);
+ return {names:[fileName,...all.map(e=>e.name)],entries:all.filter(e=>e.format==='CSV').map(e=>({name:e.name,rows:parseCSV(e.data)})),kept:all.filter(e=>e.format!=='CSV').map(e=>e.name)};
+}
 export async function readSourceSheet(bytes,fileName,selectedName,{preferPurchases=false}={}){
  // Worksheet and archive member names are exact identifiers. Validate without
  // replacing them with the trimmed value returned by text().

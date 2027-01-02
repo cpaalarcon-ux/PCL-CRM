@@ -2,6 +2,8 @@
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';import {createRequire} from 'node:module';import ExcelJS from 'exceljs';
 const require=createRequire(import.meta.url),{PGlite}=require(require.resolve('@electric-sql/pglite',{paths:[process.env.PCL_TEST_MODULES||process.cwd()]}));
 const {annualReturnWarnings,etimsWeekAction}=await import('../supabase/functions/staff-workspace-v12/etims-week-actions.ts');
+const {periodImportAction}=await import('../supabase/functions/staff-workspace-v12/period-import-actions.ts');
+const {OWN,SUP,itaxZip}=await import('./helpers/itax-zip.mjs');
 const {workbookAction}=await import('../supabase/functions/staff-workspace-v12/workbook-actions.ts');
 const root=path.resolve(import.meta.dirname,'..'),db=new PGlite(),id=()=>crypto.randomUUID(),F=id(),C=id(),C2=id(),P=id(),P2=id(),actors={},files=new Map();
 const tx=async(parts,...v)=>(await db.query(parts.reduce((s,p,i)=>s+p+(i<v.length?'$'+(i+1):''),''),v)).rows;tx.json=x=>JSON.stringify(x);tx.array=x=>'{'+x.map(v=>JSON.stringify(String(v))).join(',')+'}';
@@ -23,7 +25,7 @@ test('weekly eTIMS update: compare, decide, template, normal upload',async t=>{
   for(const r of ['SUPERVISOR','ASSISTANT'])await tx`insert into erp_private.project_assignments(project_id,staff_id,handling_firm_id,role_on_job) values(${p},${actors[r].staff_id},${F},${r})`;}
  await as('MANAGER',()=>tx`select erp_private.month_open(${P},'2026-10-01',${A})`);
  const weeks=async()=>(await as('MANAGER',()=>tx`select erp_private.month_overview(${P}) o`))[0].o[0].weeks,[w1,w2]=(await weeks()).map(w=>w.task_id);
- const put=async(name,bytes,{task=w1,project=P,client=C}={})=>{const d=id(),key='qa/'+d;files.set(key,bytes);await tx`insert into erp_private.documents(document_id,client_id,handling_firm_id,project_id,task_id,category,file_name,object_key,file_size_bytes,sha256,mime_type,uploaded_by) values(${d},${client},${F},${project},${task},'Import Sources',${name},${key},100,${d.replaceAll('-','').repeat(2)},${name.endsWith('.csv')?'text/csv':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'},${A})`;return d;};
+ const put=async(name,bytes,{task=w1,project=P,client=C}={})=>{const d=id(),key='qa/'+d;files.set(key,bytes);await tx`insert into erp_private.documents(document_id,client_id,handling_firm_id,project_id,task_id,category,file_name,object_key,file_size_bytes,sha256,mime_type,uploaded_by) values(${d},${client},${F},${project},${task},'Import Sources',${name},${key},100,${d.replaceAll('-','').repeat(2)},${name.endsWith('.zip')?'application/zip':name.endsWith('.csv')?'text/csv':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'},${A})`;return d;};
  const call=(role,p)=>as(role,a=>etimsWeekAction(tx,a,p,storage)),check=(d,task=w1,role='ASSISTANT')=>call(role,{action:'etims_week_check',task_id:task,document_id:d,confirmed_client_id:C});
  const rows=()=>tx`select r.row_id,r.normalized,b.archived_at,b.batch_id from erp_private.workbook_rows r join erp_private.workbook_batches b using(batch_id) where r.client_id=${C} order by r.normalized->>'invoice'`;
  const upload=async(x,task,week)=>{const d=await put(x.file_name,Uint8Array.from(atob(x.base64),c=>c.charCodeAt(0)),{task}),out={};for(const rate of ['16%','8%','0%','Exempt']){try{out[rate]=await as('ASSISTANT',a=>workbookAction(tx,a,{action:'workbook_commit',document_id:d,sheet_name:rate,upload_format:'PCL-PURCHASES-1',header_row:1,vat_category:rate,period_start:week,period_end:new Date(Date.parse(week)+6*864e5).toISOString().slice(0,10),confirmed_client_id:C},storage));}catch(e){if(!/No purchase transactions/.test(e.message))throw e;}}return {d,out};};
@@ -188,4 +190,29 @@ test('weekly eTIMS update: compare, decide, template, normal upload',async t=>{
  assert.deepEqual(Object.fromEntries(learned.map(l=>[l.invoice,l.state])),{'N-1':'Suggested','N-10':'Suggested','N-4':'Suggested','N-2':'Staff','N-3':'Staff','N-9':'Staff'},'an unchanged suggestion is not evidence, and a correction is provisional');
  await assert.rejects(()=>as('INTERN',()=>tx`select * from erp_private.etims_firm_hints(${P2},${tx.array([S(9)])}::text[])`),/unavailable to your account/);
  await assert.rejects(()=>as('ASSISTANT',()=>tx`update erp_private.etims_template_lines set level='High'`),/permission denied/);
+ // The iTax VAT ZIP, uploaded once (2 Jan 2027): purchases to code, sales to preview, a file of another client refused.
+ const C4=id(),P4=id(),dec=id();
+ await tx`insert into erp_private.clients(client_id,company_name,kra_pin,owner_staff_id,legal_entity_type,entity_evidence,year_end_month,year_end_day,opening_balance_status,opening_balance_note,opening_balance_confirmed_by,opening_balance_confirmed_at) values(${C4},'Bahari Fictional',${OWN},${A},'Limited company','Certificate of incorporation sighted',12,31,'No opening balances','New company, no opening balances',${PA},now())`;await tx`insert into erp_private.client_firm_links(client_id,firm_id) values(${C4},${F})`;
+ await tx`insert into erp_private.projects(project_id,client_id,handling_firm_id,project_name,service_code,owner_staff_id,status) values(${P4},${C4},${F},'Bahari engagement','TAX-COMP',${M},'Draft')`;await force(`update erp_private.projects set status='Active' where project_id=$1`,P4);
+ await tx`insert into erp_private.project_assignments(project_id,staff_id,handling_firm_id,role_on_job) values(${P4},${A},${F},'ASSISTANT')`;
+ await force(`insert into erp_private.tasks(task_id,project_id,assigned_to,task_name,period_start,period_end,template_key) values($1,$2,$3,'VAT December','2026-12-01','2026-12-31','monthly-vat')`,dec,P4,A);
+ const put4=(name,bytes)=>put(name,bytes,{task:dec,project:P4,client:C4}),check4=d=>call('ASSISTANT',{action:'etims_week_check',task_id:dec,document_id:d,confirmed_client_id:C4});
+ const stranger=await put4('other.zip',await itaxZip('P999999999Z'));await assert.rejects(()=>check4(stranger),/is for KRA PIN P999999999Z/);
+ const pre=await put4('November.csv','x'),B4=id();
+ await force(`insert into erp_private.workbook_batches(batch_id,project_id,document_id,sheet_name,header_row,dataset,period_start,period_end,column_map,source_count,new_count,duplicate_count,rejected_count,uploaded_by) values($1,$2,$3,'x',1,'Purchases','2026-11-01','2026-11-30','{}',1,1,0,0,$4)`,B4,P4,pre,A);
+ await force(`insert into erp_private.workbook_rows(batch_id,project_id,client_id,dataset,source_row,row_key,raw_values,normalized) values($1,$2,$3,'Purchases',2,'O-9','{}',$4)`,B4,P4,C4,JSON.stringify({date:'2026-11-20',invoice:'OLD-9',party:'Fictional Supplies',party_pin:SUP,amount:100,vat:16,vat_category:'16%'}));
+ const zip=await put4('2-1-2027_VAT.zip',await itaxZip());r=await check4(zip);
+ assert.deepEqual([r.coverage.counts.NEW,r.coverage.counts.PROBLEM,r.coverage.to_import.vat_calculated],[4,0,4]);
+ assert.deepEqual([r.archive.sales.net,r.archive.purchases.net,r.archive.credits.purchases,r.archive.credits.sales,r.archive.sales_recorded,r.archive.starts_on,r.archive.ends_on],[1690.1,1870,{matched:2,check:0,missing:0},{matched:1,check:1,missing:0},[],'2026-12-01','2026-12-31'],'the credit note for a November invoice finds it in the records');
+ assert.equal('lines' in r.archive,false);
+ const zt=await make(zip,dec),zd=await put4(zt.file_name,Uint8Array.from(atob(zt.base64),c=>c.charCodeAt(0))),zf=await call('ASSISTANT',{action:'etims_week_filled',task_id:dec,run_id:r.run_id,document_id:zd});
+ assert.deepEqual([zt.lines,zf.review.problems],[4,[]],'the blank VAT cells come back as the same lines');
+ const commit=rate=>as('ASSISTANT',a=>workbookAction(tx,a,{action:'workbook_commit',document_id:zd,sheet_name:rate,upload_format:'PCL-PURCHASES-1',header_row:1,vat_category:rate,period_start:'2026-12-01',period_end:'2026-12-31',confirmed_client_id:C4},storage));
+ assert.deepEqual([(await commit('16%')).new_count,(await commit('8%')).new_count],[3,1]);
+ assert.deepEqual((await force(`select distinct normalized->>'vat_basis' b from erp_private.workbook_rows where client_id=$1 and row_key<>'O-9'`,C4)).map(x=>x.b),['Calculated from net and template VAT category'],'the VAT stays marked as calculated');
+ r=await check4(zip);assert.deepEqual([r.coverage.counts.EXISTING,r.coverage.to_import.lines],[4,0],'the same ZIP adds nothing the second time');
+ const sales=p=>as('ASSISTANT',a=>periodImportAction(tx,a,{project_id:P4,kind:'Sales',source_type:'ETIMS',document_id:zip,starts_on:'2026-12-01',ends_on:'2026-12-31',credit_basis:'After credit notes',...p},storage));
+ const sp=await sales({action:'period_import_preview'});assert.deepEqual([sp.payload.issues,sp.payload.source_control.net,sp.payload.source_control.difference,sp.payload.vat_calculated,sp.payload.self_supply.net],[[],1690.1,0,true,40]);
+ await assert.rejects(()=>sales({action:'period_import_preview',document_id:stranger}),/is for KRA PIN/);
+ await sales({action:'period_import_save',preview_hash:sp.source_hash,confirmed_client_id:C4,replaces_ids:[]});assert.deepEqual((await check4(zip)).archive.sales_recorded,['Draft']);
 });
