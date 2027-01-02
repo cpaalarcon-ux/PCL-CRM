@@ -25,6 +25,7 @@ export function readLine({sheet,source_row,values,rate=null}){
  const line={sheet,source_row,type:/^import/i.test(clean(values[0]))?'Import':'Local',pin:up(values[1]),party:clean(values[2]).replace(/\s+/g,' '),date:excelDate(values[3]),invoice:up(purchaseReference(values[4])),
   description:clean(values[5]),net:net===null?null:cents(net),vat:vat===null?null:cents(vat),original_invoice:purchaseReference(values[10]),original_invoice_date:clean(values[11])?excelDate(values[11]):null,rate:rate||null,problem:null};
  const why=typeof values[4]==='number'?'The invoice number was saved as a number, so leading zeros are lost. Download the file again and upload it without opening it in Excel.'
+  :line.type==='Import'&&!line.pin?'An import from a supplier without a KRA PIN. It has no eTIMS invoice. Enter it in the purchases template with its customs entry number.'
   :!PIN.test(line.pin)?'The supplier PIN is missing or not valid.':!line.invoice?'The invoice number is missing.':!line.date?'The invoice date cannot be read.'
   :line.net===null?'The net amount cannot be read.':line.net===0?'The net amount is zero, so there is nothing to record.':line.vat===null?'The VAT amount is blank. Check the invoice on eTIMS.'
   :!line.party?'The supplier name is missing.':line.net*line.vat<0?'The net amount and the VAT have different signs.':null;

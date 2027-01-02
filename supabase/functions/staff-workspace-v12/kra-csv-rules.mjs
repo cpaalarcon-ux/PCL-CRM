@@ -1,5 +1,6 @@
 import {excelDate,money} from './workspace-rules.mjs';
 import {sections} from './import-profiles.mjs';
+import {importEntry,importWithoutPin} from './purchase-upload.mjs';
 // Build 2831a: KRA VAT auto-populated return CSVs as source evidence. This module only reads and compares; it never writes to a register.
 // Invoice numbers and PINs stay as the text the CSV holds (leading zeros are kept). Nothing is guessed: a missing or conflicting classification is a difference for review.
 export const SALES_SECTIONS=['B','C','D1','E'],PURCHASE_SECTIONS=['F','G','H','I'];
@@ -14,6 +15,8 @@ export const CLEARING=['Explained','Accepted difference'];
 const clean=v=>String(v??'').trim();
 const up=v=>clean(v).toUpperCase();
 const cents=v=>Math.round(Number(v||0)*100);
+// Sections F and G name the type of purchase in column 1 and the customs entry number in column 7. They are read from the line as KRA gave it, so files kept earlier have them too.
+export const importOf=(section,raw)=>{if(!['F','G'].includes(section)||!Array.isArray(raw))return {};const x={purchase_type:clean(raw[0]),customs_entry:clean(raw[6])};return importEntry(x)?x:{};};
 const rate=r=>r==='16%'?.16:r==='8%'?.08:0;
 export function sectionFromName(name){const m=String(name||'').match(/(?:^|[^A-Za-z0-9])SEC_(B|C|D1|E|F|G|H|I)(?:_|\.)/i);return m?m[1].toUpperCase():null;}
 export const lineKey=l=>`${up(l.invoice_no)}|${up(l.party_pin)}`;
@@ -30,7 +33,7 @@ export function parseKraCsv({rows,section,month}){
   const original=clean(get('original_invoice'))||null,credit=net<0||!!original;
   if(original&&net>0)warnings.push(`Row ${n}: credit note ${invoice} against ${original} has a positive amount. Confirm the sign with the client.`);
   if(date.slice(0,7)!==month)warnings.push(`Row ${n}: ${invoice} is dated ${date}, outside ${month}.`);
-  const line={line_no:n,invoice_no:invoice,original_invoice:original,invoice_date:date,party_pin:clean(get('party_pin'))||null,party_name:clean(get('party'))||null,description:clean(get('description'))||null,net:Math.round(net*100)/100,vat:Math.round(vat*100)/100,vat_derived:derived,vat_category:r,document_type:credit?'Credit note':'Invoice',raw:row.map(v=>String(v??''))};
+  const line={line_no:n,invoice_no:invoice,original_invoice:original,invoice_date:date,party_pin:clean(get('party_pin'))||null,party_name:clean(get('party'))||null,description:clean(get('description'))||null,net:Math.round(net*100)/100,vat:Math.round(vat*100)/100,vat_derived:derived,vat_category:r,document_type:credit?'Credit note':'Invoice',...importOf(section,row),raw:row.map(v=>String(v??''))};
   const k=lineKey(line),f=JSON.stringify([line.net,line.vat,line.invoice_date]);
   if(seen.has(k))warnings.push(seen.get(k)===f?`Row ${n}: ${invoice} appears more than once with the same amounts.`:`Row ${n}: ${invoice} appears more than once with different amounts.`);else seen.set(k,f);
   lines.push(line);
@@ -78,6 +81,8 @@ export function matchPurchases({uploaded,rows,month}){
  let matched=0;const evidence=l=>`${l.section}v${l.version}`;
  for(const l of csv){
   const k=lineKey(l);let cand=(byKey.get(k)||[]).find(r=>!used.has(r.row_id)),pinNote=null;
+  // KRA may list an import under its customs entry number where the register has the supplier's own invoice number.
+  if(!cand&&importWithoutPin(l))cand=register.find(r=>!used.has(r.row_id)&&importEntry(r)===importEntry(l)&&cents(r.amount)===cents(l.net))||null;
   if(!cand){const inv=(byInvoice.get(up(l.invoice_no))||[]).filter(r=>!used.has(r.row_id)&&(!clean(r.party_pin)||!clean(l.party_pin)));if(inv.length===1){cand=inv[0];pinNote='The supplier PIN is missing on one side, so this was matched on the invoice number only.';}}
   const base={scope_key:`line:${k}`,invoice:l.invoice_no,party_pin:l.party_pin,party:l.party_name,section:l.section,csv_net:l.net,csv_vat:l.vat,csv_category:l.vat_category};
   if(!cand){differences.push({...base,kind:'In KRA CSV, no supplier invoice',evidence_key:`${evidence(l)}:${cents(l.net)}:${cents(l.vat)}:none`});continue;}

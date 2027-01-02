@@ -57,7 +57,7 @@ function purchaseSingle(book,ctx){
  guide(book,'Purchases, one sheet',[
   ['Use','The older single-sheet purchases file, for one VAT category at a time. The four-sheet template under Resources covers all categories in one file.'],
   ['Headings','Keep all 14 standard headers in columns A-N, in the same order. Purchases start on row 2.'],
-  ['Type of purchases','Choose Local or Import. For an import, add the customs entry number when you have it.'],
+  ['Type of purchases','Choose Local or Import. For an import from a supplier without a KRA PIN, leave the PIN blank and enter the full customs entry number.'],
   ['Supplier and invoice','Supplier PIN and invoice number are text, so leading zeros stay. Dates are day/month/year.'],
   ['Net, VAT and gross','Copy the amounts on the invoice. Gross must equal net plus VAT. Credit notes are negative.'],
   ['VAT category','Choose 16%, 8%, 0% or Exempt in the ERP when you upload. One upload is one VAT category.'],

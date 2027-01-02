@@ -1,5 +1,5 @@
 import {fail,uuid,choice} from './validation.mjs';
-import {parseKraCsv,compareVersions,reconcileSales,matchPurchases,applyReviews,sectionFromName,SALES_SECTIONS,PURCHASE_SECTIONS,SECTION_LABELS,RATE_OF,DISPOSITIONS,RECON_TOLERANCE} from './kra-csv-rules.mjs';
+import {parseKraCsv,importOf,compareVersions,reconcileSales,matchPurchases,applyReviews,sectionFromName,SALES_SECTIONS,PURCHASE_SECTIONS,SECTION_LABELS,RATE_OF,DISPOSITIONS,RECON_TOLERANCE} from './kra-csv-rules.mjs';
 import {parseCSV} from './source-reader.mjs';
 // Build 2831a: KRA VAT CSV evidence. Each upload is retained exactly as received (a corrected file for the same month and section is a new version that
 // supersedes the old one with a reason), parsed into text-preserving lines, and compared with the approved registers. Nothing here posts or edits a register.
@@ -14,8 +14,8 @@ const lineOut=(l:any)=>({...l,net:Number(l.net),vat:Number(l.vat),invoice_date:d
 
 async function latestBatches(tx:any,cid:string,month:string,side:string){
  const batches=await tx`select distinct on (section) batch_id,section,version,file_name,content_sha256,line_count,totals,issues,supersede_reason,uploaded_at,erp_private.reviewer_label(uploaded_by) as uploaded_by_name from erp_private.kra_csv_batches where client_id=${cid} and side=${side} and period_month=${month+'-01'} order by section,version desc`;
- const ids=batches.map((b:any)=>b.batch_id),lines=ids.length?await tx`select batch_id,line_no,invoice_no,original_invoice,invoice_date,party_pin,party_name,description,net,vat,vat_derived,vat_category,document_type from erp_private.kra_csv_lines where batch_id=any(${ids}::uuid[]) order by batch_id,line_no`:[];
- const uploaded:any={};for(const b of batches)uploaded[b.section]={...b,uploaded_at:b.uploaded_at,totals:b.totals,lines:lines.filter((l:any)=>l.batch_id===b.batch_id).map(lineOut)};
+ const ids=batches.map((b:any)=>b.batch_id),lines=ids.length?await tx`select batch_id,line_no,invoice_no,original_invoice,invoice_date,party_pin,party_name,description,net,vat,vat_derived,vat_category,document_type,raw->>0 as purchase_type,raw->>6 as customs_entry from erp_private.kra_csv_lines where batch_id=any(${ids}::uuid[]) order by batch_id,line_no`:[];
+ const uploaded:any={};for(const b of batches)uploaded[b.section]={...b,uploaded_at:b.uploaded_at,totals:b.totals,lines:lines.filter((l:any)=>l.batch_id===b.batch_id).map(({purchase_type,customs_entry,...l}:any)=>({...lineOut(l),...importOf(b.section,[purchase_type,,,,,,customs_entry])}))};
  return uploaded;
 }
 async function previousLines(tx:any,batch:any){
@@ -30,7 +30,7 @@ async function salesGroups(tx:any,cid:string,month:string){
 }
 async function purchaseRows(tx:any,cid:string,month:string){
  const rows=await tx`select row_id,normalized from erp_private.workbook_rows where client_id=${cid} and dataset='Purchases' and normalized->>'date' like ${month+'%'}`;
- return rows.map((r:any)=>({row_id:r.row_id,invoice:r.normalized.invoice,party_pin:r.normalized.party_pin,party:r.normalized.party,date:r.normalized.date,amount:r.normalized.amount,vat:r.normalized.vat,vat_category:r.normalized.vat_category}));
+ return rows.map((r:any)=>({row_id:r.row_id,invoice:r.normalized.invoice,party_pin:r.normalized.party_pin,party:r.normalized.party,date:r.normalized.date,amount:r.normalized.amount,vat:r.normalized.vat,vat_category:r.normalized.vat_category,purchase_type:r.normalized.purchase_type,customs_entry:r.normalized.customs_entry}));
 }
 async function reviewsFor(tx:any,cid:string,month:string,side:string){
  return await tx`select scope_key,evidence_hash,disposition,reason,reviewed_at,erp_private.reviewer_label(reviewed_by) as reviewed_by_name from erp_private.kra_csv_reviews where client_id=${cid} and side=${side} and period_month=${month+'-01'} order by reviewed_at`;
