@@ -47,19 +47,21 @@ async function registerLines(tx:any,lines:any[]){
  const notices=await tx`select client_id,tax_head,period_start,period_end from erp_private.kra_cases where client_id=any(${clients}::uuid[]) and status in ('Open','Responded') and period_end>=${from}::date and period_start<=${to}::date`;
  const work=cases.length?await tx`select tc.case_id,case when tc.status in ('Locked','Filed') then coalesce(tc.review_snapshot->'result',tc.result) else tc.result end result,
    w.task_id,(t.due_at at time zone 'Africa/Nairobi')::date task_due,t.deadline_kind,p.full_name preparer,upper(p.login_id) preparer_number,r.full_name reviewer,upper(r.login_id) reviewer_number,
+   erp_private.colleague_label(tc.prepared_by) preparer_label,erp_private.colleague_label(coalesce(tc.reviewed_by,w.reviewer_id)) reviewer_label,
    (select coalesce(sum(l.amount),0)::float8 from erp_private.tax_payment_links l where l.case_id=tc.case_id and l.removed_at is null) paid,
    (select count(*)::int from erp_private.tax_findings f where f.case_id=tc.case_id and f.status='Open' and f.deleted_at is null) findings
   from erp_private.tax_cases tc left join erp_private.task_procedures w on w.case_id=tc.case_id left join erp_private.tasks t on t.task_id=w.task_id and t.deleted_at is null
   left join erp_private.staff_members p on p.staff_id=tc.prepared_by left join erp_private.staff_members r on r.staff_id=coalesce(tc.reviewed_by,w.reviewer_id)
   where tc.case_id=any(${cases}::uuid[]) and tc.deleted_at is null and erp_private.project_allowed(tc.project_id)`:[];
- const person=(name:any,number:any)=>name?{full_name:name,staff_number:number||null}:null;
+ // Staff records are closed to Supervisors and Assistants; the label every page uses gives them the same one name and staff number.
+ const person=(name:any,number:any,label:any)=>{const [short,code]=String(label||'').split(' · ');return name||short?{full_name:name||short,staff_number:number||code||null}:null;};
  return lines.map(l=>{
   const w=work.find((x:any)=>x.case_id===l.latest_case_id),period=periods.find((x:any)=>x.client_id===l.client_id&&iso(x.starts_on)===l.starts_on&&iso(x.ends_on)===l.ends_on);
   const due=w?amountDue(l.code,w.result):l.excise?l.excise.total_duty:null,pay=w?paymentState(due,w.paid):'no_figure';
   return {client_id:l.client_id,company_name:l.company_name,kra_pin:l.kra_pin,firm_codes:firms.find((x:any)=>x.client_id===l.client_id)?.codes||'',year:l.year,code:l.code,label:l.label,starts_on:l.starts_on,ends_on:l.ends_on,key:l.key,
    due_on:l.due_on,due_confirmed:l.due_confirmed,internal_on:iso(period?.internal_due_date)||(w?.deadline_kind==='Internal target'?iso(w.task_due):null),state:l.state,state_label:l.state_label,overdue:l.overdue,amended:l.amended,nil_declared:l.nil_declared,
    filed_on:l.filed_on,itax_reference:l.itax_reference,acknowledgement:l.acknowledgement,case_id:l.latest_case_id,project_id:l.project_id,
-   preparer:person(w?.preparer,w?.preparer_number),reviewer:person(w?.reviewer,w?.reviewer_number),amount_due:due,paid:w?.paid??null,payment:pay,payment_label:(PAYMENT_STATES as any)[pay],
+   preparer:person(w?.preparer,w?.preparer_number,w?.preparer_label),reviewer:person(w?.reviewer,w?.reviewer_number,w?.reviewer_label),amount_due:due,paid:w?.paid??null,payment:pay,payment_label:(PAYMENT_STATES as any)[pay],
    exceptions:registerExceptions(l,{notices,findings:w?.findings||0})};
  });
 }
@@ -169,9 +171,12 @@ export async function taxAreaAction(tx:any,a:any,p:any):Promise<any>{
   if(byReturn){
    const code=p.code?choice(p.code,Object.keys(OBLIGATION_RULES)):'',found=await taxRegisterPage({month,today,offset:look.offset,loadBatches,view:look.view,sort:look.sort,size:look.size,code});
    const lines=await registerLines(tx,found.lines);
-   if(!look.out)return {...found,lines,query,code,
-    // The database shows the obligations on a tax profile to leaders only, so an empty list means nothing to anyone else.
-    limited:!(await tx`select erp_private.is_leader() leader`)[0]?.leader};
+   if(!look.out){
+    // Clients left out because part of their tax work is in a project this person is not on, so their returns cannot be shown truthfully.
+    const [out]=['SUPERVISOR','ASSISTANT'].includes(a.category_code)?await tx`select count(*)::int n from erp_private.clients c where c.deleted_at is null and erp_private.client_allowed(c.client_id) and not erp_private.tax_obligations_open(c.client_id)
+     and (${firm}::uuid is null or exists(select 1 from erp_private.client_firm_links l where l.client_id=c.client_id and l.firm_id=${firm} and l.deleted_at is null))`:[{n:0}];
+    return {...found,lines,query,code,left_out:out.n};
+   }
    const {workListFile}=await import('./work-list-export.ts'),who=(x:any)=>x?`${x.full_name}${x.staff_number?` (${x.staff_number})`:''}`:'';
    return {file:await workListFile(tx,a,'taxreg',lines.map((l:any)=>({...l,confirmed:l.due_confirmed?'Confirmed on iTax':'Suggested',preparer:who(l.preparer),reviewer:who(l.reviewer),attention:l.exceptions.join('. ')})),
     ['Due in: '+month,'Returns: '+look.view.replaceAll('_',' '),code?'Return: '+code:'',query?'Search: '+query:''])};
@@ -194,6 +199,7 @@ export async function taxAreaAction(tx:any,a:any,p:any):Promise<any>{
      then 'No effective structured obligation records'
      else null end reason
     from erp_private.clients c where c.deleted_at is null and erp_private.client_allowed(c.client_id)
+    and (${!['SUPERVISOR','ASSISTANT'].includes(a.category_code)} or erp_private.tax_obligations_open(c.client_id))
     and (${firm}::uuid is null or exists(select 1 from erp_private.client_firm_links l where l.client_id=c.client_id and l.firm_id=${firm} and l.deleted_at is null))
     and (${query}='' or position(lower(${query}) in lower(concat_ws(' ',c.company_name,c.trading_name,c.kra_pin)))>0)
   ), gaps as (select * from visible where reason is not null)

@@ -68,8 +68,8 @@ export function taxRegisterHtml(r,{esc=defaultEsc,kit=null}={}){
   ${layoutSwitch('return',esc)}${kit?kit.views(r.views):''}<form class="filters" data-taxarea-calendar-search><label>Client or PIN<input type="search" name="query" value="${esc(r.query||'')}" maxlength="120"></label><button type="submit">Search</button></form>
   ${kit?kit.tools().replace('<div class="list-filters" role="group" aria-label="Order and saved views">',h=>`${h}<label>Return<select data-lk-pick="code" data-list="taxreg"><option value="">All returns</option>${r.codes.map(c=>`<option value="${esc(c.code)}"${c.code===r.code?' selected':''}>${esc(c.label)}</option>`).join('')}</select></label>`):''}
   ${r.lines.length?`<div class="scroll"><table class="wk-table tax-register"><thead><tr><th>Client</th><th>Return and period</th><th>KRA due date</th><th>Preparer and reviewer</th><th>Status</th><th>Payment</th><th>Needs attention</th></tr></thead><tbody>${r.lines.map(row).join('')}</tbody></table></div>${kit?kit.pages({offset:r.offset,total:r.total,shown:r.lines.length}):''}`
-   :`<p class="empty">${r.limited?'Your role does not open the list of client tax obligations, so this list stays empty. Your tax work is under Projects & Tasks, My work.':t.due?'No return matches.':'No returns are listed for this month. Check the clients with a missing tax profile under By client before concluding there is nothing to file.'}</p>`}
-  <p class="muted">Payment counts only bank lines linked to the return. Filing status comes from the filing record kept with each return.</p>`;
+   :`<p class="empty">${t.due?'No return matches.':'No returns are listed for this month. Check the clients with a missing tax profile under By client before concluding there is nothing to file.'}</p>`}
+  ${r.left_out?`<p class="info">${esc(r.left_out===1?'1 client is':`${r.left_out} clients are`)} not listed, because part of the tax work is in a project you are not on.</p>`:''}<p class="muted">Payment counts only bank lines linked to the return. Filing status comes from the filing record kept with each return.</p>`;
 }
 
 export function registerHtml(x,{esc=defaultEsc}={}){
