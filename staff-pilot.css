@@ -1263,6 +1263,8 @@ body.workspace-active>footer{display:none}
  .list-filters{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:6px 0}.list-filters>label{min-width:0}
  form:is(.filters,.wk-filters):has(~.list-filters){display:grid;grid-template-columns:1fr 1fr;gap:8px;align-items:end;margin:6px 0}form:is(.filters,.wk-filters):has(~.list-filters) label{min-width:0;max-width:none;margin:0}form:is(.filters,.wk-filters):has(~.list-filters) label:has(input[type=search]){grid-column:1/-1}form:is(.filters,.wk-filters):has(~.list-filters) :is(input,select){max-width:100%;margin-bottom:0}
 }
+/* Tax register (2 Jan 2027). */
+.tax-register td small{display:block}.tax-attention{display:block;color:var(--red);font-weight:600}.tax-register td:nth-child(3){white-space:nowrap}.tax-register td:nth-child(3) small{white-space:normal}
 /* A view of late work with something in it reads in red. */
 .list-views button.late:not([aria-pressed=true]){color:var(--red);border-color:#f0c9c4}
 /* A laptop window (2 Jan 2027): on a screen set to 125 or 150% a page is only 1280 to 1450 wide, so the filters are narrower and every client keeps a readable name. */
@@ -1295,3 +1297,4 @@ body.workspace-active>footer{display:none}
  .client-register-list .client-card>.cc-foot{grid-column:4;grid-row:1/3}.client-register-list .cc-foot .cc-main{padding-inline:8px;font-size:12.5px}
  .client-register-list .client-card>div.cc-alerts{grid-column:1/-1;grid-row:3}
 }
+@media(min-width:769px){#taxReturnsPage #taxAreaBody form.filters:has(~.list-filters){margin:0 8px 8px 0}}

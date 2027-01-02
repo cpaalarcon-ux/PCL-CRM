@@ -1,6 +1,6 @@
 // The Work page screen: which tabs each role gets, what a card shows, and that every change goes to the server with its reason.
 import test from 'node:test';import assert from 'node:assert/strict';import {createRequire} from 'node:module';
-import {createWorkPageUI,workTabs,periodText} from '../staff-work-page.mjs';
+import {createWorkPageUI,workTabs,firstTab,periodText} from '../staff-work-page.mjs';
 const {JSDOM}=createRequire(import.meta.url)('jsdom');
 const card=(n,o={})=>({task_id:'t'+n,task_name:'Bank capture '+n,description:'Load <b>all</b> statements',client_name:'Fictional Ltd',kra_pin:'P000000000A',service_name:'Tax compilation',period_start:'2026-12-01',period_end:'2026-12-31',status:'Pending',due_at:'2027-01-15T14:00:00Z',overdue:false,assignee_name:null,reviewer_name:'Reviewer One',revision:4,can_reassign:false,...o});
 function mount(role,answers,extra={}){
@@ -16,6 +16,8 @@ test('tabs follow the role',()=>{
  assert.deepEqual(workTabs('ASSISTANT').map(t=>t[0]),['mine','queue','escalations','projects','calendar']);
  assert.deepEqual(workTabs('SUPERVISOR').map(t=>t[0]),['mine','queue','approvals','escalations','projects','calendar']);
  assert.deepEqual(workTabs('INTERN').map(t=>t[0]),['projects']);
+ // Each role opens on the tab it acts on, and that tab is always one it has.
+ assert.deepEqual(['PARTNER','MANAGER','SUPERVISOR','ASSISTANT','INTERN'].map(firstTab),['approvals','team','team','mine','projects']);
  assert.equal(periodText('2026-12-01','2026-12-31'),'December 2026');assert.equal(periodText('2026-12-07','2026-12-13'),'7 Dec to 13 Dec 2026');
 });
 test('an Assistant sees unassigned work and asks for it; nothing is taken at once',async()=>{

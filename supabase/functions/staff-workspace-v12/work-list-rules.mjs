@@ -17,6 +17,7 @@ export const WORK_VIEWS=Object.freeze({
  refs:['all','unnumbered','numbered','no_code'],
  packs:['all','draft','submitted','returned','locked','filed'],
  taxcal:['all','overdue','not_started','in_progress','to_file','filed'],
+ taxreg:['all','overdue','not_started','in_progress','to_file','filed'],
  taxdue:['all','overdue','unconfirmed','payment'],
  calendar:['all','late','work','statutory'],
  leave:['all','pending','approved','coming','rejected','cancelled'],attendance:['all','present','open','review','late','leave','remote','site'],credentials:['all','verify','expiring','expired','progress'],roster:['all','now','coming','ended'],
@@ -31,7 +32,7 @@ export const WORK_VIEWS=Object.freeze({
 export const WORK_SORTS=Object.freeze({
  projects:['client','due','overdue','newest'],tasks:['due','client','newest'],stage:['waiting','due','client'],escalations:['answer','newest','client'],clients:['name','deadline','projects','overdue'],kra:['deadline','newest','client'],
  contacts:['client','person','check'],leads:['newest','followup','client'],accounts:['owed','overdue','credit','client'],vat_cases:['deadline','amount','client'],collections:['overdue','oldest','action','client'],
- costs:['newest','oldest','amount','client'],refs:['newest','oldest','amount','client'],packs:['newest','oldest','client'],payroll:['client','people','pins'],taxcal:['client'],taxdue:['day'],calendar:['day'],
+ costs:['newest','oldest','amount','client'],refs:['newest','oldest','amount','client'],packs:['newest','oldest','client'],payroll:['client','people','pins'],taxcal:['client'],taxreg:['due','client'],taxdue:['day'],calendar:['day'],
  leave:['newest','oldest','staff'],attendance:['newest','oldest','staff'],credentials:['newest','expiry','staff'],roster:['newest','oldest','staff'],times:['newest','oldest','staff','hours'],
  correspondence:['newest','oldest','due','client'],support:['newest','oldest','due','priority'],log:['newest','oldest','due','client'],requests:['open','newest','due','priority','client'],
  followups:['due','client','owner','kind'],library:['category','title','newest','review'],incoming:['newest','oldest','client','sender'],filed:['newest','oldest','client','sender'],
