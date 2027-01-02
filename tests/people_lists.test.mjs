@@ -15,7 +15,7 @@ async function as(role,fn){const a=actors[role];await db.exec('begin');try{await
 const ahead=n=>new Date(Date.now()+3*3600e3+n*86400000).toISOString().slice(0,10),replica=async fn=>{await db.exec('set session_replication_role=replica');try{return await fn();}finally{await db.exec('set session_replication_role=origin');}};
 
 test('the browser offers the views and orders the server knows',()=>{
- for(const list of ['leave','attendance','credentials','roster','times','correspondence','support','log','requests','followups','library','incoming','filed']){
+ for(const list of ['leave','attendance','credentials','roster','times','correspondence','support','log','requests','followups','library','incoming','filed','documents','letters']){
   assert.deepEqual(WORK_LISTS[list].views.map(v=>v[0]).sort(),[...WORK_VIEWS[list]].sort(),list);assert.deepEqual(WORK_LISTS[list].sorts.map(v=>v[0]).sort(),[...WORK_SORTS[list]].sort(),list);}
 });
 test('people, time and communication lists',async t=>{
@@ -57,7 +57,7 @@ test('people, time and communication lists',async t=>{
   const one=await people('MANAGER','leave_approvals',{size:1,page:1});assert.equal(one.rows.length,1);assert.equal(one.total,4);assert.equal(one.has_more,true);assert.ok(!('in_views' in one.rows[0]||'span_from' in one.rows[0]));
  });
  await t.test('attendance, credentials and the team planner',async()=>{
-  assert.deepEqual(await every('attendance',p=>people('MANAGER','team_attendance',p)),{all:4,open:1,review:2,late:1,leave:0});assert.equal((await people('ASSISTANT','own_attendance')).total,2);
+  assert.deepEqual(await every('attendance',p=>people('MANAGER','team_attendance',p)),{all:4,present:4,open:1,review:2,late:1,leave:0,remote:0,site:0});assert.equal((await people('ASSISTANT','own_attendance')).total,2);
   assert.deepEqual(await every('credentials',p=>people('MANAGER','credentials',p)),{all:3,verify:2,expiring:1,expired:1,progress:1});assert.equal((await people('ASSISTANT','credentials')).total,2);
   assert.equal(String((await people('MANAGER','credentials',{sort:'expiry'})).rows[0].expiry_date),ahead(-5));
   assert.deepEqual(await every('roster',p=>people('MANAGER','roster',p)),{all:2,now:1,coming:1,ended:0});

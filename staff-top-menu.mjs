@@ -4,6 +4,8 @@
 // The staff number (the PCL number used to sign in) is the only thing the pages show about who is signed in; no name or category.
 export const staffNumber=me=>String(me?.login_id||'').toUpperCase();
 export const staffNumberHtml=(me,esc)=>staffNumber(me)?`<span class="staff-number"><span class="sr-only">Signed in with staff number </span>${esc(staffNumber(me))}</span>`:'';
+// One account menu: installing Nexus, signing out, and how long a session lasts. `signOut` is the attribute of the sign-out button.
+export const accountMenuHtml=signOut=>`<details class="page-more account-menu"><summary>Account</summary><div class="page-more-body"><button type="button" data-install-app hidden>Install Nexus on this device</button><button type="button" ${signOut}>Sign out</button><p class="muted">Times are in East Africa Time. A session ends after 30 minutes without activity.</p></div></details>`;
 export function topMenuHtml(home,sections,{esc,me}){
  const link=x=>`<li${x.under?' class="top-nested"':''}>${x.html}</li>`;
  return `<span class="top-brand"><img src="assets/pcl-nexus-icon-128.png" width="30" height="30" alt=""><b>PCL Nexus</b></span>${home}${sections.filter(s=>s.links.length).map((s,i)=>
@@ -50,6 +52,11 @@ export function bindTopMenu(nav){
   }
  });
 }
+// The left menu can be folded to a strip of icons, so a list gets the full width. The choice stays in this browser, for this person. Until they choose, a narrow window (`narrow`) starts folded.
+const RAIL_KEY='pcl-staff-nav-rail-v1:';
+export function readRail(storage,staffId,narrow=false){try{const kept=storage?.getItem(RAIL_KEY+staffId);return kept==='1'||(!kept&&narrow);}catch{return narrow;}}
+export function writeRail(storage,staffId,on){try{storage?.setItem(RAIL_KEY+staffId,on?'1':'0');}catch{/* The choice then lasts until the page closes. */}}
+export const railButtonHtml=on=>`<button type="button" class="side-fold" data-nav-rail aria-expanded="${!on}" aria-controls="sideNav" aria-label="${on?'Open':'Fold'} the left menu" title="${on?'Open':'Fold'} the left menu"><span aria-hidden="true">${on?'»':'«'}</span></button>`;
 // The strip under the tools that names the client whose record is open. A part that is not recorded, or that this person may not see, is left out.
 const MONTHS=['January','February','March','April','May','June','July','August','September','October','November','December'];
 export function clientStripHtml(c,{esc,structure=''}){

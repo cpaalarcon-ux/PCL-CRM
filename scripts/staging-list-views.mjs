@@ -11,6 +11,7 @@ export const viewRequests=(month,year,week=month+'-01')=>({
  leave:people('leave_approvals'),attendance:people('team_attendance'),credentials:people('credentials'),roster:people('roster'),times:section('timesheet_register',{kind:'timesheet_page',week,approvals:true}),
  correspondence:section('communications_registers',{kind:'communication_page',register:'correspondence'}),support:section('communications_registers',{kind:'communication_page',register:'support'}),log:{action:'party_log_list',page:0,query:''},
  requests:{action:'client_support_list',page:0,query:'',size:50},followups:{action:'communication_followup_list',offset:0},library:{action:'library_list',page:0,query:''},
+ documents:section('document_register',{kind:'Evidence'}),letters:{action:'correspondence_list',page:0,query:''},
  incoming:{action:'incoming_list',archived:false,page:0,query:'',size:50},filed:{action:'incoming_list',archived:true,page:0,query:'',size:50},
 });
 // The part of the answer that holds the list: its total beside the counts of its views.

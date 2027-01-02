@@ -1,8 +1,8 @@
-// The question at sign-in and the choice when leaving: what is asked, what is sent, and that the old buttons stay until the notice is in force.
+// The question at sign-in and the choice when leaving: what is asked, what is sent, and that one control serves both, before and after the notice.
 import test from 'node:test';import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';import {JSDOM} from 'jsdom';
 import {createAttendancePrompt,dayHtml,length} from '../staff-attendance-prompt.mjs';
 const rd=f=>readFileSync(new URL('../'+f,import.meta.url),'utf8'),tick=()=>new Promise(r=>setTimeout(r,5));
-const base=(o={})=>({ask:'start',late:false,notice_read:false,notice:{body:'Fictional <b>notice</b>',retention_months:36},paused_task:null,away_since:null,clock_out:null,gap:null,...o});
+const base=(o={})=>({ask:'start',late:false,late_after:'08:15',notice_read:false,notice:{body:'Fictional <b>notice</b>',retention_months:36},paused_task:null,away_since:null,clock_out:null,gap:null,...o});
 const day={clock_in:'2027-01-04T05:05:00Z',clock_out:'2027-01-04T14:10:00Z',location:'Nairobi office',elapsed:545,away:45,breaks:0,attended:500,logged:450,gaps:[],segments:[{kind:'Work',started_at:'2027-01-04T05:05:00Z',ended_at:'2027-01-04T09:30:00Z'},{kind:'Away',started_at:'2027-01-04T09:30:00Z',ended_at:'2027-01-04T10:15:00Z'}]};
 function page(answer=()=>({})){
  const dom=new JSDOM('<body></body>'),calls=[],D=dom.window.HTMLDialogElement.prototype;D.showModal=function(){this.open=true;};D.close=function(){this.open=false;};globalThis.document=dom.window.document;globalThis.FormData=dom.window.FormData;let out=0,changed=0;
@@ -28,7 +28,14 @@ test('leaving: step out signs out, finishing shows the day first, and a refusal 
  p.ui.leave();await p.press('finish');assert.match(p.text(),/8 h 20 min/);assert.equal(p.out,1);p.$('form').onsubmit({preventDefault(){}});assert.equal(p.out,2);
  const q=page(()=>{throw Error('Not now');});q.ui.leave();await q.press('out');assert.equal(q.out,0);assert.match(q.text(),/Not now/);assert.equal(q.$('button').disabled,false);
 });
-test('Home and the workspace both use it, and the old buttons stay without a notice',()=>{
- const home=rd('staff-pilot-landing.mjs'),p=rd('staff-presence.mjs'),suite=rd('staff-suite.mjs');assert.match(home,/attendancePrompt\.ask\(r\.prompt\)/);assert.match(home,/attendancePrompt\.leave\(\)/);assert.match(p,/data-suite="clock-in">Clock in/);assert.match(suite,/if\(r\.prompt\)\{document\.dispatchEvent/);
+test('Home and the workspace both use it, with one control in the header',()=>{
+ const home=rd('staff-pilot-landing.mjs'),p=rd('staff-presence.mjs'),suite=rd('staff-suite.mjs');assert.match(home,/attendancePrompt\.ask\(r\.prompt\)/);assert.match(home,/attendancePrompt\.leave\(\)/);assert.match(home,/attendanceHub\(/);assert.match(p,/attendanceHub\(/);assert.doesNotMatch(suite+p,/'clock-in'|'clock-out'|data-suite="clock-in"/,'one place to start and finish');
  assert.doesNotMatch(p+rd('staff-attendance-prompt.mjs'),/setInterval\([^)]*mouse|getDisplayMedia|screenshot\(/);
+});
+
+test('a staff notice saved as one block shows each heading on its own line',async()=>{
+ const {noticeText}=await import('../staff-attendance-prompt.mjs');
+ assert.equal(noticeText('What is recorded: your day. Why: to plan. Who sees it: you. That is why: no more.'),'What is recorded: your day.\n\nWhy: to plan.\n\nWho sees it: you. That is why: no more.');
+ assert.equal(noticeText('Why: a\nWho sees it: b Why: c'),'Why: a\nWho sees it: b Why: c');assert.equal(noticeText(null),'');
+ const {text}=await import('../supabase/functions/staff-workspace-v12/validation.mjs');assert.equal(text('Why: a\n\nWho sees it: b',6000),'Why: a\n\nWho sees it: b','line breaks are kept when a notice is published');
 });

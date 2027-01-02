@@ -4,7 +4,7 @@ import {explainTag,listTimings} from './workspace-read-profile.mjs';
 import {invoicePdf,invoiceTotals,receiptPdf,statementPdf,executiveFileName} from './invoice-pdf.mjs';
 import {XLSX,heldRows,invoiceFacts,reportFilters,workbook} from './billing-reports.ts';
 import {invoicePreviousOutstanding,invoicePaymentSummary} from './invoice-payment-summary.mjs';
-import {automaticBreakMinutes,lateClockIn} from './attendance-rules.mjs';
+import {automaticBreakMinutes,lateNow,workDates} from './attendance-rules.mjs';
 import {fail,text,uuid,choice,date,revision} from './validation.mjs';
 import {taxTypes} from './tax-registry.mjs';
 import {number,amount,day,range,safeUrl,rateParameters,invoiceLines,FIRM_VAT_RATE,VAT_POLICY,busySeason,weekdays,round,recurringFeePeriods,servicePeriod,serviceNarration,formatDay,creditNoteLines,CREDIT_REASONS,correctNarration,addMonthsAnchored,PAYMENT_METHODS} from './suite-rules.mjs';
@@ -674,10 +674,10 @@ export async function suiteAction(tx:any,a:any,p:any):Promise<any>{
   return {ok:true};
  }
  if(p.action==='leave_request'){
-  const [from,to]=range(p.starts_on,p.ends_on),days=weekdays(from,to);if(!days.length)fail(400,'The request contains no working days.');
+  const [from,to]=range(p.starts_on,p.ends_on),days=await workDates(tx,a.staff_id,from,to);if(!days.length)fail(400,'The request contains no working days.');
   await tx`select pg_advisory_xact_lock(hashtextextended(${a.staff_id+':attendance'},0))`;
   if((await tx`select leave_id from erp_private.leave_requests where staff_id=${a.staff_id} and status in ('Pending','Approved') and starts_on<=${to} and ends_on>=${from}`).length)fail(400,'A leave request already overlaps these dates.');
-  return one(await tx`insert into erp_private.leave_requests(staff_id,leave_type,starts_on,ends_on,working_days,reason,busy_season) values(${a.staff_id},${choice(p.leave_type,['Annual','Sick','Study','Maternity / Paternity'])},${from},${to},${days.length},${text(p.reason,1000)},${busySeason(from,to)}) returning leave_id`);
+  return one(await tx`insert into erp_private.leave_requests(staff_id,leave_type,starts_on,ends_on,working_days,reason,busy_season) values(${a.staff_id},${choice(p.leave_type,['Annual','Sick','Study','Maternity / Paternity','Unpaid'])},${from},${to},${days.length},${text(p.reason,1000)},${busySeason(from,to)}) returning leave_id`);
  }
  if(p.action==='leave_review'){
   leader(a);const l=one(await tx`select * from erp_private.leave_requests where leave_id=${uuid(p.leave_id)} for update`);current(l,p);if(l.staff_id===a.staff_id)fail(403,'Another authorised reviewer must review your leave.');if(l.status!=='Pending')fail(400,'Only pending requests can be reviewed.');if(l.busy_season)partner(a);
@@ -686,14 +686,14 @@ export async function suiteAction(tx:any,a:any,p:any):Promise<any>{
    if((await tx`select attendance_id from erp_private.attendance where staff_id=${l.staff_id} and work_date between ${l.starts_on} and ${l.ends_on}`).length)fail(400,'Attendance already exists for these dates. Review it before approving leave.');
    const assignments=await tx`select project_id from erp_private.project_assignments where staff_id=${l.staff_id} and deleted_at is null and start_date<=${l.ends_on} and end_date>=${l.starts_on}`;
    if(assignments.length&&!p.capacity_acknowledged)fail(400,'This leave overlaps scheduled fieldwork. Confirm that cover has been arranged.');
-   for(const d of weekdays(l.starts_on.toISOString().slice(0,10),l.ends_on.toISOString().slice(0,10)))await tx`insert into erp_private.attendance(staff_id,work_date,location,status,leave_id,reason,reviewed_by) values(${l.staff_id},${d},'Leave','On leave',${l.leave_id},${l.leave_type},${a.staff_id})`;
+   for(const d of await workDates(tx,l.staff_id,l.starts_on.toISOString().slice(0,10),l.ends_on.toISOString().slice(0,10)))await tx`insert into erp_private.attendance(staff_id,work_date,location,status,leave_id,reason,reviewed_by) values(${l.staff_id},${d},'Leave','On leave',${l.leave_id},${l.leave_type},${a.staff_id})`;
   }
   await tx`update erp_private.leave_requests set status=${status},reviewed_by=${a.staff_id},review_note=${note} where leave_id=${l.leave_id}`;return {ok:true};
  }
  if(p.action==='clock'){
   await tx`select pg_advisory_xact_lock(hashtextextended(${a.staff_id+':attendance'},0))`;const when=today(),old=(await tx`select * from erp_private.attendance where staff_id=${a.staff_id} and work_date=${when} for update`)[0];
   if(p.operation==='in'){
-   if(old)fail(400,'Attendance or approved leave already exists for today.');const late=lateClockIn();
+   if(old)fail(400,'Attendance or approved leave already exists for today.');const {late}=await lateNow(tx,a.staff_id);
    const added=one(await tx`insert into erp_private.attendance(staff_id,work_date,clock_in,location,status,reason) values(${a.staff_id},${when},now(),${choice(p.location,['Nairobi office','Bungoma office','Kisii office','Client site','Remote'])},${late?'Late':'Present'},${text(p.reason||'',1000,late)}) returning attendance_id,clock_in,clock_out,break_minutes`);
    await tx`update erp_private.staff_presence set manual_status='Auto',break_started_at=null where staff_id=${a.staff_id}`;return added;
   }
@@ -704,10 +704,12 @@ export async function suiteAction(tx:any,a:any,p:any):Promise<any>{
  if(p.action==='attendance_correct'){
   leader(a);const t=one(await tx`select * from erp_private.attendance where attendance_id=${uuid(p.attendance_id)} for update`);current(t,p);if(t.staff_id===a.staff_id)fail(403,'Another Manager must approve your correction.');if(t.status==='On leave')fail(400,'Leave records cannot be changed to working attendance.');
   const out=new Date(p.clock_out);if(!Number.isFinite(out.getTime())||out>new Date()||out<new Date(t.clock_in)||out.getTime()-new Date(t.clock_in).getTime()>24*3600000)fail(400,'Choose a valid clock-out within 24 hours of clock-in.');
-  await tx`update erp_private.attendance set clock_out=${out},reason=${text(p.reason,1000)},reviewed_by=${a.staff_id},review_required=false where attendance_id=${t.attendance_id}`;return {ok:true};
+  // The first entry is kept beside the corrected one (20270530110000_attendance_corrections.sql).
+  await tx`select erp_private.correction_by_manager(${t.attendance_id}::uuid,null::timestamptz,${out.toISOString()}::timestamptz,null::integer,${text(p.reason,1000)})`;return {ok:true};
  }
  if(p.action==='credential_add'){
-  return one(await tx`insert into erp_private.staff_credentials(staff_id,credential_type,description,status,issue_date,expiry_date,cpd_hours,evidence_reference) values(${a.staff_id},${choice(p.credential_type,['CPA paper','ICPAK membership','CPD','Degree','Induction'])},${text(p.description,500)},${choice(p.status,['In progress','Passed','Expired'])},${day(p.issue_date)},${date(p.expiry_date)},${number(p.cpd_hours||0,0,1000)},${text(p.evidence_reference,1000)}) returning credential_id`);
+  const isCpd=p.credential_type==='CPD',cpdKind=isCpd&&p.cpd_kind?choice(p.cpd_kind,['Structured','Unstructured']):null,cpdService=isCpd&&p.cpd_service_code?text(p.cpd_service_code,20):null;
+  return one(await tx`insert into erp_private.staff_credentials(cpd_kind,cpd_service_code,staff_id,credential_type,description,status,issue_date,expiry_date,cpd_hours,evidence_reference) values(${cpdKind},${cpdService},${a.staff_id},${choice(p.credential_type,['CPA paper','ICPAK membership','CPD','Degree','Induction'])},${text(p.description,500)},${choice(p.status,['In progress','Passed','Expired'])},${day(p.issue_date)},${date(p.expiry_date)},${number(p.cpd_hours||0,0,1000)},${text(p.evidence_reference,1000)}) returning credential_id`);
  }
  if(p.action==='credential_verify'){
   leader(a);const c=one(await tx`select * from erp_private.staff_credentials where credential_id=${uuid(p.credential_id)}`);if(c.staff_id===a.staff_id)fail(403,'Another reviewer must verify your credential.');current(c,p);

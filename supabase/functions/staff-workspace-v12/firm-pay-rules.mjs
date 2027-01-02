@@ -55,9 +55,23 @@ export function rateIssues(x){
 export const rateFor=(rates,personId,ym)=>(rates||[]).filter(r=>r.person_id===personId&&r.status==='Approved'&&day(r.effective_from)<=ym+'-01').sort((a,b)=>day(b.effective_from).localeCompare(day(a.effective_from)))[0]||null;
 export const onPayroll=(p,ym)=>day(p.started_on)<=monthEnd(ym)&&(!p.left_on||day(p.left_on)>=ym+'-01');
 
+// What approved time, leave and attendance say about one person in the month. Each is a question for the preparer: no amount is worked out and no pay changes.
+export function timePoints(t){
+ const out=[],n=k=>Number(t[k])||0,h=k=>`${n(k).toFixed(2)} hours`,many=(k,one,more)=>`${n(k)} ${n(k)===1?one:more}`;
+ if(n('unpaid_days'))out.push(`${many('unpaid_days','working day','working days')} of approved unpaid leave. Pay is never reduced automatically: take off the amount, or explain.`);
+ if(n('overtime'))out.push(`${h('overtime')} of approved overtime on ${many('overtime_days','day','days')}. Add the amount under one-off earnings, or explain.`);
+ if(n('time_off'))out.push(`${h('time_off')} of approved overtime to take as time off. Nothing to pay.`);
+ if(n('overtime_waiting'))out.push(`${many('overtime_waiting','overtime request waits','overtime requests wait')} for a decision.`);
+ if(n('overtime_late'))out.push(`${h('overtime_late')} of overtime of an earlier month were approved after that month’s payroll.`);
+ if(n('overtime_undone'))out.push(`${h('overtime_undone')} of overtime of an earlier month were cancelled after that month’s payroll.`);
+ if(n('weeks_open'))out.push(`${many('weeks_open','weekly timesheet is','weekly timesheets are')} not approved${n('weeks_reopened')?`, ${n('weeks_reopened')} of them reopened after approval`:''}.`);
+ if(n('days_to_settle'))out.push(`${many('days_to_settle','attendance day waits','attendance days wait')} for a correction or a decision.`);
+ if(n('days_missing'))out.push(`${many('days_missing','working day has','working days have')} no attendance and no leave. This is not a reason to reduce pay: ask the Manager first.`);
+ return out;
+}
 // The month: one line for each person, what stops it, and what the checker must look at.
 // inputs: {[person_id]:{earnings:[{name,amount}],deductions:[{name,amount}],unpaid,unpaid_reason,note}}. before: the lines of the last approved month.
-export function buildRun({month,people=[],rates=[],inputs={},rules,missingRules=[],leave=[],before=null}){
+export function buildRun({month,people=[],rates=[],inputs={},rules,missingRules=[],leave=[],time=[],before=null}){
  const issues=[...missingRules],warnings=[],lines=[],start=month+'-01',end=monthEnd(month),old=new Map((before||[]).map(l=>[l.person_id,l]));
  const active=people.filter(p=>onPayroll(p,month)).sort((a,b)=>(a.surname+a.other_names).localeCompare(b.surname+b.other_names));
  if(!active.length)issues.push('Nobody is on the payroll in this month.');
@@ -74,7 +88,8 @@ export function buildRun({month,people=[],rates=[],inputs={},rules,missingRules=
   if(!(gross>0)){bad('gross pay must be above zero.');continue;}
   const joined=day(p.started_on)>start,left=p.left_on&&day(p.left_on)<end;
   if((joined||left)&&!unpaid)look(`${joined?'started on '+day(p.started_on):'left on '+day(p.left_on)} and is paid for the whole month. Pay is never reduced automatically: take off the days not worked, or explain.`);
-  for(const l of leave.filter(l=>l.staff_id&&l.staff_id===p.staff_id))look(`${l.leave_type} leave from ${day(l.starts_on)} to ${day(l.ends_on)}.`);
+  for(const l of leave.filter(l=>l.staff_id&&l.staff_id===p.staff_id&&l.leave_type!=='Unpaid'))look(`${l.leave_type} leave from ${day(l.starts_on)} to ${day(l.ends_on)}.`);
+  const t=p.staff_id&&time.find(t=>t.staff_id===p.staff_id);if(t)for(const m of timePoints(t))look(m);
   if(missingRules.length)continue;
   const reliefs=[rate.other_pension,rate.mortgage_interest,rate.postretirement_medical,rate.insurance_premium].some(v=>Number(v)>0);
   const employee={source_row:row,name:`${clean(p.other_names)} ${clean(p.surname)}`,pin:p.kra_pin,employee_id:p.national_id,employment_type:p.employment_type==='Permanent'?'Permanent':'Contract',resident:p.resident===true,gross:shillings(gross),taxable_benefits:Number(rate.taxable_benefits),

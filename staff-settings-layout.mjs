@@ -16,7 +16,7 @@ export const resolveTab=code=>SETTINGS_TABS.some(t=>t.code===code)?code:OLD_TABS
 
 // Which group each setting sits in, and the hub section that supplies its state badge. A setting nobody placed still shows, under Firm.
 export const CARD_TAB=Object.freeze({
- handlingFirmsCard:'firm',staffNamesCard:'firm',firmSizeCard:'firm',holidaysCard:'firm',goLiveCard:'firm',readinessCard:'firm',jobsCard:'firm',
+ handlingFirmsCard:'firm',staffNamesCard:'firm',firmSizeCard:'firm',holidaysCard:'firm',officeHoursCard:'firm',goLiveCard:'firm',readinessCard:'firm',jobsCard:'firm',
  policiesCard:'policies',clientStatusCard:'policies',incomingRulesCard:'policies',auditRulesCard:'policies',
  chartCard:'accounting',taxRatesCard:'accounting',annualDueCard:'accounting',deadlineCard:'accounting',kraChecksCard:'accounting',
  templateLibraryCard:'services',serviceCategoriesCard:'services',eligibilityCard:'services',exportProfilesCard:'services',
@@ -26,7 +26,7 @@ export const CARD_TAB=Object.freeze({
 export const tabForCard=id=>CARD_TAB[id]||'firm';
 export const CARD_HUB_KEY=Object.freeze({policiesCard:'approve_policies',incomingRulesCard:'incoming_review',chartCard:'approve_chart',taxRatesCard:'approve_tax_rates',annualDueCard:'annual_due_rules',deadlineCard:'deadline_windows',kraChecksCard:'kra_checks'});
 // Settings that open as a page inside Settings. The others open their own window.
-export const PAGE_TITLES=Object.freeze({handlingFirmsCard:'Handling firms',staffNamesCard:'Staff names and categories',holidaysCard:'Public holidays',readinessCard:'Settings readiness',jobsCard:'Scheduled jobs',policiesCard:'Partner policies',clientStatusCard:'What “Healthy” means',auditRulesCard:'Audit file rules',taxRatesCard:'Tax rates and rules',billingSettingsCard:'Invoices, payment details and accounts',staffRatesCard:'Staff cost and billing rates'});
+export const PAGE_TITLES=Object.freeze({handlingFirmsCard:'Handling firms',staffNamesCard:'Staff names and categories',holidaysCard:'Public holidays',officeHoursCard:'Working hours by office',readinessCard:'Settings readiness',jobsCard:'Scheduled jobs',policiesCard:'Partner policies',clientStatusCard:'What “Healthy” means',auditRulesCard:'Audit file rules',taxRatesCard:'Tax rates and rules',billingSettingsCard:'Invoices, payment details and accounts',staffRatesCard:'Staff cost and billing rates'});
 
 // Kept on the screen where the work is done. The search in Settings points to each one.
 const LEAD=['PARTNER','MANAGER'];
@@ -101,7 +101,7 @@ export const RIGHTS_ROWS=Object.freeze([
   {what:'Grant additional rights, name Tax Leads',who:[Y,N,N,N,N]},
   {what:'Approve and finalize an audit file, EQR clearance, archive a completed file',who:[Y,N,N,N,N]},
   {what:'Confirm a regulatory calendar rule, verify a legal reference, withdraw a confirmed rule',who:[Y,N,N,N,N]},
-  {what:'Sign off a policy, set the go-live date, manage the holiday calendar',who:[Y,N,N,N,N]},
+  {what:'Sign off a policy, set the go-live date, manage the holiday calendar and working hours',who:[Y,N,N,N,N]},
   {what:'Approve enhanced due diligence; reopen a confirmed summary; open a late change',who:[Y,N,N,N,N]},
   {what:'Decide which client services are billed; see Partner time',who:[Y,N,N,N,N]}]},
  {group:'Tax rules',rows:[

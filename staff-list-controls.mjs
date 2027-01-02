@@ -6,7 +6,7 @@ export const SIZES=[25,50,100];
 // views: [code, label]. `main` is how many are buttons; the rest sit under "More views".
 const NEW_OLD=[['newest','Newest first'],['oldest','Oldest first']],AMOUNT=['amount','Largest amount'],CLIENT=['client','Client A to Z'];
 export const LISTS=Object.freeze({
- invoices:{main:9,source:true,billing:true,basis:true,sorts:[...NEW_OLD,['due','Earliest due date'],['balance','Largest balance'],['total','Largest total'],CLIENT],
+ invoices:{main:6,source:true,billing:true,basis:true,sorts:[...NEW_OLD,['due','Earliest due date'],['balance','Largest balance'],['total','Largest total'],CLIENT],
   views:[['all','All'],['outstanding','Outstanding'],['overdue','Overdue'],['unpaid','Unpaid'],['part_paid','Part paid'],['paid','Paid'],['draft','Draft'],['pending','Pending approval'],['recurring','Recurring'],['not_due','Not yet due'],['no_due_date','No due date'],['part_credited','Part credited'],['fully_credited','Fully credited'],['cancelled','Cancelled']]},
  credit_notes:{main:5,source:true,sorts:[...NEW_OLD,AMOUNT,CLIENT],views:[['all','All'],['draft','Draft'],['submitted','Pending approval'],['issued','Issued'],['void','Cancelled']]},
  receipts:{main:3,source:true,sorts:[...NEW_OLD,AMOUNT,CLIENT],views:[['all','All'],['received','Received'],['reversed','Reversed']]},
@@ -55,11 +55,14 @@ export function writePrefs(storage,staff,list,change){
 }
 const pick=(name,label,options,value,esc)=>`<label>${esc(label)}<select data-list-filter="${name}">${options.map(x=>Array.isArray(x)?x:[x,x]).map(([v,t])=>`<option value="${esc(v)}"${String(v)===String(value)?' selected':''}>${esc(t)}</option>`).join('')}</select></label>`;
 const number=n=>Number(n||0).toLocaleString('en-KE');
+// How many views are buttons. The rest sit in one "More views" choice, so the views stay on one line. One view alone is never worth a choice of its own.
+export const MAIN_VIEWS=5;
+const buttonCount=(views,main=MAIN_VIEWS)=>views.length-main<2?views.length:main;
 // counts is null while the list is being read, so a number on screen is never a guess and never a false zero.
 export function quickViews(list,f,counts,esc=plain){
  // A count of null means this person may not see what the view depends on, so the view is left out.
- const {main}=LISTS[list],views=LISTS[list].views.filter(v=>!counts||counts[v[0]]!==null);if(views.length<2)return '';
- const text=([code,label])=>counts?`${label} (${number(counts[code])})`:label,rest=views.slice(main);
+ const views=LISTS[list].views.filter(v=>!counts||counts[v[0]]!==null);if(views.length<2)return '';
+ const text=([code,label])=>counts?`${label} (${number(counts[code])})`:label,main=buttonCount(views,LISTS[list].main),rest=views.slice(main);
  return `<div class="list-views" role="group" aria-label="Quick views">${views.slice(0,main).map(v=>`<button type="button" data-suite="list-view" data-id="${v[0]}" aria-pressed="${v[0]===f.view}">${esc(text(v))}</button>`).join('')}`
   +(rest.length?`<label><span class="sr-only">More views</span><select data-list-filter="view"${rest.some(v=>v[0]===f.view)?' class="on"':''}><option value="">More views</option>${rest.map(v=>`<option value="${v[0]}"${v[0]===f.view?' selected':''}>${esc(text(v))}</option>`).join('')}</select></label>`:'')+'</div>';
 }
@@ -90,8 +93,8 @@ export function showColumns(heads,rows,hidden){
 // `filters` are the list's own fields that a saved view and the address may hold. Search words are never kept.
 const CLIENT_LAST=['client','Client A to Z'];
 export const WORK_LISTS=Object.freeze({
- projects:{what:'projects',start:{view:'current',sort:'client',size:25},filters:['firm_id','service','year','staff_id'],
-  views:[['current','Active and Draft'],['active','Active'],['draft','Draft'],['overdue','Overdue work'],['unassigned','Work nobody holds'],['hold','On hold'],['closed','Closed'],['running','Recurring tasks on'],['paused','Recurring tasks paused'],['schedule_ended','Schedule ended'],['no_schedule','No schedule'],['all','All']],
+ projects:{what:'projects',start:{view:'current',sort:'client',size:25},filters:['firm_id','work','service','year','staff_id'],
+  views:[['current','Active and Draft'],['active','Active'],['draft','Draft'],['overdue','Overdue work'],['all','All'],['unassigned','Work nobody holds'],['hold','On hold'],['closed','Closed'],['running','Recurring tasks on'],['paused','Recurring tasks paused'],['schedule_ended','Schedule ended'],['no_schedule','No schedule']],
   sorts:[CLIENT_LAST,['due','Next due first'],['overdue','Most overdue tasks'],['newest','Newest project']]},
  tasks:{what:'tasks',start:{view:'all',sort:'due',size:50},filters:['firm_id','staff_id','service','period','due_before'],
   views:[['all','All open'],['overdue','Overdue'],['week','Due in 7 days'],['not_started','Not started'],['in_progress','In progress'],['waiting','Waiting on client'],['blocked','Paused or blocked'],['in_review','In review']],
@@ -135,7 +138,7 @@ export const WORK_LISTS=Object.freeze({
  leave:{what:'leave requests',start:{view:'all',sort:'newest',size:25},filters:['staff_id','from','to'],
   views:[['all','All'],['pending','Waiting for a decision'],['approved','Approved'],['coming','Approved, still to come'],['rejected','Rejected'],['cancelled','Cancelled']],sorts:[['newest','Newest first'],['oldest','Oldest first'],['staff','Staff A to Z']]},
  attendance:{what:'days',start:{view:'all',sort:'newest',size:25},filters:['staff_id','from','to'],
-  views:[['all','All'],['open','Not clocked out'],['review','To review'],['late','Late'],['leave','On leave']],sorts:[['newest','Newest first'],['oldest','Oldest first'],['staff','Staff A to Z']]},
+  views:[['all','All'],['present','Present'],['open','Not finished'],['review','To review'],['late','Late'],['leave','On leave'],['remote','Remote'],['site','Client site']],sorts:[['newest','Newest first'],['oldest','Oldest first'],['staff','Staff A to Z']]},
  credentials:{what:'credentials',start:{view:'all',sort:'newest',size:25},filters:['staff_id'],
   views:[['all','All'],['verify','Waiting to be verified'],['expiring','Expires in 60 days'],['expired','Expired'],['progress','In progress']],sorts:[['newest','Newest first'],['expiry','Earliest expiry'],['staff','Staff A to Z']]},
  roster:{what:'assignments',start:{view:'all',sort:'newest',size:25},filters:['staff_id','from','to'],
@@ -158,6 +161,12 @@ export const WORK_LISTS=Object.freeze({
   views:[['all','All waiting'],['received','Received'],['needs_review','Needs a closer look'],['no_client','Client not known'],['kyc','Identity or KYC'],['duplicate','Possible duplicate'],['old','Waiting more than 3 days']],sorts:[['newest','Newest first'],['oldest','Oldest first'],CLIENT_LAST,['sender','Sender A to Z']]},
  filed:{what:'files',start:{view:'all',sort:'newest',size:50},filters:[],
   views:[['all','All'],['accepted','Accepted and linked'],['archived','Archived'],['retention','Past retention']],sorts:[['newest','Newest first'],['oldest','Oldest first'],CLIENT_LAST,['sender','Sender A to Z']]},
+ documents:{what:'documents',start:{view:'all',sort:'newest',size:25},filters:['kind','type','year','month'],
+  views:[['all','All'],['mine','Added by me'],['recent','Added in the last 7 days'],['none','Type not recorded'],['conflict','More than one version'],['replaced','Replaced by a newer version']],
+  sorts:[['newest','Newest first'],['oldest','Oldest first'],CLIENT_LAST,['name','File A to Z'],['period','Latest period first']]},
+ letters:{what:'letters',start:{view:'all',sort:'newest',size:25},filters:['from','to','client_id','project_id','staff_id','confidentiality','channel'],
+  views:[['all','All letters'],['drafts','Drafts'],['review','Awaiting review'],['signature','Awaiting signed PDF'],['to_issue','Signed, to be issued'],['unsent','Issued, not sent'],['sent','Sent this month'],['waiting','Awaiting a response'],['overdue','Overdue follow-ups'],['failed','Failed or uncertain'],['proof','Proof of delivery missing'],['ack','Delivery not confirmed for a week'],['stalled','Not issued after a week'],['closed','Withdrawn and replaced']],
+  sorts:[['newest','Newest first'],['oldest','Oldest first'],['due','Earliest follow-up'],['client','Recipient A to Z']]},
  payroll:{what:'clients',start:{view:'all',sort:'client',size:25},filters:[],
   views:[['all','All'],['waiting','Month waiting for a check'],['returned','Month returned'],['no_pin','KRA PIN missing'],['p9_review','P9 cards to check'],['p9_open','P9 cards not released']],
   sorts:[CLIENT_LAST,['people','Most people first'],['pins','Most people with no PIN']]},
@@ -179,7 +188,11 @@ export function createListKit({list,signal,esc=plain,document:doc=globalThis.doc
  const saved=()=>{try{const p=JSON.parse(store()?.getItem(id+person()+'-'+list)||'{}');return (Array.isArray(p.saved)?p.saved:[]).filter(x=>x?.name).slice(0,20).map(x=>({name:String(x.name).slice(0,60),filters:cleanWork(list,x.filters)}));}catch{return [];}};
  const keep=all=>{try{store()?.setItem(id+person()+'-'+list,JSON.stringify({saved:all}));}catch{/* The view then lasts until the page closes. */}};
  const now=()=>cleanWork(list,get()),same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
- const views=(counts,hide=[])=>`<div class="list-views" role="group" aria-label="Quick views">${c.views.filter(([k])=>!hide.includes(k)).map(([k,l])=>`<button type="button" data-lk="view" data-list="${list}" data-id="${k}" aria-pressed="${k===get().view}">${esc(counts?`${l} (${number(counts[k])})`:l)}</button>`).join('')}</div>`;
+ const views=(counts,hide=[])=>{
+  const all=c.views.filter(([k])=>!hide.includes(k)),text=([k,l])=>esc(counts?`${l} (${number(counts[k])})`:l),on=get().view,main=buttonCount(all,c.main),rest=all.slice(main);
+  return `<div class="list-views" role="group" aria-label="Quick views">${all.slice(0,main).map(v=>`<button type="button" data-lk="view" data-list="${list}" data-id="${v[0]}" aria-pressed="${v[0]===on}">${text(v)}</button>`).join('')}`
+   +(rest.length?`<label><span class="sr-only">More views</span><select data-lk-pick="view" data-list="${list}"${rest.some(v=>v[0]===on)?' class="on"':''}><option value="">More views</option>${rest.map(v=>`<option value="${v[0]}"${v[0]===on?' selected':''}>${text(v)}</option>`).join('')}</select></label>`:'')+'</div>';
+ };
  const choose=(name,label,options,value)=>`<label>${esc(label)}<select data-lk-pick="${name}" data-list="${list}">${options.map(([v,t])=>`<option value="${esc(v)}"${String(v)===String(value)?' selected':''}>${esc(t)}</option>`).join('')}</select></label>`;
  function tools({sort=true}={}){
   const all=saved(),f=now(),on=all.find(x=>same(x.filters,f))?.name||'',start=cleanWork(list);
@@ -203,12 +216,18 @@ export function createListKit({list,signal,esc=plain,document:doc=globalThis.doc
  doc?.addEventListener('change',e=>{
   const s=e.target.closest?.(`[data-lk-pick][data-list="${list}"]`);if(!s)return;
   if(s.dataset.lkPick==='saved'){const v=saved().find(x=>x.name===s.value);if(v)set({...v.filters});}
+  // "More views" is only a heading: choosing it changes nothing.
+  else if(s.dataset.lkPick==='view'&&!s.value)return;
   else set({[s.dataset.lkPick]:s.dataset.lkPick==='size'?Number(s.value):s.value});
  },signal?{signal}:undefined);
  return {views,tools,pages,exportButton,now,start:()=>cleanWork(list),address:()=>workAddress(list,get())};
 }
 // Choosing a view, a filter or a page draws the list again. Keyboard focus then returns to the control that was used, unless the person has moved on.
-const CONTROLS='.list-views,.list-filters,.list-active,.list-pages,form.filters';
+const CONTROLS='.list-views,.list-filters,.list-active,.list-pages,form.filters,form.wk-filters';
+// In a filter form, choosing from a drop-down applies it at once. Typed words and dates still wait for the button or Enter.
+export function sendOnChoice(doc,form){
+ doc?.addEventListener('change',e=>{if(e.target.tagName!=='SELECT')return;const f=e.target.closest(form);if(f)f.requestSubmit?f.requestSubmit():f.querySelector('button[type=submit]')?.click();});
+}
 const same=x=>[x.tagName,x.name||'',...Object.entries(x.dataset).filter(([,v])=>!/^\d+$/.test(v)).map(e=>e.join('=')),x.tagName==='BUTTON'?x.textContent.replace(/[\d(),]/g,'').trim():''].join('|');
 export function keepFocus(doc){
  let stop=()=>{};

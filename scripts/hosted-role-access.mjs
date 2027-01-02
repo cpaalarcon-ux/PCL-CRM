@@ -1,4 +1,5 @@
 import {checkListViews} from './staging-list-views.mjs';
+import {checkTimeViews,timeRefusals} from './staging-time-views.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
@@ -93,8 +94,19 @@ for(const role of roles){
     if(register.year!==year||!Array.isArray(register.rows)||!register.rows.length||register.totals?.stages?.length!==register.stages.length||register.rows.some(r=>register.stages.some(s=>!r.cells?.[s.key]?.state)))throw Error('Year register response invalid');
     console.log('PASS '+role+': '+action+' read on staging ('+register.rows.length+' clients) in '+(Date.now()-at)+' ms');
    }
+   // The single review list: one read, for everyone who prepares or decides work.
+   if(['PARTNER','MANAGER','SUPERVISOR','ASSISTANT'].includes(role)){
+    const at=Date.now(),list=await post({action:'work_review_list',year:2026,status:'open'},login.access_token,20000);
+    if(!Array.isArray(list.rows)||list.rows.length>list.page||list.total<list.rows.length||!list.labels?.states?.length||list.total!==list.labels.states.slice(0,4).reduce((n,x)=>n+(list.states[x]||0),0))throw Error('Review list response invalid');
+    console.log('PASS '+role+': work_review_list read on staging ('+list.total+' open records) in '+(Date.now()-at)+' ms');
+   }else denied.push({action:'work_review_list',year:2026});
    // Preparing the next year: a preview saves nothing. It is for Managers and Partners.
    if(!['PARTNER','MANAGER'].includes(role))denied.push({action:'work_year_prepare_read',year:2027,client_ids:['00000000-0000-4000-8000-000000000000']});
+   // Working hours, attendance corrections, weekly timesheets, overtime and the time report: reads only.
+   denied.push(...timeRefusals(role));
+   const time=await checkTimeViews(payload=>post(payload,login.access_token,20000),role);
+   if(time.wrong.length){console.error('FAIL '+role+': '+time.wrong.join('; '));throw Error('A time or attendance page does not answer as expected');}
+   console.log('PASS '+role+': '+time.views+' time and attendance reads; middle '+time.middle+' ms, slowest '+time.slowest.join(', '));
    for(const payload of denied){
     const r=await fetch(api,{method:'POST',headers:{'Content-Type':'application/json',apikey:key,Origin:origin,Authorization:'Bearer '+login.access_token,'x-erp-activity-age-ms':'0'},body:JSON.stringify(payload),signal:AbortSignal.timeout(20000)});
     if(![403,404].includes(r.status))throw Error('Restricted read did not fail closed');
@@ -453,9 +465,11 @@ try {
         await page.locator('#sideNav button[data-view="'+view+'"][aria-current="page"]').first().waitFor({timeout:60000});
         await page.locator('#sectionFront').waitFor({timeout:60000});
       };
-      // A list shows only the tabs of its own group. The others are reached from the page of links.
+      // A list shows only the tabs of its own group, and not at all where the left menu already lists them. The others are reached from the page of links.
       const openTab=async(view,tab,button)=>{
-        if(await button.count()){await button.click();return;}
+        if(await button.count()&&await button.isVisible()){await button.click();return;}
+        const side=page.locator('#sideNav a.side-sub[href="#view='+view+'&tab='+encodeURIComponent(tab)+'"]');
+        if(await side.count()&&await side.isVisible()){await side.click();return;}
         await page.locator('[data-front-back]').click();await loadedFront(view);await frontLink(view,tab).click();
       };
       const loaded=async view=>{
@@ -660,7 +674,7 @@ try {
           await loaded('documents');
           if(pageData.document_page.has_more){
             const next=page.waitForResponse(r=>r.ok()&&r.url()===api&&r.request().method()==='POST'&&r.request().postDataJSON()?.action==='workspace_section'&&r.request().postDataJSON()?.section==='document_register'&&r.request().postDataJSON()?.page===1,{timeout:30000});
-            await page.locator('[data-document-page="next"]').click();const nextData=await (await next).json();
+            await page.locator('[data-lk="move"][data-list="documents"]',{hasText:'Next'}).click();const nextData=await (await next).json();
             const firstIds=new Set(pageData.core.documents.map(d=>d.document_id));
             if(nextData.core.documents.some(d=>firstIds.has(d.document_id))||workspaceReads!==started)throw Error('Document page overlap or unrelated workspace reload');
             await loaded('documents');
@@ -719,12 +733,12 @@ try {
         const url=new URL(pageURL);url.searchParams.set('uat_case','direct-'+key);url.hash=new URLSearchParams({[key]:id}).toString();
         await page.goto(url.toString());
         if(selector)await page.locator(selector).waitFor({timeout:60000});
-        else await page.locator('#logout').waitFor({timeout:60000});
+        else await page.locator('#account summary').waitFor({timeout:60000});
         await page.waitForFunction(()=>!document.querySelector('#landingMyWork')&&document.querySelector('#content')?.textContent.trim(),{},{timeout:30000});
         if((await page.locator('#content').textContent()).includes('Workspace unavailable'))throw Error('Scoped record unavailable');
         stage='direct '+key+' link refresh';await page.reload();
         if(selector)await page.locator(selector).waitFor({timeout:60000});
-        else await page.locator('#logout').waitFor({timeout:60000});
+        else await page.locator('#account summary').waitFor({timeout:60000});
         if(await page.locator('#loginForm').isVisible())throw Error('Direct link lost saved session');
         if(key==='project'){
           for(const name of await page.locator('[data-v6="project-tab"]').evaluateAll(nodes=>nodes.map(n=>n.dataset.tab))){if(!name||name==='Tasks')continue;
@@ -845,7 +859,7 @@ try {
         const letters=page.waitForResponse(r=>r.ok()&&r.url()===api&&r.request().method()==='POST'&&r.request().postDataJSON()?.action==='correspondence_list',{timeout:30000});
         await openTab('communications','Letters',page.locator('[data-suite="comms-tab"][data-id="Letters"]'));
         const register=await (await letters).json();if(register.page_size!==25||register.rows.length>25)throw Error('Invalid letters page');
-        await page.locator('[aria-label="Letters pages"]').waitFor({timeout:30000});
+        await page.locator('[data-official-letters] [data-lk-pick="sort"]').waitFor({timeout:30000});
         if(workspaceReads!==callsBefore)throw Error('Communications tabs reloaded the workspace');
         console.log('PASS '+role+': correspondence and support open their own bounded pages.');
       }

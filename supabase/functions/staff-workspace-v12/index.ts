@@ -42,6 +42,9 @@ import {reviewQueueAction} from './review-queue.ts';
 import {handoverAction} from './handover-actions.ts';
 import {teamAction} from './team-actions.ts';
 import {holidayAction} from './holiday-actions.ts';
+import {officeHoursAction} from './office-hours-actions.ts';
+import {timeWeekAction} from './time-weeks.ts';
+import {attendanceCorrectionAction} from './attendance-corrections.ts';
 import {workloadAction} from './workload-actions.ts';
 import {teamQueueAction} from './team-queue-actions.ts';
 import {workAction} from './work-actions.ts';
@@ -99,6 +102,7 @@ import {workbookAction} from './workbook-actions.ts';
 import {importControlAction} from './import-control-actions.ts';
 import {exceptionRegisterAction} from './exception-register-actions.ts';
 import {today,suiteRead,suiteAction,setPdfLib,nextNumber} from './suite-actions.ts';
+import {reviewListAction} from './review-list-actions.ts';
 import {yearControlAction} from './year-control-actions.ts';
 import {yearPrepareAction} from './year-prepare-actions.ts';
 import {lettersAction,uploadLetterFile,letterUploadAction,verifyLetter,deliverLetter,openLetterLink} from './letters-actions.ts';
@@ -678,7 +682,15 @@ async function upload(req:Request,id:any){
   return {ok:true,document_id:doc};
  });}catch(e){if(uploaded)await admin.storage.from(BUCKET).remove([key]);throw e;}
 }
+// A refused attempt is kept in its own step, because the refused request itself is undone. Keeping it never changes the answer the person gets.
 async function download(id:any,p:any){
+ try{return await openDocument(id,p);}
+ catch(e:any){
+  if(e?.status===403)try{const doc=uuid(p.document_id);await scoped(id,(tx,a)=>tx`insert into erp_private.document_access_refusals(document_id,staff_id,reason) values(${doc},${a.staff_id},${String(e.message||'Refused').slice(0,300)})`);}catch{/* the refusal itself stands */}
+  throw e;
+ }
+}
+async function openDocument(id:any,p:any){
  return await scoped(id,async(tx,a)=>{
   await requireStaffArea(tx,a,'documents');
   await requireActionRight(tx,a,p);
@@ -1010,7 +1022,7 @@ async function action(id:any,p:any){
     return {...context,suite:sectionSuitePayload(section,safe.suite)};
    }
    if(section==='document_register'&&p.page!==undefined){
-    const page=p.page,kind=p.kind??'Evidence',firmId=p.firm_id==null?null:uuid(p.firm_id),query=p.query??'';
+    const look=workList('documents',p,'all',25),page=look.out?0:p.page,kind=p.kind??'Evidence',firmId=p.firm_id==null?null:uuid(p.firm_id),query=p.query??'';
     const client=p.client_id==null?null:uuid(p.client_id),project=p.project_id==null?null:uuid(p.project_id);
     if(!Number.isInteger(page)||page<0||page>10000||!['Evidence','Import Sources','Archived sources'].includes(kind)||
      typeof query!=='string'||query.length>150||client&&project)fail(400,'Invalid document page, category or search.');
@@ -1018,9 +1030,10 @@ async function action(id:any,p:any){
     const wanted=p.index??null,index=wanted&&{type:wanted.type||null,month:wanted.month||null,state:wanted.state||null};
     if(index&&(typeof wanted!=='object'||index.type&&!DOC_TYPES.includes(index.type)||index.month&&!/^20\d\d(-(0[1-9]|1[0-2]))?$/.test(index.month)||index.state&&!['none','conflict'].includes(index.state)))fail(400,'Invalid document type or period.');
     const m=index?.month,span=m?m.length===4?[m+'-01-01',m+'-12-31']:[m+'-01',new Date(Date.UTC(+m.slice(0,4),+m.slice(5),0)).toISOString().slice(0,10)]:[null,null];
-    if(firmId&&!access.firm_ids.includes(firmId))deny();
-    const result=await measureWorkspaceRead(a.category_code,'document_page',()=>readWorkspaceDocumentPage(tx,a,areas,off,page,kind,firmId,null,{query,client,project,index:index&&{type:index.type,from:span[0],to:span[1],state:index.state}}));
-    return {...context,core:{documents:result.documents},document_page:{page,page_size:25,kind,firm_id:firmId,client_id:client,project_id:project,query,index,total:result.total,has_more:result.has_more}};
+    if(firmId&&!access.firm_ids.includes(firmId)||look.out&&!['PARTNER','MANAGER'].includes(a.category_code))deny();
+    const result=await measureWorkspaceRead(a.category_code,'document_page',()=>readWorkspaceDocumentPage(tx,a,areas,off,page,kind,firmId,null,{view:look.view,sort:look.sort,size:look.size,query,client,project,index:index&&{type:index.type,from:span[0],to:span[1],state:index.state}}));
+    if(look.out)return {...context,file:await (await import('./people-export.ts')).documentFile(tx,a,result.documents,['List: '+kind,'View: '+look.view,index?.type?'Type: '+index.type:'',m?'Period: '+m:'',query?'Search: '+query:''])};
+    return {...context,core:{documents:result.documents},document_page:{page,page_size:look.size,view:look.view,sort:look.sort,view_counts:result.view_counts??null,kind,firm_id:firmId,client_id:client,project_id:project,query,index,total:result.total,has_more:result.has_more}};
    }
    if(Object.hasOwn(CORE_DATA,section)){
     const core=await measureWorkspaceRead(a.category_code,section,()=>readWorkspaceCoreSection(tx,section,areas,off,null,a));
@@ -1254,6 +1267,9 @@ async function action(id:any,p:any){
   }
   const docRequest=await documentRequestAction(tx,a,p);if(docRequest!==undefined)return docRequest;
   const holidays=await holidayAction(tx,a,p);if(holidays!==undefined)return holidays;
+  const officeHours=await officeHoursAction(tx,a,p);if(officeHours!==undefined)return officeHours;
+  const corrections=await attendanceCorrectionAction(tx,a,p);if(corrections!==undefined)return corrections;
+  const weeks=await timeWeekAction(tx,a,p);if(weeks!==undefined)return weeks;
   const metrics=await metricsAction(tx,a,p);if(metrics!==undefined)return metrics;
   const escalation=await escalationAction(tx,a,p);if(escalation!==undefined)return escalation;
   const autoMap=await autoMapAction(tx,a,p);if(autoMap!==undefined)return autoMap;
@@ -1272,6 +1288,7 @@ async function action(id:any,p:any){
   const formDraft=await formDraftAction(tx,a,p);if(formDraft!==undefined)return formDraft;
   const importControl=await importControlAction(tx,a,p,admin.storage.from(BUCKET));if(importControl!==undefined)return importControl;
   const exceptionRegister=await exceptionRegisterAction(tx,a,p);if(exceptionRegister!==undefined)return exceptionRegister;
+  const reviewList=await reviewListAction(tx,a,p,p.action==='work_review_list'?await loadActorRights():[]);if(reviewList!==undefined)return reviewList;
   const yearControl=await yearControlAction(tx,a,p);if(yearControl!==undefined)return yearControl;
   const yearPrepare=await yearPrepareAction(tx,a,p);if(yearPrepare!==undefined)return yearPrepare;
   const accounting=await accountingAction(tx,a,p);if(accounting!==undefined)return accounting;
