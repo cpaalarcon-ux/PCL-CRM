@@ -1,7 +1,7 @@
 // Post-filing VAT reconciliation, part 1 (27 Dec 2026): compares what was filed, what KRA shows later and what Nexus holds, and says what each difference needs.
 // Pure rules: nothing here reads or writes the database, files a return or changes a register. Every result is a recommendation for a person to check.
 // An invoice is the supplier or customer PIN, the invoice number and the VAT category together, the same key as the weekly eTIMS update: one invoice can hold a taxed and an untaxed line.
-import {purchaseReference} from './purchase-upload.mjs';
+import {importEntry,importWithoutPin,purchaseReference} from './purchase-upload.mjs';
 import {RATE_OF,SALES_SECTIONS,PURCHASE_SECTIONS,SECTION_OF_SALES} from './kra-csv-rules.mjs';
 const clean=v=>String(v??'').trim(),up=v=>clean(v).toUpperCase(),PIN=/^[A-Z]\d{9}[A-Z]$/;
 const cents=v=>Math.round(Number(v||0)*100),kes=c=>c/100;
@@ -119,6 +119,9 @@ export function salesFindings({month,lines,filed,books=null,sectionsSeen=[]}){
 export function purchaseFindings({month,lines,claims,books,historyFor,ruleFor,today,clientPin='',sectionsSeen=[],recorded=[]}){
  const out=[],matched={lines:0,late:0,keys:[]},none={lines:0};
  const notes=new Map();for(const l of lines)if((l.document_type==='Credit note'||l.net<0)&&l.original_invoice&&!claims.has(l.key)){const k=`${up(l.party_pin)}|${up(purchaseReference(l.original_invoice))}|${l.vat_category}`;notes.set(k,(notes.get(k)||0)+Math.abs(l.vat));}
+ // An import from a supplier without a KRA PIN is known by its customs entry number: KRA may list it under another invoice number than the register.
+ const byEntry=new Map();for(const list of books.values())for(const r of list)if(importEntry(r))byEntry.set(importEntry(r),[...(byEntry.get(importEntry(r))||[]),r]);
+ const entries=new Set(lines.filter(importWithoutPin).map(importEntry));
  const seen=new Set(),listed=new Set(lines.map(l=>l.key)),byNumber=new Map();
  for(const [k,list] of claims){const [pin,number,category]=k.split('|');byNumber.set(number,[...(byNumber.get(number)||[]),{k,pin,category,list}]);}
  // A claim of the same invoice number under another VAT category, or without a valid PIN, may be this invoice. It is never offered as a second claim.
@@ -134,15 +137,16 @@ export function purchaseFindings({month,lines,claims,books,historyFor,ruleFor,to
    add('P07',{outcome:was>0?'Reverse a claim':'Check the evidence',severity:was>0?'High':'Medium',inferred:orig.some(c=>!c.confirmed),reversal:kes(back),action:was>0?`The original invoice ${l.original_invoice} was claimed in ${orig.map(c=>c.month).join(', ')}. Reduce input VAT in the return of the month the credit note was received.`:`No claim of the original invoice${l.original_invoice?` ${l.original_invoice}`:''} is on record. KRA still expects the credit note on the return. ${l.original_invoice?'It is already taken off the amount left to claim.':'Find the original invoice.'}`});continue;}
   if(claimed>l.vat+SAME){add('P02',{amend_month:past.at(-1).month,outcome:l.repeated?'Check the evidence':'Reverse a claim',severity:'High',inferred:unsure||!!l.repeated,reversal:kes(claimed-l.vat),action:`Claimed in ${where}, which is more than the VAT on the invoice. Review an amended return for the extra amount.`});continue;}
   if(claimed>0&&claimed>=l.vat-SAME){matched.lines++;settle();continue;}
-  if(!PIN.test(up(l.party_pin))||clientPin&&up(l.party_pin)===up(clientPin)){add('P04',{outcome:'On hold',at_risk:kes(l.vat-claimed),action:'The supplier PIN is missing, not valid or is the client\'s own PIN. Ask the supplier for a credit note and a correct invoice. Do not claim it.'});continue;}
+  const foreign=importWithoutPin(l);
+  if(!PIN.test(up(l.party_pin))&&!foreign||clientPin&&up(l.party_pin)===up(clientPin)){add('P04',{outcome:'On hold',at_risk:kes(l.vat-claimed),action:'The supplier PIN is missing, not valid or is the client\'s own PIN. Ask the supplier for a credit note and a correct invoice. Do not claim it.'});continue;}
   const dates=claimDates(l.invoice_date,ruleFor(l.invoice_date)),days=dates?daysBetween(today,dates.checkpoint):null,timing=dates?{limit:dates.limit,checkpoint:dates.checkpoint,days_left:days}:{};
-  const record=books.get(looseKey(l))||[],mine=record.find(r=>r.vat_category===l.vat_category)||record[0];
+  const record=books.get(looseKey(l))||(foreign?byEntry.get(importEntry(l)):null)||[],mine=record.find(r=>r.vat_category===l.vat_category)||record[0];
   const excluded=mine?.decision==='Excluded',share=mine?.decision==='Eligible'?Number(mine.deductible_percentage??100):100;
   const eligible=Math.round((l.vat-(notes.get(l.key)||0))*share/100),left=Math.max(0,eligible-claimed),part=claimed>0?` ${kes(claimed).toFixed(2)} was already claimed in ${where}.`:'';
   if(excluded||mine?.decision==='Eligible'&&share===0){add('P05',{outcome:'On hold',severity:'Low',...timing,action:'The reviewer excluded this purchase from input VAT. No claim. Keep the invoice.'});continue;}
   if(left<=SAME){matched.lines++;settle();continue;}
   if(dates&&today>dates.limit){add('P06',{outcome:'Expired',severity:'High',at_risk:kes(left),...timing,action:`The ordinary limit passed on ${dates.limit}. No routine claim. Keep the invoice; the Tax Lead decides whether anything else is possible. Never change the invoice date.${part}`});continue;}
-  if(!mine){add('P03',{outcome:'On hold',at_risk:kes(left),...timing,action:`KRA shows this invoice but Nexus does not. Get the supplier invoice and confirm that it is this client's business purchase, then record it.${part}`});continue;}
+  if(!mine){add('P03',{outcome:'On hold',at_risk:kes(left),...timing,action:`${foreign?'KRA shows this import but Nexus does not. Get the customs entry, the proof that the VAT was paid and the supplier invoice, confirm that it is this client\'s business purchase, then record it.':'KRA shows this invoice but Nexus does not. Get the supplier invoice and confirm that it is this client\'s business purchase, then record it.'}${part}`});continue;}
   if(mine.decision!=='Eligible'){add('P03',{outcome:'On hold',at_risk:kes(left),...timing,action:`The purchase is recorded but its VAT is not yet reviewed as eligible.${part}`});continue;}
   const like=claimed>0?[]:similar(l);
   if(like.length){add('P02',{outcome:'Check the evidence',severity:'High',inferred:true,at_risk:kes(left),...timing,action:`The same invoice number was claimed in ${like.flatMap(c=>c.list.map(x=>`${x.month} as ${c.category}${PIN.test(c.pin)?'':' without a valid PIN'}`)).join(', ')}. Check whether it is this invoice before anything is claimed.`});continue;}
@@ -157,9 +161,9 @@ export function purchaseFindings({month,lines,claims,books,historyFor,ruleFor,to
    action:`${unconfirmed?'A return behind this result is not confirmed yet. Confirm it, then claim':'Claim'} in the ${history.next} return, once.${shared}${part}`});
  }
  for(const r of recorded){
-  if(seen.has(looseKey(r))||!VAT_CATEGORIES.includes(r.vat_category)||!sectionsSeen.includes(r.vat_category==='16%'?'F':'G')||cents(r.vat)<=0)continue;
+  if(seen.has(looseKey(r))||importWithoutPin(r)&&entries.has(importEntry(r))||!VAT_CATEGORIES.includes(r.vat_category)||!sectionsSeen.includes(r.vat_category==='16%'?'F':'G')||cents(r.vat)<=0)continue;
   const l={...r,key:lineKey(r),net:cents(r.net),vat:cents(r.vat)},past=claims.get(l.key)||[],was=sumClaims(past);
-  out.push(finding('P03',l,{month,outcome:was>0?'Check the evidence':'On hold',severity:was>0?'High':'Medium',at_risk:kes(l.vat),action:was>0?`Claimed in ${past.map(c=>c.month).join(', ')}, but the KRA files do not show the invoice. Get proof that it was sent to KRA.`:'In Nexus but not in the KRA files. Ask the supplier to send it to KRA before it is claimed.'}));}
+  out.push(finding('P03',l,{month,outcome:was>0?'Check the evidence':'On hold',severity:was>0?'High':'Medium',at_risk:kes(l.vat),action:was>0?`Claimed in ${past.map(c=>c.month).join(', ')}, but the KRA files do not show the invoice. Get proof that it was sent to KRA.`:importWithoutPin(r)?'In Nexus but not in the KRA files. Check the customs entry number against the customs documents and the proof that the VAT was paid before it is claimed.':'In Nexus but not in the KRA files. Ask the supplier to send it to KRA before it is claimed.'}));}
  return {findings:out,matched,none};
 }
 // Claims of the same invoice in more than one month where no KRA file covers the invoice, so the total cannot be compared with the invoice itself.

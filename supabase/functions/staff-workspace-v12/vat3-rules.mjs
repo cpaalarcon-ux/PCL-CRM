@@ -2,6 +2,7 @@
 // Column order references the KRA VAT annex for internal reconciliations only. Nexus does not
 // generate a filing-ready KRA workbook or execute, validate or submit an official return.
 import {claimCents} from './vat-apportionment-rules.mjs';
+import {importEntry} from './purchase-upload.mjs';
 const cents=v=>Math.round((Number(v)||0)*100),kes=c=>Math.round(c)/100;
 const dateText=v=>String(v||'').slice(0,10);
 const PURCHASE=['Purchases','Expenditure','Non-eTIMS'];
@@ -22,7 +23,7 @@ export const SALES_SCHEDULES=[['B','Standard','Sales at 16%'],['C','Reduced 8%',
 export const PURCHASE_SCHEDULES=[['F','Standard','Purchases at 16%'],['G','Reduced 8%','Purchases at 8%'],['H','Zero-rated','Zero-rated purchases'],['I','Exempt','Exempt purchases']];
 export const OUTSIDE_SCOPE_SHEET='Outside scope (not on VAT3)';
 const salesHead=['PIN of purchaser','Name of purchaser','Invoice date','Invoice number','Description','Taxable value (KES)','Amount of VAT (KES)','VAT rule'];
-const purchaseHead=['PIN of supplier','Name of supplier','Invoice date','Invoice number','Description','Taxable value (KES)','Input VAT in source (KES)','Deductible %','Input VAT for VAT3 (KES)','VAT rule','Used for','Claimed after apportionment (KES)'];
+const purchaseHead=['PIN of supplier','Name of supplier','Invoice date','Invoice number','Description','Taxable value (KES)','Input VAT in source (KES)','Deductible %','Input VAT for VAT3 (KES)','VAT rule','Used for','Claimed after apportionment (KES)','Customs entry number'];
 // Column 8 is what goes in the KRA VAT3 purchase sections: VAT x deductible %, before apportionment, because the official workbook
 // works out section F VAT from the taxable value and apportions in section O (lines 16 and 17). Column 11 is the row's claim in the ledger.
 const USED_FOR={Taxable:'Taxable supplies',Exempt:'Exempt supplies',Mixed:'Both (apportioned)'};
@@ -40,15 +41,15 @@ export function vat3Schedules({rows,result,inputs}){
    // apportionment (section 17(6)) and passes it as claimed_vat. Rows from returns locked before apportionment existed have none,
    // and claim the full amount, as they did.
    const pct=Number(r.deductible_percentage??100),full=kes(claimCents(cents(n.vat),pct,'Taxable',null)),claim=r.claimed_vat!=null?kes(cents(r.claimed_vat)):full;
-   purchases.push({treat,full,claim,attribution:r.input_attribution||null,line:[n.party_pin||'',n.party||'',dateText(n.date),n.invoice||n.reference||'',n.description||'',kes(cents(n.amount)),kes(cents(n.vat)),pct,full,r.vat_rate_key||'',USED_FOR[r.input_attribution]||(r.claimed_vat!=null?'Taxable supplies (not confirmed)':''),claim]});
+   purchases.push({treat,full,claim,attribution:r.input_attribution||null,line:[n.party_pin||'',n.party||'',dateText(n.date),n.invoice||n.reference||'',n.description||'',kes(cents(n.amount)),kes(cents(n.vat)),pct,full,r.vat_rate_key||'',USED_FOR[r.input_attribution]||(r.claimed_vat!=null?'Taxable supplies (not confirmed)':''),claim,importEntry(n)]});
   }
  }
  const sheets=[],sum=(list,i)=>kes(list.reduce((s,x)=>s+cents(x.line[i]),0));
- const total=(list,head,vatIdx)=>['','TOTAL','','','',sum(list,5),sum(list,vatIdx),...(head===purchaseHead?['',sum(list,8)]:[]),'',...(head===purchaseHead?['',sum(list,11)]:[])];
+ const total=(list,head,vatIdx)=>['','TOTAL','','','',sum(list,5),sum(list,vatIdx),...(head===purchaseHead?['',sum(list,8)]:[]),'',...(head===purchaseHead?['',sum(list,11),'']:[])];
  for(const [letter,treat,label] of SALES_SCHEDULES){const mine=sales.filter(x=>x.treat===treat);sheets.push([`${letter} ${label}`.slice(0,31),salesHead,[...mine.map(x=>x.line),total(mine,salesHead,6)]]);}
  for(const [letter,treat,label] of PURCHASE_SCHEDULES){const mine=purchases.filter(x=>x.treat===treat);sheets.push([`${letter} ${label}`.slice(0,31),purchaseHead,[...mine.map(x=>x.line),total(mine,purchaseHead,6)]]);}
  const outS=sales.filter(x=>x.treat==='Outside scope'),outP=purchases.filter(x=>x.treat==='Outside scope');
- sheets.push([OUTSIDE_SCOPE_SHEET,['Side',...purchaseHead],[...outS.map(x=>['Sales',...x.line.slice(0,7),'','',x.line[7],'','']),...outP.map(x=>['Purchases',...x.line])]]);
+ sheets.push([OUTSIDE_SCOPE_SHEET,['Side',...purchaseHead],[...outS.map(x=>['Sales',...x.line.slice(0,7),'','',x.line[7],'','','']),...outP.map(x=>['Purchases',...x.line])]]);
  const rc=Number(inputs?.reverse_charge||0),wh=Number(inputs?.withholding_credit||0);
  sheets.push(['J Imported services',['Description','VAT on imported services under reverse charge (KES)'],[[rc?'Reverse charge declared on the case':'None declared',kes(cents(rc))]]]);
  sheets.push(['K Payments',['Note'],[['Payments of VAT made in the period are recorded in the KRA payment workflow (PRN), not in this ERP schedule.']]]);

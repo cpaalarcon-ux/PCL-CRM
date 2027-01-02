@@ -1,6 +1,6 @@
 // Before filing: pure rules for the checks made on one client's year before its income tax return is filed. Nothing here posts, files or changes a record.
 // The expected gross margin is a warning only (Partner, 29 December 2026): it never decides which sales or purchases are filed and never becomes stock or work in progress.
-import {purchaseReference} from './purchase-upload.mjs';
+import {importWithoutPin,purchaseReference} from './purchase-upload.mjs';
 import {fail} from './validation.mjs';
 export const STRICT_FROM=2026;       // KRA notice of 8 June 2026: the allowance for expenses without eTIMS was for 2025 returns only
 export const FULL_MONTH_DAYS=26;     // a six-day working week for a whole month: only a sign to look at the dates
@@ -40,10 +40,10 @@ export function addBack(rows,bases,missing){
   lines.push({row_id:r.row_id,dataset:r.dataset,source_row:r.source_row,date:day(r.normalized?.date),party:String(r.normalized?.party||''),invoice:String(r.normalized?.invoice||''),account_code:r.account_code||null,stock:Number(r.route)===1,amount:amount/100,reason});}
  return {total:total/100,stock_total:lines.filter(l=>l.stock).reduce((n,l)=>n+c(l.amount),0)/100,lines};
 }
-/** Recorded purchase lines of the year that the eTIMS exports do not have. Only months the exports cover are judged. */
+/** Recorded purchase lines of the year that the eTIMS exports do not have. Only months the exports cover are judged. An import from a supplier without a KRA PIN is supported by its customs entry, never by an eTIMS invoice. */
 export function notInExport(rows,exportLines,months){
  const keys=new Set(exportLines.map(l=>JSON.stringify([up(l.pin),up(purchaseReference(l.invoice))]))),covered=new Set(months);
- return rows.filter(r=>['Purchases','Expenditure'].includes(r.dataset)&&covered.has(day(r.normalized?.date).slice(0,7))&&!keys.has(JSON.stringify([up(r.normalized?.party_pin),up(purchaseReference(r.normalized?.invoice))])));
+ return rows.filter(r=>['Purchases','Expenditure'].includes(r.dataset)&&covered.has(day(r.normalized?.date).slice(0,7))&&!importWithoutPin(r.normalized)&&!keys.has(JSON.stringify([up(r.normalized?.party_pin),up(purchaseReference(r.normalized?.invoice))])));
 }
 /** The whole months between two dates that an export file covers. */
 export function coveredMonths(from,to){
