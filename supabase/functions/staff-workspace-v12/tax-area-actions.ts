@@ -14,9 +14,12 @@ import {amountDue,paymentState,PAYMENT_STATES} from './tax-payment-rules.mjs';
 const nairobiToday=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi'}).format(new Date());
 
 export async function clientRecords(tx:any,ids:string[],from:string,to:string){
- const cases=await tx`select tc.case_id,tc.project_id,p.client_id,tc.kind,tc.starts_on,tc.ends_on,tc.status,tc.amendment_no,tc.amends_case_id,tc.amendment_reason,tc.filing_date
-  from erp_private.tax_cases tc join erp_private.projects p on p.project_id=tc.project_id
-  where p.client_id=any(${ids}::uuid[]) and tc.deleted_at is null and erp_private.project_allowed(tc.project_id) and tc.ends_on>=${from}::date and tc.starts_on<=${to}::date`;
+ // The projects this person may open are listed once, and only their returns are read.
+ const cases=await tx`with mine as materialized (select p.project_id,p.client_id from erp_private.projects p
+   where p.client_id=any(${ids}::uuid[]) and p.project_id=any((select erp_private.my_allowed_project_ids())::uuid[]))
+  select tc.case_id,tc.project_id,p.client_id,tc.kind,tc.starts_on,tc.ends_on,tc.status,tc.amendment_no,tc.amends_case_id,tc.amendment_reason,tc.filing_date
+  from erp_private.tax_cases tc join mine p on p.project_id=tc.project_id
+  where tc.project_id=any((select array_agg(project_id) from mine)::uuid[]) and tc.deleted_at is null and tc.ends_on>=${from}::date and tc.starts_on<=${to}::date`;
  // Excise months come from the excise schedules (Draft = draft, Reviewed = approved, linked return task Completed = filed on its completion date).
  // Withdrawn schedules are left out. They read as cases of kind 'Excise duty' so the period list treats them like any monthly return.
  const excise=await tx`select s.schedule_id,s.client_id,s.starts_on,s.ends_on,s.status,s.total_duty,s.rules_status,t.task_id,t.status task_status,t.project_id,
@@ -146,26 +149,25 @@ export async function taxAreaAction(tx:any,a:any,p:any):Promise<any>{
   if(firm&&!(await tx`select erp_private.firm_allowed(${firm}) as allowed`)[0]?.allowed)fail(403,'This firm is not available to your account.');
   // Annual returns due this month can cover a year that ended several months earlier.
   const from=`${Number(month.slice(0,4))-2}-01-01`,to=`${month}-28`;
+  // Who may see which client is worked out once for the whole read. Asking the access rules again for every batch and count was most of the waiting time.
+  const preparer=['SUPERVISOR','ASSISTANT'].includes(a.category_code);
+  const allowed=await tx`select c.client_id,c.company_name,c.kra_pin,c.year_end_month,c.year_end_day,
+    case when ${preparer} then erp_private.tax_obligations_open(c.client_id) else true end open_to_me,
+    (${query}='' or position(lower(${query}) in lower(concat_ws(' ',c.company_name,c.trading_name,c.kra_pin)))>0) matches
+   from erp_private.clients c where c.deleted_at is null
+    and (${firm}::uuid is null or exists(select 1 from erp_private.client_firm_links l where l.client_id=c.client_id and l.firm_id=${firm} and l.deleted_at is null))
+   order by c.company_name,c.client_id`;
+  const readable=allowed.filter((c:any)=>c.open_to_me&&c.matches).map(({open_to_me:_o,matches:_m,...c}:any)=>c);
   async function* loadBatches(){
-   let last:{company_name:string,client_id:string}|null=null;
-   for(;;){
-    const clients=await tx`select c.client_id,c.company_name,c.kra_pin,c.year_end_month,c.year_end_day from erp_private.clients c
-     where c.deleted_at is null and erp_private.client_allowed(c.client_id)
-     and exists(select 1 from erp_private.client_tax_obligations o where o.client_id=c.client_id and o.is_selected)
-     and (${firm}::uuid is null or exists(select 1 from erp_private.client_firm_links l where l.client_id=c.client_id and l.firm_id=${firm} and l.deleted_at is null))
-     and (${query}='' or position(lower(${query}) in lower(concat_ws(' ',c.company_name,c.trading_name,c.kra_pin)))>0)
-     and (${last===null} or (c.company_name,c.client_id)>(${last?.company_name??''},${last?.client_id??null}::uuid))
-     order by c.company_name,c.client_id limit 100`;
-    if(!clients.length)return;
-    const ids=clients.map((c:any)=>c.client_id);
+   for(let at=0;at<readable.length;at+=100){
+    const batch=readable.slice(at,at+100),all=batch.map((c:any)=>c.client_id);
     const obligations=await tx`select client_id,obligation_code,registered,applicable,client_status,effective_from,effective_to,is_selected
-     from erp_private.client_tax_obligations where client_id=any(${ids}::uuid[]) and is_selected`;
+     from erp_private.client_tax_obligations where client_id=any(${all}::uuid[]) and is_selected`;
+    const held=new Set(obligations.map((o:any)=>o.client_id)),clients=batch.filter((c:any)=>held.has(c.client_id)),ids=clients.map((c:any)=>c.client_id);
+    if(!ids.length)continue;
     const ledgers=await tx`select client_id,starts_on,ends_on from erp_private.ledger_periods where client_id=any(${ids}::uuid[])`;
     const r=await clientRecords(tx,ids,from,to);
-    const list=clients.map((c:any)=>({...c,obligations:obligations.filter((o:any)=>o.client_id===c.client_id),ledgerYears:ledgers.filter((l:any)=>l.client_id===c.client_id)}));
-    yield {clients:list,...r};
-    if(clients.length<100)return;
-    last=clients[clients.length-1];
+    yield {clients:clients.map((c:any)=>({...c,obligations:obligations.filter((o:any)=>o.client_id===c.client_id),ledgerYears:ledgers.filter((l:any)=>l.client_id===c.client_id)})),...r};
    }
   }
   if(byReturn){
@@ -173,9 +175,7 @@ export async function taxAreaAction(tx:any,a:any,p:any):Promise<any>{
    const lines=await registerLines(tx,found.lines);
    if(!look.out){
     // Clients left out because part of their tax work is in a project this person is not on, so their returns cannot be shown truthfully.
-    const [out]=['SUPERVISOR','ASSISTANT'].includes(a.category_code)?await tx`select count(*)::int n from erp_private.clients c where c.deleted_at is null and erp_private.client_allowed(c.client_id) and not erp_private.tax_obligations_open(c.client_id)
-     and (${firm}::uuid is null or exists(select 1 from erp_private.client_firm_links l where l.client_id=c.client_id and l.firm_id=${firm} and l.deleted_at is null))`:[{n:0}];
-    return {...found,lines,query,code,left_out:out.n};
+    return {...found,lines,query,code,left_out:allowed.filter((c:any)=>!c.open_to_me).length};
    }
    const {workListFile}=await import('./work-list-export.ts'),who=(x:any)=>x?`${x.full_name}${x.staff_number?` (${x.staff_number})`:''}`:'';
    return {file:await workListFile(tx,a,'taxreg',lines.map((l:any)=>({...l,confirmed:l.due_confirmed?'Confirmed on iTax':'Suggested',preparer:who(l.preparer),reviewer:who(l.reviewer),attention:l.exceptions.join('. ')})),

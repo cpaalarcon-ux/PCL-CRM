@@ -75,6 +75,16 @@ test('on the database: each role sees only the clients they can open, with prepa
  const partner=await as('PARTNER',ask);assert.equal(partner.total,2);assert.equal(partner.lines.find(x=>x.company_name==='Fictional Hidden').preparer,null);
  assert.equal((await as('PARTNER',{...ask,view:'to_file'})).total,1);assert.equal((await as('PARTNER',{...ask,query:'hidden'})).total,1);assert.equal((await as('PARTNER',{...ask,code:'PAYE'})).total,0);
  await assert.rejects(()=>as('PARTNER',{...ask,code:'Nonsense'}));await assert.rejects(()=>as('PARTNER',{...ask,sort:'amount'}));
+ // The firm filter counts left-out clients of that firm only, and a search never changes that count.
+ assert.deepEqual([(await as('ASSISTANT',{...ask,firm_id:F})).left_out,(await as('ASSISTANT',{...ask,query:'nobody'})).left_out],[1,1]);
+ // More clients than one batch holds, most without a return: the last client is still listed once, in order.
+ const Z=id(),zp=id();await db.exec('set session_replication_role=replica');
+ await db.query(`insert into erp_private.clients(client_id,company_name,owner_staff_id) select gen_random_uuid(),'Fictional M'||lpad(n::text,3,'0'),$1 from generate_series(1,130) n`,[M]);
+ await tx`insert into erp_private.clients(client_id,company_name,owner_staff_id) values(${Z},'Fictional Zulu',${M})`;
+ await tx`insert into erp_private.client_tax_profiles(profile_id,client_id,entity_type,residency,regime,obligations,effective_from,effective_to,notes,status,created_by) values(${zp},${Z},'Company','Resident','Standard','{VAT}','2024-01-01','2099-12-31','Fictional','Draft',${M})`;
+ await tx`insert into erp_private.client_tax_obligations(client_id,profile_id,obligation_code,effective_from,effective_to,registered,applicable,client_status) values(${Z},${zp},'VAT','2024-01-01','2099-12-31','YES','YES','ACTIVE')`;
+ await db.exec('set session_replication_role=origin');
+ assert.deepEqual((await as('PARTNER',{...ask,sort:'client'})).lines.map(x=>x.company_name),['Fictional Alpha','Fictional Hidden','Fictional Zulu']);
  const area=await as('MANAGER',{action:'tax_area_read',client_id:C,pane:'Returns',year:2026,page:0,period:'VAT:2026-11-01'});assert.ok(area.groups.flatMap(g=>g.periods).some(p=>p.key==='VAT:2026-11-01'));
  await assert.rejects(()=>as('ASSISTANT',{action:'tax_area_read',client_id:C,pane:'Returns',period:"x'; drop"}),/valid return period/);
 });
