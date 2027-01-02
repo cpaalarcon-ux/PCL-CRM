@@ -2,6 +2,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';import {createRequire} from 'node:module';
 import {taxRegisterPage,registerExceptions,pageOfPeriod,complianceCalendarPage} from '../supabase/functions/staff-workspace-v12/tax-area-rules.mjs';
 import {taxRegisterHtml,createTaxAreaUI} from '../staff-tax-area.mjs';
+import {nameAndNumber} from '../staff-numbers.mjs';
 const {taxAreaAction}=await import('../supabase/functions/staff-workspace-v12/tax-area-actions.ts');
 const require=createRequire(import.meta.url),{PGlite}=require(require.resolve('@electric-sql/pglite',{paths:[process.env.PCL_TEST_MODULES||process.cwd()]}));
 const held=code=>({obligation_code:code,registered:'YES',applicable:'YES'}),esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -30,7 +31,7 @@ test('a line shows its records as text, and opening it asks for that client, yea
  await ui.handle('layout','client');assert.equal(asked.at(-1).by,undefined);assert.match(host.innerHTML,/Compliance calendar/);
  await ui.handle('open-return','c1|2026|VAT:2026-11-01');assert.deepEqual([asked.at(-1).client_id,asked.at(-1).year,asked.at(-1).period,asked.at(-1).pane],['c1',2026,'VAT:2026-11-01','Returns']);
 });
-test('on the database: a Manager sees only their clients, with preparer, reviewer, payment and notices',async t=>{
+test('on the database: each role sees only the clients they can open, with preparer, reviewer, payment and notices',async t=>{
  const root=path.resolve(import.meta.dirname,'..'),db=new PGlite(),id=()=>crypto.randomUUID(),F=id(),F2=id(),C=id(),C2=id(),P=id(),K=id(),actors={};t.after(()=>db.close());
  const tx=async(parts,...v)=>{const sql=parts.reduce((s,p,i)=>s+p+(i<v.length?'$'+(i+1):''),'');return (await db.query(sql,v)).rows;};
  const as=async(role,p)=>{const a=actors[role];await db.exec('begin');try{await db.query(`select set_config('request.jwt.claims',$1,true)`,[JSON.stringify({sub:a.auth_user_id,session_id:a.session})]);await db.exec('set local role erp_api');return await taxAreaAction(tx,a,p);}finally{await db.exec('rollback');}};
@@ -38,13 +39,13 @@ test('on the database: a Manager sees only their clients, with preparer, reviewe
  for(const f of fs.readdirSync(root+'/supabase/migrations').sort())await db.exec(fs.readFileSync(root+'/supabase/migrations/'+f,'utf8').replace('CREATE EXTENSION IF NOT EXISTS pg_cron;','').replace(/SELECT cron.schedule[^\n]+/g,''));
  await db.exec('set session_replication_role=replica');
  await tx`insert into erp_private.firms(firm_id,firm_code,legal_name) values(${F},'TREG','Fictional firm'),(${F2},'TOTH','Fictional other firm')`;
- for(const role of ['PARTNER','MANAGER','ASSISTANT']){const a=actors[role]={staff_id:id(),auth_user_id:id(),session:id(),category_code:role};await tx`insert into auth.users(id) values(${a.auth_user_id})`;await tx`insert into auth.sessions(id,user_id) values(${a.session},${a.auth_user_id})`;
+ for(const role of ['PARTNER','MANAGER','SUPERVISOR','ASSISTANT','INTERN']){const a=actors[role]={staff_id:id(),auth_user_id:id(),session:id(),category_code:role};await tx`insert into auth.users(id) values(${a.auth_user_id})`;await tx`insert into auth.sessions(id,user_id) values(${a.session},${a.auth_user_id})`;
   await tx`insert into erp_private.staff_members(staff_id,auth_user_id,staff_identifier,login_id,full_name,category_code,employment_type,contract_end_date,access_status,sessions_invalid_before) values(${a.staff_id},${a.auth_user_id},${role},${role.toLowerCase()},${'Fictional '+role},${role},'Permanent','2099-12-31','Active','2020-01-01')`;
   await tx`insert into erp_private.pilot_sessions(session_id,staff_id,expires_at) values(${a.session},${a.staff_id},now()+interval '1 hour')`;await tx`insert into erp_private.staff_firm_access(staff_id,firm_id,scope) values(${a.staff_id},${F},'Assigned')`;}
  const A=actors.ASSISTANT.staff_id,M=actors.MANAGER.staff_id;
  await tx`insert into erp_private.clients(client_id,company_name,owner_staff_id,kra_pin) values(${C},'Fictional Alpha',${A},'P051234567A'),(${C2},'Fictional Hidden',${M},null)`;await tx`insert into erp_private.client_firm_links(client_id,firm_id) values(${C},${F}),(${C2},${F2})`;
  await tx`insert into erp_private.projects(project_id,client_id,handling_firm_id,project_name,service_code,owner_staff_id) values(${P},${C},${F},'Fictional tax','TAX-COMP',${M})`;
- await tx`insert into erp_private.project_assignments(project_id,staff_id,handling_firm_id,role_on_job) values(${P},${A},${F},'ASSISTANT')`;
+ await tx`insert into erp_private.project_assignments(project_id,staff_id,handling_firm_id,role_on_job) values(${P},${A},${F},'ASSISTANT'),(${P},${actors.SUPERVISOR.staff_id},${F},'SUPERVISOR')`;
  for(const client of [C,C2]){const profile=id();
   await tx`insert into erp_private.client_tax_profiles(profile_id,client_id,entity_type,residency,regime,obligations,effective_from,effective_to,notes,status,created_by) values(${profile},${client},'Company','Resident','Standard','{VAT}','2024-01-01','2099-12-31','Fictional','Draft',${M})`;
   await tx`insert into erp_private.client_tax_obligations(client_id,profile_id,obligation_code,effective_from,effective_to,registered,applicable,client_status) values(${client},${profile},'VAT','2024-01-01','2099-12-31','YES','YES','ACTIVE')`;}
@@ -55,7 +56,22 @@ test('on the database: a Manager sees only their clients, with preparer, reviewe
  const ask={action:'tax_calendar_read',by:'return',month:'2026-12'},mine=await as('MANAGER',ask);
  assert.deepEqual(mine.lines.map(l=>l.company_name),['Fictional Alpha'],'a Manager sees only the clients of their firm');
  const l=mine.lines[0];assert.deepEqual([l.firm_codes,l.state,l.internal_on,l.preparer.full_name,l.preparer.staff_number,l.reviewer.full_name,l.amount_due,l.paid,l.payment],['TREG','approved','2026-12-15','Fictional ASSISTANT','ASSISTANT','Fictional MANAGER',1000,400,'part_paid']);
- const assistant=await as('ASSISTANT',ask);assert.deepEqual([assistant.total,assistant.limited,mine.limited],[0,true,false],'an Assistant is told why the list is empty');
+ const named=lines=>lines.map(x=>({...x,preparer:nameAndNumber(x.preparer),reviewer:nameAndNumber(x.reviewer)}));
+ for(const role of ['SUPERVISOR','ASSISTANT'])assert.deepEqual(named((await as(role,ask)).lines),named(mine.lines),role+' sees the same line for the client they can open, and not the hidden one');
+ // Reading only: the same people still cannot add or change an obligation, and an Intern reads none.
+ const sql=async(role,q)=>{const a=actors[role];await db.exec('begin');try{await db.query(`select set_config('request.jwt.claims',$1,true)`,[JSON.stringify({sub:a.auth_user_id,session_id:a.session})]);await db.exec('set local role erp_api');return (await db.query(q)).rows;}finally{await db.exec('rollback');}};
+ const count='select client_id from erp_private.client_tax_obligations',change=`update erp_private.client_tax_obligations set registered='NO' returning client_id`;
+ assert.equal((await sql('INTERN',count)).length,0);assert.equal((await sql('MANAGER',change)).length,1);
+ for(const role of ['SUPERVISOR','ASSISTANT']){assert.deepEqual((await sql(role,count)).map(r=>r.client_id),[C]);assert.equal((await sql(role,change)).length,0);
+  await assert.rejects(()=>sql(role,`insert into erp_private.client_tax_obligations(client_id,profile_id,obligation_code,effective_from,effective_to,registered,applicable,client_status) select client_id,profile_id,'PAYE',effective_from,effective_to,registered,applicable,client_status from erp_private.client_tax_obligations limit 1`),/row-level security/);}
+ // Tax work in a project they are not on: a filed return would look overdue, so the client is left out and counted instead.
+ const P2=id();await db.exec('set session_replication_role=replica');
+ await tx`insert into erp_private.projects(project_id,client_id,handling_firm_id,project_name,service_code,owner_staff_id) values(${P2},${C},${F},'Fictional other tax','TAX-COMP',${M})`;
+ await tx`insert into erp_private.tax_cases(case_id,project_id,kind,starts_on,ends_on,status,prepared_by) values(${id()},${P2},'PAYE','2026-11-01','2026-11-30','Draft',${M})`;
+ await db.exec('set session_replication_role=origin');
+ const hidden=await as('ASSISTANT',ask);assert.deepEqual([hidden.total,hidden.left_out],[0,1]);assert.equal((await as('ASSISTANT',{...ask,by:undefined})).coverage.total,0);
+ assert.match(taxRegisterHtml(hidden,{esc}),/1 client is not listed, because part of the tax work is in a project you are not on/);
+ assert.deepEqual([(await as('MANAGER',ask)).total,(await as('MANAGER',ask)).left_out],[1,0]);
  const partner=await as('PARTNER',ask);assert.equal(partner.total,2);assert.equal(partner.lines.find(x=>x.company_name==='Fictional Hidden').preparer,null);
  assert.equal((await as('PARTNER',{...ask,view:'to_file'})).total,1);assert.equal((await as('PARTNER',{...ask,query:'hidden'})).total,1);assert.equal((await as('PARTNER',{...ask,code:'PAYE'})).total,0);
  await assert.rejects(()=>as('PARTNER',{...ask,code:'Nonsense'}));await assert.rejects(()=>as('PARTNER',{...ask,sort:'amount'}));
