@@ -16,7 +16,7 @@ import {createImportControlUI} from './staff-import-control.mjs?v=20270410-v1';
 import {createExceptionRegisterUI} from './staff-exception-register.mjs?v=20270411-v1';
 import {createMonthMatrixUI} from './staff-month-matrix.mjs?v=20270411-v2';
 import {createPurchaseLedgerUI} from './staff-purchase-ledgers.mjs?v=20261027-aligned&credit-link=1';
-import {createAccountingUI} from './staff-accounting.mjs?v=20261119-drafts2-v1&rev=20261119-2905&item-search=20261214&bulk=20261122-v1&transaction-import=1&approved-purchase-map=1&credit-vat=1&prior-period=5&credit-note-review=1&activity-defaults=1&firm=20270410&pf=1';
+import {createAccountingUI} from './staff-accounting.mjs?v=20261119-drafts2-v1&rev=20261119-2905&item-search=20261214&bulk=20261122-v1&transaction-import=1&approved-purchase-map=1&credit-vat=1&prior-period=5&credit-note-review=1&activity-defaults=1&firm=20270410&pf=1&firstuse=1';
 
 import {createLedgerUI} from './staff-ledger.mjs?v=20261119-drafts2-v1&access=20261119-2906&carry=1&opening-tb-update-ref=20261203&opening-tb-preview=2&oci=1&refs=1&tps=2&yc=1&rv=1&rc=1&self-approval=1&stock=1&pf=1&kl=1&fy=1&gates=1';
 import {applyFields} from './staff-drafts.mjs?v=20261119-drafts2-v1';
