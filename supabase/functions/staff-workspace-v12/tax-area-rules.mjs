@@ -212,6 +212,38 @@ export function complianceCalendar({month,clients,cases,filings,dues,declaration
 // the requested page while counting all matching clients and obligations.
 // A view keeps the clients that have at least one return in it; the other returns of that client stay on its line.
 const CALENDAR_VIEWS = {all:()=>true, overdue:i=>i.overdue, not_started:i=>i.state==='not_started', in_progress:i=>['draft','submitted','returned'].includes(i.state), to_file:i=>i.state==='approved', filed:i=>!!i.filed_on};
+// The tax register (2 Jan 2027): the same returns as the calendar, one line for each client, return and period. Counts are of returns, not clients.
+const REGISTER_ORDER={due:(a,b)=>String(a.due_on||'9').localeCompare(String(b.due_on||'9')),client:()=>0};
+export async function taxRegisterPage({month,today,offset=0,loadBatches,view='all',sort='due',size=50,code=''}){
+ const views=Object.fromEntries(Object.keys(CALENDAR_VIEWS).map(k=>[k,0])),codes=new Map(),lines=[];
+ const totals=complianceCalendar({month,today,clients:[],cases:[],filings:[],dues:[],declarations:[]}).totals;
+ for await(const batch of loadBatches()){
+  const calendar=complianceCalendar({month,today,...batch,preserveOrder:true});
+  for(const c of calendar.codes)codes.set(c.code,c);
+  for(const key of Object.keys(totals))totals[key]+=calendar.totals[key];
+  for(const r of calendar.rows)for(const i of r.items){
+   const c=batch.clients.find(x=>x.client_id===r.client_id);
+   if(code&&i.code!==code)continue;
+   for(const k of Object.keys(views))if(CALENDAR_VIEWS[k](i))views[k]++;
+   if(CALENDAR_VIEWS[view](i))lines.push({client_id:r.client_id,company_name:r.company_name,kra_pin:r.kra_pin,year:Number(financialYear({yearEndMonth:c.year_end_month,yearEndDay:c.year_end_day,ledgerYears:c.ledgerYears||[],onDate:i.starts_on}).ends_on.slice(0,4)),...i});
+  }
+ }
+ const line=(a,b)=>REGISTER_ORDER[sort](a,b)||String(a.company_name).localeCompare(String(b.company_name))||Object.keys(OBLIGATION_RULES).indexOf(a.code)-Object.keys(OBLIGATION_RULES).indexOf(b.code);
+ return {month,today,totals,views,view,sort,size,offset,total:lines.length,codes:Object.keys(OBLIGATION_RULES).filter(k=>codes.has(k)).map(k=>codes.get(k)),lines:lines.sort(line).slice(offset,offset+size)};
+}
+// The page of the client's returns that holds one period, so a line of the register opens on that period.
+export function pageOfPeriod(groups,key,pageSize){const at=groups.flatMap(g=>g.periods).findIndex(p=>p.key===key);return at<0?0:Math.floor(at/pageSize);}
+// The tax head a KRA notice names, for each kind of return.
+const noticeHead=code=>({'VAT':'VAT','WHT':'Withholding tax','Excise duty':'Excise'})[code]||(OBLIGATION_RULES[code]?.head==='PAYE'?'PAYE':OBLIGATION_RULES[code]?.head==='Income Tax'?'Income tax':'');
+// What needs attention on one line. Each reason names the record it comes from; an empty list means none is recorded, not that the return is right.
+export function registerExceptions(line,{notices=[],findings=0}={}){
+ const head=noticeHead(line.code),open=notices.filter(n=>n.client_id===line.client_id&&head&&n.tax_head===head&&iso(n.period_start)<=line.ends_on&&iso(n.period_end)>=line.starts_on).length,out=[];
+ if(open)out.push(open===1?'Open KRA notice':`${open} open KRA notices`);
+ if(findings)out.push(findings===1?'Open finding':`${findings} open findings`);
+ if(line.state==='returned')out.push('Returned to the preparer');
+ if(line.filed_on&&line.acknowledgement==='MANAGER_EXCEPTION')out.push('Filed without the KRA acknowledgement');
+ return out;
+}
 export async function complianceCalendarPage({month, today, page, loadBatches, view='all', size=25}) {
  const pageSize = size, views = Object.fromEntries(Object.keys(CALENDAR_VIEWS).map(k=>[k,0]));
  const result = complianceCalendar({month, today, clients:[], cases:[], filings:[], dues:[], declarations:[]});
