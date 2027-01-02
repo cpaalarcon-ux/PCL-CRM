@@ -105,10 +105,10 @@ export function createWorkPageUI(ctx){
  }
  function list(){
   if(st.tab==='approvals'&&st.stage){
-   const f=st.stageFilters,head=(st.stage==='closed'?'':stageKit.views(st.staged?.stage===st.stage?st.staged.views:null,st.stage==='check'?[]:['late']))+`<form class="wk-filters" data-wk-stage-search><label>Client, PIN or task<input type="search" name="search" maxlength="140" value="${esc(f.search)}"></label><button type="submit">Search</button>${f.search?btn('clear-stage','','Clear'):''}</form>`+stageKit.tools();
+   const f=st.stageFilters,head=(st.staged?.stage===st.stage&&st.staged.cards.length?switchBar():'')+(st.stage==='closed'?'':stageKit.views(st.staged?.stage===st.stage?st.staged.views:null,st.stage==='check'?[]:['late']))+`<form class="wk-filters" data-wk-stage-search><label>Client, PIN or task<input type="search" name="search" maxlength="140" value="${esc(f.search)}"></label><button type="submit">Search</button>${f.search?btn('clear-stage','','Clear'):''}</form>`+stageKit.tools();
    if(st.error)return head+`<p class="page-alert bad" role="alert">${esc(st.error)}</p>${btn('retry','','Try again')}`;
    const s=st.staged?.stage===st.stage?st.staged:null;if(!s)return head+'<p class="muted" role="status">Loading work…</p>';
-   return head+(s.cards.length?`${switchBar()}${asTable()?stageTable(s.cards):`<ul class="wk-list">${s.cards.map(stageRow).join('')}</ul>`}${s.total===undefined?'':stageKit.pages({offset:s.offset,total:s.total,shown:s.cards.length})}`:`<p class="empty">${f.search||f.view!=='all'?'No work matches.':'Nothing is at this stage.'}</p>`);
+   return head+(s.cards.length?`${asTable()?stageTable(s.cards):`<ul class="wk-list">${s.cards.map(stageRow).join('')}</ul>`}${s.total===undefined?'':stageKit.pages({offset:s.offset,total:s.total,shown:s.cards.length})}`:`<p class="empty">${f.search||f.view!=='all'?'No work matches.':'Nothing is at this stage.'}</p>`);
   }
   const r=st.read&&st.read.tab===st.tab?st.read:null;
   if(st.error)return `<p class="page-alert bad" role="alert">${esc(st.error)}</p>${btn('retry','','Try again')}`;
@@ -116,7 +116,7 @@ export function createWorkPageUI(ctx){
   const answered=r.tab==='unassigned'?(r.my_requests||[]).filter(q=>q.status==='Declined').slice(0,3):[];
   const reqs=r.tab==='approvals'?r.requests:[];
   const narrowed=FIELDS.some(k=>wanted()[k])||st.filters.view!=='all';
-  return tasksKit.views(r.views,st.tab==='approvals'?['not_started','in_progress','waiting','blocked','in_review']:st.tab==='unassigned'?['in_review']:[])+filters(r)+tasksKit.tools()+(r.cards.length?switchBar():'')+answered.map(q=>`<p class="page-alert wait" role="status">Your request for ${esc(q.task_name)} was declined. ${esc(q.decision_note||'')}</p>`).join('')
+  return (r.cards.length?switchBar():'')+tasksKit.views(r.views,st.tab==='approvals'?['not_started','in_progress','waiting','blocked','in_review']:st.tab==='unassigned'?['in_review']:[])+filters(r)+tasksKit.tools()+answered.map(q=>`<p class="page-alert wait" role="status">Your request for ${esc(q.task_name)} was declined. ${esc(q.decision_note||'')}</p>`).join('')
    +(reqs.length?`<h2 class="wk-head">Requests to take work</h2><ul class="wk-list">${reqs.map(requestRow).join('')}</ul>${r.cards.length?'<h2 class="wk-head">Work to review</h2>':''}`:'')
    +(r.cards.length?asTable()?taskTable(r.cards,r):`<ul class="wk-list">${r.cards.map(c=>card(c,r)).join('')}</ul>`:reqs.length?'':`<p class="empty">${esc(narrowed?EMPTY.team:EMPTY[r.tab])}</p>`)
    +tasksKit.pages({offset:r.offset||0,total:r.total||0,shown:r.cards.length});
@@ -130,7 +130,8 @@ export function createWorkPageUI(ctx){
   if(!OWN.includes(st.tab)&&(seen!==snapshot()||st.key!==keyNow())){seen=snapshot();void load();}
   const counts=st.read?.counts||{},late=st.read&&st.read.tab===st.tab?st.read.views?.overdue??st.read.cards.filter(c=>c.overdue).length:0;
   return `<section class="card" id="workPage">${pageFrame({title:st.tab==='projects'&&title||'Projects & Tasks',help:HELP,esc,primary,more,moreHtml,
-    alerts:late&&['mine','team'].includes(st.tab)?[{tone:'bad',text:`${late} ${late===1?'task on this list is':'tasks on this list are'} overdue.`}]:[],
+    // The Overdue view shows the same number in red, so the message is only for a list without counts.
+    alerts:late&&!st.read?.views&&['mine','team'].includes(st.tab)?[{tone:'bad',text:`${late} ${late===1?'task on this list is':'tasks on this list are'} overdue.`}]:[],
     tabs:{active,attribute:'data-wk-tab',panel:'workPane',tabs:tabs.map(([code,label])=>({code,label,count:code==='queue'?counts.unassigned||0:counts[code]||0}))}})}
    <div id="workPane" role="tabpanel" aria-label="${esc(tabs.find(([k])=>k===active)[1])}">${active==='queue'&&lists.length>1?`<div class="wk-switch" role="group" aria-label="Work Queue list">${lists.map(([k,l])=>`<button type="button" class="chip${k===st.tab?' on':''}" aria-pressed="${k===st.tab}" data-wk-list="${k}">${esc(l)}${counts[k]?`<span class="n">${counts[k]}</span>`:''}</button>`).join('')}</div>`:''}${st.tab==='projects'?projects():st.tab==='calendar'?calendar():pane()}</div></section>`;
  }
