@@ -32,7 +32,7 @@
     try {
       if (controller) timer = window.setTimeout(() => controller.abort(), timeoutMs);
       response = await fetch(API, {
-        method: 'POST', headers, body: JSON.stringify(payload), cache: 'no-store',
+        method: 'POST', headers, body: JSON.stringify(payload), // no cache option: see send() in staff-pilot.mjs
         referrerPolicy: 'no-referrer', signal: controller?.signal
       });
     } catch (error) {
