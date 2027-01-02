@@ -45,10 +45,10 @@ async function refuseIfLocked(tx:any,clientId:string,effective:string){
 // already used for that account in the register, when there is exactly one; nothing else suggests a class.
 async function loadCandidates(tx:any,cid:string,l:any,assets:any[]){
  const used=new Set(assets.filter((r:any)=>['Draft','Approved'].includes(r.status)).map((r:any)=>r.source_row_id).filter(Boolean));
- const rows=await tx`select r.row_id,r.account_code,r.narration,r.normalized from erp_private.workbook_rows r join erp_private.workbook_batches b using(batch_id) where r.client_id=${cid} and b.archived_at is null and r.route=3 and r.account_code is not null and r.parent_row_id is null and not r.is_split_parent
+ const rows=await tx`select r.row_id,r.account_code,r.narration,r.first_use_status,r.normalized from erp_private.workbook_rows r join erp_private.workbook_batches b using(batch_id) where r.client_id=${cid} and b.archived_at is null and r.route=3 and r.account_code is not null and r.parent_row_id is null and not r.is_split_parent
   and coalesce(r.normalized->>'date',b.period_start::text)>=${day(l.starts_on)} and coalesce(r.normalized->>'date',b.period_start::text)<=${day(l.ends_on)} order by r.normalized->>'date',r.source_row limit 200`;
  const classOf=new Map<string,Set<string>>();for(const r of assets)if(['Draft','Approved'].includes(r.status)){const s=classOf.get(r.asset_account)||new Set<string>();s.add(r.class_code);classOf.set(r.asset_account,s);}
- return rows.filter((r:any)=>!used.has(r.row_id)).map((r:any)=>({source_row_id:r.row_id,asset_account:r.account_code,asset_name:String(r.narration||r.normalized?.description||'').slice(0,160),acquired_on:day(r.normalized?.date),cost:Number(r.normalized?.amount||0),supplier:r.normalized?.party||'',invoice:r.normalized?.invoice||'',
+ return rows.filter((r:any)=>!used.has(r.row_id)).map((r:any)=>({source_row_id:r.row_id,asset_account:r.account_code,asset_name:String(r.narration||r.normalized?.description||'').slice(0,160),acquired_on:day(r.normalized?.date),cost:Number(r.normalized?.amount||0),supplier:r.normalized?.party||'',invoice:r.normalized?.invoice||'',use_open:['Not yet in use','Not confirmed yet'].includes(r.first_use_status)?r.first_use_status:null,
   suggested_class:(classOf.get(r.account_code)?.size===1?[...classOf.get(r.account_code)!][0]:'')}));
 }
 const effectiveDate=(r:any)=>r.bf_as_of?new Date(Date.parse(day(r.bf_as_of)+'T00:00:00Z')+86400000).toISOString().slice(0,10):day(r.acquired_on);
@@ -164,6 +164,8 @@ export async function ppeAction(tx:any,a:any,l:any,p:any,getTb:(asOf:string)=>Pr
    const id=uuid(x.source_row_id),cand=by.get(id);if(seen.has(id))fail(400,'A purchase is listed twice.');seen.add(id);
    if(!cand)fail(409,'A chosen purchase is no longer waiting for the register (it may already be in it). Refresh and choose again.');
    const tag=`${cand.invoice||cand.asset_account} ${cand.supplier||''}`.trim(),first=x.first_use_on?dateOf(x.first_use_on,'first-use date'):cand.acquired_on;
+   // Depreciation and capital allowances start from first use, so the invoice date is never taken for an asset whose first use is not known.
+   if(cand.use_open&&!x.first_use_on)fail(400,`${tag||cand.asset_name}: the line says "${cand.use_open}". Enter the confirmed first-use date, or leave this purchase out until it is known.`);
    const v:any={asset_name:(cand.asset_name&&cand.asset_name.trim().length>=3?cand.asset_name:`Purchase ${tag}`).slice(0,160),asset_account:cand.asset_account,class_code:String(x.class_code||''),acquired_on:cand.acquired_on,first_use_on:first,cost:cand.cost,
     business_percentage:x.business_percentage===''||x.business_percentage==null?100:num(x.business_percentage,'business use'),noncommercial_vehicle:x.noncommercial_vehicle===true||x.noncommercial_vehicle==='true',origin:'Added in the year',bf_as_of:null,bf_accumulated_depreciation:null,bf_tax_wdv:null,
     evidence:`Purchase row in the ERP, supplier ${cand.supplier||'not recorded'}, invoice ${cand.invoice||'not recorded'}`.slice(0,500)};

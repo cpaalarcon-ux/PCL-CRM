@@ -68,6 +68,10 @@ test('PPE from the opening trial balance and from purchases: completed in one st
  await assert.rejects(()=>run('ASSISTANT',add([{source_row_id:c0.source_row_id,class_code:'MOTOR'},{source_row_id:c0.source_row_id,class_code:'MOTOR'}])),/twice/);
  await assert.rejects(()=>run('ASSISTANT',add([{source_row_id:id(),class_code:'MOTOR'}])),/no longer waiting/);
  await assert.rejects(()=>run('ASSISTANT',add([{source_row_id:c0.source_row_id,class_code:'MOTOR',first_use_on:'2026-01-01'}])),/first-use date cannot be before/);
+ // An asset classified before its first use is known never takes the invoice date: without a real date it stays out of the register.
+ const state=x=>tx`update erp_private.workbook_rows set first_use_status=${x},first_use_date=${x==='In use'?'2026-02-12':null} where row_id=${c1.source_row_id}`;await state('Not confirmed yet');
+ assert.equal((await run('ASSISTANT',{action:'ledger_ppe_read'})).candidates.find(x=>x.source_row_id===c1.source_row_id).use_open,'Not confirmed yet');
+ await assert.rejects(()=>run('ASSISTANT',add([{source_row_id:c1.source_row_id,class_code:'MOTOR'}])),/Enter the confirmed first-use date/);await state('In use');
  const made=await run('ASSISTANT',add([{source_row_id:c0.source_row_id,class_code:'MOTOR',cost:1,first_use_on:'2026-03-01'},{source_row_id:c1.source_row_id,class_code:'MOTOR'}]));assert.equal(made.declared,2);
  const adds=await tx`select cost,first_use_on,acquired_on,origin,status,evidence,source_row_id from erp_private.ppe_assets where origin='Added in the year' order by acquired_on`;
  assert.deepEqual(adds.map(x=>[Number(x.cost),x.status]),[[1200000,'Draft'],[300000,'Draft']],'cost comes from the purchase, never from the request');

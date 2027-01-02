@@ -36,7 +36,7 @@ export function mapValue(row,p,accounts,policy,activity,{valuation='required'}={
  if(Number(p.route)===1){const set=['Periodic','Perpetual'].includes(policy?.inventory_method);if(!set&&valuation!=='pending')fail(400,'A Manager must configure the client inventory method first.');const asset=account.statement==='Statement of financial position';if(set&&(policy.inventory_method==='Perpetual'&&!asset||policy.inventory_method==='Periodic'&&asset))fail(400,'The inventory account does not match the configured accounting method.');if(['50100','50110','50120','50130','50140','50150'].includes(account.code))fail(400,'Cost-of-sales and stock adjustments are not purchase-entry accounts.');}
  inventoryDetails(row,p,activity);
  const asset=Number(p.route)===3?text(p.asset_details||'',1000):null;
- const use=Number(p.route)===3?choice(p.first_use_status,['In use','Not yet in use']):null;
+ const use=Number(p.route)===3?choice(p.first_use_status,['In use','Not yet in use','Not confirmed yet']):null;
  const first=use==='In use'?date(p.first_use_date):null;if(use==='In use'&&(!first||first>new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi'}).format(new Date())))fail(400,'Confirm an actual first-use date, not a future date.');
  return {route:account.route,category_code:account.category_code,account_code:account.code,account_name:account.name,catalog_version:account.catalog_version,narration:text(p.narration||row.narration||row.normalized.description||`${row.normalized.party||'Purchase'} · ${row.normalized.invoice||''}`,1000),asset_details:asset,first_use_status:use,first_use_date:first};
 }
