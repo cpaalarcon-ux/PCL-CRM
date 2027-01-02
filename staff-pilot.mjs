@@ -141,7 +141,9 @@ async function send(p,{file=false,blob=false,uploadKind='',headers:extra={},time
  const headers={apikey:KEY,'x-region':'ap-south-1',...extra};if(uploadKind)headers['x-erp-upload-kind']=uploadKind;if(!file)headers['Content-Type']='application/json';
  const api=!file&&!blob&&data&&extra.Authorization?staffReadRequestUrl(API,p?.action,readRoutePreference()||defaultReadRoute()):API;
  const controller=timeoutMs?new AbortController():null;let timer,res;
- try{if(controller)timer=setTimeout(()=>controller.abort(),timeoutMs);res=await fetch(api,{method:'POST',headers,body:file?p:JSON.stringify(p),cache:'no-store',referrerPolicy:'no-referrer',signal:controller?.signal});}
+ // No cache option here: with cache:'no-store' Chrome asks the server for permission (OPTIONS) again before every request, which
+ // doubled the wait. Answers to POST are never kept by the browser, and the server marks every answer no-store.
+ try{if(controller)timer=setTimeout(()=>controller.abort(),timeoutMs);res=await fetch(api,{method:'POST',headers,body:file?p:JSON.stringify(p),referrerPolicy:'no-referrer',signal:controller?.signal});}
  catch(error){if(controller)throw workspaceReadTransportError(error);throw error;}
  finally{if(timer)clearTimeout(timer);}
  if(!res.ok){const e=await res.json().catch(()=>({}));throw Object.assign(Error(e.error||'The request failed.'),{status:res.status,approval_item:e.approval_item});}
