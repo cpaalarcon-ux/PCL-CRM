@@ -85,7 +85,7 @@ test('VAT3: sections F to I carry input before apportionment for the KRA workboo
  assert.equal(claimInfo.claimed,544,'160 + 0 + 480 x 80%');
  const v=vat3Schedules({rows:[...sales,...purchases],result,inputs:{}});
  assert.deepEqual(v.issues,[]);
- const F=v.sheets.find(s=>s[0].startsWith('F '));assert.equal(F[1][10],'Used for');assert.equal(F[1].at(-1),'Claimed after apportionment (KES)');
+ const F=v.sheets.find(s=>s[0].startsWith('F '));assert.equal(F[1][10],'Used for');assert.equal(F[1][11],'Claimed after apportionment (KES)');assert.equal(F[1].at(-1),'Customs entry number');
  assert.deepEqual(F[2].slice(0,3).map(l=>[l[7],l[8],l[10],l[11]]),[[100,160,'Taxable supplies',160],[100,320,'Exempt supplies',0],[100,480,'Both (apportioned)',384]],'full VAT in the section, the apportioned claim beside it');
  assert.equal(F[2].at(-1)[8],960,'section F total before apportionment');assert.equal(F[2].at(-1)[11],544,'ledger claim after apportionment');assert.equal(F[2].at(-1).length,F[1].length);
  const A=v.sheets.find(s=>s[0]===APPORTIONMENT_SHEET)[2];assert.equal(A.find(x=>x[0]==='B / C')[1],'80%');assert.equal(A.find(x=>x[0].startsWith('A '))[1],480);
