@@ -15,6 +15,8 @@ const MONTHS=['January','February','March','April','May','June','July','August',
 export const workTabs=role=>role==='INTERN'?TABS.filter(([k])=>k==='projects'):TABS.filter(([k])=>LEADS.includes(role)||k!=='approvals');
 // The lists inside Work Queue. Each keeps its own address (tab=team, tab=unassigned), so earlier links still open the same list.
 export const queueLists=role=>role==='INTERN'?[]:LEADS.includes(role)?[['team','Team'],['unassigned','Unassigned']]:[['unassigned','Unassigned']];
+// The tab a role acts on first (2 Jan 2027). It opens when an address names no tab; what each role may see does not change.
+export const firstTab=role=>({PARTNER:'approvals',MANAGER:'team',SUPERVISOR:'team',INTERN:'projects'})[role]||'mine';
 const tabFor=list=>['team','unassigned'].includes(list)?'queue':list;
 const iso=v=>v?String(v).slice(0,10):'';
 export function periodText(from,to){
@@ -183,5 +185,5 @@ export function createWorkPageUI(ctx){
  doc?.addEventListener('submit',e=>{
   const s=e.target.closest?.('[data-wk-stage-search]');if(s){e.preventDefault();st.stageFilters.search=String(new FormData(s).get('search')||'').trim();st.offset=0;render();return;}
   const f=e.target.closest?.('[data-wk-filters]');if(!f)return;e.preventDefault();const v=new FormData(f);for(const k of FIELDS)st.filters[k]=String(v.get(k)||'').trim();st.offset=0;render();});
- return {view,setTab,tab:()=>st.tab,reload:load};
+ return {view,setTab,tab:()=>st.tab,first:()=>firstTab(me().category_code),reload:load};
 }

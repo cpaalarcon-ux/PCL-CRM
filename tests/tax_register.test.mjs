@@ -1,0 +1,63 @@
+// The tax register: one line for each client, return and period. It reads what the calendar reads, under the same access rules, and adds who works on it, the payment and what needs attention.
+import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';import {createRequire} from 'node:module';
+import {taxRegisterPage,registerExceptions,pageOfPeriod,complianceCalendarPage} from '../supabase/functions/staff-workspace-v12/tax-area-rules.mjs';
+import {taxRegisterHtml,createTaxAreaUI} from '../staff-tax-area.mjs';
+const {taxAreaAction}=await import('../supabase/functions/staff-workspace-v12/tax-area-actions.ts');
+const require=createRequire(import.meta.url),{PGlite}=require(require.resolve('@electric-sql/pglite',{paths:[process.env.PCL_TEST_MODULES||process.cwd()]}));
+const held=code=>({obligation_code:code,registered:'YES',applicable:'YES'}),esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+test('the register lists every return once, counts returns, sorts by due date and agrees with the calendar',async()=>{
+ const clients=['Beta','Alpha','Gamma'].map((company_name,i)=>({client_id:'c'+i,company_name,obligations:[held('VAT'),held('PAYE')]}));
+ const cases=[{case_id:'k1',client_id:'c0',project_id:'p',kind:'VAT',starts_on:'2026-11-01',ends_on:'2026-11-30',status:'Returned',amendment_no:0}];
+ const source={cases,filings:[],dues:[],declarations:[]},date={month:'2026-12',today:'2026-12-12'};
+ async function* loadBatches(){yield {...source,clients:clients.slice(0,2)};yield {...source,clients:clients.slice(2)};}
+ const all=await taxRegisterPage({...date,loadBatches}),calendar=await complianceCalendarPage({...date,page:0,loadBatches});
+ assert.equal(all.total,6);assert.equal(all.views.all,6);assert.deepEqual(all.totals,calendar.totals);assert.equal(new Set(all.lines.map(l=>l.client_id+l.key)).size,6);
+ assert.deepEqual(all.lines.map(l=>l.company_name+' '+l.code),['Alpha PAYE','Beta PAYE','Gamma PAYE','Alpha VAT','Beta VAT','Gamma VAT']);assert.ok(all.lines.every(l=>l.year===2026));
+ for(const view of Object.keys(all.views)){const r=await taxRegisterPage({...date,loadBatches,view});assert.equal(r.total,r.views[view],view);}
+ const pages=await Promise.all([0,4].map(offset=>taxRegisterPage({...date,loadBatches,offset,size:4})));assert.deepEqual(pages.flatMap(p=>p.lines),all.lines);
+ const vat=await taxRegisterPage({...date,loadBatches,code:'VAT',sort:'client'});assert.deepEqual(vat.lines.map(l=>l.company_name),['Alpha','Beta','Gamma']);assert.equal(vat.views.all,3);
+ const line=all.lines.find(l=>l.case_id==='k1');
+ assert.deepEqual(registerExceptions(line,{notices:[{client_id:'c0',tax_head:'VAT',period_start:'2026-10-01',period_end:'2026-11-30'},{client_id:'c1',tax_head:'VAT',period_start:'2026-11-01',period_end:'2026-11-30'},{client_id:'c0',tax_head:'PAYE',period_start:'2026-11-01',period_end:'2026-11-30'}],findings:2}),['Open KRA notice','2 open findings','Returned to the preparer']);
+ const groups=[{periods:[{key:'a'},{key:'b'}]},{periods:[{key:'c'}]}];assert.equal(pageOfPeriod(groups,'c',2),1);assert.equal(pageOfPeriod(groups,'x',2),0);
+});
+test('a line shows its records as text, and opening it asks for that client, year and period',async()=>{
+ const line={client_id:'c1',year:2026,key:'VAT:2026-11-01',company_name:'Beta <Ltd>',kra_pin:null,firm_codes:'FA',label:'Value Added Tax (VAT)',starts_on:'2026-11-01',ends_on:'2026-11-30',due_on:'2026-12-20',due_confirmed:false,internal_on:'2026-12-15',state:'not_started',state_label:'Not started',preparer:null,reviewer:null,payment_label:'No figure yet',amount_due:null,exceptions:['Open KRA notice']};
+ const answer={month:'2026-12',lines:[line],codes:[{code:'VAT',label:'VAT'}],totals:{due:1},views:{all:1},offset:0,total:1};
+ const html=taxRegisterHtml(answer,{esc});assert.match(html,/Beta &lt;Ltd&gt;/);assert.match(html,/No PIN recorded · FA/);assert.match(html,/internal 15 Dec 2026/);assert.match(html,/Open KRA notice/);assert.match(html,/Nov 2026/);
+ assert.match(taxRegisterHtml({...answer,lines:[],totals:{due:0}},{esc}),/before concluding/);
+ const host={innerHTML:'',querySelector:()=>null},asked=[],ui=createTaxAreaUI({esc,doc:{querySelector:q=>q==='#taxAreaCard'?host:null,addEventListener(){}},request:async p=>{asked.push(p);return p.action==='tax_calendar_read'?p.by==='return'?answer:{...answer,lines:undefined,rows:[]}:Promise.reject(Error('stop'));}});
+ await ui.paint();assert.equal(asked[0].by,'return');assert.match(host.innerHTML,/Tax register · due in Dec 2026/);
+ await ui.handle('layout','client');assert.equal(asked.at(-1).by,undefined);assert.match(host.innerHTML,/Compliance calendar/);
+ await ui.handle('open-return','c1|2026|VAT:2026-11-01');assert.deepEqual([asked.at(-1).client_id,asked.at(-1).year,asked.at(-1).period,asked.at(-1).pane],['c1',2026,'VAT:2026-11-01','Returns']);
+});
+test('on the database: staff see only their clients, with preparer, reviewer, payment and notices',async t=>{
+ const root=path.resolve(import.meta.dirname,'..'),db=new PGlite(),id=()=>crypto.randomUUID(),F=id(),C=id(),C2=id(),P=id(),K=id(),actors={};t.after(()=>db.close());
+ const tx=async(parts,...v)=>{const sql=parts.reduce((s,p,i)=>s+p+(i<v.length?'$'+(i+1):''),'');return (await db.query(sql,v)).rows;};
+ const as=async(role,p)=>{const a=actors[role];await db.exec('begin');try{await db.query(`select set_config('request.jwt.claims',$1,true)`,[JSON.stringify({sub:a.auth_user_id,session_id:a.session})]);await db.exec('set local role erp_api');return await taxAreaAction(tx,a,p);}finally{await db.exec('rollback');}};
+ await db.exec(`create role anon;create role authenticated;create role service_role;create schema auth;create table auth.users(id uuid primary key);create table auth.sessions(id uuid primary key,user_id uuid references auth.users);create function auth.jwt() returns jsonb language sql stable as $$ select coalesce(nullif(current_setting('request.jwt.claims',true),'')::jsonb,'{}'::jsonb) $$;create function auth.uid() returns uuid language sql stable as $$ select (auth.jwt()->>'sub')::uuid $$;`);
+ for(const f of fs.readdirSync(root+'/supabase/migrations').sort())await db.exec(fs.readFileSync(root+'/supabase/migrations/'+f,'utf8').replace('CREATE EXTENSION IF NOT EXISTS pg_cron;','').replace(/SELECT cron.schedule[^\n]+/g,''));
+ await db.exec('set session_replication_role=replica');
+ await tx`insert into erp_private.firms(firm_id,firm_code,legal_name) values(${F},'TREG','Fictional firm')`;
+ for(const role of ['PARTNER','MANAGER','ASSISTANT']){const a=actors[role]={staff_id:id(),auth_user_id:id(),session:id(),category_code:role};await tx`insert into auth.users(id) values(${a.auth_user_id})`;await tx`insert into auth.sessions(id,user_id) values(${a.session},${a.auth_user_id})`;
+  await tx`insert into erp_private.staff_members(staff_id,auth_user_id,staff_identifier,login_id,full_name,category_code,employment_type,contract_end_date,access_status,sessions_invalid_before) values(${a.staff_id},${a.auth_user_id},${role},${role.toLowerCase()},${'Fictional '+role},${role},'Permanent','2099-12-31','Active','2020-01-01')`;
+  await tx`insert into erp_private.pilot_sessions(session_id,staff_id,expires_at) values(${a.session},${a.staff_id},now()+interval '1 hour')`;await tx`insert into erp_private.staff_firm_access(staff_id,firm_id,scope) values(${a.staff_id},${F},'Assigned')`;}
+ const A=actors.ASSISTANT.staff_id,M=actors.MANAGER.staff_id;
+ await tx`insert into erp_private.clients(client_id,company_name,owner_staff_id,kra_pin) values(${C},'Fictional Alpha',${A},'P051234567A'),(${C2},'Fictional Hidden',${M},null)`;await tx`insert into erp_private.client_firm_links(client_id,firm_id) values(${C},${F}),(${C2},${F})`;
+ await tx`insert into erp_private.projects(project_id,client_id,handling_firm_id,project_name,service_code,owner_staff_id) values(${P},${C},${F},'Fictional tax','TAX-COMP',${M})`;
+ await tx`insert into erp_private.project_assignments(project_id,staff_id,handling_firm_id,role_on_job) values(${P},${A},${F},'ASSISTANT')`;
+ for(const client of [C,C2]){const profile=id();
+  await tx`insert into erp_private.client_tax_profiles(profile_id,client_id,entity_type,residency,regime,obligations,effective_from,effective_to,notes,status,created_by) values(${profile},${client},'Company','Resident','Standard','{VAT}','2024-01-01','2099-12-31','Fictional','Draft',${M})`;
+  await tx`insert into erp_private.client_tax_obligations(client_id,profile_id,obligation_code,effective_from,effective_to,registered,applicable,client_status) values(${client},${profile},'VAT','2024-01-01','2099-12-31','YES','YES','ACTIVE')`;}
+ await tx`insert into erp_private.tax_cases(case_id,project_id,kind,starts_on,ends_on,status,prepared_by,reviewed_by,review_snapshot,result) values(${K},${P},'VAT','2026-11-01','2026-11-30','Locked',${A},${M},'{"result":{"payable":1000}}','{"payable":1000}')`;
+ await tx`insert into erp_private.tax_payment_links(client_id,case_id,bank_row_id,amount,linked_by) values(${C},${K},${id()},400,${M})`;
+ await tx`insert into erp_private.client_periods(client_id,starts_on,ends_on,internal_due_date,deadline_rule_reference,created_by) values(${C},'2026-11-01','2026-11-30','2026-12-15','Fictional',${M})`;
+ await db.exec('set session_replication_role=origin');
+ const ask={action:'tax_calendar_read',by:'return',month:'2026-12'},mine=await as('ASSISTANT',ask);
+ assert.deepEqual(mine.lines.map(l=>l.company_name),['Fictional Alpha'],'an Assistant sees only the clients they work on');
+ const l=mine.lines[0];assert.deepEqual([l.firm_codes,l.state,l.internal_on,l.preparer.full_name,l.preparer.staff_number,l.reviewer.full_name,l.amount_due,l.paid,l.payment],['TREG','approved','2026-12-15','Fictional ASSISTANT','ASSISTANT','Fictional MANAGER',1000,400,'part_paid']);
+ const partner=await as('PARTNER',ask);assert.equal(partner.total,2);assert.equal(partner.lines.find(x=>x.company_name==='Fictional Hidden').preparer,null);
+ assert.equal((await as('PARTNER',{...ask,view:'to_file'})).total,1);assert.equal((await as('PARTNER',{...ask,query:'hidden'})).total,1);assert.equal((await as('PARTNER',{...ask,code:'PAYE'})).total,0);
+ await assert.rejects(()=>as('PARTNER',{...ask,code:'Nonsense'}));await assert.rejects(()=>as('PARTNER',{...ask,sort:'amount'}));
+ const area=await as('ASSISTANT',{action:'tax_area_read',client_id:C,pane:'Returns',year:2026,page:0,period:'VAT:2026-11-01'});assert.ok(area.groups.flatMap(g=>g.periods).some(p=>p.key==='VAT:2026-11-01'));
+ await assert.rejects(()=>as('ASSISTANT',{action:'tax_area_read',client_id:C,pane:'Returns',period:"x'; drop"}),/valid return period/);
+});

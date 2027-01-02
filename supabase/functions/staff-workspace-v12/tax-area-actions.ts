@@ -8,7 +8,8 @@ import {choice,fail,uuid} from './validation.mjs';
 import {one} from './suite-actions.ts';
 import {scheduledYear} from './project-register-rules.mjs';
 import {PENALTY_SOURCE,PENALTY_HEADS} from './tax-tb-rules.mjs';
-import {PERIOD_STATES,ITAX_TABS,financialYear,obligationRegister,periodList,pageReturnPeriods,areaSummary,complianceCalendarPage,iso} from './tax-area-rules.mjs';
+import {PERIOD_STATES,ITAX_TABS,financialYear,obligationRegister,periodList,pageReturnPeriods,areaSummary,complianceCalendarPage,taxRegisterPage,registerExceptions,pageOfPeriod,OBLIGATION_RULES,iso} from './tax-area-rules.mjs';
+import {amountDue,paymentState,PAYMENT_STATES} from './tax-payment-rules.mjs';
 
 const nairobiToday=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Nairobi'}).format(new Date());
 
@@ -35,6 +36,34 @@ export async function clientRecords(tx:any,ids:string[],from:string,to:string){
  return {cases,filings,dues,declarations};
 }
 
+// The rest of each line of the tax register: firm, internal date, preparer, reviewer, payment and what needs attention. It reads only the lines on the page.
+async function registerLines(tx:any,lines:any[]){
+ if(!lines.length)return [];
+ const clients=[...new Set(lines.map(l=>l.client_id))],cases=[...new Set(lines.map(l=>l.latest_case_id).filter(Boolean))];
+ const from=lines.map(l=>l.starts_on).sort()[0],to=lines.map(l=>l.ends_on).sort().at(-1);
+ const firms=await tx`select l.client_id,string_agg(distinct f.firm_code,', ' order by f.firm_code) codes from erp_private.client_firm_links l join erp_private.firms f on f.firm_id=l.firm_id
+  where l.client_id=any(${clients}::uuid[]) and l.deleted_at is null group by l.client_id`;
+ const periods=await tx`select client_id,starts_on,ends_on,internal_due_date from erp_private.client_periods where client_id=any(${clients}::uuid[]) and internal_due_date is not null and ends_on>=${from}::date and starts_on<=${to}::date`;
+ const notices=await tx`select client_id,tax_head,period_start,period_end from erp_private.kra_cases where client_id=any(${clients}::uuid[]) and status in ('Open','Responded') and period_end>=${from}::date and period_start<=${to}::date`;
+ const work=cases.length?await tx`select tc.case_id,case when tc.status in ('Locked','Filed') then coalesce(tc.review_snapshot->'result',tc.result) else tc.result end result,
+   w.task_id,(t.due_at at time zone 'Africa/Nairobi')::date task_due,t.deadline_kind,p.full_name preparer,upper(p.login_id) preparer_number,r.full_name reviewer,upper(r.login_id) reviewer_number,
+   (select coalesce(sum(l.amount),0)::float8 from erp_private.tax_payment_links l where l.case_id=tc.case_id and l.removed_at is null) paid,
+   (select count(*)::int from erp_private.tax_findings f where f.case_id=tc.case_id and f.status='Open' and f.deleted_at is null) findings
+  from erp_private.tax_cases tc left join erp_private.task_procedures w on w.case_id=tc.case_id left join erp_private.tasks t on t.task_id=w.task_id and t.deleted_at is null
+  left join erp_private.staff_members p on p.staff_id=tc.prepared_by left join erp_private.staff_members r on r.staff_id=coalesce(tc.reviewed_by,w.reviewer_id)
+  where tc.case_id=any(${cases}::uuid[]) and tc.deleted_at is null and erp_private.project_allowed(tc.project_id)`:[];
+ const person=(name:any,number:any)=>name?{full_name:name,staff_number:number||null}:null;
+ return lines.map(l=>{
+  const w=work.find((x:any)=>x.case_id===l.latest_case_id),period=periods.find((x:any)=>x.client_id===l.client_id&&iso(x.starts_on)===l.starts_on&&iso(x.ends_on)===l.ends_on);
+  const due=w?amountDue(l.code,w.result):l.excise?l.excise.total_duty:null,pay=w?paymentState(due,w.paid):'no_figure';
+  return {client_id:l.client_id,company_name:l.company_name,kra_pin:l.kra_pin,firm_codes:firms.find((x:any)=>x.client_id===l.client_id)?.codes||'',year:l.year,code:l.code,label:l.label,starts_on:l.starts_on,ends_on:l.ends_on,key:l.key,
+   due_on:l.due_on,due_confirmed:l.due_confirmed,internal_on:iso(period?.internal_due_date)||(w?.deadline_kind==='Internal target'?iso(w.task_due):null),state:l.state,state_label:l.state_label,overdue:l.overdue,amended:l.amended,nil_declared:l.nil_declared,
+   filed_on:l.filed_on,itax_reference:l.itax_reference,acknowledgement:l.acknowledgement,case_id:l.latest_case_id,project_id:l.project_id,
+   preparer:person(w?.preparer,w?.preparer_number),reviewer:person(w?.reviewer,w?.reviewer_number),amount_due:due,paid:w?.paid??null,payment:pay,payment_label:(PAYMENT_STATES as any)[pay],
+   exceptions:registerExceptions(l,{notices,findings:w?.findings||0})};
+ });
+}
+
 export async function taxAreaAction(tx:any,a:any,p:any):Promise<any>{
  // Assigned Intern tasks do not authorise access to the tax register or iTax records.
  if(['tax_area_read','tax_calendar_read'].includes(p.action)&&!['PARTNER','MANAGER','SUPERVISOR','ASSISTANT'].includes(a.category_code))fail(403,'Tax registers require an authorised staff preparer.');
@@ -43,7 +72,7 @@ export async function taxAreaAction(tx:any,a:any,p:any):Promise<any>{
   const pane=p.pane==null?null:choice(p.pane,ITAX_TABS);
   const forPane=(...panes:string[])=>pane===null||panes.includes(pane);
   const pageTabs=['Returns','Ledger','Notices'];
-  const entryPage=p.page??0,entryPageSize=25;
+  let entryPage=p.page??0;const entryPageSize=25;
   if(!Number.isInteger(entryPage)||entryPage<0||entryPage>10000||p.page!==undefined&&!pageTabs.includes(pane??''))fail(400,'Choose a valid page for Returns, Ledger or Notices.');
   const c=one(await tx`select client_id,company_name,trading_name,kra_pin,legal_entity_type,year_end_month,year_end_day from erp_private.clients
    where client_id=${cid} and deleted_at is null and erp_private.client_allowed(client_id)`);
@@ -66,6 +95,8 @@ export async function taxAreaAction(tx:any,a:any,p:any):Promise<any>{
   const check=(await tx`select itax_check_id,checked_on,tcc_status,tcc_serial,tcc_expires_on,refund_payable,payment_plan from erp_private.itax_checks
    where client_id=${cid} order by checked_on desc,created_at desc limit 1`)[0]||null;
   const balances=check&&forPane('Ledger')?await tx`select tax_head,main_balance,penalty_interest,advance_payment from erp_private.itax_check_balances where itax_check_id=${check.itax_check_id} order by tax_head`:[];
+  // Opened from a line of the register: show the page that holds that period.
+  if(pane==='Returns'&&p.period){if(!/^[A-Za-z ]{2,30}:\d{4}-\d{2}-\d{2}$/.test(String(p.period)))fail(400,'Choose a valid return period.');entryPage=pageOfPeriod(groups,String(p.period),entryPageSize);}
   const returnPage=pane==='Returns'?pageReturnPeriods(groups,entryPage,entryPageSize):null;
   let notices:any[]=[],penalties:any[]=[],totalEntries=0;
   if(returnPage)totalEntries=returnPage.total;
@@ -107,7 +138,7 @@ export async function taxAreaAction(tx:any,a:any,p:any):Promise<any>{
  if(p.action==='tax_calendar_read'){
   const today=nairobiToday(),month=p.month?String(p.month).slice(0,7):today.slice(0,7);
   if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))fail(400,'Choose a month as YYYY-MM.');
-  const look=workList('taxcal',p,'all',25),page=look.out||p.page==null?0:Number(p.page), query=String(p.query??'').trim();
+  const byReturn=p.by==='return',look=byReturn?workList('taxreg',p):workList('taxcal',p,'all',25),page=look.out||p.page==null?0:Number(p.page), query=String(p.query??'').trim();
   if(!Number.isSafeInteger(page)||page<0||page>10000||query.length>120)fail(400,'Choose a valid calendar page or search.');
   const firm=p.firm_id?uuid(p.firm_id):null;
   if(firm&&!(await tx`select erp_private.firm_allowed(${firm}) as allowed`)[0]?.allowed)fail(403,'This firm is not available to your account.');
@@ -134,6 +165,14 @@ export async function taxAreaAction(tx:any,a:any,p:any):Promise<any>{
     if(clients.length<100)return;
     last=clients[clients.length-1];
    }
+  }
+  if(byReturn){
+   const code=p.code?choice(p.code,Object.keys(OBLIGATION_RULES)):'',found=await taxRegisterPage({month,today,offset:look.offset,loadBatches,view:look.view,sort:look.sort,size:look.size,code});
+   const lines=await registerLines(tx,found.lines);
+   if(!look.out)return {...found,lines,query,code};
+   const {workListFile}=await import('./work-list-export.ts'),who=(x:any)=>x?`${x.full_name}${x.staff_number?` (${x.staff_number})`:''}`:'';
+   return {file:await workListFile(tx,a,'taxreg',lines.map((l:any)=>({...l,confirmed:l.due_confirmed?'Confirmed on iTax':'Suggested',preparer:who(l.preparer),reviewer:who(l.reviewer),attention:l.exceptions.join('. ')})),
+    ['Due in: '+month,'Returns: '+look.view.replaceAll('_',' '),code?'Return: '+code:'',query?'Search: '+query:''])};
   }
   if(look.out){
    // One line for each return of the clients in the view.

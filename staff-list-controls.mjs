@@ -133,6 +133,8 @@ export const WORK_LISTS=Object.freeze({
   sorts:[['newest','Latest period first'],['oldest','Earliest period first'],CLIENT_LAST]},
  taxcal:{what:'clients',start:{view:'all',sort:'client',size:25},filters:[],
   views:[['all','All'],['overdue','Overdue'],['not_started','Not started'],['in_progress','Being prepared'],['to_file','Approved, not filed'],['filed','Filed']],sorts:[CLIENT_LAST]},
+ taxreg:{what:'returns',start:{view:'all',sort:'due',size:50},filters:['code'],
+  views:[['all','All'],['overdue','Overdue'],['not_started','Not started'],['in_progress','Being prepared'],['to_file','Approved, not filed'],['filed','Filed']],sorts:[['due','Earliest due date'],CLIENT_LAST]},
  taxdue:{what:'dates',start:{view:'all',sort:'day',size:25},filters:[],views:[['all','All'],['overdue','Overdue'],['unconfirmed','Not confirmed on iTax'],['payment','Payments']],sorts:[['day','By date']]},
  calendar:{what:'dates',start:{view:'all',sort:'day',size:100},filters:['scope','service'],views:[['all','All'],['late','Overdue'],['work','Work due'],['statutory','Statutory deadlines']],sorts:[['day','By date']]},
  leave:{what:'leave requests',start:{view:'all',sort:'newest',size:25},filters:['staff_id','from','to'],

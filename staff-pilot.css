@@ -1263,3 +1263,5 @@ body.workspace-active>footer{display:none}
  .list-filters{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:6px 0}.list-filters>label{min-width:0}
  form:is(.filters,.wk-filters):has(~.list-filters){display:grid;grid-template-columns:1fr 1fr;gap:8px;align-items:end;margin:6px 0}form:is(.filters,.wk-filters):has(~.list-filters) label{min-width:0;max-width:none;margin:0}form:is(.filters,.wk-filters):has(~.list-filters) label:has(input[type=search]){grid-column:1/-1}form:is(.filters,.wk-filters):has(~.list-filters) :is(input,select){max-width:100%;margin-bottom:0}
 }
+/* Tax register (2 Jan 2027). */
+.tax-register td small{display:block}.tax-attention{display:block;color:var(--red);font-weight:600}.tax-register td:nth-child(3){white-space:nowrap}.tax-register td:nth-child(3) small{white-space:normal}
