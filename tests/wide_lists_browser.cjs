@@ -213,5 +213,17 @@ const server=http.createServer((req,res)=>{let f=path.join(siteRoot,decodeURICom
  await page.goto(base+'#view=finance&tab=Invoices');await page.reload();await page.waitForSelector('.list-rows tbody tr');
  await page.setViewportSize({width:390,height:844});await page.waitForTimeout(200);assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'no sideways page scroll on a phone');
  await page.screenshot({path:out+'/3_phone.png',fullPage:true});
+ // A Partner of two firms, with long client names, on a laptop screen set to 150%.
+ data.firms.push({firm_id:id(2),firm_code:'FB',legal_name:'Training Firm B',is_active:true});access.firm_ids.push(id(2));names[0]='AMANI DIGITAL SOLUTIONS AND GENERAL TRADING LIMITED';
+ for(const c of data.clients||[])if(c.client_id===id(50))c.company_name=names[0];
+ await page.setViewportSize({width:1263,height:551});
+ for(const tab of ['projects','team']){
+  await page.goto(base+'#view=projects&tab='+tab);await page.reload();await page.waitForSelector('#workPage .list-filters');await page.waitForSelector('#workPage tbody tr');
+  const x=await page.evaluate(()=>{const bottom=e=>Math.round(e.getBoundingClientRect().bottom),form=document.querySelector('#workPage .list-filters').previousElementSibling;return {controls:[...form.querySelectorAll('input:not([type=hidden]),select,button'),document.querySelector('#workPage .list-filters select')].filter(e=>e.offsetParent).map(bottom),firm:!!form.querySelector('[name=firm_id],[name=firm]'),top:document.querySelector('#workPage tbody tr').getBoundingClientRect().top};});
+  assert.ok(x.firm,tab+' offers the firm filter');assert.ok(Math.max(...x.controls)-Math.min(...x.controls)<=2,tab+' filters and order are on one line: '+x.controls);assert.ok(x.top<470,tab+' shows a record on the first screen: '+x.top);
+ }
+ await page.goto(base+'#view=clients&tab=register');await page.reload();await page.waitForSelector('.client-card');
+ const row=await page.evaluate(()=>{const c=document.querySelector('.client-card'),r=s=>c.querySelector(s).getBoundingClientRect();return {name:r('.cc-head').width,badge:r('.cc-head .badge').right,tags:r('.cc-tags').left,height:c.offsetHeight,search:document.querySelector('.workspace-search').offsetWidth};});
+ assert.ok(row.name>250&&row.badge<=row.tags&&row.height<120&&row.search>=200,'a long client name keeps its room: '+JSON.stringify(row));
  assert.deepEqual(errors,[]);console.log('PASS wide lists: Finance and work lists, views, filters, address, saved view, columns, export and phone width.');
 }catch(e){const p=browser.contexts()[0]?.pages()[0];await p?.screenshot({path:out+'/fail.png'}).catch(()=>{});throw e;}finally{await browser.close();server.close();}})().catch(e=>{console.error(e);process.exit(1);});
